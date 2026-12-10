@@ -312,13 +312,24 @@ function hasReachableAreaLens(scene: PreviewScene): boolean {
 export function reviewGpuPreviewConcurrency(
   scene: PreviewScene,
   annotationMaximumInFlight: 1 | 2 = 1,
-  allowCameraCaptureOverlap = false
+  allowCameraCaptureOverlap = false,
+  resultTime?: number
 ): 1 | 2 {
   const plan = scene.outerFadePlan;
+  const annotationBlocksOverlap =
+    annotationMaximumInFlight !== 2 &&
+    (resultTime !== undefined && Number.isFinite(resultTime)
+      ? hasActiveReviewAnnotationEffectAt(
+          scene.annotationEffects?.lane,
+          scene.annotationEffects?.segments ?? [],
+          resultTime
+        )
+      : Boolean(
+          scene.annotationEffects?.lane.enabled &&
+          scene.annotationEffects.lane.instances.some((instance) => instance.enabled)
+        ));
   return (scene.webcam?.enabled && !allowCameraCaptureOverlap) ||
-    (annotationMaximumInFlight !== 2 &&
-      scene.annotationEffects?.lane.enabled &&
-      scene.annotationEffects.lane.instances.some((instance) => instance.enabled)) ||
+    annotationBlocksOverlap ||
     (plan &&
       (plan.segments.some(
         (segment) => segment.name !== 'main' || segment.content.kind !== 'main'
@@ -921,16 +932,30 @@ export function createReviewGpuPreview(args: {
       !input.transition &&
       !styleBlend &&
       !input.sceneAt;
+    const ordinaryNoActiveAnnotations =
+      hasSharedInputExecution &&
+      !output.playback &&
+      !preparingEndpoint &&
+      !input.annotationInputs &&
+      Number.isFinite(geometry.resultTime) &&
+      !hasActiveReviewAnnotationEffectAt(
+        scene.annotationEffects?.lane,
+        scene.annotationEffects?.segments ?? [],
+        geometry.resultTime
+      );
     const safe =
       reviewGpuPreviewConcurrency(
         scene,
         input.annotations?.maximumInFlight,
-        hasSharedInputExecution
+        hasSharedInputExecution,
+        ordinaryNoActiveAnnotations ? geometry.resultTime : undefined
       ) === 2 &&
       (!input.camera || hasSharedInputExecution) &&
       canShareTransition &&
       !input.cameraOverride &&
-      (!input.annotations || input.annotations.maximumInFlight === 2);
+      (!input.annotations ||
+        input.annotations.maximumInFlight === 2 ||
+        ordinaryNoActiveAnnotations);
     // A cursor-only view may change each tick. Its fixed side still has an exact
     // authored revision, sample, cursor input, text policy and raster.
     const materialScene = input.reusableFixedScene ?? scene;
@@ -1318,9 +1343,11 @@ export function createReviewGpuPreview(args: {
       };
       let deferredStyleViewportEntries: NonNullable<typeof sharedAnnotationBatch>['entries'] = [];
       const frameAnnotations =
-        input.annotationInputs && input.annotations
-          ? { ...input.annotations, prepareGpu: input.annotationInputs.prepareGpu }
-          : input.annotations;
+        ordinaryNoActiveAnnotations && input.annotations && input.annotations.maximumInFlight !== 2
+          ? null
+          : input.annotationInputs && input.annotations
+            ? { ...input.annotations, prepareGpu: input.annotationInputs.prepareGpu }
+            : input.annotations;
       const annotations =
         readyEndpointBatch && frameAnnotations
           ? {

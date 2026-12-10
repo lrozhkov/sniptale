@@ -1244,12 +1244,13 @@ it('keeps detailEnhancement exports off preparedScene and on the canvas2d contex
   expect(receipt.videoPackets).toBe(4);
 });
 
-async function flushPipelineMicrotasks() {
-  for (let i = 0; i < 8; i += 1) await Promise.resolve();
+async function flushPipelineMicrotasks(ticks = 8) {
+  for (let i = 0; i < ticks; i += 1) await Promise.resolve();
 }
 
 type PipelineMainOpenInput = Record<string, unknown> & {
   maximumLeasedFrames?: 1 | 2;
+  maximumInFlight?: 1 | 2;
 };
 
 describe('bounded two-frame CFR export pipeline', () => {
@@ -1614,4 +1615,157 @@ describe('bounded two-frame CFR export pipeline', () => {
     expect(enhancedOpenInput.maximumLeasedFrames).not.toBe(2);
     expect(startedNextDuringEnhancedEncode).toBe(false);
   });
+
+  it('passes maximumInFlight 2 for CFR GPU export and overlaps two renders before first finishes', async () => {
+    const render0Entered = Promise.withResolvers<void>();
+    const render0Gate = Promise.withResolvers<void>();
+    const render1Entered = Promise.withResolvers<void>();
+    const render1Gate = Promise.withResolvers<void>();
+    const renderedTimes: number[] = [];
+    let activeRenders = 0;
+    let peakRenders = 0;
+
+    const cfrMain = {
+      renderAtTime: vi.fn(async (time: number) => {
+        renderedTimes.push(time);
+        activeRenders += 1;
+        peakRenders = Math.max(peakRenders, activeRenders);
+        try {
+          if (time === 0) {
+            render0Entered.resolve();
+            await render0Gate.promise;
+          } else if (time === 0.5) {
+            render1Entered.resolve();
+            await render1Gate.promise;
+          }
+          return {
+            canvas: { width: 320, height: 180 } as HTMLCanvasElement,
+            outputKind: 'gpu-surface' as const,
+            isRetiredProvider: () => false,
+            retainedProviderBytes: () => 0,
+            release: vi.fn(),
+          };
+        } finally {
+          activeRenders -= 1;
+        }
+      }),
+      dispose: vi.fn(),
+    };
+    annotationMain.open.mockReset().mockResolvedValueOnce(cfrMain);
+
+    let bothSubmittedBefore0Done = false;
+    const running = writeReviewFrames(argsFixture({ frameRate: 2 }));
+    try {
+      await render0Entered.promise;
+      await Promise.race([render1Entered.promise, flushPipelineMicrotasks(32)]);
+      bothSubmittedBefore0Done =
+        renderedTimes.includes(0) && renderedTimes.includes(0.5) && peakRenders === 2;
+    } finally {
+      render0Gate.resolve();
+      render1Gate.resolve();
+    }
+    await running;
+
+    const openInput = annotationMain.open.mock.calls[0]?.[0] as PipelineMainOpenInput;
+    expect(openInput.maximumLeasedFrames).toBe(2);
+    expect(openInput.maximumInFlight).toBe(2);
+    expect(bothSubmittedBefore0Done).toBe(true);
+    expect(peakRenders).toBe(2);
+  });
+
+  it.each(['adaptive', 'frameProbe', 'detailEnhancement'] as const)(
+    'keeps %s ordinary export at single-flight maximumInFlight',
+    async (mode) => {
+      const render0Entered = Promise.withResolvers<void>();
+      const render0Gate = Promise.withResolvers<void>();
+      const renderedTimes: number[] = [];
+      let activeRenders = 0;
+      let peakRenders = 0;
+
+      const adaptiveCanvas = { width: 1, height: 1, pixels: new Uint8Array([1, 2, 3, 255]) };
+      if (mode === 'adaptive') {
+        vi.stubGlobal(
+          'VideoFrame',
+          class FakeAdaptiveFrame {
+            readonly pixels: Uint8Array;
+            close = vi.fn();
+            constructor(source: { pixels: Uint8Array }) {
+              this.pixels = source.pixels.slice();
+            }
+            async copyTo(target: Uint8Array) {
+              target.set(this.pixels);
+            }
+            clone() {
+              return new FakeAdaptiveFrame(this);
+            }
+          }
+        );
+      }
+
+      const main = {
+        renderAtTime: vi.fn(async (time: number) => {
+          renderedTimes.push(time);
+          activeRenders += 1;
+          peakRenders = Math.max(peakRenders, activeRenders);
+          try {
+            if (renderedTimes.length === 1) {
+              render0Entered.resolve();
+              await render0Gate.promise;
+            }
+            if (mode === 'adaptive') {
+              return {
+                canvas: adaptiveCanvas as unknown as HTMLCanvasElement,
+                context: { canvas: adaptiveCanvas } as unknown as CanvasRenderingContext2D,
+                release: vi.fn(),
+              };
+            }
+            return {
+              canvas: { width: 320, height: 180 } as HTMLCanvasElement,
+              context: contextFixture(),
+              release: vi.fn(),
+            };
+          } finally {
+            activeRenders -= 1;
+          }
+        }),
+        dispose: vi.fn(),
+      };
+      annotationMain.open.mockReset().mockResolvedValueOnce(main);
+
+      let startedSecondBeforeFirstDone = false;
+      try {
+        const base = argsFixture({ frameRate: 2 });
+        const running = writeReviewFrames(
+          mode === 'adaptive'
+            ? {
+                ...base,
+                renderSettings: { quality: 'HIGH', frameRate: 60, frameRateMode: 'adaptive' },
+              }
+            : mode === 'frameProbe'
+              ? { ...base, frameProbe: { add: vi.fn(async () => undefined) } }
+              : {
+                  ...base,
+                  renderSettings: {
+                    quality: 'HIGH',
+                    frameRate: 0,
+                    detailEnhancement: 'bicubic-sharpen',
+                  },
+                }
+        );
+        await render0Entered.promise;
+        await flushPipelineMicrotasks(32);
+        startedSecondBeforeFirstDone = renderedTimes.length > 1;
+        render0Gate.resolve();
+        await running;
+      } finally {
+        render0Gate.resolve();
+        if (mode === 'adaptive') vi.unstubAllGlobals();
+      }
+
+      const openInput = annotationMain.open.mock.calls[0]?.[0] as PipelineMainOpenInput;
+      expect(openInput.maximumInFlight).not.toBe(2);
+      expect(startedSecondBeforeFirstDone).toBe(false);
+      expect(peakRenders).toBe(1);
+    }
+  );
 });

@@ -1107,3 +1107,217 @@ it('cancels future render on child signal while keeping active lease alive', asy
   expect(io.mainDispose).toHaveBeenCalledOnce();
   expect(io.gpuDispose).toHaveBeenCalledOnce();
 });
+
+type ParallelRendererInput = PipelineRendererInput & {
+  maximumInFlight?: 1 | 2;
+};
+
+async function flushPresentationRenderMicrotasks(ticks = 48) {
+  for (let i = 0; i < ticks; i += 1) await Promise.resolve();
+}
+
+function observeRenderSettlement<T>(
+  promise: Promise<T>
+): Promise<{ ok: true; value: T } | { ok: false; error: unknown }> {
+  return promise.then(
+    (value) => ({ ok: true as const, value }),
+    (error) => ({ ok: false as const, error })
+  );
+}
+
+it('runs two concurrent direct gpu-surface main renders and enforces three-surface budget', async () => {
+  const args = fixture(false, false) as ParallelRendererInput;
+  args.settings.fadeIn.enabled = false;
+  args.settings.fadeOut.enabled = false;
+  const planned = planReviewPresentationSequence({
+    settings: args.settings,
+    mainDuration: 1,
+    fragmentOffset: 7,
+    includeBookends: false,
+    rate: args.plan.rate,
+  });
+  if (!planned.ok) throw new Error('Invalid fixture');
+  args.plan = planned.plan;
+  args.renderer = 'gpu';
+  args.allowDirectGpuOutput = true;
+  args.maximumLeasedFrames = 2;
+  args.maximumInFlight = 2;
+
+  const render1Entered = Promise.withResolvers<void>();
+  const render1Gate = Promise.withResolvers<void>();
+  const render2Entered = Promise.withResolvers<void>();
+  const render2Gate = Promise.withResolvers<void>();
+  let calls = 0;
+  let activeMainRenders = 0;
+  let peakMainRenders = 0;
+  io.render.mockImplementation(
+    async (_candidate: unknown, options?: { output?: 'canvas2d' | 'gpu-surface' }) => {
+      const index = calls++;
+      activeMainRenders += 1;
+      peakMainRenders = Math.max(peakMainRenders, activeMainRenders);
+      try {
+        if (index === 1) {
+          render1Entered.resolve();
+          await render1Gate.promise;
+        } else if (index === 2) {
+          render2Entered.resolve();
+          await render2Gate.promise;
+        }
+        return options?.output === 'gpu-surface' ? gpuSurfaceLease() : canvasLease();
+      } finally {
+        activeMainRenders -= 1;
+      }
+    }
+  );
+
+  const owner = await open(args);
+  const candidates = [...iteratePresentationCandidates(args.plan)];
+  const frame0 = await owner.render(candidates[0]!);
+  const s1 = observeRenderSettlement(owner.render(candidates[1]!));
+  const s2 = observeRenderSettlement(owner.render(candidates[2]!));
+  let s3:
+    | ReturnType<typeof observeRenderSettlement<Awaited<ReturnType<typeof owner.render>>>>
+    | undefined;
+
+  let twoInFlightWith1Leased = false;
+  let thirdEnteredWhileBudgetFull = false;
+  let retiredWhileActive = false;
+  let retiredWhileFrame0Held = false;
+  try {
+    await render1Entered.promise;
+    await Promise.race([render2Entered.promise, s2, flushPresentationRenderMicrotasks()]);
+    twoInFlightWith1Leased = activeMainRenders === 2;
+
+    s3 = observeRenderSettlement(owner.render(candidates[3]!));
+    await flushPresentationRenderMicrotasks(16);
+    thirdEnteredWhileBudgetFull = activeMainRenders > 2 || calls > 3;
+
+    owner.dispose();
+    await flushPresentationRenderMicrotasks(16);
+    retiredWhileActive =
+      io.mainDispose.mock.calls.length > 0 || io.gpuDispose.mock.calls.length > 0;
+
+    render1Gate.resolve();
+    render2Gate.resolve();
+    const [r1, r2, r3] = await Promise.all([s1, s2, s3]);
+    if (r1.ok) r1.value.release();
+    if (r2.ok) r2.value.release();
+    if (r3.ok) r3.value.release();
+    await flushPresentationRenderMicrotasks(16);
+    retiredWhileFrame0Held =
+      io.mainDispose.mock.calls.length > 0 || io.gpuDispose.mock.calls.length > 0;
+
+    frame0.release();
+    await flushPresentationRenderMicrotasks(16);
+  } finally {
+    render1Gate.resolve();
+    render2Gate.resolve();
+    frame0.release();
+    owner.dispose();
+  }
+
+  expect(io.main).toHaveBeenCalledWith(
+    expect.objectContaining({ maximumLeasedFrames: 2, maximumInFlight: 2 })
+  );
+  expect(twoInFlightWith1Leased).toBe(true);
+  expect(peakMainRenders).toBe(2);
+  expect(thirdEnteredWhileBudgetFull).toBe(false);
+  expect(retiredWhileActive).toBe(false);
+  expect(retiredWhileFrame0Held).toBe(false);
+  expect(io.mainDispose).toHaveBeenCalledOnce();
+  expect(io.gpuDispose).toHaveBeenCalledOnce();
+});
+
+it.each(['intro-bookend', 'dissolve-join', 'fade-color'] as const)(
+  'drains active direct gpu main render before %s frame',
+  async (exclusiveKind) => {
+    const args = fixture(true, true) as ParallelRendererInput;
+    args.renderer = 'gpu';
+    args.allowDirectGpuOutput = true;
+    args.maximumLeasedFrames = 2;
+    args.maximumInFlight = 2;
+    args.main.index.duration = 1.5;
+    args.main.index.boundaries = [0, 1.5];
+    args.settings.fadeIn = { enabled: true, duration: 1 };
+    args.settings.fadeOut = { enabled: true, duration: 0.5 };
+    args.settings.introTransition = { type: 'dissolve', before: 0.25, after: 0.25 };
+    args.settings.outroTransition = {
+      type: 'fade-black',
+      before: 0.5,
+      after: 0.25,
+      color: '#ffffff',
+    };
+    const planned = planReviewPresentationSequence({
+      settings: args.settings,
+      mainDuration: 1.5,
+      fragmentOffset: 7,
+      includeBookends: true,
+      rate: { numerator: 4, denominator: 1 },
+    });
+    if (!planned.ok) throw new Error('Invalid mixed-path fixture');
+    args.plan = planned.plan;
+
+    const mainEntered = Promise.withResolvers<void>();
+    const mainGate = Promise.withResolvers<void>();
+    let mainCalls = 0;
+    let activeMainRenders = 0;
+    let peakMainRenders = 0;
+    io.render.mockImplementation(
+      async (_candidate: unknown, options?: { output?: 'canvas2d' | 'gpu-surface' }) => {
+        const index = mainCalls++;
+        activeMainRenders += 1;
+        peakMainRenders = Math.max(peakMainRenders, activeMainRenders);
+        try {
+          if (index === 0) {
+            mainEntered.resolve();
+            await mainGate.promise;
+          }
+          return options?.output === 'gpu-surface' ? gpuSurfaceLease() : canvasLease();
+        } finally {
+          activeMainRenders -= 1;
+        }
+      }
+    );
+
+    const owner = await open(args);
+    const candidates = [...iteratePresentationCandidates(args.plan)];
+    const plainMain = candidates[4]!;
+    const exclusiveCandidate =
+      exclusiveKind === 'intro-bookend'
+        ? candidates[0]!
+        : exclusiveKind === 'dissolve-join'
+          ? candidates[2]!
+          : candidates[7]!;
+
+    const sMain = observeRenderSettlement(owner.render(plainMain));
+    let sExclusive:
+      | ReturnType<typeof observeRenderSettlement<Awaited<ReturnType<typeof owner.render>>>>
+      | undefined;
+    let exclusiveStartedWhileMainActive = false;
+    let rMain: Awaited<typeof sMain> | undefined;
+    let rExclusive: Awaited<typeof sMain> | undefined;
+    try {
+      await mainEntered.promise;
+      sExclusive = observeRenderSettlement(owner.render(exclusiveCandidate));
+      await flushPresentationRenderMicrotasks();
+      exclusiveStartedWhileMainActive =
+        mainCalls > 1 || io.frame.mock.calls.length > 0 || io.gpuRender.mock.calls.length > 0;
+
+      mainGate.resolve();
+      rMain = await sMain;
+      rExclusive = await sExclusive;
+    } finally {
+      mainGate.resolve();
+      const settledMain = rMain ?? (await sMain);
+      const settledExclusive = rExclusive ?? (sExclusive ? await sExclusive : undefined);
+      if (settledMain.ok) settledMain.value.release();
+      if (settledExclusive?.ok) settledExclusive.value.release();
+      owner.dispose();
+    }
+
+    expect(exclusiveStartedWhileMainActive).toBe(false);
+    expect(peakMainRenders).toBe(1);
+    expect(rMain?.ok).toBe(true);
+    expect(rExclusive?.ok).toBe(true);
+  }
+);

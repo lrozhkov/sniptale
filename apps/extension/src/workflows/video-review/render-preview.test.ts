@@ -8503,3 +8503,265 @@ it('detects in-place mutations to zoomRegions, textClips, and sourceStyles befor
   expect(leases.every((lease) => lease.release.mock.calls.length === 1)).toBe(true);
   expect(reservations.every((release) => release.mock.calls.length === 1)).toBe(true);
 });
+
+it.each(['serial', 'cold-parallel'] as const)(
+  'overlaps GPU renders on inactive-annotation frames without waking a %s executor and serializes active/transition',
+  async (mode) => {
+    const f = await annotationsFixture();
+    const segments = buildReviewTimeMap(15, []);
+    const style = createQuickEditSourceStyle({
+      id: 'style-blend',
+      placement: { start: 5, end: 8, visualAnchor: anchorReviewVisualSource({ start: 5, end: 8 }) },
+      appearance: {
+        background: {
+          enabled: true,
+          type: 'solid',
+          color: '#112233ff',
+          layout: { padding: 12, cornerRadius: 8 },
+        },
+      },
+      enter: { type: 'dissolve', duration: 1 },
+    })!;
+    const futureInstance = {
+      ...f.input.annotationEffects!.lane.instances[0]!,
+      id: 'future-annotation',
+      enabled: true,
+      start: 10,
+      end: 12,
+      visualAnchor: anchorReviewVisualSource({ start: 10, end: 12 }),
+      order: 0,
+    };
+    const annotatedScene = {
+      ...f.input,
+      sourceStyles: projectQuickEditSourceStyles([style], segments),
+      annotationEffects: {
+        ...f.input.annotationEffects!,
+        lane: {
+          ...f.input.annotationEffects!.lane,
+          enabled: true,
+          instances: [futureInstance],
+        },
+        segments,
+      },
+    };
+    const { resources } = setup();
+    const gates: ReturnType<typeof Promise.withResolvers<boolean>>[] = [];
+    const started: ReturnType<typeof Promise.withResolvers<void>>[] = [];
+    let inFlight = 0;
+    let peak = 0;
+    const renderPresentation = vi.fn(
+      async (_input: {
+        execution?: 'capture-ahead' | 'parallel';
+        geometry: { resultTime: number };
+      }) => {
+        const index = renderPresentation.mock.calls.length - 1;
+        const gate = gates[index]!;
+        started[index]!.resolve();
+        inFlight += 1;
+        peak = Math.max(peak, inFlight);
+        try {
+          const ok = await gate.promise;
+          if (!ok) return false;
+          return {
+            canvas: {} as HTMLCanvasElement,
+            outputKind: 'gpu-surface' as const,
+            retainedProviderBytes: () => 0,
+            isRetiredProvider: () => false,
+            release: vi.fn(),
+          };
+        } finally {
+          inFlight -= 1;
+        }
+      }
+    );
+    const gpu = {
+      allocatedBytes: 0,
+      render: vi.fn(async () => true),
+      renderPresentation,
+      prepareBoundaryPipelines: vi.fn(async () => ({ completion: Promise.resolve(true) })),
+      prepareFixedCutSide: vi.fn(async () => true),
+      releaseScene: vi.fn(),
+      dispose: vi.fn(),
+    };
+    io.gpu.mockReturnValue(gpu);
+    vi.stubGlobal('navigator', { gpu: {} });
+    const createExecutor = vi.fn(() =>
+      mode === 'cold-parallel'
+        ? {
+            maximumGpuFramesInFlight: 2 as const,
+            renderFrame: vi.fn(async (request: EffectRuntimeRenderCommand) => f.success(request)),
+            prepareGpuFrame: vi.fn(async (request: EffectRuntimeRenderCommand) =>
+              f.success(request)
+            ),
+            dispose: vi.fn(),
+          }
+        : {
+            renderFrame: vi.fn(async (request: EffectRuntimeRenderCommand) => f.success(request)),
+            dispose: vi.fn(),
+          }
+    );
+    const renderer = createReviewPreviewRenderer({
+      resources,
+      renderer: 'gpu',
+      maximumInFlight: 2,
+      annotationExecutor: createExecutor,
+    });
+    const signal = new AbortController().signal;
+    const prepared = await renderer.prepare(annotatedScene, dimensions, signal, annotatedScene);
+    const acquireOutput = vi.fn();
+    const source = {
+      ...frame().source,
+      videoFrame: () => ({ timestamp: 3_000_000 }) as VideoFrame,
+    };
+    const pushGate = () => {
+      const gate = Promise.withResolvers<boolean>();
+      const entered = Promise.withResolvers<void>();
+      gates.push(gate);
+      started.push(entered);
+      return { gate, entered };
+    };
+    try {
+      expect(renderer.maximumInFlight(annotatedScene)).toBe(1);
+      expect(renderer.maximumInFlight(annotatedScene, 3)).toBe(2);
+      expect(renderer.maximumInFlight(annotatedScene, 5.5)).toBe(1);
+      expect(renderer.maximumInFlight(annotatedScene, 10)).toBe(1);
+      expect(renderer.maximumInFlight(annotatedScene, 12)).toBe(2);
+
+      // Two concurrent ordinary frames at 3.0s and 3.033s overlap in parallel without waking executor.
+      const g0 = pushGate();
+      const g1 = pushGate();
+      const first = renderer.renderPresentation(
+        prepared,
+        { ...frame(), resultTime: 3.0, sourceTime: 3.0, source },
+        signal,
+        acquireOutput
+      );
+      await g0.entered.promise;
+      const second = renderer.renderPresentation(
+        prepared,
+        { ...frame(), resultTime: 3.033, sourceTime: 3.033, source },
+        signal,
+        acquireOutput
+      );
+      await g1.entered.promise;
+      expect(peak).toBe(2);
+      expect(renderPresentation.mock.calls[0]![0].execution).toBe('parallel');
+      expect(renderPresentation.mock.calls[1]![0].execution).toBe('parallel');
+      expect(createExecutor).not.toHaveBeenCalled();
+      g0.gate.resolve(true);
+      g1.gate.resolve(true);
+      (await first).release();
+      (await second).release();
+
+      // Active annotation frame at 10.0s stays exclusive (capacity = 1, execution = undefined).
+      const gActive = pushGate();
+      const activeRender = renderer.renderPresentation(
+        prepared,
+        { ...frame(), resultTime: 10.0, sourceTime: 10.0, source },
+        signal,
+        acquireOutput
+      );
+      await gActive.entered.promise;
+      expect(renderPresentation.mock.calls[2]![0].execution).toBeUndefined();
+      await expect(
+        renderer.renderPresentation(
+          prepared,
+          { ...frame(), resultTime: 10.033, sourceTime: 10.033, source },
+          signal,
+          acquireOutput
+        )
+      ).rejects.toThrow('Preview frame is already admitted.');
+      gActive.gate.resolve(true);
+      (await activeRender).release();
+
+      // Style-blend frame at 5.5s stays exclusive (capacity = 1, execution = undefined).
+      const gStyle = pushGate();
+      const styleRender = renderer.renderPresentation(
+        prepared,
+        { ...frame(), resultTime: 5.5, sourceTime: 5.5, source },
+        signal,
+        acquireOutput
+      );
+      await gStyle.entered.promise;
+      expect(renderPresentation.mock.calls[3]![0].execution).toBeUndefined();
+      await expect(
+        renderer.renderPresentation(
+          prepared,
+          { ...frame(), resultTime: 5.533, sourceTime: 5.533, source },
+          signal,
+          acquireOutput
+        )
+      ).rejects.toThrow('Preview frame is already admitted.');
+      gStyle.gate.resolve(true);
+      (await styleRender).release();
+
+      // Cut-transition frame at 3.0s stays exclusive (capacity = 1, execution = undefined).
+      const cutPlans = [
+        {
+          id: 'cut',
+          type: 'dissolve' as const,
+          seam: 3.2,
+          before: 0.5,
+          after: 0.5,
+          left: { start: 0, end: 3.2 },
+          right: { start: 4.2, end: 6.2 },
+        },
+      ];
+      const blend = reviewCutTransitionAt(3.0, cutPlans)!;
+      const nextBlend = reviewCutTransitionAt(3.033, cutPlans)!;
+      const endpoint = { timestamp: 3.0, draw: vi.fn(), close: vi.fn() };
+      const gCut = pushGate();
+      const cutRender = renderer.renderPresentation(
+        prepared,
+        {
+          ...frame(),
+          resultTime: 3.0,
+          sourceTime: 3.0,
+          source,
+          transition: { blend, frames: { left: endpoint, right: { ...endpoint, timestamp: 4.2 } } },
+        },
+        signal,
+        acquireOutput
+      );
+      await gCut.entered.promise;
+      expect(renderPresentation.mock.calls[4]![0].execution).toBeUndefined();
+      await expect(
+        renderer.renderPresentation(
+          prepared,
+          {
+            ...frame(),
+            resultTime: 3.033,
+            sourceTime: 3.033,
+            source,
+            transition: {
+              blend: nextBlend,
+              frames: { left: endpoint, right: { ...endpoint, timestamp: 4.2 } },
+            },
+          },
+          signal,
+          acquireOutput
+        )
+      ).rejects.toThrow('Preview frame is already admitted.');
+      const gAfterCut = pushGate();
+      const afterCutRender = renderer.renderPresentation(
+        prepared,
+        { ...frame(), resultTime: 3.033, sourceTime: 3.033, source },
+        signal,
+        acquireOutput
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(renderPresentation).toHaveBeenCalledTimes(5);
+      gCut.gate.resolve(true);
+      (await cutRender).release();
+      await gAfterCut.entered.promise;
+      expect(renderPresentation.mock.calls[5]![0].execution).toBe('parallel');
+      gAfterCut.gate.resolve(true);
+      (await afterCutRender).release();
+    } finally {
+      for (const gate of gates) gate.resolve(true);
+      prepared.release();
+      renderer.dispose();
+    }
+  }
+);

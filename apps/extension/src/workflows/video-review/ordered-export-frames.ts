@@ -5,14 +5,16 @@ interface OrderedExportFrameLease {
 type PendingRenderResult<Frame> = { ok: true; frame: Frame } | { ok: false; error: unknown };
 
 /**
- * Bounded two-frame ordered export drain: overlaps at most one future compose
- * with the current ordered encode/audio consumer, preserving strict timeline
- * ordering, earliest-failure precedence, and single release of every lease.
+ * Bounded ordered export drain: overlaps up to `maximumInFlightCompose` (1 or 2)
+ * future composes with the current ordered encode/audio consumer, preserving
+ * strict timeline ordering, earliest-failure precedence, and single release of
+ * every lease.
  */
 export async function drainOrderedExportFrames<Item, Frame extends OrderedExportFrameLease>(args: {
   items: Iterable<Item>;
   signal: AbortSignal;
   overlap: boolean;
+  maximumInFlightCompose?: 1 | 2;
   render(item: Item, signal: AbortSignal): Promise<Frame>;
   consume(item: Item, frame: Frame): Promise<void>;
   onConsumed?(item: Item): void;
@@ -38,6 +40,7 @@ export async function drainOrderedExportFrames<Item, Frame extends OrderedExport
     return;
   }
 
+  const maxCompose: 1 | 2 = args.maximumInFlightCompose === 2 ? 2 : 1;
   const iterator = args.items[Symbol.iterator]();
   const firstStep = iterator.next();
   if (firstStep.done) return;
@@ -58,19 +61,33 @@ export async function drainOrderedExportFrames<Item, Frame extends OrderedExport
     }
   };
 
-  let currentItem: Item = firstStep.value;
-  let currentPending: Promise<PendingRenderResult<Frame>> | null = null;
-  let nextItem: Item | undefined;
-  let hasNext = false;
-  let nextPending: Promise<PendingRenderResult<Frame>> | null = null;
+  const pending: Array<{ item: Item; promise: Promise<PendingRenderResult<Frame>> }> = [];
+  let iteratorDone = false;
+  const fillPending = () => {
+    while (pending.length < maxCompose && !iteratorDone && !child.signal.aborted) {
+      const nextStep = iterator.next();
+      if (nextStep.done) {
+        iteratorDone = true;
+        break;
+      }
+      pending.push({ item: nextStep.value, promise: startRender(nextStep.value) });
+    }
+  };
+  const drainPending = async () => {
+    const remaining = pending.splice(0);
+    if (!remaining.length) return;
+    const settled = await Promise.all(remaining.map((entry) => entry.promise));
+    for (const result of settled) if (result.ok) result.frame.release();
+  };
 
   try {
     args.signal.throwIfAborted();
-    currentPending = startRender(currentItem);
+    pending.push({ item: firstStep.value, promise: startRender(firstStep.value) });
+    fillPending();
 
-    while (currentPending) {
-      const currentResult = await currentPending;
-      currentPending = null;
+    while (pending.length > 0) {
+      const current = pending.shift()!;
+      const currentResult = await current.promise;
       if (!currentResult.ok) throw args.signal.aborted ? args.signal.reason : currentResult.error;
       const currentFrame = currentResult.frame;
 
@@ -84,17 +101,8 @@ export async function drainOrderedExportFrames<Item, Frame extends OrderedExport
       let consumeFailure: { error: unknown } | null = null;
       try {
         args.signal.throwIfAborted();
-        const nextStep = iterator.next();
-        const consumePromise = args.consume(currentItem, currentFrame);
-        if (!nextStep.done && !child.signal.aborted) {
-          hasNext = true;
-          nextItem = nextStep.value;
-          nextPending = startRender(nextItem);
-        } else {
-          hasNext = false;
-          nextItem = undefined;
-          nextPending = null;
-        }
+        const consumePromise = args.consume(current.item, currentFrame);
+        fillPending();
         await consumePromise;
         args.signal.throwIfAborted();
       } catch (error) {
@@ -105,36 +113,17 @@ export async function drainOrderedExportFrames<Item, Frame extends OrderedExport
 
       if (consumeFailure) {
         child.abort(args.signal.aborted ? args.signal.reason : consumeFailure.error);
-        if (nextPending) {
-          const future = await nextPending;
-          nextPending = null;
-          if (future.ok) future.frame.release();
-        }
+        await drainPending();
         throw args.signal.aborted ? args.signal.reason : consumeFailure.error;
       }
 
-      args.onConsumed?.(currentItem);
-
-      if (hasNext && nextPending) {
-        currentItem = nextItem as Item;
-        currentPending = nextPending;
-        nextPending = null;
-        nextItem = undefined;
-        hasNext = false;
-      }
+      args.onConsumed?.(current.item);
     }
   } finally {
-    if (!child.signal.aborted && (args.signal.aborted || currentPending || nextPending)) {
+    if (!child.signal.aborted && (args.signal.aborted || pending.length > 0)) {
       child.abort(args.signal.aborted ? args.signal.reason : undefined);
     }
     args.signal.removeEventListener('abort', abortChild);
-    if (currentPending) {
-      const settled = await currentPending;
-      if (settled.ok) settled.frame.release();
-    }
-    if (nextPending) {
-      const settled = await nextPending;
-      if (settled.ok) settled.frame.release();
-    }
+    await drainPending();
   }
 }

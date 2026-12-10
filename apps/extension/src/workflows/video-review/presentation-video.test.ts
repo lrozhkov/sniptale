@@ -410,12 +410,13 @@ it('fails fast and releases the lease when adaptive presentation export lacks a 
   expect(releases[0]).toHaveBeenCalledOnce();
 });
 
-async function flushPresentationMicrotasks() {
-  for (let i = 0; i < 8; i += 1) await Promise.resolve();
+async function flushPresentationMicrotasks(ticks = 8) {
+  for (let i = 0; i < ticks; i += 1) await Promise.resolve();
 }
 
 type PipelinePresentationVideoArgs = Parameters<typeof renderPresentationVideo>[0] & {
   overlap?: boolean;
+  maximumInFlightCompose?: 1 | 2;
 };
 
 function runPresentationVideoPipeline(args: PipelinePresentationVideoArgs) {
@@ -865,5 +866,102 @@ describe('bounded two-frame presentation video pipeline', () => {
       probeAddGate.resolve();
     }
     expect(probeOverlapped).toBe(false);
+  });
+
+  it('submits two presentation renders before first completes when maximumInFlightCompose is 2', async () => {
+    const { args, releases } = setup();
+    const render0Entered = Promise.withResolvers<void>();
+    const render0Gate = Promise.withResolvers<void>();
+    const render1Entered = Promise.withResolvers<void>();
+    const render1Gate = Promise.withResolvers<void>();
+    const add0Entered = Promise.withResolvers<void>();
+    const add0Gate = Promise.withResolvers<void>();
+
+    const renderTicks: number[] = [];
+    let activeRenders = 0;
+    let peakRenders = 0;
+    let activeLeases = 0;
+    let peakLeases = 0;
+    const canvases = [0, 1, 2, 3].map(
+      (index) => ({ width: 320, height: 180, frameIndex: index }) as unknown as HTMLCanvasElement
+    );
+
+    const parallelRender = vi.fn(async (candidate: { tick: number }) => {
+      renderTicks.push(candidate.tick);
+      activeRenders += 1;
+      peakRenders = Math.max(peakRenders, activeRenders);
+      try {
+        if (candidate.tick === 0) {
+          render0Entered.resolve();
+          await render0Gate.promise;
+        } else if (candidate.tick === 1) {
+          render1Entered.resolve();
+          await render1Gate.promise;
+        }
+      } finally {
+        activeRenders -= 1;
+      }
+      activeLeases += 1;
+      peakLeases = Math.max(peakLeases, activeLeases);
+      const release = vi.fn(() => {
+        activeLeases -= 1;
+      });
+      releases.push(release);
+      return {
+        canvas: canvases[candidate.tick]!,
+        outputKind: 'gpu-surface' as const,
+        release,
+      };
+    });
+
+    let addIndex = 0;
+    args.output.add.mockImplementation(async () => {
+      if (addIndex++ === 0) {
+        add0Entered.resolve();
+        await add0Gate.promise;
+      }
+    });
+
+    const running = runPresentationVideoPipeline({
+      ...args,
+      overlap: true,
+      maximumInFlightCompose: 2,
+      renderer: { render: parallelRender } as unknown as typeof args.renderer,
+    });
+
+    let bothSubmittedBefore0Done = false;
+    let started3WhileBudgetFull = false;
+    try {
+      await render0Entered.promise;
+      await Promise.race([render1Entered.promise, flushPresentationMicrotasks(32)]);
+      bothSubmittedBefore0Done =
+        renderTicks.includes(0) && renderTicks.includes(1) && peakRenders === 2;
+
+      render0Gate.resolve();
+      await add0Entered.promise;
+      await flushPresentationMicrotasks(32);
+      started3WhileBudgetFull = renderTicks.includes(3);
+    } finally {
+      render0Gate.resolve();
+      render1Gate.resolve();
+      add0Gate.resolve();
+    }
+
+    expect(await running).toBe(4);
+    expect(bothSubmittedBefore0Done).toBe(true);
+    expect(peakRenders).toBe(2);
+    expect(started3WhileBudgetFull).toBe(false);
+    expect(peakLeases).toBeLessThanOrEqual(3);
+    expect(activeLeases).toBe(0);
+    expect(samples.map((sample) => [sample.timestamp, sample.duration])).toEqual([
+      [0, 0.033333],
+      [0.033333, 0.033334],
+      [0.066667, 0.033333],
+      [0.1, 0.005],
+    ]);
+    expect(samples.map((sample) => sample.source)).toEqual(canvases);
+    expect(samples.every((sample) => sample.close.mock.calls.length === 1)).toBe(true);
+    expect(releases).toHaveLength(4);
+    expect(releases.every((release) => release.mock.calls.length === 1)).toBe(true);
   });
 });

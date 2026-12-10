@@ -156,7 +156,7 @@ it('releases an active direct gpu-surface lease before retiring on abort during 
   try {
     await entered.promise;
     expect(activeGpuLeases).toBeGreaterThanOrEqual(1);
-    expect(activeGpuLeases).toBeLessThanOrEqual(2);
+    expect(activeGpuLeases).toBeLessThanOrEqual(3);
     controller.abort();
     expect(cancel).toHaveBeenCalledOnce();
   } finally {
@@ -169,7 +169,7 @@ it('releases an active direct gpu-surface lease before retiring on abort during 
   );
   const renderedCount = main.renderAtTime.mock.calls.length;
   expect(renderedCount).toBeGreaterThanOrEqual(1);
-  expect(renderedCount).toBeLessThanOrEqual(2);
+  expect(renderedCount).toBeLessThanOrEqual(3);
   expect(
     main.renderAtTime.mock.calls.every(([, , options]) => options?.output === 'gpu-surface')
   ).toBe(true);
@@ -229,7 +229,7 @@ it('releases a direct gpu-surface lease and cancels output when videoOut.add rej
   );
   const renderedCount = main.renderAtTime.mock.calls.length;
   expect(renderedCount).toBeGreaterThanOrEqual(1);
-  expect(renderedCount).toBeLessThanOrEqual(2);
+  expect(renderedCount).toBeLessThanOrEqual(3);
   expect(
     main.renderAtTime.mock.calls.every(([, , options]) => options?.output === 'gpu-surface')
   ).toBe(true);
@@ -239,7 +239,7 @@ it('releases a direct gpu-surface lease and cancels output when videoOut.add rej
   expect(state.encoded).toHaveLength(0);
 });
 
-it('releases both overlapped leases once without unhandled rejections on external abort', async () => {
+it('releases all three overlapped leases once without unhandled rejections on external abort', async () => {
   const unhandled: unknown[] = [];
   const onUnhandled = (reason: unknown) => unhandled.push(reason);
   process.on('unhandledRejection', onUnhandled);
@@ -310,8 +310,9 @@ it('releases both overlapped leases once without unhandled rejections on externa
   }
 
   expect(overlapped).toBe(true);
+  expect(renderTimes).toEqual([0, 0.5, 1]);
   expect(activeLeases).toBe(0);
-  expect(releases).toHaveLength(2);
+  expect(releases).toHaveLength(3);
   expect(releases.every((release) => release.mock.calls.length === 1)).toBe(true);
   expect(main.dispose).toHaveBeenCalledOnce();
   expect(cancel).toHaveBeenCalledOnce();

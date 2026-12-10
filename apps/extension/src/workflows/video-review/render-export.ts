@@ -148,6 +148,7 @@ export async function writeReviewFrames(
       const composedMain = main;
       const adaptive = !args.frameProbe && args.renderSettings?.frameRateMode === 'adaptive';
       const overlap = !adaptive && !args.frameProbe && !enhancement;
+      const allowDirectGpuOutput = !adaptive && !enhancement;
       receipt.videoPackets += await reviewExportPhase(args.signal, 'compose', () =>
         renderSharedCompositionWindow({
           window,
@@ -156,7 +157,8 @@ export async function writeReviewFrames(
           fps: preparation.fps,
           adaptive,
           overlap,
-          allowDirectGpuOutput: !adaptive && !enhancement,
+          allowDirectGpuOutput,
+          ...(overlap && allowDirectGpuOutput ? { maximumInFlightCompose: 2 as const } : {}),
           adaptiveBudget,
           resultDuration: receipt.resultDuration,
           onProgress: timeTracking?.renderProgress ?? args.onProgress,
@@ -372,6 +374,7 @@ export async function renderSharedCompositionWindow(args: {
   adaptive: boolean;
   overlap?: boolean;
   allowDirectGpuOutput?: boolean;
+  maximumInFlightCompose?: 1 | 2;
   adaptiveBudget: ReturnType<typeof createAdaptiveComparisonBudget>;
   resultDuration: number;
   onProgress: ((fraction: number) => void) | undefined;
@@ -379,12 +382,15 @@ export async function renderSharedCompositionWindow(args: {
 }) {
   const directGpu = !!args.allowDirectGpuOutput && !args.adaptive;
   const overlap = (args.overlap ?? true) && !args.adaptive;
+  const maximumInFlightCompose: 1 | 2 =
+    overlap && directGpu && args.maximumInFlightCompose === 2 ? 2 : 1;
   let writer: ReturnType<typeof createReviewFrameWriter> | undefined;
   try {
     await drainOrderedExportFrames({
       items: args.window.timestamps.entries(),
       signal: args.signal,
       overlap,
+      maximumInFlightCompose,
       render: ([, timestamp], renderSignal) =>
         reviewExportPhase(renderSignal, 'compose', () =>
           directGpu

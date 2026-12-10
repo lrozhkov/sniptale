@@ -20,6 +20,7 @@ export async function renderPresentationVideo(args: {
   signal: AbortSignal;
   adaptive?: boolean;
   overlap?: boolean;
+  maximumInFlightCompose?: 1 | 2;
   windows?: readonly VideoExportSampleWindow[];
   window?: PresentationPreviewWindow;
   onProgress?(fraction: number): void;
@@ -51,11 +52,13 @@ export async function renderPresentationVideo(args: {
     }
   };
   const overlap = !!args.overlap && !args.adaptive && !args.windows && !args.window;
+  const maximumInFlightCompose: 1 | 2 = overlap && args.maximumInFlightCompose === 2 ? 2 : 1;
   try {
     await drainOrderedExportFrames({
       items: iteratePresentationVideoFrames(args.plan, args),
       signal: args.signal,
       overlap,
+      maximumInFlightCompose,
       render: ({ candidate }, renderSignal) =>
         overlap ? args.renderer.render(candidate, renderSignal) : args.renderer.render(candidate),
       consume: async ({ candidate, timestampUs, durationUs }, frame) => {

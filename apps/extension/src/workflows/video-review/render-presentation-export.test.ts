@@ -463,7 +463,7 @@ it('stops video submission when cancellation occurs during bounded audio encodin
   expect(io.cancel).toHaveBeenCalledOnce();
   expect(io.audioSamples[0]!.close).toHaveBeenCalledOnce();
   expect(io.render.mock.calls.length).toBeGreaterThanOrEqual(1);
-  expect(io.render.mock.calls.length).toBeLessThanOrEqual(2);
+  expect(io.render.mock.calls.length).toBeLessThanOrEqual(3);
   expect(io.release).toHaveBeenCalledTimes(io.render.mock.calls.length);
 });
 
@@ -595,7 +595,7 @@ it('cancels pending presentation video admission before awaiting its rejection',
     await rejected;
   }
   expect(io.render.mock.calls.length).toBeGreaterThanOrEqual(1);
-  expect(io.render.mock.calls.length).toBeLessThanOrEqual(2);
+  expect(io.render.mock.calls.length).toBeLessThanOrEqual(3);
   expect(io.release).toHaveBeenCalledTimes(io.render.mock.calls.length);
   expect(io.rendererDispose).toHaveBeenCalledOnce();
   expect(io.samples.every((sample) => sample.close.mock.calls.length === 1)).toBe(true);
@@ -750,15 +750,16 @@ it('keeps adaptive and detailEnhancement exports off gpu-surface while enabling 
   expect(probeOpened.allowDirectGpuOutput).toBe(true);
 });
 
-async function flushPresentationExportMicrotasks() {
-  for (let i = 0; i < 8; i += 1) await Promise.resolve();
+async function flushPresentationExportMicrotasks(ticks = 8) {
+  for (let i = 0; i < ticks; i += 1) await Promise.resolve();
 }
 
 type PipelineOpenedRendererInput = Stage2OpenedRendererInput & {
   maximumLeasedFrames?: 1 | 2;
+  maximumInFlight?: 1 | 2;
 };
 
-it('overlaps next presentation render while audio drain blocks CFR export', async () => {
+it('overlaps up to two presentation renders while audio drain blocks CFR export', async () => {
   const args = fixture();
   args.index.duration = 0.2;
   args.index.boundaries = [0, 0.2];
@@ -796,12 +797,14 @@ it('overlaps next presentation render while audio drain blocks CFR export', asyn
 
   let startedNextDuringAudioDrain = false;
   let startedThirdDuringAudioDrain = false;
+  let startedFourthDuringAudioDrain = false;
   const running = writeReviewPresentationFrames(args);
   try {
     await audio0Entered.promise;
     await flushPresentationExportMicrotasks();
     startedNextDuringAudioDrain = renderTicks.length >= 2;
     startedThirdDuringAudioDrain = renderTicks.length >= 3;
+    startedFourthDuringAudioDrain = renderTicks.length >= 4;
   } finally {
     audio0Gate.resolve();
   }
@@ -809,9 +812,11 @@ it('overlaps next presentation render while audio drain blocks CFR export', asyn
 
   const opened = io.open.mock.calls[0]?.[0] as PipelineOpenedRendererInput;
   expect(opened.maximumLeasedFrames).toBe(2);
+  expect(opened.maximumInFlight).toBe(2);
   expect(startedNextDuringAudioDrain).toBe(true);
-  expect(startedThirdDuringAudioDrain).toBe(false);
-  expect(peakLeases).toBeLessThanOrEqual(2);
+  expect(startedThirdDuringAudioDrain).toBe(true);
+  expect(startedFourthDuringAudioDrain).toBe(false);
+  expect(peakLeases).toBeLessThanOrEqual(3);
   expect(activeLeases).toBe(0);
   expect(receipt.videoPackets).toBe(io.samples.length);
   expect(releases.every((release) => release.mock.calls.length === 1)).toBe(true);
@@ -937,6 +942,202 @@ it('keeps adaptive, frameProbe, preview and detailEnhancement presentation expor
         entered.resolve();
         await release.promise;
       }
+    });
+    await writeReviewPresentationFrames(args);
+  });
+});
+
+it('passes maximumInFlight 2 for CFR GPU export and submits two renders before first finishes', async () => {
+  const args = fixture();
+  args.index.duration = 0.2;
+  args.index.boundaries = [0, 0.2];
+  args.includeBookends = false;
+
+  const render0Entered = Promise.withResolvers<void>();
+  const render0Gate = Promise.withResolvers<void>();
+  const render1Entered = Promise.withResolvers<void>();
+  const render1Gate = Promise.withResolvers<void>();
+  let calls = 0;
+  let activeRenders = 0;
+  let peakRenders = 0;
+  const renderTicks: number[] = [];
+  const releases: ReturnType<typeof vi.fn>[] = [];
+
+  io.render.mockImplementation(async (candidate) => {
+    const index = calls++;
+    renderTicks.push(candidate.tick);
+    activeRenders += 1;
+    peakRenders = Math.max(peakRenders, activeRenders);
+    try {
+      if (index === 0) {
+        render0Entered.resolve();
+        await render0Gate.promise;
+      } else if (index === 1) {
+        render1Entered.resolve();
+        await render1Gate.promise;
+      }
+      const release = vi.fn();
+      releases.push(release);
+      return {
+        canvas: { width: 320, height: 180 } as HTMLCanvasElement,
+        outputKind: 'gpu-surface' as const,
+        release,
+      } as unknown as Awaited<ReturnType<typeof io.render>>;
+    } finally {
+      activeRenders -= 1;
+    }
+  });
+
+  let bothSubmittedBefore0Done = false;
+  const running = writeReviewPresentationFrames(args);
+  try {
+    await render0Entered.promise;
+    await Promise.race([render1Entered.promise, flushPresentationExportMicrotasks(32)]);
+    bothSubmittedBefore0Done = renderTicks.length >= 2 && peakRenders === 2;
+  } finally {
+    render0Gate.resolve();
+    render1Gate.resolve();
+  }
+  const receipt = await running;
+
+  const opened = io.open.mock.calls[0]?.[0] as PipelineOpenedRendererInput;
+  expect(opened.maximumLeasedFrames).toBe(2);
+  expect(opened.maximumInFlight).toBe(2);
+  expect(bothSubmittedBefore0Done).toBe(true);
+  expect(peakRenders).toBe(2);
+  expect(receipt.videoPackets).toBe(io.samples.length);
+  expect(releases.every((release) => release.mock.calls.length === 1)).toBe(true);
+});
+
+it('keeps adaptive, frameProbe, preview, and detailEnhancement at single-flight maximumInFlight', async () => {
+  const assertSingleFlight = async (
+    runCase: (gate: {
+      entered: ReturnType<typeof Promise.withResolvers<void>>;
+      release: ReturnType<typeof Promise.withResolvers<void>>;
+    }) => Promise<unknown>
+  ) => {
+    io.open.mockClear();
+    io.render.mockClear();
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let startedSecondBeforeFirstDone = false;
+    try {
+      const pending = runCase({ entered, release });
+      await Promise.race([entered.promise, pending]);
+      await flushPresentationExportMicrotasks(32);
+      startedSecondBeforeFirstDone = io.render.mock.calls.length > 1;
+      release.resolve();
+      await pending;
+    } finally {
+      release.resolve();
+    }
+    const opened = io.open.mock.calls[0]?.[0] as PipelineOpenedRendererInput;
+    expect(opened.maximumInFlight).not.toBe(2);
+    expect(startedSecondBeforeFirstDone).toBe(false);
+  };
+
+  // 1. Adaptive mode stays single-flight.
+  const adaptiveCanvas = { width: 1, height: 1, pixels: new Uint8Array([1, 2, 3, 255]) };
+  vi.stubGlobal(
+    'VideoFrame',
+    class FakeAdaptiveFrame {
+      readonly pixels: Uint8Array;
+      close = vi.fn();
+      constructor(source: { pixels: Uint8Array }) {
+        this.pixels = source.pixels.slice();
+      }
+      async copyTo(target: Uint8Array) {
+        target.set(this.pixels);
+      }
+      clone() {
+        return new FakeAdaptiveFrame(this);
+      }
+    }
+  );
+  try {
+    await assertSingleFlight(async ({ entered, release }) => {
+      const args = fixture();
+      args.index.duration = 0.2;
+      args.index.boundaries = [0, 0.2];
+      args.includeBookends = false;
+      args.renderSettings = { frameRate: 60, frameRateMode: 'adaptive' };
+      let calls = 0;
+      io.render.mockImplementation(async () => {
+        if (calls++ === 0) {
+          entered.resolve();
+          await release.promise;
+        }
+        return {
+          canvas: adaptiveCanvas as unknown as HTMLCanvasElement,
+          context: { canvas: adaptiveCanvas } as unknown as CanvasRenderingContext2D,
+          release: io.release,
+        };
+      });
+      await writeReviewPresentationFrames(args);
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+
+  // 2. Sparse frameProbe stays single-flight.
+  await assertSingleFlight(async ({ entered, release }) => {
+    const args = fixture();
+    args.index.duration = 0.2;
+    args.index.boundaries = [0, 0.2];
+    args.includeBookends = false;
+    let calls = 0;
+    io.render.mockImplementation(async () => {
+      if (calls++ === 0) {
+        entered.resolve();
+        await release.promise;
+      }
+      return {
+        canvas: {} as HTMLCanvasElement,
+        context: {} as CanvasRenderingContext2D,
+        release: io.release,
+      };
+    });
+    args.frameProbe = { add: vi.fn(async () => undefined) };
+    await writeReviewPresentationFrames(args);
+  });
+
+  // 3. Presentation preview stays single-flight.
+  await assertSingleFlight(async ({ entered, release }) => {
+    const args = fixture();
+    const preview = { ...endingPreview(args), renderer: 'gpu' as const };
+    let calls = 0;
+    io.render.mockImplementation(async () => {
+      if (calls++ === 0) {
+        entered.resolve();
+        await release.promise;
+      }
+      return {
+        canvas: {} as HTMLCanvasElement,
+        context: {} as CanvasRenderingContext2D,
+        release: io.release,
+      };
+    });
+    await writeReviewPresentationFrames(args, preview);
+  });
+
+  // 4. Detail enhancement stays single-flight.
+  await assertSingleFlight(async ({ entered, release }) => {
+    const args = fixture();
+    args.index.duration = 0.2;
+    args.index.boundaries = [0, 0.2];
+    args.includeBookends = false;
+    args.renderSettings = { frameRate: 0, detailEnhancement: 'bicubic-sharpen' };
+    let calls = 0;
+    io.render.mockImplementation(async () => {
+      if (calls++ === 0) {
+        entered.resolve();
+        await release.promise;
+      }
+      return {
+        canvas: {} as HTMLCanvasElement,
+        context: {} as CanvasRenderingContext2D,
+        release: io.release,
+      };
     });
     await writeReviewPresentationFrames(args);
   });

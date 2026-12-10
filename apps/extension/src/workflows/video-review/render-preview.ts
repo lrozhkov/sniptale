@@ -2472,6 +2472,18 @@ export function createReviewPreviewRenderer(args: {
     signal?: AbortSignal,
     acquireOutput?: PreviewGpuCanvasFactory
   ) => {
+    const frameStyleTransition =
+      current && !frame.transition && Number.isFinite(frame.resultTime)
+        ? resolveReviewPreviewStyleTransitionAtTime(current.prepared.scene, frame.resultTime)
+        : null;
+    const frameStyleBlend =
+      frameStyleTransition && frameStyleTransition.transition.type !== 'fade-black'
+        ? frameStyleTransition
+        : null;
+    const ordinaryResultTime =
+      !!acquireOutput && !frame.playback && !frame.transition && !frameStyleBlend && !frame.boundary
+        ? frame.resultTime
+        : undefined;
     const capacity =
       current?.assets.renderer === 'gpu' &&
       reviewGpuPreviewConcurrency(
@@ -2480,7 +2492,8 @@ export function createReviewPreviewRenderer(args: {
         args.allowCameraCaptureOverlap &&
           !!acquireOutput &&
           !frame.exportEnhancer &&
-          !args.exportEnhancer
+          !args.exportEnhancer,
+        ordinaryResultTime
       ) === 2
         ? (args.maximumInFlight ?? 1)
         : 1;
@@ -2591,13 +2604,6 @@ export function createReviewPreviewRenderer(args: {
               preparedScene && frame.annotationCutInputs?.cut === transitionPlan,
           })
         : undefined;
-    const frameStyleTransition = !frame.transition
-      ? resolveReviewPreviewStyleTransitionAtTime(captured.prepared.scene, frame.resultTime)
-      : null;
-    const frameStyleBlend =
-      frameStyleTransition && frameStyleTransition.transition.type !== 'fade-black'
-        ? frameStyleTransition
-        : null;
     const styleTransitionCanOverlap =
       !!frameStyleBlend && !!acquireOutput && !captured.assets.annotations;
     const fixedCutSide =
@@ -2865,14 +2871,19 @@ export function createReviewPreviewRenderer(args: {
       );
     },
     /** Report capacity from the prepared owner; the first publication initializes it serially. */
-    maximumInFlight(scene: Scene): 1 | 2 {
+    maximumInFlight(scene: Scene, resultTime?: number): 1 | 2 {
       return scene === preparedSource &&
         current?.assets.renderer === 'gpu' &&
         args.maximumInFlight === 2
         ? reviewGpuPreviewConcurrency(
             scene,
             current.assets.annotations?.maximumInFlight,
-            args.allowCameraCaptureOverlap && !args.exportEnhancer
+            args.allowCameraCaptureOverlap && !args.exportEnhancer,
+            resultTime !== undefined &&
+              Number.isFinite(resultTime) &&
+              !resolveReviewPreviewStyleTransitionAtTime(scene, resultTime)
+              ? resultTime
+              : undefined
           )
         : 1;
     },

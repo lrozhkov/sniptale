@@ -28,6 +28,7 @@ export async function prepareReviewFrameDecorations(
       renderer: 'gpu',
       preparedScene: !exportEnhancer,
       maximumLeasedFrames,
+      ...(maximumLeasedFrames === 2 ? { maximumInFlight: 2 } : {}),
       transitionFrameRetention: 'transition',
       *plannedMainTimes() {
         for (const window of preparation.windows) yield* window.timestamps;

@@ -270,12 +270,14 @@ function createRenderer(
     !preview && !args.frameProbe && args.renderSettings?.frameRateMode === 'adaptive';
   const allowDirectGpuOutput = !preview && !adaptive && !exportEnhancer && renderer === 'gpu';
   const overlap = !preview && !args.frameProbe && !adaptive && !exportEnhancer;
+  const maximumInFlight: 1 | 2 = overlap && allowDirectGpuOutput ? 2 : 1;
   return createReviewPresentationRenderer({
     plan: prepared.plan,
     settings: prepared.settings,
     renderer,
     ...(allowDirectGpuOutput ? { allowDirectGpuOutput: true } : {}),
     ...(overlap ? { maximumLeasedFrames: 2 } : {}),
+    ...(maximumInFlight === 2 ? { maximumInFlight: 2 } : {}),
     main: {
       transitionFrameRetention: preview ? 'frame' : 'transition',
       ...(exportEnhancer ? { exportEnhancer } : !preview ? { preparedScene: true } : {}),
@@ -453,6 +455,7 @@ export async function writeReviewPresentationFrames(
     const composedRenderer = renderer;
     const adaptive = !preview && args.renderSettings?.frameRateMode === 'adaptive';
     const overlap = !preview && !args.frameProbe && !adaptive && !enhancement;
+    const maximumInFlightCompose: 1 | 2 = overlap ? 2 : 1;
     receipt.videoPackets = await reviewExportPhase(args.signal, 'compose', () =>
       renderPresentationVideo({
         plan: prepared.plan,
@@ -460,6 +463,7 @@ export async function writeReviewPresentationFrames(
         signal: args.signal,
         adaptive,
         overlap,
+        ...(maximumInFlightCompose === 2 ? { maximumInFlightCompose: 2 as const } : {}),
         ...(preview ? { window: preview.window } : {}),
         ...(onProgress ? { onProgress } : {}),
         output: {

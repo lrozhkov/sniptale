@@ -21,6 +21,7 @@ import { createReviewDecodedSampleSink } from './decoded-video-sample';
 import { createReviewTransitionFrames } from './cut-transition-frames';
 import { createReviewWebcamRenderer } from './render-webcam';
 import { createReviewPreviewRenderer } from './render-preview';
+import { resolveReviewPreviewStyleTransitionAtTime } from './preview-source-style';
 import { planReviewPreviewFrameInputs } from './preview-frame-inputs';
 import { createPreviewRenderResources } from './preview-render-resources';
 import { resolvePreviewRenderAllocation } from './preview-render-allocation';
@@ -50,6 +51,17 @@ type PrimaryCapture =
       lease?: never;
       binding?: never;
     };
+interface ActiveRenderJob {
+  readonly id: number;
+  readonly scene: Scene;
+  readonly sourceTime: number;
+  readonly resultTime: number;
+  readonly sourceBytes: number | null;
+  readonly cameraBytes: number | null;
+  readonly transitionBytes: readonly [number, number] | null;
+  readonly directGpuOutput: boolean;
+  readonly parallelEligible: boolean;
+}
 import type { ExportEnhancer } from '../../features/video/composition/export-enhancement/enhancer';
 
 export interface ReviewPresentationMainInput {
@@ -62,6 +74,8 @@ export interface ReviewPresentationMainInput {
   preparedScene?: boolean | undefined;
   /** Bounded export pipelines can hold one frame in encode while rendering the next. */
   maximumLeasedFrames?: 1 | 2;
+  /** Strict CFR GPU exports can overlap up to two same-scene compositions in flight. */
+  maximumInFlight?: 1 | 2;
   /** An advisory consumer owns an independent position in the common preview decoder. */
   advisorySourceUrl?: string;
   prepareTransitions?: boolean;
@@ -144,18 +158,19 @@ class PresentationMain {
   private camera: Camera | null = null;
   private resolution = 0;
   private leadingSampleTime: number | undefined;
+  private readonly maxInFlight: 1 | 2;
   private disposed = false;
   private retired = false;
-  private busy = false;
+  private capturing = false;
+  private capturingJob: ActiveRenderJob | null = null;
+  private nextJobId = 0;
   private frameGeneration = 0;
+  private readonly activeJobs = new Set<ActiveRenderJob>();
+  private readonly captureQueue: Array<() => void> = [];
+  private readonly stateWaiters = new Set<() => void>();
   private readonly fronts = new Set<RenderOutput>();
   private liveOutput = false;
-  private directGpuOutput = false;
-  private sourceTime = 0;
-  private resultTime = 0;
-  private sourceBytes: number | null = null;
-  private cameraBytes: number | null = null;
-  private transitionBytes: readonly [number, number] | null = null;
+  private retainedTransitionBytes: readonly [number, number] | null = null;
   private transitionFrames: ReturnType<typeof createReviewTransitionFrames> | null = null;
   private transitionPlan: ReturnType<typeof planReviewCutTransitions>[number] | null = null;
   private transitionReservations: { release(): void }[] = [];
@@ -167,6 +182,14 @@ class PresentationMain {
   };
 
   constructor(private readonly args: ReviewPresentationMainInput) {
+    this.maxInFlight =
+      args.maximumInFlight === 2 &&
+      args.renderer === 'gpu' &&
+      Boolean(args.preparedScene) &&
+      !args.exportEnhancer &&
+      !args.advisorySourceUrl
+        ? 2
+        : 1;
     this.segments = buildReviewTimeMap(args.index.duration, args.edits).filter(
       (part) => part.kind !== 'cut'
     );
@@ -185,6 +208,7 @@ class PresentationMain {
       resources: this.resources,
       renderer: args.renderer ?? 'legacy',
       preparedScene: args.preparedScene,
+      ...(this.maxInFlight === 2 ? { maximumInFlight: 2 } : {}),
       ...(args.prepareTransitions ? { prepareTransitions: true } : {}),
       ...(args.exportEnhancer ? { exportEnhancer: args.exportEnhancer } : {}),
       readAsset: args.readAsset,
@@ -198,25 +222,70 @@ class PresentationMain {
 
   private graph = () => {
     if (!this.scene) throw new Error('Main presentation is not ready');
-    const front = this.fronts.values().next().value;
-    const retired = front?.outputKind === 'gpu-surface' && front.isRetiredProvider();
+    let front: RenderOutput | undefined;
+    let previousProviderBytes: number | undefined;
+    for (const candidate of this.fronts) {
+      if (!front) front = candidate;
+      if (candidate.outputKind === 'gpu-surface' && candidate.isRetiredProvider()) {
+        front = candidate;
+        previousProviderBytes = candidate.retainedProviderBytes();
+        break;
+      }
+    }
+    let totalSourceBytes = 0;
+    let hasSourceBytes = false;
+    let totalCameraBytes = 0;
+    let hasCameraBytes = false;
+    let transitionBytes: readonly [number, number] | null = null;
+    let directGpu = false;
+    let resultTime = 0;
+    let sourceTime = 0;
+    for (const job of this.activeJobs) {
+      if (job.sourceBytes !== null) {
+        totalSourceBytes += job.sourceBytes;
+        hasSourceBytes = true;
+      }
+      if (job.cameraBytes !== null) {
+        totalCameraBytes += job.cameraBytes;
+        hasCameraBytes = true;
+      }
+      if (job.transitionBytes) transitionBytes = job.transitionBytes;
+      if (job.directGpuOutput) directGpu = true;
+      resultTime = job.resultTime;
+      sourceTime = job.sourceTime;
+    }
+    if (this.capturingJob) {
+      if (this.capturingJob.sourceBytes !== null) {
+        totalSourceBytes += this.capturingJob.sourceBytes;
+        hasSourceBytes = true;
+      }
+      if (this.capturingJob.cameraBytes !== null) {
+        totalCameraBytes += this.capturingJob.cameraBytes;
+        hasCameraBytes = true;
+      }
+      if (this.capturingJob.transitionBytes) transitionBytes = this.capturingJob.transitionBytes;
+      if (this.capturingJob.directGpuOutput) directGpu = true;
+      resultTime = this.capturingJob.resultTime;
+      sourceTime = this.capturingJob.sourceTime;
+    }
     return resolvePreviewRenderAllocation({
       scene: this.scene,
       dimensions: this.args.dimensions,
-      resultTime: this.resultTime,
-      sourceTime: this.sourceTime,
-      sourceAllocationBytes: this.sourceBytes,
+      resultTime,
+      sourceTime,
+      sourceAllocationBytes: hasSourceBytes ? totalSourceBytes : null,
       sourceBacking: this.scene.source,
-      camera: { retainedBytes: null, activeBytes: this.cameraBytes },
-      transitionBytes: this.transitionBytes,
+      camera: { retainedBytes: null, activeBytes: hasCameraBytes ? totalCameraBytes : null },
+      transitionBytes: transitionBytes ?? this.retainedTransitionBytes,
       previousFront: front ? { width: front.canvas.width, height: front.canvas.height } : null,
-      ...((this.liveOutput || this.directGpuOutput) &&
+      ...(this.maxInFlight === 2 ? { maximumInFlight: 2 } : {}),
+      ...((this.liveOutput || directGpu) &&
       this.args.renderer === 'gpu' &&
       !this.args.exportEnhancer
         ? { outputKind: 'gpu-surface' }
         : {}),
       ...(front?.outputKind ? { previousFrontKind: front.outputKind } : {}),
-      ...(retired ? { previousProviderBytes: front.retainedProviderBytes() } : {}),
+      ...(previousProviderBytes !== undefined ? { previousProviderBytes } : {}),
       assets: this.assets,
     });
   };
@@ -351,7 +420,9 @@ class PresentationMain {
     }
   }
 
-  private applyHistory(history: Awaited<ReturnType<ReviewRecordingRenderSource['read']>>) {
+  private resolveHistoryScene(
+    history: Awaited<ReturnType<ReviewRecordingRenderSource['read']>>
+  ): Scene {
     const scene = this.scene!;
     const { zoomRegions, recordedCursor } = history.effective;
     if (
@@ -360,14 +431,18 @@ class PresentationMain {
       scene.keys === history.keyCues &&
       scene.clicks === history.clickCues
     )
-      return;
-    this.scene = {
+      return scene;
+    return {
       ...scene,
       zoomRegions,
       recordedCursor,
       keys: history.keyCues,
       clicks: history.clickCues,
     };
+  }
+
+  private applyHistory(history: Awaited<ReturnType<ReviewRecordingRenderSource['read']>>) {
+    this.scene = this.resolveHistoryScene(history);
   }
 
   private *plannedSourceTimes() {
@@ -616,6 +691,91 @@ class PresentationMain {
     return lease;
   }
 
+  private notifyStateChange() {
+    for (const wake of [...this.stateWaiters]) wake();
+  }
+
+  private hasActiveSceneMismatch(scene: Scene): boolean {
+    for (const job of this.activeJobs) {
+      if (job.scene !== scene) return true;
+    }
+    return false;
+  }
+
+  private waitForCondition(predicate: () => boolean, signal: AbortSignal): Promise<void> {
+    if (predicate()) return Promise.resolve();
+    if (this.disposed) return Promise.reject(new Error('Main presentation frame is unavailable'));
+    signal.throwIfAborted();
+    return new Promise<void>((resolve, reject) => {
+      const cleanup = () => {
+        this.stateWaiters.delete(check);
+        signal.removeEventListener('abort', onAbort);
+      };
+      const onAbort = () => {
+        cleanup();
+        reject(signal.reason);
+      };
+      const check = () => {
+        if (this.disposed) {
+          cleanup();
+          reject(new Error('Main presentation frame is unavailable'));
+          return;
+        }
+        if (signal.aborted) {
+          onAbort();
+          return;
+        }
+        if (predicate()) {
+          cleanup();
+          resolve();
+        }
+      };
+      this.stateWaiters.add(check);
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+
+  private acquireCaptureGate(signal: AbortSignal): Promise<void> {
+    if (!this.capturing && this.captureQueue.length === 0) {
+      this.capturing = true;
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve, reject) => {
+      const cleanup = () => {
+        const index = this.captureQueue.indexOf(grant);
+        if (index !== -1) this.captureQueue.splice(index, 1);
+        signal.removeEventListener('abort', onAbort);
+      };
+      const onAbort = () => {
+        cleanup();
+        reject(signal.reason);
+      };
+      const grant = () => {
+        signal.removeEventListener('abort', onAbort);
+        if (this.disposed) {
+          reject(new Error('Main presentation frame is unavailable'));
+          this.grantNextCapture();
+          return;
+        }
+        if (signal.aborted) {
+          reject(signal.reason);
+          this.grantNextCapture();
+          return;
+        }
+        this.capturing = true;
+        resolve();
+      };
+      this.captureQueue.push(grant);
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+
+  private grantNextCapture() {
+    if (this.capturing) return;
+    const next = this.captureQueue.shift();
+    if (next) next();
+  }
+
   private async renderFrame<Output extends RenderOutput>(
     mapped: ReturnType<PresentationMain['mapTime']>,
     generation: number,
@@ -625,23 +785,21 @@ class PresentationMain {
     requestSignal?: AbortSignal,
     directGpuOutput = false
   ) {
-    if (this.disposed || this.busy || this.fronts.size >= this.maxFronts())
-      throw new Error('Main presentation frame is unavailable');
-    this.busy = true;
-    this.directGpuOutput = directGpuOutput;
-    this.sourceTime = mapped.sourceTime;
-    this.resultTime = mapped.resultTime;
     const signal = requestSignal
       ? AbortSignal.any([this.controller.signal, requestSignal])
       : this.controller.signal;
+    const jobId = ++this.nextJobId;
+    const sourceTime = mapped.sourceTime;
+    const resultTime = mapped.resultTime;
     const leases: { release(): void }[] = [];
     const retainTransition =
       this.args.transitionFrameRetention === 'transition' ||
       (this.args.transitionFrameRetention !== 'frame' && !!this.args.advisorySourceUrl);
     const blend = reviewCutTransitionAt(mapped.localTime, this.transitions);
-    if (this.transitionPlan !== (blend?.plan ?? null)) this.releaseTransition();
     const awaitAnnotationRetirement =
       !this.args.advisorySourceUrl && Boolean(this.args.preparedScene && !this.args.exportEnhancer);
+    let holdsCaptureGate = false;
+    let activeJob: ActiveRenderJob | undefined;
     let camera: Awaited<ReturnType<Camera['readFrame']>> = null;
     let primaryCapture: PrimaryCapture | undefined;
     let annotationInputs: Frame['annotationInputs'];
@@ -662,8 +820,90 @@ class PresentationMain {
       outputReleased = true;
       unpublishedOutput.release();
     };
+    const releaseCaptureGate = () => {
+      if (!holdsCaptureGate) return;
+      holdsCaptureGate = false;
+      if (this.capturingJob?.id === jobId) this.capturingJob = null;
+      this.capturing = false;
+      this.grantNextCapture();
+      if (this.disposed && this.canRetire()) this.retire();
+    };
     try {
+      if (this.maxInFlight === 2) {
+        if (this.disposed) throw new Error('Main presentation frame is unavailable');
+        signal.throwIfAborted();
+        await this.acquireCaptureGate(signal);
+        holdsCaptureGate = true;
+        if (this.disposed) throw new Error('Main presentation frame is unavailable');
+        signal.throwIfAborted();
+        await this.waitForCondition(
+          () =>
+            this.activeJobs.size < this.maxInFlight && this.activeJobs.size + this.fronts.size < 3,
+          signal
+        );
+      } else {
+        if (
+          this.disposed ||
+          this.capturing ||
+          this.activeJobs.size > 0 ||
+          this.fronts.size >= this.maxFronts()
+        )
+          throw new Error('Main presentation frame is unavailable');
+        this.capturing = true;
+        holdsCaptureGate = true;
+      }
       signal.throwIfAborted();
+      const initialCaptureJob: ActiveRenderJob = {
+        id: jobId,
+        scene: this.scene!,
+        sourceTime,
+        resultTime,
+        sourceBytes: null,
+        cameraBytes: null,
+        transitionBytes: null,
+        directGpuOutput,
+        parallelEligible: false,
+      };
+      this.capturingJob = initialCaptureJob;
+      const fps = this.args.fps ?? this.args.index.frameRate ?? 30;
+      let historyPrepared = false;
+      let nextScene = this.scene!;
+      let sceneChanged = false;
+      if (this.args.recordingHistory) {
+        const history = await this.args.recordingHistory.read(
+          sourceTime,
+          resultTime,
+          { ...this.args.dimensions.backing, frameDuration: 1 / fps },
+          signal
+        );
+        nextScene = this.resolveHistoryScene(history);
+        sceneChanged = nextScene !== this.scene!;
+        historyPrepared = true;
+      }
+      const styleTransition = Boolean(
+        resolveReviewPreviewStyleTransitionAtTime(nextScene, resultTime)
+      );
+      const hasActiveDifferentScene = this.hasActiveSceneMismatch(nextScene);
+      const preBarrier =
+        this.maxInFlight === 1 ||
+        !directGpuOutput ||
+        sceneChanged ||
+        hasActiveDifferentScene ||
+        Boolean(blend) ||
+        styleTransition ||
+        Boolean(this.camera) ||
+        Boolean(nextScene.webcam?.enabled);
+      if (preBarrier && this.activeJobs.size > 0) {
+        await this.waitForCondition(() => this.activeJobs.size === 0, signal);
+        signal.throwIfAborted();
+      }
+      if (sceneChanged) this.scene = nextScene;
+      const jobScene = this.scene!;
+      this.capturingJob = {
+        ...initialCaptureJob,
+        scene: jobScene,
+      };
+      if (this.transitionPlan !== (blend?.plan ?? null)) this.releaseTransition();
       if (blend && !this.transitionFrames) {
         this.transitionFrames = createReviewTransitionFrames(
           this.transitionSink!,
@@ -672,26 +912,17 @@ class PresentationMain {
         );
         this.transitionPlan = blend.plan;
       }
-      const fps = this.args.fps ?? this.args.index.frameRate ?? 30;
-      let historyPrepared = false;
-      if (this.args.recordingHistory) {
-        const history = await this.args.recordingHistory.read(
-          this.sourceTime,
-          this.resultTime,
-          { ...this.args.dimensions.backing, frameDuration: 1 / fps },
-          signal
-        );
-        this.applyHistory(history);
-        historyPrepared = true;
-      }
-      prepared = await this.renderer.prepare(
-        this.scene!,
-        this.args.dimensions,
-        signal,
-        this.scene!
-      );
+      prepared = await this.renderer.prepare(jobScene, this.args.dimensions, signal, jobScene);
       signal.throwIfAborted();
       this.assets = prepared.allocationAssets;
+      const parallelEligible =
+        this.maxInFlight === 2 &&
+        !preBarrier &&
+        this.renderer.maximumInFlight(jobScene, resultTime) === 2;
+      if (!parallelEligible && this.activeJobs.size > 0) {
+        await this.waitForCondition(() => this.activeJobs.size === 0, signal);
+        signal.throwIfAborted();
+      }
       const readPrimary = async (): Promise<PrimaryCapture> => {
         const lease = this.args.advisorySourceUrl
           ? await this.readAdvisorySource(mapped, signal)
@@ -720,8 +951,8 @@ class PresentationMain {
         const inputs = this.renderer.prepareFrameInputs(
           prepared!,
           {
-            resultTime: this.resultTime,
-            firstUse: this.resultTime,
+            resultTime,
+            firstUse: resultTime,
             fps,
             ...(transition ? { transition } : {}),
           },
@@ -734,8 +965,8 @@ class PresentationMain {
       if (this.args.advisorySourceUrl) {
         const webcam = this.args.effective.webcam;
         const inputs = planReviewPreviewFrameInputs(
-          this.sourceTime,
-          this.resultTime,
+          sourceTime,
+          resultTime,
           webcam ? { settings: webcam, duration: this.camera?.duration } : undefined,
           blend ?? null
         );
@@ -745,12 +976,7 @@ class PresentationMain {
           readPrimary(),
           readEndpoints(),
           inputs.camera?.kind === 'sample'
-            ? this.camera?.readFrame(
-                this.sourceTime,
-                this.resultTime,
-                undefined,
-                inputs.camera.sample
-              )
+            ? this.camera?.readFrame(sourceTime, resultTime, undefined, inputs.camera.sample)
             : null,
         ]);
         if (primary.status === 'fulfilled') primaryCapture = primary.value;
@@ -774,8 +1000,8 @@ class PresentationMain {
           readEndpoints(),
           this.camera
             ? this.camera.readFrame(
-                this.sourceTime,
-                this.resultTime,
+                sourceTime,
+                resultTime,
                 useCameraSchedule ? plannedTick : undefined
               )
             : null,
@@ -799,8 +1025,8 @@ class PresentationMain {
         endpoints = await readEndpoints();
         camera =
           (await this.camera?.readFrame(
-            this.sourceTime,
-            this.resultTime,
+            sourceTime,
+            resultTime,
             useCameraSchedule ? plannedTick : undefined
           )) ?? null;
       }
@@ -815,29 +1041,46 @@ class PresentationMain {
           : primarySample!.toVideoFrame();
         if (cameraSample?.toVideoFrame) cameraRaw = cameraSample.toVideoFrame();
       }
-      this.sourceBytes = primaryBinding
+      const sourceBytes = primaryBinding
         ? (raw?.allocationSize() ??
           primaryBinding.source.sourceWidth * primaryBinding.source.sourceHeight * 4)
         : primarySample!.allocationSize();
-      this.cameraBytes = cameraSample?.allocationBytes() ?? null;
-      this.transitionBytes = endpoints
+      const cameraBytes = cameraSample?.allocationBytes() ?? null;
+      const transitionBytes: readonly [number, number] | null = endpoints
         ? [endpoints.left.allocationSize!(), endpoints.right.allocationSize!()]
         : null;
+      activeJob = {
+        id: jobId,
+        scene: jobScene,
+        sourceTime,
+        resultTime,
+        sourceBytes,
+        cameraBytes,
+        transitionBytes,
+        directGpuOutput,
+        parallelEligible,
+      };
+      this.capturingJob = null;
+      this.activeJobs.add(activeJob);
       const orientation = primaryBinding
         ? primaryBinding.source.orientation
         : primarySample && { rotation: primarySample.rotation, flip: primarySample.flip };
+      const omitRecordingHistory =
+        this.maxInFlight === 2 && historyPrepared && !blend && !styleTransition;
       const frame: Frame = {
         ...(this.args.exportEnhancer ? { exportEnhancer: this.args.exportEnhancer } : {}),
-        ...(this.args.recordingHistory ? { recordingHistory: this.args.recordingHistory } : {}),
+        ...(this.args.recordingHistory && !omitRecordingHistory
+          ? { recordingHistory: this.args.recordingHistory }
+          : {}),
         ...(historyPrepared ? { recordingHistoryPrepared: true as const } : {}),
         generation,
         fps,
         ...(annotationInputs ? { annotationInputs } : {}),
-        sourceTime: this.sourceTime,
-        resultTime: this.resultTime,
+        sourceTime,
+        resultTime,
         source: {
           timestamp: primaryBinding?.timestamp ?? primarySample!.timestamp,
-          backing: this.scene!.source,
+          backing: jobScene.source,
           draw: primaryBinding
             ? primaryBinding.source.draw.bind(primaryBinding.source)
             : primarySample!.draw.bind(primarySample),
@@ -873,13 +1116,15 @@ class PresentationMain {
           : {}),
       };
       this.renderer.admit(prepared, frame);
-      leases.push(this.resources.bytes('main-source', this.sourceBytes));
-      if (this.cameraBytes !== null)
-        leases.push(this.resources.bytes('main-camera', this.cameraBytes));
-      if (this.transitionBytes && this.transitionReservations.length === 0)
+      leases.push(this.resources.bytes('main-source', sourceBytes));
+      if (cameraBytes !== null) leases.push(this.resources.bytes('main-camera', cameraBytes));
+      if (transitionBytes && this.transitionReservations.length === 0) {
+        this.retainedTransitionBytes = transitionBytes;
         this.transitionReservations.push(
-          this.resources.bytes('main-transition', this.transitionBytes[0] + this.transitionBytes[1])
+          this.resources.bytes('main-transition', transitionBytes[0] + transitionBytes[1])
         );
+      }
+      if (parallelEligible) releaseCaptureGate();
       const output = await draw(prepared, frame, signal);
       unpublishedOutput = output;
       if (signal.aborted) {
@@ -902,17 +1147,20 @@ class PresentationMain {
           if (released) return;
           released = true;
           output.release();
-          if (this.fronts.delete(output) && this.disposed && this.canRetire()) this.retire();
+          const deleted = this.fronts.delete(output);
+          if (deleted) this.notifyStateChange();
+          if (deleted && this.disposed && this.canRetire()) this.retire();
         },
       };
     } catch (error) {
       hasPrimaryError = true;
       releaseUnpublishedOutput();
       if (
-        !retainTransition ||
-        !requestSignal?.aborted ||
-        this.controller.signal.aborted ||
-        this.transitionReservations.length === 0
+        !activeJob?.parallelEligible &&
+        (!retainTransition ||
+          !requestSignal?.aborted ||
+          this.controller.signal.aborted ||
+          this.transitionReservations.length === 0)
       )
         this.releaseTransition();
       throw error;
@@ -933,14 +1181,14 @@ class PresentationMain {
         } else {
           void releaseAnnotationInputs();
         }
-        if (!retainTransition) this.releaseTransition();
+        if (!retainTransition && !activeJob?.parallelEligible) this.releaseTransition();
         camera?.release();
       } finally {
         for (const lease of leases) lease.release();
         prepared?.release();
-        this.sourceBytes = this.cameraBytes = null;
-        this.directGpuOutput = false;
-        this.busy = false;
+        if (activeJob) this.activeJobs.delete(activeJob);
+        releaseCaptureGate();
+        this.notifyStateChange();
         if (this.disposed && this.canRetire()) this.retire();
         if (!hasPrimaryError) signal.throwIfAborted();
       }
@@ -952,6 +1200,7 @@ class PresentationMain {
     this.disposed = true;
     this.args.signal.removeEventListener('abort', this.dispose);
     this.controller.abort();
+    this.notifyStateChange();
     if (this.canRetire()) this.retire();
   };
 
@@ -966,7 +1215,10 @@ class PresentationMain {
 
   private canRetire() {
     return (
-      !this.busy && (this.maxFronts() === 1 || this.fronts.size === 0) && !this.hasActiveGpuFront()
+      !this.capturing &&
+      this.activeJobs.size === 0 &&
+      (this.maxFronts() === 1 || this.fronts.size === 0) &&
+      !this.hasActiveGpuFront()
     );
   }
 
@@ -974,7 +1226,7 @@ class PresentationMain {
     this.transitionFrames?.dispose();
     this.transitionFrames = null;
     this.transitionPlan = null;
-    this.transitionBytes = null;
+    this.retainedTransitionBytes = null;
     for (const lease of this.transitionReservations) lease.release();
     this.transitionReservations = [];
   }

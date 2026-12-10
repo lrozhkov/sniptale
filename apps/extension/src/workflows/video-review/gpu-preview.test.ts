@@ -6,7 +6,11 @@ import { REVIEW_CLICK_DEFAULT } from '../../features/video/review/advanced/click
 import * as sourceSampling from './export-source-sampling';
 import { planReviewExportSource } from './export-source-plan';
 import { afterEach, expect, it, vi } from 'vitest';
-import { createReviewGpuPreview, reviewGpuPreviewConcurrency } from './gpu-preview';
+import {
+  createReviewGpuPreview,
+  reviewGpuPreviewConcurrency,
+  ReviewGpuPreviewOverlapError,
+} from './gpu-preview';
 import type { createReviewBackgroundPainter } from './scene-background';
 import {
   reviewPresentedGeometry,
@@ -7793,6 +7797,196 @@ it('does not dispatch detached GPU program warm-up for the managed scene owner',
     expect(warmRasterEffectsPipeline).not.toHaveBeenCalled();
   } finally {
     owner.dispose();
+    f.owner.dispose();
+  }
+});
+
+it('evaluates per-frame annotation concurrency at exact half-open interval boundaries', () => {
+  const segments = buildReviewTimeMap(15, []);
+  const annotatedScene: PreviewScene = {
+    ...scene,
+    annotationEffects: {
+      lane: {
+        enabled: true,
+        instances: [
+          {
+            id: 'future-effect',
+            snapshotId: 'effect:future',
+            enabled: true,
+            start: 10,
+            end: 12,
+            visualAnchor: anchorReviewVisualSource({ start: 10, end: 12 }),
+            attachment: 'viewport',
+            transform: { x: 0.2, y: 0.3, width: 0.3, height: 0.2, rotation: 0 },
+            controls: {},
+            order: 0,
+          },
+        ],
+      },
+      snapshots: [],
+      segments,
+    },
+  };
+  expect(reviewGpuPreviewConcurrency(annotatedScene, 1)).toBe(1);
+  expect(reviewGpuPreviewConcurrency(annotatedScene, 1, false, Number.NaN)).toBe(1);
+  expect(reviewGpuPreviewConcurrency(annotatedScene, 1, false, Number.POSITIVE_INFINITY)).toBe(1);
+  expect(reviewGpuPreviewConcurrency(annotatedScene, 1, false, 3)).toBe(2);
+  expect(reviewGpuPreviewConcurrency(annotatedScene, 1, false, 10)).toBe(1);
+  expect(reviewGpuPreviewConcurrency(annotatedScene, 1, false, 11.5)).toBe(1);
+  expect(reviewGpuPreviewConcurrency(annotatedScene, 1, false, 12)).toBe(2);
+});
+
+it('overlaps inactive-annotation frames without serial work and refuses active or transition overlap', async () => {
+  const f = directFixture(2, true);
+  Object.assign(f.backend, { preparePipelines: vi.fn(async () => {}) });
+  const segments = buildReviewTimeMap(15, []);
+  const style = createQuickEditSourceStyle({
+    id: 'style-blend',
+    placement: { start: 5, end: 8, visualAnchor: anchorReviewVisualSource({ start: 5, end: 8 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'solid',
+        color: '#223344ff',
+        layout: { padding: 12, cornerRadius: 8 },
+      },
+    },
+    enter: { type: 'dissolve', duration: 1 },
+  })!;
+  const annotatedScene: PreviewScene = {
+    ...scene,
+    sourceStyles: projectQuickEditSourceStyles([style], segments),
+    annotationEffects: {
+      lane: {
+        enabled: true,
+        instances: [
+          {
+            id: 'future-effect',
+            snapshotId: 'effect:future',
+            enabled: true,
+            start: 10,
+            end: 12,
+            visualAnchor: anchorReviewVisualSource({ start: 10, end: 12 }),
+            attachment: 'viewport',
+            transform: { x: 0.2, y: 0.3, width: 0.3, height: 0.2, rotation: 0 },
+            controls: {},
+            order: 0,
+          },
+        ],
+      },
+      snapshots: [],
+      segments,
+    },
+  };
+  const borrowed = borrowedAnnotations('viewport');
+  const describe = vi.fn(borrowed.annotations.describe);
+  const prepareGpu = vi.fn(borrowed.annotations.prepareGpu);
+  const warmUpcomingGpu = vi.fn();
+  const serialAnnotations = {
+    ...borrowed.annotations,
+    maximumInFlight: 1 as const,
+    describe,
+    prepareGpu,
+    warmUpcomingGpu,
+    borrowReadyCutGpu: vi.fn(),
+    cancelWarm: vi.fn(),
+    dispose: vi.fn(),
+  };
+
+  let inFlight = 0;
+  let peak = 0;
+  const gate0 = deferred<void>();
+  const gate1 = deferred<void>();
+  const entered0 = deferred<void>();
+  const entered1 = deferred<void>();
+  let callIndex = 0;
+  f.present.mockImplementation(async () => {
+    const index = callIndex++;
+    inFlight += 1;
+    peak = Math.max(peak, inFlight);
+    try {
+      if (index === 0) {
+        entered0.resolve();
+        await gate0.promise;
+      } else if (index === 1) {
+        entered1.resolve();
+        await gate1.promise;
+      }
+    } finally {
+      inFlight -= 1;
+    }
+  });
+
+  const renderAt = (
+    resultTime: number,
+    options: {
+      transition?: Parameters<typeof f.owner.renderPresentation>[0]['transition'];
+      parallel?: boolean;
+    } = {}
+  ) =>
+    f.owner.renderPresentation({
+      ...f.input,
+      scene: annotatedScene,
+      geometry: reviewPresentedGeometry(annotatedScene, dimensions, resultTime),
+      sourceTime: resultTime,
+      annotations: serialAnnotations,
+      ...(options.parallel === false ? {} : { execution: 'parallel' as const }),
+      ...(options.transition ? { transition: options.transition } : {}),
+    });
+
+  try {
+    const first = renderAt(3.0);
+    await entered0.promise;
+    const second = renderAt(3.033);
+    await entered1.promise;
+    expect(peak).toBe(2);
+    expect(describe).not.toHaveBeenCalled();
+    expect(prepareGpu).not.toHaveBeenCalled();
+
+    gate0.resolve();
+    gate1.resolve();
+    const [out0, out1] = await Promise.all([first, second]);
+    if (!out0 || !out1) throw new Error('Expected both ordinary frames to present');
+    expect(warmUpcomingGpu).toHaveBeenCalled();
+    out0.release();
+    out1.release();
+    expect(f.releaseOutput).toHaveBeenCalledTimes(2);
+
+    // While an ordinary frame is in flight, overlapping an active-annotation frame, a cut
+    // transition, or a style-blend frame must be refused.
+    const holdGate = deferred<void>();
+    const holdEntered = deferred<void>();
+    f.present.mockImplementationOnce(async () => {
+      holdEntered.resolve();
+      await holdGate.promise;
+    });
+    const held = renderAt(3.0);
+    await holdEntered.promise;
+    const cutInput = await dissolveInput({ ...f, input: f.bitmapInput }, 'dissolve');
+    try {
+      await expect(renderAt(10.0)).rejects.toBeInstanceOf(ReviewGpuPreviewOverlapError);
+      await expect(renderAt(5.5)).rejects.toBeInstanceOf(ReviewGpuPreviewOverlapError);
+      await expect(renderAt(1.8, { transition: cutInput.transition })).rejects.toBeInstanceOf(
+        ReviewGpuPreviewOverlapError
+      );
+    } finally {
+      holdGate.resolve();
+    }
+    const heldOut = await held;
+    if (!heldOut) throw new Error('Expected held ordinary frame to complete');
+    heldOut.release();
+
+    // Exclusive active-annotation frame renders the annotation batch normally.
+    f.present.mockResolvedValueOnce(undefined);
+    const activeOut = await renderAt(10.0, { parallel: false });
+    if (!activeOut) throw new Error('Expected exclusive active-annotation frame to present');
+    expect(prepareGpu).toHaveBeenCalledOnce();
+    activeOut.release();
+    expect(borrowed.bitmaps).toHaveLength(1);
+    expect(borrowed.bitmaps[0]!.close).toHaveBeenCalledOnce();
+  } finally {
+    gate0.resolve();
+    gate1.resolve();
     f.owner.dispose();
   }
 });

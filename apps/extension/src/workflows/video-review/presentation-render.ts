@@ -38,6 +38,7 @@ export interface ReviewPresentationRendererInput {
   renderer?: import('../../features/video/preview/preferences').VideoPreviewRenderer;
   allowDirectGpuOutput?: boolean;
   maximumLeasedFrames?: 1 | 2;
+  maximumInFlight?: 1 | 2;
   settings: QuickEditPresentationSettings;
   main: ReviewPresentationMainInput;
 }
@@ -132,12 +133,14 @@ class PresentationRenderer {
   private readonly media: Partial<Record<'intro' | 'outro', Media>> = {};
   private watermark: Watermark | null = null;
   private readonly maxFronts: 1 | 2;
+  private readonly maxInFlight: 1 | 2;
   private readonly fronts = new Set<PresentationFrameLease>();
   private readonly joinEndpoints;
   private disposed = false;
   private retired = false;
-  private busy = false;
-  private activeRequestSignal: AbortSignal | undefined;
+  private exclusiveBusy = false;
+  private activeMainDirectGpu = 0;
+  private readonly admissionQueue: Array<() => boolean> = [];
   private readonly gpu;
   private glJoin: ReturnType<typeof createGlTransitionCanvas> | undefined;
 
@@ -146,6 +149,13 @@ class PresentationRenderer {
     private readonly plan: PresentationSequencePlan
   ) {
     this.maxFronts = args.maximumLeasedFrames ?? 1;
+    this.maxInFlight =
+      args.maximumInFlight === 2 &&
+      Boolean(args.allowDirectGpuOutput) &&
+      (args.renderer ?? 'gpu') === 'gpu' &&
+      !args.main.exportEnhancer
+        ? 2
+        : 1;
     this.gpu = (args.renderer ?? 'gpu') === 'gpu' ? createPresentationGpu() : null;
     const { backing } = args.main.dimensions;
     const extraFronts = this.maxFronts - 1;
@@ -179,11 +189,84 @@ class PresentationRenderer {
     args.main.signal.addEventListener('abort', this.dispose, { once: true });
   }
 
-  private assertLive(requestSignal = this.activeRequestSignal) {
+  private assertLive(requestSignal?: AbortSignal) {
     this.args.main.signal.throwIfAborted();
     requestSignal?.throwIfAborted();
     this.controller.signal.throwIfAborted();
     if (this.disposed) throw new Error('Presentation renderer disposed');
+  }
+
+  private canEnterRender(parallelDirectGpu: boolean): boolean {
+    if (parallelDirectGpu) {
+      return (
+        !this.exclusiveBusy &&
+        this.activeMainDirectGpu < this.maxInFlight &&
+        this.activeMainDirectGpu + this.fronts.size < 3
+      );
+    }
+    return !this.exclusiveBusy && this.activeMainDirectGpu === 0 && this.fronts.size < 3;
+  }
+
+  private notifyAdmission() {
+    while (this.admissionQueue.length > 0) {
+      const head = this.admissionQueue[0]!;
+      if (!head()) break;
+    }
+  }
+
+  private admitParallelRender(
+    parallelDirectGpu: boolean,
+    requestSignal?: AbortSignal
+  ): Promise<void> {
+    if (this.admissionQueue.length === 0 && this.canEnterRender(parallelDirectGpu)) {
+      if (parallelDirectGpu) this.activeMainDirectGpu += 1;
+      else this.exclusiveBusy = true;
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const cleanup = () => {
+        const index = this.admissionQueue.indexOf(tryGrant);
+        if (index !== -1) this.admissionQueue.splice(index, 1);
+        requestSignal?.removeEventListener('abort', onAbort);
+      };
+      const fail = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        try {
+          this.assertLive(requestSignal);
+          reject(new Error('Presentation renderer disposed'));
+        } catch (error) {
+          reject(error);
+        }
+      };
+      const onAbort = () => {
+        fail();
+        this.notifyAdmission();
+      };
+      const tryGrant = (): boolean => {
+        if (settled) return true;
+        if (
+          this.disposed ||
+          this.controller.signal.aborted ||
+          this.args.main.signal.aborted ||
+          requestSignal?.aborted
+        ) {
+          fail();
+          return true;
+        }
+        if (!this.canEnterRender(parallelDirectGpu)) return false;
+        settled = true;
+        cleanup();
+        if (parallelDirectGpu) this.activeMainDirectGpu += 1;
+        else this.exclusiveBusy = true;
+        resolve();
+        return true;
+      };
+      this.admissionQueue.push(tryGrant);
+      requestSignal?.addEventListener('abort', onAbort, { once: true });
+    });
   }
 
   private adopt<T extends { dispose(): void }>(value: T): T {
@@ -202,6 +285,7 @@ class PresentationRenderer {
       await createReviewPresentationMain({
         ...this.args.main,
         ...(this.maxFronts === 2 ? { maximumLeasedFrames: 2 } : {}),
+        ...(this.maxInFlight === 2 ? { maximumInFlight: 2 } : {}),
         skipCameraSchedule: ({ timestampUs }) => {
           const type = this.joinAt(timestampUs)?.join.type;
           return type === 'dissolve' || type === 'gl';
@@ -243,42 +327,54 @@ class PresentationRenderer {
     requestSignal?: AbortSignal
   ): Promise<PresentationFrameLease> {
     this.assertLive(requestSignal);
-    if (this.busy || this.fronts.size >= this.maxFronts)
-      throw new Error('Presentation frame is already leased');
+    if (this.maxInFlight === 1) {
+      if (this.exclusiveBusy || this.fronts.size >= this.maxFronts)
+        throw new Error('Presentation frame is already leased');
+    }
     assertCandidate(this.plan, candidate);
-    this.busy = true;
-    this.activeRequestSignal = requestSignal;
+    const selected = this.joinAt(candidate.timestampUs);
+    const join = selected?.join;
+    const colors = [
+      ...(selected && selected.join.type === 'fade-black'
+        ? [{ opacity: selected.blend.black, color: selected.join.color ?? '#000000' }]
+        : []),
+      {
+        opacity: presentationColorOpacity(this.plan, candidate.timestampUs),
+        color: presentationColor(this.plan, candidate.timestampUs),
+      },
+    ].filter((color) => color.opacity > 0);
+    const directGpu =
+      candidate.segment === 'main' &&
+      !selected &&
+      colors.length === 0 &&
+      !!this.args.allowDirectGpuOutput &&
+      (this.args.renderer ?? 'gpu') === 'gpu' &&
+      !this.args.main.exportEnhancer;
+    const parallelDirectGpu = this.maxInFlight === 2 && directGpu;
+
     const onRequestAbort = requestSignal ? () => this.dispose() : undefined;
     if (requestSignal && onRequestAbort)
       requestSignal.addEventListener('abort', onRequestAbort, { once: true });
+
+    let admitted = false;
     let output: PresentationFrameLease | undefined;
     try {
-      const selected = this.joinAt(candidate.timestampUs);
-      const join = selected?.join;
-      if (join?.type !== 'dissolve' && join?.type !== 'gl') this.joinEndpoints.clear();
-      const colors = [
-        ...(selected && selected.join.type === 'fade-black'
-          ? [{ opacity: selected.blend.black, color: selected.join.color ?? '#000000' }]
-          : []),
-        {
-          opacity: presentationColorOpacity(this.plan, candidate.timestampUs),
-          color: presentationColor(this.plan, candidate.timestampUs),
-        },
-      ].filter((color) => color.opacity > 0);
-      if (selected?.join.type === 'gl')
-        output = await this.gl(selected.join, selected.blend.incoming);
-      else if (selected?.join.type === 'dissolve')
-        output = await this.dissolve(selected.join, selected.blend.incoming);
-      else {
-        const directGpu =
-          candidate.segment === 'main' &&
-          colors.length === 0 &&
-          !!this.args.allowDirectGpuOutput &&
-          (this.args.renderer ?? 'gpu') === 'gpu' &&
-          !this.args.main.exportEnhancer;
-        output = await this.renderContent(candidate, undefined, directGpu);
+      if (this.maxInFlight === 2) {
+        await this.admitParallelRender(parallelDirectGpu, requestSignal);
+      } else {
+        this.exclusiveBusy = true;
       }
-      this.assertLive();
+      admitted = true;
+      this.assertLive(requestSignal);
+      if (join?.type !== 'dissolve' && join?.type !== 'gl') this.joinEndpoints.clear();
+      if (selected?.join.type === 'gl')
+        output = await this.gl(selected.join, selected.blend.incoming, requestSignal);
+      else if (selected?.join.type === 'dissolve')
+        output = await this.dissolve(selected.join, selected.blend.incoming, requestSignal);
+      else {
+        output = await this.renderContent(candidate, undefined, directGpu, requestSignal);
+      }
+      this.assertLive(requestSignal);
       if (colors.length) {
         const content = output;
         if (!content.context)
@@ -295,7 +391,7 @@ class PresentationRenderer {
             release() {},
           }),
         });
-        this.assertLive();
+        this.assertLive(requestSignal);
         if (!rendered)
           for (const color of colors) this.drawColor(content.context, color.opacity, color.color);
       }
@@ -306,6 +402,7 @@ class PresentationRenderer {
         released = true;
         held.release();
         this.fronts.delete(lease);
+        this.notifyAdmission();
         if (this.disposed && this.canRetire()) this.retire();
       };
       const lease: PresentationFrameLease =
@@ -325,13 +422,23 @@ class PresentationRenderer {
       return lease;
     } catch (error) {
       output?.release();
-      this.dispose();
+      if (
+        !parallelDirectGpu ||
+        this.activeMainDirectGpu <= 1 ||
+        this.args.main.signal.aborted ||
+        requestSignal?.aborted
+      ) {
+        this.dispose();
+      }
       throw error;
     } finally {
       if (requestSignal && onRequestAbort)
         requestSignal.removeEventListener('abort', onRequestAbort);
-      this.activeRequestSignal = undefined;
-      this.busy = false;
+      if (admitted) {
+        if (parallelDirectGpu) this.activeMainDirectGpu -= 1;
+        else this.exclusiveBusy = false;
+        this.notifyAdmission();
+      }
       if (this.disposed && this.canRetire()) this.retire();
     }
   }
@@ -353,24 +460,27 @@ class PresentationRenderer {
   private renderContent(
     candidate: PresentationCandidate,
     cameraEndpoint: true,
-    directGpu?: false
+    directGpu?: false,
+    requestSignal?: AbortSignal
   ): Promise<RenderCanvasLease>;
   private renderContent(
     candidate: PresentationCandidate,
     cameraEndpoint?: true,
-    directGpu?: boolean
+    directGpu?: boolean,
+    requestSignal?: AbortSignal
   ): Promise<PresentationFrameLease>;
   private async renderContent(
     candidate: PresentationCandidate,
     cameraEndpoint?: true,
-    directGpu = false
+    directGpu = false,
+    requestSignal?: AbortSignal
   ): Promise<PresentationFrameLease> {
     if (candidate.segment === 'main') {
       const options = {
         heldMainLocalTime: this.holdTime,
         ...(cameraEndpoint ? { cameraEndpoint } : {}),
         ...(directGpu && !cameraEndpoint ? { output: 'gpu-surface' as const } : {}),
-        ...(this.activeRequestSignal ? { signal: this.activeRequestSignal } : {}),
+        ...(requestSignal ? { signal: requestSignal } : {}),
       };
       return this.main!.render(candidate, options);
     }
@@ -378,7 +488,7 @@ class PresentationRenderer {
     const frame = await this.media[candidate.segment]!.frame(candidate.mapping);
     let output: RenderCanvasLease | undefined;
     try {
-      this.assertLive();
+      this.assertLive(requestSignal);
       output = this.resources.canvas('presentation-bookend', this.args.main.dimensions.backing);
       const target = output;
       const slot = this.args.settings[candidate.segment];
@@ -417,7 +527,7 @@ class PresentationRenderer {
           }
         },
       });
-      this.assertLive();
+      this.assertLive(requestSignal);
       if (!rendered) {
         frame.draw(target.context);
         this.drawWatermark(target.context);
@@ -444,9 +554,10 @@ class PresentationRenderer {
 
   private async gl(
     join: Extract<PresentationJoin, { type: 'gl' }>,
-    progress: number
+    progress: number,
+    requestSignal?: AbortSignal
   ): Promise<RenderCanvasLease> {
-    this.assertLive();
+    this.assertLive(requestSignal);
     const size = this.args.main.dimensions.backing;
     const output = this.resources.canvas('presentation-join', size);
     const signal = this.controller.signal;
@@ -491,7 +602,7 @@ class PresentationRenderer {
           }
         }
       );
-      this.assertLive();
+      this.assertLive(requestSignal);
       return output;
     } catch (error) {
       output.release();
@@ -499,8 +610,12 @@ class PresentationRenderer {
     }
   }
 
-  private async dissolve(join: PresentationJoin, incoming: number): Promise<RenderCanvasLease> {
-    this.assertLive();
+  private async dissolve(
+    join: PresentationJoin,
+    incoming: number,
+    requestSignal?: AbortSignal
+  ): Promise<RenderCanvasLease> {
+    this.assertLive(requestSignal);
     const output = this.resources.canvas('presentation-join', this.args.main.dimensions.backing);
     try {
       await this.joinEndpoints.draw(
@@ -513,7 +628,7 @@ class PresentationRenderer {
         },
         this.controller.signal
       );
-      this.assertLive();
+      this.assertLive(requestSignal);
       return output;
     } catch (error) {
       output.release();
@@ -562,6 +677,7 @@ class PresentationRenderer {
     this.disposed = true;
     this.args.main.signal.removeEventListener('abort', this.dispose);
     this.controller.abort();
+    this.notifyAdmission();
     if (this.canRetire()) this.retire();
   };
 
@@ -572,7 +688,10 @@ class PresentationRenderer {
 
   private canRetire() {
     return (
-      !this.busy && (this.maxFronts === 1 || this.fronts.size === 0) && !this.hasActiveGpuFront()
+      !this.exclusiveBusy &&
+      this.activeMainDirectGpu === 0 &&
+      (this.maxFronts === 1 || this.fronts.size === 0) &&
+      !this.hasActiveGpuFront()
     );
   }
 
