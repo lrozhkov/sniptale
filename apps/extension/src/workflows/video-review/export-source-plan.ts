@@ -1,4 +1,5 @@
 import { getCanvasPointsBounds } from '@sniptale/runtime-contracts/canvas-interactions';
+import { rectCorners } from '../../features/video/composition/motion/math';
 import type {
   QuickEditAdvancedState,
   QuickEditCameraTransform,
@@ -30,6 +31,8 @@ import type {
   SourceSamplingRect,
 } from '../../features/video/composition/draw/media-source';
 import { hasMagnificationDemand } from '../../features/video/composition/export-enhancement/prepared-source';
+import { resolveReviewSpatialFilterLevels } from '../../features/video/composition/canvas/spatial-filter-levels';
+import { gpuPreviewFilterSupport } from '../../features/video/composition/canvas/gpu-preview-filter';
 import {
   samplingRasterSize,
   projectedDensityBound,
@@ -48,6 +51,8 @@ export interface ReviewExportSourceScene {
 }
 
 const IDENTITY: QuickEditHomography = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+const SPATIAL_EDGE_SUPPORT_PX = 2;
+type Point = { x: number; y: number };
 type Size = { width: number; height: number };
 type ReviewExportMagnification = 'none' | 'growth' | 'unknown';
 interface ReviewExportSourceExposure {
@@ -88,17 +93,132 @@ function intersection(a: SourceSamplingRect, b: SourceSamplingRect): SourceSampl
   return right > x && bottom > y ? { x, y, width: right - x, height: bottom - y } : null;
 }
 function bounds(rect: SourceSamplingRect, h: QuickEditHomography): SourceSamplingRect {
-  const points = [
-    { x: rect.x, y: rect.y },
-    { x: rect.x + rect.width, y: rect.y },
-    { x: rect.x, y: rect.y + rect.height },
-    { x: rect.x + rect.width, y: rect.y + rect.height },
-  ].map((p) => {
+  const points = rectCorners(rect).map((p) => {
     const value = projectQuickEditPoint(h, p);
     if (!value) throw new Error('Export source projection crosses the camera horizon.');
     return value;
   });
   return getCanvasPointsBounds(points);
+}
+function clipPolygonToRect(polygon: readonly Point[], rect: SourceSamplingRect): Point[] {
+  const minX = rect.x;
+  const maxX = rect.x + rect.width;
+  const minY = rect.y;
+  const maxY = rect.y + rect.height;
+  const clipEdge = (
+    points: readonly Point[],
+    inside: (point: Point) => boolean,
+    intersect: (a: Point, b: Point) => Point
+  ): Point[] => {
+    if (!points.length) return [];
+    const result: Point[] = [];
+    let prev = points[points.length - 1]!;
+    let prevInside = inside(prev);
+    for (const curr of points) {
+      const currInside = inside(curr);
+      if (currInside) {
+        if (!prevInside) result.push(intersect(prev, curr));
+        result.push(curr);
+      } else if (prevInside) {
+        result.push(intersect(prev, curr));
+      }
+      prev = curr;
+      prevInside = currInside;
+    }
+    return result;
+  };
+  let points = clipEdge(
+    polygon,
+    (p) => p.x >= minX,
+    (a, b) => ({ x: minX, y: a.y + ((b.y - a.y) * (minX - a.x)) / (b.x - a.x) })
+  );
+  points = clipEdge(
+    points,
+    (p) => p.x <= maxX,
+    (a, b) => ({ x: maxX, y: a.y + ((b.y - a.y) * (maxX - a.x)) / (b.x - a.x) })
+  );
+  points = clipEdge(
+    points,
+    (p) => p.y >= minY,
+    (a, b) => ({ x: a.x + ((b.x - a.x) * (minY - a.y)) / (b.y - a.y), y: minY })
+  );
+  return clipEdge(
+    points,
+    (p) => p.y <= maxY,
+    (a, b) => ({ x: a.x + ((b.x - a.x) * (maxY - a.y)) / (b.y - a.y), y: maxY })
+  );
+}
+function spatialPlaneSupport(
+  inverse: QuickEditHomography,
+  spatial: NonNullable<QuickEditCameraTransform['spatial']>,
+  output: Size,
+  planeDensity: number
+): number {
+  const input = {
+    inverse,
+    output,
+    precision: 16,
+    blurWeights: spatial.focus.map((entry) => entry.weight * entry.settings.strength),
+  };
+  // Canvas uses a dense plane; GPU projects a logical-size intermediate group.
+  // Both select filtering from the inverse-projection footprint as well as focus.
+  const canvasLevels = resolveReviewSpatialFilterLevels({
+    ...input,
+    sourceScale: { x: planeDensity, y: planeDensity },
+  });
+  const canvasSupport = (6 * 2 ** (canvasLevels - 1) + 1) / planeDensity;
+  const gpuLevels = resolveReviewSpatialFilterLevels(input);
+  const gpuSupport = gpuPreviewFilterSupport(output, gpuLevels - 1);
+  return SPATIAL_EDGE_SUPPORT_PX + Math.max(canvasSupport, gpuSupport.x, gpuSupport.y);
+}
+function spatialVisibleSourceRoi(args: {
+  visible: SourceSamplingRect;
+  projection: QuickEditHomography;
+  invSource: QuickEditHomography;
+  h: QuickEditHomography;
+  spatial: NonNullable<QuickEditCameraTransform['spatial']>;
+  output: Size;
+  sourceSize: Size;
+  planeDensity: number;
+}): SourceSamplingRect | null {
+  const { visible, projection, invSource, h, spatial, output, sourceSize, planeDensity } = args;
+  const projectedQuad = rectCorners(visible).map((point) => {
+    const value = projectQuickEditPoint(projection, point);
+    if (!value) throw new Error('Export source projection crosses the camera horizon.');
+    return value;
+  });
+  const outputMargin = SPATIAL_EDGE_SUPPORT_PX;
+  const clipped = clipPolygonToRect(projectedQuad, {
+    x: -outputMargin,
+    y: -outputMargin,
+    width: output.width + outputMargin * 2,
+    height: output.height + outputMargin * 2,
+  });
+  if (clipped.length < 3) return null;
+  const invProjection = invertQuickEditProjection(projection);
+  if (!invProjection) throw new Error('Export source projection is unavailable.');
+  const support = spatialPlaneSupport(invProjection, spatial, output, planeDensity);
+  const planePoints = clipped.map((point) => {
+    const value = projectQuickEditPoint(invProjection, point);
+    if (!value) throw new Error('Export source projection crosses the camera horizon.');
+    return value;
+  });
+  const planeBounds = getCanvasPointsBounds(planePoints);
+  const supportedPlane = intersection(
+    {
+      x: planeBounds.x - support,
+      y: planeBounds.y - support,
+      width: planeBounds.width + support * 2,
+      height: planeBounds.height + support * 2,
+    },
+    visible
+  );
+  if (!supportedPlane) return null;
+  const roi = intersection(bounds(supportedPlane, invSource), { x: 0, y: 0, ...sourceSize });
+  if (!roi) return null;
+  if (rectCorners(roi).some((corner) => !projectQuickEditPoint(h, corner)))
+    throw new Error('Export source projection crosses the camera horizon.');
+  return roi;
 }
 function affine(rect: SourceSamplingRect, size: Size): QuickEditHomography {
   return [rect.width / size.width, 0, rect.x, 0, rect.height / size.height, rect.y, 0, 0, 1];
@@ -164,13 +284,27 @@ export function planReviewExportSource(args: {
     const visible =
       intersection(motion.windowClip, quickEditVisibleVideoTransform(planeLayout)) ??
       motion.windowClip;
+    const planeDensity = Math.max(1, projectedDensityBound(projection, layout.windowRect));
     const inv = invertQuickEditProjection(sourceProjection);
     if (!inv) throw new Error('Export source projection is unavailable.');
-    const roi = intersection(bounds(visible, inv), { x: 0, y: 0, ...scene.sourceSize }) ?? {
-      x: 0,
-      y: 0,
-      ...scene.sourceSize,
-    };
+    const fallbackRoi = () =>
+      intersection(bounds(visible, inv), { x: 0, y: 0, ...scene.sourceSize }) ?? {
+        x: 0,
+        y: 0,
+        ...scene.sourceSize,
+      };
+    const roi = layout.spatial
+      ? (spatialVisibleSourceRoi({
+          visible,
+          projection,
+          invSource: inv,
+          h,
+          spatial: layout.spatial,
+          output,
+          sourceSize: scene.sourceSize,
+          planeDensity,
+        }) ?? fallbackRoi())
+      : fallbackRoi();
     return {
       camera: pass.camera,
       alpha: pass.alpha,
@@ -179,7 +313,7 @@ export function planReviewExportSource(args: {
       projection,
       sourceProjection,
       body: demand(identity, `body:${index}`, roi, h),
-      planeDensity: Math.max(1, projectedDensityBound(projection, layout.windowRect)),
+      planeDensity,
     };
   });
   const nominalPlane = layout.spatial
