@@ -1171,71 +1171,242 @@ it('commits an atomic mixed batch (appends + ui + draft) with bounded I/O and co
   expect(reloaded?.draft?.annotation).toEqual(draftAnnotation);
 });
 
-it('preserves local-session preserveResultText behavior on edit append without injecting omitted flag', async () => {
-  const seeded = seedFormat6Workspace({ history: [] });
-  resetCounters();
+it('publishes cut changes with authored text spanning Freeze and accepts subsequent lane edits', async () => {
+  const advanced = createQuickEditAdvancedState();
+  const content = reviewAdvancedContentBaseline(advanced);
+  const cut = {
+    id: 'cut',
+    kind: 'cut' as const,
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+  };
+  const hold = {
+    id: 'hold',
+    kind: 'freeze' as const,
+    start: 5,
+    end: 5,
+    requestedStart: 5,
+    requestedEnd: 5,
+    duration: 2,
+    frameTime: 5,
+    frameDuration: 0.04,
+  };
+  const phrase = {
+    id: 'narration',
+    start: 3.5,
+    end: 7.5,
+    text: 'One two',
+    originalText: 'One two',
+    revision: 1,
+    timingRevision: 1,
+    alignment: 'word' as const,
+    timeDomain: 'result' as const,
+    showInVideo: false,
+    words: [
+      { text: 'One', start: 3.5, end: 5 },
+      { text: 'two', start: 6, end: 7.5 },
+    ],
+  };
+  const seeded = seedFormat6Workspace({
+    history: [],
+    advanced,
+    baseline: {
+      annotations: [],
+      edits: [cut, hold],
+      canvasComments: [],
+      advancedContent: { ...content, text: { version: 1, fragments: [phrase] } },
+    },
+  });
+  const publish = (
+    revised: number,
+    token: string,
+    delta: PublishVideoWorkspaceDeltaRequest['delta']
+  ) =>
+    publishVideoWorkspaceDelta({
+      aggregateId: id,
+      expectedRevision: revised,
+      expectedSourceAssetId: assetId,
+      expectedDraftRevision: null,
+      expectedGeneration: seeded.generation,
+      requestToken: token,
+      delta,
+    });
+  const transition = { ...cut, transition: { type: 'dissolve' as const, before: 0.2, after: 0.2 } };
+  const moved = { ...transition, start: 1.5, end: 2.5, requestedStart: 1.5, requestedEnd: 2.5 };
+  const resized = { ...moved, end: 3, requestedEnd: 3 };
+  let revision = seeded.revision;
+  for (const [index, [before, after]] of [
+    [cut, transition],
+    [transition, moved],
+    [moved, resized],
+  ].entries()) {
+    const operation: ReviewOperation = {
+      id: `cut-change-${index}`,
+      at: index + 1,
+      target: 'edit',
+      before: before!,
+      after: after!,
+    };
+    const ack = await publish(revision, `attempt-cut-${index}`, { kind: 'append', operation });
+    revision = ack.revision;
+    const reopened = await readVideoWorkspace(id);
+    expect(reopened?.workspace.history.at(-1)).toMatchObject({
+      id: operation.id,
+      preserveTextAnchors: true,
+      preserveResultText: true,
+      preserveHeldResultText: true,
+    });
+    const workspace = reopened!.workspace;
+    const document = replayReviewHistory(
+      workspace.history,
+      workspace.cursor,
+      source,
+      reviewDocumentBaseline(workspace)
+    );
+    expect(document.advancedContent.text?.fragments).toEqual([
+      {
+        ...phrase,
+        start: index === 2 ? 3 : 3.5,
+        end: index === 2 ? 7 : 7.5,
+        words:
+          index === 2
+            ? [
+                { text: 'One', start: 3, end: 4.5 },
+                { text: 'two', start: 5.5, end: 7 },
+              ]
+            : phrase.words,
+      },
+    ]);
+  }
+  const workspace = (await readVideoWorkspace(id))!.workspace;
+  const before = replayReviewHistory(
+    workspace.history,
+    workspace.cursor,
+    source,
+    reviewDocumentBaseline(workspace)
+  );
+  const change: ReviewOperation = {
+    id: 'neighbor-lane',
+    at: 4,
+    target: 'advancedContent',
+    before: before.advancedContent,
+    after: {
+      ...before.advancedContent,
+      background: {
+        enabled: true,
+        type: 'solid',
+        color: '#123456',
+        layout: { padding: 12, cornerRadius: 8 },
+      },
+    },
+  };
+  const accepted = await publish(revision, 'attempt-neighbor', {
+    kind: 'append',
+    operation: change,
+  });
+  const undo = await publish(accepted.revision, 'attempt-undo-neighbor', {
+    kind: 'cursor',
+    direction: 'undo',
+  });
+  const redo = await publish(undo.revision, 'attempt-redo-neighbor', {
+    kind: 'cursor',
+    direction: 'redo',
+  });
+  const reopened = (await readVideoWorkspace(id))!.workspace;
+  expect(reopened.revision).toBe(redo.revision);
+  const current = replayReviewHistory(
+    reopened.history,
+    reopened.cursor,
+    source,
+    reviewDocumentBaseline(reopened)
+  );
+  expect(current.advancedContent.background).toMatchObject({ enabled: true, color: '#123456ff' });
+  expect(current.advancedContent.text).toEqual(before.advancedContent.text);
+  expect(current.edits).toContainEqual(resized);
+});
 
-  const cutWithoutFlag: ReviewOperation = {
-    id: 'delta-cut-no-flag',
+it('restores covered result-clock text through a later durable Cut removal', async () => {
+  const advanced = createQuickEditAdvancedState();
+  const content = reviewAdvancedContentBaseline(advanced);
+  const phrase = {
+    id: 'hidden',
+    start: 4,
+    end: 6,
+    text: 'One two',
+    originalText: 'One two',
+    revision: 1,
+    timingRevision: 1,
+    alignment: 'word' as const,
+    timeDomain: 'result' as const,
+    showInVideo: true,
+    words: [
+      { text: 'One', start: 4, end: 5 },
+      { text: 'two', start: 5, end: 6 },
+    ],
+  };
+  const seeded = seedFormat6Workspace({
+    history: [],
+    advanced,
+    baseline: {
+      annotations: [],
+      edits: [],
+      canvasComments: [],
+      advancedContent: { ...content, text: { version: 1, fragments: [phrase] } },
+    },
+  });
+  const cut = {
+    id: 'cover',
+    kind: 'cut' as const,
+    start: 3,
+    end: 7,
+    requestedStart: 3,
+    requestedEnd: 7,
+  };
+  const publish = (revision: number, operation: ReviewOperation) =>
+    publishVideoWorkspaceDelta({
+      aggregateId: id,
+      expectedRevision: revision,
+      expectedSourceAssetId: assetId,
+      expectedDraftRevision: null,
+      expectedGeneration: seeded.generation,
+      requestToken: operation.id,
+      delta: { kind: 'append', operation },
+    });
+  const covered = await publish(seeded.revision, {
+    id: 'cover',
     at: 1,
     target: 'edit',
     before: null,
-    after: {
-      id: 'cut-1',
-      kind: 'cut',
-      start: 1,
-      end: 2,
-      requestedStart: 1,
-      requestedEnd: 2,
-    },
-  };
-  const ack1 = await publishVideoWorkspaceDelta({
-    aggregateId: id,
-    expectedRevision: seeded.revision,
-    expectedSourceAssetId: assetId,
-    expectedDraftRevision: null,
-    expectedGeneration: seeded.generation,
-    requestToken: 'attempt-edit-no-flag',
-    delta: { kind: 'append', operation: cutWithoutFlag },
+    after: cut,
   });
-  const after1 = await readVideoWorkspace(id);
-  expect(after1?.workspace.history[0]).not.toHaveProperty('preserveResultText');
-  expect(after1?.workspace.history[0]).toMatchObject({
-    id: 'delta-cut-no-flag',
-    preserveTextAnchors: true,
-  });
-
-  const cutWithFlag: ReviewOperation = {
-    id: 'delta-cut-with-flag',
+  const current = (await readVideoWorkspace(id))!.workspace;
+  const hidden = replayReviewHistory(
+    current.history,
+    current.cursor,
+    source,
+    reviewDocumentBaseline(current)
+  );
+  expect(hidden.advancedContent.text?.fragments[0]?.sourceAnchor?.words).toEqual([
+    { text: 'One', start: 0, end: 1 },
+    { text: 'two', start: 1, end: 2 },
+  ]);
+  await publish(covered.revision, {
+    id: 'uncover',
     at: 2,
     target: 'edit',
-    before: null,
-    after: {
-      id: 'cut-2',
-      kind: 'cut',
-      start: 3,
-      end: 4,
-      requestedStart: 3,
-      requestedEnd: 4,
-    },
-    preserveTextAnchors: true,
-    preserveResultText: true,
-  };
-  await publishVideoWorkspaceDelta({
-    aggregateId: id,
-    expectedRevision: ack1.revision,
-    expectedSourceAssetId: assetId,
-    expectedDraftRevision: null,
-    expectedGeneration: seeded.generation,
-    requestToken: 'attempt-edit-with-flag',
-    delta: { kind: 'append', operation: cutWithFlag },
+    before: cut,
+    after: null,
   });
-  const after2 = await readVideoWorkspace(id);
-  expect(after2?.workspace.history[1]).toMatchObject({
-    id: 'delta-cut-with-flag',
-    preserveTextAnchors: true,
-    preserveResultText: true,
-  });
+  const restored = (await readVideoWorkspace(id))!.workspace;
+  const doc = replayReviewHistory(
+    restored.history,
+    restored.cursor,
+    source,
+    reviewDocumentBaseline(restored)
+  );
+  expect(doc.advancedContent.text?.fragments[0]).toMatchObject(phrase);
 });
 
 it('canonicalizes advancedContent sourceAudio parity after full before-state admission', async () => {

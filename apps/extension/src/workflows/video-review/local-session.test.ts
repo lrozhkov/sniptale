@@ -100,6 +100,136 @@ function commit(snapshot: VideoWorkspaceSnapshot, operation: ReviewOperation) {
   return applyLocalReviewChange(snapshot, { kind: 'commit', operation, consumeDraft: false });
 }
 
+it('accepts a Cut transition with result-clock words spanning a Freeze', () => {
+  const cut: ReviewEdit = {
+    id: 'cut',
+    kind: 'cut',
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+  };
+  const hold: ReviewEdit = {
+    id: 'hold',
+    kind: 'freeze',
+    start: 5,
+    end: 5,
+    requestedStart: 5,
+    requestedEnd: 5,
+    duration: 2,
+    frameTime: 5,
+    frameDuration: 0.04,
+  };
+  const source = commit(
+    commit(initial(), {
+      id: 'add-cut',
+      at: 1,
+      target: 'edit',
+      before: null,
+      after: cut,
+    }),
+    {
+      id: 'add-hold',
+      at: 2,
+      target: 'edit',
+      before: null,
+      after: hold,
+    }
+  );
+  const content = document(source).advancedContent;
+  const phrase = {
+    id: 'narration',
+    start: 3.5,
+    end: 7.5,
+    text: 'One two',
+    originalText: 'One two',
+    revision: 1,
+    timingRevision: 1,
+    alignment: 'word' as const,
+    timeDomain: 'result' as const,
+    showInVideo: false,
+    words: [
+      { text: 'One', start: 3.5, end: 5 },
+      { text: 'two', start: 6, end: 7.5 },
+    ],
+  };
+  const withText = commit(source, {
+    id: 'text',
+    at: 3,
+    target: 'advancedContent',
+    before: content,
+    after: { ...content, text: { version: 1, fragments: [phrase] } },
+  });
+  const edited = commit(withText, {
+    id: 'change-transition',
+    at: 4,
+    target: 'edit',
+    before: cut,
+    after: { ...cut, transition: { type: 'dissolve', before: 0.2, after: 0.2 } },
+  });
+  expect(edited.workspace.history.at(-1)).toHaveProperty('preserveResultText', true);
+  expect(document(edited).advancedContent.text?.fragments).toEqual([phrase]);
+  const undone = applyLocalReviewChange(edited, { kind: 'history', direction: 'undo' });
+  expect(document(undone)).toEqual(document(withText));
+  const redone = applyLocalReviewChange(undone, { kind: 'history', direction: 'redo' });
+  expect(document(redone)).toEqual(document(edited));
+});
+
+it('recovers result-clock words after removing a Cut that covered the phrase', () => {
+  const opened = initial();
+  const content = document(opened).advancedContent;
+  const phrase = {
+    id: 'hidden',
+    start: 4,
+    end: 6,
+    text: 'One two',
+    originalText: 'One two',
+    revision: 1,
+    timingRevision: 1,
+    alignment: 'word' as const,
+    timeDomain: 'result' as const,
+    showInVideo: true,
+    words: [
+      { text: 'One', start: 4, end: 5 },
+      { text: 'two', start: 5, end: 6 },
+    ],
+  };
+  const withText = commit(opened, {
+    id: 'text',
+    at: 1,
+    target: 'advancedContent',
+    before: content,
+    after: { ...content, text: { version: 1, fragments: [phrase] } },
+  });
+  const cut: ReviewEdit = {
+    id: 'cut',
+    kind: 'cut',
+    start: 3,
+    end: 7,
+    requestedStart: 3,
+    requestedEnd: 7,
+  };
+  const covered = commit(withText, {
+    id: 'cover',
+    at: 2,
+    target: 'edit',
+    before: null,
+    after: cut,
+  });
+  expect(document(covered).advancedContent.text?.fragments[0]?.sourceAnchor?.words).toEqual([
+    { text: 'One', start: 0, end: 1 },
+    { text: 'two', start: 1, end: 2 },
+  ]);
+  const restored = commit(covered, {
+    id: 'restore',
+    at: 3,
+    target: 'edit',
+    before: cut,
+    after: null,
+  });
+  expect(document(restored).advancedContent.text?.fragments[0]).toMatchObject(phrase);
+});
+
 it('keeps the existing local edit timing policy for a Source deletion batch', () => {
   const first: ReviewEdit = {
     id: 'first-cut',
@@ -144,8 +274,8 @@ it('keeps the existing local edit timing policy for a Source deletion batch', ()
   );
   const batch = createReviewEditDeleteOperation({ id: 'batch', at: 3, edits: [first, second] })!;
   const grouped = commit(withCuts, batch);
-  expect(singleDeletes.workspace.history.at(-1)).not.toHaveProperty('preserveResultText');
-  expect(grouped.workspace.history.at(-1)).not.toHaveProperty('preserveResultText');
+  expect(singleDeletes.workspace.history.at(-1)).toHaveProperty('preserveResultText', true);
+  expect(grouped.workspace.history.at(-1)).toHaveProperty('preserveResultText', true);
   expect(document(grouped)).toEqual(document(singleDeletes));
   const undone = applyLocalReviewChange(grouped, { kind: 'history', direction: 'undo' });
   expect(document(undone)).toEqual(document(withCuts));
@@ -891,7 +1021,7 @@ it('keeps local edit timing policy for timelineDeleteBatch with exact undo/redo 
     },
   })!;
   const afterMixed = commit(snapshot, mixedOp);
-  expect(afterMixed.workspace.history.at(-1)).not.toHaveProperty('preserveResultText');
+  expect(afterMixed.workspace.history.at(-1)).toHaveProperty('preserveResultText', true);
   expect(document(afterMixed).edits).toEqual([]);
   expect(document(afterMixed).advancedContent.zoom.regions.map((r) => r.id)).toEqual(['z-keep']);
   const undone = applyLocalReviewChange(afterMixed, { kind: 'history', direction: 'undo' });

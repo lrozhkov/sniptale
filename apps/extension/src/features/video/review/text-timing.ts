@@ -10,6 +10,7 @@ import {
   projectReviewVoiceover,
   reviewVoiceoverNativeIntervals,
   reviewVoiceoverRange,
+  resultRangeOverlapsFreeze,
 } from './voiceover-edits';
 import { retimeReviewVoiceover, reviewVoiceoverSampleDelta } from './voiceover-timing';
 
@@ -101,13 +102,46 @@ export function retimeReviewTextDocument(
   after: readonly ReviewTimeSegment[],
   previousEdit: ReviewEdit | null,
   nextEdit: ReviewEdit | null,
-  preserveResultText = false
+  preserveResultText = false,
+  preserveHeldResultText = false
 ): ReviewTextDocument {
   return {
     ...document,
     fragments: document.fragments.flatMap((original) => {
-      if (preserveResultText && original.timeDomain === 'result' && !original.sourceAnchor) {
+      const held =
+        preserveHeldResultText &&
+        original.timeDomain === 'result' &&
+        !original.sourceAnchor &&
+        resultRangeOverlapsFreeze(original.start, original.end, before);
+      if (
+        preserveResultText &&
+        original.timeDomain === 'result' &&
+        !original.sourceAnchor &&
+        (!preserveHeldResultText || held)
+      ) {
         const range = retimeReviewResultRange(original, before, after);
+        // Held result text has no complete native source span. Its own clock retains
+        // the authored duration and word offsets when the surrounding video changes.
+        if (held) {
+          if (range.start === original.start) return [original];
+          const translate = (time: number) => range.start + (time - original.start);
+          return [
+            {
+              ...original,
+              start: range.start,
+              end: translate(original.end),
+              ...(original.words
+                ? {
+                    words: original.words.map((word) => ({
+                      ...word,
+                      start: translate(word.start),
+                      end: translate(word.end),
+                    })),
+                  }
+                : {}),
+            },
+          ];
+        }
         if (range.end <= range.start) return [];
         let previousWordEnd = range.start;
         return [

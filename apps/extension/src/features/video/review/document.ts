@@ -385,6 +385,8 @@ export const CANONICAL_REVIEW_EDIT_FLAGS = {
   preserveAudioAnchors: true,
   preserveHeldAudioAnchors: true,
   preserveTextAnchors: true,
+  preserveResultText: true,
+  preserveHeldResultText: true,
   normalizeVoiceoverTempo: true,
 } as const;
 
@@ -740,7 +742,8 @@ function applyReviewEditStep(
         buildReviewTimeMap(source.duration, edits),
         before,
         after,
-        flags.preserveResultText === true
+        flags.preserveResultText === true,
+        flags.preserveHeldResultText === true
       ),
     };
     const admitted = loadQuickEditAdvancedContentState(advancedContent);

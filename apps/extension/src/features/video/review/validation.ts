@@ -462,6 +462,11 @@ function parseReviewEditPolicyFlags(value: Record<string, unknown>): ReviewEditP
   )
     return null;
   if (
+    value['preserveHeldResultText'] !== undefined &&
+    (value['preserveHeldResultText'] !== true || value['preserveResultText'] !== true)
+  )
+    return null;
+  if (
     (value['normalizeVoiceoverTempo'] !== undefined && value['normalizeVoiceoverTempo'] !== true) ||
     (value['normalizeVoiceoverTempo'] === true && value['preserveVoiceoverAnchors'] !== true)
   )
@@ -486,6 +491,7 @@ function parseReviewEditPolicyFlags(value: Record<string, unknown>): ReviewEditP
       : {}),
     ...(value['preserveTextAnchors'] === true ? { preserveTextAnchors: true as const } : {}),
     ...(value['preserveResultText'] === true ? { preserveResultText: true as const } : {}),
+    ...(value['preserveHeldResultText'] === true ? { preserveHeldResultText: true as const } : {}),
     ...(value['normalizeVoiceoverTempo'] === true
       ? { normalizeVoiceoverTempo: true as const }
       : {}),

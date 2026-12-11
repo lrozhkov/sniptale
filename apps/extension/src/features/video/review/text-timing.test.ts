@@ -211,6 +211,99 @@ it.each(['remove', 'move'] as const)(
   }
 );
 
+it('retains the authored words of a held result phrase when a Cut covers its hold', () => {
+  const original = baseline();
+  const hold: ReviewEdit = {
+    id: 'hold',
+    kind: 'freeze',
+    start: 9,
+    end: 9,
+    requestedStart: 9,
+    requestedEnd: 9,
+    duration: 2,
+    frameTime: 8.98,
+    frameDuration: 0.04,
+  };
+  original.edits = [hold];
+  const command = parseReviewOperation(
+    {
+      ...operation(null, cut(7, 13)),
+      preserveResultText: true,
+      preserveHeldResultText: true,
+    },
+    source.duration
+  )!;
+  const current = applyReviewOperation(original, command, source);
+  expect(current.advancedContent.text?.fragments[0]).toMatchObject({
+    text: 'One two',
+    start: 7,
+    end: 11,
+    words: [
+      { text: 'One', start: 7, end: 8 },
+      { text: 'two', start: 9, end: 11 },
+    ],
+  });
+  expect(replayReviewHistory([command], 1, source, original)).toEqual(current);
+  expect(replayReviewHistory([command], 0, source, original)).toEqual(original);
+  expect(
+    parseReviewOperation({ ...command, preserveResultText: undefined }, source.duration)
+  ).toBeNull();
+});
+
+it.each(['remove', 'shorten'] as const)(
+  'retains a wholly held phrase when a Freeze contracts: %s',
+  (kind) => {
+    const original = baseline({
+      ...phrase(),
+      start: 9.25,
+      end: 10.75,
+      words: [
+        { text: 'One', start: 9.25, end: 9.75 },
+        { text: 'two', start: 10.25, end: 10.75 },
+      ],
+    });
+    const hold: ReviewEdit = {
+      id: 'hold',
+      kind: 'freeze',
+      start: 9,
+      end: 9,
+      requestedStart: 9,
+      requestedEnd: 9,
+      duration: 2,
+      frameTime: 8.98,
+      frameDuration: 0.04,
+    };
+    const command = parseReviewOperation(
+      {
+        id: 'held-freeze-change',
+        at: 1,
+        target: 'edit',
+        before: hold,
+        after: kind === 'remove' ? null : { ...hold, duration: 0.5 },
+        preserveTextAnchors: true,
+        preserveResultText: true,
+        preserveHeldResultText: true,
+      },
+      source.duration
+    );
+    if (command?.target !== 'edit' || !command.before) throw Error('Invalid freeze operation');
+    original.edits = [command.before];
+    const result = applyReviewOperation(original, command, source);
+    const start = kind === 'remove' ? 9 : 9.25;
+    expect(result.advancedContent.text?.fragments[0]).toMatchObject({
+      text: 'One two',
+      start,
+      end: start + 1.5,
+      words: [
+        { text: 'One', start, end: start + 0.5 },
+        { text: 'two', start: start + 1, end: start + 1.5 },
+      ],
+    });
+    expect(replayReviewHistory([command], 1, source, original)).toEqual(result);
+    expect(replayReviewHistory([command], 0, source, original)).toEqual(original);
+  }
+);
+
 for (const domain of ['source', 'result'] as const) {
   for (const edit of [
     cut(1, 3),

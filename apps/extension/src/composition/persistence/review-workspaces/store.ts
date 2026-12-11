@@ -900,7 +900,6 @@ function prepareCommittedOperation(
       ? {
           ...parsed,
           ...CANONICAL_REVIEW_EDIT_FLAGS,
-          preserveResultText: true as const,
         }
       : parsed;
   if (

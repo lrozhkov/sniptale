@@ -146,6 +146,8 @@ export interface ReviewEditPolicyFlags {
   preserveTextAnchors?: true;
   /** Result-time text keeps offsets inside inserted holds; absent on legacy history. */
   preserveResultText?: true;
+  /** Limits result-clock retiming to text that overlaps an inserted hold. */
+  preserveHeldResultText?: true;
   /** New Speed commands restore native sample timing before applying their absolute rate. */
   normalizeVoiceoverTempo?: true;
 }
