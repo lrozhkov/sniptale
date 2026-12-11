@@ -27,7 +27,11 @@ export async function createPreviewPerformanceArchive(report: PreviewDiagnosticR
             time: 'relative wall-clock milliseconds; media and result positions in seconds',
             samples: 'playing intervals only; playback and settings changes are in the event log',
             publications: 'accepted composition frames; native route uses presented video frames',
-            phases: 'elapsed intervals may overlap; GPU completion is not shader-only time',
+            phases: 'wall times may overlap; fence includes queued work, not just this frame',
+            gpuWork:
+              'sampled device time, when supported; a request and its result can be in different samples',
+            peakGpuAllocatedBytes:
+              'tracked renderer allocations at submit, not total device memory',
           },
         })
       )

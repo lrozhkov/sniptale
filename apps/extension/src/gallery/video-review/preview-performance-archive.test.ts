@@ -32,8 +32,14 @@ it('exports a regular ZIP with manifest and every fixed-code diagnostic row', as
   recorder.setPlayback(true, true);
   recorder.start();
   const finish = recorder.begin('gpuCompletion')!;
+  const observe = recorder.observer()!;
+  const gpuWork = observe.sampleGpuWork!()!;
+  observe.recordGpuAllocation!(12_000_000);
+  observe.recordGpuAllocation!(8_000_000);
+  observe.recordGpuAllocation!(Number.NaN);
   now = 850;
   finish('completed');
+  gpuWork(18);
   now = 1000;
   recorder.sample();
   recorder.timelineRange({ start: 0, end: 25 });
@@ -54,7 +60,7 @@ it('exports a regular ZIP with manifest and every fixed-code diagnostic row', as
     }
     expect(JSON.parse(files.get('manifest.json')!)).toMatchObject({
       format: 'sniptale-gallery-preview-diagnostics',
-      version: 1,
+      version: 2,
       sampleCount: 1,
       stopReason: 'user',
     });
@@ -64,7 +70,13 @@ it('exports a regular ZIP with manifest and every fixed-code diagnostic row', as
       .split('\n')
       .map((line) => JSON.parse(line));
     expect(samples).toMatchObject([
-      { fps: 0, phases: { gpuCompletion: { maxMs: 850 } }, context: { targetWidth: 1447 } },
+      {
+        fps: 0,
+        phases: { gpuCompletion: { maxMs: 850 } },
+        gpuWork: { requested: 1, count: 1, totalMs: 18, maxMs: 18, unavailable: 0 },
+        peakGpuAllocatedBytes: 12_000_000,
+        context: { targetWidth: 1447 },
+      },
     ]);
     expect(files.get('preview-events.jsonl')).toContain('"kind":"timeline"');
     expect([...files.values()].join('')).not.toMatch(/sourceIdentity|projectId|snapshotId|assetId/);
@@ -76,7 +88,7 @@ it('exports a regular ZIP with manifest and every fixed-code diagnostic row', as
 it('downloads an empty paused-session archive and refuses a failed ZIP without a partial download', async () => {
   const report: PreviewDiagnosticReport = {
     format: 'sniptale-gallery-preview-diagnostics',
-    version: 1,
+    version: 2,
     durationMs: 0,
     stopReason: 'user',
     limits: { durationMs: 7200000, samples: 7200, events: 4096 },

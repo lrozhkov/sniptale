@@ -52,6 +52,17 @@ export type GpuPreviewSpotlightDimSource = {
   lutBytes: Uint8ClampedArray;
   outside: number;
 };
+export type GpuPreviewPhase =
+  | 'gpuEncode'
+  | 'gpuFence'
+  | 'gpuValidation'
+  | 'gpuSharedInputs'
+  | 'gpuHandoff';
+
+export type GpuPreviewPhaseObserver = (
+  phase: GpuPreviewPhase
+) => ((outcome: 'completed' | 'failed') => void) | undefined;
+
 type Request = Parameters<GpuPreviewRenderer['render']>[0];
 
 /** A retained scene description becomes a GPU render target, never a CPU-composited screenshot. */
@@ -191,8 +202,12 @@ export interface GpuPreviewRenderer {
     retainDraws?: true;
     /** Synchronous notice after submit; inputs remain borrowed until this request settles. */
     onSubmitted?: () => void;
+    /** Optional wall-clock observation; does not control submission or publication. */
+    observePhase?: GpuPreviewPhaseObserver;
     /** Advisory asynchronous execution duration, undefined if timing becomes unavailable. */
     onGpuWork?: (gpuMs: number | undefined) => void;
+    /** A later quality sample may replace this diagnostic-only readback in the same slot. */
+    diagnosticGpuWork?: true;
   }): Promise<ImageBitmap>;
   dispose(): void;
 }

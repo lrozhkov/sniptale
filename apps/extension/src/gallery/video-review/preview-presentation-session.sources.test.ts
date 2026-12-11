@@ -1922,11 +1922,37 @@ it('preserves three admitted frames without superseding a queued read on the sam
       })
   );
   const time = f.hooks.sampleTime();
-  const captures = Array.from({ length: 3 }, () => f.hooks.capture(prepared.value, time, f.signal));
+  const finishWait = vi.fn();
+  const finishAcquire = vi.fn().mockImplementationOnce(() => {
+    throw new Error('diagnostic receiver failed');
+  });
+  const performanceObserver = vi.fn((phase: string) => {
+    if (phase === 'sourceReadWait') return finishWait;
+    if (phase === 'sourceAcquire') return finishAcquire;
+    return undefined;
+  });
+  const captures = Array.from({ length: 3 }, () =>
+    f.hooks.capture(prepared.value, time, f.signal, {
+      scene: f.description,
+      generation: '1',
+      quality: 'selected',
+      time,
+      performanceObserver,
+    })
+  );
   await vi.waitFor(() => expect(f.acquire).toHaveBeenCalledTimes(2));
+  expect(performanceObserver.mock.calls).toEqual([
+    ['sourceAcquire'],
+    ['sourceReadWait'],
+    ['sourceReadWait'],
+  ]);
+  expect(finishWait).not.toHaveBeenCalled();
+  expect(finishAcquire).not.toHaveBeenCalled();
   finish(f.lease);
   const frames = await Promise.all(captures);
   expect(f.acquire).toHaveBeenCalledTimes(4);
+  expect(finishWait.mock.calls).toEqual([['completed'], ['completed']]);
+  expect(finishAcquire.mock.calls).toEqual([['completed'], ['completed'], ['completed']]);
   for (const frame of frames) frame.release();
 });
 

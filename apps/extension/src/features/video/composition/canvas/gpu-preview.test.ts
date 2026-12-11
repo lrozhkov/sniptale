@@ -191,6 +191,127 @@ it('requests optional timestamps and completes pixels without waiting for their 
   expect(read.destroy).toHaveBeenCalledOnce();
 });
 
+function timestampProbe() {
+  const g = graphics();
+  Object.assign(g.adapter, { features: new Set(['timestamp-query']) });
+  const createQuerySet = vi.fn(() => ({ destroy: vi.fn() }));
+  Object.assign(g.device, { createQuerySet });
+  const diagnosticMap = deferred<void>();
+  const qualityMap = deferred<void>();
+  const read = {
+    destroy: vi.fn(),
+    mapAsync: vi
+      .fn()
+      .mockReturnValueOnce(diagnosticMap.promise)
+      .mockReturnValueOnce(qualityMap.promise),
+    getMappedRange: () => new BigUint64Array([1_000_000n, 10_000_000n]).buffer,
+    unmap: vi.fn().mockImplementationOnce(() => {
+      diagnosticMap.reject(new DOMException('Unmapped', 'AbortError'));
+    }),
+  };
+  const createBuffer = g.device.createBuffer.getMockImplementation()!;
+  g.device.createBuffer.mockImplementation((descriptor?: GPUBufferDescriptor) =>
+    descriptor?.usage === 0x9 ? read : createBuffer()
+  );
+  const createEncoder = g.device.createCommandEncoder.getMockImplementation()!;
+  const resolveQueries = vi.fn();
+  g.device.createCommandEncoder.mockImplementation(() => ({
+    ...createEncoder(),
+    resolveQuerySet: resolveQueries,
+    copyBufferToBuffer: vi.fn(),
+  }));
+  return { g, read, createQuerySet, resolveQueries, diagnosticMap, qualityMap };
+}
+
+it.each(['pending', 'failed'] as const)(
+  'preserves a quality timestamp after a %s diagnostic readback in the same slot',
+  async (previous) => {
+    const { g, read, createQuerySet, resolveQueries, diagnosticMap, qualityMap } = timestampProbe();
+    const renderer = await owner({ measureGpuWork: true });
+    const diagnostic = vi.fn();
+    const quality = vi.fn();
+    const ordinary = { ...request(), onGpuWork: diagnostic, diagnosticGpuWork: true as const };
+    try {
+      const originalFence = deferred<void>();
+      g.queue.onSubmittedWorkDone.mockReturnValueOnce(originalFence.promise);
+      const pending = renderer.render(ordinary);
+      try {
+        await vi.waitFor(() => expect(g.queue.onSubmittedWorkDone).toHaveBeenCalledOnce());
+        expect(read.mapAsync).not.toHaveBeenCalled();
+      } finally {
+        originalFence.resolve();
+        await pending;
+      }
+      expect(read.mapAsync).toHaveBeenCalledOnce();
+      expect(g.transfer).toHaveBeenCalledOnce();
+      if (previous === 'failed') {
+        diagnosticMap.reject(new Error('Diagnostic map failed'));
+        await vi.waitFor(() => expect(diagnostic).toHaveBeenCalledExactlyOnceWith(undefined));
+      }
+      const pendingQuality = renderer.render({ ...request(), onGpuWork: quality });
+      await vi.waitFor(() => expect(read.mapAsync).toHaveBeenCalledTimes(2));
+      expect(read.unmap).toHaveBeenCalledTimes(previous === 'pending' ? 1 : 0);
+      expect(read.mapAsync).toHaveBeenCalledTimes(2);
+      expect(createQuerySet).toHaveBeenCalledTimes(previous === 'pending' ? 1 : 2);
+      expect(resolveQueries).toHaveBeenCalledTimes(2);
+      expect(g.queue.submit).toHaveBeenCalledTimes(2);
+      expect(quality).not.toHaveBeenCalled();
+      qualityMap.resolve();
+      await pendingQuality;
+      expect(g.transfer).toHaveBeenCalledTimes(2);
+    } finally {
+      diagnosticMap.resolve();
+      qualityMap.resolve();
+    }
+    await vi.waitFor(() => expect(quality).toHaveBeenCalledExactlyOnceWith(9));
+    expect(diagnostic).toHaveBeenCalledTimes(previous === 'pending' ? 0 : 1);
+  }
+);
+
+it('cancels a diagnostic map on another slot before registering a later frame fence', async () => {
+  const { g, read, diagnosticMap } = timestampProbe();
+  const firstFence = deferred<void>();
+  const diagnosticFence = deferred<void>();
+  const diagnosticCanceled = vi.fn();
+  void diagnosticMap.promise.catch(diagnosticCanceled);
+  const laterFence = vi.fn(() => {
+    expect(read.unmap).toHaveBeenCalledOnce();
+    return Promise.resolve();
+  });
+  g.queue.onSubmittedWorkDone
+    .mockReturnValueOnce(firstFence.promise)
+    .mockReturnValueOnce(diagnosticFence.promise)
+    .mockImplementationOnce(laterFence);
+  const renderer = await owner({ maximumInFlight: 2, measureGpuWork: true });
+  const first = renderer.render(request());
+  await vi.waitFor(() => expect(g.queue.onSubmittedWorkDone).toHaveBeenCalledOnce());
+  const diagnostic = vi.fn();
+  const second = renderer.render({
+    ...request(),
+    onGpuWork: diagnostic,
+    diagnosticGpuWork: true,
+  });
+  try {
+    await vi.waitFor(() => expect(g.queue.onSubmittedWorkDone).toHaveBeenCalledTimes(2));
+    firstFence.resolve();
+    diagnosticFence.resolve();
+    await Promise.all([first, second]);
+    expect(read.mapAsync).toHaveBeenCalledOnce();
+    expect(read.unmap).not.toHaveBeenCalled();
+    await renderer.render(request());
+    expect(laterFence).toHaveBeenCalledOnce();
+    expect(diagnosticCanceled).toHaveBeenCalledOnce();
+    expect(diagnostic).not.toHaveBeenCalled();
+    expect(g.queue.submit).toHaveBeenCalledTimes(3);
+    expect(g.transfer).toHaveBeenCalledTimes(3);
+  } finally {
+    firstFence.resolve();
+    diagnosticFence.resolve();
+    diagnosticMap.resolve();
+    await Promise.all([first, second]);
+  }
+});
+
 it('keeps the existing device path if optional timestamp negotiation is refused', async () => {
   const g = graphics();
   Object.assign(g.adapter, { features: new Set(['timestamp-query']) });
@@ -2419,6 +2540,75 @@ it.each(['scope-first', 'fence-first'] as const)(
     surface.dispose();
   }
 );
+
+it('separates encoding, queue, validation, and image handoff without changing publication order', async () => {
+  const g = graphics();
+  const fence = deferred<void>();
+  const validation = deferred<GPUError | null>();
+  g.queue.onSubmittedWorkDone.mockReturnValueOnce(fence.promise);
+  g.device.popErrorScope.mockReturnValueOnce(validation.promise);
+  const renderer = await owner();
+  const canvas = Object.assign(document.createElement('canvas'), { width: 64, height: 36 });
+  const accept = vi.fn();
+  Object.defineProperty(canvas, 'getContext', {
+    value: vi.fn(() => ({ transferFromImageBitmap: accept })),
+  });
+  const surface = renderer.createSurface!(canvas, { offscreen: true });
+  const stages = new Map<string, ReturnType<typeof vi.fn>>();
+  const pending = surface.present({
+    ...request(),
+    observePhase(phase: string) {
+      const finish = vi.fn();
+      stages.set(phase, finish);
+      return finish;
+    },
+  });
+  try {
+    await vi.waitFor(() => expect(g.device.popErrorScope).toHaveBeenCalledOnce());
+    expect(stages.get('gpuEncode')).toHaveBeenCalledExactlyOnceWith('completed');
+    expect(stages.get('gpuFence')).not.toHaveBeenCalled();
+    expect(stages.get('gpuValidation')).not.toHaveBeenCalled();
+    fence.resolve();
+    await vi.waitFor(() => expect(stages.get('gpuFence')).toHaveBeenCalledWith('completed'));
+    expect(stages.get('gpuValidation')).not.toHaveBeenCalled();
+    expect(stages.has('gpuHandoff')).toBe(false);
+    expect(accept).not.toHaveBeenCalled();
+  } finally {
+    fence.resolve();
+    validation.resolve(null);
+    await pending;
+  }
+  expect(stages.get('gpuValidation')).toHaveBeenCalledExactlyOnceWith('completed');
+  expect(stages.get('gpuHandoff')).toHaveBeenCalledExactlyOnceWith('completed');
+  expect(accept).toHaveBeenCalledOnce();
+});
+
+it('reports failed validation without letting diagnostic callbacks change the GPU outcome', async () => {
+  const g = graphics();
+  const fence = deferred<void>();
+  g.queue.onSubmittedWorkDone.mockReturnValueOnce(fence.promise);
+  g.device.popErrorScope.mockResolvedValueOnce({ message: 'invalid GPU output' });
+  const renderer = await owner();
+  const report = vi.fn(() => {
+    throw new Error('diagnostic receiver failed');
+  });
+  const failure = renderer
+    .render({
+      ...request(),
+      observePhase(phase) {
+        if (phase === 'gpuEncode') throw new Error('diagnostic receiver unavailable');
+        if (phase === 'gpuValidation') return report;
+      },
+    })
+    .catch((error: unknown) => error);
+  try {
+    await vi.waitFor(() => expect(report).toHaveBeenCalledExactlyOnceWith('failed'));
+    expect(g.transfer).not.toHaveBeenCalled();
+  } finally {
+    fence.resolve();
+    expect(await failure).toMatchObject({ message: 'invalid GPU output' });
+  }
+});
 
 it('returns a completed image without touching or retaining the work surface frontend', async () => {
   const g = graphics();

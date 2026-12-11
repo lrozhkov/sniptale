@@ -408,6 +408,8 @@ export async function createGpuPreviewRenderer(
     };
     const drain = async () => {
       try {
+        // A pending diagnostic map delays later fences on this device, including other slots.
+        for (const slot of slots) slot.value?.cancelDiagnosticReadback?.();
         await device.queue.onSubmittedWorkDone();
       } catch (error) {
         if (failure instanceof GpuPreviewDeviceError) throw failure;

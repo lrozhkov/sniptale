@@ -2310,8 +2310,13 @@ export function createReviewGpuPreview(args: {
         boundTextures: !!input.exportEnhancer,
       });
       let submittedAt: number | undefined;
-      const measuresGpuWork = renderer.measuresGpuWork === true;
+      const provider = renderer;
+      const measuresGpuWork = provider.measuresGpuWork === true;
       const sampleGpuWork = measuresGpuWork && quality?.sampleGpuWork;
+      // Share a GL quality sample when one was already planned.
+      const recordGpuWork =
+        !quality || sampleGpuWork || !measuresGpuWork ? observe?.sampleGpuWork?.() : undefined;
+      if (!measuresGpuWork) recordGpuWork?.(undefined);
       let measuredGpuMs: number | undefined | null =
         measuresGpuWork && !sampleGpuWork ? null : undefined;
       let timingReceived = false;
@@ -2334,18 +2339,24 @@ export function createReviewGpuPreview(args: {
       const request = {
         ...(quality || observe
           ? {
+              ...(observe ? { observePhase: observe } : {}),
               onSubmitted: () => {
+                observe?.recordGpuAllocation?.(provider.allocatedBytes);
                 if (quality) submittedAt = performance.now();
                 finishSetup?.('completed');
                 finishSetup = undefined;
                 finishCompletion = observe?.('gpuCompletion');
               },
-              ...(sampleGpuWork
+              ...(measuresGpuWork && (sampleGpuWork || recordGpuWork)
                 ? {
+                    ...(sampleGpuWork ? {} : { diagnosticGpuWork: true as const }),
                     onGpuWork: (gpuMs: number | undefined) => {
-                      measuredGpuMs = gpuMs;
-                      timingReceived = true;
-                      reportQuality();
+                      if (sampleGpuWork) {
+                        measuredGpuMs = gpuMs;
+                        timingReceived = true;
+                        reportQuality();
+                      }
+                      recordGpuWork?.(gpuMs);
                     },
                   }
                 : {}),
@@ -2359,7 +2370,6 @@ export function createReviewGpuPreview(args: {
         ...(preparedWindow && !input.transition ? { retainDraws: true as const } : {}),
       };
       if (output.kind === 'presentation') {
-        const provider = renderer;
         const lease = output.acquireOutput(dimensions.backing, provider);
         acquiredOutput = lease;
         await lease.surface.present(request);

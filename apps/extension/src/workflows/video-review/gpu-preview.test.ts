@@ -1695,9 +1695,13 @@ it('scales the live GL pass and both inputs while retaining the display raster a
   }
 });
 
-it.each([false, true])(
-  'reduces composition after deadline pressure without changing prepared material density (direct timing=%s)',
-  async (directTiming) => {
+it.each([
+  { directTiming: false, recording: false },
+  { directTiming: true, recording: false },
+  { directTiming: true, recording: true },
+])(
+  'adapts GL composition without changing material density (direct timing $directTiming, recording $recording)',
+  async ({ directTiming, recording }) => {
     const f = fixture(1, true);
     const base = await dissolveInput(f);
     const { color: _color, ...timing } = base.transition.blend.plan;
@@ -1741,8 +1745,26 @@ it.each([false, true])(
     };
     const acquireOutput = () => ({ canvas, surface, release: vi.fn() });
     const working = { width: 160, height: 90 };
+    const sampledGpuWork = vi.fn();
+    const performanceObserver = recording
+      ? Object.assign(() => undefined, {
+          sampleGpuWork: () => sampledGpuWork,
+        })
+      : undefined;
 
     try {
+      if (performanceObserver) {
+        const ordinary = await f.owner.renderPresentation({
+          ...f.input,
+          playback: true,
+          acquireOutput,
+          performanceObserver,
+        });
+        expect(ordinary).not.toBe(false);
+        if (ordinary) ordinary.release();
+        expect(present.mock.lastCall?.[0]).toMatchObject({ diagnosticGpuWork: true });
+        present.mockClear();
+      }
       const costs = directTiming
         ? [4.5, 4.5, 4.5, 4.5, 25, 25, 25, undefined]
         : [undefined, undefined, undefined, undefined];
@@ -1764,6 +1786,7 @@ it.each([false, true])(
           effectPixelLimit: working.width * working.height,
           readEffectPlaybackPressure: () => ({ resultTime, readyFrames: 0 }),
           acquireOutput,
+          ...(performanceObserver ? { performanceObserver } : {}),
         });
         expect(playing).not.toBe(false);
         if (playing) playing.release();
@@ -1772,9 +1795,11 @@ it.each([false, true])(
           // The frame has already been returned to the publication owner.
           expect(drawn.layers[0]?.source).toMatchObject({ output: working });
           expect(drawn.onGpuWork).toBeDefined();
+          expect(drawn.diagnosticGpuWork).toBeUndefined();
           drawn.onGpuWork?.(gpuMs);
         }
       }
+      if (recording) expect(sampledGpuWork.mock.calls.flat()).toEqual(costs.slice(0, -1));
       const draws = present.mock.calls.map(([draw]) => draw);
       const mixed = draws.at(-1)!;
       expect(mixed.output).toEqual(dimensions.backing);

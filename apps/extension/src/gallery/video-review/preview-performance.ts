@@ -12,6 +12,8 @@ const phases = [
   'request',
   'prepare',
   'capture',
+  'sourceReadWait',
+  'sourceAcquire',
   'inputs',
   'admission',
   'render',
@@ -19,11 +21,17 @@ const phases = [
   'publish',
   'gpuSetup',
   'gpuCompletion',
+  'gpuEncode',
+  'gpuFence',
+  'gpuValidation',
+  'gpuSharedInputs',
+  'gpuHandoff',
   'annotationFrame',
   'annotationModel',
 ] as const satisfies readonly PreviewPerformancePhase[];
 
 const samplingIntervalMs = 1000;
+const gpuWorkIntervalMs = 250;
 const recordingLimits = { durationMs: 2 * 60 * 60 * 1000, samples: 7200, events: 4096 };
 
 /** Fixed metrics only. Project identities and authored content do not enter this receiver. */
@@ -62,6 +70,7 @@ type Counts = {
 type PhaseSample = Counts & { inFlight: number; inFlightMaxMs: number };
 type PhaseSamples = Record<PreviewPerformancePhase, PhaseSample>;
 type Measurement = { count: number; totalMs: number; maxMs: number };
+type GpuWorkSample = Measurement & { requested: number; unavailable: number };
 
 interface PreviewPerformanceSample {
   atMs: number;
@@ -75,6 +84,8 @@ interface PreviewPerformanceSample {
   readyEmptyTicks: number;
   peakReadyFrames: number;
   longTasks: Measurement;
+  gpuWork: GpuWorkSample;
+  peakGpuAllocatedBytes?: number;
   phases: PhaseSamples;
   context: PreviewPerformanceContext;
 }
@@ -87,7 +98,7 @@ type PreviewDiagnosticEvent =
 
 export interface PreviewDiagnosticReport {
   format: 'sniptale-gallery-preview-diagnostics';
-  version: 1;
+  version: 2;
   durationMs: number;
   stopReason: 'user' | 'limit';
   limits: typeof recordingLimits;
@@ -103,6 +114,13 @@ type SaveReport = (
   onState: (state: DownloadState) => void
 ) => Promise<void>;
 
+const emptyGpuWork = (): GpuWorkSample => ({
+  requested: 0,
+  unavailable: 0,
+  count: 0,
+  totalMs: 0,
+  maxMs: 0,
+});
 const emptyCounts = (): Counts => ({
   completed: 0,
   discarded: 0,
@@ -132,6 +150,7 @@ export function createReviewPreviewPerformance(options: {
   let visible = false;
   let playing = false;
   let run = 0;
+  let currentObserver: PreviewPerformanceObserver | undefined;
   let saveVersion = 0;
   let pendingReport: PreviewDiagnosticReport | null = null;
   let recordingStart = 0;
@@ -155,6 +174,9 @@ export function createReviewPreviewPerformance(options: {
   let peakReadyFrames = 0;
   let longTasks: Measurement = { count: 0, totalMs: 0, maxMs: 0 };
   let counts = phaseRecord(emptyCounts);
+  let gpuWork = emptyGpuWork();
+  let nextGpuWorkAt = 0;
+  let peakGpuAllocatedBytes: number | undefined;
   const inFlight = new Map<object, { phase: PreviewPerformancePhase; at: number }>();
   const active = () => status === 'recording' && visible && playing && !disposed;
   const setStatus = (value: PreviewDiagnosticStatus) => {
@@ -174,9 +196,12 @@ export function createReviewPreviewPerformance(options: {
     peakReadyFrames = context.readyFrames ?? 0;
     longTasks = { count: 0, totalMs: 0, maxMs: 0 };
     counts = phaseRecord(emptyCounts);
+    gpuWork = emptyGpuWork();
+    peakGpuAllocatedBytes = undefined;
   };
   const resetRun = () => {
     run++;
+    currentObserver = undefined;
     inFlight.clear();
     const at = now();
     lastPublication = lastTick = at;
@@ -207,8 +232,37 @@ export function createReviewPreviewPerformance(options: {
   };
   const observer = (): PreviewPerformanceObserver | undefined => {
     if (!active()) return;
+    if (currentObserver) return currentObserver;
     const version = run;
-    return (phase) => (run === version ? begin(phase) : undefined);
+    currentObserver = Object.assign(
+      (phase: PreviewPerformancePhase) => (run === version ? begin(phase) : undefined),
+      {
+        sampleGpuWork() {
+          if (run !== version || !active()) return;
+          const at = now();
+          if (at < nextGpuWorkAt) return;
+          nextGpuWorkAt = at + gpuWorkIntervalMs;
+          gpuWork.requested++;
+          let settled = false;
+          return (duration: number | undefined) => {
+            if (settled || run !== version || !active()) return;
+            settled = true;
+            if (duration === undefined || !Number.isFinite(duration) || duration < 0) {
+              gpuWork.unavailable++;
+              return;
+            }
+            gpuWork.count++;
+            gpuWork.totalMs += duration;
+            gpuWork.maxMs = Math.max(gpuWork.maxMs, duration);
+          };
+        },
+        recordGpuAllocation(bytes: number) {
+          if (run !== version || !active() || !Number.isSafeInteger(bytes) || bytes < 0) return;
+          peakGpuAllocatedBytes = Math.max(peakGpuAllocatedBytes ?? 0, bytes);
+        },
+      }
+    );
+    return currentObserver;
   };
   const longTask = (duration: number) => {
     if (!active() || !Number.isFinite(duration) || duration < 0) return;
@@ -243,6 +297,8 @@ export function createReviewPreviewPerformance(options: {
       readyEmptyTicks,
       peakReadyFrames,
       longTasks: { ...longTasks },
+      gpuWork,
+      ...(peakGpuAllocatedBytes === undefined ? {} : { peakGpuAllocatedBytes }),
       phases: observed,
       context: { ...context },
     });
@@ -260,7 +316,7 @@ export function createReviewPreviewPerformance(options: {
     event({ kind: 'stop', atMs: atMs(), reason });
     pendingReport = {
       format: 'sniptale-gallery-preview-diagnostics',
-      version: 1,
+      version: 2,
       durationMs: atMs(),
       stopReason: reason,
       limits,
@@ -330,6 +386,7 @@ export function createReviewPreviewPerformance(options: {
       saveVersion++;
       pendingReport = null;
       recordingStart = now();
+      nextGpuWorkAt = recordingStart;
       samples = [];
       events = [];
       droppedEvents = 0;
@@ -369,6 +426,7 @@ export function createReviewPreviewPerformance(options: {
       playing = false;
       stopSampling();
       run++;
+      currentObserver = undefined;
       inFlight.clear();
       samples = [];
       events = [];

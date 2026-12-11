@@ -240,3 +240,38 @@ it('records the current Start position rather than an earlier configuration cloc
   expect(second.events[0]).not.toMatchObject({ context: { resultTime: expect.any(Number) } });
   expect(second.samples[0]?.startResultTime).toBeNull();
 });
+
+it('limits GPU work sampling and discards a late readback from a paused run', async () => {
+  const f = fixture();
+  const { recorder } = f;
+  expect(recorder.observer()).toBeUndefined();
+  recorder.start();
+  recorder.setPlayback(true, true);
+  const initial = recorder.observer()!;
+  const timed = initial.sampleGpuWork!()!;
+  expect(initial.sampleGpuWork!()).toBeUndefined();
+  timed(12);
+  timed(999);
+  f.at(249);
+  expect(initial.sampleGpuWork!()).toBeUndefined();
+  f.at(250);
+  initial.sampleGpuWork!()!(undefined);
+  f.at(500);
+  const late = initial.sampleGpuWork!()!;
+  f.at(600);
+  recorder.setPlayback(true, false);
+  expect(recorder.observer()).toBeUndefined();
+  f.at(800);
+  recorder.setPlayback(true, true);
+  expect(initial.sampleGpuWork!()).toBeUndefined();
+  late(999);
+  const current = recorder.observer()!;
+  current.sampleGpuWork!()!(6);
+  f.at(1800);
+  recorder.sample();
+  await recorder.stop();
+  expect(f.save.mock.calls[0]![0].samples.map((sample) => sample.gpuWork)).toEqual([
+    { requested: 3, count: 1, totalMs: 12, maxMs: 12, unavailable: 1 },
+    { requested: 1, count: 1, totalMs: 6, maxMs: 6, unavailable: 0 },
+  ]);
+});

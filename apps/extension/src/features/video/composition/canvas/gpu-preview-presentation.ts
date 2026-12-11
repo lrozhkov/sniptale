@@ -1,3 +1,4 @@
+import { beginGpuPreviewPhase } from './gpu-preview-timing';
 import type { GpuPreviewRenderer, GpuPreviewPresentationSurface } from './gpu-preview-types';
 export type { GpuPreviewPresentationSurface } from './gpu-preview-types';
 
@@ -177,21 +178,28 @@ export function createGpuPreviewPresentationOwner(options: {
       checkTarget();
       if (!acquired) throw new Error('GPU presentation destination was not acquired.');
       if (entry.ownedBacking && entry.imageContext) {
-        // Moving a standalone GPU backing avoids asynchronous placeholder publication.
-        const bitmap = entry.ownedBacking.transferToImageBitmap();
-        let transferred = false;
+        const finishHandoff = beginGpuPreviewPhase(request.observePhase, 'gpuHandoff');
         try {
-          checkTarget();
-          if (receive) {
-            receive(bitmap);
-            transferred = true;
-          } else {
-            entry.imageContext.transferFromImageBitmap(bitmap);
-            entry.imageHeld = true;
-            entry.imageLeased = true;
+          // Moving a standalone GPU backing avoids asynchronous placeholder publication.
+          const bitmap = entry.ownedBacking.transferToImageBitmap();
+          let transferred = false;
+          try {
+            checkTarget();
+            if (receive) {
+              receive(bitmap);
+              transferred = true;
+            } else {
+              entry.imageContext.transferFromImageBitmap(bitmap);
+              entry.imageHeld = true;
+              entry.imageLeased = true;
+            }
+          } finally {
+            if (!transferred) bitmap.close();
           }
-        } finally {
-          if (!transferred) bitmap.close();
+          finishHandoff?.('completed');
+        } catch (error) {
+          finishHandoff?.('failed');
+          throw error;
         }
       }
     } finally {

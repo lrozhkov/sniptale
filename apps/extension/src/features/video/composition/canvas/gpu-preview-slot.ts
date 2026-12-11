@@ -1,5 +1,9 @@
 import { createGpuPreviewGroupContents } from './gpu-preview-content';
-import { createGpuPreviewTiming, type GpuPreviewTimingSample } from './gpu-preview-timing';
+import {
+  beginGpuPreviewPhase,
+  createGpuPreviewTiming,
+  type GpuPreviewTimingSample,
+} from './gpu-preview-timing';
 import type { createGpuPreviewSharedRasterStore } from './gpu-preview-shared-raster';
 import {
   createSourceImageFilterGpu,
@@ -1070,6 +1074,7 @@ export async function createGpuPreviewSlot({
 
   return {
     clean,
+    cancelDiagnosticReadback: gpuTiming?.cancelDiagnosticReadback,
     async render(
       request: GpuPreviewRequest,
       releaseEncoding: () => void,
@@ -1165,47 +1170,93 @@ export async function createGpuPreviewSlot({
             entry.texture.destroy();
             entry.reservation.release();
           }
-        if (request.onGpuWork) timing = gpuTiming?.begin(request.signal, request.onGpuWork);
-        device.queue.submit([
-          encodeFrame(
-            request,
-            pipelines,
-            plan.nativeFrames,
-            plan.nativeRasters,
-            plan.staticFilterFrames,
-            plan.packedLayers,
-            transitionPlans,
-            plan.imageFilters,
-            spotlightCoveragePipeline,
-            outputTexture,
-            timing
-          ),
-        ]);
+        if (request.onGpuWork)
+          timing = gpuTiming?.begin(
+            request.signal,
+            request.onGpuWork,
+            request.diagnosticGpuWork ? 'diagnostic' : 'quality'
+          );
+        const finishEncoding = beginGpuPreviewPhase(request.observePhase, 'gpuEncode');
+        try {
+          device.queue.submit([
+            encodeFrame(
+              request,
+              pipelines,
+              plan.nativeFrames,
+              plan.nativeRasters,
+              plan.staticFilterFrames,
+              plan.packedLayers,
+              transitionPlans,
+              plan.imageFilters,
+              spotlightCoveragePipeline,
+              outputTexture,
+              timing
+            ),
+          ]);
+          finishEncoding?.('completed');
+        } catch (error) {
+          finishEncoding?.('failed');
+          throw error;
+        }
         request.onSubmitted?.();
-        timing?.submitted();
+        if (!request.diagnosticGpuWork) timing?.submitted();
         scopeOpen = false;
         // Both completions retain borrowed sources; a rejection must not release the other barrier.
+        const finishFence = beginGpuPreviewPhase(request.observePhase, 'gpuFence');
+        const fence = drain();
+        const finishValidation = beginGpuPreviewPhase(request.observePhase, 'gpuValidation');
+        const errorScope = Promise.resolve().then(() => {
+          try {
+            return device.popErrorScope();
+          } finally {
+            releaseEncoding();
+          }
+        });
         const [submitted, validation] = await Promise.allSettled([
-          drain(),
-          Promise.resolve().then(() => {
-            try {
-              return device.popErrorScope();
-            } finally {
-              releaseEncoding();
-            }
-          }),
+          finishFence
+            ? fence.then(
+                () => finishFence('completed'),
+                (error: unknown) => {
+                  finishFence('failed');
+                  throw error;
+                }
+              )
+            : fence,
+          finishValidation
+            ? errorScope.then(
+                (error) => {
+                  finishValidation(error ? 'failed' : 'completed');
+                  return error;
+                },
+                (error: unknown) => {
+                  finishValidation('failed');
+                  throw error;
+                }
+              )
+            : errorScope,
         ]);
         if (submitted.status === 'rejected') throw submitted.reason;
         if (validation.status === 'rejected') throw validation.reason;
         const error = validation.value;
         if (error) throw new GpuPreviewValidationError(error.message, { cause: error });
-        for (const { lease } of sharedInputs.values()) lease.finish?.(true);
-        for (const { lease } of sharedInputs.values())
-          if (!(await lease.ready))
-            throw new GpuPreviewValidationError('Shared GPU raster unavailable.');
+        if (sharedInputs.size) {
+          const finishShared = beginGpuPreviewPhase(request.observePhase, 'gpuSharedInputs');
+          try {
+            for (const { lease } of sharedInputs.values()) lease.finish?.(true);
+            for (const { lease } of sharedInputs.values())
+              if (!(await lease.ready))
+                throw new GpuPreviewValidationError('Shared GPU raster unavailable.');
+            finishShared?.('completed');
+          } catch (error) {
+            finishShared?.('failed');
+            throw error;
+          }
+        }
         check(request.signal);
         const result = outputTexture ? undefined : surface.transferToImageBitmap();
         completed = true;
+        // A diagnostic map must not be a predecessor of this frame's queue fence.
+        if (request.diagnosticGpuWork) timing?.submitted();
         return result;
       } finally {
         if (!completed) timing?.cancel();

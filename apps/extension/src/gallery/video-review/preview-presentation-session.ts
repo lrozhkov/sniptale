@@ -13,7 +13,10 @@ import { createEffectRuntimeSandboxExecutor } from '../../workflows/video/effect
 import { EFFECT_RUNTIME_RESOURCE_LIMITS } from '../../features/video/composition/effect-runtime/runtime/resource-limits';
 import { createReviewPreviewRenderer } from '../../workflows/video-review/render-preview';
 import type { ReviewPreviewPerformance } from './preview-performance';
-import type { PreviewPerformanceObserver } from '../../workflows/video/preview-performance-observation';
+import type {
+  PreviewPerformanceObserver,
+  PreviewPerformanceOutcome,
+} from '../../workflows/video/preview-performance-observation';
 import { createReviewRecordedCursorHistoryCache } from '../../workflows/video-review/recording-render';
 import {
   hasActiveReviewRecordedCursorOverlay,
@@ -214,6 +217,43 @@ type RequestCaptureReceipt = {
   readonly mapRevision: number;
   readonly segmentId: string;
 };
+
+/** Observe a physical source read without adding to the unobserved promise chain. */
+function observeSourceRead<T>(
+  observer: PreviewPerformanceObserver | undefined,
+  phase: 'sourceReadWait' | 'sourceAcquire',
+  signal: AbortSignal,
+  read: () => Promise<T>
+): Promise<T> {
+  let finish: ReturnType<PreviewPerformanceObserver>;
+  try {
+    finish = observer?.(phase);
+  } catch {
+    return read();
+  }
+  if (!finish) return read();
+  const report = (outcome: PreviewPerformanceOutcome) => {
+    try {
+      finish(outcome);
+    } catch {
+      // The diagnostic receiver cannot keep or discard a source lease.
+    }
+  };
+  const fail = (error: unknown): never => {
+    report(
+      signal.aborted ? 'aborted' : error instanceof PendingPresentation ? 'discarded' : 'failed'
+    );
+    throw error;
+  };
+  try {
+    return read().then((result) => {
+      report(signal.aborted ? 'aborted' : result === null ? 'discarded' : 'completed');
+      return result;
+    }, fail);
+  } catch (error) {
+    return fail(error);
+  }
+}
 
 export function createManualPresentationOwner(
   latest: () => PresentationSnapshot,
@@ -1679,7 +1719,16 @@ class ManualPresentationSession {
     observer?: PreviewPerformanceObserver
   ) {
     const capture = () =>
-      this.captureFrameMedia(description, video, prepared, inputs, transition, signal, sampled);
+      this.captureFrameMedia(
+        description,
+        video,
+        prepared,
+        inputs,
+        transition,
+        signal,
+        sampled,
+        observer
+      );
     const effectPixelLimit = this.effectPixelLimit(description.fps);
     const scope =
       this.rollout.preparedScene &&
@@ -1757,7 +1806,8 @@ class ManualPresentationSession {
     inputs: ReviewPreviewFrameInputs,
     transition: Parameters<typeof captureReviewPreviewFrame>[0]['transition'],
     signal: AbortSignal,
-    sampled: Position | undefined
+    sampled: Position | undefined,
+    observer?: PreviewPerformanceObserver
   ) {
     const { sourceTime, resultTime: time } = inputs;
     const snapshot = this.latest();
@@ -1793,7 +1843,7 @@ class ManualPresentationSession {
     }
     if (!snapshot.input.webcam) {
       this.cancelSourceFrameCallback();
-      return primary ?? this.captureDecoded(args, sourceTime, signal, sampled);
+      return primary ?? this.captureDecoded(args, sourceTime, signal, sampled, observer);
     }
     return (async () => {
       let captured = primary;
@@ -1823,7 +1873,7 @@ class ManualPresentationSession {
         ) {
           [captured, camera] = await captureDecodedPreviewInputs(
             signal,
-            (interest) => this.captureDecoded(args, sourceTime, interest, sampled),
+            (interest) => this.captureDecoded(args, sourceTime, interest, sampled, observer),
             readCamera
           );
         } else {
@@ -1831,7 +1881,7 @@ class ManualPresentationSession {
         }
         signal.throwIfAborted();
         if (this.disposed || this.cameraSource !== cameraSource) throw new PendingPresentation();
-        captured ??= await this.captureDecoded(args, sourceTime, signal, sampled);
+        captured ??= await this.captureDecoded(args, sourceTime, signal, sampled, observer);
         signal.throwIfAborted();
         const primaryFrame = captured;
         const cameraFrame = camera;
@@ -2520,7 +2570,8 @@ class ManualPresentationSession {
     args: Parameters<typeof captureReviewPreviewFrame>[0],
     sourceTime: number,
     signal: AbortSignal,
-    sampled: Position | undefined
+    sampled: Position | undefined,
+    observer?: PreviewPerformanceObserver
   ) {
     this.promotePreparedSource(sourceTime, sampled);
     const incoming =
@@ -2554,7 +2605,8 @@ class ManualPresentationSession {
     this.borrowedSources.set(provider, (this.borrowedSources.get(provider) ?? 0) + 1);
     try {
       // The provider replaces queued interest. Give each admitted frame its turn to decode.
-      if (predecessor) await predecessor;
+      if (predecessor)
+        await observeSourceRead(observer, 'sourceReadWait', signal, () => predecessor);
       signal.throwIfAborted();
       const usingCompatibilitySource = this.sourceUnsupported;
       const freezeCandidate =
@@ -2564,21 +2616,27 @@ class ManualPresentationSession {
         sampled.source.mediaTime === sourceTime &&
         sampled.resultTime === args.time &&
         this.canReuseFreezeSource();
-      if (usingCompatibilitySource) {
-        if (!html) throw new PendingPresentation();
-        lease = await html.acquire([this.sourceDemand(sourceTime)], signal);
-      } else {
-        const sourceTimeGrid = this.pausedSourceGrid(args.time, sourceTime);
-        lease = await provider.acquire(
-          [
-            sourceTimeGrid
-              ? { ...this.sourceDemand(sourceTime), sourceTimeGrid }
-              : this.sourceDemand(sourceTime),
-          ],
-          signal,
-          freezeCandidate ? { discontinuity, sampleIdentity: true } : { discontinuity }
-        );
-      }
+      lease = await observeSourceRead<PreparedPreviewSourceLease | null>(
+        observer,
+        'sourceAcquire',
+        signal,
+        () => {
+          if (usingCompatibilitySource) {
+            if (!html) throw new PendingPresentation();
+            return html.acquire([this.sourceDemand(sourceTime)], signal);
+          }
+          const sourceTimeGrid = this.pausedSourceGrid(args.time, sourceTime);
+          return provider.acquire(
+            [
+              sourceTimeGrid
+                ? { ...this.sourceDemand(sourceTime), sourceTimeGrid }
+                : this.sourceDemand(sourceTime),
+            ],
+            signal,
+            freezeCandidate ? { discontinuity, sampleIdentity: true } : { discontinuity }
+          );
+        }
+      );
       signal.throwIfAborted();
       if (
         this.disposed ||
