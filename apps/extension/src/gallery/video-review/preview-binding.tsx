@@ -4,6 +4,7 @@ import type {
   ReviewPreviewRendererStatus,
 } from './preview-presentation-state';
 import type { ReviewWatermarkEditingAvailability } from './watermark-overlay';
+import type { ReviewPreviewPerformance } from './preview-performance';
 import { useReviewZoomPreview, type useReviewZoomEditor } from './zoom-editor';
 import {
   startTransition,
@@ -191,6 +192,7 @@ type PreviewProps = ReviewPreviewInputs & {
       }
     | undefined;
   previewPreferences?: QuickPreviewPreferences | undefined;
+  previewDiagnostics?: ReviewPreviewPerformance | undefined;
   onPreviewRendererStatus?: ((status: ReviewPreviewRendererStatus | null) => void) | undefined;
   onPresentedTime?: ((identity: string, resultTime: number) => void) | undefined;
   onPreviewRaster?: ((size: { width: number; height: number } | null) => void) | undefined;
@@ -404,6 +406,7 @@ function ReviewPreviewStage(
         props.previewPreferences
           ? {
               preferences: props.previewPreferences,
+              diagnostics: props.previewDiagnostics,
               playing: status.playing,
               preparingPlayback: status.preparingPlayback && !status.playing,
               onDecodedSurfaceOwnership: request.onDecodedSurfaceOwnership,

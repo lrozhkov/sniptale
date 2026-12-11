@@ -1,4 +1,8 @@
 import { createReviewPreviewFrameExecution } from './preview-frame-execution';
+import type {
+  PreviewPerformanceObserver,
+  PreviewPerformanceOutcome,
+} from './preview-performance-observation';
 
 /** Signals that an admitted presentation frame became obsolete before drawing. */
 export class ReviewObsoletePresentation extends DOMException {
@@ -51,6 +55,8 @@ interface ReviewPresentationRequest<Scene> {
   quality: 'selected' | 'detailed';
   time: number;
   deadlineSlots?: 3 | 4;
+  /** Observation receipt bound to the recording that admitted this request. */
+  performanceObserver?: PreviewPerformanceObserver;
 }
 
 type ReviewPresentationTickPhase = 'after-paint' | 'prepared-playing-frame';
@@ -206,6 +212,8 @@ interface Dependencies<Scene, Prepared, Captured, Completed> {
   canBufferPlayback?(): boolean | undefined;
   /** Observes the live transport independently of frame admission and buffering. */
   observePlaybackClock?(): void;
+  /** Optional wall-clock measurement; absence leaves the execution path uninstrumented. */
+  performanceObserver?(): PreviewPerformanceObserver | undefined;
   bufferedDisplayClock?(): DisplayClock | undefined;
   canCapture?(request: ReviewPresentationRequest<Scene>): boolean;
   /** A ready independent source can supersede an outgoing decode that is still in progress. */
@@ -686,6 +694,7 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
     const immediateInteraction = canRunImmediateInteraction(version);
     const admittedSceneVersion = sceneVersion;
     const controller = new AbortController();
+    const observe = description.playing ? dependencies.performanceObserver?.() : undefined;
     const request: ReviewPresentationRequest<Scene> = {
       scene: description.scene,
       generation: description.generation,
@@ -694,6 +703,7 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
           ? 'detailed'
           : 'selected',
       time: description.pausedTime,
+      ...(observe ? { performanceObserver: observe } : {}),
       ...(!dependencies.requestDriven && (capacity === 3 || capacity === 4)
         ? { deadlineSlots: capacity }
         : {}),
@@ -719,8 +729,13 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
     let captured: ReviewPresentationLease<Captured> | undefined;
     let completed: ReviewPresentationLease<Completed> | undefined;
     let predecessorReady = false;
+    const finishRequest = observe?.('request');
+    let finishPhase = observe?.('prepare');
+    let outcome: PreviewPerformanceOutcome = 'discarded';
     try {
       prepared = await dependencies.prepare(request, controller.signal);
+      finishPhase?.('completed');
+      finishPhase = undefined;
       if (!current(version) || controller.signal.aborted) return;
       request.time =
         description.playing && !dependencies.requestDriven
@@ -728,6 +743,7 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
           : description.pausedTime;
       if (!Number.isFinite(request.time)) throw new Error('Invalid presentation time');
       if (!current(version) || dependencies.canCapture?.(request) === false) return;
+      finishPhase = observe?.('capture');
       const capture = dependencies.capture(
         prepared.value,
         request.time,
@@ -735,6 +751,8 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
         request
       );
       const source = capture instanceof Promise ? await capture : capture;
+      finishPhase?.('completed');
+      finishPhase = undefined;
       let captureBorrows = 0;
       let captureRetired = false;
       const retainCapture = () => {
@@ -758,7 +776,10 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
       entry.sampled = true;
       if (buffered) queueMicrotask(fillBuffer);
       if (source.ready) {
+        finishPhase = observe?.('inputs');
         await waitForCaptureInputs(source.ready, controller.signal);
+        finishPhase?.('completed');
+        finishPhase = undefined;
         if (!current(version) || controller.signal.aborted) return;
       }
       const staleDraw =
@@ -767,6 +788,7 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
       const shared =
         (buffered && !dependencies.requestDriven) ||
         (!staleDraw && dependencies.canShareDraw?.(prepared.value, captured.value, request));
+      if (buffered || dependencies.canShareDraw) finishPhase = observe?.('admission');
       const releaseDraw =
         buffered || dependencies.canShareDraw
           ? await bufferedDraws.acquire(
@@ -775,9 +797,12 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
               dependencies.requireDrawSubmission
             )
           : undefined;
+      finishPhase?.('completed');
+      finishPhase = undefined;
       try {
         if (!current(version) || controller.signal.aborted) return;
         entry.drawing = true;
+        finishPhase = observe?.('render');
         completed = await dependencies.render(
           prepared.value,
           captured.value,
@@ -786,10 +811,13 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
           retainCapture,
           releaseDraw?.submitted
         );
+        finishPhase?.('completed');
+        finishPhase = undefined;
       } finally {
         entry.drawing = false;
         releaseDraw?.();
       }
+      finishPhase = observe?.('ready');
       if (buffered) {
         // Rendering has passed its GPU fence. A completed image owns the receipt and its output.
         const source = captured,
@@ -849,6 +877,8 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
         });
         if (!current(version) || controller.signal.aborted) return;
       }
+      finishPhase?.('completed');
+      finishPhase = observe?.('publish');
       if (
         dependencies.publish(
           completed.value,
@@ -860,6 +890,9 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
         if (buffered && bufferedPhase?.time === request.time) bufferedPhase = undefined;
         return;
       }
+      finishPhase?.('completed');
+      finishPhase = undefined;
+      outcome = 'completed';
       if (current(version)) {
         lastPublished = ready === undefined ? advanceClock(lastPublished) : dependencies.now();
         const firstPublication = publishedEpoch !== version;
@@ -875,6 +908,7 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
       }
     } catch (error) {
       if (controller.signal.aborted || error instanceof ReviewObsoletePresentation) return;
+      outcome = 'failed';
       if (current(version)) {
         failed = true;
         for (const request of active.keys()) request.abort();
@@ -884,6 +918,10 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
         else dependencies.onError(error);
       }
     } finally {
+      const diagnosticOutcome =
+        controller.signal.aborted && outcome === 'discarded' ? 'aborted' : outcome;
+      finishPhase?.(diagnosticOutcome);
+      finishRequest?.(diagnosticOutcome);
       try {
         completed?.release();
       } finally {

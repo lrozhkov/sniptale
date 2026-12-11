@@ -1,4 +1,5 @@
 import { createEffectRuntimeGpuFrameReuse } from '../../features/video/composition/effect-runtime/runtime/gpu-frame-reuse';
+import type { PreviewPerformanceObserver } from '../video/preview-performance-observation';
 import {
   animationRuntimeDuration,
   effectRuntimeFrameIndex,
@@ -540,6 +541,7 @@ export async function createReviewAnnotationRenderer(
     signal: AbortSignal;
     preparationSignal?: AbortSignal;
     playback?: boolean;
+    performanceObserver?: PreviewPerformanceObserver;
     modelSamples?: readonly ReviewFrameSampleDemand[];
     instances?: readonly ReviewAnnotationEffect[];
     cutInputs?: {
@@ -1056,17 +1058,42 @@ export async function createReviewAnnotationRenderer(
         else if (result.code !== 'stale') preparation.refusedVerificationContext = context;
       });
     }
-    return primary.prepareModel?.(preparation.result, signal, schedule)?.then((result) => {
-      if (
-        !signal.aborted &&
-        primary.modelPreparationContext === context &&
-        (result.kind !== 'error' || result.code !== 'stale')
-      ) {
-        preparation.attemptedContext = context;
-        if (result.kind === 'model-ready') preparation.prepared = true;
-        else delete preparation.prepared;
+    if (!primary.prepareModel) return;
+    const finish = args.performanceObserver?.('annotationModel');
+    let result: ReturnType<NonNullable<typeof primary.prepareModel>>;
+    try {
+      result = primary.prepareModel(preparation.result, signal, schedule);
+    } catch (error) {
+      finish?.(signal.aborted ? 'aborted' : 'failed');
+      throw error;
+    }
+    if (!result) {
+      finish?.('discarded');
+      return;
+    }
+    return result.then(
+      (result) => {
+        const stale = signal.aborted || primary.modelPreparationContext !== context;
+        finish?.(
+          stale
+            ? 'aborted'
+            : result.kind === 'model-ready'
+              ? 'completed'
+              : result.kind === 'error' && result.code === 'stale'
+                ? 'discarded'
+                : 'failed'
+        );
+        if (!stale && (result.kind !== 'error' || result.code !== 'stale')) {
+          preparation.attemptedContext = context;
+          if (result.kind === 'model-ready') preparation.prepared = true;
+          else delete preparation.prepared;
+        }
+      },
+      (error: unknown) => {
+        finish?.(signal.aborted ? 'aborted' : 'failed');
+        throw error;
       }
-    });
+    );
   };
 
   const exactWarmJobs = (inputs: CutInputPreparation, fps: number): WarmJob[] => {

@@ -1,4 +1,8 @@
 import type { GpuPreviewRasterProgram } from '../../features/video/composition/canvas/gpu-preview-types';
+import type {
+  PreviewPerformanceObserver,
+  PreviewPerformanceOutcome,
+} from '../video/preview-performance-observation';
 import { createSceneSpotlightMaterialOwner } from '../../features/video/composition/draw/spotlight-material';
 import {
   glTransitionUniforms,
@@ -145,6 +149,7 @@ interface ReviewGpuRenderInput {
   fixedPreparationKey?: object;
   annotationCutInputs?: ReviewCutAnnotationInputs;
   annotationModelSamples?: readonly ReviewFrameSampleDemand[];
+  performanceObserver?: PreviewPerformanceObserver;
   preparationSignal?: AbortSignal;
   scenePreparationSignal?: AbortSignal;
   transition?: {
@@ -701,6 +706,7 @@ export function createReviewGpuPreview(args: {
         inputs: [input.scene, input.dimensions],
         signal: annotationWarmSignal,
         ...(playback ? { playback: true } : {}),
+        ...(input.performanceObserver ? { performanceObserver: input.performanceObserver } : {}),
         ...(modelPreparationSignal ? { preparationSignal: modelPreparationSignal } : {}),
         ...(input.annotationModelSamples ? { modelSamples: input.annotationModelSamples } : {}),
         ...(cutInputs
@@ -1097,6 +1103,11 @@ export function createReviewGpuPreview(args: {
     const releaseAnnotations = (start: number) => {
       for (const hold of annotationHolds.splice(start)) hold.release();
     };
+    const observe =
+      output.kind === 'presentation' && output.playback ? input.performanceObserver : undefined;
+    let finishSetup = observe?.('gpuSetup');
+    let finishCompletion: ReturnType<PreviewPerformanceObserver>;
+    let diagnosticOutcome: PreviewPerformanceOutcome = 'discarded';
     try {
       initialization ??= createGpuPreviewRenderer({
         reserve: args.reserve,
@@ -1113,6 +1124,7 @@ export function createReviewGpuPreview(args: {
         renderer = await initialization;
       } catch (error) {
         if (signal.aborted || !(error instanceof GpuPreviewDeviceError)) throw error;
+        diagnosticOutcome = 'failed';
         disabled = true;
         fallbackReason = 'device-failed';
         return false;
@@ -1371,7 +1383,7 @@ export function createReviewGpuPreview(args: {
                   : frameAnnotations.prepareGpu(...request),
             }
           : frameAnnotations;
-      const sceneAnnotations: ReviewGpuSceneInput['annotations'] =
+      const unmeasuredAnnotations: ReviewGpuSceneInput['annotations'] =
         (output.kind === 'pipelines' || preparingEndpoint) && annotations
           ? {
               ...annotations,
@@ -1381,6 +1393,27 @@ export function createReviewGpuPreview(args: {
                 }),
             }
           : annotations;
+      const sceneAnnotations =
+        observe && unmeasuredAnnotations && !input.annotationInputs
+          ? {
+              ...unmeasuredAnnotations,
+              async prepareGpu(
+                ...request: Parameters<
+                  NonNullable<ReviewGpuSceneInput['annotations']>['prepareGpu']
+                >
+              ) {
+                const finish = observe('annotationFrame');
+                try {
+                  const batch = await unmeasuredAnnotations.prepareGpu(...request);
+                  finish?.('completed');
+                  return batch;
+                } catch (error) {
+                  finish?.(signal.aborted ? 'aborted' : 'failed');
+                  throw error;
+                }
+              },
+            }
+          : unmeasuredAnnotations;
       const sceneInputs = {
         dimensions,
         playback: liveGpuPlayback && !input.exportEnhancer,
@@ -2299,10 +2332,13 @@ export function createReviewGpuPreview(args: {
             )
           : undefined;
       const request = {
-        ...(quality
+        ...(quality || observe
           ? {
               onSubmitted: () => {
-                submittedAt = performance.now();
+                if (quality) submittedAt = performance.now();
+                finishSetup?.('completed');
+                finishSetup = undefined;
+                finishCompletion = observe?.('gpuCompletion');
               },
               ...(sampleGpuWork
                 ? {
@@ -2328,6 +2364,8 @@ export function createReviewGpuPreview(args: {
         acquiredOutput = lease;
         await lease.surface.present(request);
         signal.throwIfAborted();
+        finishCompletion?.('completed');
+        finishCompletion = undefined;
         if (quality && submittedAt !== undefined) {
           const pressure = output.readEffectPlaybackPressure?.();
           if (pressure) {
@@ -2437,6 +2475,7 @@ export function createReviewGpuPreview(args: {
       }
       return true;
     } catch (error) {
+      diagnosticOutcome = signal.aborted ? 'aborted' : 'failed';
       // A shared device failure sends every pending request through the same Canvas fallback.
       if (
         disabled &&
@@ -2456,6 +2495,10 @@ export function createReviewGpuPreview(args: {
       lifetime.abort();
       return false;
     } finally {
+      const outcome =
+        signal.aborted && diagnosticOutcome === 'discarded' ? 'aborted' : diagnosticOutcome;
+      finishSetup?.(outcome);
+      finishCompletion?.(outcome);
       for (const window of Object.values(slot.artwork?.windows ?? {}))
         window?.program.releaseFrame();
       preparedEffects?.release();

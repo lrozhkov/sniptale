@@ -67,6 +67,7 @@ type PresentationProps = {
   preview?:
     | {
         preferences: PreviewInput['preferences'];
+        diagnostics?: PreviewInput['diagnostics'];
         playing: boolean;
         preparingPlayback?: boolean;
         registerVisualStart?: PreviewInput['registerVisualStart'];
@@ -238,6 +239,7 @@ export function useStagePresentation(
     canonical: watermarkOutput,
     css: size,
     preferences: props.preview?.preferences ?? DEFAULT_QUICK_PREVIEW_PREFERENCES,
+    diagnostics: props.preview?.diagnostics,
     playing: props.preview?.playing ?? false,
     preparingPlayback: props.preview?.preparingPlayback ?? false,
     registerVisualStart: props.preview?.registerVisualStart,

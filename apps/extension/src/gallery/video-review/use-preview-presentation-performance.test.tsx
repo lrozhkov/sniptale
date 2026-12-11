@@ -10,6 +10,10 @@ import { DEFAULT_QUICK_PREVIEW_PREFERENCES } from '../../features/video/preview/
 import { createCanvasComment } from '../../features/video/review/comments';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
 import { reviewPresentedGeometry } from '../../workflows/video-review/gpu-preview-geometry';
+import {
+  createReviewPreviewPerformance,
+  type PreviewDiagnosticReport,
+} from './preview-performance';
 
 const io = vi.hoisted(() => ({
   factory: vi.fn(),
@@ -897,4 +901,107 @@ it('publishes the active GPU frame before using the latest recorded camera path'
   expect(props.host.current!.querySelector('canvas[data-preview-front="true"]')).toBe(
     latestFallback.canvas
   );
+});
+
+it('records explicit Start with FPS off and no per-sample editor renders', async () => {
+  const reports: PreviewDiagnosticReport[] = [];
+  const diagnostics = createReviewPreviewPerformance({
+    now: () => time,
+    autoSample: false,
+    save: async (report, onState) => {
+      reports.push(report);
+      onState('complete');
+    },
+  });
+  props = {
+    ...props,
+    playing: true,
+    diagnostics,
+    preferences: { ...props.preferences, showFrameRate: false },
+  };
+  await render();
+  await step(0);
+  await step(50);
+  expect(diagnostics.active()).toBe(false);
+  await act(async () => diagnostics.start());
+  await step(100);
+  await step(1200);
+  diagnostics.sample();
+  const renderCount = io.hookRender.mock.calls.length;
+  await step(2400);
+  diagnostics.sample();
+  expect(io.hookRender).toHaveBeenCalledTimes(renderCount);
+  props = { ...props, playing: false };
+  await render();
+  await step(5000);
+  diagnostics.sample();
+  expect(diagnostics.readStatus()).toBe('recording');
+  await act(async () => diagnostics.stop());
+  expect(reports[0]?.samples.length).toBeGreaterThanOrEqual(2);
+  expect(
+    reports[0]?.samples.some(
+      (sample) => sample.publications > 0 && sample.phases.render.completed > 0
+    )
+  ).toBe(true);
+  expect(diagnostics.active()).toBe(false);
+  diagnostics.dispose();
+});
+
+it('records native presented frames with FPS off and removes the callback on Stop', async () => {
+  const reports: PreviewDiagnosticReport[] = [];
+  const diagnostics = createReviewPreviewPerformance({
+    now: () => time,
+    autoSample: false,
+    save: async (report, onState) => {
+      reports.push(report);
+      onState('complete');
+    },
+  });
+  const video = props.video.current!;
+  const callbacks: VideoFrameRequestCallback[] = [];
+  video.requestVideoFrameCallback = vi.fn((callback) => {
+    callbacks.push(callback);
+    return callbacks.length;
+  });
+  video.cancelVideoFrameCallback = vi.fn();
+  Object.defineProperty(video, 'videoWidth', { configurable: true, value: 640 });
+  Object.defineProperty(video, 'videoHeight', { configurable: true, value: 360 });
+  props = {
+    ...props,
+    diagnostics,
+    playing: true,
+    sourceFrameRate: 30,
+    preferences: { ...DEFAULT_QUICK_PREVIEW_PREFERENCES, showFrameRate: false },
+  };
+  await render();
+  expect(result.active).toBe(false);
+  expect(callbacks).toHaveLength(0);
+  await act(async () => diagnostics.start());
+  expect(callbacks).toHaveLength(1);
+  const notify = (at: number, frames: number) => {
+    time = at;
+    act(() =>
+      callbacks.at(-1)!(at, {
+        presentationTime: at,
+        expectedDisplayTime: at,
+        width: 640,
+        height: 360,
+        mediaTime: at / 1000,
+        presentedFrames: frames,
+      })
+    );
+  };
+  notify(100, 1);
+  notify(600, 16);
+  notify(1000, 31);
+  diagnostics.sample();
+  await act(async () => diagnostics.stop());
+  expect(reports[0]?.samples[0]).toMatchObject({
+    publications: 31,
+    context: { route: 'native', backend: 'legacy', width: 640, height: 360 },
+  });
+  expect(video.cancelVideoFrameCallback).toHaveBeenCalledOnce();
+  expect(result.frameStatistics.read().nativeVideoFPS).toBeNull();
+  expect(io.render).not.toHaveBeenCalled();
+  diagnostics.dispose();
 });

@@ -8050,3 +8050,68 @@ it('overlaps inactive-annotation frames without serial work and refuses active o
     f.owner.dispose();
   }
 });
+
+it.each(['ready', 'aborted', 'device-failed'] as const)(
+  'observes GPU setup and the completion fence as separate live phases (%s)',
+  async (outcome) => {
+    const f = directFixture();
+    const fence = deferred<void>();
+    const submitted = deferred<void>();
+    const controller = new AbortController();
+    const phases: string[] = [];
+    f.present.mockImplementation((draw) => {
+      draw.onSubmitted?.();
+      submitted.resolve();
+      return fence.promise;
+    });
+    try {
+      const pending = f.owner.renderPresentation({
+        ...f.input,
+        playback: true,
+        signal: controller.signal,
+        performanceObserver: (phase) => {
+          phases.push(`start:${phase}`);
+          return (resolution) => phases.push(`end:${phase}:${resolution}`);
+        },
+      });
+      await submitted.promise;
+      expect(phases).toEqual(['start:gpuSetup', 'end:gpuSetup:completed', 'start:gpuCompletion']);
+      if (outcome === 'aborted') controller.abort();
+      if (outcome === 'device-failed') fence.reject(new GpuPreviewDeviceError('Device lost'));
+      else fence.resolve();
+      if (outcome === 'ready') {
+        const output = await pending;
+        if (!output) throw new Error('Expected completed presentation');
+        expect(phases).toContain('end:gpuCompletion:completed');
+        output.release();
+      } else if (outcome === 'device-failed') {
+        expect(await pending).toBe(false);
+        expect(phases).toContain('end:gpuCompletion:failed');
+      } else {
+        await expect(pending).rejects.toHaveProperty('name', 'AbortError');
+        expect(phases).toContain('end:gpuCompletion:aborted');
+      }
+      expect(f.releaseOutput).toHaveBeenCalledOnce();
+    } finally {
+      f.owner.dispose();
+    }
+  }
+);
+
+it('reports an initiating GPU initialization failure before falling back', async () => {
+  const f = directFixture();
+  io.create.mockRejectedValueOnce(new GpuPreviewDeviceError('Device lost'));
+  const end = vi.fn();
+  try {
+    expect(
+      await f.owner.renderPresentation({
+        ...f.input,
+        playback: true,
+        performanceObserver: () => end,
+      })
+    ).toBe(false);
+    expect(end).toHaveBeenCalledExactlyOnceWith('failed');
+  } finally {
+    f.owner.dispose();
+  }
+});

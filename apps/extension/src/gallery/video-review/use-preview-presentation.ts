@@ -8,6 +8,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type RefObject,
 } from 'react';
 import type { QuickPreviewPreferences } from '../../features/video/preview/quick-preferences';
@@ -15,6 +16,7 @@ import type { QuickEditWebcamPlacement } from '../../features/video/review/advan
 import { useReviewCutTransitionProvider } from './cut-transition-preview';
 import type { ReviewWebcamManualBinding } from './webcam-overlay';
 import { createManualPresentationOwner } from './preview-presentation-session';
+import type { PreviewDiagnosticStatus } from './preview-performance';
 import {
   resolvePresentationDescription,
   createPresentationFeedback,
@@ -43,6 +45,8 @@ function presentationMetadata({
   return metadata;
 }
 const inactiveMetadata = presentationMetadata(inactiveStatus);
+const inactiveDiagnostics = (): PreviewDiagnosticStatus => 'idle';
+const noDiagnosticsSubscription = () => () => {};
 
 /** Current stays hybrid; detailed pause retains one manual owner throughout a gesture. */
 export function isReviewPreviewManual(preferences: QuickPreviewPreferences, playing: boolean) {
@@ -152,6 +156,16 @@ export function useReviewPreviewPresentation(input: ReviewPreviewPresentationInp
       owner.frameStatistics.publish(inactiveStatus);
     };
   }, [owner]);
+  const diagnostics = input.diagnostics;
+  const diagnosticStatus = useSyncExternalStore(
+    diagnostics?.subscribe ?? noDiagnosticsSubscription,
+    diagnostics?.readStatus ?? inactiveDiagnostics
+  );
+  const diagnosticVisible = input.visible !== false && pageVisible;
+  useLayoutEffect(() => {
+    diagnostics?.setPlayback(diagnosticVisible, input.playing);
+  }, [diagnostics, diagnosticVisible, input.playing]);
+  useLayoutEffect(() => () => diagnostics?.setPlayback(false, false), [diagnostics]);
   const reportPresentation = useMemo(
     () =>
       createPresentationFeedback(
@@ -168,8 +182,32 @@ export function useReviewPreviewPresentation(input: ReviewPreviewPresentationInp
       input.visible !== false &&
       pageVisible &&
       input.playing &&
-      input.preferences.showFrameRate,
-    reportPresentation
+      (input.preferences.showFrameRate || diagnosticStatus === 'recording'),
+    reportPresentation,
+    input.preferences.showFrameRate,
+    useCallback(
+      (node: HTMLVideoElement, metadata: VideoFrameCallbackMetadata, count: number) => {
+        if (!diagnostics?.active()) return;
+        const live = latest.current.input.readPosition?.();
+        diagnostics.publish(
+          {
+            backend: 'legacy',
+            fallback: latest.current.input.preferences.renderer === 'gpu' ? 'unavailable' : null,
+            route: 'native',
+            width: node.videoWidth,
+            height: node.videoHeight,
+            phase: 'ready',
+            ...(live?.resultTime != null ? { resultTime: live.resultTime } : {}),
+            ...(live?.source
+              ? { sourceTime: live.source.sourceTime, sourceKind: live.source.kind }
+              : {}),
+            acceptedSourceTime: metadata.mediaTime,
+          },
+          count
+        );
+      },
+      [diagnostics]
+    )
   );
   const stable = useRef<ReturnType<typeof resolvePresentationDescription> | null>(null);
   stable.current = resolvePresentationDescription(
@@ -182,16 +220,39 @@ export function useReviewPreviewPresentation(input: ReviewPreviewPresentationInp
   const key = stable.current.key;
   useLayoutEffect(() => {
     const current = stable.current!;
+    if (diagnostics) {
+      const context = latest.current.input;
+      const position = context.readPosition?.();
+      diagnostics.configuration({
+        requestedRenderer: current.description.renderer ?? 'gpu',
+        targetFPS: current.description.fps ?? 30,
+        targetWidth: current.description.dimensions.backing.width,
+        targetHeight: current.description.dimensions.backing.height,
+        resultTime: position?.resultTime ?? context.pausedResultTime,
+        sourceTime: position?.source?.sourceTime ?? context.pausedSourceTime,
+        ...(context.seekRevision !== undefined ? { seekRevision: context.seekRevision } : {}),
+      });
+    }
     if (active && !owner.current) {
       owner.current = createManualPresentationOwner(
         () => latest.current,
         reportPresentation,
         (value) => setBounds((previous) => retainPresentationBounds(previous, value)),
-        setCamera
+        setCamera,
+        diagnostics
       );
     }
     owner.current?.update(current.description, current.generation, !!interacting, active);
-  }, [active, owner, key, interacting, input.playing, input.preparingPlayback, reportPresentation]);
+  }, [
+    active,
+    owner,
+    key,
+    interacting,
+    input.playing,
+    input.preparingPlayback,
+    reportPresentation,
+    diagnostics,
+  ]);
   const registerVisualStart = input.registerVisualStart;
   useLayoutEffect(() => {
     if (!active || !owner.current || !registerVisualStart) return;
@@ -262,7 +323,13 @@ function useNativePreviewCadence(
   video: RefObject<HTMLVideoElement | null>,
   sourceIdentity: string,
   enabled: boolean,
-  report: (value: ReviewPreviewPresentationStatus) => void
+  report: (value: ReviewPreviewPresentationStatus) => void,
+  showFrameRate: boolean,
+  observeDiagnostic: (
+    node: HTMLVideoElement,
+    metadata: VideoFrameCallbackMetadata,
+    count: number
+  ) => void
 ) {
   useEffect(() => {
     const node = video.current;
@@ -270,9 +337,11 @@ function useNativePreviewCadence(
     let disposed = false;
     let callback = 0;
     let start: { time: number; frames: number } | null = null;
+    let previousFrames: number | undefined;
     const reset = () => {
       start = null;
-      report(inactiveStatus);
+      previousFrames = undefined;
+      if (showFrameRate) report(inactiveStatus);
     };
     reset();
     node.addEventListener('seeking', reset);
@@ -283,6 +352,12 @@ function useNativePreviewCadence(
         callback = node.requestVideoFrameCallback(observe);
         return;
       }
+      observeDiagnostic(
+        node,
+        metadata,
+        Math.max(1, metadata.presentedFrames - (previousFrames ?? metadata.presentedFrames - 1))
+      );
+      previousFrames = metadata.presentedFrames;
       if (!start) start = { time: metadata.expectedDisplayTime, frames: metadata.presentedFrames };
       const elapsed = metadata.expectedDisplayTime - start.time;
       if (elapsed >= PREVIEW_STATISTICS_INTERVAL_MS) {
@@ -293,7 +368,7 @@ function useNativePreviewCadence(
           presentedFPS: null,
           nativeVideoFPS,
         };
-        report(next);
+        if (showFrameRate) report(next);
         start = { time: metadata.expectedDisplayTime, frames: metadata.presentedFrames };
       }
       callback = node.requestVideoFrameCallback(observe);
@@ -303,7 +378,7 @@ function useNativePreviewCadence(
       disposed = true;
       node.cancelVideoFrameCallback(callback);
       node.removeEventListener('seeking', reset);
-      report(inactiveStatus);
+      if (showFrameRate) report(inactiveStatus);
     };
-  }, [enabled, video, sourceIdentity, report]);
+  }, [enabled, video, sourceIdentity, report, showFrameRate, observeDiagnostic]);
 }

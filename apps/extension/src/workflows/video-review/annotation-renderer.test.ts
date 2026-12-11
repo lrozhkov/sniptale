@@ -2581,6 +2581,7 @@ it.each([false, true])('bounds speculative model work during playback (%s)', asy
   const signal = f.deps.signal;
   try {
     (await renderer.prepareGpu(1.5, density, 30, signal)).release();
+    const measurements: string[] = [];
     const request = {
       time: 1.5,
       fps: 30,
@@ -2588,6 +2589,8 @@ it.each([false, true])('bounds speculative model work during playback (%s)', asy
       signal,
       preparationSignal: signal,
       playback,
+      performanceObserver: (phase: string) => (outcome: string) =>
+        measurements.push(`${phase}:${outcome}`),
       modelSamples: [{ time: 5, firstUse: 4.5 }],
       densityAt: () => density,
       prepare: vi.fn(),
@@ -2602,6 +2605,9 @@ it.each([false, true])('bounds speculative model work during playback (%s)', asy
       ),
     ];
     await vi.waitFor(() => expect([...prepared].sort()).toEqual(expected.sort()));
+    await vi.waitFor(() =>
+      expect(measurements).toEqual(expected.map(() => 'annotationModel:completed'))
+    );
     if (playback) {
       renderer.warmUpcomingGpu({ ...request, time: 3 });
       await vi.waitFor(() => expect(prepared).toContain('future-0:6'));

@@ -3,6 +3,10 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { ReviewPreviewInspector, useReviewPreviewInspector } from './preview-inspector';
+import {
+  createReviewPreviewPerformance,
+  type PreviewDiagnosticReport,
+} from './preview-performance';
 import { DEFAULT_QUICK_PREVIEW_PREFERENCES } from '../../features/video/preview/quick-preferences';
 import en from '../../platform/i18n/catalogs/en.json';
 import ru from '../../platform/i18n/catalogs/ru.json';
@@ -203,5 +207,75 @@ it('provides both shipped translations for each preview label', () => {
         expect(message.trim()).not.toBe('');
       }
     }
+  }
+});
+
+it('starts and stops the same diagnostic recording from the preview inspector after navigation', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  );
+  const rootNode = document.createElement('div');
+  document.body.append(rootNode);
+  const root = createRoot(rootNode);
+  const save = vi.fn(
+    async (_report: PreviewDiagnosticReport, onState: (state: 'complete') => void) =>
+      onState('complete')
+  );
+  const recorder = createReviewPreviewPerformance({ save, autoSample: false });
+  const onChange = vi.fn();
+  const readPosition = vi.fn(() => ({ resultTime: 7.5, sourceTime: 4.2 }));
+  const render = () =>
+    act(() =>
+      root.render(
+        <ReviewPreviewInspector
+          preferences={{ ...DEFAULT_QUICK_PREVIEW_PREFERENCES, showFrameRate: false }}
+          status="ready"
+          actualRaster={{ width: 1447, height: 810 }}
+          diagnostics={recorder}
+          readDiagnosticPosition={readPosition}
+          onChange={onChange}
+          onReset={vi.fn()}
+          onRetry={vi.fn()}
+        />
+      )
+    );
+  const control = () =>
+    rootNode.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.previewDiagnosticRecordingButton"]'
+    )!;
+  try {
+    render();
+    expect(control().textContent).toBe('gallery.videoReview.previewDiagnosticStart');
+    act(() => control().click());
+    expect(control().textContent).toBe('gallery.videoReview.previewDiagnosticStop');
+    expect(onChange).not.toHaveBeenCalled();
+    expect(readPosition).toHaveBeenCalledOnce();
+    act(() => root.render(null));
+    expect(recorder.readStatus()).toBe('recording');
+    render();
+    expect(control().textContent).toBe('gallery.videoReview.previewDiagnosticStop');
+    save.mockRejectedValueOnce(new Error('Failed ZIP'));
+    await act(async () => control().click());
+    expect(control().textContent).toBe('gallery.videoReview.previewDiagnosticRetry');
+    await act(async () => control().click());
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save.mock.calls[0]![0]).toBe(save.mock.calls[1]![0]);
+    expect(save.mock.calls[0]![0].events[0]).toMatchObject({
+      kind: 'start',
+      context: { resultTime: 7.5, sourceTime: 4.2 },
+    });
+    expect(readPosition).toHaveBeenCalledOnce();
+    expect(control().textContent).toBe('gallery.videoReview.previewDiagnosticStart');
+    expect(onChange).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    recorder.dispose();
+    rootNode.remove();
+    vi.unstubAllGlobals();
   }
 });

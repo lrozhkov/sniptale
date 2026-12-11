@@ -1819,7 +1819,10 @@ it.each(['ready', 'cancelled', 'failed'] as const)(
     const firstMedia = deferred<typeof firstCapture>();
     const firstOutput = f.lease('first output');
     const secondOutput = f.lease('second output');
+    const observed: string[] = [];
     Object.assign(f.dependencies, {
+      performanceObserver: () => (phase: string) => (outcome: string) =>
+        observed.push(`${phase}:${outcome}`),
       maximumQueuedFrames: () => 2,
       bufferedDisplayClock: () => ({ epoch: 1, mapRevision: 1, time: 0, fps: 30 }),
     });
@@ -1860,6 +1863,9 @@ it.each(['ready', 'cancelled', 'failed'] as const)(
         firstInput.reject(failure);
         for (let turn = 0; turn < 12; turn++) await flush();
         expect(f.dependencies.onError).toHaveBeenCalledExactlyOnceWith(failure);
+        expect(observed).toContain('inputs:failed');
+        expect(observed).toContain('request:failed');
+        expect(observed).toContain('request:aborted');
         expect(firstCapture.release).toHaveBeenCalledOnce();
         expect(secondOutput.release).toHaveBeenCalledOnce();
       }
@@ -2420,4 +2426,100 @@ it('bounds pending surfaces including the visible front at the actual raster', (
   expect(resolveBufferedSurfaceCapacity({ width: 1920, height: 1080 }, 7)).toBe(7);
   expect(resolveBufferedSurfaceCapacity({ width: 3840, height: 2160 }, 4)).toBe(1);
   expect(resolveBufferedSurfaceCapacity({ width: 0, height: 720 }, 4)).toBe(0);
+});
+
+it.each(['ready', 'cancelled'] as const)(
+  'observes distinct async presentation phases without changing required input admission (%s)',
+  async (resolution) => {
+    const f = fixture();
+    const input = deferred<void>();
+    const capture = { ...f.captured, ready: input.promise };
+    f.dependencies.capture.mockReturnValueOnce(capture);
+    const observed: string[] = [];
+    Object.assign(f.dependencies, {
+      performanceObserver: () => (phase: string) => {
+        observed.push(`start:${phase}`);
+        return (outcome: string) => observed.push(`end:${phase}:${outcome}`);
+      },
+    });
+    f.scheduler.update(f.state);
+    await f.step(0);
+    expect(observed).toEqual([
+      'start:request',
+      'start:prepare',
+      'end:prepare:completed',
+      'start:capture',
+      'end:capture:completed',
+      'start:inputs',
+    ]);
+    expect(f.dependencies.render).not.toHaveBeenCalled();
+    if (resolution === 'ready') {
+      input.resolve();
+      for (let turn = 0; turn < 12; turn++) await flush();
+      expect(observed).toContain('end:inputs:completed');
+      expect(observed).toContain('end:render:completed');
+      expect(observed).toContain('start:ready');
+      await f.step(40);
+      expect(observed).toContain('end:publish:completed');
+      expect(observed).toContain('end:request:completed');
+      expect(f.dependencies.publish).toHaveBeenCalled();
+    } else {
+      f.scheduler.dispose();
+      for (let turn = 0; turn < 12; turn++) await flush();
+      expect(observed).toContain('end:inputs:aborted');
+      expect(observed).toContain('end:request:aborted');
+      expect(f.dependencies.render).not.toHaveBeenCalled();
+      expect(f.captured.release).toHaveBeenCalledOnce();
+    }
+    f.scheduler.dispose();
+  }
+);
+
+it('retains the originating render failure when scheduler recovery aborts its controller', async () => {
+  const f = fixture();
+  const observed: string[] = [];
+  Object.assign(f.dependencies, {
+    performanceObserver: () => (phase: string) => (outcome: string) =>
+      observed.push(`${phase}:${outcome}`),
+  });
+  const failure = new Error('Draw failed');
+  f.dependencies.render.mockRejectedValueOnce(failure);
+  f.scheduler.update(f.state);
+  await f.step(0);
+  for (let turn = 0; turn < 12; turn++) await flush();
+  expect(f.dependencies.onError).toHaveBeenCalledExactlyOnceWith(failure);
+  expect(observed).toContain('render:failed');
+  expect(observed).toContain('request:failed');
+  f.scheduler.dispose();
+});
+
+it('carries the observation receipt of an admitted request through delayed render and publication', async () => {
+  const f = fixture();
+  let run = 1;
+  const phases: string[] = [];
+  const gate = deferred<typeof f.completed>();
+  const observed = () => {
+    const generation = run;
+    return (phase: string) => {
+      if (generation !== run) return;
+      phases.push(`${generation}:${phase}`);
+      return () => {};
+    };
+  };
+  Object.assign(f.dependencies, { performanceObserver: observed });
+  f.dependencies.render.mockReturnValueOnce(gate.promise);
+  f.scheduler.update(f.state);
+  await f.step(0);
+  const request = f.dependencies.render.mock.calls[0]![2] as {
+    performanceObserver?: ReturnType<typeof observed>;
+  };
+  expect(request.performanceObserver).toBeDefined();
+  run = 2;
+  expect(request.performanceObserver?.('gpuSetup')).toBeUndefined();
+  gate.resolve(f.completed);
+  for (let turn = 0; turn < 12; turn++) await flush();
+  expect(phases).not.toContain('2:ready');
+  expect(phases).not.toContain('2:publish');
+  expect(f.dependencies.publish).toHaveBeenCalled();
+  f.scheduler.dispose();
 });

@@ -12,6 +12,8 @@ import type { QuickEditCameraTransform } from '../../features/video/review/advan
 import { createEffectRuntimeSandboxExecutor } from '../../workflows/video/effect-runtime-sandbox';
 import { EFFECT_RUNTIME_RESOURCE_LIMITS } from '../../features/video/composition/effect-runtime/runtime/resource-limits';
 import { createReviewPreviewRenderer } from '../../workflows/video-review/render-preview';
+import type { ReviewPreviewPerformance } from './preview-performance';
+import type { PreviewPerformanceObserver } from '../../workflows/video/preview-performance-observation';
 import { createReviewRecordedCursorHistoryCache } from '../../workflows/video-review/recording-render';
 import {
   hasActiveReviewRecordedCursorOverlay,
@@ -217,9 +219,16 @@ export function createManualPresentationOwner(
   latest: () => PresentationSnapshot,
   report: (status: ReviewPreviewPresentationStatus) => void,
   reportBounds: (bounds: Prepared['watermarkBounds'] | null) => void,
-  reportCamera: (state: PresentationCameraState) => void
+  reportCamera: (state: PresentationCameraState) => void,
+  performanceDiagnostics?: ReviewPreviewPerformance
 ) {
-  return new ManualPresentationSession(latest, report, reportBounds, reportCamera);
+  return new ManualPresentationSession(
+    latest,
+    report,
+    reportBounds,
+    reportCamera,
+    performanceDiagnostics
+  );
 }
 
 /** One mounted lifetime owns renderer, publication, camera and scheduler teardown. */
@@ -350,7 +359,8 @@ class ManualPresentationSession {
     private readonly latest: () => PresentationSnapshot,
     private readonly report: (status: ReviewPreviewPresentationStatus) => void,
     private readonly reportBounds: (bounds: Prepared['watermarkBounds'] | null) => void,
-    private readonly reportCamera: (state: PresentationCameraState) => void
+    private readonly reportCamera: (state: PresentationCameraState) => void,
+    private readonly performanceDiagnostics?: ReviewPreviewPerformance
   ) {
     this.video = latest().input.video.current;
     this.sourceIdentity = latest().input.sourceIdentity;
@@ -378,10 +388,22 @@ class ManualPresentationSession {
       sampleTime: this.sampleTime,
       fillPlaybackDeadlines: this.fillPlaybackDeadlines,
       canBufferPlayback: this.canBufferPlayback,
+      performanceObserver: () => this.performanceDiagnostics?.observer(),
       observePlaybackClock: () => {
-        if (!this.rollout.preparedScene) return;
+        if (!this.rollout.preparedScene && !this.performanceDiagnostics?.active()) return;
         const live = this.latest().input.readPosition?.();
-        if (live?.source && live.resultTime !== null) this.observePreparation(live);
+        if (this.performanceDiagnostics?.active()) {
+          this.performanceDiagnostics.tick({
+            ...(live?.resultTime != null ? { resultTime: live.resultTime } : {}),
+            ...(live?.source
+              ? { sourceTime: live.source.sourceTime, sourceKind: live.source.kind }
+              : {}),
+            readyFrames: this.scheduler.readyFrameCount(),
+            sourceReady: this.sourceReady,
+          });
+        }
+        if (this.rollout.preparedScene && live?.source && live.resultTime !== null)
+          this.observePreparation(live);
       },
       bufferedDisplayClock: () => {
         const live = this.latest().input.readPosition?.();
@@ -553,6 +575,7 @@ class ManualPresentationSession {
 
   private status(phase: ReviewPreviewPresentationStatus['phase']) {
     if (this.disposed) return;
+    if (this.performanceDiagnostics?.active()) this.performanceDiagnostics.observe({ phase });
     const last = this.publications.at(-1),
       first = this.publications[0];
     this.report({
@@ -1409,7 +1432,12 @@ class ManualPresentationSession {
     prepared: Prepared,
     time: number,
     signal: AbortSignal,
-    request?: { scene: Description; generation: string; time: number }
+    request?: {
+      scene: Description;
+      generation: string;
+      time: number;
+      performanceObserver?: PreviewPerformanceObserver;
+    }
   ) => {
     const description = request?.scene ?? this.current;
     const plan = request && this.requestPlans.get(request);
@@ -1428,7 +1456,12 @@ class ManualPresentationSession {
     prepared: Prepared,
     time: number,
     signal: AbortSignal,
-    request?: { scene: Description; generation: string; time: number }
+    request?: {
+      scene: Description;
+      generation: string;
+      time: number;
+      performanceObserver?: PreviewPerformanceObserver;
+    }
   ) => {
     const video = this.video;
     const description = request?.scene ?? this.current;
@@ -1508,7 +1541,8 @@ class ManualPresentationSession {
         transition,
         signal,
         position,
-        plan?.firstUse
+        plan?.firstUse,
+        request?.performanceObserver
       );
     const attach = (frame: ReviewPresentationCaptureLease<RenderFrame>) => ({
       value: frame.value,
@@ -1530,7 +1564,8 @@ class ManualPresentationSession {
         transition,
         signal,
         position,
-        plan?.firstUse
+        plan?.firstUse,
+        request?.performanceObserver
       );
       return captured instanceof Promise
         ? captured.then(attach, (error: unknown) => {
@@ -1640,7 +1675,8 @@ class ManualPresentationSession {
     transition: Parameters<typeof captureReviewPreviewFrame>[0]['transition'],
     signal: AbortSignal,
     sampled: Position | undefined,
-    firstUse = inputs.resultTime
+    firstUse = inputs.resultTime,
+    observer?: PreviewPerformanceObserver
   ) {
     const capture = () =>
       this.captureFrameMedia(description, video, prepared, inputs, transition, signal, sampled);
@@ -1670,6 +1706,13 @@ class ManualPresentationSession {
           )
         : undefined;
     if (!scope) return capture();
+    const annotationTiming = observer?.('annotationFrame');
+    if (annotationTiming) {
+      void scope.ready.then(
+        () => annotationTiming('completed'),
+        () => annotationTiming(signal.aborted ? 'aborted' : 'failed')
+      );
+    }
     try {
       return Promise.resolve(capture()).then(
         (frame) => {
@@ -3182,7 +3225,11 @@ class ManualPresentationSession {
   private render = async (
     prepared: Prepared,
     frame: CapturedFrame,
-    request: { scene: Description; deadlineSlots?: 3 | 4 },
+    request: {
+      scene: Description;
+      deadlineSlots?: 3 | 4;
+      performanceObserver?: PreviewPerformanceObserver;
+    },
     signal: AbortSignal,
     retainCapture?: () => () => void
   ) => {
@@ -3234,6 +3281,7 @@ class ManualPresentationSession {
     const presentationFrame = {
       ...frame,
       playback: this.playing || this.priming,
+      ...(request.performanceObserver ? { performanceObserver: request.performanceObserver } : {}),
       ...(this.playing ? { preparationSignal: this.preparationInterest() } : {}),
       ...(scenePreparation
         ? {
@@ -3427,6 +3475,22 @@ class ManualPresentationSession {
       this.reportDecodedSurface(value.position);
     else this.reportDecodedSurface(null);
     const cadenceRequested = input.preferences.showFrameRate || input.onStatistics !== undefined;
+    if (this.playing && this.performanceDiagnostics?.active()) {
+      const { completed, source } = value;
+      this.performanceDiagnostics.publish({
+        ...(completed.renderer
+          ? {
+              backend: completed.renderer.backend,
+              fallback: completed.renderer.fallback ?? null,
+            }
+          : {}),
+        route: typeof source === 'string' ? source : 'retained-range',
+        width: completed.canvas.width,
+        height: completed.canvas.height,
+        acceptedResultTime: completed.resultTime,
+        acceptedSourceTime: completed.sourceTime,
+      });
+    }
     if (this.playing && cadenceRequested) this.publications.push(performance.now());
     if (!cadenceRequested) this.publications.length = 0;
     while (this.publications.length > 2 && this.publications[0]! < performance.now() - 1000)

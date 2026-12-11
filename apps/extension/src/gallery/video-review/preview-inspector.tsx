@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { PreviewRendererStatus } from '../../features/video/preview/preferences';
 import { InspectorParameterRow } from '../../ui/compact-inspector-controls/layout';
 import type { useReviewWorkspaceColor } from './workspace-color';
@@ -11,6 +11,11 @@ import {
 } from '../../features/video/preview/quick-preferences';
 import type { useReviewPreviewPreferences } from './use-preview-preferences';
 import { ReviewButton, reviewSelectFieldClassName } from './controls';
+import {
+  createReviewPreviewPerformance,
+  type ReviewPreviewPerformance,
+} from './preview-performance';
+import { downloadPreviewPerformanceArchive } from './preview-performance-archive';
 
 /** Runtime supplies actual dimensions; this panel owns no rendering or persisted project state. */
 type ReviewPreviewInspectorBinding = {
@@ -21,6 +26,8 @@ type ReviewPreviewInspectorBinding = {
   status: ReturnType<typeof useReviewPreviewPreferences>['status'];
   rendererStatus?: PreviewRendererStatus | null;
   actualRaster: { width: number; height: number } | null;
+  diagnostics?: ReviewPreviewPerformance | undefined;
+  readDiagnosticPosition?: (() => Parameters<ReviewPreviewPerformance['start']>[0]) | undefined;
   disabled?: boolean | undefined;
   onChange(patch: Partial<QuickPreviewPreferences>): void;
   onReset(): void;
@@ -119,6 +126,13 @@ export function ReviewPreviewInspector(props: ReviewPreviewInspectorBinding) {
         value={props.preferences.showFrameRate}
         onChange={(showFrameRate) => props.onChange({ showFrameRate })}
       />
+      {props.diagnostics ? (
+        <PreviewDiagnosticRecordingControl
+          diagnostics={props.diagnostics}
+          readPosition={props.readDiagnosticPosition}
+          disabled={props.disabled}
+        />
+      ) : null}
       {props.workspaceColor?.value ? (
         <ColorField
           key={props.workspaceColor.theme}
@@ -171,6 +185,59 @@ export function ReviewPreviewInspector(props: ReviewPreviewInspectorBinding) {
   );
 }
 
+function PreviewDiagnosticRecordingControl({
+  diagnostics,
+  readPosition,
+  disabled,
+}: {
+  diagnostics: ReviewPreviewPerformance;
+  readPosition?: (() => Parameters<ReviewPreviewPerformance['start']>[0]) | undefined;
+  disabled?: boolean | undefined;
+}) {
+  const status = useSyncExternalStore(diagnostics.subscribe, diagnostics.readStatus);
+  const recording = status === 'recording' || status === 'limit';
+  const label = recording
+    ? translate('gallery.videoReview.previewDiagnosticStop')
+    : status === 'saving'
+      ? translate('gallery.videoReview.previewDiagnosticSaving')
+      : status === 'failed'
+        ? translate('gallery.videoReview.previewDiagnosticRetry')
+        : translate('gallery.videoReview.previewDiagnosticStart');
+  return (
+    <>
+      <InspectorParameterRow label={translate('gallery.videoReview.previewDiagnosticRecording')}>
+        <ReviewButton
+          data-ui="gallery.videoReview.previewDiagnosticRecordingButton"
+          label={label}
+          title={
+            recording
+              ? translate('gallery.videoReview.previewDiagnosticStopHint')
+              : status === 'idle'
+                ? translate('gallery.videoReview.previewDiagnosticStartHint')
+                : label
+          }
+          disabled={status === 'saving' || (disabled && !recording && status !== 'failed')}
+          className="w-full"
+          onClick={() => {
+            if (recording) void diagnostics.stop();
+            else if (status === 'failed') void diagnostics.retry();
+            else diagnostics.start(readPosition?.());
+          }}
+        />
+      </InspectorParameterRow>
+      {status === 'limit' || status === 'failed' ? (
+        <p role="status" className="review-inspector-notice">
+          {translate(
+            status === 'limit'
+              ? 'gallery.videoReview.previewDiagnosticLimit'
+              : 'gallery.videoReview.previewDiagnosticFailed'
+          )}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
 /** Joins the preview preference controls while preserving each preference owner's reset. */
 function ReviewPreviewSettingsBinding(props: {
   workspaceColor: ReturnType<typeof useReviewWorkspaceColor>;
@@ -179,6 +246,8 @@ function ReviewPreviewSettingsBinding(props: {
   retryProject(): Promise<unknown>;
   actualRaster: ReviewPreviewInspectorBinding['actualRaster'];
   rendererStatus: PreviewRendererStatus | null;
+  diagnostics: ReviewPreviewPerformance;
+  readDiagnosticPosition?: (() => Parameters<ReviewPreviewPerformance['start']>[0]) | undefined;
 }) {
   return (
     <ReviewPreviewInspector
@@ -191,6 +260,8 @@ function ReviewPreviewSettingsBinding(props: {
       status={props.preferences.status}
       actualRaster={props.actualRaster}
       rendererStatus={props.rendererStatus}
+      diagnostics={props.diagnostics}
+      readDiagnosticPosition={props.readDiagnosticPosition}
       onChange={props.preferences.change}
       onReset={() => {
         props.preferences.reset();
@@ -208,11 +279,22 @@ export function useReviewPreviewInspector(props: {
   workspaceColor: ReturnType<typeof useReviewWorkspaceColor>;
   projectFailed: boolean;
   retryProject(): Promise<unknown>;
+  readDiagnosticPosition?: (() => Parameters<ReviewPreviewPerformance['start']>[0]) | undefined;
 }) {
   const [raster, setRaster] = useState<{ width: number; height: number } | null>(null);
+  const [diagnostics] = useState(() =>
+    createReviewPreviewPerformance({ save: downloadPreviewPerformanceArchive })
+  );
+  useEffect(() => {
+    diagnostics.activate();
+    return () => diagnostics.dispose();
+  }, [diagnostics]);
   return {
     setRaster,
     raster,
-    inspector: <ReviewPreviewSettingsBinding {...props} actualRaster={raster} />,
+    diagnostics,
+    inspector: (
+      <ReviewPreviewSettingsBinding {...props} actualRaster={raster} diagnostics={diagnostics} />
+    ),
   };
 }

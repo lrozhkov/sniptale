@@ -24,6 +24,7 @@ import type { ReviewCutPreviewBinding } from './cut-transition-preview';
 import type { ReviewWebcamStageBinding } from './webcam-overlay';
 import type { QuickEditWebcamPlacement } from '../../features/video/review/advanced/webcam';
 import type { ReviewPreviewRecordingHistorySource } from './use-recording-history';
+import type { ReviewPreviewPerformance } from './preview-performance';
 
 export type Renderer = ReturnType<typeof createReviewPreviewRenderer>;
 export type PresentedFrame = Awaited<ReturnType<Renderer['renderPresentation']>>;
@@ -57,6 +58,7 @@ export interface PresentationInput {
   canonical: Size;
   css: Size;
   preferences: QuickPreviewPreferences;
+  diagnostics?: ReviewPreviewPerformance | undefined;
   playing: boolean;
   /** Transport has accepted Play intent but has not started the result clock. */
   preparingPlayback?: boolean;

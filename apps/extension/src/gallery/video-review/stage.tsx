@@ -118,6 +118,9 @@ type ReviewStageProps = {
   preview?:
     | {
         preferences: QuickPreviewPreferences;
+        diagnostics?: NonNullable<
+          Parameters<typeof useStagePresentation>[0]['preview']
+        >['diagnostics'];
         playing: boolean;
         preparingPlayback?: boolean;
         registerVisualStart?: NonNullable<

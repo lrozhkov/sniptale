@@ -772,6 +772,15 @@ function ReviewEditor({
     workspaceColor,
     projectFailed: state.advancedFailed,
     retryProject: state.retryAdvanced,
+    readDiagnosticPosition: () => {
+      const live = previewInputs.request.readPosition();
+      return {
+        ...(live.resultTime !== null ? { resultTime: live.resultTime } : {}),
+        ...(live.source
+          ? { sourceTime: live.source.sourceTime, sourceKind: live.source.kind }
+          : {}),
+      };
+    },
   });
   const annotationMagnetEnabled = state.advanced.ui.annotationMagnetEnabled !== false;
   const liveSeek = useReviewLiveSeek(
@@ -1221,6 +1230,7 @@ function ReviewEditor({
     cutTransitionPreview,
     onOpenPreviewSettings: openPreviewSettings,
     previewPreferences: previewPreferences.preferences,
+    previewDiagnostics: previewSettings.diagnostics,
     onPreviewRaster: previewSettings.setRaster,
     onPreviewRendererStatus: setPreviewRendererStatus,
     ...previewInputs,
@@ -1232,6 +1242,7 @@ function ReviewEditor({
   latestPreviewProps.current = previewBindingProps;
   const latestTimelineHandlers = useRef({
     state,
+    previewDiagnostics: previewSettings.diagnostics,
     navigation,
     trackNavigation,
     historyCommands,
@@ -1247,6 +1258,7 @@ function ReviewEditor({
   });
   latestTimelineHandlers.current = {
     state,
+    previewDiagnostics: previewSettings.diagnostics,
     navigation,
     trackNavigation,
     historyCommands,
@@ -1287,8 +1299,11 @@ function ReviewEditor({
         latestTimelineHandlers.current.trackNavigation.openTrack(track),
       onTrackChange: (track: QuickEditTrack) =>
         latestTimelineHandlers.current.trackNavigation.setTrack(track),
-      onHistoryRange: (range: { start: number; end: number }) =>
-        latestTimelineHandlers.current.state.setHistoryRange(range),
+      onHistoryRange: (range: { start: number; end: number }) => {
+        const current = latestTimelineHandlers.current;
+        current.previewDiagnostics.timelineRange(range);
+        current.state.setHistoryRange(range);
+      },
       onPlaybackRange: (range: Parameters<typeof state.setPlaybackRange>[0]) =>
         latestTimelineHandlers.current.state.setPlaybackRange(range),
       beforeAction: (action: Parameters<typeof state.beforeAction>[0]) =>

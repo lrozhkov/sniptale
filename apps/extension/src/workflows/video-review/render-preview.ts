@@ -7,6 +7,7 @@ import type { GlTransitionSelection } from '../../features/video/project/transit
 import { createGlTransitionCanvas } from '../../features/video/composition/canvas/gl-transition';
 import type { VideoCompositionFrameSource } from '../../features/video/composition/draw/media-source';
 import { createReviewPreviewFrameExecution } from '../video/preview-frame-execution';
+import type { PreviewPerformanceObserver } from '../video/preview-performance-observation';
 import { createReviewFramePreparationScheduler } from '../video/preview-frame-preparation';
 import {
   REVIEW_GPU_PROGRAM_PREPARATION_LEAD,
@@ -209,6 +210,7 @@ type Frame = {
   sceneResources?: ReviewPreviewSceneResourceUses;
   /** Set by the mounted Gallery session during playback. */
   playback?: boolean;
+  performanceObserver?: PreviewPerformanceObserver;
   /** Speculative inputs outlive the requesting frame within this playback scope. */
   preparationSignal?: AbortSignal;
   /** Stable scene dependency interest, shared by compatible paused and playing frames. */
@@ -1167,6 +1169,7 @@ async function drawPreparedFrame(
         ...(frame.scenePreparationSignal
           ? { scenePreparationSignal: frame.scenePreparationSignal }
           : {}),
+        ...(frame.performanceObserver ? { performanceObserver: frame.performanceObserver } : {}),
         ...(videoDissolveRaster ? { videoDissolveRaster } : {}),
         ...(fixedCutSide ? { fixedCutSide } : {}),
         ...(annotationOverlap ? { annotationOverlap } : {}),
