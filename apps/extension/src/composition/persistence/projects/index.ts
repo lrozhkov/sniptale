@@ -1,3 +1,4 @@
+import { deleteVideoPreviewCacheMediaRecords } from '../video-preview-cache';
 import { captureCheckpointReceiptInTransaction } from '../sync-capture/checkpoints';
 import type { SyncCheckpointReceipt } from '../sync-capture/contracts';
 import {
@@ -978,6 +979,7 @@ export async function deleteProjectAsset(id: string): Promise<void> {
           media.source.projectAssetId !== id
         )
           throw new MediaAssetDeletionBlockedError('source-unavailable');
+        await deleteVideoPreviewCacheMediaRecords(mediaId);
         await deleteMediaAssetWithProjectCascade(
           mediaId,
           [],
@@ -986,6 +988,7 @@ export async function deleteProjectAsset(id: string): Promise<void> {
         );
         return;
       }
+      await deleteVideoPreviewCacheMediaRecords(mediaId);
       const physicalDelete = buildPhysicalDeleteOperation([]);
       await runWithIndexedDbMutation(async (database) => {
         const { tx, assetOperationStore } = createProjectDeletionStores(database);

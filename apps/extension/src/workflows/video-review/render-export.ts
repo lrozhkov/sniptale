@@ -38,11 +38,50 @@ import type { ReviewExportClipPlan } from './audio-render';
 import { createReviewAudioClipRenderer, type ReviewAudioClipRenderer } from './audio-clip-render';
 import { createReviewExportSampling } from './export-source-sampling';
 import { reviewExportPhase, cleanupReviewExportFailure } from './export-diagnostics';
-import { prepareReviewFrameDecorations, createReviewFrameOutput } from './render-export-setup';
+import {
+  prepareReviewFrameDecorations,
+  createReviewFrameOutput,
+  reviewFrameVideoSettings,
+} from './render-export-setup';
 import { drainOrderedExportFrames } from './ordered-export-frames';
+import {
+  openReviewExportCheckpoint,
+  reviewCheckpointFrameCount,
+  reviewRetainedTimeRanges,
+  type ReviewExportCheckpointRange,
+} from './export-checkpoints';
 
 type Segment = ReturnType<typeof buildReviewTimeMap>[number];
 type ReviewAudioOut = ReturnType<typeof createReviewMediaOutput>['audio'];
+
+function* ordinaryCheckpointRanges(windows: readonly ReviewFrameWindow[], fps: number) {
+  const count = reviewCheckpointFrameCount(fps);
+  let index = 0;
+  let startFrame = 0;
+  for (const [windowIndex, window] of windows.entries()) {
+    for (let start = 0; start < window.timestamps.length; start += count) {
+      const timestamps = window.timestamps.slice(start, start + count);
+      const range: ReviewExportCheckpointRange = {
+        index: index++,
+        startFrame,
+        frames: timestamps.map((timestamp) => ({
+          timestamp,
+          duration: Math.min(1 / fps, window.segment.resultEnd - timestamp),
+        })),
+      };
+      yield {
+        range,
+        windowIndex,
+        window: {
+          ...window,
+          timestamps,
+          sourceTimes: window.sourceTimes.slice(start, start + count),
+        },
+      };
+      startFrame += timestamps.length;
+    }
+  }
+}
 
 /**
  * Full frame render for pixel-changing effects: decodes source frames, draws the
@@ -73,8 +112,44 @@ export async function writeReviewFrames(
     source = await reviewExportPhase(args.signal, 'decode', () =>
       openReviewRenderSource(args, input, preparation)
     );
+    const checkpoint =
+      args.checkpoint && !args.frameProbe && args.renderSettings?.frameRateMode !== 'adaptive'
+        ? await openReviewExportCheckpoint({
+            identity: args.checkpoint,
+            settings: reviewFrameVideoSettings(args, preparation, source.dimensions),
+            container: preparation.container,
+            width: source.dimensions.backing.width,
+            height: source.dimensions.backing.height,
+            frameCount: preparation.windows.reduce(
+              (sum, window) => sum + window.timestamps.length,
+              0
+            ),
+            signal: args.signal,
+          })
+        : null;
+    const ranges = () => ordinaryCheckpointRanges(preparation.windows, preparation.fps);
+    const checkpointRanges = function* () {
+      for (const entry of ranges()) yield entry.range;
+    };
+    const retainedRanges = checkpoint
+      ? await checkpoint.retainedRanges(checkpointRanges())
+      : new Set<number>();
+    const excludedRanges = reviewRetainedTimeRanges(checkpointRanges(), retainedRanges);
+    if (retainedRanges.size) args.onCheckpointReuse?.();
     const decorations = await reviewExportPhase(args.signal, 'compose', () =>
-      prepareReviewFrameDecorations(args, preparation, source!, enhancement ?? undefined)
+      prepareReviewFrameDecorations(
+        args,
+        preparation,
+        source!,
+        enhancement ?? undefined,
+        retainedRanges.size
+          ? function* () {
+              for (const entry of ranges()) {
+                if (!retainedRanges.has(entry.range.index)) yield* entry.window.timestamps;
+              }
+            }
+          : undefined
+      )
     );
     main = decorations.main;
     const receipt: ReviewPacketReceipt = {
@@ -89,22 +164,29 @@ export async function writeReviewFrames(
     const clock = { time: 0 };
     const outputSource = source;
     const tracks = await reviewExportPhase(args.signal, 'encode', () =>
-      createReviewFrameOutput(args, preparation, outputSource, (packet) => {
-        receipt.audioPackets++;
-        clock.time = Math.max(clock.time, packet.timestamp + packet.duration);
-      })
+      createReviewFrameOutput(
+        args,
+        preparation,
+        outputSource,
+        (packet) => {
+          receipt.audioPackets++;
+          clock.time = Math.max(clock.time, packet.timestamp + packet.duration);
+        },
+        !!checkpoint
+      )
     );
     output = tracks?.output ?? null;
     if (output) outputLifetime = ownReviewOutputCancellation(output, args.signal);
     args.signal.throwIfAborted();
-    if (tracks && tracks.video.kind !== 'sample')
+    if (tracks && tracks.video.kind !== (checkpoint ? 'copy' : 'sample'))
       throw new Error('Video output configuration changed.');
     const videoOut = args.frameProbe
       ? { add: args.frameProbe.add, close() {} }
       : tracks?.video.kind === 'sample'
         ? tracks.video.source
         : null;
-    if (!videoOut) throw new Error('Video output configuration changed.');
+    if (!videoOut && !(checkpoint && tracks?.video.kind === 'copy'))
+      throw new Error('Video output configuration changed.');
     const audioOut = tracks?.audio ?? null;
     await reviewExportPhase(args.signal, 'encode', () => output?.start());
     const transitions = planReviewCutTransitions(
@@ -119,11 +201,29 @@ export async function writeReviewFrames(
         zoomRegions: preparation.effective.zoomRegions,
         transitions,
         webcam: !!preparation.effective.webcam,
+        annotationEffects: preparation.effective.annotationEffects,
+        clickCues: args.clickCues,
+        detailEnhancement: args.renderSettings?.detailEnhancement,
+        sampling: {
+          output: source.dimensions.backing,
+          scene: {
+            sourceSize: source.sourceSize,
+            ...(preparation.effective.canvas ? { baseCanvas: preparation.effective.canvas } : {}),
+            background: preparation.effective.background,
+            windowHeader: preparation.effective.windowHeader,
+            zoomRegions: preparation.effective.zoomRegions,
+            clickCues: args.clickCues,
+          },
+        },
       },
       args.frameProbe ? undefined : args.onTimeEstimate,
-      args.onProgress
+      args.onProgress,
+      undefined,
+      excludedRanges
     );
-    for (const window of preparation.windows) {
+    const rangeIterator = ranges();
+    let nextRange = rangeIterator.next();
+    for (const [windowIndex, window] of preparation.windows.entries()) {
       const segment = window.segment;
       args.signal.throwIfAborted();
       timeTracking?.startAudio();
@@ -149,24 +249,46 @@ export async function writeReviewFrames(
       const adaptive = !args.frameProbe && args.renderSettings?.frameRateMode === 'adaptive';
       const overlap = !adaptive && !args.frameProbe && !enhancement;
       const allowDirectGpuOutput = !adaptive && !enhancement;
-      receipt.videoPackets += await reviewExportPhase(args.signal, 'compose', () =>
-        renderSharedCompositionWindow({
-          window,
-          main: composedMain,
-          videoOut,
-          fps: preparation.fps,
-          adaptive,
-          overlap,
-          allowDirectGpuOutput,
-          ...(overlap && allowDirectGpuOutput ? { maximumInFlightCompose: 2 as const } : {}),
-          adaptiveBudget,
-          resultDuration: receipt.resultDuration,
-          onProgress: timeTracking?.renderProgress ?? args.onProgress,
-          signal: args.signal,
-        })
-      );
+      const render = (
+        chunk: ReviewFrameWindow,
+        output: { add(sample: VideoSample): Promise<void> }
+      ) =>
+        reviewExportPhase(args.signal, 'compose', () =>
+          renderSharedCompositionWindow({
+            window: chunk,
+            main: composedMain,
+            videoOut: output,
+            fps: preparation.fps,
+            adaptive,
+            overlap,
+            allowDirectGpuOutput,
+            ...(overlap && allowDirectGpuOutput ? { maximumInFlightCompose: 2 as const } : {}),
+            adaptiveBudget,
+            resultDuration: receipt.resultDuration,
+            onProgress: timeTracking?.renderProgress ?? args.onProgress,
+            signal: args.signal,
+          })
+        );
+      if (checkpoint && tracks?.video.kind === 'copy') {
+        while (!nextRange.done && nextRange.value.windowIndex === windowIndex) {
+          const { range, window: chunkWindow } = nextRange.value;
+          receipt.videoPackets += await checkpoint.write({
+            range,
+            source: tracks.video.source,
+            allowCached: retainedRanges.has(range.index),
+            render: (output) => render(chunkWindow, output),
+            onReused: (end) =>
+              (timeTracking?.reuseProgress ?? args.onProgress)?.(
+                Math.min(1, end / receipt.resultDuration)
+              ),
+          });
+          nextRange = rangeIterator.next();
+        }
+      } else if (videoOut) receipt.videoPackets += await render(window, videoOut);
+      else throw new Error('Video output configuration changed.');
     }
-    videoOut.close();
+    if (checkpoint && tracks?.video.kind === 'copy') tracks.video.source.close();
+    else videoOut?.close();
     audioOut?.source.close();
     args.signal.throwIfAborted();
     args.onTimeEstimate?.(null);

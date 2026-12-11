@@ -12,6 +12,10 @@ const mocks = vi.hoisted(() => ({
   saveBatch: vi.fn(),
 }));
 
+vi.mock('../video-preview-cache', async (original) => ({
+  ...(await original<typeof import('../video-preview-cache')>()),
+  deleteVideoPreviewCacheMediaRecords: vi.fn(async () => ({ removedCount: 0 })),
+}));
 vi.mock('../media-library/delete-cascade', () => ({
   deleteUnreferencedMediaSource: mocks.deleteUnreferenced,
 }));

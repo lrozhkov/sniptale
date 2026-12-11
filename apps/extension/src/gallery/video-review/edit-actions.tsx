@@ -277,6 +277,7 @@ type ReviewEditActionProps = {
   audioUnavailable?: boolean;
   advancedBlockers?: readonly QuickEditExportReason[] | null;
   cameraConflicts?: readonly QuickEditCameraConflict[];
+  transitionConflict?: { resultTime: number; sourceStart: number; sourceEnd: number } | undefined;
   onExport(): void;
   onCancel(): void;
   onDownload(): void;
@@ -414,6 +415,14 @@ export function ReviewEditActions(props: ReviewEditActionProps) {
             )
             .map((blocker) => translate(REVIEW_EXPORT_REASON_LABEL[blocker]))
             .join(' · ')}
+          {props.transitionConflict ? (
+            <p>
+              {translate('gallery.videoReview.cutTransitionConflictLocation')
+                .replace('{time}', formatPreciseTime(props.transitionConflict.resultTime))
+                .replace('{start}', formatPreciseTime(props.transitionConflict.sourceStart))
+                .replace('{end}', formatPreciseTime(props.transitionConflict.sourceEnd))}
+            </p>
+          ) : null}
           {props.cameraConflicts?.map((conflict) => (
             <p key={`${conflict.regionId}:${conflict.time}:${conflict.reason}`}>
               {translate('gallery.videoReview.cameraConflictLocation')
@@ -788,6 +797,7 @@ export function ReviewInspectorActions({
               : exporter.blocked
         }
         cameraConflicts={exporter.cameraConflicts}
+        transitionConflict={exporter.transitionConflict}
         onExport={onExport}
         onCancel={exporter.cancel}
         onDownload={exporter.download}

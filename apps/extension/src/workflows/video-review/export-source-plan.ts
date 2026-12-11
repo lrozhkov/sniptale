@@ -250,7 +250,7 @@ export function planReviewExportSource(args: {
   const { scene, output, identity, resultTime } = args;
   const geometry = {
     source: scene.sourceSize,
-    canvas: scene.baseCanvas ?? output,
+    canvas: scene.baseCanvas,
     background: scene.background,
     windowHeader: scene.windowHeader,
     output,

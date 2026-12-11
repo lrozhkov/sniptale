@@ -41,6 +41,7 @@ type ReviewExportBlocker = {
   context: string;
   reasons: readonly QuickEditExportReason[];
   cameraConflicts?: QuickEditExportUnavailable['cameraConflicts'];
+  transitionConflict?: QuickEditExportUnavailable['transitionConflict'];
 };
 
 type ExportResult = Awaited<ReturnType<typeof exportReviewedVideo>>;
@@ -425,6 +426,7 @@ export function useReviewExport(resource: LoadedReview) {
             context: attemptContext,
             reasons: error.reasons,
             cameraConflicts: error.cameraConflicts,
+            transitionConflict: error.transitionConflict,
           });
       } else {
         await feedback.reportFailure(error, () => mounted.current && !controller.signal.aborted);
@@ -503,6 +505,9 @@ export function useReviewExport(resource: LoadedReview) {
     ...feedback.view,
     blocked: blocked?.context === context ? blocked.reasons : null,
     cameraConflicts: blocked?.context === context ? (blocked.cameraConflicts ?? []) : [],
+    ...(blocked?.context === context && blocked.transitionConflict
+      ? { transitionConflict: blocked.transitionConflict }
+      : {}),
     checkingCodecs,
     sizeEstimate: sizeEstimate.status,
     setSizeEstimateVisible: sizeEstimate.setVisible,

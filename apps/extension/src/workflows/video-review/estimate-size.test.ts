@@ -3,10 +3,10 @@ import { createNeutralPresentationSettings } from '../../features/video/review/a
 import { videoExportSampleWindows } from '../../features/video/project/export/size-estimate';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 const mocks = vi.hoisted(() => ({ measure: vi.fn(), write: vi.fn() }));
-vi.mock('../video/export-size', () => ({ measureVideoExportSize: mocks.measure }));
+vi.mock('./measure-export-size', () => ({ measureReviewExportSize: mocks.measure }));
 vi.mock('./render-export', () => ({ writeReviewFrames: mocks.write }));
 import { estimateReviewExportSize } from './estimate-size';
-import type { measureVideoExportSize } from '../video/export-size';
+import type { measureReviewExportSize } from './measure-export-size';
 afterEach(() => vi.resetAllMocks());
 it('uses edited duration and selected fps while providing a sink that forbids writes', async () => {
   const close = vi.fn();
@@ -17,7 +17,7 @@ it('uses edited duration and selected fps while providing a sink that forbids wr
       } as unknown as import('mediabunny').VideoSample);
     }
   );
-  mocks.measure.mockImplementation(async (args: Parameters<typeof measureVideoExportSize>[0]) => {
+  mocks.measure.mockImplementation(async (args: Parameters<typeof measureReviewExportSize>[0]) => {
     expect(args.profile).toMatchObject({
       width: 1904,
       height: 1064,
@@ -26,6 +26,7 @@ it('uses edited duration and selected fps while providing a sink that forbids wr
       quality: 'HIGH',
     });
     expect(args.duration).toBe(8);
+    expect(args.keyframeRate).toBe(5 / 8);
     expect(args.audioBitrate).toBe(0);
     await args.render(async () => undefined);
     return { bytes: 100, lowerBytes: 75, upperBytes: 135, sampledSeconds: 6 };
@@ -105,8 +106,8 @@ it.each([false, true])('accounts for added audio only when audible (muted=%s)', 
       fadeOut: 0,
     },
   ];
-  mocks.measure.mockImplementation(async (input: Parameters<typeof measureVideoExportSize>[0]) => {
-    expect(input.audioBitrate).toBe(muted ? 0 : 192000);
+  mocks.measure.mockImplementation(async (input: Parameters<typeof measureReviewExportSize>[0]) => {
+    expect(input.audioBitrate).toBe(muted ? 0 : 128000);
     expect(input.profile.quality).toBe('HIGH');
   });
   await estimateReviewExportSize(args);
@@ -182,7 +183,7 @@ it.each([
     const args = presentationFixture();
     args.advanced.ui.mode = mode;
     mocks.measure.mockImplementation(
-      async (input: Parameters<typeof measureVideoExportSize>[0]) => {
+      async (input: Parameters<typeof measureReviewExportSize>[0]) => {
         expect(input.duration).toBe(duration);
         expect(input.windows).toEqual(videoExportSampleWindows(duration, 30));
         expect(input.audioBitrate).toBe(bitrate);
@@ -196,7 +197,7 @@ it.each([true, false])('does not budget inaudible bookend settings (muted=%s)', 
   const outro = args.advanced.presentation!.outro;
   if (outro.mode !== 'video') throw new Error('Expected video fixture');
   outro.video.audio = { muted, gain: muted ? 1 : 0 };
-  mocks.measure.mockImplementation(async (input: Parameters<typeof measureVideoExportSize>[0]) => {
+  mocks.measure.mockImplementation(async (input: Parameters<typeof measureReviewExportSize>[0]) => {
     expect(input.duration).toBe(9);
     expect(input.audioBitrate).toBe(0);
   });
@@ -239,7 +240,7 @@ it.each([false, true])(
       },
     };
     mocks.measure.mockImplementation(
-      async (input: Parameters<typeof measureVideoExportSize>[0]) => {
+      async (input: Parameters<typeof measureReviewExportSize>[0]) => {
         expect(input.audioBitrate).toBe(0);
         expect(input.duration).toBe(2);
       }
@@ -254,11 +255,11 @@ it('samples an HD output across the timeline and shares its windows with the fra
   args.index.height = 1080;
   args.index.duration = 12;
   args.index.boundaries = [0, 12];
-  mocks.measure.mockImplementation(async (input: Parameters<typeof measureVideoExportSize>[0]) => {
-    expect(input.windows).toHaveLength(3);
-    expect(input.windows.map(({ start, end }) => (start + end) / 2)).toEqual([2, 6, 10]);
+  mocks.measure.mockImplementation(async (input: Parameters<typeof measureReviewExportSize>[0]) => {
+    expect(input.windows).toHaveLength(6);
+    expect(input.windows.map(({ start, end }) => (start + end) / 2)).toEqual([1, 3, 5, 7, 9, 11]);
     expect(input.windows.reduce((seconds, { start, end }) => seconds + end - start, 0)).toBeCloseTo(
-      0.5
+      3
     );
     await input.render(async () => undefined);
   });
@@ -266,4 +267,21 @@ it('samples an HD output across the timeline and shares its windows with the fra
   expect(mocks.write.mock.calls[0]![0].frameProbe.windows).toBe(
     mocks.measure.mock.calls[0]![0].windows
   );
+});
+
+it('samples HD60 with enough inter-frame history across representative windows', async () => {
+  const args = sourceFixture();
+  args.index.width = 1920;
+  args.index.height = 1080;
+  args.index.duration = 174;
+  args.index.boundaries = [0, 174];
+  args.index.frameRate = 60;
+  mocks.measure.mockImplementation(async (input: Parameters<typeof measureReviewExportSize>[0]) => {
+    expect(input.windows.length).toBeGreaterThanOrEqual(4);
+    expect(Math.min(...input.windows.map(({ start, end }) => end - start))).toBeGreaterThan(0.25);
+    expect(input.windows.reduce((n, w) => n + (w.end - w.start) * 60, 0)).toBeLessThanOrEqual(
+      135.00001
+    );
+  });
+  await estimateReviewExportSize(args);
 });

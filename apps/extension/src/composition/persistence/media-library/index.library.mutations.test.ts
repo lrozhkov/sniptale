@@ -8,6 +8,7 @@ const dbMocks = vi.hoisted(() => ({
   deleteProjectAssetMock: vi.fn(),
   deleteProjectExportMock: vi.fn(),
   deleteRecordingMock: vi.fn(),
+  deleteCacheMock: vi.fn(async () => ({ removedCount: 0 })),
   getMock: vi.fn(),
   initDBMock: vi.fn(),
   objectStoreGetMock: vi.fn(),
@@ -16,6 +17,9 @@ const dbMocks = vi.hoisted(() => ({
   listReadyJournalsMock: vi.fn(),
   readClaimsMock: vi.fn(),
   txDoneMock: vi.fn(),
+}));
+vi.mock('../video-preview-cache', () => ({
+  deleteVideoPreviewCacheMediaRecords: dbMocks.deleteCacheMock,
 }));
 vi.mock('./usage', () => ({
   listMediaAssetProjectUsage: dbMocks.listMediaAssetProjectUsageMock,
@@ -484,4 +488,45 @@ it('refuses invalid claim bindings without mutating the Library root', async () 
   });
   expect(dbMocks.deleteCascadeMock).not.toHaveBeenCalled();
   expect(dbMocks.objectStoreDeleteMock).not.toHaveBeenCalled();
+});
+
+it('removes recording-bound cached pixels before committing permanent deletion', async () => {
+  const entry = createMediaEntry();
+  dbMocks.getMock.mockResolvedValue(entry);
+  await deleteMediaLibraryAsset(entry.id);
+  expect(dbMocks.deleteCacheMock).toHaveBeenCalledWith(entry.id);
+  expect(dbMocks.deleteCacheMock.mock.invocationCallOrder[0]).toBeLessThan(
+    dbMocks.deleteCascadeMock.mock.invocationCallOrder[0]!
+  );
+});
+
+it('keeps the source if its cached exported pixels cannot be erased, then permits retry', async () => {
+  const entry = createMediaEntry();
+  dbMocks.getMock.mockResolvedValue(entry);
+  dbMocks.deleteCacheMock.mockRejectedValueOnce(new Error('cache unavailable'));
+  await expect(deleteMediaLibraryAsset(entry.id)).rejects.toMatchObject({
+    stage: 'linked-source-cleanup',
+  });
+  expect(dbMocks.deleteCascadeMock).not.toHaveBeenCalled();
+  await deleteMediaLibraryAsset(entry.id);
+  expect(dbMocks.deleteCascadeMock).toHaveBeenCalledOnce();
+});
+
+it('erases checkpoint dependencies before confirmed purge of an auxiliary image in another review', async () => {
+  const entry = createMediaEntry({
+    id: 'project-asset:watermark',
+    kind: 'image',
+    mimeType: 'image/png',
+    source: { kind: 'project-asset', projectAssetId: 'watermark' },
+  });
+  const usage = [
+    { id: 'recording:quick-project:review', kind: 'review' as const, name: 'Edit', primary: false },
+  ];
+  dbMocks.getMock.mockResolvedValue(entry);
+  dbMocks.listMediaAssetProjectUsageMock.mockResolvedValue(usage);
+  await deleteMediaLibraryAsset(entry.id, { expectedUsage: usage });
+  expect(dbMocks.deleteCacheMock).toHaveBeenCalledWith(entry.id);
+  expect(dbMocks.deleteCacheMock.mock.invocationCallOrder[0]).toBeLessThan(
+    dbMocks.deleteCascadeMock.mock.invocationCallOrder[0]!
+  );
 });

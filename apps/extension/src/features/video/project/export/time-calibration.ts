@@ -25,6 +25,7 @@ export function createExportTimeProfile(settings: {
   quality: VideoQuality;
   detailEnhancement?: VideoExportDetailMode | undefined;
   complexity: number;
+  estimatorRevision?: 2;
 }): string {
   const bounded = (value: number, max: number) =>
     Number.isFinite(value) ? Math.min(max, Math.max(1, value)) : 1;
@@ -40,6 +41,7 @@ export function createExportTimeProfile(settings: {
     `f${fps}`,
     `q${settings.quality}`,
     `c${complexity}`,
+    ...(settings.estimatorRevision === 2 ? ['v2'] : []),
   ].join('-');
   return settings.detailEnhancement && settings.detailEnhancement !== 'off'
     ? `${profile}-e${settings.detailEnhancement}`

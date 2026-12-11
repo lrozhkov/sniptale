@@ -79,6 +79,8 @@ export interface ReviewPresentationMainInput {
   /** An advisory consumer owns an independent position in the common preview decoder. */
   advisorySourceUrl?: string;
   prepareTransitions?: boolean;
+  /** Strict exports admit all endpoints used by their output schedule before rendering. */
+  validateTransitionEndpoints?: boolean;
   exportEnhancer?: ExportEnhancer;
   recordingHistory?: ReviewRecordingRenderSource;
   file: Blob;
@@ -376,6 +378,8 @@ class PresentationMain {
       signal,
       await video.getDecoderConfig()
     );
+    if (this.args.validateTransitionEndpoints && this.transitions.length)
+      await this.validateTransitionEndpoints(signal);
     if (this.args.plannedCandidates || this.args.plannedMainTimes) {
       this.decoder = createPresentationDecoder(this.sink, () => this.plannedSourceTimes(), signal);
     }
@@ -443,6 +447,32 @@ class PresentationMain {
 
   private applyHistory(history: Awaited<ReturnType<ReviewRecordingRenderSource['read']>>) {
     this.scene = this.resolveHistoryScene(history);
+  }
+
+  private transitionUnavailable(plan: ReturnType<typeof planReviewCutTransitions>[number]) {
+    const edit = this.args.edits.find((item) => item.id === plan.id);
+    return new QuickEditExportUnavailable(['transition-frames'], [], [], {
+      resultTime: plan.seam + this.args.fragmentOffset,
+      sourceStart: edit?.start ?? plan.left.end,
+      sourceEnd: edit?.end ?? plan.right.start,
+    });
+  }
+
+  private async validateTransitionEndpoints(signal: AbortSignal) {
+    const needed = new Set<ReturnType<typeof planReviewCutTransitions>[number]>();
+    for (const position of this.plannedPositions()) {
+      signal.throwIfAborted();
+      const blend = reviewCutTransitionAt(position.localTime, this.transitions);
+      if (blend) needed.add(blend.plan);
+    }
+    const frames = createReviewTransitionFrames(this.transitionSink!, signal, this.resolution);
+    try {
+      for (const plan of needed) {
+        if (!(await frames.load(plan))) throw this.transitionUnavailable(plan);
+      }
+    } finally {
+      frames.dispose();
+    }
   }
 
   private *plannedSourceTimes() {
@@ -944,7 +974,7 @@ class PresentationMain {
       const readEndpoints = async () => {
         const endpoints = blend ? await this.transitionFrames!.load(blend.plan) : null;
         signal.throwIfAborted();
-        if (blend && !endpoints) throw new QuickEditExportUnavailable(['transition-frames']);
+        if (blend && !endpoints) throw this.transitionUnavailable(blend.plan);
         return endpoints;
       };
       const prepareInputs = (transition?: Frame['transition']) => {

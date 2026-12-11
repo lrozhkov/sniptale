@@ -348,6 +348,24 @@ it('allows recovery from unavailable export settings after the profile changes',
   }
 });
 
+it('retains the exact late transition location and clears it after a settings change', async () => {
+  const fixture = setup();
+  const location = { resultTime: 173.918, sourceStart: 217.5, sourceEnd: 232.87 };
+  try {
+    await act(async () => fixture.root.render(<fixture.Harness />));
+    mocks.export.mockRejectedValueOnce(
+      new QuickEditExportUnavailable(['transition-frames'], [], [], location)
+    );
+    await act(async () => fixture.hook.start());
+    expect(fixture.hook.blocked).toEqual(['transition-frames']);
+    expect(fixture.hook.transitionConflict).toEqual(location);
+    await act(async () => fixture.hook.setRenderSettings({ frameRate: 30, quality: 'HIGH' }));
+    expect(fixture.hook.transitionConflict).toBeUndefined();
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
 it('retains camera conflict location and permits retry after settings change', async () => {
   const fixture = setup();
   const conflicts = [

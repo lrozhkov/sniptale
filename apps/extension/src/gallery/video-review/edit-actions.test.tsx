@@ -262,6 +262,29 @@ it('offers independent initial downloads and shows actionable processing failure
     );
     expect(host.textContent).toContain(translate('gallery.videoReview.cameraConflictDynamics'));
     expect(host.textContent).not.toContain(translate('gallery.videoReview.cameraFollowConflict'));
+    act(() =>
+      root.render(
+        <ReviewEditActions
+          {...props}
+          advancedBlockers={['transition-frames']}
+          transitionConflict={{ resultTime: 173.918, sourceStart: 217.5, sourceEnd: 232.87 }}
+        />
+      )
+    );
+    expect(host.textContent).toContain('2:53.918');
+    expect(host.textContent).toContain('3:37.500');
+    expect(host.textContent).toContain('3:52.870');
+    act(() =>
+      root.render(
+        <ReviewEditActions
+          {...props}
+          advancedBlockers={['camera-follow']}
+          cameraConflicts={[
+            { regionId: 'zoom', interval: { start: 1.5, end: 4 }, time: 2, reason: 'dynamics' },
+          ]}
+        />
+      )
+    );
     expect(
       host.querySelector('[data-ui="gallery.videoReview.exportBlockers"]')?.textContent
     ).toContain('0:02');

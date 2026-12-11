@@ -214,3 +214,14 @@ it.each(enhancedProfiles)(
     expect(f.set).toHaveBeenCalledOnce();
   }
 );
+
+it('never applies the old Gallery rendering calibration to the new estimator', async () => {
+  const f = fixture();
+  const old = profile.replace('project', 'review');
+  const current = old + '-v2';
+  await f.history.record(old, [2.5], f.signal);
+  expect(await f.history.read(current, f.signal)).toEqual([]);
+  await f.history.record(current, [1.1], f.signal);
+  expect(await f.history.read(current, f.signal)).toEqual([1.1]);
+  expect(await f.history.read(old, f.signal)).toEqual([2.5]);
+});

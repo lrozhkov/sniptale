@@ -63,3 +63,23 @@ it('samples short videos in full before representative windows can overlap', () 
     expect(videoExportSampleWindows(duration, fps)).toEqual([{ start: 0, end: duration }]);
   }
 });
+
+it('uses the checkpoint encoder keyframe cadence instead of the direct render cadence', () => {
+  const result = normalizeVideoExportSample(
+    { bytes: 2900, keyBytes: 1000, frames: 20, keyFrames: 1, seconds: 2 / 3 },
+    30,
+    100,
+    0.6
+  );
+  expect(result.bytes / result.seconds).toBeCloseTo(1000 * 0.6 + 100 * 29.4);
+});
+
+it('retains spontaneous encoder keyframes instead of subtracting real scene-change cost', () => {
+  const result = normalizeVideoExportSample(
+    { bytes: 8000, keyBytes: 7000, frames: 20, keyFrames: 10, seconds: 1, forcedKeyFrames: 1 },
+    20,
+    100,
+    0.6
+  );
+  expect(result.bytes / result.seconds).toBeCloseTo(700 * 9.6 + 100 * 10.4);
+});

@@ -82,6 +82,10 @@ it.each(['overlays', 'zoom', 'audio', 'annotationEffects'] as const)(
       await act(async () => vi.advanceTimersByTimeAsync(1000));
       expect(state.status?.kind).toBe('ready');
       const input = mocks.estimate.mock.lastCall![0];
+      expect(input.advanced.focusTimeline).toEqual(input.captionTimeMap);
+      expect(input.cursorFacts).toEqual({ facts: null, source });
+      expect(input.clickCues).toEqual([]);
+      expect(input.keyCues).toEqual([]);
       const bytes = new Blob(['protected private image'], { type: 'image/png' });
       const read = vi
         .spyOn(resource.session, 'readAnnotationResource')

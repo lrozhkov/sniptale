@@ -15,6 +15,10 @@ const mocks = vi.hoisted(() => ({
   scenarios: vi.fn(),
   events: vi.fn(),
 }));
+vi.mock('../video-preview-cache', async (original) => ({
+  ...(await original<typeof import('../video-preview-cache')>()),
+  deleteVideoPreviewCacheMediaRecords: vi.fn(async () => ({ removedCount: 0 })),
+}));
 vi.mock('../../../features/media-hub/events', () => ({
   subscribeToMediaHubEvents: mocks.events,
 }));

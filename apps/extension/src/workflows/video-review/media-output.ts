@@ -18,6 +18,38 @@ import {
 import type { SeekableAssetObjectWriter } from '../../composition/persistence/assets';
 import type { ReviewMediaIndex } from './media-index';
 
+export interface ReviewSampleVideoSettings {
+  codec: VideoCodec;
+  fullCodecString: string;
+  frameRate: number;
+  /** Preserve authored microsecond durations, including a partial final sequence frame. */
+  preserveFrameTiming?: boolean;
+  frameRateMode?: 'constant' | 'adaptive' | undefined;
+  bitrate: number;
+  quality?: VideoQuality;
+}
+
+/** The checkpoint encoder and direct output use exactly the same video configuration. */
+export function createReviewVideoSampleSource(
+  settings: ReviewSampleVideoSettings,
+  onPacket?: (packet: EncodedPacket) => void
+) {
+  const quantizer = getVideoExportQuantizer(settings.codec, settings.quality ?? 'HIGH');
+  return new VideoSampleSource({
+    codec: settings.codec,
+    fullCodecString: settings.fullCodecString,
+    quality: new Quality({
+      bitrate: settings.bitrate,
+      ...(quantizer === null ? {} : { quantizer }),
+    }),
+    bitrateMode: 'variable',
+    latencyMode: 'quality',
+    hardwareAcceleration: 'no-preference',
+    keyFrameInterval: 2,
+    ...(onPacket ? { onEncodedPacket: onPacket } : {}),
+  });
+}
+
 /**
  * Builds codec tracks and a bounded positioned stream; caller owns cancellation and publication.
  * A `sampleVideo` swaps packet copy for the frame renderer: frames are drawn pre-rotated,
@@ -37,16 +69,9 @@ export function createReviewMediaOutput(args: {
   writer: Pick<SeekableAssetObjectWriter, 'writeAt'>;
   signal: AbortSignal;
   provenance?: string;
-  sampleVideo?: {
-    codec: VideoCodec;
-    fullCodecString: string;
-    frameRate: number;
-    /** Preserve authored microsecond durations, including a partial final sequence frame. */
-    preserveFrameTiming?: boolean;
-    frameRateMode?: 'constant' | 'adaptive' | undefined;
-    bitrate: number;
-    quality?: VideoQuality;
-  };
+  sampleVideo?: ReviewSampleVideoSettings;
+  /** Already independently encoded pixels, with identity rotation and authored clocks. */
+  packetVideo?: { codec: VideoCodec; frameRate?: number };
   onAudioPacket(packet: EncodedPacket): void;
 }) {
   const { index, signal } = args;
@@ -69,33 +94,24 @@ export function createReviewMediaOutput(args: {
         : new WebMOutputFormat({ minimumClusterDuration: 1 }),
   });
   if (args.provenance) output.setMetadataTags({ comment: args.provenance });
-  const quantizer = args.sampleVideo
-    ? getVideoExportQuantizer(args.sampleVideo.codec, args.sampleVideo.quality ?? 'HIGH')
-    : null;
+  if (args.sampleVideo && args.packetVideo) throw new Error('Conflicting video output policies.');
   const video = args.sampleVideo
-    ? {
-        kind: 'sample' as const,
-        source: new VideoSampleSource({
-          codec: args.sampleVideo.codec,
-          fullCodecString: args.sampleVideo.fullCodecString,
-          quality: new Quality({
-            bitrate: args.sampleVideo.bitrate,
-            ...(quantizer === null ? {} : { quantizer }),
-          }),
-          bitrateMode: 'variable',
-          latencyMode: 'quality',
-          hardwareAcceleration: 'no-preference',
-          keyFrameInterval: 2,
-        }),
-      }
-    : { kind: 'copy' as const, source: new EncodedVideoPacketSource(index.videoCodec) };
+    ? { kind: 'sample' as const, source: createReviewVideoSampleSource(args.sampleVideo) }
+    : {
+        kind: 'copy' as const,
+        source: new EncodedVideoPacketSource(args.packetVideo?.codec ?? index.videoCodec),
+      };
   output.addVideoTrack(
     video.source,
     args.sampleVideo
       ? args.sampleVideo.preserveFrameTiming || args.sampleVideo.frameRateMode === 'adaptive'
         ? {}
         : { frameRate: args.sampleVideo.frameRate }
-      : { rotation: index.rotation }
+      : args.packetVideo
+        ? args.packetVideo.frameRate
+          ? { frameRate: args.packetVideo.frameRate }
+          : {}
+        : { rotation: index.rotation }
   );
   const audio = args.omitAudio
     ? null

@@ -39,6 +39,8 @@ export interface VideoPreviewCacheService {
     record: VideoPreviewCacheRecord
   ): Promise<VideoPreviewCacheRecord>;
   deleteProjectRecords(projectId: string): Promise<{ removedCount: number }>;
+  deleteMediaRecords(mediaId: string): Promise<{ removedCount: number }>;
+  deleteRecord(token: VideoPreviewCacheJobToken, storageKey: string): Promise<boolean>;
   erase(): Promise<void>;
   load(storageKey: string): Promise<VideoPreviewCacheRecord | null>;
   touch(storageKey: string): Promise<boolean>;
@@ -114,6 +116,26 @@ async function commitCache(
   });
 }
 
+async function deleteCacheRecord(
+  deps: VideoPreviewCacheServiceDeps,
+  token: VideoPreviewCacheJobToken,
+  storageKey: string
+) {
+  validateVideoPreviewStorageKey(storageKey);
+  if (!isVideoPreviewCacheJobToken(token)) throw new VideoPreviewCacheJobInvalidatedError();
+  const result = await runWithPersistenceMutationPermit(() =>
+    deps.database.mutateExisting(async (transaction) => {
+      if (!(await hasCurrentVideoPreviewCacheInstance(transaction, token)))
+        throw new VideoPreviewCacheJobInvalidatedError();
+      const record = parseVideoPreviewCacheRecord(await transaction.getRecord(storageKey));
+      if (!record || record.storageKey !== storageKey || record.purpose !== 'export') return false;
+      await transaction.deleteRecord(storageKey);
+      return true;
+    })
+  );
+  return result ?? false;
+}
+
 async function deleteProjectCache(deps: VideoPreviewCacheServiceDeps, projectId: string) {
   if (projectId.length === 0 || projectId.length > 512) throw new Error('Invalid project ID');
   return runWithPersistenceMutationPermit(async () => {
@@ -137,6 +159,39 @@ async function deleteProjectCache(deps: VideoPreviewCacheServiceDeps, projectId:
       return {
         removedCount: removedCount + (await deleteProjectThumbnails(transaction, projectId)),
       };
+    });
+    return result ?? { removedCount: 0 };
+  });
+}
+
+/** Permanent media purge also erases checkpoints of old revisions that baked its pixels. */
+async function deleteMediaCache(deps: VideoPreviewCacheServiceDeps, mediaId: string) {
+  if (mediaId.length === 0 || mediaId.length > 512) throw new Error('Invalid media ID');
+  return runWithPersistenceMutationPermit(async () => {
+    const result = await deps.database.mutateExisting(async (transaction) => {
+      await invalidateVideoPreviewCacheJobs(transaction, deps.randomUUID);
+      const entries = await transaction.listRecordEntries();
+      const matches = (entry: (typeof entries)[number]) => {
+        const raw = entry.value;
+        if (typeof raw !== 'object' || !raw || !('purpose' in raw) || raw.purpose !== 'export')
+          return false;
+        const record = parseVideoPreviewCacheEntry(entry);
+        // Unknown dependency evidence cannot authorize retention of composed pixels.
+        return (
+          !record?.mediaDependencies ||
+          record.projectId === mediaId ||
+          record.mediaDependencies.includes(mediaId)
+        );
+      };
+      const keys = new Set(entries.filter(matches).map((entry) => entry.key));
+      const removedCount = await deleteVideoPreviewRecordKeys(
+        entries,
+        keys,
+        transaction.deleteRecord
+      );
+      if ((await transaction.listRecordEntries()).some(matches))
+        throw new Error('Export checkpoint media deletion verification failed');
+      return { removedCount };
     });
     return result ?? { removedCount: 0 };
   });
@@ -187,6 +242,8 @@ export function createVideoPreviewCacheService(
     cleanup: () => cleanupCache(deps),
     commit: (token, record) => commitCache(deps, token, record),
     deleteProjectRecords: (projectId) => deleteProjectCache(deps, projectId),
+    deleteMediaRecords: (mediaId) => deleteMediaCache(deps, mediaId),
+    deleteRecord: (token, storageKey) => deleteCacheRecord(deps, token, storageKey),
     erase: () => eraseCache(deps),
     load: (storageKey) => loadCache(deps, storageKey),
     touch: (storageKey) => touchCache(deps, storageKey),

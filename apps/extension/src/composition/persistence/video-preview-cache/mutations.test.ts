@@ -256,3 +256,86 @@ it('removes timeline thumbnails with their project and invalidates their pending
   await thumbnails.commit(token, [frame]);
   expect(database.thumbnails.size).toBe(0);
 });
+
+it('keeps completed export chunks across writer retries and refuses the deleted incarnation', async () => {
+  const service = createService();
+  const first = await service.beginJob();
+  const exportRecord = record({ purpose: 'export' });
+  await service.commit(first, exportRecord);
+  const retry = await service.beginJob();
+  await service.commit(retry, record({ purpose: 'export', segments: [segment(1)] }));
+  await expect(service.load(DIGEST_A)).resolves.toMatchObject({
+    segments: [{ index: 0 }, { index: 1 }],
+  });
+  await expect(service.deleteProjectRecords('project-1')).resolves.toEqual({ removedCount: 1 });
+  const recreated = await service.beginJob();
+  await service.commit(
+    recreated,
+    record({ purpose: 'export', storageKey: DIGEST_C, contentRevision: DIGEST_C })
+  );
+  await expect(service.commit(retry, exportRecord)).rejects.toBeInstanceOf(
+    VideoPreviewCacheJobInvalidatedError
+  );
+  await expect(service.deleteRecord(retry, DIGEST_C)).rejects.toBeInstanceOf(
+    VideoPreviewCacheJobInvalidatedError
+  );
+  await expect(service.load(DIGEST_A)).resolves.toBeNull();
+  await expect(service.deleteRecord(recreated, DIGEST_C)).resolves.toBe(true);
+  await expect(service.load(DIGEST_C)).resolves.toBeNull();
+});
+
+it('export-specific removal cannot discard a native preview record', async () => {
+  const service = createService();
+  const job = await service.beginJob();
+  await service.commit(job, record());
+  await expect(service.deleteRecord(job, DIGEST_A)).resolves.toBe(false);
+  await expect(service.load(DIGEST_A)).resolves.toMatchObject({ storageKey: DIGEST_A });
+});
+
+it('erases checkpoints for removed auxiliary media and fences old writers', async () => {
+  const service = createService();
+  const token = await service.beginJob();
+  const attached = 'project-asset:watermark';
+  const cached = record({
+    purpose: 'export',
+    projectId: 'recording:quick-project:review',
+    mediaDependencies: ['recording:source', attached],
+  });
+  await service.commit(token, cached);
+  await service.commit(
+    token,
+    record({
+      purpose: 'export',
+      storageKey: DIGEST_B,
+      contentRevision: DIGEST_B,
+      projectId: 'review-newer',
+      mediaDependencies: ['recording:another'],
+    })
+  );
+  await service.commit(
+    token,
+    record({ storageKey: DIGEST_C, contentRevision: DIGEST_C, projectId: 'native-preview' })
+  );
+  await expect(service.deleteMediaRecords(attached)).resolves.toEqual({ removedCount: 1 });
+  await expect(service.load(DIGEST_A)).resolves.toBeNull();
+  await expect(service.load(DIGEST_B)).resolves.toMatchObject({ projectId: 'review-newer' });
+  await expect(service.load(DIGEST_C)).resolves.toMatchObject({ projectId: 'native-preview' });
+  await expect(service.commit(token, cached)).rejects.toBeInstanceOf(
+    VideoPreviewCacheJobInvalidatedError
+  );
+});
+
+it('removes unknown export dependencies and expires retained checkpoints', async () => {
+  const service = createService();
+  const token = await service.beginJob();
+  await service.commit(token, record({ purpose: 'export' }));
+  await expect(service.deleteMediaRecords('project-asset:removed')).resolves.toEqual({
+    removedCount: 1,
+  });
+  await service.commit(
+    await service.beginJob(),
+    record({ purpose: 'export', mediaDependencies: ['recording:source'] })
+  );
+  now += VIDEO_PREVIEW_CACHE_MAX_AGE_MS;
+  await expect(service.cleanup()).resolves.toEqual({ removedCount: 1 });
+});

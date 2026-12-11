@@ -11,6 +11,11 @@ import { createVideoReviewSession } from './session';
 import { reviewSessionPersistence } from './session-durable-access';
 
 const harness = vi.hoisted(() => ({ database: vi.fn() }));
+// These fixtures replace the native database; cached video bytes have their own IDB owner.
+vi.mock('../../composition/persistence/video-preview-cache', async (original) => ({
+  ...(await original<typeof import('../../composition/persistence/video-preview-cache')>()),
+  deleteVideoPreviewCacheProjectRecords: vi.fn(async () => ({ removedCount: 0 })),
+}));
 vi.mock('../../composition/persistence/infrastructure/indexed-db/core', async (original) => ({
   ...(await original<
     typeof import('../../composition/persistence/infrastructure/indexed-db/core')

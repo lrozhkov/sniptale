@@ -81,6 +81,10 @@ import {
   type AssetReadyJournal,
 } from '../assets';
 import { tryAssetResourceCleanup } from '../assets/resource-sessions';
+import {
+  deleteVideoPreviewCacheProjectRecords,
+  deleteVideoPreviewCacheMediaRecords,
+} from '../video-preview-cache';
 import { assertStandaloneMediaSourceReplaceable } from '../projects/source-admission';
 import { deleteVideoProjectInTransaction } from '../projects/index.delete';
 import { parseVideoProjectEntry } from '../projects/read-guards';
@@ -680,9 +684,24 @@ export async function applyCatalogDeletionNative(
         signal?.throwIfAborted();
         const journals = await listReadyJournals();
         signal?.throwIfAborted();
-        return runWithPersistenceMutationPermit((mutationPermit) =>
+        const committed = await runWithPersistenceMutationPermit((mutationPermit) =>
           commitDeletion(db, candidate, journals, operation, mutationPermit, signal)
         );
+        // Only an admitted tombstone owns cache erasure. A retry of an old receipt
+        // must not discard frames of a review that was recreated in the meantime.
+        if (
+          candidate.rootKind === 'video-review' &&
+          (committed.status === 'applied' ||
+            (await db.get(VIDEO_WORKSPACES_STORE, candidate.rootId)) === undefined)
+        )
+          await deleteVideoPreviewCacheProjectRecords(candidate.rootId);
+        if (
+          candidate.rootKind === 'media' &&
+          (committed.status === 'applied' ||
+            (await db.get(MEDIA_LIBRARY_STORE, candidate.rootId)) === undefined)
+        )
+          await deleteVideoPreviewCacheMediaRecords(candidate.rootId);
+        return committed;
       });
       if (!result) refuse();
       if (!signal?.aborted && (operation.assetIds.length || operation.privateSources?.length))

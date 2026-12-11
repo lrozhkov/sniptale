@@ -30,6 +30,10 @@ import {
 import { applyCatalogDeletionNative } from './apply-deletion';
 
 const io = vi.hoisted(() => ({ database: vi.fn(), read: vi.fn() }));
+vi.mock('../video-preview-cache', async (original) => ({
+  ...(await original<typeof import('../video-preview-cache')>()),
+  deleteVideoPreviewCacheMediaRecords: vi.fn(async () => ({ removedCount: 0 })),
+}));
 vi.mock('../infrastructure/indexed-db/core', async (original) => ({
   ...(await original<typeof import('../infrastructure/indexed-db/core')>()),
   initDB: io.database,
@@ -72,6 +76,7 @@ function setup() {
   const table = (name: string) => fixture.rows.get(name)!;
   // The general fixture keys presentations by aggregateId; adapt only its compound-key lookup.
   const database = {
+    get: async (name: string, key: string) => table(name).get(key),
     transaction(stores: string[], mode: string) {
       const tx = fixture.database.transaction(stores, mode);
       return {

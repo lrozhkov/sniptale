@@ -1,6 +1,13 @@
 import { expect, it } from 'vitest';
 import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
+import {
+  computeQuickEditSceneSize,
+  computeQuickEditSceneLayout,
+  computeQuickEditSourceWindowTransform,
+  evaluateQuickEditCameraAtTime,
+} from '../../features/video/review/advanced/scene';
+import { evaluateQuickEditSpotlightsAtTime } from '../../features/video/review/advanced/focus';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
 import { resolveQuickEditEffectiveState } from '../../features/video/review/advanced/effective';
 import { classifyReviewExportMagnification, planReviewExportSource } from './export-source-plan';
@@ -63,6 +70,52 @@ it('keeps original sample identity and exact output clock in body demands', () =
   expect(plan.demands[0]).toMatchObject(identity);
   expect(hasMagnificationDemand(plan.demands)).toBe(false);
 });
+it.each(['flat', 'optical'] as const)(
+  'keeps the automatic browser-window and %s lens geometry identical to ordinary rendering',
+  (optics) => {
+    const sourceSize = { width: 1904, height: 984 };
+    const background = {
+      enabled: true as const,
+      type: 'solid' as const,
+      color: '#203147ff',
+      layout: { padding: 64, cornerRadius: 16 },
+    };
+    const windowHeader = DEFAULT_WINDOW_HEADER;
+    const output = computeQuickEditSceneSize({ source: sourceSize, background, windowHeader });
+    const region = createQuickEditZoomRegion({ id: 'lens', at: 0, duration: 5 });
+    region.enter.duration = region.exit.duration = 0;
+    region.spotlight = {
+      ...createQuickEditSpotlight(),
+      effect: 'magnify',
+      magnification: 2,
+      lensShape: 'circle',
+      lensOptics: optics,
+      area: { x: 0.56, y: 0.12, width: 0.37, height: 0.37 },
+    };
+    const zoomRegions = [region];
+    const scene = { sourceSize, background, windowHeader, zoomRegions };
+    const geometry = { source: sourceSize, background, windowHeader, output };
+    const camera = evaluateQuickEditCameraAtTime(zoomRegions, 1, geometry);
+    const layout = computeQuickEditSceneLayout({ ...geometry, camera });
+    const reference = evaluateQuickEditSpotlightsAtTime({
+      regions: zoomRegions,
+      time: 1,
+      output,
+      video: computeQuickEditSourceWindowTransform(layout),
+      scale: camera.scale,
+    });
+    const plan = planReviewExportSource({
+      identity: { sourceKey: {}, sourceTime: 1, passTime: 1, sourceSize },
+      output,
+      resultTime: 1,
+      scene,
+    });
+    expect(plan.layout).toEqual(layout);
+    expect(plan.spotlightFrames).toEqual(reference);
+    expect(plan.lenses[0]?.bounds).toEqual(reference[0]?.opening);
+  }
+);
+
 it.each([1.5, 2, 3])('plans the original visible source ROI before camera scale %s', (scale) => {
   const args = fixture(),
     effective = resolveQuickEditEffectiveState(args.advanced);

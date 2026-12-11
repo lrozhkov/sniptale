@@ -57,3 +57,40 @@ describe('video preview cache record boundary', () => {
     for (const value of malformed) expect(parseVideoPreviewCacheRecord(value)).toBeNull();
   });
 });
+
+it('admits export-only WebM records without weakening the preview format boundary', () => {
+  const base = createRecord();
+  const record = {
+    ...base,
+    purpose: 'export',
+    codec: 'vp8',
+    mimeType: 'video/webm',
+    segments: [{ ...base.segments[0], blob: new Blob(['chunk'], { type: 'video/webm' }) }],
+  };
+  expect(parseVideoPreviewCacheRecord(record)).toMatchObject({
+    purpose: 'export',
+    codec: 'vp8',
+    byteLength: 5,
+  });
+  expect(parseVideoPreviewCacheRecord({ ...record, purpose: undefined })).toBeNull();
+  expect(parseVideoPreviewCacheRecord({ ...record, segments: base.segments })).toBeNull();
+  expect(parseVideoPreviewCacheRecord({ ...record, codec: 'avc1.42E01E' })).toBeNull();
+});
+
+it('admits bounded unique opaque media identities only for export records', () => {
+  const base = createRecord();
+  const entry = {
+    ...base,
+    purpose: 'export',
+    mediaDependencies: ['recording:original', 'project-asset:watermark'],
+  };
+  expect(parseVideoPreviewCacheRecord(entry)?.mediaDependencies).toEqual([
+    'project-asset:watermark',
+    'recording:original',
+  ]);
+  expect(parseVideoPreviewCacheRecord({ ...entry, purpose: undefined })).toBeNull();
+  expect(
+    parseVideoPreviewCacheRecord({ ...entry, mediaDependencies: ['duplicate', 'duplicate'] })
+  ).toBeNull();
+  expect(parseVideoPreviewCacheRecord({ ...entry, mediaDependencies: [''] })).toBeNull();
+});

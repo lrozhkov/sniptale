@@ -30,6 +30,11 @@ const harness = vi.hoisted(() => ({
   failure: false,
   writes: Promise.resolve<unknown>(undefined),
 }));
+// These fixtures replace the native database; cached video bytes have their own IDB owner.
+vi.mock('../video-preview-cache', async (original) => ({
+  ...(await original<typeof import('../video-preview-cache')>()),
+  deleteVideoPreviewCacheProjectRecords: vi.fn(async () => ({ removedCount: 0 })),
+}));
 vi.mock('../infrastructure/indexed-db/core', async (original) => ({
   ...(await original<typeof import('../infrastructure/indexed-db/core')>()),
   initDB: harness.database,

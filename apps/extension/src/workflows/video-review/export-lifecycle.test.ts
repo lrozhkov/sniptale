@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { parseAnimationTemplateSource } from '@sniptale/runtime-contracts/animation-template';
 import * as recordingRender from './recording-render';
+import * as exportTimeHistory from '../../composition/persistence/export-time-history';
 import { createVideoProjectFromRecording } from '../../features/video/project/factories/creation';
 import eventsFixture from '../../features/video/project/recording-events/fixtures.json';
 import { isRecordingEventsDescriptor } from '../../features/video/project/recording-events/records';
@@ -1244,3 +1245,40 @@ it('copies video in basic mode while suppressing saved freeze, standalone transi
     })
   );
 });
+
+it.each([false, true])(
+  'records calibration only for a complete fresh rendering (resumed=%s)',
+  async (resumed) => {
+    const { args, deps } = fixture();
+    args.snapshot.workspace.advanced.ui.mode = 'advanced';
+    args.index.processedVideoCodec = 'vp8';
+    args.index.outputCodecs = { mp4: [], webm: ['vp8'] };
+    const record = vi.fn(async () => undefined);
+    const read = vi.fn(async () => []);
+    const history = vi
+      .spyOn(exportTimeHistory, 'createExportTimeHistory')
+      .mockReturnValue({ read, record });
+    const render = vi.fn<
+      NonNullable<Parameters<typeof exportReviewedVideo>[1]>['writeReviewFrames']
+    >(async (input) => {
+      if (resumed) input.onCheckpointReuse?.();
+      input.onTimeEstimate?.({ remainingMs: 10000 });
+      return { videoPackets: 40, audioPackets: 0, resultDuration: 4, audioRanges: [] };
+    });
+    try {
+      await exportReviewedVideo(
+        {
+          ...args,
+          renderSettings: { format: 'webm', codec: 'vp8', frameRate: 60, quality: 'HIGH' },
+          onTimeEstimate: vi.fn(),
+        },
+        { ...deps, writeReviewFrames: render }
+      );
+      expect(render).toHaveBeenCalledOnce();
+      expect(read).toHaveBeenCalledOnce();
+      expect(record).toHaveBeenCalledTimes(resumed ? 0 : 1);
+    } finally {
+      history.mockRestore();
+    }
+  }
+);

@@ -37,6 +37,7 @@ Accepted project mutations retain primary Library sources and recording mirrors 
 - Keep identity, ownership, lifecycle, and publication state in IndexedDB.
 - Publish an OPFS object and its IndexedDB graph atomically through the persistence-transition owner.
 - Treat previews, thumbnails, caches, staging objects, and temporary jobs as non-authoritative. Timeline WebP thumbnails use the existing local preview-cache IndexedDB database, bounded to 32 MiB, 2048 frames, and 14 days. Reads do not renew retention. Project deletion and local-data erasure remove them and invalidate pending writes.
+- The video preview cache stores validated AVC preview segments and completed Gallery export checkpoints. Export checkpoints contain encoded video only. They can use MP4 or WebM and the admitted video codec. Keep a maximum of 512 MiB, 12 records, and 14 days. Gallery maintenance removes expired records. Store opaque media dependency identities with export records. Project deletion and permanent media deletion remove applicable records and invalidate pending writes. Local-data erasure removes the database. Exclude cache records from backup, sync, diagnostics, and traces.
 - Exclude local media, temporary payloads, and caches from sync, automatic export, diagnostics, and traces.
 - Include data in backup only when the backup contract explicitly names it.
 - Abort active writers before local-data erasure. Remove registered browser storage, IndexedDB, OPFS, caches, staging objects, and legacy stores covered by the erasure contract. Check absence before reporting success.

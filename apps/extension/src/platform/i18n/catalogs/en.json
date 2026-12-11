@@ -8360,6 +8360,7 @@
       "windowHeaderUrl": "Website address",
       "windowHeaderTitle": "Tab title",
       "windowHeaderFailed": "Could not display the window header. Try again.",
+      "cutTransitionConflictLocation": "Transition at result {time}, source interval {start}–{end}.",
       "cutTransitionFramesUnavailable": "Not enough retained frames for this transition. Adjust the cut boundary or disable the transition.",
       "cutTransition": "Cut transition",
       "transitionMode": "Transition",

@@ -8360,6 +8360,7 @@
       "windowHeaderUrl": "Адрес сайта",
       "windowHeaderTitle": "Название вкладки",
       "windowHeaderFailed": "Не удалось показать шапку окна. Повторите попытку.",
+      "cutTransitionConflictLocation": "Переход на итоговой шкале {time}, интервал исходника {start}–{end}.",
       "cutTransitionFramesUnavailable": "Для перехода недостаточно сохранённых кадров. Сдвиньте границу вырезания или отключите переход.",
       "cutTransition": "Переход на стыке",
       "transitionMode": "Переход",

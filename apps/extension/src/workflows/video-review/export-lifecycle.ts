@@ -82,6 +82,15 @@ import { resolveReviewAssetBytes } from './asset-bytes';
 import { loadVideoReviewSource } from './source';
 import { writeReviewPackets, type ReviewPacketReceipt } from './packet-export';
 import { writeReviewFrames } from './render-export';
+import { planReviewExportTime } from './time-estimate-plan';
+import { collectReviewAssetReferences } from '../../composition/persistence/review-workspaces/asset-refs';
+import {
+  beginReviewExportCheckpoint,
+  reviewExportCheckpointKey,
+  withReviewExportCheckpoint,
+  withReviewCheckpointFallback,
+  type ReviewExportCheckpointIdentity,
+} from './export-checkpoints';
 import type { ReviewMediaIndex } from './media-index';
 import { encodeReviewProvenance } from '../../features/video/review/provenance';
 import { QuickEditExportUnavailable } from './export-unavailable';
@@ -266,8 +275,19 @@ function createReviewExportTiming(
   report: ((estimate: VideoProjectExportTimeEstimate | null) => void) | undefined
 ) {
   const calibration = createExportTimeCalibration();
+  let reusedCheckpoint = false;
   const history = createExportTimeHistory();
   const effective = resolveQuickEditEffectiveState(advanced);
+  const work = rendering
+    ? planReviewExportTime({
+        duration: advanced.focusTimeline?.at(-1)?.resultEnd ?? index.duration,
+        fragmentOffset: 0,
+        zoomRegions: effective.zoomRegions,
+        transitions: [],
+        webcam: !!effective.webcam,
+        annotationEffects: effective.annotationEffects,
+      })
+    : [];
   const profile = createExportTimeProfile({
     editor: 'review',
     route: rendering ? 'render' : 'copy',
@@ -278,10 +298,8 @@ function createReviewExportTiming(
     fps: outputProfile.fps,
     quality: renderSettings?.quality ?? 'HIGH',
     detailEnhancement: renderSettings?.detailEnhancement,
-    complexity:
-      1 +
-      (effective.zoomRegions.some((region) => region.spotlight?.effect === 'blur') ? 1 : 0) +
-      (effective.webcam ? 1 : 0),
+    complexity: Math.max(1, ...work.map((interval) => interval.cost)),
+    ...(rendering ? { estimatorRevision: 2 as const } : {}),
   });
   void history
     .read(profile, signal)
@@ -292,8 +310,12 @@ function createReviewExportTiming(
   return {
     onTimeEstimate: (raw: VideoProjectExportTimeEstimate | null) =>
       report?.(calibration.estimate(raw)),
+    onCheckpointReuse: () => {
+      reusedCheckpoint = true;
+    },
     finish: () => {
-      void history.record(profile, calibration.finish(), signal).catch(() => undefined);
+      if (!reusedCheckpoint)
+        void history.record(profile, calibration.finish(), signal).catch(() => undefined);
     },
   };
 }
@@ -311,6 +333,27 @@ type ReviewExportInput = {
   onTimeEstimate?(estimate: VideoProjectExportTimeEstimate | null): void;
   onPublishing?(): void;
 };
+
+/** Full export and advisory pixel probes consume the same projected authored clocks. */
+export function reviewExportTimeline(
+  document: ReturnType<typeof replayReviewHistory>,
+  ui: QuickEditAdvancedState['ui'],
+  duration: number
+) {
+  const effectiveEdits = resolveQuickEditEffectiveEdits(document.edits, ui.mode);
+  const fullMap = buildReviewTimeMap(duration, effectiveEdits);
+  const audioMap = buildReviewAudioTimeMap(duration, effectiveEdits, fullMap);
+  const advanced = {
+    ui,
+    ...document.advancedContent,
+    focusTimeline: fullMap,
+    ...(document.advancedContent.webcam
+      ? { cameraTimeline: buildReviewCameraTimeMap(duration, document.edits) }
+      : {}),
+    ...(audioMap ? { audioTimeline: audioMap } : {}),
+  };
+  return { effectiveEdits, fullMap, audioMap, advanced };
+}
 
 async function prepareReviewExport(args: ReviewExportInput, deps: typeof persistence) {
   const { signal, index } = args;
@@ -338,18 +381,11 @@ async function prepareReviewExport(args: ReviewExportInput, deps: typeof persist
     reviewDocumentBaseline(workspace)
   );
   // Content flows through history ops; ui chrome stays with the whole-state record.
-  const effectiveEdits = resolveQuickEditEffectiveEdits(document.edits, workspace.advanced.ui.mode);
-  const fullMap = buildReviewTimeMap(index.duration, effectiveEdits);
-  const audioMap = buildReviewAudioTimeMap(index.duration, effectiveEdits, fullMap);
-  const advanced = {
-    ui: workspace.advanced.ui,
-    ...document.advancedContent,
-    focusTimeline: fullMap,
-    ...(document.advancedContent.webcam
-      ? { cameraTimeline: buildReviewCameraTimeMap(index.duration, document.edits) }
-      : {}),
-    ...(audioMap ? { audioTimeline: audioMap } : {}),
-  };
+  const { effectiveEdits, fullMap, audioMap, advanced } = reviewExportTimeline(
+    document,
+    workspace.advanced.ui,
+    index.duration
+  );
   const fragment = args.selection
     ? createReviewFragment({
         selection: args.selection,
@@ -511,9 +547,21 @@ async function exportWithRetainedResources(
   deps: ReviewExportDependencies,
   diagnostics: ReviewExportDiagnostics
 ) {
+  const checkpointToken =
+    args.destination !== 'preview' &&
+    !args.selection &&
+    !args.pendingOriginal &&
+    args.snapshot.workspace.generation &&
+    args.renderSettings?.frameRateMode !== 'adaptive'
+      ? await beginReviewExportCheckpoint()
+      : undefined;
   const prepared = await diagnostics.phase('prepare', () => prepareReviewExport(args, deps));
   args.signal.throwIfAborted();
   const { plan, advanced, fragmentOffset } = prepared;
+  const checkpoint =
+    checkpointToken && plan.video === 'render'
+      ? await createReviewCheckpointIdentity(prepared, checkpointToken)
+      : undefined;
   diagnostics.setRoute(
     plan.video === 'copy'
       ? 'copy'
@@ -585,7 +633,8 @@ async function exportWithRetainedResources(
       exportAudio,
       deps,
       diagnostics,
-      recordingHistory
+      recordingHistory,
+      checkpoint
     );
   } catch (error) {
     return await cleanupReviewExportFailure(error, disposeAudio);
@@ -594,13 +643,50 @@ async function exportWithRetainedResources(
   return result;
 }
 
+async function createReviewCheckpointIdentity(
+  prepared: PreparedReviewExport,
+  token: NonNullable<Awaited<ReturnType<typeof beginReviewExportCheckpoint>>>
+): Promise<ReviewExportCheckpointIdentity | undefined> {
+  const { workspace } = prepared;
+  try {
+    const mediaDependencies = [
+      ...new Set([
+        workspace.sourceMediaId ?? workspace.aggregateId,
+        ...collectReviewAssetReferences(workspace),
+      ]),
+    ].sort();
+    if (mediaDependencies.length > 1024 || mediaDependencies.some((id) => id.length > 512))
+      return undefined;
+    const storageKey = await reviewExportCheckpointKey({
+      version: runtimeInfo.getManifest().version,
+      aggregateId: workspace.aggregateId,
+      sourceAssetId: workspace.sourceAssetId,
+      generation: workspace.generation,
+      revision: workspace.revision,
+      cursor: workspace.cursor,
+      output: prepared.outputProfile,
+      renderSettings: prepared.renderSettings,
+      edits: prepared.edits,
+      advanced: prepared.advanced,
+      document: prepared.document,
+      telemetry: prepared.original.telemetry,
+      mediaDependencies,
+      snapshots: workspace.effectSnapshots?.map(({ id, sha256 }) => ({ id, sha256 })),
+    });
+    return { projectId: workspace.aggregateId, storageKey, token, mediaDependencies };
+  } catch {
+    return undefined;
+  }
+}
+
 async function writePreparedReviewExport(
   args: ReviewExportInput,
   prepared: PreparedReviewExport,
   exportAudio: ReviewExportClipPlan | undefined,
   deps: ReviewExportDependencies,
   diagnostics: ReviewExportDiagnostics,
-  recordingHistory: ReviewRecordingRenderSource | null
+  recordingHistory: ReviewRecordingRenderSource | null,
+  checkpoint: ReviewExportCheckpointIdentity | undefined
 ) {
   const { signal, index } = args;
   const { workspace, original, advanced, fragment, edits, renderSettings, outputProfile, plan } =
@@ -644,6 +730,7 @@ async function writePreparedReviewExport(
   await diagnostics.phase('prepare', () => deps.initDB());
   signal.throwIfAborted();
   const runStagedExport = async (
+    attemptCheckpoint: ReviewExportCheckpointIdentity | undefined,
     persistenceTransitionPermit?: PersistenceMutationTransitionPermit
   ) => {
     const writer = await diagnostics.phase('prepare', () =>
@@ -671,11 +758,14 @@ async function writePreparedReviewExport(
       const packetReceipt = await diagnostics.phase(
         plan.video === 'copy' ? 'encode' : 'compose',
         () =>
-          renderPreparedReviewExport(
-            args,
-            prepared,
-            { writer, timing, provenance, exportAudio, recordingHistory },
-            deps
+          withReviewExportCheckpoint(attemptCheckpoint, (identity) =>
+            renderPreparedReviewExport(
+              args,
+              prepared,
+              { writer, timing, provenance, exportAudio, recordingHistory },
+              deps,
+              identity
+            )
           )
       );
       if (plan.video === 'render')
@@ -774,10 +864,15 @@ async function writePreparedReviewExport(
     return runWithTransition((persistenceTransitionPermit) => {
       // Recheck cancellation after admission so an erased preview never creates OPFS roots.
       signal.throwIfAborted();
-      return runStagedExport(persistenceTransitionPermit);
+      return runStagedExport(undefined, persistenceTransitionPermit);
     });
   }
-  return runStagedExport();
+  return withReviewCheckpointFallback(
+    checkpoint,
+    signal,
+    (identity) => runStagedExport(identity),
+    () => args.onProgress?.(0)
+  );
 }
 
 /** Materializes a browser-managed Blob from the staged OPFS stream so OPFS locks release before display. */
@@ -858,7 +953,8 @@ async function renderPreparedReviewExport(
     exportAudio: ReviewExportClipPlan | undefined;
     recordingHistory: ReviewRecordingRenderSource | null;
   },
-  deps: typeof persistence
+  deps: typeof persistence,
+  checkpoint: ReviewExportCheckpointIdentity | undefined
 ) {
   const { signal, index } = args;
   const {
@@ -876,6 +972,7 @@ async function renderPreparedReviewExport(
     ? await deps.writeReviewFrames({
         includeBookends,
         renderSettings,
+        ...(checkpoint ? { checkpoint } : {}),
         file: original.file,
         index,
         edits,
@@ -906,6 +1003,7 @@ async function renderPreparedReviewExport(
         ...(exportAudio ? { exportAudio } : {}),
         ...(args.onProgress ? { onProgress: args.onProgress } : {}),
         ...(args.onTimeEstimate ? { onTimeEstimate: timing.onTimeEstimate } : {}),
+        onCheckpointReuse: timing.onCheckpointReuse,
       })
     : await deps.writeReviewPackets({
         file: original.file,
@@ -921,7 +1019,7 @@ async function renderPreparedReviewExport(
 }
 
 /** Join fresh source facts once before slicing; all authored animation clocks remain global. */
-function reviewExportPresentations(
+export function reviewExportPresentations(
   telemetry: Awaited<ReturnType<typeof loadVideoReviewSource>>['telemetry'],
   advanced: QuickEditAdvancedState,
   duration: number,

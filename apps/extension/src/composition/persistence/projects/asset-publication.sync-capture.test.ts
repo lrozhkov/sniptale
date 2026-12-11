@@ -5,6 +5,10 @@ const mocks = vi.hoisted(() => ({
   initDB: vi.fn(),
   completeDelete: vi.fn(),
 }));
+vi.mock('../video-preview-cache', async (original) => ({
+  ...(await original<typeof import('../video-preview-cache')>()),
+  deleteVideoPreviewCacheMediaRecords: vi.fn(async () => ({ removedCount: 0 })),
+}));
 vi.mock('../infrastructure/indexed-db/mutation', () => ({
   runWithIndexedDbMutation: mocks.runMutation,
 }));

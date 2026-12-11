@@ -22,6 +22,11 @@ const projectsDbMocks = vi.hoisted(() => ({
   recoverProjectMediaPublicationsMock: vi.fn(),
 }));
 
+vi.mock('../video-preview-cache', async (original) => ({
+  ...(await original<typeof import('../video-preview-cache')>()),
+  deleteVideoPreviewCacheMediaRecords: vi.fn(async () => ({ removedCount: 0 })),
+  deleteVideoPreviewCacheProjectRecords: vi.fn(async () => ({ removedCount: 0 })),
+}));
 vi.mock('../assets', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../assets')>()),
   completePhysicalDeleteOperation: vi.fn(async () => undefined),

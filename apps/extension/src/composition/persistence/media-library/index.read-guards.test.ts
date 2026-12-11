@@ -12,6 +12,10 @@ const mocks = vi.hoisted(() => ({
   txDelete: vi.fn(),
 }));
 
+vi.mock('../video-preview-cache', async (original) => ({
+  ...(await original<typeof import('../video-preview-cache')>()),
+  deleteVideoPreviewCacheMediaRecords: vi.fn(async () => ({ removedCount: 0 })),
+}));
 vi.mock('../infrastructure/indexed-db/core', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../infrastructure/indexed-db/core')>()),
   MEDIA_LIBRARY_STORE: 'media_library',

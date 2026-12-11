@@ -1,3 +1,4 @@
+import { deleteVideoPreviewCacheMediaRecords } from '../video-preview-cache';
 import { readAssetReadyPublicationClaims } from '../assets/opfs-store';
 import {
   runWithDurableAssetLifecycleLock,
@@ -191,6 +192,7 @@ export async function deleteUnreferencedMediaSource(
       const claims = await readAssetReadyPublicationClaims(target, permit);
       if (!claims.valid || claims.pending)
         throw new MediaAssetDeletionBlockedError('pending-publication');
+      await deleteVideoPreviewCacheMediaRecords(target.id);
       const physicalDelete = buildPhysicalDeleteOperation([]);
       await runWithIndexedDbMutation((db) =>
         commitCascadeTransaction(db, target.id, [], physicalDelete, target)

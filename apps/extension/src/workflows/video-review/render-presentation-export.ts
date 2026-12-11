@@ -11,6 +11,7 @@ import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import { planReviewCutTransitions } from '../../features/video/review/cuts';
 import {
   planReviewPresentationSequence,
+  iteratePresentationCandidates,
   type PresentationSequencePlan,
 } from '../../features/video/review/presentation-sequence';
 import {
@@ -45,7 +46,13 @@ import {
   type PresentationAudioInput,
 } from './presentation-audio';
 import { createPresentationAudioEncoder } from './processed-audio-encoder';
-import { createReviewMediaOutput } from './media-output';
+import { createReviewMediaOutput, type ReviewSampleVideoSettings } from './media-output';
+import {
+  openReviewExportCheckpoint,
+  reviewCheckpointFrameCount,
+  reviewRetainedTimeRanges,
+  type ReviewExportCheckpointRange,
+} from './export-checkpoints';
 import { planReviewExportTime } from './time-estimate-plan';
 import { QuickEditExportUnavailable } from './export-unavailable';
 import { reviewExportPhase, cleanupReviewExportFailure } from './export-diagnostics';
@@ -188,7 +195,11 @@ function provenance(args: Args, prepared: Preparation, audioReencoded: boolean) 
   );
 }
 
-function progress(args: Args, prepared: Preparation) {
+function progress(
+  args: Args,
+  prepared: Preparation,
+  excludedRanges: readonly { start: number; end: number }[]
+) {
   const duration = prepared.plan.totalDurationUs / 1_000_000;
   const main = prepared.plan.segments.find((segment) => segment.name === 'main')!;
   const mainStart = main.startUs / 1_000_000;
@@ -198,6 +209,20 @@ function progress(args: Args, prepared: Preparation) {
     zoomRegions: prepared.effective.zoomRegions,
     transitions: planReviewCutTransitions(args.index.duration, args.edits, args.transitionFragment),
     webcam: !!prepared.effective.webcam,
+    annotationEffects: prepared.effective.annotationEffects,
+    clickCues: args.clickCues,
+    detailEnhancement: args.renderSettings?.detailEnhancement,
+    sampling: {
+      output: prepared.dimensions.backing,
+      scene: {
+        sourceSize: { width: args.index.width ?? 1920, height: args.index.height ?? 1080 },
+        ...(prepared.effective.canvas ? { baseCanvas: prepared.effective.canvas } : {}),
+        background: prepared.effective.background,
+        windowHeader: prepared.effective.windowHeader,
+        zoomRegions: prepared.effective.zoomRegions,
+        clickCues: args.clickCues,
+      },
+    },
   }).map((part) => ({
     ...part,
     start: part.start + mainStart,
@@ -215,11 +240,19 @@ function progress(args: Args, prepared: Preparation) {
         ...work.flatMap((part) => [part.start, part.end]),
       ],
       (time) => work.find((part) => time >= part.start && time < part.end)?.cost ?? 1
-    )
+    ),
+    undefined,
+    undefined,
+    excludedRanges
   );
   let lastReport = -Infinity;
-  return (fraction: number) => {
+  return (fraction: number, reused = false) => {
     args.onProgress?.(fraction);
+    if (reused) {
+      estimator.skipTo(fraction * duration);
+      if (!args.frameProbe) args.onTimeEstimate?.(estimator.snapshot());
+      return;
+    }
     const estimate = estimator.observe(fraction * duration);
     const now = performance.now();
     if (!args.frameProbe && now - lastReport >= 500) {
@@ -263,7 +296,8 @@ function createRenderer(
   prepared: Preparation,
   preview: PresentationExportPreview | undefined,
   exportEnhancer: ExportEnhancer | undefined,
-  probeWindows: readonly VideoExportSampleWindow[] | undefined
+  probeWindows: readonly VideoExportSampleWindow[] | undefined,
+  retainedRanges: ReadonlySet<number> = new Set()
 ) {
   const renderer = preview?.renderer ?? 'gpu';
   const adaptive =
@@ -280,13 +314,20 @@ function createRenderer(
     ...(maximumInFlight === 2 ? { maximumInFlight: 2 } : {}),
     main: {
       transitionFrameRetention: preview ? 'frame' : 'transition',
+      validateTransitionEndpoints: !preview && !args.frameProbe,
       ...(exportEnhancer ? { exportEnhancer } : !preview ? { preparedScene: true } : {}),
       *plannedCandidates() {
         for (const { candidate } of iteratePresentationVideoFrames(prepared.plan, {
           window: preview?.window,
           windows: probeWindows,
-        }))
-          yield candidate;
+        })) {
+          if (
+            !retainedRanges.has(
+              Math.floor(candidate.tick / reviewCheckpointFrameCount(prepared.profile.fps))
+            )
+          )
+            yield candidate;
+        }
       },
       ...reviewPresentationMainInput(args),
       fps: prepared.profile.fps,
@@ -296,11 +337,28 @@ function createRenderer(
   });
 }
 
+function presentationVideoSettings(args: Args, prepared: Preparation): ReviewSampleVideoSettings {
+  return {
+    codec: prepared.codec,
+    fullCodecString: resolveReviewVideoEncoderConfig(prepared.codec, {
+      width: prepared.profile.width,
+      height: prepared.profile.height,
+      fps: prepared.profile.fps,
+    }).codec,
+    frameRate: prepared.profile.fps,
+    frameRateMode: args.renderSettings?.frameRateMode,
+    preserveFrameTiming: true,
+    bitrate: prepared.profile.bitrate,
+    quality: args.renderSettings?.quality ?? 'HIGH',
+  };
+}
+
 function createMux(
   args: Args,
   prepared: Preparation,
   encoder: Encoder | null,
-  metadata: string | undefined
+  metadata: string | undefined,
+  checkpoint: boolean
 ) {
   return createReviewMediaOutput({
     index: args.index,
@@ -311,21 +369,34 @@ function createMux(
     writer: args.writer,
     signal: args.signal,
     ...(metadata ? { provenance: metadata } : {}),
-    sampleVideo: {
-      codec: prepared.codec,
-      fullCodecString: resolveReviewVideoEncoderConfig(prepared.codec, {
-        width: prepared.profile.width,
-        height: prepared.profile.height,
-        fps: prepared.profile.fps,
-      }).codec,
-      frameRate: prepared.profile.fps,
-      frameRateMode: args.renderSettings?.frameRateMode,
-      preserveFrameTiming: true,
-      bitrate: prepared.profile.bitrate,
-      quality: args.renderSettings?.quality ?? 'HIGH',
-    },
+    ...(checkpoint
+      ? { packetVideo: { codec: prepared.codec } }
+      : {
+          sampleVideo: presentationVideoSettings(args, prepared),
+        }),
     onAudioPacket() {},
   });
+}
+
+function* presentationCheckpointRanges(
+  plan: PresentationSequencePlan,
+  fps: number
+): Iterable<ReviewExportCheckpointRange> {
+  const count = reviewCheckpointFrameCount(fps);
+  let index = 0;
+  for (let startFrame = 0; startFrame < plan.candidateCount; startFrame += count) {
+    yield {
+      index: index++,
+      startFrame,
+      frames: Array.from(
+        iteratePresentationCandidates(plan, {
+          startTick: startFrame,
+          endTick: Math.min(plan.candidateCount, startFrame + count),
+        }),
+        (frame) => ({ timestamp: frame.timestampUs / 1e6, duration: frame.durationUs / 1e6 })
+      ),
+    };
+  }
 }
 
 /** Bounded PCM lead and preview timestamp rebasing; the writer owns closing the iterator. */
@@ -399,10 +470,35 @@ export async function writeReviewPresentationFrames(
     current?.dispose();
   };
   try {
+    const checkpoint =
+      args.checkpoint && !preview && !probe && args.renderSettings?.frameRateMode !== 'adaptive'
+        ? await openReviewExportCheckpoint({
+            identity: args.checkpoint,
+            settings: presentationVideoSettings(args, prepared),
+            container: prepared.profile.format,
+            width: prepared.profile.width,
+            height: prepared.profile.height,
+            frameCount: prepared.plan.candidateCount,
+            signal: args.signal,
+          })
+        : null;
+    const ranges = () => presentationCheckpointRanges(prepared.plan, prepared.profile.fps);
+    const retainedRanges = checkpoint
+      ? await checkpoint.retainedRanges(ranges())
+      : new Set<number>();
+    const excludedRanges = reviewRetainedTimeRanges(ranges(), retainedRanges);
+    if (retainedRanges.size) args.onCheckpointReuse?.();
     renderer = await reviewExportPhase(args.signal, 'compose', () =>
-      createRenderer(args, prepared, preview, enhancement ?? undefined, probe?.windows)
+      createRenderer(
+        args,
+        prepared,
+        preview,
+        enhancement ?? undefined,
+        probe?.windows,
+        retainedRanges
+      )
     );
-    const onProgress = preview ? args.onProgress : progress(args, prepared);
+    const onProgress = preview ? args.onProgress : progress(args, prepared, excludedRanges);
     if (probe) {
       receipt.videoPackets = await renderPresentationVideo({
         plan: prepared.plan,
@@ -442,45 +538,72 @@ export async function writeReviewPresentationFrames(
     }
     const metadata = preview ? undefined : provenance(args, prepared, !!encoder);
     const tracks = await reviewExportPhase(args.signal, 'encode', () =>
-      createMux(args, prepared, encoder, metadata)
+      createMux(args, prepared, encoder, metadata, !!checkpoint)
     );
     output = tracks.output;
     outputLifetime = ownReviewOutputCancellation(output, args.signal);
     args.signal.throwIfAborted();
-    if (tracks.video.kind !== 'sample')
+    if (tracks.video.kind !== (checkpoint ? 'copy' : 'sample'))
       throw new Error('Presentation video output configuration changed');
-    const video = tracks.video.source;
     await reviewExportPhase(args.signal, 'encode', () => output!.start());
     const drainAudio = createAudioDrain(audioState, encoder, args.signal, preview);
     const composedRenderer = renderer;
     const adaptive = !preview && args.renderSettings?.frameRateMode === 'adaptive';
     const overlap = !preview && !args.frameProbe && !adaptive && !enhancement;
     const maximumInFlightCompose: 1 | 2 = overlap ? 2 : 1;
-    receipt.videoPackets = await reviewExportPhase(args.signal, 'compose', () =>
-      renderPresentationVideo({
-        plan: prepared.plan,
-        renderer: composedRenderer,
-        signal: args.signal,
-        adaptive,
-        overlap,
-        ...(maximumInFlightCompose === 2 ? { maximumInFlightCompose: 2 as const } : {}),
-        ...(preview ? { window: preview.window } : {}),
-        ...(onProgress ? { onProgress } : {}),
-        output: {
-          async add(sample) {
-            // At most one <=1s PCM window leads the emitted video sample; native queues stay bounded.
-            await drainAudio(sample.timestamp + sample.duration);
-            args.signal.throwIfAborted();
-            await reviewExportPhase(args.signal, 'encode', () => video.add(sample));
+    if (checkpoint && tracks.video.kind === 'copy') {
+      for (const range of ranges()) {
+        args.signal.throwIfAborted();
+        receipt.videoPackets += await checkpoint.write({
+          range,
+          source: tracks.video.source,
+          allowCached: retainedRanges.has(range.index),
+          beforePacket: drainAudio,
+          render: (output) =>
+            renderPresentationVideo({
+              plan: prepared.plan,
+              renderer: composedRenderer,
+              signal: args.signal,
+              overlap,
+              ...(maximumInFlightCompose === 2 ? { maximumInFlightCompose: 2 as const } : {}),
+              ticks: {
+                startTick: range.startFrame,
+                endTick: range.startFrame + range.frames.length,
+              },
+              ...(onProgress ? { onProgress } : {}),
+              output,
+            }),
+          onReused: (end) => onProgress?.(end / receipt.resultDuration, true),
+        });
+      }
+    } else if (tracks.video.kind === 'sample') {
+      const video = tracks.video.source;
+      receipt.videoPackets = await reviewExportPhase(args.signal, 'compose', () =>
+        renderPresentationVideo({
+          plan: prepared.plan,
+          renderer: composedRenderer,
+          signal: args.signal,
+          adaptive,
+          overlap,
+          ...(maximumInFlightCompose === 2 ? { maximumInFlightCompose: 2 as const } : {}),
+          ...(preview ? { window: preview.window } : {}),
+          ...(onProgress ? { onProgress } : {}),
+          output: {
+            async add(sample) {
+              // At most one <=1s PCM window leads the emitted video sample; native queues stay bounded.
+              await drainAudio(sample.timestamp + sample.duration);
+              args.signal.throwIfAborted();
+              await reviewExportPhase(args.signal, 'encode', () => video.add(sample));
+            },
           },
-        },
-      })
-    );
+        })
+      );
+    } else throw new Error('Presentation video output configuration changed.');
     await drainAudio(receipt.resultDuration);
     await audioState.audio?.return(undefined);
     audioState.audio = null;
     await reviewExportPhase(args.signal, 'encode', () => encoder?.finish());
-    video.close();
+    tracks.video.source.close();
     args.signal.throwIfAborted();
     await reviewExportPhase(args.signal, 'mux-finalize', () => output!.finalize());
     args.signal.throwIfAborted();

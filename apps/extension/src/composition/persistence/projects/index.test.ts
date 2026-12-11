@@ -50,6 +50,10 @@ const projectsDbMocks = vi.hoisted(() => ({
   releaseReadyMock: vi.fn(),
 }));
 
+vi.mock('../video-preview-cache', async (original) => ({
+  ...(await original<typeof import('../video-preview-cache')>()),
+  deleteVideoPreviewCacheMediaRecords: vi.fn(async () => ({ removedCount: 0 })),
+}));
 vi.mock('../assets/recovery', async (original) => ({
   ...(await original<typeof import('../assets/recovery')>()),
   recoverSelectedAssetPublications: projectsDbMocks.selectedRecovery,

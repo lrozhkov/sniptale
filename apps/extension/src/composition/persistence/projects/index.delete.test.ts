@@ -22,6 +22,10 @@ const deleteMocks = vi.hoisted(() => ({
   txPutMock: vi.fn(),
 }));
 
+vi.mock('../video-preview-cache', async (original) => ({
+  ...(await original<typeof import('../video-preview-cache')>()),
+  deleteVideoPreviewCacheMediaRecords: vi.fn(async () => ({ removedCount: 0 })),
+}));
 vi.mock('../assets/recovery', async (importOriginal) => ({
   ...(await importOriginal()),
   recoverSelectedAssetPublications: deleteMocks.selectedRecoveryMock,

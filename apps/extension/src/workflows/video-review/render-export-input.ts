@@ -1,3 +1,4 @@
+import type { ReviewExportCheckpointIdentity } from './export-checkpoints';
 import type { ReviewRecordingRenderSource } from './recording-render';
 import type { VideoSample } from 'mediabunny';
 import type { SeekableAssetObjectWriter } from '../../composition/persistence/assets';
@@ -16,6 +17,8 @@ import type { ReviewAnnotationEffectSnapshot } from '../../features/video/review
 /** Caller-owned inputs shared by ordinary and presentation frame export. */
 export interface ReviewFrameExportInput {
   recordingHistory?: ReviewRecordingRenderSource;
+  /** Full immutable export only; probes and adaptive exports never retain rendered chunks. */
+  checkpoint?: ReviewExportCheckpointIdentity;
   cursorFacts?: {
     facts:
       | import('../../features/video/review/advanced/cursor-focus-path').ReviewCursorFacts
@@ -52,6 +55,7 @@ export interface ReviewFrameExportInput {
   exportAudio?: ReviewExportClipPlan;
   readProjectAsset(assetId: string): Promise<Blob | null>;
   onProgress?(fraction: number): void;
+  onCheckpointReuse?(): void;
   onTimeEstimate?(estimate: VideoProjectExportTimeEstimate | null): void;
 }
 

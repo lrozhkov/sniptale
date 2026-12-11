@@ -775,7 +775,7 @@ it('renders a transition on the unchanged result clock and releases endpoint sam
   const receipt = await writeReviewFrames(args);
   expect(receipt.resultDuration).toBe(1.5);
   expect(state.encoded.map((sample) => sample.timestamp)).toEqual([0, 0.5, 1]);
-  expect(state.drawn).toHaveLength(5);
+  expect(state.drawn).toHaveLength(7); // The strict preflight reads and releases both endpoints.
   for (const sample of state.drawn) expect(sample.close).toHaveBeenCalledOnce();
   state.drawn.length = 0;
   await expect(
@@ -789,16 +789,19 @@ it('renders a transition on the unchanged result clock and releases endpoint sam
   for (const sample of state.drawn) expect(sample.close).toHaveBeenCalledOnce();
 });
 
-it('refuses an export whose retained side contains no admissible transition frame', async () => {
+it('refuses a late missing retained transition endpoint before encoding any frame', async () => {
   state.drawn.length = 0;
+  state.encoded.length = 0;
   const args = argsFixture();
   args.edits = [
-    { ...cutEdit(0.5, 1.75), transition: { type: 'dissolve', before: 0.5, after: 0.5 } },
+    { ...cutEdit(1.5, 1.75), transition: { type: 'dissolve', before: 0.25, after: 0.25 } },
   ];
   await expect(writeReviewFrames(args)).rejects.toMatchObject({
     name: 'QuickEditExportUnavailable',
     reasons: ['transition-frames'],
+    transitionConflict: { resultTime: 1.5, sourceStart: 1.5, sourceEnd: 1.75 },
   });
+  expect(state.encoded).toHaveLength(0);
   for (const sample of state.drawn) expect(sample.close).toHaveBeenCalledOnce();
 });
 
