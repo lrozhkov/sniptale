@@ -460,6 +460,51 @@ it('keeps identical Lottie hold pixels while rendering the authored entrance and
   expect(f.bitmaps.every((bitmap) => bitmap.close.mock.calls.length === 1)).toBe(true);
 });
 
+it('shares the title raster at settled timestamps after a resize and draws the entrance and exit', async () => {
+  const f = fixture();
+  const documentSource = readFileSync(
+    'apps/extension/public/video-effects/animations/title.sniptale-animation.json',
+    'utf8'
+  );
+  const document = parseRuntimeAnimationDocument(JSON.parse(documentSource));
+  if (!document) throw new Error('Invalid title fixture.');
+  const controls = parseEffectControlValues(
+    document,
+    Object.fromEntries(document.controls.map((control) => [control.id, control.defaultValue]))
+  );
+  if (!controls) throw new Error('Invalid title controls.');
+  const dimensions = resolveAnimationObjectRenderBounds(document, controls);
+  const source = { documentSource, documentSha256: digest(documentSource), dimensions, controls };
+  const views: ReturnType<typeof frame>[] = [];
+  const draw = async (time: number, width: number, height: number) => {
+    const view = frame(
+      await f.prepare({
+        ...plan(time),
+        ...source,
+        renderDimensions: { width, height },
+        duration: 5,
+        progress: time / 5,
+      })
+    );
+    views.push(view);
+    return view.source;
+  };
+  try {
+    const small = await draw(1.7, 620, 230);
+    expect(await draw(2.4, 620, 230)).toBe(small);
+    const large = await draw(1.7, 840, 311);
+    expect(large).not.toBe(small);
+    expect(await draw(3.9, 840, 311)).toBe(large);
+    expect(await draw(0.55, 840, 311)).not.toBe(large);
+    expect(await draw(4.5, 840, 311)).not.toBe(large);
+    expect(f.executor.prepareGpuFrame).toHaveBeenCalledTimes(4);
+  } finally {
+    for (const view of views) view.dispose();
+    f.owner.dispose();
+  }
+  expect(f.ledger.snapshot().liveDecodedRasterBytes).toBe(0);
+});
+
 it('retains one admitted immutable document per cached source and re-admits changed sources or context', async () => {
   const read = vi.spyOn(runtimeAnimation, 'verifyRuntimeAnimationSource');
   const f = fixture();

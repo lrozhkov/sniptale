@@ -31,6 +31,7 @@ const layerKeys = new Set([
   'ks',
   't',
   'shapes',
+  'masksProperties',
   'nm',
   'hd',
 ]);
@@ -39,50 +40,121 @@ const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 const keysWithin = (value: Record<string, unknown>, allowed: ReadonlySet<string>) =>
   Object.keys(value).every((key) => allowed.has(key));
-const scalar = (value: unknown): value is [number] =>
-  Array.isArray(value) &&
-  value.length === 1 &&
-  typeof value[0] === 'number' &&
-  Number.isFinite(value[0]);
+const finite = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value);
+const vector = (value: unknown, min: number, max = min): value is number[] =>
+  Array.isArray(value) && value.length >= min && value.length <= max && value.every(finite);
 
-function opacityHolds(value: Record<string, unknown>): Interval[] | null {
-  if (!keysWithin(value, new Set(['a', 'k', 'ix', 'sid'])) || !Array.isArray(value['k']))
-    return null;
-  const keys = value['k'];
-  if (keys.length < 2 || keys.length > 256) return null;
-  const frames: { time: number; start: number; end?: number; hold: boolean }[] = [];
-  for (const key of keys) {
-    if (
-      !record(key) ||
-      !keysWithin(key, new Set(['t', 's', 'e', 'h', 'i', 'o'])) ||
-      typeof key['t'] !== 'number' ||
-      !Number.isInteger(key['t']) ||
-      !scalar(key['s']) ||
-      (key['e'] !== undefined && !scalar(key['e'])) ||
-      (key['h'] !== undefined && key['h'] !== 0 && key['h'] !== 1)
-    )
-      return null;
-    for (const name of ['i', 'o']) {
-      const tangent = key[name];
-      if (tangent === undefined) continue;
-      if (
-        !record(tangent) ||
-        !keysWithin(tangent, new Set(['x', 'y'])) ||
-        ![tangent['x'], tangent['y']].every(
-          (axis) => (typeof axis === 'number' && Number.isFinite(axis)) || scalar(axis)
-        )
-      )
-        return null;
-    }
-    if (frames.length && frames[frames.length - 1]!.time >= key['t']) return null;
-    frames.push({
-      time: key['t'],
-      start: key['s'][0],
-      ...(scalar(key['e']) ? { end: key['e'][0] } : {}),
-      hold: key['h'] === 1,
-    });
+type MotionTrack = 'scalar' | 'vector' | 'mask';
+const propertyKeys = new Set(['a', 'k', 'ix', 'sid']);
+const keyframeKeys = new Set(['t', 's', 'e', 'h', 'i', 'o']);
+const tangentKeys = new Set(['x', 'y']);
+const pathKeys = new Set(['i', 'o', 'v', 'c']);
+const maskKeys = new Set(['inv', 'mode', 'o', 'x', 'pt']);
+const animatorKeys = new Set(['a', 's']);
+const textStyleKeys = new Set(['o', 'fc']);
+const textSelectorKeys = new Set(['t', 'r', 'b', 's', 'e', 'o', 'a', 'sh']);
+const maxLayerDecorations = 32;
+
+function maskPathKey(value: unknown): string | undefined {
+  if (!Array.isArray(value) || value.length !== 1) return;
+  const path: unknown = value[0];
+  if (!record(path) || !keysWithin(path, pathKeys) || typeof path['c'] !== 'boolean') return;
+  const { i, o, v, c } = path;
+  if (!Array.isArray(v) || v.length < 1 || v.length > 64) return;
+  const points = (list: unknown) =>
+    Array.isArray(list) && list.length === v.length && list.every((point) => vector(point, 2));
+  if (!points(i) || !points(o) || !points(v)) return;
+  return JSON.stringify([i, o, v, c]);
+}
+
+function keyValue(value: unknown, track: MotionTrack): string | undefined {
+  if (track === 'mask') return maskPathKey(value);
+  const supported = track === 'scalar' ? vector(value, 1) : vector(value, 2, 3);
+  return supported ? JSON.stringify(value) : undefined;
+}
+
+function staticProperty(value: unknown, accepts: (data: unknown) => boolean): boolean {
+  return (
+    record(value) && keysWithin(value, propertyKeys) && value['a'] === 0 && accepts(value['k'])
+  );
+}
+
+function staticTextAnimator(value: unknown): boolean {
+  if (!record(value) || !keysWithin(value, animatorKeys)) return false;
+  const { a, s } = value;
+  return (
+    record(a) &&
+    keysWithin(a, textStyleKeys) &&
+    Object.entries(a).every(([key, property]) =>
+      staticProperty(property, key === 'o' ? finite : (data) => vector(data, 3))
+    ) &&
+    record(s) &&
+    keysWithin(s, textSelectorKeys) &&
+    s['t'] === 0 &&
+    s['r'] === 1 &&
+    s['b'] === 1 &&
+    s['sh'] === 1 &&
+    staticProperty(s['s'], (data) => data === 0) &&
+    staticProperty(s['e'], (data) => data === 100) &&
+    staticProperty(s['o'], (data) => data === 0) &&
+    staticProperty(s['a'], (data) => data === 100)
+  );
+}
+
+function supportsMask(value: unknown): boolean {
+  return (
+    record(value) &&
+    keysWithin(value, maskKeys) &&
+    value['inv'] === false &&
+    value['mode'] === 'a' &&
+    staticProperty(value['o'], finite) &&
+    staticProperty(value['x'], finite) &&
+    record(value['pt']) &&
+    value['pt']['a'] === 1
+  );
+}
+
+function supportedLayerMasks(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (Array.isArray(value) && value.length <= maxLayerDecorations && value.every(supportsMask))
+  );
+}
+
+type TimelineKey = { time: number; start: string; end?: string; hold: boolean };
+
+function supportedTimingCurve(tangent: unknown): boolean {
+  return (
+    tangent === undefined ||
+    (record(tangent) &&
+      keysWithin(tangent, tangentKeys) &&
+      [tangent['x'], tangent['y']].every((axis) => finite(axis) || vector(axis, 1, 3)))
+  );
+}
+
+function readTimelineKey(key: unknown, track: MotionTrack): TimelineKey | null {
+  if (!record(key) || !keysWithin(key, keyframeKeys)) return null;
+  const { t, h, i, o, s, e } = key;
+  if (!finite(t) || !Number.isInteger(t) || (h !== undefined && h !== 0 && h !== 1)) return null;
+  if (!supportedTimingCurve(i) || !supportedTimingCurve(o)) return null;
+  const start = keyValue(s, track);
+  const end = e === undefined ? undefined : keyValue(e, track);
+  if (start === undefined || (e !== undefined && end === undefined)) return null;
+  return { time: t, start, ...(end === undefined ? {} : { end }), hold: h === 1 };
+}
+
+function constantSpans(value: Record<string, unknown>, track: MotionTrack, end: number) {
+  if (!keysWithin(value, propertyKeys) || !Array.isArray(value['k'])) return null;
+  if (value['k'].length < 2 || value['k'].length > 256) return null;
+  const frames: TimelineKey[] = [];
+  for (const raw of value['k']) {
+    const key = readTimelineKey(raw, track);
+    const previous = frames.at(-1);
+    if (!key || (previous && previous.time >= key.time)) return null;
+    frames.push(key);
   }
-  const holds: Interval[] = [];
+  const spans: Interval[] = [];
   for (let index = 0; index + 1 < frames.length; index++) {
     const current = frames[index]!;
     const next = frames[index + 1]!;
@@ -90,9 +162,18 @@ function opacityHolds(value: Record<string, unknown>): Interval[] | null {
       (current.end === undefined || current.end === current.start) &&
       (current.hold || current.start === next.start)
     )
-      holds.push([current.time, next.time]);
+      spans.push([current.time, next.time]);
   }
-  return holds;
+  const terminal = frames.at(-1)!;
+  const previous = frames.at(-2)!;
+  // A mask's final authored path stays in use through the animation out-point.
+  if (
+    track === 'mask' &&
+    terminal.time < end &&
+    (previous.end === undefined || previous.end === terminal.start)
+  )
+    spans.push([terminal.time, end]);
+  return spans;
 }
 
 function intersect(left: readonly Interval[], right: readonly Interval[]): Interval[] {
@@ -131,7 +212,8 @@ function staticLayers(animation: AnimationTemplate['animation']): boolean {
       (layer['ao'] !== undefined && layer['ao'] !== 0) ||
       layer['ip'] !== 0 ||
       typeof layer['op'] !== 'number' ||
-      layer['op'] < animation.op
+      layer['op'] < animation.op ||
+      !supportedLayerMasks(layer['masksProperties'])
     )
       return false;
     parents.set(layer['ind'], layer['parent']);
@@ -150,6 +232,8 @@ function staticLayers(animation: AnimationTemplate['animation']): boolean {
 
 /** Derive cache identity only; unsupported timelines retain their actual canonical frame. */
 export function createEffectRuntimeGpuContentKey(document: AnimationTemplate): ContentKey {
+  // The renderer generates additional animated keys for arrow motion.
+  if (document.objectLayout?.arrow?.motion) return unchanged;
   const animation = document.animation;
   if (
     !keysWithin(animation, rootKeys) ||
@@ -164,7 +248,7 @@ export function createEffectRuntimeGpuContentKey(document: AnimationTemplate): C
     return unchanged;
   const pending: { value: unknown; key: string }[] = [{ value: animation, key: '' }];
   let budget = 4096;
-  let keyframeBudget = 256;
+  let keyframeBudget = 512;
   let holds: Interval[] | undefined;
   while (pending.length) {
     const { value, key } = pending.pop()!;
@@ -176,12 +260,25 @@ export function createEffectRuntimeGpuContentKey(document: AnimationTemplate): C
     }
     if (!record(value)) continue;
     if (typeof value['ty'] === 'string' && !shapeTypes.has(value['ty'])) return unchanged;
-    if (key === 't' && Array.isArray(value['a']) && value['a'].length) return unchanged;
+    if (
+      key === 't' &&
+      Array.isArray(value['a']) &&
+      (value['a'].length > maxLayerDecorations || !value['a'].every(staticTextAnimator))
+    )
+      return unchanged;
     if (value['a'] === 1) {
-      if (key !== 'o' || !Array.isArray(value['k'])) return unchanged;
+      const track =
+        key === 'o'
+          ? 'scalar'
+          : key === 'p' || key === 's'
+            ? 'vector'
+            : key === 'pt'
+              ? 'mask'
+              : null;
+      if (!track || !Array.isArray(value['k'])) return unchanged;
       keyframeBudget -= value['k'].length;
       if (keyframeBudget < 0) return unchanged;
-      const intervals = opacityHolds(value);
+      const intervals = constantSpans(value, track, animation.op);
       if (!intervals) return unchanged;
       holds = holds ? intersect(holds, intervals) : intervals;
       if (!holds.length) return unchanged;
