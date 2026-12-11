@@ -29,6 +29,8 @@ import {
   parseVideoWorkspace,
   parseVideoWorkspaceDraft,
   tryAdmitLocalAdvancedContentAppend,
+  tryAdmitLocalTypingChange,
+  tryAdmitLocalSourceEditAppend,
 } from '../../composition/persistence/review-workspaces/parser';
 import type {
   ReviewAnnotation,
@@ -115,6 +117,9 @@ export function applyLocalReviewChange(
   } else if (change.kind === 'typing') {
     const parsedTyping = parseVideoWorkspaceTypingChange(change.change);
     if (!parsedTyping) throw new Error('Invalid typing capture.');
+    const fast = tryAdmitLocalTypingChange(workspace, parsedTyping);
+    if (fast.status === 'invalid') throw new Error('Invalid review workspace');
+    if (fast.status === 'admitted') return { workspace: fast.workspace, draft };
     const document = replayReviewHistory(
       workspace.history,
       workspace.cursor,
@@ -192,6 +197,21 @@ export function applyLocalReviewChange(
         rawOperation: change.operation,
         operation,
       });
+      if (fast.status === 'invalid') throw new Error('Invalid review workspace');
+      if (fast.status === 'admitted') return { workspace: fast.workspace, draft };
+    }
+    if (
+      !change.consumeDraft &&
+      change.effectSnapshots === undefined &&
+      (operation.target === 'edit' || operation.target === 'editBatch')
+    ) {
+      const canonicalEdit = parseReviewOperation(operation, workspace.source.duration);
+      if (
+        !canonicalEdit ||
+        (canonicalEdit.target !== 'edit' && canonicalEdit.target !== 'editBatch')
+      )
+        throw new Error('Invalid review workspace');
+      const fast = tryAdmitLocalSourceEditAppend(workspace, canonicalEdit);
       if (fast.status === 'invalid') throw new Error('Invalid review workspace');
       if (fast.status === 'admitted') return { workspace: fast.workspace, draft };
     }

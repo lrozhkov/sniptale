@@ -494,3 +494,20 @@ it('keeps actual typing editable after failed admission and reacquires for its l
   expect(f.session.getSnapshot().document.advancedContent.text?.fragments[0]?.text).toBe('Latest');
   expect(f.checkpointRelease).toHaveBeenCalledOnce();
 });
+
+it('does not measure the whole inspector on each live phrase character', () => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  );
+  host.className = 'review-inspector-scroll';
+  const { commit } = setup();
+  const field = host.querySelector('textarea')!;
+  const measure = vi.spyOn(field, 'getBoundingClientRect');
+  for (const text of ['П', 'Пр', 'При', 'Привет']) type(text);
+  expect(measure).not.toHaveBeenCalled();
+  expect(commit).not.toHaveBeenCalled();
+});

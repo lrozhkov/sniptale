@@ -58,6 +58,19 @@ it('updates the pointer marker without rendering the surrounding timeline during
     }
     expect(renders).toBe(initial);
     expect(preview).toHaveBeenLastCalledWith(5);
+    const mountedMarker = host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.hoverTime"]'
+    )!;
+    await act(async () =>
+      plane.dispatchEvent(
+        new MouseEvent('pointerout', { bubbles: true, relatedTarget: document.body })
+      )
+    );
+    expect(host.querySelector('[data-ui="gallery.videoReview.hoverTime"]')).toBeNull();
+    expect(plane.contains(mountedMarker)).toBe(true);
+    expect(mountedMarker.style.visibility).toBe('hidden');
+    await move(500);
+    expect(host.querySelector('[data-ui="gallery.videoReview.hoverTime"]')).toBe(mountedMarker);
   } finally {
     await act(async () => root.unmount());
     vi.restoreAllMocks();
@@ -224,6 +237,95 @@ it('suppresses redundant clears without active pointer, on option changes, or dr
     await move(ruler, 600);
 
     expect(preview).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('does not force label geometry during pointer-marker mount', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  function Harness() {
+    const viewport = useRef<HTMLDivElement>(null);
+    return (
+      <div ref={viewport}>
+        <ReviewTimelineHoverGuide
+          hover={{ time: 2, x: 200, snapped: false, lane: 'ruler' }}
+          viewport={viewport}
+          gutter={0}
+          width={1000}
+        />
+      </div>
+    );
+  }
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1000);
+  const read = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect');
+  try {
+    await act(async () => root.render(<Harness />));
+    expect(host.querySelector('[data-ui="gallery.videoReview.hoverTime"]')).not.toBeNull();
+    expect(read).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('clamps a wide label using the asynchronously delivered border box', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  let deliver!: ResizeObserverCallback;
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: ResizeObserverCallback) {
+        deliver = callback;
+      }
+      observe() {}
+      disconnect() {}
+    }
+  );
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1000);
+  function Harness() {
+    const viewport = useRef<HTMLDivElement>(null);
+    return (
+      <div ref={viewport}>
+        <ReviewTimelineHoverGuide
+          hover={{ time: 9.95, x: 995, snapped: false, lane: 'seek' }}
+          viewport={viewport}
+          gutter={0}
+          width={1000}
+          label="A wider resize duration"
+        />
+      </div>
+    );
+  }
+  try {
+    await act(async () => root.render(<Harness />));
+    const label = host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.hoverTime"] span'
+    )!;
+    expect(label.style.transform).toBe('translateX(-65px)');
+    const size = { inlineSize: 120, blockSize: 40 };
+    await act(async () =>
+      deliver(
+        [
+          {
+            target: label,
+            contentRect: new DOMRect(0, 0, 120, 40),
+            borderBoxSize: [size],
+            contentBoxSize: [size],
+            devicePixelContentBoxSize: [size],
+          },
+        ],
+        {} as ResizeObserver
+      )
+    );
+    expect(label.style.transform).toBe('translateX(-115px)');
   } finally {
     await act(async () => root.unmount());
     vi.restoreAllMocks();

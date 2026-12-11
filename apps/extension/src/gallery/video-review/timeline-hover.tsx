@@ -278,66 +278,79 @@ export function ReviewTimelineHoverGuide(props: {
     props.hoverSource?.read ?? readEmptyHover
   );
   const hover = props.hoverSource ? liveHover : (props.hover ?? null);
-  const active = hover !== null;
+  const scrollLeft = hover ? (props.viewport.current?.scrollLeft ?? 0) : 0;
+  const viewportRight = hover
+    ? scrollLeft + (props.viewport.current?.clientWidth ?? props.gutter + props.width)
+    : 0;
+  const active = !!hover && hover.x >= scrollLeft + props.gutter && hover.x <= viewportRight;
   const label = useRef<HTMLSpanElement>(null);
   const [labelWidth, setLabelWidth] = useState(70);
   const [labelHeight, setLabelHeight] = useState(18);
-  useLayoutEffect(() => {
+  const presented = useRef<{
+    x: number;
+    offset: number;
+    content: ReactNode;
+  }>({ x: 0, offset: 4, content: reviewTimeLabel(0) });
+  useEffect(() => {
     const node = label.current;
-    if (!node) return;
-    const measure = () => {
-      const bounds = node.getBoundingClientRect();
-      setLabelWidth(bounds.width);
-      setLabelHeight(bounds.height);
+    if (!node || typeof ResizeObserver === 'undefined') return;
+    // ResizeObserver delivers the already computed border box.
+    const observer = new ResizeObserver(([entry]) => {
+      const size = entry?.borderBoxSize[0];
+      if (!size) return;
+      setLabelWidth(size.inlineSize);
+      setLabelHeight(size.blockSize);
+    });
+    observer.observe(node, { box: 'border-box' });
+    return () => observer.disconnect();
+  }, []);
+  if (hover && active) {
+    const leftLimit = scrollLeft + props.gutter - hover.x;
+    const rightLimit = viewportRight - hover.x - labelWidth;
+    const clamp = (offset: number) => Math.max(leftLimit, Math.min(offset, rightLimit));
+    let labelOffset = clamp(4);
+    const pointerX = (hover.pointerX ?? hover.x) - hover.x;
+    const pointerY =
+      hover.pointerY === undefined
+        ? Infinity
+        : hover.pointerY - (props.viewport.current?.scrollTop ?? 0);
+    if (
+      pointerY >= -16 &&
+      pointerY < labelHeight + 16 &&
+      pointerX + 28 > labelOffset &&
+      pointerX - 4 < labelOffset + labelWidth
+    ) {
+      const left = clamp(-labelWidth - 8);
+      labelOffset = left + labelWidth <= pointerX - 8 ? left : clamp(pointerX + 32);
+    }
+    presented.current = {
+      x: hover.x,
+      offset: labelOffset,
+      content: props.label ?? reviewTimeLabel(hover.time),
     };
-    measure();
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
-    observer?.observe(node);
-    return () => observer?.disconnect();
-  }, [active]);
-  if (!hover) return null;
-  const viewportRight =
-    (props.viewport.current?.scrollLeft ?? 0) +
-    (props.viewport.current?.clientWidth ?? props.gutter + props.width);
-  if (hover.x < (props.viewport.current?.scrollLeft ?? 0) + props.gutter || hover.x > viewportRight)
-    return null;
-  const leftLimit = (props.viewport.current?.scrollLeft ?? 0) + props.gutter - hover.x;
-  const rightLimit = viewportRight - hover.x - labelWidth;
-  const clamp = (offset: number) => Math.max(leftLimit, Math.min(offset, rightLimit));
-  let labelOffset = clamp(4);
-  const pointerX = (hover.pointerX ?? hover.x) - hover.x;
-  const pointerY =
-    hover.pointerY === undefined
-      ? Infinity
-      : hover.pointerY - (props.viewport.current?.scrollTop ?? 0);
-  if (
-    pointerY >= -16 &&
-    pointerY < labelHeight + 16 &&
-    pointerX + 28 > labelOffset &&
-    pointerX - 4 < labelOffset + labelWidth
-  ) {
-    const left = clamp(-labelWidth - 8);
-    labelOffset = left + labelWidth <= pointerX - 8 ? left : clamp(pointerX + 32);
   }
+  // Preserve the marker's DOM and measured label between gestures. Adding/removing it
+  // forces broad structural-selector style invalidation in a dense timeline.
+  const current = presented.current;
   return (
     <div
-      data-ui="gallery.videoReview.hoverTime"
-      data-resizing={props.resizing ? 'true' : undefined}
+      data-ui={active ? 'gallery.videoReview.hoverTime' : undefined}
+      data-resizing={active && props.resizing ? 'true' : undefined}
       aria-hidden="true"
-      data-snapped={hover.snapped ? 'true' : undefined}
+      data-snapped={active && hover?.snapped ? 'true' : undefined}
       className="pointer-events-none absolute bottom-2 top-0 z-[41] w-px
         bg-[color:color-mix(in_srgb,var(--sniptale-color-text-primary)_60%,transparent)]"
-      style={{ left: hover.x }}
+      style={{ left: current.x, visibility: active ? undefined : 'hidden' }}
     >
       <span
         ref={label}
         className="sticky top-0 block w-max whitespace-nowrap rounded bg-[var(--sniptale-color-surface-panel)]
           px-1 text-[11px] text-[var(--sniptale-color-text-primary)] shadow-sm"
         style={{
-          transform: `translateX(${labelOffset}px)`,
+          transform: `translateX(${current.offset}px)`,
         }}
       >
-        {props.label ?? reviewTimeLabel(hover.time)}
+        {active || typeof current.content === 'string' ? current.content : reviewTimeLabel(0)}
       </span>
     </div>
   );

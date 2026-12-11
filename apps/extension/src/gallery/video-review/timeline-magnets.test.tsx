@@ -231,3 +231,20 @@ it('reads snap target geometry without calling getClientRects while still skippi
   expect(view.snap(4.96, [], 0.1)).toEqual({ time: 5, candidate: 5 });
   expect(view.snap(7.98, [], 0.1).time).toBe(8);
 });
+
+it('does not traverse authored targets when the ruler or loop edge owns the gesture', () => {
+  const view = mountMagnetGesture();
+  const plane = view.host.querySelector('[data-ui="gallery.videoReview.timePlane"]')!;
+  const ruler = document.createElement('div');
+  ruler.dataset['ui'] = 'gallery.videoReview.ruler';
+  plane.append(ruler);
+  const edge = document.createElement('div');
+  edge.dataset['playbackRangeEdge'] = 'start';
+  plane.append(edge);
+  const measure = vi.mocked(view.node('authored').getBoundingClientRect);
+  for (const target of [ruler, edge]) view.pointer('pointerdown', target);
+  expect(measure).not.toHaveBeenCalled();
+  view.pointer('pointerdown');
+  expect(measure).toHaveBeenCalledOnce();
+  expect(view.snap(4.96, [], 0.1).candidate).toBe(5);
+});

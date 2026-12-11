@@ -128,6 +128,9 @@ export function ReviewTimelineMagnets({
     if (current.current) showTarget(current.current, null);
     current.current = null;
     if (event.button !== 0 || !(event.target instanceof Element)) return;
+    // Ruler clicks and playback-range edges own unsnapped time navigation.
+    if (event.target.closest('[data-ui="gallery.videoReview.ruler"],[data-playback-range-edge]'))
+      return;
     const plane = event.target.closest('[data-ui="gallery.videoReview.timePlane"]');
     if (!plane) return;
     const own = event.target.closest(

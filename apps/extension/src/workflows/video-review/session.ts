@@ -894,9 +894,11 @@ class VideoReviewSession {
         ? { ...captured.draft, revision: ack.draftRevision, updatedAt: ack.updatedAt }
         : null;
     const { typing: _capturedTyping, ...baseWorkspace } = captured.workspace;
-    const ackedWorkspace: VideoWorkspace = (ack.typing === undefined
-      ? advanceAdmittedVideoWorkspaceMetadata(captured.workspace, ack.revision, ack.updatedAt)
-      : null) ?? {
+    const ackedWorkspace: VideoWorkspace = advanceAdmittedVideoWorkspaceMetadata(
+      captured.workspace,
+      ack.revision,
+      ack.updatedAt
+    ) ?? {
       ...baseWorkspace,
       revision: ack.revision,
       cursor: ack.cursor,

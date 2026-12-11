@@ -2190,3 +2190,157 @@ it('falls back and prunes effectSnapshots when cold Format 6 compaction drops la
   expect(parseVideoWorkspace).toHaveBeenCalled();
   expect(prunedSnap.workspace.effectSnapshots).toEqual([]);
 });
+
+it.each([520, EDITOR_HISTORY_LIMITS.maxActions])(
+  'admits typing append and continuation without replaying retained history (%i operations)',
+  (operationCount) => {
+    const { opened } = buildColdFormat6FrameRadiusSnapshot(operationCount, { seedText: true });
+    const expectedLength = Math.min(operationCount + 1, EDITOR_HISTORY_LIMITS.maxActions);
+    const dropped = operationCount + 1 - expectedLength;
+    const actionId = crypto.randomUUID();
+    const target = { kind: 'text', fragmentId: 'phrase', field: 'text' } as const;
+    let current = opened;
+    for (const [index, text] of ['First', 'First and second'].entries()) {
+      const before = getAdmittedVideoWorkspaceDocument(current.workspace)!.advancedContent;
+      const after = {
+        ...before,
+        text: {
+          ...before.text!,
+          fragments: before.text!.fragments.map((fragment) => ({
+            ...fragment,
+            text,
+            revision: fragment.revision + 1,
+          })),
+        },
+      };
+      const change = {
+        actionId,
+        target,
+        writeId: crypto.randomUUID(),
+        at: 20_000 + index,
+        continuation: index > 0,
+        before,
+        after,
+      };
+      vi.mocked(parseVideoWorkspace).mockClear();
+      vi.mocked(replayReviewHistory).mockClear();
+      vi.mocked(applyReviewOperation).mockClear();
+      const next = applyLocalReviewChange(current, { kind: 'typing', change });
+      expect(parseVideoWorkspace).not.toHaveBeenCalled();
+      expect(vi.mocked(replayReviewHistory).mock.calls.every((call) => call[1] === 0)).toBe(true);
+      expect(vi.mocked(applyReviewOperation).mock.calls.length).toBeLessThanOrEqual(2 + dropped);
+      expect(next.workspace.history).toHaveLength(expectedLength);
+      expect(next.workspace.history[0]).toBe(opened.workspace.history[dropped]);
+      expect(next.workspace.typing).toEqual({
+        actionId,
+        target,
+        writeId: change.writeId,
+        operationId: actionId,
+      });
+      expect(next.workspace.history.at(-1)).toMatchObject({
+        id: actionId,
+        at: 20_000,
+        before: getAdmittedVideoWorkspaceDocument(opened.workspace)!.advancedContent,
+        after,
+      });
+      const cold = parseVideoWorkspace(JSON.parse(JSON.stringify(next.workspace)));
+      expect(cold).toEqual(next.workspace);
+      expect(getAdmittedVideoWorkspaceDocument(next.workspace)).toEqual(
+        getAdmittedVideoWorkspaceDocument(cold)
+      );
+      if (index === 0) {
+        expect(() =>
+          applyLocalReviewChange(next, {
+            kind: 'typing',
+            change: {
+              ...change,
+              actionId: crypto.randomUUID(),
+              continuation: true,
+              before: after,
+              after: {
+                ...after,
+                text: {
+                  ...after.text,
+                  fragments: after.text.fragments.map((fragment) => ({
+                    ...fragment,
+                    text: 'Invalid continuation',
+                    revision: fragment.revision + 1,
+                  })),
+                },
+              },
+            },
+          })
+        ).toThrow('Typing action expired.');
+      }
+      current = next;
+    }
+    const undone = applyLocalReviewChange(current, { kind: 'history', direction: 'undo' });
+    expect(document(undone)).toEqual(document(opened));
+  }
+);
+
+it('admits timeline source edits against the current document without replaying the retained history', () => {
+  const { opened } = buildColdFormat6FrameRadiusSnapshot(520, { seedText: true });
+  const speed: ReviewEdit = {
+    id: 'speed',
+    kind: 'speed',
+    start: 4,
+    end: 5,
+    requestedStart: 4,
+    requestedEnd: 5,
+    rate: 2,
+    audio: 'speed',
+  };
+  const cut: ReviewEdit = {
+    id: 'cut',
+    kind: 'cut',
+    start: 8,
+    end: 9,
+    requestedStart: 8,
+    requestedEnd: 9,
+  };
+  let current = opened;
+  const changes: [ReviewEdit | null, ReviewEdit | null][] = [
+    [null, speed],
+    [speed, { ...speed, rate: 4 }],
+    [null, cut],
+  ];
+  for (const [index, [before, after]] of changes.entries()) {
+    vi.mocked(parseVideoWorkspace).mockClear();
+    vi.mocked(replayReviewHistory).mockClear();
+    vi.mocked(applyReviewOperation).mockClear();
+    const next = commit(current, {
+      id: `fast-timeline-${index}`,
+      at: 20_000 + index,
+      target: 'edit',
+      before,
+      after,
+    });
+    expect(parseVideoWorkspace).not.toHaveBeenCalled();
+    expect(replayReviewHistory).not.toHaveBeenCalled();
+    expect(vi.mocked(applyReviewOperation).mock.calls.length).toBeLessThanOrEqual(1);
+    expect(next.workspace.history[0]).toBe(opened.workspace.history[0]);
+    const cold = parseVideoWorkspace(JSON.parse(JSON.stringify(next.workspace)));
+    expect(cold).toEqual(next.workspace);
+    expect(getAdmittedVideoWorkspaceDocument(next.workspace)).toEqual(
+      getAdmittedVideoWorkspaceDocument(cold)
+    );
+    current = next;
+  }
+  expect(() =>
+    commit(current, {
+      id: 'overlap',
+      at: 20_004,
+      target: 'edit',
+      before: null,
+      after: {
+        ...cut,
+        id: 'overlapping-cut',
+        start: 8.5,
+        requestedStart: 8.5,
+        end: 9.5,
+        requestedEnd: 9.5,
+      },
+    })
+  ).toThrow('Invalid review workspace');
+});

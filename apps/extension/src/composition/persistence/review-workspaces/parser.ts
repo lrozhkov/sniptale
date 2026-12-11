@@ -1,7 +1,12 @@
 import { EDITOR_HISTORY_LIMITS } from '../../../features/editor-history/policy';
 import { parseWorkspaceProject } from './project-metadata';
 import { isDiscardedHeaderChange, replayStoredReviewHistory } from './legacy-header-history';
-import { parseVideoWorkspaceTyping, withoutVideoWorkspaceTyping } from './typing';
+import {
+  parseVideoWorkspaceTyping,
+  prepareVideoWorkspaceTyping,
+  withoutVideoWorkspaceTyping,
+  type VideoWorkspaceTypingChange,
+} from './typing';
 import { hasAddedContentResourceBinding, pruneReviewAnnotationEffectSnapshots } from './asset-refs';
 import {
   parseReviewAnnotationEffectSnapshots,
@@ -44,6 +49,7 @@ import type {
   VideoWorkspaceDiagnostic,
   VideoWorkspaceDraft,
   VideoWorkspaceProject,
+  VideoWorkspaceTyping,
 } from './contracts';
 import { sameReviewWorkspaceValue } from './history-retention';
 
@@ -871,11 +877,7 @@ export function prepareCanonicalWarmVideoWorkspaceSave(args: {
   };
 }
 
-function matchesAdmittedWorkspace(
-  workspace: VideoWorkspace,
-  admitted: VideoWorkspace,
-  requireNoTyping: boolean
-): boolean {
+function matchesAdmittedWorkspace(workspace: VideoWorkspace, admitted: VideoWorkspace): boolean {
   if (
     'historyLength' in workspace ||
     'historyStart' in workspace ||
@@ -907,9 +909,7 @@ function matchesAdmittedWorkspace(
   ) {
     return false;
   }
-  if (requireNoTyping) {
-    if (workspace.typing !== undefined || admitted.typing !== undefined) return false;
-  } else if (
+  if (
     admitted.typing === undefined
       ? workspace.typing !== undefined
       : !sameReviewWorkspaceValue(workspace.typing, admitted.typing)
@@ -972,7 +972,7 @@ function materializeWorkspaceEnvelopeFromAdmitted(
 export function cloneAdmittedVideoWorkspace(workspace: VideoWorkspace): VideoWorkspace | null {
   const admitted = admittedWorkspaces.get(workspace);
   const document = admitted ? admittedDocuments.get(admitted) : undefined;
-  if (!admitted || !document || !matchesAdmittedWorkspace(workspace, admitted, false)) {
+  if (!admitted || !document || !matchesAdmittedWorkspace(workspace, admitted)) {
     return null;
   }
   const cloned = materializeWorkspaceEnvelopeFromAdmitted(
@@ -996,7 +996,7 @@ export function advanceAdmittedVideoWorkspaceMetadata(
   if (
     !admitted ||
     !document ||
-    !matchesAdmittedWorkspace(previous, admitted, true) ||
+    !matchesAdmittedWorkspace(previous, admitted) ||
     !revision(revisionValue) ||
     !timestamp(updatedAtValue) ||
     updatedAtValue < admitted.createdAt
@@ -1041,7 +1041,7 @@ export type LocalAdvancedContentAppendAdmission =
  * history array retaining deeply frozen admitted metadata; when history hits retention limits
  * on a format 4 workspace with a complete baseline, folds up to 16 oldest prefix operations
  * incrementally without full replay. Any untrusted, branched, resource-adding, legacy-header,
- * typing, unpruned-snapshot, or large-compaction case falls back to full admission.
+ * unpruned-snapshot, or large-compaction case falls back to full admission.
  */
 export function tryAdmitLocalAdvancedContentAppend(args: {
   workspace: VideoWorkspace;
@@ -1055,7 +1055,7 @@ export function tryAdmitLocalAdvancedContentAppend(args: {
     !admitted ||
     !currentDocument ||
     admittedEffectSnapshotsReferenced.get(admitted) !== true ||
-    !matchesAdmittedWorkspace(workspace, admitted, true) ||
+    !matchesAdmittedWorkspace(workspace, admitted) ||
     admitted.cursor !== admitted.history.length ||
     getAdmittedReviewOperation(operation, admitted.source.duration) !== operation ||
     isDiscardedHeaderChange(rawOperation, operation) ||
@@ -1082,18 +1082,150 @@ export function tryAdmitLocalAdvancedContentAppend(args: {
   ) {
     return { status: 'invalid' };
   }
-  const nextHistory = [...admitted.history, operation];
-  const nextCursor = admitted.cursor + 1;
-  const nextBytes = getAdmittedHistoryBytes(admitted) + reviewOperationEncodedBytes(operation) + 1;
+  return admitLocalHistoryTail(
+    admitted,
+    [...admitted.history, operation],
+    nextDocument,
+    getAdmittedHistoryBytes(admitted) + reviewOperationEncodedBytes(operation) + 1
+  );
+}
+
+/** Source edit commits use the same canonical reconciliation as a full history replay. */
+export function tryAdmitLocalSourceEditAppend(
+  workspace: VideoWorkspace,
+  operation: Extract<ReviewOperation, { target: 'edit' | 'editBatch' }>
+): LocalAdvancedContentAppendAdmission {
+  const admitted = admittedWorkspaces.get(workspace);
+  const currentDocument = admitted ? admittedDocuments.get(admitted) : undefined;
+  if (
+    !admitted ||
+    !currentDocument ||
+    admitted.formatVersion !== 4 ||
+    admitted.baseline === undefined ||
+    admittedEffectSnapshotsReferenced.get(admitted) !== true ||
+    !matchesAdmittedWorkspace(workspace, admitted) ||
+    admitted.cursor !== admitted.history.length ||
+    getAdmittedReviewOperation(operation, admitted.source.duration) !== operation ||
+    !reviewOperationSupportsBaselineSchema(
+      operation,
+      admitted.baseline.advancedContent.schemaVersion
+    ) ||
+    !reviewOperationSupportsBaselineSchema(operation, admitted.advanced.schemaVersion)
+  )
+    return { status: 'fallback' };
+
+  if (admitted.history.some((entry) => entry.id === operation.id)) return { status: 'invalid' };
+
+  let nextDocument: ReviewDocument;
+  try {
+    nextDocument = applyReviewOperation(currentDocument, operation, admitted.source);
+    buildReviewTimeMap(admitted.source.duration, nextDocument.edits);
+  } catch {
+    return { status: 'invalid' };
+  }
+  if (hasAddedContentResourceBinding(currentDocument.advancedContent, nextDocument.advancedContent))
+    return { status: 'fallback' };
+
+  return admitLocalHistoryTail(
+    admitted,
+    [...admitted.history, operation],
+    nextDocument,
+    getAdmittedHistoryBytes(admitted) + reviewOperationEncodedBytes(operation) + 1
+  );
+}
+
+/** Reuses the already admitted prefix for an explicitly validated text typing group. */
+export function tryAdmitLocalTypingChange(
+  workspace: VideoWorkspace,
+  change: VideoWorkspaceTypingChange
+): LocalAdvancedContentAppendAdmission {
+  const admitted = admittedWorkspaces.get(workspace);
+  const currentDocument = admitted ? admittedDocuments.get(admitted) : undefined;
+  if (
+    !admitted ||
+    !currentDocument ||
+    admitted.formatVersion !== 4 ||
+    admitted.baseline === undefined ||
+    admittedEffectSnapshotsReferenced.get(admitted) !== true ||
+    !matchesAdmittedWorkspace(workspace, admitted) ||
+    admitted.cursor !== admitted.history.length ||
+    (change.continuation && admitted.typing?.operationId === null)
+  )
+    return { status: 'fallback' };
+
+  // The canonical typing owner proves the current content and group identity.
+  const prepared = prepareVideoWorkspaceTyping(admitted, currentDocument, change);
+  const rawOperation = prepared.history.at(-1);
+  const tail = change.continuation ? admitted.history.at(-1) : undefined;
+  if (!rawOperation || rawOperation.target !== 'advancedContent') return { status: 'fallback' };
+  if (!change.continuation && admitted.history.some((entry) => entry.id === rawOperation.id))
+    return { status: 'invalid' };
+
+  const operation = parseReviewOperation(rawOperation, admitted.source.duration);
+  if (!operation || operation.target !== 'advancedContent') return { status: 'invalid' };
+  if (
+    isDiscardedHeaderChange(rawOperation, operation) ||
+    hasAddedContentResourceBinding(operation.before, operation.after) ||
+    !sameReviewWorkspaceValue(prepared.baseline, admitted.baseline)
+  )
+    return { status: 'fallback' };
+
+  let nextDocument: ReviewDocument;
+  try {
+    // Continuation replaces the retained tail, but the live document is already past its start.
+    nextDocument = applyReviewOperation(
+      currentDocument,
+      { ...operation, before: change.before },
+      admitted.source
+    );
+  } catch {
+    return { status: 'invalid' };
+  }
+  const nextHistory = [...prepared.history.slice(0, -1), operation];
+  const typing = parseVideoWorkspaceTyping(
+    prepared.typing,
+    { ...prepared, history: nextHistory },
+    nextDocument
+  );
+  if (
+    !typing ||
+    !validEffectSnapshotClosure(
+      admitted.effectSnapshots ?? [],
+      admitted.advanced,
+      [operation],
+      admitted.source.duration
+    )
+  )
+    return { status: 'invalid' };
+
+  const nextBytes =
+    getAdmittedHistoryBytes(admitted) +
+    reviewOperationEncodedBytes(operation) +
+    1 -
+    (tail ? reviewOperationEncodedBytes(tail) + 1 : 0);
+  return admitLocalHistoryTail(admitted, nextHistory, nextDocument, nextBytes, deepFreeze(typing));
+}
+
+/** Retains the proved history prefix and folds only the bounded oldest prefix when necessary. */
+function admitLocalHistoryTail(
+  admitted: VideoWorkspace,
+  nextHistory: ReviewOperation[],
+  nextDocument: ReviewDocument,
+  nextBytes: number,
+  typing?: VideoWorkspaceTyping
+): LocalAdvancedContentAppendAdmission {
+  const { typing: _previousTyping, ...base } = admitted;
+  const nextCursor = nextHistory.length;
   const maxBytes = EDITOR_HISTORY_LIMITS.maxBytes - 1;
   if (nextHistory.length <= EDITOR_HISTORY_LIMITS.maxActions && nextBytes <= maxBytes) {
     const nextSnapshot: VideoWorkspace = Object.freeze({
-      ...admitted,
+      ...base,
       history: Object.freeze([...nextHistory]) as ReviewOperation[],
       cursor: nextCursor,
+      ...(typing ? { typing } : {}),
     });
     const nextWorkspace = materializeWorkspaceEnvelopeFromAdmitted(
-      admitted,
+      nextSnapshot,
       nextHistory,
       nextCursor
     );
@@ -1154,11 +1286,12 @@ export function tryAdmitLocalAdvancedContentAppend(args: {
   const remainingHistory = nextHistory.slice(foldedCount);
   const remainingCursor = nextCursor - foldedCount;
   const nextSnapshot: VideoWorkspace = Object.freeze({
-    ...admitted,
+    ...base,
     baseline: frozenBaseline,
     advanced: frozenAdvanced,
     history: Object.freeze([...remainingHistory]) as ReviewOperation[],
     cursor: remainingCursor,
+    ...(typing ? { typing } : {}),
   });
   const nextWorkspace = materializeWorkspaceEnvelopeFromAdmitted(
     nextSnapshot,

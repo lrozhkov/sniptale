@@ -100,9 +100,9 @@ class RulerGestureSession {
     event.stopPropagation();
     if (event.button !== 0 || this.read().busy) return;
     event.preventDefault();
+    const rect = event.currentTarget.getBoundingClientRect();
     this.cancel();
     event.currentTarget.focus({ preventScroll: true });
-    const rect = event.currentTarget.getBoundingClientRect();
     const anchor = this.point(rect, event.clientX);
     this.draft = {
       anchor,

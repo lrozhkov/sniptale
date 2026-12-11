@@ -291,3 +291,19 @@ it('paints the selected interval and its edge times inside the sticky ruler', ()
   expect(labels.every((label) => label.style.visibility === 'visible')).toBe(true);
   expect(selection.querySelector('[role="slider"]')).toBeNull();
 });
+
+it('reads ruler geometry before focus can invalidate layout', () => {
+  const { ruler, options } = mount();
+  const order: string[] = [];
+  vi.spyOn(ruler, 'getBoundingClientRect').mockImplementation(() => {
+    order.push('measure');
+    return new DOMRect(100, 0, 1000, 28);
+  });
+  vi.spyOn(ruler, 'focus').mockImplementation(() => {
+    order.push('focus');
+  });
+  pointer(ruler, 'pointerdown', 600);
+  pointer(ruler, 'pointerup', 600);
+  expect(order.slice(0, 2)).toEqual(['measure', 'focus']);
+  expect(options.onSeek).toHaveBeenCalledWith(5, false);
+});

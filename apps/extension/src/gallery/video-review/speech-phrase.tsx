@@ -207,24 +207,27 @@ export function ReviewTextPhrase(props: {
     const field = textarea.current;
     const scroll = field?.closest<HTMLElement>('.review-inspector-scroll');
     if (!field || !scroll || !props.expanded || props.documentView) return;
+    // Chromium sizes the field from its own content. Only its external height budget
+    // depends on inspector geometry, not the current keystroke or scrollHeight.
     let frame = 0;
     const resize = () => {
       const rect = field.getBoundingClientRect();
       const bottom = scroll.getBoundingClientRect().bottom;
       const contentBottom = scroll.lastElementChild?.getBoundingClientRect().bottom ?? rect.bottom;
-      const following = Math.max(0, contentBottom - rect.bottom);
-      const budget = Math.max(128, bottom - rect.top - following - 12);
-      field.style.height = '0px';
-      const content = field.scrollHeight + 2;
-      const height = Math.max(128, Math.min(content, budget));
-      field.style.height = `${height}px`;
-      field.style.overflowY = content > height + 1 ? 'auto' : 'hidden';
+      const budget = Math.max(
+        128,
+        bottom - rect.top - Math.max(0, contentBottom - rect.bottom) - 12
+      );
+      field.style.maxHeight = `${budget}px`;
     };
     const schedule = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(resize);
     };
     resize();
+    field.style.setProperty('field-sizing', 'content');
+    field.style.minHeight = '128px';
+    field.style.overflowY = 'auto';
     const observer = new ResizeObserver(schedule);
     observer.observe(scroll);
     window.addEventListener('resize', schedule);
@@ -232,8 +235,12 @@ export function ReviewTextPhrase(props: {
       observer.disconnect();
       cancelAnimationFrame(frame);
       window.removeEventListener('resize', schedule);
+      field.style.removeProperty('field-sizing');
+      field.style.removeProperty('min-height');
+      field.style.removeProperty('max-height');
+      field.style.removeProperty('overflow-y');
     };
-  }, [props.expanded, props.documentView, fragment.id, fragment.text]);
+  }, [props.expanded, props.documentView, fragment.id]);
   if (props.visible === false && !props.expanded) return null;
   const interval = `${formatSpeechTime(fragment.start)}–${formatSpeechTime(fragment.end)}`;
   const text = (

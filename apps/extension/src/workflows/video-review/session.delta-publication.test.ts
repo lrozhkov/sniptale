@@ -1642,3 +1642,84 @@ it('routes legacy Format 6 session through full save to upgrade to Format 7, the
     await session.dispose();
   }
 });
+
+it('retains admitted typing provenance after a durable acknowledgement and continues the same group', async () => {
+  const f = createFixture({
+    coldFormat6: true,
+    seedText: true,
+    history: Array.from({ length: 520 }, (_, i) => note(`typing-prefix-${i}`)),
+  });
+  const id = crypto.randomUUID();
+  try {
+    const before = f.session.getSnapshot().snapshot.workspace.history[0];
+    stageTyping(f.session, id, 'First', false);
+    await f.session.flush();
+    const first = f.session.getSnapshot();
+    expect(first.dirty).toBe(false);
+    expect(first.snapshot.workspace.typing?.actionId).toBe(id);
+    expect(first.snapshot.workspace.history[0]).toBe(before);
+    vi.mocked(parseVideoWorkspace).mockClear();
+    vi.mocked(replayReviewHistory).mockClear();
+    vi.mocked(applyReviewOperation).mockClear();
+    stageTyping(f.session, id, 'Final', true);
+    await f.session.flush();
+    expect(parseVideoWorkspace).not.toHaveBeenCalled();
+    expect(vi.mocked(replayReviewHistory).mock.calls.every((call) => call[1] === 0)).toBe(true);
+    expect(vi.mocked(applyReviewOperation).mock.calls.length).toBeLessThanOrEqual(3);
+    const final = f.session.getSnapshot();
+    expect(final.dirty).toBe(false);
+    expect(final.snapshot.workspace.history).toHaveLength(521);
+    expect(final.snapshot.workspace.history[0]).toBe(before);
+    expect(final.snapshot.workspace.history[520]).toMatchObject({
+      id,
+      before: { text: { fragments: [{ text: '' }] } },
+      after: { text: { fragments: [{ text: 'Final' }] } },
+    });
+    expect(f.publishVideoWorkspaceDelta).toHaveBeenCalledTimes(2);
+    expect(f.saveVideoWorkspaceSnapshot).not.toHaveBeenCalled();
+  } finally {
+    await f.session.dispose();
+  }
+});
+
+it('retains the newer typing group and provenance when an older delta acknowledgement arrives', async () => {
+  vi.useFakeTimers();
+  const f = createFixture({
+    coldFormat6: true,
+    holdFirstDelta: true,
+    seedText: true,
+    history: Array.from({ length: 520 }, (_, i) => note(`typing-inflight-${i}`)),
+  });
+  const id = crypto.randomUUID();
+  try {
+    stageTyping(f.session, id, 'A', false);
+    await f.session.drainAutosave(['content']);
+    const first = f.session.flush();
+    await f.entered.promise;
+    stageTyping(f.session, id, 'AB', true);
+    await f.session.drainAutosave(['content']);
+    const newer = f.session.getSnapshot();
+    f.release.resolve();
+    await first;
+    expect(f.session.getSnapshot().document).toBe(newer.document);
+    expect(f.session.getSnapshot().snapshot.workspace.typing).toEqual(
+      newer.snapshot.workspace.typing
+    );
+    expect(f.session.getSnapshot().snapshot.workspace.revision).toBe(2);
+    vi.mocked(parseVideoWorkspace).mockClear();
+    vi.mocked(replayReviewHistory).mockClear();
+    stageTyping(f.session, id, 'ABC', true);
+    await f.session.flush();
+    expect(parseVideoWorkspace).not.toHaveBeenCalled();
+    expect(vi.mocked(replayReviewHistory).mock.calls.every((call) => call[1] === 0)).toBe(true);
+    expect(f.session.getSnapshot().snapshot.workspace.history).toHaveLength(521);
+    expect(f.session.getSnapshot().document.advancedContent.text?.fragments[0]?.text).toBe('ABC');
+    expect(f.session.getSnapshot().dirty).toBe(false);
+    expect(f.publishVideoWorkspaceDelta).toHaveBeenCalledTimes(2);
+    expect(f.saveVideoWorkspaceSnapshot).not.toHaveBeenCalled();
+  } finally {
+    f.release.resolve();
+    await f.session.dispose();
+    vi.useRealTimers();
+  }
+});
