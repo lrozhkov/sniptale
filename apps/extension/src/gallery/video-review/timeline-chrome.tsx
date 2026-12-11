@@ -1,6 +1,9 @@
 import { createPortal } from 'react-dom';
 import { ReviewSelectionActionsToolbar } from './selection-actions';
-import { ReviewPlaybackPresentationClockContext } from './playback-presentation-clock';
+import {
+  REVIEW_PLAYBACK_UI_INTERVAL_MS,
+  ReviewPlaybackPresentationClockContext,
+} from './playback-presentation-clock';
 import { documentAutosaveLabels } from '../../ui/document-autosave-labels';
 import { ReviewTrackRow } from './track-row';
 import { ReviewKeyboardHelp } from './keyboard-help';
@@ -163,29 +166,91 @@ function playbackTime(value: number): string {
   return formatPreciseTime(Math.round(value * 100) / 100).slice(0, -1);
 }
 
+function movePlaybackClockDigits(target: HTMLSpanElement, elapsed: string) {
+  // Only a change in the width of the minute field needs new glyphs.
+  if (target.childElementCount !== elapsed.length) {
+    const document = target.ownerDocument;
+    const slots = Array.from(elapsed, (character) => {
+      const slot = document.createElement('span');
+      if (character === ':' || character === '.') {
+        slot.textContent = character;
+        return slot;
+      }
+      slot.className = 'review-playback-clock-digit';
+      const strip = document.createElement('span');
+      for (const digit of '0123456789') {
+        const glyph = document.createElement('span');
+        glyph.textContent = digit;
+        strip.append(glyph);
+      }
+      slot.append(strip);
+      return slot;
+    });
+    target.replaceChildren(...slots);
+  }
+  for (let index = 0; index < elapsed.length; index++) {
+    const strip = target.children[index]?.firstElementChild;
+    if (!(strip instanceof HTMLElement)) continue;
+    const transform = `translateY(${-10 * Number(elapsed[index])}%)`;
+    if (strip.style.transform !== transform) strip.style.transform = transform;
+  }
+}
+
 /** The maximum source-clock format reserves space without changing the live readout. */
-function ReviewPlaybackClock(props: { time: number; duration: number }) {
+function ReviewPlaybackClock(props: { time: number; duration: number; playing: boolean }) {
   const clock = useContext(ReviewPlaybackPresentationClockContext);
   const readout = useRef<HTMLSpanElement>(null);
-  const label = (time: number) => `${playbackTime(time)} / ${playbackTime(props.duration)}`;
-  const update = useCallback(() => {
-    const text = readout.current?.firstChild;
-    if (!clock?.isPlaying() || !(text instanceof Text)) return;
-    const value = `${playbackTime(clock.read())} / ${playbackTime(props.duration)}`;
-    // Retain the text node: replacing it causes structural style invalidation each frame.
-    if (text.nodeValue !== value) text.nodeValue = value;
-  }, [clock, props.duration]);
-  useLayoutEffect(() => clock?.subscribe(update), [clock, update]);
+  const digits = useRef<HTMLSpanElement>(null);
+  const duration = playbackTime(props.duration);
+  const update = useCallback(
+    (time: number) => {
+      const elapsed = playbackTime(time);
+      const value = `${elapsed} / ${duration}`;
+      const timer = readout.current;
+      if (timer && timer.getAttribute('aria-label') !== value)
+        timer.setAttribute('aria-label', value);
+      if (digits.current) movePlaybackClockDigits(digits.current, elapsed);
+    },
+    [duration]
+  );
+  useLayoutEffect(() => {
+    let nextUpdate = -Infinity;
+    return clock?.subscribe(() => {
+      if (!clock.isPlaying()) {
+        nextUpdate = -Infinity;
+        return;
+      }
+      const now = performance.now();
+      if (now < nextUpdate) return;
+      nextUpdate = now + REVIEW_PLAYBACK_UI_INTERVAL_MS;
+      update(clock.read());
+    });
+  }, [clock, update]);
   // A late root commit must not replace the time of an already displayed frame.
-  useLayoutEffect(update);
-  const sample = playbackTime(props.duration).replace(/\d/g, '8');
+  const time = clock?.isPlaying() ? clock.read() : props.time;
+  useLayoutEffect(() => update(clock?.isPlaying() ? clock.read() : props.time));
+  const sample = duration.replace(/\d/g, '8');
+  const showDigits = props.playing && clock !== null;
+  const label = `${playbackTime(time)} / ${duration}`;
   return (
-    <span className="review-playback-clock whitespace-nowrap text-xs font-medium tabular-nums">
+    <span
+      ref={readout}
+      role="timer"
+      aria-label={label}
+      className="review-playback-clock whitespace-nowrap text-xs font-medium tabular-nums"
+    >
       <span aria-hidden="true" className="invisible">
-        {sample} / {playbackTime(props.duration)}
+        {sample} / {duration}
       </span>
-      <span ref={readout} className="review-playback-clock-value">
-        {label(clock?.isPlaying() ? clock.read() : props.time)}
+      <span aria-hidden="true" className="review-playback-clock-value">
+        {showDigits ? (
+          <>
+            <span ref={digits} className="review-playback-clock-digits" />
+            <span className="whitespace-pre">{` / ${duration}`}</span>
+          </>
+        ) : (
+          label
+        )}
       </span>
     </span>
   );
@@ -244,7 +309,9 @@ export function ReviewPlayhead(props: {
   );
   const update = useCallback(() => {
     if (clock?.isPlaying() && node.current) {
-      const left = position(clock.read());
+      const scale = window.devicePixelRatio || 1;
+      // Avoid new composition damage while the playing marker is in the same device pixel.
+      const left = Math.round(position(clock.read()) * scale) / scale;
       const displayed = Number.parseFloat(node.current.style.transform.slice('translateX('.length));
       // CSS serializes fractional pixels; sub-millipixel roundoff is not a new position.
       if (!Number.isFinite(displayed) || Math.abs(displayed - left) > 0.001)
@@ -371,7 +438,11 @@ export function ReviewToolbar(props: {
               onClear={props.onClearPlaybackRange}
             />
           ) : (
-            <ReviewPlaybackClock time={props.time} duration={props.duration} />
+            <ReviewPlaybackClock
+              time={props.time}
+              duration={props.duration}
+              playing={props.playing}
+            />
           )}
         </div>
         {!props.playbackRange &&

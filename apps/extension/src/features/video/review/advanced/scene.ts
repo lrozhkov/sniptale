@@ -671,22 +671,24 @@ export function sampleQuickEditFocusAtTime(
 } | null {
   const active = regions
     .filter((region) => !region.dormant)
-    .toSorted((a, b) => a.start - b.start || a.id.localeCompare(b.id));
-  for (let index = 0; index < active.length; index++) {
-    const region = active[index]!;
-    const next = resolveQuickEditFocusLink(topology, region.id)?.target;
-    const linkedNext = !!next;
-    const linkedPrevious = active.some(
-      (item) => resolveQuickEditFocusLink(topology, item.id)?.target.id === region.id
-    );
-    if (linkedNext && next && timelineTime >= region.end && timelineTime < next.start) {
+    .sort((a, b) => a.start - b.start || a.id.localeCompare(b.id));
+  for (const region of active) {
+    // Both the region and its outgoing link start after this sample.
+    if (timelineTime < region.start) break;
+    const next = region.linkTo ? resolveQuickEditFocusLink(topology, region.id)?.target : undefined;
+    if (next && timelineTime >= region.end && timelineTime < next.start) {
       const progress = cameraTransitionProgress(
         (timelineTime - region.end) / (next.start - region.end),
         region.linkEasing ?? 'ease-in-out'
       );
       return { from: region, to: next, progress, phase: 'link' };
     }
-    if (timelineTime < region.start || timelineTime >= region.end) continue;
+    if (timelineTime >= region.end) continue;
+    const linkedPrevious = active.some(
+      (item) =>
+        item.linkTo === region.id &&
+        resolveQuickEditFocusLink(topology, item.id)?.target.id === region.id
+    );
     const clock = region.phaseClock;
     const scaled = clock
       ? { ...region, start: 0, end: clock.duration, enter: clock.enter, exit: clock.exit }
@@ -695,7 +697,7 @@ export function sampleQuickEditFocusAtTime(
       ? clock.offset + (timelineTime - region.start) * clock.rate
       : timelineTime;
     const entering = linkedPrevious ? 1 : cameraProgress(scaled, phaseTime, 'enter');
-    const exiting = linkedNext ? 1 : cameraProgress(scaled, phaseTime, 'exit');
+    const exiting = next ? 1 : cameraProgress(scaled, phaseTime, 'exit');
     return {
       from: null,
       to: region,

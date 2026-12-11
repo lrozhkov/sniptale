@@ -1,9 +1,10 @@
 @layer utilities {
   .review-playback-clock {
+    --review-playback-clock-line-height: 18px;
     position: relative;
     display: inline-block;
     font-size: 12px;
-    line-height: 18px;
+    line-height: var(--review-playback-clock-line-height);
     font-weight: 500;
     font-variant-numeric: tabular-nums;
     color: var(--sniptale-color-text-primary);
@@ -17,6 +18,27 @@
     display: flex;
     align-items: center;
     justify-content: center;
+  }
+
+  .review-playback-clock-digits {
+    display: flex;
+  }
+  .review-playback-clock-digit {
+    position: relative;
+    width: 1ch;
+    height: var(--review-playback-clock-line-height);
+    overflow: hidden;
+  }
+  .review-playback-clock-digit > span {
+    position: absolute;
+    inset: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    will-change: transform;
+  }
+  .review-playback-clock-digit > span > span {
+    display: block;
+    height: var(--review-playback-clock-line-height);
   }
 
   .review-result-duration {

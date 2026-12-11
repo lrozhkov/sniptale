@@ -90,7 +90,9 @@ export function resolveQuickEditActiveFocusRegions(
     if (
       spatial.some((other) => {
         const b = quickEditFocusInterval(other);
-        const link = resolveQuickEditFocusLink(regions, other.id, { sourceTime: true });
+        const link = other.linkTo
+          ? resolveQuickEditFocusLink(regions, other.id, { sourceTime: true })
+          : null;
         return (
           a.start < (link ? quickEditFocusInterval(link.target).start : b.end) && a.end > b.start
         );

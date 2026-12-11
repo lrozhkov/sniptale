@@ -432,6 +432,7 @@ it('moves the playhead on published frames without a React render and preserves 
   const { createReviewPlaybackPresentationClock } =
     await import('./playback-presentation-clock.test-support');
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('devicePixelRatio', 2);
   let playing = true,
     renders = 0;
   const clock = createReviewPlaybackPresentationClock(() => playing);
@@ -455,6 +456,10 @@ it('moves the playhead on published frames without a React render and preserves 
     const count = renders;
     clock.publish(2);
     expect(playhead.style.transform).toBe('translateX(295px)');
+    clock.publish(2.002);
+    expect(playhead.style.transform).toBe('translateX(295px)');
+    clock.publish(2.003);
+    expect(playhead.style.transform).toBe('translateX(295.5px)');
     expect(renders).toBe(count);
     clock.publish(3);
     render(1);
@@ -472,7 +477,7 @@ it('moves the playhead on published frames without a React render and preserves 
   }
 });
 
-it('updates the clock from presented frames without a root render and rejects stale React time', async () => {
+it('samples the clock during Play without a root render and rejects stale React time', async () => {
   const { ReviewPlaybackPresentationClockContext } = await import('./playback-presentation-clock');
   const { createReviewPlaybackPresentationClock } =
     await import('./playback-presentation-clock.test-support');
@@ -514,34 +519,60 @@ it('updates the clock from presented frames without a root render and rejects st
       )
     );
   const mutations = new MutationObserver(() => {});
+  const now = vi.spyOn(performance, 'now').mockReturnValue(0);
   try {
     render(0);
-    const readout = host.querySelector('.review-playback-clock-value')!;
-    const text = readout.firstChild;
-    expect(text).toBeInstanceOf(Text);
-    mutations.observe(readout, { subtree: true, characterData: true, childList: true });
+    const readout = host.querySelector('[role="timer"]')!;
+    expect(readout).not.toBeNull();
+    const label = () => readout.getAttribute('aria-label');
+    const digits = host.querySelector('.review-playback-clock-digits')!;
+    expect(digits).not.toBeNull();
+    expect(digits.parentElement?.getAttribute('aria-hidden')).toBe('true');
+    const lastStrip = digits.lastElementChild?.firstElementChild as HTMLElement;
+    mutations.observe(readout, { subtree: true, characterData: true, attributes: true });
     const count = renders;
     clock.publish(2.34);
-    expect(readout.textContent).toBe('0:02.34 / 0:10.00');
-    expect(readout.firstChild).toBe(text);
+    expect(label()).toBe('0:02.34 / 0:10.00');
+    expect(lastStrip.style.transform).toBe('translateY(-40%)');
     expect(renders).toBe(count);
+    expect(mutations.takeRecords().some((record) => record.type === 'characterData')).toBe(false);
+    for (const [wall, time] of [
+      [17, 2.36],
+      [34, 2.38],
+      [99, 2.44],
+    ] as const) {
+      now.mockReturnValue(wall);
+      clock.publish(time);
+    }
+    expect(label()).toBe('0:02.34 / 0:10.00');
+    expect(lastStrip.style.transform).toBe('translateY(-40%)');
+    expect(mutations.takeRecords()).toHaveLength(0);
+    now.mockReturnValue(100);
+    clock.publish(2.45);
+    expect(label()).toBe('0:02.45 / 0:10.00');
+    expect(digits.lastElementChild?.firstElementChild).toBe(lastStrip);
+    expect(lastStrip.style.transform).toBe('translateY(-50%)');
     clock.publish(3.45);
     render(1);
-    expect(readout.textContent).toBe('0:03.45 / 0:10.00');
+    expect(label()).toBe('0:03.45 / 0:10.00');
     render(1, 20);
-    expect(readout.textContent).toBe('0:03.45 / 0:20.00');
+    expect(label()).toBe('0:03.45 / 0:20.00');
+    render(1, 900);
+    now.mockReturnValue(200);
+    clock.publish(599.99);
+    expect(digits.childElementCount).toBe(7);
+    now.mockReturnValue(300);
+    clock.publish(600.01);
+    expect(digits.childElementCount).toBe(8);
+    expect(label()).toBe('10:00.01 / 15:00.00');
     playing = false;
     render(6);
     clock.publish(7);
-    expect(readout.textContent).toBe('0:06.00 / 0:10.00');
-    expect(readout.firstChild).toBe(text);
-    expect(text?.isConnected).toBe(true);
-    const records = mutations.takeRecords();
-    expect(records.length).toBeGreaterThan(0);
-    expect(
-      records.every((record) => record.type === 'characterData' && record.target === text)
-    ).toBe(true);
+    expect(label()).toBe('0:06.00 / 0:10.00');
+    expect(readout.querySelector('.review-playback-clock-value')?.textContent).toBe(label());
+    expect(digits.isConnected).toBe(false);
   } finally {
+    now.mockRestore();
     mutations.disconnect();
     act(() => root.unmount());
     expect(() => clock.publish(8)).not.toThrow();
