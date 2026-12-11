@@ -2,9 +2,13 @@ import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header
 import { expect, it, vi } from 'vitest';
 import { computeQuickEditSceneLayout } from '../../features/video/review/advanced/scene';
 
-it.each(['fixed', 'follow-video'] as const)(
-  'draws one exterior-only shadow around header and video with %s zoom',
-  async (zoomBehavior) => {
+it.each([
+  ['fixed', 1],
+  ['follow-video', 1],
+  ['fixed', 0.5],
+] as const)(
+  'draws one exterior-only shadow with %s zoom at raster scale %s',
+  async (zoomBehavior, rasterScale) => {
     const { drawReviewSceneShadow } = await import('./scene-shadow');
     const { computeQuickEditSceneCamera } =
       await import('../../features/video/review/advanced/scene');
@@ -38,7 +42,8 @@ it.each(['fixed', 'follow-video'] as const)(
       background,
       motion.windowClip,
       24 * motion.scale,
-      0.5 * motion.scale
+      0.5 * motion.scale,
+      rasterScale
     );
     expect(context.clip).toHaveBeenCalledWith('evenodd');
     expect(context.roundRect).toHaveBeenCalledWith(
@@ -50,7 +55,7 @@ it.each(['fixed', 'follow-video'] as const)(
     );
     expect(context).toMatchObject({
       shadowColor: '#47556980',
-      shadowBlur: 22.5 * motion.scale,
+      shadowBlur: 22.5 * motion.scale * rasterScale,
       globalAlpha: 0.6,
       shadowOffsetX: 0,
       shadowOffsetY: 0,

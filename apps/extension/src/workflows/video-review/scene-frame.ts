@@ -83,6 +83,7 @@ export function drawReviewSceneFrame(
   context: CanvasRenderingContext2D,
   args: Parameters<typeof drawReviewSceneSample>[1] & {
     spatialRenderer?: ReviewSpatialRenderer | undefined;
+    /** Live-only spatial body raster; logical geometry and selected output remain full size. */
     spatialWorkingOutput?: { width: number; height: number } | undefined;
     resources?: RenderResources | undefined;
     windowRasterBacking?: { width: number; height: number } | undefined;
@@ -254,7 +255,16 @@ function drawSpatialScene(
     if (transform) context.restore();
   }
   const passes = args.motionBlur?.length ? args.motionBlur : [{ camera: null, alpha: 1 }];
-  const exposure = renderer.surface('exposure', args.canvas.width, args.canvas.height);
+  const working = args.exportSampling ? undefined : args.spatialWorkingOutput;
+  const workingScale = working
+    ? Math.min(1, working.width / args.canvas.width, working.height / args.canvas.height)
+    : 1;
+  // A single opaque-weight exposure over a clear buffer is equivalent to drawing directly.
+  // Keep additive accumulation for actual mixtures and the strict export/paused paths.
+  const exposure =
+    working && passes.length === 1 && passes[0]!.alpha === 1
+      ? null
+      : renderer.surface('exposure', args.canvas.width, args.canvas.height);
   const fullSourceRect = reviewSpatialSourceRect({
     output: args.canvas,
     window: baseWindow,
@@ -285,7 +295,7 @@ function drawSpatialScene(
       projection,
       output: args.canvas,
       frame: pass.camera?.spatial ?? spatial,
-      density,
+      density: density * workingScale,
       fullSourceRect,
       ...(args.exportSampling?.lens ? { lens: args.exportSampling.lens } : {}),
     });
@@ -308,6 +318,7 @@ function drawSpatialScene(
           layout: rasterLayout,
           background: fixed,
           planeOnly: true,
+          ...(working ? { shadowRasterScale: workingScale } : {}),
           ...exposureSampling(args.exportSampling, index, planExposure?.body.id),
         },
         windowRaster
@@ -315,25 +326,28 @@ function drawSpatialScene(
     } finally {
       plane.context.restore();
     }
-    exposure.context.save();
+    const target = exposure?.context ?? context;
+    target.save();
     try {
-      exposure.context.globalCompositeOperation = 'lighter';
-      exposure.context.globalAlpha = pass.alpha;
-      renderer.draw(exposure.context, {
+      if (exposure) {
+        target.globalCompositeOperation = 'lighter';
+        target.globalAlpha = pass.alpha;
+      }
+      renderer.draw(target, {
         source: plane.canvas,
         sourceRect,
         output: args.canvas,
-        workingOutput: args.spatialWorkingOutput,
+        workingOutput: working,
         base: baseWindow,
         target: computeQuickEditSpatialWindow(layout, args.background),
         frame: pass.camera?.spatial ?? spatial,
         ...(transform ? { projection } : {}),
       });
     } finally {
-      exposure.context.restore();
+      target.restore();
     }
   }
-  context.drawImage(exposure.canvas, 0, 0);
+  if (exposure) context.drawImage(exposure.canvas, 0, 0);
   if (!args.deferComments && args.comments?.length) {
     const overlay = renderer.surface('overlay', args.canvas.width, args.canvas.height);
     drawReviewSceneComments(overlay.context, {
@@ -535,6 +549,7 @@ function drawReviewSceneSample(
     currentTime?: number | undefined;
     cameraScale?: number;
     sceneScale?: number;
+    shadowRasterScale?: number;
     exportSampling?: ReviewExportSamplingPaint;
   },
   windowRaster: ReviewWindowRaster | null
@@ -588,7 +603,8 @@ function drawReviewSceneSample(
     background,
     motion.windowClip,
     background.enabled ? background.layout.cornerRadius * motion.scale : 0,
-    (args.sceneScale ?? 1) * motion.scale
+    (args.sceneScale ?? 1) * motion.scale,
+    args.shadowRasterScale
   );
   context.save();
   try {

@@ -2529,7 +2529,7 @@ it('waits for the resident model and raster headroom instead of creating a cold 
   }
 });
 
-it('offers earliest model uses before raster lookahead without a second verification', async () => {
+it.each([false, true])('bounds speculative model work during playback (%s)', async (playback) => {
   const f = await fixture(['title', 'frame']);
   f.scene.lane.instances[1]!.start = 5;
   for (let index = 0; index < 9; index++)
@@ -2581,22 +2581,32 @@ it('offers earliest model uses before raster lookahead without a second verifica
   const signal = f.deps.signal;
   try {
     (await renderer.prepareGpu(1.5, density, 30, signal)).release();
-    renderer.warmUpcomingGpu({
+    const request = {
       time: 1.5,
       fps: 30,
       context: {},
       signal,
       preparationSignal: signal,
+      playback,
       modelSamples: [{ time: 5, firstUse: 4.5 }],
       densityAt: () => density,
       prepare: vi.fn(),
-    });
+    };
+    renderer.warmUpcomingGpu(request);
     const expected = [
       'instance-title:2',
       'instance-frame:4.5',
-      ...Array.from({ length: 6 }, (_, index) => `future-${index}:${6 + index * 0.25}`),
+      ...Array.from(
+        { length: playback ? 0 : 6 },
+        (_, index) => `future-${index}:${6 + index * 0.25}`
+      ),
     ];
     await vi.waitFor(() => expect([...prepared].sort()).toEqual(expected.sort()));
+    if (playback) {
+      renderer.warmUpcomingGpu({ ...request, time: 3 });
+      await vi.waitFor(() => expect(prepared).toContain('future-0:6'));
+      expect(prepared).not.toContain('future-8:8');
+    }
     expect(foreground.verifyModelInputs).not.toHaveBeenCalled();
     expect(foreground.prepareGpuFrame).not.toHaveBeenCalled();
   } finally {

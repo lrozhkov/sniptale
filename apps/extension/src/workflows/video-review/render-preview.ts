@@ -1335,13 +1335,10 @@ function selectLegacySpatialQuality(assets: Assets, frame: Frame, output: Size) 
   });
   const scale = Math.min(1, Math.sqrt(ticket.pixelLimit / (output.width * output.height)));
   return {
-    workingOutput:
-      scale < 1
-        ? {
-            width: Math.max(1, Math.floor(output.width * scale)),
-            height: Math.max(1, Math.floor(output.height * scale)),
-          }
-        : undefined,
+    workingOutput: {
+      width: Math.max(1, Math.floor(output.width * scale)),
+      height: Math.max(1, Math.floor(output.height * scale)),
+    },
     observe(durationMs: number) {
       const pressure = frame.readEffectPlaybackPressure?.();
       if (pressure) ticket.observe(durationMs, pressure);

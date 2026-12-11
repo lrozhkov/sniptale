@@ -27,7 +27,8 @@ export function drawReviewSceneShadow(
   background: QuickEditBackgroundSettings,
   window: QuickEditRect,
   radius: number,
-  scale = 1
+  scale = 1,
+  rasterScale = 1
 ) {
   const shadow = resolveQuickEditShadow(background, scale);
   if (!shadow) return;
@@ -44,7 +45,8 @@ export function drawReviewSceneShadow(
   context.roundRect(window.x, window.y, window.width, window.height, corner);
   context.clip('evenodd');
   context.shadowColor = shadow.color;
-  context.shadowBlur = shadow.blur;
+  // Canvas shadow blur is measured in physical pixels and is not scaled by its transform.
+  context.shadowBlur = shadow.blur * rasterScale;
   context.shadowOffsetX = 0;
   context.shadowOffsetY = 0;
   context.globalAlpha *= shadow.opacity;

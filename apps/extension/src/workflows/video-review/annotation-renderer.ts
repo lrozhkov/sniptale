@@ -212,6 +212,9 @@ export async function createReviewAnnotationRenderer(
     deps.scheduler ?? createReviewFramePreparationScheduler((dispatch) => dispatch());
   let dispatchScope = {};
   const warmLookaheadSeconds = 2;
+  // Model construction can compete with current-frame preparation. During Play,
+  // leave a longer lead than raster preparation without starting distant models.
+  const liveModelLookaheadSeconds = 4;
   const maximumWarmCohort = 4;
   let preparedCohort:
     | { key: string; executor: EffectRuntimeSandboxExecutor; context: object | undefined }
@@ -280,6 +283,7 @@ export async function createReviewAnnotationRenderer(
         inputs: readonly object[];
         instances: readonly ReviewAnnotationEffect[];
         fps: number;
+        playback: boolean;
       }
     | undefined;
   const disposeCutSamples = (samples: readonly CutInputSample[]) => {
@@ -535,6 +539,7 @@ export async function createReviewAnnotationRenderer(
     inputs?: readonly object[];
     signal: AbortSignal;
     preparationSignal?: AbortSignal;
+    playback?: boolean;
     modelSamples?: readonly ReviewFrameSampleDemand[];
     instances?: readonly ReviewAnnotationEffect[];
     cutInputs?: {
@@ -940,11 +945,16 @@ export async function createReviewAnnotationRenderer(
         .map(({ instance }) => instance)
     );
     const capacity = Math.max(0, EFFECT_RUNTIME_MODEL_CACHE_ENTRIES - active.size);
+    const lookahead = args.playback
+      ? liveModelLookaheadSeconds
+      : interest
+        ? Infinity
+        : warmLookaheadSeconds;
     for (const demand of projected.demands) {
       if (inputs.size >= capacity) break;
       if (demand.firstUse <= now || active.has(demand.instance) || inputs.has(demand.instance))
         continue;
-      if (!interest && demand.firstUse > now + warmLookaheadSeconds) break;
+      if (demand.firstUse > now + lookahead) break;
       inputs.set(demand.instance, demand);
     }
 
@@ -1313,7 +1323,13 @@ export async function createReviewAnnotationRenderer(
           warmClock.inputs.length === (args.inputs?.length ?? 0) &&
           warmClock.inputs.every((value, index) => value === args.inputs?.[index])
         );
-        if (sameWarmScope && warmClock && args.time < warmClock.time) return;
+        if (
+          sameWarmScope &&
+          warmClock &&
+          args.time < warmClock.time &&
+          warmClock.playback === Boolean(args.playback)
+        )
+          return;
         warmClock = {
           time: args.time,
           context: args.context,
@@ -1321,6 +1337,7 @@ export async function createReviewAnnotationRenderer(
           inputs: args.inputs ?? [],
           instances,
           fps: args.fps,
+          playback: Boolean(args.playback),
         };
         const inputs = args.cutInputs
           ? reconcileCutInputs(args, args.cutInputs, sameWarmScope)

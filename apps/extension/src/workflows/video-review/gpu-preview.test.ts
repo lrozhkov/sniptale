@@ -1819,6 +1819,65 @@ it.each([false, true])(
   }
 );
 
+it('removes the isolated single-exposure window only during ordinary spatial playback', async () => {
+  const f = fixture(1, true);
+  const region = {
+    ...createQuickEditZoomRegion({ id: 'spatial', at: 0, duration: 4 }),
+    perspective: { enabled: true, rotateX: 14, rotateY: 32, rotateZ: 5, strength: 0.7 },
+  };
+  const spatial = { ...scene, zoomRegions: [region] };
+  const present = vi.fn(async (_draw: Parameters<GpuPreviewRenderer['render']>[0]) => {});
+  const canvas = {} as HTMLCanvasElement;
+  const surface = { canvas, present, dispose: vi.fn() };
+  io.create.mockResolvedValue({
+    render: io.render,
+    dispose: io.dispose,
+    allocatedBytes: 0,
+    createSurface: () => surface,
+  });
+  const acquireOutput = () => ({ canvas, surface, release: vi.fn() });
+  const input = {
+    ...f.input,
+    scene: spatial,
+    geometry: reviewPresentedGeometry(spatial, dimensions, 1),
+    acquireOutput,
+  };
+  try {
+    const playing = await f.owner.renderPresentation({ ...input, playback: true });
+    expect(playing).not.toBe(false);
+    if (playing) playing.release();
+    const direct = present.mock.lastCall![0];
+    expect(direct.output).toEqual(dimensions.backing);
+    expect(direct.layers[0]!.source).toMatchObject({
+      output: dimensions.backing,
+      layers: [expect.anything(), expect.objectContaining({ source: f.frame })],
+    });
+    const paused = await f.owner.renderPresentation({ ...input, playback: false });
+    expect(paused).not.toBe(false);
+    if (paused) paused.release();
+    const reference = present.mock.lastCall![0];
+    expect(reference.layers[0]!.source).toMatchObject({
+      output: dimensions.backing,
+      layers: [
+        expect.anything(),
+        {
+          source: {
+            output: dimensions.backing,
+            logical: dimensions.canonical,
+            layers: [expect.objectContaining({ source: f.frame })],
+          },
+        },
+      ],
+    });
+    // Geometry of the projected body is identical with and without the isolated destination.
+    const live = direct.layers[0]!.source as GpuPreviewGroup;
+    const full = reference.layers[0]!.source as GpuPreviewGroup;
+    expect(live.layers[1]).toEqual((full.layers[1]!.source as GpuPreviewGroup).layers[0]);
+  } finally {
+    f.owner.dispose();
+  }
+});
+
 it('projects content text inside both GPU GL endpoints and paints screen text after the join', async () => {
   const f = fixture();
   const base = await dissolveInput(f);
@@ -4625,6 +4684,7 @@ it('declares the full raster borrowed by a prepared GL side alongside its scaled
     });
     if (frame) frame.release();
     const warm = vi.mocked(g.annotations.warmUpcomingGpu).mock.lastCall![0];
+    expect(warm.playback).toBe(true);
     const readyDensities = warm.cutInputs?.rasters?.map((raster) => raster.densityAt(cut.seam));
     expect(readyDensities?.map((density) => density.viewport)).toEqual([
       { width: 0.5, height: 0.5 },

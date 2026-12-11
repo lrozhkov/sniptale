@@ -665,7 +665,8 @@ export function createReviewGpuPreview(args: {
   const warmUpcoming = (
     input: ReviewGpuSceneInput,
     provider: GpuPreviewRenderer,
-    effectPixelLimit?: number
+    effectPixelLimit?: number,
+    playback = false
   ) => {
     if (!provider.preparePipelines || !input.annotations || input.signal.aborted || disposed)
       return;
@@ -699,6 +700,7 @@ export function createReviewGpuPreview(args: {
         context: provider,
         inputs: [input.scene, input.dimensions],
         signal: annotationWarmSignal,
+        ...(playback ? { playback: true } : {}),
         ...(modelPreparationSignal ? { preparationSignal: modelPreparationSignal } : {}),
         ...(input.annotationModelSamples ? { modelSamples: input.annotationModelSamples } : {}),
         ...(cutInputs
@@ -867,6 +869,15 @@ export function createReviewGpuPreview(args: {
           ? effectDimensions(dimensions, output.effectPixelLimit)
           : dimensions;
     const scalableScope = transitionPlan ?? styleBlend?.window;
+    const liveSpatialWindow =
+      output.kind === 'presentation' &&
+      output.playback &&
+      args.preparedScene &&
+      !input.exportEnhancer &&
+      !input.transition &&
+      !styleTransition &&
+      !input.cameraOverride &&
+      !!geometry.layout.spatial;
     const quality =
       output.kind === 'presentation' &&
       output.playback &&
@@ -1467,6 +1478,7 @@ export function createReviewGpuPreview(args: {
         return buildReviewGpuScene({
           ...sceneInput,
           sampling,
+          directLiveWindow: role === 'main' && liveSpatialWindow === true,
           prepareViewportText:
             args.preparedScene === true && output.kind === 'presentation' && !input.exportEnhancer,
           shareMotionMaterial:
@@ -2372,7 +2384,7 @@ export function createReviewGpuPreview(args: {
           warmedEffectsProviders.add(provider);
           provider.warmRasterEffectsPipeline();
         }
-        warmUpcoming(input, provider, output.effectPixelLimit);
+        warmUpcoming(input, provider, output.effectPixelLimit, output.playback);
         publicationHolds++;
         acquiredOutput = null;
         let released = false;

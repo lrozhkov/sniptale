@@ -335,6 +335,69 @@ it.each(['success', 'sample-failure', 'projection-failure'] as const)(
   }
 );
 
+it.each(['live-full', 'live-reduced', 'paused', 'motion-blur'] as const)(
+  'keeps logical spatial geometry and avoids redundant exposure storage in %s',
+  (mode) => {
+    const output = { width: 640, height: 360 };
+    const working = mode === 'live-reduced' ? { width: 320, height: 180 } : output;
+    const background = { enabled: false } as const;
+    const spatial = {
+      rotation: [0, 0, 0, 1] as const,
+      perspective: 1,
+      windowMotion: 1,
+      lockBackground: true,
+      focus: [],
+    };
+    const camera = { scale: 1, centerX: 0.5, centerY: 0.5, spatial };
+    const layout = computeQuickEditSceneLayout({ source: output, output, background, camera });
+    const context = () =>
+      ({
+        save: vi.fn(),
+        restore: vi.fn(),
+        translate: vi.fn(),
+        scale: vi.fn(),
+        drawImage: vi.fn(),
+        fillRect: vi.fn(),
+        beginPath: vi.fn(),
+        rect: vi.fn(),
+        clip: vi.fn(),
+      }) as unknown as CanvasRenderingContext2D;
+    const target = context();
+    const surface = vi.fn((_kind: string, width: number, height: number) => ({
+      canvas: { width, height } as HTMLCanvasElement,
+      context: context(),
+    }));
+    const draw = vi.fn();
+    drawReviewSceneFrame(target, {
+      canvas: output,
+      layout,
+      background,
+      image: null,
+      sample: { draw: vi.fn() },
+      spatialRenderer: { validateSizes: vi.fn(), surface, draw, dispose: vi.fn() },
+      spatialWorkingOutput: mode === 'paused' ? undefined : working,
+      ...(mode === 'motion-blur'
+        ? {
+            motionBlur: [
+              { camera, alpha: 0.5 },
+              { camera, alpha: 0.5 },
+            ],
+          }
+        : {}),
+    });
+    const direct = mode.startsWith('live');
+    expect(surface.mock.calls.some(([kind]) => kind === 'exposure')).toBe(!direct);
+    expect(surface).toHaveBeenCalledWith('plane', working.width, working.height);
+    expect(draw.mock.calls[0]![0] === target).toBe(direct);
+    expect(draw.mock.calls[0]![1]).toMatchObject({
+      sourceRect: { x: 0, y: 0, ...output },
+      output,
+    });
+    expect(target.drawImage).toHaveBeenCalledTimes(direct ? 0 : 1);
+    expect(draw).toHaveBeenCalledTimes(mode === 'motion-blur' ? 2 : 1);
+  }
+);
+
 it('borrows a retained decorated plane without drawing or releasing its source again', () => {
   const context = {
     save: vi.fn(),

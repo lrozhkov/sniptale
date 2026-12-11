@@ -864,7 +864,7 @@ it('adapts only pressured live spatial work and retains full paused and output g
     expect(rendered.canvas).toMatchObject(dimensions.backing);
     rendered.release();
   }
-  expect(io.frame.mock.calls[0]![1].spatialWorkingOutput).toBeUndefined();
+  expect(io.frame.mock.calls[0]![1].spatialWorkingOutput).toEqual({ width: 640, height: 360 });
   expect(io.frame.mock.lastCall![1].spatialWorkingOutput).toEqual({ width: 480, height: 270 });
   (await renderer.render(prepared, { ...frame(), effectPixelLimit: 100_000 })).release();
   expect(io.frame.mock.lastCall![1].spatialWorkingOutput).toBeUndefined();
