@@ -74,7 +74,7 @@ type ZoomTrackProps = {
   onToggleEnabled?(): void;
   duration: number;
   /** Result-time playhead; absent while the source point was removed by a cut. */
-  time: number | null;
+  time: number | null | (() => number | null);
   regions: readonly QuickEditZoomRegion[];
   edits: readonly ReviewEdit[];
   snapTimes?: readonly number[] | undefined;
@@ -237,6 +237,7 @@ function zoomTrimMinimum(
 
 type ZoomTrackCommands = Pick<
   ZoomTrackProps,
+  | 'time'
   | 'beforeAction'
   | 'onToggleEnabled'
   | 'toOutputTime'
@@ -250,9 +251,15 @@ type ZoomTrackCommands = Pick<
 >;
 type ZoomTrackVisualProps = Omit<ZoomTrackProps, keyof ZoomTrackCommands>;
 
+/** Read the committed playhead only for snap gestures, not for static region presentation. */
+function readZoomPlayhead(time: ZoomTrackProps['time']) {
+  return typeof time === 'function' ? time() : time;
+}
+
 /** Camera stays on row zero; overlapping overlays pack from their current source ranges. */
 export function ReviewZoomTrack(incoming: ZoomTrackProps) {
   const {
+    time,
     beforeAction,
     onToggleEnabled,
     toOutputTime,
@@ -266,6 +273,7 @@ export function ReviewZoomTrack(incoming: ZoomTrackProps) {
     ...visualProps
   } = incoming;
   const receivers = {
+    time,
     beforeAction,
     onToggleEnabled,
     toOutputTime,
@@ -290,6 +298,7 @@ export function ReviewZoomTrack(incoming: ZoomTrackProps) {
   const hasOnSelectLink = onSelectLink !== undefined;
   const commands = useMemo<ZoomTrackCommands>(
     () => ({
+      time: () => readZoomPlayhead(committed.current.time),
       ...(hasBeforeAction
         ? { beforeAction: (...args) => committed.current.beforeAction?.(...args) }
         : {}),
@@ -362,7 +371,10 @@ const ReviewZoomTrackPresentation = memo(function ReviewZoomTrackPresentation({
         duration: display.duration,
         projection: undefined,
         displayClock: true,
-        time: incoming.time === null ? null : display.resultToDisplay(incoming.time),
+        time: () => {
+          const value = readZoomPlayhead(incoming.time);
+          return value === null ? null : display.resultToDisplay(value);
+        },
         regions,
         snapTimes: incoming.snapTimes?.map((time) => display.sourceToDisplay(time)),
         edits: incoming.edits.map((edit) => ({
@@ -451,8 +463,8 @@ const ReviewZoomTrackPresentation = memo(function ReviewZoomTrackPresentation({
       rowCount: Math.max(1, ...Array.from(rows.values(), (row) => row + 1)),
     };
   }, [regions, preview]);
-  const { edits, time, toOutputTime, duration } = props;
-  // Visible result-time endpoints, projected edit edges and playhead; codec frames are not focus targets.
+  const { edits, toOutputTime, duration } = props;
+  // Static projected edit edges; the gesture reads the current playhead separately.
   const snapEdges = useMemo(() => {
     const values = new Set<number>([0, duration]);
     for (const value of [
@@ -462,9 +474,13 @@ const ReviewZoomTrackPresentation = memo(function ReviewZoomTrackPresentation({
       const projected = toOutputTime(value);
       if (projected !== null) values.add(projected);
     }
-    if (time !== null) values.add(time);
     return [...values].sort((a, b) => a - b);
-  }, [edits, time, toOutputTime, duration, props.snapTimes]);
+  }, [edits, toOutputTime, duration, props.snapTimes]);
+  const sourceSnapEdges = getSnapCandidates({
+    edits,
+    boundaries: [0, props.projection?.duration ?? duration, ...(props.snapTimes ?? [])],
+    playhead: null,
+  });
   return (
     <ReviewTrackRow
       track="zoom"
@@ -519,11 +535,7 @@ const ReviewZoomTrackPresentation = memo(function ReviewZoomTrackPresentation({
             keyDraft={keyDraft?.regionId === region.id ? keyDraft : null}
             onKeyDraft={setKeyDraft}
             snapEdges={snapEdges}
-            sourceSnapEdges={getSnapCandidates({
-              edits,
-              boundaries: [0, props.projection?.duration ?? duration, ...(props.snapTimes ?? [])],
-              playhead: time === null ? null : (props.projection?.source(time) ?? time),
-            })}
+            sourceSnapEdges={sourceSnapEdges}
             row={rows.get(region.id) ?? 0}
             region={region}
             snap={snap}
@@ -731,6 +743,13 @@ function projectFocusDrag(
     return { ...region, start: source.start, end: source.end };
   };
   const region = anchored(props.region);
+  const time = readZoomPlayhead(props.time);
+  const playhead = time === null ? null : (projection?.source(time) ?? time);
+  const edges = projection ? props.sourceSnapEdges : props.snapEdges;
+  const snapEdges =
+    playhead === null || edges.includes(playhead)
+      ? edges
+      : [...edges, playhead].sort((a, b) => a - b);
   const next = zoomDragRange({
     edge: current.edge,
     snap: props.snap,
@@ -743,7 +762,7 @@ function projectFocusDrag(
     widthPx: current.width,
     projection: axis,
     bypass,
-    snapEdges: projection ? props.sourceSnapEdges : props.snapEdges,
+    snapEdges,
     regions: props.regions.map(anchored),
   });
   const guide = next.guide;

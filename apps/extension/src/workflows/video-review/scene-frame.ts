@@ -83,6 +83,7 @@ export function drawReviewSceneFrame(
   context: CanvasRenderingContext2D,
   args: Parameters<typeof drawReviewSceneSample>[1] & {
     spatialRenderer?: ReviewSpatialRenderer | undefined;
+    spatialWorkingOutput?: { width: number; height: number } | undefined;
     resources?: RenderResources | undefined;
     windowRasterBacking?: { width: number; height: number } | undefined;
     /** Borrow the renderer-owned immutable source plane without releasing it. */
@@ -322,6 +323,7 @@ function drawSpatialScene(
         source: plane.canvas,
         sourceRect,
         output: args.canvas,
+        workingOutput: args.spatialWorkingOutput,
         base: baseWindow,
         target: computeQuickEditSpatialWindow(layout, args.background),
         frame: pass.camera?.spatial ?? spatial,

@@ -10,6 +10,45 @@ import {
 } from './selection-actions';
 import { ReviewInspectorSections, reviewInspectorActions } from './inspector-sections';
 import { ReviewButton } from './controls';
+it('limits pointer focus suppression to the current timeline control until navigation', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        <ReviewSelectionActionsSurface selection={{ kind: 'none' }} visible disabled={false}>
+          <div data-ui="gallery.videoReview.timeline">
+            <button>First</button>
+            <button>Second</button>
+          </div>
+          <button>Inspector</button>
+        </ReviewSelectionActionsSurface>
+      )
+    );
+    const [first, second, inspector] = Array.from(host.querySelectorAll('button'));
+    const mark = '[data-review-pointer-selection="true"]';
+    first!.focus();
+    first!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+    expect(Array.from(host.querySelectorAll(mark))).toEqual([first]);
+    second!.focus();
+    expect(Array.from(host.querySelectorAll(mark))).toEqual([second]);
+    inspector!.focus();
+    expect(host.querySelector(mark)).toBeNull();
+    first!.focus();
+    expect(Array.from(host.querySelectorAll(mark))).toEqual([first]);
+    first!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    expect(host.querySelector(mark)).toBeNull();
+    second!.focus();
+    expect(host.querySelector(mark)).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
 it('keeps five fixed toolbar slots and routes guarded inspector commands into them', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');

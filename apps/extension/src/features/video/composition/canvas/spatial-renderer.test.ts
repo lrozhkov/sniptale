@@ -659,6 +659,27 @@ it('projects an asymmetric padded source into the unchanged output viewport', ()
   renderer.dispose();
 });
 
+it('uses a smaller physical spatial surface without changing logical projection or output', () => {
+  const { gl, context, gpu } = graphics();
+  const renderer = createReviewSpatialRenderer(undefined, resourceSession());
+  const plane = renderer.surface('plane', 511, 303);
+  const output = { width: 320, height: 180 };
+  renderer.draw(context, {
+    source: plane.canvas,
+    sourceRect: { x: -91, y: -43, width: 511, height: 303 },
+    output,
+    workingOutput: { width: 160, height: 90 },
+    base: rect,
+    target: rect,
+    frame,
+  });
+  expect(gpu()).toMatchObject({ width: 160, height: 90 });
+  expect(gl.uniform2f).toHaveBeenCalledWith('outputSize', 320, 180);
+  expect(gl.uniform2f).toHaveBeenCalledWith('outputPixelScale', 2, 2);
+  expect(context.drawImage).toHaveBeenLastCalledWith(gpu(), 0, 0, 320, 180);
+  renderer.dispose();
+});
+
 it.each(['viewport', 'framebuffer', 'accepted-buffer', 'source-rect', 'unsafe-bytes'] as const)(
   'refuses %s before texture upload or partial publication',
   (failure) => {

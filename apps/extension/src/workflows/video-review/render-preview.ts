@@ -14,7 +14,10 @@ import {
   type ReviewPreviewGpuProgramUse,
   type ReviewPreviewStyleMaterialUse,
 } from './preview-frame-inputs';
-import type { PreviewEffectPlaybackPressure } from './preview-effect-quality';
+import {
+  createPreviewEffectQuality,
+  type PreviewEffectPlaybackPressure,
+} from './preview-effect-quality';
 import { EFFECT_RUNTIME_RESOURCE_LIMITS } from '../../features/video/composition/effect-runtime/runtime/resource-limits';
 import { planReviewExportSource } from './export-source-plan';
 import {
@@ -292,6 +295,7 @@ type Assets = {
   watermark: Awaited<ReturnType<typeof createWatermarkRenderer>> | null;
   painter: ReturnType<typeof createReviewBackgroundPainter>;
   spatial: ReturnType<typeof createReviewSpatialRenderer> | undefined;
+  spatialQuality: ReturnType<typeof createPreviewEffectQuality>;
   reservations: { release(): void }[];
   windowRaster: {
     key: string;
@@ -1308,6 +1312,43 @@ async function drawPreparedFrame(
   }
 }
 
+/** Legacy spatial output keeps the selected raster and authored projection; only its body pass scales. */
+function selectLegacySpatialQuality(assets: Assets, frame: Frame, output: Size) {
+  if (
+    !assets.spatial ||
+    !frame.playback ||
+    frame.exportEnhancer ||
+    frame.transition ||
+    !frame.effectPixelLimit ||
+    !frame.preparationSignal ||
+    !frame.readEffectPlaybackPressure
+  )
+    return undefined;
+  const ticket = assets.spatialQuality.select({
+    scene: assets,
+    scope: assets.spatial,
+    signal: frame.preparationSignal,
+    resultTime: frame.resultTime,
+    fps: frame.fps ?? 30,
+    basePixels: frame.effectPixelLimit,
+    displayPixels: output.width * output.height,
+  });
+  const scale = Math.min(1, Math.sqrt(ticket.pixelLimit / (output.width * output.height)));
+  return {
+    workingOutput:
+      scale < 1
+        ? {
+            width: Math.max(1, Math.floor(output.width * scale)),
+            height: Math.max(1, Math.floor(output.height * scale)),
+          }
+        : undefined,
+    observe(durationMs: number) {
+      const pressure = frame.readEffectPlaybackPressure?.();
+      if (pressure) ticket.observe(durationMs, pressure);
+    },
+  };
+}
+
 async function drawPreparedCanvasFrame(
   prepared: PreparedScene,
   assets: Assets,
@@ -1665,6 +1706,10 @@ async function drawPreparedCanvasFrame(
             signal,
             ...(frame.cameraTransform ? { camera: frame.cameraTransform } : {}),
           });
+        const spatialQuality =
+          request.layout.spatial && !styleTransition
+            ? selectLegacySpatialQuality(assets, frame, canvas)
+            : undefined;
         const sceneArgs: Parameters<typeof drawReviewSceneFrame>[1] = {
           ...drawScene,
           ...(enhanced ? { sample: enhanced.original } : {}),
@@ -1672,6 +1717,7 @@ async function drawPreparedCanvasFrame(
             ? { layout: enhanced.plan.layout, exportSampling: { frame: enhanced } }
             : {}),
           spatialRenderer: assets.spatial,
+          spatialWorkingOutput: spatialQuality?.workingOutput,
           windowRaster:
             enhanced || (effectiveSourceFilters && hasSourceImageFilters(effectiveSourceFilters))
               ? undefined
@@ -1737,7 +1783,10 @@ async function drawPreparedCanvasFrame(
                 : {}),
             }),
         };
+        const started = spatialQuality && performance.now();
         drawReviewSceneFrame(context, sceneArgs);
+        if (spatialQuality && started !== undefined)
+          spatialQuality.observe(performance.now() - started);
       } finally {
         enhanced?.dispose();
         if (!retainsBatch) annotations?.release();
@@ -3113,6 +3162,7 @@ export function createReviewPreviewRenderer(args: {
         watermark: null,
         painter: createReviewBackgroundPainter(args.resources),
         spatial: undefined,
+        spatialQuality: createPreviewEffectQuality(),
         reservations: [],
         windowRaster: null,
       };

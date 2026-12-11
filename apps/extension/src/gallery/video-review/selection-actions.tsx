@@ -424,6 +424,23 @@ export function ReviewSelectionActionsSurface(props: {
     ]
   );
   const pointer = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+  const pointerSelection = useRef(false);
+  const markedFocus = useRef<Element | null>(null);
+  function syncPointerSelectionFocus(
+    workspace: HTMLDivElement,
+    target = workspace.ownerDocument.activeElement
+  ) {
+    const next =
+      pointerSelection.current &&
+      workspace.contains(target) &&
+      target?.closest('[data-ui="gallery.videoReview.timeline"]')
+        ? target
+        : null;
+    if (markedFocus.current === next) return;
+    markedFocus.current?.removeAttribute('data-review-pointer-selection');
+    next?.setAttribute('data-review-pointer-selection', 'true');
+    markedFocus.current = next;
+  }
   return (
     <ReviewTimelineMultiSelectionContext value={actions.multiSelection}>
       <ReviewSelectionActionsContext value={actions.target}>
@@ -432,7 +449,8 @@ export function ReviewSelectionActionsSurface(props: {
             data-ui="gallery.videoReview.workspaceScroll"
             className="h-full min-h-0 overflow-x-auto overflow-y-hidden"
             onPointerDownCapture={(event) => {
-              event.currentTarget.dataset['reviewPointerSelection'] = 'true';
+              pointerSelection.current = true;
+              syncPointerSelectionFocus(event.currentTarget);
               pointer.current =
                 event.button === 0 &&
                 event.target instanceof Element &&
@@ -451,6 +469,12 @@ export function ReviewSelectionActionsSurface(props: {
             }}
             onPointerCancelCapture={() => {
               pointer.current = null;
+            }}
+            onFocusCapture={(event) => {
+              syncPointerSelectionFocus(event.currentTarget, event.target);
+            }}
+            onBlurCapture={(event) => {
+              syncPointerSelectionFocus(event.currentTarget, event.relatedTarget);
             }}
             onClickCapture={(event) => {
               const moved = event.detail > 0 && pointer.current?.moved;
@@ -478,8 +502,10 @@ export function ReviewSelectionActionsSurface(props: {
                 ['Tab', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(
                   event.key
                 )
-              )
-                delete event.currentTarget.dataset['reviewPointerSelection'];
+              ) {
+                pointerSelection.current = false;
+                syncPointerSelectionFocus(event.currentTarget);
+              }
               if (
                 actions.multiSelection.keys.length > 1 &&
                 isReviewDeleteShortcut(event.nativeEvent)

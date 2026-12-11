@@ -9,6 +9,23 @@ import { NativeHints } from '../../ui/native-hints';
 export function ReviewDialog({ children }: { children: ReactNode }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const committingField = useRef(false);
+  const markedFocus = useRef<Element | null>(null);
+  function syncPlaybackFocus(node: HTMLDialogElement, target = node.ownerDocument.activeElement) {
+    const next = node.dataset['playbackFocus'] === 'true' && node.contains(target) ? target : null;
+    if (markedFocus.current === next) return;
+    markedFocus.current?.removeAttribute('data-review-playback-focus-target');
+    next?.setAttribute('data-review-playback-focus-target', 'true');
+    markedFocus.current = next;
+  }
+  function setPlaybackFocus(node: HTMLDialogElement, suppressed: boolean) {
+    if (suppressed) {
+      if (node.dataset['playbackFocus'] !== 'true') node.dataset['playbackFocus'] = 'true';
+    } else if ('playbackFocus' in node.dataset) {
+      delete node.dataset['playbackFocus'];
+    }
+    // The dialog records modality; only its current focus target affects style.
+    syncPlaybackFocus(node);
+  }
   useEffect(() => {
     const node = dialog.current;
     // The editor close procedure owns dismissal; a native cancel request never closes the modal.
@@ -30,8 +47,7 @@ export function ReviewDialog({ children }: { children: ReactNode }) {
           committingField.current = false;
           const target = reviewKeyboardTarget(event.nativeEvent);
           if (!target) {
-            if ('playbackFocus' in event.currentTarget.dataset)
-              delete event.currentTarget.dataset['playbackFocus'];
+            setPlaybackFocus(event.currentTarget, false);
             return;
           }
           if (
@@ -43,8 +59,7 @@ export function ReviewDialog({ children }: { children: ReactNode }) {
           ) {
             if (focusReviewRegion(target, event.shiftKey)) {
               event.preventDefault();
-              if ('playbackFocus' in event.currentTarget.dataset)
-                delete event.currentTarget.dataset['playbackFocus'];
+              setPlaybackFocus(event.currentTarget, false);
             }
             return;
           }
@@ -62,8 +77,7 @@ export function ReviewDialog({ children }: { children: ReactNode }) {
             return;
           }
           if (event.key === 'Tab' || reviewOwnsNavigation(target)) {
-            if ('playbackFocus' in event.currentTarget.dataset)
-              delete event.currentTarget.dataset['playbackFocus'];
+            setPlaybackFocus(event.currentTarget, false);
           } else if (
             [' ', 'ArrowLeft', 'ArrowRight'].includes(event.key) &&
             !event.altKey &&
@@ -71,23 +85,25 @@ export function ReviewDialog({ children }: { children: ReactNode }) {
             !event.metaKey &&
             !event.nativeEvent.isComposing
           ) {
-            if (event.currentTarget.dataset['playbackFocus'] !== 'true')
-              event.currentTarget.dataset['playbackFocus'] = 'true';
+            setPlaybackFocus(event.currentTarget, true);
           }
         }}
         onKeyUpCapture={() => {
           committingField.current = false;
         }}
+        onFocusCapture={(event) => {
+          syncPlaybackFocus(event.currentTarget, event.target);
+        }}
         onBlurCapture={(event) => {
           const restore = committingField.current && event.relatedTarget === null;
           committingField.current = false;
+          syncPlaybackFocus(event.currentTarget, event.relatedTarget);
           // An Enter commit exits the field but keeps subsequent editor shortcuts in the modal.
           if (restore) event.currentTarget.focus({ preventScroll: true });
         }}
         onPointerDownCapture={(event) => {
           committingField.current = false;
-          if (event.currentTarget.dataset['playbackFocus'] !== 'true')
-            event.currentTarget.dataset['playbackFocus'] = 'true';
+          setPlaybackFocus(event.currentTarget, true);
         }}
         aria-label={translate('gallery.videoReview.title')}
         style={{

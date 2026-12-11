@@ -611,6 +611,23 @@ it('does not magnet focus to invisible codec keyframes', async () => {
   );
 });
 
+it('snaps to the latest committed playhead after a time-only update', async () => {
+  const commit = vi.fn();
+  const regions = [zoom('a', 2, 4)];
+  renderTrack(regions, commit, 9);
+  const track = renderTrack(regions, commit, 2);
+  const block = track.blocks[0]!;
+  Object.assign(block, {
+    setPointerCapture: vi.fn(),
+    hasPointerCapture: () => true,
+    releasePointerCapture: vi.fn(),
+  });
+  await track.event(block, 'pointerdown', 200);
+  await track.event(block, 'pointermove', 205);
+  await track.event(block, 'pointerup', 205);
+  expect(commit).toHaveBeenLastCalledWith('a', { start: 2, end: 4 }, 'move');
+});
+
 it('retains a visible playhead target coinciding with the moving focus old edge', async () => {
   const commit = vi.fn();
   const track = renderTrack([zoom('a', 2, 4)], commit, 2);

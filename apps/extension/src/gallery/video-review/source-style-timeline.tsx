@@ -138,7 +138,7 @@ export function ReviewSourceStyleBlock(props: {
   styles: readonly QuickEditSourceStyle[];
   display: ReviewDisplayMap;
   duration: number;
-  time: number;
+  time: number | (() => number);
   edits?: readonly ReviewEdit[] | undefined;
   snapTimes?: readonly number[] | undefined;
   snapClock?: { output(time: number): number; fromDisplay?(time: number): number } | undefined;
@@ -202,7 +202,7 @@ export function ReviewSourceStyleBlock(props: {
   const snapCandidates = () =>
     getSnapCandidates({
       edits: props.edits ?? [],
-      playhead: props.time,
+      playhead: typeof props.time === 'number' ? props.time : props.time(),
       boundaries: [
         ...(props.snapTimes ?? []),
         ...props.peerRanges.flatMap((peer) => [peer.start, peer.end]),

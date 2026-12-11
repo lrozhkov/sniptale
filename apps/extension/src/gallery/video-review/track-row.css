@@ -253,9 +253,7 @@
 }
 
 /* Modifier mouse clicks do not acquire the keyboard ring; Tab navigation restores it. */
-[data-ui='gallery.videoReview.workspaceScroll'][data-review-pointer-selection='true']
-  [data-ui='gallery.videoReview.timeline']
-  :focus-visible {
+[data-review-pointer-selection='true']:focus-visible {
   outline: none !important;
   box-shadow: none !important;
 }

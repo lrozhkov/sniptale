@@ -28,6 +28,13 @@ beforeEach(() => {
       fillRect: vi.fn(),
       drawImage: vi.fn(),
       fillStyle: '',
+      setTransform: vi.fn(),
+      clearRect: vi.fn(),
+      save: vi.fn(),
+      restore: vi.fn(),
+      beginPath: vi.fn(),
+      rect: vi.fn(),
+      clip: vi.fn(),
     } as unknown as CanvasRenderingContext2D;
   });
 });
@@ -196,4 +203,24 @@ it('reports only defensive geometry of the retained lease through success, failu
   expect(painter.retainedCacheSize).toEqual({ width: 400, height: 200 });
   painter.dispose();
   expect(painter.retainedCacheSize).toBeNull();
+});
+
+it('retains a moving background across rotating output canvases', () => {
+  const { painter, leases } = managedBackground();
+  const first = context();
+  const second = context();
+  const args = {
+    background: { ...background, motion: { mode: 'drift' as const, speed: 50, intensity: 50 } },
+    image: null,
+    width: 400,
+    height: 200,
+  };
+  painter.draw(first, { ...args, currentTime: 1 });
+  painter.draw(second, { ...args, currentTime: 2 });
+  expect(drawEdgePaddedBlur).toHaveBeenCalledOnce();
+  expect(leases.filter(({ role }) => role === 'background-cache')).toHaveLength(1);
+  expect(first.drawImage).toHaveBeenCalled();
+  expect(second.drawImage).toHaveBeenCalled();
+  painter.dispose();
+  expect(leases.every(({ release }) => release.mock.calls.length === 1)).toBe(true);
 });

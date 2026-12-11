@@ -530,6 +530,7 @@ const EMPTY_EDITS: readonly ReviewEdit[] = [];
 type SourceLaneProps = Omit<ComponentProps<typeof ReviewSourceLane>, 'drawingRange'>;
 type SourceLaneCommands = Pick<
   SourceLaneProps,
+  | 'time'
   | 'beforeAction'
   | 'onEdit'
   | 'onChangeEdit'
@@ -541,7 +542,7 @@ type SourceLaneCommands = Pick<
   | 'onChangeCutTransition'
   | 'onPreviewCutTransition'
 >;
-type SourceLaneVisualProps = Omit<SourceLaneProps, keyof SourceLaneCommands>;
+type SourceLaneVisualProps = Omit<SourceLaneProps, keyof SourceLaneCommands | 'selection'>;
 
 /** Subscribes only the source lane to imperative range-drag preview updates. */
 function ReviewPlaneSourceLane(
@@ -551,6 +552,8 @@ function ReviewPlaneSourceLane(
 ) {
   const {
     previewSource,
+    time,
+    selection: _selection,
     beforeAction,
     onEdit,
     onChangeEdit,
@@ -564,6 +567,7 @@ function ReviewPlaneSourceLane(
     ...visualProps
   } = props;
   const receivers = {
+    time,
     beforeAction,
     onEdit,
     onChangeEdit,
@@ -588,6 +592,10 @@ function ReviewPlaneSourceLane(
   const hasOnPreviewCutTransition = onPreviewCutTransition !== undefined;
   const commands = useMemo<SourceLaneCommands>(
     () => ({
+      time: () => {
+        const current = committed.current.time;
+        return typeof current === 'number' ? current : current();
+      },
       ...(hasBeforeAction
         ? { beforeAction: (action) => committed.current.beforeAction?.(action) }
         : {}),

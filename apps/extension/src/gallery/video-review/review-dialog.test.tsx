@@ -55,16 +55,22 @@ it('guards native dismissal and keeps control outlines visible during keyboard n
     button.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
     button.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
     expect(dialog.dataset['playbackFocus']).toBe('true');
+    const marker = '[data-review-playback-focus-target="true"]';
+    expect(Array.from(dialog.querySelectorAll(marker))).toEqual([button]);
     const input = host.querySelector('textarea')!;
     input.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
     input.focus();
+    expect(Array.from(dialog.querySelectorAll(marker))).toEqual([input]);
     for (const key of ['1', 'ArrowLeft', 'Enter']) {
       input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
       expect(dialog.dataset['playbackFocus']).toBe('true');
     }
     expect(document.activeElement).toBe(dialog);
+    expect(dialog.matches(marker)).toBe(true);
+    expect(dialog.querySelector(marker)).toBeNull();
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
     expect(dialog.dataset['playbackFocus']).toBeUndefined();
+    expect(dialog.matches(marker)).toBe(false);
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     expect(dialog.dataset['playbackFocus']).toBeUndefined();
     button.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));

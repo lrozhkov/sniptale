@@ -9,16 +9,16 @@ interface MotionRaster {
   lease: Lease;
   timer: ReturnType<typeof setTimeout>;
 }
-const rasters = new WeakMap<CanvasRenderingContext2D, MotionRaster>();
+const rasters = new WeakMap<object, MotionRaster>();
 
 /** Report the retained paint to the preview allocation owner. */
-export function getSceneBackgroundMotionRasterSize(context: CanvasRenderingContext2D) {
+export function getSceneBackgroundMotionRasterSize(context: object) {
   const raster = rasters.get(context);
   return raster ? { width: raster.lease.canvas.width, height: raster.lease.canvas.height } : null;
 }
 
 /** Release only the disposable paint raster; authored settings and source assets remain intact. */
-export function releaseSceneBackgroundMotionRaster(context: CanvasRenderingContext2D) {
+export function releaseSceneBackgroundMotionRaster(context: object) {
   const previous = rasters.get(context);
   if (!previous) return;
   clearTimeout(previous.timer);
@@ -28,7 +28,7 @@ export function releaseSceneBackgroundMotionRaster(context: CanvasRenderingConte
 
 interface BackgroundMotionDrawArgs {
   context: CanvasRenderingContext2D;
-  cacheOwner?: CanvasRenderingContext2D;
+  cacheOwner?: object;
   motion: VideoSceneBackgroundMotion;
   currentTime: number;
   width: number;

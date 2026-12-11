@@ -67,7 +67,8 @@ export type ReviewSourceLaneContentProps = {
     | undefined;
 };
 
-type SelectionProps = ReviewSourceLaneContentProps & {
+type SelectionProps = Omit<ReviewSourceLaneContentProps, 'selection'> & {
+  selection?: ReviewAnchor;
   sourceCompact?: boolean | undefined;
   beforeAction?: ReviewBeforeAction | undefined;
   rangeEnabled?: boolean;
@@ -76,7 +77,7 @@ type SelectionProps = ReviewSourceLaneContentProps & {
   freezeRangeEnabled?: boolean | undefined;
   snapClock?: { output(time: number): number; fromDisplay?(time: number): number } | undefined;
   duration: number;
-  time: number;
+  time: number | (() => number);
   boundaries?: readonly number[];
   snapTimes?: readonly number[] | undefined;
   snapToKeyframes?: boolean;
@@ -429,7 +430,7 @@ function ReviewEditBlock(
           edits: isFreeze ? props.edits?.filter((item) => item.kind !== 'freeze') : props.edits,
           boundaries: keyframeEdges ? props.boundaries : undefined,
           snapTimes: isFreeze ? undefined : props.snapTimes,
-          playhead: props.time,
+          playhead: typeof props.time === 'number' ? props.time : props.time(),
           current: edit,
           keyframeMove: keyframeEdges && !!props.snapToKeyframes,
         });

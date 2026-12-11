@@ -833,6 +833,44 @@ it('reuses one spatial renderer over admitted frames and releases it when prepar
   renderer.dispose();
 });
 
+it('adapts only pressured live spatial work and retains full paused and output geometry', async () => {
+  const { resources } = setup();
+  const renderer = createReviewPreviewRenderer({ resources, renderer: 'legacy' });
+  const input = scene();
+  input.zoomRegions = [
+    {
+      ...createQuickEditZoomRegion({ id: 'z', at: 0, duration: 4, endMax: 4 }),
+      perspective: { enabled: true, rotateX: 10, rotateY: 20, rotateZ: 0, strength: 0.5 },
+    },
+  ];
+  const lifetime = new AbortController().signal;
+  const prepared = await renderer.prepare(input, dimensions, lifetime);
+  let now = 0;
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
+  io.frame.mockImplementation(() => {
+    now += 80;
+  });
+  for (let index = 0; index < 4; index++) {
+    const resultTime = 1 + index / 30;
+    const rendered = await renderer.render(prepared, {
+      ...frame(),
+      resultTime,
+      playback: true,
+      fps: 30,
+      effectPixelLimit: dimensions.backing.width * dimensions.backing.height,
+      preparationSignal: lifetime,
+      readEffectPlaybackPressure: () => ({ resultTime, readyFrames: 0 }),
+    });
+    expect(rendered.canvas).toMatchObject(dimensions.backing);
+    rendered.release();
+  }
+  expect(io.frame.mock.calls[0]![1].spatialWorkingOutput).toBeUndefined();
+  expect(io.frame.mock.lastCall![1].spatialWorkingOutput).toEqual({ width: 480, height: 270 });
+  (await renderer.render(prepared, { ...frame(), effectPixelLimit: 100_000 })).release();
+  expect(io.frame.mock.lastCall![1].spatialWorkingOutput).toBeUndefined();
+  renderer.dispose();
+});
+
 it('prepares a neutral enabled pose without acquiring a GPU renderer', async () => {
   const { resources } = setup();
   const renderer = createReviewPreviewRenderer({ resources });

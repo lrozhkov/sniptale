@@ -3253,6 +3253,47 @@ it.each(['annotationEffects', 'text'] as const)(
   }
 );
 
+it('keeps authored source and focus lanes idle during ordinary point seeks', async () => {
+  const fixture = createEditorFixture(integration, {
+    history: [
+      {
+        id: 'seek-speed',
+        at: 1,
+        target: 'edit',
+        before: null,
+        after: {
+          id: 'speed',
+          kind: 'speed',
+          start: 1,
+          end: 2,
+          requestedStart: 1,
+          requestedEnd: 2,
+          rate: 2,
+          audio: 'speed',
+        },
+      },
+    ],
+  });
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    await fixture.click('advancedEditing');
+    await fixture.flush();
+    await fixture.addFocus(0.2, 0.8);
+    await fixture.flush();
+    await fixture.selectRulerRange(2.4, 2.4);
+    await fixture.flush();
+    integration.laneRender.mockClear();
+    await fixture.selectRulerRange(3, 3);
+    expect(fixture.host.querySelector('video')!.currentTime).toBe(3);
+    expect(integration.laneRender.mock.calls.map(([lane]) => lane)).not.toContain('source');
+    expect(integration.laneRender.mock.calls.map(([lane]) => lane)).not.toContain('zoom');
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
 it('keeps timeline lane and inspector comment hover out of unrelated lane and editor rerenders', async () => {
   const fixture = createEditorFixture(integration, {
     history: [
