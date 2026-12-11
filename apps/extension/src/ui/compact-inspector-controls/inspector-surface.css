@@ -404,6 +404,7 @@
 }
 
 .sniptale-compact-workspace .sniptale-parameter-row {
+  --sniptale-parameter-label-whitespace: initial;
   display: grid;
   grid-template-columns:
     minmax(
@@ -460,7 +461,14 @@
   min-inline-size: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: var(--sniptale-parameter-label-whitespace, nowrap);
+}
+/* Stacked labels normally inherit whitespace; alpha labels still wrap. */
+.sniptale-compact-workspace
+  .sniptale-parameter-row[data-layout='stacked']
+  > .sniptale-parameter-name
+  > span:first-child {
+  white-space: var(--sniptale-parameter-label-whitespace, inherit);
 }
 .sniptale-compact-workspace .sniptale-parameter-row > .sniptale-parameter-value {
   min-width: 0;
@@ -1103,13 +1111,7 @@
 .sniptale-compact-workspace
   .sniptale-parameter-row:has(> .sniptale-parameter-value > .sniptale-paint-value > [data-alpha]) {
   --sniptale-parameter-label-share: min(45%, max(0px, calc(100% - 168px)));
-}
-
-.sniptale-compact-workspace
-  .sniptale-parameter-row:has(> .sniptale-parameter-value > .sniptale-paint-value > [data-alpha])
-  > .sniptale-parameter-name
-  > span:first-child {
-  white-space: normal;
+  --sniptale-parameter-label-whitespace: normal;
 }
 
 @container inspector-surface (max-width: 260px) {

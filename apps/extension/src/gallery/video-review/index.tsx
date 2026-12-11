@@ -1679,7 +1679,7 @@ function ReviewEditor({
             }}
             className="grid h-full min-h-0 min-w-[1254px]"
           >
-            <div className="contents" inert={voiceover.recording}>
+            <div className="contents" data-review-preview-branch inert={voiceover.recording}>
               <ReviewRecordingHistoryContext.Provider value={recordingHistorySource}>
                 <ReviewPreviewHost
                   latest={latestPreviewProps}

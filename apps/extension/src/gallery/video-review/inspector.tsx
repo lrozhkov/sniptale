@@ -24,6 +24,7 @@ import {
 } from './inspector-sections';
 import '../../ui/compact-inspector-controls/inspector-surface.css';
 import './inspector.css';
+import { observeReviewInspectorFormWidths } from './inspector-form-width';
 import './field-surfaces.css';
 import {
   ArrowLeft,
@@ -137,6 +138,10 @@ export function ReviewInspector(props: {
   }, [presentation, scroll]);
   const previewHost = useRef<HTMLDivElement>(null);
   const inspectorRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const inspector = inspectorRef.current;
+    if (inspector) return observeReviewInspectorFormWidths(inspector);
+  }, []);
   const backButtonRef = useRef<HTMLButtonElement>(null);
   const [actionTrayHost, setActionTrayHost] = useState<HTMLDivElement | null>(null);
   const [selectedHeaderSectionHost, setSelectedHeaderSectionHost] =

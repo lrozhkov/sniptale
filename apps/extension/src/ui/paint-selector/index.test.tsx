@@ -5,6 +5,7 @@ import { createRoot as createReactRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createGradientPaint, createSolidPaint } from '@sniptale/foundation/paint';
 import { CompactPaintSelector } from '.';
+import { InspectorLayout } from '../compact-inspector-controls/layout';
 
 const mountedRoots = new Set<ReturnType<typeof createReactRoot>>();
 function createRoot(container: Element) {
@@ -811,5 +812,32 @@ it('changes a newly created gradient without selecting a template', () => {
     })
   );
   act(() => root.unmount());
+  host.remove();
+});
+
+it('marks only the solid framed paint value and clears the marker for gradients', () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const render = (
+    value: ReturnType<typeof createSolidPaint> | ReturnType<typeof createGradientPaint>
+  ) =>
+    act(() =>
+      root.render(
+        <InspectorLayout>
+          <CompactPaintSelector label="Fill" title="Fill" value={value} onChange={vi.fn()} />
+        </InspectorLayout>
+      )
+    );
+  render(createSolidPaint('#00000080'));
+  expect(host.querySelector('.sniptale-paint-value')?.hasAttribute('data-framed-color')).toBe(true);
+  expect(host.querySelector('.sniptale-framed-color-value')).not.toBeNull();
+  let id = 0;
+  render(createGradientPaint('#fff', () => String(++id)));
+  expect(host.querySelector('.sniptale-paint-value')?.hasAttribute('data-framed-color')).toBe(
+    false
+  );
+  expect(host.querySelector('.sniptale-framed-color-value')).toBeNull();
+  root.unmount();
   host.remove();
 });

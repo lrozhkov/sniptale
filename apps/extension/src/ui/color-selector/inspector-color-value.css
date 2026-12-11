@@ -107,9 +107,7 @@
   max-inline-size: 3ch;
 }
 
-:is([data-ui='shared.ui.color-selector.trigger'], .sniptale-paint-value):has(
-  > .sniptale-framed-color-value
-),
+:is([data-ui='shared.ui.color-selector.trigger'], .sniptale-paint-value)[data-framed-color],
 .sniptale-gradient-value,
 .color-frame {
   position: relative;
@@ -124,17 +122,20 @@
   background: var(--sniptale-color-field);
 }
 
-:is([data-ui='shared.ui.color-selector.trigger'], .sniptale-paint-value):has(
-    > .sniptale-framed-color-value
-  ):is(:hover, :focus-within),
+:is([data-ui='shared.ui.color-selector.trigger'], .sniptale-paint-value)[data-framed-color]:is(
+    :hover,
+    :focus-within
+  ),
 .sniptale-gradient-value:enabled:is(:hover, :focus-visible, [aria-expanded='true']),
 .color-frame:is(:hover, :focus-within) {
   background: var(--sniptale-color-field-hover);
 }
 
-:is([data-ui='shared.ui.color-selector.trigger'], .sniptale-paint-value):has(
-    > .sniptale-framed-color-value
-  ):has(input:focus, .inspector-hex-trigger:focus-visible, .alpha-value > button:focus-visible),
+:is([data-ui='shared.ui.color-selector.trigger'], .sniptale-paint-value)[data-framed-color]:has(
+    input:focus,
+    .inspector-hex-trigger:focus-visible,
+    .alpha-value > button:focus-visible
+  ),
 .color-frame:has(
   input:focus,
   .inspector-hex-trigger:focus-visible,
@@ -144,18 +145,16 @@
   border-color: var(--sniptale-color-field-focus);
 }
 
-:is([data-ui='shared.ui.color-selector.trigger'], .sniptale-paint-value):has(
-    > .sniptale-framed-color-value
-  ):has(input[aria-invalid='true']),
+:is([data-ui='shared.ui.color-selector.trigger'], .sniptale-paint-value)[data-framed-color]:has(
+    input[aria-invalid='true']
+  ),
 .color-frame:has(input[aria-invalid='true']) {
   height: auto;
   align-items: flex-start;
   border-color: var(--sniptale-color-danger);
 }
 
-:is([data-ui='shared.ui.color-selector.trigger'], .sniptale-paint-value):has(
-    > .sniptale-framed-color-value
-  )
+:is([data-ui='shared.ui.color-selector.trigger'], .sniptale-paint-value)[data-framed-color]
   > button:is([data-ui='shared.ui.color-selector.picker-trigger'], .sniptale-paint-swatch-trigger) {
   order: -1;
   display: grid;
@@ -171,9 +170,7 @@
   cursor: pointer;
 }
 
-:is([data-ui='shared.ui.color-selector.trigger'], .sniptale-paint-value):has(
-    > .sniptale-framed-color-value
-  )
+:is([data-ui='shared.ui.color-selector.trigger'], .sniptale-paint-value)[data-framed-color]
   > button:is(
     [data-ui='shared.ui.color-selector.picker-trigger'],
     .sniptale-paint-swatch-trigger
@@ -181,9 +178,7 @@
   background: color-mix(in srgb, var(--sniptale-color-text-primary) 8%, transparent);
 }
 
-:is([data-ui='shared.ui.color-selector.trigger'], .sniptale-paint-value):has(
-    > .sniptale-framed-color-value
-  )
+:is([data-ui='shared.ui.color-selector.trigger'], .sniptale-paint-value)[data-framed-color]
   > button:is([data-ui='shared.ui.color-selector.picker-trigger'], .sniptale-paint-swatch-trigger)
   > span {
   width: 16px;

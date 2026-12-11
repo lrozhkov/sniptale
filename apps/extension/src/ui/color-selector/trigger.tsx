@@ -56,9 +56,13 @@ interface ColorValueProps {
   onCommit: (value: string) => void;
 }
 
+/** The outer swatch and its value use the same inspector-framing predicate. */
+export function resolveFramedColorHex(inspector: boolean, value: string): string | null {
+  return inspector ? setColorAlpha(value, 1) : null;
+}
+
 export function ColorValue(props: ColorValueProps) {
-  const framed = useInspectorLayout();
-  const hex = framed ? setColorAlpha(props.value, 1) : null;
+  const hex = resolveFramedColorHex(useInspectorLayout(), props.value);
   if (!hex) return <ColorValueEdit {...props} />;
   return <FramedColorValue {...props} hex={hex.toUpperCase()} />;
 }
@@ -263,6 +267,8 @@ export function ColorSelectorTrigger(props: {
   onCommit: (value: string) => void;
   onOpenPicker: () => void;
 }) {
+  const inspector = useInspectorLayout();
+  const framed = !props.pickerOnly && resolveFramedColorHex(inspector, props.value) !== null;
   const displayValue = buildTriggerDisplayValue(props.value, props.formatMode);
   const swatchColor =
     props.value === COLOR_SELECTOR_TRANSPARENT ? 'transparent' : resolvePickerColor(props.value);
@@ -275,6 +281,7 @@ export function ColorSelectorTrigger(props: {
       aria-disabled={props.disabled || undefined}
       data-ui="shared.ui.color-selector.trigger"
       data-variant={props.variant ?? 'value'}
+      data-framed-color={framed || undefined}
     >
       <button
         type="button"

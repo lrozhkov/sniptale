@@ -2,15 +2,36 @@
   transition: background-color 150ms;
 }
 
+.gallery-preview-media {
+  --gallery-navigation-rail-background: color-mix(
+    in srgb,
+    var(--sniptale-color-surface-panel) 35%,
+    transparent
+  );
+  --gallery-navigation-previous-background: var(--gallery-navigation-rail-background);
+  --gallery-navigation-next-background: var(--gallery-navigation-rail-background);
+}
 .gallery-preview-media:has(
-    .gallery-preview-navigation-previous:is(:hover, :focus-visible):not(:disabled)
-  )
-  [data-ui='gallery.preview.navigationRail.previous'],
+  .gallery-preview-navigation-previous:is(:hover, :focus-visible):not(:disabled)
+) {
+  --gallery-navigation-previous-background: var(--sniptale-color-surface-hover);
+}
 .gallery-preview-media:has(
-    .gallery-preview-navigation-next:is(:hover, :focus-visible):not(:disabled)
-  )
-  [data-ui='gallery.preview.navigationRail.next'] {
-  background-color: var(--sniptale-color-surface-hover);
+  .gallery-preview-navigation-next:is(:hover, :focus-visible):not(:disabled)
+) {
+  --gallery-navigation-next-background: var(--sniptale-color-surface-hover);
+}
+.gallery-preview-media [data-ui='gallery.preview.navigationRail.previous'] {
+  background-color: var(
+    --gallery-navigation-previous-background,
+    var(--gallery-navigation-rail-background)
+  );
+}
+.gallery-preview-media [data-ui='gallery.preview.navigationRail.next'] {
+  background-color: var(
+    --gallery-navigation-next-background,
+    var(--gallery-navigation-rail-background)
+  );
 }
 
 @media (prefers-reduced-motion: reduce) {

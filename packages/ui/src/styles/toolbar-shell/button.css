@@ -34,7 +34,7 @@
   background: var(--sniptale-color-surface-hover);
 }
 .sniptale-annotation-effect-switch:has(
-    > .sniptale-annotation-properties-arrow:enabled:is(
+    > button.sniptale-annotation-properties-arrow:enabled:is(
         :hover,
         :focus-visible,
         [aria-expanded='true']
@@ -89,14 +89,20 @@
   color: var(--sniptale-color-text-primary) !important;
 }
 @layer utilities {
-  .sniptale-annotation-menu-control:has(
-      > .sniptale-annotation-properties-arrow:enabled:is(
+  .sniptale-annotation-menu-control
+    > button:has(
+      + .sniptale-annotation-properties-arrow:enabled:is(
           :hover,
           :focus-visible,
           [aria-expanded='true']
         )
-    )
-    > button {
+    ),
+  .sniptale-annotation-menu-control
+    > button.sniptale-annotation-properties-arrow:enabled:is(
+      :hover,
+      :focus-visible,
+      [aria-expanded='true']
+    ) {
     background: transparent !important;
   }
 }

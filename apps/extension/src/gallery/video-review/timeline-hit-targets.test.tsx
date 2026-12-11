@@ -440,9 +440,10 @@ it('keeps ruler looping separate while existing edit bodies and trim handles tak
   hoverAt(handle, 150);
   expect(plane.style.cursor).toBe('default');
   expect(host.querySelector('[data-ui="gallery.videoReview.hoverTime"]')).toBeNull();
-  const ruler = host.querySelector('[data-ui="gallery.videoReview.ruler"]')!;
+  const ruler = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.ruler"]')!;
   hoverAt(ruler, 180);
-  expect(plane.style.cursor).toContain('4 16, cell');
+  expect(plane.style.cursor).toBe('default');
+  expect(ruler.style.cursor).toContain('4 16, cell');
   dispatchPlane(ruler as HTMLElement, [{ type: 'pointerdown', x: 100 }]);
   dispatchPlane(ruler as HTMLElement, [
     { type: 'pointermove', x: 180 },
@@ -451,6 +452,8 @@ it('keeps ruler looping separate while existing edit bodies and trim handles tak
   expect(props.onSelect).not.toHaveBeenCalled();
   expect(onRangeCommit).not.toHaveBeenCalled();
   expect(onPlaybackRange).toHaveBeenCalledExactlyOnceWith({ start: 1, end: 1.8 });
+  hoverAt(handle, 180);
+  expect(ruler.style.cursor).toBe('');
 });
 
 it('clears lane hover when the timeline scrolls or zoom changes', () => {
@@ -483,9 +486,8 @@ it('keeps source seeking and ruler looping separate while the focus drawing tool
   for (const selector of ['sourceLane', 'ruler']) {
     const target = host.querySelector<HTMLElement>(`[data-ui="gallery.videoReview.${selector}"]`)!;
     hoverAt(target, 100);
-    expect(plane.style.cursor).toEqual(
-      selector === 'ruler' ? expect.stringContaining('4 16, cell') : 'default'
-    );
+    expect(plane.style.cursor).toBe('default');
+    if (selector === 'ruler') expect(target.style.cursor).toContain('4 16, cell');
     dispatchPlane(target, [
       { type: 'pointerdown', x: 100 },
       { type: 'pointermove', x: 250 },
@@ -538,9 +540,8 @@ it('keeps source video and ruler out of original gain drawing and uses seek curs
   for (const selector of ['sourceLane', 'ruler']) {
     const target = host.querySelector<HTMLElement>(`[data-ui="gallery.videoReview.${selector}"]`)!;
     hoverAt(target, 100);
-    expect(plane.style.cursor).toEqual(
-      selector === 'ruler' ? expect.stringContaining('4 16, cell') : 'default'
-    );
+    expect(plane.style.cursor).toBe('default');
+    if (selector === 'ruler') expect(target.style.cursor).toContain('4 16, cell');
     dispatchPlane(target, [
       { type: 'pointerdown', x: 100 },
       { type: 'pointermove', x: 250 },

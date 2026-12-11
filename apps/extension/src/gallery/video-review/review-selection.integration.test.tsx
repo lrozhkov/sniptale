@@ -3298,7 +3298,7 @@ it('keeps timeline lane and inspector comment hover out of unrelated lane and ed
       return event;
     };
 
-    // Crossing lanes updates hover guide and plane cursor imperatively without rerendering
+    // Crossing lanes updates hover guide and local cursor imperatively without rerendering
     // ReviewTimelineSurface, ReviewEditor, ReviewInspectorBinding, or mounted lanes.
     integration.editorRender.mockClear();
     integration.inspectorRender.mockClear();
@@ -3314,7 +3314,9 @@ it('keeps timeline lane and inspector comment hover out of unrelated lane and ed
         fixture.host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.hoverTime"]')?.style
           .left
       ).toBe(`${x}px`);
-      expect(plane.style.cursor === 'default').toBe(!expectsRangeCursor);
+      expect(plane.style.cursor).toBe('default');
+      if (expectsRangeCursor) expect(ruler.style.cursor).toContain('4 16, cell');
+      else expect(ruler.style.cursor).toBe('');
     }
     expect(integration.laneRender).not.toHaveBeenCalled();
     expect(integration.editorRender).not.toHaveBeenCalled();

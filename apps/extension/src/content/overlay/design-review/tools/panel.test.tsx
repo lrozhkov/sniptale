@@ -421,25 +421,29 @@ it('switches header and panel cursor between grab and grabbing while dragging', 
 
 it('hands off scrolling to CategorizedInspector in inspect mode without affecting other tools', () => {
   const props = createProps();
+  render(props);
+  const emptyBody = host.querySelector<HTMLElement>(
+    '[data-ui="content.design-review.tool-panel-body"]'
+  )!;
+  expect(emptyBody.classList.contains('overflow-y-auto')).toBe(true);
+  expect(emptyBody.classList.contains('overflow-hidden')).toBe(false);
   selectElement(props);
   render(props);
   const body = host.querySelector<HTMLElement>(
     '[data-ui="content.design-review.tool-panel-body"]'
   )!;
   expect(body.className).toContain('flex-col');
-  expect(body.className).toContain('has-[[data-scroll-layout="content"]]:overflow-hidden');
+  expect(body.classList.contains('overflow-hidden')).toBe(true);
   expect(body.className).toContain(
-    'has-[[data-scroll-layout="content"]]:[&>[data-ui="content.design-review.inspector-controls"]]:flex-1'
+    '[&>[data-ui="content.design-review.inspector-controls"]]:flex-1'
   );
-  expect(body.className).toContain(
-    'has-[[data-scroll-layout="content"]]:[&_[data-ui="content.design-review.settings"]]:flex-1'
-  );
+  expect(body.className).toContain('[&_[data-ui="content.design-review.settings"]]:flex-1');
 
   props.tool = 'move';
   render(props);
   expect(body.className).toContain('overflow-y-auto');
   expect(body.className).toContain('px-3 pb-3');
-  expect(body.className).not.toContain('has-[[data-scroll-layout="content"]]:overflow-hidden');
+  expect(body.classList.contains('overflow-hidden')).toBe(false);
 });
 
 it('shows the full target path tooltip only if the selector text is clipped', () => {

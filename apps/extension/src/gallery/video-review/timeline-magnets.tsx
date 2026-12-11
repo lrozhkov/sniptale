@@ -182,7 +182,7 @@ export function ReviewTimelineMagnets({
   };
   const end = (event: PointerEvent<HTMLDivElement>) => {
     const snapshot = current.current;
-    if (snapshot?.pointerId !== event.pointerId) return;
+    if (!snapshot || snapshot.pointerId !== event.pointerId) return;
     // Keep the snapshot through the complete native capture/bubble dispatch.
     setTimeout(() => {
       showTarget(snapshot, null);
@@ -195,11 +195,12 @@ export function ReviewTimelineMagnets({
         className="contents"
         onPointerDownCapture={begin}
         onPointerMoveCapture={(event) => {
-          if (current.current?.pointerId === event.pointerId) {
-            current.current.y = event.clientY;
-            current.current.bypass = event.altKey;
-            current.current.distance = undefined;
-            showTarget(current.current, null);
+          const snapshot = current.current;
+          if (snapshot && snapshot.pointerId === event.pointerId) {
+            snapshot.y = event.clientY;
+            snapshot.bypass = event.altKey;
+            snapshot.distance = undefined;
+            showTarget(snapshot, null);
           }
         }}
         onPointerUpCapture={end}

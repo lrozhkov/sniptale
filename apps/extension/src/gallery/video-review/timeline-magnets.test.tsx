@@ -248,3 +248,13 @@ it('does not traverse authored targets when the ruler or loop edge owns the gest
   expect(measure).toHaveBeenCalledOnce();
   expect(view.snap(4.96, [], 0.1).candidate).toBe(5);
 });
+
+it('ignores synthetic pointer notifications when no magnet gesture exists', () => {
+  const view = mountMagnetGesture();
+  const target = view.node('source');
+  const pending = vi.getTimerCount();
+  act(() => target.dispatchEvent(new MouseEvent('pointerup', { bubbles: true })));
+  expect(vi.getTimerCount()).toBe(pending);
+  act(() => target.dispatchEvent(new MouseEvent('pointermove', { bubbles: true })));
+  expect(view.snap(4.96, [], 0.1).candidate).toBeNull();
+});

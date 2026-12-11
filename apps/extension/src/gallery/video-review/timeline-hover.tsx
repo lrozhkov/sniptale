@@ -99,10 +99,16 @@ function hoverPresentation(
 
 function applyPlaneHoverPresentation(
   node: HTMLDivElement | null,
+  lane: HoverLane | null,
   presentation: ReturnType<typeof hoverPresentation>
 ) {
   if (!node) return;
-  if (node.style.cursor !== presentation.cursor) node.style.cursor = presentation.cursor;
+  // Cursor is inherited. Ruler gestures must not invalidate every track in the time plane.
+  const planeCursor = lane === 'ruler' ? 'default' : presentation.cursor;
+  if (node.style.cursor !== planeCursor) node.style.cursor = planeCursor;
+  const ruler = node.querySelector<HTMLElement>('[data-ui="gallery.videoReview.ruler"]');
+  const rulerCursor = lane === 'ruler' ? presentation.cursor : '';
+  if (ruler && ruler.style.cursor !== rulerCursor) ruler.style.cursor = rulerCursor;
   if (presentation.reason) {
     if (node.getAttribute('title') !== presentation.reason)
       node.setAttribute('title', presentation.reason);
@@ -128,9 +134,11 @@ export function useReviewTimelineHover(options: HoverOptions) {
   useLayoutEffect(() => {
     const plane = options.plane?.current ?? null;
     if (!plane) return;
+    const activeLane = source.read()?.lane ?? null;
     applyPlaneHoverPresentation(
       plane,
-      hoverPresentation(source.read()?.lane ?? null, options.busy, options.placementHints)
+      activeLane,
+      hoverPresentation(activeLane, options.busy, options.placementHints)
     );
   }, [source, options.plane, options.busy, options.placementHints]);
   const publish = useCallback(
@@ -143,6 +151,7 @@ export function useReviewTimelineHover(options: HoverOptions) {
         if (previousLane !== nextLane)
           applyPlaneHoverPresentation(
             config.plane.current,
+            nextLane,
             hoverPresentation(nextLane, config.busy, config.placementHints)
           );
         return;
