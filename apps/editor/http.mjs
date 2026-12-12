@@ -96,8 +96,12 @@ async function route(req, res, limit) {
   };
 }
 
-async function resources(req, res, path, session, audio, inputs) {
+async function resources(req, res, path, session, audio, inputs, images) {
   if (!session || req.headers['sec-fetch-site'] !== 'same-origin') return fail(res);
+  if (req.method === 'GET' && path.startsWith('/media/')) {
+    const data = images?.get(path.slice(7));
+    return data ? res.end(data) : fail(res);
+  }
   if (req.method === 'GET' && path.startsWith('/audio/')) {
     const data = audio.get(path.slice(7));
     return data ? res.end(data) : fail(res);
@@ -161,6 +165,7 @@ export async function serveBrowser({
   archives,
   projectId,
   audio,
+  images,
   dispatch,
   journal,
   opener = openLink,
@@ -214,13 +219,13 @@ export async function serveBrowser({
           return fail(res);
         return res.writeHead(204).end();
       }
-      if (/^\/(provider|audio|output|input)\//.test(url.pathname)) {
+      if (/^\/(provider|audio|media|output|input)\//.test(url.pathname)) {
         if (req.headers.origin && req.headers.origin !== origin) return fail(res);
         if (url.pathname.startsWith('/provider/'))
           res.once('finish', () =>
             journal?.record('ai', 'provider', res.statusCode >= 400 ? 'error' : 'info')
           );
-        await resources(req, res, url.pathname, sessions.authorized(req), clips, inputs);
+        await resources(req, res, url.pathname, sessions.authorized(req), clips, inputs, images);
       } else await assets(req, res, url);
     } catch {
       fail(res, 404);

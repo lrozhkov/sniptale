@@ -36,19 +36,33 @@ export async function runSequence(send, plan) {
     throw new Error('invalid-plan');
   const requests = plan.steps.map((step, i) => {
     if (
-      !['timeline.edit', 'tracks.switch', 'edit.batch', 'project.save', 'voice.generate'].includes(
-        step?.type
-      ) ||
+      ![
+        'timeline.edit',
+        'tracks.switch',
+        'edit.batch',
+        'project.save',
+        'media.import',
+        'voice.generate',
+      ].includes(step?.type) ||
       'review' in step ||
       'version' in step ||
       (step.type === 'voice.generate' ? !step.requestId : 'requestId' in step)
     )
       throw new Error('invalid-step:' + i);
-    return parseEditingRequest({
-      ...step,
-      version: plan.version,
-      requestId: step.requestId ?? randomUUID(),
-    });
+    try {
+      return parseEditingRequest({
+        ...step,
+        version: plan.version,
+        requestId: step.requestId ?? randomUUID(),
+      });
+    } catch (error) {
+      const hint = error.message.endsWith('font-size-fraction')
+        ? ' Use fontSize as a fraction of canvas height, e.g. 0.05.'
+        : '';
+      throw new Error('step:' + i + ':' + error.message + hint + ' No steps applied.', {
+        cause: error,
+      });
+    }
   });
   let version = plan.version;
   const results = [];
@@ -73,8 +87,25 @@ export async function runSequence(send, plan) {
   return { version, results };
 }
 
-export async function saveFrames(send, arg, out) {
-  const parts = arg?.split(',');
+export async function saveFrames(send, arg, out, { sheet, sample, from, to } = {}) {
+  const { version, resultDuration } = await send({ type: 'project.inspect' });
+  let parts = arg?.split(',');
+  if (sample !== undefined) {
+    const count = Number(sample);
+    const start = Number(from ?? 0);
+    const end = Number(to ?? resultDuration);
+    if (
+      arg !== undefined ||
+      !Number.isInteger(count) ||
+      count < 1 ||
+      count > 512 ||
+      !(start >= 0 && end > start && end <= resultDuration)
+    )
+      throw new Error('expected-sample-count-and-range');
+    parts = Array.from({ length: count }, (_, i) =>
+      String(start + (end - start) * ((i + 0.5) / count))
+    );
+  } else if (from !== undefined || to !== undefined) throw new Error('expected-sample-count');
   if (
     !out ||
     !parts?.length ||
@@ -82,14 +113,13 @@ export async function saveFrames(send, arg, out) {
     parts.some((v) => !v.trim() || !Number.isFinite(Number(v)) || Number(v) < 0)
   )
     throw new Error('expected-times-and-output');
-  const { version } = await send({ type: 'project.inspect' });
   await mkdir(out, { recursive: true });
   const folder = await mkdtemp(join(out, 'frames-'));
   const frames = [];
   async function render(times) {
     let response;
     try {
-      response = await send({ type: 'frames.render', version, times });
+      response = await send({ type: 'frames.render', version, times, sheet });
     } catch (error) {
       if (error.message !== 'frame-budget' || times.length === 1) throw error;
       const mid = Math.ceil(times.length / 2);

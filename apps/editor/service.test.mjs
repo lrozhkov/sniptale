@@ -549,6 +549,18 @@ test('checks every step first, chains versions and stops on a stale manual edit'
   };
   const save = { type: 'project.save' };
   await assert.rejects(runSequence(send, { version, steps: [save, { type: 'timeline.edit' }] }));
+  const title = {
+    type: 'title.create',
+    timeDomain: 'result',
+    start: 0,
+    end: 1,
+    text: 'A',
+    fontSize: 55,
+  };
+  await assert.rejects(
+    runSequence(send, { version, steps: [save, { type: 'edit.batch', operations: [title] }] }),
+    /step:1:operation:0:font-size-fraction.*No steps applied/
+  );
   assert.equal(seen.length, 0);
   await assert.rejects(runSequence(send, { version, steps: [save, save, save] }), /step:1:stale/);
   assert.deepEqual(seen, [version, next]);

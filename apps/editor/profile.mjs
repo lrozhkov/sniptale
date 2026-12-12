@@ -11,12 +11,12 @@ export function validateProfile(name, platform = process.platform) {
     throw new Error('invalid-profile');
 }
 
-export async function editorProfile(name) {
+export async function editorProfile(name, create = true) {
   validateProfile(name);
   const root = join(homedir(), '.sniptale-editor');
   const directory = join(root, name);
   for (const path of [root, directory]) {
-    await mkdir(path, { mode: 0o700, recursive: true });
+    if (create) await mkdir(path, { mode: 0o700, recursive: true });
     const info = await lstat(path);
     if (!info.isDirectory()) throw new Error('unsafe-profile');
     if (

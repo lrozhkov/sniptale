@@ -3,6 +3,8 @@ import { createRequire } from 'node:module';
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer, request } from 'node:http';
 import { createConnection } from 'node:net';
+import { basename, isAbsolute, extname } from 'node:path';
+import { open } from 'node:fs/promises';
 import { once } from 'node:events';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 
@@ -124,7 +126,44 @@ function reserveProfile(path) {
   }
 }
 
-export async function listen(socketPath, dispatch, present, link, journal, importVideo) {
+async function grantImage(images, path, temporary = false) {
+  if (typeof path !== 'string' || !isAbsolute(path) || !/\.(png|jpe?g|webp)$/i.test(path))
+    throw new Error('invalid-image');
+  const file = await open(path, 'r');
+  try {
+    const stat = await file.stat();
+    const name = temporary ? randomUUID() + extname(path) : basename(path);
+    const key = encodeURIComponent(name);
+    if (
+      !stat.isFile() ||
+      !stat.size ||
+      stat.size > 16 * 2 ** 20 ||
+      images.size >= 16 ||
+      images.has(key)
+    )
+      throw new Error('invalid-image-grant');
+    const data = Buffer.alloc(stat.size);
+    let offset = 0;
+    while (offset < data.length) {
+      const { bytesRead } = await file.read(data, offset, data.length - offset, offset);
+      if (!bytesRead) throw new Error('invalid-image');
+      offset += bytesRead;
+    }
+    if (images.has(key) || images.size >= 16) throw new Error('invalid-image-grant');
+    images.set(key, data);
+    return name;
+  } finally {
+    await file.close();
+  }
+}
+
+export async function loadImages(paths) {
+  const images = new Map();
+  for (const path of paths) await grantImage(images, path);
+  return images;
+}
+
+export async function listen(socketPath, dispatch, present, link, journal, importVideo, images) {
   const diagnostics = (input) =>
     dispatch({ [privateCommand]: { type: 'editor.diagnostics', input } });
   journal?.bind(diagnostics);
@@ -149,6 +188,19 @@ export async function listen(socketPath, dispatch, present, link, journal, impor
         const type = req.url === '/ai' ? 'ai.settings' : 'review.heartbeat';
         const value = await observe({ [privateCommand]: { type, input } }, req.url.slice(1));
         return res.end(JSON.stringify({ value }));
+      }
+      if (req.method === 'POST' && req.url === '/media' && images) {
+        const { target, path, version } = await body(req, 65536);
+        const file = await grantImage(images, path, true);
+        try {
+          const value = await observe(
+            { type: 'media.import', target, file, version, requestId: randomUUID() },
+            'cli'
+          );
+          return res.end(JSON.stringify({ value }));
+        } finally {
+          images.delete(encodeURIComponent(file));
+        }
       }
       if (req.method === 'POST' && req.url === '/import' && importVideo) {
         const input = await body(req, 65536);
@@ -225,6 +277,7 @@ export async function connect(socketPath) {
     heartbeat: call.heartbeat,
     signal: call.signal,
   });
+  call.media = (input) => post('/media', input);
   call.importVideo = (input) => post('/import', input);
   call.ai = (input) => post('/ai', input);
   call.url = () => post('/url');

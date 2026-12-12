@@ -24,7 +24,7 @@ import {
   editingProtocolVersion,
 } from '@sniptale/runtime-contracts/video/editing';
 import { loadAudio, openEditor } from './browser.mjs';
-import { connect, createDispatcher, listen, readConfiguration } from './service.mjs';
+import { connect, createDispatcher, listen, loadImages, readConfiguration } from './service.mjs';
 import { connectMcp } from './mcp.mjs';
 
 async function installSkill(agent = 'codex') {
@@ -109,7 +109,15 @@ async function serve(options, socket, values) {
   });
   let stop;
   try {
-    stop = await listen(socket, host.dispatch, host.present, host.link, journal, host.importVideo);
+    stop = await listen(
+      socket,
+      host.dispatch,
+      host.present,
+      host.link,
+      journal,
+      host.importVideo,
+      options.images
+    );
     await binding.remember();
     ready({ ready: true, url: host.url, profile: values.profile });
     if (!values['no-open'])
@@ -185,7 +193,15 @@ async function serveManaged(options, socket) {
     }
   }
   // Acquire the profile before opening Chromium and keep it through a window change.
-  const stop = await listen(socket, (raw) => requireReady()(raw), show, undefined, journal);
+  const stop = await listen(
+    socket,
+    (raw) => requireReady()(raw),
+    show,
+    undefined,
+    journal,
+    undefined,
+    options.images
+  );
   try {
     options = { ...options, audio: await loadAudio(options.audio) };
     await mount(options);
@@ -206,10 +222,16 @@ async function main() {
       help: { type: 'boolean', short: 'h' },
       agent: { type: 'string' },
       file: { type: 'string' },
+      sample: { type: 'string' },
+      from: { type: 'string' },
+      to: { type: 'string' },
+      sheet: { type: 'boolean' },
       out: { type: 'string' },
       level: { type: 'string' },
       source: { type: 'string' },
       limit: { type: 'string' },
+      version: { type: 'string' },
+      media: { type: 'string', multiple: true, default: [] },
       audio: { type: 'string', multiple: true, default: [] },
       profile: { type: 'string', default: 'default' },
       background: { type: 'boolean' },
@@ -225,6 +247,10 @@ async function main() {
     console.log(
       'sniptale-editor serve --background [VIDEO_OR_ZIP]    Start separately and return the server PID.\n' +
         'sniptale-editor serve [VIDEO_OR_ZIP | --project ID] [--no-open] [--port PORT] [--audio FILE ...]\n' +
+        'sniptale-editor frames --sample 16 [--from SEC --to SEC] --sheet --out DIR    Sample equal intervals.\n' +
+        'sniptale-editor frames 0,1.5,3 --sheet --out DIR    Save contact sheets with timestamps.\n' +
+        'sniptale-editor media background|watermark --file IMAGE --version VERSION    PNG/JPEG/WebP.\n' +
+        'sniptale-editor serve --media IMAGE    Grant an image to media.import.\n' +
         'sniptale-editor serve --restore BACKUP.zip [--restore OTHER.zip] [--project ID]\n' +
         'sniptale-editor serve --managed | --headless    Use show to open managed Chromium.\n' +
         'sniptale-editor url    Print a private pairing link. Do not share it.\n' +
@@ -270,7 +296,7 @@ async function main() {
   }
   if (action === 'tracks') {
     const request = trackReadRequest(arg, extra);
-    const { socket } = await editorProfile(values.profile);
+    const { socket } = await editorProfile(values.profile, false);
     return console.log(JSON.stringify(await (await connect(socket))(request)));
   }
   if (extra.length) throw new Error('invalid-input');
@@ -279,8 +305,16 @@ async function main() {
   const out = values.out && resolve(values.out);
   const input = arg && (action === 'serve' || action === 'import') ? resolve(arg) : undefined;
   const archives = values.restore.map((path) => resolve(path));
+  // The Unix socket fallback can change cwd. Resolve all user paths before that.
+  const media = values.media.map((path) => resolve(path));
   const audio = values.audio.map((path) => resolve(path));
-  const { directory, socket } = await editorProfile(values.profile);
+  const profile = await editorProfile(values.profile, action === 'serve').catch((error) => {
+    if (action === 'doctor' && error.code === 'ENOENT') return null;
+    throw error;
+  });
+  if (!profile)
+    return console.log(JSON.stringify({ server: false, browser: false, session: null }));
+  const { directory, socket } = profile;
 
   if (action === 'inspect' || action === 'list') {
     if (arg) throw new Error('invalid-input');
@@ -328,11 +362,23 @@ async function main() {
         requestId: randomUUID(),
       });
       console.log(JSON.stringify(status));
+      if (status.waitOnly) {
+        console.error('Use review.next with waitMs up to 30000. Check logs --source delivery.');
+        client.close();
+      }
     } catch (error) {
       client.close();
       throw error;
     }
     return;
+  }
+  if (action === 'media') {
+    if (!file || !['background', 'watermark'].includes(arg) || !values.version)
+      throw new Error('expected-target-file-version');
+    const send = await connect(socket);
+    return console.log(
+      JSON.stringify(await send.media({ target: arg, path: file, version: values.version }))
+    );
   }
   if (action === 'import' && input) {
     if (!/\.(webm|mp4|mov|zip)$/i.test(input)) throw new Error('invalid-input');
@@ -342,7 +388,7 @@ async function main() {
     return console.log(JSON.stringify(await send.importVideo({ path: input, version })));
   }
   if (action === 'frames')
-    return console.log(JSON.stringify(await saveFrames(await connect(socket), arg, out)));
+    return console.log(JSON.stringify(await saveFrames(await connect(socket), arg, out, values)));
   if (action === 'sequence' || action === 'call' || action === 'mcp') {
     const send = await connect(socket);
     if (action !== 'mcp') {
@@ -355,7 +401,8 @@ async function main() {
   }
   if (action !== 'serve' || (arg && values.project) || (arg && !/\.(webm|mp4|mov|zip)$/i.test(arg)))
     throw new Error('invalid-input');
-  const options = { directory, audio, input, projectId: values.project, archives };
+  const images = await loadImages(media);
+  const options = { directory, images, audio, input, projectId: values.project, archives };
   if (archives.some((file) => !/\.zip$/i.test(file)) || (input && archives.length))
     throw new Error('invalid-input');
   if (!values.headless && !values.managed) return serve(options, socket, values);

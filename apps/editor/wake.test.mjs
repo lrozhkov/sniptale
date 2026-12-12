@@ -333,3 +333,41 @@ test('an unclaimed queue receipt becomes uncertain without sending a second mess
   assert.equal(sent, 2);
   loop.stop();
 });
+
+test('Desktop keeps polling available on permission denial', async () => {
+  const env = {
+    SNIPTALE_CODEX_QUEUE: '1',
+    CODEX_THREAD_ID: '018b9d23-1024-7da5-a100-112233445566',
+    SNIPTALE_CODEX_BIN: process.execPath,
+  };
+  const help = 'Usage: codex queue --thread <THREAD> --message <TEXT>';
+  const denied =
+    'WARNING: proceeding, even though we could not create PATH aliases: access denied (os error 5)';
+  const blocked = wakeAdapter('codex', env, null, async () => ({ stdout: help, stderr: denied }));
+  assert.equal(await blocked.attach(), 'wait');
+  let error = Object.assign(new Error('private'), { code: 'EACCES' });
+  const adapter = wakeAdapter('codex', env, null, async (_file, args) => {
+    if (args.includes('--help')) return { stdout: help };
+    throw error;
+  });
+  const reports = [];
+  let mode;
+  const loop = deliveryLoop(
+    adapter,
+    async (delivery) => {
+      mode = delivery;
+      return { signal: 1, retry: 0 };
+    },
+    (code) => reports.push(code)
+  );
+  await loop.tick();
+  await loop.tick();
+  assert.equal(mode, 'wait');
+  assert.deepEqual(reports, ['queue-denied']);
+  loop.stop();
+  error = new Error('timeout');
+  const lost = wakeAdapter('codex', env, null, async () => {
+    throw error;
+  });
+  await assert.rejects(lost.wake(), /timeout/);
+});

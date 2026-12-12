@@ -58,7 +58,12 @@ const titleStyle = {
     .string()
     .regex(/^#[0-9a-f]{6}$/i)
     .optional(),
-  fontSize: z.number().positive().optional(),
+  fontSize: z
+    .number()
+    .min(0.005)
+    .max(0.5)
+    .optional()
+    .describe('Fraction of canvas height. Use 0.05 for 54 px at 1080p.'),
 };
 const cue = { ...interval, text };
 const focus = { ...interval, ...transform, keyframes: keyframes.optional() };
@@ -477,6 +482,20 @@ export const editingTools = [
     receipt.extend({ ids: z.array(id) })
   ),
   tool(
+    'media.import',
+    'Import an authorized PNG, JPEG or WebP into the saved project. ' +
+      'Use the basename granted by serve --media. Returns the attached project asset ID.',
+    {
+      ...write,
+      target: z.enum(['background', 'watermark']),
+      file: z
+        .string()
+        .max(255)
+        .regex(/^[^/\\:\p{Cc}]+\.(png|jpe?g|webp)$/iu),
+    },
+    receipt.extend({ assetId: id })
+  ),
+  tool(
     'voice.attach',
     'Attach permitted files to cues in one saved change. Offset is in seconds from the cue. ' +
       'Volume is linear, 1 is unchanged. Mute applies only during takes. ' +
@@ -566,13 +585,23 @@ export const editingTools = [
   ),
   tool(
     'frames.render',
-    'Render up to eight result times in seconds without moving playback.',
-    { version, times: z.array(z.number().nonnegative()).min(1).max(8) },
+    'Render up to eight result times in seconds. Use sheet for one labeled contact sheet in time order.',
+    {
+      version,
+      sheet: z.boolean().optional(),
+      times: z.array(z.number().nonnegative()).min(1).max(8),
+    },
     z.strictObject({
       version,
       fps: z.number(),
       frames: z.array(
-        z.strictObject({ time: z.number(), width: z.number(), height: z.number(), png: z.string() })
+        z.strictObject({
+          time: z.number(),
+          width: z.number(),
+          height: z.number(),
+          png: z.string(),
+          times: z.array(z.number()).optional(),
+        })
       ),
     })
   ),
@@ -615,6 +644,8 @@ export function parseEditingRequest(raw: unknown): EditingRequest {
     const parsed = definition?.request.safeParse(raw);
     if (parsed?.success) return parsed.data;
     const path = parsed?.error.issues[0]?.path;
+    if (path?.[0] === 'operations' && typeof path[1] === 'number' && path[2] === 'fontSize')
+      throw new Error('operation:' + path[1] + ':font-size-fraction');
     if (path?.[0] === 'operations' && typeof path[1] === 'number')
       throw new Error('operation:' + path[1] + ':invalid-request');
   }
@@ -624,7 +655,14 @@ export function parseEditingRequest(raw: unknown): EditingRequest {
 const diagnosticSource = z.enum(['server', 'editor', 'agent', 'delivery', 'tasks', 'mcp', 'ai']);
 const diagnosticLevel = z.enum(['info', 'warn', 'error']);
 const delivery = z.enum(['wait', 'automatic', 'offline', 'denied', 'unknown', 'expired']);
-export const editorSignal = z.enum(['accepted', 'uncertain', 'refused', 'unavailable']);
+export const editorSignal = z.enum([
+  'accepted',
+  'uncertain',
+  'refused',
+  'unavailable',
+  'queue-denied',
+  'queue-unavailable',
+]);
 export const editorLogEntry = z.strictObject({
   time: z.iso.datetime(),
   source: diagnosticSource,

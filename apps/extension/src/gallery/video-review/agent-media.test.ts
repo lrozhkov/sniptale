@@ -249,3 +249,29 @@ it('projects visual intervals through cut, speed and freeze', async () => {
     await editor.close();
   }
 });
+
+it('rejects stale image preparation', async () => {
+  const editor = mount();
+  const download = Promise.withResolvers<Response>();
+  const fetcher = vi.fn(() => download.promise);
+  vi.stubGlobal('fetch', fetcher);
+  const write = vi.spyOn(editor.session, 'commitDurable');
+  const { version } = await editor.agent.execute({ type: 'project.inspect' });
+  const request = {
+    type: 'media.import',
+    version,
+    requestId: crypto.randomUUID(),
+    target: 'background',
+    file: 'photo.png',
+  };
+  const pending = editor.agent.execute(request);
+  expect(fetcher).toHaveBeenCalledOnce();
+  editor.agent.close();
+  download.resolve(new Response('data'));
+  await expect(pending).rejects.toThrow('closed');
+  expect(write).not.toHaveBeenCalled();
+  const reopened = mount();
+  await expect(reopened.agent.execute(request)).rejects.toThrow('stale');
+  await reopened.close();
+  await editor.close();
+});

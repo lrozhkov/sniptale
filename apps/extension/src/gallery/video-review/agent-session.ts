@@ -7,7 +7,12 @@ import { projectReviewVoiceover } from '../../features/video/review/voiceover-ed
 import { buildReviewAudioTimeMap, buildReviewTimeMap } from '../../features/video/review/timeline';
 import { projectReviewFocus } from '../../features/video/review/focus-edits';
 import { projectReviewVisualAnchor } from '../../features/video/review/visual-anchor';
-import { readSpeechProfile, createVoiceAttachment, planTimelineEdit } from './agent-media';
+import {
+  attachAgentImage,
+  readSpeechProfile,
+  createVoiceAttachment,
+  planTimelineEdit,
+} from './agent-media';
 import { createAgentOutput, type OutputContext } from './agent-output';
 import {
   parseEditingRequest,
@@ -201,6 +206,7 @@ export function createGalleryAgentSession(
           ['overlay', 'animation'].includes(request.edit.kind)) ||
         (request.type === 'edit.batch' &&
           request.operations.some((op) => op.type === 'track.patch')) ||
+        request.type === 'media.import' ||
         request.type === 'voice.attach' ||
         request.type === 'voice.generate' ||
         request.type === 'history.undo' ||
@@ -238,7 +244,7 @@ export function createGalleryAgentSession(
     if (preparing || !idle() || pending) throw new Error('busy');
     if (request.type === 'frames.render') {
       if (!output) throw new Error('unavailable');
-      const images = await output.frames(request.times);
+      const images = await output.frames(request.times, request.sheet);
       if (current().document !== document || !idle()) throw new Error('stale');
       return { version: currentVersion, ...images };
     }
@@ -279,6 +285,22 @@ export function createGalleryAgentSession(
     const ui = workspace.advanced.ui;
     if (!retry && (ui.mode !== 'advanced' || ui.modeSelectionPending))
       throw new Error('advanced-required');
+    if (request.type === 'media.import') {
+      if (dirty || error) throw new Error('save-required');
+      if (voice.pendingId()) throw new Error('publication-pending');
+      preparing = true;
+      try {
+        const assetId = await attachAgentImage(session, request, lifetime.signal, () => {
+          review.guard(undefined);
+          current();
+          if (currentVersion !== request.version || !idle()) throw new Error('stale');
+        });
+        const after = current();
+        return { version: currentVersion, dirty: after.dirty, assetId };
+      } finally {
+        preparing = false;
+      }
+    }
     if (
       request.type === 'voice.attach' ||
       request.type === 'voice.generate' ||

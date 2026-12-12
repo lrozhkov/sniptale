@@ -11,26 +11,17 @@ For creative edits, run `sniptale-editor guide style` before you plan the timeli
 
 ## Connect to Gallery
 
-Run the installed CLI directly. On Windows, use `sniptale-editor.cmd`. Do not read package internals or change the home directory. A profile stores projects under `~/.sniptale-editor`. Use the work directory for plans and frame checks.
+Use the installed CLI directly. On Windows, use `sniptale-editor.cmd`. Complete the edit and verification through the CLI. Use JSON plans instead of custom automation. Never inspect package internals, change the home directory, or require the user to operate the UI.
 
-1. Run `sniptale-editor doctor --profile NAME`. Use the same profile for each session command. The default profile is `default`.
-2. For a new session, choose one start command below. For an existing session, check `list` and `inspect`.
-3. Check `doctor` after startup. A startup response can precede the browser connection. Use `show` for a disconnected system browser.
-4. Check `active` and the project name. Ask the user if the name identifies multiple projects.
-5. Check `inspect` before each series of changes. Stop if the user changes projects.
+1. Run `sniptale-editor doctor`. Omit `--profile` unless the user named an existing profile.
+2. If the server is offline, run `sniptale-editor serve --background` once. If only the browser is offline, run `sniptale-editor show`.
+3. Wait for `doctor` to report both connections. Check `list`. If Gallery has no active project, use `import VIDEO` for a new edit.
+4. Check `inspect` and the project ID. Stop writes if the user switches projects. Use the same session for narration and export.
+5. Check `voice.profile` before planning narration. Use the approved provider in this Gallery. Never copy credentials between browsers.
 
-| Goal | Command |
-| --- | --- |
-| New project without a window | `sniptale-editor serve --background --headless VIDEO --profile NAME` |
-| Existing project without a window | `sniptale-editor serve --background --headless --project ID --profile NAME` |
-| Show the saved result | `sniptale-editor show --profile NAME` |
-| Open the system browser with its own settings | `sniptale-editor serve --background --profile NAME` |
+The system browser and CLI share one project. Use `show` to present the result. Use isolated Chromium only on explicit request. It has separate storage. Keep all commands in the same OS account and execution environment.
 
-Managed Chromium uses no user port. A new window changes the document version. Check `voice.profile` in the intended profile before planning narration.
-
-If a launcher waits after `ready`, check `doctor` from another terminal. If the next call returns `closed`, check the OS account and profile. Some sandboxes isolate processes or stop them after each command. Request permission for a persistent session through the host. Do not retry the import or inspect private connection files. Use the same account and execution environment for subsequent calls.
-
-Never stop processes by port. Check the OS and profile first. Do not restart a live session to add audio without permission.
+If a call returns `closed`, check `doctor`, `logs`, and `list`. Recover the saved project by ID. Inspect the last applied step before continuing. A disconnected session does not indicate a damaged video. Do not transcode the source or repeat the import. Report a persistent access failure with the affected command. Never stop processes by port.
 
 ## Use the installed commands
 
@@ -39,8 +30,8 @@ Use `sniptale-editor` from `@sniptale/editor`. A trusted local installation also
 Start `mcp` after the service starts. For MCP, call the tool by name without the `type` field. For the CLI, send one JSON object with `type`. Bash accepts single quotes around JSON.
 
 ```bash
-sniptale-editor call --profile demo '{"type":"project.list"}'
-sniptale-editor call --profile demo '{"type":"project.inspect"}'
+sniptale-editor call '{"type":"project.list"}'
+sniptale-editor call '{"type":"project.inspect"}'
 ```
 
 In PowerShell, use UTF-8 files or standard input. Inline arguments can lose JSON quotes.
@@ -82,6 +73,8 @@ Use a fresh `version` and a unique `requestId` for each write. Generate UUIDs wi
 
 ## Edit the timeline
 
+Use `frames --sample 16 --sheet --out overview` for a quick survey. Open the labeled sheets. For long recordings, sample each relevant section with `--from 1200 --to 1800`. Use exact times for detailed checks. Work in sections and save after each section. Recheck result times after every cut.
+
 Start with a static wide shot. Never use consecutive zooms to simulate a crop, outline, or highlight. Check camera coverage across the entire timeline before you apply the batch. Follow the limits in the editing guide.
 
 1. Save sample frames with `frames 0.5,2,4.2 --out shots`. Open the PNG files. Check the actual times in the response.
@@ -113,6 +106,19 @@ One `edit.batch` can contain up to 512 operations in one history step. Use `text
   ]
 }
 ```
+
+Title `fontSize` is a fraction of canvas height from 0.005 to 0.5. For 54 pixels at 1080p, use 0.05. Caption sizes use 0.015 to 0.15.
+
+## Import a background or logo
+
+Save first. Use an approved PNG, JPEG, or WebP file up to 16 MiB. Use the latest version for each command.
+
+```bash
+sniptale-editor media background --file backdrop.png --version VERSION
+sniptale-editor media watermark --file logo.png --version NEXT_VERSION
+```
+
+Each command attaches the file and returns its `assetId`. Inspect the track before you adjust the layout. For MCP, grant each file at startup with `serve --media FILE`. Call `media.import` with `target`, the basename in `file`, a version, and a UUID. Use `background` or `watermark` as the target. An inspector task cannot grant file access.
 
 See the editing guide for `background.style`, `watermark.style`, title placement, and camera keyframes.
 
@@ -182,9 +188,9 @@ Gallery uses `gallery-speech` and `gallery-transcription`. The separate video ed
 ## Add narration
 
 1. Save the cues. Check `voice.profile` and `ai list`. If the profile is empty, check the Gallery speech selection.
-2. Get permission for the text transfer and cost for this provider and model.
+2. Check authorization for text transfer and cost. Reuse existing permission for the approved provider, model, and scope.
 3. Use `voice.generate` for one cue. Supply `textId`, `version`, a unique UUID, and the exact `profile.selection` as `selection`.
-4. Check the first take before further requests. Check the actual audio across cuts and holds.
+4. Check the first take before further requests. Check the audio across cuts and holds. Use a sequence for the remaining approved takes. Keep each UUID in the plan.
 5. For local audio, use `voice.attach` with up to 128 takes. Use the authorized basename in `file`. Measure offsets from the cue start in seconds.
 6. Inspect `voiceover` for each `textId`. Check positive duration and volume, visible slices, and `muted: false`. Check for gaps and overlaps.
 
@@ -204,7 +210,7 @@ Use `review.list` without a connection to read earlier tasks and completed conve
 
 Connect only when the user requests this exact chat. Check the profile, project, permissions, and current schemas. Never infer the chat from recent activity. Use trusted configuration for the destination and start options. Explain the delivery conditions before you connect. Keep one connection process active.
 
-- For Codex Desktop, check `CODEX_THREAD_ID`, the shared Codex profile, and support for `codex queue`. Set `SNIPTALE_CODEX_BIN` to the absolute path of the trusted executable. Use an EXE file on Windows. Run `sniptale-editor attach-codex VERSION --profile NAME` in the server OS with the current document version. Keep the first JSON response as the result of `review.attach`. Keep the process active after your reply.
+- For Codex Desktop, check `CODEX_THREAD_ID`, the shared Codex profile, and support for `codex queue`. Set `SNIPTALE_CODEX_BIN` to the absolute path of the trusted executable. Use an EXE file on Windows. Run `sniptale-editor attach-codex VERSION` in the server OS with the current document version. Keep the first JSON response as the result of `review.attach`. Keep the process active for automatic delivery. If `waitOnly` is true, use `review.next` with `waitMs: 30000` during active monitoring. A blocked Desktop queue cannot wake an idle thread. Check `logs --source delivery` for the reason.
 - For a persistent MCP process with exactly one thread, use `SNIPTALE_CODEX_QUEUE=1`. Never use this setting across chats. Delivery requires Desktop to keep the thread in memory. A signal can arrive after disconnection. Check only the original connection. Never use `--resume`, start a second thread session, or edit the Codex database.
 - For a WebSocket App Server, set `SNIPTALE_CODEX_PORT`. Use a user-approved `SNIPTALE_CODEX_THREAD_ID` or the client's `CODEX_THREAD_ID`. Do not enable both Codex transports.
 - Claude Code requires authentication, permission for Channels, and `SNIPTALE_CLAUDE_CHANNEL=1` for this MCP server. Follow the [Channels instructions](https://code.claude.com/docs/en/channels-reference) for custom channels. Get user and organization approval.

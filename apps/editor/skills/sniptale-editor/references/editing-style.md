@@ -11,6 +11,18 @@ Follow the user's creative direction. Treat the numbers below as defaults for a 
 5. If an effect is unavailable, keep the wide shot. Report the missing operation. Never substitute repeated zooms.
 6. If browser controls must remain hidden, check a static crop before camera work. If necessary, request a source with that crop. A zoom can expose the controls at both ends. Never promise redaction with a zoom.
 
+## Keep the demonstration moving
+
+Plan the visible actions first. Preserve the approach, click, response, and enough time to read the result. A script time is a target for meaning. It does not require a separate still picture for each line.
+
+- Use the overview sheets to find changes. Inspect the moving action between two similar frames before cutting that interval.
+- Prefer useful movement at normal speed. Trim waiting time and repeated navigation. Use a modest speed change before a long freeze.
+- A freeze can help the viewer read a result. For a live demonstration, reconsider any hold over two seconds. Rework the timing if holds occupy more than a fifth of the video. Keep deliberate stills when the brief requires them.
+- Give each moment one visual emphasis. Let the pointer or a visible state change guide the eye first. Add a short outline only if viewers can miss the target. Remove it when the action finishes.
+- Measure time with any emphasis, including zoom, border, dimming, magnification, and large labels. Count overlapping intervals once. Keep most of the demonstration clear. If the same device repeats at each step, remove it from routine actions.
+- Check the overview again after editing. Compare adjacent shots. Watch for repeated entries, static runs, and boxes that dominate the interface. Check the first and last frame of each emphasis at full size.
+- Read titles and captions together. Remove repeated words. Keep them clear of the active control and each other. Let narration continue across a cut when the idea continues.
+
 ## Check the whole camera plan
 
 Measure the union of the proposed zoom intervals in result seconds. Divide by `resultDuration`. Count adjacent zooms, including pairs that meet exactly at a cut. Include existing camera moves. Check the plan before a write and the actual `resultSlices` after the write.
@@ -25,6 +37,12 @@ For a new screen demonstration, use these defaults unless the user specifies ano
 - Avoid a repeated camera move at each scene boundary. A change of subject alone needs no zoom.
 
 For example, a spreadsheet tutorial lasts 30 seconds. Only one formula is hard to read. Show it closer from 8 to 11 seconds. This covers 10% of the video. A new focus for each cell would repeat the entry and exit. A successful `dryRun` only shows that the editor accepts the operations.
+
+## Compose the frame
+
+Choose one consistent treatment. Use a full frame for small controls. For a framed screen, try padding of 4 to 7 percent of the short side. Convert the value to pixels. Check text size on a reduced frame before keeping the border. A narrow, low-contrast strip can look accidental.
+
+Sample a color from the interface. Use a quieter shade for the background. Keep strong contrast at the window edge. A detailed photograph can compete with the controls. Try a soft gradient or a blurred background instead. Keep corner radii and shadows consistent. Check the outer margins at the largest zoom.
 
 ## Choose a timeline operation
 

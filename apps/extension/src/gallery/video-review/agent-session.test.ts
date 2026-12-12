@@ -639,3 +639,19 @@ it('looks up GL transition controls and refuses an unknown selection', async () 
     agent.close();
   }
 });
+
+it('rejects title pixels at the schema boundary with the field and units', async () => {
+  const agent = open();
+  const { version } = await agent.execute({ type: 'project.inspect' });
+  await expect(
+    agent.execute({
+      type: 'edit.batch',
+      requestId: crypto.randomUUID(),
+      version,
+      operations: [
+        { type: 'title.create', timeDomain: 'result', start: 0, end: 1, text: 'A', fontSize: 55 },
+      ],
+    })
+  ).rejects.toThrow('operation:0:font-size-fraction');
+  agent.close();
+});

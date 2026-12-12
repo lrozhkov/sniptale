@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, readFile, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -11,7 +11,7 @@ import { createRequire } from 'node:module';
 const cwd = await mkdtemp(join(tmpdir(), 'sniptale-editor-'));
 const env = {
   ...process.env,
-  HOME: cwd,
+  HOME: join(cwd, 'home'.repeat(22)),
   CODEX_HOME: join(cwd, 'codex'),
   PLAYWRIGHT_BROWSERS_PATH: resolve(process.env.PLAYWRIGHT_BROWSERS_PATH ?? '.playwright-browsers'),
 };
@@ -52,6 +52,10 @@ try {
   const port = String(42000 + (process.pid % 12000));
   const launchArgs = ['serve', '--background', '--no-open', '--port', port];
   const launch = () => background(...launchArgs);
+  assert.equal(background('doctor').server, false);
+  await assert.rejects(readdir(join(env.HOME, '.sniptale-editor', 'background')), {
+    code: 'ENOENT',
+  });
   const started = launch();
   assert.equal(started.ready, true);
   assert.ok(Number.isSafeInteger(started.pid) && started.pid > 1);
@@ -121,7 +125,9 @@ try {
   }
   const take = join(cwd, 'take.wav');
   run('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'anullsrc', '-t', '0.1', take]);
-  await start(video, '--audio', take);
+  const picture = join(cwd, 'test image.png');
+  run('ffmpeg', ['-loglevel', 'error', '-i', video, '-frames:v', '1', picture]);
+  await start(video, '--audio', take, '--media', picture);
   await rm(take);
   const tools = await client.listTools();
   assert.deepEqual(tools.tools, JSON.parse(run(bin, ['tools'])).tools);
@@ -133,6 +139,23 @@ try {
   const initial = await call('project.inspect');
   const cli = (...args) => JSON.parse(execFileSync(bin, args, { cwd, env, encoding: 'utf8' }));
   assert.equal(cli('inspect').version, initial.version);
+  const overview = cli(
+    'frames',
+    '--sample',
+    '9',
+    '--from',
+    '1',
+    '--to',
+    '4',
+    '--sheet',
+    '--out',
+    cwd
+  );
+  assert.equal(overview.frames.length, 2);
+  const times = overview.frames.flatMap((frame) => frame.times);
+  assert.equal(times.length, 9);
+  assert.ok(times[0] >= 1 && times.at(-1) < 4);
+  assert.throws(() => offline('frames', '--sample', '513', '--out', cwd), /expected-sample-count/);
   assert.equal(cli('tracks', 'audio.original').value.volume, 1);
   assert.deepEqual(cli('tracks', 'focus').value, cli('tracks', 'zoom.regions').value);
   const names = cli('tracks', 'transitions').value;
@@ -293,7 +316,9 @@ try {
   await navigate();
   assert.equal((await call('project.list')).active, null);
   await stop();
-  await start();
+  // A long POSIX socket path changes the CLI working directory to the profile.
+  await writeFile(join(env.HOME, '.sniptale-editor', 'default', 'test image.png'), 'wrong file');
+  await start('--media', 'test image.png');
   const library = await call('project.list');
   assert.equal(library.active, null);
   assert.equal(library.projects.length, 2);
@@ -301,6 +326,30 @@ try {
   assert.equal((await call('project.inspect')).text.length, 0);
   await navigate(initial.projectId);
   assert.equal((await call('project.inspect')).titles[0].color, '#abcdef');
+  const imageRequest = {
+    version: (await call('project.inspect')).version,
+    requestId: crypto.randomUUID(),
+    target: 'background',
+    file: 'test image.png',
+  };
+  assert.ok(
+    (
+      await client.callTool({
+        name: 'media.import',
+        arguments: { ...imageRequest, file: '../test image.png' },
+      })
+    ).isError
+  );
+  const animated = join(cwd, 'animated.png');
+  run('ffmpeg', ['-loglevel', 'error', '-i', video, '-frames:v', '2', '-f', 'apng', animated]);
+  assert.throws(
+    () => offline('media', 'watermark', '--version', imageRequest.version, '--file', animated),
+    /static-logo:animated/
+  );
+  assert.equal((await call('project.inspect')).version, imageRequest.version);
+  const attached = await call('media.import', imageRequest);
+  assert.deepEqual(await call('media.import', imageRequest), attached);
+  assert.equal((await call('project.inspect')).background.assetId, attached.assetId);
   await stop();
   await start(video, '--no-open', '--port', String(42001 + (process.pid % 12000)));
   assert.throws(
@@ -333,6 +382,17 @@ try {
       else await new Promise((resolve) => setTimeout(resolve, 100));
     } while (!info && Date.now() < deadline);
     assert.ok(info?.projectId);
+    await page.evaluate(async () => {
+      const audio = new globalThis.AudioContext();
+      try {
+        await audio.audioWorklet.addModule('/audio-effects/worklet.mjs');
+      } finally {
+        await audio.close();
+      }
+    });
+    const asset = cli('media', 'watermark', '--version', info.version, '--file', picture);
+    info = await call('project.inspect');
+    assert.equal(info.watermark.image.assetId, asset.assetId);
     await call('text.create', { ...args, version: info.version, requestId: crypto.randomUUID() });
     const visible = await page.evaluate(() =>
       globalThis.sniptaleGalleryCommand({ type: 'project.inspect' })
@@ -354,6 +414,7 @@ try {
     assert.equal(transferred.projectId, info.projectId);
     assert.notEqual(transferred.version, visible.version);
     assert.equal(transferred.text[0].text, args.text);
+    assert.equal(transferred.watermark.image.assetId, asset.assetId);
     await next.reload();
     await next.waitForFunction(() => !!globalThis.sniptaleLibraryCommand);
     const list = await next.evaluate(() =>

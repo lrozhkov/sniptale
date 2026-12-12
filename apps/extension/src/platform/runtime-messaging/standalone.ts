@@ -108,7 +108,7 @@ export async function fetchEditorResource(
     return unavailable();
   const signal = init?.signal ? AbortSignal.any([lifetime, init.signal]) : lifetime;
   const url = new URL(input instanceof Request ? input.url : input, location.origin);
-  if (url.origin !== location.origin || !/^\/(audio|output|provider)\//.test(url.pathname))
+  if (url.origin !== location.origin || !/^\/(audio|media|output|provider)\//.test(url.pathname))
     return unavailable();
   const headers = new Headers(init?.headers);
   headers.set('x-sniptale-session', token);

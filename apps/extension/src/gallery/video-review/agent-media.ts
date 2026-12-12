@@ -1,3 +1,10 @@
+import { importReviewBackgroundImage } from '../../workflows/video-review/background-image';
+import { createReviewWatermarkImageAttachment } from '../../workflows/video-review/watermark-image';
+import { prepareStaticLogo } from '../../workflows/background-images/static-logo';
+import { probeStoredBackgroundRaster } from '../../workflows/background-images/intake';
+import { updateQuickEditBackground } from '../../features/video/review/advanced/background';
+import { createQuickEditWatermark } from '../../features/video/project/scene/watermark';
+import { translate } from '../../platform/i18n';
 import { requestAIScenarioModelSelection } from '../../workflows/ai-settings/query';
 import {
   generateReviewTextVoice,
@@ -239,4 +246,92 @@ export function createVoiceAttachment() {
       pending = undefined;
     },
   };
+}
+
+export async function attachAgentImage(
+  session: OutputContext['resource']['session'],
+  request: Extract<EditingRequest, { type: 'media.import' }>,
+  signal: AbortSignal,
+  assertCurrent: () => void
+) {
+  const {
+    document: { advancedContent: before },
+    snapshot: { workspace },
+  } = session.getSnapshot();
+  const response = await fetchEditorResource('/media/' + encodeURIComponent(request.file), {
+    signal,
+  });
+  if (!response.ok) throw new Error('image-unavailable');
+  assertCurrent();
+  const type = /\.png$/i.test(request.file)
+    ? 'image/png'
+    : /\.webp$/i.test(request.file)
+      ? 'image/webp'
+      : 'image/jpeg';
+  const file = new File([await response.blob()], request.file, { type });
+  await probeStoredBackgroundRaster(file, signal).catch(() => {
+    throw new Error('invalid-image');
+  });
+  assertCurrent();
+  let attached: string | undefined;
+  async function commit(assetId: string, after: typeof before) {
+    assertCurrent();
+    await session.commitDurable(
+      { id: crypto.randomUUID(), at: Date.now(), target: 'advancedContent', before, after },
+      assertCurrent
+    );
+    attached = assetId;
+  }
+  try {
+    if (request.target === 'background') {
+      await importReviewBackgroundImage({
+        file,
+        signal,
+        attach: (assetId) =>
+          commit(assetId, {
+            ...before,
+            background: updateQuickEditBackground(before.background, {
+              enabled: true,
+              type: 'image',
+              assetId,
+            }),
+          }),
+      });
+    } else {
+      const logo = await prepareStaticLogo(file, signal);
+      assertCurrent();
+      const bitmap = await createImageBitmap(logo);
+      const { width, height } = bitmap;
+      bitmap.close();
+      const initial =
+        before.watermark ??
+        createQuickEditWatermark(translate('gallery.videoReview.watermarkSeed'));
+      await createReviewWatermarkImageAttachment({
+        file: logo,
+        signal,
+        aggregateId: workspace.aggregateId,
+        assertCurrentTarget: assertCurrent,
+        attach: (assetId) =>
+          commit(assetId, {
+            ...before,
+            watermark: {
+              ...initial,
+              mode: 'image',
+              image: {
+                assetId,
+                width,
+                height,
+                size: initial.image?.size ?? 0.2,
+                opacity: initial.image?.opacity ?? 1,
+              },
+            },
+          }),
+      }).run();
+    }
+  } catch (error) {
+    if (attached) throw new Error('unknown-result', { cause: error });
+    throw error;
+  }
+  if (!attached) throw new Error('unknown-result');
+  return attached;
 }

@@ -146,6 +146,15 @@ vi.mock('../../workflows/video-review/text-take-batch', () => ({
   applyReviewTextTakeBatch: async () => undefined,
 }));
 
+vi.mock('../../workflows/background-images/intake', async (original) => ({
+  ...(await original<typeof import('../../workflows/background-images/intake')>()),
+  probeStoredBackgroundRaster: async () => ({ width: 64, height: 64 }),
+}));
+vi.mock('../../workflows/video-review/background-image', () => ({
+  importReviewBackgroundImage: async ({ attach }: { attach(id: string): Promise<void> }) =>
+    attach('project-asset:' + crypto.randomUUID()),
+}));
+
 it('checks each review command response against its published schema', async () => {
   const { session, stored, replaceStored } = createTextTakeBatchFixture();
   const initial = stored();
@@ -199,6 +208,7 @@ it('checks each review command response against its published schema', async () 
 
     await call('voice.generate', { textId: 'text-0', selection });
     await call('voice.attach', { takes: [{ textId: 'text-0', file: 'a.wav' }] });
+    await call('media.import', { target: 'background', file: 'example.png' });
     await call('tracks.switch', { enabled: { music: false, zoom: true } });
     await call('text.create', { ...interval, text: 'Script' });
     await call('focus.create', { ...interval, centerX: 0.5, centerY: 0.5, scale: 2 });

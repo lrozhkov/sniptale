@@ -142,6 +142,7 @@ function desktopQueue(env, execute = promisify(execFile)) {
     throw new Error('invalid-codex-binary');
   const controller = new AbortController();
   let checked = false;
+  let blocked = false;
   async function queue(args) {
     controller.signal.throwIfAborted();
     const result = await execute(file, ['queue', ...args], {
@@ -153,6 +154,11 @@ function desktopQueue(env, execute = promisify(execFile)) {
       timeout: 15000,
       maxBuffer: 65536,
     });
+    if (
+      args.includes('--help') &&
+      /could not create PATH aliases:.*\(os error (?:5|13)\)/i.test(result.stderr ?? '')
+    )
+      blocked = true;
     return result.stdout.trim();
   }
   return {
@@ -166,10 +172,21 @@ function desktopQueue(env, execute = promisify(execFile)) {
           throw new Error('wake-unavailable');
         checked = true;
       }
-      return 'idle';
+      return blocked ? 'wait' : 'idle';
     },
     async wake() {
-      const result = await queue(['--thread', thread, '--message', prompt]);
+      if (blocked) throw new Error('queue-denied');
+      const result = await queue(['--thread', thread, '--message', prompt]).catch((error) => {
+        if (['EACCES', 'EPERM', 'ENOENT'].includes(error.code))
+          throw new Error('queue-denied', { cause: error });
+        if (
+          /does not support thread\/queue\/add|cannot queue through an embedded|failed to find Codex home/i.test(
+            error.stderr ?? ''
+          )
+        )
+          throw new Error('queue-unavailable', { cause: error });
+        throw error;
+      });
       return /^Queued message [^\s]+ for thread /.test(result) &&
         result.endsWith(' for thread ' + thread + '.')
         ? 'accepted'
@@ -224,7 +241,7 @@ export function deliveryLoop(adapter, read, report = () => {}) {
         failures = 0;
         retry = head.retry;
       }
-      if (!adapter || failures >= 5) return;
+      if (!adapter || mode === 'wait' || failures >= 5) return;
       const status = await adapter.attach();
       if (stopped) return;
       // A pause or a pending save can temporarily hide the same queued head.
@@ -256,7 +273,10 @@ export function deliveryLoop(adapter, read, report = () => {}) {
       failures = 0;
     } catch (error) {
       if (error.message === 'review-closed' || error.message === 'closed') return stop();
-      if (error.message === 'wake-refused') {
+      if (error.message === 'queue-denied' || error.message === 'queue-unavailable') {
+        report(error.message);
+        mode = 'wait';
+      } else if (error.message === 'wake-refused') {
         report('refused');
         mode = 'denied';
         failures = 5;
@@ -321,10 +341,14 @@ export function bindReviewClient(call, env, channel, input) {
     }
     if (request.type !== 'review.attach') return call(request);
     if (binding?.requestId === request.requestId) return call(request);
-    const adapter = wakeAdapter(request.client, env, channel);
+    let adapter = wakeAdapter(request.client, env, channel);
     let status;
     try {
-      if (adapter) await adapter.attach();
+      if (adapter && (await adapter.attach()) === 'wait') {
+        adapter.detach();
+        adapter = undefined;
+        report('queue-denied');
+      }
       if (closed) throw new Error('closed');
       status = await call(request);
       if (closed) throw new Error('closed');

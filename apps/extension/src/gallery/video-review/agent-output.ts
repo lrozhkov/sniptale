@@ -19,7 +19,8 @@ export type OutputContext = {
 async function renderFrames(
   { resource, exporter }: OutputContext,
   times: number[],
-  signal: AbortSignal
+  signal: AbortSignal,
+  sheet: boolean
 ) {
   const { index, renderSettings } = exporter;
   if (!index || exporter.checkingCodecs) throw new Error('indexing');
@@ -29,13 +30,26 @@ async function renderFrames(
       input.advanced,
       renderSettings
     );
-    if (times.length * width * height > 10000000) throw new Error('frame-budget');
+    if (!sheet && times.length * width * height > 10000000) throw new Error('frame-budget');
     const ticks = times.map((time) => Math.floor(time * fps + 1e-9));
     const unique = [...new Set(ticks)].sort((a, b) => a - b);
     const frames = new Map<number, { time: number; width: number; height: number; png: string }>();
     const canvas = document.createElement('canvas');
     const context = canvas.getContext('2d');
     if (!context) throw new Error('canvas-unavailable');
+    const columns = Math.min(2, unique.length);
+    const scale = Math.min(560 / width, 420 / height);
+    const w = Math.max(1, Math.round(width * scale));
+    const h = Math.max(1, Math.round(height * scale));
+    const samples = new Map<number, number>();
+    if (sheet) {
+      canvas.width = columns * w;
+      canvas.height = Math.ceil(unique.length / columns) * (h + 26);
+      context.fillStyle = '#15171a';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.fillStyle = 'white';
+      context.font = '16px monospace';
+    }
     await writeReviewFrames({
       ...input,
       writer: {
@@ -53,6 +67,17 @@ async function renderFrames(
           signal.throwIfAborted();
           const frame = sample.toVideoFrame();
           try {
+            if (sheet) {
+              const tick = Math.round(sample.timestamp * fps);
+              const index = unique.indexOf(tick);
+              if (index < 0) return;
+              const x = (index % columns) * w;
+              const y = Math.floor(index / columns) * (h + 26);
+              context.drawImage(frame, x, y, w, h);
+              context.fillText(sample.timestamp.toFixed(2) + ' s', x + 8, y + h + 19);
+              samples.set(tick, sample.timestamp);
+              return;
+            }
             canvas.width = frame.displayWidth;
             canvas.height = frame.displayHeight;
             context.drawImage(frame, 0, 0);
@@ -70,6 +95,19 @@ async function renderFrames(
         },
       },
     });
+    if (sheet) {
+      const times = unique.map((tick) => {
+        const time = samples.get(tick);
+        if (time === undefined) throw new Error('invalid-range');
+        return time;
+      });
+      const png = canvas.toDataURL('image/png').split(',')[1];
+      if (!png) throw new Error('frame-unavailable');
+      return {
+        fps,
+        frames: [{ time: times[0]!, width: canvas.width, height: canvas.height, png, times }],
+      };
+    }
     return {
       fps,
       frames: ticks.map((tick) => {
@@ -185,11 +223,11 @@ export function createAgentOutput(context: () => OutputContext) {
   return {
     busy: () => Boolean(controller),
     close: () => controller?.abort(),
-    async frames(times: number[]) {
+    async frames(times: number[], sheet = false) {
       const owner = new AbortController();
       controller = owner;
       try {
-        return await renderFrames(context(), times, owner.signal);
+        return await renderFrames(context(), times, owner.signal, sheet);
       } finally {
         controller = undefined;
       }
