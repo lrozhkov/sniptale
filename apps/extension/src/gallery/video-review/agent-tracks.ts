@@ -1,0 +1,117 @@
+import { getEffectBundle, listEffectBundles } from '../../composition/persistence/effect-bundles';
+import { readVerifiedCatalogDocument } from '../../features/video/project/effect-instance/catalog-reader';
+import {
+  createGlTransitionSelection,
+  glTransitionControls,
+  GL_TRANSITIONS,
+} from '../../features/video/project/transition/gl-catalog';
+import { applyReviewAnnotationCatalogDocument } from '../../workflows/video-review/annotation-acquisition';
+import { reviewTrackEnabled } from '../../features/video/review/advanced/track-controls';
+import { readTrackValue } from '../../features/video/review/track-editing';
+import {
+  editorTrackSwitches,
+  type EditingRequest,
+} from '@sniptale/runtime-contracts/video/editing';
+import type { LoadedReview } from './use-session';
+
+type Read = Extract<EditingRequest, { type: 'tracks.read' }>;
+type Session = LoadedReview['session'];
+
+async function catalogValue(catalog: NonNullable<Read['catalog']>) {
+  if (catalog.kind === 'transitions') {
+    if (!catalog.name) return GL_TRANSITIONS.map((t) => t.name);
+    const entry = GL_TRANSITIONS.find((t) => t.name === catalog.name);
+    if (!entry) throw new Error('missing-transition');
+    return {
+      selection: createGlTransitionSelection(entry.name),
+      controls: glTransitionControls(entry).controls,
+    };
+  }
+  if (catalog.kind === 'animation') {
+    const item = await getEffectBundle(catalog.packId);
+    if (!item?.enabled) throw new Error('missing-animation');
+    const { document, catalogDocument } = await readVerifiedCatalogDocument(
+      item,
+      catalog.documentId
+    );
+    return {
+      controls: document.controls,
+      presets: catalogDocument.presetPreferences,
+      sha256: catalogDocument.sha256,
+    };
+  }
+  const items = await listEffectBundles();
+  return items.flatMap((item) =>
+    item.status === 'ready' && item.enabled
+      ? item.entry.documents
+          .filter((d) => d.enabled !== false)
+          .map((d) => ({
+            packId: item.packId,
+            documentId: d.id,
+            sha256: d.sha256,
+            label: item.label,
+          }))
+      : []
+  );
+}
+
+export async function inspectTracks(state: ReturnType<Session['getSnapshot']>, request: Read) {
+  const {
+    document,
+    snapshot: { workspace },
+  } = state;
+  const ui = workspace.advanced.ui;
+  const enabled = Object.fromEntries(
+    editorTrackSwitches.map((track) => [
+      track,
+      track === 'audio' ? ui.tracks.audio : reviewTrackEnabled(ui, track),
+    ])
+  );
+  const data = request.catalog
+    ? await catalogValue(request.catalog)
+    : {
+        ...document.advancedContent,
+        annotations: document.annotations,
+        canvasComments: document.canvasComments,
+        edits: document.edits,
+      };
+  const value = readTrackValue(data, request.path ?? []);
+  return {
+    projectId: workspace.aggregateId,
+    enabled,
+    value: JSON.parse(JSON.stringify(value ?? null)) as unknown,
+  };
+}
+
+export async function insertAnimation(
+  session: Session,
+  edit: Extract<Extract<EditingRequest, { type: 'timeline.edit' }>['edit'], { kind: 'animation' }>,
+  signal: AbortSignal,
+  assertCurrentTarget: () => void
+) {
+  const catalog = await getEffectBundle(edit.packId);
+  const selected = catalog?.documents.find((d) => d.id === edit.documentId);
+  if (!catalog || !selected || selected.sha256 !== edit.sha256)
+    throw new Error('missing-animation');
+  const {
+    document: project,
+    snapshot: { workspace },
+  } = session.getSnapshot();
+  const source = workspace.source;
+  const plane =
+    edit.attachment === 'viewport' ? (project.advancedContent.canvas ?? source) : source;
+  return applyReviewAnnotationCatalogDocument({
+    session,
+    catalog,
+    documentId: edit.documentId,
+    signal,
+    assertCurrentTarget,
+    start: edit.start,
+    end: edit.end,
+    plane,
+    locale: document.documentElement.lang || 'en',
+    ...(edit.attachment ? { attachment: edit.attachment } : {}),
+    ...(edit.presetId ? { presetId: edit.presetId } : {}),
+    ...(edit.timeDomain === 'result' ? { timeDomain: 'result' } : {}),
+  });
+}

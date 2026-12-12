@@ -83,9 +83,14 @@ export function createDiagnostics() {
       if (via === 'ai') record('ai', 'configuration', level, elapsed);
       else if (
         known &&
-        (!['review.read', 'review.next', 'review.list', 'project.list', 'project.inspect'].includes(
-          name
-        ) ||
+        (![
+          'review.read',
+          'review.next',
+          'review.list',
+          'project.list',
+          'project.inspect',
+          'tracks.read',
+        ].includes(name) ||
           level === 'error')
       ) {
         const source =

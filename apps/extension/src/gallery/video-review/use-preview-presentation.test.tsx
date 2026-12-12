@@ -251,7 +251,11 @@ it('uses one playing-quality scene generation across visual preparation and runn
 });
 
 it('preserves Current mode and allocates no manual renderer for an FPS readout', async () => {
-  props.preferences = { ...DEFAULT_QUICK_PREVIEW_PREFERENCES, showFrameRate: true };
+  props.preferences = {
+    ...DEFAULT_QUICK_PREVIEW_PREFERENCES,
+    frameRate: 'current',
+    showFrameRate: true,
+  };
   await render();
   expect(result.active).toBe(false);
   expect(result.status.renderer).toEqual({ backend: 'legacy', fallback: 'unavailable' });
@@ -268,7 +272,11 @@ it('preserves Current mode and allocates no manual renderer for an FPS readout',
 it.each(['zoom', 'key', 'click', 'fade'] as const)(
   'composes Current-mode %s animation at the existing legacy frame cadence without React time samples',
   async (effect) => {
-    props.preferences = { ...DEFAULT_QUICK_PREVIEW_PREFERENCES, renderer: 'legacy' };
+    props.preferences = {
+      ...DEFAULT_QUICK_PREVIEW_PREFERENCES,
+      frameRate: 'current',
+      renderer: 'legacy',
+    };
     props.sourceFrameRate = 60;
     props.playing = true;
     if (effect === 'zoom')
@@ -313,7 +321,7 @@ it.each(['zoom', 'key', 'click', 'fade'] as const)(
 );
 
 it('uses the manual owner at source cadence and releases disabled annotations', async () => {
-  props.preferences = { ...DEFAULT_QUICK_PREVIEW_PREFERENCES };
+  props.preferences = { ...DEFAULT_QUICK_PREVIEW_PREFERENCES, frameRate: 'current' };
   props.sourceFrameRate = 24;
   props.scene.annotationEffects = {
     lane: {
@@ -671,7 +679,11 @@ it('disposes expensive presentation when hidden and forwards comment drafts only
 
 it('updates native FPS output without rendering the presentation owner', async () => {
   showReadout = true;
-  props.preferences = { ...DEFAULT_QUICK_PREVIEW_PREFERENCES, showFrameRate: true };
+  props.preferences = {
+    ...DEFAULT_QUICK_PREVIEW_PREFERENCES,
+    frameRate: 'current',
+    showFrameRate: true,
+  };
   props.playing = true;
   const statistics = vi.fn();
   props.onStatistics = statistics;
@@ -798,7 +810,11 @@ it('keeps new camera frames out of React while the ready status stays the same',
 });
 
 it('reports native video cadence separately without a compositor when only the readout is enabled', async () => {
-  props.preferences = { ...DEFAULT_QUICK_PREVIEW_PREFERENCES, showFrameRate: true };
+  props.preferences = {
+    ...DEFAULT_QUICK_PREVIEW_PREFERENCES,
+    frameRate: 'current',
+    showFrameRate: true,
+  };
   const callbacks: VideoFrameRequestCallback[] = [];
   props.video.current!.requestVideoFrameCallback = vi.fn((callback) => {
     callbacks.push(callback);
@@ -836,7 +852,11 @@ it('reports native video cadence separately without a compositor when only the r
 it.each(['external', 'comment', 'webcam'] as const)(
   'retains detailed-only paused ownership during %s interaction and refines the same timestamp afterward',
   async (gesture) => {
-    props.preferences = { ...DEFAULT_QUICK_PREVIEW_PREFERENCES, pausedQuality: 'detailed' };
+    props.preferences = {
+      ...DEFAULT_QUICK_PREVIEW_PREFERENCES,
+      frameRate: 'current',
+      pausedQuality: 'detailed',
+    };
     props.css = { width: 100, height: 50 };
     await render();
     await step(0);
@@ -1023,7 +1043,7 @@ it('requires explicit retry after context loss and ignores loss after disposal',
 it.each(['dissolve', 'fade-black', 'gl'] as const)(
   'keeps the composed owner for %s projects at Current quality outside the seam',
   async (type) => {
-    props.preferences = { ...DEFAULT_QUICK_PREVIEW_PREFERENCES };
+    props.preferences = { ...DEFAULT_QUICK_PREVIEW_PREFERENCES, frameRate: 'current' };
     props.cut = {
       file: new File(['source'], 'source.webm'),
       duration: 10,
@@ -1524,7 +1544,11 @@ it('uses manual preview for separable cursor overrides and native preview for in
   };
   const baseInput: ReviewPreviewPresentationInput = {
     ...props,
-    preferences: { ...DEFAULT_QUICK_PREVIEW_PREFERENCES, pausedQuality: 'same' },
+    preferences: {
+      ...DEFAULT_QUICK_PREVIEW_PREFERENCES,
+      frameRate: 'current',
+      pausedQuality: 'same',
+    },
     scene: { ...props.scene, zoomRegions: [], keys: [], clicks: [], comments: [] },
   };
 

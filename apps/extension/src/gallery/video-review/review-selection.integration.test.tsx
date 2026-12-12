@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import * as previewStorage from '../../composition/persistence/quick-preview-preferences/storage';
 import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { expect, it, vi } from 'vitest';
@@ -217,6 +218,14 @@ async function dragRange(
 it.each(['ordinary playback', 'a freeze boundary'] as const)(
   'advances the real Gallery playhead across %s without rendering the editor, inspector or lanes per tick',
   async (scenario) => {
+    // This fixture drives native video ticks, including the source clock during a freeze.
+    const storage = previewStorage.createQuickPreviewPreferencesStorage({
+      get: async () => ({
+        [previewStorage.QUICK_PREVIEW_PREFERENCES_STORAGE_KEY]: { frameRate: 'current' },
+      }),
+      set: async () => undefined,
+    });
+    vi.spyOn(previewStorage, 'createQuickPreviewPreferencesStorage').mockReturnValueOnce(storage);
     const withFreeze = scenario === 'a freeze boundary';
     const fixture = createEditorFixture(
       integration,

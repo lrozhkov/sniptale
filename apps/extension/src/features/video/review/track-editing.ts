@@ -1,0 +1,145 @@
+import { isPlainRecord } from '@sniptale/runtime-contracts/validation/primitives';
+import type { EditingOperation, EditingRequest } from '@sniptale/runtime-contracts/video/editing';
+import { loadQuickEditAdvancedContentState } from './advanced/validation';
+import type { QuickEditAdvancedContent } from './advanced/types';
+import { equalAdvancedContentValue } from './document';
+import type { ReviewDocument } from './types';
+import { parseReviewOperation } from './validation';
+
+type Changes = Extract<EditingOperation, { type: 'track.patch' }>['changes'];
+type Path = Changes[number]['path'];
+
+function field(key: string | number) {
+  if (typeof key !== 'string' || ['__proto__', 'prototype', 'constructor'].includes(key))
+    throw new Error('invalid-path');
+  return key;
+}
+
+function position(list: unknown[], key: string | number) {
+  if (typeof key === 'number' && key >= 0 && key < list.length) return key;
+  if (typeof key === 'string' && key.startsWith('@')) {
+    const index = list.findIndex((v) => isPlainRecord(v) && v['id'] === key.slice(1));
+    if (index >= 0) return index;
+  }
+  throw new Error('missing-item');
+}
+
+export function readTrackValue(root: unknown, path: Path): unknown {
+  let item = root;
+  for (const key of path) {
+    if (Array.isArray(item)) item = item[position(item, key)];
+    else if (isPlainRecord(item) && Object.hasOwn(item, field(key))) item = item[field(key)];
+    else throw new Error('missing-field');
+  }
+  return item;
+}
+
+function changeValue(root: unknown, { path, action, value }: Changes[number]) {
+  if ((action === 'remove') !== (value === undefined)) throw new Error('invalid-value');
+  const parent = readTrackValue(root, path.slice(0, -1));
+  const key = path.at(-1)!;
+  if (action === 'merge') {
+    const target = readTrackValue(parent, [key]);
+    if (!isPlainRecord(target) || !isPlainRecord(value)) throw new Error('object-required');
+    for (const [name, next] of Object.entries(value)) target[field(name)] = next;
+  } else if (action === 'insert') {
+    if (Array.isArray(parent) && typeof key === 'number' && key <= parent.length)
+      parent.splice(key, 0, value);
+    else {
+      const list = readTrackValue(parent, [key]);
+      if (!Array.isArray(list)) throw new Error('list-required');
+      list.push(value);
+    }
+  } else if (Array.isArray(parent)) {
+    const index = position(parent, key);
+    if (action === 'remove') parent.splice(index, 1);
+    else parent[index] = value;
+  } else if (isPlainRecord(parent)) {
+    const name = field(key);
+    if (action === 'remove') {
+      if (!Object.hasOwn(parent, name)) throw new Error('missing-field');
+      delete parent[name];
+    } else parent[name] = value;
+  } else throw new Error('invalid-path');
+}
+
+function patch(root: unknown, changes: Changes) {
+  const result: unknown = structuredClone(root);
+  for (const change of structuredClone(changes)) changeValue(result, change);
+  return result;
+}
+
+// A property edit cannot grant access to new media or an effect from another project.
+function references(value: unknown, ids = new Set<string>()) {
+  if (Array.isArray(value)) for (const item of value) references(item, ids);
+  else if (isPlainRecord(value))
+    for (const [key, item] of Object.entries(value)) {
+      if (key === 'assetId' && typeof item === 'string') ids.add(item);
+      else references(item, ids);
+    }
+  return ids;
+}
+
+function resourceIds(content: QuickEditAdvancedContent) {
+  const { audio, background, sourceStyles, webcam, watermark, presentation } = content;
+  return references([audio, background, sourceStyles, webcam, watermark, presentation]);
+}
+
+export function patchTrackContent(content: QuickEditAdvancedContent, changes: Changes) {
+  const candidate = patch(content, changes);
+  if (isPlainRecord(candidate) && isPlainRecord(candidate['annotationEffects'])) {
+    const lane = candidate['annotationEffects'];
+    if (Array.isArray(lane['textClips']) && !lane['textClips'].length) delete lane['textClips'];
+  }
+  const after = loadQuickEditAdvancedContentState(candidate);
+  if (
+    !after ||
+    after.schemaVersion !== content.schemaVersion ||
+    !equalAdvancedContentValue(candidate, after)
+  )
+    throw new Error('invalid-track');
+  const allowed = resourceIds(content);
+  for (const ref of resourceIds(after)) if (!allowed.has(ref)) throw new Error('asset-required');
+  const snapshots = new Set(content.annotationEffects?.instances.map((item) => item.snapshotId));
+  if (after.annotationEffects?.instances.some((item) => !snapshots.has(item.snapshotId)))
+    throw new Error('asset-required');
+  return after;
+}
+
+type Edit = Extract<EditingRequest, { type: 'timeline.edit' }>['edit'];
+
+export function planExistingEdit(
+  document: ReviewDocument,
+  duration: number,
+  edit: Extract<Edit, { kind: 'delete' | 'update' | 'overlay' }>
+) {
+  const target = edit.kind === 'overlay' ? edit.lane : 'edit';
+  const items = target === 'canvasComment' ? document.canvasComments : document.edits;
+  const before = items.find((item) => item.id === edit.id) ?? null;
+  if (edit.id && !before) throw new Error('missing-item');
+  const id = before?.id ?? crypto.randomUUID();
+  const after =
+    edit.kind === 'overlay'
+      ? edit.value && { ...edit.value, id }
+      : edit.kind === 'delete'
+        ? null
+        : patch(before, edit.changes);
+  const operation = parseReviewOperation(
+    { id: crypto.randomUUID(), at: Date.now(), target, before, after },
+    duration
+  );
+  if (!operation || !('after' in operation) || !equalAdvancedContentValue(operation.after, after))
+    throw new Error('invalid-item');
+  if (operation.target === 'edit' && operation.after) {
+    const next = operation.after;
+    const previous = operation.before;
+    if (!previous || next.kind !== previous.kind) throw new Error('invalid-kind');
+    if (
+      next.kind === 'freeze' &&
+      previous.kind === 'freeze' &&
+      (next.frameTime !== previous.frameTime || next.frameDuration !== previous.frameDuration)
+    )
+      throw new Error('invalid-frame');
+  }
+  return { id, operation };
+}

@@ -24,7 +24,7 @@ For a new screen demonstration, use these defaults unless the user specifies ano
 - Do not use focus to fill a pause. Hold a finished state only for the time the viewer needs.
 - Avoid a repeated camera move at each scene boundary. A change of subject alone needs no zoom.
 
-For example, a 47-second demonstration includes seven scenes. Only the toolbar needs a closer view. Keep six scenes wide. Use one focus from 22 to 26 seconds. This covers about 9% of the video. Eight adjacent focuses at 1.2× would repeat the entry and exit across the entire video. A successful `dryRun` only shows that the editor accepts the operations.
+For example, a spreadsheet tutorial lasts 30 seconds. Only one formula is hard to read. Show it closer from 8 to 11 seconds. This covers 10% of the video. A new focus for each cell would repeat the entry and exit. A successful `dryRun` only shows that the editor accepts the operations.
 
 ## Choose a timeline operation
 
@@ -49,7 +49,7 @@ Check `resultDuration` and `resultSlices` after each timeline change. Use `resul
 | Zoom with text or a watermark | Overlays can hide the target. Check both the widest and closest views. |
 | Zoom during a hold | A slow move can direct attention. Leave time to read the final state. |
 
-Use `focus.create` and `focus.update` for regular zooms. New programmatic zooms do not follow the cursor. For `zoom-required`, check the effect type in the inspector. Preserve unfamiliar effects.
+Use `highlight.create` for a border or spotlight. Use `track.patch` on `canvas.crop` for fixed framing. Use `focus.create` and `focus.update` for regular zooms. New programmatic zooms do not follow the cursor. For `zoom-required`, check the effect type in the inspector. Preserve unfamiliar effects.
 
 ## Move once between related targets
 

@@ -971,7 +971,11 @@ it('records native presented frames with FPS off and removes the callback on Sto
     diagnostics,
     playing: true,
     sourceFrameRate: 30,
-    preferences: { ...DEFAULT_QUICK_PREVIEW_PREFERENCES, showFrameRate: false },
+    preferences: {
+      ...DEFAULT_QUICK_PREVIEW_PREFERENCES,
+      frameRate: 'current',
+      showFrameRate: false,
+    },
   };
   await render();
   expect(result.active).toBe(false);

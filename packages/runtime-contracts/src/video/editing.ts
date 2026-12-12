@@ -110,7 +110,51 @@ const watermark = z.strictObject({
   margin: z.number().min(0).max(0.25).optional(),
   layout: z.enum(['single', 'tiled']).optional(),
 });
+export const editorTrackSwitches = [
+  'zoom',
+  'actions',
+  'keyboard',
+  'mouse',
+  'cursorMotion',
+  'text',
+  'annotationEffects',
+  'webcam',
+  'originalAudio',
+  'audio',
+  'voiceover',
+  'music',
+] as const;
+const trackPath = z
+  .array(z.union([id, z.number().int().nonnegative()]))
+  .max(32)
+  .describe(
+    'Field names, array indices or @ID selectors. Use the actual track names from tracks.read.'
+  );
+const trackValues = z.record(z.string(), z.json());
+const change = z.strictObject({
+  path: trackPath.min(1),
+  action: z
+    .enum(['set', 'merge', 'insert', 'remove'])
+    .describe('Merge updates fields. Insert appends to an array or inserts before an index.'),
+  value: z.json().optional(),
+});
+const trackChanges = z.array(change).min(1).max(256);
 const operation = z.discriminatedUnion('type', [
+  z
+    .strictObject({ type: z.literal('track.patch'), changes: trackChanges })
+    .describe(
+      'Apply ordered changes to track settings and clips. Use tracks.read first. No new asset references.'
+    ),
+  z
+    .strictObject({
+      type: z.literal('highlight.create'),
+      ...interval,
+      kind: z.enum(['border', 'dim', 'blur', 'magnify']),
+      area: titleBox,
+      properties: trackValues.optional(),
+    })
+    .describe('Highlight a normalized rectangle without moving the camera.'),
+
   background,
   watermark,
   z.strictObject({ type: z.literal('text.create'), ...cue }),
@@ -170,6 +214,7 @@ const project = receipt.extend({
     z.strictObject({
       id: z.string(),
       resultSlices,
+      family: z.enum(['3d', 'border', 'spotlight', 'lens', 'zoom']),
       transform: z.object(transform),
       keyframes: keyframes.optional(),
     })
@@ -370,6 +415,32 @@ export const editingTools = [
     project
   ),
   tool(
+    'tracks.read',
+    'Read track data and switches. Omit path for all fields or select a path like ["zoom","regions"].',
+    {
+      path: trackPath.optional(),
+      catalog: z
+        .discriminatedUnion('kind', [
+          z.strictObject({ kind: z.literal('transitions'), name: id.optional() }),
+          z.strictObject({ kind: z.literal('animations') }),
+          z.strictObject({ kind: z.literal('animation'), packId: id, documentId: id }),
+        ])
+        .optional(),
+    },
+    z.strictObject({
+      version,
+      projectId: id,
+      enabled: z.record(z.string(), z.boolean()),
+      value: z.json(),
+    })
+  ),
+  tool(
+    'tracks.switch',
+    'Change track switches together. Use the current tracks.read version. Source video always stays on.',
+    { ...write, enabled: z.partialRecord(z.enum(editorTrackSwitches), z.boolean()) },
+    receipt
+  ),
+  tool(
     'project.save',
     'Flush edits and return the persisted revision.',
     write,
@@ -434,14 +505,44 @@ export const editingTools = [
   ),
   tool(
     'timeline.edit',
-    'Apply one edit on the source timeline in seconds. A cut may include a dissolve. ' +
+    'Apply one edit on the source timeline in seconds. Set a cut transition or author a standalone transition. ' +
       'Read project.inspect after timeline changes.',
     {
       ...write,
+      dryRun: z.boolean().optional(),
       edit: z.discriminatedUnion('kind', [
+        z.strictObject({
+          kind: z.literal('animation'),
+          ...interval,
+          packId: id,
+          documentId: id,
+          sha256: id,
+          presetId: id.optional(),
+          attachment: z.enum(['content', 'viewport']).optional(),
+        }),
+        z.strictObject({
+          kind: z.literal('transition'),
+          ...bounds,
+          split: z.number().optional(),
+          effect: trackValues,
+          freezeStart: z
+            .strictObject({ freezeId: id, offset: z.number().nonnegative() })
+            .optional(),
+          displaySourceStart: z.number().optional(),
+        }),
+        z.strictObject({ kind: z.literal('update'), id, changes: trackChanges }),
+        z.strictObject({ kind: z.literal('delete'), id }),
+        z.strictObject({
+          kind: z.literal('overlay'),
+          lane: z.literal('canvasComment'),
+          id: id.optional(),
+          value: trackValues.nullable(),
+        }),
+
         z.strictObject({
           kind: z.literal('cut'),
           ...bounds,
+          transition: trackValues.optional(),
           dissolve: z
             .strictObject({ before: z.number().positive(), after: z.number().positive() })
             .optional(),
@@ -454,6 +555,8 @@ export const editingTools = [
         }),
         z.strictObject({
           kind: z.literal('freeze'),
+          shiftAudio: z.boolean().optional(),
+          shiftCamera: z.boolean().optional(),
           at: z.number().nonnegative(),
           duration: z.number().positive().max(600),
         }),

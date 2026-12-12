@@ -1,3 +1,6 @@
+import { quickEditFocusType } from '../../features/video/review/advanced/focus-layout';
+import { inspectTracks, insertAnimation } from './agent-tracks';
+import { planExistingEdit } from '../../features/video/review/track-editing';
 import { createReviewAgent } from './review-agent';
 import { projectReviewTextFragment } from '../../features/video/review/text-projection';
 import { projectReviewVoiceover } from '../../features/video/review/voiceover-edits';
@@ -8,6 +11,7 @@ import { readSpeechProfile, createVoiceAttachment, planTimelineEdit } from './ag
 import { createAgentOutput, type OutputContext } from './agent-output';
 import {
   parseEditingRequest,
+  editorTrackSwitches,
   type EditingRequest,
 } from '@sniptale/runtime-contracts/video/editing';
 import { planReviewInsertion, planReviewBatch } from '../../features/video/review/editing-commands';
@@ -69,6 +73,7 @@ function inspectProject(state: ReturnType<ReviewSession['getSnapshot']>, version
       })) ?? [],
     focus: before.zoom.regions.map((region) => ({
       id: region.id,
+      family: quickEditFocusType(region),
       resultSlices: projectReviewFocus([region], segments).map(bounds),
       transform: { ...region.transform },
       ...(region.keys?.[0]?.family === 'zoom'
@@ -129,11 +134,17 @@ export function createGalleryAgentSession(
   let preparing = false;
   let open = true;
   let previous = session.getSnapshot().document;
+  let switches = session.getSnapshot().snapshot.workspace.advanced.ui.tracks;
   let currentVersion: string = crypto.randomUUID();
   const current = () => {
     if (!open) throw new Error('closed');
     const snapshot = session.getSnapshot();
-    if (snapshot.document !== previous) {
+    const tracks = snapshot.snapshot.workspace.advanced.ui.tracks;
+    if (
+      snapshot.document !== previous ||
+      (switches !== tracks && JSON.stringify(switches) !== JSON.stringify(tracks))
+    ) {
+      switches = tracks;
       previous = snapshot.document;
       currentVersion = crypto.randomUUID();
     }
@@ -167,6 +178,13 @@ export function createGalleryAgentSession(
         current();
         return currentVersion;
       });
+    if (request.type === 'tracks.read') {
+      const version = currentVersion;
+      const result = await inspectTracks(current(), request);
+      current();
+      if (version !== currentVersion) throw new Error('stale');
+      return { version, ...result };
+    }
     if (request.type === 'voice.profile')
       return { version: currentVersion, ...(await readSpeechProfile()) };
     if (request.type === 'project.inspect') return inspectProject(current(), currentVersion);
@@ -178,7 +196,12 @@ export function createGalleryAgentSession(
     if (request.type !== 'frames.render') review.guard(assignment);
     if (
       assignment &&
-      (request.type === 'voice.attach' ||
+      (request.type === 'tracks.switch' ||
+        (request.type === 'timeline.edit' &&
+          ['overlay', 'animation'].includes(request.edit.kind)) ||
+        (request.type === 'edit.batch' &&
+          request.operations.some((op) => op.type === 'track.patch')) ||
+        request.type === 'voice.attach' ||
         request.type === 'voice.generate' ||
         request.type === 'history.undo' ||
         request.type === 'history.redo' ||
@@ -239,6 +262,20 @@ export function createGalleryAgentSession(
       const after = current();
       return { version: currentVersion, dirty: after.dirty };
     }
+    if (request.type === 'tracks.switch') {
+      const changes = editorTrackSwitches.flatMap((track) => {
+        const enabled = request.enabled[track];
+        return enabled === undefined ? [] : [[track, enabled] as const];
+      });
+      if (!changes.length) throw new Error('empty-patch');
+      await session.setTrackControls(changes, () => {
+        review.guard(undefined);
+        current();
+        return request.version === currentVersion && idle();
+      });
+      const after = current();
+      return { version: currentVersion, dirty: after.dirty };
+    }
     const ui = workspace.advanced.ui;
     if (!retry && (ui.mode !== 'advanced' || ui.modeSelectionPending))
       throw new Error('advanced-required');
@@ -260,15 +297,35 @@ export function createGalleryAgentSession(
           const after = current();
           return { version: currentVersion, dirty: after.dirty, ids };
         }
-        const edit = await planTimelineEdit(context(), request.edit, lifetime.signal);
+        const input = request.edit;
+        if (input.kind === 'animation') {
+          if (request.dryRun) throw new Error('animation-preview-unsupported');
+          const id = await insertAnimation(session, input, lifetime.signal, () => {
+            review.guard(undefined);
+            current();
+            if (currentVersion !== request.version || !idle()) throw new Error('stale');
+          });
+          const after = current();
+          return { version: currentVersion, dirty: after.dirty, id };
+        }
+        if (input.kind === 'update' || input.kind === 'delete' || input.kind === 'overlay') {
+          const { operation, id } = planExistingEdit(document, workspace.source.duration, input);
+          await apply(operation, request.dryRun);
+          const after = current();
+          return { version: currentVersion, dirty: after.dirty, id };
+        }
+        const edit = await planTimelineEdit(context(), input, lifetime.signal);
         if (!edit) throw new Error('invalid-range');
-        await apply({
-          id: crypto.randomUUID(),
-          at: Date.now(),
-          target: 'edit',
-          before: null,
-          after: edit,
-        });
+        await apply(
+          {
+            id: crypto.randomUUID(),
+            at: Date.now(),
+            target: 'edit',
+            before: null,
+            after: edit,
+          },
+          request.dryRun
+        );
         const after = current();
         return { version: currentVersion, dirty: after.dirty, id: edit.id };
       } finally {

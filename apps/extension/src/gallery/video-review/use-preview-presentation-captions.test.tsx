@@ -182,7 +182,7 @@ const step = async (value: number) => {
 };
 
 it('uses manual Current playback for enabled captions and releases it when disabled', async () => {
-  props.preferences = { ...DEFAULT_QUICK_PREVIEW_PREFERENCES };
+  props.preferences = { ...DEFAULT_QUICK_PREVIEW_PREFERENCES, frameRate: 'current' };
   props.playing = true;
   props.scene.captions = {
     document: { version: 1, fragments: [] },

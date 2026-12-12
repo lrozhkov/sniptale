@@ -175,6 +175,8 @@ export function createVideoReviewSession(
   return new VideoReviewSession(initial, deps, original).api();
 }
 
+class AnnotationTargetRefusal extends Error {}
+
 /** One owner for the editor buffer, durable receipts, ordered writes and resource lifetime. */
 class VideoReviewSession {
   private state: ReviewSessionState;
@@ -322,6 +324,7 @@ class VideoReviewSession {
       subscribe: this.subscribe.bind(this),
       saveAdvanced: this.saveAdvanced.bind(this),
       setTrackControl: this.setTrackControl.bind(this),
+      setTrackControls: this.setTrackControls.bind(this),
       saveDraft: this.saveDraft.bind(this),
       commit: this.commit.bind(this),
       applyCommand: this.applyCommand.bind(this),
@@ -1312,6 +1315,7 @@ class VideoReviewSession {
       }
       return snapshot;
     } catch (error) {
+      if (error instanceof AnnotationTargetRefusal) throw error.cause;
       this.failedHistory = local?.kind === 'history';
       if (!speechSaveKey || !this.state.error || this.failedSpeechSave === speechSaveKey)
         this.failedSpeechSave = speechSaveKey;
@@ -1632,11 +1636,29 @@ class VideoReviewSession {
 
   /** Callers drain accepted field captures before enqueueing a lane control transition. */
   private setTrackControl(track: QuickEditTrack | 'audio', control: { enabled: boolean }) {
+    return this.setTrackControls([[track, control.enabled]]);
+  }
+
+  private setTrackControls(
+    changes: readonly (readonly [QuickEditTrack | 'audio', boolean])[],
+    available?: () => boolean
+  ) {
     return this.enqueueLocal(async () => {
+      if (
+        available &&
+        (this.disposed ||
+          this.captures.hasPending() ||
+          this.state.snapshot.draft ||
+          this.state.error ||
+          !available())
+      )
+        throw new Error('stale');
       let next = this.state.snapshot;
-      const current = { ...next.workspace.advanced, ...this.state.document.advancedContent };
-      if (track === 'source') return next;
-      const advanced = withReviewTrackEnabled(current, track, control.enabled);
+      let advanced = { ...next.workspace.advanced, ...this.state.document.advancedContent };
+      if (changes.every(([track]) => track === 'source')) return next;
+      for (const [track, enabled] of changes) {
+        if (track !== 'source') advanced = withReviewTrackEnabled(advanced, track, enabled);
+      }
       const { ui: _ui, recoveryV1: _recovery, ...content } = advanced;
       const operation = createReviewAdvancedContentOperation({
         id: crypto.randomUUID(),
@@ -1743,6 +1765,7 @@ class VideoReviewSession {
     expectedSourceAssetId: string;
     snapshot: ReviewAnnotationEffectSnapshot;
     instance: ReviewAnnotationEffect;
+    assertCurrentTarget?(): void;
     resources: readonly ReviewPreparedAnnotationResource[];
     signal?: AbortSignal;
   }) {
@@ -1754,10 +1777,15 @@ class VideoReviewSession {
     const resources = [...args.resources];
     const signal = args.signal;
     return this.enqueue(async () => {
-      signal?.throwIfAborted();
       await this.reconcileTentativeBuffer();
-      if (captured.expectedSourceAssetId !== this.state.snapshot.workspace.sourceAssetId)
-        throw new Error('Annotation source changed.');
+      try {
+        signal?.throwIfAborted();
+        args.assertCurrentTarget?.();
+        if (captured.expectedSourceAssetId !== this.state.snapshot.workspace.sourceAssetId)
+          throw new Error('Annotation source changed.');
+      } catch (cause) {
+        throw new AnnotationTargetRefusal('Annotation target no longer available.', { cause });
+      }
       const operation = createReviewAnnotationPublication(
         this.state.document.advancedContent,
         captured.instance

@@ -49,6 +49,10 @@ try {
     JSON.parse(run(process.execPath, [helper, 'tools'])).result,
     catalog.map((tool) => tool.name)
   );
+  const transitions = JSON.parse(run(bin, ['fields', 'annotationEffects.textClips.entrance']));
+  assert(transitions[0].fields.preset.values.includes('slide'));
+  assert(JSON.parse(run(bin, ['fields', 'zoom.regions']))[0].fields.border);
+  assert.match(run(bin, ['guide', 'style']), /camera plan/);
   const instructions = await readFile(join(skill, 'SKILL.md'), 'utf8');
   for (const tool of catalog) assert.ok(instructions.includes(tool.name));
   assert.match(await readFile(join(skill, 'agents', 'openai.yaml'), 'utf8'), /sniptale-editor/);
@@ -91,6 +95,12 @@ try {
     return reply.structuredContent;
   }
   const initial = await call('project.inspect');
+  const cli = (...args) => JSON.parse(execFileSync(bin, args, { cwd, env, encoding: 'utf8' }));
+  assert.equal(cli('inspect').version, initial.version);
+  assert.equal(cli('tracks', 'audio.original').value.volume, 1);
+  const names = cli('tracks', 'transitions').value;
+  assert(names.length);
+  assert.equal(cli('tracks', 'transitions', names[0]).value.selection.name, names[0]);
   const args = {
     version: initial.version,
     requestId: crypto.randomUUID(),
@@ -157,6 +167,64 @@ try {
   assert.equal(restored.titles[0].color, '#abcdef');
   assert.equal(restored.focus.length, 1);
   await call('project.save', { version: restored.version, requestId: crypto.randomUUID() });
+  const invoke = async (type, data) =>
+    call(type, {
+      version: (await call('project.inspect')).version,
+      requestId: crypto.randomUUID(),
+      ...data,
+    });
+  const operations = [
+    {
+      type: 'highlight.create',
+      kind: 'border',
+      timeDomain: 'result',
+      start: 1,
+      end: 3,
+      area: { x: 0.1, y: 0.1, width: 0.5, height: 0.5 },
+    },
+    {
+      type: 'track.patch',
+      changes: [
+        {
+          path: ['annotationEffects', 'textClips', 0, 'entrance'],
+          action: 'merge',
+          value: { preset: 'slide' },
+        },
+        {
+          path: ['canvas'],
+          action: 'set',
+          value: { width: 640, height: 360, crop: { x: 0, y: 0.1, width: 1, height: 0.9 } },
+        },
+      ],
+    },
+  ];
+  await invoke('edit.batch', { operations, dryRun: true });
+  assert.equal(cli('inspect').focus.length, 1);
+  await invoke('edit.batch', { operations });
+  assert.equal(cli('tracks', 'annotationEffects.textClips.0.entrance').value.preset, 'slide');
+  assert.equal(cli('inspect').focus[1].family, 'border');
+  await invoke('tracks.switch', { enabled: { music: false, voiceover: true } });
+  const standalone = await invoke('timeline.edit', {
+    edit: { kind: 'transition', start: 3, end: 4, effect: { type: 'dissolve' } },
+  });
+  await invoke('timeline.edit', {
+    edit: {
+      kind: 'update',
+      id: standalone.id,
+      changes: [{ action: 'set', path: ['split'], value: 3.3 }],
+    },
+  });
+  assert.equal(cli('tracks', 'edits.0').value.split, 3.3);
+  await invoke('timeline.edit', { edit: { kind: 'delete', id: standalone.id } });
+  const animations = cli('tracks', 'animations').value;
+  assert(animations.length);
+  const { packId, documentId, sha256 } = animations[0];
+  const definition = cli('tracks', 'animation', packId, documentId).value;
+  assert.equal(definition.sha256, sha256);
+  await invoke('timeline.edit', {
+    edit: { kind: 'animation', packId, documentId, sha256, timeDomain: 'result', start: 2, end: 4 },
+  });
+  await invoke('project.save', {});
   await stop();
   await start(video);
   const second = await call('project.inspect');
@@ -171,6 +239,10 @@ try {
   };
   await navigate(initial.projectId);
   assert.equal((await call('project.inspect')).text[0].id, created.id);
+  const tracks = await call('tracks.read');
+  assert.equal(tracks.value.annotationEffects.instances.length, 1);
+  assert.equal(tracks.value.canvas.crop.y, 0.1);
+  assert.equal(tracks.enabled.music, false);
   assert.equal((await client.callTool({ name: 'text.create', arguments: args })).isError, true);
   await navigate();
   assert.equal((await call('project.list')).active, null);

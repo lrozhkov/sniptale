@@ -9,6 +9,7 @@ it('publishes unique strict object tools and versioned writes', () => {
     expect(tool.outputSchema).toMatchObject({ type: 'object' });
     if (
       ![
+        'tracks.read',
         'diagnostics.logs',
         'diagnostics.doctor',
         'review.list',

@@ -16,7 +16,7 @@ vi.mock('../../platform/i18n', async (original) => ({
   translate: (key: string) => key,
 }));
 
-it('shows current defaults and actual raster, commits local settings and offers session-only retry', async () => {
+it('shows 30 FPS by default and actual raster, commits local settings and offers session-only retry', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal(
     'ResizeObserver',
@@ -61,7 +61,8 @@ it('shows current defaults and actual raster, commits local settings and offers 
       'gallery.videoReview.previewActualRaster'
     );
     expect(actual.closest('.sniptale-parameter-row')?.querySelector('[aria-haspopup]')).toBeNull();
-    expect(host.textContent?.match(/gallery.videoReview.previewCurrent/g)).toHaveLength(2);
+    expect(host.textContent?.match(/gallery.videoReview.previewCurrent/g)).toHaveLength(1);
+    expect(host.textContent).toContain('≤ 30 FPS');
     const select = host.querySelectorAll<HTMLButtonElement>('[aria-haspopup="listbox"]')[1]!;
     act(() => select.click());
     const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((node) =>

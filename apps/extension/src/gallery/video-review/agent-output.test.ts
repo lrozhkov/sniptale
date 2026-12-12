@@ -195,8 +195,11 @@ it('checks each review command response against its published schema', async () 
   try {
     const speech = await call('voice.profile');
     const selection = 'profile' in speech && speech.profile?.selection;
+    await call('tracks.read', { path: ['audio', 'original'] });
+
     await call('voice.generate', { textId: 'text-0', selection });
     await call('voice.attach', { takes: [{ textId: 'text-0', file: 'a.wav' }] });
+    await call('tracks.switch', { enabled: { music: false, zoom: true } });
     await call('text.create', { ...interval, text: 'Script' });
     await call('focus.create', { ...interval, centerX: 0.5, centerY: 0.5, scale: 2 });
     await call('edit.batch', {

@@ -1,3 +1,10 @@
+import { patchTrackContent } from './track-editing';
+import {
+  createQuickEditBorder,
+  createQuickEditSpotlight,
+  parseQuickEditBorder,
+  parseQuickEditSpotlight,
+} from '../project/scene/focus-appearance';
 import { updateQuickEditBackground } from './advanced/background';
 import {
   parseQuickEditWatermark,
@@ -207,6 +214,38 @@ function planStep(document: ReviewDocument, duration: number, input: EditingOper
   const segments = buildReviewTimeMap(duration, document.edits);
   const id = 'id' in input ? input.id : crypto.randomUUID();
   switch (input.type) {
+    case 'track.patch':
+      return {
+        after: patchTrackContent(content, input.changes),
+        result: { count: input.changes.length },
+      };
+    case 'highlight.create': {
+      const range = reviewInsertionInterval(input, duration, segments);
+      const region = createResultFocus(id, range.start, range.end);
+      if (input.kind === 'border') {
+        const border = parseQuickEditBorder({
+          ...createQuickEditBorder(),
+          ...input.properties,
+          area: input.area,
+        });
+        if (!border) throw new Error('invalid-border');
+        region.border = border;
+      } else {
+        const spotlight = parseQuickEditSpotlight({
+          ...createQuickEditSpotlight(),
+          ...input.properties,
+          area: input.area,
+          effect: input.kind,
+        });
+        if (!spotlight) throw new Error('invalid-spotlight');
+        region.spotlight = spotlight;
+      }
+      const regions = [...content.zoom.regions, region].sort((a, b) => a.start - b.start);
+      return {
+        after: { ...content, zoom: { ...content.zoom, enabled: true, regions } },
+        result: { id, ...range },
+      };
+    }
     case 'background.style':
       return {
         after: { ...content, background: planBackground(content.background, input) },

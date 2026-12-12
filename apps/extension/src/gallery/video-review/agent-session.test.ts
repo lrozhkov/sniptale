@@ -3,7 +3,7 @@ import { createQuickEditAdvancedState } from '../../features/video/review/advanc
 import { createVideoReviewSession } from '../../workflows/video-review/session';
 import { createGalleryAgentSession, bindGalleryAgentSession } from './agent-session';
 
-function open() {
+function open(context?: Parameters<typeof createGalleryAgentSession>[2]) {
   const advanced = createQuickEditAdvancedState();
   advanced.ui.mode = 'advanced';
   const session = createVideoReviewSession({
@@ -22,7 +22,7 @@ function open() {
     draft: null,
   });
   let gesture = false;
-  const agent = createGalleryAgentSession(session, () => !gesture);
+  const agent = createGalleryAgentSession(session, () => !gesture, context);
   return {
     ...agent,
     session,
@@ -239,7 +239,13 @@ it('claims once, serializes clarification against edits and cancels a wait on di
   });
   seed.close();
   await seed.session.dispose();
-  const agent = createGalleryAgentSession(session, () => true);
+  const agent = createGalleryAgentSession(
+    session,
+    () => true,
+    () => {
+      throw new Error('unexpected media access');
+    }
+  );
   const call = async (type: string, fields: object = {}) => {
     const value = await agent.execute({ type, ...fields });
     return editingTools.find((tool) => tool.name === type)!.output.parse(value);
@@ -344,6 +350,13 @@ it('claims once, serializes clarification against edits and cancels a wait on di
     const waiting = call('review.next', { connectionId, waitMs: 10000 });
     await call('review.detach', { connectionId });
     await expect(waiting).rejects.toThrow('review-closed');
+    await expect(
+      call('timeline.edit', {
+        version: (await agent.execute({ type: 'project.inspect' })).version,
+        requestId: crypto.randomUUID(),
+        edit: { kind: 'overlay', lane: 'annotation', id: 'a', value: null },
+      })
+    ).rejects.toThrow('invalid-request');
     await expect(call('review.list', { limit: 1 })).resolves.toMatchObject({
       total: 2,
       tasks: [{ noteId: 'a', state: 'done', messages: [{ text: 'More' }, { text: 'Done' }] }],
@@ -513,5 +526,116 @@ it('undoes and redoes canvas and watermark commands in one shared history entry'
   } finally {
     agent.close();
     agent.session.dispose();
+  }
+});
+
+it('switches tracks together and rejects a queued change after the version changes', async () => {
+  const agent = open();
+  const { version } = await agent.inspect();
+  const change = (enabled: boolean) =>
+    agent.execute({
+      type: 'tracks.switch',
+      version,
+      requestId: crypto.randomUUID(),
+      enabled: { audio: true, music: enabled, voiceover: enabled },
+    });
+  const first = change(false);
+  const second = change(true);
+  await expect(first).resolves.toMatchObject({ dirty: true });
+  await expect(second).rejects.toThrow('busy');
+  await expect(change(true)).rejects.toThrow('stale');
+  await expect(
+    agent.execute({ type: 'tracks.read', path: ['audio', 'original'] })
+  ).resolves.toMatchObject({
+    enabled: { music: false, voiceover: false },
+    value: { muted: false },
+  });
+  agent.close();
+});
+
+const catalogIo = vi.hoisted(() => ({
+  list: vi.fn(),
+  get: vi.fn(),
+  verify: vi.fn(),
+  apply: vi.fn(),
+}));
+vi.mock('../../composition/persistence/effect-bundles', () => ({
+  listEffectBundles: catalogIo.list,
+  getEffectBundle: catalogIo.get,
+}));
+vi.mock('../../features/video/project/effect-instance/catalog-reader', () => ({
+  readVerifiedCatalogDocument: catalogIo.verify,
+}));
+vi.mock('../../workflows/video-review/annotation-acquisition', () => ({
+  applyReviewAnnotationCatalogDocument: catalogIo.apply,
+}));
+
+it('lists usable animation documents and verifies the selected digest before insertion', async () => {
+  const agent = open(() => {
+    throw new Error('unexpected media access');
+  });
+  vi.stubGlobal('document', { documentElement: { lang: 'en' } });
+  const sha256 = 'a'.repeat(64);
+  const documents = [
+    { id: 'arrow', sha256 },
+    { id: 'hidden', enabled: false },
+  ];
+  const pack = { status: 'ready', enabled: true, packId: 'demo', documents, entry: { documents } };
+  const selection = { kind: 'animation', packId: 'demo', documentId: 'arrow' };
+  const read = (catalog: object) => agent.execute({ type: 'tracks.read', catalog });
+  catalogIo.list.mockResolvedValue([pack, { ...pack, enabled: false }, { status: 'error' }]);
+  catalogIo.get.mockResolvedValueOnce(null).mockResolvedValue(pack);
+  catalogIo.verify.mockResolvedValue({
+    document: { controls: ['size'] },
+    catalogDocument: { sha256, presetPreferences: [] },
+  });
+  catalogIo.apply.mockImplementation(({ assertCurrentTarget }) => {
+    assertCurrentTarget();
+    return 'added';
+  });
+  try {
+    await expect(read({ kind: 'animations' })).resolves.toMatchObject({
+      value: [{ documentId: 'arrow', sha256 }],
+    });
+    await expect(read(selection)).rejects.toThrow('missing-animation');
+    await expect(read(selection)).resolves.toMatchObject({ value: { controls: ['size'], sha256 } });
+    expect(catalogIo.verify).toHaveBeenCalledWith(pack, 'arrow');
+    const { version } = await agent.inspect();
+    const insert = (options: object) =>
+      agent.execute({
+        type: 'timeline.edit',
+        requestId: crypto.randomUUID(),
+        version,
+        edit: { ...selection, start: 1, end: 2, timeDomain: 'source', sha256, ...options },
+      });
+    await expect(insert({ sha256: 'b'.repeat(64) })).rejects.toThrow('missing-animation');
+    expect(catalogIo.apply).not.toHaveBeenCalled();
+    await expect(insert({ attachment: 'viewport', timeDomain: 'result' })).resolves.toMatchObject({
+      id: 'added',
+    });
+    expect(catalogIo.apply).toHaveBeenCalledWith(
+      expect.objectContaining({ attachment: 'viewport', timeDomain: 'result', documentId: 'arrow' })
+    );
+    await expect(insert({ presetId: 'large' })).resolves.toMatchObject({ id: 'added' });
+  } finally {
+    vi.unstubAllGlobals();
+    agent.close();
+  }
+});
+
+it('looks up GL transition controls and refuses an unknown selection', async () => {
+  const agent = open();
+  const read = (name?: string) =>
+    agent.execute({ type: 'tracks.read', catalog: { kind: 'transitions', name } });
+  try {
+    const data = await read();
+    const value = 'value' in data ? data.value : null;
+    expect(Array.isArray(value)).toBe(true);
+    await expect(read(String(Array.isArray(value) && value[0]))).resolves.toHaveProperty(
+      'value.controls'
+    );
+    await expect(read('unknown-transition')).rejects.toThrow('missing-transition');
+  } finally {
+    agent.close();
   }
 });

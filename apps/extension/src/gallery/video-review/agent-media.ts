@@ -11,7 +11,11 @@ import type { EditingRequest } from '@sniptale/runtime-contracts/video/editing';
 import { createReviewCut, createReviewSpeed } from '../../features/video/review/cuts';
 import { createReviewFreeze } from '../../features/video/review/editing-commands';
 import { isReviewSpeedRate } from '../../features/video/review/speed';
-import { parseReviewTransitionSettings } from '../../features/video/review/transition-edit';
+import {
+  createReviewTransition,
+  parseReviewTransitionEffect,
+  parseReviewTransitionSettings,
+} from '../../features/video/review/transition-edit';
 import { readReviewFreezeFrame } from '../../workflows/video-review/freeze-frame';
 import {
   applyReviewTextTakeBatch,
@@ -25,7 +29,10 @@ import type { OutputContext } from './agent-output';
 
 export async function planTimelineEdit(
   { resource, exporter }: OutputContext,
-  edit: Extract<EditingRequest, { type: 'timeline.edit' }>['edit'],
+  edit: Exclude<
+    Extract<EditingRequest, { type: 'timeline.edit' }>['edit'],
+    { kind: 'update' | 'delete' | 'overlay' | 'animation' }
+  >,
   signal: AbortSignal
 ) {
   const {
@@ -34,11 +41,31 @@ export async function planTimelineEdit(
   } = resource.session.getSnapshot();
   const duration = workspace.source.duration;
   const edits = document.edits;
+  if (edit.kind === 'transition') {
+    const effect = parseReviewTransitionEffect(edit.effect);
+    if (!effect) throw new Error('invalid-transition');
+    return createReviewTransition({
+      id: crypto.randomUUID(),
+      duration,
+      edits,
+      effect,
+      selection: { kind: 'range', start: edit.start, end: edit.end },
+      ...(edit.split !== undefined ? { split: edit.split } : {}),
+      ...(edit.freezeStart ? { freezeStart: edit.freezeStart } : {}),
+      ...(edit.displaySourceStart !== undefined
+        ? { displaySourceStart: edit.displaySourceStart }
+        : {}),
+    });
+  }
   if (edit.kind === 'freeze') {
     if (edits.some((item) => item.kind === 'cut' && edit.at >= item.start && edit.at < item.end))
       throw new Error('removed-range');
     const frame = await readReviewFreezeFrame(resource.file, edit.at, duration, signal);
-    return createReviewFreeze(edit.at, edit.duration, frame);
+    return {
+      ...createReviewFreeze(edit.at, edit.duration, frame),
+      ...(edit.shiftAudio !== undefined ? { shiftAudio: edit.shiftAudio } : {}),
+      ...(edit.shiftCamera !== undefined ? { shiftCamera: edit.shiftCamera } : {}),
+    };
   }
   if (!exporter.index) throw new Error('indexing');
   const range = {
@@ -54,8 +81,11 @@ export async function planTimelineEdit(
     return createReviewSpeed({ ...range, rate: edit.rate, audio: edit.audio });
   }
   const cut = createReviewCut(range);
-  if (!edit.dissolve || cut?.kind !== 'cut') return cut;
-  const transition = parseReviewTransitionSettings({ type: 'dissolve', ...edit.dissolve });
+  if ((!edit.dissolve && !edit.transition) || cut?.kind !== 'cut') return cut;
+  if (edit.dissolve && edit.transition) throw new Error('invalid-transition');
+  const transition = parseReviewTransitionSettings(
+    edit.transition ?? { type: 'dissolve', ...edit.dissolve }
+  );
   if (!transition) throw new Error('invalid-transition');
   return { ...cut, transition };
 }

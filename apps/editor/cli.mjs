@@ -1,9 +1,15 @@
-import { readRequest, runSequence, saveFrames } from './requests.mjs';
+import {
+  describeFields,
+  trackReadRequest,
+  readRequest,
+  runSequence,
+  saveFrames,
+} from './requests.mjs';
 import { createDiagnostics } from './diagnostics.mjs';
 import { randomUUID } from 'node:crypto';
 import { bindReviewClient } from './wake.mjs';
 import { fileURLToPath } from 'node:url';
-import { mkdir, cp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, cp, rm, writeFile, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { serveBrowser } from './http.mjs';
@@ -161,6 +167,11 @@ async function main() {
         'sniptale-editor serve --managed | --headless    Use isolated Chromium storage.\n' +
         'sniptale-editor url    Print a private pairing link. Do not share it.\n' +
         'sniptale-editor show | settings | import VIDEO | mcp | tools [NAME]\n' +
+        'sniptale-editor inspect | list    Read the active project or the library.\n' +
+        'sniptale-editor guide [style]    Read the installed skill or its editing guide.\n' +
+        'sniptale-editor fields [PATH]    List fields, e.g. annotationEffects.textClips.entrance.\n' +
+        'sniptale-editor tracks [PATH]    Read values, e.g. zoom.regions.0 or audio.original.\n' +
+        'sniptale-editor tracks transitions [NAME] | animations | animation PACK DOCUMENT\n' +
         'sniptale-editor call [JSON | --file REQUEST.json]    Defaults to UTF-8 stdin.\n' +
         'sniptale-editor sequence --file PLAN.json    Run edits, batches, approved speech and saves.\n' +
         'sniptale-editor frames 1,3.5,7 --out DIRECTORY    Write PNG files from the current project.\n' +
@@ -176,10 +187,25 @@ async function main() {
     for (const tool of editorTools) console.log(tool.name, tool.description);
     return;
   }
+  if (action === 'guide' && !extra.length && (!arg || arg === 'style')) {
+    const name = arg ? 'references/editing-style.md' : 'SKILL.md';
+    return console.log(
+      await readFile(new URL('./skills/sniptale-editor/' + name, import.meta.url), 'utf8')
+    );
+  }
+  if (action === 'fields' && !extra.length) {
+    const types = JSON.parse(await readFile(new URL('./tracks.json', import.meta.url), 'utf8'));
+    return console.log(JSON.stringify(describeFields(types, arg)));
+  }
   if (action === 'tools') {
     const tools = editingToolSchemas().filter((tool) => !arg || tool.name === arg);
     if (!tools.length || extra.length) throw new Error('unknown-tool');
     return console.log(JSON.stringify({ version: editingProtocolVersion, tools }));
+  }
+  if (action === 'tracks') {
+    const request = trackReadRequest(arg, extra);
+    const { socket } = await editorProfile(values.profile);
+    return console.log(JSON.stringify(await (await connect(socket))(request)));
   }
   if (extra.length) throw new Error('invalid-input');
   if (action === 'skill' && arg === 'install') return installSkill(values.agent);
@@ -190,6 +216,12 @@ async function main() {
   const audio = values.audio.map((path) => resolve(path));
   const { directory, socket } = await editorProfile(values.profile);
 
+  if (action === 'inspect' || action === 'list') {
+    if (arg) throw new Error('invalid-input');
+    return console.log(
+      JSON.stringify(await (await connect(socket))({ type: 'project.' + action }))
+    );
+  }
   if (action === 'doctor' || action === 'logs') {
     if (arg) throw new Error('invalid-input');
     const command = {

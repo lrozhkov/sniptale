@@ -36,7 +36,9 @@ export async function runSequence(send, plan) {
     throw new Error('invalid-plan');
   const requests = plan.steps.map((step, i) => {
     if (
-      !['timeline.edit', 'edit.batch', 'project.save', 'voice.generate'].includes(step?.type) ||
+      !['timeline.edit', 'tracks.switch', 'edit.batch', 'project.save', 'voice.generate'].includes(
+        step?.type
+      ) ||
       'review' in step ||
       'version' in step ||
       (step.type === 'voice.generate' ? !step.requestId : 'requestId' in step)
@@ -103,4 +105,55 @@ export async function saveFrames(send, arg, out) {
   }
   for (let i = 0; i < parts.length; i += 8) await render(parts.slice(i, i + 8).map(Number));
   return { version, frames };
+}
+
+// Resolve one branch without sending the entire model to an agent.
+export function describeFields(types, path = '') {
+  function variants(ref) {
+    const node = types[ref];
+    if (node.items !== undefined) return variants(node.items);
+    return node.variants?.flatMap(variants) ?? [node];
+  }
+  let nodes = variants(0);
+  for (const key of path ? path.split('.') : []) {
+    const refs = new Set(
+      nodes.flatMap((node) => {
+        if (node.fields && Object.hasOwn(node.fields, key)) return [node.fields[key].ref];
+        return node.additional === undefined ? [] : [node.additional];
+      })
+    );
+    if (!refs.size) throw new Error('unknown-field:' + key);
+    nodes = [...refs].flatMap(variants);
+  }
+  return nodes.map(({ type, fields, values, additional }) => ({
+    type,
+    values,
+    additional: types[additional]?.type,
+    fields:
+      fields &&
+      Object.fromEntries(
+        Object.entries(fields).map(([name, { ref, optional, description }]) => [
+          name,
+          {
+            type: types[ref].type,
+            optional,
+            description: description || undefined,
+            values: types[ref].values,
+          },
+        ])
+      ),
+  }));
+}
+
+export function trackReadRequest(arg, extra) {
+  if (arg === 'transitions' && extra.length <= 1)
+    return { type: 'tracks.read', catalog: { kind: arg, ...(extra[0] ? { name: extra[0] } : {}) } };
+  if (arg === 'animations' && !extra.length) return { type: 'tracks.read', catalog: { kind: arg } };
+  if (arg === 'animation' && extra.length === 2)
+    return { type: 'tracks.read', catalog: { kind: arg, packId: extra[0], documentId: extra[1] } };
+  if (extra.length) throw new Error('invalid-input');
+  return {
+    type: 'tracks.read',
+    path: arg?.split('.').map((k) => (/^\d+$/.test(k) ? Number(k) : k)) ?? [],
+  };
 }

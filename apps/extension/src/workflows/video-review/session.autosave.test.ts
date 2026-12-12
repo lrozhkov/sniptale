@@ -694,3 +694,24 @@ it('keeps a programmatic edit on save failure and retries without a second histo
   expect(saved.workspace.history.map((item) => item.id)).toEqual(['program']);
   await session.dispose();
 });
+
+it('refuses a stale animation before admission without a storage failure', async () => {
+  const { session, deps, args } = await annotationFixture();
+  session.setAutosaveEnabled(false);
+  let current = true;
+  const insertion = session.applyAnnotationEffect({
+    ...args,
+    assertCurrentTarget() {
+      if (!current) throw new Error('stale');
+    },
+  });
+  current = false;
+  await expect(insertion).rejects.toThrow('stale');
+  expect(session.getSnapshot()).toMatchObject({ error: null, dirty: false, pending: 0 });
+  expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(0);
+  expect(deps.saveVideoWorkspaceSnapshot).not.toHaveBeenCalled();
+  await session.applyAnnotationEffect(args);
+  await session.saveBuffered();
+  expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(1);
+  expect(session.getSnapshot().dirty).toBe(false);
+});

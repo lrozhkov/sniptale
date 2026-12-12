@@ -423,7 +423,11 @@ it('keeps a healthy camera lifetime when retrying an unrelated renderer failure'
 });
 
 it('retains one detailed renderer across native playback and waits for the new paused publication', async () => {
-  props.preferences = { ...DEFAULT_QUICK_PREVIEW_PREFERENCES, pausedQuality: 'detailed' };
+  props.preferences = {
+    ...DEFAULT_QUICK_PREVIEW_PREFERENCES,
+    frameRate: 'current',
+    pausedQuality: 'detailed',
+  };
   const camera = cameraBinding();
   await render();
   act(() => {
