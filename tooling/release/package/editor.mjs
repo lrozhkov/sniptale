@@ -8,10 +8,13 @@ const output = resolve('.tmp/editor-package');
 await rm(output, { recursive: true, force: true });
 await mkdir(output, { recursive: true });
 await cp('.tmp/editor-web', output + '/web', { recursive: true });
+for (const file of ['commands.mjs', 'client.mjs'])
+  await cp('apps/editor/' + file, output + '/web/' + file);
 await cp('apps/editor/skills', output + '/skills', { recursive: true });
 for (const item of ['LICENSE', 'LICENSES'])
   await cp(item, output + '/' + item, { recursive: true });
 const dependencies = {
+  ws: createRequire(import.meta.url)('ws/package.json').version,
   playwright: createRequire(import.meta.url)('playwright/package.json').version,
   '@modelcontextprotocol/sdk': '1.32.2',
 };

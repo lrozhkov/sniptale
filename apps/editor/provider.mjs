@@ -50,16 +50,15 @@ export async function forwardProvider(grant, request, signal) {
 }
 
 // The SDK creates a one-use grant after credential admission. No destination comes from a route header.
-export function providerRelay(page) {
+export function providerRequests(take) {
   const running = new Map();
-  page.once('close', () => {
+  function close() {
     for (const task of running.values()) task.abort();
-  });
-  return async (route, path) => {
+  }
+  async function handle(route, path) {
     const [, id, cancel] = /^\/provider\/([a-f0-9-]{36})(\/cancel)?$/.exec(path) ?? [];
     const req = route.request();
-    if (!id || req.frame() !== page.mainFrame() || req.resourceType() !== 'fetch')
-      return route.abort();
+    if (!id) return route.abort();
     if (cancel) {
       running.get(id)?.abort();
       return route.fulfill({ status: 204 });
@@ -68,7 +67,7 @@ export function providerRelay(page) {
     const controller = new AbortController();
     running.set(id, controller);
     try {
-      const grant = await page.evaluate((key) => globalThis.sniptaleTakeProviderRequest?.(key), id);
+      const grant = await take(id);
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(180000)]);
       await route.fulfill(await forwardProvider(grant, req, signal));
     } catch {
@@ -76,5 +75,18 @@ export function providerRelay(page) {
     } finally {
       running.delete(id);
     }
+  }
+  return { handle, close };
+}
+
+export function providerRelay(page) {
+  const relay = providerRequests((id) =>
+    page.evaluate((key) => globalThis.sniptaleTakeProviderRequest?.(key), id)
+  );
+  page.once('close', relay.close);
+  return (route, path) => {
+    const req = route.request();
+    if (req.frame() !== page.mainFrame() || req.resourceType() !== 'fetch') return route.abort();
+    return relay.handle(route, path);
   };
 }

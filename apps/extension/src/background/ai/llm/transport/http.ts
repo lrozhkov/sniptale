@@ -1,3 +1,4 @@
+import { fetchEditorResource } from '../../../../platform/runtime-messaging/standalone';
 import { isAllowedAIProviderBaseUrl } from '@sniptale/runtime-contracts/ai/provider-base-url-policy';
 
 const DEFAULT_LLM_REQUEST_TIMEOUT_MS = 30_000;
@@ -210,9 +211,11 @@ function standaloneRequest(url: URL, options: ProviderSdkFetchOptions, signal?: 
   const path = location.origin + '/provider/' + id;
   const cancel = () => {
     grants.delete(id);
-    void fetch(path + '/cancel', { method: 'POST', credentials: 'omit', redirect: 'error' }).catch(
-      () => undefined
-    );
+    void fetchEditorResource(path + '/cancel', {
+      method: 'POST',
+      credentials: 'omit',
+      redirect: 'error',
+    }).catch(() => undefined);
   };
   signal?.addEventListener('abort', cancel, { once: true });
   return {
@@ -257,14 +260,18 @@ export function createProviderSdkFetch(options: ProviderSdkFetchOptions): typeof
     const relay =
       import.meta.env.MODE === 'standalone' ? standaloneRequest(url, options, signal) : undefined;
     try {
-      const response = await (options.transport ?? globalThis.fetch)(relay?.path ?? input, {
+      const transport = options.transport ?? globalThis.fetch;
+      const request: RequestInit = {
         ...init,
         redirect: 'error',
         credentials: 'omit',
         referrerPolicy: 'no-referrer',
         cache: 'no-store',
         ...(signal ? { signal } : {}),
-      });
+      };
+      const response = relay
+        ? await fetchEditorResource(relay.path, request, transport)
+        : await transport(input, request);
       if (response.redirected || (response.status >= 300 && response.status < 400)) {
         await response.body?.cancel().catch(() => undefined);
         throw new Error('provider-redirect-refused');

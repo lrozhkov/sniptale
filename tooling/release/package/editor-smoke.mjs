@@ -65,7 +65,8 @@ try {
     }
   }
   async function start(...args) {
-    service = spawn(bin, ['serve', ...args, '--headless'], {
+    const mode = args.includes('--no-open') ? [] : ['--headless'];
+    service = spawn(bin, ['serve', ...args, ...mode], {
       cwd,
       env,
       stdio: ['ignore', 'pipe', 'inherit'],
@@ -182,6 +183,62 @@ try {
   assert.equal((await call('project.inspect')).text.length, 0);
   await navigate(initial.projectId);
   assert.equal((await call('project.inspect')).titles[0].color, '#abcdef');
+  await stop();
+  await start(video, '--no-open', '--port', String(42000 + (process.pid % 12000)));
+  assert.throws(
+    () => execFileSync(bin, ['serve', video, '--headless'], { cwd, env, stdio: 'pipe' }),
+    /profile-in-use/
+  );
+  const issue = () => execFileSync(bin, ['url'], { cwd, env, encoding: 'utf8' }).trim();
+  const staleLink = issue();
+  const link = issue();
+  process.env.PLAYWRIGHT_BROWSERS_PATH = env.PLAYWRIGHT_BROWSERS_PATH;
+  const browser = await require('playwright').chromium.launch({ channel: 'chromium' });
+  try {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 560 } });
+    const page = await context.newPage();
+    const denied = await context.newPage();
+    await denied.goto(staleLink);
+    await denied.getByText('sniptale-editor show', { exact: false }).waitFor();
+    await denied.waitForFunction(
+      async () => !(await globalThis.navigator.locks.query()).held.length
+    );
+    await page.goto(link);
+    await page.waitForFunction(() => !!globalThis.sniptaleGalleryCommand);
+    assert.equal(new URL(page.url()).hash, '');
+    assert.equal(await page.evaluate(() => globalThis.localStorage.getItem('sniptale.pair')), null);
+    const deadline = Date.now() + 30000;
+    let info;
+    do {
+      const result = await client.callTool({ name: 'project.inspect', arguments: {} });
+      if (!result.isError) info = result.structuredContent;
+      else await new Promise((resolve) => setTimeout(resolve, 100));
+    } while (!info && Date.now() < deadline);
+    assert.ok(info?.projectId);
+    await call('text.create', { ...args, version: info.version, requestId: crypto.randomUUID() });
+    const visible = await page.evaluate(() =>
+      globalThis.sniptaleGalleryCommand({ type: 'project.inspect' })
+    );
+    assert.equal(visible.text[0].text, args.text);
+    await call('project.save', { version: visible.version, requestId: crypto.randomUUID() });
+    await page.reload();
+    await page.waitForFunction(() => !!globalThis.sniptaleLibraryCommand);
+    const list = await page.evaluate(() =>
+      globalThis.sniptaleLibraryCommand({ type: 'project.list' })
+    );
+    assert.equal(list.active, null);
+    await stop();
+    await page.waitForFunction(() => globalThis.sniptaleResourceSignal.aborted);
+    assert.equal(await page.evaluate(() => globalThis.sniptaleResourceToken), null);
+    assert.deepEqual(
+      list.projects.map((project) => project.id),
+      [info.projectId]
+    );
+  } finally {
+    await browser.close();
+  }
+  await start();
+  assert.deepEqual((await call('project.list')).projects, library.projects);
   console.log(
     'Installed editor, MCP catalog, replay, stale requests, batch history, frames and save passed.'
   );

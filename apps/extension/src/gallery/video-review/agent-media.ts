@@ -1,3 +1,4 @@
+import { fetchEditorResource } from '../../platform/runtime-messaging/standalone';
 import { resolveGalleryMediaImportMimeType } from '../library/media-import-profile';
 import type { EditingRequest } from '@sniptale/runtime-contracts/video/editing';
 import { createReviewCut, createReviewSpeed } from '../../features/video/review/cuts';
@@ -67,7 +68,9 @@ export function createVoiceAttachment() {
     try {
       if (!pending)
         for (const [index, take] of request.takes.entries()) {
-          const response = await fetch('/audio/' + encodeURIComponent(take.file), { signal });
+          const response = await fetchEditorResource('/audio/' + encodeURIComponent(take.file), {
+            signal,
+          });
           if (!response.ok) throw new Error('take:' + index + ':unavailable');
           const blob = await response.blob();
           const type = resolveGalleryMediaImportMimeType(new File([], take.file))?.replace(

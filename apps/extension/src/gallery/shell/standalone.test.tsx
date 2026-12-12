@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { editingTools } from '@sniptale/runtime-contracts/video/editing';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -36,7 +37,7 @@ async function mount() {
   const root = createRoot(host);
   await act(async () => root.render(<StandaloneReview />));
   const open = Reflect.get(window, 'sniptaleOpenReview') as (
-    arg: { projectId: string } | { file: File } | null
+    arg: { projectId: string } | { file: File } | { archives: File[]; projectId?: string } | null
   ) => Promise<string>;
   return { open, host, close: () => act(() => root.unmount()) };
 }
@@ -91,7 +92,30 @@ it('refuses conflicts before restore and opens only a single restored review', a
   await third.close();
 });
 
-vi.mock('../video-review/standalone-settings', () => ({ StandaloneSettings: () => null }));
+vi.mock('../video-review/standalone-settings', async () => {
+  const { useEffect, useState } = await import('react');
+  return {
+    StandaloneSettings() {
+      const [visible, show] = useState(false);
+      useEffect(() => {
+        const open = () => show(true);
+        window.addEventListener('sniptale-open-settings', open);
+        return () => window.removeEventListener('sniptale-open-settings', open);
+      }, []);
+      return visible ? <dialog open /> : null;
+    },
+  };
+});
+
+it('admits an immediate settings request at empty Gallery startup', async () => {
+  const { open, host, close } = await mount();
+  await act(async () => {
+    await open(null);
+    window.dispatchEvent(new Event('sniptale-open-settings'));
+  });
+  expect(host.querySelector('dialog[open]')).not.toBeNull();
+  await close();
+});
 vi.mock('../library/snapshot', () => ({
   loadGalleryLibrarySnapshot: async () => ({
     nextItems: [
@@ -156,4 +180,64 @@ it('keeps the library unavailable while a direct launch is importing', async () 
   });
   expect(host.textContent).toMatch(/^recording:quick-project:/);
   await close();
+});
+
+it('restores selected archives in order and refuses a conflicting retry before writing', async () => {
+  const files = ['a.zip', 'b.zip'].map((name) => new File(['zip'], name));
+  const first = await mount();
+  io.inspect.mockResolvedValue({ conflicts: [] });
+  io.inventory.mockResolvedValue({ linkedProjectKinds: new Map([['one', 'video-review']]) });
+  io.restore.mockResolvedValue({ imported: 1, skipped: 0 });
+  await act(async () => {
+    await first.open({ archives: files, projectId: 'one' });
+  });
+  expect(io.restore.mock.calls.map(([file]) => file)).toEqual(files);
+  expect(first.host.textContent).toBe('one');
+  await first.close();
+  const next = await mount();
+  io.inspect.mockResolvedValue({ conflicts: ['one'] });
+  await expect(next.open({ archives: files })).rejects.toThrow('archive-conflict');
+  expect(io.restore).toHaveBeenCalledTimes(2);
+  await next.close();
+});
+
+it('checks all three navigation responses against their published schemas', async () => {
+  const { open, close } = await mount();
+  const version = crypto.randomUUID();
+  const depart = vi.fn();
+  try {
+    await act(async () => {
+      await open(null);
+    });
+    const library = Reflect.get(window, 'sniptaleLibraryCommand') as (
+      arg: unknown
+    ) => Promise<unknown>;
+    const call = async (type: 'project.list' | 'project.open' | 'project.close', args = {}) => {
+      const result = await library({ type, ...args });
+      return editingTools.find((tool) => tool.name === type)!.output.parse(result);
+    };
+    const list = await call('project.list');
+    if (!('projects' in list) || !('version' in list)) throw new Error('missing-projects');
+    await act(async () => {
+      expect(
+        await call('project.open', {
+          version: list.version,
+          projectId: 'one',
+          requestId: crypto.randomUUID(),
+        })
+      ).toEqual({ active: 'one' });
+    });
+    vi.stubGlobal(
+      'sniptaleGalleryCommand',
+      Object.assign(async () => ({ version, projectId: 'one' }), { depart })
+    );
+    await act(async () => {
+      expect(await call('project.close', { version, requestId: crypto.randomUUID() })).toEqual({
+        active: null,
+      });
+    });
+    expect(depart).toHaveBeenCalledWith(version);
+  } finally {
+    await close();
+  }
 });

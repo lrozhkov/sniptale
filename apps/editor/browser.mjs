@@ -1,3 +1,4 @@
+import { executeEditing, waitForProject } from './commands.mjs';
 import { providerRelay } from './provider.mjs';
 import { chromium } from 'playwright';
 import { basename, resolve, sep } from 'node:path';
@@ -6,16 +7,20 @@ import { stat, open, link, rm } from 'node:fs/promises';
 
 const origin = 'http://127.0.0.1:41419';
 const web = fileURLToPath(new URL('./web/', import.meta.url));
-const gallery = '/apps/extension/src/gallery/index.html';
+export const gallery = '/apps/extension/src/gallery/index.html';
 
 // The client never supplies a filesystem path. Only a granted job may publish into its profile.
-function outputSink(directory) {
+export function outputSink(directory, createFile = open) {
   const grants = new Map();
   async function revoke(id) {
     const job = grants.get(id);
     grants.delete(id);
-    if (job?.file) {
-      await job.file.close();
+    // A disconnected tab can lose its grant while exclusive creation is in flight.
+    const file = await job?.opening?.catch(() => undefined);
+    if (!file) return;
+    try {
+      await file.close();
+    } finally {
       await rm(job.path, { force: true });
     }
   }
@@ -28,19 +33,23 @@ function outputSink(directory) {
       if (action === 'write') {
         const data = route.request().postDataBuffer();
         if (!data || data.length > 2 ** 20) throw new Error('invalid-chunk');
-        job.file ??= await open(job.path, 'wx', 0o600);
-        await job.file.writeFile(data);
+        job.opening ??= createFile(job.path, 'wx', 0o600);
+        const file = await job.opening;
+        if (grants.get(id) !== job) return route.abort();
+        await file.writeFile(data);
       } else if (action === 'abort') {
         await revoke(id);
       } else {
         if (
-          !job.file ||
+          !job.opening ||
           !(job.format === 'archive' ? action === 'zip' : ['webm', 'mp4'].includes(action))
         )
           throw new Error('invalid-output');
         const destination = job.path.slice(0, -4) + action;
-        await job.file.sync();
-        await job.file.close();
+        const file = await job.opening;
+        await file.sync();
+        await file.close();
+        if (grants.get(id) !== job) return route.abort();
         await link(job.path, destination);
         await revoke(id);
         return route.fulfill({ body: destination });
@@ -137,10 +146,7 @@ async function openFile(page, path) {
   }
 }
 
-async function mount(context, { input, projectId, directory, audio, headless }) {
-  const page = context.pages()[0] ?? (await context.newPage());
-  const output = outputSink(directory);
-  context.once('close', () => output.close());
+export async function loadAudio(audio) {
   const files = new Map();
   let bytes = 0;
   for (const name of audio) {
@@ -161,6 +167,14 @@ async function mount(context, { input, projectId, directory, audio, headless }) 
       await file.close();
     }
   }
+  return files;
+}
+
+async function mount(context, { input, projectId, directory, audio, headless }) {
+  const page = context.pages()[0] ?? (await context.newPage());
+  const output = outputSink(directory);
+  context.once('close', () => output.close());
+  const files = await loadAudio(audio);
   await assets(context, output, page, files);
   await page.goto(origin + gallery + '?managed');
   await page.waitForFunction(() => typeof globalThis.sniptaleOpenReview === 'function');
@@ -189,17 +203,7 @@ async function mount(context, { input, projectId, directory, audio, headless }) 
   const execute = async (command) => {
     if (command.type === 'export.start') output.grant(command);
     const result = await page
-      .evaluate(async (request) => {
-        const fn = ['project.list', 'project.open', 'project.close'].includes(request.type)
-          ? globalThis.sniptaleLibraryCommand
-          : globalThis.sniptaleGalleryCommand;
-        if (!fn) return { error: 'closed' };
-        try {
-          return { value: await fn(request) };
-        } catch (error) {
-          return { error: error.message || 'unknown-result' };
-        }
-      }, command)
+      .evaluate(executeEditing, command)
       .catch(() => ({ error: 'unknown-result' }));
     if (result.error) {
       if (command.type === 'export.start') await output.revoke(command.requestId);
@@ -210,14 +214,7 @@ async function mount(context, { input, projectId, directory, audio, headless }) 
   };
   async function ready(id) {
     await page.waitForFunction(() => globalThis.sniptaleGalleryCommand);
-    const deadline = Date.now() + 30000;
-    for (;;) {
-      const info = await execute({ type: 'project.inspect' });
-      if (info.projectId !== id) throw new Error('closed');
-      if (info.mode === 'advanced' && !info.pending && !info.dirty) break;
-      if (info.error || Date.now() > deadline) throw new Error('editor-unavailable');
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
+    await waitForProject(execute, id);
   }
   if (target) await ready(target);
   return { active, execute, page, present, projectId: target };

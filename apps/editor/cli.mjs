@@ -1,7 +1,8 @@
 import { mkdir, cp, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
-import { editorProfile } from './profile.mjs';
+import { serveBrowser } from './http.mjs';
+import { browserPort, editorProfile } from './profile.mjs';
 import { parseArgs } from 'node:util';
 import {
   editingToolSchemas,
@@ -43,6 +44,72 @@ async function installSkill() {
   console.log(destination);
 }
 
+function dispatcher(editor) {
+  return createDispatcher({
+    ...editor,
+    parse: parseEditingRequest,
+    validate: (command, value) =>
+      editingTools.find((tool) => tool.name === command.type).output.safeParse(value).success,
+  });
+}
+
+async function serve(options, socket, values) {
+  const binding = await browserPort(options.directory, values.profile, values.port);
+  const host = await serveBrowser({
+    ...options,
+    profile: values.profile,
+    port: binding.port,
+    dispatch: dispatcher,
+  });
+  let stop;
+  try {
+    stop = await listen(socket, host.dispatch, host.present, host.link);
+    await binding.remember();
+    console.log(JSON.stringify({ ready: true, url: host.url, profile: values.profile }));
+    if (!values['no-open'])
+      await host.present(false).catch(() => console.error('Use sniptale-editor url to connect.'));
+  } catch (error) {
+    await stop?.();
+    await host.close();
+    throw error;
+  }
+  async function close() {
+    await host.close();
+    await stop();
+  }
+  process.once('SIGINT', close);
+  process.once('SIGTERM', close);
+}
+
+async function serveManaged(options, socket) {
+  let dispatch;
+  let editor;
+  // Importing can write before a project session exists. Reserve IPC first.
+  const requireReady = () => {
+    if (!dispatch) throw new Error('not-ready');
+    return dispatch;
+  };
+  const stop = await listen(
+    socket,
+    (raw) => requireReady()(raw),
+    (settings) => {
+      requireReady();
+      return editor.present(settings);
+    }
+  );
+  try {
+    editor = await openEditor(options);
+    dispatch = dispatcher(editor);
+    editor.context.once('close', stop);
+    editor.page.once('close', () => editor.context.close());
+    console.log(JSON.stringify({ ready: true, projectId: editor.projectId }));
+  } catch (error) {
+    await stop();
+    await editor?.context.close();
+    throw error;
+  }
+}
+
 async function main() {
   const {
     values,
@@ -53,12 +120,19 @@ async function main() {
       audio: { type: 'string', multiple: true, default: [] },
       profile: { type: 'string', default: 'default' },
       headless: { type: 'boolean' },
+      managed: { type: 'boolean' },
+      'no-open': { type: 'boolean' },
+      port: { type: 'string' },
+      restore: { type: 'string', multiple: true, default: [] },
       project: { type: 'string' },
     },
   });
   if (!action || action === 'help') {
     console.log(
-      'sniptale-editor serve [VIDEO_OR_ZIP | --project ID] [--headless] [--audio FILE ...]\n' +
+      'sniptale-editor serve [VIDEO_OR_ZIP | --project ID] [--no-open] [--port PORT] [--audio FILE ...]\n' +
+        'sniptale-editor serve --restore BACKUP.zip [--restore OTHER.zip] [--project ID]\n' +
+        'sniptale-editor serve --managed | --headless    Use isolated Chromium storage.\n' +
+        'sniptale-editor url    Print a private pairing link. Do not share it.\n' +
         'sniptale-editor show | settings | call JSON | mcp | tools\n' +
         'sniptale-editor skill install    Install for Codex without overwriting an existing skill.\n' +
         'Start serve before mcp. Use --profile NAME to select a persistent session.'
@@ -73,9 +147,11 @@ async function main() {
   if (extra.length) throw new Error('invalid-input');
   if (action === 'skill' && arg === 'install') return installSkill();
   const input = arg && action === 'serve' ? resolve(arg) : undefined;
+  const archives = values.restore.map((path) => resolve(path));
   const audio = values.audio.map((path) => resolve(path));
   const { directory, socket } = await editorProfile(values.profile);
 
+  if (action === 'url') return console.log(await (await connect(socket)).url());
   if (action === 'show' || action === 'settings') {
     const client = await connect(socket);
     return client.show(action === 'settings');
@@ -87,28 +163,12 @@ async function main() {
   }
   if (action !== 'serve' || (arg && values.project) || (arg && !/\.(webm|mp4|mov|zip)$/i.test(arg)))
     throw new Error('invalid-input');
-  const editor = await openEditor({
-    directory,
-    audio,
-    input,
-    projectId: values.project,
-    headless: Boolean(values.headless),
-  });
-  try {
-    const dispatch = createDispatcher({
-      ...editor,
-      parse: parseEditingRequest,
-      validate: (command, value) =>
-        editingTools.find((tool) => tool.name === command.type).output.safeParse(value).success,
-    });
-    const stop = await listen(socket, dispatch, editor.present);
-    editor.context.once('close', stop);
-    editor.page.once('close', () => editor.context.close());
-    console.log(JSON.stringify({ ready: true, projectId: editor.projectId }));
-  } catch (error) {
-    await editor.context.close();
-    throw error;
-  }
+  const options = { directory, audio, input, projectId: values.project, archives };
+  if (archives.some((file) => !/\.zip$/i.test(file)) || (input && archives.length))
+    throw new Error('invalid-input');
+  if (!values.headless && !values.managed) return serve(options, socket, values);
+  if (archives.length || values.port || values['no-open']) throw new Error('invalid-input');
+  return serveManaged({ ...options, headless: Boolean(values.headless) }, socket);
 }
 main().catch((error) => {
   console.error(error.message);

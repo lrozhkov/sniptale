@@ -1,3 +1,4 @@
+import { fetchEditorResource } from '../../platform/runtime-messaging/standalone';
 import {
   createMediaHubBackupExportOptions,
   exportMediaHubBackup,
@@ -97,7 +98,10 @@ async function transfer(
   const { resource, exporter } = context;
   const { snapshot } = resource.session.getSnapshot();
   const post = async (action: string, body: Blob) => {
-    const response = await fetch('/output/' + job.jobId + '/' + action, { method: 'POST', body });
+    const response = await fetchEditorResource('/output/' + job.jobId + '/' + action, {
+      method: 'POST',
+      body,
+    });
     if (!response.ok) throw new Error('output-failed');
     return response.text();
   };

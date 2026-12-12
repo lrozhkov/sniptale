@@ -82,3 +82,23 @@ export function editorAudioPort() {
     },
   };
 }
+
+/** Only the paired top-level editor can use local file and provider routes. */
+export async function fetchEditorResource(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+  transport = globalThis.fetch
+) {
+  const token: unknown = Reflect.get(globalThis, 'sniptaleResourceToken');
+  if (token === undefined) return transport(input, init);
+  const lifetime: unknown = Reflect.get(globalThis, 'sniptaleResourceSignal');
+  if (typeof token !== 'string' || !(lifetime instanceof AbortSignal) || lifetime.aborted)
+    return unavailable();
+  const signal = init?.signal ? AbortSignal.any([lifetime, init.signal]) : lifetime;
+  const url = new URL(input instanceof Request ? input.url : input, location.origin);
+  if (url.origin !== location.origin || !/^\/(audio|output|provider)\//.test(url.pathname))
+    return unavailable();
+  const headers = new Headers(init?.headers);
+  headers.set('x-sniptale-session', token);
+  return transport(input, { ...init, signal, headers, credentials: 'omit', redirect: 'error' });
+}

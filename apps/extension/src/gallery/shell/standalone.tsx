@@ -46,11 +46,18 @@ export function StandaloneReview() {
   const [generation, setGeneration] = useState(0);
   useEffect(() => {
     let started = false;
-    const open = async (input: Parameters<typeof resolveTarget>[0] | null) => {
+    const open = async (
+      input: Parameters<typeof resolveTarget>[0] | { archives: File[]; projectId?: string } | null
+    ) => {
       if (started) throw new Error('already-open');
       started = true;
+      if (input && 'archives' in input) {
+        for (const archive of input.archives) await restoreProject(archive);
+        input = input.projectId ? { projectId: input.projectId } : null;
+      }
       if (!input) {
-        setTarget(null);
+        // The host may request settings immediately after the library opens.
+        flushSync(() => setTarget(null));
         return null;
       }
       const next = await resolveTarget(input);

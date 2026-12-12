@@ -130,7 +130,7 @@ vi.mock('../../workflows/video-review/text-take-batch', () => ({
   applyReviewTextTakeBatch: async () => undefined,
 }));
 
-it('checks every Gallery command response against its published schema', async () => {
+it('checks each review command response against its published schema', async () => {
   const { session, stored, replaceStored } = createTextTakeBatchFixture();
   const initial = stored();
   initial.workspace.advanced.ui.mode = 'advanced';
@@ -193,7 +193,9 @@ it('checks every Gallery command response against its published schema', async (
     const jobId = 'jobId' in job && job.jobId;
     await call('export.status', { jobId });
     await call('export.cancel', { jobId });
-    expect([...checked].sort()).toEqual(editingTools.map(({ name }) => name).sort());
+    // The mounted library exercises these three navigation contracts in standalone.test.tsx.
+    const navigation = ['project.list', 'project.open', 'project.close'];
+    expect([...checked, ...navigation].sort()).toEqual(editingTools.map(({ name }) => name).sort());
   } finally {
     gate.resolve();
     agent.close();

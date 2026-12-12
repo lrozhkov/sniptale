@@ -1,5 +1,7 @@
+import { createRequire } from 'node:module';
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer, request } from 'node:http';
+import { createConnection } from 'node:net';
 import { once } from 'node:events';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 
@@ -66,7 +68,44 @@ function pipe(instance) {
   return '\\\\.\\pipe\\sniptale-' + name;
 }
 
-export async function listen(socketPath, dispatch, present) {
+async function clearStaleEndpoint(path, windows) {
+  const instance = windows
+    ? await readFile(path, 'utf8').catch((error) => {
+        if (error.code !== 'ENOENT') throw error;
+      })
+    : undefined;
+  if (windows && instance === undefined) return;
+  // A crash between exclusive creation and writing the instance leaves an empty marker.
+  if (windows && instance === '') return rm(path, { force: true });
+  const socket = createConnection(windows ? pipe(instance) : path);
+  try {
+    await once(socket, 'connect');
+    throw new Error('profile-in-use');
+  } catch (error) {
+    if (error.code === 'ENOENT' && !windows) return;
+    if (error.code !== 'ECONNREFUSED' && error.code !== 'ENOENT') throw error;
+    await rm(path, { force: true });
+  } finally {
+    socket.destroy();
+  }
+}
+
+// Keep one OS lock across stale endpoint recovery, publication, and shutdown.
+// The file stays empty and is never unlinked. Process exit releases the lock even after a crash.
+function reserveProfile(path) {
+  const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
+  const lock = new DatabaseSync(path + '.lock');
+  try {
+    lock.exec('BEGIN EXCLUSIVE');
+    return () => lock.close();
+  } catch (error) {
+    lock.close();
+    if (error.errcode === 5) throw new Error('profile-in-use', { cause: error });
+    throw error;
+  }
+}
+
+export async function listen(socketPath, dispatch, present, link) {
   const instance = randomUUID();
   const windows = process.platform === 'win32';
   const server = createServer(async (req, res) => {
@@ -75,6 +114,8 @@ export async function listen(socketPath, dispatch, present) {
       if (!windows && req.method === 'GET' && req.url === '/session')
         return res.end(JSON.stringify({ value: instance }));
       if (req.headers['x-sniptale-instance'] !== instance) throw new Error('closed');
+      if (req.method === 'POST' && link && req.url === '/url')
+        return res.end(JSON.stringify({ value: link() }));
       if (req.method === 'POST' && present && (req.url === '/show' || req.url === '/settings')) {
         await present(req.url === '/settings');
         return res.end(JSON.stringify({ value: true }));
@@ -91,17 +132,26 @@ export async function listen(socketPath, dispatch, present) {
       );
     }
   });
-  // Chromium already holds the exclusive profile lock.
-  await rm(socketPath, { force: true });
-  server.listen(windows ? pipe(instance) : socketPath);
-  await once(server, 'listening');
+  const release = reserveProfile(socketPath);
+  const close = () => new Promise((resolve) => server.close(resolve));
   try {
+    await clearStaleEndpoint(socketPath, windows);
+    server.listen(windows ? pipe(instance) : socketPath);
+    await once(server, 'listening');
     if (windows) await writeFile(socketPath, instance, { flag: 'wx' });
   } catch (error) {
-    server.close();
+    if (server.listening) await close();
+    release();
     throw error;
   }
-  return () => new Promise((resolve) => server.close(resolve));
+  return async () => {
+    try {
+      await close();
+      if (windows) await rm(socketPath, { force: true });
+    } finally {
+      release();
+    }
+  };
 }
 
 export async function connect(socketPath) {
@@ -121,6 +171,7 @@ export async function connect(socketPath) {
       throw error;
     });
   const call = (command) => post('/', command);
+  call.url = () => post('/url');
   call.show = (settings) => post(settings ? '/settings' : '/show');
   return call;
 }

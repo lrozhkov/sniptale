@@ -1,9 +1,10 @@
+import { once } from 'node:events';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { launchEditorBrowser } from './browser.mjs';
+import { launchEditorBrowser, outputSink } from './browser.mjs';
 import { connect, listen, createDispatcher } from './service.mjs';
 
 const request = { type: 'text.create', requestId: 'a' };
@@ -194,3 +195,222 @@ test('browser downloads keep their names and survive shutdown without overwritin
   assert.equal(await readFile(join(downloads, 'clip (1).mp4'), 'utf8'), 'clip.mp4');
   assert.equal(await readFile(join(downloads, 'Проект.zip'), 'utf8'), 'Проект.zip');
 });
+
+test('refuses live IPC replacement and keeps a stable browser origin', async (t) => {
+  const { browserPort } = await import('./profile.mjs');
+  const dir = await mkdtemp(join(tmpdir(), 'editor-'));
+  const socket = join(dir, 'api.sock');
+  const binding = await browserPort(dir, 'test', '45420');
+  await binding.remember();
+  assert.equal((await browserPort(dir, 'test')).port, 45420);
+  await assert.rejects(browserPort(dir, 'test', '45421'), /profile-port-conflict/);
+  const stop = await listen(socket, () => 'original');
+  t.after(async () => {
+    await stop();
+    await rm(dir, { recursive: true, force: true });
+  });
+  await assert.rejects(
+    listen(socket, () => 'replacement'),
+    /profile-in-use/
+  );
+  assert.equal(await (await connect(socket))(request), 'original');
+});
+
+test('loopback admits one paired tab and revokes its file access when disconnected', async (t) => {
+  const { serveBrowser } = await import('./http.mjs');
+  const { WebSocket } = await import('ws');
+  const dir = await mkdtemp(join(tmpdir(), 'editor-'));
+  const track = join(dir, 'voice.wav');
+  await writeFile(track, 'voice');
+  const host = await serveBrowser({
+    directory: dir,
+    profile: 'test',
+    port: 0,
+    audio: [track],
+    archives: [],
+    dispatch: () => () => 'connected',
+  });
+  t.after(async () => {
+    await host.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const origin = new URL(host.url).origin;
+  const token = new URL(host.link()).hash.slice(1);
+  const ws = origin.replace('http:', 'ws:') + '/session';
+  const pair = (key = token, source = origin) =>
+    new WebSocket(ws, ['sniptale', key], { origin: source });
+  const refuse = async (socket) => {
+    await assert.rejects(once(socket, 'open'));
+  };
+  await refuse(pair('wrong'));
+  await refuse(pair(token, 'https://example.org'));
+  await assert.rejects(async () => host.dispatch(request), /closed/);
+  const socket = pair();
+  const [message] = await once(socket, 'message');
+  const { id, payload } = JSON.parse(message.toString());
+  await refuse(pair());
+  const get = (key) =>
+    fetch(origin + '/audio/voice.wav', {
+      headers: { 'sec-fetch-site': 'same-origin', 'x-sniptale-session': key },
+    });
+  assert.equal((await get('bad')).status, 403);
+  assert.equal(await (await get(payload.resource)).text(), 'voice');
+  socket.send(JSON.stringify({ id, value: null }));
+  socket.close();
+  await once(socket, 'close');
+  await t.waitFor(() => assert.throws(() => host.dispatch(request), /closed/));
+  assert.equal((await get(payload.resource)).status, 403);
+  await refuse(pair(token));
+  const next = pair(payload.reconnect);
+  const [nextMessage] = await once(next, 'message');
+  const nextPayload = JSON.parse(nextMessage.toString()).payload;
+  assert.notEqual(nextPayload.resource, payload.resource);
+  assert.equal((await get(payload.resource)).status, 403);
+  assert.notEqual(nextPayload.reconnect, payload.reconnect);
+  next.close();
+  await once(next, 'close');
+  await t.waitFor(() => assert.throws(() => host.dispatch(request), /closed/));
+  await refuse(pair(payload.reconnect));
+});
+
+test('revokes a pending export open before the first write and removes the partial file', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'editor-export-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const gate = Promise.withResolvers();
+  let writes = 0;
+  let closed = false;
+  const sink = outputSink(dir, async (...args) => {
+    await gate.promise;
+    const file = await open(...args);
+    return {
+      writeFile() {
+        writes++;
+      },
+      async close() {
+        await file.close();
+        closed = true;
+      },
+    };
+  });
+  const route = {
+    request: () => ({ postDataBuffer: () => Buffer.from('archive') }),
+    fulfill: ({ status }) => status ?? 200,
+    abort: () => 403,
+  };
+  sink.grant({ requestId: 'pending', format: 'archive' });
+  const writing = sink.receive(route, '/output/pending/write');
+  const closing = sink.close();
+  gate.resolve();
+  await closing;
+  assert.notEqual(await writing, 200);
+  assert.equal(writes, 0);
+  assert.equal(closed, true);
+  assert.deepEqual(await readdir(dir), []);
+});
+
+test('browser launch keeps tickets out of process arguments and removes private redirects', async (t) => {
+  const { serveBrowser } = await import('./http.mjs');
+  const { WebSocket } = await import('ws');
+  const { stat } = await import('node:fs/promises');
+  const directory = await mkdtemp(join(tmpdir(), 'editor-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  let argument;
+  const host = await serveBrowser({
+    directory,
+    profile: 'launch',
+    port: 0,
+    audio: [],
+    archives: [],
+    dispatch: () => () => 'connected',
+    opener: (url) => {
+      argument = url;
+    },
+  });
+  const origin = new URL(host.url).origin;
+  async function launch() {
+    await host.present(false);
+    const file = new URL(argument);
+    assert.equal(file.protocol, 'file:');
+    const ticket = (await readFile(file, 'utf8')).match(/#([a-f0-9]{64})/)[1];
+    assert.ok(!argument.includes(ticket));
+    if (process.platform !== 'win32') assert.equal((await stat(file)).mode & 0o077, 0);
+    return { file, ticket };
+  }
+  let pending;
+  try {
+    const first = await launch();
+    host.link();
+    await assert.rejects(stat(first.file), { code: 'ENOENT' });
+    const active = await launch();
+    const socket = new WebSocket(
+      origin.replace('http:', 'ws:') + '/session',
+      ['sniptale', active.ticket],
+      { origin }
+    );
+    await once(socket, 'message');
+    await assert.rejects(stat(active.file), { code: 'ENOENT' });
+    socket.close();
+    await once(socket, 'close');
+    await t.waitFor(() => assert.throws(() => host.dispatch(request), /closed/));
+    pending = await launch();
+  } finally {
+    await host.close();
+  }
+  await assert.rejects(stat(pending.file), { code: 'ENOENT' });
+});
+
+test('serializes competing restarts after abrupt endpoint loss', async (t) => {
+  const { execFileSync } = await import('node:child_process');
+  const dir = await mkdtemp(join(tmpdir(), 'editor-'));
+  const socket = join(dir, 'api.sock');
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  if (process.platform === 'win32') {
+    await writeFile(socket, crypto.randomUUID());
+  } else {
+    execFileSync(process.execPath, [
+      '-e',
+      "require('node:net').createServer().listen(process.argv[1], () => process.exit(0))",
+      socket,
+    ]);
+  }
+  // Start both before either async endpoint probe can finish. Hold the winner until both settle.
+  const starts = await Promise.allSettled([
+    listen(socket, () => 'first'),
+    listen(socket, () => 'second'),
+  ]);
+  try {
+    assert.equal(starts[0].status, 'fulfilled');
+    assert.equal(starts[1].status, 'rejected');
+    assert.equal(starts[1].reason.message, 'profile-in-use');
+    assert.equal(await (await connect(socket))(request), 'first');
+  } finally {
+    for (const result of starts) if (result.status === 'fulfilled') await result.value();
+  }
+  const retry = await listen(socket, () => 'retry');
+  try {
+    assert.equal(await (await connect(socket))(request), 'retry');
+  } finally {
+    await retry();
+  }
+});
+
+test(
+  'reclaims an empty Windows marker left before the instance was published',
+  {
+    skip: process.platform !== 'win32',
+  },
+  async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), 'editor-'));
+    const socket = join(dir, 'api.sock');
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    await writeFile(socket, '');
+    for (const id of ['first', 'second']) {
+      const stop = await listen(socket, () => id);
+      try {
+        assert.equal(await (await connect(socket))(request), id);
+      } finally {
+        await stop();
+      }
+    }
+  }
+);

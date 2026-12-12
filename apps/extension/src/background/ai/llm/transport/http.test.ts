@@ -337,9 +337,13 @@ it('grants one relay destination after admission and cancels outstanding request
   try {
     await expect(createProviderSdkFetch({ baseUrl })(url)).rejects.toThrow('provider-unavailable');
     page['sniptaleOpenReview'] = true;
+    const lifetime = new AbortController();
+    vi.stubGlobal('sniptaleResourceSignal', lifetime.signal);
+    vi.stubGlobal('sniptaleResourceToken', 'private-session');
     const controller = new AbortController();
     fetchMock.mockResolvedValue(new Response());
-    const transport: typeof fetch = async (path) => {
+    const transport: typeof fetch = async (path, init) => {
+      expect(new Headers(init?.headers).get('x-sniptale-session')).toBe('private-session');
       const id = String(path).split('/').at(-1)!;
       expect(path).toBe(origin + '/provider/' + id);
       const take = page['sniptaleTakeProviderRequest'] as (key: string) => unknown;
@@ -360,6 +364,42 @@ it('grants one relay destination after admission and cancels outstanding request
       expect.stringMatching(/\/cancel$/),
       expect.objectContaining({ method: 'POST' })
     );
+  } finally {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('aborts pending relay work and blocks provider credentials after disconnect', async () => {
+  const { createProviderSdkFetch } = await import('./http');
+  const lifetime = new AbortController();
+  const page: Record<string, unknown> = { sniptaleOpenReview: true };
+  page['top'] = page;
+  vi.stubEnv('MODE', 'standalone');
+  vi.stubGlobal('window', page);
+  vi.stubGlobal('location', { origin: 'http://127.0.0.1:41419' });
+  vi.stubGlobal('sniptaleResourceToken', 'paired');
+  vi.stubGlobal('sniptaleResourceSignal', lifetime.signal);
+  try {
+    const started = Promise.withResolvers<void>();
+    const transport = vi.fn<typeof fetch>(async (_input, init) => {
+      started.resolve();
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new Error('cancelled')));
+      });
+    });
+    const baseUrl = 'https://provider.test/v1';
+    const send = createProviderSdkFetch({ baseUrl, transport });
+    const request = () =>
+      send(baseUrl + '/models', { headers: { authorization: 'Bearer fixture' } });
+    const pending = request();
+    await started.promise;
+    lifetime.abort();
+    await expect(pending).rejects.toThrow('cancelled');
+    await expect(request()).rejects.toThrow('unavailable');
+    vi.stubGlobal('sniptaleResourceToken', null);
+    await expect(request()).rejects.toThrow('unavailable');
+    expect(transport).toHaveBeenCalledTimes(1);
   } finally {
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();

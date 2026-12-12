@@ -1,6 +1,7 @@
+import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
-import { lstat, mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { lstat, mkdir, readFile, writeFile, readdir } from 'node:fs/promises';
+import { join, dirname } from 'node:path';
 
 export function validateProfile(name, platform = process.platform) {
   if (
@@ -31,4 +32,38 @@ export async function editorProfile(name) {
     return { directory, socket: 'api.sock' };
   }
   return { directory, socket };
+}
+
+// Browser storage follows the origin. Keep its port stable across launches of this profile.
+export async function browserPort(directory, name, requested) {
+  const file = join(directory, 'http-port');
+  const stored = await readFile(file, 'utf8').catch((error) => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  const reserved = new Set();
+  if (!stored && dirname(directory) === join(homedir(), '.sniptale-editor')) {
+    for (const entry of await readdir(dirname(directory), { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name === name) continue;
+      const path = join(dirname(directory), entry.name, 'http-port');
+      const value = await readFile(path, 'utf8').catch((error) => {
+        if (error.code !== 'ENOENT') throw error;
+      });
+      if (value) reserved.add(Number(value));
+    }
+  }
+  let fallback = 41419;
+  if (reserved.has(fallback)) {
+    fallback = 42000 + (createHash('sha256').update(name).digest().readUInt16BE() % 16000);
+    while (reserved.has(fallback)) fallback++;
+  }
+  const port = Number(requested ?? stored ?? fallback);
+  if (reserved.has(port)) throw new Error('profile-port-conflict');
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('invalid-port');
+  if (stored && String(port) !== stored) throw new Error('profile-port-conflict');
+  return {
+    port,
+    remember: async () => {
+      if (!stored) await writeFile(file, String(port), { flag: 'wx', mode: 0o600 });
+    },
+  };
 }
