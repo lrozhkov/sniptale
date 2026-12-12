@@ -17,6 +17,7 @@ it('publishes unique strict object tools and versioned writes', () => {
         'review.detach',
         'project.list',
         'project.inspect',
+        'voice.profile',
         'frames.render',
         'export.status',
         'export.cancel',
@@ -50,4 +51,30 @@ it('keeps transport configuration out of review contracts', () => {
     type: 'review.next',
     connectionId,
   });
+});
+
+it('requires a bound speech selection and refuses provider secrets or endpoint overrides', () => {
+  const selection = {
+    modelId: crypto.randomUUID(),
+    approvedProviderId: crypto.randomUUID(),
+    approvedModelCode: 'speech',
+    approvedDestination: 'sha256:' + '1'.repeat(64),
+  };
+  const command = {
+    type: 'voice.generate',
+    textId: 'cue',
+    version: crypto.randomUUID(),
+    requestId: crypto.randomUUID(),
+    selection,
+  };
+  expect(parseEditingRequest(command)).toEqual(command);
+  for (const invalid of [
+    undefined,
+    { ...selection, apiKey: 'secret' },
+    { ...selection, approvedDestination: 'http://localhost' },
+  ]) {
+    expect(() => parseEditingRequest({ ...command, selection: invalid })).toThrow(
+      'invalid-request'
+    );
+  }
 });

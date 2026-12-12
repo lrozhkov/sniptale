@@ -1,3 +1,10 @@
+import { requestAIScenarioModelSelection } from '../../workflows/ai-settings/query';
+import {
+  generateReviewTextVoice,
+  cleanupReviewTextVoicePreview,
+  type ReviewTextVoicePreview,
+} from '../../workflows/video-review/text-voice';
+import { AudioJobProviderError } from '../../workflows/audio-jobs/failure';
 import { fetchEditorResource } from '../../platform/runtime-messaging/standalone';
 import { resolveGalleryMediaImportMimeType } from '../library/media-import-profile';
 import type { EditingRequest } from '@sniptale/runtime-contracts/video/editing';
@@ -53,12 +60,81 @@ export async function planTimelineEdit(
   return { ...cut, transition };
 }
 
-type VoiceEntry = { preview: ReviewLocalTextVoicePreview; filename: string };
+type VoiceEntry = {
+  preview: ReviewLocalTextVoicePreview | ReviewTextVoicePreview;
+  filename: string;
+};
+type Session = OutputContext['resource']['session'];
+function release(session: Session, entries: VoiceEntry[]) {
+  for (const { preview } of entries) {
+    if ('staged' in preview)
+      void cleanupReviewTextVoicePreview(session, preview).catch(() => undefined);
+    else URL.revokeObjectURL(preview.url);
+  }
+}
+export async function readSpeechProfile() {
+  const catalog = await requestAIScenarioModelSelection('gallery-speech');
+  const model = catalog.models.find((m) => m.id === catalog.resolution.modelId);
+  const provider = catalog.providers.find((p) => p.id === model?.providerId);
+  const speech = model?.audio?.speech;
+  if (!model || !provider?.destinationBinding || !speech?.voiceId) return { profile: null };
+  return {
+    profile: {
+      selection: {
+        modelId: model.id,
+        approvedProviderId: provider.id,
+        approvedDestination: provider.destinationBinding,
+        approvedModelCode: model.modelCode,
+      },
+      voiceId: speech.voiceId,
+      responseFormat: speech.responseFormat,
+    },
+  };
+}
+async function generate(
+  session: Session,
+  request: Extract<EditingRequest, { type: 'voice.generate' }>,
+  signal: AbortSignal,
+  available: () => boolean
+) {
+  const approved = request.selection;
+  const catalog = await requestAIScenarioModelSelection('gallery-speech');
+  const model = catalog.models.find((m) => m.id === approved.modelId);
+  const provider = catalog.providers.find((p) => p.id === model?.providerId);
+  if (
+    !model ||
+    !provider ||
+    provider.id !== approved.approvedProviderId ||
+    model.modelCode !== approved.approvedModelCode ||
+    provider.destinationBinding !== approved.approvedDestination
+  )
+    throw new Error('model-unavailable');
+  const speech = model.audio?.speech;
+  if (!speech?.voiceId) throw new Error('speech-profile-required');
+  if (!available()) throw new Error('stale');
+  try {
+    const preview = await generateReviewTextVoice(
+      session,
+      request.textId,
+      { modelId: model.id, ...speech },
+      signal,
+      approved
+    );
+    return {
+      preview,
+      filename: preview.clipId + (preview.staged.mimeType === 'audio/wav' ? '.wav' : '.mp3'),
+    };
+  } catch (error) {
+    if (error instanceof AudioJobProviderError)
+      throw new Error('speech:' + error.reason, { cause: error });
+    throw error;
+  }
+}
 export function createVoiceAttachment() {
-  let pending: { id: string; entries: VoiceEntry[] } | undefined;
+  let pending: { id: string; session: Session; entries: VoiceEntry[] } | undefined;
   async function attach(
     { resource, exporter }: OutputContext,
-    request: Extract<EditingRequest, { type: 'voice.attach' }>,
+    request: Extract<EditingRequest, { type: 'voice.attach' | 'voice.generate' }>,
     signal: AbortSignal,
     available: () => boolean
   ) {
@@ -66,7 +142,16 @@ export function createVoiceAttachment() {
     const { document } = session.getSnapshot();
     const entries = pending?.entries ?? [];
     try {
-      if (!pending)
+      if (!pending && request.type === 'voice.generate') {
+        entries.push(
+          await generate(
+            session,
+            request,
+            signal,
+            () => available() && session.getSnapshot().document === document
+          )
+        );
+      } else if (!pending && request.type === 'voice.attach')
         for (const [index, take] of request.takes.entries()) {
           const response = await fetchEditorResource('/audio/' + encodeURIComponent(take.file), {
             signal,
@@ -106,21 +191,21 @@ export function createVoiceAttachment() {
       const recovery =
         !signal.aborted && entries[0] && reviewTextTakeRecovery(session, entries[0].preview);
       if (recovery) {
-        pending = { id: request.requestId, entries };
+        pending = { id: request.requestId, session, entries };
         const code = recovery === 'publication' ? 'retry-publication' : 'voice-commit-unknown';
         throw new Error(code, { cause: error });
       }
       pending = undefined;
       throw error;
     } finally {
-      if (!pending) for (const { preview } of entries) URL.revokeObjectURL(preview.url);
+      if (!pending) release(session, entries);
     }
   }
   return {
     attach,
     pendingId: () => pending?.id,
     close() {
-      for (const { preview } of pending?.entries ?? []) URL.revokeObjectURL(preview.url);
+      if (pending) release(pending.session, pending.entries);
       pending = undefined;
     },
   };

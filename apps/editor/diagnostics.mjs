@@ -93,7 +93,7 @@ export function createDiagnostics() {
             ? 'agent'
             : name.startsWith('review.')
               ? 'tasks'
-              : name === 'voice.attach'
+              : name === 'voice.attach' || name === 'voice.generate'
                 ? 'ai'
                 : 'editor';
         record(source, name, level, elapsed);

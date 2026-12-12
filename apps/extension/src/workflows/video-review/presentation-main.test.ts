@@ -3369,3 +3369,39 @@ it('drains active ordinary gpu render before active-annotation decode, lease, an
   expect(io.inputs[0]!.dispose).toHaveBeenCalledOnce();
   expect(unhandled).toEqual([]);
 });
+
+it('reuses the covering freeze sample for a sub-tick tail before a cut', async () => {
+  io.resolution = 60;
+  const args = fixture();
+  args.edits = [
+    {
+      id: 'hold',
+      kind: 'freeze',
+      start: 1.19,
+      end: 1.19,
+      requestedStart: 1.19,
+      requestedEnd: 1.19,
+      duration: 1,
+      frameTime: 71 / 60,
+      frameDuration: 2 / 60,
+    },
+    { id: 'cut', kind: 'cut', start: 1.2, end: 2, requestedStart: 1.2, requestedEnd: 2 },
+  ];
+  const owner = await open(args);
+  for (const time of [2.18, 2.193, 2.2]) {
+    const frame = await owner.renderAtTime(time);
+    frame.release();
+  }
+  expect(io.times).toEqual([71 / 60, 71 / 60, 2]);
+});
+
+it('refuses a sub-tick gap across a cut without a covering freeze', async () => {
+  io.resolution = 60;
+  const args = fixture();
+  args.edits = [
+    { id: 'cut1', kind: 'cut', start: 0.5, end: 1.19, requestedStart: 0.5, requestedEnd: 1.19 },
+    { id: 'cut2', kind: 'cut', start: 1.2, end: 2, requestedStart: 1.2, requestedEnd: 2 },
+  ];
+  const owner = await open(args);
+  await expect(owner.renderAtTime(0.503)).rejects.toThrow('no representable tick');
+});

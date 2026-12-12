@@ -71,18 +71,19 @@ test('rejects an old connection after replacement on the same socket', async () 
   }
 });
 
-test('retries only the original pending publication', async () => {
-  let calls = 0;
-  const attach = { ...request, type: 'voice.attach' };
-  const dispatch = setup(async () => {
-    if (++calls === 1) throw new Error('retry-publication');
-    return calls;
+for (const type of ['voice.attach', 'voice.generate'])
+  test('retries only the original pending publication for ' + type, async () => {
+    let calls = 0;
+    const attach = { ...request, type };
+    const dispatch = setup(async () => {
+      if (++calls === 1) throw new Error('retry-publication');
+      return calls;
+    });
+    await assert.rejects(dispatch(attach), /retry-publication/);
+    await assert.rejects(dispatch(request), /request-conflict/);
+    assert.deepEqual(await Promise.all([dispatch(attach), dispatch(attach)]), [2, 2]);
+    assert.equal(await dispatch(attach), 2);
   });
-  await assert.rejects(dispatch(attach), /retry-publication/);
-  await assert.rejects(dispatch(request), /request-conflict/);
-  assert.deepEqual(await Promise.all([dispatch(attach), dispatch(attach)]), [2, 2]);
-  assert.equal(await dispatch(attach), 2);
-});
 
 test('requires a fresh inspection before resuming an ambiguous voice commit', async () => {
   let calls = 0;
@@ -518,4 +519,99 @@ test('bounds diagnostics while Gallery is unavailable', async () => {
   });
   assert.equal(entries.length, 512);
   assert.equal(entries[0].context, '88 ms');
+});
+
+import { readRequest, runSequence, saveFrames } from './requests.mjs';
+import { Readable } from 'node:stream';
+test('reads UTF-8 BOM from stdin and files without leaking malformed requests', async () => {
+  const raw = Buffer.from('\uFEFF{"text":"Привет"}');
+  const dir = await mkdtemp(join(tmpdir(), 'editor-'));
+  try {
+    const file = join(dir, 'пример.json');
+    await writeFile(file, raw);
+    assert.deepEqual(await readRequest(undefined, file), { text: 'Привет' });
+    assert.deepEqual(await readRequest(undefined, undefined, Readable.from([raw])), {
+      text: 'Привет',
+    });
+    await assert.rejects(readRequest('SECRET'), (e) => !e.message.includes('SECRET'));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+test('checks every step first, chains versions and stops on a stale manual edit', async () => {
+  const version = crypto.randomUUID(),
+    next = crypto.randomUUID();
+  const seen = [];
+  const send = async (request) => {
+    seen.push(request.version);
+    if (seen.length > 1) throw Error('stale');
+    return { version: next };
+  };
+  const save = { type: 'project.save' };
+  await assert.rejects(runSequence(send, { version, steps: [save, { type: 'timeline.edit' }] }));
+  assert.equal(seen.length, 0);
+  await assert.rejects(runSequence(send, { version, steps: [save, save, save] }), /step:1:stale/);
+  assert.deepEqual(seen, [version, next]);
+});
+test('splits frame budgets without changing versions or writing provider-supplied paths', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'editor-'));
+  try {
+    const send = async (request) => {
+      if (request.type === 'project.inspect') return { version: 'v' };
+      assert.equal(request.version, 'v');
+      if (request.times.length > 1) throw Error('frame-budget');
+      return { frames: [{ png: 'YQ==', time: request.times[0] }] };
+    };
+    const { frames } = await saveFrames(send, '3,1,3', dir);
+    assert.deepEqual(
+      frames.map((f) => f.time),
+      [3, 1, 3]
+    );
+    assert.equal(await readFile(frames[0].file, 'utf8'), 'a');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('keeps file grants on the private import path and refuses stale clients', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'editor-'));
+  const socket = join(dir, 'api.sock');
+  const grants = [];
+  const start = () =>
+    listen(
+      socket,
+      createDispatcher({
+        active: () => true,
+        parse() {
+          throw new Error('invalid-request');
+        },
+        validate: () => false,
+        execute: async (command) => command,
+      }),
+      undefined,
+      undefined,
+      undefined,
+      async (input, use) => {
+        grants.push(input.path);
+        return use({ key: 'grant' });
+      }
+    );
+  let stop = await start();
+  try {
+    const client = await connect(socket);
+    const input = { path: 'private.mp4', version: 'v' };
+    await assert.rejects(client.mcp({ type: 'editor.import', ...input }), /invalid-request/);
+    assert.deepEqual(await client.importVideo(input), {
+      type: 'editor.import',
+      version: 'v',
+      file: { key: 'grant' },
+    });
+    await stop();
+    stop = await start();
+    await assert.rejects(client.importVideo(input));
+    assert.deepEqual(grants, ['private.mp4']);
+  } finally {
+    await stop();
+    await rm(dir, { recursive: true, force: true });
+  }
 });

@@ -1,7 +1,9 @@
+import { readRequest, runSequence, saveFrames } from './requests.mjs';
 import { createDiagnostics } from './diagnostics.mjs';
 import { randomUUID } from 'node:crypto';
 import { bindReviewClient } from './wake.mjs';
-import { mkdir, cp, rm } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { mkdir, cp, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { serveBrowser } from './http.mjs';
@@ -17,8 +19,12 @@ import { openEditor } from './browser.mjs';
 import { connect, createDispatcher, listen, readConfiguration } from './service.mjs';
 import { connectMcp } from './mcp.mjs';
 
-async function installSkill() {
-  const root = resolve(process.env.CODEX_HOME || resolve(homedir(), '.codex'), 'skills');
+async function installSkill(agent = 'codex') {
+  if (!['codex', 'opencode'].includes(agent)) throw new Error('invalid-agent');
+  const root =
+    agent === 'opencode'
+      ? resolve(process.env.XDG_CONFIG_HOME || resolve(homedir(), '.config'), 'opencode', 'skills')
+      : resolve(process.env.CODEX_HOME || resolve(homedir(), '.codex'), 'skills');
   const destination = resolve(root, 'sniptale-editor');
   await mkdir(root, { recursive: true });
   // Reserve the directory before writing. Never merge with a user's existing skill.
@@ -30,7 +36,7 @@ async function installSkill() {
     throw error;
   }
   try {
-    for (const name of ['SKILL.md', 'agents', 'scripts'])
+    for (const name of ['SKILL.md', 'agents', 'scripts', 'references'])
       await cp(
         new URL('./skills/sniptale-editor/' + name, import.meta.url),
         resolve(destination, name),
@@ -40,6 +46,11 @@ async function installSkill() {
           errorOnExist: true,
         }
       );
+    await writeFile(
+      resolve(destination, 'scripts', 'entry.json'),
+      JSON.stringify(fileURLToPath(import.meta.url)),
+      { flag: 'wx' }
+    );
   } catch (error) {
     await rm(destination, { recursive: true, force: true });
     throw error;
@@ -68,7 +79,7 @@ async function serve(options, socket, values) {
   });
   let stop;
   try {
-    stop = await listen(socket, host.dispatch, host.present, host.link, journal);
+    stop = await listen(socket, host.dispatch, host.present, host.link, journal, host.importVideo);
     await binding.remember();
     console.log(JSON.stringify({ ready: true, url: host.url, profile: values.profile }));
     if (!values['no-open'])
@@ -126,6 +137,10 @@ async function main() {
   } = parseArgs({
     allowPositionals: true,
     options: {
+      help: { type: 'boolean', short: 'h' },
+      agent: { type: 'string' },
+      file: { type: 'string' },
+      out: { type: 'string' },
       level: { type: 'string' },
       source: { type: 'string' },
       limit: { type: 'string' },
@@ -139,32 +154,38 @@ async function main() {
       project: { type: 'string' },
     },
   });
-  if (!action || action === 'help') {
+  if (values.help || !action || action === 'help') {
     console.log(
       'sniptale-editor serve [VIDEO_OR_ZIP | --project ID] [--no-open] [--port PORT] [--audio FILE ...]\n' +
         'sniptale-editor serve --restore BACKUP.zip [--restore OTHER.zip] [--project ID]\n' +
         'sniptale-editor serve --managed | --headless    Use isolated Chromium storage.\n' +
         'sniptale-editor url    Print a private pairing link. Do not share it.\n' +
-        'sniptale-editor show | settings | call JSON | mcp | tools\n' +
+        'sniptale-editor show | settings | import VIDEO | mcp | tools [NAME]\n' +
+        'sniptale-editor call [JSON | --file REQUEST.json]    Defaults to UTF-8 stdin.\n' +
+        'sniptale-editor sequence --file PLAN.json    Run edits, batches, approved speech and saves.\n' +
+        'sniptale-editor frames 1,3.5,7 --out DIRECTORY    Write PNG files from the current project.\n' +
         'sniptale-editor attach-codex VERSION    Use CODEX_THREAD_ID and SNIPTALE_CODEX_BIN.\n' +
         'sniptale-editor logs [--level info|warn|error] [--source SOURCE] [--limit 1..512] | doctor\n' +
         'sniptale-editor ai list | ai configure    Configure via JSON on stdin only.\n' +
         '  add-provider: operation, name, connectionType, baseUrl, optional apiKey and management\n' +
         '  add-model: operation, providerId, providerIncarnation, modelCode, task, optional audio\n' +
         '  select: operation, scenario, modelId, destinationBinding (from ai list)\n' +
-        'sniptale-editor skill install    Install for Codex without overwriting an existing skill.\n' +
+        'sniptale-editor skill install [--agent codex|opencode]    Install without overwriting an existing skill.\n' +
         'Start serve before mcp. Use --profile NAME to select a persistent session.'
     );
     for (const tool of editorTools) console.log(tool.name, tool.description);
     return;
   }
-  if (action === 'tools')
-    return console.log(
-      JSON.stringify({ version: editingProtocolVersion, tools: editingToolSchemas() })
-    );
+  if (action === 'tools') {
+    const tools = editingToolSchemas().filter((tool) => !arg || tool.name === arg);
+    if (!tools.length || extra.length) throw new Error('unknown-tool');
+    return console.log(JSON.stringify({ version: editingProtocolVersion, tools }));
+  }
   if (extra.length) throw new Error('invalid-input');
-  if (action === 'skill' && arg === 'install') return installSkill();
-  const input = arg && action === 'serve' ? resolve(arg) : undefined;
+  if (action === 'skill' && arg === 'install') return installSkill(values.agent);
+  const file = values.file && resolve(values.file);
+  const out = values.out && resolve(values.out);
+  const input = arg && (action === 'serve' || action === 'import') ? resolve(arg) : undefined;
   const archives = values.restore.map((path) => resolve(path));
   const audio = values.audio.map((path) => resolve(path));
   const { directory, socket } = await editorProfile(values.profile);
@@ -215,9 +236,23 @@ async function main() {
     }
     return;
   }
-  if (action === 'call' || action === 'mcp') {
+  if (action === 'import' && input) {
+    if (!/\.(webm|mp4|mov|zip)$/i.test(input)) throw new Error('invalid-input');
     const send = await connect(socket);
-    if (action === 'call') return console.log(JSON.stringify(await send(JSON.parse(arg))));
+    const { active, version } = await send({ type: 'project.list' });
+    if (active) throw new Error('close-project-first');
+    return console.log(JSON.stringify(await send.importVideo({ path: input, version })));
+  }
+  if (action === 'frames')
+    return console.log(JSON.stringify(await saveFrames(await connect(socket), arg, out)));
+  if (action === 'sequence' || action === 'call' || action === 'mcp') {
+    const send = await connect(socket);
+    if (action !== 'mcp') {
+      const request = await readRequest(arg, file);
+      return console.log(
+        JSON.stringify(action === 'call' ? await send(request) : await runSequence(send, request))
+      );
+    }
     return connectMcp(editingToolSchemas(), String(editingProtocolVersion), send.mcp);
   }
   if (action !== 'serve' || (arg && values.project) || (arg && !/\.(webm|mp4|mov|zip)$/i.test(arg)))
@@ -230,6 +265,10 @@ async function main() {
   return serveManaged({ ...options, headless: Boolean(values.headless) }, socket);
 }
 main().catch((error) => {
-  console.error(error.message);
+  console.error(
+    error.code === 'EADDRINUSE' || error.message === 'profile-in-use'
+      ? 'profile-in-use: check doctor, use show or import VIDEO. Do not stop other processes.'
+      : error.message
+  );
   process.exitCode = 1;
 });

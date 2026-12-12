@@ -1,3 +1,9 @@
+import { updateQuickEditBackground } from './advanced/background';
+import {
+  parseQuickEditWatermark,
+  setQuickEditWatermarkMode,
+  setQuickEditWatermarkAnchor,
+} from '../project/scene/watermark';
 import { parseQuickEditFocusKeys } from './advanced/focus-keyframes';
 import { parseReviewCaptionSettings } from './text-validation';
 import { createReviewAnnotationTextClip } from './annotation-effects/text-animation';
@@ -123,16 +129,94 @@ function styleTitle(
   const styled = template
     ? applyReviewTextTemplate(clip, reviewBuiltinTextTemplates[template])
     : { ...clip };
+  if (input.box) {
+    if (input.box.x + input.box.width > 1 || input.box.y + input.box.height > 1)
+      throw new Error('invalid-box');
+    styled.transform = { ...styled.transform, ...input.box };
+  }
   if (input.color) styled.color = input.color;
   if (input.fontSize) styled.fontSize = input.fontSize;
   return styled;
 }
 
+function planBackground(
+  current: QuickEditAdvancedContent['background'],
+  input: Extract<EditingOperation, { type: 'background.style' }>
+) {
+  if (input.mode === 'none') return updateQuickEditBackground(current, { enabled: false });
+  const fill = input.color ?? '#000000ff';
+  if (input.mode === 'gradient' && (!input.color || !input.endColor))
+    throw new Error('gradient-colors-required');
+  if (input.mode === 'solid' && (!input.color || input.endColor || input.angle !== undefined))
+    throw new Error('invalid-fill');
+  const layout = current.enabled ? current.layout : current.rememberedLayout;
+  return updateQuickEditBackground(current, {
+    enabled: true,
+    type: input.mode,
+    color: fill,
+    ...(input.zoomBehavior ? { zoomBehavior: input.zoomBehavior } : {}),
+    ...(input.mode === 'gradient'
+      ? {
+          gradient: {
+            type: 'linear',
+            angle: input.angle ?? 135,
+            interpolation: 'srgb',
+            repeat: { enabled: false, span: 1 },
+            stops: [fill, input.endColor!].map((color, position) => ({
+              id: crypto.randomUUID(),
+              color,
+              position,
+              midpoint: 0.5,
+            })),
+          },
+        }
+      : {}),
+    layout: {
+      ...layout,
+      padding: input.padding ?? layout?.padding ?? 40,
+      cornerRadius: input.cornerRadius ?? layout?.cornerRadius ?? 12,
+      ...(input.blur !== undefined ? { blur: input.blur } : {}),
+    },
+  });
+}
+function planWatermark(
+  current: QuickEditAdvancedContent['watermark'],
+  input: Extract<EditingOperation, { type: 'watermark.style' }>
+) {
+  if (input.mode === 'image' && !current?.image) throw new Error('image-required');
+  if (input.mode === 'text' && !input.text && !current?.text.value.trim())
+    throw new Error('text-required');
+  let next = setQuickEditWatermarkMode(current, input.mode, '');
+  if (input.anchor) next = setQuickEditWatermarkAnchor(next, input.anchor);
+  const result = parseQuickEditWatermark({
+    ...next,
+    layout: input.layout ?? next.layout,
+    placement: { ...next.placement, margin: input.margin ?? next.placement.margin },
+    text: {
+      ...next.text,
+      value: input.text ?? next.text.value,
+      color: input.color ?? next.text.color,
+      size: input.size ?? next.text.size,
+    },
+  });
+  if (!result) throw new Error('invalid-watermark');
+  return result;
+}
 function planStep(document: ReviewDocument, duration: number, input: EditingOperation) {
   const content = document.advancedContent;
   const segments = buildReviewTimeMap(duration, document.edits);
   const id = 'id' in input ? input.id : crypto.randomUUID();
   switch (input.type) {
+    case 'background.style':
+      return {
+        after: { ...content, background: planBackground(content.background, input) },
+        result: { count: 1 },
+      };
+    case 'watermark.style':
+      return {
+        after: { ...content, watermark: planWatermark(content.watermark, input) },
+        result: { count: 1 },
+      };
     case 'text.create':
     case 'focus.create': {
       const plan = planReviewInsertion(document, duration, input, id);
@@ -196,7 +280,11 @@ function planStep(document: ReviewDocument, duration: number, input: EditingOper
     case 'titles.style': {
       const lane = content.annotationEffects;
       const ids = new Set(input.ids ?? lane?.textClips?.map((item) => item.id));
-      if (!ids.size || !lane?.textClips || (!input.color && !input.fontSize && !input.template))
+      if (
+        !ids.size ||
+        !lane?.textClips ||
+        (!input.color && !input.fontSize && !input.template && !input.box)
+      )
         throw new Error('empty-patch');
       let count = 0;
       const textClips = lane.textClips.map((item) => {

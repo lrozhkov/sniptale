@@ -6,7 +6,7 @@ import { StandaloneSettings } from '../video-review/standalone-settings';
 import type { EditingRequest } from '@sniptale/runtime-contracts/video/editing';
 import { editorLogEntry } from '@sniptale/runtime-contracts/video/editing';
 import { createRuntimeLog } from '../../composition/persistence/diagnostics/runtime-log';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRecordingMediaId } from '../../features/media-hub/media-id';
 import { importMediaHubBackup, inspectMediaHubBackup } from '../../workflows/media-hub-backup';
 import { inspectMediaHubBackupV6 } from '../../workflows/media-hub-backup/v6/inspect';
@@ -45,6 +45,10 @@ async function resolveTarget(input: { projectId: string } | { file: File }): Pro
 /** One host grant opens one editor, only after the normal database admission gate. */
 export function StandaloneReview() {
   const [target, setTarget] = useState<Target | null>();
+  const inLibrary = useRef(false);
+  useLayoutEffect(() => {
+    inLibrary.current = target === null;
+  }, [target]);
   const [generation, setGeneration] = useState(0);
   useEffect(() => {
     const log = createRuntimeLog();
@@ -89,6 +93,37 @@ export function StandaloneReview() {
       idleVersion = crypto.randomUUID();
     };
     window.addEventListener('sniptale-session-change', nextSession);
+    let importing = false;
+    const importVideo = async (file: File, version: string) => {
+      const check = () => {
+        if (
+          !inLibrary.current ||
+          idleVersion !== version ||
+          Reflect.get(window, 'sniptaleGalleryCommand') ||
+          Reflect.get(window, 'sniptaleLibraryCommand') !== library
+        )
+          throw new Error('stale');
+        if (
+          document.querySelector(
+            'dialog[open],[role="dialog"][aria-modal="true"],header[aria-busy="true"]'
+          ) ||
+          !canNavigateStandalone()
+        )
+          throw new Error('busy');
+      };
+      if (importing) throw new Error('busy');
+      check();
+      importing = true;
+      try {
+        const next = await resolveTarget({ file });
+        check();
+        nextSession();
+        flushSync(() => setTarget(next));
+        return next.aggregateId;
+      } finally {
+        importing = false;
+      }
+    };
     const library = async (command: EditingRequest) => {
       const { nextItems } = await loadGalleryLibrarySnapshot({ includeRemote: false });
       const projects = nextItems.flatMap((item) =>
@@ -107,6 +142,7 @@ export function StandaloneReview() {
       const version = inspect?.version ?? idleVersion;
       if (command.type === 'project.list')
         return { projects, active: inspect?.projectId ?? null, version };
+      if (importing) throw new Error('busy');
       if (command.type !== 'project.open' && command.type !== 'project.close')
         throw new Error('invalid-request');
       if (command.version !== version || editor !== Reflect.get(window, 'sniptaleGalleryCommand'))
@@ -135,7 +171,7 @@ export function StandaloneReview() {
     };
     Object.defineProperty(window, 'sniptaleLibraryCommand', {
       configurable: true,
-      value: Object.assign(library, { diagnostics, session: () => idleVersion }),
+      value: Object.assign(library, { importVideo, diagnostics, session: () => idleVersion }),
     });
     Object.defineProperty(window, 'sniptaleOpenReview', { configurable: true, value: open });
     return () => {

@@ -3,6 +3,7 @@ import {
   createMediaHubBackupExportOptions,
   exportMediaHubBackup,
 } from '../../workflows/media-hub-backup';
+import { createReviewExportDiagnostics } from '../../workflows/video-review/export-diagnostics';
 import { exportReviewedVideo } from '../../workflows/video-review/export-lifecycle';
 import { writeReviewFrames } from '../../workflows/video-review/render-export';
 import { resolveReviewOutputProfile } from '../../workflows/video-review/render-settings';
@@ -111,6 +112,7 @@ async function transfer(
       await post('write', blob.slice(i, i + 2 ** 20));
     }
   };
+  const diagnostics = createReviewExportDiagnostics({ destination: 'download', signal });
   let extension = 'zip';
   try {
     if (format === 'archive') {
@@ -146,6 +148,7 @@ async function transfer(
       const { index, renderSettings } = exporter;
       if (!index || exporter.checkingCodecs) throw new Error('indexing');
       const output = await exportReviewedVideo({
+        diagnostics,
         snapshot,
         index,
         renderSettings,
@@ -167,6 +170,7 @@ async function transfer(
     job.state = 'ready';
     job.progress = 1;
   } catch (error) {
+    if (format === 'video') diagnostics.reportFailure(error);
     await post('abort', new Blob()).catch(() => undefined);
     job.state = signal.aborted ? 'cancelled' : 'failed';
     if (!signal.aborted)

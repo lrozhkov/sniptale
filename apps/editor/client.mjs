@@ -45,6 +45,13 @@ async function invoke(type, payload) {
     return true;
   }
   if (type !== 'command') throw new Error('invalid-request');
+  if (payload.type === 'editor.import') {
+    const file = await loadFile(payload.file);
+    const active = await host.sniptaleLibraryCommand.importVideo(file, payload.version);
+    await untilMounted('sniptaleGalleryCommand');
+    await waitForProject(editing, active);
+    return { active };
+  }
   const result = await editing(payload);
   if (payload.type === 'project.open') {
     await untilMounted('sniptaleGalleryCommand');

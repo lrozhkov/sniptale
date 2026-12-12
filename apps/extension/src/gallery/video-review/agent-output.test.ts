@@ -123,6 +123,22 @@ it('streams only the selected backup and never announces a failed publication', 
   expect(output.status('two', false)).toMatchObject({ state: 'failed', error: 'export-failed' });
 });
 
+vi.mock('../../workflows/ai-settings/query', () => {
+  const id = crypto.randomUUID();
+  const providerId = crypto.randomUUID();
+  const audio = { speech: { voiceId: 'test', responseFormat: 'wav' } };
+  return {
+    requestAIScenarioModelSelection: async () => ({
+      models: [{ id, providerId, modelCode: 'test', audio }],
+      providers: [{ id: providerId, destinationBinding: 'sha256:' + 'a'.repeat(64) }],
+      resolution: { modelId: id },
+    }),
+  };
+});
+vi.mock('../../workflows/video-review/text-voice', () => ({
+  generateReviewTextVoice: async () => ({ clipId: 'take', staged: { mimeType: 'audio/wav' } }),
+  cleanupReviewTextVoicePreview: async () => undefined,
+}));
 vi.mock('../../workflows/video-review/text-voice-local', () => ({
   prepareReviewLocalTextVoice: async () => ({ clipId: 'voice', url: 'blob:voice' }),
 }));
@@ -177,6 +193,9 @@ it('checks each review command response against its published schema', async () 
   io.backup.mockReturnValue(gate.promise);
   const interval = { timeDomain: 'result', start: 6, end: 7 };
   try {
+    const speech = await call('voice.profile');
+    const selection = 'profile' in speech && speech.profile?.selection;
+    await call('voice.generate', { textId: 'text-0', selection });
     await call('voice.attach', { takes: [{ textId: 'text-0', file: 'a.wav' }] });
     await call('text.create', { ...interval, text: 'Script' });
     await call('focus.create', { ...interval, centerX: 0.5, centerY: 0.5, scale: 2 });
@@ -195,7 +214,18 @@ it('checks each review command response against its published schema', async () 
     await call('export.cancel', { jobId });
     // The mounted library exercises these three navigation contracts in standalone.test.tsx.
     const navigation = ['project.list', 'project.open', 'project.close'];
-    expect([...checked, ...navigation].sort()).toEqual(editingTools.map(({ name }) => name).sort());
+    // agent-session.test.ts validates the task queue responses against the same schemas.
+    const queue = [
+      'review.attach',
+      'review.detach',
+      'review.list',
+      'review.next',
+      'review.read',
+      'review.resolve',
+    ];
+    expect([...checked, ...navigation, ...queue].sort()).toEqual(
+      editingTools.map(({ name }) => name).sort()
+    );
   } finally {
     gate.resolve();
     agent.close();

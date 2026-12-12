@@ -536,7 +536,27 @@ class PresentationMain {
       segment.sourceEnd,
       this.resolution
     );
-    if (sourceTime === null) throw new Error('Main source interval has no representable tick');
+    if (sourceTime === null) {
+      // A sub-tick remainder between a freeze and a cut can still be covered by
+      // the original sample. Never round into the cut or borrow across a gap.
+      const hold = this.segments[this.segments.indexOf(segment) - 1];
+      if (
+        hold?.kind !== 'freeze' ||
+        hold.sourceEnd !== segment.sourceStart ||
+        hold.frameTime === undefined ||
+        hold.frameDuration === undefined ||
+        hold.frameTime > requested ||
+        requested >= hold.frameTime + hold.frameDuration
+      )
+        throw new Error('Main source interval has no representable tick');
+      return {
+        sampleTime: hold.frameTime,
+        sourceTime: requested,
+        sourceTimeGrid: undefined,
+        resultTime: this.args.fragmentOffset + localTime,
+        localTime,
+      };
+    }
     // Capture encoders can place the first video sample one frame after the media origin.
     // Decode that sample only inside the retained interval; scene and audio clocks keep their origin.
     const sampleTime =

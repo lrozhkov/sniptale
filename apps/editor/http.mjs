@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { open, readFile } from 'node:fs/promises';
-import { basename, extname, resolve, sep } from 'node:path';
+import { basename, extname, isAbsolute, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { rmSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -222,6 +222,29 @@ export async function serveBrowser({
     url,
     link,
     dispatch: sessions.run,
+    async importVideo({ path, version }, dispatchImport) {
+      if (
+        typeof path !== 'string' ||
+        !isAbsolute(path) ||
+        !/\.(webm|mp4|mov|zip)$/i.test(path) ||
+        typeof version !== 'string'
+      )
+        throw new Error('invalid-input');
+      const key = secret();
+      const handle = await open(path, 'r');
+      try {
+        if (!(await handle.stat()).isFile()) throw new Error('invalid-input');
+        inputs.set(key, handle);
+        return await dispatchImport({
+          key,
+          name: basename(path),
+          mime: types.get(extname(path).toLowerCase()),
+        });
+      } finally {
+        inputs.delete(key);
+        await handle.close();
+      }
+    },
     present: (settings) =>
       sessions.present(() => launch(directory, url, sessions, opener), settings),
     async close() {

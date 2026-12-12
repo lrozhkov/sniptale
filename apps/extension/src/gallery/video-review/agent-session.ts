@@ -4,7 +4,7 @@ import { projectReviewVoiceover } from '../../features/video/review/voiceover-ed
 import { buildReviewAudioTimeMap, buildReviewTimeMap } from '../../features/video/review/timeline';
 import { projectReviewFocus } from '../../features/video/review/focus-edits';
 import { projectReviewVisualAnchor } from '../../features/video/review/visual-anchor';
-import { createVoiceAttachment, planTimelineEdit } from './agent-media';
+import { readSpeechProfile, createVoiceAttachment, planTimelineEdit } from './agent-media';
 import { createAgentOutput, type OutputContext } from './agent-output';
 import {
   parseEditingRequest,
@@ -36,6 +36,8 @@ function inspectProject(state: ReturnType<ReviewSession['getSnapshot']>, version
     pending,
     error,
     resultDuration: segments.at(-1)?.resultEnd ?? 0,
+    background: structuredClone(before.background),
+    watermark: structuredClone(before.watermark ?? null),
     voiceover: before.audio.voiceover.map((clip) => ({
       id: clip.id,
       resultSlices: clip.dormant
@@ -85,6 +87,12 @@ function inspectProject(state: ReturnType<ReviewSession['getSnapshot']>, version
           : [clip]
         ).map(bounds),
         text: clip.text,
+        box: {
+          x: clip.transform.x,
+          y: clip.transform.y,
+          width: clip.transform.width,
+          height: clip.transform.height,
+        },
         color: clip.color,
         fontSize: clip.fontSize,
       })) ?? [],
@@ -159,6 +167,8 @@ export function createGalleryAgentSession(
         current();
         return currentVersion;
       });
+    if (request.type === 'voice.profile')
+      return { version: currentVersion, ...(await readSpeechProfile()) };
     if (request.type === 'project.inspect') return inspectProject(current(), currentVersion);
     if (request.type === 'export.status' || request.type === 'export.cancel') {
       if (!output) throw new Error('unavailable');
@@ -169,6 +179,7 @@ export function createGalleryAgentSession(
     if (
       assignment &&
       (request.type === 'voice.attach' ||
+        request.type === 'voice.generate' ||
         request.type === 'history.undo' ||
         request.type === 'history.redo' ||
         request.type === 'export.start')
@@ -196,7 +207,9 @@ export function createGalleryAgentSession(
         dryRun
       );
     };
-    const retry = request.type === 'voice.attach' && request.requestId === voice.pendingId();
+    const retry =
+      (request.type === 'voice.attach' || request.type === 'voice.generate') &&
+      request.requestId === voice.pendingId();
     if (retry && (preparing || !idle() || pending)) throw new Error('retry-publication');
     if (!retry && request.version !== currentVersion) throw new Error('stale');
     if (preparing || !idle() || pending) throw new Error('busy');
@@ -229,14 +242,21 @@ export function createGalleryAgentSession(
     const ui = workspace.advanced.ui;
     if (!retry && (ui.mode !== 'advanced' || ui.modeSelectionPending))
       throw new Error('advanced-required');
-    if (request.type === 'voice.attach' || request.type === 'timeline.edit') {
+    if (
+      request.type === 'voice.attach' ||
+      request.type === 'voice.generate' ||
+      request.type === 'timeline.edit'
+    ) {
       if (!context) throw new Error('unavailable');
       preparing = true;
       try {
-        if (request.type === 'voice.attach') {
+        if (request.type === 'voice.attach' || request.type === 'voice.generate') {
           if (!retry && voice.pendingId()) throw new Error('publication-pending');
           if (!retry && (dirty || error)) throw new Error('save-required');
-          const ids = await voice.attach(context(), request, lifetime.signal, idle);
+          const ids = await voice.attach(context(), request, lifetime.signal, () => {
+            review.guard(assignment);
+            return idle();
+          });
           const after = current();
           return { version: currentVersion, dirty: after.dirty, ids };
         }

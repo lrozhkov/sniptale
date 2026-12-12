@@ -482,3 +482,36 @@ it.each([true, false])(
     }
   }
 );
+
+it('undoes and redoes canvas and watermark commands in one shared history entry', async () => {
+  const agent = open();
+  agent.session.setAutosaveEnabled(false);
+  const send = async (type: string, fields = {}) =>
+    agent.execute({
+      type,
+      requestId: crypto.randomUUID(),
+      version: (await agent.inspect()).version,
+      ...fields,
+    });
+  try {
+    const operations = [
+      { type: 'background.style', mode: 'solid', color: '#101020ff' },
+      { type: 'watermark.style', mode: 'text', text: 'Proof' },
+    ];
+    await send('edit.batch', { operations, dryRun: true });
+    expect(await agent.inspect()).toMatchObject({ undo: 0 });
+    await send('edit.batch', { operations });
+    expect(await agent.inspect()).toMatchObject({
+      background: { enabled: true },
+      watermark: { text: { value: 'Proof' } },
+      undo: 1,
+    });
+    await send('history.undo');
+    expect(await agent.inspect()).toMatchObject({ background: { enabled: false }, undo: 0 });
+    await send('history.redo');
+    expect(await agent.inspect()).toMatchObject({ watermark: { mode: 'text' }, undo: 1 });
+  } finally {
+    agent.close();
+    agent.session.dispose();
+  }
+});

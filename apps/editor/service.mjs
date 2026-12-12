@@ -54,10 +54,12 @@ export function createDispatcher({ execute, active, parse, validate }) {
     if (!prior && responses.size >= 10000) throw new Error('session-limit');
     const promise = invoke(command).catch((error) => {
       const ambiguousVoice =
-        command.type === 'voice.attach' && error.message === 'voice-commit-unknown';
+        (command.type === 'voice.attach' || command.type === 'voice.generate') &&
+        error.message === 'voice-commit-unknown';
       if (
         ambiguousVoice ||
-        (command.type === 'voice.attach' && error.message === 'retry-publication')
+        ((command.type === 'voice.attach' || command.type === 'voice.generate') &&
+          error.message === 'retry-publication')
       )
         responses.set(id, { digest, session });
       if (ambiguousVoice || error.message === 'unknown-result') uncertain = Symbol();
@@ -122,7 +124,7 @@ function reserveProfile(path) {
   }
 }
 
-export async function listen(socketPath, dispatch, present, link, journal) {
+export async function listen(socketPath, dispatch, present, link, journal, importVideo) {
   const diagnostics = (input) =>
     dispatch({ [privateCommand]: { type: 'editor.diagnostics', input } });
   journal?.bind(diagnostics);
@@ -146,6 +148,13 @@ export async function listen(socketPath, dispatch, present, link, journal) {
         const input = await readConfiguration(req);
         const type = req.url === '/ai' ? 'ai.settings' : 'review.heartbeat';
         const value = await observe({ [privateCommand]: { type, input } }, req.url.slice(1));
+        return res.end(JSON.stringify({ value }));
+      }
+      if (req.method === 'POST' && req.url === '/import' && importVideo) {
+        const input = await body(req, 65536);
+        const value = await importVideo(input, (file) =>
+          dispatch({ [privateCommand]: { type: 'editor.import', file, version: input.version } })
+        );
         return res.end(JSON.stringify({ value }));
       }
       if (req.method === 'POST' && req.url === '/signal' && journal) {
@@ -216,6 +225,7 @@ export async function connect(socketPath) {
     heartbeat: call.heartbeat,
     signal: call.signal,
   });
+  call.importVideo = (input) => post('/import', input);
   call.ai = (input) => post('/ai', input);
   call.url = () => post('/url');
   call.show = (settings) => post(settings ? '/settings' : '/show');

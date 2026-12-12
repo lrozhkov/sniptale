@@ -43,7 +43,16 @@ const keyframes = z
   .min(1)
   .max(256);
 const template = z.enum(['clean', 'block', 'marker', 'editorial', 'terminal', 'poster']);
+const titleBox = z.strictObject({
+  x: z.number().min(0).max(1),
+  y: z.number().min(0).max(1),
+  width: z.number().positive().max(1),
+  height: z.number().positive().max(1),
+});
 const titleStyle = {
+  box: titleBox
+    .optional()
+    .describe('Normalized top-left and size on the canvas after applying the template.'),
   template: template.optional(),
   color: z
     .string()
@@ -60,7 +69,50 @@ const captionStyle = z.strictObject({
   background: z.string(),
 });
 const id = z.string().min(1).max(256);
+const paintColor = z.string().regex(/^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/i);
+const background = z.strictObject({
+  type: z.literal('background.style'),
+  mode: z.enum(['none', 'solid', 'gradient']),
+  color: paintColor.optional(),
+  endColor: paintColor.optional(),
+  angle: z.number().min(0).max(360).optional(),
+  padding: z.number().min(0).max(4096).optional(),
+  cornerRadius: z.number().min(0).max(4096).optional(),
+  blur: z.number().min(0).max(25).optional(),
+  zoomBehavior: z.enum(['window', 'content']).optional(),
+});
+const watermark = z.strictObject({
+  type: z.literal('watermark.style'),
+  mode: z
+    .enum(['none', 'text', 'image'])
+    .describe('Image uses the watermark asset already imported in this project.'),
+  text: z.string().trim().min(1).max(400).optional(),
+  color: paintColor.optional(),
+  size: z
+    .number()
+    .min(1 / 1080)
+    .max(0.25)
+    .optional()
+    .describe('Text size relative to the short canvas side.'),
+  anchor: z
+    .enum([
+      'top-left',
+      'top',
+      'top-right',
+      'left',
+      'center',
+      'right',
+      'bottom-left',
+      'bottom',
+      'bottom-right',
+    ])
+    .optional(),
+  margin: z.number().min(0).max(0.25).optional(),
+  layout: z.enum(['single', 'tiled']).optional(),
+});
 const operation = z.discriminatedUnion('type', [
+  background,
+  watermark,
   z.strictObject({ type: z.literal('text.create'), ...cue }),
   z.strictObject({
     type: z.literal('text.update'),
@@ -109,6 +161,8 @@ const project = receipt.extend({
   mode: z.enum(['basic', 'advanced']),
   autosave: z.boolean(),
   resultDuration: z.number(),
+  background: z.record(z.string(), z.json()),
+  watermark: z.record(z.string(), z.json()).nullable(),
   voiceover: z.array(voiceClip),
   edits: z.array(z.record(z.string(), z.json())),
   text: z.array(z.strictObject({ id: z.string(), ...interval, resultSlices, text: z.string() })),
@@ -121,7 +175,14 @@ const project = receipt.extend({
     })
   ),
   titles: z.array(
-    z.strictObject({ id, resultSlices, text: z.string(), color: z.string(), fontSize: z.number() })
+    z.strictObject({
+      id,
+      resultSlices,
+      box: z.strictObject({ x: z.number(), y: z.number(), width: z.number(), height: z.number() }),
+      text: z.string(),
+      color: z.string(),
+      fontSize: z.number(),
+    })
   ),
   captions: z.strictObject({ enabled: z.boolean(), style: captionStyle }).nullable(),
   undo: z.number(),
@@ -193,7 +254,28 @@ const reviewStatus = z.strictObject({
     .nullable(),
 });
 const connected = { connectionId: z.uuid() };
+const voiceSelection = z.strictObject({
+  modelId: z.uuid(),
+  approvedProviderId: z.uuid(),
+  approvedModelCode: z.string().min(1),
+  approvedDestination: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+});
 export const editingTools = [
+  tool(
+    'voice.profile',
+    'Read the current Gallery speech profile and its provider binding without generating audio. Null if unavailable.',
+    {},
+    z.strictObject({
+      version,
+      profile: z
+        .strictObject({
+          selection: voiceSelection,
+          voiceId: z.string(),
+          responseFormat: z.string(),
+        })
+        .nullable(),
+    })
+  ),
   tool(
     'review.list',
     'Read project tasks including drafts and completed work. This never authorizes or claims work.',
@@ -306,6 +388,22 @@ export const editingTools = [
     'Add a camera focus. Returns edited timeline seconds.',
     { ...write, ...focus },
     inserted
+  ),
+  tool(
+    'voice.generate',
+    'Generate and attach one saved narration cue using its configured Gallery speech model. ' +
+      'Requires explicit permission for paid text transfer to the named provider and model. ' +
+      'Never retry with a new UUID after an uncertain result.',
+    {
+      ...write,
+      textId: id,
+      selection: voiceSelection.describe(
+        'Use ai list to verify the approved model, provider and destinationBinding.'
+      ),
+      muteSource: z.boolean().optional(),
+      volume: z.number().min(0).max(2).optional(),
+    },
+    receipt.extend({ ids: z.array(id) })
   ),
   tool(
     'voice.attach',

@@ -122,3 +122,49 @@ it('updates narration timing and camera keys, preserving independent text cards'
     'empty-patch'
   );
 });
+
+it('styles canvas, watermark and title bounds together without changing source state', () => {
+  const box = { x: 0.05, y: 0.7, width: 0.8, height: 0.2 };
+  const { after } = planReviewBatch(document, 10, [
+    {
+      type: 'background.style',
+      mode: 'gradient',
+      color: '#101020ff',
+      endColor: '#304080ff',
+      padding: 60,
+    },
+    {
+      type: 'watermark.style',
+      mode: 'text',
+      anchor: 'top-right',
+      color: '#ffffff88',
+      text: 'Тест',
+    },
+    {
+      type: 'title.create',
+      timeDomain: 'result',
+      start: 0,
+      end: 1,
+      text: 'Титр',
+      template: 'block',
+      box,
+    },
+  ]);
+  expect(after.background).toMatchObject({
+    enabled: true,
+    type: 'gradient',
+    layout: { padding: 60 },
+  });
+  expect(after.watermark).toMatchObject({
+    placement: { anchor: 'top-right' },
+    text: { value: 'Тест' },
+  });
+  expect(after.annotationEffects?.textClips?.[0]?.transform).toMatchObject(box);
+  expect(document.advancedContent.background.enabled).toBe(false);
+  expect(() => planReviewBatch(document, 10, [{ type: 'watermark.style', mode: 'image' }])).toThrow(
+    'image-required'
+  );
+  expect(() =>
+    planReviewBatch(document, 10, [{ type: 'background.style', mode: 'gradient' }])
+  ).toThrow('gradient-colors-required');
+});

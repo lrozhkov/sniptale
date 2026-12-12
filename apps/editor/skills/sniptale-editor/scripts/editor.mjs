@@ -1,14 +1,21 @@
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { existsSync, readFileSync } from 'node:fs';
 
 const [action, name, file, ...extra] = process.argv.slice(2);
-const entry = resolve(
-  process.env.SNIPTALE_EDITOR_ENTRY || 'node_modules/@sniptale/editor/editor.mjs'
-);
+const bundled = fileURLToPath(new URL('../../../editor.mjs', import.meta.url));
+const installed = new URL('./entry.json', import.meta.url);
+const entry =
+  process.env.SNIPTALE_EDITOR_ENTRY ||
+  (existsSync(installed)
+    ? JSON.parse(readFileSync(installed, 'utf8'))
+    : existsSync(bundled)
+      ? bundled
+      : null);
+if (!entry) throw new Error('Use sniptale-editor call directly or set SNIPTALE_EDITOR_ENTRY.');
 function run(args, capture = false) {
   const result = spawnSync(process.execPath, [entry, ...args], {
-    stdio: ['ignore', capture ? 'pipe' : 'inherit', 'inherit'],
+    stdio: [capture ? 'ignore' : 'inherit', capture ? 'pipe' : 'inherit', 'inherit'],
     encoding: 'utf8',
     maxBuffer: 8 * 1024 * 1024,
   });
@@ -22,10 +29,7 @@ if (action === 'tools' && !file && !extra.length) {
   if (!result) throw new Error('Unknown tool. Run tools to list the installed commands.');
   console.log(JSON.stringify({ version, result }, null, 2));
 } else if (action === 'call' && name && !extra.length) {
-  const raw = readFileSync(file ?? 0, 'utf8').replace(/^\uFEFF/, '');
-  const command = JSON.parse(raw);
-  if (typeof command?.type !== 'string') throw new Error('Missing command type.');
-  run(['call', '--profile', name, JSON.stringify(command)]);
+  run(['call', '--profile', name, ...(file ? ['--file', file] : [])]);
 } else {
   throw new Error('Usage: editor.mjs tools [NAME] | call PROFILE [FILE]');
 }
