@@ -322,6 +322,7 @@ class VideoReviewSession {
       setTrackControl: this.setTrackControl.bind(this),
       saveDraft: this.saveDraft.bind(this),
       commit: this.commit.bind(this),
+      applyCommand: this.applyCommand.bind(this),
       applyAnnotationEffect: this.applyAnnotationEffect.bind(this),
       ownsAnnotationResource: this.annotationResources.has,
       readAnnotationResource: this.readAnnotationResource.bind(this),
@@ -1151,6 +1152,52 @@ class VideoReviewSession {
     return this.state.snapshot;
   }
 
+  /** Check the mounted editor again after all earlier changes and before local admission. */
+  private applyCommand(
+    basis: ReviewSessionState['document'],
+    available: () => boolean,
+    change:
+      | { kind: 'commit'; operation: ReviewOperation; consumeDraft: false }
+      | { kind: 'history'; direction: 'undo' | 'redo' },
+    dryRun = false
+  ) {
+    const captured = structuredClone(change);
+    return this.enqueueLocal(async () => {
+      if (this.disposed || this.state.document !== basis) throw new Error('stale');
+      if (
+        this.captures.hasPending() ||
+        this.state.snapshot.draft ||
+        this.state.error ||
+        !available()
+      )
+        throw new Error('busy');
+      return this.acceptLocalChange(captured, true, true, dryRun);
+    });
+  }
+
+  private async acceptLocalChange(
+    local: LocalReviewChange,
+    schedulePublication: boolean,
+    requireUndo = false,
+    dryRun = false
+  ) {
+    const previous = this.state.snapshot;
+    const next = applyLocalReviewChange(previous, local);
+    if (next === previous) return next;
+    if (
+      requireUndo &&
+      local.kind === 'commit' &&
+      next.workspace.history[next.workspace.cursor - 1]?.id !== local.operation.id
+    )
+      throw new Error('history-limit');
+    if (dryRun) return previous;
+    const snapshot = this.acceptLocalSnapshot(next, schedulePublication);
+    this.recordLocalChange(this.bufferVersion, previous, snapshot, local);
+    if (this.annotationResources.hasPending())
+      await this.annotationResources.reconcile(this.retainedBufferReferences(), false);
+    return snapshot;
+  }
+
   private async transition(
     action: () => Promise<ReviewCommittedMutation>,
     local?: LocalReviewChange,
@@ -1167,14 +1214,7 @@ class VideoReviewSession {
         await this.reconcileTentativeBuffer();
         if (this.state.error && this.state.error !== 'storage')
           throw new VideoWorkspaceError(this.state.error);
-        const previous = this.state.snapshot;
-        const next = applyLocalReviewChange(previous, local);
-        if (next === previous) return next;
-        const snapshot = this.acceptLocalSnapshot(next, schedulePublication);
-        this.recordLocalChange(this.bufferVersion, previous, snapshot, local);
-        if (this.annotationResources.hasPending())
-          await this.annotationResources.reconcile(this.retainedBufferReferences(), false);
-        return snapshot;
+        return await this.acceptLocalChange(local, schedulePublication);
       }
       this.checkpointWrote = true;
       const committed = await action();

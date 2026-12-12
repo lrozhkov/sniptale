@@ -626,3 +626,21 @@ it.each(['all', 'problems', 'action-required'] as const)(
     expect(browserTabsCreateMock).not.toHaveBeenCalled();
   }
 );
+
+it('opens standalone projects in the managed Gallery window', async () => {
+  const { openGalleryPage } = await import('./index');
+  const assign = vi.fn();
+  vi.stubGlobal('location', { assign });
+  vi.stubEnv('MODE', 'standalone');
+  runtimeGetUrlMock.mockReturnValueOnce('http://127.0.0.1:41419/gallery/index.html');
+  try {
+    await openGalleryPage({ mediaId: 'item&1', quickEdit: true });
+    expect(assign).toHaveBeenCalledWith(
+      'http://127.0.0.1:41419/gallery/index.html?mediaId=item%261&mode=edit'
+    );
+    expect(browserTabsCreateMock).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  }
+});

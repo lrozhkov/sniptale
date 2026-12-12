@@ -1,0 +1,124 @@
+import { expect, it } from 'vitest';
+import { createQuickEditAdvancedState } from './advanced/defaults';
+import { reviewAdvancedContentBaseline } from './document';
+import { planReviewInsertion, planReviewBatch } from './editing-commands';
+import type { ReviewDocument } from './types';
+
+const document: ReviewDocument = {
+  annotations: [],
+  canvasComments: [],
+  advancedContent: reviewAdvancedContentBaseline(createQuickEditAdvancedState()),
+  edits: [
+    { id: 'c', kind: 'cut', start: 2, end: 4, requestedStart: 2, requestedEnd: 4 },
+    {
+      id: 's',
+      kind: 'speed',
+      start: 4,
+      end: 8,
+      requestedStart: 4,
+      requestedEnd: 8,
+      rate: 2,
+      audio: 'speed',
+    },
+  ],
+};
+const text = {
+  type: 'text.create' as const,
+  timeDomain: 'source' as const,
+  start: 4,
+  end: 8,
+  text: 'Test',
+};
+const focus = {
+  type: 'focus.create' as const,
+  timeDomain: 'result' as const,
+  start: 2,
+  end: 4,
+  scale: 2,
+  centerX: 0.6,
+  centerY: 0.45,
+};
+
+it('places a source cue and result camera at the same edited time without changing the original', () => {
+  const cue = planReviewInsertion(document, 12, text, 'cue');
+  const next = planReviewInsertion({ ...document, advancedContent: cue.after }, 12, focus, 'focus');
+  expect(next.after.text?.fragments[0]).toMatchObject({
+    start: 2,
+    end: 4,
+    timeDomain: 'result',
+    text: 'Test',
+  });
+  expect(next.after.zoom.regions[0]).toMatchObject({
+    start: 2,
+    end: 4,
+    timeDomain: 'result',
+    transform: { scale: 2, centerX: 0.6, centerY: 0.45 },
+  });
+  expect(document.advancedContent.zoom.regions).toHaveLength(0);
+});
+
+it('refuses removed or out-of-range cues and colliding zooms', () => {
+  expect(() => planReviewInsertion(document, 12, { ...text, start: 2, end: 4 }, 'a')).toThrow(
+    'removed-range'
+  );
+  expect(() => planReviewInsertion(document, 12, { ...text, end: 13 }, 'b')).toThrow(
+    'invalid-range'
+  );
+  const first = planReviewInsertion(document, 12, focus, 'one');
+  expect(() =>
+    planReviewInsertion({ ...document, advancedContent: first.after }, 12, focus, 'two')
+  ).toThrow('focus-overlap');
+});
+
+it('updates narration timing and camera keys, preserving independent text cards', () => {
+  const cue = planReviewInsertion(document, 12, text, 't');
+  const camera = planReviewInsertion({ ...document, advancedContent: cue.after }, 12, focus, 'f');
+  const source = { ...document, advancedContent: camera.after };
+  const key = { at: 0, scale: 1.75, centerX: 0.4, centerY: 0.6 };
+  const change = { type: 'focus.update' as const, id: 'f', scale: 2, centerX: 0.5, centerY: 0.5 };
+  const plan = planReviewBatch(source, 12, [
+    {
+      type: 'text.update',
+      id: 't',
+      text: 'Edited',
+      range: { timeDomain: 'result', start: 1, end: 3 },
+    },
+    { ...change, keyframes: [key] },
+    {
+      type: 'captions.style',
+      enabled: true,
+      style: { position: 'bottom', fontSize: 0.04, color: '#ffffffff', background: '#000000ff' },
+    },
+    { ...text, type: 'title.create', fontSize: 0.09 },
+  ]);
+  expect(plan.after.zoom.regions[0]?.keys).toMatchObject([{ at: 0, transform: { scale: 1.75 } }]);
+  expect(plan.after.text?.fragments[0]).toMatchObject({
+    text: 'Edited',
+    start: 1,
+    end: 3,
+    revision: 1,
+    timingRevision: 1,
+  });
+  const deleted = planReviewBatch({ ...document, advancedContent: plan.after }, 12, [
+    { type: 'text.delete', id: 't' },
+    { ...change, keyframes: null },
+  ]);
+  expect(deleted.after.text?.fragments).toEqual([]);
+  expect(deleted.after.zoom.regions[0]?.keys).toBeUndefined();
+  expect(deleted.after.annotationEffects?.textClips).toHaveLength(1);
+  expect(() => planReviewBatch(source, 12, [{ ...change, keyframes: [key, key] }])).toThrow(
+    'invalid-keys'
+  );
+  expect(() => planReviewBatch(source, 12, [{ type: 'text.delete', id: 'missing' }])).toThrow(
+    'missing-text'
+  );
+  expect(() => planReviewBatch(source, 12, [{ type: 'text.update', id: 't' }])).toThrow(
+    'empty-patch'
+  );
+  expect(() => planReviewBatch(source, 12, [{ ...change, id: 'missing' }])).toThrow(
+    'zoom-required'
+  );
+  expect(() => planReviewBatch(source, 12, [{ type: 'titles.style', color: '#abcdef' }])).toThrow(
+    'empty-patch'
+  );
+});

@@ -1,0 +1,266 @@
+import { projectReviewTextFragment } from '../../features/video/review/text-projection';
+import { projectReviewVoiceover } from '../../features/video/review/voiceover-edits';
+import { buildReviewAudioTimeMap, buildReviewTimeMap } from '../../features/video/review/timeline';
+import { projectReviewFocus } from '../../features/video/review/focus-edits';
+import { projectReviewVisualAnchor } from '../../features/video/review/visual-anchor';
+import { createVoiceAttachment, planTimelineEdit } from './agent-media';
+import { createAgentOutput, type OutputContext } from './agent-output';
+import {
+  parseEditingRequest,
+  type EditingRequest,
+} from '@sniptale/runtime-contracts/video/editing';
+import { planReviewInsertion, planReviewBatch } from '../../features/video/review/editing-commands';
+import type { LoadedReview } from './use-session';
+
+type ReviewSession = LoadedReview['session'];
+
+function inspectProject(state: ReturnType<ReviewSession['getSnapshot']>, version: string) {
+  const {
+    document,
+    snapshot: { workspace },
+    dirty,
+    pending,
+    error,
+    autosaveEnabled,
+  } = state;
+  const before = document.advancedContent;
+  const segments = buildReviewTimeMap(workspace.source.duration, document.edits);
+  const audioMap =
+    buildReviewAudioTimeMap(workspace.source.duration, document.edits, segments) ?? segments;
+  const bounds = ({ start, end }: { start: number; end: number }) => ({ start, end });
+  return {
+    version,
+    projectId: workspace.aggregateId,
+    dirty,
+    pending,
+    error,
+    resultDuration: segments.at(-1)?.resultEnd ?? 0,
+    voiceover: before.audio.voiceover.map((clip) => ({
+      id: clip.id,
+      resultSlices: clip.dormant
+        ? []
+        : projectReviewVoiceover([clip], audioMap).map(({ timelineStart, duration }) => ({
+            start: timelineStart,
+            end: timelineStart + duration,
+          })),
+      start: clip.timelineStart,
+      duration: clip.duration,
+      volume: clip.volume,
+      muted: clip.muted,
+      ...(clip.textSnapshot ? { textId: clip.textSnapshot.textId } : {}),
+      muteSource:
+        before.audio.original.mutes?.some((m) => m.kind === 'take' && m.clipId === clip.id) ??
+        false,
+    })),
+    duration: workspace.source.duration,
+    mode: workspace.advanced.ui.mode,
+    autosave: autosaveEnabled,
+    edits: structuredClone(document.edits),
+    text:
+      before.text?.fragments.map((fragment) => ({
+        id: fragment.id,
+        ...bounds(fragment),
+        text: fragment.text,
+        timeDomain: fragment.timeDomain ?? 'result',
+        resultSlices: projectReviewTextFragment(fragment, segments).ranges.map(bounds),
+      })) ?? [],
+    focus: before.zoom.regions.map((region) => ({
+      id: region.id,
+      resultSlices: projectReviewFocus([region], segments).map(bounds),
+      transform: { ...region.transform },
+      ...(region.keys?.[0]?.family === 'zoom'
+        ? {
+            keyframes: region.keys.flatMap((key) =>
+              key.family === 'zoom' ? [{ at: key.at, ...key.transform }] : []
+            ),
+          }
+        : {}),
+    })),
+    titles:
+      before.annotationEffects?.textClips?.map((clip) => ({
+        id: clip.id,
+        resultSlices: (clip.visualAnchor
+          ? projectReviewVisualAnchor(clip.visualAnchor, segments)
+          : [clip]
+        ).map(bounds),
+        text: clip.text,
+        color: clip.color,
+        fontSize: clip.fontSize,
+      })) ?? [],
+    captions: structuredClone(before.captions ?? null),
+    undo: workspace.cursor,
+    redo: workspace.history.length - workspace.cursor,
+  };
+}
+
+function planContent(
+  request: Extract<EditingRequest, { type: 'edit.batch' | 'focus.create' | 'text.create' }>,
+  document: ReturnType<ReviewSession['getSnapshot']>['document'],
+  duration: number
+) {
+  if (request.type === 'edit.batch') {
+    const { after, results } = planReviewBatch(document, duration, request.operations);
+    return { after, dryRun: request.dryRun, result: { applied: !request.dryRun, results } };
+  }
+  const id = crypto.randomUUID();
+  const { after, interval } = planReviewInsertion(document, duration, request, id);
+  return { after, dryRun: false, result: { id, ...interval } };
+}
+
+/** Local requests only address the mounted document. Session replacement invalidates every token. */
+export function createGalleryAgentSession(
+  session: ReviewSession,
+  available: () => boolean,
+  context?: () => OutputContext
+) {
+  const output = context ? createAgentOutput(context) : null;
+  const voice = createVoiceAttachment();
+  const lifetime = new AbortController();
+  let preparing = false;
+  let open = true;
+  let previous = session.getSnapshot().document;
+  let currentVersion: string = crypto.randomUUID();
+  const current = () => {
+    if (!open) throw new Error('closed');
+    const snapshot = session.getSnapshot();
+    if (snapshot.document !== previous) {
+      previous = snapshot.document;
+      currentVersion = crypto.randomUUID();
+    }
+    return snapshot;
+  };
+  const idle = () => open && !output?.busy() && available();
+  async function execute(raw: unknown) {
+    const request = parseEditingRequest(raw);
+    const {
+      document,
+      snapshot: { workspace },
+      dirty,
+      pending,
+      error,
+    } = current();
+    if (request.type === 'project.inspect') return inspectProject(current(), currentVersion);
+    if (request.type === 'export.status' || request.type === 'export.cancel') {
+      if (!output) throw new Error('unavailable');
+      return output.status(request.jobId, request.type === 'export.cancel');
+    }
+    const retry = request.type === 'voice.attach' && request.requestId === voice.pendingId();
+    if (retry && (preparing || !idle() || pending)) throw new Error('retry-publication');
+    if (!retry && request.version !== currentVersion) throw new Error('stale');
+    if (preparing || !idle() || pending) throw new Error('busy');
+    if (request.type === 'frames.render') {
+      if (!output) throw new Error('unavailable');
+      const images = await output.frames(request.times);
+      if (current().document !== document || !idle()) throw new Error('stale');
+      return { version: currentVersion, ...images };
+    }
+    if (request.type === 'export.start') {
+      if (!output || dirty || error) throw new Error('save-required');
+      return output.start(currentVersion, request.requestId, request.format);
+    }
+    if (request.type === 'project.save') {
+      const saved = await session.saveBuffered();
+      const after = current();
+      return { version: currentVersion, revision: saved.workspace.revision, dirty: after.dirty };
+    }
+    if (request.type === 'history.undo' || request.type === 'history.redo') {
+      const undo = request.type === 'history.undo';
+      if (undo ? workspace.cursor === 0 : workspace.cursor === workspace.history.length)
+        throw new Error('empty-history');
+      await session.applyCommand(document, idle, {
+        kind: 'history',
+        direction: undo ? 'undo' : 'redo',
+      });
+      const after = current();
+      return { version: currentVersion, dirty: after.dirty };
+    }
+    const ui = workspace.advanced.ui;
+    if (!retry && (ui.mode !== 'advanced' || ui.modeSelectionPending))
+      throw new Error('advanced-required');
+    if (request.type === 'voice.attach' || request.type === 'timeline.edit') {
+      if (!context) throw new Error('unavailable');
+      preparing = true;
+      try {
+        if (request.type === 'voice.attach') {
+          if (!retry && voice.pendingId()) throw new Error('publication-pending');
+          if (!retry && (dirty || error)) throw new Error('save-required');
+          const ids = await voice.attach(context(), request, lifetime.signal, idle);
+          const after = current();
+          return { version: currentVersion, dirty: after.dirty, ids };
+        }
+        const edit = await planTimelineEdit(context(), request.edit, lifetime.signal);
+        if (!edit) throw new Error('invalid-range');
+        await session.applyCommand(document, idle, {
+          kind: 'commit',
+          consumeDraft: false,
+          operation: {
+            id: crypto.randomUUID(),
+            at: Date.now(),
+            target: 'edit',
+            before: null,
+            after: edit,
+          },
+        });
+        const after = current();
+        return { version: currentVersion, dirty: after.dirty, id: edit.id };
+      } finally {
+        preparing = false;
+      }
+    }
+    const plan = planContent(request, document, workspace.source.duration);
+    await session.applyCommand(
+      document,
+      idle,
+      {
+        kind: 'commit',
+        consumeDraft: false,
+        operation: {
+          id: crypto.randomUUID(),
+          at: Date.now(),
+          target: 'advancedContent',
+          before: document.advancedContent,
+          after: plan.after,
+        },
+      },
+      plan.dryRun
+    );
+    const after = current();
+    return { version: currentVersion, dirty: after.dirty, ...plan.result };
+  }
+  return {
+    execute,
+    close() {
+      open = false;
+      lifetime.abort();
+      voice.close();
+      output?.close();
+    },
+  };
+}
+
+/** Installed exclusively in the managed standalone page, never the extension or sandbox. */
+export function bindGalleryAgentSession(
+  session: ReviewSession,
+  available: () => boolean,
+  context: () => OutputContext
+) {
+  const pointerIds = new Set<number>();
+  const press = (event: PointerEvent) => pointerIds.add(event.pointerId);
+  const release = (event: PointerEvent) => pointerIds.delete(event.pointerId);
+  const reset = () => pointerIds.clear();
+  window.addEventListener('pointerdown', press, true);
+  window.addEventListener('pointerup', release, true);
+  window.addEventListener('pointercancel', release, true);
+  window.addEventListener('blur', reset);
+  const agent = createGalleryAgentSession(session, () => !pointerIds.size && available(), context);
+  const key = 'sniptaleGalleryCommand';
+  Object.defineProperty(window, key, { configurable: true, value: agent.execute });
+  return () => {
+    window.removeEventListener('pointerdown', press, true);
+    window.removeEventListener('pointerup', release, true);
+    window.removeEventListener('pointercancel', release, true);
+    window.removeEventListener('blur', reset);
+    agent.close();
+    if (Reflect.get(window, key) === agent.execute) Reflect.deleteProperty(window, key);
+  };
+}

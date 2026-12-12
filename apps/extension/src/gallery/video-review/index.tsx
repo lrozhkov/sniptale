@@ -725,6 +725,53 @@ function ReviewEditor({
     previewPreferences.preferences.renderer === 'gpu' &&
       previewRendererStatus?.decodedSourceIdentity === resource.url
   );
+  const managedSession = useRef<LoadedReview['session'] | null>(null);
+  useEffect(() => {
+    if (
+      import.meta.env.MODE !== 'standalone' ||
+      managedSession.current === resource.session ||
+      !Reflect.get(window, 'sniptaleOpenReview')
+    )
+      return;
+    managedSession.current = resource.session;
+    if (state.advanced.ui.modeSelectionPending || state.advanced.ui.mode !== 'advanced')
+      state.setMode('advanced');
+  });
+  const agentAvailable = useRef<() => boolean>(() => false);
+  const agentContext = useRef({ resource, exporter: state.editing.exporter });
+  useLayoutEffect(() => {
+    if (import.meta.env.MODE !== 'standalone') return;
+    agentContext.current = { resource, exporter: state.editing.exporter };
+    agentAvailable.current = () =>
+      !state.busy &&
+      !state.playing &&
+      !state.hasActiveTimelinePointer() &&
+      !state.advancedState.pending &&
+      !state.advancedState.backgroundPreview &&
+      !state.annotationEffects.hasPending() &&
+      !state.annotationEffects.gestureId &&
+      !state.composer.getCurrent().annotation &&
+      !state.readPendingKeyPress() &&
+      state.editing.exporter.phase === 'idle' &&
+      !state.editing.exporter.previewActive;
+  });
+  useLayoutEffect(() => {
+    if (import.meta.env.MODE !== 'standalone') return;
+    let closed = false;
+    let unbind: (() => void) | undefined;
+    void import('./agent-session').then(({ bindGalleryAgentSession }) => {
+      if (!closed)
+        unbind = bindGalleryAgentSession(
+          resource.session,
+          () => agentAvailable.current(),
+          () => agentContext.current
+        );
+    });
+    return () => {
+      closed = true;
+      unbind?.();
+    };
+  }, [resource.session]);
   const interruptParameterPlayback = (target: EventTarget | null) => {
     if (
       !(target instanceof Element) ||

@@ -52,58 +52,76 @@ export function useReviewSizeEstimate({
       : null,
     async (signal) => {
       if (!index) throw new Error('No export source');
-      const { advanced, fullMap, effectiveEdits } = reviewExportTimeline(
-        state.document,
-        estimateAdvanced.ui,
-        index.duration
+      return withReviewProbe(
+        resource,
+        index,
+        renderSettings,
+        signal,
+        estimateReviewExportSize,
+        state
       );
-      const recordingHistory =
-        resource.historyProject && resource.telemetry
-          ? createReviewRecordingRenderSource({
-              project: resource.historyProject,
-              telemetry: resource.telemetry,
-              source: resource.source,
-              advanced,
-              edits: effectiveEdits,
-            })
-          : undefined;
-      try {
-        return await estimateReviewExportSize({
-          file: resource.file,
-          index,
-          edits: effectiveEdits,
-          advanced,
-          captionTimeMap: fullMap,
-          cursorFacts: { facts: resource.telemetry, source: resource.source },
-          ...(recordingHistory ? { recordingHistory } : {}),
-          ...reviewExportPresentations(
-            resource.telemetry,
-            advanced,
-            index.duration,
-            effectiveEdits
-          ),
-          ...(state.snapshot.workspace.effectSnapshots
-            ? { effectSnapshots: state.snapshot.workspace.effectSnapshots }
-            : {}),
-          comments: resolveQuickEditEffectiveFeatures(estimateAdvanced).overlaysVisible
-            ? resolveOverlayComments(state.document)
-            : [],
-          fragmentOffset: 0,
-          renderSettings,
-          signal,
-          readProjectAsset: async (reference) => {
-            signal.throwIfAborted();
-            const local = await resource.session.readAnnotationResource(reference, signal);
-            signal.throwIfAborted();
-            const bytes = local ?? (await resolveReviewAssetBytes(reference));
-            signal.throwIfAborted();
-            return bytes;
-          },
-        });
-      } finally {
-        recordingHistory?.dispose();
-      }
     }
   );
   return { ...sizeEstimate, setVisible };
+}
+
+/** Share the complete scene, source clocks and asset leases across sparse frame consumers. */
+export async function withReviewProbe<T>(
+  resource: LoadedReview,
+  index: ReviewMediaIndex,
+  renderSettings: ReviewRenderSettings,
+  signal: AbortSignal,
+  render: (input: Parameters<typeof estimateReviewExportSize>[0]) => Promise<T>,
+  state = resource.session.getSnapshot()
+) {
+  const estimateAdvanced = {
+    ui: state.snapshot.workspace.advanced.ui,
+    ...state.document.advancedContent,
+  };
+  const { advanced, fullMap, effectiveEdits } = reviewExportTimeline(
+    state.document,
+    estimateAdvanced.ui,
+    index.duration
+  );
+  const recordingHistory =
+    resource.historyProject && resource.telemetry
+      ? createReviewRecordingRenderSource({
+          project: resource.historyProject,
+          telemetry: resource.telemetry,
+          source: resource.source,
+          advanced,
+          edits: effectiveEdits,
+        })
+      : undefined;
+  try {
+    return await render({
+      file: resource.file,
+      index,
+      edits: effectiveEdits,
+      advanced,
+      captionTimeMap: fullMap,
+      cursorFacts: { facts: resource.telemetry, source: resource.source },
+      ...(recordingHistory ? { recordingHistory } : {}),
+      ...reviewExportPresentations(resource.telemetry, advanced, index.duration, effectiveEdits),
+      ...(state.snapshot.workspace.effectSnapshots
+        ? { effectSnapshots: state.snapshot.workspace.effectSnapshots }
+        : {}),
+      comments: resolveQuickEditEffectiveFeatures(estimateAdvanced).overlaysVisible
+        ? resolveOverlayComments(state.document)
+        : [],
+      fragmentOffset: 0,
+      renderSettings,
+      signal,
+      readProjectAsset: async (reference) => {
+        signal.throwIfAborted();
+        const local = await resource.session.readAnnotationResource(reference, signal);
+        signal.throwIfAborted();
+        const bytes = local ?? (await resolveReviewAssetBytes(reference));
+        signal.throwIfAborted();
+        return bytes;
+      },
+    });
+  } finally {
+    recordingHistory?.dispose();
+  }
 }

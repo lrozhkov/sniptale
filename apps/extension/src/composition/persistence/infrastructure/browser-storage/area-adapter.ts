@@ -1,3 +1,4 @@
+import { createStandaloneStorageDomain } from './standalone';
 import { createBrowserStorageStateDomainAdapter } from '../browser-storage-state-domain-adapter';
 import { stateManager } from '../state-manager';
 import type {
@@ -32,13 +33,19 @@ function getStorageArea(areaName: chrome.storage.AreaName): chrome.storage.Stora
   return chrome.storage?.[areaName] ?? null;
 }
 
+function isStandaloneArea(areaName: chrome.storage.AreaName) {
+  return import.meta.env?.MODE === 'standalone' && areaName !== 'managed';
+}
+
 function getStateManagerDomain(areaName: chrome.storage.AreaName): string {
   return `browser.storage.${areaName}`;
 }
 
 for (const areaName of ['local', 'sync', 'session'] as const) {
   stateManager.registerDomain(getStateManagerDomain(areaName), {
-    adapter: createBrowserStorageStateDomainAdapter(areaName, () => getStorageArea(areaName)),
+    adapter: isStandaloneArea(areaName)
+      ? createStandaloneStorageDomain(areaName)
+      : createBrowserStorageStateDomainAdapter(areaName, () => getStorageArea(areaName)),
   });
 }
 
@@ -82,11 +89,11 @@ export function createStorageAreaAdapter(
 ): PersistenceAwareBrowserStorageAreaAdapter {
   return {
     isAvailable() {
-      return getStorageArea(areaName) !== null;
+      return isStandaloneArea(areaName) || getStorageArea(areaName) !== null;
     },
 
     get(keys?: BrowserStorageGetKeys) {
-      if (!getStorageArea(areaName)) {
+      if (!isStandaloneArea(areaName) && !getStorageArea(areaName)) {
         return Promise.reject(new Error(`chrome.storage.${areaName} is unavailable`));
       }
 
@@ -94,7 +101,7 @@ export function createStorageAreaAdapter(
     },
 
     async set(items, permit) {
-      if (!getStorageArea(areaName)) {
+      if (!isStandaloneArea(areaName) && !getStorageArea(areaName)) {
         return Promise.reject(new Error(`chrome.storage.${areaName} is unavailable`));
       }
 
@@ -110,7 +117,7 @@ export function createStorageAreaAdapter(
     },
 
     async remove(keys, permit) {
-      if (!getStorageArea(areaName)) {
+      if (!isStandaloneArea(areaName) && !getStorageArea(areaName)) {
         return Promise.reject(new Error(`chrome.storage.${areaName} is unavailable`));
       }
 

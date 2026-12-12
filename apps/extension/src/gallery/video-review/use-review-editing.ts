@@ -1,3 +1,4 @@
+import { createReviewFreeze } from '../../features/video/review/editing-commands';
 import { readReviewFreezeFrame } from '../../workflows/video-review/freeze-frame';
 import { useEffect, useRef, useState, type SetStateAction } from 'react';
 import type {
@@ -190,16 +191,7 @@ export function useReviewEditingTools(args: {
         !args.commands.isCurrent(context, 'temporal')
       )
         return;
-      const after: ReviewEdit = {
-        id: crypto.randomUUID(),
-        kind: 'freeze',
-        start: sourceTime,
-        end: sourceTime,
-        requestedStart: sourceTime,
-        requestedEnd: sourceTime,
-        duration: 2,
-        ...frame,
-      };
+      const after = createReviewFreeze(sourceTime, 2, frame);
       const committed = await commitReviewEdit({
         session: args.session,
         run: (action) =>

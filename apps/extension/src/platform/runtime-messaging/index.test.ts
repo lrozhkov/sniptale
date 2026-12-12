@@ -289,3 +289,16 @@ describe('runtime messaging transport', () => {
     normalizesErrorMessagesWithFallbackHandling
   );
 });
+
+it('refuses standalone requests that require the extension service', async () => {
+  vi.stubEnv('MODE', 'standalone');
+  try {
+    await expect(
+      createRuntimeMessagingTransport().sendRuntimeMessage({
+        type: VideoMessageType.GET_RECORDING_STATE,
+      })
+    ).rejects.toThrow('Extension service unavailable');
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

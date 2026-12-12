@@ -34,7 +34,11 @@ type Attempt = {
 const attempts = new WeakMap<ReviewTextTakePreview, Attempt>();
 
 function identity(entries: readonly Entry[], options?: ReviewTextTakeOptions) {
-  return JSON.stringify([entries.map(({ preview }) => preview.clipId), !!options?.muteSource]);
+  return JSON.stringify([
+    entries.map(({ preview }) => preview.clipId),
+    !!options?.muteSource,
+    options?.volume,
+  ]);
 }
 
 function pending(attempt: Attempt) {
@@ -44,6 +48,13 @@ function pending(attempt: Attempt) {
         attempt.compensationPending ||
         attempt.prepared.length > 0 ||
         !!attempt.operation;
+}
+
+export function reviewTextTakeRecovery(session: Session, preview: ReviewTextTakePreview) {
+  const attempt = attempts.get(preview);
+  if (attempt?.session !== session || !pending(attempt)) return;
+  if (attempt.accepted) return 'publication';
+  if (attempt.operation && attempt.baseRevision !== undefined) return 'acknowledgement';
 }
 
 /** UI freezes only unfinished publication or ambiguous acceptance, never a proven empty refusal. */

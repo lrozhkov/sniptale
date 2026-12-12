@@ -1,0 +1,249 @@
+import { parseQuickEditFocusKeys } from './advanced/focus-keyframes';
+import { parseReviewCaptionSettings } from './text-validation';
+import { createReviewAnnotationTextClip } from './annotation-effects/text-animation';
+import {
+  applyReviewTextTemplate,
+  reviewBuiltinTextTemplates,
+} from './annotation-effects/text-templates';
+import {
+  prepareReviewAnnotationAppend,
+  type ReviewAnnotationTextClip,
+} from './annotation-effects/types';
+import { parseReviewAnnotationEffects } from './annotation-effects/validation';
+import type { EditingOperation } from '@sniptale/runtime-contracts/video/editing';
+import { quickEditFocusConflicts } from './advanced/focus-layout';
+import type { QuickEditZoomRegion, QuickEditAdvancedContent } from './advanced/types';
+import { createQuickEditZoomRegion } from './advanced/zoom';
+import { projectReviewFocus } from './focus-edits';
+import {
+  addReviewTextFragment,
+  createReviewTextDocument,
+  deleteReviewTextFragments,
+  editReviewTextFragment,
+} from './text-document';
+import { buildReviewTimeMap, mapReviewAnchor } from './timeline';
+import type { ReviewDocument } from './types';
+
+type Interval = Pick<ReviewInsertion, 'start' | 'end' | 'timeDomain'>;
+type ReviewInsertion = Extract<EditingOperation, { type: 'text.create' | 'focus.create' }>;
+
+/** A focus placed on the edited timeline has the same defaults in the inspector and in scripts. */
+export function createResultFocus(id: string, start: number, end: number): QuickEditZoomRegion {
+  return {
+    ...createQuickEditZoomRegion({ id, at: start, duration: end - start, endMax: end }),
+    timeDomain: 'result',
+  };
+}
+
+/** Source ranges address the surviving picture, including speed changes and inserted holds. */
+function reviewInsertionInterval(
+  input: Interval,
+  duration: number,
+  segments: ReturnType<typeof buildReviewTimeMap>
+) {
+  const { start, end, timeDomain } = input;
+  const limit = timeDomain === 'source' ? duration : (segments.at(-1)?.resultEnd ?? 0);
+  if (!(start >= 0 && start < end && end <= limit)) throw new Error('invalid-range');
+  if (timeDomain === 'result') return { start, end };
+  const { ranges } = mapReviewAnchor({ kind: 'range', start, end }, segments);
+  const first = ranges[0],
+    last = ranges.at(-1);
+  if (!first || !last) throw new Error('removed-range');
+  return { start: first.start, end: last.end };
+}
+
+/** Construct a candidate without mutating the session, selecting a lane or moving playback. */
+export function planReviewInsertion(
+  document: ReviewDocument,
+  duration: number,
+  input: ReviewInsertion,
+  id: string
+) {
+  const content = document.advancedContent;
+  const segments = buildReviewTimeMap(duration, document.edits);
+  const interval = reviewInsertionInterval(input, duration, segments);
+  let after: QuickEditAdvancedContent;
+  if (input.type === 'text.create') {
+    const result = addReviewTextFragment(content.text ?? createReviewTextDocument(), {
+      id,
+      ...interval,
+      text: input.text,
+    });
+    if (!result.ok) throw new Error(result.reason);
+    after = { ...content, text: result.document };
+  } else {
+    if (interval.end - interval.start < 0.001) throw new Error('invalid-range');
+    const region = createResultFocus(id, interval.start, interval.end);
+    applyCamera(region, input);
+    if (region.cursorComposition)
+      region.cursorComposition = { ...region.cursorComposition, mode: 'off' };
+    const zoom = content.zoom;
+    if (quickEditFocusConflicts(projectReviewFocus(zoom.regions, segments), region))
+      throw new Error('focus-overlap');
+    after = {
+      ...content,
+      zoom: {
+        ...zoom,
+        enabled: true,
+        regions: [...zoom.regions, region].sort((a, b) => a.start - b.start),
+      },
+    };
+  }
+  return { after, interval };
+}
+
+function applyCamera(
+  region: QuickEditZoomRegion,
+  input: Extract<EditingOperation, { type: 'focus.create' | 'focus.update' }>
+) {
+  region.transform = { centerX: input.centerX, centerY: input.centerY, scale: input.scale };
+  if (input.keyframes === null) delete region.keys;
+  else if (input.keyframes) {
+    const keys = parseQuickEditFocusKeys(
+      input.keyframes.map(({ at, ...transform }) => ({
+        at,
+        transform,
+        id: crypto.randomUUID(),
+        family: 'zoom',
+      })),
+      'zoom'
+    );
+    if (!keys) throw new Error('invalid-keys');
+    region.keys = keys;
+  }
+}
+
+function styleTitle(
+  clip: ReviewAnnotationTextClip,
+  input: Extract<EditingOperation, { type: 'title.create' | 'chapter.create' | 'titles.style' }>
+) {
+  const template =
+    input.template ??
+    (input.type === 'chapter.create' ? 'poster' : input.type === 'title.create' ? 'clean' : null);
+  const styled = template
+    ? applyReviewTextTemplate(clip, reviewBuiltinTextTemplates[template])
+    : { ...clip };
+  if (input.color) styled.color = input.color;
+  if (input.fontSize) styled.fontSize = input.fontSize;
+  return styled;
+}
+
+function planStep(document: ReviewDocument, duration: number, input: EditingOperation) {
+  const content = document.advancedContent;
+  const segments = buildReviewTimeMap(duration, document.edits);
+  const id = 'id' in input ? input.id : crypto.randomUUID();
+  switch (input.type) {
+    case 'text.create':
+    case 'focus.create': {
+      const plan = planReviewInsertion(document, duration, input, id);
+      return { after: plan.after, result: { id, ...plan.interval } };
+    }
+    case 'focus.update': {
+      const region = content.zoom.regions.find((item) => item.id === id);
+      if (!region || region.effect || region.spotlight || region.border)
+        throw new Error('zoom-required');
+      const updated = { ...region };
+      applyCamera(updated, input);
+      const zoom = {
+        ...content.zoom,
+        regions: content.zoom.regions.map((item) => (item === region ? updated : item)),
+      };
+      return { after: { ...content, zoom }, result: { id } };
+    }
+    case 'text.update':
+    case 'text.delete': {
+      const current = content.text;
+      if (!current?.fragments.some((cue) => cue.id === id)) throw new Error('missing-text');
+      if (input.type === 'text.delete')
+        return {
+          after: { ...content, text: deleteReviewTextFragments(current, [id]) },
+          result: { id },
+        };
+      if (!input.text && !input.range) throw new Error('empty-patch');
+      const range = input.range
+        ? reviewInsertionInterval(input.range, duration, segments)
+        : undefined;
+      const edit = editReviewTextFragment(current, id, {
+        ...(input.text ? { text: input.text } : {}),
+        ...(range ? { ...range, timeDomain: 'result' } : {}),
+      });
+      if (!edit.ok) throw new Error(edit.reason);
+      return { after: { ...content, text: edit.document }, result: { id, ...range } };
+    }
+    case 'captions.style': {
+      const captions = parseReviewCaptionSettings(input);
+      if (!captions) throw new Error('invalid-style');
+      return {
+        after: { ...content, captions },
+        result: { count: content.text?.fragments.length ?? 0 },
+      };
+    }
+    case 'title.create':
+    case 'chapter.create': {
+      const range = reviewInsertionInterval(input, duration, segments);
+      const { lane, order } = prepareReviewAnnotationAppend(content.annotationEffects);
+      const clip = styleTitle(
+        createReviewAnnotationTextClip(id, input.text, range.start, range.end, order),
+        input
+      );
+      const annotationEffects = parseReviewAnnotationEffects(
+        { ...lane, enabled: true, textClips: [...(lane.textClips ?? []), clip] },
+        segments
+      );
+      if (!annotationEffects) throw new Error('invalid-title');
+      return { after: { ...content, annotationEffects }, result: { id, ...range } };
+    }
+    case 'titles.style': {
+      const lane = content.annotationEffects;
+      const ids = new Set(input.ids ?? lane?.textClips?.map((item) => item.id));
+      if (!ids.size || !lane?.textClips || (!input.color && !input.fontSize && !input.template))
+        throw new Error('empty-patch');
+      let count = 0;
+      const textClips = lane.textClips.map((item) => {
+        if (!ids.has(item.id)) return item;
+        count++;
+        return styleTitle(item, input);
+      });
+      if (count !== ids.size) throw new Error('missing-title');
+      const annotationEffects = parseReviewAnnotationEffects({ ...lane, textClips }, segments);
+      if (!annotationEffects) throw new Error('invalid-style');
+      return { after: { ...content, annotationEffects }, result: { count } };
+    }
+  }
+}
+
+export function planReviewBatch(
+  document: ReviewDocument,
+  duration: number,
+  operations: EditingOperation[]
+) {
+  let after = document.advancedContent;
+  const results = operations.map((input, index) => {
+    try {
+      const step = planStep({ ...document, advancedContent: after }, duration, input);
+      after = step.after;
+      return step.result;
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : 'invalid';
+      throw new Error('operation:' + index + ':' + reason, { cause: error });
+    }
+  });
+  return { after, results };
+}
+
+export function createReviewFreeze(
+  sourceTime: number,
+  duration: number,
+  frame: { frameTime: number; frameDuration: number }
+): ReviewDocument['edits'][number] {
+  return {
+    id: crypto.randomUUID(),
+    kind: 'freeze',
+    start: sourceTime,
+    end: sourceTime,
+    requestedStart: sourceTime,
+    requestedEnd: sourceTime,
+    duration,
+    ...frame,
+  };
+}

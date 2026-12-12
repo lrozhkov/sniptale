@@ -5,7 +5,7 @@ import {
   resolveQuickEditFocusLink,
   quickEditFocusConflicts,
 } from '../../features/video/review/advanced/focus-layout';
-import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
+import { createResultFocus } from '../../features/video/review/editing-commands';
 import { withReviewFocusType, type ReviewFocusType, type useReviewZoomEditor } from './zoom-editor';
 import type { ReviewTrackProjection } from './track-projection';
 import type { ReviewPlaybackRange } from './playback-range';
@@ -93,16 +93,7 @@ export function useFocusPlacement(props: FocusPlacementInput, projection: Review
     if (range.kind !== 'range' || range.end - range.start < 0.001) return null;
     const start = range.start;
     const end = range.end;
-    const region = withReviewFocusType(
-      createQuickEditZoomRegion({
-        id: 'draft',
-        at: start,
-        duration: end - start,
-        endMax: end,
-      }),
-      type
-    );
-    region.timeDomain = 'result';
+    const region = withReviewFocusType(createResultFocus('draft', start, end), type);
     const currentProjection = context
       ? createTrackProjection(context.scope.sourceDuration, context.document.edits)
       : projection;

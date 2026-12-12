@@ -1,0 +1,202 @@
+import { editingTools, type EditingRequest } from '@sniptale/runtime-contracts/video/editing';
+import { createTextTakeBatchFixture } from '../../workflows/video-review/text-take-batch.test-support';
+import { createGalleryAgentSession } from './agent-session';
+import { afterEach, expect, it, vi } from 'vitest';
+import { createAgentOutput, type OutputContext } from './agent-output';
+
+const io = vi.hoisted(() => ({
+  render: vi.fn(),
+  encode: vi.fn(),
+  backup: vi.fn(),
+  profile: vi.fn(),
+}));
+vi.mock('../../workflows/video-review/render-settings', () => ({
+  resolveReviewOutputProfile: io.profile,
+}));
+vi.mock('../../workflows/video-review/export-lifecycle', () => ({
+  exportReviewedVideo: io.encode,
+}));
+vi.mock('../../workflows/video-review/render-export', () => ({ writeReviewFrames: io.render }));
+vi.mock('../../workflows/media-hub-backup', () => ({
+  exportMediaHubBackup: io.backup,
+  createMediaHubBackupExportOptions: (value: unknown) => value,
+}));
+vi.mock('./use-size-estimate', () => ({
+  withReviewProbe: (
+    _resource: unknown,
+    _index: unknown,
+    _settings: unknown,
+    _signal: unknown,
+    render: (input: object) => unknown
+  ) => render({}),
+}));
+
+function setup() {
+  const snapshot = { workspace: { aggregateId: 'review' } };
+  const context = {
+    resource: { session: { getSnapshot: () => ({ snapshot }) } },
+    exporter: { index: {} },
+  } as unknown as OutputContext;
+  const requests: string[] = [];
+  vi.stubGlobal('fetch', async (path: string) => {
+    requests.push(path);
+    return new Response('ready.webm');
+  });
+  return { requests, output: createAgentOutput(() => context), context };
+}
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.resetAllMocks();
+});
+
+it('captures only the requested ticks, preserving order and closing every borrowed frame', async () => {
+  const { output } = setup();
+  const close = vi.fn();
+  const frame = { displayWidth: 640, displayHeight: 360, close };
+  const canvas = {
+    getContext: () => ({ drawImage: vi.fn() }),
+    toDataURL: () => 'data:image/png;base64,abc',
+  };
+  vi.stubGlobal('document', { createElement: () => canvas });
+  io.profile.mockReturnValue({ width: 640, height: 360, fps: 30 });
+  io.render.mockImplementation(async ({ frameProbe }) => {
+    expect(frameProbe.windows).toHaveLength(2);
+    expect(frameProbe.windows[0].start).toBeLessThan(0.733333);
+    expect(frameProbe.windows[0].end).toBeGreaterThan(0.733333);
+    for (const timestamp of [0.733333, 2])
+      await frameProbe.add({ timestamp, toVideoFrame: () => frame });
+  });
+  const result = await output.frames([2, 0.75, 2]);
+  expect(result.frames.map((item) => item.time)).toEqual([2, 0.733333, 2]);
+  expect(close).toHaveBeenCalledTimes(2);
+  io.render.mockResolvedValue(undefined);
+  await expect(output.frames([12])).rejects.toThrow('invalid-range');
+  io.profile.mockReturnValue({ width: 4096, height: 2160, fps: 30 });
+  await expect(output.frames([1, 2])).rejects.toThrow('frame-budget');
+  expect(output.busy()).toBe(false);
+});
+
+it('confirms video only after all chunks and releases the staged file on cancellation', async () => {
+  const { output, requests } = setup();
+  const release = vi.fn();
+  const file = {
+    file: new Blob([new Uint8Array(2 ** 20 + 1)]),
+    receipt: { filename: 'file.webm' },
+    release,
+  };
+  io.encode.mockImplementation(async ({ onProgress }) => {
+    onProgress(0.4);
+    return file;
+  });
+  expect(() => output.status('wrong', false)).toThrow('unknown-job');
+  output.start('version', 'one', 'video');
+  await vi.waitFor(() => expect(output.busy()).toBe(false));
+  expect(requests).toEqual(['/output/one/write', '/output/one/write', '/output/one/webm']);
+  expect(output.status('one', false)).toMatchObject({ state: 'ready', file: 'ready.webm' });
+  const gate = Promise.withResolvers<typeof file>();
+  io.encode.mockReturnValueOnce(gate.promise);
+  output.start('version', 'two', 'video');
+  output.status('two', true);
+  gate.resolve(file);
+  await vi.waitFor(() => expect(output.busy()).toBe(false));
+  expect(requests.at(-1)).toBe('/output/two/abort');
+  expect(release).toHaveBeenCalledTimes(2);
+  expect(output.status('two', false).state).toBe('cancelled');
+});
+
+it('streams only the selected backup and never announces a failed publication', async () => {
+  const { output, requests } = setup();
+  io.backup.mockImplementation(async (options, runtime) => {
+    expect(options.selected.mediaAssetIds).toEqual(['review']);
+    const sink = await runtime.createSink();
+    const writer = sink.writable.getWriter();
+    await writer.write(new Uint8Array([1]));
+    writer.releaseLock();
+    await sink.close();
+  });
+  output.start('version', 'one', 'archive');
+  await vi.waitFor(() => expect(output.busy()).toBe(false));
+  expect(requests).toEqual(['/output/one/write', '/output/one/zip']);
+  io.encode.mockRejectedValue(new Error('private file details'));
+  output.start('version', 'two', 'video');
+  await vi.waitFor(() => expect(output.busy()).toBe(false));
+  expect(output.status('two', false)).toMatchObject({ state: 'failed', error: 'export-failed' });
+});
+
+vi.mock('../../workflows/video-review/text-voice-local', () => ({
+  prepareReviewLocalTextVoice: async () => ({ clipId: 'voice', url: 'blob:voice' }),
+}));
+vi.mock('../../workflows/video-review/text-take-batch', () => ({
+  applyReviewTextTakeBatch: async () => undefined,
+}));
+
+it('checks every Gallery command response against its published schema', async () => {
+  const { session, stored, replaceStored } = createTextTakeBatchFixture();
+  const initial = stored();
+  initial.workspace.advanced.ui.mode = 'advanced';
+  replaceStored(initial);
+  session.getSnapshot().snapshot.workspace.advanced.ui.mode = 'advanced';
+  const context = {
+    resource: { session },
+    exporter: { index: { boundaries: [0, 40] } },
+  } as unknown as OutputContext;
+  const agent = createGalleryAgentSession(
+    session,
+    () => true,
+    () => context
+  );
+  const checked = new Set<string>();
+  const call = async (type: EditingRequest['type'], args: object = {}) => {
+    const tool = editingTools.find((tool) => tool.name === type)!;
+    const { version } = await agent.execute({ type: 'project.inspect' });
+    const fields = tool.input.shape;
+    const result = await agent.execute({
+      type,
+      ...('version' in fields ? { version } : {}),
+      ...('requestId' in fields ? { requestId: crypto.randomUUID() } : {}),
+      ...args,
+    });
+    tool.output.parse(result);
+    checked.add(type);
+    return result;
+  };
+  vi.stubGlobal('fetch', async () => new Response('audio'));
+  const canvas = {
+    getContext: () => ({ drawImage: vi.fn() }),
+    toDataURL: () => 'data:image/png;base64,abc',
+  };
+  vi.stubGlobal('document', { createElement: () => canvas });
+  io.profile.mockReturnValue({ width: 640, height: 360, fps: 30 });
+  io.render.mockImplementation(async ({ frameProbe }) =>
+    frameProbe.add({
+      timestamp: 0,
+      toVideoFrame: () => ({ displayWidth: 640, displayHeight: 360, close: vi.fn() }),
+    })
+  );
+  const gate = Promise.withResolvers<void>();
+  io.backup.mockReturnValue(gate.promise);
+  const interval = { timeDomain: 'result', start: 6, end: 7 };
+  try {
+    await call('voice.attach', { takes: [{ textId: 'text-0', file: 'a.wav' }] });
+    await call('text.create', { ...interval, text: 'Script' });
+    await call('focus.create', { ...interval, centerX: 0.5, centerY: 0.5, scale: 2 });
+    await call('edit.batch', {
+      operations: [{ type: 'title.create', ...interval, text: 'Title' }],
+    });
+    await call('history.undo');
+    await call('history.redo');
+    await call('timeline.edit', { edit: { kind: 'cut', start: 1, end: 2 } });
+    await call('project.inspect');
+    await call('project.save');
+    await call('frames.render', { times: [0] });
+    const job = await call('export.start', { format: 'archive' });
+    const jobId = 'jobId' in job && job.jobId;
+    await call('export.status', { jobId });
+    await call('export.cancel', { jobId });
+    expect([...checked].sort()).toEqual(editingTools.map(({ name }) => name).sort());
+  } finally {
+    gate.resolve();
+    agent.close();
+    await session.dispose();
+  }
+});

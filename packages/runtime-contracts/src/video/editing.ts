@@ -1,0 +1,292 @@
+import { z } from 'zod';
+
+export const editingProtocolVersion = 1;
+const version = z
+  .uuid()
+  .describe('Document version returned by project.inspect. Refresh after manual edits.');
+const write = {
+  version,
+  requestId: z.uuid().describe('Unique operation UUID. Reuse only for the identical request.'),
+};
+const bounds = { start: z.number().nonnegative(), end: z.number().positive() };
+const interval = {
+  ...bounds,
+  timeDomain: z.enum(['source', 'result']).describe('Seconds on the original or edited timeline.'),
+};
+const transform = {
+  centerX: z.number().min(0).max(1).describe('Fraction of width from the left.'),
+  centerY: z.number().min(0).max(1).describe('Fraction of height from the top.'),
+  scale: z.number().min(1).max(4),
+};
+const text = z.string().trim().min(1).max(100000);
+const keyframes = z
+  .array(
+    z.strictObject({
+      at: z
+        .number()
+        .min(0)
+        .max(1)
+        .describe('Normalized time inside the focus, in increasing order.'),
+      ...transform,
+    })
+  )
+  .min(1)
+  .max(256);
+const template = z.enum(['clean', 'block', 'marker', 'editorial', 'terminal', 'poster']);
+const titleStyle = {
+  template: template.optional(),
+  color: z
+    .string()
+    .regex(/^#[0-9a-f]{6}$/i)
+    .optional(),
+  fontSize: z.number().positive().optional(),
+};
+const cue = { ...interval, text };
+const focus = { ...interval, ...transform, keyframes: keyframes.optional() };
+const captionStyle = z.strictObject({
+  position: z.enum(['top', 'bottom']),
+  fontSize: z.number().min(0.015).max(0.15),
+  color: z.string(),
+  background: z.string(),
+});
+const id = z.string().min(1).max(256);
+const operation = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('text.create'), ...cue }),
+  z.strictObject({
+    type: z.literal('text.update'),
+    id,
+    text: text.optional(),
+    range: z.strictObject(interval).optional(),
+  }),
+  z.strictObject({ type: z.literal('text.delete'), id }),
+  z.strictObject({ type: z.literal('captions.style'), enabled: z.boolean(), style: captionStyle }),
+  z.strictObject({ type: z.literal('focus.create'), ...focus }),
+  z.strictObject({
+    type: z.literal('focus.update'),
+    id,
+    ...transform,
+    keyframes: keyframes.nullable().optional(),
+  }),
+  z.strictObject({ type: z.literal('title.create'), ...cue, ...titleStyle }),
+  z.strictObject({ type: z.literal('chapter.create'), ...cue, ...titleStyle }),
+  z.strictObject({
+    type: z.literal('titles.style'),
+    ids: z.array(id).min(1).max(512).optional(),
+    ...titleStyle,
+  }),
+]);
+export type EditingOperation = z.infer<typeof operation>;
+const receipt = z.strictObject({ version, dirty: z.boolean() });
+const inserted = receipt.extend({ id: z.string(), ...bounds });
+const resultSlices = z
+  .array(z.strictObject(bounds))
+  .describe('Visible result intervals in seconds. Empty when hidden.');
+const voiceClip = z.strictObject({
+  resultSlices,
+  id,
+  start: z.number(),
+  duration: z.number(),
+  volume: z.number(),
+  muted: z.boolean(),
+  textId: z.string().optional(),
+  muteSource: z.boolean(),
+});
+const project = receipt.extend({
+  projectId: z.string(),
+  pending: z.number(),
+  error: z.string().nullable(),
+  duration: z.number(),
+  mode: z.enum(['basic', 'advanced']),
+  autosave: z.boolean(),
+  resultDuration: z.number(),
+  voiceover: z.array(voiceClip),
+  edits: z.array(z.record(z.string(), z.json())),
+  text: z.array(z.strictObject({ id: z.string(), ...interval, resultSlices, text: z.string() })),
+  focus: z.array(
+    z.strictObject({
+      id: z.string(),
+      resultSlices,
+      transform: z.object(transform),
+      keyframes: keyframes.optional(),
+    })
+  ),
+  titles: z.array(
+    z.strictObject({ id, resultSlices, text: z.string(), color: z.string(), fontSize: z.number() })
+  ),
+  captions: z.strictObject({ enabled: z.boolean(), style: captionStyle }).nullable(),
+  undo: z.number(),
+  redo: z.number(),
+});
+
+function tool<Name extends string, Fields extends z.ZodRawShape, Output extends z.ZodObject>(
+  name: Name,
+  description: string,
+  fields: Fields,
+  output: Output
+) {
+  const input = z.strictObject(fields);
+  return {
+    name,
+    description,
+    input,
+    output,
+    request: z.strictObject({ ...fields, type: z.literal(name) }),
+  };
+}
+
+const job = z.strictObject({
+  version,
+  jobId: z.uuid(),
+  progress: z.number(),
+  state: z.enum(['running', 'ready', 'failed', 'cancelled']),
+  file: z.string().optional(),
+  error: z.string().optional(),
+});
+export const editingTools = [
+  tool(
+    'project.inspect',
+    'Read the project, history and version. Use resultSlices for playback. Other times are stored values.',
+    {},
+    project
+  ),
+  tool(
+    'project.save',
+    'Flush edits and return the persisted revision.',
+    write,
+    receipt.extend({ revision: z.number() })
+  ),
+  tool('history.undo', 'Undo one editor change.', write, receipt),
+  tool('history.redo', 'Redo one editor change.', write, receipt),
+  tool(
+    'text.create',
+    'Add a narration cue. Returns edited timeline seconds.',
+    { ...write, ...cue },
+    inserted
+  ),
+  tool(
+    'focus.create',
+    'Add a camera focus. Returns edited timeline seconds.',
+    { ...write, ...focus },
+    inserted
+  ),
+  tool(
+    'voice.attach',
+    'Attach permitted files to cues in one saved change. Offset is in seconds from the cue. ' +
+      'Volume is linear, 1 is unchanged. Mute applies only during takes. ' +
+      'On voice-commit-unknown call project.inspect first. For this error or retry-publication, ' +
+      'repeat the identical request including version and requestId.',
+    {
+      ...write,
+      muteSource: z.boolean().optional(),
+      volume: z.number().min(0).max(2).optional(),
+      takes: z
+        .array(
+          z.strictObject({
+            textId: id,
+            file: z
+              .string()
+              .min(1)
+              .max(255)
+              .regex(/^[^/\\]+$/),
+            offset: z.number().nonnegative().optional(),
+          })
+        )
+        .min(1)
+        .max(128),
+    },
+    receipt.extend({ ids: z.array(id) })
+  ),
+  tool(
+    'timeline.edit',
+    'Apply one edit on the source timeline in seconds. A cut may include a dissolve. ' +
+      'Read project.inspect after timeline changes.',
+    {
+      ...write,
+      edit: z.discriminatedUnion('kind', [
+        z.strictObject({
+          kind: z.literal('cut'),
+          ...bounds,
+          dissolve: z
+            .strictObject({ before: z.number().positive(), after: z.number().positive() })
+            .optional(),
+        }),
+        z.strictObject({
+          kind: z.literal('speed'),
+          ...bounds,
+          rate: z.number().positive(),
+          audio: z.enum(['speed', 'mute']),
+        }),
+        z.strictObject({
+          kind: z.literal('freeze'),
+          at: z.number().nonnegative(),
+          duration: z.number().positive().max(600),
+        }),
+      ]),
+    },
+    receipt.extend({ id })
+  ),
+  tool(
+    'frames.render',
+    'Render up to eight result times in seconds without moving playback.',
+    { version, times: z.array(z.number().nonnegative()).min(1).max(8) },
+    z.strictObject({
+      version,
+      fps: z.number(),
+      frames: z.array(
+        z.strictObject({ time: z.number(), width: z.number(), height: z.number(), png: z.string() })
+      ),
+    })
+  ),
+  tool(
+    'export.start',
+    'Export saved video or a portable archive to the profile directory. Poll export.status for completion.',
+    { ...write, format: z.enum(['video', 'archive']) },
+    job
+  ),
+  tool('export.status', 'Read export state and confirmed filename.', { jobId: z.uuid() }, job),
+  tool('export.cancel', 'Cancel the current export.', { jobId: z.uuid() }, job),
+  tool(
+    'edit.batch',
+    'Apply an ordered script in one undo step. dryRun checks admission without writing. ' +
+      'Operation indexes start at zero. Chapters are editable title cards. Omit ids to style all titles.',
+    {
+      ...write,
+      dryRun: z.boolean().optional(),
+      operations: z.array(operation).min(1).max(512),
+    },
+    receipt.extend({
+      applied: z.boolean(),
+      results: z.array(
+        z.strictObject({
+          id: id.optional(),
+          start: bounds.start.optional(),
+          end: bounds.end.optional(),
+          count: z.number().optional(),
+        })
+      ),
+    })
+  ),
+] as const;
+
+export type EditingRequest = z.infer<(typeof editingTools)[number]['request']>;
+
+export function parseEditingRequest(raw: unknown): EditingRequest {
+  if (typeof raw === 'object' && raw !== null && 'type' in raw) {
+    const definition = editingTools.find((tool) => tool.name === raw.type);
+    const parsed = definition?.request.safeParse(raw);
+    if (parsed?.success) return parsed.data;
+    const path = parsed?.error.issues[0]?.path;
+    if (path?.[0] === 'operations' && typeof path[1] === 'number')
+      throw new Error('operation:' + path[1] + ':invalid-request');
+  }
+  throw new Error('invalid-request');
+}
+
+export function editingToolSchemas() {
+  return editingTools.map(({ name, description, input, output }) => ({
+    name,
+    description,
+    inputSchema: z.toJSONSchema(input, { io: 'input' }),
+    outputSchema: z.toJSONSchema(output),
+  }));
+}

@@ -321,7 +321,12 @@ export async function openGalleryPage(
     scope?: 'library' | 'temporary';
   } = {}
 ): Promise<void> {
-  await browserTabs.create({ url: buildGalleryPageUrl(options) });
+  const url = buildGalleryPageUrl(options);
+  if (import.meta.env?.MODE === 'standalone') {
+    location.assign(url);
+    return;
+  }
+  await browserTabs.create({ url });
 }
 
 export async function openGalleryWebSnapshotsPage(): Promise<void> {

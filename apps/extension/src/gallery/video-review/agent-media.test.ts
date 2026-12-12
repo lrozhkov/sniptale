@@ -1,0 +1,251 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
+import { createVideoReviewSession } from '../../workflows/video-review/session';
+import { createGalleryAgentSession } from './agent-session';
+import { createTextTakeBatchFixture } from '../../workflows/video-review/text-take-batch.test-support';
+import type { OutputContext } from './agent-output';
+
+const io = vi.hoisted(() => ({
+  prepare: vi.fn(),
+  audio: vi.fn(),
+  apply: vi.fn(),
+  decode: vi.fn(),
+}));
+vi.mock('../../workflows/video-review/text-voice-local', () => ({
+  prepareReviewLocalTextVoice: io.prepare,
+}));
+vi.mock('../../workflows/video-review/text-take-batch', async (original) => ({
+  ...(await original<typeof import('../../workflows/video-review/text-take-batch')>()),
+  applyReviewTextTakeBatch: io.apply,
+}));
+vi.mock('../../workflows/video-review/audio-import', async (original) => ({
+  ...(await original<typeof import('../../workflows/video-review/audio-import')>()),
+  prepareReviewAudio: io.audio,
+}));
+vi.mock('../../workflows/video-review/freeze-frame', () => ({ readReviewFreezeFrame: io.decode }));
+
+function mount() {
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  const session = createVideoReviewSession({
+    workspace: {
+      aggregateId: 'recording:timeline',
+      sourceAssetId: 'source',
+      formatVersion: 1,
+      source: { duration: 10, width: 640, height: 360, mimeType: 'video/webm', size: 5 },
+      revision: 1,
+      cursor: 0,
+      history: [],
+      advanced,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+    draft: null,
+  });
+  session.setAutosaveEnabled(false);
+  const context = {
+    resource: { session },
+    exporter: { index: { boundaries: [0, 10], audioCodec: 'opus' } },
+  } as unknown as OutputContext;
+  const agent = createGalleryAgentSession(
+    session,
+    () => true,
+    () => context
+  );
+  const send = async (type: string, args: object) => {
+    const { version } = await agent.execute({ type: 'project.inspect' });
+    return agent.execute({ type, version, requestId: crypto.randomUUID(), ...args });
+  };
+  return {
+    session,
+    agent,
+    send,
+    edit: (edit: object) => send('timeline.edit', { edit }),
+    close: async () => {
+      agent.close();
+      await session.dispose();
+    },
+  };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  vi.resetAllMocks();
+});
+
+it('applies cut, speed and decoded hold to the mounted timeline and rejects invalid proposals', async () => {
+  const editor = mount();
+  try {
+    await editor.edit({ kind: 'cut', start: 2, end: 4, dissolve: { before: 0.2, after: 0.2 } });
+    const speed = { kind: 'speed', start: 5, end: 7, rate: 2, audio: 'speed' };
+    await expect(editor.edit({ ...speed, rate: 3 })).rejects.toThrow('unsupported-rate');
+    await editor.edit(speed);
+    await expect(editor.edit(speed)).rejects.toThrow('invalid-range');
+    await expect(editor.edit({ kind: 'freeze', at: 3, duration: 1 })).rejects.toThrow(
+      'removed-range'
+    );
+    expect(io.decode).not.toHaveBeenCalled();
+    io.decode.mockResolvedValue({ frameTime: 8, frameDuration: 0.04 });
+    await editor.edit({ kind: 'freeze', at: 8, duration: 1 });
+    expect(await editor.agent.execute({ type: 'project.inspect' })).toMatchObject({
+      resultDuration: 8,
+      undo: 3,
+    });
+    await expect(
+      editor.send('text.create', { text: 'cue', timeDomain: 'source', start: 5, end: 7 })
+    ).resolves.toMatchObject({ start: 3, end: 4 });
+    await expect(
+      editor.send('voice.attach', { takes: [{ textId: 't', file: 'a.wav' }] })
+    ).rejects.toThrow('save-required');
+    await expect(editor.send('edit.batch', { operations: [speed] })).rejects.toThrow(
+      'operation:0:invalid-request'
+    );
+  } finally {
+    await editor.close();
+  }
+});
+
+it('releases all audition URLs on partial denial and forwards admitted audio with its mix', async () => {
+  const editor = mount();
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(new Response('first'))
+    .mockResolvedValueOnce(new Response(null, { status: 403 }))
+    .mockResolvedValue(new Response('new'));
+  vi.stubGlobal('fetch', fetcher);
+  const revoke = vi.spyOn(URL, 'revokeObjectURL');
+  io.prepare.mockImplementation(async ({ fragmentId }) => ({
+    clipId: fragmentId,
+    url: 'blob:' + fragmentId,
+  }));
+  const take = { textId: 't', file: 'a.wav' };
+  try {
+    await expect(
+      editor.send('voice.attach', { takes: [take, { ...take, file: 'unavailable.wav' }] })
+    ).rejects.toThrow('take:1:unavailable');
+    expect(io.apply).not.toHaveBeenCalled();
+    expect(revoke).toHaveBeenCalledWith('blob:t');
+    await expect(
+      editor.send('voice.attach', { takes: [take], muteSource: true, volume: 0.7 })
+    ).resolves.toMatchObject({ ids: ['t'] });
+    expect(io.apply.mock.calls[0]?.[0].options).toMatchObject({ muteSource: true, volume: 0.7 });
+    expect(revoke).toHaveBeenCalledTimes(2);
+  } finally {
+    await editor.close();
+  }
+});
+
+it.each(['retry-publication', 'voice-commit-unknown'])(
+  'resumes %s without committing again',
+  async (failure) => {
+    const { session, previews, commit, stored, replaceStored, read } = createTextTakeBatchFixture();
+    const initial = stored();
+    initial.workspace.advanced.ui.mode = 'advanced';
+    replaceStored(initial);
+    session.getSnapshot().snapshot.workspace.advanced.ui.mode = 'advanced';
+    const context = {
+      resource: { session },
+      exporter: { index: { boundaries: [0, 40] } },
+    } as unknown as OutputContext;
+    const agent = createGalleryAgentSession(
+      session,
+      () => true,
+      () => context
+    );
+    const batch = await vi.importActual<
+      typeof import('../../workflows/video-review/text-take-batch')
+    >('../../workflows/video-review/text-take-batch');
+    io.apply.mockImplementation(batch.applyReviewTextTakeBatch);
+    vi.stubGlobal('fetch', async () => new Response('audio'));
+    const publish = [vi.fn(), vi.fn()];
+    if (failure === 'retry-publication') publish[1]!.mockRejectedValueOnce(new Error('failure'));
+    else {
+      const persist = commit.getMockImplementation()!;
+      commit.mockImplementationOnce(async (input) => {
+        await persist(input);
+        throw new Error('lost acknowledgement');
+      });
+      read.mockRejectedValueOnce(new Error('canonical unavailable'));
+    }
+    for (const [index, preview] of previews.entries()) {
+      io.prepare.mockResolvedValueOnce(preview);
+      io.audio.mockResolvedValueOnce({
+        assetId: 'project-asset:asset-' + index,
+        duration: 1,
+        protect: vi.fn(),
+        publish: publish[index],
+      });
+    }
+    const request = {
+      type: 'voice.attach',
+      takes: previews.map((_, i) => ({ file: 'a.wav', textId: 'text-' + i })),
+      requestId: crypto.randomUUID(),
+      version: (await agent.execute({ type: 'project.inspect' })).version,
+    };
+    try {
+      await expect(agent.execute(request)).rejects.toThrow(failure);
+      expect(stored().workspace.history).toHaveLength(1);
+      if (failure === 'voice-commit-unknown') expect(publish[0]).not.toHaveBeenCalled();
+      const { version } = await agent.execute({ type: 'project.inspect' });
+      await expect(
+        agent.execute({ ...request, version, requestId: crypto.randomUUID() })
+      ).rejects.toThrow('publication-pending');
+      await expect(agent.execute(request)).resolves.toMatchObject({ ids: ['take-0', 'take-1'] });
+      expect(commit).toHaveBeenCalledOnce();
+      expect(publish[0]).toHaveBeenCalledOnce();
+      expect(publish[1]).toHaveBeenCalledTimes(failure === 'retry-publication' ? 2 : 1);
+      expect(stored().workspace.history).toHaveLength(1);
+      expect(io.prepare).toHaveBeenCalledTimes(2);
+      await agent.execute({
+        type: 'timeline.edit',
+        requestId: crypto.randomUUID(),
+        version: (await agent.execute({ type: 'project.inspect' })).version,
+        edit: { kind: 'cut', start: 0, end: 2 },
+      });
+      const slices = [{ resultSlices: [] }, { resultSlices: [{ start: 1, end: 2 }] }];
+      expect(await agent.execute({ type: 'project.inspect' })).toMatchObject({
+        text: slices,
+        voiceover: slices,
+      });
+    } finally {
+      agent.close();
+      await session.dispose();
+    }
+  }
+);
+
+it('projects visual intervals through cut, speed and freeze', async () => {
+  const editor = mount();
+  const bounds = { start: 7, end: 9, timeDomain: 'result' };
+  const title = { ...bounds, type: 'title.create', text: 'Visible' };
+  const inspect = () => editor.agent.execute({ type: 'project.inspect' });
+  try {
+    await editor.send('edit.batch', {
+      operations: [
+        title,
+        { ...title, start: 2, end: 3, text: 'Hidden' },
+        { ...bounds, type: 'focus.create', centerX: 0.5, centerY: 0.5, scale: 2 },
+      ],
+    });
+    const check = async (start: number) => {
+      const expected = { resultSlices: [{ start, end: start + 2 }] };
+      expect(await inspect()).toMatchObject({
+        focus: [expected],
+        titles: expect.arrayContaining([
+          expect.objectContaining(expected),
+          expect.objectContaining({ text: 'Hidden', resultSlices: [] }),
+        ]),
+      });
+    };
+    await editor.edit({ kind: 'cut', start: 1, end: 4 });
+    await check(4);
+    await editor.edit({ kind: 'speed', start: 4, end: 6, rate: 2, audio: 'speed' });
+    await check(3);
+    io.decode.mockResolvedValue({ frameTime: 6.5, frameDuration: 0.04 });
+    await editor.edit({ kind: 'freeze', at: 6.5, duration: 1 });
+    await check(4);
+  } finally {
+    await editor.close();
+  }
+});

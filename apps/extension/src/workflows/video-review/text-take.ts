@@ -13,6 +13,7 @@ type Session = ReturnType<typeof createVideoReviewSession>;
 
 export interface ReviewTextTakeOptions {
   muteSource?: boolean;
+  volume?: number;
   sourceAudioAvailable?: (() => boolean) | undefined;
 }
 
@@ -202,6 +203,7 @@ export function prepareReviewTextTakeContent(
     return anchorReviewVoiceover(
       {
         ...importedAudioClip(assetId, duration, preview.resultStart, end),
+        ...(options?.volume !== undefined ? { volume: options.volume } : {}),
         id: preview.clipId,
         textSnapshot: structuredClone(preview.textSnapshot),
       },

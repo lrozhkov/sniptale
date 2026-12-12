@@ -658,7 +658,7 @@ async function createReviewCheckpointIdentity(
     if (mediaDependencies.length > 1024 || mediaDependencies.some((id) => id.length > 512))
       return undefined;
     const storageKey = await reviewExportCheckpointKey({
-      version: runtimeInfo.getManifest().version,
+      version: runtimeInfo.getVersion(),
       aggregateId: workspace.aggregateId,
       sourceAssetId: workspace.sourceAssetId,
       generation: workspace.generation,

@@ -64,7 +64,11 @@ function sendChromeTabMessage(
 }
 
 const defaultDeps: RuntimeMessagingDeps = {
-  runtimeSendMessage: (message) => chrome.runtime.sendMessage(message),
+  runtimeSendMessage: (message) => {
+    if (import.meta.env?.MODE === 'standalone')
+      return Promise.reject(new Error('Extension service unavailable in standalone Gallery.'));
+    return chrome.runtime.sendMessage(message);
+  },
   tabSendMessage: sendChromeTabMessage,
 };
 

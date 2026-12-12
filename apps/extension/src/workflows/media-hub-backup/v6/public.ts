@@ -161,6 +161,7 @@ export async function inspectLocalMediaHubBackup(
 export async function exportMediaHubBackup(
   rawOptions: Partial<MediaHubBackupExportOptions> = {},
   runtime: {
+    createSink?: () => Promise<Awaited<ReturnType<typeof createDirectFileSink>>>;
     expectedReview?: VideoWorkspaceSnapshot;
     requireSelected?: boolean;
     requirePreparedNative?: boolean;
@@ -177,18 +178,20 @@ export async function exportMediaHubBackup(
     !runtime.requireSelected;
   await backfillScenarioLibraryAssets({ validateBorrowedSources: !allowPartialLibraryBackup });
   await runWithScenarioResourceRead(async () => {
-    const sink = await createDirectFileSink({
-      description: translate('gallery.backupExportModal.archiveDescription'),
-      extension: '.zip',
-      filename:
-        runtime.filename ??
-        (await createOutputFilename({
-          category: 'archives',
-          type: 'media-hub-backup',
-          extension: 'zip',
-        })),
-      mimeType: 'application/zip',
-    });
+    const sink = runtime.createSink
+      ? await runtime.createSink()
+      : await createDirectFileSink({
+          description: translate('gallery.backupExportModal.archiveDescription'),
+          extension: '.zip',
+          filename:
+            runtime.filename ??
+            (await createOutputFilename({
+              category: 'archives',
+              type: 'media-hub-backup',
+              extension: 'zip',
+            })),
+          mimeType: 'application/zip',
+        });
     try {
       const prepareRoot = productBackupPreparation(
         runtime.signal,

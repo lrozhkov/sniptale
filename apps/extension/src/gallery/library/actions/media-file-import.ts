@@ -100,7 +100,10 @@ function loadVideoFileMetadata(file: File, signal: AbortSignal): Promise<VideoFi
   });
 }
 
-async function importMediaFile(file: File, signal: AbortSignal): Promise<void> {
+export async function importMediaFile(
+  file: File,
+  signal: AbortSignal
+): Promise<string | undefined> {
   const mimeType = resolveGalleryMediaImportMimeType(file);
   if (!mimeType) throw new Error('Unsupported media file.');
   assertSafeProjectAssetStorageInput(file, mimeType);
@@ -118,16 +121,18 @@ async function importMediaFile(file: File, signal: AbortSignal): Promise<void> {
   }
   const metadata = await loadVideoFileMetadata(file, signal);
   if (signal.aborted) throw new DOMException('Import cancelled.', 'AbortError');
+  const id = crypto.randomUUID();
   await saveRecordingsBatchSafely([
     {
       blob: typedBlob,
       createdAt,
       filename: file.name,
-      id: crypto.randomUUID(),
+      id,
       mediaMetadata: { ...metadata, kind: 'video' },
       mimeType,
     },
   ]);
+  return id;
 }
 
 interface MediaFileOutcome {

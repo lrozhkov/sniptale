@@ -7,6 +7,7 @@ import '@sniptale/ui/styles/overlays';
 import { CommandPressScope } from '@sniptale/ui/control-language/press';
 import '../ui/compact-inspector-controls/inspector-surface.css';
 import './library/library-surface.css';
+import { StandaloneReview } from './shell/standalone';
 import { GalleryApp } from './shell/app-shell';
 import { GalleryPersistenceAdmission } from './shell/app-shell/persistence-admission';
 
@@ -15,7 +16,11 @@ renderPageShell({
     <CommandPressScope.Provider value={true}>
       <div className="sniptale-compact-workspace sniptale-library-workspace">
         <GalleryPersistenceAdmission>
-          <GalleryApp />
+          {import.meta.env.MODE === 'standalone' && location.search === '?managed' ? (
+            <StandaloneReview />
+          ) : (
+            <GalleryApp />
+          )}
         </GalleryPersistenceAdmission>
       </div>
     </CommandPressScope.Provider>

@@ -999,6 +999,7 @@ function useReviewEditorBase(resource: LoadedReview) {
     readActiveSelection: () => activeSelectionRef.current,
     selectionNavigation,
     timelinePointer,
+    hasActiveTimelinePointer: () => activeTimelinePointer.current !== null,
     abandonTimelinePointer,
     consumeTimelinePointer,
     wrapTimelinePointer,

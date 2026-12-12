@@ -426,3 +426,25 @@ it('admits a new explicit selection after proven compensation instead of retaini
   expect(fixture.commit).toHaveBeenCalledOnce();
   expect(clips(fixture).map((clip) => clip.id)).toEqual(['take-0', 'regenerated-take']);
 });
+
+it('rejects a changed fragment during preparation', async () => {
+  const fixture = createTextTakeBatchFixture();
+  const gate = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  const audio = asset('delayed');
+  io.prepare.mockImplementationOnce(async () => {
+    started.resolve();
+    await gate.promise;
+    return audio;
+  });
+  const result = apply(fixture);
+  await started.promise;
+  await editText(fixture);
+  gate.resolve();
+  await expect(result).rejects.toThrow('stale');
+  expect(clips(fixture)).toHaveLength(0);
+  expect(audio.cancel).toHaveBeenCalledOnce();
+  expect(fixture.session.getSnapshot().document.advancedContent.text?.fragments[0]?.text).toBe(
+    'Changed locally'
+  );
+});
