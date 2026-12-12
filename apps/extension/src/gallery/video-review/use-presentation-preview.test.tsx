@@ -75,9 +75,19 @@ it('pauses once, aborts superseded work, rejects late results and revokes owned 
   const persistedWatermark = parseQuickEditWatermark(watermark);
   expect(persistedWatermark).toEqual(watermark);
   expect(JSON.stringify(persistedWatermark)).not.toBe(JSON.stringify(watermark));
-  input = { ...input, advanced: { ...input.advanced, watermark } };
+  const updatedAdvanced = { ...input.advanced, watermark };
+  const readAdvanced = vi.fn(() => updatedAdvanced);
+  input = {
+    ...input,
+    get advanced() {
+      return readAdvanced();
+    },
+  };
   await act(async () => root.render(<View />));
+  // Edits made while the dialog is closed do not read the scene for a preview revision.
+  expect(readAdvanced).not.toHaveBeenCalled();
   act(() => hook.open('intro'));
+  expect(render.mock.lastCall?.[0]).toMatchObject({ advanced: { watermark } });
   const normalized = pending.at(-1)!;
   input = { ...input, advanced: { ...input.advanced, watermark: persistedWatermark ?? watermark } };
   await act(async () => root.render(<View />));

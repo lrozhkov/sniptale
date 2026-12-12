@@ -9,6 +9,7 @@ import {
 } from '../../workflows/video-review/presentation-preview';
 
 const logger = createLogger({ namespace: 'gallery:video-review:presentation-preview' });
+const idleResult = { url: null, pending: false, error: false };
 
 type Selection = {
   edge: 'intro' | 'outro';
@@ -18,6 +19,26 @@ type Selection = {
   revision: string;
   source: Blob;
 };
+/** Persistence normalization can reorder object keys without changing render inputs. */
+function presentationRevision(
+  input: PresentationPreviewInput,
+  preferences: QuickPreviewPreferences
+) {
+  return JSON.stringify(
+    {
+      index: input.index,
+      advanced: input.advanced,
+      edits: input.edits,
+      comments: input.comments,
+      clickCues: input.clickCues,
+      keyCues: input.keyCues,
+      settings: input.renderSettings,
+      preferences,
+    },
+    previewKeyValue
+  );
+}
+
 /** Owns the disposable job and URL; main playback is paused once and never resumed implicitly. */
 export function usePresentationPreview(
   input: PresentationPreviewInput | null,
@@ -26,32 +47,15 @@ export function usePresentationPreview(
   render = renderPresentationPreview
 ) {
   const [selection, setSelection] = useState<Selection | null>(null);
-  const [result, setResult] = useState<{ url: string | null; pending: boolean; error: boolean }>({
-    url: null,
-    pending: false,
-    error: false,
-  });
+  const [result, setResult] = useState<{ url: string | null; pending: boolean; error: boolean }>(
+    idleResult
+  );
   const latest = useRef({ input, preferences, pause });
   latest.current = { input, preferences, pause };
-  // Persistence normalization can reorder object keys without changing render inputs.
+  const active = selection !== null;
   const revision = useMemo(
-    () =>
-      input
-        ? JSON.stringify(
-            {
-              index: input.index,
-              advanced: input.advanced,
-              edits: input.edits,
-              comments: input.comments,
-              clickCues: input.clickCues,
-              keyCues: input.keyCues,
-              settings: input.renderSettings,
-              preferences,
-            },
-            previewKeyValue
-          )
-        : '',
-    [input, preferences]
+    () => (active && input ? presentationRevision(input, preferences) : ''),
+    [active, input, preferences]
   );
   const source = input?.file;
   useEffect(() => {
@@ -63,7 +67,7 @@ export function usePresentationPreview(
       selection.source !== source
     ) {
       if (selection) setSelection(null);
-      setResult({ url: null, pending: false, error: false });
+      setResult(idleResult);
       return;
     }
     const controller = new AbortController();
@@ -137,7 +141,7 @@ export function usePresentationPreview(
         edge,
         selected,
         attempt: 0,
-        revision,
+        revision: presentationRevision(current.input, current.preferences),
         source: current.input.file,
         anchor: document.activeElement instanceof HTMLElement ? document.activeElement : null,
       });
