@@ -1,3 +1,5 @@
+import { createLogger } from '@sniptale/platform/observability/logger';
+import { openDeliveryLog } from './standalone-settings';
 import { VoiceInputButton } from '../../composition/voice-input/button';
 import { getVoiceInputProviderErrorKey } from '../../composition/voice-input/provider-error-copy';
 import { useReviewVoice } from './voice';
@@ -75,6 +77,7 @@ const names = { codex: 'Codex', claude: 'Claude', opencode: 'OpenCode' };
 function name(connection: Connection) {
   return connection.client === 'other' ? label('other') : names[connection.client];
 }
+const tasksLog = createLogger({ namespace: 'tasks' });
 function interruptedConnection(connection: Connection) {
   return (
     connection.delivery === 'offline' ||
@@ -144,7 +147,13 @@ export function InboxName() {
       : Bot;
   const hint = reviewAgentHint(value);
   return (
-    <span className="review-agent-name" role="img" title={hint} aria-label={hint}>
+    <span
+      className="review-agent-name"
+      data-interrupted={interruptedConnection(value.connection)}
+      role="img"
+      title={hint}
+      aria-label={hint}
+    >
       <Icon aria-hidden="true" size={14} />
       {name(value.connection)}
     </span>
@@ -558,7 +567,9 @@ export function ReviewInbox({ exit, value, selectedId, onHover, onSelect, onSeek
     const attempt = () => {
       setPending((count) => count + 1);
       void write()
+        .then(() => tasksLog.info('saved'))
         .catch((error: unknown) => {
+          tasksLog.error('failed');
           const stale =
             error instanceof Error &&
             (error.message === 'stale-review' || error.message === 'review-closed');
@@ -914,14 +925,20 @@ export function ReviewInbox({ exit, value, selectedId, onHover, onSelect, onSeek
         </details>
       </div>
       {connection && deliveryFailure && (
-        <div className="review-delivery" role="status">
-          <span>{label(connection.expired ? 'expired' : connection.delivery)}</span>
-          {!connection.expired && (
-            <Action
-              actionKey="retryLink"
-              run={() => agent.configure({ retry: connection.retry + 1 })}
-            />
-          )}
+        <div className="review-delivery" role="alert">
+          <Unplug size={15} aria-hidden />
+          <strong>{label(connection.expired ? 'expired' : connection.delivery)}</strong>
+          <div>
+            {!connection.expired && (
+              <Action
+                actionKey="retryLink"
+                run={() => agent.configure({ retry: connection.retry + 1 })}
+              />
+            )}
+            {import.meta.env.MODE === 'standalone' && (
+              <Action actionKey="openLog" run={openDeliveryLog} />
+            )}
+          </div>
         </div>
       )}
       {connection?.paused && !deliveryFailure && (

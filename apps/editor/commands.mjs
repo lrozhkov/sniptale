@@ -1,5 +1,23 @@
 // Runs in the owning Gallery tab, also passed to Playwright for managed sessions.
 export async function executeEditing(request) {
+  if (request.type === 'editor.diagnostics') {
+    if (request.input === 'health')
+      return {
+        value: globalThis.sniptaleGalleryCommand?.health() ?? {
+          project: false,
+          client: null,
+          delivery: null,
+          paused: false,
+          queued: 0,
+          working: false,
+        },
+      };
+    try {
+      return { value: await globalThis.sniptaleLibraryCommand.diagnostics(request.input) };
+    } catch {
+      return { error: 'diagnostics-unavailable' };
+    }
+  }
   if (request.type === 'ai.settings') {
     try {
       return { value: await globalThis.sniptaleConfigureAI(request.input) };

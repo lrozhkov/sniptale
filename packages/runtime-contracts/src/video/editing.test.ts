@@ -1,14 +1,16 @@
 import { expect, it } from 'vitest';
-import { editingToolSchemas, editingTools, parseEditingRequest } from './editing';
+import { editingToolSchemas, editorTools, parseEditingRequest } from './editing';
 
 it('publishes unique strict object tools and versioned writes', () => {
   const catalog = editingToolSchemas();
-  expect(new Set(catalog.map((t) => t.name)).size).toBe(editingTools.length);
+  expect(new Set(catalog.map((t) => t.name)).size).toBe(editorTools.length);
   for (const tool of catalog) {
     expect(tool.inputSchema).toMatchObject({ type: 'object', additionalProperties: false });
     expect(tool.outputSchema).toMatchObject({ type: 'object' });
     if (
       ![
+        'diagnostics.logs',
+        'diagnostics.doctor',
         'review.list',
         'review.read',
         'review.next',

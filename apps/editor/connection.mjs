@@ -86,7 +86,7 @@ function attach(socket, directory, dispatch) {
   };
 }
 
-export function connections({ server, origin, directory, dispatch, startup, profile }) {
+export function connections({ server, origin, directory, dispatch, startup, profile, journal }) {
   let ticket;
   let expires = 0;
   let timer;
@@ -120,11 +120,19 @@ export function connections({ server, origin, directory, dispatch, startup, prof
       const session = attach(socket, directory, dispatch);
       current = session;
       socket.once('close', () => {
-        if (current === session) current = undefined;
+        if (current === session) {
+          current = undefined;
+          journal?.connected(false);
+        }
       });
       const payload = initial ?? { files: [] };
       initial = undefined;
-      void session.start({ ...payload, profile, settings, reconnect }).catch(() => session.close());
+      void session.start({ ...payload, profile, settings, reconnect }).then(
+        () => {
+          if (current === session) journal?.connected(true);
+        },
+        () => session.close()
+      );
       settings = false;
     });
   });

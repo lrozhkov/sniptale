@@ -271,6 +271,7 @@ export function createGalleryAgentSession(
   }
   return {
     execute,
+    health: review.health,
     heartbeat(raw: unknown) {
       current();
       return review.heartbeat(raw, () => currentVersion);
@@ -318,7 +319,11 @@ export function bindGalleryAgentSession(
   const key = 'sniptaleGalleryCommand';
   Object.defineProperty(window, key, {
     configurable: true,
-    value: Object.assign(agent.execute, { depart: agent.depart, heartbeat: agent.heartbeat }),
+    value: Object.assign(agent.execute, {
+      health: agent.health,
+      depart: agent.depart,
+      heartbeat: agent.heartbeat,
+    }),
   });
   window.dispatchEvent(new Event('sniptale-session-change'));
   return () => {

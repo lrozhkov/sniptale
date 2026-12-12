@@ -4,6 +4,8 @@ import { flushSync } from 'react-dom';
 import { loadGalleryLibrarySnapshot } from '../library/snapshot';
 import { StandaloneSettings } from '../video-review/standalone-settings';
 import type { EditingRequest } from '@sniptale/runtime-contracts/video/editing';
+import { editorLogEntry } from '@sniptale/runtime-contracts/video/editing';
+import { createRuntimeLog } from '../../composition/persistence/diagnostics/runtime-log';
 import { useEffect, useState } from 'react';
 import { createRecordingMediaId } from '../../features/media-hub/media-id';
 import { importMediaHubBackup, inspectMediaHubBackup } from '../../workflows/media-hub-backup';
@@ -45,6 +47,24 @@ export function StandaloneReview() {
   const [target, setTarget] = useState<Target | null>();
   const [generation, setGeneration] = useState(0);
   useEffect(() => {
+    const log = createRuntimeLog();
+    async function diagnostics(input: unknown) {
+      if (input === 'logs') {
+        return (await log.read()).flatMap(({ time, source, level, context, message }) => {
+          const result = editorLogEntry.safeParse({
+            time,
+            source,
+            level,
+            context: context === 'GalleryEntrypoint' ? 'editor' : context,
+            message,
+          });
+          return result.success ? [result.data] : [];
+        });
+      }
+      for (const entry of editorLogEntry.array().max(64).parse(input))
+        log.append(entry, entry.context);
+      return true;
+    }
     let started = false;
     const open = async (
       input: Parameters<typeof resolveTarget>[0] | { archives: File[]; projectId?: string } | null
@@ -115,7 +135,7 @@ export function StandaloneReview() {
     };
     Object.defineProperty(window, 'sniptaleLibraryCommand', {
       configurable: true,
-      value: Object.assign(library, { session: () => idleVersion }),
+      value: Object.assign(library, { diagnostics, session: () => idleVersion }),
     });
     Object.defineProperty(window, 'sniptaleOpenReview', { configurable: true, value: open });
     return () => {

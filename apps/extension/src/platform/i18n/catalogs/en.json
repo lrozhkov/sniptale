@@ -7314,6 +7314,7 @@
       "reopen": "Reopen as draft",
       "retry": "Retry",
       "resume": "Resume queue",
+      "openLog": "View log",
       "retryLink": "Retry connection",
       "disconnect": "Disconnect agent",
       "wait": "Only while the agent is working",

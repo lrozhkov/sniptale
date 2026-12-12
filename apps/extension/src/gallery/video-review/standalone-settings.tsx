@@ -4,6 +4,9 @@ import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { translate, useAppLocale } from '../../platform/i18n';
 
 const openEvent = 'sniptale-open-settings';
+export function openDeliveryLog() {
+  window.dispatchEvent(new CustomEvent(openEvent, { detail: 'delivery' }));
+}
 export function EditorSettingsButton({ className = '' }: { className?: string }) {
   const title = translate('gallery.videoReview.editorSettings');
   return (
@@ -22,9 +25,11 @@ export function EditorSettingsButton({ className = '' }: { className?: string })
 export function StandaloneSettings() {
   useAppLocale();
   const dialog = useRef<HTMLDialogElement>(null);
+  const [delivery, setDelivery] = useState(false);
   const [visible, setVisible] = useState(false);
   useEffect(() => {
-    const show = () => {
+    const show = (event: Event) => {
+      setDelivery(event instanceof CustomEvent && event.detail === 'delivery');
       dialog.current?.showModal();
       setVisible(true);
     };
@@ -71,7 +76,10 @@ export function StandaloneSettings() {
             data-editor-settings=""
             className="min-h-0 w-full flex-1 border-0"
             title={title}
-            src="/apps/extension/src/settings/index.html"
+            src={
+              '/apps/extension/src/settings/index.html' +
+              (delivery ? '?section=events-logs&source=delivery' : '')
+            }
           />
         </div>
       )}

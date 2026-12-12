@@ -1432,16 +1432,44 @@ button.review-text-template-option[data-command-press] > .sniptale-command-conte
     }
   }
 }
-.review-delivery {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 4px;
+.review-agent-name[data-interrupted='true'],
+.review-delivery > svg {
+  color: var(--sniptale-color-danger);
 }
-.review-delivery button {
-  flex-shrink: 0;
-  text-decoration: underline;
+.review-delivery,
+.review-failures > [role='alert'] {
+  background: color-mix(
+    in srgb,
+    var(--sniptale-color-danger) 9%,
+    var(--sniptale-color-surface-panel)
+  );
+  border: 1px solid color-mix(in srgb, var(--sniptale-color-danger) 34%, transparent);
+  border-radius: 7px;
+  padding: 8px;
+  color: var(--sniptale-color-text-primary-strong);
+}
+.review-delivery {
+  display: grid;
+  grid-template-columns: 15px minmax(0, 1fr);
+  gap: 5px 7px;
+  align-items: start;
+  font-size: 12px;
+  line-height: 16px;
+}
+.review-delivery > div {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.review-inbox .review-delivery button:not(.review-command) {
+  padding: 2px 6px;
+  color: var(--sniptale-color-text-primary-strong);
+  font-size: 11px;
+}
+.review-inbox .review-delivery button:first-child {
+  border: 1px solid var(--sniptale-color-border-soft);
+  background: var(--sniptale-color-surface-panel);
 }
 .review-failures {
   overflow: auto;

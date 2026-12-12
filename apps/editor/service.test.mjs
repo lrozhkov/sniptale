@@ -1,3 +1,4 @@
+import { createDiagnostics } from './diagnostics.mjs';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -444,4 +445,77 @@ test('keeps configuration off the editing path and masks invalid secret input', 
     await stop();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('limits IPC diagnostics to known fields and keeps service events without Gallery', async () => {
+  const journal = createDiagnostics();
+  const dir = await mkdtemp(join(tmpdir(), 'editor-'));
+  const socket = join(dir, 'api.sock');
+  const history = [];
+  let active = true;
+  const dispatch = createDispatcher({
+    active: () => active,
+    parse() {
+      throw new Error('invalid-request');
+    },
+    validate: () => false,
+    execute: async ({ type, input }) => {
+      if (type === 'ai.settings') throw new Error('SECRET token');
+      assert.equal(type, 'editor.diagnostics');
+      if (input === 'logs')
+        return [
+          ...history,
+          { ...history[0], message: 'SECRET' },
+          { ...history[0], path: 'SECRET' },
+        ];
+      if (input === 'health')
+        return {
+          project: true,
+          client: 'codex',
+          delivery: 'wait',
+          paused: false,
+          working: false,
+          queued: 2,
+        };
+      history.push(...input);
+      return true;
+    },
+  });
+  const stop = await listen(socket, dispatch, undefined, undefined, journal);
+  try {
+    const client = await connect(socket);
+    journal.connected(true);
+    assert.equal((await client.mcp({ type: 'diagnostics.doctor' })).session.queued, 2);
+    await assert.rejects(client({ type: 'editor.diagnostics', input: 'logs' }), /invalid-request/);
+    await assert.rejects(client.ai({ token: 'SECRET' }));
+    await assert.rejects(client.mcp({ type: 'SECRET' }));
+    await assert.rejects(client.signal('SECRET'));
+    await client.signal('accepted');
+    const logs = { type: 'diagnostics.logs' };
+    await assert.rejects(client({ ...logs, limit: 513 }));
+    const result = await client.mcp(logs);
+    assert(!JSON.stringify([result, history]).includes('SECRET'));
+    assert(result.entries.some((row) => row.source === 'mcp' && row.level === 'error'));
+    assert.equal((await client({ ...logs, level: 'error', source: 'ai' })).entries.length, 1);
+    active = false;
+    journal.connected(false);
+    assert.deepEqual(await client({ type: 'diagnostics.doctor' }), {
+      server: true,
+      browser: false,
+      session: null,
+    });
+    assert.equal((await client({ ...logs, limit: 1 })).entries[0].message, 'disconnected');
+  } finally {
+    await stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+test('bounds diagnostics while Gallery is unavailable', async () => {
+  const journal = createDiagnostics();
+  for (let i = 0; i < 600; i++) journal.record('editor', 'saved', 'info', i);
+  const { entries } = await journal.query({ type: 'diagnostics.logs', limit: 512 }, () => {
+    throw Error('closed');
+  });
+  assert.equal(entries.length, 512);
+  assert.equal(entries[0].context, '88 ms');
 });

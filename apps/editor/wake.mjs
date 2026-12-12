@@ -201,7 +201,7 @@ export function wakeAdapter(client, env, channel, execute) {
 }
 
 /** At most one signal per saved head. An uncertain delivery needs reconciliation or manual retry. */
-export function deliveryLoop(adapter, read) {
+export function deliveryLoop(adapter, read, report = () => {}) {
   let stopped = false;
   let running = false;
   let timer;
@@ -243,7 +243,9 @@ export function deliveryLoop(adapter, read) {
       acknowledgeBy = adapter.acknowledgementMs
         ? Date.now() + adapter.acknowledgementMs
         : undefined;
+      if (result === 'accepted') report('accepted');
       if (result === 'unknown') {
+        report('uncertain');
         uncertain = sent;
         mode = 'unknown';
       }
@@ -255,13 +257,16 @@ export function deliveryLoop(adapter, read) {
     } catch (error) {
       if (error.message === 'review-closed' || error.message === 'closed') return stop();
       if (error.message === 'wake-refused') {
+        report('refused');
         mode = 'denied';
         failures = 5;
       } else if (sending) {
+        report('uncertain');
         uncertain = sent;
         mode = 'unknown';
         failures = 0;
       } else {
+        if (mode !== 'offline') report('unavailable');
         mode = 'offline';
         failures++;
       }
@@ -304,6 +309,9 @@ export function bindReviewClient(call, env, channel, input) {
   input?.once('end', close);
   input?.once('close', close);
   if (input?.readableEnded || input?.destroyed) close();
+  function report(code) {
+    void call.signal?.(code).catch(() => undefined);
+  }
   async function invoke(request) {
     if (closed) throw new Error('closed');
     if (request.type === 'review.detach') {
@@ -328,14 +336,16 @@ export function bindReviewClient(call, env, channel, input) {
         adapter &&
         !error.message.startsWith('review-') &&
         error.message !== 'stale'
-      )
+      ) {
+        report('unavailable');
         throw new Error('wake-unavailable', { cause: error });
+      }
       throw error;
     }
     release();
     const id = status.connectionId;
     const read = (delivery) => call.heartbeat(id, delivery);
-    const loop = deliveryLoop(adapter, read);
+    const loop = deliveryLoop(adapter, read, report);
     binding = { id, requestId: request.requestId, loop };
     void loop.run();
     return read(adapter ? 'automatic' : 'wait');

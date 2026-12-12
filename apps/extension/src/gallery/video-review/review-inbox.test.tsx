@@ -326,11 +326,13 @@ it('keeps task numbers independent of sorting, editing and replies in the mounte
     agent.heartbeat({ connectionId, delivery: 'offline' }, version);
     render();
     expect(marker()).toBe('Codex · offline');
+    expect(host.querySelector('.review-delivery[role=alert]')?.textContent).toContain('offline');
     expect(host.querySelector('[data-state=working]')).toBeNull();
     await button('retryLink');
     expect(agent.getSnapshot()?.retry).toBe(1);
     agent.heartbeat({ connectionId, delivery: 'automatic' }, version);
     render();
+    expect(host.querySelector('.review-delivery')).toBeNull();
     expect(marker()).toContain('Codex · working');
     await button('clarification');
     await session.changeReview((ledger) => {

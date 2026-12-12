@@ -162,6 +162,7 @@ export async function serveBrowser({
   projectId,
   audio,
   dispatch,
+  journal,
   opener = openLink,
 }) {
   const clips = await loadAudio(audio);
@@ -189,6 +190,7 @@ export async function serveBrowser({
     origin,
     directory,
     dispatch,
+    journal,
     profile,
     startup: { files, projectId, restore: archives.length > 0 },
   });
@@ -204,6 +206,10 @@ export async function serveBrowser({
       if (url.origin !== origin) return fail(res);
       if (/^\/(provider|audio|output|input)\//.test(url.pathname)) {
         if (req.headers.origin && req.headers.origin !== origin) return fail(res);
+        if (url.pathname.startsWith('/provider/'))
+          res.once('finish', () =>
+            journal?.record('ai', 'provider', res.statusCode >= 400 ? 'error' : 'info')
+          );
         await resources(req, res, url.pathname, sessions.authorized(req), clips, inputs);
       } else await assets(req, res, url);
     } catch {

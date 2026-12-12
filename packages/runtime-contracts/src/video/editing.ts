@@ -420,8 +420,67 @@ export function parseEditingRequest(raw: unknown): EditingRequest {
   throw new Error('invalid-request');
 }
 
+const diagnosticSource = z.enum(['server', 'editor', 'agent', 'delivery', 'tasks', 'mcp', 'ai']);
+const diagnosticLevel = z.enum(['info', 'warn', 'error']);
+const delivery = z.enum(['wait', 'automatic', 'offline', 'denied', 'unknown', 'expired']);
+export const editorSignal = z.enum(['accepted', 'uncertain', 'refused', 'unavailable']);
+export const editorLogEntry = z.strictObject({
+  time: z.iso.datetime(),
+  source: diagnosticSource,
+  level: diagnosticLevel,
+  context: z.string().regex(/^(?:editor|[0-9]{1,8} ms)$/),
+  message: z.union([
+    z.enum(editingTools.map((tool) => tool.name)),
+    delivery,
+    editorSignal,
+    z.enum([
+      'started',
+      'connected',
+      'disconnected',
+      'attached',
+      'detached',
+      'queued',
+      'withdrawn',
+      'changed',
+      'retry',
+      'saved',
+      'configuration',
+      'provider',
+      'failed',
+      'invalid-request',
+    ]),
+  ]),
+});
+export const editorHealth = z.strictObject({
+  project: z.boolean(),
+  client: z.enum(['codex', 'opencode', 'claude', 'other']).nullable(),
+  delivery: delivery.nullable(),
+  paused: z.boolean(),
+  queued: z.int().nonnegative(),
+  working: z.boolean(),
+});
+export const diagnosticTools = [
+  tool(
+    'diagnostics.logs',
+    'Read recent editor events, oldest first. No project content or session credentials.',
+    {
+      source: diagnosticSource.optional(),
+      level: diagnosticLevel.optional(),
+      limit: z.int().min(1).max(512).optional(),
+    },
+    z.strictObject({ entries: z.array(editorLogEntry).max(512) })
+  ),
+  tool(
+    'diagnostics.doctor',
+    'Check the local service, Gallery, project and task delivery without claiming work.',
+    {},
+    z.strictObject({ server: z.boolean(), browser: z.boolean(), session: editorHealth.nullable() })
+  ),
+] as const;
+export const editorTools = [...editingTools, ...diagnosticTools] as const;
+
 export function editingToolSchemas() {
-  return editingTools.map(({ name, description, input, output }) => ({
+  return editorTools.map(({ name, description, input, output }) => ({
     name,
     description,
     inputSchema: z.toJSONSchema(input, { io: 'input' }),

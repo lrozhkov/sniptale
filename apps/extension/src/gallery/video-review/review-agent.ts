@@ -1,3 +1,4 @@
+import { createLogger } from '@sniptale/platform/observability/logger';
 import { z } from 'zod';
 import type { EditingRequest } from '@sniptale/runtime-contracts/video/editing';
 import {
@@ -54,7 +55,19 @@ export function createReviewAgent(session: Session) {
   const notify = () => {
     for (const callback of [...listeners]) callback();
   };
+  const agentLog = createLogger({ namespace: 'agent' });
+  const deliveryLog = createLogger({ namespace: 'delivery' });
   const publish = (connection: Connection | null) => {
+    if (active?.id !== connection?.id) agentLog.info(connection ? 'attached' : 'detached');
+    if (
+      connection &&
+      (connection.delivery !== active?.delivery || connection.expired !== active?.expired)
+    ) {
+      const code = connection.expired ? 'expired' : connection.delivery;
+      if (unavailable(connection) || code === 'unknown') deliveryLog.warn(code);
+      else deliveryLog.info(code);
+    }
+    if (connection && active && connection.retry !== active.retry) deliveryLog.info('retry');
     active = connection;
     notify();
   };
@@ -339,6 +352,17 @@ export function createReviewAgent(session: Session) {
     },
     target(intent: Intent) {
       for (const callback of intentions) callback(intent);
+    },
+    health() {
+      const jobs = session.getSnapshot().snapshot.workspace.advanced.ui.review?.jobs ?? [];
+      return {
+        project: true,
+        client: active?.client ?? null,
+        delivery: active?.expired ? 'expired' : (active?.delivery ?? null),
+        paused: !!active && (active.paused || unavailable(active)),
+        queued: jobs.filter((job) => job.state === 'queued').length,
+        working: jobs.some((job) => job.state === 'working'),
+      };
     },
     getSnapshot: () => active,
     subscribe(listener: () => void) {

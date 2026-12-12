@@ -45,7 +45,11 @@ export function EventsLogsSection() {
   const { maintenanceEntries, runtimeEntries, status, refresh } = useJournalEntries();
   const [filters, setFilters] = useState<JournalFilterValues>({
     query: '',
-    operation: 'all',
+    operation:
+      import.meta.env.MODE === 'standalone' &&
+      new URLSearchParams(location.search).get('source') === 'delivery'
+        ? 'delivery'
+        : 'all',
     outcome: 'all',
     period: 'all',
   });
@@ -97,7 +101,10 @@ export function EventsLogsSection() {
         filters={filters}
         onChange={setFilters}
         onRefresh={refresh}
-        sources={runtimeEntries.map((entry) => entry.source)}
+        sources={[
+          ...(filters.operation === 'delivery' ? ['delivery'] : []),
+          ...runtimeEntries.map((entry) => entry.source),
+        ]}
       />
       <div data-ui="events.logs.rows" className={journalRowsClassName}>
         {status !== 'ready' ? (

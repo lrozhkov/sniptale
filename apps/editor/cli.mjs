@@ -1,3 +1,4 @@
+import { createDiagnostics } from './diagnostics.mjs';
 import { randomUUID } from 'node:crypto';
 import { bindReviewClient } from './wake.mjs';
 import { mkdir, cp, rm } from 'node:fs/promises';
@@ -8,7 +9,7 @@ import { browserPort, editorProfile } from './profile.mjs';
 import { parseArgs } from 'node:util';
 import {
   editingToolSchemas,
-  editingTools,
+  editorTools,
   parseEditingRequest,
   editingProtocolVersion,
 } from '@sniptale/runtime-contracts/video/editing';
@@ -51,21 +52,23 @@ function dispatcher(editor) {
     ...editor,
     parse: parseEditingRequest,
     validate: (command, value) =>
-      editingTools.find((tool) => tool.name === command.type).output.safeParse(value).success,
+      editorTools.find((tool) => tool.name === command.type).output.safeParse(value).success,
   });
 }
 
 async function serve(options, socket, values) {
+  const journal = createDiagnostics();
   const binding = await browserPort(options.directory, values.profile, values.port);
   const host = await serveBrowser({
     ...options,
     profile: values.profile,
     port: binding.port,
     dispatch: dispatcher,
+    journal,
   });
   let stop;
   try {
-    stop = await listen(socket, host.dispatch, host.present, host.link);
+    stop = await listen(socket, host.dispatch, host.present, host.link, journal);
     await binding.remember();
     console.log(JSON.stringify({ ready: true, url: host.url, profile: values.profile }));
     if (!values['no-open'])
@@ -84,6 +87,7 @@ async function serve(options, socket, values) {
 }
 
 async function serveManaged(options, socket) {
+  const journal = createDiagnostics();
   let dispatch;
   let editor;
   // Importing can write before a project session exists. Reserve IPC first.
@@ -97,11 +101,14 @@ async function serveManaged(options, socket) {
     (settings) => {
       requireReady();
       return editor.present(settings);
-    }
+    },
+    undefined,
+    journal
   );
   try {
     editor = await openEditor(options);
     dispatch = dispatcher(editor);
+    journal.connected(true);
     editor.context.once('close', stop);
     editor.page.once('close', () => editor.context.close());
     console.log(JSON.stringify({ ready: true, projectId: editor.projectId }));
@@ -119,6 +126,9 @@ async function main() {
   } = parseArgs({
     allowPositionals: true,
     options: {
+      level: { type: 'string' },
+      source: { type: 'string' },
+      limit: { type: 'string' },
       audio: { type: 'string', multiple: true, default: [] },
       profile: { type: 'string', default: 'default' },
       headless: { type: 'boolean' },
@@ -137,6 +147,7 @@ async function main() {
         'sniptale-editor url    Print a private pairing link. Do not share it.\n' +
         'sniptale-editor show | settings | call JSON | mcp | tools\n' +
         'sniptale-editor attach-codex VERSION    Use CODEX_THREAD_ID and SNIPTALE_CODEX_BIN.\n' +
+        'sniptale-editor logs [--level info|warn|error] [--source SOURCE] [--limit 1..512] | doctor\n' +
         'sniptale-editor ai list | ai configure    Configure via JSON on stdin only.\n' +
         '  add-provider: operation, name, connectionType, baseUrl, optional apiKey and management\n' +
         '  add-model: operation, providerId, providerIncarnation, modelCode, task, optional audio\n' +
@@ -144,7 +155,7 @@ async function main() {
         'sniptale-editor skill install    Install for Codex without overwriting an existing skill.\n' +
         'Start serve before mcp. Use --profile NAME to select a persistent session.'
     );
-    for (const tool of editingTools) console.log(tool.name, tool.description);
+    for (const tool of editorTools) console.log(tool.name, tool.description);
     return;
   }
   if (action === 'tools')
@@ -158,6 +169,23 @@ async function main() {
   const audio = values.audio.map((path) => resolve(path));
   const { directory, socket } = await editorProfile(values.profile);
 
+  if (action === 'doctor' || action === 'logs') {
+    if (arg) throw new Error('invalid-input');
+    const command = {
+      type: 'diagnostics.' + action,
+      level: values.level,
+      source: values.source,
+      limit: values.limit === undefined ? undefined : Number(values.limit),
+    };
+    let send;
+    try {
+      send = await connect(socket);
+    } catch (error) {
+      if (action !== 'doctor') throw error;
+      return console.log(JSON.stringify({ server: false, browser: false, session: null }));
+    }
+    return console.log(JSON.stringify(await send(command)));
+  }
   if (action === 'ai') {
     if (arg !== 'list' && arg !== 'configure') throw new Error('invalid-input');
     const input = arg === 'list' ? { operation: 'list' } : await readConfiguration(process.stdin);
@@ -190,7 +218,7 @@ async function main() {
   if (action === 'call' || action === 'mcp') {
     const send = await connect(socket);
     if (action === 'call') return console.log(JSON.stringify(await send(JSON.parse(arg))));
-    return connectMcp(editingToolSchemas(), String(editingProtocolVersion), send);
+    return connectMcp(editingToolSchemas(), String(editingProtocolVersion), send.mcp);
   }
   if (action !== 'serve' || (arg && values.project) || (arg && !/\.(webm|mp4|mov|zip)$/i.test(arg)))
     throw new Error('invalid-input');

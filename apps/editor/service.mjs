@@ -1,3 +1,4 @@
+import { editorSignal } from '@sniptale/runtime-contracts/video/editing';
 import { createRequire } from 'node:module';
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer, request } from 'node:http';
@@ -121,7 +122,12 @@ function reserveProfile(path) {
   }
 }
 
-export async function listen(socketPath, dispatch, present, link) {
+export async function listen(socketPath, dispatch, present, link, journal) {
+  const diagnostics = (input) =>
+    dispatch({ [privateCommand]: { type: 'editor.diagnostics', input } });
+  journal?.bind(diagnostics);
+  const observe = (command, via) =>
+    journal ? journal.observe(command, via, () => dispatch(command)) : dispatch(command);
   const instance = randomUUID();
   const windows = process.platform === 'win32';
   const server = createServer(async (req, res) => {
@@ -139,11 +145,22 @@ export async function listen(socketPath, dispatch, present, link) {
       if (req.method === 'POST' && (req.url === '/ai' || req.url === '/heartbeat')) {
         const input = await readConfiguration(req);
         const type = req.url === '/ai' ? 'ai.settings' : 'review.heartbeat';
-        const value = await dispatch({ [privateCommand]: { type, input } });
+        const value = await observe({ [privateCommand]: { type, input } }, req.url.slice(1));
         return res.end(JSON.stringify({ value }));
       }
-      if (req.method !== 'POST' || req.url !== '/') throw new Error('invalid-request');
-      const value = await dispatch(await body(req, 2 ** 20));
+      if (req.method === 'POST' && req.url === '/signal' && journal) {
+        const signal = editorSignal.safeParse(await body(req, 128));
+        if (!signal.success) throw new Error('invalid-request');
+        journal.record('delivery', signal.data, signal.data === 'accepted' ? 'info' : 'warn');
+        return res.end(JSON.stringify({ value: true }));
+      }
+      if (req.method !== 'POST' || (req.url !== '/' && req.url !== '/mcp'))
+        throw new Error('invalid-request');
+      const command = await body(req, 2 ** 20);
+      const value =
+        journal && ['diagnostics.logs', 'diagnostics.doctor'].includes(command?.type)
+          ? await journal.query(command, diagnostics)
+          : await observe(command, req.url === '/mcp' ? 'mcp' : 'cli');
       res.end(JSON.stringify({ value }));
     } catch (error) {
       res.statusCode = 400;
@@ -194,6 +211,11 @@ export async function connect(socketPath) {
     });
   const call = (command) => post('/', command);
   call.heartbeat = (connectionId, delivery) => post('/heartbeat', { connectionId, delivery });
+  call.signal = (event) => post('/signal', event);
+  call.mcp = Object.assign((command) => post('/mcp', command), {
+    heartbeat: call.heartbeat,
+    signal: call.signal,
+  });
   call.ai = (input) => post('/ai', input);
   call.url = () => post('/url');
   call.show = (settings) => post(settings ? '/settings' : '/show');

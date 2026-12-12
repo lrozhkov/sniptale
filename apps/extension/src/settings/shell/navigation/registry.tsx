@@ -175,7 +175,10 @@ export const SETTINGS_NAV_GROUPS =
             ? {
                 ...group,
                 items: group.items.filter(
-                  (item) => item.id === 'access-data' || item.id === 'voice-input'
+                  (item) =>
+                    item.id === 'access-data' ||
+                    item.id === 'voice-input' ||
+                    item.id === 'events-logs'
                 ),
               }
             : group
