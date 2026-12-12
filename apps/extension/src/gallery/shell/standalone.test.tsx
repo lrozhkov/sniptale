@@ -241,3 +241,36 @@ it('checks all three navigation responses against their published schemas', asyn
     await close();
   }
 });
+
+it('hands off only a saved, current editor and preserves manual drafts', async () => {
+  const { open, host, close } = await mount();
+  try {
+    await act(async () => {
+      await open({ projectId: 'one' });
+    });
+    const library = Reflect.get(window, 'sniptaleLibraryCommand') as {
+      handoff(): Promise<string | null>;
+    };
+    const state = { projectId: 'one', version: 'v1', dirty: true, autosave: false };
+    const depart = vi.fn();
+    const execute = vi.fn(async (request: { type: string }) => {
+      if (request.type === 'project.save') {
+        state.dirty = false;
+        state.version = 'v2';
+      }
+      return { ...state };
+    });
+    vi.stubGlobal('sniptaleGalleryCommand', Object.assign(execute, { depart }));
+    await expect(library.handoff()).rejects.toThrow('save-required');
+    expect(depart).not.toHaveBeenCalled();
+    expect(host.textContent).toBe('one');
+    state.autosave = true;
+    await act(async () => {
+      expect(await library.handoff()).toBe('one');
+    });
+    expect(depart).toHaveBeenCalledWith('v2');
+    expect(host.textContent).toBe('');
+  } finally {
+    await close();
+  }
+});

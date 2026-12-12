@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import { outputSink } from './browser.mjs';
 import { providerRequests } from './provider.mjs';
@@ -137,6 +137,13 @@ export function connections({ server, origin, directory, dispatch, startup, prof
     });
   });
   return {
+    allowsTransfer(proof) {
+      return (
+        !!ticket &&
+        Date.now() < expires &&
+        createHash('sha256').update(ticket).digest('hex') === proof
+      );
+    },
     issue(cleanup) {
       expire();
       dispose = cleanup;

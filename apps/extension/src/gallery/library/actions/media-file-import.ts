@@ -21,7 +21,36 @@ interface VideoFileMetadata {
   width: number;
 }
 
+// Chromium can defer a detached video element indefinitely in a background tab.
+async function decodeHiddenVideo(file: File, signal: AbortSignal): Promise<VideoFileMetadata> {
+  const { Input, BlobSource, ALL_FORMATS, VideoSampleSink } = await import('mediabunny');
+  signal.throwIfAborted();
+  const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
+  const dispose = () => input.dispose();
+  signal.addEventListener('abort', dispose, { once: true });
+  try {
+    const track = await input.getPrimaryVideoTrack();
+    if (!track) throw new Error('video-required');
+    const sample = await new VideoSampleSink(track).getSample(await track.getFirstTimestamp());
+    if (!sample) throw new Error('video-decode-failed');
+    sample.close();
+    const width = await track.getDisplayWidth();
+    const height = await track.getDisplayHeight();
+    const duration = await input.computeDuration();
+    if (!width || !height || !Number.isFinite(duration) || duration <= 0)
+      throw new Error('video-metadata-unavailable');
+    return { width, height, duration };
+  } catch {
+    signal.throwIfAborted();
+    throw new Error('video-decode-failed');
+  } finally {
+    signal.removeEventListener('abort', dispose);
+    if (!signal.aborted) input.dispose();
+  }
+}
+
 function loadVideoFileMetadata(file: File, signal: AbortSignal): Promise<VideoFileMetadata> {
+  if (document.hidden) return decodeHiddenVideo(file, signal);
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
     const video = document.createElement('video');

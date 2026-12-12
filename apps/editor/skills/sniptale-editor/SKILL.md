@@ -14,8 +14,9 @@ For creative edits, run `sniptale-editor guide style` before you plan the timeli
 1. Run `sniptale-editor doctor`. Add `--profile NAME` after each session command. The default profile is `default`.
 2. If `server` is false, run `sniptale-editor serve --background --profile NAME` directly. Append the video path for a new project. The command returns a PID. Skip shell launchers.
 3. Check `doctor` again. If the browser stays disconnected, use `show`. Wait for `list` after `ready: true`.
-4. Check `active` and the project name. Ask the user if the name identifies multiple projects.
-5. Check `project.inspect` before each series of changes. Stop if the user changes projects.
+4. For unattended work, start with `serve --background --headless VIDEO`. Run `show` after saving to open the result. Keep the same profile. A new window changes the document version.
+5. Check `active` and the project name. Ask the user if the name identifies multiple projects.
+6. Check `project.inspect` before each series of changes. Stop if the user changes projects.
 
 Never stop processes by port. Check the OS and profile first. Do not restart a live session to add audio without permission.
 
@@ -49,7 +50,7 @@ sniptale-editor.cmd call --file request.json
 | `serve --audio take.wav --audio other.mp3` | Grant access to specific audio files at startup. Use distinct filenames. You can include a video or project ID. |
 | `serve --no-open`, `url` | Get a private link for one browser connection. It expires after 60 seconds. Never share or log it. |
 | `serve --port 41419` | Set the port on first use. The browser stores projects and settings for that origin. |
-| `serve --managed`, `serve --headless` | Use separate Chromium storage with or without a window. |
+| `serve --managed`, `serve --headless` | Use the same managed Chromium profile with or without a window. Browser profiles keep separate projects and AI settings. |
 | `serve --restore one.zip --restore two.zip` | Restore individual projects. Conflicts stop the import. Earlier imports remain available. Optionally add `--project ID`. |
 | `settings` | Open settings for language, theme, effects, and AI providers. |
 

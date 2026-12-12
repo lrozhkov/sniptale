@@ -204,6 +204,16 @@ export async function serveBrowser({
       if (req.headers.host !== host || !req.url?.startsWith('/')) return fail(res);
       const url = new URL(req.url, origin);
       if (url.origin !== origin) return fail(res);
+      if (url.pathname === '/handoff') {
+        if (
+          req.method !== 'POST' ||
+          req.headers.origin !== origin ||
+          req.headers['sec-fetch-site'] !== 'same-origin' ||
+          !sessions.allowsTransfer(req.headers['x-sniptale-proof'])
+        )
+          return fail(res);
+        return res.writeHead(204).end();
+      }
       if (/^\/(provider|audio|output|input)\//.test(url.pathname)) {
         if (req.headers.origin && req.headers.origin !== origin) return fail(res);
         if (url.pathname.startsWith('/provider/'))

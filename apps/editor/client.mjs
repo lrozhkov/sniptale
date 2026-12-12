@@ -96,13 +96,56 @@ async function start({ profile, files, projectId, settings, restore }) {
   return target;
 }
 
-function connect(release) {
+const lockName = 'sniptale-editor';
+const occupied = russian
+  ? 'Завершите действие или сохраните правки в прежней вкладке и откройте новую ссылку.'
+  : 'Finish the current action or save changes in the previous tab, then open a fresh link.';
+
+function connect(release, resume) {
+  const transfers = new BroadcastChannel(lockName);
+  let leaving = false;
+  let transferred = false;
   const socket = new WebSocket('ws://' + location.host + '/session', ['sniptale', token]);
   let admitted = false;
+  transfers.onmessage = async ({ data }) => {
+    if (!data?.request || leaving) return;
+    leaving = true;
+    const reply = (result) => transfers.postMessage({ reply: data.request, ...result });
+    try {
+      const response = await host.fetch('/handoff', {
+        method: 'POST',
+        headers: { 'x-sniptale-proof': data.proof },
+        credentials: 'omit',
+        redirect: 'error',
+      });
+      if (!response.ok) return reply({ error: 'expired' });
+      const projectId = await host.sniptaleLibraryCommand.handoff();
+      transferred = true;
+      sessionStorage.removeItem(storageKey);
+      lifetime.abort();
+      if (socket.readyState !== WebSocket.CLOSED) {
+        const closed = new Promise((resolve) =>
+          socket.addEventListener('close', resolve, { once: true })
+        );
+        socket.close();
+        await closed;
+      }
+      reply({ projectId });
+      transfers.close();
+      release();
+      notice(russian ? 'Редактор открыт в другой вкладке' : 'Editor moved to another tab');
+    } catch {
+      reply({ error: 'busy' });
+    } finally {
+      leaving = false;
+    }
+  };
   socket.onmessage = async ({ data }) => {
     const { id, type, payload } = JSON.parse(data);
     try {
+      if (transferred || (leaving && type === 'command')) throw new Error('busy');
       if (type === 'start') {
+        if (!payload.files.length && !payload.projectId && resume) payload.projectId = resume;
         sessionStorage.setItem(storageKey, payload.reconnect);
         const resource = payload.resource;
         Object.defineProperty(host, 'sniptaleResourceToken', {
@@ -126,12 +169,17 @@ function connect(release) {
   socket.onerror = () => lifetime.abort();
   socket.onclose = () => {
     lifetime.abort();
-    if (!admitted) release();
+    if (transferred) return;
+    if (!admitted) {
+      transfers.close();
+      release();
+    }
     notice(admitted ? (russian ? 'Связь с CLI потеряна' : 'CLI disconnected') : pairing);
   };
   host.addEventListener(
     'pagehide',
     () => {
+      transfers.close();
       lifetime.abort();
       socket.close();
       release();
@@ -143,12 +191,30 @@ function connect(release) {
   });
 }
 
-if (!/^[0-9a-f]{64}$/.test(token ?? '')) notice(pairing);
-else
-  void navigator.locks.request('sniptale-editor', { ifAvailable: true }, (lock) => {
-    if (!lock)
-      return notice(
-        russian ? 'Редактор уже открыт в другой вкладке' : 'Editor already open in another tab'
-      );
-    return new Promise((resolve) => connect(() => resolve()));
+async function acquire(retry = false, projectId = null) {
+  return navigator.locks.request(lockName, { ifAvailable: true }, async (lock) => {
+    if (lock) return new Promise((resolve) => connect(resolve, projectId));
+    if (!supplied || retry) return notice(occupied);
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(supplied));
+    const proof = Array.from(new Uint8Array(digest), (byte) =>
+      byte.toString(16).padStart(2, '0')
+    ).join('');
+    const channel = new BroadcastChannel(lockName);
+    const request = crypto.randomUUID();
+    const result = await new Promise((resolve) => {
+      const timer = setTimeout(() => resolve({ error: 'busy' }), 15000);
+      channel.onmessage = ({ data }) => {
+        if (data?.reply !== request) return;
+        clearTimeout(timer);
+        resolve(data);
+      };
+      channel.postMessage({ request, proof });
+    });
+    channel.close();
+    if (result.error) return notice(result.error === 'expired' ? pairing : occupied);
+    return acquire(true, result.projectId);
   });
+}
+
+if (!/^[a-f0-9]{64}$/.test(token ?? '')) notice(pairing);
+else void acquire();

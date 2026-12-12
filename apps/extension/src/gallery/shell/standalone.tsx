@@ -124,6 +124,63 @@ export function StandaloneReview() {
         importing = false;
       }
     };
+    function assertNavigation(editor: boolean) {
+      if (importing) throw new Error('busy');
+      const dialogs = document.querySelectorAll('dialog[open],[role="dialog"][aria-modal="true"]');
+      if (
+        [...dialogs].some(
+          (node) => node.getAttribute('data-ui') !== 'gallery.videoReview.dialog'
+        ) ||
+        (!editor && dialogs.length) ||
+        document.querySelector('header[aria-busy="true"]')
+      )
+        throw new Error('busy');
+      if (!canNavigateStandalone()) throw new Error('save-required');
+    }
+    const handoff = async () => {
+      const editor = Reflect.get(window, 'sniptaleGalleryCommand') as
+        | undefined
+        | {
+            (request: EditingRequest): Promise<{
+              version: string;
+              projectId: string;
+              dirty: boolean;
+              autosave: boolean;
+              error?: string;
+            }>;
+            depart(version: string): void;
+          };
+      const check = () => {
+        if (
+          Reflect.get(window, 'sniptaleLibraryCommand') !== library ||
+          editor !== Reflect.get(window, 'sniptaleGalleryCommand') ||
+          (!editor && !inLibrary.current)
+        )
+          throw new Error('busy');
+        assertNavigation(!!editor);
+      };
+      check();
+      let active = null;
+      if (editor) {
+        let state = await editor({ type: 'project.inspect' });
+        if (state.dirty) {
+          if (!state.autosave || state.error) throw new Error('save-required');
+          check();
+          await editor({
+            type: 'project.save',
+            version: state.version,
+            requestId: crypto.randomUUID(),
+          });
+          state = await editor({ type: 'project.inspect' });
+        }
+        check();
+        editor.depart(state.version);
+        active = state.projectId;
+      }
+      nextSession();
+      flushSync(() => setTarget(undefined));
+      return active;
+    };
     const library = async (command: EditingRequest) => {
       const { nextItems } = await loadGalleryLibrarySnapshot({ includeRemote: false });
       const projects = nextItems.flatMap((item) =>
@@ -151,16 +208,7 @@ export function StandaloneReview() {
       if (active && !projects.some((item) => item.id === active))
         throw new Error('project-unavailable');
       if (!editor && !active) throw new Error('closed');
-      const dialogs = document.querySelectorAll('dialog[open],[role="dialog"][aria-modal="true"]');
-      if (
-        [...dialogs].some(
-          (node) => node.getAttribute('data-ui') !== 'gallery.videoReview.dialog'
-        ) ||
-        (!editor && dialogs.length) ||
-        document.querySelector('header[aria-busy="true"]')
-      )
-        throw new Error('busy');
-      if (!canNavigateStandalone()) throw new Error('save-required');
+      assertNavigation(!!editor);
       editor?.depart(version);
       idleVersion = crypto.randomUUID();
       flushSync(() => {
@@ -171,7 +219,12 @@ export function StandaloneReview() {
     };
     Object.defineProperty(window, 'sniptaleLibraryCommand', {
       configurable: true,
-      value: Object.assign(library, { importVideo, diagnostics, session: () => idleVersion }),
+      value: Object.assign(library, {
+        importVideo,
+        diagnostics,
+        handoff,
+        session: () => idleVersion,
+      }),
     });
     Object.defineProperty(window, 'sniptaleOpenReview', { configurable: true, value: open });
     return () => {

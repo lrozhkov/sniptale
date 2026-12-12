@@ -111,7 +111,10 @@ try {
     client = new Client({ name: 'gallery-proof', version: '1' });
     await client.connect(new StdioClientTransport({ command: bin, args: ['mcp'], cwd, env }));
   }
-  await start(video);
+  const take = join(cwd, 'take.wav');
+  run('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'anullsrc', '-t', '0.1', take]);
+  await start(video, '--audio', take);
+  await rm(take);
   const tools = await client.listTools();
   assert.deepEqual(tools.tools, JSON.parse(run(bin, ['tools'])).tools);
   async function call(name, args = {}) {
@@ -250,6 +253,15 @@ try {
     edit: { kind: 'animation', packId, documentId, sha256, timeDomain: 'result', start: 2, end: 4 },
   });
   await invoke('project.save', {});
+  if (process.env.DISPLAY || process.platform !== 'linux') {
+    const saved = cli('inspect');
+    execFileSync(bin, ['show'], { cwd, env });
+    const reopened = cli('inspect');
+    assert.equal(reopened.projectId, saved.projectId);
+    assert.notEqual(reopened.version, saved.version);
+    assert.deepEqual(reopened.text, saved.text);
+    assert.equal(cli('list').projects.length, 1);
+  }
   await stop();
   await start(video);
   const second = await call('project.inspect');
@@ -318,15 +330,30 @@ try {
     );
     assert.equal(visible.text[0].text, args.text);
     await call('project.save', { version: visible.version, requestId: crypto.randomUUID() });
-    await page.reload();
-    await page.waitForFunction(() => !!globalThis.sniptaleLibraryCommand);
-    const list = await page.evaluate(() =>
+    const savedVersion = (await call('project.inspect')).version;
+    const next = await context.newPage();
+    await next.goto(staleLink);
+    await next.getByText('sniptale-editor show', { exact: false }).waitFor({ timeout: 5000 });
+    assert.equal((await call('project.inspect')).version, savedVersion);
+    await next.goto('about:blank');
+    await next.goto(issue());
+    await next.waitForFunction(() => !!globalThis.sniptaleGalleryCommand);
+    await page.waitForFunction(() => globalThis.sniptaleResourceSignal.aborted);
+    const transferred = await next.evaluate(() =>
+      globalThis.sniptaleGalleryCommand({ type: 'project.inspect' })
+    );
+    assert.equal(transferred.projectId, info.projectId);
+    assert.notEqual(transferred.version, visible.version);
+    assert.equal(transferred.text[0].text, args.text);
+    await next.reload();
+    await next.waitForFunction(() => !!globalThis.sniptaleLibraryCommand);
+    const list = await next.evaluate(() =>
       globalThis.sniptaleLibraryCommand({ type: 'project.list' })
     );
     assert.equal(list.active, null);
     await stop();
-    await page.waitForFunction(() => globalThis.sniptaleResourceSignal.aborted);
-    assert.equal(await page.evaluate(() => globalThis.sniptaleResourceToken), null);
+    await next.waitForFunction(() => globalThis.sniptaleResourceSignal.aborted);
+    assert.equal(await next.evaluate(() => globalThis.sniptaleResourceToken), null);
     assert.deepEqual(
       list.projects.map((project) => project.id),
       [info.projectId]

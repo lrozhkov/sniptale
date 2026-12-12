@@ -32,7 +32,7 @@ vi.mock('../../../workflows/media-hub/store', async (importOriginal) => ({
 }));
 
 import { createCancelActiveImportAction } from './backup';
-import { createImportMediaFilesAction } from './media-file-import';
+import { createImportMediaFilesAction, importMediaFile } from './media-file-import';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -286,4 +286,44 @@ it('stops before the next file when the user cancels an active import', async ()
     result: { imported: 1, skipped: 0 },
     status: 'cancelled',
   });
+});
+
+it('decodes a hidden import without waiting for a background media element', async () => {
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  const close = vi.fn();
+  const dispose = vi.fn();
+  const sample = vi.fn().mockResolvedValueOnce(null).mockResolvedValue({ close });
+  vi.doMock('mediabunny', () => ({
+    ALL_FORMATS: [],
+    BlobSource: class {},
+    Input: class {
+      dispose = dispose;
+      computeDuration = async () => 10;
+      getPrimaryVideoTrack = async () => ({
+        getFirstTimestamp: async () => 0.1,
+        getDisplayWidth: async () => 640,
+        getDisplayHeight: async () => 360,
+      });
+    },
+    VideoSampleSink: class {
+      getSample = sample;
+    },
+  }));
+  try {
+    const file = new File(['video'], 'clip.mp4', { type: 'video/mp4' });
+    const signal = new AbortController().signal;
+    await expect(importMediaFile(file, signal)).rejects.toThrow('video-decode-failed');
+    expect(mocks.saveRecordings).not.toHaveBeenCalled();
+    await importMediaFile(file, signal);
+    expect(sample).toHaveBeenCalledWith(0.1);
+    expect(close).toHaveBeenCalledOnce();
+    expect(dispose).toHaveBeenCalledTimes(2);
+    expect(mocks.saveRecordings).toHaveBeenCalledWith([
+      expect.objectContaining({
+        mediaMetadata: { kind: 'video', width: 640, height: 360, duration: 10 },
+      }),
+    ]);
+  } finally {
+    vi.doUnmock('mediabunny');
+  }
 });

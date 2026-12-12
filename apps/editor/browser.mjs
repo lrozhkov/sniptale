@@ -174,8 +174,7 @@ async function mount(context, { input, projectId, directory, audio, headless }) 
   const page = context.pages()[0] ?? (await context.newPage());
   const output = outputSink(directory);
   context.once('close', () => output.close());
-  const files = await loadAudio(audio);
-  await assets(context, output, page, files);
+  await assets(context, output, page, audio);
   await page.goto(origin + gallery + '?managed');
   await page.waitForFunction(() => typeof globalThis.sniptaleOpenReview === 'function');
   const target = input

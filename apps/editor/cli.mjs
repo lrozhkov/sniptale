@@ -23,7 +23,7 @@ import {
   parseEditingRequest,
   editingProtocolVersion,
 } from '@sniptale/runtime-contracts/video/editing';
-import { openEditor } from './browser.mjs';
+import { loadAudio, openEditor } from './browser.mjs';
 import { connect, createDispatcher, listen, readConfiguration } from './service.mjs';
 import { connectMcp } from './mcp.mjs';
 
@@ -129,33 +129,69 @@ async function serve(options, socket, values) {
 
 async function serveManaged(options, socket) {
   const journal = createDiagnostics();
-  let dispatch;
   let editor;
-  // Importing can write before a project session exists. Reserve IPC first.
-  const requireReady = () => {
-    if (!dispatch) throw new Error('not-ready');
+  let dispatch;
+  let switching = false;
+  function requireReady() {
+    if (!dispatch || switching) throw new Error('not-ready');
     return dispatch;
-  };
-  const stop = await listen(
-    socket,
-    (raw) => requireReady()(raw),
-    (settings) => {
-      requireReady();
-      return editor.present(settings);
-    },
-    undefined,
-    journal
-  );
-  try {
-    editor = await openEditor(options);
-    dispatch = dispatcher(editor);
+  }
+  async function mount(input) {
+    const next = await openEditor(input);
+    editor = next;
+    dispatch = dispatcher(next);
+    next.context.once('close', () => {
+      if (editor === next) void stop();
+    });
+    next.page.once('close', () => next.context.close());
     journal.connected(true);
-    editor.context.once('close', stop);
-    editor.page.once('close', () => editor.context.close());
+  }
+  async function show(settings) {
+    requireReady();
+    if (!options.headless) return editor.present(settings);
+    switching = true;
+    try {
+      const previous = editor;
+      const result = await previous.page.evaluate(async () => {
+        try {
+          return { projectId: await globalThis.sniptaleLibraryCommand.handoff() };
+        } catch (error) {
+          return { error: error.message === 'save-required' ? 'save-required' : 'busy' };
+        }
+      });
+      if (result.error) throw new Error(result.error);
+      editor = undefined;
+      dispatch = undefined;
+      journal.connected(false);
+      await previous.context.close();
+      const reopen = { ...options, input: undefined, projectId: result.projectId ?? undefined };
+      try {
+        await mount({ ...reopen, headless: false });
+        options.headless = false;
+      } catch {
+        await mount(reopen);
+        throw new Error('window-unavailable');
+      }
+      await editor.present(settings);
+    } catch (error) {
+      // Closing IPC waits for this very response to finish.
+      if (!editor) {
+        void stop();
+        throw new Error('browser-restart-failed', { cause: error });
+      }
+      throw error;
+    } finally {
+      switching = false;
+    }
+  }
+  // Acquire the profile before opening Chromium and keep it through a window change.
+  const stop = await listen(socket, (raw) => requireReady()(raw), show, undefined, journal);
+  try {
+    options = { ...options, audio: await loadAudio(options.audio) };
+    await mount(options);
     ready({ ready: true, projectId: editor.projectId });
   } catch (error) {
     await stop();
-    await editor?.context.close();
     throw error;
   }
 }
@@ -190,7 +226,7 @@ async function main() {
       'sniptale-editor serve --background [VIDEO_OR_ZIP]    Start separately and return the server PID.\n' +
         'sniptale-editor serve [VIDEO_OR_ZIP | --project ID] [--no-open] [--port PORT] [--audio FILE ...]\n' +
         'sniptale-editor serve --restore BACKUP.zip [--restore OTHER.zip] [--project ID]\n' +
-        'sniptale-editor serve --managed | --headless    Use isolated Chromium storage.\n' +
+        'sniptale-editor serve --managed | --headless    Use show to open managed Chromium.\n' +
         'sniptale-editor url    Print a private pairing link. Do not share it.\n' +
         'sniptale-editor show | settings | import VIDEO | mcp | tools [NAME]\n' +
         'sniptale-editor inspect | list    Read the active project or the library.\n' +
