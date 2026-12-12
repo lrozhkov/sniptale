@@ -15,7 +15,8 @@ export async function connectMcp(tools, version, call) {
     enabled
       ? (content) =>
           server.notification({ method: 'notifications/claude/channel', params: { content } })
-      : undefined
+      : undefined,
+    process.stdin
   );
   server.onclose = client.close;
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }));

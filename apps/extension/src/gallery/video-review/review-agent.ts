@@ -195,7 +195,7 @@ export function createReviewAgent(session: Session) {
         resolve();
       };
       const check = () => {
-        if (active?.id !== id) return finish();
+        if (active?.id !== id || active.delivery !== 'wait') return finish();
         try {
           const state = status(id, version);
           if (state.assignment || state.signal || state.paused) finish();

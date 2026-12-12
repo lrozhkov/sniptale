@@ -3,13 +3,15 @@ import { createReviewAgent } from './review-agent';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 
-it('renews a single idle lease and refuses expired, recycled and stale identities', async () => {
-  vi.useFakeTimers();
-  const session = createVideoReviewSession({
+import { advanceReviewJob, reviewDraft } from '../../features/video/review/jobs';
+import { parseVideoWorkspace } from '../../composition/persistence/review-workspaces/parser';
+
+function initial() {
+  return {
     workspace: {
       aggregateId: 'recording:test',
       sourceAssetId: 'source',
-      formatVersion: 1,
+      formatVersion: 1 as const,
       source: { width: 640, height: 360, duration: 50, size: 10, mimeType: 'video/webm' },
       revision: 1,
       createdAt: 1,
@@ -19,7 +21,12 @@ it('renews a single idle lease and refuses expired, recycled and stale identitie
       advanced: createQuickEditAdvancedState(),
     },
     draft: null,
-  });
+  };
+}
+
+it('renews a single idle lease and refuses expired, recycled and stale identities', async () => {
+  vi.useFakeTimers();
+  const session = createVideoReviewSession(initial());
   const agent = createReviewAgent(session);
   const version = crypto.randomUUID();
 
@@ -57,12 +64,113 @@ it('renews a single idle lease and refuses expired, recycled and stale identitie
     await expect(call(replacement)).rejects.toThrow('review-closed');
     await call({ ...attach, requestId: crypto.randomUUID() });
     const next = agent.getSnapshot()!.id;
-    const pending = call({ type: 'review.next', connectionId: next, waitMs: 500 });
+    const request = { type: 'review.next' as const, connectionId: next, waitMs: 500 };
+    const pending = call(request);
     vi.advanceTimersByTime(500);
     await expect(pending).resolves.toMatchObject({ assignment: null, signal: 0 });
+    const waiting = call(request);
+    const heartbeat = (delivery: string) =>
+      agent.heartbeat({ connectionId: next, delivery }, () => version);
+    heartbeat('automatic');
+    const immediate = call(request);
+    const observed = vi.fn();
+    void Promise.all([waiting, immediate]).then(observed);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(observed).toHaveBeenCalledWith([
+      expect.objectContaining({ assignment: null, wakeIdle: true }),
+      expect.objectContaining({ assignment: null, wakeIdle: true }),
+    ]);
+    heartbeat('wait');
+    const resumed = call(request).then(observed);
+    await vi.advanceTimersByTimeAsync(499);
+    expect(observed).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await resumed;
+    expect(observed).toHaveBeenCalledTimes(2);
   } finally {
     agent.detach();
     vi.useRealTimers();
+    await session.dispose();
+  }
+});
+
+it('delivers saved work once across an offline wait, manual reconnect and renewed automatic delivery', async () => {
+  const session = createVideoReviewSession(initial(), {
+    readVideoWorkspace: vi.fn(),
+    saveVideoWorkspaceAdvanced: vi.fn(),
+    saveVideoWorkspaceDraft: vi.fn(),
+    commitVideoWorkspace: vi.fn(),
+    moveVideoWorkspaceHistory: vi.fn(),
+    saveVideoWorkspaceSnapshot: async (args) => {
+      const workspace = parseVideoWorkspace(args.workspace)!;
+      return { workspace: { ...workspace, revision: args.expectedRevision + 1 }, draft: null };
+    },
+  });
+  const agent = createReviewAgent(session);
+  const version = crypto.randomUUID();
+  const call = (request: Parameters<typeof agent.execute>[0]) =>
+    agent.execute(request, () => version);
+  const attach = {
+    type: 'review.attach' as const,
+    version,
+    client: 'codex' as const,
+    requestId: crypto.randomUUID(),
+  };
+  try {
+    await call(attach);
+    const connectionId = agent.getSnapshot()!.id;
+    const next = { type: 'review.next' as const, connectionId, waitMs: 30000 };
+    const link = (delivery: string) => agent.heartbeat({ connectionId, delivery }, () => version);
+    const pending = call(next);
+    link('offline');
+    await expect(pending).resolves.toMatchObject({ paused: true, assignment: null });
+    await session.changeReview((ledger) => {
+      const task = reviewDraft(ledger, 'first');
+      advanceReviewJob(ledger, task.id, task.revision, { kind: 'submit' });
+      return {
+        id: crypto.randomUUID(),
+        at: 1,
+        target: 'annotation',
+        before: null,
+        after: { id: 'first', text: 'Task', anchor: { kind: 'project' } },
+      };
+    });
+    await expect(call(next)).resolves.toMatchObject({ signal: 0, paused: true, assignment: null });
+    await expect(call({ type: 'review.list' })).resolves.toMatchObject({
+      tasks: [{ state: 'queued', noteId: 'first' }],
+    });
+    agent.configure({ retry: 1 });
+    expect(link('automatic')).toMatchObject({ retry: 1, signal: 2, wakeIdle: true });
+    const claim = await call(next);
+    if (!('assignment' in claim) || !claim.assignment) throw new Error('claim required');
+    expect(claim.assignment.text).toBe('Task');
+    expect(link('denied').assignment).toBeNull();
+    const review = {
+      connectionId,
+      noteId: claim.assignment.noteId,
+      revision: claim.assignment.revision,
+    };
+    const finish = {
+      type: 'review.resolve' as const,
+      version,
+      requestId: crypto.randomUUID(),
+      review,
+      outcome: 'summary' as const,
+      text: 'Done',
+    };
+    await expect(call(finish)).rejects.toThrow('stale-review');
+    link('automatic');
+    await expect(call(next)).resolves.toEqual(claim);
+    await expect(call(finish)).resolves.toMatchObject({ assignment: null, signal: 0 });
+    await expect(call({ type: 'review.list' })).resolves.toMatchObject({
+      tasks: [{ state: 'done', messages: [{ text: 'Done' }] }],
+    });
+    link('wait');
+    const idle = call(next);
+    await call({ type: 'review.detach', connectionId });
+    await expect(idle).rejects.toThrow('review-closed');
+  } finally {
+    agent.detach();
     await session.dispose();
   }
 });

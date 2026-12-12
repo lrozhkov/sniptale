@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { PassThrough } from 'node:stream';
 import { once } from 'node:events';
 import { WebSocketServer } from 'ws';
-import { deliveryLoop, wakeAdapter } from './wake.mjs';
+import { bindReviewClient, deliveryLoop, wakeAdapter } from './wake.mjs';
 
 test('Codex targets only a loaded thread, waits through busy, and coalesces one head', async () => {
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
@@ -139,4 +140,117 @@ test('retries offline before sending, pauses denied delivery and rejects arbitra
   retry++;
   await loop.tick();
   assert.equal(count, 1);
+});
+
+test('bounds failed probes after an ambiguous wake and retries only on explicit request', async () => {
+  let probes = 0,
+    signals = 0,
+    retry = 0,
+    mode;
+  const loop = deliveryLoop(
+    {
+      async attach() {
+        probes++;
+        if (signals && !retry) throw new Error('wake-closed');
+        return 'idle';
+      },
+      async wake() {
+        signals++;
+        throw new Error('wake-timeout');
+      },
+      detach() {},
+    },
+    async (delivery) => {
+      mode = delivery;
+      return { retry, signal: mode === 'offline' ? 0 : 7 };
+    }
+  );
+  await loop.tick();
+  for (let i = 0; i < 9; i++) await loop.tick();
+  assert.equal(probes, 6);
+  assert.equal(signals, 1);
+  assert.equal(mode, 'offline');
+  retry++;
+  await loop.tick();
+  await loop.tick();
+  assert.equal(signals, 2);
+  loop.stop();
+});
+
+test('rejecting an invalid detach preserves the existing binding', async () => {
+  let status = 'wait';
+  const call = Object.assign(
+    async (request) => {
+      if (request.type === 'review.detach') throw new Error('invalid-request');
+      return { connectionId: 'c', mode: status };
+    },
+    { heartbeat: async (_, delivery) => ({ signal: 0, retry: 0, delivery }) }
+  );
+  const client = bindReviewClient(call, {}, null);
+  const request = { type: 'review.attach', client: 'other', requestId: 'i' };
+  try {
+    await client.invoke(request);
+    await assert.rejects(
+      client.invoke({ type: 'review.detach', connectionId: 'c', extra: true }),
+      /invalid-request/
+    );
+    status = 'retained';
+    assert.equal((await client.invoke(request)).mode, 'retained');
+  } finally {
+    client.close();
+  }
+});
+
+test('closing MCP during attach cannot start a background wake loop', async () => {
+  const gate = Promise.withResolvers();
+  let heartbeats = 0;
+  const call = Object.assign(() => gate.promise, {
+    heartbeat: async () => {
+      heartbeats++;
+      return { signal: 1, retry: 0 };
+    },
+  });
+  const input = new PassThrough();
+  input.resume();
+  const client = bindReviewClient(call, {}, null, input);
+  const attaching = client.invoke({ type: 'review.attach', client: 'other', requestId: 'a' });
+  const ended = once(input, 'end');
+  input.end();
+  await ended;
+  gate.resolve({ connectionId: 'c' });
+  try {
+    await assert.rejects(attaching, /closed/);
+    assert.equal(heartbeats, 0);
+  } finally {
+    client.close();
+  }
+});
+
+test('hiding the head during a save preserves the manual retry for an uncertain signal', async () => {
+  let signal = 1,
+    count = 0,
+    shown;
+  const loop = deliveryLoop(
+    {
+      attach: async () => 'idle',
+      async wake() {
+        count++;
+        return 'unknown';
+      },
+      detach() {},
+    },
+    async (mode) => {
+      shown = mode;
+      return { signal, retry: 0 };
+    }
+  );
+  await loop.tick();
+  signal = 0;
+  await loop.tick();
+  signal = 1;
+  await loop.tick();
+  await loop.tick();
+  assert.equal(count, 1);
+  assert.equal(shown, 'unknown');
+  loop.stop();
 });

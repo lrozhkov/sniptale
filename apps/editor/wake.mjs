@@ -141,24 +141,28 @@ export function deliveryLoop(adapter, read) {
   let running = false;
   let timer;
   let sent;
+  let uncertain;
   let failures = 0;
   let mode = 'automatic';
   let retry = 0;
   async function tick() {
     if (stopped || running) return;
     running = true;
+    let sending = false;
     try {
       const head = await read(mode);
       if (stopped) return;
       if (retry !== head.retry) {
         sent = undefined;
+        uncertain = undefined;
         failures = 0;
         retry = head.retry;
       }
       if (!adapter || failures >= 5) return;
       const status = await adapter.attach();
       if (stopped) return;
-      if (mode !== 'unknown' || head.signal !== sent) mode = 'automatic';
+      // A pause or a pending save can temporarily hide the same queued head.
+      mode = head.signal && head.signal === uncertain ? 'unknown' : 'automatic';
       if (status !== 'idle' || !head.signal || head.signal === sent) {
         failures = 0;
         return;
@@ -166,9 +170,12 @@ export function deliveryLoop(adapter, read) {
       const current = await read(mode);
       if (stopped || current.signal !== head.signal || current.retry !== head.retry) return;
       sent = current.signal;
-      mode = 'unknown';
+      sending = true;
       const result = await adapter.wake(sent);
-      if (result === 'accepted') mode = 'automatic';
+      if (result === 'unknown') {
+        uncertain = sent;
+        mode = 'unknown';
+      }
       if (result === 'busy') {
         sent = undefined;
         mode = 'automatic';
@@ -179,7 +186,11 @@ export function deliveryLoop(adapter, read) {
       if (error.message === 'wake-refused') {
         mode = 'denied';
         failures = 5;
-      } else if (mode !== 'unknown') {
+      } else if (sending) {
+        uncertain = sent;
+        mode = 'unknown';
+        failures = 0;
+      } else {
         mode = 'offline';
         failures++;
       }
@@ -205,28 +216,52 @@ export function deliveryLoop(adapter, read) {
 }
 
 /** The stdio owner lives as long as the receiving client, even between model turns. */
-export function bindReviewClient(call, env, channel) {
+export function bindReviewClient(call, env, channel, input) {
   let binding;
-  function close() {
+  let closed = false;
+  function release() {
     binding?.loop.stop();
     binding = undefined;
   }
+  function close() {
+    closed = true;
+    input?.off('end', close);
+    input?.off('close', close);
+    release();
+  }
+  // The SDK transport does not propagate EOF to server.onclose.
+  input?.once('end', close);
+  input?.once('close', close);
+  if (input?.readableEnded || input?.destroyed) close();
   async function invoke(request) {
-    if (request.type === 'review.detach' && request.connectionId === binding?.id) close();
+    if (closed) throw new Error('closed');
+    if (request.type === 'review.detach') {
+      const result = await call(request);
+      if (request.connectionId === binding?.id) release();
+      return result;
+    }
     if (request.type !== 'review.attach') return call(request);
     if (binding?.requestId === request.requestId) return call(request);
     const adapter = wakeAdapter(request.client, env, channel);
     let status;
     try {
       if (adapter) await adapter.attach();
+      if (closed) throw new Error('closed');
       status = await call(request);
+      if (closed) throw new Error('closed');
     } catch (error) {
       adapter?.detach();
-      if (!status && adapter && !error.message.startsWith('review-') && error.message !== 'stale')
+      if (
+        !closed &&
+        !status &&
+        adapter &&
+        !error.message.startsWith('review-') &&
+        error.message !== 'stale'
+      )
         throw new Error('wake-unavailable', { cause: error });
       throw error;
     }
-    close();
+    release();
     const id = status.connectionId;
     const read = (delivery) => call.heartbeat(id, delivery);
     const loop = deliveryLoop(adapter, read);
