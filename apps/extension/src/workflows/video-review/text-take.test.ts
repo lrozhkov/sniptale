@@ -1,6 +1,12 @@
+import { projectReviewVoiceover } from '../../features/video/review/voiceover-edits';
+import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import { expect, it } from 'vitest';
 import { createVideoReviewSession } from './session';
-import { assertReviewTextTakeBasis, captureReviewTextTakeBasis } from './text-take';
+import {
+  assertReviewTextTakeBasis,
+  captureReviewTextTakeBasis,
+  prepareReviewTextTakeContent,
+} from './text-take';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import {
   addReviewTextFragment,
@@ -114,4 +120,55 @@ it('rejects a changed timing revision even when the captured text remains identi
     },
   });
   expect(() => assertReviewTextTakeBasis(session, preview)).toThrow('stale');
+});
+
+it.each([1.5, 0.5])('plays the entire take across a hold at %s before a cut', async (at) => {
+  const session = fixture();
+  const cut = { start: 2, end: 7, requestedStart: 2, requestedEnd: 7 };
+  await session.commit({
+    id: 'cut',
+    at: 1,
+    target: 'edit',
+    before: null,
+    after: { id: 'cut', kind: 'cut', ...cut },
+  });
+  await session.commit({
+    id: 'hold',
+    at: 2,
+    target: 'edit',
+    before: null,
+    after: {
+      id: 'hold',
+      kind: 'freeze',
+      start: at,
+      end: at,
+      requestedStart: at,
+      requestedEnd: at,
+      duration: 4,
+      frameTime: at,
+      frameDuration: 0.04,
+    },
+  });
+  const { fragment, geometry } = captureReviewTextTakeBasis(session, 'text');
+  const duration = 3.33;
+  const preview = {
+    geometry,
+    duration,
+    resultStart: 1,
+    clipId: 'take',
+    blob: new Blob(),
+    url: '',
+    expiresAt: Infinity,
+    textSnapshot: { ...fragment, kind: 'gallery' as const, textId: fragment.id },
+  };
+  const entry = { preview, assetId: 'voice', duration };
+  const { after } = prepareReviewTextTakeContent(session, [entry]);
+  const map = buildReviewTimeMap(10, session.getSnapshot().document.edits);
+  const slices = projectReviewVoiceover(after.audio.voiceover, map);
+  let next = preview.resultStart;
+  for (const slice of slices) {
+    expect(slice.timelineStart).toBeCloseTo(next, 3);
+    next += slice.duration;
+  }
+  expect(next).toBeCloseTo(preview.resultStart + duration, 3);
 });

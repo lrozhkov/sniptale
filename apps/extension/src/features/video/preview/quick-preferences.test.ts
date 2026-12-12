@@ -6,11 +6,11 @@ import {
   QUICK_PREVIEW_RASTER_PRESETS,
 } from './quick-preferences';
 
-it('preserves native compatibility defaults independently of full-editor defaults', () => {
+it('uses 30 FPS in Gallery independently of the full editor', () => {
   expect(DEFAULT_QUICK_PREVIEW_PREFERENCES).toEqual({
     renderer: 'gpu',
     rasterPreset: 'current',
-    frameRate: 'current',
+    frameRate: '30',
     pausedQuality: 'same',
     showFrameRate: false,
   });

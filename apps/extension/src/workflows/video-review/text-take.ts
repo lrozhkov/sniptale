@@ -4,7 +4,10 @@ import type {
 } from '../../features/video/review/text-document';
 import { projectReviewTextFragment } from '../../features/video/review/text-projection';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
-import { anchorReviewVoiceover } from '../../features/video/review/voiceover-edits';
+import {
+  anchorReviewAudioClip,
+  anchorReviewVoiceover,
+} from '../../features/video/review/voiceover-edits';
 import { withVoiceoverAttachmentLock } from '../../composition/persistence/projects/voiceover-publication-lock';
 import { importReviewAudio, importedAudioClip, type PreparedReviewAudio } from './audio-import';
 import type { createVideoReviewSession } from './session';
@@ -200,11 +203,12 @@ export function prepareReviewTextTakeContent(
       throw new Error('duration');
     if (ids.has(preview.clipId)) throw new Error('stale');
     ids.add(preview.clipId);
-    return anchorReviewVoiceover(
+    return anchorReviewAudioClip(
       {
         ...importedAudioClip(assetId, duration, preview.resultStart, end),
         ...(options?.volume !== undefined ? { volume: options.volume } : {}),
         id: preview.clipId,
+        timeDomain: 'result',
         textSnapshot: structuredClone(preview.textSnapshot),
       },
       map

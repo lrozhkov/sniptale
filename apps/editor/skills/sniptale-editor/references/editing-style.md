@@ -1,42 +1,59 @@
-# Как смонтировать демонстрацию интерфейса
+# Edit a screen demonstration
 
-Начни с пожеланий автора и примера, если он есть. Числа ниже — отправные точки для записи экрана. Границы параметров и доступные операции проверь в `sniptale-editor tools edit.batch`. Перед изменениями сохрани в рабочем контексте ID проекта, версию и исходные настройки дорожек.
+Follow the user's creative direction. Treat the numbers below as defaults for a new edit. Keep the project ID, version, and original track settings available. Check `sniptale-editor tools edit.batch` for supported operations.
 
-## Сначала просмотри действие
+## Plan the picture before the camera
 
-Составь короткую таблицу с одной строкой на смысловой шаг. Запиши время исходника, ожидаемое время результата, что меняется на экране, на что смотреть и что услышит зритель. Для каждого шага открой кадр до действия и кадр, где виден результат. Если вкладка ещё не открылась, найди реальное переключение по соседним кадрам. Проверь расхождение со сценарием до нарезки.
+1. Make one row per action. Record source time, result time, visible change, target, spoken cue, and camera choice.
+2. Start each row with a fixed wide shot. Open frames before and after the action. Find the actual click and completed state.
+3. Mark each target that viewers cannot read at delivery size. Only these targets need a closer view.
+4. Identify every requested crop, outline, and highlight separately. Check the tools for each effect.
+5. If an effect is unavailable, keep the wide shot. Report the missing operation. Never substitute repeated zooms.
+6. If browser controls must remain hidden, check a static crop before camera work. If necessary, request a source with that crop. A zoom can expose the controls at both ends. Never promise redaction with a zoom.
 
-Для ролика на 47 секунд с семью шагами попробуй сначала общий план, два подробных показа сложных действий и обзор результата. Количество приближений определяй по читаемости. Если и без приближения ясно, куда смотреть, оставь камеру неподвижной.
+## Check the whole camera plan
 
-| Задача | Что меняет инструмент | Что проверить |
+Measure the union of the proposed zoom intervals in result seconds. Divide by `resultDuration`. Count adjacent zooms, including pairs that meet exactly at a cut. Include existing camera moves. Check the plan before a write and the actual `resultSlices` after the write.
+
+For a new screen demonstration, use these defaults unless the user specifies another style.
+
+- Keep at least two thirds of the running time free of zooms. Allow at least two seconds between independent zooms.
+- If the plan exceeds either limit, remove the least useful zooms. Preserve existing user edits.
+- Keep comparison shots wide enough to show both columns. Keep the closing shot still when the script requests a wide view.
+- Use one focus with keyframes for related details. For distant targets, cut to a stable view.
+- Do not use focus to fill a pause. Hold a finished state only for the time the viewer needs.
+- Avoid a repeated camera move at each scene boundary. A change of subject alone needs no zoom.
+
+For example, a 47-second demonstration includes seven scenes. Only the toolbar needs a closer view. Keep six scenes wide. Use one focus from 22 to 26 seconds. This covers about 9% of the video. Eight adjacent focuses at 1.2× would repeat the entry and exit across the entire video. A successful `dryRun` only shows that the editor accepts the operations.
+
+## Choose a timeline operation
+
+| Operation | Visible result | Check |
 | --- | --- | --- |
-| Убрать ожидание | `timeline.edit` с `cut` убирает интервал исходника. Наплыв `dissolve` смешивает соседние изображения | На прямой склейке сохрани причину и результат клика. При наплыве два набора букв могут стать нечитаемыми |
-| Сжать длинную прокрутку | `speed` меняет длительность участка. При скорости 2 путь в 4 с занимает около 2 с | Оставь время прочитать конечную строку. Проверь режим исходного звука |
-| Дать время на фразу | `freeze` вставляет время с зафиксированной картинкой. Дорожки результата продолжают идти | Выбери стабильный кадр без спиннера, полупрозрачного меню и мигающего курсора. Проверь выход из удержания |
-| Показать деталь | `focus.create` двигает камеру и меняет увеличение | В кадре остаются заголовок раздела, цель и подтверждение действия |
-| Разделить темы | `chapter.create` создаёт редактируемый титр. `title.create` добавляет надпись поверх видео | Выбери свободное поле, убери надпись до появления важной информации |
-| Объяснить действие | `text.create` готовит реплику. `captions.style` показывает субтитры, `voice.generate` или `voice.attach` создаёт звук | Сверь начало фразы с действием, конец с паузой и наличие аудиоклипа |
+| `cut` | Removes source time. A `dissolve` blends the two pictures. | Avoid blended text across unrelated screens. |
+| `speed` | At 2×, four seconds of scrolling take about two seconds. | Keep the final selection readable. |
+| `freeze` | Adds time on a still image. Result tracks continue. | Choose a complete frame before the cut starts. Avoid loading indicators. |
+| `chapter.create`, `title.create` | Adds an editable label. | Keep labels clear of controls. Remove them before the next task. |
+| `text.create` | Creates a narration cue. | Use `captions.style` for subtitles. Only `voice.generate` or `voice.attach` adds audio. |
 
-После нарезки перечитай `resultDuration` и `resultSlices`. Для эффектов на готовом монтаже удобнее секунды `result`. Время `source` относится к исходному файлу. Интервал исходника, пересекающий склейку, может превратиться в единый фокус от первого уцелевшего участка до последнего. Для разных действий лучше раздельные интервалы. Внутри длинного стоп-кадра используй время результата.
+Check `resultDuration` and `resultSlices` after each timeline change. Use `result` seconds inside a hold. A source interval across a cut can produce one focus from the first surviving part to the last.
 
-## Камера и совместимость
+## Combine effects
 
-| Сочетание | Поведение и решение |
+| Combination | Behavior |
 | --- | --- |
-| Два обычных увеличения | Пересечение отклоняется с `focus-overlap`. Соприкосновение границ допустимо, но выход и новый вход могут дать короткий отскок масштаба. Для одного действия используй один фокус с ключами |
-| Два связанных фокуса из UI | Если редактор связал их переходом, промежуток между ними занят. Третий зум туда не вставляй |
-| Зум и рамка, подсветка либо лупа | Эти акценты из UI сами по себе не занимают интервал обычного зума. У лупы есть собственное увеличение. Проверь читаемость по краям и не увеличивай одну деталь дважды |
-| Зум и пространственный эффект | В UI пространственные фокусы имеют собственные ограничения пересечения. Совпадение с обычным зумом проверь в движении. При смене перспективы оставь масштаб стабильным |
-| Зум и титр, субтитры, знак | Возможны одновременно. Титр и знак могут закрыть цель после приближения. Проверь общий и самый крупный планы |
-| Зум и стоп-кадр | На неподвижном изображении допустим медленный перевод внимания. Дай зрителю прочитать результат в покое |
+| Two regular zooms | Overlap causes `focus-overlap`. Touching intervals can produce a visible rebound. |
+| Two linked focuses | The UI transition occupies the gap. Keep other zooms outside it. |
+| Zoom with a border, spotlight, or magnifier | These UI effects do not reserve a regular zoom interval. Avoid double magnification. |
+| Zoom with a spatial effect | Spatial effects have separate overlap limits. Keep scale steady during perspective changes. Check playback. |
+| Zoom with text or a watermark | Overlays can hide the target. Check both the widest and closest views. |
+| Zoom during a hold | A slow move can direct attention. Leave time to read the final state. |
 
-Команды `focus.create` и `focus.update` управляют обычным зумом. Не меняй неизвестный фокус из инспектора по догадке. Если команда вернула `zoom-required`, проверь тип в UI. У нового программного зума автослежение за курсором отключено. Сначала проверь `dryRun` всей группы.
+Use `focus.create` and `focus.update` for regular zooms. New programmatic zooms do not follow the cursor. For `zoom-required`, check the effect type in the inspector. Preserve unfamiliar effects.
 
-### Перевод взгляда без качания
+## Move once between related targets
 
-Пусть зритель сравнит два соседних поля. Начни с масштаба 1,15–1,35. При 1,25 в кадре остаётся примерно 80% ширины и высоты увеличиваемой области. `centerX` идёт слева направо, `centerY` сверху вниз. Не ставь центр в угол только потому, что там кнопка. Оставь рядом название окна и контекст. Сверь фактический кадр после кадрирования.
-
-Пример одной операции внутри `edit.batch` для интервала с 4 до 9 секунд. Камера задерживается на первом поле, смещается вправо и остаётся там. Масштаб при переводе не меняется.
+Start near 1.15× to 1.35×. At 1.25×, about 80% of each dimension remains visible. Measure `centerX` from the left and `centerY` from the top. Leave room for surrounding labels. The example holds on the first target, moves once, then holds on the second target.
 
 ```json
 {
@@ -51,19 +68,24 @@
 }
 ```
 
-`at` — доля интервала от 0 до 1. Ключи должны идти строго по возрастанию. Одинаковые соседние положения дают время на чтение. Чем ближе ключи по времени и дальше друг от друга по координатам, тем быстрее пролетит камера. При обновлении передай весь новый массив ключей. Для возврата к статичной цели укажи `keyframes: null`.
+Increase `at` strictly from 0 to 1. It measures a fraction of the interval. Equal positions give viewers time to read. Larger distances between positions and shorter time intervals increase camera speed. Replace the full keyframe array on update. Use `keyframes: null` for a static target. Entry and exit each take about 0.3 seconds. Short intervals compress these transitions. A half-second zoom leaves little reading time.
 
-Штатный вход и выход зума занимают примерно по 0,3 с и сжимаются в коротких интервалах. Если весь акцент длится полсекунды, зритель почти не увидит неподвижную цель. Удлини план или оставь общий вид. После заметного движения дай хотя бы одну спокойную фразу. Для далёких разделов лучше чистая склейка и новый общий план, чем быстрый пролёт через пустое пространство.
+## Style tracks
 
-## Оформление и звук
+- Use `background.style` for the main video. Padding reduces the area for video. Measure padding and corner radius in pixels. Use similar brightness at both ends of a gradient. For `solid`, specify one color.
+- Use `watermark.style` for the output canvas. Choose a corner clear of subtitles. Check contrast on light and dark scenes. The `tiled` layout repeats the mark. The `image` mode requires a watermark image in the project. Use `none` to remove the mark.
+- Set `box` on a title, chapter, or title style. Specify the upper left corner and size as fractions of the frame. Try `{"x":0.1,"y":0.65,"width":0.8,"height":0.18}`. Shorten long titles before you reduce the font size.
+- Keep margins consistent. Avoid repeating a subtitle in a second label. Use specific `ids` to preserve other titles.
 
-- `background.style` меняет фон основного видео. Большой `padding` открывает фон и уменьшает полезную область интерфейса при том же размере вывода. Для плотной таблицы начни с небольшого отступа. `cornerRadius` скругляет углы. У градиента выбирай близкие по яркости цвета, чтобы не отвлекать от текста.
-- `watermark.style` размещает знак на итоговом холсте. Для спокойной подписи попробуй `bottom-right`, `size: 0.022`, `margin: 0.025`, цвет с прозрачностью `#ffffff88`. На светлом фоне смени цвет. При субтитрах снизу проверь верхний угол. Раскладка `tiled` повторяет знак по кадру.
-- `box` задаёт прямоугольник титра в долях кадра. Подбери его по свободной области. Длинный заголовок сначала сократи. Для серии новых титров используй общий шаблон и одинаковые поля. При правке существующего проекта передавай `ids`, чтобы сохранить чужие стили.
-- Проверь длительность первой реально сгенерированной фразы до генерации остальных. Если звук выходит за границу проекта, сократи текст или добавь время до повторного запроса. `volume: 1` сохраняет уровень, `muteSource` приглушает исходник до тишины на время дубля. В тишине между репликами проверь возврат исходного звука.
+```json
+[
+  {"type":"background.style","mode":"gradient","color":"#101020ff","endColor":"#304080ff","angle":135,"padding":60,"cornerRadius":16},
+  {"type":"watermark.style","mode":"text","text":"Demo","anchor":"top-right","size":0.022,"margin":0.025,"color":"#ffffff88"}
+]
+```
 
-## Проверка движения
+## Check sound and movement
 
-Открой PNG до входа, в середине, на выходе и сразу после склейки. Затем проверь непрерывное воспроизведение участка с запасом до и после. Кадры покажут перекрытие, но по ним нельзя подтвердить плавность движения и синхронность звука. Если доступны только статичные кадры, укажи это в отчёте.
+Check the first actual take before further generation. If the take exceeds the available time, revise the cue or its interval first. A volume of 1 preserves the level. With `muteSource`, the original track becomes silent during the take. Check that the original sound returns between takes.
 
-В режиме Current запись экрана с переменной частотой может задавать низкую частоту композиции. Сравни тот же участок с лимитом 60 FPS в настройках превью. Экспорт имеет отдельную частоту. Для плавных анимаций согласуй её до выдачи. Не меняй настройки пользователя без согласования.
+Inspect frames before, at, and after each join. Include the exact boundary and samples 0.15 seconds on each side. Check the middle of each move. Play the entire sequence to detect camera rebounds and speech gaps. If only still images are available, report that limitation. Still images cannot show motion or audio synchronization.
