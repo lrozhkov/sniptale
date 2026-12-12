@@ -4,7 +4,17 @@ export const editingProtocolVersion = 1;
 const version = z
   .uuid()
   .describe('Document version returned by project.inspect. Refresh after manual edits.');
+const assignment = z.strictObject({
+  connectionId: z.uuid(),
+  noteId: z.string().min(1).max(256),
+  revision: z.int().positive(),
+});
 const write = {
+  review: assignment
+    .optional()
+    .describe(
+      'Required for a review edit. Use the current assignment from review.next or review.read.'
+    ),
   version,
   requestId: z.uuid().describe('Unique operation UUID. Reuse only for the identical request.'),
 };
@@ -144,13 +154,111 @@ const job = z.strictObject({
 });
 const selection = { active: z.string().nullable() };
 const navigation = {
-  ...write,
+  requestId: write.requestId,
   version: z
     .uuid()
     .describe('Current version from project.list. Refresh after navigation or edits.'),
 };
 
+const taskFields = {
+  text: z.string(),
+  context: z.discriminatedUnion('kind', [
+    z.strictObject({ kind: z.literal('project') }),
+    z.strictObject({ kind: z.literal('point'), time: z.number(), timeDomain: z.literal('source') }),
+    z.strictObject({ kind: z.literal('range'), ...bounds, timeDomain: z.literal('source') }),
+    z.strictObject({
+      kind: z.literal('element'),
+      type: z.string(),
+      id: z.string(),
+      timeDomain: z.literal('result'),
+    }),
+  ]),
+  resultSlices: z.array(z.strictObject({ start: z.number(), end: z.number() })),
+  messages: z.array(z.strictObject({ role: z.string(), text: z.string() })),
+};
+const reviewStatus = z.strictObject({
+  version,
+  connectionId: z.uuid(),
+  wakeIdle: z.boolean(),
+  steerBusy: z.boolean(),
+  waitOnly: z.boolean(),
+  paused: z.boolean(),
+  retry: z.int().nonnegative(),
+  signal: z.int().nonnegative(),
+  assignment: assignment
+    .extend({
+      ...taskFields,
+      applied: z.array(z.uuid()),
+    })
+    .nullable(),
+});
+const connected = { connectionId: z.uuid() };
 export const editingTools = [
+  tool(
+    'review.list',
+    'Read project tasks including drafts and completed work. This never authorizes or claims work.',
+    {
+      offset: z.int().nonnegative().optional(),
+      limit: z.int().min(1).max(50).optional(),
+    },
+    z.strictObject({
+      version,
+      total: z.int().nonnegative(),
+      tasks: z.array(
+        z.strictObject({
+          ...taskFields,
+          noteId: z.string(),
+          state: z.enum(['draft', 'queued', 'working', 'question', 'check', 'done']),
+          missing: z.boolean(),
+        })
+      ),
+    })
+  ),
+  tool(
+    'review.attach',
+    'Attach only on explicit request. Reuse the same request ID for this connection. Confirm resume for saved work.',
+    {
+      version,
+      requestId: z.uuid(),
+      client: z.enum(['codex', 'claude', 'opencode', 'other']),
+      resume: z.boolean().optional(),
+    },
+    reviewStatus
+  ),
+  tool(
+    'review.read',
+    'Refresh a claim or check for clarification. No new claim.',
+    connected,
+    reviewStatus
+  ),
+  tool(
+    'review.next',
+    'Claim oldest saved note or return current work. Wait only without automatic delivery.',
+    { ...connected, waitMs: z.int().min(0).max(30000).optional() },
+    reviewStatus
+  ),
+  tool(
+    'review.resolve',
+    'Save a summary, ask a question or stop for review. Then call review.next.',
+    {
+      version,
+      requestId: z.uuid(),
+      review: assignment,
+      outcome: z
+        .enum(['summary', 'question', 'problem', 'uncertain'])
+        .describe(
+          'Use uncertain for an unknown write result. Use problem only for a confirmed failure.'
+        ),
+      text: z.string().trim().min(1).max(4000),
+    },
+    reviewStatus
+  ),
+  tool(
+    'review.detach',
+    'Revoke this connection and cancel outstanding waits.',
+    connected,
+    z.strictObject({ version, detached: z.boolean() })
+  ),
   tool(
     'project.list',
     'List available Gallery video projects and the active session.',

@@ -12,7 +12,7 @@ import { buildReviewTimeMap } from './timeline';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import type {
   CanvasComment,
-  ReviewAnchor,
+  ReviewNoteContext,
   ReviewAnnotation,
   ReviewEdit,
   ReviewEditBatchDeleteStep,
@@ -128,8 +128,24 @@ export function parseReviewSource(value: unknown): ReviewSource | null {
   return { duration, width, height, mimeType, size };
 }
 
-function parseAnchor(value: unknown, duration: number): ReviewAnchor | null {
+function parseAnchor(value: unknown, duration: number): ReviewNoteContext | null {
   if (!isRecord(value)) return null;
+  if (value['kind'] === 'project') return { kind: 'project' };
+  if (value['kind'] === 'element' && identity(value['id'])) {
+    const type = value['type'];
+    if (
+      type === 'text' ||
+      type === 'title' ||
+      type === 'zoom' ||
+      type === 'edit' ||
+      type === 'voiceover' ||
+      type === 'music' ||
+      type === 'effect' ||
+      type === 'canvas-comment'
+    )
+      return { kind: 'element', type, id: value['id'] };
+    return null;
+  }
   if (value['kind'] === 'point' && time(value['time'], duration)) {
     return { kind: 'point', time: value['time'] };
   }

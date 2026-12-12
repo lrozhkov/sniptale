@@ -1,3 +1,4 @@
+import { InboxMenu, InboxName, ReviewInbox, useReviewInbox } from './review-inbox';
 import { ReviewPresetDrawerHost } from './preset-drawer';
 import { ReviewInspectorActionMenu } from './inspector-action-menu';
 import {
@@ -115,6 +116,7 @@ export function ReviewInspector(props: {
   rangeSelected?: boolean;
   onAdd(): void;
   onSelect(value: ReviewAnnotation): void;
+  onPickNote?: (value: ReviewAnnotation) => void;
   onSeek?: ((value: ReviewAnnotation) => void) | undefined;
   onHover(value: ReviewAnnotation | null): void;
   onEdit(value: ReviewAnnotation): void;
@@ -131,6 +133,12 @@ export function ReviewInspector(props: {
   onRetry?(): void;
 }) {
   const { shown, scroll } = props.navigation;
+  const inbox = useReviewInbox();
+  const [history, setHistory] = useState(false);
+  const enhanced = !!inbox && (!!inbox.connection || history);
+  useEffect(() => {
+    if (inbox?.connection || shown !== 'comments') setHistory(false);
+  }, [inbox?.connection, shown]);
   const focusOwner = useFloatingFocusOwner();
   const [presentation, setPresentation] = useState<'all' | 'sections'>('sections');
   useEffect(() => {
@@ -518,6 +526,7 @@ export function ReviewInspector(props: {
                 inert={!!props.recording}
                 hidden={
                   recordingShown ||
+                  (enhanced && shown === 'comments') ||
                   (!!props.trackWorkspace &&
                     ['track', 'history', 'speech', 'text', 'project'].includes(shown)) ||
                   shown === 'history' ||
@@ -579,14 +588,24 @@ export function ReviewInspector(props: {
                             {props.children}
                           </ReviewInspectorSectionNavigationVariantContext>
                         </ReviewTrackWorkspaceVisibleContext>
-                      ) : (
+                      ) : enhanced ? null : (
                         <ReviewNotes {...props} />
                       )}
                     </ReviewInspectorPresentation>
                   )}
                 </ReviewInspectorActionTrayContext>
               </div>
-              {!recordingShown && shown === 'comments' ? (
+              {enhanced && inbox && !recordingShown && (
+                <ReviewInbox
+                  value={inbox}
+                  exit={() => setHistory(false)}
+                  selectedId={props.selectedId}
+                  onHover={props.onHover}
+                  onSelect={props.onPickNote ?? props.onSelect}
+                  onSeek={props.onSeek}
+                />
+              )}
+              {!enhanced && !recordingShown && shown === 'comments' ? (
                 <div
                   data-ui="gallery.videoReview.notesFooter"
                   className="shrink-0 border-t border-[var(--sniptale-color-border-soft)] pt-2"
@@ -628,7 +647,11 @@ export function ReviewInspector(props: {
                 <ReviewInspectorActionTrayContext
                   value={shown === 'comments' ? actionTrayHost : null}
                 >
-                  <ReviewInspectorFooter {...props} showReports={shown === 'comments'} />
+                  <ReviewInspectorFooter
+                    {...props}
+                    history={() => setHistory(true)}
+                    showReports={shown === 'comments'}
+                  />
                 </ReviewInspectorActionTrayContext>
               )}
             </ReviewPresetDrawerHost>
@@ -829,22 +852,32 @@ function ReviewAnnotationList(props: {
           ) : (
             <>
               <div className="min-w-0">
-                <button
-                  type="button"
-                  data-ui="gallery.videoReview.noteTimestamp"
-                  title={translate('gallery.videoReview.seekComment')}
-                  disabled={props.busy}
-                  className="review-note-timestamp text-xs tabular-nums"
-                  onPointerDown={keepComposerFocusOnPointerDown}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    (props.onSeek ?? props.onSelect)(annotation);
-                  }}
-                >
-                  {annotation.anchor.kind === 'point'
-                    ? reviewTimeLabel(annotation.anchor.time)
-                    : `${reviewTimeLabel(annotation.anchor.start)}–${reviewTimeLabel(annotation.anchor.end)}`}
-                </button>
+                {annotation.anchor.kind === 'project' || annotation.anchor.kind === 'element' ? (
+                  <span>
+                    {translate(
+                      annotation.anchor.kind === 'project'
+                        ? 'gallery.videoReview.generalNote'
+                        : 'gallery.videoReview.elementNote'
+                    )}
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    data-ui="gallery.videoReview.noteTimestamp"
+                    title={translate('gallery.videoReview.seekComment')}
+                    disabled={props.busy}
+                    className="review-note-timestamp text-xs tabular-nums"
+                    onPointerDown={keepComposerFocusOnPointerDown}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      (props.onSeek ?? props.onSelect)(annotation);
+                    }}
+                  >
+                    {annotation.anchor.kind === 'point'
+                      ? reviewTimeLabel(annotation.anchor.time)
+                      : `${reviewTimeLabel(annotation.anchor.start)}–${reviewTimeLabel(annotation.anchor.end)}`}
+                  </button>
+                )}
                 <button
                   type="button"
                   data-note-row={annotation.id}
@@ -919,13 +952,14 @@ function ReviewProjectActions(
 
 /** Note reports use the same header command menu as the selected-object inspectors. */
 function ReviewInspectorFooter(
-  props: Parameters<typeof ReviewInspector>[0] & { showReports: boolean }
+  props: Parameters<typeof ReviewInspector>[0] & { showReports: boolean; history: () => void }
 ) {
   if (!props.showReports) return null;
   return (
     <ReviewInspectorActionTray>
       {props.showReports ? (
         <div className="review-inspector-actions" data-ui="gallery.videoReview.reportActions">
+          <InboxMenu history={props.history} />
           <ReviewButton
             label={translate('gallery.videoReview.copyReport')}
             disabled={props.busy}
@@ -1058,6 +1092,7 @@ function ReviewInspectorHeader(
                 }
                 text={headingText ?? ''}
               />
+              {props.section === 'comments' && <InboxName />}
               {props.section === 'selected' && props.onSelectedSectionSlot ? (
                 <span
                   ref={props.onSelectedSectionSlot}

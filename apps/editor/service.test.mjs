@@ -414,3 +414,34 @@ test(
     }
   }
 );
+
+test('keeps configuration off the editing path and masks invalid secret input', async () => {
+  const { readConfiguration } = await import('./service.mjs');
+  await assert.rejects(readConfiguration([Buffer.from('{"apiKey":"test-only",broken}')]), {
+    message: 'expected-json-on-stdin',
+  });
+  const dir = await mkdtemp(join(tmpdir(), 'editor-'));
+  const socket = join(dir, 'api.sock');
+  let calls = 0;
+  const dispatch = createDispatcher({
+    active: () => true,
+    execute: ({ type }) => ({ type, calls: ++calls }),
+    parse() {
+      throw new Error('invalid-request');
+    },
+    validate: () => false,
+  });
+  const stop = await listen(socket, dispatch);
+  try {
+    const client = await connect(socket);
+    const input = { operation: 'list', requestId: 'same' };
+    await assert.rejects(client({ type: 'ai.settings', input }), /invalid-request/);
+    assert.deepEqual(await client.ai(input), { type: 'ai.settings', calls: 1 });
+    assert.deepEqual(await client.ai(input), { type: 'ai.settings', calls: 2 });
+    await assert.rejects(client({ type: 'review.heartbeat', input }), /invalid-request/);
+    assert.deepEqual(await client.heartbeat('id', 'wait'), { type: 'review.heartbeat', calls: 3 });
+  } finally {
+    await stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

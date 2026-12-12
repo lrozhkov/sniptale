@@ -1,3 +1,4 @@
+import { reviewLedgerSchema } from '../ledger';
 import { parseReviewVisualAnchor } from '../visual-anchor';
 import type { QuickEditCursorMotion } from './types';
 import {
@@ -246,6 +247,8 @@ function parseLockedTracks(value: unknown): QuickEditUiState['lockedTracks'] | n
 
 function parseUiState(value: unknown): QuickEditUiState | null {
   if (!isRecord(value) || (value['mode'] !== 'basic' && value['mode'] !== 'advanced')) return null;
+  const review = reviewLedgerSchema.optional().safeParse(value['review']);
+  if (!review.success) return null;
   const lockedTracks = parseLockedTracks(value['lockedTracks']);
   if (!lockedTracks) return null;
   const initialized = value['advancedTracksInitialized'];
@@ -260,6 +263,7 @@ function parseUiState(value: unknown): QuickEditUiState | null {
   if (!tracks) return null;
   // Pre-overlay workspaces omit the display toggle; missing or invalid falls back on.
   return {
+    ...(review.data ? { review: review.data } : {}),
     ...(value['workspaceColors'] === undefined ? {} : { workspaceColors }),
     ...(value['lockedTracks'] === undefined ? {} : { lockedTracks }),
     mode: value['mode'],

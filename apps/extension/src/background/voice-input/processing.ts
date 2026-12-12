@@ -62,7 +62,7 @@ interface VoiceProcessingArgs {
   onRawTranscript?(text: string, scope: VoiceHistoryScope): void;
 }
 
-async function transcribeVoiceAudio(
+export async function transcribeVoiceAudio(
   args: VoiceTranscriptionInput,
   protection?: SecretProtectionPort
 ): Promise<string> {

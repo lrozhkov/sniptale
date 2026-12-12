@@ -1,9 +1,23 @@
+import { bindReviewClient } from './wake.mjs';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { ListToolsRequestSchema, CallToolRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 
 export async function connectMcp(tools, version, call) {
-  const server = new Server({ name: 'sniptale-editor', version }, { capabilities: { tools: {} } });
+  const enabled = process.env.SNIPTALE_CLAUDE_CHANNEL === '1';
+  const server = new Server(
+    { name: 'sniptale-editor', version },
+    { capabilities: { tools: {}, ...(enabled ? { experimental: { 'claude/channel': {} } } : {}) } }
+  );
+  const client = bindReviewClient(
+    call,
+    process.env,
+    enabled
+      ? (content) =>
+          server.notification({ method: 'notifications/claude/channel', params: { content } })
+      : undefined
+  );
+  server.onclose = client.close;
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }));
   server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
     try {
@@ -12,7 +26,7 @@ export async function connectMcp(tools, version, call) {
         Object.hasOwn(params.arguments ?? {}, 'type')
       )
         throw new Error('invalid-request');
-      const value = await call({ ...params.arguments, type: params.name });
+      const value = await client.invoke({ ...params.arguments, type: params.name });
       if (params.name === 'frames.render')
         return {
           structuredContent: value,

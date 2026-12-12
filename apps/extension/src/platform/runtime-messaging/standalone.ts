@@ -1,5 +1,17 @@
+import type { VoiceInputPreferences } from '@sniptale/runtime-contracts/voice-input';
+type EditorRecording = {
+  audio: Blob;
+  durationSeconds: number;
+  preferences: VoiceInputPreferences;
+  signal: AbortSignal;
+};
+export function recognizeEditorVoice(input: EditorRecording) {
+  if (!services || window !== window.top) return unavailable();
+  return services.recognize(input);
+}
 type AudioConnection = { receive(message: unknown): void; disconnect(): Promise<void> };
 type EditorServices = {
+  recognize(input: EditorRecording): Promise<string>;
   request(raw: unknown, fromSettings: boolean): Promise<unknown>;
   audio(send: (message: unknown) => void): AudioConnection;
 };

@@ -156,7 +156,7 @@ export function showOnVideoWindow(anchor: ReviewAnnotation['anchor']): {
   end?: number;
 } {
   if (anchor.kind === 'point') return { start: anchor.time };
-  return { start: anchor.start, end: anchor.end };
+  return anchor.kind === 'range' ? { start: anchor.start, end: anchor.end } : {};
 }
 
 /**

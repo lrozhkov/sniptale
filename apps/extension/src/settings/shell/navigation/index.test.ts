@@ -67,6 +67,7 @@ it('includes the common editor groups and excludes extension capabilities in sta
         'editor-resources',
         'ai-connections',
         'access-data',
+        'voice-input',
       ])
     );
     expect(ids).not.toContain('native-app');

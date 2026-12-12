@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { reviewTimelineHint } from './timeline-hints';
 import { MessageSquare } from 'lucide-react';
 import { translate } from '../../platform/i18n';
@@ -24,6 +25,7 @@ export function ReviewCommentMarkers(props: {
   const groups = new Map<string, ReviewAnnotation[]>();
   for (const annotation of props.annotations) {
     const anchor = annotation.anchor;
+    if (anchor.kind === 'element' || anchor.kind === 'project') continue;
     const key =
       anchor.kind === 'point' ? `point:${anchor.time}` : `range:${anchor.start}:${anchor.end}`;
     const group = groups.get(key) ?? [];
@@ -43,8 +45,10 @@ export function ReviewCommentMarkers(props: {
 }
 
 function ReviewCommentMarker(props: CommentMarkerProps) {
+  const previous = useRef<string | null>(null);
   const annotation = props.group[0]!;
   const anchor = annotation.anchor;
+  if (anchor.kind === 'element' || anchor.kind === 'project') return null;
   const time = anchor.kind === 'point' ? anchor.time : anchor.start;
   const covered = props.cuts.filter((cut) =>
     anchor.kind === 'point'
@@ -71,7 +75,13 @@ function ReviewCommentMarker(props: CommentMarkerProps) {
         caption,
         ...(cutHint ? [cutHint] : []),
       ].join(' · ')}
-      onClick={() => props.onComment(annotation)}
+      data-review-markers={JSON.stringify(props.group.map((item) => item.id))}
+      onClick={() => {
+        const index = props.group.findIndex((item) => item.id === previous.current);
+        const item = props.group[(index + 1) % props.group.length]!;
+        previous.current = item.id;
+        props.onComment(item);
+      }}
       style={{
         left: range
           ? percent(time, props.duration)

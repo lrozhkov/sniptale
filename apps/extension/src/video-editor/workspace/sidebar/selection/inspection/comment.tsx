@@ -119,6 +119,7 @@ function NoteTiming({
   duration: number;
 }) {
   const anchor = note.anchor;
+  if (anchor.kind === 'project' || anchor.kind === 'element') return null;
   const start = anchor.kind === 'point' ? anchor.time : anchor.start;
   const patch = (anchor: ReviewAnnotation['anchor']) =>
     editor.edit(document, { kind: 'note', id: note.id, patch: { anchor } });

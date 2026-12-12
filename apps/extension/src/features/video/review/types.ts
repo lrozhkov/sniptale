@@ -27,10 +27,27 @@ export type ReviewAnchor =
   | { kind: 'point'; time: number }
   | { kind: 'range'; start: number; end: number };
 
+export type ReviewNoteContext =
+  | ReviewAnchor
+  | { kind: 'project' }
+  | {
+      kind: 'element';
+      type:
+        | 'text'
+        | 'title'
+        | 'zoom'
+        | 'edit'
+        | 'voiceover'
+        | 'music'
+        | 'effect'
+        | 'canvas-comment';
+      id: string;
+    };
+
 export interface ReviewAnnotation {
   id: string;
   text: string;
-  anchor: ReviewAnchor;
+  anchor: ReviewNoteContext;
   region?: ReviewRegion;
   telemetryRef?: { kind: 'action' | 'signal' | 'cursor'; id: string };
 }

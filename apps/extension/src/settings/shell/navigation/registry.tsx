@@ -131,7 +131,10 @@ const allGroups: readonly SettingsNavGroup[] = [
     items: [
       {
         id: 'voice-input',
-        description: 'settings.navigation.descriptions.voiceInput',
+        description:
+          import.meta.env.MODE === 'standalone'
+            ? 'settings.navigation.descriptions.editorVoiceInput'
+            : 'settings.navigation.descriptions.voiceInput',
         label: 'settings.navigation.voiceInput',
         icon: Speech,
       },
@@ -169,7 +172,12 @@ export const SETTINGS_NAV_GROUPS =
         .filter((group) => group.id !== 'captureSaving')
         .map((group) =>
           group.id === 'system'
-            ? { ...group, items: group.items.filter((item) => item.id === 'access-data') }
+            ? {
+                ...group,
+                items: group.items.filter(
+                  (item) => item.id === 'access-data' || item.id === 'voice-input'
+                ),
+              }
             : group
         )
     : allGroups;

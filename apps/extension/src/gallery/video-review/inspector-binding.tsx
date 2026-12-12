@@ -642,7 +642,14 @@ export function ReviewInspectorBinding({
           onToggleHeight={onToggleHeight}
           filename={model.workspace.project?.name ?? resource.filename}
           onRenameProject={onRenameProject}
-          annotations={model.document.annotations}
+          annotations={model.document.annotations.filter(
+            (note) =>
+              !resource.session
+                .getSnapshot()
+                .snapshot.workspace.advanced.ui.review?.jobs.some(
+                  (entry) => entry.id === note.id && entry.state === 'done'
+                )
+          )}
           selectedId={state.model.selected?.id ?? null}
           busy={busy || state.output.phase !== 'idle'}
           actions={exportActions}
@@ -729,6 +736,9 @@ export function ReviewInspectorBinding({
           onAdd={state.commands.add}
           onSelect={(annotation) =>
             state.commands.selectComment(annotation, { intent: { kind: 'inspector-list' } })
+          }
+          onPickNote={(annotation) =>
+            state.commands.selectComment(annotation, { intent: { kind: 'preserve' } })
           }
           onSeek={(annotation) => state.commands.selectComment(annotation, { seek: true })}
           onHover={state.commands.setHovered}

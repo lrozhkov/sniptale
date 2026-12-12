@@ -11,7 +11,7 @@ import {
   editingProtocolVersion,
 } from '@sniptale/runtime-contracts/video/editing';
 import { openEditor } from './browser.mjs';
-import { connect, createDispatcher, listen } from './service.mjs';
+import { connect, createDispatcher, listen, readConfiguration } from './service.mjs';
 import { connectMcp } from './mcp.mjs';
 
 async function installSkill() {
@@ -134,6 +134,10 @@ async function main() {
         'sniptale-editor serve --managed | --headless    Use isolated Chromium storage.\n' +
         'sniptale-editor url    Print a private pairing link. Do not share it.\n' +
         'sniptale-editor show | settings | call JSON | mcp | tools\n' +
+        'sniptale-editor ai list | ai configure    Configure via JSON on stdin only.\n' +
+        '  add-provider: operation, name, connectionType, baseUrl, optional apiKey and management\n' +
+        '  add-model: operation, providerId, providerIncarnation, modelCode, task, optional audio\n' +
+        '  select: operation, scenario, modelId, destinationBinding (from ai list)\n' +
         'sniptale-editor skill install    Install for Codex without overwriting an existing skill.\n' +
         'Start serve before mcp. Use --profile NAME to select a persistent session.'
     );
@@ -151,6 +155,12 @@ async function main() {
   const audio = values.audio.map((path) => resolve(path));
   const { directory, socket } = await editorProfile(values.profile);
 
+  if (action === 'ai') {
+    if (arg !== 'list' && arg !== 'configure') throw new Error('invalid-input');
+    const input = arg === 'list' ? { operation: 'list' } : await readConfiguration(process.stdin);
+    const client = await connect(socket);
+    return console.log(JSON.stringify(await client.ai(input)));
+  }
   if (action === 'url') return console.log(await (await connect(socket)).url());
   if (action === 'show' || action === 'settings') {
     const client = await connect(socket);

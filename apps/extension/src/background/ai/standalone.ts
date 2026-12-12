@@ -1,3 +1,13 @@
+import { z } from 'zod';
+import { MessageType } from '@sniptale/runtime-contracts/messaging/message-types';
+import { AI_MODEL_OPERATIONS, AI_PERSISTED_SCENARIOS } from '../../contracts/settings/ai-catalog';
+import { supportsAIScenarioModel } from '../../contracts/settings/model-operation';
+import { ProviderFormSchema } from '../../features/ai/schemas/ai-settings';
+import { loadSettings } from '../../composition/persistence/settings';
+import { loadVoiceInputCorrectionSystemPrompt } from '../../composition/persistence/ai-settings';
+import { VOICE_INPUT_TRANSCRIPT_MAX_CHARS } from '@sniptale/runtime-contracts/voice-input';
+import { transcribeVoiceAudio, getVoiceInputProcessingErrorCode } from '../voice-input/processing';
+import { correctVoiceTranscript } from './llm/voice-correction';
 import {
   initializeAiStorageAccess,
   readAiStorageReadiness,
@@ -15,12 +25,158 @@ import { createAiSettingsMutator } from './settings/mutations';
 import { AIModelProviderChangedError } from '../../composition/persistence/ai-settings/graph-mutation-types';
 import { SecretProtectionLockedError } from '../../composition/persistence/secret-protection/model';
 
+const configurationSchema = z.discriminatedUnion('operation', [
+  z.object({ operation: z.literal('list') }).strict(),
+  ProviderFormSchema.extend({
+    operation: z.literal('add-provider'),
+    apiKey: z.string().min(1).max(10000).optional(),
+  }).strict(),
+  z
+    .object({
+      operation: z.literal('add-model'),
+      providerId: z.string().uuid(),
+      providerIncarnation: z.string().min(1),
+      modelCode: z.string().trim().min(1),
+      displayName: z.string().trim().min(1).optional(),
+      task: z.enum(AI_MODEL_OPERATIONS),
+      audio: z.unknown().optional(),
+    })
+    .strict(),
+  z
+    .object({
+      operation: z.literal('select'),
+      scenario: z.enum(AI_PERSISTED_SCENARIOS),
+      modelId: z.string().uuid(),
+      destinationBinding: z.string().min(1),
+    })
+    .strict(),
+]);
+
+function editorConfiguration(
+  prepared: () => Promise<void>,
+  mutate: ReturnType<typeof createAiSettingsMutator>
+) {
+  return async (raw: unknown) => {
+    const input = configurationSchema.parse(raw);
+    const type = MessageType.AI_SETTINGS_MUTATION;
+    await prepared();
+    if (input.operation === 'add-provider') {
+      const { operation, ...connection } = input;
+      if (connection.connectionType === 'chrome-built-in') throw new Error('unsupported');
+      const id = crypto.randomUUID();
+      const message = aiSettingsMutationMessageSchema.parse({
+        type,
+        operation,
+        provider: { management: 'manual', ...connection, id, createdAt: Date.now() },
+      });
+      if (message.operation !== 'add-provider') throw new Error('invalid-input');
+      await mutate(message);
+      return { providerId: id };
+    }
+    const { modelSelection: catalog } = await resolveAISettingsQueryResponse({
+      type: MessageType.AI_SETTINGS_QUERY,
+      operation: 'read-model-selection-bootstrap',
+    });
+    if (!catalog) throw new Error('unavailable');
+    const providers = catalog.providers.filter((p) => p.connectionType !== 'chrome-built-in');
+    if (input.operation === 'list') {
+      const ids = new Set(providers.map((p) => p.id));
+      return {
+        providers: providers.map(
+          ({
+            id,
+            name,
+            connectionType,
+            incarnation,
+            destinationBinding,
+            hasStoredApiKey,
+            management,
+            enabled,
+          }) => ({
+            id,
+            name,
+            connectionType,
+            incarnation,
+            destinationBinding,
+            hasStoredApiKey,
+            management,
+            enabled,
+          })
+        ),
+        models: catalog.models
+          .filter((m) => ids.has(m.providerId))
+          .map(({ id, providerId, modelCode, displayName, operation, capabilities, enabled }) => ({
+            id,
+            providerId,
+            modelCode,
+            displayName,
+            operation,
+            operations: capabilities?.operations,
+            enabled,
+          })),
+      };
+    }
+    if (input.operation === 'add-model') {
+      const { operation, providerId, providerIncarnation, modelCode, displayName, task, audio } =
+        input;
+      const provider = providers.find((p) => p.id === providerId);
+      if (provider?.incarnation !== providerIncarnation) throw new Error('stale');
+      const id = crypto.randomUUID();
+      const message = aiSettingsMutationMessageSchema.parse({
+        type,
+        operation,
+        providerIncarnation,
+        model: {
+          id,
+          providerId,
+          modelCode,
+          displayName: displayName ?? modelCode,
+          operation: task,
+          source: 'manual',
+          propertySource: 'manual',
+          ...(audio === undefined ? {} : { audio }),
+        },
+      });
+      if (message.operation !== 'add-model') throw new Error('invalid-input');
+      await mutate(message);
+      return { modelId: id };
+    }
+    const { scenario, modelId, destinationBinding } = input;
+    const model = catalog.models.find((m) => m.id === modelId);
+    const provider = providers.find((p) => p.id === model?.providerId);
+    if (
+      !model ||
+      !provider ||
+      provider.destinationBinding !== destinationBinding ||
+      !supportsAIScenarioModel(model, provider, scenario)
+    )
+      throw new Error('unavailable');
+    await mutate({
+      type,
+      operation: 'remember-scenario-selection',
+      selection: {
+        scenario,
+        modelId,
+        providerId: provider.id,
+        modelCode: model.modelCode,
+        destinationBinding,
+        source: 'explicit',
+      },
+    });
+    return { scenario, modelId };
+  };
+}
+
 export function startEditorServices() {
   const protection = createBackgroundSecretProtection();
   const audio = createAudioJobService({}, protection.service);
   const mutate = createAiSettingsMutator(protection.service);
+  let recognition: AbortController | undefined;
   protection.bindSync({
-    containForSecretProtection: () => audio.cancelActiveJob(),
+    containForSecretProtection: () => {
+      recognition?.abort();
+      return audio.cancelActiveJob();
+    },
     revokeCredentialLeases: () => undefined,
   });
   let preparation: Promise<void> | undefined;
@@ -30,16 +186,80 @@ export function startEditorServices() {
       await protection.service.resetParticipant('ai');
     await initializeAiStorageAccess();
   }
+  function prepared() {
+    preparation ??= prepare().catch((error) => {
+      preparation = undefined;
+      throw error;
+    });
+    return preparation;
+  }
   const dispose = installEditorServices({
+    async recognize({ audio, durationSeconds, preferences, signal: caller }) {
+      if (recognition) throw new Error('busy-speech');
+      const controller = new AbortController();
+      recognition = controller;
+      const signal = AbortSignal.any([controller.signal, caller]);
+      const beforeSend = async () => {
+        signal.throwIfAborted();
+        const current = (await loadSettings()).voiceInput;
+        if (
+          !current ||
+          current.enabled === false ||
+          current.backend !== 'model' ||
+          JSON.stringify(current) !== JSON.stringify(preferences)
+        )
+          throw new Error('stale');
+        signal.throwIfAborted();
+      };
+      try {
+        await prepared();
+        await beforeSend();
+        if (!preferences.transcription) throw new Error('model-unavailable');
+        const text = await transcribeVoiceAudio(
+          {
+            input: new File([audio], 'dictation.wav', { type: audio.type }),
+            selection: preferences.transcription,
+            language: preferences.language,
+            durationSeconds,
+            signal,
+            beforeSend,
+          },
+          protection.service
+        );
+        await beforeSend();
+        if (!text.trim()) throw new Error('no-speech');
+        if (text.length > VOICE_INPUT_TRANSCRIPT_MAX_CHARS) throw new Error('too-large');
+        if (!preferences.correction?.enabled || !preferences.correction.model) return text;
+        try {
+          const prompt = await loadVoiceInputCorrectionSystemPrompt();
+          await beforeSend();
+          const corrected = await correctVoiceTranscript({
+            selection: preferences.correction.model,
+            transcript: text,
+            prompt,
+            signal,
+            beforeSend,
+            protection: protection.service,
+          });
+          await beforeSend();
+          return corrected.trim() && corrected.length <= VOICE_INPUT_TRANSCRIPT_MAX_CHARS
+            ? corrected
+            : text;
+        } catch {
+          await beforeSend();
+          return text;
+        }
+      } catch (error) {
+        throw new Error(getVoiceInputProcessingErrorCode(error), { cause: error });
+      } finally {
+        recognition = undefined;
+      }
+    },
     async request(raw, settings) {
       const query = aiSettingsQueryMessageSchema.safeParse(raw);
       const refused = { success: false, error: 'unavailable' };
       try {
-        preparation ??= prepare().catch((error) => {
-          preparation = undefined;
-          throw error;
-        });
-        await preparation;
+        await prepared();
         if (query.success) {
           if (
             !settings &&
@@ -83,9 +303,13 @@ export function startEditorServices() {
       };
     },
   });
+  const host = window as Window & { sniptaleConfigureAI?: ReturnType<typeof editorConfiguration> };
+  host.sniptaleConfigureAI = editorConfiguration(prepared, mutate);
   window.addEventListener(
     'pagehide',
     () => {
+      recognition?.abort();
+      delete host.sniptaleConfigureAI;
       dispose();
       void audio.cancelActiveJob();
     },

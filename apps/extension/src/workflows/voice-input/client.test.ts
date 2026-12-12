@@ -206,3 +206,20 @@ it('retains a session through processing and cancels it with a distinct command'
   });
   expect(client.start(preferences)).not.toBe(sessionId);
 });
+
+it('uses only the explicitly installed voice client in the managed tab', async () => {
+  vi.resetModules();
+  vi.stubEnv('MODE', 'standalone');
+  try {
+    const owner = await import('./client');
+    const factory = vi.fn(() => createVoiceInputClient({ connect: vi.fn() }));
+    owner.installEditorVoiceFactory(factory);
+    expect(() => owner.installEditorVoiceFactory(factory)).toThrow('unavailable');
+    const client = owner.createVoiceInputClient();
+    expect(factory).toHaveBeenCalledOnce();
+    client.disconnect();
+  } finally {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  }
+});

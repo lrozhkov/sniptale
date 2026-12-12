@@ -1,10 +1,18 @@
 // Runs in the owning Gallery tab, also passed to Playwright for managed sessions.
 export async function executeEditing(request) {
+  if (request.type === 'ai.settings') {
+    try {
+      return { value: await globalThis.sniptaleConfigureAI(request.input) };
+    } catch {
+      return { error: 'ai-configuration-refused' };
+    }
+  }
   const fn = ['project.list', 'project.open', 'project.close'].includes(request.type)
     ? globalThis.sniptaleLibraryCommand
     : globalThis.sniptaleGalleryCommand;
   if (!fn) return { error: 'closed' };
   try {
+    if (request.type === 'review.heartbeat') return { value: await fn.heartbeat(request.input) };
     return { value: await fn(request) };
   } catch (error) {
     return { error: error.message || 'unknown-result' };

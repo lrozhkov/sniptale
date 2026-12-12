@@ -128,10 +128,16 @@ export function createVideoReviewReport(args: {
   );
   const map = buildReviewTimeMap(workspace.source.duration, document.edits);
   const annotations = document.annotations.map((annotation) => {
-    const mapped = mapReviewAnchor(annotation.anchor, map);
+    const temporal =
+      annotation.anchor.kind === 'point' || annotation.anchor.kind === 'range'
+        ? annotation.anchor
+        : null;
+    const mapped = temporal
+      ? mapReviewAnchor(temporal, map)
+      : { excludedFromResult: false, partiallyExcluded: false, ranges: [] };
     return {
       ...annotation,
-      anchor: anchorData(annotation.anchor),
+      anchor: temporal ? anchorData(temporal) : annotation.anchor,
       ...(annotation.region
         ? {
             regionPixels: projectVideoRegion(annotation.region, {
@@ -210,7 +216,12 @@ export function createVideoReviewReport(args: {
     telemetry: telemetryData(args.telemetry),
   };
   const entries = document.annotations.map((annotation, index) => ({
-    time: annotation.anchor.kind === 'point' ? annotation.anchor.time : annotation.anchor.start,
+    time:
+      annotation.anchor.kind === 'point'
+        ? annotation.anchor.time
+        : annotation.anchor.kind === 'range'
+          ? annotation.anchor.start
+          : null,
     label: args.labels.comment,
     text: `${annotations[index]?.excludedFromResult ? `${args.labels.excluded}\n` : ''}${annotation.text}`,
   }));
@@ -234,7 +245,7 @@ export function createVideoReviewReport(args: {
       workspace.source.duration
     ).markers)
       entries.push({ time: marker.start, label: args.labels.telemetry, text: marker.eventType });
-  entries.sort((a, b) => a.time - b.time);
+  entries.sort((a, b) => (a.time ?? -1) - (b.time ?? -1));
   return [
     `# ${args.labels.title}`,
     `## ${args.labels.source}`,
@@ -243,7 +254,8 @@ export function createVideoReviewReport(args: {
     entries.length
       ? entries
           .map(
-            (entry) => `### ${entry.time.toFixed(3)} s · ${entry.label}\n\n${fenced(entry.text)}`
+            (entry) =>
+              `### ${entry.time === null ? '' : `${entry.time.toFixed(3)} s · `}${entry.label}\n\n${fenced(entry.text)}`
           )
           .join('\n\n')
       : args.labels.empty,

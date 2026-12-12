@@ -1,3 +1,4 @@
+import { reviewAgentHint, useReviewInbox } from './review-inbox';
 import type { ReviewInspectorNavigation } from './inspector-navigation';
 import {
   memo,
@@ -57,6 +58,7 @@ import {
   ChevronsRight,
   ChevronsUp,
   ChevronsUpDown,
+  Bot,
   StickyNote,
   Settings2,
   ZoomIn,
@@ -780,10 +782,15 @@ export function ReviewInspectorToolbarNavigation(props: {
   busy: boolean;
 }) {
   const navigation = props.navigation;
+  const value = useReviewInbox();
+  const jobs = value?.session.getSnapshot().snapshot.workspace.advanced.ui.review?.jobs;
+  const waiting = jobs?.some((item) => item.state === 'question');
   return (
     <>
       <ReviewButton
-        label={translate('gallery.videoReview.comments')}
+        label={
+          value?.connection ? reviewAgentHint(value) : translate('gallery.videoReview.comments')
+        }
         toolbarLabel={translate('gallery.videoReview.comments')}
         toolbarPriority={3}
         className={reviewIconButtonClassName}
@@ -791,7 +798,17 @@ export function ReviewInspectorToolbarNavigation(props: {
         disabled={props.busy}
         onClick={() => navigation.setSection('comments')}
       >
-        <StickyNote size={16} aria-hidden="true" />
+        {value?.connection ? (
+          <span
+            className="review-bot"
+            data-working={jobs?.some((item) => item.state === 'working')}
+            data-question={waiting && navigation.shown !== 'comments'}
+          >
+            <Bot size={16} aria-hidden="true" />
+          </span>
+        ) : (
+          <StickyNote size={16} aria-hidden="true" />
+        )}
       </ReviewButton>
     </>
   );

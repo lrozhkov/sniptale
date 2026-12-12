@@ -19,6 +19,7 @@ type Section =
   | 'speech'
   | 'text';
 type ReviewInspectorNavigationInput = {
+  keepNotes?: boolean;
   beforeAction?: ReviewBeforeAction | undefined;
   contextKey?: string;
   contextSelection?: ReviewSelection;
@@ -204,7 +205,8 @@ export function useReviewInspectorNavigation(props: ReviewInspectorNavigationInp
       exportRequested && exportAvailable
         ? 'export'
         : (explicit ??
-          (((current === 'project' || current === 'track') &&
+          ((props.keepNotes && current === 'comments' && !modeChanged) ||
+          ((current === 'project' || current === 'track') &&
             props.contextSelection?.kind === 'none' &&
             !contextKey.startsWith('comments:')) ||
           (preserveExport && current === 'export') ||
@@ -220,6 +222,7 @@ export function useReviewInspectorNavigation(props: ReviewInspectorNavigationInp
     contextKey,
     contextSection,
     props.settingsAvailable,
+    props.keepNotes,
     props.contextSelection,
     props.exportRequest,
     exportAvailable,
@@ -291,6 +294,7 @@ export type ReviewInspectorTrackView = ReturnType<typeof createReviewInspectorTr
 
 /** Timeline commands use the same exclusive third context as direct inspector navigation. */
 export function reviewTimelineInspectorCommands(args: {
+  keepNotes?: boolean;
   video: { current: Pick<HTMLVideoElement, 'pause'> | null };
   pause?: (() => void) | undefined;
   select(selection: ReviewSelection): void;
@@ -314,7 +318,8 @@ export function reviewTimelineInspectorCommands(args: {
     onSelectText: (id: string) => {
       (args.pause ?? (() => args.video.current?.pause()))();
       args.select({ kind: 'text', id });
-      args.navigation.setSection('selected');
+      if (!args.keepNotes || args.navigation.shown !== 'comments')
+        args.navigation.setSection('selected');
     },
     onOpenText: () => {
       clearSelection();

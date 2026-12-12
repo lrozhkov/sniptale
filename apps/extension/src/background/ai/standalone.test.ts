@@ -5,6 +5,10 @@ import { startEditorServices } from './standalone';
 import { installEditorServices } from '../../platform/runtime-messaging/standalone';
 
 const deps = vi.hoisted(() => ({
+  transcribe: vi.fn(),
+  correct: vi.fn(),
+  loadSettings: vi.fn(),
+  query: vi.fn(async (): Promise<unknown> => ({ success: true })),
   prepare: vi.fn(async () => {}),
   resetParticipant: vi.fn(),
   mutate: vi.fn(),
@@ -17,6 +21,7 @@ vi.mock('../../platform/runtime-messaging/standalone', () => ({
   installEditorServices: vi.fn(() => deps.dispose),
 }));
 vi.mock('../../composition/persistence/ai-settings', () => ({
+  loadVoiceInputCorrectionSystemPrompt: async () => 'prompt',
   readAiStorageReadiness: async () => ({ requiresReset: true }),
   initializeAiStorageAccess: vi.fn(),
 }));
@@ -31,7 +36,7 @@ vi.mock('./audio/service', () => ({
 }));
 vi.mock('./settings/mutations', () => ({ createAiSettingsMutator: () => deps.mutate }));
 vi.mock('./settings/query-service', () => ({
-  resolveAISettingsQueryResponse: async () => ({ success: true }),
+  resolveAISettingsQueryResponse: deps.query,
 }));
 
 it('prepares protection once, retries failure and limits key management to settings', async () => {
@@ -67,4 +72,118 @@ it('prepares protection once, retries failure and limits key management to setti
   window.dispatchEvent(new Event('pagehide'));
   expect(deps.dispose).toHaveBeenCalled();
   expect(deps.cancelActiveJob).toHaveBeenCalled();
+});
+
+vi.mock('../../composition/persistence/settings', () => ({ loadSettings: deps.loadSettings }));
+vi.mock('../voice-input/processing', () => ({
+  transcribeVoiceAudio: deps.transcribe,
+  getVoiceInputProcessingErrorCode: (e: Error) => e.message,
+}));
+vi.mock('./llm/voice-correction', () => ({ correctVoiceTranscript: deps.correct }));
+
+it('limits CLI writes to new connections and bound models', async () => {
+  startEditorServices();
+  const configure = (
+    window as Window & { sniptaleConfigureAI?: (input: unknown) => Promise<unknown> }
+  ).sniptaleConfigureAI!;
+  const providerId = crypto.randomUUID(),
+    modelId = crypto.randomUUID();
+  const provider = {
+    id: providerId,
+    name: 'Demo',
+    connectionType: 'openai-compatible',
+    baseUrl: 'https://example.com/v1',
+    incarnation: 'latest',
+    destinationBinding: 'sha256:' + '1'.repeat(64),
+    hasStoredApiKey: true,
+  };
+  const model = {
+    id: modelId,
+    providerId,
+    modelCode: 'basic',
+    operation: 'text',
+    systemPrompt: 'private',
+  };
+  deps.query.mockResolvedValue({
+    modelSelection: { providers: [provider], models: [model], globalSystemPrompt: 'private' },
+  });
+  deps.mutate.mockClear();
+  const list = JSON.stringify(await configure({ operation: 'list' }));
+  expect(list).not.toContain('private');
+  expect(list).not.toContain('example.com');
+  expect(list).toContain('basic');
+  const addition = {
+    operation: 'add-model',
+    providerId,
+    providerIncarnation: 'latest',
+    modelCode: 'basic',
+    task: 'text',
+  };
+  const selection = {
+    operation: 'select',
+    scenario: 'video-text-edit',
+    modelId,
+    destinationBinding: provider.destinationBinding,
+  };
+  const connection = {
+    operation: 'add-provider',
+    name: 'Demo',
+    baseUrl: provider.baseUrl,
+    connectionType: provider.connectionType,
+    apiKey: 'private',
+  };
+  for (const input of [
+    { ...addition, providerIncarnation: 'old' },
+    { ...selection, destinationBinding: 'stale' },
+    { operation: 'reset-secret-passphrase-protection' },
+    { ...connection, id: providerId },
+    { ...connection, connectionType: 'chrome-built-in' },
+  ])
+    await expect(configure(input)).rejects.toThrow();
+  expect(deps.mutate).not.toHaveBeenCalled();
+  await expect(configure(connection)).resolves.toEqual({ providerId: expect.any(String) });
+  await expect(configure(addition)).resolves.toEqual({ modelId: expect.any(String) });
+  await expect(configure(selection)).resolves.toEqual({ scenario: selection.scenario, modelId });
+  expect(deps.mutate).toHaveBeenCalledTimes(3);
+  window.dispatchEvent(new Event('pagehide'));
+  expect(Reflect.get(window, 'sniptaleConfigureAI')).toBeUndefined();
+});
+
+it('rejects concurrent and stale dictation and preserves the transcript if correction fails', async () => {
+  startEditorServices();
+  const owner = vi.mocked(installEditorServices).mock.calls.at(-1)![0];
+  const selection = {
+    modelId: 'a',
+    approvedProviderId: 'p',
+    approvedDestination: 'sha256:' + '1'.repeat(64),
+    approvedModelCode: 'm',
+  };
+  const preferences = {
+    enabled: true,
+    backend: 'model',
+    language: 'ru-RU',
+    mode: 'local-first',
+    microphoneDeviceId: null,
+    transcription: selection,
+    correction: { enabled: true, model: selection },
+  } as const;
+  const input = {
+    audio: new Blob(),
+    durationSeconds: 1,
+    preferences,
+    signal: new AbortController().signal,
+  };
+  deps.loadSettings.mockResolvedValue({ voiceInput: preferences });
+  deps.transcribe.mockResolvedValue('raw');
+  deps.correct.mockResolvedValueOnce('corrected').mockRejectedValueOnce(new Error('private'));
+  const first = owner.recognize(input);
+  await expect(owner.recognize(input)).rejects.toThrow('busy-speech');
+  await expect(first).resolves.toBe('corrected');
+  await expect(owner.recognize(input)).resolves.toBe('raw');
+  deps.transcribe.mockResolvedValueOnce(' ');
+  await expect(owner.recognize(input)).rejects.toThrow('no-speech');
+  deps.loadSettings.mockResolvedValueOnce({ voiceInput: { ...preferences, enabled: false } });
+  await expect(owner.recognize(input)).rejects.toThrow('stale');
+  expect(deps.transcribe).toHaveBeenCalledTimes(3);
+  window.dispatchEvent(new Event('pagehide'));
 });

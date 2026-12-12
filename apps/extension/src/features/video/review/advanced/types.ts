@@ -65,6 +65,8 @@ export interface QuickEditTrackVisibility {
 }
 
 export interface QuickEditUiState {
+  /** Project note workflow outside the montage undo cursor. */
+  review?: import('../ledger').ReviewLedger;
   /** Project workspace appearance, independent of authored scene and history. */
   workspaceColors?: Partial<Record<'light' | 'dark', string>>;
   /** Project-scoped timeline interaction preferences; missing legacy fields mean enabled. */

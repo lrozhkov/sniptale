@@ -1029,7 +1029,12 @@ export function ReviewTimeline(props: TimelineProps) {
     [mappedEdits]
   );
   const mappedAnnotations = useMemo(
-    () => props.annotations.map((note) => ({ ...note, anchor: range(note.anchor) })),
+    () =>
+      props.annotations.flatMap((note) =>
+        note.anchor.kind === 'point' || note.anchor.kind === 'range'
+          ? [{ ...note, anchor: range(note.anchor) }]
+          : []
+      ),
     [props.annotations, range]
   );
   const hasAnchoredMarkers = useMemo(

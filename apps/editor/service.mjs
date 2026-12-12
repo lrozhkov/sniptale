@@ -5,6 +5,18 @@ import { createConnection } from 'node:net';
 import { once } from 'node:events';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 
+// A JSON editing request cannot supply this private discriminator.
+const privateCommand = Symbol('private-command');
+
+export async function readConfiguration(stream) {
+  try {
+    if (!stream.isTTY) return await body(stream, 65536);
+  } catch {
+    // Syntax errors can include the credential in the input excerpt.
+  }
+  throw new Error('expected-json-on-stdin');
+}
+
 // Replays join pending work. Only a retained voice attempt can resume after inspection.
 export function createDispatcher({ execute, active, parse, validate }) {
   const responses = new Map();
@@ -21,11 +33,15 @@ export function createDispatcher({ execute, active, parse, validate }) {
     return value;
   }
   return async (raw) => {
+    if (raw?.[privateCommand]) {
+      if (!(await active())) throw new Error('closed');
+      return execute(raw[privateCommand]);
+    }
     const command = parse(raw);
     const session = await active();
     if (!session) throw new Error('closed');
     const id = command.requestId;
-    if (!id) return invoke(command);
+    if (!id || command.type === 'review.attach') return invoke(command);
     const digest = createHash('sha256').update(JSON.stringify(command)).digest('hex');
     const prior = responses.get(id);
     if (prior) {
@@ -120,6 +136,12 @@ export async function listen(socketPath, dispatch, present, link) {
         await present(req.url === '/settings');
         return res.end(JSON.stringify({ value: true }));
       }
+      if (req.method === 'POST' && (req.url === '/ai' || req.url === '/heartbeat')) {
+        const input = await readConfiguration(req);
+        const type = req.url === '/ai' ? 'ai.settings' : 'review.heartbeat';
+        const value = await dispatch({ [privateCommand]: { type, input } });
+        return res.end(JSON.stringify({ value }));
+      }
       if (req.method !== 'POST' || req.url !== '/') throw new Error('invalid-request');
       const value = await dispatch(await body(req, 2 ** 20));
       res.end(JSON.stringify({ value }));
@@ -171,6 +193,8 @@ export async function connect(socketPath) {
       throw error;
     });
   const call = (command) => post('/', command);
+  call.heartbeat = (connectionId, delivery) => post('/heartbeat', { connectionId, delivery });
+  call.ai = (input) => post('/ai', input);
   call.url = () => post('/url');
   call.show = (settings) => post(settings ? '/settings' : '/show');
   return call;

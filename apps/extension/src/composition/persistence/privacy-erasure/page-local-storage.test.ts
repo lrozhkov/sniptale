@@ -19,6 +19,8 @@ it('preserves locale and theme preferences in preserve mode', () => {
   window.localStorage.setItem('sniptale.gallery.filters', '{"version":1}');
   window.localStorage.setItem('sniptale.gallery.facet-disclosures', '[]');
   window.localStorage.setItem('sniptale.gallery.caption-conflict-dismissed', '1');
+  window.localStorage.setItem('sniptale.review.order.active', 'timeline');
+  window.localStorage.setItem('sniptale.review.order.done', 'timeline');
   window.localStorage.setItem('sniptale.context-menu.pending-layout', '{"version":2,"nodes":[]}');
 
   const removed = eraseExtensionPageLocalStorage(window.localStorage, {
@@ -33,6 +35,8 @@ it('preserves locale and theme preferences in preserve mode', () => {
   expect(window.localStorage.getItem('sniptale.gallery.filters')).toBe('{"version":1}');
   expect(window.localStorage.getItem('sniptale.gallery.facet-disclosures')).toBe('[]');
   expect(window.localStorage.getItem('sniptale.gallery.caption-conflict-dismissed')).toBe('1');
+  expect(window.localStorage.getItem('sniptale.review.order.active')).toBe('timeline');
+  expect(window.localStorage.getItem('sniptale.review.order.done')).toBe('timeline');
   expect(window.localStorage.getItem('sniptale.context-menu.pending-layout')).toBeNull();
   expect(
     verifyExtensionPageLocalStorageErased(window.localStorage, { preservePreferences: true })
@@ -45,6 +49,8 @@ it('removes locale and theme preferences in factory reset mode', () => {
   window.localStorage.setItem('sniptale.gallery.filters', '{"version":1}');
   window.localStorage.setItem('sniptale.gallery.facet-disclosures', '[]');
   window.localStorage.setItem('sniptale.gallery.caption-conflict-dismissed', '1');
+  window.localStorage.setItem('sniptale.review.order.active', 'timeline');
+  window.localStorage.setItem('sniptale.review.order.done', 'timeline');
 
   eraseExtensionPageLocalStorage(window.localStorage, { preservePreferences: false });
 
@@ -53,6 +59,8 @@ it('removes locale and theme preferences in factory reset mode', () => {
   expect(window.localStorage.getItem('sniptale.gallery.filters')).toBeNull();
   expect(window.localStorage.getItem('sniptale.gallery.facet-disclosures')).toBeNull();
   expect(window.localStorage.getItem('sniptale.gallery.caption-conflict-dismissed')).toBeNull();
+  expect(window.localStorage.getItem('sniptale.review.order.active')).toBeNull();
+  expect(window.localStorage.getItem('sniptale.review.order.done')).toBeNull();
   expect(
     verifyExtensionPageLocalStorageErased(window.localStorage, { preservePreferences: false })
   ).toBe(true);

@@ -1,3 +1,4 @@
+import { createReviewAgent } from './review-agent';
 import { projectReviewTextFragment } from '../../features/video/review/text-projection';
 import { projectReviewVoiceover } from '../../features/video/review/voiceover-edits';
 import { buildReviewAudioTimeMap, buildReviewTimeMap } from '../../features/video/review/timeline';
@@ -111,7 +112,8 @@ function planContent(
 export function createGalleryAgentSession(
   session: ReviewSession,
   available: () => boolean,
-  context?: () => OutputContext
+  context?: () => OutputContext,
+  review = createReviewAgent(session)
 ) {
   const output = context ? createAgentOutput(context) : null;
   const voice = createVoiceAttachment();
@@ -145,11 +147,55 @@ export function createGalleryAgentSession(
       pending,
       error,
     } = current();
+    if (
+      request.type === 'review.list' ||
+      request.type === 'review.attach' ||
+      request.type === 'review.detach' ||
+      request.type === 'review.next' ||
+      request.type === 'review.read' ||
+      request.type === 'review.resolve'
+    )
+      return review.execute(request, () => {
+        current();
+        return currentVersion;
+      });
     if (request.type === 'project.inspect') return inspectProject(current(), currentVersion);
     if (request.type === 'export.status' || request.type === 'export.cancel') {
       if (!output) throw new Error('unavailable');
       return output.status(request.jobId, request.type === 'export.cancel');
     }
+    const assignment = 'review' in request ? request.review : undefined;
+    if (request.type !== 'frames.render') review.guard(assignment);
+    if (
+      assignment &&
+      (request.type === 'voice.attach' ||
+        request.type === 'history.undo' ||
+        request.type === 'history.redo' ||
+        request.type === 'export.start')
+    )
+      throw new Error('review-unsupported');
+    const apply = (
+      operation: import('../../features/video/review/types').ReviewOperation,
+      dryRun = false
+    ) => {
+      if (assignment && !dryRun)
+        return review.commit(
+          assignment,
+          'requestId' in request ? request.requestId : operation.id,
+          document,
+          idle,
+          operation
+        );
+      return session.applyCommand(
+        document,
+        () => {
+          review.guard(assignment);
+          return idle();
+        },
+        { kind: 'commit', consumeDraft: false, operation },
+        dryRun
+      );
+    };
     const retry = request.type === 'voice.attach' && request.requestId === voice.pendingId();
     if (retry && (preparing || !idle() || pending)) throw new Error('retry-publication');
     if (!retry && request.version !== currentVersion) throw new Error('stale');
@@ -196,16 +242,12 @@ export function createGalleryAgentSession(
         }
         const edit = await planTimelineEdit(context(), request.edit, lifetime.signal);
         if (!edit) throw new Error('invalid-range');
-        await session.applyCommand(document, idle, {
-          kind: 'commit',
-          consumeDraft: false,
-          operation: {
-            id: crypto.randomUUID(),
-            at: Date.now(),
-            target: 'edit',
-            before: null,
-            after: edit,
-          },
+        await apply({
+          id: crypto.randomUUID(),
+          at: Date.now(),
+          target: 'edit',
+          before: null,
+          after: edit,
         });
         const after = current();
         return { version: currentVersion, dirty: after.dirty, id: edit.id };
@@ -214,19 +256,13 @@ export function createGalleryAgentSession(
       }
     }
     const plan = planContent(request, document, workspace.source.duration);
-    await session.applyCommand(
-      document,
-      idle,
+    await apply(
       {
-        kind: 'commit',
-        consumeDraft: false,
-        operation: {
-          id: crypto.randomUUID(),
-          at: Date.now(),
-          target: 'advancedContent',
-          before: document.advancedContent,
-          after: plan.after,
-        },
+        id: crypto.randomUUID(),
+        at: Date.now(),
+        target: 'advancedContent',
+        before: document.advancedContent,
+        after: plan.after,
       },
       plan.dryRun
     );
@@ -235,6 +271,10 @@ export function createGalleryAgentSession(
   }
   return {
     execute,
+    heartbeat(raw: unknown) {
+      current();
+      return review.heartbeat(raw, () => currentVersion);
+    },
     depart(version: string) {
       const state = current();
       if (version !== currentVersion) throw new Error('stale');
@@ -243,6 +283,7 @@ export function createGalleryAgentSession(
     },
     close() {
       open = false;
+      review.detach();
       lifetime.abort();
       voice.close();
       output?.close();
@@ -254,7 +295,8 @@ export function createGalleryAgentSession(
 export function bindGalleryAgentSession(
   session: ReviewSession,
   available: () => boolean,
-  context: () => OutputContext
+  context: () => OutputContext,
+  review = createReviewAgent(session)
 ) {
   const pointerIds = new Set<number>();
   const press = (event: PointerEvent) => pointerIds.add(event.pointerId);
@@ -264,11 +306,19 @@ export function bindGalleryAgentSession(
   window.addEventListener('pointerup', release, true);
   window.addEventListener('pointercancel', release, true);
   window.addEventListener('blur', reset);
-  const agent = createGalleryAgentSession(session, () => !pointerIds.size && available(), context);
+  const agent = createGalleryAgentSession(
+    session,
+    () => !pointerIds.size && available(),
+    context,
+    review
+  );
+  const lifetime: unknown = Reflect.get(globalThis, 'sniptaleResourceSignal');
+  if (lifetime instanceof AbortSignal)
+    lifetime.addEventListener('abort', review.detach, { once: true });
   const key = 'sniptaleGalleryCommand';
   Object.defineProperty(window, key, {
     configurable: true,
-    value: Object.assign(agent.execute, { depart: agent.depart }),
+    value: Object.assign(agent.execute, { depart: agent.depart, heartbeat: agent.heartbeat }),
   });
   window.dispatchEvent(new Event('sniptale-session-change'));
   return () => {
@@ -276,6 +326,7 @@ export function bindGalleryAgentSession(
     window.removeEventListener('pointerup', release, true);
     window.removeEventListener('pointercancel', release, true);
     window.removeEventListener('blur', reset);
+    if (lifetime instanceof AbortSignal) lifetime.removeEventListener('abort', review.detach);
     agent.close();
     if (Reflect.get(window, key) === agent.execute) {
       Reflect.deleteProperty(window, key);

@@ -274,3 +274,27 @@ it('presents comment deletion in the established actions category', () => {
   click('videoEditor.sidebar.actionsTitle');
   expect(host.textContent).toContain('gallery.videoReview.deleteComment');
 });
+
+it('keeps a general task editable without assigning a synthetic timestamp', () => {
+  mount();
+  click('videoEditor.sidebar.commentAddNote');
+  act(() =>
+    useVideoEditorStore.getState().updateProject((project) => ({
+      ...project,
+      commentDocuments: project.commentDocuments!.map((document) => ({
+        ...document,
+        annotations: document.annotations.map((note) => ({
+          ...note,
+          anchor: { kind: 'project' as const },
+        })),
+      })),
+    }))
+  );
+  type('Across the project');
+  expect(entry().annotations[0]).toMatchObject({
+    text: 'Across the project',
+    anchor: { kind: 'project' },
+  });
+  click('videoEditor.sidebar.inspectorGroupTiming');
+  expect(host.querySelector('[aria-label="videoEditor.sidebar.commentTimeKind"]')).toBeNull();
+});

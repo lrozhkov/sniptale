@@ -35,7 +35,8 @@ export function useReviewCommentActions(args: {
     if (!args.commands.isCurrent(context, 'source')) return;
     args.setCutting(false);
     args.setSelected(annotation);
-    args.setSelection(annotation.anchor);
+    if (annotation.anchor.kind === 'point' || annotation.anchor.kind === 'range')
+      args.setSelection(annotation.anchor);
   };
   const add = (marker?: ReviewTelemetryMarker, context?: ReviewCommandContext) => {
     if (args.busy || args.exporterPhase !== 'idle' || !args.canStart()) return;

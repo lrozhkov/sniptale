@@ -1,0 +1,238 @@
+import { randomUUID } from 'node:crypto';
+import { WebSocket } from 'ws';
+import { once } from 'node:events';
+
+const prompt = 'Sniptale has work. Check review.next, process the queue, and stop when empty.';
+
+function endpoint(port) {
+  if (!/^[1-9]\d{0,4}$/.test(port) || Number(port) > 65535) throw new Error('invalid-wake-port');
+  return '127.0.0.1:' + port;
+}
+
+// Connect only to a running App Server. Never spawn a second process or resume an unloaded thread.
+function codex(env) {
+  const threadId = env.SNIPTALE_CODEX_THREAD_ID ?? env.CODEX_THREAD_ID;
+  if (!threadId || !/^[a-zA-Z0-9_-]{1,128}$/.test(threadId)) throw new Error('missing-thread');
+  const url = 'ws://' + endpoint(env.SNIPTALE_CODEX_PORT);
+  let socket;
+  const pending = new Map();
+  async function rpc(method, params) {
+    const id = randomUUID();
+    const request = Promise.withResolvers();
+    const timeout = setTimeout(() => request.reject(new Error('wake-timeout')), 5000);
+    pending.set(id, request);
+    try {
+      socket.send(JSON.stringify({ id, method, params }));
+      return await request.promise;
+    } finally {
+      clearTimeout(timeout);
+      pending.delete(id);
+    }
+  }
+  async function attach() {
+    if (socket?.readyState !== WebSocket.OPEN) {
+      const client = new WebSocket(url, { handshakeTimeout: 3000, maxPayload: 4 * 1024 * 1024 });
+      socket = client;
+      client.on('error', () => client.terminate());
+      client.on('close', () => {
+        if (client === socket)
+          for (const task of pending.values()) task.reject(new Error('wake-closed'));
+      });
+      client.on('message', (data) => {
+        try {
+          const reply = JSON.parse(data.toString('utf8'));
+          if (client !== socket || reply.method) return;
+          const task = pending.get(reply.id);
+          if (reply.error) task?.reject(new Error('wake-refused'));
+          else task?.resolve(reply.result);
+        } catch {
+          client.terminate();
+        }
+      });
+      await once(client, 'open');
+      await rpc('initialize', {
+        clientInfo: { name: 'sniptale_editor', title: 'Sniptale Editor', version: '1' },
+      });
+      client.send(JSON.stringify({ method: 'initialized' }));
+    }
+    const { thread } = await rpc('thread/read', { threadId, includeTurns: false });
+    if (thread?.id !== threadId) throw new Error('wrong-thread');
+    if (thread.status?.type === 'active') return 'busy';
+    if (thread.status?.type !== 'idle') throw new Error('thread-not-loaded');
+    return 'idle';
+  }
+  return {
+    attach,
+    async wake() {
+      const result = await rpc('turn/start', {
+        threadId,
+        input: [{ type: 'text', text: prompt, text_elements: [] }],
+      });
+      return result?.turn?.id ? 'accepted' : 'unknown';
+    },
+    detach() {
+      socket?.terminate();
+    },
+  };
+}
+
+function opencode(env) {
+  const session = env.SNIPTALE_OPENCODE_SESSION;
+  const directory = env.SNIPTALE_OPENCODE_DIRECTORY;
+  if (!/^ses_[a-zA-Z0-9_-]{1,128}$/.test(session) || !directory) throw new Error('missing-session');
+  const origin = 'http://' + endpoint(env.SNIPTALE_OPENCODE_PORT);
+  const controller = new AbortController();
+  const headers = { 'content-type': 'application/json' };
+  if (env.OPENCODE_SERVER_PASSWORD) {
+    const auth = (env.OPENCODE_SERVER_USERNAME || 'opencode') + ':' + env.OPENCODE_SERVER_PASSWORD;
+    headers.authorization = 'Basic ' + Buffer.from(auth).toString('base64');
+  }
+  async function api(path, body) {
+    const response = await fetch(origin + path + '?directory=' + encodeURIComponent(directory), {
+      method: body ? 'POST' : 'GET',
+      headers,
+      body: JSON.stringify(body),
+      redirect: 'error',
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
+    });
+    if (response.status === 401 || response.status === 403) throw new Error('wake-refused');
+    if (!response.ok) throw new Error('wake-failed');
+    return response;
+  }
+  return {
+    async attach() {
+      const info = await (await api('/session/' + session)).json();
+      if (info?.id !== session || info.directory !== directory || info.time?.archived)
+        throw new Error('wrong-session');
+      const status = await (await api('/session/status')).json();
+      return !Object.hasOwn(status, session) || status[session]?.type === 'idle' ? 'idle' : 'busy';
+    },
+    async wake() {
+      const response = await api('/session/' + session + '/prompt_async', {
+        parts: [{ type: 'text', text: prompt }],
+      });
+      await response.body?.cancel();
+      return 'accepted';
+    },
+    detach() {
+      controller.abort();
+    },
+  };
+}
+
+/** AgentWakeAdapter destinations are launch-time configuration, never tool arguments. */
+export function wakeAdapter(client, env, channel) {
+  if (client === 'codex' && env.SNIPTALE_CODEX_PORT) return codex(env);
+  if (client === 'opencode' && env.SNIPTALE_OPENCODE_PORT) return opencode(env);
+  if (client === 'claude' && channel)
+    return {
+      attach: async () => 'idle',
+      async wake() {
+        await channel(prompt);
+        return 'accepted';
+      },
+      detach() {},
+    };
+}
+
+/** At most one signal per saved head. An uncertain delivery needs reconciliation or manual retry. */
+export function deliveryLoop(adapter, read) {
+  let stopped = false;
+  let running = false;
+  let timer;
+  let sent;
+  let failures = 0;
+  let mode = 'automatic';
+  let retry = 0;
+  async function tick() {
+    if (stopped || running) return;
+    running = true;
+    try {
+      const head = await read(mode);
+      if (stopped) return;
+      if (retry !== head.retry) {
+        sent = undefined;
+        failures = 0;
+        retry = head.retry;
+      }
+      if (!adapter || failures >= 5) return;
+      const status = await adapter.attach();
+      if (stopped) return;
+      if (mode !== 'unknown' || head.signal !== sent) mode = 'automatic';
+      if (status !== 'idle' || !head.signal || head.signal === sent) {
+        failures = 0;
+        return;
+      }
+      const current = await read(mode);
+      if (stopped || current.signal !== head.signal || current.retry !== head.retry) return;
+      sent = current.signal;
+      mode = 'unknown';
+      const result = await adapter.wake(sent);
+      if (result === 'accepted') mode = 'automatic';
+      if (result === 'busy') {
+        sent = undefined;
+        mode = 'automatic';
+      }
+      failures = 0;
+    } catch (error) {
+      if (error.message === 'review-closed' || error.message === 'closed') return stop();
+      if (error.message === 'wake-refused') {
+        mode = 'denied';
+        failures = 5;
+      } else if (mode !== 'unknown') {
+        mode = 'offline';
+        failures++;
+      }
+    } finally {
+      running = false;
+    }
+  }
+  async function run() {
+    await tick();
+    if (!stopped) {
+      timer = setTimeout(run, adapter ? Math.min(15000, 1000 * 2 ** failures) : 20000);
+      timer.unref();
+    }
+  }
+  function stop() {
+    if (stopped) return;
+    stopped = true;
+    clearTimeout(timer);
+    adapter?.detach();
+  }
+  if (!adapter) mode = 'wait';
+  return { run, tick, stop };
+}
+
+/** The stdio owner lives as long as the receiving client, even between model turns. */
+export function bindReviewClient(call, env, channel) {
+  let binding;
+  function close() {
+    binding?.loop.stop();
+    binding = undefined;
+  }
+  async function invoke(request) {
+    if (request.type === 'review.detach' && request.connectionId === binding?.id) close();
+    if (request.type !== 'review.attach') return call(request);
+    if (binding?.requestId === request.requestId) return call(request);
+    const adapter = wakeAdapter(request.client, env, channel);
+    let status;
+    try {
+      if (adapter) await adapter.attach();
+      status = await call(request);
+    } catch (error) {
+      adapter?.detach();
+      if (!status && adapter && !error.message.startsWith('review-') && error.message !== 'stale')
+        throw new Error('wake-unavailable', { cause: error });
+      throw error;
+    }
+    close();
+    const id = status.connectionId;
+    const read = (delivery) => call.heartbeat(id, delivery);
+    const loop = deliveryLoop(adapter, read);
+    binding = { id, requestId: request.requestId, loop };
+    void loop.run();
+    return read(adapter ? 'automatic' : 'wait');
+  }
+  return { invoke, close };
+}

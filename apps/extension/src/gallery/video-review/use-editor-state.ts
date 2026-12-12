@@ -778,7 +778,9 @@ function useReviewEditorBase(resource: LoadedReview) {
     [advanced, resource.telemetry, source]
   );
   const [selection, publishSelection] = useState<ReviewAnchor>(
-    composer.annotation?.anchor ?? { kind: 'point', time: 0 }
+    composer.annotation?.anchor.kind === 'point' || composer.annotation?.anchor.kind === 'range'
+      ? composer.annotation.anchor
+      : { kind: 'point', time: 0 }
   );
   const selectionRef = useRef(selection);
   const setSelection = useCallback((next: SetStateAction<ReviewAnchor>) => {
@@ -1329,7 +1331,10 @@ function assembleReviewEditorState(
       const resolvedIntent = options?.intent ?? consumedPointer;
       const current = composer.getCurrent().annotation;
       if (current && current.id === annotation.id) {
-        if (options?.seek) {
+        if (
+          options?.seek &&
+          (annotation.anchor.kind === 'range' || annotation.anchor.kind === 'point')
+        ) {
           const target =
             annotation.anchor.kind === 'point' ? annotation.anchor.time : annotation.anchor.start;
           core.seek(target, false);
@@ -1353,7 +1358,10 @@ function assembleReviewEditorState(
         core.commands.admit(context, (accepted) => {
           comments.select(annotation, accepted);
           setActiveSelection({ kind: 'annotation', id: annotation.id }, accepted, resolvedIntent);
-          if (options?.seek) {
+          if (
+            options?.seek &&
+            (annotation.anchor.kind === 'range' || annotation.anchor.kind === 'point')
+          ) {
             const target =
               annotation.anchor.kind === 'point' ? annotation.anchor.time : annotation.anchor.start;
             core.seek(target, false);
@@ -1535,7 +1543,9 @@ export function reviewAnnotationDisplayRegion(
   return annotation &&
     (annotation.anchor.kind === 'point'
       ? Math.abs(annotation.anchor.time - time) < 0.05
-      : time >= annotation.anchor.start && time <= annotation.anchor.end)
+      : annotation.anchor.kind === 'range' &&
+        time >= annotation.anchor.start &&
+        time <= annotation.anchor.end)
     ? annotation.region
     : undefined;
 }

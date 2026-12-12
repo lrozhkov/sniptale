@@ -97,6 +97,8 @@ import {
   replayReviewHistory,
   reviewDocumentBaseline,
 } from '../../features/video/review/document';
+import { reconcileReviewJobs, type ReviewLedger } from '../../features/video/review/jobs';
+import { reviewLedgerSchema } from '../../features/video/review/ledger';
 import { getAdmittedReviewOperation } from '../../features/video/review/validation';
 
 type PendingDeltaLogEntry =
@@ -323,6 +325,7 @@ class VideoReviewSession {
       saveDraft: this.saveDraft.bind(this),
       commit: this.commit.bind(this),
       applyCommand: this.applyCommand.bind(this),
+      changeReview: this.changeReview.bind(this),
       applyAnnotationEffect: this.applyAnnotationEffect.bind(this),
       ownsAnnotationResource: this.annotationResources.has,
       readAnnotationResource: this.readAnnotationResource.bind(this),
@@ -1153,6 +1156,44 @@ class VideoReviewSession {
   }
 
   /** Check the mounted editor again after all earlier changes and before local admission. */
+  /** The note operation and its ledger share one buffer version and one publication. */
+  private async changeReview(
+    update: (
+      ledger: ReviewLedger,
+      document: ReviewSessionState['document']
+    ) => ReviewOperation | undefined
+  ) {
+    await this.enqueueLocal(async () => {
+      if (this.state.error && this.state.error !== 'storage') throw new Error('save-required');
+      const { document, snapshot } = this.state;
+      const ledger = structuredClone(
+        snapshot.workspace.advanced.ui.review ?? { clock: 0, jobs: [] }
+      );
+      reconcileReviewJobs(ledger, document, document, snapshot.workspace.source.duration);
+      const operation = update(ledger, document);
+      if (operation) {
+        return this.acceptLocalChange(
+          { kind: 'commit', operation, consumeDraft: false },
+          false,
+          true,
+          false,
+          ledger
+        );
+      }
+      const { workspace } = snapshot;
+      const ui = { ...workspace.advanced.ui, review: reviewLedgerSchema.parse(ledger) };
+      const next = {
+        ...snapshot,
+        workspace: { ...workspace, advanced: { ...workspace.advanced, ui } },
+      };
+      this.bufferVersion++;
+      this.state = { ...this.state, snapshot: next, dirty: true };
+      this.pendingDeltaLog.push({ version: this.bufferVersion, kind: 'ui', ui });
+      return next;
+    });
+    return this.enqueue(() => this.saveBufferExplicitly());
+  }
+
   private applyCommand(
     basis: ReviewSessionState['document'],
     available: () => boolean,
@@ -1179,10 +1220,11 @@ class VideoReviewSession {
     local: LocalReviewChange,
     schedulePublication: boolean,
     requireUndo = false,
-    dryRun = false
+    dryRun = false,
+    review?: ReviewLedger
   ) {
     const previous = this.state.snapshot;
-    const next = applyLocalReviewChange(previous, local);
+    let next = applyLocalReviewChange(previous, local);
     if (next === previous) return next;
     if (
       requireUndo &&
@@ -1191,8 +1233,28 @@ class VideoReviewSession {
     )
       throw new Error('history-limit');
     if (dryRun) return previous;
+    const existing = previous.workspace.advanced.ui.review;
+    let changed = false;
+    if (review || (existing && local.kind !== 'draft' && local.kind !== 'advanced')) {
+      const ledger = review ?? structuredClone(existing!);
+      const document =
+        getAdmittedVideoWorkspaceDocument(next.workspace) ?? projectReviewWorkspace(next);
+      reconcileReviewJobs(ledger, this.state.document, document, next.workspace.source.duration);
+      changed = !sameReviewWorkspaceValue(ledger, existing);
+      if (changed) {
+        const { workspace } = next;
+        const ui = { ...workspace.advanced.ui, review: reviewLedgerSchema.parse(ledger) };
+        next = { ...next, workspace: { ...workspace, advanced: { ...workspace.advanced, ui } } };
+      }
+    }
     const snapshot = this.acceptLocalSnapshot(next, schedulePublication);
     this.recordLocalChange(this.bufferVersion, previous, snapshot, local);
+    if (changed)
+      this.pendingDeltaLog.push({
+        version: this.bufferVersion,
+        kind: 'ui',
+        ui: snapshot.workspace.advanced.ui,
+      });
     if (this.annotationResources.hasPending())
       await this.annotationResources.reconcile(this.retainedBufferReferences(), false);
     return snapshot;
@@ -1620,13 +1682,14 @@ class VideoReviewSession {
     const advanced = loadQuickEditAdvancedState(raw);
     if (!advanced) throw new VideoWorkspaceError('invalid');
     const current = this.state.snapshot.workspace.advanced.ui;
-    const { lockedTracks: _capturedLocks, ...ui } = advanced.ui;
+    const { lockedTracks: _capturedLocks, review: _capturedReview, ...ui } = advanced.ui;
     const firstEntry =
       current.mode === 'basic' && ui.mode === 'advanced' && !current.advancedTracksInitialized;
     return {
       ...advanced,
       ui: {
         ...ui,
+        ...(current.review ? { review: current.review } : {}),
         ...(current.lockedTracks ? { lockedTracks: current.lockedTracks } : {}),
         tracks: firstEntry ? advanced.ui.tracks : current.tracks,
       },

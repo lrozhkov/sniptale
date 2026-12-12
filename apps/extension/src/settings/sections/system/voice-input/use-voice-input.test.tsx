@@ -67,7 +67,7 @@ vi.mock('../../../runtime/store/useSettingsStore', () => ({
 import type { VoiceInputSettingsController } from './controller-contract';
 vi.mock('./use-voice-model-selection', () => ({ useVoiceModelSelection: () => ({}) }));
 
-import { useVoiceInputSettings } from './use-voice-input';
+import { useEditorVoiceSettings, useVoiceInputSettings } from './use-voice-input';
 import type { VoiceInputClient } from '../../../../workflows/voice-input';
 
 let container: HTMLDivElement;
@@ -454,4 +454,24 @@ it('clears foreign processing on Off and ignores delayed busy snapshots before r
   await renderHook();
   await act(async () => current?.actions.start());
   expect(client.start).toHaveBeenCalledOnce();
+});
+
+it('keeps standalone dictation off until the model backend is saved and allows a retry', async () => {
+  let editor!: ReturnType<typeof useEditorVoiceSettings>;
+  function Editor() {
+    editor = useEditorVoiceSettings();
+    return null;
+  }
+  act(() => root.render(<Editor />));
+  expect(editor.preferences.enabled).toBe(false);
+  mocks.updateSettings.mockRejectedValueOnce(new Error('storage')).mockResolvedValueOnce(undefined);
+  await act(async () => editor.preferences.setBackend('model'));
+  expect(editor.error).toBe('runtime');
+  expect(editor.preferences.enabled).toBe(false);
+  await act(async () => editor.preferences.setBackend('model'));
+  expect(mocks.updateSettings).toHaveBeenLastCalledWith({
+    voiceInput: { backend: 'model', enabled: true },
+  });
+  expect(editor.error).toBeNull();
+  expect(mocks.loadAvailability).not.toHaveBeenCalled();
 });

@@ -90,10 +90,12 @@ export function ReviewComposer(props: {
       data-ui="gallery.videoReview.commentComposer"
       className="sniptale-parameter-stack"
     >
-      <ReviewInterval
-        start={anchor.kind === 'point' ? anchor.time : anchor.start}
-        end={anchor.kind === 'point' ? anchor.time : anchor.end}
-      />
+      {(anchor.kind === 'point' || anchor.kind === 'range') && (
+        <ReviewInterval
+          start={anchor.kind === 'point' ? anchor.time : anchor.start}
+          end={anchor.kind === 'point' ? anchor.time : anchor.end}
+        />
+      )}
       <div className="grid min-w-0 gap-2">
         <TextareaField
           ref={textarea}

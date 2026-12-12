@@ -204,6 +204,7 @@ export function reviewSelectionInterval(
 }
 
 export type ReviewSelectionSeekIntent =
+  | { kind: 'preserve' }
   | { kind: 'default' }
   | { kind: 'inspector-list' }
   | { kind: 'timeline-pointer'; displayTime: number };
@@ -225,6 +226,7 @@ export function reviewSelectionSeekTarget(
   context: SelectionNavigation,
   intent: ReviewSelectionSeekIntent = { kind: 'default' }
 ): ReviewSelectionSeekTarget | null {
+  if (intent.kind === 'preserve') return null;
   const heldAudio = reviewHeldAudioSelectionPlacement(selection, context.advanced);
   if (
     heldAudio ||
@@ -413,7 +415,9 @@ function selectionIntervals(
     }
     case 'annotation': {
       const anchor = document.annotations.find((item) => item.id === selection.id)?.anchor;
-      return anchor?.kind === 'point' ? point(anchor.time) : ranges(anchor);
+      return anchor?.kind === 'point'
+        ? point(anchor.time)
+        : ranges(anchor?.kind === 'range' ? anchor : undefined);
     }
     case 'canvas-comment': {
       const item = document.canvasComments.find((item) => item.id === selection.id);
@@ -910,7 +914,9 @@ export function reviewSelectionSourceTime(
     }
     case 'annotation': {
       const anchor = document.annotations.find((item) => item.id === selection.id)?.anchor;
-      return anchor?.kind === 'point' ? anchor.time : midpoint(anchor);
+      return anchor?.kind === 'point'
+        ? anchor.time
+        : midpoint(anchor?.kind === 'range' ? anchor : undefined);
     }
     case 'canvas-comment': {
       const comment = document.canvasComments.find((item) => item.id === selection.id);

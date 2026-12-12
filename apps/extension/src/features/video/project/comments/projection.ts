@@ -36,6 +36,7 @@ export function projectVideoProjectCommentAnchor(
   anchor: ReviewAnnotation['anchor'],
   includeHidden = true
 ): { clipId: string | null; start: number; end: number }[] {
+  if (anchor.kind === 'project' || anchor.kind === 'element') return [];
   const start = anchor.kind === 'point' ? anchor.time : anchor.start;
   const end = anchor.kind === 'point' ? anchor.time : anchor.end;
   if (document.binding.kind === 'project') return [{ clipId: null, start, end }];

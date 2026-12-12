@@ -251,6 +251,11 @@ export default defineConfig(({ mode }) => ({
                 return [
                   {
                     tag: 'script',
+                    attrs: { type: 'module', src: '../offscreen/voice-input/standalone.ts' },
+                    injectTo: 'head' as const,
+                  },
+                  {
+                    tag: 'script',
                     attrs: { type: 'module', src: '../background/ai/standalone.ts' },
                     injectTo: 'head' as const,
                   },

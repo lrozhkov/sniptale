@@ -106,12 +106,14 @@ export function applyLocalReviewChange(
   let { workspace, draft } = snapshot;
   if (change.kind === 'reset') {
     const { baseline: _baseline, ...withoutBaseline } = withoutVideoWorkspaceTyping(workspace);
+    const { review, ...preferences } = workspace.advanced.ui;
+    const ui = review ? { ...preferences, review: { clock: review.clock, jobs: [] } } : preferences;
     workspace = {
       ...withoutBaseline,
       formatVersion: workspace.project ? 3 : 1,
       history: [],
       cursor: 0,
-      advanced: { ...createQuickEditAdvancedState(), ui: workspace.advanced.ui },
+      advanced: { ...createQuickEditAdvancedState(), ui },
     };
     draft = null;
   } else if (change.kind === 'typing') {

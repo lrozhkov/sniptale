@@ -267,12 +267,17 @@ function VoiceInputStatusGrid({ controller }: { controller: VoiceInputSettingsCo
   );
 }
 
-function VoiceInputPreferencesPanel({
+export function VoiceInputPreferencesPanel({
   active,
   controller,
 }: {
   active: boolean;
-  controller: VoiceInputSettingsController;
+  controller: Pick<VoiceInputSettingsController, 'preferences'> & {
+    status: Pick<
+      VoiceInputSettingsController['status'],
+      'microphonesLoading' | 'microphones' | 'checking' | 'installing'
+    >;
+  };
 }) {
   return (
     <div className={`${settingsCompactWorkbenchClassName} space-y-1`}>
@@ -306,7 +311,7 @@ function VoiceInputPreferencesPanel({
           ]}
         />
       </SettingsControlRow>
-      {controller.preferences.backend === 'browser' ? (
+      {controller.preferences.backend === 'browser' || import.meta.env.MODE === 'standalone' ? (
         <SettingsControlRow label={translate('settings.voiceInput.languageLabel')}>
           <ProductSelect
             aria-label={translate('settings.voiceInput.languageLabel')}

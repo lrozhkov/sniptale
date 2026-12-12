@@ -12,10 +12,8 @@ import { useVoiceInputSessionState } from './use-voice-input-session';
 import { useVoiceInputOwnerLifecycle } from './use-voice-input-owner-lifecycle';
 import { useVoiceInputStartAction } from './use-voice-input-start-action';
 
-export function useVoiceInputSettings(
-  createClient: () => VoiceInputClient = createVoiceInputClient
-): VoiceInputSettingsController {
-  const { settings, updateSettings, reconcileVoiceInputPreferences } = useSettingsStore();
+function useVoicePreferences() {
+  const { settings, updateSettings } = useSettingsStore();
   const preferences = useMemo(
     () =>
       resolveVoiceInputPreferences(
@@ -27,10 +25,48 @@ export function useVoiceInputSettings(
       ),
     [settings.voiceInput]
   );
-  const client = useMemo(createClient, [createClient]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<VoiceInputSettingsError>(null);
-  const onRuntimeFailure = useCallback(() => setError('runtime'), []);
+  const updatePreference = useCallback(
+    async (patch: Partial<VoiceInputPreferences>) => {
+      setSaving(true);
+      setError(null);
+      try {
+        await updateSettings({ voiceInput: patch });
+      } catch {
+        setError('runtime');
+      } finally {
+        setSaving(false);
+      }
+    },
+    [updateSettings]
+  );
+
+  const models = useVoiceModelSelection({ preferences, updatePreference });
+  return { models, preferences, updatePreference, saving, error, setError };
+}
+export function useEditorVoiceSettings() {
+  const { models, preferences, updatePreference, saving, error } = useVoicePreferences();
+  const enabled = preferences.enabled && preferences.backend === 'model';
+  return {
+    models,
+    error,
+    preferences: createVoicePreferenceActions({
+      preferences: { ...preferences, enabled, backend: 'model' },
+      saving,
+      updatePreference,
+      cancel: () => {},
+      invalidateCapability: () => {},
+    }),
+  };
+}
+export function useVoiceInputSettings(
+  createClient: () => VoiceInputClient = createVoiceInputClient
+): VoiceInputSettingsController {
+  const { reconcileVoiceInputPreferences } = useSettingsStore();
+  const { models, preferences, updatePreference, saving, error, setError } = useVoicePreferences();
+  const client = useMemo(createClient, [createClient]);
+  const onRuntimeFailure = useCallback(() => setError('runtime'), [setError]);
   const voiceSession = useVoiceInputSessionState({
     initialLanguage: preferences.language,
     initialMode: preferences.mode,
@@ -95,22 +131,6 @@ export function useVoiceInputSettings(
     stopSession(client);
   }, [authority, client, stopSession]);
 
-  const updatePreference = useCallback(
-    async (patch: Partial<VoiceInputPreferences>) => {
-      setSaving(true);
-      setError(null);
-      try {
-        await updateSettings({ voiceInput: patch });
-      } catch {
-        setError('runtime');
-      } finally {
-        setSaving(false);
-      }
-    },
-    [updateSettings]
-  );
-
-  const models = useVoiceModelSelection({ preferences, updatePreference });
   const cancel = useCallback(() => {
     authority.startGenerationRef.current += 1;
     authority.startPendingRef.current = false;

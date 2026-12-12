@@ -164,6 +164,8 @@ it('retains cut-hidden notes and passive legacy flags without adding a render ow
   expect(entry.annotations).toEqual(args.annotations);
   expect(entry.canvasComments).toEqual(args.canvasComments);
   for (const note of entry.annotations) {
+    if (note.anchor.kind !== 'point' && note.anchor.kind !== 'range')
+      throw new Error('Temporal fixture required');
     const original = mapReviewAnchor(note.anchor, buildReviewTimeMap(8, args.edits));
     expect(
       projectVideoProjectCommentAnchor(native, entry, note.anchor).map(({ start, end }) => ({
@@ -293,4 +295,14 @@ it('converts native-duration text slices and excludes hidden text without retain
     expect(plan.textDocumentIds.fragments.get(original.id)).toBe(entry.id);
   }
   expect(entry.resultEndLimits).toEqual([{ fragmentId: 'excluded', end: 0 }]);
+});
+
+it('retains untimed and missing element notes across conversion without inventing time zero', () => {
+  const args = fixture();
+  args.annotations.push(
+    { id: 'general', text: 'General', anchor: { kind: 'project' } },
+    { id: 'missing', text: 'Missing', anchor: { kind: 'element', type: 'title', id: 'gone' } }
+  );
+  const native = parseHydratableVideoProject(project(args, planReviewProjectDocuments(args)))!;
+  expect(native.commentDocuments?.[0]?.annotations).toEqual(args.annotations);
 });

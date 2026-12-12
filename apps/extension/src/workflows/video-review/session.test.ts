@@ -16,6 +16,7 @@ import { createQuickEditAdvancedState } from '../../features/video/review/advanc
 import type { ReviewAnnotationEffectSnapshot } from '../../features/video/review/annotation-effects/types';
 import { readReviewAnnotationEffectDocument } from '../../features/video/review/annotation-effects/validation';
 import { reviewAdvancedContentBaseline } from '../../features/video/review/document';
+import { advanceReviewJob, reviewDraft } from '../../features/video/review/jobs';
 import { createVideoReviewSession } from './session';
 import type { ReviewOperation } from '../../features/video/review/types';
 import { saveReviewSpeechTranscript } from './speech-publication';
@@ -1072,4 +1073,118 @@ it('acknowledges compacted Format 6 delta at cap with retained effects without r
   } finally {
     await session.dispose();
   }
+});
+
+function reviewWriter() {
+  let stored = initial();
+  let lose = false;
+  const session = createVideoReviewSession(stored, {
+    saveVideoWorkspaceDraft: vi.fn(),
+    saveVideoWorkspaceAdvanced: vi.fn(),
+    commitVideoWorkspace: vi.fn(),
+    moveVideoWorkspaceHistory: vi.fn(),
+    readVideoWorkspace: async () => structuredClone(stored),
+    saveVideoWorkspaceSnapshot: async (args) => {
+      const workspace = parseVideoWorkspace(args.workspace);
+      if (!workspace) throw new Error('invalid');
+      stored = {
+        workspace: { ...workspace, revision: stored.workspace.revision + 1 },
+        draft: null,
+      };
+      if (lose) {
+        lose = false;
+        throw new Error('storage');
+      }
+      return stored;
+    },
+  });
+  const submit = (id: string) =>
+    session.changeReview((ledger) => {
+      const entry = reviewDraft(ledger, id);
+      advanceReviewJob(ledger, id, entry.revision, { kind: 'submit' });
+      return {
+        id: crypto.randomUUID(),
+        at: 1,
+        target: 'annotation',
+        before: null,
+        after: { ...annotation, id },
+      };
+    });
+  return {
+    session,
+    submit,
+    ledger: () => stored.workspace.advanced.ui.review!,
+    lose: () => {
+      lose = true;
+    },
+  };
+}
+it('orders review writers and refuses stale claims', async () => {
+  const { session, submit, ledger } = reviewWriter();
+  await Promise.all([submit('a'), submit('b'), submit('c')]);
+  expect(ledger().jobs.map((entry) => entry.id)).toEqual(['a', 'b', 'c']);
+  const rev = ledger().jobs[0]!.revision;
+  const change = (kind: 'withdraw' | 'claim') =>
+    session.changeReview((value) => {
+      advanceReviewJob(value, 'a', rev, { kind });
+      return undefined;
+    });
+  const results = await Promise.allSettled([change('withdraw'), change('claim')]);
+  expect(results.map((entry) => entry.status)).toEqual(['fulfilled', 'rejected']);
+  expect(ledger().jobs[0]?.state).toBe('draft');
+  expect(session.getSnapshot().snapshot.workspace.cursor).toBe(3);
+  await session.saveAdvanced(initial().workspace.advanced);
+  expect(session.getSnapshot().snapshot.workspace.advanced.ui.review).toEqual(ledger());
+  await session.history('undo');
+  await session.history('redo');
+  expect(session.getSnapshot().snapshot.workspace.advanced.ui.review?.jobs.at(-1)).toMatchObject({
+    id: 'c',
+    state: 'draft',
+  });
+  await session.dispose();
+});
+it('rejects delayed review writes after replacement', async () => {
+  const { session, submit, ledger } = reviewWriter();
+  await submit('a');
+  const rev = ledger().jobs[0]!.revision;
+  const delayed = (value: typeof session) =>
+    value.changeReview((next) => {
+      advanceReviewJob(next, 'a', rev, { kind: 'claim' });
+      return undefined;
+    });
+  await session.history('undo');
+  await submit('a');
+  await expect(delayed(session)).rejects.toThrow('stale-review');
+  await session.dispose();
+  const replacement = reviewWriter();
+  await replacement.submit('a');
+  await expect(delayed(session)).rejects.toThrow('closed');
+  expect(replacement.ledger().jobs[0]?.state).toBe('queued');
+  await replacement.session.dispose();
+});
+it('reconciles review receipt on retry', async () => {
+  const { session, submit, ledger, lose } = reviewWriter();
+  await submit('a');
+  const rev = ledger().jobs[0]!.revision;
+  const id = crypto.randomUUID();
+  const apply = () =>
+    session.changeReview((value) => {
+      const entry = advanceReviewJob(value, 'a', rev, { kind: 'claim' });
+      advanceReviewJob(value, 'a', entry.revision, { kind: 'applied', requestId: id });
+      return {
+        id,
+        at: 2,
+        target: 'annotation',
+        before: null,
+        after: { ...annotation, id: 'other' },
+      };
+    });
+  lose();
+  await apply().catch(() => undefined);
+  await expect(apply()).rejects.toThrow();
+  expect(ledger().jobs[0]?.applied).toEqual([id]);
+  expect(
+    session.getSnapshot().snapshot.workspace.history.filter((item) => item.id === id)
+  ).toHaveLength(1);
+  await session.dispose();
 });

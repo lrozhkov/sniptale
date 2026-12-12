@@ -9,6 +9,10 @@ it('publishes unique strict object tools and versioned writes', () => {
     expect(tool.outputSchema).toMatchObject({ type: 'object' });
     if (
       ![
+        'review.list',
+        'review.read',
+        'review.next',
+        'review.detach',
         'project.list',
         'project.inspect',
         'frames.render',
@@ -24,4 +28,24 @@ it('refuses arbitrary snapshots and unrecognized operations', () => {
     'invalid-request'
   );
   expect(() => parseEditingRequest({ type: 'eval' })).toThrow('invalid-request');
+});
+
+it('keeps transport configuration out of review contracts', () => {
+  const connectionId = crypto.randomUUID();
+  expect(() => parseEditingRequest({ type: 'review.next', connectionId, waitMs: 30001 })).toThrow(
+    'invalid-request'
+  );
+  expect(() =>
+    parseEditingRequest({
+      type: 'review.attach',
+      requestId: crypto.randomUUID(),
+      version: crypto.randomUUID(),
+      client: 'codex',
+      url: 'http://example.test/',
+    })
+  ).toThrow('invalid-request');
+  expect(parseEditingRequest({ type: 'review.next', connectionId })).toEqual({
+    type: 'review.next',
+    connectionId,
+  });
 });

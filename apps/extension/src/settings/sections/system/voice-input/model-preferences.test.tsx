@@ -265,3 +265,39 @@ it('blocks model reads while correction instructions own Save or Reset', () => {
   expect(refresh?.disabled).toBe(true);
   expect(container.querySelector('textarea')?.disabled).toBe(true);
 });
+
+it('offers only off and configured model recognition in the standalone package', () => {
+  vi.stubEnv('MODE', 'standalone');
+  try {
+    const controller = createController();
+    controller.preferences.backend = 'model';
+    act(() => root.render(<VoiceModelPreferences controller={controller} disabled={false} />));
+    expect(container.textContent).not.toContain('settings.voiceInput.backendBrowser');
+    expect(container.textContent).toContain('settings.voiceInput.backendOff');
+    expect(
+      container.querySelector('[data-ui="settings.voice.transcription-model"]')
+    ).not.toBeNull();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it('keeps populated selectors interactive during the refresh triggered by opening them', () => {
+  const controller = createController();
+  controller.preferences.backend = 'model';
+  controller.preferences.correction.enabled = true;
+  controller.models.loading = true;
+  const catalog = {
+    ...empty,
+    models: [{ id: 'id', providerId: 'p', modelCode: 'm', displayName: 'Demo' }],
+  };
+  controller.models.transcription = catalog;
+  controller.models.correction = catalog;
+  act(() => root.render(<VoiceModelPreferences controller={controller} disabled={false} />));
+  for (const kind of ['transcription', 'correction']) {
+    expect(
+      container.querySelector<HTMLButtonElement>(`[data-ui="settings.voice.${kind}-model"] button`)
+        ?.disabled
+    ).toBe(false);
+  }
+});
