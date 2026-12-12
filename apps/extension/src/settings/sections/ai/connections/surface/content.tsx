@@ -52,21 +52,24 @@ export function AIProvidersSectionContent(props: {
   onViewChange?: (view: string) => void;
 }) {
   const { state } = props;
-  const activeView = resolveView(props.view);
+  const activeView =
+    import.meta.env.MODE === 'standalone' ? 'integrations' : resolveView(props.view);
   const showOnlyLoadError =
     Boolean(state.loadError) && state.providers.length === 0 && state.models.length === 0;
 
   return (
     <div className={settingsSectionClassName}>
-      <SettingsSubpageTabs
-        activeId={activeView}
-        ariaLabel={translate('settings.aiProviders.tabsLabel')}
-        items={[
-          { id: 'integrations', label: translate('settings.aiProviders.integrationsTab') },
-          { id: 'chrome-ai', label: translate('settings.aiProviders.chromeAiTab') },
-        ]}
-        onChange={props.onViewChange}
-      />
+      {import.meta.env.MODE !== 'standalone' && (
+        <SettingsSubpageTabs
+          activeId={activeView}
+          ariaLabel={translate('settings.aiProviders.tabsLabel')}
+          items={[
+            { id: 'integrations', label: translate('settings.aiProviders.integrationsTab') },
+            { id: 'chrome-ai', label: translate('settings.aiProviders.chromeAiTab') },
+          ]}
+          onChange={props.onViewChange}
+        />
+      )}
       {activeView === 'integrations' ? (
         <div className="space-y-5">
           <div className={settingsPanelClassName}>

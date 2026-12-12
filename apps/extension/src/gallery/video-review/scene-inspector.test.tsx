@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { canNavigateStandalone } from './standalone-navigation';
 import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header';
 import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -241,6 +242,7 @@ it('edits browser title and address independently and bounds Unicode text safely
 });
 
 it('returns focus to crop editing after Escape, Cancel and Apply', async () => {
+  vi.stubEnv('MODE', 'standalone');
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');
   document.body.append(host);
@@ -268,6 +270,7 @@ it('returns focus to crop editing after Escape, Cancel and Apply', async () => {
     for (const action of ['escape', 'cancel', 'apply']) {
       await act(async () => button('gallery.videoReview.sourceCropEdit').click());
       host.querySelector('canvas')!.focus();
+      expect(canNavigateStandalone()).toBe(false);
       await act(async () => {
         if (action === 'escape')
           window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
@@ -276,12 +279,14 @@ it('returns focus to crop editing after Escape, Cancel and Apply', async () => {
             action === 'cancel' ? 'common.actions.cancel' : 'gallery.videoReview.sourceCropApply'
           ).click();
       });
+      expect(canNavigateStandalone()).toBe(true);
       expect(document.activeElement).toBe(button('gallery.videoReview.sourceCropEdit'));
     }
   } finally {
     await act(async () => root.unmount());
     host.remove();
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
   }
 });
 

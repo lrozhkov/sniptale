@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer, request } from 'node:http';
 import { once } from 'node:events';
-import { rm } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 
 // Replays join pending work. Only a retained voice attempt can resume after inspection.
 export function createDispatcher({ execute, active, parse, validate }) {
@@ -11,17 +11,23 @@ export function createDispatcher({ execute, active, parse, validate }) {
     const observed = uncertain;
     const value = await execute(command);
     if (!validate(command, value)) throw new Error('unknown-result');
-    if (command.type === 'project.inspect' && observed === uncertain) uncertain = undefined;
+    if (
+      (command.type === 'project.inspect' || (command.type === 'project.list' && !value.active)) &&
+      observed === uncertain
+    )
+      uncertain = undefined;
     return value;
   }
   return async (raw) => {
     const command = parse(raw);
-    if (!(await active())) throw new Error('closed');
+    const session = await active();
+    if (!session) throw new Error('closed');
     const id = command.requestId;
     if (!id) return invoke(command);
     const digest = createHash('sha256').update(JSON.stringify(command)).digest('hex');
     const prior = responses.get(id);
     if (prior) {
+      if (prior.session !== session) throw new Error('closed');
       if (prior.digest !== digest) throw new Error('request-conflict');
       if (prior.promise) return prior.promise;
     }
@@ -34,11 +40,11 @@ export function createDispatcher({ execute, active, parse, validate }) {
         ambiguousVoice ||
         (command.type === 'voice.attach' && error.message === 'retry-publication')
       )
-        responses.set(id, { digest });
+        responses.set(id, { digest, session });
       if (ambiguousVoice || error.message === 'unknown-result') uncertain = Symbol();
       throw error;
     });
-    responses.set(id, { digest, promise });
+    responses.set(id, { digest, promise, session });
     return promise;
   };
 }
@@ -54,14 +60,25 @@ async function body(stream, limit) {
   return JSON.parse(Buffer.concat(parts).toString('utf8'));
 }
 
-export async function listen(socketPath, dispatch) {
+// Windows names are visible outside the account. Only the private profile holds the capability.
+function pipe(instance) {
+  const name = createHash('sha256').update(instance).digest('hex');
+  return '\\\\.\\pipe\\sniptale-' + name;
+}
+
+export async function listen(socketPath, dispatch, present) {
   const instance = randomUUID();
+  const windows = process.platform === 'win32';
   const server = createServer(async (req, res) => {
     res.setHeader('content-type', 'application/json');
     try {
-      if (req.method === 'GET' && req.url === '/session')
+      if (!windows && req.method === 'GET' && req.url === '/session')
         return res.end(JSON.stringify({ value: instance }));
       if (req.headers['x-sniptale-instance'] !== instance) throw new Error('closed');
+      if (req.method === 'POST' && present && (req.url === '/show' || req.url === '/settings')) {
+        await present(req.url === '/settings');
+        return res.end(JSON.stringify({ value: true }));
+      }
       if (req.method !== 'POST' || req.url !== '/') throw new Error('invalid-request');
       const value = await dispatch(await body(req, 2 ** 20));
       res.end(JSON.stringify({ value }));
@@ -76,15 +93,36 @@ export async function listen(socketPath, dispatch) {
   });
   // Chromium already holds the exclusive profile lock.
   await rm(socketPath, { force: true });
-  server.listen(socketPath);
+  server.listen(windows ? pipe(instance) : socketPath);
   await once(server, 'listening');
+  try {
+    if (windows) await writeFile(socketPath, instance, { flag: 'wx' });
+  } catch (error) {
+    server.close();
+    throw error;
+  }
   return () => new Promise((resolve) => server.close(resolve));
 }
 
 export async function connect(socketPath) {
-  const instance = await send(socketPath, { method: 'GET', path: '/session' });
-  return (command) =>
-    send(socketPath, { method: 'POST', headers: { 'x-sniptale-instance': instance } }, command);
+  const windows = process.platform === 'win32';
+  const instance = windows
+    ? await readFile(socketPath, 'utf8')
+    : await send(socketPath, { method: 'GET', path: '/session' });
+  if (typeof instance !== 'string' || !/^[0-9a-f-]{36}$/.test(instance)) throw new Error('closed');
+  const endpoint = windows ? pipe(instance) : socketPath;
+  const post = (path, command) =>
+    send(
+      endpoint,
+      { method: 'POST', path, headers: { 'x-sniptale-instance': instance } },
+      command
+    ).catch((error) => {
+      if (error.code) throw new Error('closed', { cause: error });
+      throw error;
+    });
+  const call = (command) => post('/', command);
+  call.show = (settings) => post(settings ? '/settings' : '/show');
+  return call;
 }
 
 async function send(socketPath, options, command) {

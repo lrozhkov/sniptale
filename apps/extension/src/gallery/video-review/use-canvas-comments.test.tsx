@@ -225,9 +225,13 @@ async function importedOverlayFixture(failAdmission = false) {
 }
 
 it('preserves overlay text after refusal, flushes for export and restores deletion with Undo', async () => {
+  vi.stubEnv('MODE', 'standalone');
+  const mayLeave = () =>
+    window.dispatchEvent(new Event('sniptale-before-navigation', { cancelable: true }));
   const f = await importedOverlayFixture(true);
   try {
     f.controls().onDraft('imported', 'Typed before export');
+    expect(mayLeave()).toBe(false);
     await f.update({ busy: true, exporterPhase: 'preparing' });
     await act(async () => {
       await expect(f.controls().flushTexts()).rejects.toThrow('Admission unavailable');
@@ -235,6 +239,7 @@ it('preserves overlay text after refusal, flushes for export and restores deleti
     expect(f.current().text).toBe('');
     await act(async () => f.controls().flushTexts());
     expect(f.current().text).toBe('Typed before export');
+    expect(mayLeave()).toBe(true);
     const accepted = f.session.getSnapshot().snapshot.workspace.history.length;
     await act(async () => f.controls().flushTexts());
     expect(f.session.getSnapshot().snapshot.workspace.history).toHaveLength(accepted);
@@ -255,6 +260,7 @@ it('preserves overlay text after refusal, flushes for export and restores deleti
     expect((await f.read()).workspace.cursor).toBe(3);
     expect((await f.read()).workspace.history).toHaveLength(3);
   } finally {
+    vi.unstubAllEnvs();
     await f.close();
   }
 });

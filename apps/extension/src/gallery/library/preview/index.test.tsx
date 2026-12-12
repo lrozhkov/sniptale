@@ -658,3 +658,23 @@ it('closes a focused whitespace-only file stem without saving its extension alon
   expect(document.activeElement).toBe(input);
   expect(onClose).toHaveReturnedWith('');
 });
+
+it('protects unsaved Gallery metadata while a nested review is open', () => {
+  vi.stubEnv('MODE', 'standalone');
+  const item = createMediaItem({ kind: 'recording', mimeType: 'video/webm' });
+  const allowed = () =>
+    window.dispatchEvent(new Event('sniptale-before-navigation', { cancelable: true }));
+  try {
+    render(
+      createProps({ item, initialMode: 'edit', hasChanges: true, filenameDraft: 'renamed.webm' })
+    );
+    expect(container?.querySelector('[data-ui="preview.videoReview"]')).not.toBeNull();
+    expect(allowed()).toBe(false);
+    render(createProps({ item, initialMode: 'edit', hasChanges: false, tagDraft: 'pending' }));
+    expect(allowed()).toBe(false);
+    render(createProps({ item, initialMode: 'edit', hasChanges: false, tagDraft: '' }));
+    expect(allowed()).toBe(true);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

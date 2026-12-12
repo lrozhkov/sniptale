@@ -323,3 +323,45 @@ it('does not dispatch SDK requests after authorization refusal or cancellation',
   ).rejects.toMatchObject({ name: 'AbortError' });
   expect(transport).not.toHaveBeenCalled();
 });
+
+it('grants one relay destination after admission and cancels outstanding requests', async () => {
+  const { createProviderSdkFetch } = await import('./http');
+  const baseUrl = 'https://provider.test/v1';
+  const url = baseUrl + '/models';
+  const origin = 'http://127.0.0.1:41419';
+  vi.stubEnv('MODE', 'standalone');
+  const page: Record<string, unknown> = {};
+  page['top'] = page;
+  vi.stubGlobal('window', page);
+  vi.stubGlobal('location', { origin });
+  try {
+    await expect(createProviderSdkFetch({ baseUrl })(url)).rejects.toThrow('provider-unavailable');
+    page['sniptaleOpenReview'] = true;
+    const controller = new AbortController();
+    fetchMock.mockResolvedValue(new Response());
+    const transport: typeof fetch = async (path) => {
+      const id = String(path).split('/').at(-1)!;
+      expect(path).toBe(origin + '/provider/' + id);
+      const take = page['sniptaleTakeProviderRequest'] as (key: string) => unknown;
+      expect(take(id)).toEqual({ url, baseUrl, limit: 8 });
+      expect(take(id)).toBeUndefined();
+      controller.abort();
+      throw new Error('cancelled');
+    };
+    await expect(
+      createProviderSdkFetch({
+        baseUrl,
+        transport,
+        maxResponseBytes: 8,
+        signal: controller.signal,
+      })(url)
+    ).rejects.toThrow('cancelled');
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringMatching(/\/cancel$/),
+      expect.objectContaining({ method: 'POST' })
+    );
+  } finally {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  }
+});

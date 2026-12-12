@@ -24,6 +24,7 @@ afterEach(async () => {
   host.remove();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 const renderRecording = (isOpen: boolean) => {
@@ -82,6 +83,9 @@ it('stays closed when isOpen is false', () => {
 });
 
 it('shows recording, pause, resume and take review with the same inspector', async () => {
+  vi.stubEnv('MODE', 'standalone');
+  const mayLeave = () =>
+    window.dispatchEvent(new Event('sniptale-before-navigation', { cancelable: true }));
   class Recorder extends EventTarget {
     static isTypeSupported = () => true;
     state = 'inactive';
@@ -156,6 +160,9 @@ it('shows recording, pause, resume and take review with the same inspector', asy
     b.textContent?.includes('recordAudioAgain')
   )!;
   expect(again.disabled).toBe(false);
+  expect(mayLeave()).toBe(false);
+  renderRecording(false);
+  expect(mayLeave()).toBe(true);
   expect(host.querySelector('input[type="number"]')).toBeNull();
 });
 

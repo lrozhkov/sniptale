@@ -1,3 +1,4 @@
+import { useStandaloneNavigationBlock } from '../../video-review/standalone-navigation';
 import { ProductInput } from '@sniptale/ui/product-form-controls';
 import { RemoteProjectActions } from './remote-project-actions';
 import { NativeCacheActions } from './native-cache-actions';
@@ -275,7 +276,9 @@ function PreviewPanelSidebar(
           />
           <PreviewActions key={props.item.id} {...props} />
         </div>
-        {!props.trashMode ? <NativeCacheActions item={props.item} /> : null}
+        {import.meta.env.MODE !== 'standalone' && !props.trashMode ? (
+          <NativeCacheActions item={props.item} />
+        ) : null}
       </div>
     </aside>
   );
@@ -346,6 +349,9 @@ export function PreviewPanel(props: PreviewPanelProps) {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [navigation, onClose, review]);
+
+  // The pending filename and tags belong to Gallery even while VideoReview replaces its preview.
+  useStandaloneNavigationBlock(!!props.hasChanges || !!props.tagDraft.trim());
 
   if (review && !props.trashMode)
     return (
@@ -429,6 +435,13 @@ function usePreviewVideoDuration(
 function PreviewPanelSurface(props: PreviewPanelProps & { onReview(projectId?: string): void }) {
   const { onReview, ...panel } = props;
   const { item, previewUrl, onPresented } = panel;
+  if (
+    import.meta.env.MODE === 'standalone' &&
+    item.type === 'quick-edit-project' &&
+    !item.unavailableReason &&
+    !props.trashMode
+  )
+    panel.onEdit = () => onReview(item.entityId);
   const inspectorCollapsed = !props.trashMode && props.inspectorCollapsed;
   const dialogRef = useRef<HTMLDivElement>(null);
   const [presentation, setPresentation] = useState<{
@@ -528,7 +541,7 @@ function PreviewPanelSurface(props: PreviewPanelProps & { onReview(projectId?: s
             </div>
           ) : (
             <PreviewMedia
-              onEdit={props.onEdit}
+              onEdit={panel.onEdit}
               trashMode={Boolean(props.trashMode)}
               item={item}
               previewUrl={previewUrl}

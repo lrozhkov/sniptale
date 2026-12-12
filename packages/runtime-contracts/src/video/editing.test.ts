@@ -7,7 +7,15 @@ it('publishes unique strict object tools and versioned writes', () => {
   for (const tool of catalog) {
     expect(tool.inputSchema).toMatchObject({ type: 'object', additionalProperties: false });
     expect(tool.outputSchema).toMatchObject({ type: 'object' });
-    if (!['project.inspect', 'frames.render', 'export.status', 'export.cancel'].includes(tool.name))
+    if (
+      ![
+        'project.list',
+        'project.inspect',
+        'frames.render',
+        'export.status',
+        'export.cancel',
+      ].includes(tool.name)
+    )
       expect(tool.inputSchema.required).toEqual(expect.arrayContaining(['requestId', 'version']));
   }
 });

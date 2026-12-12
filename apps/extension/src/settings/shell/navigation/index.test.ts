@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { getSettingsNavGroup, normalizeSettingsTab, SETTINGS_NAV_ITEMS } from '.';
 import { DEFERRED_SETTINGS_SECTION_LOADERS, SETTINGS_NAV_ITEMS_BY_ID } from './registry';
 import { SETTINGS_SECTION_IDS } from '../../../platform/navigation/extension-pages/settings-route/codec';
@@ -52,4 +52,27 @@ describe('settings navigation items', () => {
     expect(getSettingsNavGroup('ai-connections').id).toBe('ai');
     expect(getSettingsNavGroup('access-data').id).toBe('system');
   });
+});
+
+it('includes the common editor groups and excludes extension capabilities in standalone', async () => {
+  vi.resetModules();
+  vi.stubEnv('MODE', 'standalone');
+  try {
+    const catalog = await import('./registry');
+    const ids = catalog.SETTINGS_NAV_ITEMS.map((item) => item.id);
+    expect(ids).toEqual(
+      expect.arrayContaining([
+        'interface-browser',
+        'video-effects',
+        'editor-resources',
+        'ai-connections',
+        'access-data',
+      ])
+    );
+    expect(ids).not.toContain('native-app');
+    expect(ids).not.toContain('quick-actions');
+  } finally {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  }
 });

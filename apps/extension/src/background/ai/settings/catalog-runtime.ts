@@ -30,7 +30,10 @@ async function prepareCatalogCredential(
   if (!definition.available) throw new AIProviderRequestError('provider-unavailable');
   if (definition.catalog === 'none') throw new AIProviderRequestError('catalog-unsupported');
   const origin = `${new URL(provider.baseUrl).origin}/*`;
-  if (!(await chrome.permissions.contains({ origins: [origin] })))
+  if (
+    import.meta.env.MODE !== 'standalone' &&
+    !(await chrome.permissions.contains({ origins: [origin] }))
+  )
     throw new AIProviderRequestError('host-permission-required');
   if (definition.credential === 'none' && !provider.hasStoredApiKey) return '';
   let state: Awaited<ReturnType<typeof readStoredAIProviderSecretStateForProvider>>;

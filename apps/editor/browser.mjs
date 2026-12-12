@@ -1,3 +1,4 @@
+import { providerRelay } from './provider.mjs';
 import { chromium } from 'playwright';
 import { basename, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -61,11 +62,31 @@ function outputSink(directory) {
   };
 }
 
+// A persistent browser may create other tabs. Only this page can own the profile's AI service.
+export function admittedDocument(request, page) {
+  const url = new URL(request.url());
+  if (url.origin !== origin) return false;
+  try {
+    const frame = request.frame();
+    if (frame === page.mainFrame()) return url.pathname === gallery && url.search === '?managed';
+    if (frame.page() !== page) return false;
+    if (url.pathname === '/apps/extension/src/settings/index.html')
+      return frame.parentFrame() === page.mainFrame();
+    return url.pathname === '/apps/extension/src/effect-runtime-sandbox/index.html';
+  } catch {
+    // A popup can start a navigation before its frame is attached.
+    return false;
+  }
+}
+
 async function assets(context, output, page, audio) {
+  const relay = providerRelay(page);
   await context.route('**/*', async (route) => {
     const req = route.request();
     const url = new URL(req.url());
     if (url.origin !== origin) return route.abort();
+    if (req.isNavigationRequest() && !admittedDocument(req, page)) return route.abort();
+    if (url.pathname.startsWith('/provider/')) return relay(route, url.pathname);
     if (
       req.method() === 'POST' &&
       url.pathname.startsWith('/output/') &&
@@ -116,7 +137,7 @@ async function openFile(page, path) {
   }
 }
 
-async function mount(context, { input, projectId, directory, audio }) {
+async function mount(context, { input, projectId, directory, audio, headless }) {
   const page = context.pages()[0] ?? (await context.newPage());
   const output = outputSink(directory);
   context.once('close', () => output.close());
@@ -145,15 +166,34 @@ async function mount(context, { input, projectId, directory, audio }) {
   await page.waitForFunction(() => typeof globalThis.sniptaleOpenReview === 'function');
   const target = input
     ? await openFile(page, input)
-    : await page.evaluate((id) => globalThis.sniptaleOpenReview({ projectId: id }), projectId);
-  const handle = await page.waitForFunction(() => globalThis.sniptaleGalleryCommand);
+    : await page.evaluate(
+        (id) => globalThis.sniptaleOpenReview(id ? { projectId: id } : null),
+        projectId
+      );
+  // A reload starts at the library and never repeats a file import.
+  page.on('load', () => {
+    void page
+      .waitForFunction(() => typeof globalThis.sniptaleOpenReview === 'function')
+      .then(() => page.evaluate(() => globalThis.sniptaleOpenReview(null)))
+      .catch(() => undefined);
+  });
   const active = () =>
-    handle.evaluate((fn) => fn === globalThis.sniptaleGalleryCommand).catch(() => false);
+    page.evaluate(() => globalThis.sniptaleLibraryCommand?.session()).catch(() => null);
+  async function present(settings) {
+    if (headless) throw new Error('headless');
+    if (!(await active())) throw new Error('closed');
+    await page.bringToFront();
+    if (settings)
+      await page.evaluate(() => globalThis.dispatchEvent(new Event('sniptale-open-settings')));
+  }
   const execute = async (command) => {
     if (command.type === 'export.start') output.grant(command);
-    const result = await handle
-      .evaluate(async (fn, request) => {
-        if (fn !== globalThis.sniptaleGalleryCommand) return { error: 'closed' };
+    const result = await page
+      .evaluate(async (request) => {
+        const fn = ['project.list', 'project.open', 'project.close'].includes(request.type)
+          ? globalThis.sniptaleLibraryCommand
+          : globalThis.sniptaleGalleryCommand;
+        if (!fn) return { error: 'closed' };
         try {
           return { value: await fn(request) };
         } catch (error) {
@@ -165,17 +205,22 @@ async function mount(context, { input, projectId, directory, audio }) {
       if (command.type === 'export.start') await output.revoke(command.requestId);
       throw new Error(result.error);
     }
+    if (command.type === 'project.open') await ready(command.projectId);
     return result.value;
   };
-  const deadline = Date.now() + 30000;
-  for (;;) {
-    const info = await execute({ type: 'project.inspect' });
-    if (info.projectId !== target) throw new Error('closed');
-    if (info.mode === 'advanced' && !info.pending && !info.dirty) break;
-    if (info.error || Date.now() > deadline) throw new Error('editor-unavailable');
-    await new Promise((resolve) => setTimeout(resolve, 50));
+  async function ready(id) {
+    await page.waitForFunction(() => globalThis.sniptaleGalleryCommand);
+    const deadline = Date.now() + 30000;
+    for (;;) {
+      const info = await execute({ type: 'project.inspect' });
+      if (info.projectId !== id) throw new Error('closed');
+      if (info.mode === 'advanced' && !info.pending && !info.dirty) break;
+      if (info.error || Date.now() > deadline) throw new Error('editor-unavailable');
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
   }
-  return { active, execute, page, projectId: target };
+  if (target) await ready(target);
+  return { active, execute, page, present, projectId: target };
 }
 
 export async function openEditor(options) {

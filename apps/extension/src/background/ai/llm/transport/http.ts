@@ -187,6 +187,43 @@ async function readSdkResponseBytes(
   return bytes;
 }
 
+const grants = new Map<string, { url: string; baseUrl: string; limit: number }>();
+
+function standaloneRequest(url: URL, options: ProviderSdkFetchOptions, signal?: AbortSignal) {
+  if (window !== window.top || !Reflect.has(window, 'sniptaleOpenReview'))
+    throw new Error('provider-unavailable');
+  if (!Reflect.has(window, 'sniptaleTakeProviderRequest')) {
+    Object.defineProperty(window, 'sniptaleTakeProviderRequest', {
+      value: (id: string) => {
+        const grant = grants.get(id);
+        grants.delete(id);
+        return grant;
+      },
+    });
+  }
+  const id = crypto.randomUUID();
+  grants.set(id, {
+    url: url.href,
+    baseUrl: options.baseUrl,
+    limit: options.maxResponseBytes ?? MAX_LLM_RESPONSE_BYTES,
+  });
+  const path = location.origin + '/provider/' + id;
+  const cancel = () => {
+    grants.delete(id);
+    void fetch(path + '/cancel', { method: 'POST', credentials: 'omit', redirect: 'error' }).catch(
+      () => undefined
+    );
+  };
+  signal?.addEventListener('abort', cancel, { once: true });
+  return {
+    path,
+    dispose() {
+      grants.delete(id);
+      signal?.removeEventListener('abort', cancel);
+    },
+  };
+}
+
 /** Keeps SDK network effects inside the admitted destination and existing response budget. */
 export function createProviderSdkFetch(options: ProviderSdkFetchOptions): typeof globalThis.fetch {
   if (!isAllowedAIProviderBaseUrl(options.baseUrl)) throw new Error('provider-destination-invalid');
@@ -217,8 +254,10 @@ export function createProviderSdkFetch(options: ProviderSdkFetchOptions): typeof
     );
     const signal = signals.length ? AbortSignal.any(signals) : undefined;
     signal?.throwIfAborted();
+    const relay =
+      import.meta.env.MODE === 'standalone' ? standaloneRequest(url, options, signal) : undefined;
     try {
-      const response = await (options.transport ?? globalThis.fetch)(input, {
+      const response = await (options.transport ?? globalThis.fetch)(relay?.path ?? input, {
         ...init,
         redirect: 'error',
         credentials: 'omit',
@@ -245,6 +284,7 @@ export function createProviderSdkFetch(options: ProviderSdkFetchOptions): typeof
         }
       );
     } finally {
+      relay?.dispose();
       clearTimeout(timeout);
     }
   };

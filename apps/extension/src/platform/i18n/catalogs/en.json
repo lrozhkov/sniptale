@@ -7973,6 +7973,8 @@
       "textVoiceMuteSource": "Mute source audio under this take",
       "textVoiceMuteUnavailable": "Source muting is available when the original video contains an audio track.",
       "textVoiceMuteLinked": "Follows the take. Manual editing detaches this range.",
+      "editorSettings": "Editor settings",
+      "closeEditorSettings": "Close settings",
       "textVoiceAI": "AI",
       "textVoiceMicrophone": "Microphone",
       "textVoiceGallery": "Gallery",

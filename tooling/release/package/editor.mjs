@@ -8,6 +8,7 @@ const output = resolve('.tmp/editor-package');
 await rm(output, { recursive: true, force: true });
 await mkdir(output, { recursive: true });
 await cp('.tmp/editor-web', output + '/web', { recursive: true });
+await cp('apps/editor/skills', output + '/skills', { recursive: true });
 for (const item of ['LICENSE', 'LICENSES'])
   await cp(item, output + '/' + item, { recursive: true });
 const dependencies = {
@@ -19,7 +20,7 @@ await build({
   bundle: true,
   format: 'esm',
   platform: 'node',
-  target: 'node24',
+  target: 'node22',
   external: Object.keys(dependencies),
   banner: { js: '#!/usr/bin/env node' },
   outfile: output + '/editor.mjs',
@@ -32,7 +33,7 @@ await writeFile(
       version: root.version,
       type: 'module',
       license: root.license,
-      engines: { node: root.engines.node },
+      engines: { node: '>=22.18.0' },
       repository: root.repository,
       bin: { 'sniptale-editor': 'editor.mjs' },
       dependencies,

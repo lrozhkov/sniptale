@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { canNavigateStandalone } from './standalone-navigation';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -15,6 +16,7 @@ vi.mock('./use-zoom-preview-source', () => ({
   }),
 }));
 afterEach(() => {
+  vi.unstubAllEnvs();
   preview.failed = false;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -82,6 +84,7 @@ function mount() {
 }
 
 it('commits one bounded crop after pointer and keyboard editing and discards cancelled gestures', () => {
+  vi.stubEnv('MODE', 'standalone');
   const ui = mount();
   try {
     ui.pointer('pointerdown', 1, 1);
@@ -90,6 +93,7 @@ it('commits one bounded crop after pointer and keyboard editing and discards can
     ui.pointer('pointermove', 288, 162, 2);
     ui.pointer('pointermove', 288, 162);
     ui.pointer('pointerup', 288, 162);
+    expect(canNavigateStandalone()).toBe(false);
     for (const key of ['ArrowRight', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'Tab']) {
       act(() =>
         ui.canvas.dispatchEvent(

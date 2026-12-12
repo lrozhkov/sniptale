@@ -34,7 +34,7 @@ type SettingsNavGroup = {
   label: TranslationKey;
 };
 
-export const SETTINGS_NAV_GROUPS: readonly SettingsNavGroup[] = [
+const allGroups: readonly SettingsNavGroup[] = [
   {
     id: 'general',
     label: 'settings.navigation.groups.general',
@@ -162,6 +162,17 @@ export const SETTINGS_NAV_GROUPS: readonly SettingsNavGroup[] = [
     ],
   },
 ] as const;
+
+export const SETTINGS_NAV_GROUPS =
+  import.meta.env.MODE === 'standalone'
+    ? allGroups
+        .filter((group) => group.id !== 'captureSaving')
+        .map((group) =>
+          group.id === 'system'
+            ? { ...group, items: group.items.filter((item) => item.id === 'access-data') }
+            : group
+        )
+    : allGroups;
 
 export const SETTINGS_NAV_ITEMS = SETTINGS_NAV_GROUPS.flatMap((group) => group.items);
 export const SETTINGS_NAV_ITEMS_BY_ID = Object.fromEntries(

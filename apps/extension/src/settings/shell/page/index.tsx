@@ -117,6 +117,12 @@ function SettingsPageMain() {
   });
 
   useEffect(() => {
+    if (import.meta.env.MODE !== 'standalone' || !navigationLocked) return;
+    const block = (event: Event) => event.preventDefault();
+    window.addEventListener('sniptale-settings-close', block);
+    return () => window.removeEventListener('sniptale-settings-close', block);
+  }, [navigationLocked]);
+  useEffect(() => {
     void loadSettings();
   }, [loadSettings]);
 
@@ -125,6 +131,7 @@ function SettingsPageMain() {
   }, [navigationLocked]);
 
   useEffect(() => {
+    if (import.meta.env.MODE === 'standalone') return;
     const preloadTimeoutId = window.setTimeout(() => {
       void preloadDeferredSettingsSections();
     }, 150);

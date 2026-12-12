@@ -1,3 +1,4 @@
+import { useStandaloneNavigationBlock } from './standalone-navigation';
 import { useEffect, useRef, useState } from 'react';
 import { getComposedEventTargetElement } from '@sniptale/ui/dom-events';
 import { fitQuickEditSourceCrop } from '../../features/video/review/advanced/canvas';
@@ -21,6 +22,7 @@ export function ReviewSourceCropEditor(props: {
   onCancel(): void;
 }) {
   const loader = useZoomPreviewSource(props.file);
+  useStandaloneNavigationBlock(true);
   const [sourceTime] = useState(props.sourceTime);
   const { frame, status, retry } = useZoomPreviewFrame(loader, sourceTime);
   const maximum = fitQuickEditSourceCrop(props.source, props.canvas);

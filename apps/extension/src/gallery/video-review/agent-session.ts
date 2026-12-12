@@ -132,6 +132,12 @@ export function createGalleryAgentSession(
   const idle = () => open && !output?.busy() && available();
   async function execute(raw: unknown) {
     const request = parseEditingRequest(raw);
+    if (
+      request.type === 'project.open' ||
+      request.type === 'project.close' ||
+      request.type === 'project.list'
+    )
+      throw new Error('invalid-request');
     const {
       document,
       snapshot: { workspace },
@@ -229,6 +235,12 @@ export function createGalleryAgentSession(
   }
   return {
     execute,
+    depart(version: string) {
+      const state = current();
+      if (version !== currentVersion) throw new Error('stale');
+      if (preparing || !idle() || state.pending || voice.pendingId()) throw new Error('busy');
+      if (state.dirty || state.error || state.snapshot.draft) throw new Error('save-required');
+    },
     close() {
       open = false;
       lifetime.abort();
@@ -254,13 +266,20 @@ export function bindGalleryAgentSession(
   window.addEventListener('blur', reset);
   const agent = createGalleryAgentSession(session, () => !pointerIds.size && available(), context);
   const key = 'sniptaleGalleryCommand';
-  Object.defineProperty(window, key, { configurable: true, value: agent.execute });
+  Object.defineProperty(window, key, {
+    configurable: true,
+    value: Object.assign(agent.execute, { depart: agent.depart }),
+  });
+  window.dispatchEvent(new Event('sniptale-session-change'));
   return () => {
     window.removeEventListener('pointerdown', press, true);
     window.removeEventListener('pointerup', release, true);
     window.removeEventListener('pointercancel', release, true);
     window.removeEventListener('blur', reset);
     agent.close();
-    if (Reflect.get(window, key) === agent.execute) Reflect.deleteProperty(window, key);
+    if (Reflect.get(window, key) === agent.execute) {
+      Reflect.deleteProperty(window, key);
+      window.dispatchEvent(new Event('sniptale-session-change'));
+    }
   };
 }

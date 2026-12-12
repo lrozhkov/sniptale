@@ -123,7 +123,10 @@ async function resolveSelectedAudioModel(
       : resolveAIProviderAudioUrl(provider.baseUrl, args.operation));
   const requiresSecret = getAIProviderDefinition(provider.connectionType).credential !== 'none';
   if (!url || (requiresSecret && !provider.hasStoredApiKey)) throw new Error('model-unavailable');
-  if (!(await chrome.permissions.contains({ origins: [`${new URL(url).origin}/*`] })))
+  if (
+    import.meta.env.MODE !== 'standalone' &&
+    !(await chrome.permissions.contains({ origins: [`${new URL(url).origin}/*`] }))
+  )
     throw new Error('permission-denied');
   args.signal?.throwIfAborted();
   let apiKey: string | null;

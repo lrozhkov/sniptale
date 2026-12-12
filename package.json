@@ -97,7 +97,7 @@
     "agents:remove": "node tooling/agent-tooling/remove.mjs",
     "backup:repo": "bash tooling/backup/sc-backup.sh",
     "backup:prod": "bash tooling/backup/sc-prod-backup.sh",
-    "test:editor": "node --test apps/editor/service.test.mjs && npm run build:editor && node tooling/release/package/editor-smoke.mjs",
+    "test:editor": "node --test apps/editor/service.test.mjs apps/editor/provider.test.mjs && npm run build:editor && node tooling/release/package/editor-smoke.mjs",
     "build:editor": "vite build --config apps/extension/vite.config.ts --mode standalone && node tooling/release/package/editor.mjs",
     "build": "vite build --config apps/extension/vite.config.ts",
     "build:release": "vite build --config apps/extension/vite.config.ts --mode release",

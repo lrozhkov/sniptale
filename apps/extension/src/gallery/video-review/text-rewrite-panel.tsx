@@ -1,3 +1,4 @@
+import { useStandaloneNavigationBlock } from './standalone-navigation';
 import { getAIProviderFailureKey } from '../../features/ai/provider-failure-copy';
 import { LoaderCircle } from 'lucide-react';
 import { ReviewButton, reviewTextButtonClassName } from './controls';
@@ -30,6 +31,9 @@ export function ReviewTextRewriteForm(props: {
 }) {
   const operation = useReviewTextRewrite(props);
   const { preview } = operation;
+  useStandaloneNavigationBlock(
+    operation.running || (!operation.accepted && (!!preview || !!operation.options.prompt))
+  );
   const error = operation.error ?? operation.disclosureError;
   const providerFailureKey = getAIProviderFailureKey(operation.providerFailureReason);
   const label = (key: keyof typeof errors) => translate(errors[key]);

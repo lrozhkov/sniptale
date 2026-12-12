@@ -195,3 +195,27 @@ it('refuses unavailable output and empty undo without writing', async () => {
     await agent.session.dispose();
   }
 });
+
+it('refuses stale, busy or dirty departure', async () => {
+  const agent = open();
+  agent.session.setAutosaveEnabled(false);
+  const { version } = await agent.inspect();
+  agent.gesture(true);
+  expect(() => agent.depart(version)).toThrow('busy');
+  agent.gesture(false);
+  agent.depart(version);
+  await agent.execute({
+    type: 'text.create',
+    requestId: crypto.randomUUID(),
+    version,
+    start: 1,
+    end: 2,
+    timeDomain: 'source',
+    text: 'Hi',
+  });
+  expect(() => agent.depart(version)).toThrow('stale');
+  const next = await agent.inspect();
+  expect(() => agent.depart(next.version)).toThrow('save-required');
+  expect(await agent.inspect()).toMatchObject({ undo: 1, dirty: true });
+  agent.close();
+});

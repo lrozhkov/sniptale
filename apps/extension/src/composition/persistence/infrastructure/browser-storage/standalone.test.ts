@@ -54,3 +54,82 @@ it('refuses to overwrite a malformed area', async () => {
   await expect(createStandaloneStorageDomain('local').write('a', 1)).rejects.toThrow('Invalid');
   expect(localStorage.getItem('sniptale.editor.local')).toBe('[]');
 });
+
+function queuedStorage() {
+  let release!: () => void;
+  let queue = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const request = vi.fn((_key: string, run: () => void) => {
+    queue = queue.then(run);
+    return queue;
+  });
+  vi.stubGlobal('navigator', { locks: { request } });
+  return {
+    release,
+    request,
+    first: createStandaloneStorageDomain('local'),
+    second: createStandaloneStorageDomain('local'),
+  };
+}
+
+it('serializes two document writers without losing keys', async () => {
+  const { release, request, first, second } = queuedStorage();
+  try {
+    const writes = Promise.all([first.write('x', 1), second.write('y', 2)]);
+    expect(request.mock.calls.map(([key]) => key)).toEqual([
+      'sniptale.editor.local',
+      'sniptale.editor.local',
+    ]);
+    expect(localStorage.length).toBe(0);
+    release();
+    await writes;
+    expect(await first.hydrate?.()).toEqual({ x: 1, y: 2 });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('orders delayed updates before removal and recreation', async () => {
+  const { release, first, second } = queuedStorage();
+  try {
+    const writes = Promise.all([
+      first.write('x', 1),
+      second.remove('x'),
+      first.write('x', 2),
+      second.clear?.(),
+      first.write('x', 3),
+    ]);
+    release();
+    await writes;
+    expect(await second.hydrate?.()).toEqual({ x: 3 });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('delivers only changed keys from another document until unsubscribed', async () => {
+  vi.stubEnv('MODE', 'standalone');
+  try {
+    const { browserStorage } = await import('./index');
+    const listener = vi.fn();
+    expect(browserStorage.canObserveChanges()).toBe(true);
+    const stop = browserStorage.subscribeToChanges(listener);
+    const emit = (key: string) =>
+      window.dispatchEvent(
+        new StorageEvent('storage', {
+          key,
+          oldValue: '{"language":"en","unchanged":1}',
+          newValue: '{"language":"ru","unchanged":1}',
+        })
+      );
+    emit('other');
+    emit('sniptale.editor.sync');
+    stop();
+    emit('sniptale.editor.local');
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(listener).toHaveBeenCalledWith({ language: { oldValue: 'en', newValue: 'ru' } }, 'sync');
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

@@ -146,6 +146,7 @@ function createRollupOptions(mode: string) {
       mode === 'standalone'
         ? {
             gallery: join(APP_ROOT, 'apps/extension/src/gallery/index.html'),
+            settings: join(APP_ROOT, 'apps/extension/src/settings/index.html'),
             effects: join(APP_ROOT, 'apps/extension/src/effect-runtime-sandbox/index.html'),
           }
         : extensionRollupInputs(BUILD_LAYOUT, mode),
@@ -239,7 +240,25 @@ export default defineConfig(({ mode }) => ({
     tailwindcss(),
     createReactTransformPlugins(),
     ...(mode === 'standalone'
-      ? []
+      ? [
+          {
+            name: 'sniptale:editor-services',
+            transformIndexHtml: {
+              order: 'pre' as const,
+              handler(html: string, context: { filename: string }) {
+                if (!context.filename.replaceAll('\\', '/').endsWith('/gallery/index.html'))
+                  return html;
+                return [
+                  {
+                    tag: 'script',
+                    attrs: { type: 'module', src: '../background/ai/standalone.ts' },
+                    injectTo: 'head' as const,
+                  },
+                ];
+              },
+            },
+          },
+        ]
       : [
           crx({ manifest: buildManifestForMode(manifest, mode) }),
           buildContentRuntime(mode),

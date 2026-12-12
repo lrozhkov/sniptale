@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { EditorSettingsButton } from './standalone-settings';
 import { Maximize, Minimize, Pause, Play, Settings, X } from 'lucide-react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { ProductRange } from '@sniptale/ui/product-form-controls';
@@ -95,6 +96,9 @@ export function ReviewPreviewFrame(props: PreviewFrameProps) {
     >
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
         {props.children(fullscreen.fullscreen)}
+        {import.meta.env.MODE === 'standalone' && (
+          <EditorSettingsButton className={previewOverlayButtonClassName + ' left-2'} />
+        )}
         {props.onOpenPreviewSettings ? (
           <ContentToolbarButton
             dataUi="gallery.videoReview.previewSettings"

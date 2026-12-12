@@ -1,3 +1,4 @@
+import { useStandaloneNavigationBlock } from './standalone-navigation';
 import { createSyncProductClient } from '../../platform/runtime-messaging/sync-product-client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ProductInput } from '@sniptale/ui/product-form-controls';
@@ -101,6 +102,7 @@ export function ReviewProjectTitle({
   const [failed, setFailed] = useState(false);
   const [pending, setPending] = useState(false);
   const submitting = useRef(false);
+  useStandaloneNavigationBlock(draft !== null && (pending || failed || draft !== name));
   const title = useRef<HTMLButtonElement>(null);
   const focusInput = useCallback((node: HTMLInputElement | null) => {
     if (node) {

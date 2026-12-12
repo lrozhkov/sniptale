@@ -56,63 +56,67 @@ export function AppearanceControlsCard({ state }: { state: AppearanceSectionStat
         </SettingsControlRow>
       </SettingsGroup>
 
-      <SettingsGroup title={translate('settings.appearance.launchGroupTitle', state.locale)}>
-        <SettingsControlRow
-          label={translate('settings.appearance.popupStartupLabel', state.locale)}
-        >
-          <ProductSelect
-            id="settings-popup-startup"
-            containerClassName="settings-compact-select-shell"
-            menuClassName="settings-popup-startup-options"
-            value={state.popupStartup.selection}
-            onChange={state.popupStartup.updateSelection}
-            options={state.popupStartup.options}
-            disabled={state.popupStartup.loading}
-            aria-label={translate('settings.appearance.popupStartupAriaLabel', state.locale)}
-          />
-        </SettingsControlRow>
+      {import.meta.env.MODE !== 'standalone' && (
+        <>
+          <SettingsGroup title={translate('settings.appearance.launchGroupTitle', state.locale)}>
+            <SettingsControlRow
+              label={translate('settings.appearance.popupStartupLabel', state.locale)}
+            >
+              <ProductSelect
+                id="settings-popup-startup"
+                containerClassName="settings-compact-select-shell"
+                menuClassName="settings-popup-startup-options"
+                value={state.popupStartup.selection}
+                onChange={state.popupStartup.updateSelection}
+                options={state.popupStartup.options}
+                disabled={state.popupStartup.loading}
+                aria-label={translate('settings.appearance.popupStartupAriaLabel', state.locale)}
+              />
+            </SettingsControlRow>
 
-        <SettingsStateChoice
-          label={translate('settings.appearance.pageLauncher', state.locale)}
-          value={state.pageLaunch.enabled}
-          disabled={!state.pageLaunchReady || saving}
-          onChange={(enabled) => {
-            void updateLaunch({ enabled });
-          }}
-        />
-        <SettingsStateChoice
-          indented
-          label={translate('settings.appearance.pageLauncherHover', state.locale)}
-          value={state.pageLaunch.hoverOnly}
-          disabled={hoverDisabled}
-          hint={hoverHint}
-          onChange={(hoverOnly) => {
-            void updateLaunch({ hoverOnly });
-          }}
-        />
-        {failed ? (
-          <p role="alert" className="px-2 text-xs text-[var(--sniptale-color-danger)]">
-            {translate('content.pageLauncher.failed', state.locale)}
-          </p>
-        ) : null}
-      </SettingsGroup>
+            <SettingsStateChoice
+              label={translate('settings.appearance.pageLauncher', state.locale)}
+              value={state.pageLaunch.enabled}
+              disabled={!state.pageLaunchReady || saving}
+              onChange={(enabled) => {
+                void updateLaunch({ enabled });
+              }}
+            />
+            <SettingsStateChoice
+              indented
+              label={translate('settings.appearance.pageLauncherHover', state.locale)}
+              value={state.pageLaunch.hoverOnly}
+              disabled={hoverDisabled}
+              hint={hoverHint}
+              onChange={(hoverOnly) => {
+                void updateLaunch({ hoverOnly });
+              }}
+            />
+            {failed ? (
+              <p role="alert" className="px-2 text-xs text-[var(--sniptale-color-danger)]">
+                {translate('content.pageLauncher.failed', state.locale)}
+              </p>
+            ) : null}
+          </SettingsGroup>
 
-      <SettingsGroup title={translate('windowHeader.browser', state.locale)}>
-        <SettingsControlRow
-          label={translate('settings.appearance.keyboardShortcutsLabel', state.locale)}
-          valueClassName="flex justify-start"
-        >
-          <ProductActionButton
-            className="w-fit gap-2"
-            compact
-            tone="secondary"
-            onClick={() => void openExtensionShortcutsPage()}
-          >
-            {translate('settings.appearance.keyboardShortcutsButton', state.locale)}
-            <ExternalLink aria-hidden="true" className="h-4 w-4" />
-          </ProductActionButton>
-        </SettingsControlRow>
-      </SettingsGroup>
+          <SettingsGroup title={translate('windowHeader.browser', state.locale)}>
+            <SettingsControlRow
+              label={translate('settings.appearance.keyboardShortcutsLabel', state.locale)}
+              valueClassName="flex justify-start"
+            >
+              <ProductActionButton
+                className="w-fit gap-2"
+                compact
+                tone="secondary"
+                onClick={() => void openExtensionShortcutsPage()}
+              >
+                {translate('settings.appearance.keyboardShortcutsButton', state.locale)}
+                <ExternalLink aria-hidden="true" className="h-4 w-4" />
+              </ProductActionButton>
+            </SettingsControlRow>
+          </SettingsGroup>
+        </>
+      )}
     </div>
   );
 }

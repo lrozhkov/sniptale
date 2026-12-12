@@ -13,6 +13,9 @@ vi.mock('../../platform/runtime-messaging/sync-product-client', () => ({
 import { ReviewProjectTitle, useReviewProjectCommands } from './project-controls';
 
 it('renames on a single title click, retains a failed draft for retry, and cancels with Escape', async () => {
+  vi.stubEnv('MODE', 'standalone');
+  const mayLeave = () =>
+    window.dispatchEvent(new Event('sniptale-before-navigation', { cancelable: true }));
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');
   document.body.append(host);
@@ -37,20 +40,24 @@ it('renames on a single title click, retains a failed draft for retry, and cance
     act(() => host.querySelector<HTMLButtonElement>('button')!.click());
     expect(document.activeElement).toBe(host.querySelector('input'));
     act(() => edit('  New title  '));
+    expect(mayLeave()).toBe(false);
     await act(async () => {
       key('Enter');
     });
+    expect(mayLeave()).toBe(false);
     expect(rename).toHaveBeenCalledExactlyOnceWith('New title');
     expect(host.querySelector('input')?.getAttribute('aria-invalid')).toBe('true');
     expect(host.querySelector<HTMLInputElement>('input')!.value).toBe('  New title  ');
     await act(async () => {
       key('Enter');
     });
+    expect(mayLeave()).toBe(true);
     expect(rename).toHaveBeenCalledTimes(2);
     expect(host.querySelector('input')).toBeNull();
     act(() => host.querySelector<HTMLButtonElement>('button')!.click());
     act(() => edit('Discard'));
     act(() => key('Escape'));
+    expect(mayLeave()).toBe(true);
     expect(host.querySelector('input')).toBeNull();
     expect(rename).toHaveBeenCalledTimes(2);
     act(() => host.querySelector<HTMLButtonElement>('button')!.click());
@@ -60,6 +67,7 @@ it('renames on a single title click, retains a failed draft for retry, and cance
     });
     expect(rename).toHaveBeenCalledTimes(2);
   } finally {
+    vi.unstubAllEnvs();
     act(() => root.unmount());
     host.remove();
   }

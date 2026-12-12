@@ -142,7 +142,37 @@ const job = z.strictObject({
   file: z.string().optional(),
   error: z.string().optional(),
 });
+const selection = { active: z.string().nullable() };
+const navigation = {
+  ...write,
+  version: z
+    .uuid()
+    .describe('Current version from project.list. Refresh after navigation or edits.'),
+};
+
 export const editingTools = [
+  tool(
+    'project.list',
+    'List available Gallery video projects and the active session.',
+    {},
+    z.strictObject({
+      ...selection,
+      version: z.uuid(),
+      projects: z.array(z.strictObject({ id: z.string(), name: z.string() })),
+    })
+  ),
+  tool(
+    'project.open',
+    'Open or switch to a listed project. Save unsaved work first.',
+    { ...navigation, projectId: z.string().min(1) },
+    z.strictObject(selection)
+  ),
+  tool(
+    'project.close',
+    'Close the saved project and return to Gallery.',
+    navigation,
+    z.strictObject(selection)
+  ),
   tool(
     'project.inspect',
     'Read the project, history and version. Use resultSlices for playback. Other times are stored values.',

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -12,6 +12,7 @@ const cwd = await mkdtemp(join(tmpdir(), 'sniptale-editor-'));
 const env = {
   ...process.env,
   HOME: cwd,
+  CODEX_HOME: join(cwd, 'codex'),
   PLAYWRIGHT_BROWSERS_PATH: resolve(process.env.PLAYWRIGHT_BROWSERS_PATH ?? '.playwright-browsers'),
 };
 const video = join(cwd, 'sample.webm');
@@ -38,21 +39,49 @@ try {
   const require = createRequire(join(cwd, 'package.json'));
   const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
   const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js');
-  service = spawn(bin, ['serve', video, '--headless'], {
-    cwd,
-    env,
-    stdio: ['ignore', 'pipe', 'inherit'],
-  });
-  const lines = createInterface({ input: service.stdout });
-  const [ready] = await Promise.race([
-    once(lines, 'line'),
-    once(service, 'exit').then(() => {
-      throw new Error('startup-failed');
-    }),
-  ]);
-  assert.ok(JSON.parse(ready).ready);
-  client = new Client({ name: 'gallery-proof', version: '1' });
-  await client.connect(new StdioClientTransport({ command: bin, args: ['mcp'], cwd, env }));
+  const skill = join(env.CODEX_HOME, 'skills', 'sniptale-editor');
+  const install = () =>
+    execFileSync(bin, ['skill', 'install'], { cwd, env, encoding: 'utf8', stdio: 'pipe' }).trim();
+  assert.equal(install(), skill);
+  const helper = join(skill, 'scripts', 'editor.mjs');
+  const catalog = JSON.parse(run(bin, ['tools'])).tools;
+  assert.deepEqual(
+    JSON.parse(run(process.execPath, [helper, 'tools'])).result,
+    catalog.map((tool) => tool.name)
+  );
+  const instructions = await readFile(join(skill, 'SKILL.md'), 'utf8');
+  for (const tool of catalog) assert.ok(instructions.includes(tool.name));
+  assert.match(await readFile(join(skill, 'agents', 'openai.yaml'), 'utf8'), /sniptale-editor/);
+  await writeFile(join(skill, 'SKILL.md'), 'user content');
+  assert.throws(install, /already exists/);
+  assert.equal(await readFile(join(skill, 'SKILL.md'), 'utf8'), 'user content');
+
+  async function stop() {
+    await client?.close();
+    if (service && service.exitCode === null && service.signalCode === null) {
+      const exited = once(service, 'exit');
+      service.kill();
+      await exited;
+    }
+  }
+  async function start(...args) {
+    service = spawn(bin, ['serve', ...args, '--headless'], {
+      cwd,
+      env,
+      stdio: ['ignore', 'pipe', 'inherit'],
+    });
+    const lines = createInterface({ input: service.stdout });
+    const [ready] = await Promise.race([
+      once(lines, 'line'),
+      once(service, 'exit').then(() => {
+        throw new Error('startup-failed');
+      }),
+    ]);
+    assert.ok(JSON.parse(ready).ready);
+    client = new Client({ name: 'gallery-proof', version: '1' });
+    await client.connect(new StdioClientTransport({ command: bin, args: ['mcp'], cwd, env }));
+  }
+  await start(video);
   const tools = await client.listTools();
   assert.deepEqual(tools.tools, JSON.parse(run(bin, ['tools'])).tools);
   async function call(name, args = {}) {
@@ -126,6 +155,33 @@ try {
   const restored = await call('project.inspect');
   assert.equal(restored.titles[0].color, '#abcdef');
   assert.equal(restored.focus.length, 1);
+  await call('project.save', { version: restored.version, requestId: crypto.randomUUID() });
+  await stop();
+  await start(video);
+  const second = await call('project.inspect');
+  assert.notEqual(second.projectId, initial.projectId);
+  const navigate = async (projectId) => {
+    const { version } = await call('project.list');
+    return call(projectId ? 'project.open' : 'project.close', {
+      version,
+      requestId: crypto.randomUUID(),
+      ...(projectId ? { projectId } : {}),
+    });
+  };
+  await navigate(initial.projectId);
+  assert.equal((await call('project.inspect')).text[0].id, created.id);
+  assert.equal((await client.callTool({ name: 'text.create', arguments: args })).isError, true);
+  await navigate();
+  assert.equal((await call('project.list')).active, null);
+  await stop();
+  await start();
+  const library = await call('project.list');
+  assert.equal(library.active, null);
+  assert.equal(library.projects.length, 2);
+  await navigate(second.projectId);
+  assert.equal((await call('project.inspect')).text.length, 0);
+  await navigate(initial.projectId);
+  assert.equal((await call('project.inspect')).titles[0].color, '#abcdef');
   console.log(
     'Installed editor, MCP catalog, replay, stale requests, batch history, frames and save passed.'
   );

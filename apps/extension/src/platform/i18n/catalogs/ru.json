@@ -7973,6 +7973,8 @@
       "textVoiceMuteSource": "Приглушить исходный звук под озвучкой",
       "textVoiceMuteUnavailable": "Приглушение доступно, если у исходного видео есть звуковая дорожка.",
       "textVoiceMuteLinked": "Следует за озвучкой. Ручное изменение отделит диапазон.",
+      "editorSettings": "Настройки редактора",
+      "closeEditorSettings": "Закрыть настройки",
       "textVoiceAI": "AI",
       "textVoiceMicrophone": "Микрофон",
       "textVoiceGallery": "Галерея",

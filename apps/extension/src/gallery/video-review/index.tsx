@@ -744,6 +744,7 @@ function ReviewEditor({
     agentContext.current = { resource, exporter: state.editing.exporter };
     agentAvailable.current = () =>
       !state.busy &&
+      !document.querySelector('iframe[data-editor-settings]') &&
       !state.playing &&
       !state.hasActiveTimelinePointer() &&
       !state.advancedState.pending &&
@@ -2050,6 +2051,8 @@ export function VideoReview({
   useEffect(() => setActive({ aggregateId, sourceMediaId }), [aggregateId, sourceMediaId]);
   const { resource, failed, retry } = useLoadedReview(active.aggregateId, active.sourceMediaId);
   useEffect(() => {
+    // Managed navigation has no extension tab route to restore on library remount.
+    if (import.meta.env.MODE === 'standalone' && Reflect.has(window, 'sniptaleOpenReview')) return;
     let routeId: string | undefined;
     const loaded =
       resource &&

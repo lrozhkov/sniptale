@@ -36,7 +36,7 @@ async function mount() {
   const root = createRoot(host);
   await act(async () => root.render(<StandaloneReview />));
   const open = Reflect.get(window, 'sniptaleOpenReview') as (
-    arg: { projectId: string } | { file: File }
+    arg: { projectId: string } | { file: File } | null
   ) => Promise<string>;
   return { open, host, close: () => act(() => root.unmount()) };
 }
@@ -89,4 +89,71 @@ it('refuses conflicts before restore and opens only a single restored review', a
   });
   expect(third.host.textContent).toBe('one');
   await third.close();
+});
+
+vi.mock('../video-review/standalone-settings', () => ({ StandaloneSettings: () => null }));
+vi.mock('../library/snapshot', () => ({
+  loadGalleryLibrarySnapshot: async () => ({
+    nextItems: [
+      { type: 'quick-edit-project', entityId: 'one', filename: 'Video', unavailableReason: null },
+      {
+        type: 'quick-edit-project',
+        entityId: 'gone',
+        unavailableReason: null,
+        lifecycle: { trashedAt: 5 },
+      },
+      { type: 'quick-edit-project', entityId: 'broken', unavailableReason: 'missing' },
+    ],
+  }),
+}));
+
+it('rejects stale navigation after close and reopening', async () => {
+  const { host, close, open } = await mount();
+  await act(async () => {
+    await open(null);
+  });
+  expect(host.textContent).toBe('Library');
+  const library = Reflect.get(window, 'sniptaleLibraryCommand') as (
+    arg: unknown
+  ) => Promise<{ version: string }>;
+  const initial = await library({ type: 'project.list' });
+  expect(initial).toMatchObject({ active: null, projects: [{ id: 'one', name: 'Video' }] });
+  const request = { type: 'project.open', version: initial.version, projectId: 'one' };
+  await expect(library({ ...request, projectId: 'gone' })).rejects.toThrow('project-unavailable');
+  const field = document.body.appendChild(document.createElement('input'));
+  field.focus();
+  await expect(library(request)).rejects.toThrow('save-required');
+  field.remove();
+  window.addEventListener('sniptale-before-navigation', (event) => event.preventDefault(), {
+    once: true,
+  });
+  await expect(library(request)).rejects.toThrow('save-required');
+  expect(host.textContent).toBe('Library');
+  await act(async () => {
+    await library(request);
+  });
+  expect(host.textContent).toBe('one');
+  await act(async () => host.querySelector('button')!.click());
+  await expect(library(request)).rejects.toThrow('stale');
+  const { version } = await library({ type: 'project.list' });
+  await act(async () => {
+    await library({ ...request, version });
+  });
+  expect(host.textContent).toBe('one');
+  await expect(library({ type: 'project.close', version })).rejects.toThrow('stale');
+  await close();
+});
+
+it('keeps the library unavailable while a direct launch is importing', async () => {
+  const { host, open, close } = await mount();
+  const pending = Promise.withResolvers<string>();
+  io.media.mockReturnValue(pending.promise);
+  const work = open({ file: new File(['video'], 'slow.webm') });
+  expect(host.textContent).toBe('');
+  await act(async () => {
+    pending.resolve('source');
+    await work;
+  });
+  expect(host.textContent).toMatch(/^recording:quick-project:/);
+  await close();
 });

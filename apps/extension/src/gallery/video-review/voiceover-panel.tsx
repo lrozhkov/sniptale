@@ -1,3 +1,4 @@
+import { useStandaloneNavigationBlock } from './standalone-navigation';
 import { RecordingDiscardConfirmation } from '../../composition/audio-recording/dialog/dismissal';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Mic, Pause, Play, RotateCcw, Save, Square } from 'lucide-react';
@@ -69,6 +70,7 @@ export function ReviewVoiceoverRecording(props: {
   ): Promise<void>;
 }) {
   const durationLimit = useRecordingDurationLimit();
+  useStandaloneNavigationBlock(props.isOpen);
   const [playVideo, setPlayVideo] = useState(true);
   const session = useAudioRecordingDialogSession({
     isOpen: props.isOpen,

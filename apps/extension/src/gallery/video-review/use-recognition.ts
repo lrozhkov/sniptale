@@ -1,3 +1,4 @@
+import { useStandaloneNavigationBlock } from './standalone-navigation';
 import type { AIConnectionReason } from '../../contracts/settings/ai-catalog';
 import { AudioJobProviderError } from '../../workflows/audio-jobs/failure';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -208,6 +209,9 @@ export function useReviewRecognition(args: ReviewRecognitionAccess) {
   const catalogs = selection.configuration ? { transcription: selection.configuration } : null;
   const attempt = useRecognitionAttempt(args);
   const { state, setState, lifetime, command, acknowledge } = attempt;
+  useStandaloneNavigationBlock(
+    state.running || !!parameters.prompt || (!state.accepted && !!state.proposal)
+  );
   const modelError = useCallback(
     () => setState((current) => ({ ...current, error: 'model', providerFailureReason: null })),
     [setState]

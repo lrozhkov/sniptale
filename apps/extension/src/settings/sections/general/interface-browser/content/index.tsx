@@ -16,26 +16,31 @@ export function AppearanceSectionContent(props: {
   view?: string;
 }) {
   const { state } = props;
-  const view = props.view === 'context-menu' ? 'context-menu' : 'interface';
+  const view =
+    import.meta.env.MODE !== 'standalone' && props.view === 'context-menu'
+      ? 'context-menu'
+      : 'interface';
   const { navigationRef, interfaceRef, contextMenuRef } = useAppearanceViewFocus(view);
   return (
     <div className="space-y-4">
-      <SettingsSubpageTabs
-        navRef={navigationRef}
-        activeId={view}
-        ariaLabel={translate('settings.navigation.interfaceBrowser', state.locale)}
-        items={[
-          {
-            id: 'interface',
-            label: translate('settings.navigation.views.interface', state.locale),
-          },
-          {
-            id: 'context-menu',
-            label: translate('settings.navigation.views.contextMenu', state.locale),
-          },
-        ]}
-        onChange={props.onViewChange}
-      />
+      {import.meta.env.MODE !== 'standalone' && (
+        <SettingsSubpageTabs
+          navRef={navigationRef}
+          activeId={view}
+          ariaLabel={translate('settings.navigation.interfaceBrowser', state.locale)}
+          items={[
+            {
+              id: 'interface',
+              label: translate('settings.navigation.views.interface', state.locale),
+            },
+            {
+              id: 'context-menu',
+              label: translate('settings.navigation.views.contextMenu', state.locale),
+            },
+          ]}
+          onChange={props.onViewChange}
+        />
+      )}
       {view === 'interface' ? (
         <section
           ref={interfaceRef}
@@ -49,7 +54,9 @@ export function AppearanceSectionContent(props: {
         hidden={view !== 'context-menu'}
         className={`${settingsSectionClassName} w-full max-w-[960px]`}
       >
-        <ContextMenuControls state={state} visible={view === 'context-menu'} />
+        {import.meta.env.MODE !== 'standalone' && (
+          <ContextMenuControls state={state} visible={view === 'context-menu'} />
+        )}
       </section>
     </div>
   );

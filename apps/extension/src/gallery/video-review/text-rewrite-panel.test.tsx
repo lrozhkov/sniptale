@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { canNavigateStandalone } from './standalone-navigation';
 import en from '../../platform/i18n/catalogs/en.json';
 import ru from '../../platform/i18n/catalogs/ru.json';
 import { act } from 'react';
@@ -291,6 +292,7 @@ it('cancels waiting work without publishing its late preview and reloads a faile
   expect(host.querySelector('[role="alert"]')).toBeNull();
 });
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await act(async () => root.unmount());
   host.remove();
   vi.unstubAllGlobals();
@@ -323,10 +325,13 @@ it('names the prompt, discloses the recipient, and disables Start before a valid
 });
 
 it('clears the rewrite prompt draft without submitting or changing the source document', async () => {
+  vi.stubEnv('MODE', 'standalone');
   await mountForm();
   const prompt = host.querySelector<HTMLTextAreaElement>(
     'textarea[aria-label="gallery.videoReview.textRewritePrompt"]'
   )!;
+  prompt.blur();
+  expect(canNavigateStandalone()).toBe(false);
   await act(async () =>
     prompt
       .closest('.sniptale-parameter-row')!
@@ -335,6 +340,8 @@ it('clears the rewrite prompt draft without submitting or changing the source do
   );
   expect(prompt.value).toBe('');
   expect(document.activeElement).toBe(prompt);
+  prompt.blur();
+  expect(canNavigateStandalone()).toBe(true);
   expect(jobs.generate).not.toHaveBeenCalled();
   expect(jobs.apply).not.toHaveBeenCalled();
   await fill(prompt, 'Shorten again');

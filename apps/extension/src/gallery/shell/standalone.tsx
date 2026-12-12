@@ -1,3 +1,9 @@
+import { canOpenGalleryProject } from '../library/items/types';
+import { canNavigateStandalone } from '../video-review/standalone-navigation';
+import { flushSync } from 'react-dom';
+import { loadGalleryLibrarySnapshot } from '../library/snapshot';
+import { StandaloneSettings } from '../video-review/standalone-settings';
+import type { EditingRequest } from '@sniptale/runtime-contracts/video/editing';
 import { useEffect, useState } from 'react';
 import { createRecordingMediaId } from '../../features/media-hub/media-id';
 import { importMediaHubBackup, inspectMediaHubBackup } from '../../workflows/media-hub-backup';
@@ -37,21 +43,89 @@ async function resolveTarget(input: { projectId: string } | { file: File }): Pro
 /** One host grant opens one editor, only after the normal database admission gate. */
 export function StandaloneReview() {
   const [target, setTarget] = useState<Target | null>();
+  const [generation, setGeneration] = useState(0);
   useEffect(() => {
     let started = false;
-    const open = async (input: Parameters<typeof resolveTarget>[0]) => {
+    const open = async (input: Parameters<typeof resolveTarget>[0] | null) => {
       if (started) throw new Error('already-open');
       started = true;
+      if (!input) {
+        setTarget(null);
+        return null;
+      }
       const next = await resolveTarget(input);
       setTarget(next);
       return next.aggregateId;
     };
+    let idleVersion = crypto.randomUUID();
+    const nextSession = () => {
+      idleVersion = crypto.randomUUID();
+    };
+    window.addEventListener('sniptale-session-change', nextSession);
+    const library = async (command: EditingRequest) => {
+      const { nextItems } = await loadGalleryLibrarySnapshot({ includeRemote: false });
+      const projects = nextItems.flatMap((item) =>
+        item.type === 'quick-edit-project' && canOpenGalleryProject(item)
+          ? [{ id: item.entityId, name: item.filename }]
+          : []
+      );
+      const editor = Reflect.get(window, 'sniptaleGalleryCommand') as
+        | undefined
+        | {
+            (input: { type: 'project.inspect' }): Promise<{ version: string; projectId: string }>;
+            depart(version: string): void;
+          };
+
+      const inspect = await editor?.({ type: 'project.inspect' });
+      const version = inspect?.version ?? idleVersion;
+      if (command.type === 'project.list')
+        return { projects, active: inspect?.projectId ?? null, version };
+      if (command.type !== 'project.open' && command.type !== 'project.close')
+        throw new Error('invalid-request');
+      if (command.version !== version || editor !== Reflect.get(window, 'sniptaleGalleryCommand'))
+        throw new Error('stale');
+      const active = command.type === 'project.open' ? command.projectId : null;
+      if (active && !projects.some((item) => item.id === active))
+        throw new Error('project-unavailable');
+      if (!editor && !active) throw new Error('closed');
+      const dialogs = document.querySelectorAll('dialog[open],[role="dialog"][aria-modal="true"]');
+      if (
+        [...dialogs].some(
+          (node) => node.getAttribute('data-ui') !== 'gallery.videoReview.dialog'
+        ) ||
+        (!editor && dialogs.length) ||
+        document.querySelector('header[aria-busy="true"]')
+      )
+        throw new Error('busy');
+      if (!canNavigateStandalone()) throw new Error('save-required');
+      editor?.depart(version);
+      idleVersion = crypto.randomUUID();
+      flushSync(() => {
+        setGeneration((id) => id + 1);
+        setTarget(active ? { aggregateId: active } : null);
+      });
+      return { active };
+    };
+    Object.defineProperty(window, 'sniptaleLibraryCommand', {
+      configurable: true,
+      value: Object.assign(library, { session: () => idleVersion }),
+    });
     Object.defineProperty(window, 'sniptaleOpenReview', { configurable: true, value: open });
     return () => {
+      window.removeEventListener('sniptale-session-change', nextSession);
+      Reflect.deleteProperty(window, 'sniptaleLibraryCommand');
       Reflect.deleteProperty(window, 'sniptaleOpenReview');
     };
   }, []);
   if (target === undefined) return null;
-  if (!target) return <GalleryApp />;
-  return <VideoReview {...target} onBack={() => setTarget(null)} />;
+  return (
+    <>
+      <StandaloneSettings />
+      {target ? (
+        <VideoReview key={generation} {...target} onBack={() => setTarget(null)} />
+      ) : (
+        <GalleryApp key={generation} />
+      )}
+    </>
+  );
 }

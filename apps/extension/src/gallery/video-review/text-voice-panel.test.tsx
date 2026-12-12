@@ -233,6 +233,9 @@ beforeEach(() => {
   mocks.pendingPublication = false;
   mocks.cleanup.mockResolvedValue(undefined);
 });
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
@@ -258,6 +261,9 @@ it('shows the direct speech action without a disclosure block and allows leaving
 });
 
 it('generates after one explicit click and preparation, then applies only on acceptance', async () => {
+  vi.stubEnv('MODE', 'standalone');
+  const mayLeave = () =>
+    window.dispatchEvent(new Event('sniptale-before-navigation', { cancelable: true }));
   const { beforeRequest } = await render();
   await start();
   expect(beforeRequest).toHaveBeenCalledOnce();
@@ -269,12 +275,14 @@ it('generates after one explicit click and preparation, then applies only on acc
     approvedSelection,
     expect.objectContaining({ fragment: expect.objectContaining({ id: 'first' }) })
   );
+  expect(mayLeave()).toBe(false);
   expect(host.querySelector('audio')?.getAttribute('src')).toBe('blob:first');
   expect(mocks.apply).not.toHaveBeenCalled();
   await click('gallery.videoReview.speechApply');
   expect(mocks.apply).toHaveBeenCalledOnce();
   expect(mocks.apply.mock.calls[0]?.[3]).toMatchObject({ muteSource: false });
   expect(host.textContent).toContain('gallery.videoReview.textVoiceAccepted');
+  expect(mayLeave()).toBe(true);
 });
 
 it.each([

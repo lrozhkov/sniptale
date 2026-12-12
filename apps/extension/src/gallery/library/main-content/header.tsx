@@ -1,3 +1,4 @@
+import { EditorSettingsButton } from '../../video-review/standalone-settings';
 import { useCommandPress } from '@sniptale/ui/control-language/press';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { GalleryKeyboardHelp } from './keyboard-help';
@@ -533,6 +534,7 @@ export function GalleryHeader(
 
   return (
     <header
+      aria-busy={props.isBusy}
       className={cx(
         'relative z-30 flex h-12 min-h-12 shrink-0 items-center gap-4',
         'rounded-[4px] border py-1.5',
@@ -558,6 +560,7 @@ export function GalleryHeader(
           <h1 className="truncate text-[14px] leading-5 font-semibold text-[var(--sniptale-color-text-primary)]">
             {translate(props.trashMode ? 'gallery.app.trashTitle' : 'gallery.app.title')}
           </h1>
+          {import.meta.env.MODE === 'standalone' && <EditorSettingsButton />}
         </div>
       </div>
       <div

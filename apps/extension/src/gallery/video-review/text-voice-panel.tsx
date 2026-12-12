@@ -1,3 +1,4 @@
+import { useStandaloneNavigationBlock } from './standalone-navigation';
 import { getAIProviderFailureKey } from '../../features/ai/provider-failure-copy';
 import type { VoiceProviderSelection } from '@sniptale/runtime-contracts/voice-input';
 import { useEffect, useRef, useState } from 'react';
@@ -41,6 +42,12 @@ const sourceLabel = {
 export function ReviewTextVoiceForm(props: Props) {
   const operation = useReviewTextVoiceOperation(props);
   const [source, setSource] = useState<VoiceSource>('ai');
+  useStandaloneNavigationBlock(
+    source === 'microphone' ||
+      operation.running ||
+      operation.pendingApplyIds.length > 0 ||
+      operation.previews.some((preview) => !operation.accepted.includes(preview.clipId))
+  );
   const navigate = (action: () => void) =>
     props.access.context ? props.access.context.beforeAction(action) : action();
   const close = () => navigate(props.onClose);

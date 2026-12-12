@@ -1,3 +1,4 @@
+import { useStandaloneNavigationBlock } from './standalone-navigation';
 import { useCallback, useRef, useState } from 'react';
 import type { CanvasComment, ReviewAnnotation } from '../../features/video/review/types';
 import {
@@ -84,6 +85,17 @@ export function useCanvasComments(args: {
     args.onSelectionChange?.(id, context);
   };
   const drafts = useRef(new Map<string, string>());
+  useStandaloneNavigationBlock(() => {
+    if (!drafts.current.size) return false;
+    return args.session
+      .getSnapshot()
+      .document.canvasComments.some(
+        (comment) =>
+          !comment.annotationId &&
+          drafts.current.has(comment.id) &&
+          drafts.current.get(comment.id) !== comment.text
+      );
+  });
   const guard = () => {
     if (args.busy || args.exporterPhase !== 'idle' || !args.canStart()) return false;
     return true;

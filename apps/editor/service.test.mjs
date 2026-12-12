@@ -108,3 +108,48 @@ test('requires a fresh inspection before resuming an ambiguous voice commit', as
   assert.equal(await dispatch(attach), 'recovered');
   assert.equal(calls, 2);
 });
+
+test('keeps window commands separate from project requests', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'editor-'));
+  const socket = join(dir, 'api.sock');
+  const shown = [];
+  const stop = await listen(
+    socket,
+    () => 'project',
+    (settings) => shown.push(settings)
+  );
+  try {
+    const client = await connect(socket);
+    await client.show(false);
+    await client.show(true);
+    assert.deepEqual(shown, [false, true]);
+    assert.equal(await client({ type: 'settings' }), 'project');
+  } finally {
+    await stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('accepts Mac and Windows profiles without path aliases', async () => {
+  const { validateProfile } = await import('./profile.mjs');
+  for (const platform of ['darwin', 'win32', 'linux']) {
+    validateProfile('demo-01', platform);
+    for (const bad of ['..', '../profile', '', 'x'.repeat(33)]) {
+      assert.throws(() => validateProfile(bad, platform), /invalid-profile/);
+    }
+  }
+  for (const bad of ['CON', 'Lpt1', 'COM7', 'nul'])
+    assert.throws(() => validateProfile(bad, 'win32'), /invalid-profile/);
+});
+
+test('revokes cached commands across document sessions with the same project ID', async () => {
+  let generation = 'first';
+  const dispatch = setup(
+    async () => generation,
+    () => generation
+  );
+  assert.equal(await dispatch(request), 'first');
+  generation = 'second';
+  await assert.rejects(dispatch(request), /closed/);
+  assert.equal(await dispatch({ ...request, requestId: 'next' }), 'second');
+});

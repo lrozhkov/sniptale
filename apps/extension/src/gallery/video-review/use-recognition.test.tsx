@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { canNavigateStandalone } from './standalone-navigation';
 import { AudioJobProviderError } from '../../workflows/audio-jobs/failure';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -189,9 +190,14 @@ it('freezes multimodal correction settings and cancels a pending provider attemp
 });
 
 it('does not pass hidden correction instructions into pure transcription', async () => {
+  vi.stubEnv('MODE', 'standalone');
   mocks.multimodal = true;
   const { access } = fixture();
   await mount(access);
+  await act(async () => current.setPrompt('Draft'));
+  expect(canNavigateStandalone()).toBe(false);
+  await act(async () => current.setPrompt(''));
+  expect(canNavigateStandalone()).toBe(true);
   await act(async () => current.setPrompt('Previously entered rewrite prompt.'));
   await act(async () => current.recognize('provider'));
   expect(mocks.prepare.mock.calls[0]?.[5]).toMatchObject({
@@ -199,6 +205,7 @@ it('does not pass hidden correction instructions into pure transcription', async
   });
 });
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await act(async () => root?.unmount());
   root = undefined;
   host.remove();
@@ -719,4 +726,22 @@ it('clears provider evidence before an explicit recognition retry', async () => 
   expect(current.providerFailureReason).toBeNull();
   await act(async () => gate.resolve(proposal));
   expect(current.proposal).toBe(proposal);
+});
+
+it('retains the next instruction independently of an accepted recognition proposal', async () => {
+  vi.stubEnv('MODE', 'standalone');
+  mocks.multimodal = true;
+  const { access } = fixture();
+  await mount(access);
+  await act(async () => current.recognize('provider'));
+  await act(async () => current.apply());
+  expect(current.accepted).toBe(true);
+  expect(canNavigateStandalone()).toBe(true);
+  await act(async () => {
+    current.setRecognitionMode('rewrite');
+    current.setPrompt('Second instruction');
+  });
+  expect(canNavigateStandalone()).toBe(false);
+  await act(async () => current.setPrompt(''));
+  expect(canNavigateStandalone()).toBe(true);
 });

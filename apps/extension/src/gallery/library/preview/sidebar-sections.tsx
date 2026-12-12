@@ -555,6 +555,7 @@ function PreviewRestoreAction(
 }
 
 function getPreviewPrimaryActionLabel(item: PreviewPanelProps['item']) {
+  if (import.meta.env.MODE === 'standalone' && item.type !== 'quick-edit-project') return null;
   if (isGalleryMediaItem(item)) {
     if (item.source.kind === 'recording') return 'gallery.videoReview.openVideoEditor';
     if (item.kind === 'web-archive') return 'gallery.preview.openSnapshot';
@@ -613,7 +614,7 @@ function PreviewPrimaryActions(
               {translate(primaryLabel)}
             </ProductActionButton>
           ) : null}
-          {originalId ? (
+          {import.meta.env.MODE !== 'standalone' && originalId ? (
             <ProductActionButton
               compact
               tone="secondary"
