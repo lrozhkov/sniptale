@@ -124,17 +124,19 @@ it('delivers saved work once across an offline wait, manual reconnect and renewe
     const pending = call(next);
     link('offline');
     await expect(pending).resolves.toMatchObject({ paused: true, assignment: null });
-    await session.changeReview((ledger) => {
-      const task = reviewDraft(ledger, 'first');
-      advanceReviewJob(ledger, task.id, task.revision, { kind: 'submit' });
-      return {
-        id: crypto.randomUUID(),
-        at: 1,
-        target: 'annotation',
-        before: null,
-        after: { id: 'first', text: 'Task', anchor: { kind: 'project' } },
-      };
-    });
+    const submit = (id: string) =>
+      session.changeReview((ledger) => {
+        const task = reviewDraft(ledger, id);
+        advanceReviewJob(ledger, task.id, task.revision, { kind: 'submit' });
+        return {
+          id: crypto.randomUUID(),
+          at: 1,
+          target: 'annotation',
+          before: null,
+          after: { id, text: 'Task', anchor: { kind: 'project' } },
+        };
+      });
+    await submit('first');
     await expect(call(next)).resolves.toMatchObject({ signal: 0, paused: true, assignment: null });
     await expect(call({ type: 'review.list' })).resolves.toMatchObject({
       tasks: [{ state: 'queued', noteId: 'first' }],
@@ -164,6 +166,36 @@ it('delivers saved work once across an offline wait, manual reconnect and renewe
     await expect(call(finish)).resolves.toMatchObject({ assignment: null, signal: 0 });
     await expect(call({ type: 'review.list' })).resolves.toMatchObject({
       tasks: [{ state: 'done', messages: [{ text: 'Done' }] }],
+    });
+    await submit('second');
+    expect(link('automatic').signal).toBe(0);
+    const second = await call(next);
+    if (!('assignment' in second) || !second.assignment) throw new Error('second claim required');
+    expect(second.assignment.noteId).toBe('second');
+    await call({
+      ...finish,
+      requestId: crypto.randomUUID(),
+      review: { connectionId, noteId: 'second', revision: second.assignment.revision },
+    });
+    await expect(call(next)).resolves.toMatchObject({ signal: 0, assignment: null });
+    await submit('third');
+    const signal = link('automatic').signal;
+    expect(signal).toBeGreaterThan(0);
+    await submit('fourth');
+    await session.changeReview((ledger) => {
+      const job = ledger.jobs.find((item) => item.id === 'third')!;
+      advanceReviewJob(ledger, job.id, job.revision, { kind: 'withdraw' });
+      return undefined;
+    });
+    expect(link('unknown').signal).toBe(signal);
+    expect(link('automatic').signal).toBe(signal);
+    const third = await call(next);
+    if (!('assignment' in third) || !third.assignment) throw new Error('third claim required');
+    expect(third.assignment.noteId).toBe('fourth');
+    await call({
+      ...finish,
+      requestId: crypto.randomUUID(),
+      review: { connectionId, noteId: 'fourth', revision: third.assignment.revision },
     });
     link('wait');
     const idle = call(next);

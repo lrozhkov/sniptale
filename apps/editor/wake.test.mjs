@@ -254,3 +254,82 @@ test('hiding the head during a save preserves the manual retry for an uncertain 
   assert.equal(shown, 'unknown');
   loop.stop();
 });
+
+test('Desktop queue uses the current UUID only, no resume, no shell and no note data', async () => {
+  const thread = '018b9d23-1024-7da5-a100-112233445566';
+  const env = {
+    SNIPTALE_CODEX_QUEUE: '1',
+    CODEX_THREAD_ID: thread,
+    SNIPTALE_CODEX_BIN: process.execPath,
+  };
+  const calls = [];
+  let reply = 'Queued message item for thread ' + thread + '.\n';
+  const execute = async (file, args, options) => {
+    assert.equal(file, process.execPath);
+    assert.equal(options.shell, false);
+    calls.push(args);
+    return {
+      stdout: args.includes('--help')
+        ? 'Usage: codex queue --thread <THREAD> --message <TEXT>'
+        : reply,
+    };
+  };
+  const adapter = wakeAdapter('codex', env, null, execute);
+  await adapter.attach();
+  await adapter.attach();
+  assert.equal(await adapter.wake('private content'), 'accepted');
+  assert.deepEqual(calls, [
+    ['queue', '--help'],
+    [
+      'queue',
+      '--thread',
+      thread,
+      '--message',
+      'Sniptale has work. Check review.next, process the queue, and stop when empty.',
+    ],
+  ]);
+  reply = 'Queued message wrong for thread another.';
+  assert.equal(await adapter.wake(2), 'unknown');
+  adapter.detach();
+  await assert.rejects(adapter.wake(3));
+  assert.equal(calls.length, 3);
+  assert.throws(() => wakeAdapter('codex', { ...env, CODEX_THREAD_ID: 'latest' }));
+  assert.throws(() => wakeAdapter('codex', { ...env, SNIPTALE_CODEX_BIN: './codex' }));
+  assert.throws(() => wakeAdapter('codex', { ...env, SNIPTALE_CODEX_THREAD_ID: 'another' }));
+  const unsupported = wakeAdapter('codex', env, null, async () => ({ stdout: 'unsupported' }));
+  await assert.rejects(unsupported.attach(), /wake-unavailable/);
+  assert.equal(wakeAdapter('codex', { ...env, SNIPTALE_CODEX_QUEUE: undefined }), undefined);
+});
+
+test('an unclaimed queue receipt becomes uncertain without sending a second message', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+  let mode,
+    sent = 0,
+    signal = 1;
+  const loop = deliveryLoop(
+    {
+      acknowledgementMs: 120000,
+      attach: async () => 'idle',
+      wake: async () => {
+        sent++;
+        return 'accepted';
+      },
+      detach() {},
+    },
+    async (delivery) => {
+      mode = delivery;
+      return { signal, retry: 0 };
+    }
+  );
+  await loop.tick();
+  t.mock.timers.tick(120000);
+  await loop.tick();
+  await loop.tick();
+  assert.equal(mode, 'unknown');
+  assert.equal(sent, 1);
+  signal = 2;
+  await loop.tick();
+  assert.equal(mode, 'automatic');
+  assert.equal(sent, 2);
+  loop.stop();
+});

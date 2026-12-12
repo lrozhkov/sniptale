@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { bindReviewClient } from './wake.mjs';
 import { mkdir, cp, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
@@ -134,6 +136,7 @@ async function main() {
         'sniptale-editor serve --managed | --headless    Use isolated Chromium storage.\n' +
         'sniptale-editor url    Print a private pairing link. Do not share it.\n' +
         'sniptale-editor show | settings | call JSON | mcp | tools\n' +
+        'sniptale-editor attach-codex VERSION    Use CODEX_THREAD_ID and SNIPTALE_CODEX_BIN.\n' +
         'sniptale-editor ai list | ai configure    Configure via JSON on stdin only.\n' +
         '  add-provider: operation, name, connectionType, baseUrl, optional apiKey and management\n' +
         '  add-model: operation, providerId, providerIncarnation, modelCode, task, optional audio\n' +
@@ -165,6 +168,24 @@ async function main() {
   if (action === 'show' || action === 'settings') {
     const client = await connect(socket);
     return client.show(action === 'settings');
+  }
+  if (action === 'attach-codex') {
+    if (!arg) throw new Error('invalid-input');
+    const send = await connect(socket);
+    const client = bindReviewClient(send, { ...process.env, SNIPTALE_CODEX_QUEUE: '1' });
+    try {
+      const status = await client.invoke({
+        type: 'review.attach',
+        client: 'codex',
+        version: arg,
+        requestId: randomUUID(),
+      });
+      console.log(JSON.stringify(status));
+    } catch (error) {
+      client.close();
+      throw error;
+    }
+    return;
   }
   if (action === 'call' || action === 'mcp') {
     const send = await connect(socket);

@@ -44,6 +44,9 @@ export function createReviewAgent(session: Session) {
   let expiry: ReturnType<typeof setTimeout> | undefined;
   let deadline = 0;
   let attaching = false;
+  let notice = 0;
+  let notified = false;
+  let draining: { id: string; retry: number; until: number } | undefined;
   const retired = new Set<string>();
   type Intent = import('../../features/video/review/types').ReviewNoteContext | 'active';
   const intentions = new Set<(intent: Intent) => void>();
@@ -59,6 +62,8 @@ export function createReviewAgent(session: Session) {
     clearTimeout(expiry);
     if (active) retired.add(active.requestId);
     deadline = 0;
+    notified = false;
+    draining = undefined;
     publish(null);
   }
   function expire() {
@@ -80,7 +85,21 @@ export function createReviewAgent(session: Session) {
     const connection = authorized(connectionId);
     renew();
     if (delivery !== connection.delivery) publish({ ...connection, delivery });
-    return status(connectionId, version);
+    const state = status(connectionId, version);
+    // Between resolve and the next claim the current turn already owns the queue.
+    if (
+      draining?.id === connectionId &&
+      draining.retry === connection.retry &&
+      Date.now() < draining.until
+    )
+      return { ...state, signal: 0 };
+    // A wake belongs to the connection. Withdrawing the head must not enqueue a second wake.
+    if (!state.signal) return state;
+    if (!notified) {
+      notice = Math.max(notice + 1, state.signal);
+      notified = true;
+    }
+    return { ...state, signal: notice };
   }
   function authorized(id: string) {
     if (!active || active.id !== id || deadline <= Date.now()) throw new Error('review-closed');
@@ -253,13 +272,19 @@ export function createReviewAgent(session: Session) {
           kind: request.outcome,
           text: request.text,
         });
+        // Bound the handoff by one lease even if the agent goes away before review.next.
+        draining = { id, retry: authorized(id).retry, until: Date.now() + 120000 };
         return undefined;
       });
       return status(id, version);
     }
     if (request.waitMs) await wait(id, request.waitMs, version);
     const current = status(id, version);
-    if (!current.signal) return current;
+    notified = false;
+    if (!current.signal) {
+      if (!current.assignment) draining = undefined;
+      return current;
+    }
     await session.changeReview((ledger) => {
       const owner = authorized(id);
       if (owner.paused || unavailable(owner)) throw new Error('review-required');

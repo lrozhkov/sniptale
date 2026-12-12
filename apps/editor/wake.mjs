@@ -1,3 +1,7 @@
+import { execFile } from 'node:child_process';
+import { homedir } from 'node:os';
+import { isAbsolute } from 'node:path';
+import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { WebSocket } from 'ws';
 import { once } from 'node:events';
@@ -120,8 +124,69 @@ function opencode(env) {
   };
 }
 
+// Codex owns the durable queue and starts the turn when its loaded thread becomes idle.
+function desktopQueue(env, execute = promisify(execFile)) {
+  const thread = env.CODEX_THREAD_ID;
+  const file = env.SNIPTALE_CODEX_BIN;
+  if (
+    !thread ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(thread) ||
+    (env.SNIPTALE_CODEX_THREAD_ID && env.SNIPTALE_CODEX_THREAD_ID !== thread)
+  )
+    throw new Error('missing-thread');
+  if (
+    !file ||
+    !isAbsolute(file) ||
+    (process.platform === 'win32' && !/^[a-z]:\\.*\.exe$/i.test(file))
+  )
+    throw new Error('invalid-codex-binary');
+  const controller = new AbortController();
+  let checked = false;
+  async function queue(args) {
+    controller.signal.throwIfAborted();
+    const result = await execute(file, ['queue', ...args], {
+      shell: false,
+      cwd: homedir(),
+      windowsHide: true,
+      encoding: 'utf8',
+      signal: controller.signal,
+      timeout: 15000,
+      maxBuffer: 65536,
+    });
+    return result.stdout.trim();
+  }
+  return {
+    keepAlive: true,
+    // A queue receipt cannot confirm that Desktop still has the thread loaded.
+    acknowledgementMs: 120000,
+    async attach() {
+      if (!checked) {
+        const help = await queue(['--help']);
+        if (!help.includes('--thread') || !help.includes('--message'))
+          throw new Error('wake-unavailable');
+        checked = true;
+      }
+      return 'idle';
+    },
+    async wake() {
+      const result = await queue(['--thread', thread, '--message', prompt]);
+      return /^Queued message [^\s]+ for thread /.test(result) &&
+        result.endsWith(' for thread ' + thread + '.')
+        ? 'accepted'
+        : 'unknown';
+    },
+    detach() {
+      controller.abort();
+    },
+  };
+}
+
 /** AgentWakeAdapter destinations are launch-time configuration, never tool arguments. */
-export function wakeAdapter(client, env, channel) {
+export function wakeAdapter(client, env, channel, execute) {
+  if (client === 'codex' && env.SNIPTALE_CODEX_QUEUE === '1') {
+    if (env.SNIPTALE_CODEX_PORT) throw new Error('ambiguous-codex-transport');
+    return desktopQueue(env, execute);
+  }
   if (client === 'codex' && env.SNIPTALE_CODEX_PORT) return codex(env);
   if (client === 'opencode' && env.SNIPTALE_OPENCODE_PORT) return opencode(env);
   if (client === 'claude' && channel)
@@ -142,6 +207,7 @@ export function deliveryLoop(adapter, read) {
   let timer;
   let sent;
   let uncertain;
+  let acknowledgeBy;
   let failures = 0;
   let mode = 'automatic';
   let retry = 0;
@@ -162,6 +228,8 @@ export function deliveryLoop(adapter, read) {
       const status = await adapter.attach();
       if (stopped) return;
       // A pause or a pending save can temporarily hide the same queued head.
+      if (sent && head.signal === sent && acknowledgeBy && Date.now() >= acknowledgeBy)
+        uncertain = sent;
       mode = head.signal && head.signal === uncertain ? 'unknown' : 'automatic';
       if (status !== 'idle' || !head.signal || head.signal === sent) {
         failures = 0;
@@ -172,6 +240,9 @@ export function deliveryLoop(adapter, read) {
       sent = current.signal;
       sending = true;
       const result = await adapter.wake(sent);
+      acknowledgeBy = adapter.acknowledgementMs
+        ? Date.now() + adapter.acknowledgementMs
+        : undefined;
       if (result === 'unknown') {
         uncertain = sent;
         mode = 'unknown';
@@ -202,7 +273,7 @@ export function deliveryLoop(adapter, read) {
     await tick();
     if (!stopped) {
       timer = setTimeout(run, adapter ? Math.min(15000, 1000 * 2 ** failures) : 20000);
-      timer.unref();
+      if (!adapter?.keepAlive) timer.unref();
     }
   }
   function stop() {
