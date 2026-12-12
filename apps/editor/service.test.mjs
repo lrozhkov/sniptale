@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { launchEditorBrowser } from './browser.mjs';
 import { connect, listen, createDispatcher } from './service.mjs';
 
 const request = { type: 'text.create', requestId: 'a' };
@@ -152,4 +153,44 @@ test('revokes cached commands across document sessions with the same project ID'
   generation = 'second';
   await assert.rejects(dispatch(request), /closed/);
   assert.equal(await dispatch({ ...request, requestId: 'next' }), 'second');
+});
+
+test('browser downloads keep their names and survive shutdown without overwriting files', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'editor-download-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const profile = join(directory, 'chromium', 'Default');
+  const downloads = join(directory, 'Downloads');
+  await mkdir(profile, { recursive: true });
+  await mkdir(downloads);
+  await writeFile(
+    join(profile, 'Preferences'),
+    JSON.stringify({ download: { default_directory: downloads } })
+  );
+  await writeFile(join(downloads, 'clip.mp4'), 'original');
+  const context = await launchEditorBrowser({ directory, headless: true });
+  try {
+    const page = context.pages()[0];
+    for (const [name, expected] of [
+      ['clip.mp4', 'clip (1).mp4'],
+      ['Проект.zip', 'Проект.zip'],
+    ]) {
+      await page.evaluate((filename) => {
+        const link = globalThis.document.createElement('a');
+        link.download = filename;
+        link.href = URL.createObjectURL(new Blob([filename]));
+        link.click();
+      }, name);
+      const file = join(downloads, expected);
+      const deadline = Date.now() + 5000;
+      while (Date.now() < deadline && !(await readFile(file).catch(() => null))) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      assert.equal(await readFile(file, 'utf8'), name);
+    }
+  } finally {
+    await context.close();
+  }
+  assert.equal(await readFile(join(downloads, 'clip.mp4'), 'utf8'), 'original');
+  assert.equal(await readFile(join(downloads, 'clip (1).mp4'), 'utf8'), 'clip.mp4');
+  assert.equal(await readFile(join(downloads, 'Проект.zip'), 'utf8'), 'Проект.zip');
 });

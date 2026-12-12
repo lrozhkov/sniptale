@@ -223,13 +223,27 @@ async function mount(context, { input, projectId, directory, audio, headless }) 
   return { active, execute, page, present, projectId: target };
 }
 
-export async function openEditor(options) {
+export async function launchEditorBrowser(options) {
   const context = await chromium.launchPersistentContext(resolve(options.directory, 'chromium'), {
     channel: 'chromium',
     headless: options.headless,
     serviceWorkers: 'block',
     viewport: null,
   });
+  try {
+    // Playwright otherwise redirects UI downloads to temporary GUID files removed on close.
+    const session = await context.newCDPSession(context.pages()[0] ?? (await context.newPage()));
+    await session.send('Browser.setDownloadBehavior', { behavior: 'default' });
+    await session.detach();
+    return context;
+  } catch (error) {
+    await context.close();
+    throw error;
+  }
+}
+
+export async function openEditor(options) {
+  const context = await launchEditorBrowser(options);
   try {
     return { ...(await mount(context, options)), context };
   } catch (error) {
