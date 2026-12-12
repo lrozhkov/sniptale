@@ -6,6 +6,8 @@ import {
   saveFrames,
 } from './requests.mjs';
 import { createDiagnostics } from './diagnostics.mjs';
+import { fork } from 'node:child_process';
+import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { bindReviewClient } from './wake.mjs';
 import { fileURLToPath } from 'node:url';
@@ -73,6 +75,28 @@ function dispatcher(editor) {
   });
 }
 
+async function startBackground() {
+  const child = fork(process.argv[1], process.argv.slice(2), {
+    detached: true,
+    execArgv: [],
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+  const reply = await Promise.race([
+    once(child, 'message').then(([value]) => value),
+    once(child, 'exit').then(() => null),
+  ]);
+  if (!reply?.ready) throw new Error(reply?.error ?? 'startup-failed');
+  child.unref();
+  console.log(JSON.stringify({ ...reply, pid: child.pid }));
+}
+
+function ready(status) {
+  if (process.send && process.argv.includes('--background'))
+    process.send(status, () => process.disconnect());
+  else console.log(JSON.stringify(status));
+}
+
 async function serve(options, socket, values) {
   const journal = createDiagnostics();
   const binding = await browserPort(options.directory, values.profile, values.port);
@@ -87,7 +111,7 @@ async function serve(options, socket, values) {
   try {
     stop = await listen(socket, host.dispatch, host.present, host.link, journal, host.importVideo);
     await binding.remember();
-    console.log(JSON.stringify({ ready: true, url: host.url, profile: values.profile }));
+    ready({ ready: true, url: host.url, profile: values.profile });
     if (!values['no-open'])
       await host.present(false).catch(() => console.error('Use sniptale-editor url to connect.'));
   } catch (error) {
@@ -128,7 +152,7 @@ async function serveManaged(options, socket) {
     journal.connected(true);
     editor.context.once('close', stop);
     editor.page.once('close', () => editor.context.close());
-    console.log(JSON.stringify({ ready: true, projectId: editor.projectId }));
+    ready({ ready: true, projectId: editor.projectId });
   } catch (error) {
     await stop();
     await editor?.context.close();
@@ -152,6 +176,7 @@ async function main() {
       limit: { type: 'string' },
       audio: { type: 'string', multiple: true, default: [] },
       profile: { type: 'string', default: 'default' },
+      background: { type: 'boolean' },
       headless: { type: 'boolean' },
       managed: { type: 'boolean' },
       'no-open': { type: 'boolean' },
@@ -162,7 +187,8 @@ async function main() {
   });
   if (values.help || !action || action === 'help') {
     console.log(
-      'sniptale-editor serve [VIDEO_OR_ZIP | --project ID] [--no-open] [--port PORT] [--audio FILE ...]\n' +
+      'sniptale-editor serve --background [VIDEO_OR_ZIP]    Start separately and return the server PID.\n' +
+        'sniptale-editor serve [VIDEO_OR_ZIP | --project ID] [--no-open] [--port PORT] [--audio FILE ...]\n' +
         'sniptale-editor serve --restore BACKUP.zip [--restore OTHER.zip] [--project ID]\n' +
         'sniptale-editor serve --managed | --headless    Use isolated Chromium storage.\n' +
         'sniptale-editor url    Print a private pairing link. Do not share it.\n' +
@@ -186,6 +212,10 @@ async function main() {
     );
     for (const tool of editorTools) console.log(tool.name, tool.description);
     return;
+  }
+  if (values.background) {
+    if (action !== 'serve') throw new Error('invalid-input');
+    if (!process.send) return startBackground();
   }
   if (action === 'guide' && !extra.length && (!arg || arg === 'style')) {
     const name = arg ? 'references/editing-style.md' : 'SKILL.md';
@@ -297,10 +327,12 @@ async function main() {
   return serveManaged({ ...options, headless: Boolean(values.headless) }, socket);
 }
 main().catch((error) => {
-  console.error(
+  const message =
     error.code === 'EADDRINUSE' || error.message === 'profile-in-use'
       ? 'profile-in-use: check doctor, use show or import VIDEO. Do not stop other processes.'
-      : error.message
-  );
+      : error.message;
+  if (process.send && process.argv.includes('--background'))
+    process.send({ error: message }, () => process.disconnect());
+  else console.error(message);
   process.exitCode = 1;
 });

@@ -39,6 +39,31 @@ try {
   const require = createRequire(join(cwd, 'package.json'));
   const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
   const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js');
+  const background = (...args) =>
+    JSON.parse(
+      execFileSync(bin, [...args, '--profile', 'background'], {
+        cwd,
+        env,
+        encoding: 'utf8',
+        timeout: 30000,
+        stdio: 'pipe',
+      })
+    );
+  const port = String(42000 + (process.pid % 12000));
+  const launchArgs = ['serve', '--background', '--no-open', '--port', port];
+  const launch = () => background(...launchArgs);
+  const started = launch();
+  assert.equal(started.ready, true);
+  assert.ok(Number.isSafeInteger(started.pid) && started.pid > 1);
+  try {
+    assert.equal(background('doctor').server, true);
+    assert.throws(launch, /profile-in-use/);
+    assert.equal(background('doctor').server, true);
+  } finally {
+    const command = run('/bin/ps', ['-ww', '-p', String(started.pid), '-o', 'command=']);
+    assert.ok(command.trim().endsWith([bin, ...launchArgs, '--profile', 'background'].join(' ')));
+    process.kill(started.pid);
+  }
   const skill = join(env.CODEX_HOME, 'skills', 'sniptale-editor');
   const install = () =>
     execFileSync(bin, ['skill', 'install'], { cwd, env, encoding: 'utf8', stdio: 'pipe' }).trim();
@@ -256,7 +281,7 @@ try {
   await navigate(initial.projectId);
   assert.equal((await call('project.inspect')).titles[0].color, '#abcdef');
   await stop();
-  await start(video, '--no-open', '--port', String(42000 + (process.pid % 12000)));
+  await start(video, '--no-open', '--port', String(42001 + (process.pid % 12000)));
   assert.throws(
     () => execFileSync(bin, ['serve', video, '--headless'], { cwd, env, stdio: 'pipe' }),
     /profile-in-use/

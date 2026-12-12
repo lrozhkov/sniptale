@@ -12,8 +12,8 @@ For creative edits, run `sniptale-editor guide style` before you plan the timeli
 ## Connect to Gallery
 
 1. Run `sniptale-editor doctor`. Add `--profile NAME` after each session command. The default profile is `default`.
-2. If `server` is false, start `sniptale-editor serve` as a separate process. Keep the process active.
-3. If the server runs without a browser, use `show`. Wait for `project.list` after `ready: true`.
+2. If `server` is false, run `sniptale-editor serve --background --profile NAME` directly. Append the video path for a new project. The command returns a PID. Skip shell launchers.
+3. Check `doctor` again. If the browser stays disconnected, use `show`. Wait for `list` after `ready: true`.
 4. Check `active` and the project name. Ask the user if the name identifies multiple projects.
 5. Check `project.inspect` before each series of changes. Stop if the user changes projects.
 
