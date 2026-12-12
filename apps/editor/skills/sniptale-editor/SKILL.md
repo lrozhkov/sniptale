@@ -11,12 +11,24 @@ For creative edits, run `sniptale-editor guide style` before you plan the timeli
 
 ## Connect to Gallery
 
-1. Run `sniptale-editor doctor`. Add `--profile NAME` after each session command. The default profile is `default`.
-2. If `server` is false, run `sniptale-editor serve --background --profile NAME` directly. Append the video path for a new project. The command returns a PID. Skip shell launchers.
-3. Check `doctor` again. If the browser stays disconnected, use `show`. Wait for `list` after `ready: true`.
-4. For unattended work, start with `serve --background --headless VIDEO`. Run `show` after saving to open the result. Keep the same profile. A new window changes the document version.
-5. Check `active` and the project name. Ask the user if the name identifies multiple projects.
-6. Check `project.inspect` before each series of changes. Stop if the user changes projects.
+Run the installed CLI directly. On Windows, use `sniptale-editor.cmd`. Do not read package internals or change the home directory. A profile stores projects under `~/.sniptale-editor`. Use the work directory for plans and frame checks.
+
+1. Run `sniptale-editor doctor --profile NAME`. Use the same profile for each session command. The default profile is `default`.
+2. For a new session, choose one start command below. For an existing session, check `list` and `inspect`.
+3. Check `doctor` after startup. A startup response can precede the browser connection. Use `show` for a disconnected system browser.
+4. Check `active` and the project name. Ask the user if the name identifies multiple projects.
+5. Check `inspect` before each series of changes. Stop if the user changes projects.
+
+| Goal | Command |
+| --- | --- |
+| New project without a window | `sniptale-editor serve --background --headless VIDEO --profile NAME` |
+| Existing project without a window | `sniptale-editor serve --background --headless --project ID --profile NAME` |
+| Show the saved result | `sniptale-editor show --profile NAME` |
+| Open the system browser with its own settings | `sniptale-editor serve --background --profile NAME` |
+
+Managed Chromium uses no user port. A new window changes the document version. Check `voice.profile` in the intended profile before planning narration.
+
+If a launcher waits after `ready`, check `doctor` from another terminal. If the next call returns `closed`, check the OS account and profile. Some sandboxes isolate processes or stop them after each command. Request permission for a persistent session through the host. Do not retry the import or inspect private connection files. Use the same account and execution environment for subsequent calls.
 
 Never stop processes by port. Check the OS and profile first. Do not restart a live session to add audio without permission.
 

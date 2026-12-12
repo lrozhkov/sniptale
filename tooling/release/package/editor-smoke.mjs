@@ -74,6 +74,14 @@ try {
     JSON.parse(run(process.execPath, [helper, 'tools'])).result,
     catalog.map((tool) => tool.name)
   );
+  const offline = (...args) =>
+    execFileSync(bin, args, { cwd, env, encoding: 'utf8', stdio: 'pipe' });
+  assert.throws(() => offline('serve', '--headless', '--port', '51847'), /omit --port/);
+  assert.throws(() => offline('fields', 'zoom.unknown'), /available: .*regions/);
+  assert.deepEqual(
+    JSON.parse(offline('fields', 'focus')),
+    JSON.parse(offline('fields', 'zoom.regions'))
+  );
   const transitions = JSON.parse(run(bin, ['fields', 'annotationEffects.textClips.entrance']));
   assert(transitions[0].fields.preset.values.includes('slide'));
   assert(JSON.parse(run(bin, ['fields', 'zoom.regions']))[0].fields.border);
@@ -126,6 +134,7 @@ try {
   const cli = (...args) => JSON.parse(execFileSync(bin, args, { cwd, env, encoding: 'utf8' }));
   assert.equal(cli('inspect').version, initial.version);
   assert.equal(cli('tracks', 'audio.original').value.volume, 1);
+  assert.deepEqual(cli('tracks', 'focus').value, cli('tracks', 'zoom.regions').value);
   const names = cli('tracks', 'transitions').value;
   assert(names.length);
   assert.equal(cli('tracks', 'transitions', names[0]).value.selection.name, names[0]);

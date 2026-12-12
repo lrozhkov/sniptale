@@ -107,6 +107,11 @@ export async function saveFrames(send, arg, out) {
   return { version, frames };
 }
 
+// Project inspection calls these regions "focus". Both read commands use the document path.
+function fieldPath(path) {
+  return path?.replace(/^focus(?=\.|$)/, 'zoom.regions');
+}
+
 // Resolve one branch without sending the entire model to an agent.
 export function describeFields(types, path = '') {
   function variants(ref) {
@@ -115,14 +120,19 @@ export function describeFields(types, path = '') {
     return node.variants?.flatMap(variants) ?? [node];
   }
   let nodes = variants(0);
-  for (const key of path ? path.split('.') : []) {
+  for (const key of path ? fieldPath(path).split('.') : []) {
     const refs = new Set(
       nodes.flatMap((node) => {
         if (node.fields && Object.hasOwn(node.fields, key)) return [node.fields[key].ref];
         return node.additional === undefined ? [] : [node.additional];
       })
     );
-    if (!refs.size) throw new Error('unknown-field:' + key);
+    if (!refs.size) {
+      const names = new Set(nodes.flatMap((node) => Object.keys(node.fields ?? {})));
+      throw new Error(
+        'unknown-field:' + key + (names.size ? ' available: ' + [...names].join(', ') : ' (leaf)')
+      );
+    }
     nodes = [...refs].flatMap(variants);
   }
   return nodes.map(({ type, fields, values, additional }) => ({
@@ -154,6 +164,9 @@ export function trackReadRequest(arg, extra) {
   if (extra.length) throw new Error('invalid-input');
   return {
     type: 'tracks.read',
-    path: arg?.split('.').map((k) => (/^\d+$/.test(k) ? Number(k) : k)) ?? [],
+    path:
+      fieldPath(arg)
+        ?.split('.')
+        .map((k) => (/^\d+$/.test(k) ? Number(k) : k)) ?? [],
   };
 }

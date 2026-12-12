@@ -296,14 +296,14 @@ async function main() {
       source: values.source,
       limit: values.limit === undefined ? undefined : Number(values.limit),
     };
-    let send;
     try {
-      send = await connect(socket);
+      const send = await connect(socket);
+      return console.log(JSON.stringify(await send(command)));
     } catch (error) {
-      if (action !== 'doctor') throw error;
+      const code = error.cause?.code ?? error.code;
+      if (action !== 'doctor' || !['ENOENT', 'ECONNREFUSED'].includes(code)) throw error;
       return console.log(JSON.stringify({ server: false, browser: false, session: null }));
     }
-    return console.log(JSON.stringify(await send(command)));
   }
   if (action === 'ai') {
     if (arg !== 'list' && arg !== 'configure') throw new Error('invalid-input');
@@ -359,7 +359,10 @@ async function main() {
   if (archives.some((file) => !/\.zip$/i.test(file)) || (input && archives.length))
     throw new Error('invalid-input');
   if (!values.headless && !values.managed) return serve(options, socket, values);
-  if (archives.length || values.port || values['no-open']) throw new Error('invalid-input');
+  if (values.port || values['no-open'] || archives.length)
+    throw new Error(
+      'managed-browser: omit --port, --no-open and --restore. Use --profile NAME and an optional file.'
+    );
   return serveManaged({ ...options, headless: Boolean(values.headless) }, socket);
 }
 main().catch((error) => {
