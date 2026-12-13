@@ -14,11 +14,11 @@ import {
   importedAudioClip,
   type PreparedReviewAudio,
 } from '../../workflows/video-review/audio-import';
-import type { createVideoReviewSession } from '../../workflows/video-review/session';
+import type { LoadedReview } from './use-session';
 import type { useReviewAudio } from './use-review-audio';
 import type { ReviewCommandContext } from './command-context';
 
-type ReviewSession = ReturnType<typeof createVideoReviewSession>;
+type ReviewSession = LoadedReview['session'];
 
 /** Publishes a retained take and adds its clip to the review exactly once. */
 export async function saveReviewVoiceoverTake(args: {
@@ -65,6 +65,33 @@ export async function saveReviewVoiceoverTake(args: {
         ...(args.context ? ([args.context] as const) : ([] as const))
       );
   };
+  if (args.session.uploadAudio) {
+    if (attached()) {
+      args.onRetained?.();
+      return;
+    }
+    if (args.resultStart === undefined) throw Error('invalid-placement');
+    await args.flushAdvanced();
+    const duration = await args.session.uploadAudio({
+      kind: 'audio',
+      lane: 'voiceover',
+      file: args.file,
+      clipId,
+      signal: args.signal,
+      at: args.resultStart + args.trim.trimStart,
+      end: args.resultEnd ?? args.segments.at(-1)?.resultEnd ?? 0,
+      assertCurrent() {
+        if (!args.isCurrent()) throw Error('stale');
+      },
+    });
+    const clip = snapshot().document.advancedContent.audio.voiceover.find(
+      (item) => item.id === clipId
+    );
+    if (!clip) throw Error('unknown-result');
+    args.onRetained?.();
+    markAttached(clip.assetId, duration);
+    return;
+  }
   if (attached()) {
     const prepared = args.preparedTakes.get(args.take);
     if (!prepared || !attached(prepared.assetId))

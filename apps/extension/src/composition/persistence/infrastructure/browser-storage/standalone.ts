@@ -14,6 +14,40 @@ export function createStandaloneStorageDomain(
   area: 'local' | 'sync' | 'session',
   resolveStorage: () => Storage = () => (area === 'session' ? sessionStorage : localStorage)
 ): StateDomainAdapter {
+  const connection = connectedAppearance();
+  if (connection) {
+    const refuse = async () => {
+      throw new Error('Settings require the editor server.');
+    };
+    const action = (key: string) =>
+      area !== 'local'
+        ? null
+        : key === 'sniptale-theme-preference'
+          ? 'theme'
+          : key === 'sniptale-locale-preference'
+            ? 'locale'
+            : null;
+    const write = async (key: string, value: unknown) => {
+      const kind = action(key);
+      if (!kind) return refuse();
+      await connection.configure({ action: kind, value });
+    };
+    return {
+      hydrate: async () => ({}),
+      read: async (key) =>
+        action(key) ? (await connection.configure({ action: 'appearance' }))[key] : undefined,
+      write,
+      writeMany: (values) => {
+        const entries = Object.entries(values);
+        if (entries.length !== 1) return refuse();
+        const [key, value] = entries[0]!;
+        return write(key, value);
+      },
+      remove: refuse,
+      removeMany: refuse,
+      clear: refuse,
+    };
+  }
   const name = 'sniptale.editor.' + area;
   function read() {
     const raw = resolveStorage().getItem(name);
@@ -51,7 +85,25 @@ export function createStandaloneStorageDomain(
   };
 }
 
+function connectedAppearance() {
+  return Reflect.get(globalThis, 'sniptaleConnectedGallery') as
+    | {
+        configure(input: unknown): Promise<Record<string, unknown>>;
+        onPreference?: (listener: BrowserStorageChangeListener) => () => void;
+      }
+    | undefined;
+}
 export function subscribeStandaloneChanges(listener: BrowserStorageChangeListener) {
+  const connection = connectedAppearance();
+  if (connection) {
+    const remove = connection.onPreference?.(listener) ?? (() => {});
+    if (window === window.top) return remove;
+    window.addEventListener('pagehide', remove, { once: true });
+    return () => {
+      window.removeEventListener('pagehide', remove);
+      remove();
+    };
+  }
   function receive(event: StorageEvent) {
     const area = (['local', 'sync', 'session'] as const).find(
       (id) => event.key === 'sniptale.editor.' + id

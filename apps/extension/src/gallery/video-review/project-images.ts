@@ -1,0 +1,118 @@
+import { importReviewBackgroundImage } from '../../workflows/video-review/background-image';
+import { createReviewWatermarkImageAttachment } from '../../workflows/video-review/watermark-image';
+import { prepareStaticLogo } from '../../workflows/background-images/static-logo';
+import { updateQuickEditBackground } from '../../features/video/review/advanced/background';
+import { createQuickEditWatermark } from '../../features/video/project/scene/watermark';
+import { translate } from '../../platform/i18n';
+import {
+  QUICK_EDIT_ADVANCED_SCHEMA_VERSION,
+  type QuickEditAdvancedContent,
+} from '../../features/video/review/advanced/types';
+import {
+  admitQuickEditSourceStyle,
+  isQuickEditSourceStyleFamilyInherited,
+} from '../../features/video/review/advanced/source-style';
+
+type ImageTarget = {
+  target: 'background' | 'watermark';
+  styleId?: string | undefined;
+  originMediaId?: string | undefined;
+};
+export type ImageAction = ImageTarget & {
+  kind: 'image';
+  file: File;
+  signal: AbortSignal;
+  assertCurrent(): void;
+};
+
+export function withBackgroundImage(
+  before: QuickEditAdvancedContent,
+  assetId: string,
+  styleId?: string
+): QuickEditAdvancedContent {
+  const patch = { enabled: true, type: 'image' as const, assetId };
+  if (!styleId)
+    return { ...before, background: updateQuickEditBackground(before.background, patch) };
+  const styles = before.sourceStyles ?? [];
+  const current = styles.find((style) => style.id === styleId);
+  if (!current?.background || isQuickEditSourceStyleFamilyInherited(current, 'background'))
+    throw Error('stale');
+  const sourceStyles = admitQuickEditSourceStyle(styles, {
+    ...current,
+    background: updateQuickEditBackground(current.background, patch),
+  });
+  if (!sourceStyles) throw Error('invalid');
+  return { ...before, schemaVersion: QUICK_EDIT_ADVANCED_SCHEMA_VERSION, sourceStyles };
+}
+
+export async function attachProjectImage(
+  session: ReturnType<
+    typeof import('../../workflows/video-review/session').createVideoReviewSession
+  >,
+  request: ImageTarget,
+  file: File,
+  signal: AbortSignal,
+  assertCurrent: () => void
+) {
+  assertCurrent();
+  const origin = request.originMediaId ? { originMediaId: request.originMediaId } : {};
+  const {
+    document: { advancedContent: before },
+    snapshot: { workspace },
+  } = session.getSnapshot();
+  let attached: string | undefined;
+  async function commit(assetId: string, after: typeof before) {
+    assertCurrent();
+    await session.commitDurable(
+      { id: crypto.randomUUID(), at: Date.now(), target: 'advancedContent', before, after },
+      assertCurrent
+    );
+    attached = assetId;
+  }
+  try {
+    if (request.target === 'background') {
+      await importReviewBackgroundImage({
+        file,
+        ...origin,
+        signal,
+        attach: (assetId) => commit(assetId, withBackgroundImage(before, assetId, request.styleId)),
+      });
+    } else {
+      const logo = await prepareStaticLogo(file, signal);
+      assertCurrent();
+      const bitmap = await createImageBitmap(logo);
+      const { width, height } = bitmap;
+      bitmap.close();
+      const initial =
+        before.watermark ??
+        createQuickEditWatermark(translate('gallery.videoReview.watermarkSeed'));
+      await createReviewWatermarkImageAttachment({
+        file: logo,
+        ...origin,
+        signal,
+        aggregateId: workspace.aggregateId,
+        assertCurrentTarget: assertCurrent,
+        attach: (assetId) =>
+          commit(assetId, {
+            ...before,
+            watermark: {
+              ...initial,
+              mode: 'image',
+              image: {
+                assetId,
+                width,
+                height,
+                size: initial.image?.size ?? 0.2,
+                opacity: initial.image?.opacity ?? 1,
+              },
+            },
+          }),
+      }).run();
+    }
+  } catch (error) {
+    if (attached) throw new Error('unknown-result', { cause: error });
+    throw error;
+  }
+  if (!attached) throw new Error('unknown-result');
+  return attached;
+}

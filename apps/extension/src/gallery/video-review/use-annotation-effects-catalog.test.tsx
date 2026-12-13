@@ -117,3 +117,20 @@ it('suppresses a pending result after deactivation and detaches refresh listener
   await act(async () => window.dispatchEvent(new Event(EFFECT_CATALOG_CHANGED_EVENT)));
   expect(read).toHaveBeenCalledTimes(1);
 });
+
+it('reads the catalog from the connected session without local admission', async () => {
+  function Connected() {
+    current = useReviewAnnotationCatalog(true);
+    return null;
+  }
+  const catalog = vi.fn(async () => []);
+  vi.stubGlobal('sniptaleConnectedGallery', { catalog });
+  await act(async () => root.render(<Connected />));
+  expect(catalog).toHaveBeenCalledOnce();
+  expect(current.phase).toBe('ready');
+  await act(async () => {
+    vi.stubGlobal('sniptaleConnectedGallery', {});
+    await current.reload();
+  });
+  expect(current.phase).toBe('failed');
+});

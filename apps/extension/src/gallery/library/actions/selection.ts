@@ -1,3 +1,4 @@
+import { connectedLibraryChange } from './connected-library';
 import type { SyncNativeEditingRoot } from '../../../contracts/messaging/contracts/runtime-message/sync-connection.types';
 import { runWithNativePublicationResources } from '../../../workflows/sync-transfer/editing-admission';
 import { addMediaLibraryEntryTagsSafely } from '../../../workflows/media-hub/store';
@@ -40,7 +41,7 @@ function splitSelectableTargets(targets: GalleryItem[]) {
   };
 }
 
-function trashTarget(item: GalleryItem): LibraryTrashTarget {
+export function trashTarget(item: GalleryItem): LibraryTrashTarget {
   if (isGalleryRemoteItem(item)) throw new Error('Remote roots have no local trash target.');
   if (item.type === 'image-project')
     return {
@@ -92,7 +93,12 @@ export function createRestoreTrashAction(controller: GallerySelectionController)
     if (restoreTargets.length === 0) return false;
     let restored = false;
     await withBusy(async () => {
-      await restoreLibraryTrashItems(restoreTargets);
+      await (connectedLibraryChange(
+        targets.filter(
+          (item) => isGallerySelectableItem(item) || isGalleryScenarioExportItem(item)
+        ),
+        { action: 'restore' }
+      ) ?? restoreLibraryTrashItems(restoreTargets));
       restored = true;
       await finishTrashAction(controller, restoreTargets);
     });
@@ -106,38 +112,17 @@ async function preparePermanentDeletion(
   withBusy: GalleryBusyAction,
   isCurrent: () => boolean
 ): Promise<GalleryPreparedDeletion | null> {
-  const { media, images, scenarios, videoProjects, exports, quickEdits } = splitSelectableTargets([
-    ...targets,
-  ]);
-  const scenarioIds = new Set(scenarios.map((item) => item.entityId));
-  const independentExports = exports.filter((item) => !scenarioIds.has(item.project.id));
-  const selectedOriginalIds = new Set(media.map((item) => item.entityId ?? item.id));
-  const removedProjectKeys = new Set([
-    ...images.map((item) => `image:${item.entityId}`),
-    ...quickEdits.map((item) => `review:${item.entityId}`),
-    ...scenarios.map((item) => `scenario:${item.entityId}`),
-    ...videoProjects.map((item) => `video:${item.entityId}`),
-  ]);
   let prepared: GalleryPreparedDeletion | null = null;
   await withBusy(
     async () => {
-      const usageById = await listMediaAssetProjectUsageBatch(
-        media.map((item) => item.entityId ?? item.id)
-      );
+      const affectedProjects = await (connectedLibraryChange(targets, { action: 'usage' }) ??
+        blockingLibraryProjects(targets));
       if (!isCurrent()) return;
-      const affectedProjects = [
-        ...new Map(
-          [...usageById.values()]
-            .flat()
-            .filter((project) => !removedProjectKeys.has(`${project.kind}:${project.id}`))
-            .map((project) => [`${project.kind}:${project.id}`, project])
-        ).values(),
-      ];
       if (affectedProjects.length > 0) {
         prepared = {
           warning: [
             translate('gallery.app.deleteBlockedReferences'),
-            `(${affectedProjects.map((project) => project.name).join(', ')}).`,
+            `(${affectedProjects.join(', ')}).`,
             translate('gallery.app.deleteReferencesNextStep'),
           ].join(' '),
           confirm: null,
@@ -152,31 +137,8 @@ async function preparePermanentDeletion(
           await withBusy(
             async () => {
               try {
-                for (const item of [
-                  ...independentExports,
-                  ...scenarios,
-                  ...videoProjects,
-                  ...images,
-                  ...quickEdits,
-                  ...media,
-                ]) {
-                  await permanentlyDeleteLibraryItem(
-                    {
-                      target: trashTarget(item),
-                      ...(item.type === 'image-project' &&
-                      selectedOriginalIds.has(item.project.sourceMediaId)
-                        ? { releaseUnclaimedOriginal: false }
-                        : {}),
-                      lifecycle: {
-                        updatedAt: item.lifecycle?.updatedAt ?? item.updatedAt,
-                        ...(item.lifecycle?.trashedAt !== undefined
-                          ? { trashedAt: item.lifecycle.trashedAt }
-                          : {}),
-                      },
-                    },
-                    isGalleryMediaItem(item) ? [] : undefined
-                  );
-                }
+                await (connectedLibraryChange(targets, { action: 'delete' }) ??
+                  deleteLibrarySelection(targets));
                 deleted = true;
               } finally {
                 await finishTrashAction(controller);
@@ -245,7 +207,8 @@ export function createDeleteManyAction(
             let moved = false;
             await withBusy(async () => {
               const targets = selectable.map(trashTarget);
-              await moveLibraryItemsToTrash(targets);
+              await (connectedLibraryChange(selectable, { action: 'trash' }) ??
+                moveLibraryItemsToTrash(targets));
               moved = true;
               await finishTrashAction(controller, targets);
             });
@@ -282,29 +245,110 @@ export function createApplySelectionTagAction(controller: GallerySelectionContro
     }
 
     await withBusy(async () => {
-      await runWithNativePublicationResources(
-        targets.flatMap<SyncNativeEditingRoot>((item) => {
-          if (isGalleryMediaItem(item))
-            return [{ rootKind: 'media' as const, rootId: item.entityId ?? item.id }];
-          if (isGalleryScenarioItem(item))
-            return [{ rootKind: 'scenario-project' as const, rootId: item.entityId }];
-          return [];
-        }),
-        () =>
-          Promise.all(
-            targets.map((item) => {
-              if (isGalleryMediaItem(item))
-                return addMediaLibraryEntryTagsSafely(item.entityId ?? item.id, [normalizedTag]);
-              if (!isGalleryScenarioItem(item)) return;
-              return updateScenarioProjectRecordMetadata(item.entityId, {
-                tags: [...item.tags, normalizedTag],
-              });
-            })
-          )
-      );
-
+      await (connectedLibraryChange(targets, { action: 'tag', tag: normalizedTag }) ??
+        applyLibraryTag(targets, normalizedTag));
       controller.actions.selection.setSelectionTagDraft('');
       await controller.actions.storage.refresh();
     });
   };
+}
+
+function deletionSelection(targets: readonly GalleryItem[]) {
+  const { media, images, scenarios, videoProjects, exports, quickEdits } = splitSelectableTargets([
+    ...targets,
+  ]);
+  const scenarioIds = new Set(scenarios.map((item) => item.entityId));
+  const independentExports = exports.filter((item) => !scenarioIds.has(item.project.id));
+  const selectedOriginalIds = new Set(media.map((item) => item.entityId ?? item.id));
+  const removedProjectKeys = new Set([
+    ...images.map((item) => `image:${item.entityId}`),
+    ...quickEdits.map((item) => `review:${item.entityId}`),
+    ...scenarios.map((item) => `scenario:${item.entityId}`),
+    ...videoProjects.map((item) => `video:${item.entityId}`),
+  ]);
+
+  return {
+    media,
+    images,
+    scenarios,
+    videoProjects,
+    independentExports,
+    quickEdits,
+    removedProjectKeys,
+    selectedOriginalIds,
+  };
+}
+export async function blockingLibraryProjects(targets: readonly GalleryItem[]) {
+  const { media, removedProjectKeys } = deletionSelection(targets);
+  const usageById = await listMediaAssetProjectUsageBatch(
+    media.map((item) => item.entityId ?? item.id)
+  );
+
+  const affectedProjects = [
+    ...new Map(
+      [...usageById.values()]
+        .flat()
+        .filter((project) => !removedProjectKeys.has(`${project.kind}:${project.id}`))
+        .map((project) => [`${project.kind}:${project.id}`, project])
+    ).values(),
+  ];
+
+  return affectedProjects.map((project) => project.name);
+}
+export async function deleteLibrarySelection(targets: readonly GalleryItem[]) {
+  const {
+    media,
+    images,
+    scenarios,
+    videoProjects,
+    independentExports,
+    quickEdits,
+    selectedOriginalIds,
+  } = deletionSelection(targets);
+  for (const item of [
+    ...independentExports,
+    ...scenarios,
+    ...videoProjects,
+    ...images,
+    ...quickEdits,
+    ...media,
+  ]) {
+    await permanentlyDeleteLibraryItem(
+      {
+        target: trashTarget(item),
+        ...(item.type === 'image-project' && selectedOriginalIds.has(item.project.sourceMediaId)
+          ? { releaseUnclaimedOriginal: false }
+          : {}),
+        lifecycle: {
+          updatedAt: item.lifecycle?.updatedAt ?? item.updatedAt,
+          ...(item.lifecycle?.trashedAt !== undefined
+            ? { trashedAt: item.lifecycle.trashedAt }
+            : {}),
+        },
+      },
+      isGalleryMediaItem(item) ? [] : undefined
+    );
+  }
+}
+export async function applyLibraryTag(targets: GalleryItem[], normalizedTag: string) {
+  await runWithNativePublicationResources(
+    targets.flatMap<SyncNativeEditingRoot>((item) => {
+      if (isGalleryMediaItem(item))
+        return [{ rootKind: 'media' as const, rootId: item.entityId ?? item.id }];
+      if (isGalleryScenarioItem(item))
+        return [{ rootKind: 'scenario-project' as const, rootId: item.entityId }];
+      return [];
+    }),
+    () =>
+      Promise.all(
+        targets.map((item) => {
+          if (isGalleryMediaItem(item))
+            return addMediaLibraryEntryTagsSafely(item.entityId ?? item.id, [normalizedTag]);
+          if (!isGalleryScenarioItem(item)) return;
+          return updateScenarioProjectRecordMetadata(item.entityId, {
+            tags: [...item.tags, normalizedTag],
+          });
+        })
+      )
+  );
 }

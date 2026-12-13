@@ -6,6 +6,12 @@ import { getProjectAsset } from '../../composition/persistence/projects';
 export async function resolveReviewAssetBytes(assetId: string): Promise<Blob | null> {
   const prefix = 'project-asset:';
   if (!assetId.startsWith(prefix)) return null;
+  if (import.meta.env.MODE === 'standalone') {
+    const connection = Reflect.get(globalThis, 'sniptaleConnectedGallery') as
+      | { asset(reference: string): Promise<Blob | null> }
+      | undefined;
+    if (connection) return connection.asset(assetId);
+  }
   const asset = await getProjectAsset(assetId.slice(prefix.length));
   return asset.status === 'ready' ? asset.entry.file : null;
 }

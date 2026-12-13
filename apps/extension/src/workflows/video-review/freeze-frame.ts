@@ -1,8 +1,9 @@
-import { ALL_FORMATS, BlobSource, Input, VideoSampleSink } from 'mediabunny';
+import { originalSource, type ReviewOriginal } from './original-source';
+import { ALL_FORMATS, Input, VideoSampleSink } from 'mediabunny';
 
 /** Reads only original decoded frame timing. No preview pixels or encoded copy become project data. */
 export async function readReviewFreezeFrame(
-  file: Blob,
+  file: ReviewOriginal<Blob>,
   time: number,
   duration: number,
   signal: AbortSignal,
@@ -11,7 +12,7 @@ export async function readReviewFreezeFrame(
   signal.throwIfAborted();
   if (!Number.isFinite(time) || time < 0 || time > duration)
     throw new Error('Invalid freeze position.');
-  const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
+  const input = new Input({ source: originalSource(file), formats: ALL_FORMATS });
   const dispose = () => input.dispose();
   signal.addEventListener('abort', dispose, { once: true });
   try {
@@ -46,9 +47,9 @@ export async function readReviewFreezeFrame(
 }
 
 /** Inspect the encoded bytes before the temporary export file is released. */
-export async function probeReviewVideo(file: Blob, signal: AbortSignal) {
+export async function probeReviewVideo(file: ReviewOriginal<Blob>, signal: AbortSignal) {
   signal.throwIfAborted();
-  const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
+  const input = new Input({ source: originalSource(file), formats: ALL_FORMATS });
   const dispose = () => input.dispose();
   signal.addEventListener('abort', dispose, { once: true });
   try {

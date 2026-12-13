@@ -36,3 +36,32 @@ it('requires every mounted draft owner to release navigation and ignores dispose
     vi.unstubAllGlobals();
   }
 });
+import { observeNavigation } from './standalone-navigation';
+it('reports vetoes once per change and releases after unmount', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubEnv('MODE', 'standalone');
+  const root = createRoot(document.createElement('div'));
+  const mark = vi.fn();
+  const input = document.body.appendChild(document.createElement('textarea'));
+  function Block() {
+    useStandaloneNavigationBlock(true);
+    return null;
+  }
+  const stop = observeNavigation(mark);
+  try {
+    await act(async () => root.render(<Block />));
+    expect(mark).toHaveBeenLastCalledWith(true);
+    input.focus();
+    await act(async () => root.render(null));
+    expect(mark).toHaveBeenLastCalledWith(true);
+    input.blur();
+    await Promise.resolve();
+    expect(mark).toHaveBeenLastCalledWith(false);
+  } finally {
+    stop();
+    act(() => root.unmount());
+    input.remove();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  }
+});

@@ -5,7 +5,7 @@ import {
   type VoiceProviderSelection,
 } from '@sniptale/runtime-contracts/voice-input';
 import { runSpeechQueue } from '../../workflows/audio-jobs/speech-queue';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import type { ReviewSpeechFlushRegistration } from './speech-edit-guard';
 import {
@@ -17,13 +17,15 @@ import {
 import {
   cleanupReviewTextTakePreview,
   assertReviewTextTakeBasis,
+  captureReviewTextTakeBasis,
   type ReviewTextTakeOptions,
 } from '../../workflows/video-review/text-take';
 import {
   reviewSpeechTextSignature,
   type ReviewSpeechProfile,
 } from '../../features/video/review/speech-transcript';
-import type { createVideoReviewSession } from '../../workflows/video-review/session';
+import type { LoadedReview } from './use-session';
+import type { RemoteTake } from './connected-voice';
 import {
   applyReviewTextVoice,
   applyReviewTextVoiceBatch,
@@ -36,7 +38,7 @@ import { reviewTextTakeBatchPending } from '../../workflows/video-review/text-ta
 
 /** Flushes all editor owners before the explicitly disclosed whole-workspace Save. */
 export interface ReviewTextVoiceAccess {
-  session: ReturnType<typeof createVideoReviewSession>;
+  session: LoadedReview['session'];
   beforeRequest(): Promise<void>;
   sourceAudioAvailable?: () => boolean;
   context?: {
@@ -52,11 +54,13 @@ export interface ReviewTextVoiceAccess {
   };
 }
 
-type Preview = ReviewTextVoicePreview | ReviewLocalTextVoicePreview;
+type Preview = RemoteTake | ReviewTextVoicePreview | ReviewLocalTextVoicePreview;
 const cleanupPreview = (session: ReviewTextVoiceAccess['session'], preview: Preview) =>
-  'staged' in preview
-    ? cleanupReviewTextVoicePreview(session, preview)
-    : cleanupReviewTextTakePreview(session, preview);
+  'remote' in preview
+    ? Promise.resolve()
+    : 'staged' in preview
+      ? cleanupReviewTextVoicePreview(session, preview)
+      : cleanupReviewTextTakePreview(session, preview);
 
 type Options = { access: ReviewTextVoiceAccess; ids: readonly string[] };
 type VoiceState = {
@@ -183,9 +187,14 @@ function useTextVoiceAttempt(props: Options) {
     },
     clearError: () =>
       setState((current) => ({ ...current, error: null, providerFailureReason: null })),
-    cancel: () => lifetime.current.active?.abort(),
+    cancel: () => {
+      props.access.session.voice?.cancel();
+      lifetime.current.active?.abort();
+    },
     discard: (selected: readonly Preview[]) => {
       const ids = new Set(selected.map((preview) => preview.clipId));
+      if (props.access.session.voice)
+        void props.access.session.voice.discard([...ids]).catch(() => undefined);
       lifetime.current.previews = lifetime.current.previews.filter(
         (preview) => !ids.has(preview.clipId)
       );
@@ -262,7 +271,8 @@ function useTextVoiceApply(
             attempt.complete(generated.length);
           }
           const local = selected.filter(
-            (preview): preview is ReviewLocalTextVoicePreview => !('staged' in preview)
+            (preview): preview is ReviewLocalTextVoicePreview =>
+              !('staged' in preview) && !('remote' in preview)
           );
           if (retained && local.length) await attempt.beforeRequest();
           for (const [index, preview] of local.entries()) {
@@ -299,6 +309,26 @@ export function useReviewTextVoiceOperation(props: Options) {
   const attempt = useTextVoiceAttempt(props);
   const { state, command, remember, accept, report } = attempt;
   const applying = useTextVoiceApply(props, attempt, takeOptions);
+  const remote = props.access.session.voice;
+  const receive = (take: RemoteTake) => {
+    remember(take);
+    if (take.accepted) accept(take);
+  };
+  const selectionKey = JSON.stringify(props.ids);
+  const resume = useEffectEvent(() => {
+    if (!remote) return;
+    void command(
+      (signal) => remote.run(null, signal, props.ids, receive, attempt.complete),
+      props.ids.length
+    );
+  });
+  useEffect(() => {
+    if (!remote) return;
+    const refresh = () => resume();
+    refresh();
+    window.addEventListener('sniptale-project-resumed', refresh);
+    return () => window.removeEventListener('sniptale-project-resumed', refresh);
+  }, [remote, selectionKey]);
   const readyIds = new Set(
     state.previews
       .filter((preview) => preview.textSnapshot.kind === 'ai')
@@ -308,7 +338,19 @@ export function useReviewTextVoiceOperation(props: Options) {
   return {
     ...state,
     pendingApplyIds: applying.pendingApplyIds,
-    apply: applying.apply,
+    apply: remote
+      ? (selected: readonly Preview[]) =>
+          command(async (signal) => {
+            await attempt.beforeRequest();
+            await remote.run(
+              { action: 'apply', ids: selected.map((item) => item.clipId), muteSource },
+              signal,
+              props.ids,
+              receive,
+              attempt.complete
+            );
+          }, selected.length)
+      : applying.apply,
     muteSource,
     setMuteSource,
     remaining: remainingIds.length,
@@ -336,6 +378,19 @@ export function useReviewTextVoiceOperation(props: Options) {
         async (signal) => {
           if (props.ids.length !== 1) throw new Error('invalid-request');
           await attempt.beforeRequest();
+          if (remote)
+            return remote.run(
+              {
+                action: 'prepare',
+                textId: props.ids[0],
+                ...(selection.kind === 'library' ? { libraryId: selection.id } : {}),
+              },
+              signal,
+              props.ids,
+              receive,
+              attempt.complete,
+              selection.kind === 'file' ? selection.file : undefined
+            );
           const preview = await prepareReviewLocalTextVoice({
             session: props.access.session,
             fragmentId: props.ids[0]!,
@@ -360,6 +415,43 @@ export function useReviewTextVoiceOperation(props: Options) {
       if (!attempt.isCurrent()) {
         await cleanupPreview(props.access.session, preview);
         throw new Error('stale');
+      }
+      if (remote) {
+        const pending = command(
+          async (attemptSignal) => {
+            const signal = AbortSignal.any([attemptSignal, captureSignal]);
+            await attempt.beforeRequest();
+            assertReviewTextTakeBasis(props.access.session, preview);
+            const { resultStart } = captureReviewTextTakeBasis(
+              props.access.session,
+              preview.textSnapshot.textId
+            );
+            let retained = false;
+            await remote.run(
+              {
+                action: 'prepare',
+                textId: preview.textSnapshot.textId,
+                trim: Math.max(0, preview.resultStart - resultStart),
+                muteSource,
+              },
+              signal,
+              props.ids,
+              (take) => {
+                receive(take);
+                if (take.accepted && take.textSnapshot.kind === 'microphone') retained = true;
+              },
+              attempt.complete,
+              new File([preview.blob], preview.filename, { type: preview.blob.type })
+            );
+            if (!retained) throw Error('stale');
+            onRetained?.();
+            await cleanupPreview(props.access.session, preview);
+          },
+          1,
+          true
+        );
+        if (!pending) throw Error('stale');
+        return pending;
       }
       remember(preview);
       const options = takeOptions();
@@ -404,6 +496,14 @@ export function useReviewTextVoiceOperation(props: Options) {
         if (!attempt.isCurrent()) throw new DOMException('Unmounted', 'AbortError');
         await attempt.beforeRequest();
         signal.throwIfAborted();
+        if (remote)
+          return remote.run(
+            { action: 'generate', ids: selected, profile: captured, approved },
+            signal,
+            props.ids,
+            receive,
+            attempt.complete
+          );
         const prepared = await prepareReviewTextVoiceBatch(props.access.session, selected, signal);
         await runSpeechQueue(
           prepared,

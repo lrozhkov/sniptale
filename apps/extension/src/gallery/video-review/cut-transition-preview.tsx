@@ -1,3 +1,4 @@
+import { type ReviewOriginal } from '../../workflows/video-review/original-source';
 import { prepareDecodedVideoFrame } from '../../features/video/composition/draw/decoded-sample';
 import {
   useEffect,
@@ -28,7 +29,7 @@ import type { ReviewPreviewRangeSource } from '../../workflows/video-review/prev
 /** Preview-only media input; persistent edits and the native playback clock remain caller-owned. */
 export interface ReviewCutPreviewBinding {
   readTimeMap?: (() => import('./transport').ReviewTransportTimeMapSnapshot) | undefined;
-  file: File;
+  file: ReviewOriginal;
   duration: number;
   edits: readonly ReviewEdit[];
   time: number;
@@ -214,7 +215,7 @@ export function useReviewCutTransitionProvider(
   const file = binding?.file;
   const bindingTime = binding?.time;
   const [requested, setRequested] = useState<{
-    file: File | undefined;
+    file: ReviewOriginal | undefined;
     plans: readonly ReviewCutTransitionPlan[];
     bindingTime: number | undefined;
     seekRevision: number | undefined;
@@ -304,7 +305,7 @@ export function useReviewCutTransitionProvider(
 
 /** React selects the requested key. The endpoint owner retains compatible physical pairs. */
 function useTransitionEndpoints(
-  file: File | undefined,
+  file: ReviewOriginal | undefined,
   next: ReviewCutTransitionPlan | undefined,
   managed: boolean,
   admit: ((bytes: readonly [number, number]) => { release(): void }) | undefined,

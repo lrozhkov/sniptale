@@ -706,6 +706,11 @@ export function reviewPreviewPreparationKey(
     [
       {
         ...scene,
+        // The window shadow is painted per frame. Its color and strength do not
+        // change the prepared image, layout, fonts or annotation programs.
+        background: scene.background.enabled
+          ? { ...scene.background, layout: { ...scene.background.layout, shadow: undefined } }
+          : scene.background,
         sourceFilters: undefined,
         sourceStyles: undefined,
         recordedCursor: undefined,

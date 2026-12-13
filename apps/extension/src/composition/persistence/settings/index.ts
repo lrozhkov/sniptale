@@ -384,7 +384,15 @@ function normalizeLocalStoragePolicy(parsedValue: Partial<Settings>): LocalStora
  * Read path only: invalid stored fields are dropped from the returned value, but this function
  * never repairs or migrates storage. Explicit mutations and maintenance flows own writes.
  */
+function connectedPreferences() {
+  return Reflect.get(globalThis, 'sniptaleConnectedGallery') as
+    | { configure(input: unknown): Promise<Partial<Settings>> }
+    | undefined;
+}
 export async function loadSettings(): Promise<NormalizedSettings> {
+  const connection = connectedPreferences();
+  if (connection)
+    return normalizeLoadedSettings(await connection.configure({ action: 'preferences' }));
   const getSyncStorageValue = browserStorage.sync.get.bind(browserStorage.sync);
   const result = await getSyncStorageValue([STORAGE_KEY]);
   const parsedSettings = parseStoredSettings(result[STORAGE_KEY]);
@@ -589,6 +597,11 @@ function applySettingsPatch(
  * Failed writes reject to the caller and the queue remains usable for later mutations.
  */
 export async function patchSettings(settingsPatch: SettingsPatch): Promise<NormalizedSettings> {
+  const connection = connectedPreferences();
+  if (connection)
+    return normalizeLoadedSettings(
+      await connection.configure({ action: 'patch', patch: settingsPatch })
+    );
   const changesModelSelection =
     settingsPatch.voiceInput !== undefined &&
     (Object.hasOwn(settingsPatch.voiceInput, 'transcription') ||
@@ -619,6 +632,14 @@ export function patchLocalStoragePolicy(
   patch: Partial<LocalStoragePolicy>,
   expected: LocalStoragePolicy
 ): Promise<NormalizedSettings> {
+  const connected = Reflect.get(globalThis, 'sniptaleConnectedGallery') as
+    | { retention(input: unknown): Promise<Partial<Settings> & { stale?: boolean }> }
+    | undefined;
+  if (connected)
+    return connected.retention({ patch, expected }).then((result) => {
+      if (result.stale) throw new StaleLocalStoragePolicyError();
+      return normalizeLoadedSettings(result);
+    });
   return queueSettingsMutation(() =>
     withSettingsMutation(async (permit) => {
       const current = await loadSettings();

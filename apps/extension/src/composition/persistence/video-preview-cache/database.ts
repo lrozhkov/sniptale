@@ -70,7 +70,8 @@ export interface VideoPreviewCacheDatabasePort {
 }
 
 function requireIndexedDb(): IDBFactory {
-  if (typeof indexedDB === 'undefined') throw new Error('Video preview cache is unavailable');
+  if (Reflect.has(globalThis, 'sniptaleConnectedGallery') || typeof indexedDB === 'undefined')
+    throw new Error('Video preview cache is unavailable');
   return indexedDB;
 }
 
@@ -246,6 +247,8 @@ function createConnectionOwner(): VideoPreviewCacheConnectionOwner {
   let connectionPromise: Promise<IDBPDatabase<VideoPreviewCacheSchema>> | null = null;
 
   function open(): Promise<IDBPDatabase<VideoPreviewCacheSchema>> {
+    if (Reflect.has(globalThis, 'sniptaleConnectedGallery'))
+      return Promise.reject(Error('Video preview cache is unavailable'));
     if (connectionPromise) return connectionPromise;
     let guardedOpening: Promise<IDBPDatabase<VideoPreviewCacheSchema>>;
     const opening = startDatabaseOpen(() => {

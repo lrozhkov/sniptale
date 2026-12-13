@@ -8,7 +8,7 @@ import type {
   VideoQuality,
   VideoResolutionPreset,
 } from '@sniptale/runtime-contracts/video/types/types';
-import { ALL_FORMATS, BlobSource, EncodedPacketSink, Input, type Rotation } from 'mediabunny';
+import { ALL_FORMATS, BlobSource, EncodedPacketSink, Input } from 'mediabunny';
 import { isIndependentReviewPacket } from '../../features/video/review/random-access';
 import { chooseReviewAudioCodec } from './audio-render';
 
@@ -26,24 +26,8 @@ export interface ReviewRenderSettings {
   frameRateMode?: 'constant' | 'adaptive';
 }
 
-export interface ReviewMediaIndex {
-  duration: number;
-  boundaries: number[];
-  videoCodec: 'avc' | 'hevc' | 'vp8' | 'vp9' | 'av1';
-  audioCodec: 'aac' | 'opus' | null;
-  container: 'mp4' | 'webm';
-  rotation: Rotation;
-  processedAudioCodec?: 'aac' | 'opus' | null;
-  /** Encoder for a full frame render; null keeps visual exports honestly blocked. */
-  processedVideoCodec?: ReviewOutputCodec | null;
-  supportedVideoCodecs?: ReviewOutputCodec[];
-  outputCodecs?: { mp4: ReviewOutputCodec[]; webm: ReviewOutputCodec[] };
-  outputAudioCodecs?: { mp4: 'aac' | 'opus' | null; webm: 'opus' | null };
-  /** Verified constant frame rate, or the measured packet average for variable-rate media. */
-  frameRate?: number;
-  width?: number;
-  height?: number;
-}
+import type { ReviewMediaIndex } from './original-source';
+export type { ReviewMediaIndex } from './original-source';
 
 /** Re-encode codec for one frame render; mp4 keeps the broadly supported AVC path. */
 export async function chooseReviewVideoCodec(

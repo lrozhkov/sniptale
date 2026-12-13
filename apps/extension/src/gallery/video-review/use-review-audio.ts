@@ -72,7 +72,7 @@ export function useReviewAudio(args: ReviewAudioArgs) {
       return;
     if (args.selectedId === undefined) setLocalSelectedId(id);
   };
-  const [assets, setAssets] = useReviewAudioAssets();
+  const [assets, setAssets] = useReviewAudioAssets(args.audio);
   const selected = (['voiceover', 'music'] as const)
     .flatMap((lane) => args.audio[lane].map((clip) => ({ lane, clip })))
     .find((item) => item.clip.id === selectedId);
@@ -133,10 +133,11 @@ export function useReviewAudio(args: ReviewAudioArgs) {
       clip: QuickEditAudioClip,
       duration: number,
       filename: string,
-      context?: ReviewCommandContext
+      context?: ReviewCommandContext,
+      lane: ReviewAudioLane = 'voiceover'
     ) => {
       setAssets((current) => new Map(current).set(clip.assetId, { duration, filename }));
-      setSelected(clip.id, 'voiceover', context);
+      setSelected(clip.id, lane, context);
     },
     ...clipActions,
     setOriginal: (patch: Partial<QuickEditOriginalAudio>) =>
@@ -182,30 +183,7 @@ function createReviewAudioClipActions(
   return {
     addClip: (clip: QuickEditAudioClip, lane: ReviewAudioLane) =>
       args.setAudio((audio) => {
-        const inserted = args.audioTimeline
-          ? anchorIndependentAudioClip(clip, args.audioTimeline)
-          : clip;
-        if (lane !== 'voiceover') {
-          const voiceoverSegments =
-            (inserted.sourceAnchor || inserted.freezePlacement) && !audio.voiceoverSegments
-              ? buildReviewTimeMap(args.sourceDuration ?? args.timelineDuration, args.edits ?? [])
-              : audio.voiceoverSegments;
-          return {
-            ...audio,
-            ...(voiceoverSegments ? { voiceoverSegments } : {}),
-            [lane]: [...audio[lane], inserted],
-          };
-        }
-        const voiceoverSegments =
-          audio.voiceoverSegments ??
-          buildReviewTimeMap(args.sourceDuration ?? args.timelineDuration, args.edits ?? []);
-        return {
-          ...audio,
-          voiceoverSegments,
-          voiceover: [...audio.voiceover, inserted].map((item) =>
-            anchorReviewVoiceover(item, args.audioTimeline ?? voiceoverSegments)
-          ),
-        };
+        return appendReviewAudioClip(audio, clip, lane, args);
       }),
     moveClip: (lane: ReviewAudioLane, id: string, timelineStart: number) =>
       updateClip(lane, id, (clip) =>
@@ -316,10 +294,39 @@ function updateOriginalAudio(
 }
 
 /** Resolves library metadata independently of selection and timeline mutations. */
-function useReviewAudioAssets() {
+export function useReviewAudioAssets(audio?: QuickEditAudioState) {
   const [assets, setAssets] = useState<ReadonlyMap<string, ReviewAudioAsset>>(new Map());
   useEffect(() => {
+    const connection = Reflect.get(globalThis, 'sniptaleConnectedGallery') as
+      | { read(input: unknown): Promise<[string, ReviewAudioAsset][]> }
+      | undefined;
+    if (
+      !audio ||
+      !connection ||
+      ![...audio.voiceover, ...audio.music].some((clip) => !assets.has(clip.assetId))
+    )
+      return;
     let active = true;
+    void connection
+      .read({ kind: 'audio-assets' })
+      .then((items) => {
+        if (active && items.some(([id]) => !assets.has(id)))
+          setAssets((current) => new Map([...current, ...items]));
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [audio, assets]);
+  useEffect(() => {
+    let active = true;
+    const connection = Reflect.get(globalThis, 'sniptaleConnectedGallery') as
+      | { current(): { view: { audioAssets: [string, ReviewAudioAsset][] } } | null }
+      | undefined;
+    if (connection) {
+      setAssets(new Map(connection.current()?.view.audioAssets));
+      return;
+    }
     void listMediaLibrary({ includeProjectRetained: true })
       .then((items) => {
         if (!active) return;
@@ -495,5 +502,35 @@ function useOriginalAudioRanges(args: Parameters<typeof useReviewAudio>[0]) {
       updateOriginalRanges(originalRanges.filter((range) => range.id !== id));
       args.onOriginalSelection?.(null);
     },
+  };
+}
+
+export function appendReviewAudioClip(
+  audio: QuickEditAudioState,
+  clip: QuickEditAudioClip,
+  lane: ReviewAudioLane,
+  args: Pick<ReviewAudioArgs, 'audioTimeline' | 'sourceDuration' | 'timelineDuration' | 'edits'>
+): QuickEditAudioState {
+  const inserted = args.audioTimeline ? anchorIndependentAudioClip(clip, args.audioTimeline) : clip;
+  if (lane !== 'voiceover') {
+    const voiceoverSegments =
+      (inserted.sourceAnchor || inserted.freezePlacement) && !audio.voiceoverSegments
+        ? buildReviewTimeMap(args.sourceDuration ?? args.timelineDuration, args.edits ?? [])
+        : audio.voiceoverSegments;
+    return {
+      ...audio,
+      ...(voiceoverSegments ? { voiceoverSegments } : {}),
+      [lane]: [...audio[lane], inserted],
+    };
+  }
+  const voiceoverSegments =
+    audio.voiceoverSegments ??
+    buildReviewTimeMap(args.sourceDuration ?? args.timelineDuration, args.edits ?? []);
+  return {
+    ...audio,
+    voiceoverSegments,
+    voiceover: [...audio.voiceover, inserted].map((item) =>
+      anchorReviewVoiceover(item, args.audioTimeline ?? voiceoverSegments)
+    ),
   };
 }

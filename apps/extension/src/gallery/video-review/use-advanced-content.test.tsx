@@ -680,3 +680,28 @@ it('does not trigger a redundant rerender on documentContent updates when no opt
   expect(directContent.content.actionsEnabled).toBeUndefined();
   expect(renders).toHaveBeenCalledTimes(1);
 });
+
+it('keeps an independent remote change in a later gesture queued before the acknowledgement', async () => {
+  const { session } = setup();
+  let capture: Parameters<typeof session.stageAutosave>[1] | undefined;
+  vi.spyOn(session, 'stageAutosave').mockImplementation((key, read) => {
+    if (key === 'content') capture = read;
+  });
+  act(() => content.commands.setZoom((zoom) => ({ ...zoom, enabled: true })));
+  const sent = capture!();
+  if (sent.change.kind !== 'content') throw Error('capture');
+  act(() => {
+    content.endTyping();
+    content.commands.setZoom((zoom) => ({ ...zoom, enabled: false }));
+  });
+  const merged = { ...sent.change.content, actionsEnabled: false };
+  await act(async () => {
+    await session.applyEditorChange({ kind: 'content', content: merged }, () => true);
+  });
+  const checkpoint = session.getSnapshot().snapshot.workspace.history[0]!.id;
+  act(() => sent.acknowledge({ checkpoint, version: 'merged', rebased: true }));
+  expect(content.content).toMatchObject({ actionsEnabled: false, zoom: { enabled: false } });
+  expect(capture!().change).toMatchObject({
+    content: { actionsEnabled: false, zoom: { enabled: false } },
+  });
+});

@@ -227,7 +227,9 @@ export function GalleryAppLayout(props: GalleryAppLayoutProps) {
           storageInfo={props.state.storage.storageInfo}
           viewMode={props.viewMode}
         />
-        <GalleryRecordingRecovery disabled={props.state.storage.isBusy} />
+        {!Reflect.has(globalThis, 'sniptaleConnectedGallery') && (
+          <GalleryRecordingRecovery disabled={props.state.storage.isBusy} />
+        )}
         <div className="flex min-h-0 min-w-0 flex-1 gap-2 overflow-hidden">
           <GallerySidebarSection {...props} />
           <GalleryMainSection {...props} />

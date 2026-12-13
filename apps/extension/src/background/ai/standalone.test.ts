@@ -185,5 +185,19 @@ it('rejects concurrent and stale dictation and preserves the transcript if corre
   deps.loadSettings.mockResolvedValueOnce({ voiceInput: { ...preferences, enabled: false } });
   await expect(owner.recognize(input)).rejects.toThrow('stale');
   expect(deps.transcribe).toHaveBeenCalledTimes(3);
+  const reordered = {
+    language: preferences.language,
+    ...Object.fromEntries(Object.entries(preferences).reverse()),
+  };
+  deps.loadSettings.mockResolvedValueOnce({ voiceInput: reordered });
+  await expect(owner.recognize(input)).resolves.toBe('raw');
+  deps.loadSettings.mockResolvedValueOnce({
+    voiceInput: {
+      ...preferences,
+      transcription: { ...selection, approvedDestination: 'sha256:' + '2'.repeat(64) },
+    },
+  });
+  await expect(owner.recognize(input)).rejects.toThrow('stale');
+  expect(deps.transcribe).toHaveBeenCalledTimes(4);
   window.dispatchEvent(new Event('pagehide'));
 });

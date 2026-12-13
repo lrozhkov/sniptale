@@ -1,4 +1,5 @@
-import { ALL_FORMATS, BlobSource, EncodedPacketSink, Input, VideoSampleSink } from 'mediabunny';
+import { originalSource, type ReviewOriginal } from '../../workflows/video-review/original-source';
+import { ALL_FORMATS, EncodedPacketSink, Input, VideoSampleSink } from 'mediabunny';
 import type { ReviewCutTransitionPlan } from '../../features/video/review/cuts';
 import { EFFECT_RUNTIME_RESOURCE_LIMITS } from '../../features/video/composition/effect-runtime/runtime/resource-limits';
 import { createReviewDecodedSampleSink } from '../../workflows/video-review/decoded-video-sample';
@@ -17,7 +18,7 @@ type EndpointLease = {
 };
 
 type EndpointResult = {
-  readonly file: File;
+  readonly file: ReviewOriginal;
   readonly key: string;
   readonly frames: ReviewTransitionFrames | null;
   readonly allocationBytes: readonly [number, number] | null;
@@ -51,7 +52,7 @@ type EndpointDecoderLease = Pick<EndpointDecoder, 'ready'> & {
 
 /** Ready endpoint storage is bounded and belongs to the physical decoder and admission owner. */
 export function createReviewTransitionEndpointOwner(
-  file: File | undefined,
+  file: ReviewOriginal | undefined,
   managed: boolean,
   admit: EndpointAdmission | undefined
 ) {
@@ -140,7 +141,7 @@ export function createReviewTransitionEndpointOwner(
     };
   }
 
-  function acquireDecoder(source: File): EndpointDecoderLease {
+  function acquireDecoder(source: ReviewOriginal): EndpointDecoderLease {
     const decoder = reusableDecoder ?? openEndpointDecoder(source, managed);
     if (managed) reusableDecoder = decoder;
     return {
@@ -295,8 +296,8 @@ export function createReviewTransitionEndpointOwner(
 }
 
 /** The input can outlive a pair of independently owned decoded samples. */
-function openEndpointDecoder(file: File, managed: boolean): EndpointDecoder {
-  const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
+function openEndpointDecoder(file: ReviewOriginal, managed: boolean): EndpointDecoder {
+  const input = new Input({ source: originalSource(file), formats: ALL_FORMATS });
   const controller = new AbortController();
   const ready = (async () => {
     const track = await input.getPrimaryVideoTrack();
@@ -324,7 +325,7 @@ function openEndpointDecoder(file: File, managed: boolean): EndpointDecoder {
 }
 
 function openEndpointPair(
-  file: File,
+  file: ReviewOriginal,
   plan: ReviewCutTransitionPlan,
   key: string,
   attempt: number,

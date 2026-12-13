@@ -92,3 +92,23 @@ it('returns no waveform and disposes the input when the decoder yields no sample
   expect(mocks.dispose).toHaveBeenCalledOnce();
   expect(mocks.close).not.toHaveBeenCalled();
 });
+
+it('stops decoding and closes the outstanding sample when a project closes', async () => {
+  const controller = new AbortController();
+  mocks.samples.mockImplementation(async function* () {
+    controller.abort();
+    yield {
+      timestamp: 0,
+      sampleRate: 2,
+      numberOfFrames: 2,
+      numberOfChannels: 1,
+      copyTo: vi.fn(),
+      close: mocks.close,
+    };
+  });
+  await expect(
+    loadStreamingAudioPeaks(new Blob(['audio']), 2, controller.signal)
+  ).rejects.toMatchObject({ name: 'AbortError' });
+  expect(mocks.close).toHaveBeenCalledOnce();
+  expect(mocks.dispose).toHaveBeenCalledOnce();
+});

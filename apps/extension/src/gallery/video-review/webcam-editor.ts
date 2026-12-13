@@ -1,3 +1,4 @@
+import { type ReviewOriginal } from '../../workflows/video-review/original-source';
 import type { QuickEditSourceAppearance } from '../../features/video/review/advanced/source-style';
 import type {
   QuickEditCameraSceneInput,
@@ -110,7 +111,7 @@ type WebcamEditorArgs = {
   time: number;
   sourceTime?: number;
   previewSource?: {
-    file: File;
+    file: ReviewOriginal;
     time: number;
     resultTime: number;
     layout: QuickEditCameraSceneInput & QuickEditSourceAppearance;
@@ -645,7 +646,10 @@ export function useReviewWebcamEditor(args: WebcamEditorArgs) {
 
 /** Discovery and private resource admission have one abort/commit lifecycle. */
 function useReviewWebcamAcquisition(
-  args: Pick<WebcamEditorArgs, 'session' | 'advanced' | 'scene' | 'select' | 'pause' | 'allowed'>
+  args: Pick<
+    WebcamEditorArgs,
+    'session' | 'advanced' | 'scene' | 'select' | 'pause' | 'allowed' | 'previewSource'
+  >
 ) {
   const latest = useRef(args);
   latest.current = args;
@@ -659,12 +663,14 @@ function useReviewWebcamAcquisition(
   const automatic = useRef({ session: args.session, attempted: false });
   if (automatic.current.session !== args.session)
     automatic.current = { session: args.session, attempted: false };
+  // The project owner discovers and attaches paired recordings exactly once.
+  const discover = !args.previewSource || !('url' in args.previewSource.file);
   const { aggregateId, sourceMediaId } = args.session.getSnapshot().snapshot.workspace;
   useEffect(() => {
     const abort = new AbortController();
     setFailed(false);
     setCandidate(null);
-    if (!assetId) {
+    if (discover && !assetId) {
       void findReviewWebcam(aggregateId, abort.signal, sourceMediaId).then(
         (value) => {
           if (!abort.signal.aborted) {
@@ -678,7 +684,7 @@ function useReviewWebcamAcquisition(
       );
     }
     return () => abort.abort();
-  }, [args.session, aggregateId, sourceMediaId, assetId, attempt]);
+  }, [args.session, aggregateId, sourceMediaId, assetId, attempt, discover]);
   useEffect(() => {
     setPending(false);
     return () => {

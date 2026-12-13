@@ -1,3 +1,4 @@
+import { type ReviewOriginal } from '../../workflows/video-review/original-source';
 import { resolveGalleryPreviewRollout } from './preview-rollout';
 import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
 import type { ReviewEdit } from '../../features/video/review/types';
@@ -62,7 +63,7 @@ const elementEngines = new WeakMap<HTMLMediaElement, ReviewAudioEngine>();
 const preloadingEngines = new WeakSet<ReviewAudioEngine>();
 
 interface OriginalAudioSource {
-  file: Blob;
+  file: ReviewOriginal<Blob>;
   segments: readonly ReviewTimeSegment[];
   edits: readonly ReviewEdit[];
 }
@@ -255,13 +256,13 @@ class ReviewAudioPlaybackSession {
   private requestedPlayback = false;
   private requestedProcessingKey = '';
   private stagedProcessingTime = 0;
-  private stagedSourceFile: Blob | undefined;
-  private mappedOriginalFile: Blob | undefined;
+  private stagedSourceFile: ReviewOriginal<Blob> | undefined;
+  private mappedOriginalFile: ReviewOriginal<Blob> | undefined;
   private mappedOriginalReady = false;
   private mappedOriginalIndependent = false;
-  private pendingNativeFallback: { generation: number; source: Blob } | null = null;
-  private unavailableMappedOriginals = new WeakSet<Blob>();
-  private originalsWithoutAudio = new WeakSet<Blob>();
+  private pendingNativeFallback: { generation: number; source: ReviewOriginal<Blob> } | null = null;
+  private unavailableMappedOriginals = new WeakSet<ReviewOriginal<Blob>>();
+  private originalsWithoutAudio = new WeakSet<ReviewOriginal<Blob>>();
   private actionBuffers = new Map<ActionSoundSampleId, ReviewAudioClipBuffer>();
   private planKey = '';
   private generation = 0;
@@ -853,7 +854,7 @@ class ReviewAudioPlaybackSession {
     if (!align) return false;
     const generation = this.generation;
     const sessionKey = current.sessionKey;
-    let pending: { generation: number; source: Blob } | null = null;
+    let pending: { generation: number; source: ReviewOriginal<Blob> } | null = null;
     const isCurrent = () =>
       pending !== null &&
       this.pendingNativeFallback === pending &&

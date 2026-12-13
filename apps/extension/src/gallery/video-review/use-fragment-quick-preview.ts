@@ -1,3 +1,4 @@
+import { type ReviewOriginal } from '../../workflows/video-review/original-source';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { subscribeToDbDeletion } from '../../composition/persistence/infrastructure/indexed-db/core';
 import type { ExportEnhancementErrorCode } from '../../features/video/composition/export-enhancement/enhancer';
@@ -108,7 +109,7 @@ function canRestoreDeferredFocus(target: HTMLElement, baselineActive: Element | 
 
 /** Owns ephemeral Quick Preview attempt fencing, preview URL lifetime, and explicit download state. */
 export function useFragmentQuickPreview(args: {
-  sourceFile: File;
+  sourceFile: ReviewOriginal;
   render: (
     selection: ReviewFragmentSelection,
     options: ReviewSelectionPreviewOptions
@@ -121,7 +122,7 @@ export function useFragmentQuickPreview(args: {
   stateRef.current = state;
   const sourceFileRef = useRef(sourceFile);
   sourceFileRef.current = sourceFile;
-  const invalidatedSourceRef = useRef<File | null>(null);
+  const invalidatedSourceRef = useRef<ReviewOriginal | null>(null);
   const suppressFocusRestoreRef = useRef(false);
   const activeSurfaceRef = useRef<ActiveQuickPreviewSurface | null>(null);
   const latestRef = useRef({ render, download });

@@ -119,7 +119,13 @@ function resolveStableGalleryItems(
   currentItems: GalleryItem[],
   nextItems: GalleryItem[]
 ): GalleryItem[] {
-  return areGalleryItemsEquivalent(currentItems, nextItems) ? currentItems : nextItems;
+  if (areGalleryItemsEquivalent(currentItems, nextItems)) return currentItems;
+  if (!Reflect.get(globalThis, 'sniptaleConnectedGallery')) return nextItems;
+  const previous = new Map(currentItems.map((item) => [item.id, item]));
+  return nextItems.map((item) => {
+    const prior = previous.get(item.id);
+    return prior && areGalleryItemsUiEquivalent(item, prior) ? prior : item;
+  });
 }
 
 function areGalleryItemsEquivalent(left: GalleryItem[], right: GalleryItem[]): boolean {
@@ -238,7 +244,12 @@ function areGalleryItemBaseFieldsEqual(left: GalleryItem, right: GalleryItem) {
 }
 
 function areGalleryItemsUiEquivalent(left: GalleryItem, right: GalleryItem | undefined): boolean {
-  if (!right || !areGalleryItemBaseFieldsEqual(left, right)) return false;
+  if (
+    !right ||
+    Reflect.get(left, 'libraryRevision') !== Reflect.get(right, 'libraryRevision') ||
+    !areGalleryItemBaseFieldsEqual(left, right)
+  )
+    return false;
   if (isGalleryRemoteItem(left)) {
     return (
       isGalleryRemoteItem(right) &&
@@ -322,11 +333,14 @@ function useGalleryLibrarySubscriptions({
     const reconcile = () => {
       if (document.visibilityState === 'visible') void refresh();
     };
+    const changed = () => void refresh();
+    window.addEventListener('sniptale-library-changed', changed);
     window.addEventListener('focus', reconcile);
     document.addEventListener('visibilitychange', reconcile);
     const unsubscribe = subscribeToMediaHubEvents(createMediaHubEventHandler(onBanner, refresh));
     return () => {
       unsubscribe();
+      window.removeEventListener('sniptale-library-changed', changed);
       window.removeEventListener('focus', reconcile);
       document.removeEventListener('visibilitychange', reconcile);
     };
@@ -353,7 +367,15 @@ function loadGalleryTrashUsage(
     args.setTrashUsage({ status: 'ready', bytes: 0 });
   } else {
     void new Promise<void>((resolve) => setTimeout(resolve, 16))
-      .then(() => getLibraryTrashStorageBytes({ signal }))
+      .then(() => {
+        signal.throwIfAborted();
+        const connection = Reflect.get(globalThis, 'sniptaleConnectedGallery') as
+          | { read(query: { kind: 'trash-size' }): Promise<number> }
+          | undefined;
+        return connection
+          ? connection.read({ kind: 'trash-size' })
+          : getLibraryTrashStorageBytes({ signal });
+      })
       .then((bytes) => {
         if (!signal.aborted) args.setTrashUsage({ status: 'ready', bytes });
       })
@@ -382,6 +404,7 @@ async function runGalleryRefresh(
   };
   // A connected Sync queue can change counterpart membership without a Gallery event.
   const canReadRows =
+    !Reflect.get(globalThis, 'sniptaleConnectedGallery') &&
     request !== null &&
     args.completeCatalogueRef.current &&
     ((!request.includeLifecycle && request.promotedVideoProjectId === undefined) ||
@@ -639,8 +662,30 @@ export function useGalleryLibraryState({
     storageInfoRef,
   });
 
+  useGalleryMaintenance(hasLoadedLibrarySnapshot, onBanner);
   useEffect(() => {
-    if (!hasLoadedLibrarySnapshot) return;
+    const failed = () => onBanner(translate('gallery.app.trashCleanupFailed'));
+    window.addEventListener('sniptale-maintenance-failed', failed);
+    return () => window.removeEventListener('sniptale-maintenance-failed', failed);
+  }, [onBanner]);
+  useGalleryLibrarySubscriptions({ onBanner, refresh });
+
+  return {
+    hasLoadedLibrarySnapshot,
+    isLoading,
+    items,
+    refresh,
+    storageInfo,
+    trashUsage,
+  };
+}
+
+export function useGalleryMaintenance(
+  hasLoadedLibrarySnapshot: boolean,
+  onBanner: (message: string) => void
+) {
+  useEffect(() => {
+    if (!hasLoadedLibrarySnapshot || Reflect.get(globalThis, 'sniptaleConnectedGallery')) return;
     const controller = new AbortController();
     let running = false;
     let blockedClaim: string | undefined;
@@ -699,15 +744,4 @@ export function useGalleryLibraryState({
       document.removeEventListener('visibilitychange', schedule);
     };
   }, [hasLoadedLibrarySnapshot, onBanner]);
-
-  useGalleryLibrarySubscriptions({ onBanner, refresh });
-
-  return {
-    hasLoadedLibrarySnapshot,
-    isLoading,
-    items,
-    refresh,
-    storageInfo,
-    trashUsage,
-  };
 }

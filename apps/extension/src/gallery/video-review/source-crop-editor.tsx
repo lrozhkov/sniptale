@@ -1,3 +1,4 @@
+import { type ReviewOriginal } from '../../workflows/video-review/original-source';
 import { useStandaloneNavigationBlock } from './standalone-navigation';
 import { useEffect, useRef, useState } from 'react';
 import { getComposedEventTargetElement } from '@sniptale/ui/dom-events';
@@ -14,7 +15,7 @@ import { useZoomPreviewFrame, useZoomPreviewSource } from './use-zoom-preview-so
 
 /** One local crop draft uses the existing source decoder and commits through the scene owner. */
 export function ReviewSourceCropEditor(props: {
-  file: File;
+  file: ReviewOriginal;
   source: { width: number; height: number };
   sourceTime: number;
   canvas: QuickEditCanvasSize;

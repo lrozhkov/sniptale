@@ -149,6 +149,15 @@ export function EventsLogsSection() {
   );
 }
 
+function connectedJournal() {
+  return Reflect.get(window, 'sniptaleConnectedGallery') as
+    | {
+        journal(): Promise<[MaintenanceLogEntry[], RuntimeLogEntry[]]>;
+        journalFile(): Promise<{ id: string }>;
+      }
+    | undefined;
+}
+
 function useJournalExport(filtered: readonly { jsonl: string }[]) {
   const [exportFailed, setExportFailed] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -167,6 +176,16 @@ function useJournalExport(filtered: readonly { jsonl: string }[]) {
     setExporting(true);
     setExportFailed(false);
     try {
+      const connection = connectedJournal();
+      if (connection) {
+        const { id } = await connection.journalFile();
+        if (!mounted.current) return;
+        const anchor = document.createElement('a');
+        anchor.href = '/download/' + id;
+        anchor.download = '';
+        anchor.click();
+        return;
+      }
       const blob = await history.exportZip();
       if (mounted.current)
         downloadLog(blob, `sniptale-events-${new Date().toISOString().replace(/[:.]/g, '-')}.zip`);
@@ -215,10 +234,13 @@ function useJournalEntries() {
   useEffect(() => {
     let epoch = 0;
     let disposed = false;
+    const connection = connectedJournal();
     const read = async () => {
       const request = ++epoch;
       try {
-        const [result, runtime] = await Promise.all([log.read(), runtimeLog.read()]);
+        const [result, runtime] = await (connection
+          ? connection.journal()
+          : Promise.all([log.read(), runtimeLog.read()]));
         if (!disposed && request === epoch) {
           setEntries(result);
           setRuntimeEntries(runtime);
@@ -229,6 +251,14 @@ function useJournalEntries() {
       }
     };
     void read();
+    if (connection) {
+      const changed = () => void read();
+      window.addEventListener('sniptale-journal-changed', changed);
+      return () => {
+        disposed = true;
+        window.removeEventListener('sniptale-journal-changed', changed);
+      };
+    }
     const unsubscribe = log.subscribe(() => {
       void read();
     });

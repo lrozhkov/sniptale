@@ -1,3 +1,8 @@
+import { projectReview } from './project-review';
+import { projectResources } from './project-resources';
+import { editingLease, projectCommands } from './project-commands';
+import { projectEvents } from './project-events';
+import { projectView } from './connected-session';
 import { REVIEW_SPEED_RATES } from '../../features/video/review/speed';
 import type { EditingBatchIssue } from '@sniptale/runtime-contracts/video/editing';
 import { measureRhythm } from './agent-rhythm';
@@ -21,6 +26,8 @@ import {
   createVoiceAttachment,
   planTimelineEdit,
 } from './agent-media';
+import { projectVoice } from './project-voice';
+import { projectExport } from './project-export';
 import { createAgentOutput, type OutputContext } from './agent-output';
 import {
   parseEditingRequest,
@@ -155,13 +162,16 @@ export function createGalleryAgentSession(
   session: ReviewSession,
   available: () => boolean,
   context?: () => OutputContext,
-  review = createReviewAgent(session)
+  review = createReviewAgent(session),
+  editing = editingLease()
 ) {
   const output = context ? createAgentOutput(context) : null;
   const voice = createVoiceAttachment();
   const lifetime = new AbortController();
   let preparing = false;
   let open = true;
+  const shared = Reflect.get(globalThis, 'sniptaleProjectHost') === true;
+  const bases = new Map<string, ReturnType<ReviewSession['getSnapshot']>>();
   let previous = session.getSnapshot().document;
   let switches = session.getSnapshot().snapshot.workspace.advanced.ui.tracks;
   let currentVersion: string = crypto.randomUUID();
@@ -177,9 +187,14 @@ export function createGalleryAgentSession(
       previous = snapshot.document;
       currentVersion = crypto.randomUUID();
     }
+    if (shared) {
+      bases.set(currentVersion, snapshot);
+      if (bases.size > 8) bases.delete(bases.keys().next().value!);
+    }
     return snapshot;
   };
-  const idle = () => open && !output?.busy() && available();
+  const idle = (reading = false) =>
+    open && !output?.busy() && available() && (reading || !editing.blocked());
   async function execute(raw: unknown) {
     const request = parseEditingRequest(raw);
     if (
@@ -250,6 +265,13 @@ export function createGalleryAgentSession(
         request.type === 'export.start')
     )
       throw new Error('review-unsupported');
+    const contentBase =
+      !assignment &&
+      (request.type === 'focus.create' ||
+        request.type === 'text.create' ||
+        (request.type === 'edit.batch' && !request.timeline && !request.dryRun))
+        ? bases.get(request.version)
+        : undefined;
     const apply = (
       operation: import('../../features/video/review/types').ReviewOperation,
       dryRun = false
@@ -266,22 +288,28 @@ export function createGalleryAgentSession(
         document,
         () => {
           review.guard(assignment);
-          return idle();
+          return idle(!!contentBase);
         },
         { kind: 'commit', consumeDraft: false, operation },
-        dryRun
+        dryRun,
+        contentBase
       );
     };
     const retry =
       (request.type === 'voice.attach' || request.type === 'voice.generate') &&
       request.requestId === voice.pendingId();
     if (retry && (preparing || !idle() || pending)) throw new Error('retry-publication');
-    if (!retry && request.version !== currentVersion) throw new Error('stale');
-    if (preparing || !idle() || pending) throw new Error('busy');
+    if (!retry && !contentBase && request.version !== currentVersion) throw new Error('stale');
+    if (
+      preparing ||
+      !idle(!!contentBase || request.type === 'frames.render') ||
+      (pending && !contentBase)
+    )
+      throw new Error('busy');
     if (request.type === 'frames.render') {
       if (!output) throw new Error('unavailable');
       const images = await output.frames(request.times, request.sheet, request.timeDomain);
-      if (current().document !== document || !idle()) throw new Error('stale');
+      if (current().document !== document || !idle(true)) throw new Error('stale');
       return { version: currentVersion, ...images };
     }
     const ui = workspace.advanced.ui;
@@ -498,7 +526,7 @@ export function createGalleryAgentSession(
         preparing = false;
       }
     }
-    const plan = planContent(request, document, workspace.source.duration);
+    const plan = planContent(request, contentBase?.document ?? document, workspace.source.duration);
     if ('issues' in plan && plan.issues)
       return { version: currentVersion, dirty, applied: false, results: [], issues: plan.issues };
     await apply(
@@ -530,6 +558,7 @@ export function createGalleryAgentSession(
   return {
     execute,
     health: review.health,
+    canEdit: () => open && !preparing && !output?.busy() && !voice.pendingId(),
     heartbeat(raw: unknown) {
       current();
       return review.heartbeat(raw, () => currentVersion);
@@ -565,22 +594,109 @@ export function bindGalleryAgentSession(
   window.addEventListener('pointerup', release, true);
   window.addEventListener('pointercancel', release, true);
   window.addEventListener('blur', reset);
+  const editing = editingLease();
+  const navigationVetoes = new Set<string>();
+  const voice = projectVoice(
+    session,
+    (version) =>
+      events.version() === version &&
+      agent.canEdit() &&
+      !video.busy() &&
+      available() &&
+      !session.getSnapshot().pending,
+    () => !!context().exporter.index?.audioCodec,
+    () => context().resource.file
+  );
+  const video = projectExport(context, (version) => {
+    const state = session.getSnapshot();
+    return (
+      !voice.busy() &&
+      events.version() === version &&
+      agent.canEdit() &&
+      available() &&
+      !state.pending &&
+      !state.error
+    );
+  });
   const agent = createGalleryAgentSession(
     session,
-    () => !pointerIds.size && available(),
+    () => !pointerIds.size && available() && !video.busy() && !voice.busy(),
     context,
-    review
+    review,
+    editing
   );
   const lifetime: unknown = Reflect.get(globalThis, 'sniptaleResourceSignal');
   if (lifetime instanceof AbortSignal)
     lifetime.addEventListener('abort', review.detach, { once: true });
+  const resources = projectResources(
+    session,
+    undefined,
+    async (signal) => {
+      const { resource, exporter } = context();
+      if (!exporter.index?.audioCodec || 'url' in resource.file) return null;
+      const { loadStreamingAudioPeaks } =
+        await import('../../composition/library-preview/audio-peaks-stream');
+      return loadStreamingAudioPeaks(resource.file, resource.source.duration, signal);
+    },
+    voice.asset
+  );
+  const tasks = projectReview(review);
+  const events = projectEvents(
+    session,
+    () => {
+      const changed = (window as Window & { sniptaleProjectChanged?: () => unknown })
+        .sniptaleProjectChanged;
+      if (typeof changed === 'function') void Promise.resolve(changed()).catch(() => undefined);
+    },
+    tasks.presence
+  );
+  const stopReview = review.subscribe(events.invalidate);
   const key = 'sniptaleGalleryCommand';
   Object.defineProperty(window, key, {
     configurable: true,
     value: Object.assign(agent.execute, {
       projectId: session.getSnapshot().snapshot.workspace.aggregateId,
+      view: () => projectView(context(), events.capture()),
+      video,
+      voice,
+      viewVersion: events.version,
+      savedSnapshot(version: string) {
+        const state = session.getSnapshot();
+        if (events.version() !== version || state.error || state.pending || state.dirty)
+          throw Error('save-required');
+        return state.snapshot;
+      },
+      originalId() {
+        const { workspace } = session.getSnapshot().snapshot;
+        return workspace.sourceMediaId ?? workspace.aggregateId;
+      },
+      update: events.update,
+      resources,
+      editing(owner: string, active: boolean, navigation = false) {
+        if (navigation || active) navigationVetoes.add(owner);
+        else navigationVetoes.delete(owner);
+        editing.mark(owner, active);
+      },
+      edit: projectCommands(
+        session,
+        events,
+        (owner, content) =>
+          Reflect.get(window, key) === agent.execute &&
+          agent.canEdit() &&
+          !video.busy() &&
+          !voice.busy() &&
+          (!!content || !editing.blocked(owner)),
+        tasks
+      ),
+      source() {
+        const { file, source } = context().resource;
+        return { file, type: source.mimeType };
+      },
       health: agent.health,
-      depart: agent.depart,
+      depart(version: string) {
+        if (navigationVetoes.size) throw Error('save-required');
+        agent.depart(version);
+      },
       heartbeat: agent.heartbeat,
     }),
   });
@@ -591,6 +707,11 @@ export function bindGalleryAgentSession(
     window.removeEventListener('pointercancel', release, true);
     window.removeEventListener('blur', reset);
     if (lifetime instanceof AbortSignal) lifetime.removeEventListener('abort', review.detach);
+    voice.close();
+    video.close();
+    resources.dispose();
+    stopReview();
+    events.unsubscribe();
     agent.close();
     if (Reflect.get(window, key) === agent.execute) {
       Reflect.deleteProperty(window, key);

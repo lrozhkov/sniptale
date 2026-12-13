@@ -171,3 +171,20 @@ it('attaches shared packaged transition previews to ready rows and omits them fo
   expect(unsupported.dataset['previewVariant']).toBeUndefined();
   expect(unsupported.querySelector('[data-ui="settings.gl-transition-preview"]')).toBeNull();
 });
+it('sends builtin and custom transition toggles through the active connection', async () => {
+  const effect = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal('sniptaleConnectedGallery', { effect });
+  await act(async () => root.render(<GlCatalogSettings />));
+  for (const id of ['builtin:Fade', 'gl.custom'])
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[data-row="' + id + '"] [data-toggle]')!.click()
+    );
+  expect(effect).toHaveBeenCalledWith({
+    action: 'builtin-transition',
+    name: 'Fade',
+    enabled: true,
+  });
+  expect(effect).toHaveBeenCalledWith(
+    expect.objectContaining({ action: 'transition', enabled: false })
+  );
+});

@@ -27,10 +27,28 @@ import {
   UnsupportedAudioFileError,
 } from '../../workflows/video-review/audio-import';
 import { translate } from '../../platform/i18n';
-import type { createVideoReviewSession } from '../../workflows/video-review/session';
+import { z } from 'zod';
+export const audioCommand = z.strictObject({
+  kind: z.literal('audio'),
+  upload: z.uuid().optional(),
+  libraryId: z.string().min(1).max(512).optional(),
+  drawer: z.literal(true).optional(),
+  lane: z.enum(['voiceover', 'music']),
+  clipId: z.string().regex(/^audio-[a-f0-9-]{36}$/),
+  at: z.number().nonnegative(),
+  end: z.number().positive().nullable(),
+});
+type Placement = Omit<z.infer<typeof audioCommand>, 'upload'>;
+export type AudioAction = Placement & { file?: File; signal: AbortSignal; assertCurrent(): void };
+
+type AudioSession = ReturnType<
+  typeof import('../../workflows/video-review/session').createVideoReviewSession
+> & {
+  uploadAudio?: (input: AudioAction) => Promise<number>;
+};
 
 type MusicImportState = {
-  session: ReturnType<typeof createVideoReviewSession>;
+  session: AudioSession;
   commands: ReviewCommandPort;
   pause(): void;
   busy: boolean;
@@ -40,7 +58,7 @@ type MusicImportState = {
 };
 type Intent = {
   context: ReviewCommandContext;
-  session: ReturnType<typeof createVideoReviewSession>;
+  session: AudioSession;
   aggregateId: string;
   lane: ReviewAudioLane;
   sourceStart: number;
@@ -198,6 +216,27 @@ export function useReviewMusicImport(state: MusicImportState) {
     stopPreview();
     try {
       assertCurrent(target);
+      if (target.session.uploadAudio) {
+        await current.current.flushAdvanced();
+        assertCurrent(target);
+        const clipId = 'audio-' + crypto.randomUUID();
+        await target.session.uploadAudio({
+          kind: 'audio',
+          lane: target.lane,
+          clipId,
+          at: target.resultStart,
+          end: target.resultEnd,
+          drawer: true,
+          signal: target.controller.signal,
+          assertCurrent: () => assertCurrent(target),
+          ...(selection.kind === 'file' ? { file: selection.file } : { libraryId: selection.id }),
+        });
+        if (intent.current === target) {
+          current.current.audio.setSelectedId(clipId, target.lane, target.context);
+          close();
+        }
+        return;
+      }
       const active =
         retainedMusicOperation(operation.current, selection) ??
         createMusicOperation(target, selection, assertCurrent, () => ({
@@ -269,18 +308,20 @@ export function useReviewMusicImport(state: MusicImportState) {
   };
 }
 
-async function hasDurableMusicClip(target: Intent, clipId: string, assetId: string) {
+type ImportTarget = Pick<Intent, 'aggregateId' | 'session' | 'resultStart' | 'resultEnd' | 'lane'>;
+async function hasDurableMusicClip(target: ImportTarget, clipId: string, assetId: string) {
   const saved = await readVideoWorkspace(target.aggregateId);
   return !!saved && reviewWorkspaceHasAudioClip(saved.workspace, clipId, assetId);
 }
 
-async function commitMusicClip(args: {
-  target: Intent;
+export async function commitMusicClip<T extends ImportTarget>(args: {
+  target: T;
   clipId: string;
   assetId: string;
   duration: number;
   sourceDuration: number;
-  assertCurrent(target: Intent): void;
+  assertCurrent(target: T): void;
+  assertCommit?: () => void;
   flushAdvanced(): Promise<void>;
 }) {
   const { target, clipId, assetId, duration, assertCurrent } = args;
@@ -323,37 +364,40 @@ async function commitMusicClip(args: {
   };
   const clip = audioTimeline ? anchorIndependentAudioClip(imported, audioTimeline) : imported;
   try {
-    await target.session.commitDurable({
-      id: crypto.randomUUID(),
-      at: Date.now(),
-      target: 'advancedContent',
-      before,
-      after: {
-        ...before,
-        audio:
-          target.lane === 'voiceover'
-            ? {
-                ...before.audio,
-                voiceoverSegments: before.audio.voiceoverSegments ?? segments,
-                voiceover: [
-                  ...before.audio.voiceover.map((item) =>
-                    anchorReviewVoiceover(
-                      item,
-                      audioTimeline ?? before.audio.voiceoverSegments ?? segments
-                    )
-                  ),
-                  clip,
-                ],
-              }
-            : {
-                ...before.audio,
-                ...((clip.sourceAnchor || clip.freezePlacement) && !before.audio.voiceoverSegments
-                  ? { voiceoverSegments: segments }
-                  : {}),
-                music: [...before.audio.music, clip],
-              },
+    await target.session.commitDurable(
+      {
+        id: crypto.randomUUID(),
+        at: Date.now(),
+        target: 'advancedContent',
+        before,
+        after: {
+          ...before,
+          audio:
+            target.lane === 'voiceover'
+              ? {
+                  ...before.audio,
+                  voiceoverSegments: before.audio.voiceoverSegments ?? segments,
+                  voiceover: [
+                    ...before.audio.voiceover.map((item) =>
+                      anchorReviewVoiceover(
+                        item,
+                        audioTimeline ?? before.audio.voiceoverSegments ?? segments
+                      )
+                    ),
+                    clip,
+                  ],
+                }
+              : {
+                  ...before.audio,
+                  ...((clip.sourceAnchor || clip.freezePlacement) && !before.audio.voiceoverSegments
+                    ? { voiceoverSegments: segments }
+                    : {}),
+                  music: [...before.audio.music, clip],
+                },
+        },
       },
-    });
+      ...(args.assertCommit ? ([args.assertCommit] as const) : ([] as const))
+    );
   } catch (failure) {
     if (await hasDurableMusicClip(target, clipId, assetId)) await target.session.reload();
     throw failure;
@@ -396,12 +440,17 @@ function useMusicLibraryPreview(args: {
     setLoadingId(id);
     args.setError(null);
     try {
-      const source = await readLibraryAudioBindingSource(id);
+      const connection = Reflect.get(globalThis, 'sniptaleConnectedGallery') as
+        | { read(input: unknown): Promise<{ url: string; type: string; size: number }> }
+        | undefined;
+      const source = connection
+        ? await connection.read({ kind: 'audio-preview', id })
+        : (await readLibraryAudioBindingSource(id)).file;
       if (generation !== previewGeneration.current || args.target() !== target) return;
       args.assertCurrent(target);
-      const reason = reviewAudioRestriction({ mimeType: source.file.type, size: source.file.size });
+      const reason = reviewAudioRestriction({ mimeType: source.type, size: source.size });
       if (reason) throw new UnsupportedAudioFileError(reason);
-      const url = URL.createObjectURL(source.file);
+      const url = 'url' in source ? source.url : URL.createObjectURL(source);
       const node = new Audio(url);
       preview.current = { node, url };
       node.onended = () => {

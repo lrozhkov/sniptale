@@ -327,3 +327,24 @@ it('decodes a hidden import without waiting for a background media element', asy
     vi.doUnmock('mediabunny');
   }
 });
+
+it('compares potential conflicts and imports the selected duplicate on the server only', async () => {
+  const file = createImage('photo.png');
+  const existing = createMediaItem({ filename: file.name, size: file.size });
+  const { controller, getState } = createController({ filteredItems: [existing] });
+  const libraryFile = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(undefined);
+  vi.stubGlobal('sniptaleConnectedGallery', { libraryFile });
+  const action = createImportMediaFilesAction(controller, async (run) => run());
+  await action([file]);
+  expect(getState().storage.pendingMediaImport?.conflicts).toEqual([
+    { filename: file.name, size: file.size },
+  ]);
+  await action([file], 'duplicate');
+  expect(libraryFile.mock.calls.map(([f, action]) => [f, action])).toEqual([
+    [file, 'inspect'],
+    [file, 'import'],
+  ]);
+  expect(mocks.getMediaAssetBlob).not.toHaveBeenCalled();
+  expect(mocks.saveProjectAsset).not.toHaveBeenCalled();
+  expect(getState().storage.activeImport?.result?.imported).toBe(1);
+});

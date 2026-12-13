@@ -482,6 +482,7 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
       base.advanced.ui.mode === 'advanced',
   });
   const watermark = useReviewWatermark({
+    upload: resource.upload,
     session: base.session,
     settings: base.advanced.watermark,
     flushAdvanced: base.advancedState.flush,
@@ -516,32 +517,35 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
     [base.advanced, previewHistory.cameraTelemetry, resource.source]
   );
   presentationPending.current = presentation.pending;
-  const annotationEffects = useReviewAnnotationEffects({
-    commands,
-    session: base.session,
-    lane: base.advanced.annotationEffects,
-    readLane: () => base.advancedState.readCurrentContent().annotationEffects,
-    setLane: base.advancedState.setAnnotationEffects,
-    readContentCapture: base.advancedState.readContentCapture,
-    readPendingContentCaptures: base.advancedState.readPendingContentCaptures,
-    readContentBaseline: base.advancedState.readContentBaseline,
-    subscribeContentHistoryTransitions: base.advancedState.subscribeContentHistoryTransitions,
-    flush: base.advancedState.flush,
-    drainLocal: base.advancedState.drainLocal,
-    beforeAction: base.beforeAction,
-    performAction: base.performAction,
-    pause: timeline.pause,
-    select: base.setActiveSelection,
-    allowed: () =>
-      !base.actionBusy &&
-      !base.backgroundImport.pending &&
-      !webcam.pending &&
-      !watermark.pending &&
-      !presentation.pending &&
-      base.exporter.phase === 'idle' &&
-      !base.composer.getCurrent().annotation &&
-      base.advanced.ui.mode === 'advanced',
-  });
+  const annotationEffects = useReviewAnnotationEffects(
+    {
+      commands,
+      session: base.session,
+      lane: base.advanced.annotationEffects,
+      readLane: () => base.advancedState.readCurrentContent().annotationEffects,
+      setLane: base.advancedState.setAnnotationEffects,
+      readContentCapture: base.advancedState.readContentCapture,
+      readPendingContentCaptures: base.advancedState.readPendingContentCaptures,
+      readContentBaseline: base.advancedState.readContentBaseline,
+      subscribeContentHistoryTransitions: base.advancedState.subscribeContentHistoryTransitions,
+      flush: base.advancedState.flush,
+      drainLocal: base.advancedState.drainLocal,
+      beforeAction: base.beforeAction,
+      performAction: base.performAction,
+      pause: timeline.pause,
+      select: base.setActiveSelection,
+      allowed: () =>
+        !base.actionBusy &&
+        !base.backgroundImport.pending &&
+        !webcam.pending &&
+        !watermark.pending &&
+        !presentation.pending &&
+        base.exporter.phase === 'idle' &&
+        !base.composer.getCurrent().annotation &&
+        base.advanced.ui.mode === 'advanced',
+    },
+    resource.acquireAnnotation
+  );
   const beforeAction = (action: () => void) => {
     if (!annotationEffects.hasPending()) return base.beforeAction(action);
     const wrapped = base.wrapTimelinePointer(action);
@@ -658,7 +662,7 @@ function useReviewEditorBase(resource: LoadedReview) {
         : { ...rawSnapshot, document: retainedDocument },
     [rawSnapshot, retainedDocument]
   );
-  const composer = useReviewComposer(session);
+  const composer = useReviewComposer(session, !!resource.editing);
   const exporter = useReviewExport(resource);
   const stopForEdit = useRef<() => void>(() => {});
   const commandPort = useRef<ReviewCommandPort | null>(null);
@@ -976,6 +980,7 @@ function useReviewEditorBase(resource: LoadedReview) {
       )
     );
   const backgroundImport = useReviewBackgroundImport({
+    upload: resource.upload,
     advanced: advancedState,
     session,
     allowed: () =>

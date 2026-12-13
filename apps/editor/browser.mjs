@@ -1,5 +1,4 @@
 import { executeEditing, waitForProject } from './commands.mjs';
-import { connectPreview } from './screen-audio.mjs';
 import { providerRelay } from './provider.mjs';
 import { chromium } from 'playwright';
 import { basename, resolve, sep } from 'node:path';
@@ -184,13 +183,16 @@ export async function loadAudio(audio) {
 
 async function mount(
   context,
-  { input, projectId, directory, audio, images, headless, archives = [], viewers }
+  { input, projectId, directory, audio, images, headless, archives = [], projectHost }
 ) {
   const page = context.pages()[0] ?? (await context.newPage());
   const output = outputSink(directory);
   context.once('close', () => output.close());
   await assets(context, output, page, audio, images);
-  if (viewers) await connectPreview(page, viewers);
+  if (projectHost)
+    await page.addInitScript(() => {
+      if (globalThis.top === globalThis) globalThis.sniptaleProjectHost = true;
+    });
   await page.goto(origin + gallery + '?managed');
   await page.waitForFunction(() => typeof globalThis.sniptaleOpenReview === 'function');
   async function restore() {
@@ -271,7 +273,7 @@ export async function launchEditorBrowser(options) {
     viewport: null,
   });
   try {
-    if (options.viewers) return context;
+    if (options.projectHost) return context;
     // Playwright otherwise redirects UI downloads to temporary GUID files removed on close.
     const session = await context.newCDPSession(context.pages()[0] ?? (await context.newPage()));
     await session.send('Browser.setDownloadBehavior', { behavior: 'default' });

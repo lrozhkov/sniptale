@@ -200,7 +200,7 @@ function useEditorPresentationPreview(
   const { editing, snapshot, advanced, features } = state;
   const previewInput = useMemo(
     () =>
-      editing.exporter.index
+      editing.exporter.index && !('url' in resource.file)
         ? {
             file: resource.file,
             index: editing.exporter.index,
@@ -742,13 +742,33 @@ function ReviewEditor({
     if (state.advanced.ui.modeSelectionPending || state.advanced.ui.mode !== 'advanced')
       state.setMode('advanced');
   });
-  const reviewAgent = useMemo(() => createReviewAgent(resource.session), [resource.session]);
+  const hostAgent = useMemo(
+    () => (resource.review ? null : createReviewAgent(resource.session)),
+    [resource.review, resource.session]
+  );
+  const reviewAgent = resource.review ?? hostAgent!;
   const connection = useSyncExternalStore(reviewAgent.subscribe, reviewAgent.getSnapshot);
   const agentAvailable = useRef<() => boolean>(() => false);
-  const agentContext = useRef({ resource, exporter: state.editing.exporter });
+  const agentContext = useRef({
+    resource,
+    exporter: state.editing.exporter,
+    audioAssets: state.audio.assets,
+  });
   useLayoutEffect(() => {
     if (import.meta.env.MODE !== 'standalone') return;
-    agentContext.current = { resource, exporter: state.editing.exporter };
+    resource.editing?.(
+      Boolean(
+        state.annotationEffects.gestureId ||
+        state.advancedState.backgroundPreview ||
+        state.hasActiveTimelinePointer() ||
+        state.readPendingKeyPress()
+      )
+    );
+    agentContext.current = {
+      resource,
+      exporter: state.editing.exporter,
+      audioAssets: state.audio.assets,
+    };
     agentAvailable.current = () =>
       !state.busy &&
       !document.querySelector('iframe[data-editor-settings]') &&
@@ -764,7 +784,7 @@ function ReviewEditor({
       !state.editing.exporter.previewActive;
   });
   useLayoutEffect(() => {
-    if (import.meta.env.MODE !== 'standalone') return;
+    if (import.meta.env.MODE !== 'standalone' || !hostAgent) return;
     let closed = false;
     let unbind: (() => void) | undefined;
     void import('./agent-session').then(({ bindGalleryAgentSession }) => {
@@ -773,14 +793,14 @@ function ReviewEditor({
           resource.session,
           () => agentAvailable.current(),
           () => agentContext.current,
-          reviewAgent
+          hostAgent
         );
     });
     return () => {
       closed = true;
       unbind?.();
     };
-  }, [resource.session, reviewAgent]);
+  }, [resource.session, hostAgent]);
   const interruptParameterPlayback = (target: EventTarget | null) => {
     if (target instanceof Element && target.closest('.review-inbox')) return;
     if (
@@ -2137,12 +2157,16 @@ function ReviewEditor({
 
 /** Native modal owns focus/inert; Escape cancels drawing, header navigation exits after recovery flush. */
 export function VideoReview({
+  connected,
   aggregateId,
   sourceMediaId,
   onBack,
   onClose = onBack,
+  onNewProject,
   onJoinPreview,
 }: {
+  connected?: LoadedReview;
+  onNewProject?: () => Promise<void>;
   onJoinPreview?: ((slot: 'intro' | 'outro', target?: 'fade' | 'join') => void) | undefined;
   aggregateId: string;
   sourceMediaId?: string;
@@ -2152,10 +2176,18 @@ export function VideoReview({
   useAppLocale();
   const [active, setActive] = useState({ aggregateId, sourceMediaId });
   useEffect(() => setActive({ aggregateId, sourceMediaId }), [aggregateId, sourceMediaId]);
-  const { resource, failed, retry } = useLoadedReview(active.aggregateId, active.sourceMediaId);
+  const { resource, failed, retry } = useLoadedReview(
+    active.aggregateId,
+    active.sourceMediaId,
+    connected
+  );
   useEffect(() => {
     // Managed navigation has no extension tab route to restore on library remount.
-    if (import.meta.env.MODE === 'standalone' && Reflect.has(window, 'sniptaleOpenReview')) return;
+    if (
+      import.meta.env.MODE === 'standalone' &&
+      (connected || Reflect.has(window, 'sniptaleOpenReview'))
+    )
+      return;
     let routeId: string | undefined;
     const loaded =
       resource &&
@@ -2179,7 +2211,7 @@ export function VideoReview({
       unsubscribe?.();
       if (routeId !== undefined) clearGalleryQuickEditUrl(routeId);
     };
-  }, [active, resource]);
+  }, [active, resource, connected]);
   return (
     <ReviewDialog>
       {resource ? (
@@ -2189,6 +2221,7 @@ export function VideoReview({
           <ReviewEditor
             resource={resource}
             onProjectCreated={(id, originalId) => {
+              if (onNewProject) return onNewProject();
               setActive({ aggregateId: id, sourceMediaId: originalId });
             }}
             onBack={onBack}

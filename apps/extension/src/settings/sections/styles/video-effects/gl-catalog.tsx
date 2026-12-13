@@ -49,6 +49,30 @@ function resolveGlCatalogTitle(item: GlCatalogItem, locale: AppLocale): string {
   return selection ? glTransitionLabel(selection, locale) : item.name;
 }
 
+async function editTransition(item: GlCatalogItem, enabled?: boolean) {
+  const connection = Reflect.get(globalThis, 'sniptaleConnectedGallery') as
+    | { effect(change: unknown): Promise<void> }
+    | undefined;
+  if (!connection) {
+    if (enabled === undefined) return deleteGlPresetCatalogEntry(item.id);
+    return item.builtin
+      ? setBuiltinGlTransitionEnabled(item.transitionName, enabled)
+      : setGlPresetCatalogEnabled(item.id, enabled);
+  }
+  if (item.builtin)
+    return connection.effect({ action: 'builtin-transition', name: item.transitionName, enabled });
+  if (!item.entry) throw Error('stale');
+  const { id, createdAt, sourceSha256 } = item.entry;
+  return connection.effect({
+    id,
+    sourceSha256,
+    createdAt,
+    ...(enabled === undefined
+      ? { action: 'delete-transition' }
+      : { action: 'transition', enabled }),
+  });
+}
+
 export function GlCatalogSettings() {
   const locale = useAppLocale();
   const catalog = useGlTransitionCatalog(),
@@ -254,11 +278,7 @@ export function GlCatalogSettings() {
           if (!item) return;
           if (action.type === 'delete' && !item.builtin) setDeleting(item);
           if (action.type === 'toggle' && item.status === 'ready')
-            void run(() =>
-              item.builtin
-                ? setBuiltinGlTransitionEnabled(item.transitionName, action.nextChecked)
-                : setGlPresetCatalogEnabled(item.id, action.nextChecked)
-            );
+            void run(() => editTransition(item, action.nextChecked));
         }}
       />
       <ProductConfirmDialog
@@ -274,8 +294,7 @@ export function GlCatalogSettings() {
         cancelText={translate('common.actions.cancel')}
         onCancel={() => setDeleting(null)}
         onConfirm={async () => {
-          if (deleting && (await run(() => deleteGlPresetCatalogEntry(deleting.id))))
-            setDeleting(null);
+          if (deleting && (await run(() => editTransition(deleting)))) setDeleting(null);
         }}
       />
     </section>

@@ -1,3 +1,4 @@
+import { type ReviewOriginal } from '../../workflows/video-review/original-source';
 import type { ReviewTransportVisualStart } from './transport';
 import { resolveGalleryPreviewRollout } from './preview-rollout';
 import type { ReviewAnnotationEffect } from '../../features/video/review/annotation-effects/types';
@@ -141,7 +142,7 @@ type PreparedSourcePosition = {
   provider: PreviewSourceProvider;
   controller: AbortController;
   sourceIdentity: string;
-  file: File;
+  file: ReviewOriginal;
   demand: PreviewSourceDemand;
   mapRevision: number;
   epoch: number;
@@ -178,7 +179,7 @@ function previewVideoMediaTime(
 }
 type CameraSource = ReturnType<typeof createReviewWebcamPreviewSource>;
 type PreparedRangeOwner = {
-  file: File;
+  file: ReviewOriginal;
   revision: number;
   description: Description;
   controller: AbortController;
@@ -2171,7 +2172,7 @@ class ManualPresentationSession {
 
   private acceptedPreparationSnapshot(
     position: Position,
-    file: File,
+    file: ReviewOriginal,
     sourceIdentity: string,
     seekRevision: PresentationInput['seekRevision'],
     firstUse: number
@@ -2202,7 +2203,7 @@ class ManualPresentationSession {
   private offerIncomingSource(
     boundary: Boundaries[number],
     time: number,
-    file: File,
+    file: ReviewOriginal,
     position: Position,
     speedSamples?: PreparedSpeedSamples
   ) {
@@ -2243,7 +2244,7 @@ class ManualPresentationSession {
     boundary: Boundaries[number],
     time: number,
     demand: PreviewSourceDemand,
-    file: File,
+    file: ReviewOriginal,
     position: Position,
     speedSamples?: PreparedSpeedSamples
   ) {

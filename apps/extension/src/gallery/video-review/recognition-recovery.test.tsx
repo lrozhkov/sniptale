@@ -206,7 +206,9 @@ it.each([false, true])(
     commit.mockRejectedValueOnce(new Error('Apply failed'));
     await act(async () => recognition.apply());
     expect(recognition.error).toBe('failed');
-    const receiptId = recognition.proposal!.receipt!.id;
+    const receipt = recognition.proposal!.receipt!;
+    if (typeof receipt === 'boolean') throw Error('Expected local receipt');
+    const receiptId = receipt.id;
     await act(async () =>
       content.commands.setAudio((audio) => ({
         ...audio,
@@ -222,7 +224,7 @@ it.each([false, true])(
     expect(content.pending).toBe(false);
     expect(session.getSnapshot().document.advancedContent.audio.original.volume).toBe(0.45);
     expect(session.getSnapshot().document.advancedContent.text?.fragments).toHaveLength(1);
-    expect(recognition.proposal!.receipt!.id).toBe(receiptId);
+    expect(recognition.proposal!.receipt).toMatchObject({ id: receiptId });
     expect((await session.readRetainedReviewOperation(receiptId))?.after).toMatchObject({
       audio: { original: { volume: 0.45 } },
       text: { fragments: [{ text: 'Recognized.' }] },

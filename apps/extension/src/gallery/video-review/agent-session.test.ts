@@ -1,3 +1,5 @@
+import type { projectView } from './connected-session';
+import { applyProjectUpdate, projectEvents } from './project-events';
 import { expect, it, vi } from 'vitest';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
@@ -820,6 +822,7 @@ it('keeps object addresses through duplication, deletion, undo and stale edits',
 it('keeps the viewer project address stable across an agent batch and rejects delayed writes', async () => {
   const { session, close } = open();
   session.setAutosaveEnabled(false);
+  const file = new File(['video'], 'review.webm');
   const target = new EventTarget();
   vi.stubGlobal('window', target);
   const unbind = bindGalleryAgentSession(
@@ -827,7 +830,7 @@ it('keeps the viewer project address stable across an agent batch and rejects de
     () => true,
     () =>
       ({
-        resource: { session },
+        resource: { session, file, source: { mimeType: 'video/webm' } },
         exporter: { index: { boundaries: [0, 4], audioCodec: 'opus' } },
       }) as unknown as import('./agent-output').OutputContext
   );
@@ -835,9 +838,16 @@ it('keeps the viewer project address stable across an agent batch and rejects de
     const read = () =>
       Reflect.get(target, 'sniptaleGalleryCommand') as ReturnType<
         typeof createGalleryAgentSession
-      >['execute'] & { projectId: string };
+      >['execute'] & {
+        projectId: string;
+        source(): { file: File; type: string };
+        view(): NonNullable<ReturnType<typeof projectView>>;
+      };
     const command = read();
     expect(command.projectId).toBe('recording:r');
+    expect(command.source().file).toBe(file);
+    expect(command.source().type).toBe('video/webm');
+    expect(command.view().state).not.toHaveProperty('document');
     const { version } = await command({ type: 'project.inspect' });
     const batch = {
       type: 'edit.batch',
@@ -850,6 +860,11 @@ it('keeps the viewer project address stable across an agent batch and rejects de
     expect(read().projectId).toBe('recording:r');
     const result = await pending;
     expect(result.version).not.toBe(version);
+    const { projectReviewWorkspace } =
+      await import('../../workflows/video-review/session-durable-access');
+    const transferred = JSON.parse(JSON.stringify(command.view().state));
+    expect(transferred.snapshot.workspace.history.length).toBeGreaterThan(0);
+    expect(projectReviewWorkspace(transferred.snapshot)).toEqual(session.getSnapshot().document);
     expect(read().projectId).toBe('recording:r');
     await expect(read()({ ...batch, requestId: crypto.randomUUID() })).rejects.toThrow('stale');
     expect(await read()({ type: 'project.inspect' })).toMatchObject({
@@ -859,8 +874,135 @@ it('keeps the viewer project address stable across an agent batch and rejects de
     });
   } finally {
     unbind();
+    expect(Reflect.has(target, 'sniptaleGalleryCommand')).toBe(false);
     close();
     vi.unstubAllGlobals();
     await session.dispose();
   }
 });
+
+it('replays a coalesced change and branches from undo without losing history or drafts', async () => {
+  const agent = open();
+  const { session } = agent;
+  session.setAutosaveEnabled(false);
+  const notify = vi.fn();
+  const events = projectEvents(session, notify);
+  let state = session.getSnapshot();
+  let { sequence } = events.capture();
+  const send = async (type: 'text.create' | 'history.undo' | 'history.redo') => {
+    const { version } = await agent.inspect();
+    const base = { version, requestId: crypto.randomUUID() };
+    await agent.execute(
+      type === 'text.create'
+        ? { ...base, type, start: 1, end: 2, timeDomain: 'source', text: 'Hi' }
+        : { ...base, type }
+    );
+  };
+  const receive = () => {
+    const update = events.update(sequence)!;
+    const packet = JSON.parse(JSON.stringify(update));
+    state = applyProjectUpdate(state, packet);
+    sequence = update.sequence;
+    expect(JSON.stringify(state.document)).toEqual(JSON.stringify(session.getSnapshot().document));
+    expect(state.snapshot.workspace.history).toEqual(
+      session.getSnapshot().snapshot.workspace.history
+    );
+    expect(events.update(sequence)).toBeNull();
+    return update;
+  };
+  try {
+    expect(events.update(sequence)).toBeNull();
+    await send('text.create');
+    await send('history.undo');
+    receive();
+    await send('history.redo');
+    expect(receive().change?.history).toEqual({ retained: 1, appended: [] });
+    await send('history.undo');
+    await send('text.create');
+    expect(receive().change?.history.retained).toBe(0);
+    expect(notify).toHaveBeenCalled();
+  } finally {
+    events.unsubscribe();
+    agent.close();
+    await session.dispose();
+  }
+});
+
+it.each([true, false])(
+  'merges a focus and a title from the same base in either order (focus first %s)',
+  async (focusFirst) => {
+    const { session, close } = open();
+    session.setAutosaveEnabled(false);
+    const target = new EventTarget();
+    vi.stubGlobal('window', target);
+    vi.stubGlobal('sniptaleProjectHost', true);
+    const unbind = bindGalleryAgentSession(
+      session,
+      () => true,
+      () => {
+        throw Error('unexpected-media');
+      }
+    );
+    try {
+      const command = Reflect.get(target, 'sniptaleGalleryCommand') as ReturnType<
+        typeof createGalleryAgentSession
+      >['execute'] & {
+        editing(id: string, value: boolean, navigation?: boolean): void;
+        depart(version: string): void;
+      };
+      const { version } = await command({ type: 'project.inspect' });
+      const focus = {
+        type: 'focus.create',
+        version,
+        requestId: crypto.randomUUID(),
+        start: 1,
+        end: 3,
+        timeDomain: 'source',
+        centerX: 0.5,
+        centerY: 0.5,
+        scale: 2,
+      };
+      const title = {
+        type: 'text.create',
+        version,
+        requestId: crypto.randomUUID(),
+        start: 1,
+        end: 2,
+        timeDomain: 'source',
+        text: 'Hi',
+      };
+      command.editing('take', false, true);
+      expect(() => command.depart(version)).toThrow('save-required');
+      command.editing('take', false, false);
+      command.depart(version);
+      command.editing('drag', true);
+      await command(focusFirst ? focus : title);
+      await command(focusFirst ? title : focus);
+      const after = await command({ type: 'project.inspect' });
+      expect(after).toMatchObject({
+        undo: 2,
+        focus: [{ transform: { scale: 2 } }],
+        text: [{ text: 'Hi' }],
+      });
+      await expect(
+        command({ type: 'history.undo', requestId: crypto.randomUUID(), version: after.version })
+      ).rejects.toThrow('busy');
+      command.editing('drag', false);
+      await command({
+        type: 'history.undo',
+        requestId: crypto.randomUUID(),
+        version: after.version,
+      });
+      expect(await command({ type: 'project.inspect' })).toMatchObject(
+        focusFirst
+          ? { undo: 1, text: [], focus: [{ transform: { scale: 2 } }] }
+          : { undo: 1, text: [{ text: 'Hi' }], focus: [] }
+      );
+    } finally {
+      unbind();
+      close();
+      vi.unstubAllGlobals();
+      await session.dispose();
+    }
+  }
+);

@@ -32,6 +32,7 @@ function createLifecycle(session: Session): Lifecycle {
 export function useReviewWatermark(args: {
   session: Session;
   settings: Settings | undefined;
+  upload?: import('./use-session').LoadedReview['upload'];
   flushAdvanced(): Promise<void>;
   stageSettings(settings: Settings | undefined): void;
   allowed(): boolean;
@@ -121,6 +122,19 @@ export function useReviewWatermark(args: {
   };
   const image = (file: File, originMediaId?: string, acquisitionSignal?: AbortSignal) =>
     run(async (owner, signal) => {
+      if (args.upload) {
+        await args.flushAdvanced();
+        await args.upload({
+          kind: 'image',
+          target: 'watermark',
+          file,
+          originMediaId,
+          signal,
+          assertCurrent: () => assertCurrent(owner, signal),
+        });
+        resources.retry();
+        return;
+      }
       await attachWatermarkImage({
         owner,
         signal,

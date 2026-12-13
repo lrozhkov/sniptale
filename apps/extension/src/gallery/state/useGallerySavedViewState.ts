@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type MutableRefObject } from 'react';
 import {
+  GallerySavedViewError,
   createGallerySavedView,
   deleteGallerySavedView,
   listGallerySavedViews,
@@ -11,6 +12,27 @@ import {
 import type { GalleryFilterPreferences } from './filter-preferences';
 import type { GalleryFacetFilters } from './types';
 
+type Projection = { views: GallerySavedView[]; revision: string };
+type RemoteViews = {
+  read(query: { kind: 'views' }): Promise<Projection>;
+  views(input: {
+    revision: string;
+    change: unknown;
+  }): Promise<
+    (Projection & { selected?: GallerySavedView }) | { error: GallerySavedViewError['code'] }
+  >;
+};
+const versions = new WeakMap<GallerySavedView[], string>();
+function connectedViews() {
+  return Reflect.get(globalThis, 'sniptaleConnectedGallery') as RemoteViews | undefined;
+}
+async function loadViews() {
+  const remote = connectedViews();
+  if (!remote) return listGallerySavedViews();
+  const { views, revision } = await remote.read({ kind: 'views' });
+  versions.set(views, revision);
+  return views;
+}
 const EMPTY_FACET_FILTERS: GalleryFacetFilters = {
   created: [],
   duration: [],
@@ -42,7 +64,7 @@ async function reloadGallerySavedViewState(args: {
   setViews: (views: GallerySavedView[]) => void;
 }): Promise<void> {
   try {
-    const views = await listGallerySavedViews();
+    const views = await loadViews();
     args.setViews(views);
     args.setLoaded(true);
     args.setLoadFailed(false);
@@ -70,24 +92,32 @@ function useLoadedGallerySavedViews(args: {
   const [loadFailed, setLoadFailed] = useState(false);
   useEffect(() => {
     let active = true;
-    void listGallerySavedViews()
-      .then((loadedViews) => {
-        if (!active) return;
-        setViews(loadedViews);
-        setLoaded(true);
-        const activeId = filterPreferencesRef.current.activeSavedViewId;
-        if (activeId && !loadedViews.some((view) => view.id === activeId)) {
-          updateFilterPreferences((current) => ({ ...current, activeSavedViewId: null }));
-        }
-      })
-      .catch(() => {
-        if (active) {
-          setLoadFailed(true);
+    let epoch = 0;
+    const refresh = () => {
+      const ticket = ++epoch;
+      void loadViews()
+        .then((loadedViews) => {
+          if (!active || ticket !== epoch) return;
+          setLoadFailed(false);
+          setViews(loadedViews);
           setLoaded(true);
-        }
-      });
+          const activeId = filterPreferencesRef.current.activeSavedViewId;
+          if (activeId && !loadedViews.some((view) => view.id === activeId)) {
+            updateFilterPreferences((current) => ({ ...current, activeSavedViewId: null }));
+          }
+        })
+        .catch(() => {
+          if (active && ticket === epoch) {
+            setLoadFailed(true);
+            setLoaded(true);
+          }
+        });
+    };
+    refresh();
+    window.addEventListener('sniptale-views-changed', refresh);
     return () => {
       active = false;
+      window.removeEventListener('sniptale-views-changed', refresh);
     };
   }, [filterPreferencesRef, updateFilterPreferences]);
   return { loadFailed, loaded, setLoadFailed, setLoaded, setViews, views };
@@ -106,6 +136,16 @@ export function useGallerySavedViewState(args: {
     updateFilterPreferences,
   });
   const savedViews = savedViewCollection.views;
+  const remote = connectedViews();
+  async function changeViews(change: unknown) {
+    const revision = versions.get(savedViews);
+    if (!revision || !remote) throw Error('stale');
+    const result = await remote.views({ revision, change });
+    if ('error' in result) throw new GallerySavedViewError(result.error, 'Cannot save view.');
+    versions.set(result.views, result.revision);
+    savedViewCollection.setViews(result.views);
+    return result.selected;
+  }
 
   const currentSnapshot = useMemo<GallerySavedViewFilterSnapshot>(
     () => ({
@@ -140,7 +180,7 @@ export function useGallerySavedViewState(args: {
     actions: {
       createSavedView: async (name: string) => {
         const folder = args.filterPreferencesRef.current.folderFilter;
-        const view = await createGallerySavedView({
+        const input = {
           filters: {
             activeTags: args.filterPreferencesRef.current.activeTags,
             facetFilters: args.filterPreferencesRef.current.facetFilters,
@@ -148,15 +188,21 @@ export function useGallerySavedViewState(args: {
           },
           folderFilter: folder,
           name,
-        });
-        savedViewCollection.setViews((current) => [...current, view]);
+        };
+        const view = remote
+          ? await changeViews({ action: 'create', ...input })
+          : await createGallerySavedView(input);
+        if (!view) throw Error('unavailable');
+        if (!remote) savedViewCollection.setViews((current) => [...current, view]);
         applySavedView(view);
         return view;
       },
       deleteSavedView: async (id: string) => {
         const deleted = savedViews.find((view) => view.id === id);
-        await deleteGallerySavedView(id);
-        savedViewCollection.setViews((current) => current.filter((view) => view.id !== id));
+        if (remote) await changeViews({ action: 'delete', id });
+        else await deleteGallerySavedView(id);
+        if (!remote)
+          savedViewCollection.setViews((current) => current.filter((view) => view.id !== id));
         if (args.filterPreferencesRef.current.activeSavedViewId === id) {
           args.updateFilterPreferences((current) => ({
             ...current,
@@ -169,6 +215,10 @@ export function useGallerySavedViewState(args: {
         }
       },
       moveSavedView: async (id: string, direction: 'down' | 'up') => {
+        if (remote) {
+          await changeViews({ action: 'move', id, direction });
+          return;
+        }
         const reordered = await moveGallerySavedView(id, direction);
         savedViewCollection.setViews(reordered);
       },
@@ -193,11 +243,16 @@ export function useGallerySavedViewState(args: {
       updateSavedView: async () => {
         const id = args.filterPreferencesRef.current.activeSavedViewId;
         if (!id) throw new Error('No saved Gallery view is selected.');
-        const updated = await updateGallerySavedView(id, {
+        const filters = {
           activeTags: args.filterPreferencesRef.current.activeTags,
           facetFilters: args.filterPreferencesRef.current.facetFilters,
           scope: args.filterPreferencesRef.current.scope,
-        });
+        };
+        if (remote) {
+          await changeViews({ action: 'update', id, filters });
+          return;
+        }
+        const updated = await updateGallerySavedView(id, filters);
         savedViewCollection.setViews((current) =>
           current.map((view) => (view.id === updated.id ? updated : view))
         );

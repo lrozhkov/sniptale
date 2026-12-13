@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { mkdir, cp, rm, writeFile, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
-import { serveScreen } from './screen.mjs';
+import { serveSession } from './screen.mjs';
 import { serveBrowser } from './http.mjs';
 import { browserPort, editorProfile } from './profile.mjs';
 import { parseArgs } from 'node:util';
@@ -107,7 +107,7 @@ function ready(status) {
 async function serve(options, socket, values) {
   const journal = createDiagnostics();
   const binding = await browserPort(options.directory, values.profile, values.port);
-  const host = await (values['browser-storage'] ? serveBrowser : serveScreen)({
+  const host = await (values['browser-storage'] ? serveBrowser : serveSession)({
     ...options,
     profile: values.profile,
     port: binding.port,
@@ -269,7 +269,7 @@ async function main() {
         'sniptale-editor media background|watermark --file IMAGE --version VERSION    PNG/JPEG/WebP.\n' +
         'sniptale-editor serve|call|sequence|mcp [--media IMAGE] [--audio FILE]    Grant files by basename.\n' +
         'sniptale-editor serve --restore BACKUP.zip [--restore OTHER.zip] [--project ID]\n' +
-        'sniptale-editor serve --headless    Keep Gallery running without opening a viewer.\n' +
+        'sniptale-editor serve --headless    Keep the project active without a browser tab.\n' +
         'sniptale-editor serve --browser-storage    Access legacy browser projects for migration.\n' +
         'sniptale-editor url    Print a private pairing link. Do not share it.\n' +
         'sniptale-editor show | settings | new VIDEO | import VIDEO ' +

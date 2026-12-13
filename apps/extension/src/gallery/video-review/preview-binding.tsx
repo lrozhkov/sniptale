@@ -1,3 +1,4 @@
+import { type ReviewOriginal } from '../../workflows/video-review/original-source';
 import { resolveGalleryPreviewRollout } from './preview-rollout';
 import type {
   DecodedGpuSurfaceOwnership,
@@ -80,7 +81,7 @@ type ReviewPreviewScene = Pick<
 
 /** One source/request identity; live position comes from the existing transport authority. */
 interface ReviewPreviewRequest {
-  file: File;
+  file: ReviewOriginal;
   sourceIdentity: string;
   video: StageProps['video'];
   clock: ReviewPlaybackPresentationClock;

@@ -1,3 +1,5 @@
+import { useConnectedExport } from './use-connected-export';
+import { type ReviewOriginal } from '../../workflows/video-review/original-source';
 import { translate } from '../../platform/i18n';
 import type { ExportEnhancementErrorCode } from '../../features/video/composition/export-enhancement/enhancer';
 import type { VideoExportDetailMode } from '../../features/video/project/types/export';
@@ -24,7 +26,6 @@ import {
 import {
   exportReviewedVideo,
   QuickEditExportUnavailable,
-  type ReviewExportReceipt,
 } from '../../workflows/video-review/export-lifecycle';
 import {
   type QuickEditExportPlan,
@@ -46,19 +47,14 @@ type ReviewExportBlocker = {
 
 type ExportResult = Awaited<ReturnType<typeof exportReviewedVideo>>;
 
-export type ReviewSelectionPreviewResult = {
-  file: File;
-  receipt: ReviewExportReceipt;
-  /** Admitted output size for initial modal layout; decoded intrinsic size takes precedence. */
-  outputDimensions?: { width: number; height: number };
-};
-
-export type ReviewSelectionPreviewOptions = {
-  signal: AbortSignal;
-  onProgress?(percent: number): void;
-  onTimeEstimate?(estimate: VideoProjectExportTimeEstimate | null): void;
-};
-
+import type {
+  ReviewSelectionPreviewOptions,
+  ReviewSelectionPreviewResult,
+} from './export-contract';
+export type {
+  ReviewSelectionPreviewOptions,
+  ReviewSelectionPreviewResult,
+} from './export-contract';
 /** Export starts only after debounced editor content reaches the shared session. */
 export function prepareReviewExporter(
   exporter: ReturnType<typeof useReviewExport>,
@@ -148,11 +144,12 @@ function useReviewExportProgress() {
 }
 
 /** Media inspection has its own cancellable lifetime, independent of an export attempt. */
-function useReviewSourceIndex(file: File) {
+export function useReviewSourceIndex(file: ReviewOriginal) {
   const [sourceIndex, setIndex] = useState<ReviewMediaIndex | null>(null);
   const [indexing, setIndexing] = useState(true);
   useEffect(() => {
     const controller = new AbortController();
+    if ('url' in file) return;
     setIndex(null);
     setIndexing(true);
     void inspectReviewMedia(file, controller.signal)
@@ -165,7 +162,7 @@ function useReviewSourceIndex(file: File) {
       });
     return () => controller.abort();
   }, [file]);
-  return { sourceIndex, indexing };
+  return 'url' in file ? { sourceIndex: file.index, indexing: false } : { sourceIndex, indexing };
 }
 
 type EnhancementFailure = { mode: VideoExportDetailMode; code: ExportEnhancementErrorCode };
@@ -254,7 +251,7 @@ function useReviewExportCompletion({
 }
 
 function useReviewExportLifetime(
-  file: File,
+  file: ReviewOriginal,
   setResult: (value: null) => void,
   dismissCompletion: () => void,
   clearTimeEstimate: (value: null) => void
@@ -315,8 +312,10 @@ export function useReviewExport(resource: LoadedReview) {
   );
   const { index, renderSettings, setRenderSettings, checkingCodecs } = useReviewExportSettings(
     sourceIndex,
-    advanced
+    advanced,
+    resource.video
   );
+  const connected = useConnectedExport(resource.video);
   const { hasBookends, duration: presentationDuration } = useMemo(
     () => reviewPresentationMetadata(index, advanced, document.edits, renderSettings),
     [index, advanced, document.edits, renderSettings]
@@ -342,7 +341,12 @@ export function useReviewExport(resource: LoadedReview) {
     index,
     renderSettings,
     context,
-    enabled: !checkingCodecs && phase === 'idle' && !previewActive && choices.rendering,
+    enabled:
+      !checkingCodecs &&
+      (!connected || connected.view.phase === 'idle') &&
+      phase === 'idle' &&
+      !previewActive &&
+      choices.rendering,
   });
   const exportCurrentSnapshot = (
     options: Omit<
@@ -379,6 +383,12 @@ export function useReviewExport(resource: LoadedReview) {
       return;
     }
     setBlocked(null);
+    if (connected)
+      return connected.start({
+        destination,
+        settings: renderSettings,
+        ...(selection ? { selection } : {}),
+      });
     const controller = new AbortController();
     const diagnostics = createReviewExportDiagnostics({ destination, signal: controller.signal });
     active.current = controller;
@@ -449,6 +459,17 @@ export function useReviewExport(resource: LoadedReview) {
     if (currentPlan.kind === 'unavailable')
       throw new QuickEditExportUnavailable(currentPlan.reasons);
     const controller = new AbortController();
+    if (connected) {
+      setPreviewActive(true);
+      try {
+        return await connected.preview(
+          { destination: 'preview', settings: renderSettings, selection },
+          options
+        );
+      } finally {
+        if (mounted.current) setPreviewActive(false);
+      }
+    }
     const onAbort = () => controller.abort(options.signal.reason);
     options.signal.addEventListener('abort', onAbort, { once: true });
     const diagnostics = createReviewExportDiagnostics({
@@ -523,9 +544,11 @@ export function useReviewExport(resource: LoadedReview) {
     downloadSelection: (selection: ReviewFragmentSelection) => start('download', selection),
     renderSelectionPreview,
     cancel,
+    ...connected?.view,
     download: async () => {
       if (active.current) return;
       feedback.beginAttempt();
+      if (connected) return start('download');
       await downloadReviewExport({
         resource,
         renderSettings,
@@ -694,7 +717,12 @@ async function downloadReviewExport(args: {
     const applied =
       plan.video === 'render' || plan.audio === 'process' || effectiveEdits.length > 0;
     if (!applied) {
-      downloadGalleryBlob(resource.file, resource.filename);
+      if ('url' in resource.file) {
+        const link = document.createElement('a');
+        link.href = resource.url;
+        link.download = resource.filename;
+        link.click();
+      } else downloadGalleryBlob(resource.file, resource.filename);
       args.onCopy();
     } else await args.render();
   } catch (error) {

@@ -1,3 +1,4 @@
+import { writeReviewTask, type ReviewInput } from './review-write';
 import { createLogger } from '@sniptale/platform/observability/logger';
 import { z } from 'zod';
 import type { EditingRequest } from '@sniptale/runtime-contracts/video/editing';
@@ -8,7 +9,6 @@ import {
   type ReviewLedger,
 } from '../../features/video/review/jobs';
 import type { ReviewDocument, ReviewOperation } from '../../features/video/review/types';
-import type { LoadedReview } from './use-session';
 
 function taskContext(anchor: import('../../features/video/review/types').ReviewNoteContext) {
   return anchor.kind === 'project'
@@ -18,7 +18,9 @@ function taskContext(anchor: import('../../features/video/review/types').ReviewN
 type Request = Extract<EditingRequest, { type: `review.${string}` }>;
 type Attach = Extract<Request, { type: 'review.attach' }>;
 type Assignment = Extract<Request, { type: 'review.resolve' }>['review'];
-type Session = LoadedReview['session'];
+type Session = ReturnType<
+  typeof import('../../workflows/video-review/session').createVideoReviewSession
+>;
 const heartbeatSchema = z.strictObject({
   connectionId: z.uuid(),
   delivery: z.enum(['wait', 'automatic', 'offline', 'denied', 'unknown']),
@@ -340,6 +342,9 @@ export function createReviewAgent(session: Session) {
   }
   return {
     execute,
+    async change(expected: string | undefined, input: ReviewInput, admitted?: () => void) {
+      await writeReviewTask(session, input, () => active?.id === expected, admitted);
+    },
     heartbeat,
     guard,
     commit,

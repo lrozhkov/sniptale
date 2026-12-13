@@ -29,6 +29,7 @@ const annotation = {
   anchor: { kind: 'point' as const, time: 1 },
 };
 function setup(options?: {
+  connected?: boolean;
   acquireSyncCheckpointEdit?: NonNullable<
     Parameters<typeof createVideoReviewSession>[1]
   >['acquireSyncCheckpointEdit'];
@@ -100,7 +101,7 @@ function setup(options?: {
   sessions.push(session);
   function Harness() {
     useReviewSnapshot(session);
-    composer = useReviewComposer(session);
+    composer = useReviewComposer(session, options?.connected);
     return null;
   }
   act(() => root.render(<Harness />));
@@ -756,4 +757,73 @@ it('omits pending/saving from useReviewEditorSnapshot while useReviewSessionSave
     await commitPromise?.catch(() => undefined);
     await flushPromise?.catch(() => undefined);
   }
+});
+it('shows a second writer draft until the local composer has unsent input', async () => {
+  const { session } = setup({ connected: true });
+  await act(async () => {
+    await session.saveDraft(annotation, null);
+  });
+  expect(composer.annotation?.text).toBe(annotation.text);
+  await act(async () => {
+    await session.saveDraft(null, null);
+  });
+  expect(composer.annotation).toBeNull();
+  act(() => composer.change({ ...annotation, text: 'mine' }, null));
+  await act(async () => {
+    await session.saveDraft(annotation, null);
+  });
+  expect(composer.annotation?.text).toBe('mine');
+  expect(composer.dirty).toBe(true);
+});
+
+it.each([false, true])(
+  'reconciles an older draft receipt after reconnect, typing=%s',
+  async (typing) => {
+    const { session } = setup({ connected: true });
+    const staged = vi.spyOn(session, 'stageAutosave').mockImplementation(() => {});
+    act(() => composer.change(annotation, null));
+    const capture = await act(async () => staged.mock.calls[0]![1]());
+    await act(async () => {
+      await session.saveDraft(annotation, null);
+    });
+    if (typing) act(() => composer.change({ ...annotation, text: 'typing' }));
+    await act(async () => {
+      await session.saveDraft({ ...annotation, text: 'other' }, null);
+    });
+    act(() => capture.acknowledge({ version: 'old', checkpoint: null }));
+    expect(composer.dirty).toBe(typing);
+    expect(composer.annotation?.text).toBe(typing ? 'typing' : 'other');
+    act(() => composer.change({ ...annotation, text: composer.annotation!.text + '!' }));
+    expect(staged.mock.calls.at(-1)?.[0]).toBe('draft');
+    const next = await act(async () => staged.mock.calls.at(-1)![1]());
+    expect(next.change).toMatchObject({
+      kind: 'draft',
+      annotation: { text: typing ? 'typing!' : 'other!' },
+    });
+  }
+);
+
+it('refuses a pending discard when another writer changed the published draft before receipt', async () => {
+  const { session } = setup({ connected: true });
+  const staged = vi.spyOn(session, 'stageAutosave').mockImplementation(() => {});
+  act(() => composer.change(annotation, null));
+  const capture = await act(async () => staged.mock.calls[0]![1]());
+  const release = Promise.withResolvers<void>();
+  vi.spyOn(session, 'drainAutosave').mockImplementation(async () => {
+    await release.promise;
+    capture.acknowledge();
+  });
+  let pending!: Promise<void>;
+  act(() => {
+    pending = composer.discard();
+  });
+  await act(async () => {
+    await session.saveDraft({ ...annotation, text: 'other' }, null);
+  });
+  await act(async () => {
+    release.resolve();
+    await expect(pending).rejects.toThrow('conflict');
+  });
+  expect(session.getSnapshot().snapshot.draft?.annotation.text).toBe('other');
+  expect(composer.dirty).toBe(true);
 });

@@ -37,6 +37,7 @@ export function useReviewSizeEstimate({
   };
   const sizeEstimate = useVideoExportSizeEstimate(
     visible &&
+      (resource.video || !('url' in resource.file)) &&
       index &&
       enabled &&
       estimateAdvanced.ui.mode === 'advanced' &&
@@ -52,6 +53,11 @@ export function useReviewSizeEstimate({
       : null,
     async (signal) => {
       if (!index) throw new Error('No export source');
+      if (resource.video)
+        return resource.video.call<Awaited<ReturnType<typeof estimateReviewExportSize>>>({
+          kind: 'video-query',
+          input: { action: 'estimate', settings: renderSettings },
+        });
       return withReviewProbe(
         resource,
         index,
@@ -74,6 +80,7 @@ export async function withReviewProbe<T>(
   render: (input: Parameters<typeof estimateReviewExportSize>[0]) => Promise<T>,
   state = resource.session.getSnapshot()
 ) {
+  if ('url' in resource.file) throw new Error('server-export-required');
   const estimateAdvanced = {
     ui: state.snapshot.workspace.advanced.ui,
     ...state.document.advancedContent,

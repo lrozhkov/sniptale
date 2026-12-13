@@ -512,3 +512,13 @@ it('presents one loading surface until the first snapshot, then preserves the sh
   expect(container?.querySelector('[data-ui="gallery.loading"]')).toBeNull();
   expect(container?.querySelector('[data-ui="test.sidebar"]')).not.toBeNull();
 });
+
+vi.mock('../../recording-recovery', () => ({
+  GalleryRecordingRecovery: () => <div data-ui="test.recovery" />,
+}));
+it('does not probe browser recording recovery in a connected library', () => {
+  vi.stubGlobal('sniptaleConnectedGallery', {});
+  act(() => root?.render(<GalleryAppLayout {...createLayoutProps()} />));
+  expect(container?.querySelector('[data-ui="test.header"]')).not.toBeNull();
+  expect(container?.querySelector('[data-ui="test.recovery"]')).toBeNull();
+});

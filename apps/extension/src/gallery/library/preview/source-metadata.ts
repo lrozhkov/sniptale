@@ -53,13 +53,21 @@ function useNativeRecordingSourceMetadata(recordingId: string | null) {
     if (!recordingId) return;
     let active = true;
     setResult({ id: recordingId, status: 'loading', summary: null });
-    void getRecordingTelemetry(recordingId).then(
+    const connection = Reflect.get(globalThis, 'sniptaleConnectedGallery') as
+      | { read(query: { kind: 'metadata'; id: string }): Promise<RecordingMetadata | null> }
+      | undefined;
+    const metadata = connection
+      ? connection.read({ kind: 'metadata', id: recordingId })
+      : getRecordingTelemetry(recordingId).then((entry) =>
+          entry ? summarizeRecordingMetadata(entry) : null
+        );
+    void metadata.then(
       (entry) => {
         if (active)
           setResult({
             id: recordingId,
             status: entry ? 'ready' : 'missing',
-            summary: entry ? summarize(summarizeRecordingMetadata(entry)) : null,
+            summary: entry ? summarize(entry) : null,
           });
       },
       () => {

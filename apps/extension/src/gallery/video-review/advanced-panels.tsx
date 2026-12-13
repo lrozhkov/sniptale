@@ -1,3 +1,4 @@
+import { type ReviewOriginal } from '../../workflows/video-review/original-source';
 import { resolveQuickEditActiveFocusRegions } from '../../features/video/review/advanced/focus-layout';
 import type { CursorFocusPath } from '../../features/video/project/cursor-focus-path/types';
 import { ReviewButton, ReviewDetails } from './controls';
@@ -123,7 +124,7 @@ export function ReviewAdvancedPanels(input: ReviewAdvancedPanelsProps) {
 export function ReviewSceneProperties(props: {
   renderSections?: ((sections: readonly ReviewInspectorSection[]) => ReactNode) | undefined;
   track?: import('../../features/video/review/advanced/types').QuickEditTrack;
-  cropPreview?: { file: File; time: number } | undefined;
+  cropPreview?: { file: ReviewOriginal; time: number } | undefined;
   cursorAppearance?: ReactNode;
   cursorPath?: ReactNode;
   focus?: { advanced: QuickEditAdvancedState; time: number } | undefined;

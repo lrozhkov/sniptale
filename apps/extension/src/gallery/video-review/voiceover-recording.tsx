@@ -10,7 +10,7 @@ import {
   importedAudioClip,
   type PreparedReviewAudio,
 } from '../../workflows/video-review/audio-import';
-import type { createVideoReviewSession } from '../../workflows/video-review/session';
+import type { LoadedReview } from './use-session';
 import {
   createReviewTimeMap,
   sourceToReviewResult,
@@ -49,7 +49,7 @@ export function useReviewVoiceoverRecording(args: {
   video: RefObject<HTMLVideoElement | null>;
   captureInsertion(): ReviewAudioInsertion | null;
   audio: Pick<ReturnType<typeof useReviewAudio>, 'addImported' | 'markImported'>;
-  session: ReturnType<typeof createVideoReviewSession>;
+  session: LoadedReview['session'];
   guard(): boolean;
   flushAdvanced(): Promise<void>;
   onOpenChange?(open: boolean): void;
@@ -290,7 +290,7 @@ export function useReviewEditorAudio(args: {
   run(action: () => Promise<unknown>): Promise<unknown>;
   flushAdvanced(): Promise<void>;
   audio: Pick<ReturnType<typeof useReviewAudio>, 'addImported' | 'markImported'>;
-  session: ReturnType<typeof createVideoReviewSession>;
+  session: LoadedReview['session'];
   onOpenChange?(open: boolean): void;
   transport?: ReviewVoiceoverTransport | undefined;
 }) {
@@ -360,6 +360,31 @@ export function useReviewEditorAudio(args: {
         imports.current.add(controller);
         void active.run(async () => {
           try {
+            if (active.session?.uploadAudio) {
+              await active.flushAdvanced();
+              const clipId = 'audio-' + crypto.randomUUID();
+              const duration = await active.session.uploadAudio({
+                kind: 'audio',
+                file,
+                lane,
+                clipId,
+                at,
+                end:
+                  timelineTime === undefined
+                    ? (placement.resultEnd ?? placement.resultDuration)
+                    : placement.resultDuration,
+                signal: controller.signal,
+                assertCurrent() {
+                  if (!isCurrent()) throw Error('stale');
+                },
+              });
+              const clip = active.session
+                .getSnapshot()
+                .document.advancedContent.audio[lane].find((item) => item.id === clipId);
+              if (clip && mounted.current && current.current.owner === active.owner)
+                active.audio.markImported(clip, duration, file.name, captured.context, lane);
+              return;
+            }
             await importReviewAudio({
               file,
               signal: controller.signal,
@@ -442,7 +467,7 @@ export function useReviewAudioWiring(state: {
   run(action: () => Promise<unknown>): Promise<unknown>;
   flushAdvanced(): Promise<void>;
   audio: Pick<ReturnType<typeof useReviewAudio>, 'addImported' | 'markImported'>;
-  session: ReturnType<typeof createVideoReviewSession>;
+  session: LoadedReview['session'];
 }) {
   const captureInsertion = (): ReviewAudioInsertion | null => {
     const context = state.commands.capture();

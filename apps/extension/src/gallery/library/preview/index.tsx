@@ -1,3 +1,4 @@
+import { originalTarget } from './original';
 import { useStandaloneNavigationBlock } from '../../video-review/standalone-navigation';
 import { ProductInput } from '@sniptale/ui/product-form-controls';
 import { RemoteProjectActions } from './remote-project-actions';
@@ -319,11 +320,36 @@ function handlePreviewKeyDown(
 
 export function PreviewPanel(props: PreviewPanelProps) {
   const { item, navigation, onClose } = props;
-  const initialReview =
+  const connected = !!Reflect.get(globalThis, 'sniptaleConnectedGallery');
+  const openConnected = useCallback(
+    (projectId?: string) => {
+      window.dispatchEvent(
+        new CustomEvent(projectId ? 'sniptale-open-project' : 'sniptale-create-project', {
+          detail: projectId ?? item.id,
+          cancelable: true,
+        })
+      );
+    },
+    [item.id]
+  );
+  const wantsReview =
     !props.trashMode &&
     props.initialMode === 'edit' &&
     ((isGalleryMediaItem(item) && item.mimeType.startsWith('video/')) ||
       (item.type === 'quick-edit-project' && !item.unavailableReason));
+  const projectId = item.type === 'quick-edit-project' ? item.entityId : undefined;
+  const initialReview = wantsReview && !connected;
+  const requested = useRef<string | null>(null);
+  useEffect(() => {
+    if (!connected || !wantsReview) {
+      requested.current = null;
+      return;
+    }
+    if (requested.current !== item.id) {
+      requested.current = item.id;
+      openConnected(projectId);
+    }
+  }, [connected, wantsReview, item.id, openConnected, projectId]);
   type ReviewTarget = { aggregateId: string; sourceMediaId?: string };
   const initialAggregateId = item.type === 'quick-edit-project' ? item.entityId : item.id;
   const initialTarget = initialReview ? { aggregateId: initialAggregateId } : null;
@@ -375,19 +401,13 @@ export function PreviewPanel(props: PreviewPanelProps) {
       {...props}
       onReview={(projectId) => {
         if (props.trashMode) return;
+        if (connected) return openConnected(projectId);
         opener.current =
           document.activeElement instanceof HTMLElement ? document.activeElement : null;
         if (projectId) {
           setReviewState({ itemId: item.id, target: { aggregateId: projectId } });
         } else if (isGalleryMediaItem(item)) {
-          const kind = item.source.kind === 'project-export' ? 'export' : item.source.kind;
-          setReviewState({
-            itemId: item.id,
-            target: {
-              aggregateId: `${kind}:quick-project:${crypto.randomUUID()}`,
-              sourceMediaId: item.entityId ?? item.id,
-            },
-          });
+          setReviewState({ itemId: item.id, target: originalTarget(item) });
         }
       }}
     />

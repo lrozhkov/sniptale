@@ -1,5 +1,30 @@
 export const EDITOR_OWNER_MAPPINGS = [
   {
+    owner: 'gallery-project-events',
+    productionFile: 'apps/extension/src/gallery/video-review/project-events.ts',
+    reason: 'Session tests replay history and verify notification and cursor changes.',
+    testFiles: ['apps/extension/src/gallery/video-review/agent-session.test.ts'],
+  },
+  {
+    owner: 'gallery-export-contract',
+    productionFile: 'apps/extension/src/gallery/video-review/export-contract.ts',
+    reason: 'Server export tests exercise settings, destination and selection validation.',
+    testFiles: [
+      'apps/extension/src/gallery/video-review/project-export.test.ts',
+      'apps/extension/src/gallery/video-review/use-connected-export.test.tsx',
+    ],
+  },
+  {
+    owner: 'gallery-review-write',
+    productionFile: 'apps/extension/src/gallery/video-review/review-write.ts',
+    reason: 'Review commands and the mounted inbox cover task changes and stale revisions.',
+    testFiles: [
+      'apps/extension/src/gallery/video-review/project-review.test.ts',
+      'apps/extension/src/gallery/video-review/review-inbox.test.tsx',
+    ],
+  },
+
+  {
     owner: 'editor-frame-annotation-export',
     productionFile:
       'apps/extension/src/editor/controller/public-api/document/frame-annotation-export.ts',

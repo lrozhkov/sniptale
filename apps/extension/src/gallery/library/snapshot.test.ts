@@ -456,3 +456,12 @@ it('merges only an exactly materialized remote root with its existing native Lib
   readRemoteCardsMock.mockResolvedValueOnce([card]);
   expect((await loadGalleryLibrarySnapshot()).nextItems).toHaveLength(1);
 });
+
+it('loads the authorized server catalogue without consulting a local library', async () => {
+  const read = vi.fn().mockResolvedValue({ estimate: null, nextItems: [{ id: 'one' }] });
+  vi.stubGlobal('sniptaleConnectedGallery', { read });
+  const result = await loadGalleryLibrarySnapshot();
+  expect(read).toHaveBeenCalledWith({ kind: 'library' });
+  expect(result.nextItems).toEqual([{ id: 'one' }]);
+  expect(await result.estimate).toBeNull();
+});

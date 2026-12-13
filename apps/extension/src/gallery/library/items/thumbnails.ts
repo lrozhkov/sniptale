@@ -1,3 +1,4 @@
+import { dataUrlToBlob } from '../../../platform/media-utils/data-url';
 import { getMediaThumbnail } from '../../../composition/persistence/media-library/index.library';
 import type { MediaThumbnailEntry } from '../../../composition/persistence/media-library/contracts';
 import { getAggregatePresentation } from '../../../composition/persistence/aggregate-presentations';
@@ -36,6 +37,21 @@ export async function ensureGalleryItemThumbnail(
   item: GalleryItem,
   signal?: AbortSignal
 ): Promise<MediaThumbnailEntry | undefined> {
+  const connection = Reflect.get(globalThis, 'sniptaleConnectedGallery') as
+    | {
+        read(query: {
+          kind: 'thumbnail';
+          id: string;
+        }): Promise<(Omit<MediaThumbnailEntry, 'blob'> & { url: string }) | null>;
+      }
+    | undefined;
+  if (connection) {
+    signal?.throwIfAborted();
+    const result = await connection.read({ kind: 'thumbnail', id: item.id });
+    if (!result) return undefined;
+    const { url, ...thumbnail } = result;
+    return { ...thumbnail, blob: await dataUrlToBlob(url, signal) };
+  }
   if (item.type === 'remote-root') return readRemoteGalleryThumbnail(item, signal);
   if (item.type === 'quick-edit-project') {
     const thumbnail = await getMediaThumbnail(item.entityId);

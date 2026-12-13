@@ -830,36 +830,16 @@ test('ordinary and granted imports cannot share temporary files in either admiss
   }
 });
 
-test('viewer gestures have one owner until release, validate input, and release on disconnect', async () => {
-  const { screenInput } = await import('./screen-input.mjs');
-  const log = [];
-  const input = screenInput(
-    {
-      viewportSize: () => ({ width: 1280, height: 720 }),
-      mouse: {
-        move: (x, y) => log.push([x, y]),
-        down: () => log.push('down'),
-        up: () => log.push('up'),
-      },
-      keyboard: { down: (key) => log.push(key), up: (key) => log.push('up:' + key) },
-    },
-    { activate: () => {} }
-  );
-  const first = { readyState: 1 },
-    second = { readyState: 1 };
-  await input.send(first, { type: 'resize', width: 1280, height: 0 });
-  await input.send(first, { type: 'resize', width: 0, height: 720 });
-  const point = { x: 0.25, y: 0.5 };
-  assert.throws(() => input.send(first, { type: 'move', x: 2, y: 0 }));
-  assert.throws(() => input.send(first, { type: 'evaluate', value: 'data' }));
-  await input.send(first, { ...point, type: 'down', button: 'left', count: 1 });
-  await input.send(second, { ...point, type: 'move' });
-  await input.disconnect(first);
-  await input.send(second, { ...point, type: 'up', button: 'left', count: 1 });
-  await input.send(second, { type: 'press', key: 'Control' });
-  await input.send(second, { type: 'press', key: 'KeyV' });
-  await input.disconnect(second);
-  assert.deepEqual(log, [[320, 360], 'down', 'up', 'Control', 'up:Control']);
+test('the project endpoint rejects remote input before it reaches the editor', async () => {
+  const { projectRequests } = await import('./project-clients.mjs');
+  let calls = 0;
+  const submit = projectRequests(() => {
+    calls++;
+  });
+  for (const type of ['move', 'down', 'up', 'text', 'press', 'release', 'resize', 'evaluate']) {
+    await assert.rejects(submit({ type, x: 0.25, y: 0.5, key: 'Control' }));
+  }
+  assert.equal(calls, 0);
 });
 
 test('viewer redirects never store the session key and expire on use or shutdown', async (t) => {

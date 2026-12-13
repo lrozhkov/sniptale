@@ -37,14 +37,7 @@ import {
 } from 'lucide-react';
 import { translate, type TranslationDictionary } from '../../platform/i18n';
 import { tryRunWithPersistenceMutationPermit } from '../../composition/persistence/infrastructure/mutation-barrier';
-import {
-  advanceReviewJob,
-  reviewDraft,
-  reviewOrder,
-  reviewTargets,
-  type ReviewAction,
-  type ReviewJob,
-} from '../../features/video/review/jobs';
+import { reviewOrder, reviewTargets, type ReviewJob } from '../../features/video/review/jobs';
 import type {
   ReviewAnnotation,
   ReviewAnchor,
@@ -52,10 +45,12 @@ import type {
   ReviewSelection,
   ReviewDocument,
 } from '../../features/video/review/types';
-import type { ReviewAgent } from './review-agent';
+import type { ReviewControls as ReviewAgent } from './project-review';
+import type { ReviewInput } from './review-write';
 import type { LoadedReview } from './use-session';
 import type { ReviewInspectorNavigation } from './inspector-navigation';
 
+type ReviewAction = Extract<ReviewInput, { type: 'action' }>['action'];
 type Label = keyof TranslationDictionary['gallery']['reviewTasks'];
 const label = (key: Label) => translate(`gallery.reviewTasks.${key}`);
 type Sort = 'created' | 'timeline' | 'completed' | 'queue';
@@ -590,33 +585,20 @@ export function ReviewInbox({ exit, value, selectedId, onHover, onSelect, onSeek
     run(
       async () => {
         if (applied) return session.saveBuffered();
-        return session.changeReview((next) => {
-          const entry = next.jobs.find((item) => item.id === job.id);
-          if (!entry || agent.getSnapshot()?.id !== connection?.id) throw new Error('stale-review');
-          // A receipt advances the revision while a clarification is being typed.
-          // Only the same submission can accept it after that advance.
-          const sameAssignment =
-            change.kind === 'clarification' &&
-            entry.state === 'working' &&
-            entry.sent === job.sent &&
-            entry.created === job.created;
-          advanceReviewJob(
-            next,
-            note.id,
-            sameAssignment ? entry.revision : job.revision || entry.revision,
-            change
-          );
-          applied = true;
-          if (change.kind === 'remove')
-            return {
-              id: crypto.randomUUID(),
-              at: Date.now(),
-              target: 'annotation',
-              before: note,
-              after: null,
-            };
-          return undefined;
-        });
+        return agent.change(
+          connection?.id,
+          {
+            type: 'action',
+            id: note.id,
+            revision: job.revision,
+            created: job.created,
+            sent: job.sent,
+            action: change,
+          },
+          () => {
+            applied = true;
+          }
+        );
       },
       'text' in change ? change.text : ''
     );
@@ -642,25 +624,13 @@ export function ReviewInbox({ exit, value, selectedId, onHover, onSelect, onSeek
     const write = async () => {
       if (session.getSnapshot().snapshot.workspace.history.some((op) => op.id === id))
         return session.saveBuffered();
-      return session.changeReview((next) => {
-        if (agent.getSnapshot()?.id !== connection.id) throw new Error('review-closed');
-        if (before) {
-          const entry = next.jobs.find((item) => item.id === before.id);
-          if (
-            !entry ||
-            !['draft', 'check'].includes(entry.state) ||
-            (response?.row.job.revision && response.row.job.revision !== entry.revision)
-          )
-            throw new Error('stale-review');
-          entry.state = 'draft';
-          delete entry.missing;
-          delete entry.uncertain;
-          entry.revision = ++next.clock;
-        } else {
-          const entry = reviewDraft(next, id);
-          if (auto) advanceReviewJob(next, id, entry.revision, { kind: 'submit' });
-        }
-        return { id, at: Date.now(), target: 'annotation', before, after };
+      return agent.change(connection.id, {
+        type: 'write',
+        id,
+        before,
+        after,
+        auto,
+        revision: response?.row.job.revision ?? 0,
       });
     };
     run(write, text);

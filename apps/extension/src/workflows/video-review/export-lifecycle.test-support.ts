@@ -73,16 +73,18 @@ export function createReviewExportFixture() {
     saveRecordingsBatchSafely: vi.fn(
       async (_inputs: Parameters<typeof saveRecordingsBatchSafely>[0]) => undefined
     ),
-    openAudioSource: vi.fn(async (_blob: Blob, _signal: AbortSignal) => ({
-      sampleRate: 48000,
-      numberOfChannels: 2,
-      length: 480000,
-      read: async (start: number, end: number) => ({
-        start,
-        planes: [new Float32Array(end - start), new Float32Array(end - start)],
-      }),
-      dispose: vi.fn(),
-    })),
+    openAudioSource: vi.fn(
+      async (_blob: import('./original-source').ReviewOriginal<Blob>, _signal: AbortSignal) => ({
+        sampleRate: 48000,
+        numberOfChannels: 2,
+        length: 480000,
+        read: async (start: number, end: number) => ({
+          start,
+          planes: [new Float32Array(end - start), new Float32Array(end - start)],
+        }),
+        dispose: vi.fn(),
+      })
+    ),
     readProjectAsset: vi.fn(async (_assetId: string) => new Blob() as unknown as Blob | null),
     createActionSource: vi.fn((_signal: AbortSignal) => ({
       read: vi.fn(async (_sampleId: unknown): Promise<AudioBuffer> => {

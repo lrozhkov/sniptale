@@ -43,7 +43,7 @@ function fail(res, status = 403) {
   res.writeHead(status).end();
 }
 
-async function assets(req, res, url) {
+export async function assets(req, res, url, connected = false) {
   const path = decodeURIComponent(url.pathname);
   if (path === '/favicon.ico') return res.writeHead(204).end();
   if (req.method !== 'GET' || /[\\:\0]/.test(path)) return fail(res);
@@ -52,7 +52,7 @@ async function assets(req, res, url) {
   const ext = extname(file);
   if (!file.startsWith(root) || file.endsWith(sep)) return fail(res);
   if (ext === '.html') {
-    if (path === gallery && url.search === '?managed') {
+    if (path === gallery && (connected || url.search === '?managed')) {
       res.setHeader(
         'content-security-policy',
         "frame-ancestors 'none'; base-uri 'none'; object-src 'none'; connect-src 'self' ws://" +
@@ -63,10 +63,37 @@ async function assets(req, res, url) {
       if (!html.includes('../../../../assets/gallery.js')) throw new Error('missing-entry');
       return res
         .writeHead(200, { 'content-type': types.get(ext) })
-        .end(html.replace('../../../../assets/gallery.js', '/client.mjs'));
+        .end(
+          html.replace('../../../../assets/gallery.js', connected ? '/viewer.mjs' : '/client.mjs')
+        );
     }
     if (!frames.includes(path) || req.headers['sec-fetch-dest'] !== 'iframe') return fail(res);
     res.setHeader('content-security-policy', "frame-ancestors 'self'");
+    if (connected && path === frames[0]) {
+      const html = await readFile(file, 'utf8');
+      const challenge = connected.challenge(req);
+      const entry =
+        '<script type="module" crossorigin src="../../../../assets/settings.js"></script>';
+      if (!html.includes(entry)) throw Error('missing-settings');
+      res.setHeader(
+        'content-security-policy',
+        "frame-ancestors 'self'; base-uri 'none'; object-src 'none'; connect-src 'self' blob: data:"
+      );
+      return res.writeHead(200, { 'content-type': types.get(ext) }).end(
+        html.replace(
+          entry,
+          `<script type="module">
+        if(window.parent===window.top && window.frameElement?.matches('iframe[data-editor-settings]') &&
+           window.parent.document.querySelector('iframe[data-editor-settings]')===window.frameElement &&
+           window.parent.sniptaleConnectedGallery){
+          const connected = window.parent.sniptaleConnectedGallery;
+          window.sniptaleConnectedGallery=await connected.enterSettings(window,${JSON.stringify(challenge)});
+          await import('/assets/settings.js');
+        }
+      </script>`
+        )
+      );
+    }
   }
   if (req.headers.origin === 'null' && path.startsWith('/assets/'))
     res.setHeader('access-control-allow-origin', 'null');

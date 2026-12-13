@@ -62,7 +62,10 @@ function mount() {
     () => ({
       duration: args.sourceDuration,
       time: readTime(),
-      resource: args.file,
+      get resource() {
+        if (!(args.file instanceof Blob)) throw Error('Expected local blob');
+        return args.file;
+      },
       session: args.session,
       document: {
         ...document,

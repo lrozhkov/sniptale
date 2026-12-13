@@ -133,3 +133,41 @@ it('delivers only changed keys from another document until unsubscribed', async 
     vi.unstubAllEnvs();
   }
 });
+
+it('connected storage never reads or overwrites the legacy profile', async () => {
+  const name = 'sniptale.editor.local';
+  localStorage.setItem(name, '{"legacy":true}');
+  const access = vi.fn(() => localStorage);
+  vi.stubGlobal('sniptaleConnectedGallery', {});
+  try {
+    const area = createStandaloneStorageDomain('local', access);
+    expect(await area.hydrate?.()).toEqual({});
+    expect(await area.read?.('legacy')).toBeUndefined();
+    await expect(area.write?.('legacy', false)).rejects.toThrow('server');
+    await expect(area.clear?.()).rejects.toThrow('server');
+    expect(access).not.toHaveBeenCalled();
+    expect(localStorage.getItem(name)).toBe('{"legacy":true}');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('routes only supported appearance preferences through the connected client', async () => {
+  const configure = vi.fn().mockResolvedValue({ 'sniptale-theme-preference': 'dark' });
+  vi.stubGlobal('sniptaleConnectedGallery', { configure });
+  try {
+    const domain = createStandaloneStorageDomain('local');
+    expect(await domain.read?.('sniptale-theme-preference')).toBe('dark');
+    expect(await domain.read?.('credential')).toBeUndefined();
+    await expect(
+      domain.writeMany?.({ 'sniptale-locale-preference': 'ru', credential: 'anything' })
+    ).rejects.toThrow();
+    await domain.writeMany?.({ 'sniptale-locale-preference': 'ru' });
+    expect(configure.mock.calls).toEqual([
+      [{ action: 'appearance' }],
+      [{ action: 'locale', value: 'ru' }],
+    ]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

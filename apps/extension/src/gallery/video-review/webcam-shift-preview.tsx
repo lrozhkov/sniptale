@@ -1,3 +1,4 @@
+import { type ReviewOriginal } from '../../workflows/video-review/original-source';
 import {
   projectQuickEditSourceStyles,
   resolveQuickEditSourceAppearanceAtTime,
@@ -31,7 +32,7 @@ import { ReviewButton } from './controls';
 import { useZoomPreviewFrame, useZoomPreviewSource } from './use-zoom-preview-source';
 
 interface ShiftPreviewProps {
-  file: File;
+  file: ReviewOriginal;
   time: number;
   resultTime: number;
   playing: boolean;

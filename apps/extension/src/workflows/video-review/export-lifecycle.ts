@@ -876,7 +876,7 @@ async function writePreparedReviewExport(
 }
 
 /** Materializes a browser-managed Blob from the staged OPFS stream so OPFS locks release before display. */
-async function snapshotPreviewFile(
+export async function snapshotPreviewFile(
   source: File,
   filename: string,
   mimeType: string,

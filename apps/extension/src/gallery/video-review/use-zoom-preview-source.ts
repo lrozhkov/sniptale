@@ -1,3 +1,4 @@
+import { type ReviewOriginal } from '../../workflows/video-review/original-source';
 import { resolveGalleryPreviewRollout } from './preview-rollout';
 import { VideoSample } from 'mediabunny';
 import {
@@ -102,12 +103,15 @@ function waitForVideo(
 }
 
 /** Owns a muted decoder and serialized frame acquisition, including abort and URL cleanup. */
-export function useZoomPreviewSource(file: File | null): ZoomPreviewFrameLoader | null {
-  const [source, setSource] = useState<{ file: File; load: ZoomPreviewFrameLoader } | null>(null);
+export function useZoomPreviewSource(file: ReviewOriginal | null): ZoomPreviewFrameLoader | null {
+  const [source, setSource] = useState<{
+    file: ReviewOriginal;
+    load: ZoomPreviewFrameLoader;
+  } | null>(null);
   useEffect(() => {
     if (!file) return;
     const owner = new AbortController();
-    const url = URL.createObjectURL(file);
+    const url = 'url' in file ? file.url : URL.createObjectURL(file);
     const video = document.createElement('video');
     video.muted = true;
     video.preload = 'auto';
@@ -203,7 +207,7 @@ export function useZoomPreviewSource(file: File | null): ZoomPreviewFrameLoader 
       compatible?.dispose();
       video.removeAttribute('src');
       video.load();
-      URL.revokeObjectURL(url);
+      if (!('url' in file)) URL.revokeObjectURL(url);
     };
   }, [file]);
   return source?.file === file ? source.load : null;

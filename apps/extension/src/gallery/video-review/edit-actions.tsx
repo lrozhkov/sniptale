@@ -270,6 +270,7 @@ type ReviewEditActionProps = {
   failed: boolean;
   failureDetail?: string | null | undefined;
   hasResult: boolean;
+  retained?: { filename: string; download: () => void } | undefined;
   completion?: ReturnType<typeof import('./use-export').useReviewExport>['completion'];
   onOpenResult?: (mediaId: string) => void;
   settings?: ReactNode;
@@ -390,6 +391,16 @@ export function ReviewEditActions(props: ReviewEditActionProps) {
           <Download size={16} />
           <span>{translate('gallery.videoReview.downloadVideo')}</span>
         </ReviewButton>
+        {props.retained && (
+          <ReviewButton
+            label={props.retained.filename}
+            className={exportActionButtonClassName}
+            onClick={props.retained.download}
+          >
+            <Download size={16} className="shrink-0" />
+            <span className="min-w-0 truncate">{props.retained.filename}</span>
+          </ReviewButton>
+        )}
         {props.fragmentAction}
       </div>
       {props.failed ? (
@@ -787,6 +798,7 @@ export function ReviewInspectorActions({
         failed={exporter.failed}
         failureDetail={exporter.failureDetail}
         hasResult={!!exporter.result}
+        retained={exporter.retained}
         completion={exporter.completion}
         onOpenResult={onOpenResult}
         advancedBlockers={

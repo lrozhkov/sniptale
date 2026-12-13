@@ -8803,3 +8803,42 @@ it.each(['serial', 'cold-parallel'] as const)(
     }
   }
 );
+
+it('retains the active annotation executor and readmits paint during shadow drags', async () => {
+  const { resources } = setup();
+  const f = await annotationsFixture();
+  const createExecutor = vi.fn(() => f.executor);
+  const replaceLimits = vi.fn();
+  const renderer = createReviewPreviewRenderer({
+    resources,
+    annotationExecutor: createExecutor,
+    allocation: { describe: allocationInput, replaceLimits },
+  });
+  const sceneAt = (intensity: number) => ({
+    ...f.input,
+    background: {
+      enabled: true as const,
+      type: 'solid' as const,
+      color: '#ffffff',
+      layout: { padding: 20, cornerRadius: 4, shadow: { color: '#000000ff', intensity } },
+    },
+  });
+  try {
+    const signal = new AbortController().signal;
+    const first = await renderer.prepare(sceneAt(0), dimensions, signal);
+    (await renderer.render(first, frame())).release();
+    for (const intensity of [80, 31, 0]) {
+      replaceLimits.mockClear();
+      const next = await renderer.prepare(sceneAt(intensity), dimensions, signal);
+      expect(replaceLimits).toHaveBeenCalled();
+      await expect(renderer.render(first, frame())).rejects.toThrow('stale');
+      (await renderer.render(next, frame())).release();
+      expect(io.frame.mock.lastCall![1].background.layout.shadow.intensity).toBe(intensity);
+      expect(createExecutor).toHaveBeenCalledOnce();
+      expect(f.executor.dispose).not.toHaveBeenCalled();
+    }
+  } finally {
+    renderer.dispose();
+  }
+  expect(f.executor.dispose).toHaveBeenCalledOnce();
+});

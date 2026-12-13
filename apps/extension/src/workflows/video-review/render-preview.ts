@@ -2987,6 +2987,14 @@ export function createReviewPreviewRenderer(args: {
         beforeSources.every((snapshot, index) => snapshot.source === nextSources[index]?.source);
       if (current?.preparationKey === assetsKey && sameSources) {
         const captured = current;
+        const previousBackground = captured.prepared.scene.background;
+        const previousShadow = previousBackground.enabled
+          ? previousBackground.layout.shadow
+          : undefined;
+        const nextShadow = scene.background.enabled ? scene.background.layout.shadow : undefined;
+        const shadowChanged =
+          previousShadow?.intensity !== nextShadow?.intensity ||
+          previousShadow?.color !== nextShadow?.color;
         const sourceFiltersChanged = !sameReviewPreviewSceneSourceFilters(
           captured.prepared.scene,
           scene
@@ -3027,7 +3035,7 @@ export function createReviewPreviewRenderer(args: {
           if (sourceStylesChanged) {
             retainStyleAssetsForScene(captured.assets, prepared.scene, prepared.dimensions);
           }
-          if (sourceFiltersChanged || sourceStylesChanged || cameraChanged) {
+          if (shadowChanged || sourceFiltersChanged || sourceStylesChanged || cameraChanged) {
             admitRender(
               args.allocation,
               prepared,
@@ -3070,7 +3078,13 @@ export function createReviewPreviewRenderer(args: {
           if (sourceStylesChanged) {
             retainStyleAssetsForScene(captured.assets, prepared.scene, prepared.dimensions);
           }
-          if (refresh || sourceFiltersChanged || sourceStylesChanged || cameraChanged)
+          if (
+            refresh ||
+            shadowChanged ||
+            sourceFiltersChanged ||
+            sourceStylesChanged ||
+            cameraChanged
+          )
             admitRender(
               args.allocation,
               prepared,

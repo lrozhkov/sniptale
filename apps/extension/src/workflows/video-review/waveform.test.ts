@@ -13,6 +13,7 @@ vi.mock('mediabunny', () => ({
     samples = mocks.samples;
   },
   BlobSource: class {},
+  UrlSource: class {},
   Input: class {
     getPrimaryAudioTrack = mocks.track;
     dispose = mocks.dispose;

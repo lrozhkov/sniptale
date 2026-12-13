@@ -32,9 +32,14 @@ export type AutosaveCapture = {
         };
       }
     | { kind: 'draft'; annotation: ReviewAnnotation | null; before: ReviewAnnotation | null };
-  acknowledge(): void;
+  acknowledge(receipt?: { checkpoint: string | null; version: string; rebased?: boolean }): void;
   fail(error: unknown): void;
 };
+
+export type ReviewEditorChange =
+  | AutosaveCapture['change']
+  | { kind: 'commit'; operation: ReviewOperation; consumeDraft: boolean }
+  | { kind: 'history'; direction: import('../../features/video/review/types').ReviewHistoryMove };
 
 export type Failure = 'conflict' | 'changed-source' | 'missing-media' | 'invalid' | 'storage';
 

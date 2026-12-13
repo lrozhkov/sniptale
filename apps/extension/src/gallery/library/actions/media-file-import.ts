@@ -136,6 +136,12 @@ export async function importMediaFile(
   const mimeType = resolveGalleryMediaImportMimeType(file);
   if (!mimeType) throw new Error('Unsupported media file.');
   assertSafeProjectAssetStorageInput(file, mimeType);
+  const connection = Reflect.get(globalThis, 'sniptaleConnectedGallery') as
+    | {
+        libraryFile(file: File, action: 'import', signal: AbortSignal): Promise<string | undefined>;
+      }
+    | undefined;
+  if (connection) return connection.libraryFile(file, 'import', signal);
   const createdAt = resolveGalleryMediaImportCreatedAt(file);
   const typedBlob = file.type === mimeType ? file : file.slice(0, file.size, mimeType);
   if (mimeType.startsWith('image/')) {

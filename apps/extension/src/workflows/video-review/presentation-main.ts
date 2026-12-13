@@ -1,3 +1,4 @@
+import { originalSource, type ReviewOriginal } from './original-source';
 import type { ReviewRecordingRenderSource } from './recording-render';
 import { createPresentationDecoder } from './presentation-decoder';
 import {
@@ -7,7 +8,7 @@ import {
   type PreviewSourceBinding,
   type PreviewSourceLease,
 } from '../video/preview-source';
-import { ALL_FORMATS, BlobSource, Input, VideoSampleSink, type InputAudioTrack } from 'mediabunny';
+import { ALL_FORMATS, Input, VideoSampleSink, type InputAudioTrack } from 'mediabunny';
 import type { PresentationCandidate } from '../../features/video/review/presentation-sequence';
 import type { ReviewEdit } from '../../features/video/review/types';
 import { buildReviewTimeMap, reviewSegmentSourceTime } from '../../features/video/review/timeline';
@@ -83,7 +84,7 @@ export interface ReviewPresentationMainInput {
   validateTransitionEndpoints?: boolean;
   exportEnhancer?: ExportEnhancer;
   recordingHistory?: ReviewRecordingRenderSource;
-  file: Blob;
+  file: ReviewOriginal<Blob>;
   index: ReviewMediaIndex;
   edits: readonly ReviewEdit[];
   /** Full source edits keep standalone transition timing across temporary fragment cuts. */
@@ -202,7 +203,7 @@ class PresentationMain {
       args.edits,
       args.transitionFragment
     );
-    this.input = new Input({ source: new BlobSource(args.file), formats: ALL_FORMATS });
+    this.input = new Input({ source: originalSource(args.file), formats: ALL_FORMATS });
     this.advisoryProvider = args.advisorySourceUrl
       ? createPreviewSourceProvider({ preparedPlayback: true, bidirectional: true })
       : undefined;

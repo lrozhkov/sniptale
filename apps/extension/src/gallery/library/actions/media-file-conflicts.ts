@@ -57,7 +57,21 @@ export async function inspectMediaFileConflicts(files: File[], items: GalleryIte
 
   for (const [index, file] of files.entries()) {
     if (!resolveGalleryMediaImportMimeType(file)) continue;
-    for (const candidate of findPotentialCandidates(file, items)) {
+    const candidates = findPotentialCandidates(file, items);
+    const connection = Reflect.get(globalThis, 'sniptaleConnectedGallery') as
+      | { libraryFile(file: File, action: 'inspect', signal: AbortSignal): Promise<boolean> }
+      | undefined;
+    if (connection) {
+      if (
+        candidates.length &&
+        (await connection.libraryFile(file, 'inspect', new AbortController().signal))
+      ) {
+        conflicts.push({ filename: file.name, size: file.size });
+        conflictingIndexes.add(index);
+      }
+      continue;
+    }
+    for (const candidate of candidates) {
       const existingBlob = await getMediaAssetBlob(candidate.entityId ?? candidate.id);
       if (existingBlob && (await blobsHaveSameContent(file, existingBlob))) {
         conflicts.push({ filename: file.name, size: file.size });

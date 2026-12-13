@@ -13,7 +13,7 @@ import { buildReviewTimeMap } from '../../features/video/review/timeline';
 interface ReviewCommandScope {
   session: object;
   sourceAssetId: string;
-  resource: Blob;
+  resource: import('../../workflows/video-review/original-source').ReviewOriginal<Blob>;
   sourceUrl: string;
   sourceDuration: number;
 }

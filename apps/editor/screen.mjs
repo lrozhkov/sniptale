@@ -1,3 +1,4 @@
+import { settingsAccess } from './settings-access.mjs';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
@@ -5,21 +6,24 @@ import { randomUUID } from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import { z } from 'zod';
 import { gallery, openEditor } from './browser.mjs';
-import { viewerAccess } from './http.mjs';
-import { screenFiles } from './screen-files.mjs';
-import { screenInput } from './screen-input.mjs';
+import { assets, viewerAccess } from './http.mjs';
+import { connectProjects } from './project-clients.mjs';
+import { originalMedia } from './project-media.mjs';
+import { projectDownloads } from './project-downloads.mjs';
+import { projectUploads } from './project-uploads.mjs';
+import { receive } from './screen-files.mjs';
 
 const hello = z.strictObject({
   type: z.literal('join'),
+  protocol: z.literal(1),
+  tab: z.uuid(),
+  resume: z
+    .strictObject({ generation: z.uuid(), sequence: z.number().int().nonnegative() })
+    .optional(),
   key: z.string().length(64),
   projectId: z.string().min(1).max(512).nullable(),
 });
-const shell =
-  '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
-  '<title>Sniptale</title><body style="margin:0;background:#141417;color:white;font:16px system-ui">' +
-  '<script type="module" src="/viewer.mjs"></script>';
-
-function servePage(req, res, host, script, files) {
+function servePage(req, res, host, script, screen) {
   res.setHeader('cache-control', 'no-store');
   res.setHeader('referrer-policy', 'no-referrer');
   res.setHeader('x-content-type-options', 'nosniff');
@@ -31,37 +35,48 @@ function servePage(req, res, host, script, files) {
       host
   );
   if (req.headers.host !== host) return res.writeHead(403).end();
-  if (files && (req.url.startsWith('/upload/') || req.url.startsWith('/download/'))) {
+  if (screen && req.url.startsWith('/original/')) return void screen.media.handle(req, res);
+  if (screen && (req.url.startsWith('/upload/') || req.url.startsWith('/download/'))) {
     if (
       req.headers['sec-fetch-site'] !== 'same-origin' ||
       (req.method === 'POST' && req.headers.origin !== 'http://' + host)
     )
       return res.writeHead(403).end();
-    return void files.handle(req, res).catch(() => {
-      if (!res.headersSent) res.writeHead(403).end();
-      else res.destroy();
-    });
+    if (screen.uploads && req.url.startsWith('/upload/')) {
+      if (req.method !== 'POST') return res.writeHead(403).end();
+      return void screen.uploads.receive(req.url.slice(8), req).then(
+        () => res.writeHead(204).end(),
+        () => res.writeHead(403).end()
+      );
+    }
+    return void screen.downloads.handle(req, res);
   }
   if (req.method !== 'GET') return res.writeHead(403).end();
   const path = req.url.split('?')[0];
   if (path === '/viewer.mjs')
     return res.writeHead(200, { 'content-type': 'text/javascript' }).end(script);
-  if (path !== gallery && path !== '/') return res.writeHead(404).end();
-  res.writeHead(200, { 'content-type': 'text/html;charset=utf-8' }).end(shell);
+  if (!screen) return res.writeHead(503).end();
+  res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
+  const url = new URL('http://' + host + req.url);
+  return void assets(req, res, url, screen.settings).catch(() => res.writeHead(404).end());
 }
 
 function send(socket, value) {
   if (socket.readyState === 1) socket.send(JSON.stringify(value));
 }
 
-async function mirror(editor, dispatch, server, host, access, clients) {
+async function connectSession(editor, dispatch, server, host, access, clients) {
   const { page } = editor;
   await page.setViewportSize({ width: 1280, height: 720 });
-  const files = screenFiles(page, clients);
-  const controls = screenInput(page, files);
-  const cdp = await page.context().newCDPSession(page);
-
-  const sockets = new WebSocketServer({ noServer: true, maxPayload: 128 * 1024 });
+  const media = originalMedia(page);
+  const uploads = projectUploads(
+    () => page.evaluate(() => globalThis.sniptaleLibraryCommand.session()),
+    (req, signal) => receive(page, req, signal)
+  );
+  const downloads = projectDownloads();
+  const settings = settingsAccess();
+  const projects = await connectProjects(page, media, uploads, downloads, settings);
+  const sockets = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 * 1024 });
   const active = () => page.evaluate(() => globalThis.sniptaleGalleryCommand?.projectId ?? null);
   const url = async () => {
     const id = await active();
@@ -72,46 +87,6 @@ async function mirror(editor, dispatch, server, host, access, clients) {
       (id ? '?mediaId=' + encodeURIComponent(id) + '&mode=edit' : '?managed')
     );
   };
-  let last;
-  let running = false;
-  let polling;
-  let latest;
-  async function sync() {
-    if (running) return;
-    running = true;
-    try {
-      const projectId = await active();
-      if (last !== projectId) for (const client of clients) send(client, { projectId });
-      last = projectId;
-    } finally {
-      running = false;
-    }
-  }
-  let capture = Promise.resolve();
-  function refresh() {
-    capture = capture
-      .then(async () => {
-        await page.evaluate((enabled) => {
-          globalThis.sniptaleListening = enabled;
-        }, clients.size > 0);
-        if (clients.size) {
-          await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 92, everyNthFrame: 1 });
-        } else {
-          await cdp.send('Page.stopScreencast');
-          latest = undefined;
-        }
-      })
-      .catch(() => {
-        for (const socket of clients) socket.close();
-      });
-  }
-  cdp.on('Page.screencastFrame', ({ data, sessionId }) => {
-    void cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => undefined);
-    if (!clients.size) return;
-    latest = Buffer.from(data, 'base64');
-    for (const socket of clients)
-      if (socket.readyState === 1 && socket.bufferedAmount < 1024 * 1024) socket.send(latest);
-  });
   async function join(socket, packet) {
     const { projectId, key: provided } = hello.parse(packet);
     const launch = provided !== access.key;
@@ -130,14 +105,9 @@ async function mirror(editor, dispatch, server, host, access, clients) {
         });
       }
     }
-    const current = await active();
     if (socket.readyState !== 1) return;
     clients.add(socket);
-    send(socket, { projectId: current, ...(launch ? { key: access.key } : {}) });
-    if (clients.size === 1) {
-      polling = setInterval(() => void sync().catch(() => undefined), 350);
-      refresh();
-    } else if (latest) socket.send(latest);
+    await projects.join(socket, launch ? access.key : undefined, packet.tab, packet.resume);
   }
   sockets.on('connection', (socket) => {
     let joining = false;
@@ -153,8 +123,10 @@ async function mirror(editor, dispatch, server, host, access, clients) {
           joining = true;
           await join(socket, packet);
         } else if (!clients.has(socket)) throw Error('invalid-input');
-        else if (packet?.type !== 'resize' || clients.size === 1)
-          await controls.send(socket, packet);
+        else {
+          const result = await projects.request(socket, packet);
+          if (result && clients.has(socket)) send(socket, { reply: result });
+        }
       } catch (error) {
         if (!clients.has(socket))
           send(socket, {
@@ -168,12 +140,7 @@ async function mirror(editor, dispatch, server, host, access, clients) {
     socket.once('close', () => {
       clearTimeout(deadline);
       if (!clients.delete(socket)) return;
-      files.disconnect(socket);
-      void controls.disconnect(socket).catch(() => undefined);
-      if (!clients.size) {
-        clearInterval(polling);
-        refresh();
-      }
+      projects.disconnect(socket);
     });
   });
   server.on('upgrade', (req, socket, head) => {
@@ -183,16 +150,20 @@ async function mirror(editor, dispatch, server, host, access, clients) {
   });
   return {
     url,
-    files,
+    media,
+    uploads,
+    downloads,
+    settings,
     close() {
-      clearInterval(polling);
+      downloads?.close();
+      uploads?.close();
       for (const socket of sockets.clients) socket.terminate();
       sockets.close();
     },
   };
 }
 
-export async function serveScreen(options) {
+export async function serveSession(options) {
   const { directory, port, journal } = options;
   const script = await readFile(new URL('./web/viewer.mjs', import.meta.url));
   const server = createServer();
@@ -214,11 +185,11 @@ export async function serveScreen(options) {
     server.listen(port, '127.0.0.1');
     await once(server, 'listening');
     const host = '127.0.0.1:' + server.address().port;
-    server.on('request', (req, res) => servePage(req, res, host, script, screen?.files));
+    server.on('request', (req, res) => servePage(req, res, host, script, screen));
     const viewers = new Set();
-    editor = await openEditor({ ...options, headless: true, viewers });
+    editor = await openEditor({ ...options, headless: true, projectHost: true });
     const dispatch = options.dispatch(editor);
-    screen = await mirror(editor, dispatch, server, host, access, viewers);
+    screen = await connectSession(editor, dispatch, server, host, access, viewers);
     journal.connected(true);
     editor.context.once('close', () => {
       journal.connected(false);
@@ -237,11 +208,7 @@ export async function serveScreen(options) {
       },
       link: async () => (await screen.url()) + '#' + access.key,
       async present(settings) {
-        if (settings)
-          await editor.page.evaluate(() =>
-            globalThis.dispatchEvent(new Event('sniptale-open-settings'))
-          );
-        await access.present(await screen.url());
+        await access.present((await screen.url()) + (settings ? '&settings' : ''));
       },
     };
   } catch (error) {

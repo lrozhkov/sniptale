@@ -1,3 +1,4 @@
+import { type ReviewOriginal } from './original-source';
 import type { AudioProcessing } from '@sniptale/runtime-contracts/audio-effects';
 import { createLogger } from '@sniptale/platform/observability/logger';
 import {
@@ -100,7 +101,7 @@ export interface ReviewAudioEngine {
   readActiveClock?(): ReviewAudioClockSample | null;
   resume(): Promise<void>;
   /** Open the selected original and register its worklet before Play. The mount owns this passive preparation. */
-  preloadOriginal?(file: Blob, signal: AbortSignal): Promise<void>;
+  preloadOriginal?(file: ReviewOriginal<Blob>, signal: AbortSignal): Promise<void>;
   decode(data: ArrayBuffer): Promise<ReviewAudioClipBuffer>;
   /** Prepares the selected clip span at its applied tempo, preserving native pitch. */
   prepareClip(
@@ -110,13 +111,13 @@ export interface ReviewAudioEngine {
   ): Promise<ReviewAudioClipBuffer>;
   /** Test source and graph support before suppressing native original audio. */
   supportsMappedOriginal?(
-    source: Blob,
+    source: ReviewOriginal<Blob>,
     signal: AbortSignal,
     independent?: boolean
   ): Promise<boolean | 'no-audio'>;
   /** Primes bounded processed PCM before transport start; the graph owns the decoder and node. */
   prepareProcessedClip?(
-    source: Blob,
+    source: ReviewOriginal<Blob>,
     entry: QuickEditAudioPlanEntry,
     elapsed: number,
     signal: AbortSignal,
@@ -349,7 +350,7 @@ export function createReviewAudioEngine(
   const decoding = new AbortController();
   const openSource = dependencies.openSource ?? openReviewAudioClipSource;
   const originalReader = createReviewPlaybackOriginalSource(openSource);
-  const mappedSupport = new WeakMap<Blob, boolean | 'no-audio'>();
+  const mappedSupport = new WeakMap<ReviewOriginal<Blob>, boolean | 'no-audio'>();
   let disposed = false;
   let originalProcessing = false;
   const stopAll = () => {

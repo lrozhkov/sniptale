@@ -61,10 +61,18 @@ export function useAudioLibraryAudition() {
     const generation = owner.generation;
     setPlayback({ playingId: null, loadingId: id });
     try {
-      const source = await readLibraryAudioBindingSource(id);
+      const connection = Reflect.get(globalThis, 'sniptaleConnectedGallery') as
+        | { read(input: unknown): Promise<{ url: string }> }
+        | undefined;
+      const source = connection
+        ? await connection.read({ kind: 'audio-preview', id })
+        : await readLibraryAudioBindingSource(id);
       if (!owner.mounted || generation !== owner.generation) return;
-      owner.auditioned.set(id, source);
-      owner.url = URL.createObjectURL(source.file);
+      if ('url' in source) owner.url = source.url;
+      else {
+        owner.auditioned.set(id, source);
+        owner.url = URL.createObjectURL(source.file);
+      }
       const audio = new Audio(owner.url);
       owner.audio = audio;
       audio.onended = stop;

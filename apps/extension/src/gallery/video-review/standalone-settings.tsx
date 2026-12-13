@@ -34,6 +34,13 @@ export function StandaloneSettings() {
       setVisible(true);
     };
     window.addEventListener(openEvent, show);
+    const connection = Reflect.get(window, 'sniptaleConnectedGallery') as
+      | { openSettings?: boolean }
+      | undefined;
+    if (connection?.openSettings) {
+      connection.openSettings = false;
+      show(new Event(openEvent));
+    }
     return () => window.removeEventListener(openEvent, show);
   }, []);
   const title = translate('gallery.videoReview.editorSettings');
@@ -54,6 +61,10 @@ export function StandaloneSettings() {
       ref={dialog}
       aria-label={title}
       onClose={() => {
+        const connection = Reflect.get(window, 'sniptaleConnectedGallery') as
+          | { closeSettings(): void }
+          | undefined;
+        connection?.closeSettings();
         setVisible(false);
         window.dispatchEvent(new Event('focus'));
       }}

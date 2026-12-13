@@ -1,3 +1,4 @@
+import { rebaseReviewContent } from './content-merge';
 import type { SyncCheckpointReceipt } from '../../composition/persistence/sync-capture/contracts';
 import { parseSyncCheckpointReceipt } from '../../composition/persistence/sync-capture/guards';
 import { VideoWorkspaceError } from '../../composition/persistence/review-workspaces/store';
@@ -11,6 +12,7 @@ import { createReviewAutosaveCaptures } from './session-autosave-captures';
 import type {
   AutosaveKey,
   AutosaveCapture,
+  ReviewEditorChange,
   Failure,
   ReviewSessionPersistence,
   ReviewSessionState,
@@ -328,6 +330,7 @@ class VideoReviewSession {
       saveDraft: this.saveDraft.bind(this),
       commit: this.commit.bind(this),
       applyCommand: this.applyCommand.bind(this),
+      applyEditorChange: this.applyEditorChange.bind(this),
       changeReview: this.changeReview.bind(this),
       applyAnnotationEffect: this.applyAnnotationEffect.bind(this),
       ownsAnnotationResource: this.annotationResources.has,
@@ -481,6 +484,29 @@ class VideoReviewSession {
     for (const listener of this.listeners) listener();
   }
 
+  private prepareTyping(
+    content: QuickEditAdvancedContent,
+    typing: NonNullable<Extract<AutosaveCapture['change'], { kind: 'content' }>['typing']>
+  ) {
+    const change = parseVideoWorkspaceTypingChange({
+      ...typing,
+      at: Date.now(),
+      before: this.state.document.advancedContent,
+      after: content,
+    });
+    if (!change) throw new Error('Invalid typing capture.');
+    return change;
+  }
+
+  private prepareContentOperation(content: QuickEditAdvancedContent) {
+    return createReviewAdvancedContentOperation({
+      id: crypto.randomUUID(),
+      at: Date.now(),
+      before: this.state.document.advancedContent,
+      after: content,
+    });
+  }
+
   private async commitTypingCapture(
     captured: AutosaveCapture,
     content: QuickEditAdvancedContent,
@@ -488,13 +514,7 @@ class VideoReviewSession {
   ) {
     let attempt = this.typingAttempts.get(captured);
     if (!attempt) {
-      const change = parseVideoWorkspaceTypingChange({
-        ...typing,
-        at: Date.now(),
-        before: this.state.document.advancedContent,
-        after: content,
-      });
-      if (!change) throw new Error('Invalid typing capture.');
+      const change = this.prepareTyping(content, typing);
       attempt = { change, baseRevision: this.state.snapshot.workspace.revision, attempted: false };
       this.typingAttempts.set(captured, attempt);
     }
@@ -1197,17 +1217,60 @@ class VideoReviewSession {
     return this.enqueue(() => this.saveBufferExplicitly());
   }
 
+  /** Admit a completed UI gesture in the same queue as local commands and agent batches. */
+  private applyEditorChange(
+    change: ReviewEditorChange,
+    available: () => boolean,
+    basis?: ReviewSessionState
+  ) {
+    const captured = structuredClone(change);
+    return this.enqueueLocal(async () => {
+      if (!available() || this.disposed) throw new Error('stale');
+      if (this.captures.hasPending() || this.state.error) throw new Error('busy');
+      let local: LocalReviewChange;
+      if (captured.kind === 'content') {
+        const parsed = loadQuickEditAdvancedContentState(captured.content);
+        if (!parsed) throw new Error('invalid');
+        const content = basis ? rebaseReviewContent(basis, parsed, this.state) : parsed;
+        if (captured.typing) {
+          local = { kind: 'typing', change: this.prepareTyping(content, captured.typing) };
+        } else {
+          const operation = this.prepareContentOperation(content);
+          if (!operation) return this.state.snapshot;
+          local = { kind: 'commit', operation, consumeDraft: false };
+        }
+      } else if (captured.kind === 'advanced') {
+        local = { kind: 'advanced', advanced: this.prepareAdvancedUi(captured.advanced) };
+      } else local = captured;
+      const retained = collectReviewAssetReferences(this.state.snapshot.workspace);
+      return this.acceptLocalChange(local, true, false, false, undefined, retained);
+    });
+  }
+
   private applyCommand(
     basis: ReviewSessionState['document'],
     available: () => boolean,
     change:
       | { kind: 'commit'; operation: ReviewOperation; consumeDraft: false }
       | { kind: 'history'; direction: 'undo' | 'redo' },
-    dryRun = false
+    dryRun = false,
+    contentBase?: ReviewSessionState
   ) {
     const captured = structuredClone(change);
     return this.enqueueLocal(async () => {
-      if (this.disposed || this.state.document !== basis) throw new Error('stale');
+      if (this.disposed) throw Error('stale');
+      if (
+        contentBase &&
+        captured.kind === 'commit' &&
+        captured.operation.target === 'advancedContent'
+      ) {
+        captured.operation.after = rebaseReviewContent(
+          contentBase,
+          captured.operation.after,
+          this.state
+        );
+        captured.operation.before = this.state.document.advancedContent;
+      } else if (this.state.document !== basis) throw new Error('stale');
       if (
         this.captures.hasPending() ||
         this.state.snapshot.draft ||
@@ -1224,11 +1287,16 @@ class VideoReviewSession {
     schedulePublication: boolean,
     requireUndo = false,
     dryRun = false,
-    review?: ReviewLedger
+    review?: ReviewLedger,
+    retained?: ReadonlySet<string>
   ) {
     const previous = this.state.snapshot;
     let next = applyLocalReviewChange(previous, local);
     if (next === previous) return next;
+    if (retained) {
+      for (const id of collectReviewAssetReferences(next.workspace))
+        if (!retained.has(id)) throw new Error('asset-required');
+    }
     if (
       requireUndo &&
       local.kind === 'commit' &&
@@ -1526,12 +1594,7 @@ class VideoReviewSession {
           this.releaseCheckpointIfIdle();
           return;
         }
-        const operation = createReviewAdvancedContentOperation({
-          id: crypto.randomUUID(),
-          at: Date.now(),
-          before: this.state.document.advancedContent,
-          after: content,
-        });
+        const operation = this.prepareContentOperation(content);
         if (operation) {
           await this.execute(
             () =>

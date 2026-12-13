@@ -43,6 +43,7 @@ function readLocalStorageLocale(): AppLocale | null {
   }
 
   try {
+    if (Reflect.has(window, 'sniptaleConnectedGallery')) return null;
     const value = window.localStorage.getItem(LOCALE_STORAGE_KEY);
     return isAppLocale(value) ? value : null;
   } catch {
@@ -56,6 +57,7 @@ function writeLocalStorageLocale(locale: AppLocale): Promise<void> {
   }
 
   return runWithPersistenceMutationPermit(() => {
+    if (Reflect.has(window, 'sniptaleConnectedGallery')) return;
     window.localStorage.setItem(LOCALE_STORAGE_KEY, locale);
   });
 }
@@ -68,7 +70,8 @@ function reconcileLocalePaintHint(): Promise<AppLocale | null> {
         )
       : readLocalStorageLocale();
 
-    if (typeof window === 'undefined') return locale;
+    if (typeof window === 'undefined' || Reflect.has(window, 'sniptaleConnectedGallery'))
+      return locale;
     if (locale === null) window.localStorage.removeItem(LOCALE_STORAGE_KEY);
     else window.localStorage.setItem(LOCALE_STORAGE_KEY, locale);
     return locale;

@@ -1,3 +1,5 @@
+import { backupConnection, downloadArchive } from '../library/actions/connected-backup';
+import { type ReviewOriginal } from '../../workflows/video-review/original-source';
 import type { ReviewCommandPort, ReviewCommandContext } from './command-context';
 import type { ReviewSelectionSeekIntent } from './use-review-selection';
 import type { resolveQuickEditEffectiveState } from '../../features/video/review/advanced/effective';
@@ -972,6 +974,17 @@ export async function backupReview(
         videoProjectIds: [],
       },
     });
+    const connection = backupConnection();
+    if (connection) {
+      await downloadArchive(
+        connection,
+        options,
+        'review',
+        undefined,
+        expectedReview.workspace.revision
+      );
+      return;
+    }
     const prepared = await prepareLibraryBackup(options);
     await exportMediaHubBackup(options, {
       expectedReview,
@@ -1093,7 +1106,7 @@ function ReviewScenePropertiesBinding({
 }: {
   renderSections?: ComponentProps<typeof ReviewSceneProperties>['renderSections'];
   track?: QuickEditTrack;
-  file: File;
+  file: ReviewOriginal;
   telemetry?: LoadedReview['telemetry'];
   onJoinPreview?: ((slot: 'intro' | 'outro', target?: 'fade' | 'join') => void) | undefined;
   state: ReviewInspectorAccess;

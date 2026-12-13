@@ -1,3 +1,4 @@
+import type { ReviewOriginal } from './original-source';
 import { accumulateAudioPeaks } from '../../features/video/audio/peaks';
 import { bindReviewMediaInput } from './media-input-lifetime';
 import { loadAudioPeaks } from '../../composition/library-preview/audio-peaks';
@@ -51,7 +52,7 @@ export interface ReviewWaveformWindow {
 
 /** Streams only the visible interval into pixel-density peak buckets, with bounded memory. */
 export async function loadReviewWaveformWindow(
-  blob: Blob,
+  blob: ReviewOriginal<Blob>,
   start: number,
   end: number,
   buckets: number,
@@ -60,9 +61,13 @@ export async function loadReviewWaveformWindow(
   if (![start, end, buckets].every(Number.isFinite) || start < 0 || end <= start || buckets < 1)
     return null;
   signal.throwIfAborted();
-  const { ALL_FORMATS, AudioSampleSink, BlobSource, Input } = await import('mediabunny');
+  const [{ ALL_FORMATS, AudioSampleSink, Input }, { originalSource }] = await Promise.all([
+    import('mediabunny'),
+    import('./original-source'),
+  ]);
   signal.throwIfAborted();
-  const input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
+  const source = originalSource(blob);
+  const input = new Input({ source, formats: ALL_FORMATS });
   const releaseInput = bindReviewMediaInput(input, signal);
   try {
     const track = await input.getPrimaryAudioTrack();

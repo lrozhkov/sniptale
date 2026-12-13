@@ -5,7 +5,10 @@ import { supportsAIScenarioModel } from '../../contracts/settings/model-operatio
 import { ProviderFormSchema } from '../../features/ai/schemas/ai-settings';
 import { loadSettings } from '../../composition/persistence/settings';
 import { loadVoiceInputCorrectionSystemPrompt } from '../../composition/persistence/ai-settings';
-import { VOICE_INPUT_TRANSCRIPT_MAX_CHARS } from '@sniptale/runtime-contracts/voice-input';
+import {
+  parseVoiceInputPreferences,
+  VOICE_INPUT_TRANSCRIPT_MAX_CHARS,
+} from '@sniptale/runtime-contracts/voice-input';
 import { transcribeVoiceAudio, getVoiceInputProcessingErrorCode } from '../voice-input/processing';
 import { correctVoiceTranscript } from './llm/voice-correction';
 import {
@@ -201,12 +204,12 @@ export function startEditorServices() {
       const signal = AbortSignal.any([controller.signal, caller]);
       const beforeSend = async () => {
         signal.throwIfAborted();
-        const current = (await loadSettings()).voiceInput;
+        const current = parseVoiceInputPreferences((await loadSettings()).voiceInput);
         if (
           !current ||
           current.enabled === false ||
           current.backend !== 'model' ||
-          JSON.stringify(current) !== JSON.stringify(preferences)
+          JSON.stringify(current) !== JSON.stringify(parseVoiceInputPreferences(preferences))
         )
           throw new Error('stale');
         signal.throwIfAborted();
@@ -317,4 +320,9 @@ export function startEditorServices() {
   );
 }
 
-if (import.meta.env.MODE === 'standalone' && location.search === '?managed') startEditorServices();
+if (
+  import.meta.env.MODE === 'standalone' &&
+  location.search === '?managed' &&
+  !Reflect.has(window, 'sniptaleConnectedGallery')
+)
+  startEditorServices();

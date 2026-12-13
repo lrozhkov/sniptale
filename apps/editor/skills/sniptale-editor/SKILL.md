@@ -30,7 +30,9 @@ For a CLI session, use the installed command directly. On Windows, use `sniptale
 4. Check `inspect` and the project ID. Stop writes if the user switches projects. Use the same session for narration and export.
 5. Check `voice.profile` before planning narration. Use the approved provider in this Gallery. Never copy credentials between browsers.
 
-The service owns one project session. CLI, MCP, and browser viewers share it. A reload or a change of browser does not need another `review.attach`. Keep the connection ID. Use `show` or `session.show` when the user requests the editor. Never start another server to add files.
+The service keeps the active project, history, and agent tasks. CLI, MCP, and browser tabs share this session. Each tab controls its own preview, sound, and playhead. Use explicit times for frame checks. If an edit conflicts with another change, inspect the current project before you retry.
+
+ A reload or a change of browser does not need another `review.attach`. Keep the connection ID. Use `show` or `session.show` when the user requests the editor. Never start another server to add files.
 
 Each private link contains a project ID while a project is open. The key after `#` grants control of the entire session until service shutdown. Never put the link in logs, messages, or tool output. The user can copy it between browsers. A different project link can change the active document. Read the current version before writing.
 

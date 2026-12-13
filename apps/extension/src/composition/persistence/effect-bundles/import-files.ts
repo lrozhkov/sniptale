@@ -18,6 +18,22 @@ export async function importEffectFiles(
   files: readonly File[],
   signal?: AbortSignal
 ): Promise<EffectFileImportResult[]> {
+  const connection = Reflect.get(globalThis, 'sniptaleConnectedGallery') as
+    | { importEffect(file: File, signal: AbortSignal): Promise<EffectFileImportResult> }
+    | undefined;
+  if (connection) {
+    const imported: EffectFileImportResult[] = [];
+    const lifetime = signal ?? new AbortController().signal;
+    for (const file of files) {
+      try {
+        lifetime.throwIfAborted();
+        imported.push(await connection.importEffect(file, lifetime));
+      } catch {
+        imported.push({ filename: file.name, status: 'failed' });
+      }
+    }
+    return imported;
+  }
   const results = await importCatalogFiles(files, signal, true);
   return results.map(({ filename, status }) => ({ filename, status }));
 }

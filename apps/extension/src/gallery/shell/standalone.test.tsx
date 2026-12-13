@@ -10,9 +10,11 @@ const io = vi.hoisted(() => ({
   restore: vi.fn(),
   media: vi.fn(),
   inventory: vi.fn(),
+  candidate: vi.fn(),
 }));
 vi.mock('../../workflows/media-hub-backup', () => ({
   inspectMediaHubBackup: io.inspect,
+  listResumableMediaHubRestores: async () => [],
   importMediaHubBackup: io.restore,
 }));
 vi.mock('../../workflows/media-hub-backup/v6/inspect', () => ({
@@ -119,6 +121,14 @@ it('admits an immediate settings request at empty Gallery startup', async () => 
 vi.mock('../library/snapshot', () => ({
   loadGalleryLibrarySnapshot: async () => ({
     nextItems: [
+      {
+        type: 'media',
+        id: 'raw',
+        entityId: 'recording:x',
+        source: { kind: 'recording' },
+        mimeType: 'video/webm',
+        filename: 'clip.webm',
+      },
       { type: 'quick-edit-project', entityId: 'one', filename: 'Video', unavailableReason: null },
       {
         type: 'quick-edit-project',
@@ -286,6 +296,218 @@ it('opens the project icon inside the mounted library without a second navigatio
       expect(window.dispatchEvent(event)).toBe(false);
     });
     expect(host.textContent).toBe('one');
+  } finally {
+    await close();
+  }
+});
+
+vi.mock('./server-review', async () => {
+  const { useLayoutEffect } = await import('react');
+  return {
+    ServerReview: ({
+      aggregateId,
+      admission,
+    }: {
+      aggregateId: string;
+      admission?: { resolve(): void; reject(reason: unknown): void };
+    }) => {
+      useLayoutEffect(() => {
+        if (admission)
+          void Promise.resolve(io.candidate(aggregateId)).then(
+            () => admission.resolve(),
+            admission.reject
+          );
+      }, [admission, aggregateId]);
+      return admission ? null : 'session ' + aggregateId;
+    },
+  };
+});
+it('mounts only the command session in a server runtime', async () => {
+  vi.stubGlobal('sniptaleProjectHost', true);
+  const { open, host, close } = await mount();
+  try {
+    await act(async () => {
+      await open({ projectId: 'recording:one' });
+    });
+    expect(host.querySelector('button')).toBeNull();
+    expect(host.textContent).toBe('session recording:one');
+  } finally {
+    await close();
+  }
+});
+
+it('rejects concurrent selection, stale close after reopening and late library reads', async () => {
+  vi.stubGlobal('sniptaleProjectHost', true);
+  const { open, host, close } = await mount();
+  try {
+    await act(async () => {
+      await open(null);
+    });
+    const library = Reflect.get(window, 'sniptaleLibraryCommand') as {
+      session(): string;
+      snapshot(generation: string): Promise<{ nextItems: unknown[] }>;
+      navigate(generation: string, version: string, id: string | null): Promise<unknown>;
+    };
+    const initial = library.session();
+    expect((await library.snapshot(initial)).nextItems.length).toBeGreaterThan(0);
+    await expect(library.navigate(initial, initial, 'gone')).rejects.toThrow('project-unavailable');
+    expect(library.session()).toBe(initial);
+    await act(async () => {
+      const calls = await Promise.allSettled([
+        library.navigate(initial, initial, 'one'),
+        library.navigate(initial, initial, 'one'),
+      ]);
+      expect(calls.map((result) => result.status)).toEqual(['fulfilled', 'rejected']);
+    });
+    expect(host.textContent).toBe('session one');
+    await expect(library.snapshot(initial)).rejects.toThrow('stale');
+    const editor = Object.assign(async () => ({ version: 'v1', projectId: 'one' }), {
+      depart: vi.fn(),
+      viewVersion: () => 'v1',
+    });
+    vi.stubGlobal('sniptaleGalleryCommand', editor);
+    const first = library.session();
+    await expect(library.navigate(first, 'v0', null)).rejects.toThrow('stale');
+    await act(async () => {
+      await library.navigate(first, 'v1', null);
+    });
+    vi.stubGlobal('sniptaleGalleryCommand', undefined);
+    const idle = library.session();
+    await act(async () => {
+      await library.navigate(idle, idle, 'one');
+    });
+    vi.stubGlobal('sniptaleGalleryCommand', editor);
+    await expect(library.navigate(first, 'v1', null)).rejects.toThrow('stale');
+    expect(editor.depart).toHaveBeenCalledOnce();
+  } finally {
+    await close();
+  }
+});
+
+it('opens the candidate before releasing the active session and rechecks edits after a delay', async () => {
+  vi.stubGlobal('sniptaleProjectHost', true);
+  const { open, host, close } = await mount();
+  try {
+    await act(async () => {
+      await open({ projectId: 'previous' });
+    });
+    const library = Reflect.get(window, 'sniptaleLibraryCommand') as {
+      (request: unknown): Promise<unknown>;
+      session(): string;
+    };
+    const first = library.session();
+    let changed = false;
+    const editor = Object.assign(async () => ({ version: 'v1', projectId: 'previous' }), {
+      depart: vi.fn(() => {
+        if (changed) throw Error('stale');
+      }),
+    });
+    vi.stubGlobal('sniptaleGalleryCommand', editor);
+    const select = () => library({ type: 'project.open', version: 'v1', projectId: 'one' });
+    io.candidate.mockRejectedValueOnce(Error('project-unavailable'));
+    await act(async () => {
+      await expect(select()).rejects.toThrow('project-unavailable');
+    });
+    expect(host.textContent).toBe('session previous');
+    expect(library.session()).toBe(first);
+    const started = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    io.candidate.mockImplementationOnce(() => {
+      started.resolve();
+      return gate.promise;
+    });
+    await act(async () => {
+      const work = select();
+      await started.promise;
+      expect(host.textContent).toBe('session previous');
+      await expect(select()).rejects.toThrow('busy');
+      changed = true;
+      gate.resolve();
+      await expect(work).rejects.toThrow('stale');
+    });
+    expect(library.session()).toBe(first);
+    expect(host.textContent).toBe('session previous');
+    changed = false;
+    await act(async () => {
+      await select();
+    });
+    expect(host.textContent).toBe('session one');
+    expect(library.session()).not.toBe(first);
+  } finally {
+    await close();
+  }
+});
+vi.mock('./server-settings', () => ({ serverSettings: async (value: unknown) => value }));
+vi.mock('./server-effects', () => ({ serverEffect: async (value: unknown) => value }));
+vi.mock('./server-views', () => ({
+  serverViews: () => ({
+    clear: vi.fn(),
+    read: async () => [],
+    write: async (value: unknown) => value,
+  }),
+}));
+vi.mock('../video-review/project-resources', () => ({
+  readCatalogResource: async (value: unknown) => ({ value }),
+}));
+vi.mock('../library/actions/media-file-conflicts', () => ({
+  inspectMediaFileConflicts: async () => ({ conflicts: [] }),
+}));
+vi.mock('../library/items/thumbnails', () => ({
+  ensureGalleryItemThumbnail: async () => ({ blob: new Blob(['ok'], { type: 'image/png' }) }),
+}));
+vi.mock('../../composition/persistence/library-lifecycle', () => ({
+  getLibraryTrashStorageBytes: async () => 5,
+}));
+vi.mock('../state/useGalleryLibraryState', () => ({ useGalleryMaintenance: () => {} }));
+it('routes scoped library operations and refuses calls from a replaced generation', async () => {
+  vi.stubGlobal('sniptaleProjectHost', true);
+  const { open, close } = await mount();
+  try {
+    await act(async () => {
+      await open(null);
+    });
+    const lib = Reflect.get(window, 'sniptaleLibraryCommand') as Record<
+      string,
+      (...args: unknown[]) => unknown
+    >;
+    const gen = lib['session']!();
+    const call = (name: string, ...args: unknown[]) => lib[name]!(gen, ...args);
+    await act(async () => {
+      await call('snapshot');
+    });
+    expect(await call('trashSize')).toBe(5);
+    expect(await call('thumbnail', 'raw')).toMatchObject({
+      url: expect.stringContaining('data:image/png'),
+    });
+    expect(await call('thumbnail', 'gone')).toBeNull();
+    expect(await call('effect', 'flag')).toBe('flag');
+    expect(await call('catalogResource', 'list')).toBe('list');
+    expect(await call('configure', 'theme')).toBe('theme');
+    expect(await call('views')).toEqual([]);
+    const zip = new File(['archive'], 'archive.zip');
+    io.inspect.mockResolvedValue({ conflicts: ['same'] });
+    const inspected = (await call('media', zip, 'inspect-archive')) as { ticket: string };
+    expect(await call('views', 'save')).toBe('save');
+    await expect(call('restore', inspected.ticket, 'replace')).rejects.toThrow('stale');
+    expect(io.restore).not.toHaveBeenCalled();
+    expect(await call('retention', { patch: {} })).toMatchObject({ action: 'retention' });
+    expect(await call('archiveRecovery')).toBeNull();
+    expect(call('restoreStatus', 'unknown', true)).toBeNull();
+    await expect(call('restore', 'unknown', 'skip')).rejects.toThrow('stale');
+    await expect(call('details', 'metadata', 'missing')).rejects.toThrow('unavailable');
+    await expect(call('libraryChange', {})).rejects.toThrow();
+    await expect(call('download', {})).rejects.toThrow();
+    await expect(call('archive', gen, { ticket: 'invalid' })).rejects.toThrow();
+    const file = new File(['video'], 'original.webm');
+    expect(await call('media', file, 'inspect')).toBe(false);
+    io.media.mockResolvedValue('imported');
+    expect(await call('media', file, 'import')).toBe('imported');
+    await act(async () => {
+      expect(await call('create', 'raw')).toMatch(/^recording:quick-project:/);
+    });
+    expect(() => call('configure', 'theme')).toThrow('stale');
+    for (const op of ['catalogResource', 'effect', 'views', 'retention', 'trashSize', 'archive'])
+      await expect(call(op)).rejects.toThrow('stale');
   } finally {
     await close();
   }

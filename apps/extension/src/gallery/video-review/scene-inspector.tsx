@@ -1,3 +1,4 @@
+import { type ReviewOriginal } from '../../workflows/video-review/original-source';
 import { WindowHeaderSettings } from '../../workflows/browser-frame/settings';
 import { useEffect, useRef, useState } from 'react';
 import { translate } from '../../platform/i18n';
@@ -29,7 +30,7 @@ const RESOLUTIONS = [720, 1080, 1440, 2160] as const;
 export function ReviewCanvasSettings(props: {
   source: QuickEditCanvasSize;
   canvas: QuickEditCanvasSize | undefined;
-  cropPreview?: { file: File; time: number } | undefined;
+  cropPreview?: { file: ReviewOriginal; time: number } | undefined;
   onChange(canvas: QuickEditCanvasSize | undefined): void;
 }) {
   const [editing, setEditing] = useState(false);

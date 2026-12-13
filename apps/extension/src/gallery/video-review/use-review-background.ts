@@ -1,13 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import {
-  QUICK_EDIT_ADVANCED_SCHEMA_VERSION,
-  type QuickEditBackgroundSettings,
-} from '../../features/video/review/advanced/types';
-import { updateQuickEditBackground } from '../../features/video/review/advanced/background';
-import {
-  admitQuickEditSourceStyle,
-  isQuickEditSourceStyleFamilyInherited,
-} from '../../features/video/review/advanced/source-style';
+import type { QuickEditBackgroundSettings } from '../../features/video/review/advanced/types';
+import { withBackgroundImage } from './project-images';
+import type { LoadedReview } from './use-session';
+import { isQuickEditSourceStyleFamilyInherited } from '../../features/video/review/advanced/source-style';
 import { importReviewBackgroundImage } from '../../workflows/video-review/background-image';
 import { resolveReviewAssetBytes } from '../../workflows/video-review/asset-bytes';
 import { probeStoredBackgroundRaster } from '../../workflows/background-images/intake';
@@ -17,6 +12,7 @@ type ReviewBackgroundImportTarget = { kind: 'base' } | { kind: 'source-style'; i
 
 /** Import owns admission, pending state and cancellation; the session owns the durable edit. */
 export function useReviewBackgroundImport(args: {
+  upload?: LoadedReview['upload'];
   advanced: ReturnType<typeof useReviewAdvanced>;
   session: ReturnType<
     typeof import('../../workflows/video-review/session').createVideoReviewSession
@@ -57,6 +53,21 @@ export function useReviewBackgroundImport(args: {
     setFailed(false);
     try {
       await args.advanced.flush();
+      if (args.upload) {
+        await args.upload({
+          kind: 'image',
+          target: 'background',
+          file,
+          originMediaId,
+          signal: controller.signal,
+          styleId: target.kind === 'source-style' ? target.id : undefined,
+          assertCurrent() {
+            controller.signal.throwIfAborted();
+            if (args.isTargetActive && !args.isTargetActive(target)) throw Error('stale');
+          },
+        });
+        return;
+      }
       await importReviewBackgroundImage({
         file,
         ...(originMediaId ? { originMediaId } : {}),
@@ -68,60 +79,22 @@ export function useReviewBackgroundImport(args: {
           }
           const before = args.session.getSnapshot().document.advancedContent;
           if (target.kind === 'source-style') {
-            const draftStyle = (args.advanced.readCurrentContent().sourceStyles ?? []).find(
+            const draft = (args.advanced.readCurrentContent().sourceStyles ?? []).find(
               (style) => style.id === target.id
             );
-            if (!draftStyle) throw new Error('Target source style no longer exists.');
-            if (
-              isQuickEditSourceStyleFamilyInherited(draftStyle, 'background') ||
-              !draftStyle.background
-            ) {
-              throw new Error('Target source style no longer uses a custom background.');
-            }
-            const styles = before.sourceStyles ?? [];
-            const current = styles.find((style) => style.id === target.id);
-            if (!current) throw new Error('Target source style no longer exists.');
-            if (
-              isQuickEditSourceStyleFamilyInherited(current, 'background') ||
-              !current.background
-            ) {
-              throw new Error('Target source style no longer uses a custom background.');
-            }
-            const admitted = admitQuickEditSourceStyle(styles, {
-              ...current,
-              background: updateQuickEditBackground(current.background, {
-                enabled: true,
-                type: 'image',
-                assetId,
-              }),
-            });
-            if (!admitted) throw new Error('Target source style update was refused.');
-            await args.session.commit({
-              id: crypto.randomUUID(),
-              at: Date.now(),
-              target: 'advancedContent',
-              before,
-              after: {
-                ...before,
-                schemaVersion: QUICK_EDIT_ADVANCED_SCHEMA_VERSION,
-                sourceStyles: admitted,
-              },
-            });
-            return;
+            if (!draft?.background || isQuickEditSourceStyleFamilyInherited(draft, 'background'))
+              throw Error('stale');
           }
           await args.session.commit({
             id: crypto.randomUUID(),
             at: Date.now(),
             target: 'advancedContent',
             before,
-            after: {
-              ...before,
-              background: updateQuickEditBackground(before.background, {
-                enabled: true,
-                type: 'image',
-                assetId,
-              }),
-            },
+            after: withBackgroundImage(
+              before,
+              assetId,
+              target.kind === 'source-style' ? target.id : undefined
+            ),
           });
         },
       });

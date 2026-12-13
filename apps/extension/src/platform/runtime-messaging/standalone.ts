@@ -6,6 +6,11 @@ type EditorRecording = {
   signal: AbortSignal;
 };
 export function recognizeEditorVoice(input: EditorRecording) {
+  const connected = Reflect.get(window, 'sniptaleConnectedGallery') as
+    | { dictate(input: EditorRecording): Promise<string> }
+    | undefined;
+  if (import.meta.env.MODE === 'standalone' && connected && window === window.top)
+    return connected.dictate(input);
   if (!services || window !== window.top) return unavailable();
   return services.recognize(input);
 }
@@ -27,6 +32,22 @@ function unavailable(): never {
 export function installEditorServices(owner: EditorServices) {
   if (services || window !== window.top) return unavailable();
   services = owner;
+  const stop = installSettingsBridge(owner.request);
+  return () => {
+    services = undefined;
+    stop();
+  };
+}
+
+export function requestEditorConfiguration(raw: unknown, settings: boolean) {
+  if (!services || window !== window.top || !Reflect.has(window, 'sniptaleProjectHost'))
+    return unavailable();
+  return services.request(raw, settings);
+}
+
+export function installSettingsBridge(
+  request: (raw: unknown, settings: boolean, frame: Window) => Promise<unknown>
+) {
   const receive = (event: MessageEvent<unknown>) => {
     const frame = document.querySelector<HTMLIFrameElement>('iframe[data-editor-settings]');
     const reply = event.ports[0];
@@ -38,8 +59,7 @@ export function installEditorServices(owner: EditorServices) {
       frame.contentWindow.location.pathname !== settingsPath
     )
       return;
-    void owner
-      .request(event.data, true)
+    void request(event.data, true, frame.contentWindow)
       .then(
         (value) => reply.postMessage(value),
         () => reply.postMessage({ success: false, error: 'unavailable' })
@@ -48,13 +68,18 @@ export function installEditorServices(owner: EditorServices) {
   };
   window.addEventListener('message', receive);
   return () => {
-    services = undefined;
     window.removeEventListener('message', receive);
   };
 }
 
 export async function sendEditorMessage(raw: unknown): Promise<unknown> {
   if (services) return services.request(raw, false);
+  if (typeof window !== 'undefined' && window === window.top) {
+    const connected = Reflect.get(window, 'sniptaleConnectedGallery') as
+      | { configure(input: unknown): Promise<unknown> }
+      | undefined;
+    if (connected) return connected.configure({ action: 'ai', settings: false, message: raw });
+  }
   if (typeof window === 'undefined' || window === window.top || location.pathname !== settingsPath)
     return unavailable();
   const { port1, port2 } = new MessageChannel();

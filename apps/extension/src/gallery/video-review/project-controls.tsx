@@ -67,7 +67,7 @@ export function useReviewProjectCommands(
                 const workspace = before.snapshot.workspace;
                 const sourceMediaId = workspace.sourceMediaId ?? workspace.aggregateId;
                 const kind = sourceMediaId.split(':', 1)[0];
-                latest.current.onCreated?.(
+                await latest.current.onCreated?.(
                   `${kind}:quick-project:${crypto.randomUUID()}`,
                   sourceMediaId
                 );

@@ -158,7 +158,7 @@ describe('canonical QA control catalog', () => {
     for (const lanes of [focused, full]) {
       expect(lanes.find(({ lane }) => lane === 'graph')?.resources).toEqual({
         cpuTokens: 1,
-        memoryMiB: 3072,
+        memoryMiB: 4608,
       });
     }
     expect(focused.find(({ lane }) => lane === 'light')?.resources.memoryMiB).toBe(1024);

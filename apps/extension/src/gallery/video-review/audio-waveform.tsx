@@ -1,15 +1,20 @@
+import { type ReviewOriginal } from '../../workflows/video-review/original-source';
 import { useWaveformViewport } from './use-waveform-viewport';
 import type { ReviewWaveformWindow } from '../../workflows/video-review/waveform';
 import type { ReviewTrackProjection } from './track-projection';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { loadReviewWaveform, type ReviewWaveform } from '../../workflows/video-review/waveform';
+import {
+  loadReviewWaveformWindow,
+  loadReviewWaveform,
+  type ReviewWaveform,
+} from '../../workflows/video-review/waveform';
 import { subscribeToMediaHubEvents } from '../../features/media-hub/events';
 import { resolveReviewAssetBytes } from '../../workflows/video-review/asset-bytes';
 import type { QuickEditAudioClip } from '../../features/video/review/advanced/types';
 
 /** A disposable waveform cache; stale reads cannot update a replaced editor. */
 export function useReviewWaveforms(
-  source: Blob,
+  source: ReviewOriginal<Blob>,
   duration: number,
   audio: { voiceover: readonly QuickEditAudioClip[]; music: readonly QuickEditAudioClip[] },
   enabled: boolean,
@@ -49,7 +54,21 @@ export function useReviewWaveforms(
         if (active && value) setWaveforms((current) => new Map(current).set(id, value));
       });
     };
-    if (hasOriginalAudio) read('original', () => loadReviewWaveform(source, duration));
+    if (hasOriginalAudio)
+      read('original', async () => {
+        if (!('url' in source)) return loadReviewWaveform(source, duration);
+        const connection = Reflect.get(globalThis, 'sniptaleConnectedGallery') as
+          | { waveform(): Promise<number[] | null> }
+          | undefined;
+        const peaks = await connection?.waveform();
+        if (!peaks?.length) return null;
+        return {
+          duration,
+          peaks,
+          loadWindow: (start, end, buckets, signal) =>
+            loadReviewWaveformWindow(source, start, end, buckets, signal),
+        };
+      });
     for (const id of assetIds.current)
       read(id, async () => {
         const blob = await resolveReviewAssetBytes(id);

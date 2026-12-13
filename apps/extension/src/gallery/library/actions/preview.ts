@@ -1,3 +1,4 @@
+import { connectedLibraryChange } from './connected-library';
 import { readGalleryImagePreview } from '../items/image-preview-source';
 import {
   runWithNativePublicationResources,
@@ -153,14 +154,7 @@ async function withPreviewItemBlob(
       completed = true;
       return;
     }
-    const assetId = previewItem.entityId ?? previewItem.id;
-    const blob = usesGalleryImagePresentation(previewItem)
-      ? await readGalleryImagePreview(previewItem)
-      : await getMediaAssetBlob(assetId);
-    if (!blob) {
-      throw createMissingBlobError(previewItem.filename);
-    }
-
+    const blob = await previewMediaFile(previewItem);
     await effect(previewItem, blob);
     completed = true;
   });
@@ -172,6 +166,9 @@ export function downloadPreviewItem(
   withBusy: GalleryBusyAction,
   saveMetadata?: () => Promise<boolean | null>
 ): Promise<boolean> {
+  const item = controller.state.preview.session.item;
+  if (item && isGalleryMediaItem(item) && Reflect.get(globalThis, 'sniptaleConnectedGallery'))
+    return downloadConnectedItem(item, withBusy, false);
   return withPreviewItemBlob(
     controller,
     withBusy,
@@ -198,6 +195,8 @@ export async function downloadOriginalPreviewItem(
 ): Promise<boolean> {
   const item = getEditedPreviewImageAggregate(controller);
   if (!item) return false;
+  if (Reflect.get(globalThis, 'sniptaleConnectedGallery'))
+    return downloadConnectedItem(item, withBusy, true);
   let completed = false;
   await withBusy(async () => {
     const blob = await getMediaAssetBlob(item.entityId ?? item.id);
@@ -318,7 +317,24 @@ export async function persistPreviewMetadata(
 
   const { filename: nextFilename, tags: nextTags } = getPreviewMetadataValues(previewItem, draft);
   const baseline = snapshot?.baseline ?? previewItem;
-
+  if (nextFilename === baseline.filename && areTagsEqual(nextTags, baseline.tags)) return false;
+  const remote = connectedLibraryChange([previewItem], {
+    action: 'rename',
+    filename: nextFilename,
+    tags: nextTags,
+  });
+  if (remote) {
+    await remote;
+    return true;
+  }
+  return persistLibraryMetadata(previewItem, baseline, nextFilename, nextTags);
+}
+export async function persistLibraryMetadata(
+  previewItem: GalleryItem,
+  baseline: Pick<GalleryItem, 'filename' | 'tags'>,
+  nextFilename: string,
+  nextTags: string[]
+) {
   if (previewItem.type === 'quick-edit-project') {
     if (nextFilename === baseline.filename) return false;
     await renameQuickEditProject(previewItem.entityId, previewItem.project.revision, nextFilename);
@@ -412,4 +428,48 @@ export function resetPreviewChanges(controller: GalleryPreviewController) {
   controller.actions.preview.setFilenameDraft(previewItem.filename);
   controller.actions.preview.setTagDraft('');
   controller.actions.preview.setTagDrafts(previewItem.tags);
+}
+
+export async function previewMediaFile(
+  previewItem: import('../items').GalleryMediaItem,
+  original = false
+) {
+  const assetId = previewItem.entityId ?? previewItem.id;
+  const blob =
+    !original && usesGalleryImagePresentation(previewItem)
+      ? await readGalleryImagePreview(previewItem)
+      : await getMediaAssetBlob(assetId);
+  if (!blob) {
+    throw createMissingBlobError(previewItem.filename);
+  }
+
+  return blob;
+}
+
+async function downloadConnectedItem(
+  item: GalleryItem,
+  withBusy: GalleryBusyAction,
+  original: boolean
+) {
+  const connection = Reflect.get(globalThis, 'sniptaleConnectedGallery') as {
+    read(query: {
+      kind: 'library-download';
+      target: { id: string; revision: string };
+      original: boolean;
+    }): Promise<{ id: string }>;
+  };
+  let completed = false;
+  await withBusy(async () => {
+    const result = await connection.read({
+      kind: 'library-download',
+      target: { id: item.id, revision: Reflect.get(item, 'libraryRevision') as string },
+      original,
+    });
+    const anchor = document.createElement('a');
+    anchor.href = '/download/' + result.id;
+    anchor.download = '';
+    anchor.click();
+    completed = true;
+  });
+  return completed;
 }

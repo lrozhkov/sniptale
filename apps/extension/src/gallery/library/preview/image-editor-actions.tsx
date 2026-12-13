@@ -161,13 +161,17 @@ export function VideoReviewActions({
       newLabel="videoEditor.app.newProjectAction"
       dataUi="gallery.videoReview.enter"
       icon={<Clapperboard className="h-4 w-4 shrink-0" aria-hidden="true" />}
-      load={async () =>
-        (await listVideoProjectsForEditing(mediaId)).map((project) => ({
+      load={async () => {
+        const connection = Reflect.get(globalThis, 'sniptaleConnectedGallery') as
+          | { read(query: { kind: 'projects'; id: string }): Promise<ProjectChoice[]> }
+          | undefined;
+        if (connection) return connection.read({ kind: 'projects', id: mediaId });
+        return (await listVideoProjectsForEditing(mediaId)).map((project) => ({
           id: project.aggregateId,
           name: project.name,
           updatedAt: project.updatedAt,
-        }))
-      }
+        }));
+      }}
       onOpenExisting={onOpen}
       onOpenNew={() => onOpen()}
     />

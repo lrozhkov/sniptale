@@ -1,3 +1,4 @@
+import { mergeReviewContent } from '../../workflows/video-review/content-merge';
 import { parseSourceImageFilterStack } from '../../features/image-filters/contract';
 import { parseQuickEditCursorAppearance } from '../../features/video/review/advanced/cursor-appearance';
 import { QUICK_EDIT_ADVANCED_SCHEMA_VERSION } from '../../features/video/review/advanced/types';
@@ -425,16 +426,34 @@ export function useReviewAdvancedContent(
                   }
                 : {}),
             },
-            acknowledge: () => {
+            acknowledge: (receipt?: {
+              checkpoint: string | null;
+              version: string;
+              rebased?: boolean;
+            }) => {
               if (epoch !== generation.current) return;
               const current = pending.current[0];
               if (!current) throw new Error('Review content capture is unavailable.');
               const rest = pendingAfterAcknowledgement(current, sent);
-              pending.current = [...(rest ? [rest] : []), ...pending.current.slice(1)];
+              const tail = [...(rest ? [rest] : []), ...pending.current.slice(1)];
+              if (receipt?.rebased && tail.length) {
+                if (receipt.checkpoint !== readAcceptedCheckpoint().checkpoint)
+                  throw Error('conflict');
+                const accepted = session.getSnapshot().document.advancedContent;
+                pending.current = tail.map((item) => ({
+                  ...item,
+                  value: mergeReviewContent(sent.value, item.value, accepted),
+                }));
+              } else pending.current = tail;
               if (sent.action) sent.action.continuation = true;
               failedCapture.current = null;
               optimistic.current = pending.current.at(-1) ?? null;
-              const { checkpoint, baseline } = readAcceptedCheckpoint();
+              const currentStep = readAcceptedCheckpoint();
+              const checkpoint = receipt ? receipt.checkpoint : currentStep.checkpoint;
+              const baseline =
+                receipt && checkpoint !== currentStep.checkpoint
+                  ? 'detached:' + receipt.version
+                  : currentStep.baseline;
               for (const item of current.captures) {
                 if (item.revision <= sent.revision) {
                   item.capture.settle({ status: 'accepted', checkpoint }, baseline);

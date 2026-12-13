@@ -1,3 +1,4 @@
+import type { RecognitionView } from './project-recognition';
 import { useStandaloneNavigationBlock } from './standalone-navigation';
 import type { AIConnectionReason } from '../../contracts/settings/ai-catalog';
 import { AudioJobProviderError } from '../../workflows/audio-jobs/failure';
@@ -21,7 +22,7 @@ import { useAIScenarioModelSelection } from '../../workflows/ai-settings/use-sce
 
 /** Current recognition access stays under its mounted operation owner. */
 export interface ReviewRecognitionAccess {
-  session: ReviewSpeechSession;
+  session: ReviewSpeechSession & Pick<import('./use-session').LoadedReview['session'], 'voice'>;
   target: ReviewSpeechTarget;
   original?: { file: Blob; sourceAssetId: string } | undefined;
   selection?: { start: number; end: number } | undefined;
@@ -30,8 +31,9 @@ export interface ReviewRecognitionAccess {
   flushAdvanced(): Promise<void>;
   registerSpeechFlush(owner: ReviewSpeechFlushRegistration): () => void;
 }
+type Proposal = ReviewRecognitionProposal | NonNullable<RecognitionView>;
 type RecognitionState = {
-  proposal: ReviewRecognitionProposal | null;
+  proposal: Proposal | null;
   running: boolean;
   applying: boolean;
   accepted: boolean;
@@ -74,7 +76,7 @@ function useRecognitionAttempt(args: ReviewRecognitionAccess) {
     active: null as AbortController | null,
     job: undefined as ReviewRecognitionJob | undefined,
     jobBinding: '',
-    proposal: null as ReviewRecognitionProposal | null,
+    proposal: null as Proposal | null,
     args,
   });
   lifetime.current.args = args;
@@ -150,10 +152,22 @@ function useRecognitionAttempt(args: ReviewRecognitionAccess) {
     command,
     acknowledge,
     cancel: () => {
-      if (!state.applying) lifetime.current.active?.abort();
+      if (!state.applying && lifetime.current.active) {
+        session.voice?.cancel();
+        lifetime.current.active.abort();
+      }
     },
     discard: () => {
       if (lifetime.current.active || lifetime.current.proposal?.receipt) return;
+      const previous = lifetime.current.proposal;
+      if (previous && 'remote' in previous)
+        void session.voice
+          ?.recognition(
+            { type: 'discard', id: previous.job.id },
+            new AbortController().signal,
+            () => {}
+          )
+          .catch(() => undefined);
       lifetime.current.proposal = null;
       lifetime.current.job = undefined;
       lifetime.current.jobBinding = '';
@@ -209,6 +223,32 @@ export function useReviewRecognition(args: ReviewRecognitionAccess) {
   const catalogs = selection.configuration ? { transcription: selection.configuration } : null;
   const attempt = useRecognitionAttempt(args);
   const { state, setState, lifetime, command, acknowledge } = attempt;
+  const remote = args.session.voice;
+  const targetKey = JSON.stringify(args.target);
+  const observe = useCallback(
+    async (input: unknown, signal: AbortSignal) => {
+      const result = await remote?.recognition(input, signal, (completed, total) => {
+        if (!signal.aborted) setState((current) => ({ ...current, completed, total }));
+      });
+      if (!result || signal.aborted || JSON.stringify(result.job.target) !== targetKey) return;
+      lifetime.current.proposal = result;
+      setState((current) => ({ ...current, proposal: result, accepted: result.accepted }));
+    },
+    [remote, lifetime, setState, targetKey]
+  );
+  useEffect(() => {
+    if (!remote) return;
+    const controller = new AbortController();
+    const refresh = () => {
+      if (!lifetime.current.active) void observe(null, controller.signal).catch(() => undefined);
+    };
+    refresh();
+    window.addEventListener('sniptale-project-resumed', refresh);
+    return () => {
+      controller.abort();
+      window.removeEventListener('sniptale-project-resumed', refresh);
+    };
+  }, [remote, observe, lifetime]);
   useStandaloneNavigationBlock(
     state.running || !!parameters.prompt || (!state.accepted && !!state.proposal)
   );
@@ -253,6 +293,7 @@ export function useReviewRecognition(args: ReviewRecognitionAccess) {
           throw new Error('selection');
         if (
           owner.proposal?.receipt &&
+          !('remote' in owner.proposal) &&
           !state.accepted &&
           (await reviewRecognitionWasApplied(owner.args.session, owner.proposal, signal))
         ) {
@@ -289,6 +330,21 @@ export function useReviewRecognition(args: ReviewRecognitionAccess) {
         ]);
         await owner.args.flushAdvanced();
         signal.throwIfAborted();
+        if (remote) {
+          await observe(
+            {
+              type: 'start',
+              target,
+              approved: approvedSelection,
+              grouping: chosenGrouping,
+              recognition,
+              selection: selected,
+            },
+            signal
+          );
+          parameters.setMode('add');
+          return;
+        }
         const job = await prepareReviewRecognition(
           owner.args.session,
           target,
@@ -338,6 +394,19 @@ export function useReviewRecognition(args: ReviewRecognitionAccess) {
     if (!proposal || state.accepted || !proposal.document.fragments.length) return;
     const accept = () =>
       command(async (signal) => {
+        if ('remote' in proposal) {
+          await owner.args.flushAdvanced();
+          signal.throwIfAborted();
+          return observe(
+            {
+              type: 'apply',
+              id: proposal.job.id,
+              document: proposal.document,
+              mode: parameters.mode,
+            },
+            signal
+          );
+        }
         // Read acceptance before touching buffers; an absent receipt must join pending owners too.
         if (
           proposal.receipt &&

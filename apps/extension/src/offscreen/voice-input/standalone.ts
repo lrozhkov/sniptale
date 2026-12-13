@@ -196,6 +196,6 @@ export function createEditorVoiceClient(): VoiceInputClient {
 if (
   import.meta.env.MODE === 'standalone' &&
   window === window.top &&
-  location.search === '?managed'
+  (location.search === '?managed' || Reflect.has(window, 'sniptaleConnectedGallery'))
 )
   installEditorVoiceFactory(createEditorVoiceClient);

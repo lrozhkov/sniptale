@@ -129,3 +129,26 @@ it('limits paired resource credentials to the local routes and revokes them with
     vi.unstubAllGlobals();
   }
 });
+
+it('routes local microphone capture to the connected workspace', async () => {
+  vi.stubEnv('MODE', 'standalone');
+  const dictate = vi.fn(async () => 'dictated');
+  vi.stubGlobal('sniptaleConnectedGallery', { dictate });
+  try {
+    const input = {
+      audio: new Blob(['audio']),
+      durationSeconds: 1,
+      signal: new AbortController().signal,
+      preferences: {
+        language: 'en-US' as const,
+        mode: 'local-first' as const,
+        microphoneDeviceId: null,
+      },
+    };
+    expect(await recognizeEditorVoice(input)).toBe('dictated');
+    expect(dictate).toHaveBeenCalledWith(input);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  }
+});

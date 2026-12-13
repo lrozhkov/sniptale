@@ -624,3 +624,39 @@ it('plans and downloads the retained fragment inside the mounted export controls
     vi.unstubAllGlobals();
   }
 });
+
+it('downloads a retained export after completion is dismissed without starting another render', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const download = vi.fn();
+  const start = vi.fn();
+  try {
+    act(() =>
+      root.render(
+        <ReviewEditActions
+          available
+          hasEdits
+          busy={false}
+          phase="idle"
+          progress={100}
+          failed={false}
+          hasResult
+          completion={null}
+          onCancel={vi.fn()}
+          onDownload={start}
+          onExport={start}
+          retained={{ filename: 'original.webm', download }}
+        />
+      )
+    );
+    const link = host.querySelector<HTMLButtonElement>('button[aria-label="original.webm"]');
+    expect(link).not.toBeNull();
+    act(() => link!.click());
+    expect(download).toHaveBeenCalledOnce();
+    expect(start).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

@@ -1,3 +1,4 @@
+import { type ReviewOriginal } from '../../workflows/video-review/original-source';
 import { createReviewFreeze } from '../../features/video/review/editing-commands';
 import { readReviewFreezeFrame } from '../../workflows/video-review/freeze-frame';
 import { useEffect, useRef, useState, type SetStateAction } from 'react';
@@ -38,7 +39,7 @@ export function useReviewEditingTools(args: {
   setActiveSelection(next: SetStateAction<ReviewSelection>, context?: ReviewCommandContext): void;
   sourceDuration: number;
   sourceTime: number;
-  file: Blob;
+  file: ReviewOriginal<Blob>;
   exporter: ReturnType<typeof useReviewExport>;
   edits: readonly ReviewEdit[];
   pause(): void;

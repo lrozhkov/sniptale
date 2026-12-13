@@ -1,3 +1,5 @@
+import { equalAdvancedContentValue } from '../../features/video/review/document';
+import { type ReviewOriginal } from '../../workflows/video-review/original-source';
 import { useRecoveryLifecycle } from './use-recovery-lifecycle';
 import { EDITOR_AUTOSAVE_POLICY } from '../../features/autosave/policy';
 import {
@@ -28,18 +30,32 @@ import { ensureNativeEditingRootAvailable } from '../../workflows/sync-transfer/
 
 const logger = createLogger({ namespace: 'gallery:video-review' });
 
-type Session = ReturnType<typeof createVideoReviewSession>;
-export type LoadedReview = Awaited<ReturnType<typeof loadVideoReviewSource>> & {
+type Session = ReturnType<typeof createVideoReviewSession> & {
+  voice?: ReturnType<typeof import('./connected-voice').connectedVoice>;
+  uploadAudio?: (input: import('./project-audio').AudioAction) => Promise<number>;
+};
+export type LoadedReview = Omit<Awaited<ReturnType<typeof loadVideoReviewSource>>, 'file'> & {
+  file: ReviewOriginal;
+  video?: import('./export-contract').VideoClient;
+  review?: import('./project-review').ReviewControls;
+  upload?: (action: import('./project-images').ImageAction) => Promise<void>;
+  acquireAnnotation?: typeof import('../../workflows/video-review/annotation-acquisition').applyReviewAnnotationCatalogDocument;
+  editing?: (active: boolean) => void;
   url: string;
   session: Session;
 };
 
 /** Owns the source URL and rejects late loads from a previously opened video. */
-export function useLoadedReview(aggregateId: string, sourceMediaId?: string) {
+export function useLoadedReview(
+  aggregateId: string,
+  sourceMediaId?: string,
+  connected?: LoadedReview
+) {
   const [resource, setResource] = useState<LoadedReview | null>(null);
   const [failed, setFailed] = useState<VideoReviewLoadError | null>(null);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
+    if (connected) return;
     const controller = new AbortController();
     let url: string | null = null;
     let ownedSession: Session | null = null;
@@ -149,8 +165,8 @@ export function useLoadedReview(aggregateId: string, sourceMediaId?: string) {
       void release().catch(() => logger.warn('video-review-resource-cleanup-deferred'));
       if (url) URL.revokeObjectURL(url);
     };
-  }, [aggregateId, attempt, sourceMediaId]);
-  return { resource, failed, retry: () => setAttempt((value) => value + 1) };
+  }, [aggregateId, attempt, sourceMediaId, connected]);
+  return { resource: connected ?? resource, failed, retry: () => setAttempt((value) => value + 1) };
 }
 
 type ReviewSessionSnapshot = ReturnType<Session['getSnapshot']>;
@@ -296,8 +312,9 @@ function useComposerUnloadProtection(latest: RefObject<{ dirty: boolean }>) {
 }
 
 /** Coalesces field recovery without making typing into document-history operations. */
-export function useReviewComposer(session: Session) {
+export function useReviewComposer(session: Session, connected = false) {
   const initial = session.getSnapshot().snapshot.draft;
+  const observedDraft = useRef(initial);
   const [{ annotation, before, dirty, saving }, setField] = useState({
     annotation: initial?.annotation ?? (null as ReviewAnnotation | null),
     before: initial?.before ?? (null as ReviewAnnotation | null),
@@ -319,6 +336,29 @@ export function useReviewComposer(session: Session) {
   const [finishing, setFinishing] = useState(false);
   const [switchRefusal, setSwitchRefusal] = useState(false);
   const [focusVersion, setFocusVersion] = useState(0);
+  const syncDraft = useCallback(
+    (acknowledged = false) => {
+      if (!connected || !mounted.current || latest.current.dirty || committing.current) return;
+      const draft = session.getSnapshot().snapshot.draft;
+      if (!acknowledged && observedDraft.current === draft) return;
+      observedDraft.current = draft;
+      const next = {
+        annotation: draft?.annotation ?? null,
+        before: draft?.before ?? null,
+        dirty: false,
+      };
+      latest.current = { ...next, version: latest.current.version + 1 };
+      setField({ ...next, saving: false });
+      setSwitchRefusal(false);
+    },
+    [connected, session]
+  );
+  useEffect(() => {
+    if (!connected) return;
+    const stop = session.subscribe(() => syncDraft());
+    syncDraft();
+    return stop;
+  }, [connected, session, syncDraft]);
   const markSwitchRefused = useCallback(() => {
     setSwitchRefusal(true);
     setFocusVersion((value) => value + 1);
@@ -362,7 +402,19 @@ export function useReviewComposer(session: Session) {
           return {
             change: { kind: 'draft', annotation: captured.annotation, before: captured.before },
             acknowledge: () => {
-              if (latest.current.version === captured.version) latest.current.dirty = false;
+              if (latest.current.version === captured.version) {
+                // A reconnect can publish another writer's draft before our earlier receipt.
+                if (connected && committing.current) {
+                  const draft = session.getSnapshot().snapshot.draft;
+                  if (
+                    !equalAdvancedContentValue(draft?.annotation ?? null, captured.annotation) ||
+                    !equalAdvancedContentValue(draft?.before ?? null, captured.before)
+                  )
+                    throw Error('conflict');
+                }
+                latest.current.dirty = false;
+                syncDraft(true);
+              }
               if (mounted.current)
                 setField((field) => ({ ...field, dirty: latest.current.dirty, saving: false }));
             },
@@ -374,7 +426,7 @@ export function useReviewComposer(session: Session) {
         EDITOR_AUTOSAVE_POLICY
       );
     },
-    [session]
+    [connected, session, syncDraft]
   );
   useRecoveryLifecycle(flushLifecycle, mounted);
   const clearLocal = () => {
@@ -398,7 +450,10 @@ export function useReviewComposer(session: Session) {
     void task
       .finally(() => {
         committing.current = null;
-        if (mounted.current) setFinishing(false);
+        if (mounted.current) {
+          syncDraft();
+          setFinishing(false);
+        }
       })
       .catch(() => undefined);
     return task;

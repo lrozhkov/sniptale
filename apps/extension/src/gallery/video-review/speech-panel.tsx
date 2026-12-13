@@ -725,7 +725,7 @@ export function ReviewSourceSpeechBinding({
         media.seek(time, false);
       }}
       session={resource.session}
-      original={{ file: resource.file, sourceAssetId }}
+      original={'url' in resource.file ? undefined : { file: resource.file, sourceAssetId }}
       selection={selection}
       beforeAction={beforeAction}
       flushAdvanced={flush}

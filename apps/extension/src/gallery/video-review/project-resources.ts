@@ -1,0 +1,248 @@
+import { readGlTransitionCatalog } from '../../composition/gl-transition-presets/catalog';
+import { readBackgroundCatalog } from '../../composition/background-resources/catalog';
+import { z } from 'zod';
+import { getEffectBundle, listEffectBundles } from '../../composition/persistence/effect-bundles';
+import { collectReviewAssetReferences } from '../../composition/persistence/review-workspaces/asset-refs';
+import type {
+  EffectBundleCatalogEntry,
+  EffectBundleCatalogListItem,
+} from '../../features/video/project/effect-bundle/catalog';
+import { resolveCatalogDocument } from '../../features/video/project/effect-bundle/catalog/resolution';
+import { resolveReviewAssetBytes } from '../../workflows/video-review/asset-bytes';
+import type { LoadedReview } from './use-session';
+
+const id = z.string().min(1).max(512);
+const query = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('audio-library') }),
+  z.strictObject({ kind: z.literal('audio-preview'), id }),
+  z.strictObject({ kind: z.literal('audio-assets') }),
+  z.strictObject({ kind: z.literal('waveform') }),
+  z.strictObject({ kind: z.literal('backgrounds') }),
+  z.strictObject({ kind: z.literal('catalog') }),
+  z.strictObject({ kind: z.literal('transitions') }),
+  z.strictObject({ kind: z.literal('document'), packId: id, sourceSha256: id, documentId: id }),
+  z.strictObject({ kind: z.literal('asset'), reference: id }),
+]);
+type Query = z.infer<typeof query>;
+type Session = Pick<LoadedReview['session'], 'getSnapshot' | 'readAnnotationResource'>;
+
+function summary(item: EffectBundleCatalogListItem): EffectBundleCatalogListItem {
+  if (item.status !== 'ready') return item;
+  const entry = { ...item.entry };
+  delete entry.materializeDocument;
+  entry.documents = entry.documents.map((document) => {
+    const copy = { ...document };
+    delete copy.source;
+    return copy;
+  });
+  return { ...item, entry };
+}
+
+export async function readCatalogResource(input: unknown) {
+  const request = query.parse(input);
+  switch (request.kind) {
+    case 'transitions':
+      return { value: await readGlTransitionCatalog() };
+    case 'catalog':
+      return { value: (await listEffectBundles()).map(summary) };
+    case 'document': {
+      const entry = await getEffectBundle(request.packId);
+      if (!entry || entry.sourceSha256 !== request.sourceSha256) return null;
+      const resolved = await resolveCatalogDocument(entry, request.documentId);
+      const document = resolved.documents.find((item) => item.id === request.documentId);
+      return document?.source
+        ? {
+            value: {
+              ...resolved,
+              retainedByteLength: new TextEncoder().encode(document.source).byteLength,
+              documents: [document],
+            },
+          }
+        : null;
+    }
+
+    default:
+      throw Error('invalid');
+  }
+}
+
+export function projectResources(
+  session: Session,
+  resolve = resolveReviewAssetBytes,
+  analyze?: (signal: AbortSignal) => Promise<number[] | null>,
+  take?: (id: string) => Blob | undefined
+) {
+  let waveform: Promise<number[] | null> | undefined;
+  const controller = new AbortController();
+  const previews = new Map<string, File>();
+  const references = new WeakMap<object, ReadonlySet<string>>();
+  function owns(reference: string) {
+    if (previews.has(reference) || take?.(reference)) return true;
+
+    const { workspace } = session.getSnapshot().snapshot;
+    let retained = references.get(workspace);
+    if (!retained) {
+      retained = collectReviewAssetReferences(workspace);
+      references.set(workspace, retained);
+    }
+    return retained.has(reference);
+  }
+  async function asset(reference: string) {
+    const preview = previews.get(reference) ?? take?.(reference);
+    if (preview) return preview;
+    if (!owns(reference)) return null;
+    const file =
+      (await session.readAnnotationResource(reference, new AbortController().signal)) ??
+      (await resolve(reference));
+    return owns(reference) ? file : null;
+  }
+  return {
+    asset,
+    owns,
+    dispose() {
+      previews.clear();
+      controller.abort();
+    },
+    async read(input: unknown) {
+      controller.signal.throwIfAborted();
+      const request = query.parse(input);
+      switch (request.kind) {
+        case 'audio-library': {
+          const { listMediaLibrary } = await import('../../composition/persistence/media-library');
+          const { listGallerySavedViews } =
+            await import('../../composition/persistence/gallery-saved-views');
+          const [items, views] = await Promise.all([listMediaLibrary(), listGallerySavedViews()]);
+          return {
+            value: [
+              items.filter(
+                (item) => item.kind === 'audio' && item.lifecycle?.trashedAt === undefined
+              ),
+              views.filter((view) => ['audio', 'all'].includes(view.folderFilter)),
+            ],
+          };
+        }
+        case 'audio-preview': {
+          const { readLibraryAudioBindingSource } =
+            await import('../../composition/persistence/projects/library-asset-binding');
+          const { file } = await readLibraryAudioBindingSource(request.id);
+          controller.signal.throwIfAborted();
+          const reference = crypto.randomUUID();
+          if (previews.size >= 8) previews.delete(previews.keys().next().value!);
+          previews.set(reference, file);
+          return { attachment: { reference, size: file.size, type: file.type } };
+        }
+        case 'audio-assets': {
+          const { audio } = session.getSnapshot().document.advancedContent;
+          const ids = new Set([...audio.voiceover, ...audio.music].map((clip) => clip.assetId));
+          const { listMediaLibrary } = await import('../../composition/persistence/media-library');
+          const items = await listMediaLibrary({ includeProjectRetained: true });
+          return {
+            value: items.flatMap((item) => {
+              if (item.source.kind !== 'project-asset') return [];
+              const id = 'project-asset:' + item.source.projectAssetId;
+              return ids.has(id) && owns(id)
+                ? [
+                    [
+                      id,
+                      {
+                        filename: item.filename,
+                        ...(item.duration !== null ? { duration: item.duration } : {}),
+                      },
+                    ],
+                  ]
+                : [];
+            }),
+          };
+        }
+        case 'waveform': {
+          if (!analyze) return null;
+          waveform ??= analyze(controller.signal).catch((error) => {
+            waveform = undefined;
+            throw error;
+          });
+          const value = await waveform;
+          controller.signal.throwIfAborted();
+          return { value };
+        }
+        case 'backgrounds':
+          return { value: await readBackgroundCatalog() };
+        case 'catalog':
+        case 'document':
+        case 'transitions':
+          return readCatalogResource(request);
+        case 'asset': {
+          const file = await asset(request.reference);
+          return file
+            ? { attachment: { reference: request.reference, size: file.size, type: file.type } }
+            : { value: null };
+        }
+      }
+    },
+  };
+}
+
+export function connectedResources(
+  read: (request: Query) => Promise<unknown>,
+  scope: () => object | undefined = () => undefined
+) {
+  const cache = new WeakMap<object, Map<string, Promise<Blob | null>>>();
+  async function load(reference: string) {
+    const grant = (await read({ kind: 'asset', reference })) as {
+      url: string;
+      type: string;
+      size: number;
+    } | null;
+    if (!grant) return null;
+    const response = await fetch(grant.url, { redirect: 'error' });
+    if (!response.ok) throw Error('asset-unavailable');
+    const file = await response.blob();
+    if (file.size !== grant.size) throw Error('asset-unavailable');
+    return file.slice(0, file.size, grant.type);
+  }
+  return {
+    waveform: () => read({ kind: 'waveform' }) as Promise<number[] | null>,
+    backgrounds: () => read({ kind: 'backgrounds' }) as ReturnType<typeof readBackgroundCatalog>,
+    transitions: () => read({ kind: 'transitions' }) as ReturnType<typeof readGlTransitionCatalog>,
+    async catalog() {
+      const items = (await read({ kind: 'catalog' })) as EffectBundleCatalogListItem[];
+      for (const item of items) {
+        if (item.status !== 'ready') continue;
+        const { packId, sourceSha256 } = item.entry;
+        item.entry.materializeDocument = (documentId) =>
+          read({
+            kind: 'document',
+            packId,
+            sourceSha256,
+            documentId,
+          }) as Promise<EffectBundleCatalogEntry>;
+      }
+      return items;
+    },
+    async asset(reference: string, signal?: AbortSignal) {
+      signal?.throwIfAborted();
+      const owner = scope();
+      if (!owner) return null;
+      const entries = cache.get(owner) ?? new Map<string, Promise<Blob | null>>();
+      cache.set(owner, entries);
+      let result = entries.get(reference);
+      if (!result) {
+        if (entries.size >= 4) entries.delete(entries.keys().next().value!);
+        result = load(reference);
+        entries.set(reference, result);
+      }
+      let file: Blob | null = null;
+      try {
+        file = await result;
+        signal?.throwIfAborted();
+        return file;
+      } finally {
+        // Share in-flight reads. Keep only small image blobs needed for local gestures.
+        if (
+          entries.get(reference) === result &&
+          (!file?.type.startsWith('image/') || file.size > 4 * 1024 * 1024)
+        )
+          entries.delete(reference);
+      }
+    },
+  };
+}

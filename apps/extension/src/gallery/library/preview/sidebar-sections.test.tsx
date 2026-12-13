@@ -877,3 +877,25 @@ it('looks up projects by the selected video original and opens a new session whe
   expect(onReview.mock.calls).toEqual([[]]);
   await act(async () => root.unmount());
 });
+
+it('looks up video projects on the connected server before opening Quick edit', async () => {
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  const onReview = vi.fn();
+  const item = createMediaItem({ id: 'video-original', kind: 'video' });
+  const read = vi.fn().mockResolvedValue([]);
+  vi.stubGlobal('sniptaleConnectedGallery', { read });
+  try {
+    await act(async () =>
+      root.render(<PreviewActions {...createProps()} item={item} onReview={onReview} />)
+    );
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.enter"]')?.click()
+    );
+    expect(read).toHaveBeenCalledWith({ kind: 'projects', id: item.entityId ?? item.id });
+    expect(onReview.mock.calls).toEqual([[]]);
+  } finally {
+    vi.unstubAllGlobals();
+    await act(async () => root.unmount());
+  }
+});

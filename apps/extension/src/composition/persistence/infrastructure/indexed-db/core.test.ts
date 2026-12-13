@@ -178,6 +178,24 @@ describe('shared db core persistent storage', () => {
 });
 
 describe('shared db core initDB cache', () => {
+  it('connected viewer refuses database preparation before open', async () => {
+    stubPersistentStorage();
+    vi.stubGlobal('sniptaleConnectedGallery', {});
+    dbMocks.openDB.mockResolvedValue(createCompleteDb());
+    const module = await importDbModule();
+    await expect(module.initDB()).rejects.toMatchObject({
+      admission: { reason: 'connection-blocked', status: 'blocked' },
+    });
+    expect(await module.prepareDatabaseForRecovery()).toMatchObject({ status: 'blocked' });
+    await expect(module.resetDatabaseFromRecovery()).rejects.toMatchObject({
+      admission: { status: 'blocked' },
+    });
+    await expect(module.eraseSniptaleDatabaseForPrivacyErasure()).rejects.toMatchObject({
+      admission: { status: 'blocked' },
+    });
+    expect(dbMocks.openDB).not.toHaveBeenCalled();
+  });
+
   it('never starts preparation from an already-issued mutation permit', async () => {
     stubPersistentStorage();
     const module = await importDbModule();

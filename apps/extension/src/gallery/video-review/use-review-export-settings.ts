@@ -10,7 +10,8 @@ import { resolveReviewOutputProfile } from '../../workflows/video-review/render-
 /** Session-local settings and latest-profile capability probe; stale probe results never enable export. */
 export function useReviewExportSettings(
   source: ReviewMediaIndex | null,
-  advanced: QuickEditAdvancedState
+  advanced: QuickEditAdvancedState,
+  client?: import('./export-contract').VideoClient
 ) {
   const [renderSettings, setRenderSettings] = useState<ReviewRenderSettings>({
     frameRate: 0,
@@ -34,11 +35,17 @@ export function useReviewExportSettings(
     if (!enabled) return;
     let current = true;
     const dimensions = { width, height, bitrate, fps };
-    void Promise.all([
-      supportedReviewVideoCodecs('mp4', dimensions),
-      supportedReviewVideoCodecs('webm', dimensions),
-    ])
-      .then(([mp4, webm]) => {
+    const probing = client
+      ? client.call<NonNullable<ReviewMediaIndex['outputCodecs']>>({
+          kind: 'video-query',
+          input: { action: 'codecs', settings: renderSettings },
+        })
+      : Promise.all([
+          supportedReviewVideoCodecs('mp4', dimensions),
+          supportedReviewVideoCodecs('webm', dimensions),
+        ]).then(([mp4, webm]) => ({ mp4, webm }));
+    void probing
+      .then(({ mp4, webm }) => {
         if (current) setProbe({ source, key, codecs: { mp4, webm } });
       })
       .catch(() => {
@@ -47,7 +54,7 @@ export function useReviewExportSettings(
     return () => {
       current = false;
     };
-  }, [source, enabled, width, height, bitrate, fps, key]);
+  }, [source, enabled, width, height, bitrate, fps, key, client, renderSettings]);
   const index = useMemo(
     () =>
       source && enabled

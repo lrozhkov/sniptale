@@ -15,6 +15,7 @@ import type { LoadedReview } from './use-session';
 import type { useReviewExport } from './use-export';
 
 export type OutputContext = {
+  audioAssets?: ReadonlyMap<string, import('./use-review-audio').ReviewAudioAsset>;
   resource: LoadedReview;
   exporter: Pick<ReturnType<typeof useReviewExport>, 'index' | 'renderSettings' | 'checkingCodecs'>;
 };

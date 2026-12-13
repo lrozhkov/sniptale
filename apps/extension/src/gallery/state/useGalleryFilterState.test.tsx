@@ -607,3 +607,28 @@ it.each(['audio', 'video-project', 'export'] as const)(
     expect(renderHook().state.folderFilter).toBe(folder);
   }
 );
+
+it('uses the server collection for saved views and follows another tab', async () => {
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce({ views: [], revision: 'one' })
+    .mockResolvedValue({ views: [], revision: 'three' });
+  const views = vi.fn(({ change }) => {
+    const selected = { ...change, id: 'a', createdAt: 1, updatedAt: 1 };
+    return Promise.resolve({ views: [selected], revision: 'two', selected });
+  });
+  vi.stubGlobal('sniptaleConnectedGallery', { views, read });
+  renderHook();
+  await vi.waitFor(() => expect(latestValue?.state.savedViewsLoaded).toBe(true));
+  await act(async () => {
+    await latestValue?.actions.createSavedView('Server view');
+  });
+  expect(views).toHaveBeenCalledWith(expect.objectContaining({ revision: 'one' }));
+  expect(latestValue?.state.activeSavedView?.name).toBe('Server view');
+  await act(async () => {
+    window.dispatchEvent(new Event('sniptale-views-changed'));
+  });
+  expect(latestValue?.state.activeSavedView).toBeNull();
+  expect(savedViewMocks.list).not.toHaveBeenCalled();
+  expect(savedViewMocks.create).not.toHaveBeenCalled();
+});

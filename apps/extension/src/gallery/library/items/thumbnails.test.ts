@@ -413,3 +413,17 @@ it('waits for four thumbnails without polling and cancels their work on release'
     vi.useRealTimers();
   }
 });
+
+it('uses only the selected library ID for a connected thumbnail', async () => {
+  const read = vi.fn().mockResolvedValue(null);
+  vi.stubGlobal('sniptaleConnectedGallery', { read });
+  try {
+    await ensureGalleryItemThumbnail(
+      createMediaItem({ id: 'asset-1', kind: 'recording', mimeType: 'video/webm' })
+    );
+    expect(read).toHaveBeenCalledWith({ kind: 'thumbnail', id: 'asset-1' });
+    expect(getMediaThumbnailMock).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

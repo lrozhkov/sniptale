@@ -1732,3 +1732,40 @@ it('keeps a delayed pass out of the hidden Gallery and clears the timer on unmou
     visibility.mockRestore();
   }
 });
+
+it('reads Trash bytes from the server and reuses unchanged connected rows', async () => {
+  const active = mediaWithStableLifecycle('asset-1');
+  const other = mediaWithStableLifecycle('asset-2');
+  const trashed = { ...active, lifecycle: { ...active.lifecycle!, trashedAt: 2 } };
+  const read = vi.fn().mockResolvedValue(45);
+  vi.stubGlobal('sniptaleConnectedGallery', { read });
+  try {
+    loadGalleryLibrarySnapshotMock.mockResolvedValue({
+      estimate: null,
+      nextItems: [active, other],
+    });
+    const values: Array<ReturnType<typeof useGalleryLibraryState>> = [];
+    renderConnectedProbe(values, {
+      onBanner: vi.fn(),
+      onPreviewItemRefresh: vi.fn(),
+      onSelectionRefresh: vi.fn(),
+    });
+    await flushLibraryState();
+    const prior = values.at(-1)?.items[1];
+    loadGalleryLibrarySnapshotMock.mockResolvedValue({
+      estimate: null,
+      nextItems: [trashed, { ...other }],
+    });
+    act(() => {
+      window.dispatchEvent(new Event('sniptale-library-changed'));
+    });
+    await vi.waitFor(async () => {
+      await flushLibraryState();
+      expect(values.at(-1)?.trashUsage).toEqual({ status: 'ready', bytes: 45 });
+    });
+    expect(read).toHaveBeenCalledWith({ kind: 'trash-size' });
+    expect(values.at(-1)?.items[1]).toBe(prior);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

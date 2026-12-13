@@ -1,0 +1,93 @@
+import { equalAdvancedContentValue as same } from '../../features/video/review/document';
+import { loadQuickEditAdvancedContentState } from '../../features/video/review/advanced/validation';
+import type { QuickEditAdvancedContent } from '../../features/video/review/advanced/types';
+import type { ReviewSessionState } from './session-types';
+
+function conflict(): never {
+  throw Error('conflict');
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+// Inputs are parsed by the existing content owner. Anonymous arrays and variant switches are atomic.
+function combine(base: unknown, proposed: unknown, current: unknown): unknown {
+  if (same(proposed, base) || same(proposed, current)) return current;
+  if (same(current, base)) return proposed;
+  if (Array.isArray(base) && Array.isArray(proposed) && Array.isArray(current)) {
+    if (base.length !== current.length || base.length !== proposed.length) conflict();
+    return base.map((item: unknown, index) => {
+      const next: unknown = proposed[index];
+      const saved: unknown = current[index];
+      if (
+        !record(item) ||
+        typeof item['id'] !== 'string' ||
+        !record(next) ||
+        !record(saved) ||
+        item['id'] !== next['id'] ||
+        item['id'] !== saved['id']
+      )
+        conflict();
+      return combine(item, next, saved);
+    });
+  }
+  if (!record(base) || !record(proposed) || !record(current)) conflict();
+  const result = { ...current };
+  for (const key of new Set([...Object.keys(base), ...Object.keys(proposed)])) {
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') conflict();
+    if (
+      ['kind', 'type', 'id', 'mode'].includes(key) &&
+      (base[key] !== proposed[key] || base[key] !== current[key])
+    )
+      conflict();
+    if (same(base[key], proposed[key])) continue;
+    const value = combine(base[key], proposed[key], current[key]);
+    if (value === undefined) delete result[key];
+    else result[key] = value;
+  }
+  return result;
+}
+
+export function mergeReviewContent(
+  base: QuickEditAdvancedContent,
+  proposed: QuickEditAdvancedContent,
+  current: QuickEditAdvancedContent
+) {
+  const merged = combine(base, proposed, current);
+  const parsed = loadQuickEditAdvancedContentState(merged);
+  if (!parsed || !same(parsed, merged)) conflict();
+  return parsed;
+}
+
+// Only advance over append-only content edits. Retiming, undo, replacement and compaction need a fresh basis.
+export function rebaseReviewContent(
+  base: ReviewSessionState,
+  proposed: QuickEditAdvancedContent,
+  current: ReviewSessionState
+) {
+  if (base.snapshot === current.snapshot) return proposed;
+  const before = base.snapshot.workspace;
+  const after = current.snapshot.workspace;
+  if (
+    before.aggregateId !== after.aggregateId ||
+    before.generation !== after.generation ||
+    before.sourceAssetId !== after.sourceAssetId ||
+    !same(before.source, after.source) ||
+    !same(before.baseline, after.baseline) ||
+    !same(before.advanced.ui.tracks, after.advanced.ui.tracks) ||
+    before.cursor !== before.history.length ||
+    after.cursor !== after.history.length ||
+    before.cursor > after.cursor ||
+    before.history.some((entry, i) => !same(entry, after.history[i])) ||
+    after.history
+      .slice(before.cursor)
+      .some((entry) => entry.target !== 'advancedContent' && entry.target !== 'sourceAudio')
+  )
+    conflict();
+  return mergeReviewContent(
+    base.document.advancedContent,
+    proposed,
+    current.document.advancedContent
+  );
+}

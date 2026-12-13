@@ -444,14 +444,14 @@ try {
       client: 'other',
       requestId: crypto.randomUUID(),
     });
-    const view = async (page) =>
-      page.waitForFunction(() => globalThis.document.querySelector('img')?.naturalWidth > 0);
+    const view = async (page) => page.waitForSelector('canvas[data-preview-front=true]');
     const a = await viewer.newPage({ viewport: { width: 1280, height: 560 } });
     const b = await viewer.newPage({ viewport: { width: 1920, height: 900 } });
     const deny = await viewer.newPage();
     privateUrl.hash = '';
     assert.equal((await deny.goto(privateUrl.href)).status(), 200);
-    assert.equal(await deny.locator('img').getAttribute('src'), null);
+    await deny.getByText('sniptale-editor show', { exact: false }).waitFor();
+    assert.equal(await deny.locator('canvas,video').count(), 0);
     const wrong = new URL(address);
     wrong.hash = 'f'.repeat(64);
     wrong.searchParams.set('mediaId', second.projectId);
@@ -464,6 +464,13 @@ try {
           super(...args);
           globalThis.viewerSocket = this;
         }
+        send(raw) {
+          if (typeof raw === 'string' && raw.includes('qa-private-marker')) {
+            globalThis.privateAttempts = (globalThis.privateAttempts ?? 0) + 1;
+            return;
+          }
+          super.send(raw);
+        }
       };
     });
     await a.goto(address);
@@ -475,19 +482,43 @@ try {
       Object.defineProperty(globalThis, 'innerHeight', height);
     });
     await a.setViewportSize({ width: 1366, height: 600 });
-    await a.waitForFunction(() => globalThis.document.querySelector('img')?.naturalWidth === 1366);
+    await a.waitForFunction(
+      () => globalThis.innerWidth === 1366 && globalThis.document.querySelector('video')
+    );
     await a.keyboard.down('Backspace');
     const reconnect = a.waitForEvent('websocket');
     await a.evaluate(() => {
       globalThis.history.replaceState(null, '', '?mediaId=stale' + globalThis.location.hash);
+      const connection = globalThis.sniptaleConnectedGallery;
+      const { generation, version } = connection.current();
+      void connection
+        .request(generation, version(), {
+          kind: 'configure',
+          grant: 'sentinel',
+          input: {
+            action: 'ai',
+            settings: true,
+            message: { value: 'qa-private-marker' },
+          },
+        })
+        .catch((error) => {
+          globalThis.settingsFailure = error.message;
+        });
       globalThis.viewerSocket.close();
     });
     await reconnect;
     await a.waitForFunction((id) => {
       const url = new URL(globalThis.location.href);
-      return url.searchParams.get('mediaId') === id && !globalThis.document.body.innerText.trim();
+      return (
+        url.searchParams.get('mediaId') === id &&
+        Boolean(globalThis.sniptaleConnectedGallery.current())
+      );
     }, current.projectId);
     await view(a);
+    assert.deepEqual(
+      await a.evaluate(() => [globalThis.privateAttempts, globalThis.settingsFailure]),
+      [1, 'unknown-result']
+    );
     const repeat = await a.evaluate(() => {
       const sent = [];
       const socket = globalThis.viewerSocket;
@@ -523,11 +554,7 @@ try {
         socket.send = send;
       }
     });
-    assert.deepEqual(repeat, {
-      sent: ['press', 'press', 'release', 'text', 'text'],
-      repeatedPaste: false,
-      freshPaste: true,
-    });
+    assert.deepEqual(repeat.sent, []);
     await a.keyboard.up('Backspace');
     await a.reload();
     await view(a);
@@ -559,7 +586,7 @@ try {
     const closed = await call('project.list');
     await deny.evaluate((old) => globalThis.history.replaceState(null, '', old), address);
     await deny.reload();
-    await view(deny);
+    await deny.waitForSelector('article');
     assert.equal((await call('project.list')).version, closed.version);
     assert.equal(new URL(deny.url()).search, '?managed');
     await deny.goto('about:blank');
@@ -789,17 +816,52 @@ try {
   const proof = await require('playwright').chromium.launch({ channel: 'chromium' });
   try {
     const tab = await proof.newPage({ viewport: { width: 1280, height: 560 } });
-    const socketEvent = tab.waitForEvent('websocket');
-    await tab.goto(offline('url').trim());
-    const socket = await socketEvent;
-    await tab.waitForFunction(
-      () => globalThis.document.querySelector('img')?.naturalHeight === 560
-    );
-    const audio = socket.waitForEvent('framereceived', {
-      predicate: ({ payload }) => typeof payload === 'string' && payload.startsWith('{"pcm":'),
+    const forbidden = [];
+    tab.on('websocket', (socket) => {
+      socket.on('framereceived', ({ payload }) => {
+        if (typeof payload !== 'string' || 'pcm' in JSON.parse(payload))
+          forbidden.push('remote playback');
+      });
+      socket.on('framesent', ({ payload }) => {
+        if (!['join', 'read', 'editing', 'edit'].includes(JSON.parse(payload).type))
+          forbidden.push('remote input');
+      });
     });
-    await tab.mouse.click(591, 408);
-    await audio;
+    const capture = () => {
+      globalThis.taps = [];
+      const original = globalThis.AudioNode.prototype.connect;
+      globalThis.AudioNode.prototype.connect = function (destination, ...args) {
+        if (destination === this.context.destination && !this.context.startRendering) {
+          const analyser = this.context.createAnalyser();
+          original.call(this, analyser);
+          globalThis.taps.push(analyser);
+        }
+        return original.call(this, destination, ...args);
+      };
+    };
+    const address = offline('url').trim();
+    const other = await proof.newPage({ viewport: { width: 1920, height: 900 } });
+    for (const page of [other, tab]) {
+      await page.addInitScript(capture);
+      await page.goto(address);
+      await page.waitForSelector('canvas[data-preview-front=true]');
+    }
+    const audible = () =>
+      globalThis.taps.some((tap) => {
+        const samples = new Float32Array(tap.fftSize);
+        tap.getFloatTimeDomainData(samples);
+        return samples.some((value) => Math.abs(value) > 0.001);
+      });
+    await tab.mouse.click(579, 408);
+    await tab.waitForFunction(audible);
+    await tab.waitForFunction(() => globalThis.document.querySelector('video').currentTime > 0.3);
+    assert.equal(await other.evaluate(audible), false);
+    assert.equal(
+      await other.evaluate(() => globalThis.document.querySelector('video').paused),
+      true
+    );
+    assert.deepEqual(forbidden, []);
+    await other.close();
     await tab.keyboard.press('Space');
     await tab.close();
     assert.equal((await call('project.inspect')).projectId, demo.projectId);

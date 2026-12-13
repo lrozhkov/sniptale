@@ -1,3 +1,4 @@
+import { backupConnection, downloadArchive } from './connected-backup';
 import { prepareLibraryBackup } from '../../../workflows/sync-transfer/retained-library';
 import { createOutputFilename } from '../../../workflows/file-naming/index';
 import {
@@ -22,6 +23,11 @@ export async function exportGalleryItemsBackup(targets: GalleryItem[]) {
   if (targets.some(isGalleryRemoteItem)) return;
   const options = createSelectedBackupExportOptions(targets);
   if (!options) return;
+  const connection = backupConnection();
+  if (connection) {
+    await downloadArchive(connection, options, 'selection');
+    return;
+  }
   const prepared = await prepareLibraryBackup(options);
   await exportMediaHubBackup(options, {
     ...(prepared ? { requirePreparedNative: true } : {}),
