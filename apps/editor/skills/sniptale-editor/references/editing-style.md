@@ -46,11 +46,33 @@ For a new screen demonstration, use these defaults unless the user specifies ano
 
 For example, a spreadsheet tutorial lasts 30 seconds. Only one formula is hard to read. Show it closer from 8 to 11 seconds. This covers 10% of the video. A new focus for each cell would repeat the entry and exit. A successful `dryRun` only shows that the editor accepts the operations.
 
-## Compose the frame
+## Choose the look before styling individual scenes
 
-Choose one consistent treatment. Use a full frame for small controls. For a framed screen, try padding of 4 to 7 percent of the short side. Convert the value to pixels. Check text size on a reduced frame before keeping the border. A narrow, low-contrast strip can look accidental.
+For a new edit, choose and apply a direction even when the script says nothing about design. Use the audience and the action to decide. Make this choice independently. For a small correction, preserve the surrounding design.
 
-Sample a color from the interface. Use a quieter shade for the background. Keep strong contrast at the window edge. A detailed photograph can compete with the controls. Try a soft gradient or a blurred background instead. Keep corner radii and shadows consistent. Check the outer margins at the largest zoom.
+| Direction | When to use it | What to apply |
+| --- | --- | --- |
+| Product Demo | A prospective customer needs to understand a feature quickly. | Give the product a distinct silhouette. Try a quiet background, inset window, consistent corners, a soft shadow, and one short benefit title. |
+| Minimal | Dense data, tables, or code must stay readable. | Keep broad content areas. Test a narrow solid surround or a full frame. Choose restrained typography and a single accent for the decisive action. |
+| Cinematic | A product reveal or brand story has a strong visual subject and little small text. | Use a tonal palette, deliberate negative space, short titles, and measured motion. Let a clean reveal carry the opening. |
+| Tutorial | A learner must find controls and repeat a task. | Keep navigation stable and legible. Use one consistent cue for the next action. Give captions a predictable clear area. |
+
+### Compose and test the frame
+
+Choose a neutral base and one accent from the footage. Coordinate typography, title position, captions, and emphasis across scenes. Avoid a label that repeats visible navigation. Keep an existing brand palette when supplied.
+
+For a product demo, compare the untreated frame with an actual framed version. Try padding of 4 to 7 percent of the short side in pixels. Reduce it for dense screens. Match the corner radius and shadow to the window size. A gradient is useful when it separates the product from the canvas. A solid surface can provide enough contrast.
+
+This example shows the operations for one possible treatment. Choose the colors and dimensions for the project. Inspect `tracks background` before changing the layout.
+
+```json
+[
+  {"type":"background.style","mode":"gradient","color":"#dce8f1","endColor":"#afc6db","angle":135,"padding":48,"cornerRadius":16,"zoomBehavior":"content"},
+  {"type":"track.patch","changes":[{"action":"set","path":["background","layout","shadow"],"value":{"intensity":24,"color":"#142b46"}}]}
+]
+```
+
+Open a reduced result sheet after applying the treatment. Include the opening, a dense scene, the most precise highlight, and the closing frame. Compare them at the same size. Can the viewer still read the action? Do titles and accents lead to the intended control? If the surround hurts legibility, reduce it or keep the full frame. Retain the chosen typography and accent system. Adjust a misplaced highlight against the original source coordinates. Recheck the affected frames before export.
 
 ## Choose a timeline operation
 

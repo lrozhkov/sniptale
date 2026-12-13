@@ -1,3 +1,4 @@
+import { QuickEditExportUnavailable } from '../../workflows/video-review/export-unavailable';
 import { readReviewFreezeFrame, probeReviewVideo } from '../../workflows/video-review/freeze-frame';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import { fetchEditorResource } from '../../platform/runtime-messaging/standalone';
@@ -209,11 +210,20 @@ type Job = {
   error?: string;
 };
 
+function exportFailureCode(error: unknown) {
+  if (error instanceof QuickEditExportUnavailable && error.reasons.length)
+    return error.reasons.join(',');
+  return error instanceof Error && /^[a-z-]+$/.test(error.message)
+    ? error.message
+    : 'export-failed';
+}
+
 async function transfer(
   context: OutputContext,
   format: 'video' | 'archive',
   job: Job,
   verify: boolean,
+  container: 'mp4' | 'webm' | undefined,
   signal: AbortSignal
 ) {
   const { resource, exporter } = context;
@@ -267,11 +277,16 @@ async function transfer(
     } else {
       const { index, renderSettings } = exporter;
       if (!index || exporter.checkingCodecs) throw new Error('indexing');
+      const settings = { ...renderSettings };
+      if (container && container !== (settings.format ?? index.container)) {
+        settings.format = container;
+        delete settings.codec;
+      }
       const output = await exportReviewedVideo({
         diagnostics,
         snapshot,
         index,
-        renderSettings,
+        renderSettings: container ? settings : renderSettings,
         signal,
         destination: 'download',
         onProgress: (fraction) => {
@@ -297,9 +312,7 @@ async function transfer(
     if (format === 'video') diagnostics.reportFailure(error);
     await post('abort', new Blob()).catch(() => undefined);
     job.state = signal.aborted ? 'cancelled' : 'failed';
-    if (!signal.aborted)
-      job.error =
-        error instanceof Error && /^[a-z-]+$/.test(error.message) ? error.message : 'export-failed';
+    if (!signal.aborted) job.error = exportFailureCode(error);
   }
 }
 
@@ -320,11 +333,17 @@ export function createAgentOutput(context: () => OutputContext) {
         controller = undefined;
       }
     },
-    start(version: string, jobId: string, format: 'video' | 'archive', verify = false) {
+    start(
+      version: string,
+      jobId: string,
+      format: 'video' | 'archive',
+      verify = false,
+      container?: 'mp4' | 'webm'
+    ) {
       const job: Job = { version, jobId, progress: 0, state: 'running' };
       current = job;
       controller = new AbortController();
-      void transfer(context(), format, job, verify, controller.signal).finally(() => {
+      void transfer(context(), format, job, verify, container, controller.signal).finally(() => {
         controller = undefined;
       });
       return { ...job };

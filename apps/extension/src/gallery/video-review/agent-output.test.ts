@@ -1,3 +1,4 @@
+import { QuickEditExportUnavailable } from '../../workflows/video-review/export-unavailable';
 import { editingTools, type EditingRequest } from '@sniptale/runtime-contracts/video/editing';
 import { createTextTakeBatchFixture } from '../../workflows/video-review/text-take-batch.test-support';
 import { createGalleryAgentSession } from './agent-session';
@@ -134,6 +135,20 @@ it('streams only the selected backup and never announces a failed publication', 
   expect(output.status('two', false)).toMatchObject({ state: 'failed', error: 'export-failed' });
 });
 
+it('reports missing audio encoding and allows a different container for just one job', async () => {
+  const { output, context } = setup();
+  const settings = { format: 'mp4', codec: 'avc', frameRate: 30 } as const;
+  context.exporter.renderSettings = settings;
+  io.encode.mockRejectedValue(new QuickEditExportUnavailable(['audio-encoder']));
+  output.start('version', 'one', 'video');
+  await vi.waitFor(() => expect(output.busy()).toBe(false));
+  expect(output.status('one', false)).toMatchObject({ state: 'failed', error: 'audio-encoder' });
+  output.start('version', 'two', 'video', true, 'webm');
+  await vi.waitFor(() => expect(output.busy()).toBe(false));
+  expect(io.encode.mock.calls[1]?.[0].renderSettings).toEqual({ format: 'webm', frameRate: 30 });
+  expect(context.exporter.renderSettings).toEqual({ format: 'mp4', codec: 'avc', frameRate: 30 });
+});
+
 vi.mock('../../workflows/ai-settings/query', () => {
   const id = crypto.randomUUID();
   const providerId = crypto.randomUUID();
@@ -233,6 +248,11 @@ it('checks each review command response against its published schema', async () 
     await call('project.inspect');
     await call('project.save');
     await call('frames.render', { times: [0] });
+    session.getSnapshot().snapshot.workspace.advanced.ui.mode = 'basic';
+    await expect(call('export.start', { format: 'video', container: 'webm' })).rejects.toThrow(
+      'advanced-required'
+    );
+    expect(io.encode).not.toHaveBeenCalled();
     const job = await call('export.start', { format: 'archive' });
     const jobId = 'jobId' in job && job.jobId;
     await call('export.status', { jobId });

@@ -9,6 +9,15 @@ Use the same OS account, browser, and profile as the user. Windows and WSL have 
 
 For a new video on a running server, start with `sniptale-editor new VIDEO`. Use the returned duration and dimensions. Run `sniptale-editor frames --source --sample 16 --sheet --out overview` and open the sheets. For creative edits, run `sniptale-editor guide style` before you plan the timeline. It prints the [editing guide](references/editing-style.md) without a separate file read.
 
+## Choose and apply a visual direction
+
+For each new creative edit, choose the visual treatment yourself. Use the audience, purpose, and actual frames. If the script omits design instructions, make the decision without asking the user. Respect explicit constraints and keep the existing design for a narrow correction.
+
+1. Choose a direction from the editing guide. Match the palette, title style, margins, and emphasis to the footage.
+2. Apply the treatment in the project. For a product demo, try a framed screen on a suitable solid color or soft gradient. Set the padding, corners, and shadow together. Keep a full frame if the comparison shows a loss of legibility.
+3. Render a small sheet with the opening, the densest screen, an active highlight, and the ending. Check text size, contrast, balance, and target alignment. Adjust the composition and render the affected frames again.
+4. In the handoff, name the direction and one visible reason for the choice.
+
 ## Connect to Gallery
 
 Use the installed CLI directly. On Windows, use `sniptale-editor.cmd`. Complete the edit and verification through the CLI. Use JSON plans instead of custom automation. Never inspect package internals, change the home directory, or require the user to operate the UI.
@@ -229,6 +238,7 @@ For `voice-commit-unknown`, inspect the project first. For this error, `retry-at
 - Use `frames --source` to inspect original frames after cuts. Read `mapping` for actual timestamps and visible intervals. An empty interval list means the frame has no placement.
 - Omit `--source` to inspect the result. For MCP, set `timeDomain` to `source` or `result`.
 - Send a version and one to eight times to `frames.render`. Never print the base64 data. The CLI command `frames` splits large requests. Check the PNG files at the actual times.
+- For video, use `container: "mp4"` or `container: "webm"` to select a format for one job. If MP4 fails with `audio-encoder`, retry with WebM and a new UUID when the brief permits it. Keep the narration.
 - For video, set `verify: true`. Check `verification` in the final status. It gives the duration, audio track presence, and three decoded frame times. An audio track does not prove that the speech is audible. If verification is unavailable, keep the output and report the gap.
 - Save before `export.start`. Supply the version, a UUID, and the format `video` or `archive`.
 - Poll `export.status` with the returned `jobId`. Use `export.cancel` with that ID to cancel.

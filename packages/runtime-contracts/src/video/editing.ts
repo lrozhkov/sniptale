@@ -719,6 +719,12 @@ export const editingTools = [
     {
       ...write,
       format: z.enum(['video', 'archive']),
+      container: z
+        .enum(['mp4', 'webm'])
+        .optional()
+        .describe(
+          'Advanced video only. One job. Try webm for audio-encoder failures if the brief permits it.'
+        ),
       verify: z
         .boolean()
         .optional()

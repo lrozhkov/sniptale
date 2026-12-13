@@ -275,9 +275,19 @@ export function createGalleryAgentSession(
       if (current().document !== document || !idle()) throw new Error('stale');
       return { version: currentVersion, ...images };
     }
+    const ui = workspace.advanced.ui;
+    const advancedReady = ui.mode === 'advanced' && !ui.modeSelectionPending;
     if (request.type === 'export.start') {
       if (!output || dirty || error) throw new Error('save-required');
-      return output.start(currentVersion, request.requestId, request.format, request.verify);
+      if (request.format === 'video' && request.container && !advancedReady)
+        throw new Error('advanced-required');
+      return output.start(
+        currentVersion,
+        request.requestId,
+        request.format,
+        request.verify,
+        request.container
+      );
     }
     if (request.type === 'project.save') {
       const saved = await session.saveBuffered();
@@ -309,9 +319,7 @@ export function createGalleryAgentSession(
       const after = current();
       return { version: currentVersion, dirty: after.dirty };
     }
-    const ui = workspace.advanced.ui;
-    if (!retry && (ui.mode !== 'advanced' || ui.modeSelectionPending))
-      throw new Error('advanced-required');
+    if (!retry && !advancedReady) throw new Error('advanced-required');
     if (request.type === 'media.import') {
       if (dirty || error) throw new Error('save-required');
       if (voice.pendingId()) throw new Error('publication-pending');
