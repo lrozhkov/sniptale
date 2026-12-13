@@ -80,3 +80,25 @@ it('requires a bound speech selection and refuses provider secrets or endpoint o
     );
   }
 });
+
+it('limits Desktop sessions to the explicit MCP catalog and rejects thread arguments', () => {
+  const ordinary = editingToolSchemas(false, true);
+  expect(ordinary.some((item) => item.name === 'session.open')).toBe(false);
+  const catalog = editingToolSchemas(false, true, true);
+  expect(new Set(catalog.map((item) => item.name)).size).toBe(catalog.length);
+  for (const name of [
+    'session.open',
+    'session.attach',
+    'session.resume',
+    'session.detach',
+    'review.read',
+    'review.next',
+  ]) {
+    const schema = catalog.find((item) => item.name === name)?.inputSchema;
+    expect(schema).toMatchObject({ type: 'object', additionalProperties: false });
+    expect(schema?.properties).not.toHaveProperty('threadId');
+    expect(schema?.properties).not.toHaveProperty('connectionId');
+  }
+  expect(catalog.some((item) => item.name === 'review.attach')).toBe(false);
+  expect(() => parseEditingRequest({ type: 'session.open' })).toThrow('invalid-request');
+});

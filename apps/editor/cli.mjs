@@ -221,8 +221,8 @@ async function trackTypes() {
   return JSON.parse(await readFile(new URL('./tracks.json', import.meta.url), 'utf8'));
 }
 
-async function catalogForHost(video, mcp = false) {
-  return describeRates(editingToolSchemas(video, mcp), await trackTypes());
+async function catalogForHost(video, mcp = false, desktop = false) {
+  return describeRates(editingToolSchemas(video, mcp, desktop), await trackTypes());
 }
 
 async function main() {
@@ -255,6 +255,7 @@ async function main() {
       'browser-storage': { type: 'boolean' },
       headless: { type: 'boolean' },
       managed: { type: 'boolean' },
+      desktop: { type: 'boolean' },
       'no-open': { type: 'boolean' },
       port: { type: 'string' },
       restore: { type: 'string', multiple: true, default: [] },
@@ -273,6 +274,7 @@ async function main() {
         'sniptale-editor serve --restore BACKUP.zip [--restore OTHER.zip] [--project ID]\n' +
         'sniptale-editor serve --headless    Keep the project active without a browser tab.\n' +
         'sniptale-editor serve --browser-storage    Access legacy browser projects for migration.\n' +
+        'sniptale-editor mcp --desktop    Trust Codex Desktop for viewer access and thread identity.\n' +
         'sniptale-editor session.open    Get a single-use viewer URL for the active session (60 seconds).\n' +
         'sniptale-editor session.attach | session.resume | session.detach    Current Codex Desktop thread.\n' +
         'sniptale-editor review.next | review.read    Use the current thread connection.\n' +
@@ -301,6 +303,7 @@ async function main() {
     for (const tool of editorTools) console.log(tool.name, tool.description);
     return;
   }
+  if (values.desktop && action !== 'mcp') throw Error('expected-desktop-mcp');
   if (values.background) {
     if (action !== 'serve') throw new Error('invalid-input');
     if (!process.send) return startBackground();
@@ -467,10 +470,11 @@ async function main() {
       );
     }
     return connectMcp(
-      await catalogForHost(Boolean(video), true),
+      await catalogForHost(Boolean(video), true, values.desktop),
       String(editingProtocolVersion),
       send.mcp,
-      video ? (version) => createProject(send, video, version) : undefined
+      video ? (version) => createProject(send, video, version) : undefined,
+      values.desktop ? send.desktopMcp : undefined
     );
   }
   if (action !== 'serve' || (arg && values.project) || (arg && !/\.(webm|mp4|mov|zip)$/i.test(arg)))

@@ -1,5 +1,9 @@
 import { desktopSession } from './wake.mjs';
-import { editorSignal, showSessionTool } from '@sniptale/runtime-contracts/video/editing';
+import {
+  desktopTools,
+  editorSignal,
+  showSessionTool,
+} from '@sniptale/runtime-contracts/video/editing';
 import { createRequire } from 'node:module';
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer, request } from 'node:http';
@@ -241,7 +245,9 @@ export async function listen(
       signal: async (code) =>
         journal?.record('delivery', code, code === 'accepted' ? 'info' : 'warn'),
     }),
-    profile
+    profile,
+    undefined,
+    ticket
   );
   const instance = randomUUID();
   const windows = process.platform === 'win32';
@@ -394,6 +400,16 @@ export async function connect(socketPath, { audio = [], media = [] } = {}) {
   call.ai = (input) => post('/ai', input);
   call.desktop = (action, tag) =>
     post('/desktop', { action, tag, thread: process.env.CODEX_THREAD_ID });
+  // Desktop grants never enter the ordinary JSON command channel.
+  call.desktopMcp = ({ name, arguments: args, _meta }) => {
+    const tool = desktopTools.find((entry) => entry.name === name);
+    if (!tool) return;
+    const parsed = tool.input.safeParse(args ?? {});
+    if (!parsed.success) throw Error('invalid-request');
+    const thread = _meta?.threadId;
+    if (typeof thread !== 'string') throw Error('missing-thread');
+    return post('/desktop', { action: name, tag: parsed.data.tag, thread, mcp: true });
+  };
   call.ticket = () => post('/ticket');
   call.url = () => post('/url');
   call.show = (settings) => post(settings ? '/settings' : '/show');

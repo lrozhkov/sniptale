@@ -408,7 +408,7 @@ function installedQueue(thread, message) {
 }
 
 /** One in-memory Desktop binding per service. Only an explicit attach can create a lease. */
-export function desktopSession(call, profile = 'default', adapter = installedQueue) {
+export function desktopSession(call, profile = 'default', adapter = installedQueue, ticket) {
   validateProfile(profile);
   let binding;
   let closed = false;
@@ -417,15 +417,18 @@ export function desktopSession(call, profile = 'default', adapter = installedQue
     binding?.client.close();
     binding = undefined;
   }
-  async function attach(thread) {
+  async function attach(thread, mcp) {
     const { active, version } = await call({ type: 'project.list' });
     if (!active || closed) throw Error('closed');
     const tag = randomUUID();
-    const message =
-      'Sniptale has work. Run sniptale-editor review.next ' +
-      tag +
-      (profile === 'default' ? '' : ' --profile=' + profile) +
-      ' in this thread. Use the same command after each task until empty. If closed, stop without attaching.';
+    const message = mcp
+      ? 'Sniptale has work. Call Sniptale MCP review.next with tag ' +
+        tag +
+        ' after this notification and each task until empty. If closed, stop without attaching.'
+      : 'Sniptale has work. Run sniptale-editor review.next ' +
+        tag +
+        (profile === 'default' ? '' : ' --profile=' + profile) +
+        ' in this thread. Use the same command after each task until empty. If closed, stop without attaching.';
     const client = bindReviewClient(call, {}, undefined, undefined, () => adapter(thread, message));
     const request = { type: 'review.attach', client: 'codex', version, requestId: randomUUID() };
     try {
@@ -438,7 +441,7 @@ export function desktopSession(call, profile = 'default', adapter = installedQue
       throw error;
     }
   }
-  async function run(action, thread) {
+  async function run(action, thread, mcp) {
     if (action === 'session.attach') {
       if (binding) {
         try {
@@ -450,7 +453,7 @@ export function desktopSession(call, profile = 'default', adapter = installedQue
           release();
         }
       }
-      return attach(thread);
+      return attach(thread, mcp);
     }
     if (thread !== binding?.thread) throw Error('review-closed');
     const { client, id, request } = binding;
@@ -472,10 +475,12 @@ export function desktopSession(call, profile = 'default', adapter = installedQue
       if (!validThread(input?.thread)) throw Error('missing-thread');
       if (input.tag !== undefined && (input.action !== 'review.next' || input.tag !== binding?.tag))
         throw Error('review-closed');
+      if (input.action === 'session.open' && input.mcp === true && ticket)
+        return { url: await ticket() };
       if (busy) throw Error('busy');
       busy = true;
       try {
-        return await run(input.action, input.thread);
+        return await run(input.action, input.thread, input.mcp === true);
       } finally {
         busy = false;
       }

@@ -171,6 +171,16 @@ test('keeps window commands separate from project requests', async () => {
   );
   try {
     const client = await connect(socket);
+    const threadId = crypto.randomUUID();
+    const open = { name: 'session.open', _meta: { threadId } };
+    assert.deepEqual(await client.desktopMcp(open), { url: 'one-time' });
+    assert.throws(() => client.desktopMcp({ name: 'session.attach' }), /missing-thread/);
+    assert.throws(() => client.desktopMcp({ ...open, arguments: { threadId } }), /invalid-request/);
+    await assert.rejects(
+      client.desktopMcp({ ...open, _meta: { threadId: 'bad' } }),
+      /missing-thread/
+    );
+    assert.equal(client.desktopMcp({ name: 'project.list' }), undefined);
     assert.equal(await client.ticket(), 'one-time');
     assert.equal(await client.url(), 'reusable');
     assert.equal(await client.mcp({ type: 'session.open' }), 'project');

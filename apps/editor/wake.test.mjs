@@ -404,7 +404,10 @@ test('Desktop keeps the same lease across calls and rejects foreign and retired 
   const tags = [];
   assert.throws(() => desktopSession(call, 'demo --bad'), /invalid-profile/);
   const owner = desktopSession(call, 'demo', (_, message) => {
-    const command = message.match(/review.next ([0-9a-f-]+) --profile=demo /);
+    const command =
+      tags.length === 2
+        ? message.match(/MCP review.next with tag ([0-9a-f-]+) /)
+        : message.match(/review.next ([0-9a-f-]+) --profile=demo /);
     assert.ok(command);
     tags.push(command[1]);
     return {
@@ -444,7 +447,12 @@ test('Desktop keeps the same lease across calls and rejects foreign and retired 
       /review-closed/
     );
     assert.equal(attaches, 2);
-    assert.notEqual((await run('session.attach')).connectionId, first.connectionId);
+    const mcp = await owner.invoke({ action: 'session.attach', thread, mcp: true });
+    assert.notEqual(mcp.connectionId, first.connectionId);
+    assert.equal(
+      (await owner.invoke({ action: 'review.next', thread, mcp: true, tag: tags[2] })).connectionId,
+      mcp.connectionId
+    );
   } finally {
     owner.close();
   }

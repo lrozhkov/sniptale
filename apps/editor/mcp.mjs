@@ -10,7 +10,7 @@ import {
   CallToolRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 
-export async function connectMcp(tools, version, call, createProject) {
+export async function connectMcp(tools, version, call, createProject, desktop) {
   const enabled = process.env.SNIPTALE_CLAUDE_CHANNEL === '1';
   const server = new Server(
     { name: 'sniptale-editor', version },
@@ -71,8 +71,10 @@ export async function connectMcp(tools, version, call, createProject) {
         ['timeline.edit', 'edit.batch'].includes(params.name)
       )
         previewRequest({ ...params.arguments, type: params.name });
-      const value =
-        params.name === 'project.new'
+      const scoped = desktop?.(params);
+      const value = scoped
+        ? await scoped
+        : params.name === 'project.new'
           ? await createProject(params.arguments.version)
           : await client.invoke({ ...params.arguments, type: params.name });
       if (params.name === 'frames.render') {

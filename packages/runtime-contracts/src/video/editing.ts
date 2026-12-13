@@ -897,8 +897,58 @@ export const showSessionTool = tool(
 );
 export const editorTools = [...editingTools, ...diagnosticTools, showSessionTool] as const;
 
-export function editingToolSchemas(video = false, mcp = false) {
-  return (video ? [...editorTools, newProjectTool] : editorTools).map(
+/** Only a trusted Desktop MCP host can supply the thread identity for these tools. */
+export const desktopTools = [
+  tool(
+    'session.open',
+    'Get a single-use viewer URL for the active project. Open it directly in the embedded browser. Never share it.',
+    {},
+    z.strictObject({ url: z.string().url() })
+  ),
+  tool(
+    'session.attach',
+    'Connect the current Codex thread when the user requests it. Reuse an existing connection.',
+    {},
+    reviewStatus
+  ),
+  tool(
+    'session.resume',
+    'Resume saved tasks only after explicit user confirmation.',
+    {},
+    reviewStatus
+  ),
+  tool(
+    'session.detach',
+    'Disconnect the current thread at the user’s request.',
+    {},
+    z.strictObject({ version, detached: z.boolean() })
+  ),
+  tool(
+    'review.read',
+    'Read the current assignment for this thread without a new claim.',
+    {},
+    reviewStatus
+  ),
+  tool(
+    'review.next',
+    'Claim the next task for this thread. Copy the tag from a wake notification when present.',
+    { tag: z.uuid().optional() },
+    reviewStatus
+  ),
+] as const;
+
+export function editingToolSchemas(video = false, mcp = false, desktop = false) {
+  const catalog =
+    mcp && desktop
+      ? [
+          ...editorTools.filter(
+            ({ name }) =>
+              !['review.attach', 'review.detach', 'review.next', 'review.read'].includes(name)
+          ),
+          ...desktopTools,
+        ]
+      : editorTools;
+  return (video ? [...catalog, newProjectTool] : catalog).map(
     ({ name, description, input, output }) => ({
       name,
       description,
