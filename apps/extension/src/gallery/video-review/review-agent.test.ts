@@ -143,7 +143,15 @@ it('delivers saved work once across an offline wait, manual reconnect and renewe
     });
     agent.configure({ retry: 1 });
     expect(link('automatic')).toMatchObject({ retry: 1, signal: 2, wakeIdle: true });
+    const change = session.changeReview.bind(session);
+    let duringClaim = -1;
+    const spy = vi.spyOn(session, 'changeReview').mockImplementationOnce((...args) => {
+      duringClaim = link('automatic').signal;
+      return change(...args);
+    });
     const claim = await call(next);
+    spy.mockRestore();
+    expect(duringClaim).toBe(0);
     if (!('assignment' in claim) || !claim.assignment) throw new Error('claim required');
     expect(claim.assignment.text).toBe('Task');
     expect(link('denied').assignment).toBeNull();

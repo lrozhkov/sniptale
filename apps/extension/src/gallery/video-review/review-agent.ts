@@ -49,6 +49,7 @@ export function createReviewAgent(session: Session) {
   let attaching = false;
   let notice = 0;
   let notified = false;
+  const claiming = new Set<string>();
   let draining: { id: string; retry: number; until: number } | undefined;
   const retired = new Set<string>();
   type Intent = import('../../features/video/review/types').ReviewNoteContext | 'active';
@@ -101,6 +102,7 @@ export function createReviewAgent(session: Session) {
     renew();
     if (delivery !== connection.delivery) publish({ ...connection, delivery });
     const state = status(connectionId, version);
+    if (claiming.has(connectionId)) return { ...state, signal: 0 };
     // Between resolve and the next claim the current turn already owns the queue.
     if (
       draining?.id === connectionId &&
@@ -295,19 +297,28 @@ export function createReviewAgent(session: Session) {
     }
     if (request.waitMs) await wait(id, request.waitMs, version);
     const current = status(id, version);
-    notified = false;
     if (!current.signal) {
-      if (!current.assignment) draining = undefined;
+      if (!current.assignment && !claiming.has(id)) {
+        notified = false;
+        draining = undefined;
+      }
       return current;
     }
-    await session.changeReview((ledger) => {
-      const owner = authorized(id);
-      if (owner.paused || unavailable(owner)) throw new Error('review-required');
-      const first = reviewOrder(ledger)[0];
-      if (!first || first.sent !== current.signal) throw new Error('stale-review');
-      advanceReviewJob(ledger, first.id, first.revision, { kind: 'claim' });
-      return undefined;
-    });
+    if (claiming.has(id)) throw new Error('busy');
+    claiming.add(id);
+    try {
+      await session.changeReview((ledger) => {
+        const owner = authorized(id);
+        if (owner.paused || unavailable(owner)) throw new Error('review-required');
+        const first = reviewOrder(ledger)[0];
+        if (!first || first.sent !== current.signal) throw new Error('stale-review');
+        advanceReviewJob(ledger, first.id, first.revision, { kind: 'claim' });
+        return undefined;
+      });
+      if (active?.id === id) notified = false;
+    } finally {
+      claiming.delete(id);
+    }
     return status(id, version);
   }
   async function commit(

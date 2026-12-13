@@ -1,6 +1,8 @@
+import { validateProfile } from './profile.mjs';
 import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
-import { isAbsolute } from 'node:path';
+import { existsSync } from 'node:fs';
+import { delimiter, join, isAbsolute } from 'node:path';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { WebSocket } from 'ws';
@@ -124,13 +126,19 @@ function opencode(env) {
   };
 }
 
+function validThread(thread) {
+  return (
+    typeof thread === 'string' &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(thread)
+  );
+}
+
 // Codex owns the durable queue and starts the turn when its loaded thread becomes idle.
-function desktopQueue(env, execute = promisify(execFile)) {
+function desktopQueue(env, execute = promisify(execFile), message = prompt) {
   const thread = env.CODEX_THREAD_ID;
   const file = env.SNIPTALE_CODEX_BIN;
   if (
-    !thread ||
-    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(thread) ||
+    !validThread(thread) ||
     (env.SNIPTALE_CODEX_THREAD_ID && env.SNIPTALE_CODEX_THREAD_ID !== thread)
   )
     throw new Error('missing-thread');
@@ -176,7 +184,7 @@ function desktopQueue(env, execute = promisify(execFile)) {
     },
     async wake() {
       if (blocked) throw new Error('queue-denied');
-      const result = await queue(['--thread', thread, '--message', prompt]).catch((error) => {
+      const result = await queue(['--thread', thread, '--message', message]).catch((error) => {
         if (['EACCES', 'EPERM', 'ENOENT'].includes(error.code))
           throw new Error('queue-denied', { cause: error });
         if (
@@ -312,7 +320,7 @@ export function deliveryLoop(adapter, read, report = () => {}) {
 }
 
 /** The stdio owner lives as long as the receiving client, even between model turns. */
-export function bindReviewClient(call, env, channel, input) {
+export function bindReviewClient(call, env, channel, input, createAdapter = wakeAdapter) {
   let binding;
   let closed = false;
   function release() {
@@ -341,7 +349,7 @@ export function bindReviewClient(call, env, channel, input) {
     }
     if (request.type !== 'review.attach') return call(request);
     if (binding?.requestId === request.requestId) return call(request);
-    let adapter = wakeAdapter(request.client, env, channel);
+    let adapter = createAdapter(request.client, env, channel);
     let status;
     try {
       if (adapter && (await adapter.attach()) === 'wait') {
@@ -375,4 +383,106 @@ export function bindReviewClient(call, env, channel, input) {
     return read(adapter ? 'automatic' : 'wait');
   }
   return { invoke, close };
+}
+
+// Resolve only from server configuration and installed applications. Never run a client-supplied path.
+function installedQueue(thread, message) {
+  const windows = process.platform === 'win32';
+  const binary =
+    process.env.SNIPTALE_CODEX_BIN ??
+    (process.env.PATH ?? '')
+      .split(delimiter)
+      .filter((dir) =>
+        windows
+          ? /^[a-z]:\\Program Files\\WindowsApps\\OpenAI\.Codex_[^\\]+\\app\\resources$/i.test(dir)
+          : [
+              '/usr/local/bin',
+              '/usr/bin',
+              '/opt/homebrew/bin',
+              join(homedir(), '.local/bin'),
+            ].includes(dir)
+      )
+      .map((dir) => join(dir, windows ? 'codex.exe' : 'codex'))
+      .find((file) => existsSync(file));
+  return desktopQueue({ CODEX_THREAD_ID: thread, SNIPTALE_CODEX_BIN: binary }, undefined, message);
+}
+
+/** One in-memory Desktop binding per service. Only an explicit attach can create a lease. */
+export function desktopSession(call, profile = 'default', adapter = installedQueue) {
+  validateProfile(profile);
+  let binding;
+  let closed = false;
+  let busy = false;
+  function release() {
+    binding?.client.close();
+    binding = undefined;
+  }
+  async function attach(thread) {
+    const { active, version } = await call({ type: 'project.list' });
+    if (!active || closed) throw Error('closed');
+    const tag = randomUUID();
+    const message =
+      'Sniptale has work. Run sniptale-editor review.next ' +
+      tag +
+      (profile === 'default' ? '' : ' --profile=' + profile) +
+      ' in this thread. Use the same command after each task until empty. If closed, stop without attaching.';
+    const client = bindReviewClient(call, {}, undefined, undefined, () => adapter(thread, message));
+    const request = { type: 'review.attach', client: 'codex', version, requestId: randomUUID() };
+    try {
+      const status = await client.invoke(request);
+      if (closed) throw Error('closed');
+      binding = { client, request, thread, tag, id: status.connectionId };
+      return status;
+    } catch (error) {
+      client.close();
+      throw error;
+    }
+  }
+  async function run(action, thread) {
+    if (action === 'session.attach') {
+      if (binding) {
+        try {
+          const status = await call({ type: 'review.read', connectionId: binding.id });
+          if (binding.thread !== thread) throw Error('review-in-use:codex');
+          return status;
+        } catch (error) {
+          if (error.message !== 'review-closed') throw error;
+          release();
+        }
+      }
+      return attach(thread);
+    }
+    if (thread !== binding?.thread) throw Error('review-closed');
+    const { client, id, request } = binding;
+    if (action === 'session.resume') {
+      const current = await call({ type: 'review.read', connectionId: id });
+      return client.invoke({ ...request, version: current.version, resume: true });
+    }
+    if (action === 'session.detach') {
+      const result = await client.invoke({ type: 'review.detach', connectionId: id });
+      release();
+      return result;
+    }
+    if (action !== 'review.next' && action !== 'review.read') throw Error('invalid-request');
+    return client.invoke({ type: action, connectionId: id });
+  }
+  return {
+    async invoke(input) {
+      if (closed) throw Error('closed');
+      if (!validThread(input?.thread)) throw Error('missing-thread');
+      if (input.tag !== undefined && (input.action !== 'review.next' || input.tag !== binding?.tag))
+        throw Error('review-closed');
+      if (busy) throw Error('busy');
+      busy = true;
+      try {
+        return await run(input.action, input.thread);
+      } finally {
+        busy = false;
+      }
+    },
+    close() {
+      closed = true;
+      release();
+    },
+  };
 }

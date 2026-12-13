@@ -206,6 +206,7 @@ export function viewerAccess(directory, opener = openLink) {
   }
   return {
     key,
+    ticket: () => issue(() => {}),
     present: (url) => launch(directory, url, issue, opener),
     redeem(ticket) {
       const entry = tickets.get(ticket);

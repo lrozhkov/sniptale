@@ -371,3 +371,81 @@ test('Desktop keeps polling available on permission denial', async () => {
   });
   await assert.rejects(lost.wake(), /timeout/);
 });
+
+test('Desktop keeps the same lease across calls and rejects foreign and retired threads', async () => {
+  const { desktopSession } = await import('./wake.mjs');
+  const thread = crypto.randomUUID();
+  const foreign = crypto.randomUUID();
+  let active;
+  let attaches = 0;
+  let stopped = 0;
+  const call = Object.assign(
+    async (request) => {
+      if (request.type === 'project.list') return { version: 'v', active: 'p' };
+      if (request.type === 'review.attach') {
+        if (active && active.requestId !== request.requestId) throw Error('review-in-use:codex');
+        if (!active) {
+          attaches++;
+          active = {
+            requestId: request.requestId,
+            connectionId: crypto.randomUUID(),
+            paused: true,
+          };
+        }
+        if (request.resume) active.paused = false;
+        return active;
+      }
+      if (!active || request.connectionId !== active.connectionId) throw Error('review-closed');
+      if (request.type === 'review.detach') active = undefined;
+      return active;
+    },
+    { heartbeat: async () => ({ ...active, signal: 0, retry: 0 }) }
+  );
+  const tags = [];
+  assert.throws(() => desktopSession(call, 'demo --bad'), /invalid-profile/);
+  const owner = desktopSession(call, 'demo', (_, message) => {
+    const command = message.match(/review.next ([0-9a-f-]+) --profile=demo /);
+    assert.ok(command);
+    tags.push(command[1]);
+    return {
+      attach: async () => 'idle',
+      detach: () => stopped++,
+    };
+  });
+  const run = (action, id = thread) => owner.invoke({ action, thread: id });
+  try {
+    await assert.rejects(run('session.attach', 'bad'), /missing-thread/);
+    const first = await run('session.attach');
+    assert.equal(first.paused, true);
+    assert.equal((await run('session.attach')).connectionId, first.connectionId);
+    await assert.rejects(run('review.next', foreign), /review-closed/);
+    await assert.rejects(run('session.attach', foreign), /review-in-use/);
+    assert.equal((await run('session.resume')).paused, false);
+    assert.equal((await run('review.next')).connectionId, first.connectionId);
+    assert.equal(attaches, 1);
+    await run('session.detach');
+    await assert.rejects(run('review.next'), /review-closed/);
+    await assert.rejects(run('session.resume'), /review-closed/);
+    assert.equal(attaches, 1);
+    assert.equal(stopped, 1);
+    await run('session.attach');
+    await assert.rejects(
+      owner.invoke({ action: 'review.next', thread, tag: tags[0] }),
+      /review-closed/
+    );
+    assert.equal(
+      (await owner.invoke({ action: 'review.next', thread, tag: tags[1] })).connectionId,
+      active.connectionId
+    );
+    active = undefined;
+    await assert.rejects(run('review.next'), /review-closed/);
+    await assert.rejects(
+      owner.invoke({ action: 'review.next', thread, tag: tags[0] }),
+      /review-closed/
+    );
+    assert.equal(attaches, 2);
+    assert.notEqual((await run('session.attach')).connectionId, first.connectionId);
+  } finally {
+    owner.close();
+  }
+});

@@ -1,3 +1,4 @@
+import { desktopSession } from './wake.mjs';
 import { editorSignal, showSessionTool } from '@sniptale/runtime-contracts/video/editing';
 import { createRequire } from 'node:module';
 import { createHash, randomUUID } from 'node:crypto';
@@ -172,7 +173,8 @@ export async function listen(
   journal,
   importVideo,
   images,
-  clips
+  clips,
+  { ticket, profile } = {}
 ) {
   // Plain readers may join a replay, but must settle before a temporary basename is published.
   const readers = new Map();
@@ -229,6 +231,18 @@ export async function listen(
   journal?.bind(diagnostics);
   const observe = (command, via) =>
     journal ? journal.observe(command, via, () => dispatch(command)) : dispatch(command);
+  const desktop = desktopSession(
+    Object.assign((request) => ordinary(request, 'cli'), {
+      heartbeat: (connectionId, delivery) =>
+        observe(
+          { [privateCommand]: { type: 'review.heartbeat', input: { connectionId, delivery } } },
+          'heartbeat'
+        ),
+      signal: async (code) =>
+        journal?.record('delivery', code, code === 'accepted' ? 'info' : 'warn'),
+    }),
+    profile
+  );
   const instance = randomUUID();
   const windows = process.platform === 'win32';
   const server = createServer(async (req, res) => {
@@ -237,6 +251,10 @@ export async function listen(
       if (!windows && req.method === 'GET' && req.url === '/session')
         return res.end(JSON.stringify({ value: instance }));
       if (req.headers['x-sniptale-instance'] !== instance) throw new Error('closed');
+      if (req.method === 'POST' && ticket && req.url === '/ticket')
+        return res.end(JSON.stringify({ value: await ticket() }));
+      if (req.method === 'POST' && req.url === '/desktop')
+        return res.end(JSON.stringify({ value: await desktop.invoke(await body(req, 256)) }));
       if (req.method === 'POST' && link && req.url === '/url')
         return res.end(JSON.stringify({ value: await link() }));
       if (req.method === 'POST' && present && (req.url === '/show' || req.url === '/settings')) {
@@ -323,6 +341,7 @@ export async function listen(
   }
   return async () => {
     try {
+      desktop.close();
       await close();
       if (windows) await rm(socketPath, { force: true });
     } finally {
@@ -373,6 +392,9 @@ export async function connect(socketPath, { audio = [], media = [] } = {}) {
   call.media = (input) => post('/media', input);
   call.importVideo = (input) => post('/import', input);
   call.ai = (input) => post('/ai', input);
+  call.desktop = (action, tag) =>
+    post('/desktop', { action, tag, thread: process.env.CODEX_THREAD_ID });
+  call.ticket = () => post('/ticket');
   call.url = () => post('/url');
   call.show = (settings) => post(settings ? '/settings' : '/show');
   return call;

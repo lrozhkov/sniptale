@@ -161,10 +161,19 @@ test('keeps window commands separate from project requests', async () => {
   const stop = await listen(
     socket,
     () => 'project',
-    (settings) => shown.push(settings)
+    (settings) => shown.push(settings),
+    () => 'reusable',
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { ticket: () => 'one-time' }
   );
   try {
     const client = await connect(socket);
+    assert.equal(await client.ticket(), 'one-time');
+    assert.equal(await client.url(), 'reusable');
+    assert.equal(await client.mcp({ type: 'session.open' }), 'project');
     await client.show(false);
     await client.show(true);
     await assert.rejects(client.mcp({ type: 'session.show', url: 'forbidden' }), /invalid-request/);
@@ -847,6 +856,10 @@ test('viewer redirects never store the session key and expire on use or shutdown
   const directory = await mkdtemp(join(tmpdir(), 'viewer-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const access = viewerAccess(directory, (url) => new URL(url));
+  const onceOnly = access.ticket();
+  assert.notEqual(onceOnly, access.key);
+  assert.equal(access.redeem(onceOnly), true);
+  assert.equal(access.redeem(onceOnly), false);
   const launch = () => access.present('http://127.0.0.1:41419/?managed');
   try {
     const file = launch();

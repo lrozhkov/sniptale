@@ -206,6 +206,7 @@ export async function serveSession(options) {
       onEngineClose(callback) {
         engineClosed = callback;
       },
+      ticket: async () => (await screen.url()) + '#' + access.ticket(),
       link: async () => (await screen.url()) + '#' + access.key,
       async present(settings) {
         await access.present((await screen.url()) + (settings ? '&settings' : ''));

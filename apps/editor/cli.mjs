@@ -124,7 +124,8 @@ async function serve(options, socket, values) {
       journal,
       host.importVideo,
       options.images,
-      host.clips
+      host.clips,
+      { ticket: host.ticket, profile: values.profile }
     );
     await binding.remember();
     ready({
@@ -185,7 +186,8 @@ async function serveManaged(options, socket) {
       return editor.importVideo(input);
     },
     options.images,
-    options.audio
+    options.audio,
+    { profile: options.profile }
   );
   try {
     await mount(options);
@@ -271,6 +273,9 @@ async function main() {
         'sniptale-editor serve --restore BACKUP.zip [--restore OTHER.zip] [--project ID]\n' +
         'sniptale-editor serve --headless    Keep the project active without a browser tab.\n' +
         'sniptale-editor serve --browser-storage    Access legacy browser projects for migration.\n' +
+        'sniptale-editor session.open    Get a single-use viewer URL for the active session (60 seconds).\n' +
+        'sniptale-editor session.attach | session.resume | session.detach    Current Codex Desktop thread.\n' +
+        'sniptale-editor review.next | review.read    Use the current thread connection.\n' +
         'sniptale-editor url    Print a private pairing link. Do not share it.\n' +
         'sniptale-editor show | settings | new VIDEO | import VIDEO ' +
         '| mcp [--video FILE] | tools [index | NAME [ACTION]] [--compact]\n' +
@@ -384,6 +389,21 @@ async function main() {
     const client = await connect(socket);
     return console.log(JSON.stringify(await client.ai(input)));
   }
+  if (
+    [
+      'session.open',
+      'session.attach',
+      'session.resume',
+      'session.detach',
+      'review.next',
+      'review.read',
+    ].includes(action)
+  ) {
+    if (arg !== undefined && action !== 'review.next') throw Error('invalid-input');
+    const client = await connect(socket);
+    if (action === 'session.open') return console.log(await client.ticket());
+    return console.log(JSON.stringify(await client.desktop(action, arg)));
+  }
   if (action === 'url') return console.log(await (await connect(socket)).url());
   if (action === 'show' || action === 'settings') {
     const client = await connect(socket);
@@ -476,7 +496,7 @@ async function main() {
     throw new Error(
       'managed-browser: omit --port, --no-open and --restore. Use --profile NAME and an optional file.'
     );
-  return serveManaged({ ...options, headless: false }, socket);
+  return serveManaged({ ...options, profile: values.profile, headless: false }, socket);
 }
 main().catch((error) => {
   const message =
