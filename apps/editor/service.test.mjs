@@ -1,4 +1,5 @@
 import { createDiagnostics } from './diagnostics.mjs';
+import { Socket } from 'node:net';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -124,6 +125,32 @@ test('requires a fresh inspection before resuming an ambiguous voice commit', as
   assert.equal(await dispatch(attach), 'recovered');
   assert.equal(await dispatch(attach), 'recovered');
   assert.equal(calls, 2);
+});
+
+test('distinguishes OS refusal from a closed session without exposing the endpoint', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'editor-'));
+  const socket = join(dir, 'api.sock');
+  const stop = await listen(socket, () => 'unused');
+  try {
+    const client = await connect(socket);
+    for (const code of ['EPERM', 'EACCES']) {
+      const mock = t.mock.method(Socket.prototype, 'connect', function () {
+        process.nextTick(() =>
+          this.destroy(Object.assign(new Error('private endpoint'), { code }))
+        );
+        return this;
+      });
+      try {
+        await assert.rejects(client(request), { message: 'editor-access-denied' });
+        assert.equal(mock.mock.callCount(), 1);
+      } finally {
+        mock.mock.restore();
+      }
+    }
+  } finally {
+    await stop();
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test('keeps window commands separate from project requests', async () => {

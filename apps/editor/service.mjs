@@ -275,6 +275,8 @@ export async function connect(socketPath) {
       { method: 'POST', path, headers: { 'x-sniptale-instance': instance } },
       command
     ).catch((error) => {
+      if (error.code === 'EPERM' || error.code === 'EACCES')
+        throw new Error('editor-access-denied', { cause: error });
       if (error.code) throw new Error('closed', { cause: error });
       throw error;
     });
