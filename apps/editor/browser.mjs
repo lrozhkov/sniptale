@@ -129,7 +129,7 @@ async function assets(context, output, page, audio, images) {
 }
 
 // Chromium keeps a file-backed Blob so Gallery can check size before reading media or ZIP data.
-async function openFile(page, path) {
+async function openFile(page, path, input) {
   if (!(await stat(path)).isFile()) throw new Error('invalid-input');
   const picker = await page.evaluateHandle(() => {
     const element = globalThis.document.createElement('input');
@@ -139,12 +139,18 @@ async function openFile(page, path) {
   });
   try {
     await picker.setInputFiles(path);
-    return await picker.evaluate((element) => {
+    return await picker.evaluate((element, request) => {
       const file = element.files[0];
       element.remove();
       if (!file) throw new Error('input-unavailable');
+      if (request)
+        return globalThis.sniptaleLibraryCommand.importVideo(
+          file,
+          request.version,
+          request.replace
+        );
       return globalThis.sniptaleOpenReview({ file });
-    });
+    }, input);
   } finally {
     await picker.dispose();
   }
@@ -220,7 +226,21 @@ async function mount(context, { input, projectId, directory, audio, images, head
     await waitForProject(execute, id);
   }
   if (target) await ready(target);
-  return { active, execute, page, present, projectId: target };
+  async function importVideo(input) {
+    if (
+      typeof input?.path !== 'string' ||
+      !/\.(webm|mp4|mov|zip)$/i.test(input.path) ||
+      typeof input.version !== 'string'
+    )
+      throw new Error('invalid-input');
+    const active = await openFile(page, input.path, {
+      version: input.version,
+      replace: input.replace === true,
+    });
+    await ready(active);
+    return { active };
+  }
+  return { active, execute, page, present, projectId: target, importVideo };
 }
 
 export async function launchEditorBrowser(options) {

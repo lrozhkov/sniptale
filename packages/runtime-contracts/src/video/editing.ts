@@ -144,6 +144,37 @@ const change = z.strictObject({
   value: z.json().optional(),
 });
 const trackChanges = z.array(change).min(1).max(256);
+const insertions = [
+  z.strictObject({
+    kind: z.literal('transition'),
+    ...bounds,
+    split: z.number().optional(),
+    effect: trackValues,
+    freezeStart: z.strictObject({ freezeId: id, offset: z.number().nonnegative() }).optional(),
+    displaySourceStart: z.number().optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('cut'),
+    ...bounds,
+    transition: trackValues.optional(),
+    dissolve: z
+      .strictObject({ before: z.number().positive(), after: z.number().positive() })
+      .optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('speed'),
+    ...bounds,
+    rate: z.number().positive(),
+    audio: z.enum(['speed', 'mute']),
+  }),
+  z.strictObject({
+    kind: z.literal('freeze'),
+    shiftAudio: z.boolean().optional(),
+    shiftCamera: z.boolean().optional(),
+    at: z.number().nonnegative(),
+    duration: z.number().positive().max(600),
+  }),
+] as const;
 const operation = z.discriminatedUnion('type', [
   z
     .strictObject({ type: z.literal('track.patch'), changes: trackChanges })
@@ -202,7 +233,47 @@ const voiceClip = z.strictObject({
   textId: z.string().optional(),
   muteSource: z.boolean(),
 });
+const scene = z.strictObject({
+  source: z.array(z.strictObject(bounds)).max(32),
+  seconds: z.number().positive(),
+});
+const rhythm = z.strictObject({
+  budget: z
+    .strictObject({
+      deficitSeconds: z.number(),
+      scenes: z.array(
+        z.strictObject({
+          sourceSeconds: z.number(),
+          seconds: z.number(),
+          deficitSeconds: z.number(),
+        })
+      ),
+    })
+    .optional(),
+  resultDuration: z.number(),
+  holdSeconds: z.number(),
+  nonHoldSeconds: z.number(),
+  zoomSeconds: z.number(),
+  emphasisSeconds: z.number(),
+  titleSeconds: z.number(),
+  narrationSeconds: z.number(),
+  holds: z.array(z.strictObject({ ...bounds, sourceTime: z.number() })),
+  focus: z.array(
+    z.strictObject({
+      ...bounds,
+      id,
+      family: z.string(),
+      from: z.object(transform),
+      to: z.object(transform),
+    })
+  ),
+  warnings: z.array(z.string()),
+});
 const project = receipt.extend({
+  rhythm: rhythm.optional(),
+  width: z.number(),
+  height: z.number(),
+  sourceAudio: z.enum(['indexing', 'silent', 'present']).optional(),
   projectId: z.string(),
   pending: z.number(),
   error: z.string().nullable(),
@@ -260,6 +331,12 @@ const job = z.strictObject({
   jobId: z.uuid(),
   progress: z.number(),
   state: z.enum(['running', 'ready', 'failed', 'cancelled']),
+  verification: z
+    .union([
+      z.literal('unavailable'),
+      z.strictObject({ duration: z.number(), audio: z.boolean(), samples: z.array(z.number()) }),
+    ])
+    .optional(),
   file: z.string().optional(),
   error: z.string().optional(),
 });
@@ -310,6 +387,29 @@ const voiceSelection = z.strictObject({
   approvedModelCode: z.string().min(1),
   approvedDestination: z.string().regex(/^sha256:[0-9a-f]{64}$/),
 });
+const speechProfile = z
+  .strictObject({
+    selection: voiceSelection,
+    voiceId: z.string(),
+    responseFormat: z.string(),
+  })
+  .nullable();
+/** Local host capability. The transport binds the granted file outside the request. */
+export const newProjectTool = tool(
+  'project.new',
+  'Import the video granted at MCP startup into a fresh Gallery project. ' +
+    'Use the current version from project.list. Save manual edits first.',
+  { version: navigation.version },
+  z.strictObject({
+    projectId: id,
+    version,
+    duration: z.number(),
+    width: z.number(),
+    height: z.number(),
+    sourceAudio: project.shape.sourceAudio,
+    profile: speechProfile,
+  })
+);
 export const editingTools = [
   tool(
     'voice.profile',
@@ -317,13 +417,7 @@ export const editingTools = [
     {},
     z.strictObject({
       version,
-      profile: z
-        .strictObject({
-          selection: voiceSelection,
-          voiceId: z.string(),
-          responseFormat: z.string(),
-        })
-        .nullable(),
+      profile: speechProfile,
     })
   ),
   tool(
@@ -416,7 +510,24 @@ export const editingTools = [
   tool(
     'project.inspect',
     'Read the project, history and version. Use resultSlices for playback. Other times are stored values.',
-    {},
+    {
+      scenes: z
+        .array(scene)
+        .min(1)
+        .max(512)
+        .optional()
+        .describe(
+          'Before narration, compare required seconds with the union of source intervals ' +
+            'at 1x for each scene. Use an empty source list for a still. Includes rhythm.'
+        ),
+      media: z.boolean().optional(),
+      rhythm: z
+        .boolean()
+        .optional()
+        .describe(
+          'Report authored intervals and pacing warnings, including overlaps. Actual motion requires inspecting frames.'
+        ),
+    },
     project
   ),
   tool(
@@ -428,6 +539,14 @@ export const editingTools = [
         .discriminatedUnion('kind', [
           z.strictObject({ kind: z.literal('transitions'), name: id.optional() }),
           z.strictObject({ kind: z.literal('animations') }),
+          z
+            .strictObject({
+              kind: z.literal('objects'),
+              id: z.string().min(1).max(8192).optional(),
+            })
+            .describe(
+              'List stable object addresses. Pass one address for values, supported actions and property constraints.'
+            ),
           z.strictObject({ kind: z.literal('animation'), packId: id, documentId: id }),
         ])
         .optional(),
@@ -469,7 +588,8 @@ export const editingTools = [
     'voice.generate',
     'Generate and attach one saved narration cue using its configured Gallery speech model. ' +
       'Requires explicit permission for paid text transfer to the named provider and model. ' +
-      'Never retry with a new UUID after an uncertain result.',
+      'For retry-attachment, repeat the identical request while the take ' +
+      'is available. Never retry with a new UUID after an uncertain result.',
     {
       ...write,
       textId: id,
@@ -479,7 +599,7 @@ export const editingTools = [
       muteSource: z.boolean().optional(),
       volume: z.number().min(0).max(2).optional(),
     },
-    receipt.extend({ ids: z.array(id) })
+    receipt.extend({ ids: z.array(id), warning: z.literal('source-silent').optional() })
   ),
   tool(
     'media.import',
@@ -520,7 +640,7 @@ export const editingTools = [
         .min(1)
         .max(128),
     },
-    receipt.extend({ ids: z.array(id) })
+    receipt.extend({ ids: z.array(id), warning: z.literal('source-silent').optional() })
   ),
   tool(
     'timeline.edit',
@@ -539,17 +659,18 @@ export const editingTools = [
           presetId: id.optional(),
           attachment: z.enum(['content', 'viewport']).optional(),
         }),
-        z.strictObject({
-          kind: z.literal('transition'),
-          ...bounds,
-          split: z.number().optional(),
-          effect: trackValues,
-          freezeStart: z
-            .strictObject({ freezeId: id, offset: z.number().nonnegative() })
-            .optional(),
-          displaySourceStart: z.number().optional(),
-        }),
         z.strictObject({ kind: z.literal('update'), id, changes: trackChanges }),
+        z
+          .strictObject({
+            kind: z.literal('object'),
+            id: z.string().min(1).max(8192),
+            action: z.enum(['update', 'duplicate', 'delete']),
+            changes: trackChanges.optional(),
+          })
+          .describe(
+            'Use an ID from tracks.read catalog objects. Changes use paths ' +
+              'relative to that object. Set new timing on duplicate when required.'
+          ),
         z.strictObject({ kind: z.literal('delete'), id }),
         z.strictObject({
           kind: z.literal('overlay'),
@@ -558,42 +679,26 @@ export const editingTools = [
           value: trackValues.nullable(),
         }),
 
-        z.strictObject({
-          kind: z.literal('cut'),
-          ...bounds,
-          transition: trackValues.optional(),
-          dissolve: z
-            .strictObject({ before: z.number().positive(), after: z.number().positive() })
-            .optional(),
-        }),
-        z.strictObject({
-          kind: z.literal('speed'),
-          ...bounds,
-          rate: z.number().positive(),
-          audio: z.enum(['speed', 'mute']),
-        }),
-        z.strictObject({
-          kind: z.literal('freeze'),
-          shiftAudio: z.boolean().optional(),
-          shiftCamera: z.boolean().optional(),
-          at: z.number().nonnegative(),
-          duration: z.number().positive().max(600),
-        }),
+        ...insertions,
       ]),
     },
-    receipt.extend({ id })
+    receipt.extend({ id: z.string().min(1).max(8192) })
   ),
   tool(
     'frames.render',
-    'Render up to eight result times in seconds. Use sheet for one labeled contact sheet in time order.',
+    'Render up to eight times in seconds. Default result includes edits. Source decodes ' +
+      'the original, including removed intervals. Use sheet for labeled frames.',
     {
       version,
+      timeDomain: z.enum(['source', 'result']).optional(),
       sheet: z.boolean().optional(),
       times: z.array(z.number().nonnegative()).min(1).max(8),
     },
     z.strictObject({
       version,
       fps: z.number(),
+      sourceId: id.optional(),
+      timeDomain: z.enum(['source', 'result']).optional(),
       frames: z.array(
         z.strictObject({
           time: z.number(),
@@ -601,6 +706,9 @@ export const editingTools = [
           height: z.number(),
           png: z.string(),
           times: z.array(z.number()).optional(),
+          mapping: z
+            .array(z.strictObject({ requested: z.number(), sourceTime: z.number(), resultSlices }))
+            .optional(),
         })
       ),
     })
@@ -608,7 +716,17 @@ export const editingTools = [
   tool(
     'export.start',
     'Export saved video or a portable archive to the profile directory. Poll export.status for completion.',
-    { ...write, format: z.enum(['video', 'archive']) },
+    {
+      ...write,
+      format: z.enum(['video', 'archive']),
+      verify: z
+        .boolean()
+        .optional()
+        .describe(
+          'Video only. Probe the encoded duration in seconds, audio track presence ' +
+            'and three decoded frame timestamps. An unavailable probe preserves the output.'
+        ),
+    },
     job
   ),
   tool('export.status', 'Read export state and confirmed filename.', { jobId: z.uuid() }, job),
@@ -620,10 +738,23 @@ export const editingTools = [
     {
       ...write,
       dryRun: z.boolean().optional(),
+      timeline: z
+        .array(z.discriminatedUnion('kind', insertions))
+        .min(1)
+        .max(512)
+        .optional()
+        .describe(
+          'Insert source cuts, speeds, holds and transitions first. Result times ' +
+            'in operations refer to the new timeline. One undo for the complete batch.'
+        ),
       operations: z.array(operation).min(1).max(512),
     },
     receipt.extend({
       applied: z.boolean(),
+      rhythm: rhythm.optional(),
+      timeline: z
+        .array(z.strictObject({ id, start: z.number(), end: z.number(), kind: z.string() }))
+        .optional(),
       results: z.array(
         z.strictObject({
           id: id.optional(),
@@ -644,6 +775,8 @@ export function parseEditingRequest(raw: unknown): EditingRequest {
     const parsed = definition?.request.safeParse(raw);
     if (parsed?.success) return parsed.data;
     const path = parsed?.error.issues[0]?.path;
+    if (path?.[0] === 'timeline' && typeof path[1] === 'number')
+      throw new Error('timeline:' + path[1] + ':invalid-request');
     if (path?.[0] === 'operations' && typeof path[1] === 'number' && path[2] === 'fontSize')
       throw new Error('operation:' + path[1] + ':font-size-fraction');
     if (path?.[0] === 'operations' && typeof path[1] === 'number')
@@ -718,11 +851,13 @@ export const diagnosticTools = [
 ] as const;
 export const editorTools = [...editingTools, ...diagnosticTools] as const;
 
-export function editingToolSchemas() {
-  return editorTools.map(({ name, description, input, output }) => ({
-    name,
-    description,
-    inputSchema: z.toJSONSchema(input, { io: 'input' }),
-    outputSchema: z.toJSONSchema(output),
-  }));
+export function editingToolSchemas(video = false) {
+  return (video ? [...editorTools, newProjectTool] : editorTools).map(
+    ({ name, description, input, output }) => ({
+      name,
+      description,
+      inputSchema: z.toJSONSchema(input, { io: 'input' }),
+      outputSchema: z.toJSONSchema(output),
+    })
+  );
 }

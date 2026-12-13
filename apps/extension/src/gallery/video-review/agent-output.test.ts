@@ -5,10 +5,16 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { createAgentOutput, type OutputContext } from './agent-output';
 
 const io = vi.hoisted(() => ({
+  decode: vi.fn(),
+  probe: vi.fn(),
   render: vi.fn(),
   encode: vi.fn(),
   backup: vi.fn(),
   profile: vi.fn(),
+}));
+vi.mock('../../workflows/video-review/freeze-frame', () => ({
+  readReviewFreezeFrame: io.decode,
+  probeReviewVideo: io.probe,
 }));
 vi.mock('../../workflows/video-review/render-settings', () => ({
   resolveReviewOutputProfile: io.profile,
@@ -89,10 +95,15 @@ it('confirms video only after all chunks and releases the staged file on cancell
     return file;
   });
   expect(() => output.status('wrong', false)).toThrow('unknown-job');
-  output.start('version', 'one', 'video');
+  io.probe.mockRejectedValueOnce(new Error('unsupported'));
+  output.start('version', 'one', 'video', true);
   await vi.waitFor(() => expect(output.busy()).toBe(false));
   expect(requests).toEqual(['/output/one/write', '/output/one/write', '/output/one/webm']);
-  expect(output.status('one', false)).toMatchObject({ state: 'ready', file: 'ready.webm' });
+  expect(output.status('one', false)).toMatchObject({
+    state: 'ready',
+    file: 'ready.webm',
+    verification: 'unavailable',
+  });
   const gate = Promise.withResolvers<typeof file>();
   io.encode.mockReturnValueOnce(gate.promise);
   output.start('version', 'two', 'video');
@@ -142,7 +153,8 @@ vi.mock('../../workflows/video-review/text-voice', () => ({
 vi.mock('../../workflows/video-review/text-voice-local', () => ({
   prepareReviewLocalTextVoice: async () => ({ clipId: 'voice', url: 'blob:voice' }),
 }));
-vi.mock('../../workflows/video-review/text-take-batch', () => ({
+vi.mock('../../workflows/video-review/text-take-batch', async (original) => ({
+  ...(await original<typeof import('../../workflows/video-review/text-take-batch')>()),
   applyReviewTextTakeBatch: async () => undefined,
 }));
 
@@ -244,4 +256,68 @@ it('checks each review command response against its published schema', async () 
     agent.close();
     await session.dispose();
   }
+});
+
+it('maps source samples through cuts and speed boundaries, including the last variable duration frame', async () => {
+  const source = { duration: 10, width: 640, height: 360 };
+  const state = {
+    snapshot: { workspace: { source, sourceAssetId: 'original' } },
+    document: {
+      edits: [
+        { kind: 'cut', id: 'cut', start: 2, end: 4, requestedStart: 2, requestedEnd: 4 },
+        {
+          kind: 'speed',
+          id: 'fast',
+          start: 4,
+          end: 8,
+          requestedStart: 4,
+          requestedEnd: 8,
+          rate: 2,
+          audio: 'speed',
+        },
+      ],
+    },
+  };
+  const index = { frameRate: 30 };
+  const context = {
+    resource: { session: { getSnapshot: () => state } },
+    exporter: { index },
+  } as unknown as OutputContext;
+  const output = createAgentOutput(() => context);
+  const ctx = { fillText: vi.fn(), fillRect: vi.fn() };
+  const draw = vi.fn();
+  vi.stubGlobal('document', {
+    createElement: () => ({ getContext: () => ctx, toDataURL: () => 'data:image/png;base64,abc' }),
+  });
+  io.decode.mockImplementation(
+    (_file, time: number, _duration, _signal, paint: (frame: { draw: typeof draw }) => void) => {
+      paint({ draw });
+      return time === 10
+        ? { frameTime: 9.75, frameDuration: 0.25 }
+        : { frameTime: time, frameDuration: 0.5 };
+    }
+  );
+  expect(await output.frames([10, 4, 3, 3], true, 'source')).toMatchObject({
+    sourceId: 'original',
+    timeDomain: 'source',
+    frames: [
+      {
+        times: [3, 4, 9.75],
+        mapping: [
+          { resultSlices: [] },
+          { resultSlices: [{ start: 2, end: 2.25 }] },
+          { resultSlices: [{ start: 5.75, end: 6 }] },
+        ],
+      },
+    ],
+  });
+  expect(draw).toHaveBeenCalledTimes(3);
+  expect((await output.frames([10, 4], false, 'source')).frames.map((frame) => frame.time)).toEqual(
+    [9.75, 4]
+  );
+  await expect(output.frames([11], false, 'source')).rejects.toThrow('invalid-range');
+  source.width = 4096;
+  source.height = 2160;
+  await expect(output.frames([1, 2], false, 'source')).rejects.toThrow('frame-budget');
+  expect(output.busy()).toBe(false);
 });

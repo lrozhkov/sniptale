@@ -1,3 +1,4 @@
+import '../infrastructure/indexed-db/fake-indexed-db.test-support';
 import { readFileSync } from 'node:fs';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { beforeEach, expect, it, vi } from 'vitest';

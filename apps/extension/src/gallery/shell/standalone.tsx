@@ -94,22 +94,19 @@ export function StandaloneReview() {
     };
     window.addEventListener('sniptale-session-change', nextSession);
     let importing = false;
-    const importVideo = async (file: File, version: string) => {
+    const importVideo = async (file: File, version: string, replace = false) => {
+      const editor = (replace ? Reflect.get(window, 'sniptaleGalleryCommand') : undefined) as
+        | { depart(version: string): void }
+        | undefined;
       const check = () => {
         if (
-          !inLibrary.current ||
-          idleVersion !== version ||
-          Reflect.get(window, 'sniptaleGalleryCommand') ||
+          (!editor && (!inLibrary.current || idleVersion !== version)) ||
+          editor !== Reflect.get(window, 'sniptaleGalleryCommand') ||
           Reflect.get(window, 'sniptaleLibraryCommand') !== library
         )
           throw new Error('stale');
-        if (
-          document.querySelector(
-            'dialog[open],[role="dialog"][aria-modal="true"],header[aria-busy="true"]'
-          ) ||
-          !canNavigateStandalone()
-        )
-          throw new Error('busy');
+        assertNavigation(Boolean(editor), true);
+        editor?.depart(version);
       };
       if (importing) throw new Error('busy');
       check();
@@ -118,14 +115,17 @@ export function StandaloneReview() {
         const next = await resolveTarget({ file });
         check();
         nextSession();
-        flushSync(() => setTarget(next));
+        flushSync(() => {
+          setGeneration((id) => id + 1);
+          setTarget(next);
+        });
         return next.aggregateId;
       } finally {
         importing = false;
       }
     };
-    function assertNavigation(editor: boolean) {
-      if (importing) throw new Error('busy');
+    function assertNavigation(editor: boolean, ownImport = false) {
+      if (importing && !ownImport) throw new Error('busy');
       const dialogs = document.querySelectorAll('dialog[open],[role="dialog"][aria-modal="true"]');
       if (
         [...dialogs].some(

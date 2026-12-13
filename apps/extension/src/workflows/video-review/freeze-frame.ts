@@ -5,7 +5,8 @@ export async function readReviewFreezeFrame(
   file: Blob,
   time: number,
   duration: number,
-  signal: AbortSignal
+  signal: AbortSignal,
+  draw?: (sample: import('mediabunny').VideoSample) => void
 ) {
   signal.throwIfAborted();
   if (!Number.isFinite(time) || time < 0 || time > duration)
@@ -33,10 +34,40 @@ export async function readReviewFreezeFrame(
         sample.timestamp + sample.duration < time - 1e-6
       )
         throw new Error('Freeze source frame has no valid interval.');
+      draw?.(sample);
       return { frameTime: sample.timestamp, frameDuration: sample.duration };
     } finally {
       sample.close();
     }
+  } finally {
+    signal.removeEventListener('abort', dispose);
+    input.dispose();
+  }
+}
+
+/** Inspect the encoded bytes before the temporary export file is released. */
+export async function probeReviewVideo(file: Blob, signal: AbortSignal) {
+  signal.throwIfAborted();
+  const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
+  const dispose = () => input.dispose();
+  signal.addEventListener('abort', dispose, { once: true });
+  try {
+    const track = await input.getPrimaryVideoTrack();
+    if (!track) throw new Error('missing-video');
+    const duration = await input.computeDuration();
+    const audio = Boolean(await input.getPrimaryAudioTrack());
+    const sink = new VideoSampleSink(track);
+    const first = await track.getFirstTimestamp();
+    const end = await track.computeDuration();
+    const samples: number[] = [];
+    for (const fraction of [0, 0.5, 0.99]) {
+      signal.throwIfAborted();
+      const sample = await sink.getSample(first + (end - first) * fraction);
+      if (!sample) throw new Error('missing-frame');
+      samples.push(sample.timestamp);
+      sample.close();
+    }
+    return { duration, audio, samples };
   } finally {
     signal.removeEventListener('abort', dispose);
     input.dispose();

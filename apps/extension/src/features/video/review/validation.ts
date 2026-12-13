@@ -417,7 +417,11 @@ export function parseReviewOperation(
   freezeOperationValue(detached);
   // Register only deeply frozen before/after roots (O(1) WeakSet entries per operation);
   // marking every nested node bloats V8 ephemeron tables and regresses freeze/GC latency.
-  if (detached.target === 'advancedContent' || detached.target === 'timelineDeleteBatch') {
+  if (
+    detached.target === 'advancedContent' ||
+    detached.target === 'timelineDeleteBatch' ||
+    detached.target === 'timelineInsertBatch'
+  ) {
     admittedImmutableValues.add(detached.before);
     admittedImmutableValues.add(detached.after);
   }
@@ -584,6 +588,23 @@ function parseReviewOperationValue(value: unknown, duration: number): ReviewOper
       operations,
       ...flags,
     };
+  }
+  if (value['target'] === 'timelineInsertBatch') {
+    const flags = parseReviewEditPolicyFlags(value);
+    const raw = value['edits'];
+    if (!flags || !Array.isArray(raw) || !raw.length || raw.length > 512) return null;
+    const edits: ReviewEdit[] = [];
+    const ids = new Set<string>();
+    for (const input of raw) {
+      const edit = parseEdit(input, duration);
+      if (!edit || ids.has(edit.id)) return null;
+      ids.add(edit.id);
+      edits.push(edit);
+    }
+    const before = loadQuickEditAdvancedContentState(value['before']);
+    const after = loadQuickEditAdvancedContentState(value['after']);
+    if (!before || !after) return null;
+    return { ...metadata, target: 'timelineInsertBatch', edits, before, after, ...flags };
   }
   if (value['target'] === 'timelineDeleteBatch') {
     const flags = parseReviewEditPolicyFlags(value);

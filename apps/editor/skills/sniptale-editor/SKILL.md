@@ -15,7 +15,7 @@ Use the installed CLI directly. On Windows, use `sniptale-editor.cmd`. Complete 
 
 1. Run `sniptale-editor doctor`. Omit `--profile` unless the user named an existing profile.
 2. If the server is offline, run `sniptale-editor serve --background` once. If only the browser is offline, run `sniptale-editor show`.
-3. Wait for `doctor` to report both connections. Check `list`. If Gallery has no active project, use `import VIDEO` for a new edit.
+3. For a fresh edit, run `new VIDEO` once. Never open older projects by filename. For existing work, use `list`.
 4. Check `inspect` and the project ID. Stop writes if the user switches projects. Use the same session for narration and export.
 5. Check `voice.profile` before planning narration. Use the approved provider in this Gallery. Never copy credentials between browsers.
 
@@ -25,7 +25,7 @@ If a call returns `closed`, check `doctor`, `logs`, and `list`. Recover the save
 
 ## Use the installed commands
 
-Use `sniptale-editor` from `@sniptale/editor`. A trusted local installation also supports `node node_modules/@sniptale/editor/editor.mjs`. Use `help` for syntax. Use `tools` for the protocol version and all schemas. Use `tools NAME` for one schema. These commands work offline. Prefer the installed schema when versions differ.
+Use `sniptale-editor` from `@sniptale/editor`. A trusted local installation also supports `node node_modules/@sniptale/editor/editor.mjs`. Use `help` for syntax. Start with `tools index`. Request one action with `tools edit.batch title.create` or `tools timeline.edit object`. Use `tools NAME` for the full input schema. These commands work offline. Prefer the installed schema when versions differ.
 
 Start `mcp` after the service starts. For MCP, call the tool by name without the `type` field. For the CLI, send one JSON object with `type`. Bash accepts single quotes around JSON.
 
@@ -64,7 +64,9 @@ The [legacy helper](scripts/editor.mjs) accepts `tools NAME` and `call PROFILE [
 - Use the navigation version from `project.list` for `project.open` and `project.close`. Supply a new UUID for each request.
 - Use the exact `projectId` from the list. If `active` is null, Gallery shows the library.
 - Before a switch, save authorized work. Otherwise leave the project open for the user.
-- To import a new file, return to the library in the system browser. Run `import VIDEO_OR_ZIP` once through the CLI.
+- Use `new VIDEO` to create a separate project. The response includes the project ID, version, audio status, and speech profile.
+- For MCP, start `mcp --video FILE` with the authorized video. Call `project.new` with the current navigation version. Never pass a path in MCP arguments.
+- For a backup, close the saved project. Run `import BACKUP.zip` once.
 - If the import fails, check the list before another attempt. Reopen existing projects by ID.
 - Use the document version from `project.inspect` for edits. Use `project.save` even with autosave. Check `dirty: false`, zero `pending`, and no `error`.
 - Check for intervening manual edits before `history.undo` or `history.redo`. Each command moves one step in the shared history.
@@ -73,7 +75,7 @@ Use a fresh `version` and a unique `requestId` for each write. Generate UUIDs wi
 
 ## Edit the timeline
 
-Use `frames --sample 16 --sheet --out overview` for a quick survey. Open the labeled sheets. For long recordings, sample each relevant section with `--from 1200 --to 1800`. Use exact times for detailed checks. Work in sections and save after each section. Recheck result times after every cut.
+Use `frames --source --sample 16 --sheet --out overview` for a quick survey. Open the labeled sheets. For long recordings, sample each relevant section with `--from 1200 --to 1800`. Use exact times for detailed checks. Work in sections and save after each section. Recheck result times after every cut.
 
 Start with a static wide shot. Never use consecutive zooms to simulate a crop, outline, or highlight. Check camera coverage across the entire timeline before you apply the batch. Follow the limits in the editing guide.
 
@@ -82,6 +84,14 @@ Start with a static wide shot. Never use consecutive zooms to simulate a crop, o
 3. Check `resultDuration` and `resultSlices` after cuts. Use result seconds for titles and narration on the final timeline.
 4. Test `edit.batch` with `dryRun: true`. The first operation has index zero.
 5. Check the target and version again. Submit with a new UUID and `dryRun: false`. Check `applied` and `results`.
+
+Before narration, call `project.inspect` with `scenes`. For example, use `{"scenes":[{"seconds":5,"source":[{"start":1,"end":3}]}]}`. Read `rhythm.budget`. The two seconds of footage leave a gap of three seconds at normal speed. Use a longer source interval if permitted.
+
+Prefer one `edit.batch` for related timeline and styling changes. Put source insertions in `timeline`. The editor computes result times before it applies `operations`. Check the proposed `rhythm` before the write.
+
+```json
+{"type":"edit.batch","version":"VERSION","requestId":"UUID","dryRun":true,"timeline":[{"kind":"cut","start":1,"end":2},{"kind":"freeze","at":3,"duration":1}],"operations":[{"type":"title.create","timeDomain":"result","start":2,"end":3,"text":"Preview"}]}
+```
 
 Use `sequence --file plan.json` for ordered steps. Replace `VERSION` with the actual version.
 
@@ -121,6 +131,19 @@ sniptale-editor media watermark --file logo.png --version NEXT_VERSION
 Each command attaches the file and returns its `assetId`. Inspect the track before you adjust the layout. For MCP, grant each file at startup with `serve --media FILE`. Call `media.import` with `target`, the basename in `file`, a version, and a UUID. Use `background` or `watermark` as the target. An inspector task cannot grant file access.
 
 See the editing guide for `background.style`, `watermark.style`, title placement, and camera keyframes.
+
+## Address an existing object
+
+1. Use `tracks objects` to list stable addresses. For MCP, use `tracks.read` with `{"catalog":{"kind":"objects"}}`.
+2. Run `tracks objects ID`. Copy the exact address from the list. Never construct an address from a row number.
+3. Read the current `value`, property paths, limits, and animation modes. Check unknown constraints with a dry run.
+4. Send `timeline.edit` with `kind: "object"`. Choose `update`, `duplicate`, or `delete` from the available actions. Set timing on a copy to avoid overlaps.
+
+```json
+{"type":"timeline.edit","version":"VERSION","requestId":"UUID","dryRun":true,"edit":{"kind":"object","id":"TITLE_ADDRESS","action":"duplicate","changes":[{"path":["text"],"action":"set","value":"Details"},{"path":["entrance","duration"],"action":"set","value":0.3}]}}
+```
+
+Use the new address from the write response for subsequent changes. A singleton such as the background supports updates only.
 
 ## Control tracks and clips
 
@@ -194,11 +217,16 @@ Gallery uses `gallery-speech` and `gallery-transcription`. The separate video ed
 5. For local audio, use `voice.attach` with up to 128 takes. Use the authorized basename in `file`. Measure offsets from the cue start in seconds.
 6. Inspect `voiceover` for each `textId`. Check positive duration and volume, visible slices, and `muted: false`. Check for gaps and overlaps.
 
-For `voice-commit-unknown`, inspect the project first. For this error or `retry-publication`, retry only the identical request. Keep the original version and UUID. Never issue another paid request for an uncertain result.
+Check `sourceAudio` before muting the original. Wait for indexing if necessary. A `source-silent` warning means the editor omitted the redundant mute.
+
+For `voice-commit-unknown`, inspect the project first. For this error, `retry-attachment`, or `retry-publication`, retry only the identical request. Keep the original version and UUID. Never issue another paid request for an uncertain result.
 
 ## Check the result
 
-- Send a version and one to eight result times to `frames.render`. Never print the base64 data. The CLI command `frames` splits large requests. Check the PNG files at the actual times.
+- Use `frames --source` to inspect original frames after cuts. Read `mapping` for actual timestamps and visible intervals. An empty interval list means the frame has no placement.
+- Omit `--source` to inspect the result. For MCP, set `timeDomain` to `source` or `result`.
+- Send a version and one to eight times to `frames.render`. Never print the base64 data. The CLI command `frames` splits large requests. Check the PNG files at the actual times.
+- For video, set `verify: true`. Check `verification` in the final status. It gives the duration, audio track presence, and three decoded frame times. An audio track does not prove that the speech is audible. If verification is unavailable, keep the output and report the gap.
 - Save before `export.start`. Supply the version, a UUID, and the format `video` or `archive`.
 - Poll `export.status` with the returned `jobId`. Use `export.cancel` with that ID to cancel.
 - After a disconnect, report the job ID and uncertainty. Do not start a duplicate export.

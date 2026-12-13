@@ -798,6 +798,16 @@ export function reviewEditHistoryTitle(operation: ReviewOperation, locale: AppLo
     }
     return [...labels].join(' · ');
   }
+  if (operation.target === 'timelineInsertBatch') {
+    const labels = new Set(
+      operation.edits.map((edit) =>
+        actionCaption('Added', translate(editLabels[edit.kind], locale), locale)
+      )
+    );
+    const content = advancedHistoryTitle(operation.before, operation.after, locale);
+    if (content) labels.add(content);
+    return [...labels].join(' · ');
+  }
   if (operation.target === 'timelineDeleteBatch') {
     const labels = new Set<string>();
     for (const step of operation.edits) {

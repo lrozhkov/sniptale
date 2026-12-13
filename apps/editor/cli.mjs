@@ -1,4 +1,5 @@
 import {
+  actionHelp,
   describeFields,
   trackReadRequest,
   readRequest,
@@ -20,6 +21,7 @@ import { parseArgs } from 'node:util';
 import {
   editingToolSchemas,
   editorTools,
+  newProjectTool,
   parseEditingRequest,
   editingProtocolVersion,
 } from '@sniptale/runtime-contracts/video/editing';
@@ -199,7 +201,10 @@ async function serveManaged(options, socket) {
     show,
     undefined,
     journal,
-    undefined,
+    async (input) => {
+      requireReady();
+      return editor.importVideo(input);
+    },
     options.images
   );
   try {
@@ -212,6 +217,25 @@ async function serveManaged(options, socket) {
   }
 }
 
+async function createProject(send, path, version) {
+  if (!/\.(webm|mp4|mov)$/i.test(path)) throw new Error('invalid-input');
+  const { active } = await send.importVideo({ path, version, replace: true });
+  const state = await send({ type: 'project.inspect', media: true });
+  if (state.projectId !== active) throw new Error('stale');
+  const speech = await send({ type: 'voice.profile' }).catch(() => null);
+  if (speech && speech.version !== state.version) throw new Error('stale');
+  const { duration, width, height, sourceAudio } = state;
+  return newProjectTool.output.parse({
+    projectId: active,
+    version: state.version,
+    duration,
+    width,
+    height,
+    sourceAudio,
+    profile: speech?.profile ?? null,
+  });
+}
+
 async function main() {
   const {
     values,
@@ -220,15 +244,17 @@ async function main() {
     allowPositionals: true,
     options: {
       help: { type: 'boolean', short: 'h' },
+      video: { type: 'string' },
       agent: { type: 'string' },
       file: { type: 'string' },
       sample: { type: 'string' },
       from: { type: 'string' },
       to: { type: 'string' },
       sheet: { type: 'boolean' },
+      rhythm: { type: 'boolean' },
       out: { type: 'string' },
       level: { type: 'string' },
-      source: { type: 'string' },
+      source: { type: process.argv[2] === 'frames' ? 'boolean' : 'string' },
       limit: { type: 'string' },
       version: { type: 'string' },
       media: { type: 'string', multiple: true, default: [] },
@@ -247,19 +273,21 @@ async function main() {
     console.log(
       'sniptale-editor serve --background [VIDEO_OR_ZIP]    Start separately and return the server PID.\n' +
         'sniptale-editor serve [VIDEO_OR_ZIP | --project ID] [--no-open] [--port PORT] [--audio FILE ...]\n' +
-        'sniptale-editor frames --sample 16 [--from SEC --to SEC] --sheet --out DIR    Sample equal intervals.\n' +
+        'sniptale-editor frames [--source] --sample 16 [--from SEC ' +
+        '--to SEC] --sheet --out DIR    Sample equal intervals.\n' +
         'sniptale-editor frames 0,1.5,3 --sheet --out DIR    Save contact sheets with timestamps.\n' +
         'sniptale-editor media background|watermark --file IMAGE --version VERSION    PNG/JPEG/WebP.\n' +
         'sniptale-editor serve --media IMAGE    Grant an image to media.import.\n' +
         'sniptale-editor serve --restore BACKUP.zip [--restore OTHER.zip] [--project ID]\n' +
         'sniptale-editor serve --managed | --headless    Use show to open managed Chromium.\n' +
         'sniptale-editor url    Print a private pairing link. Do not share it.\n' +
-        'sniptale-editor show | settings | import VIDEO | mcp | tools [NAME]\n' +
-        'sniptale-editor inspect | list    Read the active project or the library.\n' +
+        'sniptale-editor show | settings | new VIDEO | import VIDEO ' +
+        '| mcp [--video FILE] | tools [index | NAME [ACTION]]\n' +
+        'sniptale-editor inspect [--rhythm] | list    Read the active project or the library.\n' +
         'sniptale-editor guide [style]    Read the installed skill or its editing guide.\n' +
         'sniptale-editor fields [PATH]    List fields, e.g. annotationEffects.textClips.entrance.\n' +
         'sniptale-editor tracks [PATH]    Read values, e.g. zoom.regions.0 or audio.original.\n' +
-        'sniptale-editor tracks transitions [NAME] | animations | animation PACK DOCUMENT\n' +
+        'sniptale-editor tracks objects [ID] | transitions [NAME] | animations | animation PACK DOCUMENT\n' +
         'sniptale-editor call [JSON | --file REQUEST.json]    Defaults to UTF-8 stdin.\n' +
         'sniptale-editor sequence --file PLAN.json    Run edits, batches, approved speech and saves.\n' +
         'sniptale-editor frames 1,3.5,7 --out DIRECTORY    Write PNG files from the current project.\n' +
@@ -290,7 +318,10 @@ async function main() {
     return console.log(JSON.stringify(describeFields(types, arg)));
   }
   if (action === 'tools') {
-    const tools = editingToolSchemas().filter((tool) => !arg || tool.name === arg);
+    const catalog = editingToolSchemas(arg === 'project.new');
+    if ((arg === 'index' && !extra.length) || (extra.length === 1 && arg !== 'index'))
+      return console.log(JSON.stringify(actionHelp(catalog, arg, extra[0])));
+    const tools = catalog.filter((tool) => !arg || tool.name === arg);
     if (!tools.length || extra.length) throw new Error('unknown-tool');
     return console.log(JSON.stringify({ version: editingProtocolVersion, tools }));
   }
@@ -303,7 +334,11 @@ async function main() {
   if (action === 'skill' && arg === 'install') return installSkill(values.agent);
   const file = values.file && resolve(values.file);
   const out = values.out && resolve(values.out);
-  const input = arg && (action === 'serve' || action === 'import') ? resolve(arg) : undefined;
+  const input =
+    arg && (action === 'serve' || action === 'import' || action === 'new')
+      ? resolve(arg)
+      : undefined;
+  const video = values.video && resolve(values.video);
   const archives = values.restore.map((path) => resolve(path));
   // The Unix socket fallback can change cwd. Resolve all user paths before that.
   const media = values.media.map((path) => resolve(path));
@@ -318,8 +353,15 @@ async function main() {
 
   if (action === 'inspect' || action === 'list') {
     if (arg) throw new Error('invalid-input');
+    const send = await connect(socket);
+    if (action === 'inspect' && values.rhythm) {
+      const { projectId, version, rhythm } = await send({ type: 'project.inspect', rhythm: true });
+      return console.log(JSON.stringify({ projectId, version, ...rhythm }));
+    }
     return console.log(
-      JSON.stringify(await (await connect(socket))({ type: 'project.' + action }))
+      JSON.stringify(
+        await send({ type: 'project.' + action, ...(action === 'inspect' ? { media: true } : {}) })
+      )
     );
   }
   if (action === 'doctor' || action === 'logs') {
@@ -380,6 +422,11 @@ async function main() {
       JSON.stringify(await send.media({ target: arg, path: file, version: values.version }))
     );
   }
+  if (action === 'new' && input) {
+    const send = await connect(socket);
+    const { version } = await send({ type: 'project.list' });
+    return console.log(JSON.stringify(await createProject(send, input, version)));
+  }
   if (action === 'import' && input) {
     if (!/\.(webm|mp4|mov|zip)$/i.test(input)) throw new Error('invalid-input');
     const send = await connect(socket);
@@ -397,7 +444,12 @@ async function main() {
         JSON.stringify(action === 'call' ? await send(request) : await runSequence(send, request))
       );
     }
-    return connectMcp(editingToolSchemas(), String(editingProtocolVersion), send.mcp);
+    return connectMcp(
+      editingToolSchemas(Boolean(video)),
+      String(editingProtocolVersion),
+      send.mcp,
+      video ? (version) => createProject(send, video, version) : undefined
+    );
   }
   if (action !== 'serve' || (arg && values.project) || (arg && !/\.(webm|mp4|mov|zip)$/i.test(arg)))
     throw new Error('invalid-input');

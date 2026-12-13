@@ -1,13 +1,26 @@
+import { newProjectTool } from '@sniptale/runtime-contracts/video/editing';
+import { actionHelp } from './requests.mjs';
 import { bindReviewClient } from './wake.mjs';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { ListToolsRequestSchema, CallToolRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import {
+  ListResourcesRequestSchema,
+  ReadResourceRequestSchema,
+  ListToolsRequestSchema,
+  CallToolRequestSchema,
+} from '@modelcontextprotocol/sdk/types.js';
 
-export async function connectMcp(tools, version, call) {
+export async function connectMcp(tools, version, call, createProject) {
   const enabled = process.env.SNIPTALE_CLAUDE_CHANNEL === '1';
   const server = new Server(
     { name: 'sniptale-editor', version },
-    { capabilities: { tools: {}, ...(enabled ? { experimental: { 'claude/channel': {} } } : {}) } }
+    {
+      capabilities: {
+        tools: {},
+        resources: {},
+        ...(enabled ? { experimental: { 'claude/channel': {} } } : {}),
+      },
+    }
   );
   const client = bindReviewClient(
     call,
@@ -18,6 +31,27 @@ export async function connectMcp(tools, version, call) {
       : undefined,
     process.stdin
   );
+  const index = actionHelp(tools, 'index');
+  const resources = [
+    { name: 'index', uri: 'sniptale://tools/index', value: index },
+    ...index.flatMap(({ name, actions }) =>
+      actions.map((action) => ({
+        name: name + ' ' + action,
+        uri: 'sniptale://tools/' + name + '/' + action,
+        value: actionHelp(tools, name, action),
+      }))
+    ),
+  ];
+  server.setRequestHandler(ListResourcesRequestSchema, async () => ({
+    resources: resources.map(({ name, uri }) => ({ name, uri, mimeType: 'application/json' })),
+  }));
+  server.setRequestHandler(ReadResourceRequestSchema, async ({ params }) => {
+    const item = resources.find((entry) => entry.uri === params.uri);
+    if (!item) throw new Error('unknown-resource');
+    return {
+      contents: [{ uri: item.uri, mimeType: 'application/json', text: JSON.stringify(item.value) }],
+    };
+  });
   server.onclose = client.close;
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }));
   server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
@@ -27,7 +61,15 @@ export async function connectMcp(tools, version, call) {
         Object.hasOwn(params.arguments ?? {}, 'type')
       )
         throw new Error('invalid-request');
-      const value = await client.invoke({ ...params.arguments, type: params.name });
+      if (
+        params.name === 'project.new' &&
+        !newProjectTool.input.safeParse(params.arguments).success
+      )
+        throw new Error('invalid-request');
+      const value =
+        params.name === 'project.new'
+          ? await createProject(params.arguments.version)
+          : await client.invoke({ ...params.arguments, type: params.name });
       if (params.name === 'frames.render')
         return {
           structuredContent: value,
@@ -36,7 +78,7 @@ export async function connectMcp(tools, version, call) {
               type: 'text',
               text: JSON.stringify({
                 ...value,
-                frames: value.frames.map(({ time, width, height }) => ({ time, width, height })),
+                frames: value.frames.map(({ png: _png, ...metadata }) => metadata),
               }),
             },
             ...value.frames.map((frame) => ({

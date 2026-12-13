@@ -129,6 +129,8 @@ function usesIndependentFreezeSettings(operation: ReviewOperation): boolean {
       );
     case 'editBatch':
       return operation.operations.some(({ before }) => hasIndependentFreezeSettings(before));
+    case 'timelineInsertBatch':
+      return operation.edits.some(hasIndependentFreezeSettings);
     case 'timelineDeleteBatch':
       return operation.edits.some(({ before }) => hasIndependentFreezeSettings(before));
     case 'advancedContent':
@@ -147,7 +149,8 @@ export function reviewOperationSupportsBaselineSchema(
   if (
     operation.target !== 'edit' &&
     operation.target !== 'editBatch' &&
-    operation.target !== 'timelineDeleteBatch'
+    operation.target !== 'timelineDeleteBatch' &&
+    operation.target !== 'timelineInsertBatch'
   )
     return true;
   if (
@@ -366,7 +369,9 @@ function validEffectSnapshotClosure(
   const content = [
     advanced,
     ...history.flatMap((operation) =>
-      operation.target === 'advancedContent' || operation.target === 'timelineDeleteBatch'
+      operation.target === 'advancedContent' ||
+      operation.target === 'timelineDeleteBatch' ||
+      operation.target === 'timelineInsertBatch'
         ? [operation.before, operation.after]
         : []
     ),
@@ -460,11 +465,12 @@ function parseWorkspace(
     operation: ReviewOperation
   ): operation is Extract<
     ReviewOperation,
-    { target: 'edit' | 'editBatch' | 'timelineDeleteBatch' }
+    { target: 'edit' | 'editBatch' | 'timelineDeleteBatch' | 'timelineInsertBatch' }
   > =>
     operation.target === 'edit' ||
     operation.target === 'editBatch' ||
-    operation.target === 'timelineDeleteBatch';
+    operation.target === 'timelineDeleteBatch' ||
+    operation.target === 'timelineInsertBatch';
   if (
     admitted.history.some(
       (operation) => isEditOperation(operation) && operation.preserveAnnotationTextAnchors === true
@@ -727,7 +733,9 @@ export function prepareCanonicalVideoWorkspaceAppend(
     !validEffectSnapshotClosure(
       candidate.effectSnapshots ?? [],
       candidate.advanced,
-      operation.target === 'advancedContent' || operation.target === 'timelineDeleteBatch'
+      operation.target === 'advancedContent' ||
+        operation.target === 'timelineDeleteBatch' ||
+        operation.target === 'timelineInsertBatch'
         ? [operation]
         : [],
       previous.source.duration

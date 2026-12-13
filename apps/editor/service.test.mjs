@@ -85,6 +85,19 @@ for (const type of ['voice.attach', 'voice.generate'])
     assert.equal(await dispatch(attach), 2);
   });
 
+test('retries local attachment only with the identical generated cue', async () => {
+  let calls = 0;
+  const dispatch = setup(async () => {
+    if (++calls === 1) throw new Error('retry-attachment');
+    return calls;
+  });
+  const cue = { ...request, type: 'voice.generate', textId: 'first' };
+  await assert.rejects(dispatch(cue), /retry-attachment/);
+  await assert.rejects(dispatch({ ...cue, textId: 'changed' }), /request-conflict/);
+  assert.equal(await dispatch(cue), 2);
+  assert.equal(await dispatch(cue), 2);
+});
+
 test('requires a fresh inspection before resuming an ambiguous voice commit', async () => {
   let calls = 0;
   const started = Promise.withResolvers();

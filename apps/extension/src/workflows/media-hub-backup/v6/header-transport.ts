@@ -47,7 +47,8 @@ export function mapBackupHeaders(
         const operation = record(item);
         if (
           operation?.['target'] === 'advancedContent' ||
-          operation?.['target'] === 'timelineDeleteBatch'
+          operation?.['target'] === 'timelineDeleteBatch' ||
+          operation?.['target'] === 'timelineInsertBatch'
         ) {
           content(operation['before']);
           content(operation['after']);

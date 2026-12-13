@@ -176,7 +176,8 @@ export function rebaseReviewPublicationBuffer(
     if (
       operation.target === 'edit' ||
       operation.target === 'editBatch' ||
-      operation.target === 'timelineDeleteBatch'
+      operation.target === 'timelineDeleteBatch' ||
+      operation.target === 'timelineInsertBatch'
     )
       throw new Error('Review publication conflicts with local timing.');
     const adopted =

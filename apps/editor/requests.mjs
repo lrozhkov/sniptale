@@ -4,6 +4,33 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseEditingRequest } from '@sniptale/runtime-contracts/video/editing';
 
+// Derive the action list from the same discriminated schemas exported by MCP.
+export function actionHelp(tools, name, action) {
+  const actions = tools.flatMap((tool) => {
+    const fields = tool.inputSchema.properties ?? {};
+    const groups = [
+      ['operations', fields.operations?.items],
+      ['timeline', fields.timeline?.items],
+      ['edit', fields.edit],
+    ];
+    return groups.flatMap(([field, union]) =>
+      (union?.oneOf ?? []).map((schema) => {
+        const key = schema.properties.type?.const ?? schema.properties.kind?.const;
+        return { tool: tool.name, field, action: key, dryRun: key !== 'animation', schema };
+      })
+    );
+  });
+  if (name === 'index')
+    return tools.map((tool) => ({
+      name: tool.name,
+      ...(tool.name === 'voice.generate' ? { paid: true } : {}),
+      actions: actions.filter((entry) => entry.tool === tool.name).map((entry) => entry.action),
+    }));
+  const detail = actions.find((item) => item.tool === name && item.action === action);
+  if (!detail) throw new Error('unknown-action');
+  return detail;
+}
+
 export async function readRequest(arg, file, stdin = process.stdin) {
   if (arg !== undefined && file) throw new Error('conflicting-input');
   if (arg === undefined && !file && stdin.isTTY) throw new Error('expected-json');
@@ -87,19 +114,21 @@ export async function runSequence(send, plan) {
   return { version, results };
 }
 
-export async function saveFrames(send, arg, out, { sheet, sample, from, to } = {}) {
-  const { version, resultDuration } = await send({ type: 'project.inspect' });
+export async function saveFrames(send, arg, out, { sheet, sample, from, to, source } = {}) {
+  const { version, duration, resultDuration } = await send({ type: 'project.inspect' });
+  const limit = source ? duration : resultDuration;
+  let sourceId;
   let parts = arg?.split(',');
   if (sample !== undefined) {
     const count = Number(sample);
     const start = Number(from ?? 0);
-    const end = Number(to ?? resultDuration);
+    const end = Number(to ?? limit);
     if (
       arg !== undefined ||
       !Number.isInteger(count) ||
       count < 1 ||
       count > 512 ||
-      !(start >= 0 && end > start && end <= resultDuration)
+      !(start >= 0 && end > start && end <= limit)
     )
       throw new Error('expected-sample-count-and-range');
     parts = Array.from({ length: count }, (_, i) =>
@@ -119,7 +148,14 @@ export async function saveFrames(send, arg, out, { sheet, sample, from, to } = {
   async function render(times) {
     let response;
     try {
-      response = await send({ type: 'frames.render', version, times, sheet });
+      response = await send({
+        type: 'frames.render',
+        version,
+        times,
+        sheet,
+        ...(source ? { timeDomain: 'source' } : {}),
+      });
+      sourceId = response.sourceId;
     } catch (error) {
       if (error.message !== 'frame-budget' || times.length === 1) throw error;
       const mid = Math.ceil(times.length / 2);
@@ -134,7 +170,7 @@ export async function saveFrames(send, arg, out, { sheet, sample, from, to } = {
     }
   }
   for (let i = 0; i < parts.length; i += 8) await render(parts.slice(i, i + 8).map(Number));
-  return { version, frames };
+  return { version, frames, sourceId, timeDomain: source ? 'source' : 'result' };
 }
 
 // Project inspection calls these regions "focus". Both read commands use the document path.
@@ -186,6 +222,11 @@ export function describeFields(types, path = '') {
 }
 
 export function trackReadRequest(arg, extra) {
+  if (arg === 'objects' && extra.length <= 1)
+    return {
+      type: 'tracks.read',
+      catalog: { kind: 'objects', ...(extra[0] ? { id: extra[0] } : {}) },
+    };
   if (arg === 'transitions' && extra.length <= 1)
     return { type: 'tracks.read', catalog: { kind: arg, ...(extra[0] ? { name: extra[0] } : {}) } };
   if (arg === 'animations' && !extra.length) return { type: 'tracks.read', catalog: { kind: arg } };

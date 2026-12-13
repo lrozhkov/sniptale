@@ -3919,3 +3919,87 @@ vi.mock('../../../features/editor-history/policy', async (load) => ({
   ...(await load<typeof import('../../../features/editor-history/policy')>()),
   EDITOR_HISTORY_LIMITS: Object.freeze({ maxActions: 50, maxBytes: 8 * 1024 * 1024 }),
 }));
+
+it('commits and replays one timeline insertion and rejects competing or delayed changes', async () => {
+  const { replayReviewHistory, reviewDocumentBaseline } =
+    await import('../../../features/video/review/document');
+  const { workspace } = await openVideoWorkspace(id, source);
+  const base = replayReviewHistory(
+    workspace.history,
+    workspace.cursor,
+    workspace.source,
+    reviewDocumentBaseline(workspace)
+  );
+  const { applyReviewOperation, CANONICAL_REVIEW_EDIT_FLAGS } =
+    await import('../../../features/video/review/document');
+  const cut = {
+    id: 'cut',
+    kind: 'cut' as const,
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+  };
+  const before = applyReviewOperation(
+    base,
+    {
+      target: 'edit',
+      before: null,
+      after: cut,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+      at: 1,
+      id: 'project',
+    },
+    source
+  ).advancedContent;
+  const command = {
+    aggregateId: id,
+    expectedRevision: workspace.revision,
+    expectedGeneration: workspace.generation,
+    expectedSourceAssetId: workspace.sourceAssetId,
+    operation: {
+      target: 'timelineInsertBatch',
+      id: 'first',
+      at: 1,
+      edits: [cut],
+      before,
+      after: { ...before, zoom: { ...before.zoom, enabled: !before.zoom.enabled } },
+    },
+  };
+  const losers = () =>
+    expect(commitVideoWorkspace(command)).rejects.toMatchObject({ code: 'conflict' });
+  await deleteVideoWorkspaceProject(id, workspace.revision);
+  await losers();
+  const recreated = await openVideoWorkspace(id, source);
+  await losers();
+  replaceLegacyWorkspaceFixture(rows, id, { ...recreated.workspace, generation: 'restored' });
+  await expect(
+    commitVideoWorkspace({ ...command, expectedGeneration: recreated.workspace.generation })
+  ).rejects.toMatchObject({ code: 'conflict' });
+  const fresh = { ...command, expectedGeneration: 'restored' };
+  const writes = await Promise.allSettled([
+    commitVideoWorkspace(fresh),
+    commitVideoWorkspace({ ...fresh, operation: { ...fresh.operation, id: 'other' } }),
+  ]);
+  expect(writes.filter((w) => w.status === 'fulfilled')).toHaveLength(1);
+  await expect(commitVideoWorkspace(fresh)).rejects.toMatchObject({ code: 'conflict' });
+  expect(writes.find((w) => w.status === 'rejected')).toMatchObject({
+    reason: { code: 'conflict' },
+  });
+  const saved = (await readVideoWorkspace(id))!.workspace;
+  expect(saved.history).toHaveLength(1);
+  expect(
+    replayReviewHistory(saved.history, saved.cursor, saved.source, reviewDocumentBaseline(saved))
+  ).toMatchObject({
+    edits: [{ id: 'cut' }],
+    advancedContent: { zoom: { enabled: !before.zoom.enabled } },
+  });
+  const undone = await moveVideoWorkspaceHistory({
+    aggregateId: id,
+    expectedRevision: saved.revision,
+    expectedSourceAssetId: saved.sourceAssetId,
+    direction: 'undo',
+  });
+  expect(undone.workspace.cursor).toBe(0);
+  expect(undone.workspace.advanced.zoom.enabled).toBe(before.zoom.enabled);
+});

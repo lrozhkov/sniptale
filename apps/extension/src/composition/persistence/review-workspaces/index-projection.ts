@@ -281,7 +281,11 @@ export function projectWorkspaceHistoryRowReferenceKeys(row: unknown): string[] 
     }
     const operation = stripped['operation'];
     const target = operation['target'];
-    if (target === 'advancedContent' || target === 'timelineDeleteBatch') {
+    if (
+      target === 'advancedContent' ||
+      target === 'timelineDeleteBatch' ||
+      target === 'timelineInsertBatch'
+    ) {
       if (!isRecord(operation['before']) || !isRecord(operation['after'])) {
         return [UNKNOWN_HISTORY_REFERENCES];
       }

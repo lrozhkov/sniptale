@@ -1018,7 +1018,7 @@ it.each(['video_workspaces', 'video_workspace_history', 'video_workspace_drafts'
 );
 
 it('admits format 7 via 98->99 without rewriting format 6 and refuses old binary', async () => {
-  expect(DB_VERSION).toBe(99);
+  expect(DB_VERSION).toBe(100);
   const plan = buildDatabaseMigrationPlan(98, 99);
   expect(plan).toHaveLength(1);
   expect(plan![0]).toMatchObject({
@@ -1106,3 +1106,15 @@ it.each(['video_workspaces', 'video_workspace_history', 'video_workspace_drafts'
     expect(sourceAccess).not.toHaveBeenCalled();
   }
 );
+
+it('admits timeline insertion history and fences older writers', () => {
+  expect(DB_VERSION).toBe(100);
+  expect(buildDatabaseMigrationPlan(99, 100)).toMatchObject([
+    {
+      risk: 'additive',
+      domainVersions: [{ domainId: 'mediaLibrary', from: 71, to: 72 }],
+      stores: ['video_workspaces', 'video_workspace_history', 'video_workspace_drafts'],
+    },
+  ]);
+  expect(buildDatabaseMigrationPlan(100, 99)).toBeNull();
+});

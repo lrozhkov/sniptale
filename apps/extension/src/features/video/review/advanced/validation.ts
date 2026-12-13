@@ -100,8 +100,8 @@ function parseStoredWindowHeader(value: unknown) {
 }
 
 /** Renderer-consistent camera magnification bounds, matching video project scale limits. */
-const MAX_QUICK_EDIT_CAMERA_SCALE = 4;
-const MIN_QUICK_EDIT_CAMERA_SCALE = 1;
+export const MAX_QUICK_EDIT_CAMERA_SCALE = 4;
+export const MIN_QUICK_EDIT_CAMERA_SCALE = 1;
 const MAX_QUICK_EDIT_ZOOM_REGIONS = 512;
 const MAX_QUICK_EDIT_AUDIO_CLIPS = 512;
 /** Quick-editor timeline coordinates are seconds, bounded like video project durations. */
@@ -151,9 +151,10 @@ function parseReviewCursorMotions(
 }
 
 const MAX_QUICK_EDIT_TIME = 86_400;
-const MAX_QUICK_EDIT_TRANSITION = 60;
-const MAX_QUICK_EDIT_BACKGROUND_SIZE = 4_096;
-const MAX_QUICK_EDIT_CLIP_VOLUME = 2;
+export const MAX_QUICK_EDIT_TRANSITION = 60;
+export const MAX_BACKGROUND_BLUR = 25;
+export const MAX_QUICK_EDIT_BACKGROUND_SIZE = 4_096;
+export const MAX_QUICK_EDIT_CLIP_VOLUME = 2;
 
 const identity = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= 256 && value.trim() === value;
@@ -446,7 +447,7 @@ function parseBackgroundLayout(value: unknown): QuickEditBackgroundLayout | null
   )
     return null;
   const blur = value['blur'];
-  if (blur !== undefined && !isBoundedNumber(blur, 0, 25)) return null;
+  if (blur !== undefined && !isBoundedNumber(blur, 0, MAX_BACKGROUND_BLUR)) return null;
   const blurSetting = blur === undefined ? {} : { blur };
   const shadow = value['shadow'];
   if (shadow !== undefined) {

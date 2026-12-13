@@ -37,6 +37,15 @@ import type {
   ReviewAnnotationEffectSnapshot,
 } from './types';
 
+export const annotationLimits = {
+  position: [-16, 16],
+  extent: [0.000001, 16],
+  rotation: [-Math.PI * 2, Math.PI * 2],
+  fontSize: [0.005, 0.5],
+  duration: [0, 30],
+  period: [0.1, 30],
+  fraction: [0, 1],
+} as const;
 const MAX_INSTANCES = 512;
 const MAX_RETAINED_BYTES = 512 * 1024 * 1024;
 const MAX_TIME = 86_400;
@@ -59,11 +68,11 @@ function parseTransform(raw: unknown): ReviewAnnotationEffect['transform'] | nul
   const box = raw;
   if (
     !isRecord(box) ||
-    !finite(box['x'], -16, 16) ||
-    !finite(box['y'], -16, 16) ||
-    !finite(box['width'], 0.000001, 16) ||
-    !finite(box['height'], 0.000001, 16) ||
-    !finite(box['rotation'], -Math.PI * 2, Math.PI * 2)
+    !finite(box['x'], ...annotationLimits.position) ||
+    !finite(box['y'], ...annotationLimits.position) ||
+    !finite(box['width'], ...annotationLimits.extent) ||
+    !finite(box['height'], ...annotationLimits.extent) ||
+    !finite(box['rotation'], ...annotationLimits.rotation)
   )
     return null;
   return {
@@ -178,9 +187,9 @@ export function parseTextTransition(raw: unknown): ReviewTextTransition | null {
   if (
     !preset ||
     !direction ||
-    !finite(raw['duration'], 0, 30) ||
-    !finite(raw['distance'], 0, 1) ||
-    !finite(raw['stagger'], 0, 1)
+    !finite(raw['duration'], ...annotationLimits.duration) ||
+    !finite(raw['distance'], ...annotationLimits.fraction) ||
+    !finite(raw['stagger'], ...annotationLimits.fraction)
   )
     return null;
   return {
@@ -196,7 +205,12 @@ export function parseTextTransition(raw: unknown): ReviewTextTransition | null {
 export function parseTextLoop(raw: unknown): ReviewTextLoop | null {
   if (!isRecord(raw)) return null;
   const preset = REVIEW_TEXT_LOOPS.find((item) => item === raw['preset']);
-  if (!preset || !finite(raw['period'], 0.1, 30) || !finite(raw['amount'], 0, 1)) return null;
+  if (
+    !preset ||
+    !finite(raw['period'], ...annotationLimits.period) ||
+    !finite(raw['amount'], ...annotationLimits.fraction)
+  )
+    return null;
   return { preset, period: raw['period'], amount: raw['amount'] };
 }
 
@@ -212,7 +226,7 @@ export function parseTextClip(raw: unknown): ReviewAnnotationTextClip | null {
     raw['end'] <= raw['start'] ||
     !Number.isSafeInteger(raw['order']) ||
     !finite(raw['order'], 0, Number.MAX_SAFE_INTEGER) ||
-    !finite(raw['fontSize'], 0.005, 0.5) ||
+    !finite(raw['fontSize'], ...annotationLimits.fontSize) ||
     typeof raw['color'] !== 'string' ||
     !/^#[a-f0-9]{6}$/iu.test(raw['color'])
   )

@@ -90,7 +90,11 @@ export function computeWorkspaceReferenceCounts(
     );
   }
   for (const operation of workspace.history) {
-    if (operation.target !== 'advancedContent' && operation.target !== 'timelineDeleteBatch')
+    if (
+      operation.target !== 'advancedContent' &&
+      operation.target !== 'timelineDeleteBatch' &&
+      operation.target !== 'timelineInsertBatch'
+    )
       continue;
     addKeys(
       projectAssetRowKeys(
@@ -119,7 +123,11 @@ export function computeWorkspaceEffectSnapshotReferenceCounts(
   }
   addIds(baselineIds);
   for (const operation of workspace.history) {
-    if (operation.target !== 'advancedContent' && operation.target !== 'timelineDeleteBatch')
+    if (
+      operation.target !== 'advancedContent' &&
+      operation.target !== 'timelineDeleteBatch' &&
+      operation.target !== 'timelineInsertBatch'
+    )
       continue;
     const rowIds = new Set<string>();
     for (const instance of operation.before.annotationEffects?.instances ?? []) {

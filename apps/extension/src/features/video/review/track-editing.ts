@@ -8,6 +8,7 @@ import { parseReviewOperation } from './validation';
 
 type Changes = Extract<EditingOperation, { type: 'track.patch' }>['changes'];
 type Path = Changes[number]['path'];
+type Patch = Omit<Changes[number], 'value'> & { value?: unknown };
 
 function field(key: string | number) {
   if (typeof key !== 'string' || ['__proto__', 'prototype', 'constructor'].includes(key))
@@ -15,10 +16,19 @@ function field(key: string | number) {
   return key;
 }
 
+export function trackMemberKey(value: unknown) {
+  if (!isPlainRecord(value)) return null;
+  if (typeof value['id'] === 'string') return '@' + value['id'];
+  const ref = value['ref'];
+  if (isPlainRecord(ref) && typeof ref['kind'] === 'string' && typeof ref['id'] === 'string')
+    return '#' + ref['kind'] + ':' + ref['id'];
+  return null;
+}
+
 function position(list: unknown[], key: string | number) {
   if (typeof key === 'number' && key >= 0 && key < list.length) return key;
-  if (typeof key === 'string' && key.startsWith('@')) {
-    const index = list.findIndex((v) => isPlainRecord(v) && v['id'] === key.slice(1));
+  if (typeof key === 'string' && (key.startsWith('@') || key.startsWith('#'))) {
+    const index = list.findIndex((v) => trackMemberKey(v) === key);
     if (index >= 0) return index;
   }
   throw new Error('missing-item');
@@ -34,7 +44,7 @@ export function readTrackValue(root: unknown, path: Path): unknown {
   return item;
 }
 
-function changeValue(root: unknown, { path, action, value }: Changes[number]) {
+function changeValue(root: unknown, { path, action, value }: Patch) {
   if ((action === 'remove') !== (value === undefined)) throw new Error('invalid-value');
   const parent = readTrackValue(root, path.slice(0, -1));
   const key = path.at(-1)!;
@@ -63,7 +73,7 @@ function changeValue(root: unknown, { path, action, value }: Changes[number]) {
   } else throw new Error('invalid-path');
 }
 
-function patch(root: unknown, changes: Changes) {
+export function patchTrackValue(root: unknown, changes: Patch[]) {
   const result: unknown = structuredClone(root);
   for (const change of structuredClone(changes)) changeValue(result, change);
   return result;
@@ -85,8 +95,8 @@ function resourceIds(content: QuickEditAdvancedContent) {
   return references([audio, background, sourceStyles, webcam, watermark, presentation]);
 }
 
-export function patchTrackContent(content: QuickEditAdvancedContent, changes: Changes) {
-  const candidate = patch(content, changes);
+export function patchTrackContent(content: QuickEditAdvancedContent, changes: Patch[]) {
+  const candidate = patchTrackValue(content, changes);
   if (isPlainRecord(candidate) && isPlainRecord(candidate['annotationEffects'])) {
     const lane = candidate['annotationEffects'];
     if (Array.isArray(lane['textClips']) && !lane['textClips'].length) delete lane['textClips'];
@@ -123,7 +133,7 @@ export function planExistingEdit(
       ? edit.value && { ...edit.value, id }
       : edit.kind === 'delete'
         ? null
-        : patch(before, edit.changes);
+        : patchTrackValue(before, edit.changes);
   const operation = parseReviewOperation(
     { id: crypto.randomUUID(), at: Date.now(), target, before, after },
     duration

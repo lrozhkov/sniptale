@@ -7,6 +7,7 @@ import {
 } from '../../features/video/project/transition/gl-catalog';
 import { applyReviewAnnotationCatalogDocument } from '../../workflows/video-review/annotation-acquisition';
 import { reviewTrackEnabled } from '../../features/video/review/advanced/track-controls';
+import { inspectReviewObjects } from '../../features/video/review/agent-objects';
 import { readTrackValue } from '../../features/video/review/track-editing';
 import {
   editorTrackSwitches,
@@ -17,7 +18,7 @@ import type { LoadedReview } from './use-session';
 type Read = Extract<EditingRequest, { type: 'tracks.read' }>;
 type Session = LoadedReview['session'];
 
-async function catalogValue(catalog: NonNullable<Read['catalog']>) {
+async function catalogValue(catalog: Exclude<NonNullable<Read['catalog']>, { kind: 'objects' }>) {
   if (catalog.kind === 'transitions') {
     if (!catalog.name) return GL_TRANSITIONS.map((t) => t.name);
     const entry = GL_TRANSITIONS.find((t) => t.name === catalog.name);
@@ -67,6 +68,10 @@ export async function inspectTracks(state: ReturnType<Session['getSnapshot']>, r
       track === 'audio' ? ui.tracks.audio : reviewTrackEnabled(ui, track),
     ])
   );
+  if (request.catalog?.kind === 'objects') {
+    const value = inspectReviewObjects(document, request.catalog.id);
+    return { projectId: workspace.aggregateId, enabled, value };
+  }
   const data = request.catalog
     ? await catalogValue(request.catalog)
     : {

@@ -143,7 +143,9 @@ export function assertPortableReviewAssetRefs(workspace: unknown): void {
   for (const operation of history) {
     if (
       !isRecord(operation) ||
-      (operation['target'] !== 'advancedContent' && operation['target'] !== 'timelineDeleteBatch')
+      (operation['target'] !== 'advancedContent' &&
+        operation['target'] !== 'timelineDeleteBatch' &&
+        operation['target'] !== 'timelineInsertBatch')
     )
       continue;
     assertPortableContentRefs(operation['before']);
@@ -161,7 +163,9 @@ function mapHistoryContent(
   const history = (value['history'] as unknown[]).map((operation) => {
     if (
       !isRecord(operation) ||
-      (operation['target'] !== 'advancedContent' && operation['target'] !== 'timelineDeleteBatch')
+      (operation['target'] !== 'advancedContent' &&
+        operation['target'] !== 'timelineDeleteBatch' &&
+        operation['target'] !== 'timelineInsertBatch')
     )
       return operation;
     const mapPayload = (payload: unknown) => {
@@ -442,7 +446,11 @@ export function collectReviewAssetReferences(
   if (workspace.baseline) collectContentReferences(workspace.baseline.advancedContent, references);
   if (advanced.recoveryV1) collectRecoveryReferences(advanced.recoveryV1, references);
   for (const operation of workspace.history ?? []) {
-    if (operation.target !== 'advancedContent' && operation.target !== 'timelineDeleteBatch')
+    if (
+      operation.target !== 'advancedContent' &&
+      operation.target !== 'timelineDeleteBatch' &&
+      operation.target !== 'timelineInsertBatch'
+    )
       continue;
     collectContentReferences(operation.before, references);
     collectContentReferences(operation.after, references);
@@ -770,14 +778,16 @@ export function remapReviewAssetReferences(
 ): VideoWorkspaceSnapshot {
   const remappedSnapshot = remapSnapshot(snapshot, assetIdMap);
   const history = (snapshot.workspace.history ?? []).map((operation) => {
-    if (operation.target !== 'advancedContent' && operation.target !== 'timelineDeleteBatch')
+    if (
+      operation.target !== 'advancedContent' &&
+      operation.target !== 'timelineDeleteBatch' &&
+      operation.target !== 'timelineInsertBatch'
+    )
       return operation;
     const before = remapContentReferences(operation.before, assetIdMap);
     const after = remapContentReferences(operation.after, assetIdMap);
     if (before === operation.before && after === operation.after) return operation;
-    return operation.target === 'advancedContent'
-      ? { ...operation, target: 'advancedContent' as const, before, after }
-      : { ...operation, target: 'timelineDeleteBatch' as const, before, after };
+    return { ...operation, before, after };
   });
   if (
     remappedSnapshot === snapshot &&
@@ -897,7 +907,9 @@ function retainedReviewContentMatches(
     retained(workspace.advanced) ||
     workspace.history.some(
       (operation) =>
-        (operation.target === 'advancedContent' || operation.target === 'timelineDeleteBatch') &&
+        (operation.target === 'advancedContent' ||
+          operation.target === 'timelineDeleteBatch' ||
+          operation.target === 'timelineInsertBatch') &&
         (retained(operation.before) || retained(operation.after))
     )
   );

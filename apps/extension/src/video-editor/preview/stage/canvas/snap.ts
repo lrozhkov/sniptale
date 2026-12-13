@@ -7,10 +7,8 @@ import type {
 } from '../../../../features/video/project/types/index';
 import { getPreviewTransformBounds } from './transform/geometry';
 
-export interface PreviewStageGuide {
-  axis: 'x' | 'y';
-  position: number;
-}
+import type { PreviewStageGuide } from '../types';
+export type { PreviewStageGuide } from '../types';
 
 export interface PreviewStageSnapSettings {
   gridEnabled: boolean;

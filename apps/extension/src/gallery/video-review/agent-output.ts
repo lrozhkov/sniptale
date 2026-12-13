@@ -1,3 +1,5 @@
+import { readReviewFreezeFrame, probeReviewVideo } from '../../workflows/video-review/freeze-frame';
+import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import { fetchEditorResource } from '../../platform/runtime-messaging/standalone';
 import {
   createMediaHubBackupExportOptions,
@@ -119,11 +121,90 @@ async function renderFrames(
   });
 }
 
+async function sourceFrames(
+  { resource, exporter }: OutputContext,
+  times: number[],
+  signal: AbortSignal,
+  sheet: boolean
+) {
+  const { index } = exporter;
+  if (!index) throw new Error('indexing');
+  const state = resource.session.getSnapshot();
+  const { source, sourceAssetId } = state.snapshot.workspace;
+  const segments = buildReviewTimeMap(source.duration, state.document.edits);
+  const width = index.width ?? source.width;
+  const height = index.height ?? source.height;
+  if (!sheet && times.length * width * height > 10000000) throw new Error('frame-budget');
+  if (times.some((time) => time > source.duration)) throw new Error('invalid-range');
+  const ordered = sheet ? [...new Set(times)].sort((a, b) => a - b) : times;
+  const columns = sheet ? Math.min(2, ordered.length) : 1;
+  const scale = sheet ? Math.min(560 / width, 420 / height) : 1;
+  const w = Math.max(1, Math.round(width * scale));
+  const h = Math.max(1, Math.round(height * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = w * columns;
+  canvas.height = sheet ? Math.ceil(ordered.length / columns) * (h + 26) : h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('canvas-unavailable');
+  ctx.fillStyle = '#15171a';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = 'white';
+  ctx.font = '16px monospace';
+  const picture = () => {
+    const png = canvas.toDataURL('image/png').split(',')[1];
+    if (!png) throw new Error('frame-unavailable');
+    return { png, width: canvas.width, height: canvas.height };
+  };
+  const frames = [];
+  const mapping = [];
+  for (const [i, requested] of ordered.entries()) {
+    const x = (i % columns) * w;
+    const y = sheet ? Math.floor(i / columns) * (h + 26) : 0;
+    const { frameTime, frameDuration } = await readReviewFreezeFrame(
+      resource.file,
+      requested,
+      source.duration,
+      signal,
+      (sample) => sample.draw(ctx, x, y, w, h)
+    );
+    const resultSlices = segments.flatMap((part) => {
+      if (part.kind === 'cut') return [];
+      if (part.kind === 'freeze')
+        return part.frameTime === frameTime
+          ? [{ start: part.resultStart, end: part.resultEnd }]
+          : [];
+      const start = Math.max(frameTime, part.sourceStart);
+      const end = Math.min(frameTime + frameDuration, part.sourceEnd);
+      return end > start
+        ? [
+            {
+              start: part.resultStart + (start - part.sourceStart) / part.rate,
+              end: part.resultStart + (end - part.sourceStart) / part.rate,
+            },
+          ]
+        : [];
+    });
+    const sample = { requested, sourceTime: frameTime, resultSlices };
+    mapping.push(sample);
+    if (sheet) ctx.fillText(frameTime.toFixed(2) + ' s', x + 8, y + h + 19);
+    else frames.push({ ...picture(), time: frameTime, mapping: [sample] });
+  }
+  if (sheet)
+    frames.push({
+      ...picture(),
+      time: mapping[0]!.sourceTime,
+      times: mapping.map((m) => m.sourceTime),
+      mapping,
+    });
+  return { fps: index.frameRate, sourceId: sourceAssetId, timeDomain: 'source', frames };
+}
+
 type Job = {
   version: string;
   jobId: string;
   progress: number;
   state: 'running' | 'ready' | 'cancelled' | 'failed';
+  verification?: Awaited<ReturnType<typeof probeReviewVideo>> | 'unavailable';
   file?: string;
   error?: string;
 };
@@ -132,6 +213,7 @@ async function transfer(
   context: OutputContext,
   format: 'video' | 'archive',
   job: Job,
+  verify: boolean,
   signal: AbortSignal
 ) {
   const { resource, exporter } = context;
@@ -199,6 +281,10 @@ async function transfer(
       try {
         extension = output.receipt.filename.toLowerCase().endsWith('.mp4') ? 'mp4' : 'webm';
         await write(output.file);
+        if (verify)
+          job.verification = await probeReviewVideo(output.file, signal).catch(
+            () => 'unavailable' as const
+          );
       } finally {
         await output.release?.();
       }
@@ -223,20 +309,22 @@ export function createAgentOutput(context: () => OutputContext) {
   return {
     busy: () => Boolean(controller),
     close: () => controller?.abort(),
-    async frames(times: number[], sheet = false) {
+    async frames(times: number[], sheet = false, timeDomain: 'source' | 'result' = 'result') {
       const owner = new AbortController();
       controller = owner;
       try {
+        if (timeDomain === 'source')
+          return await sourceFrames(context(), times, owner.signal, sheet);
         return await renderFrames(context(), times, owner.signal, sheet);
       } finally {
         controller = undefined;
       }
     },
-    start(version: string, jobId: string, format: 'video' | 'archive') {
+    start(version: string, jobId: string, format: 'video' | 'archive', verify = false) {
       const job: Job = { version, jobId, progress: 0, state: 'running' };
       current = job;
       controller = new AbortController();
-      void transfer(context(), format, job, controller.signal).finally(() => {
+      void transfer(context(), format, job, verify, controller.signal).finally(() => {
         controller = undefined;
       });
       return { ...job };

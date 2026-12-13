@@ -896,7 +896,8 @@ function prepareCommittedOperation(
   const operation =
     parsed.target === 'edit' ||
     parsed.target === 'editBatch' ||
-    parsed.target === 'timelineDeleteBatch'
+    parsed.target === 'timelineDeleteBatch' ||
+    parsed.target === 'timelineInsertBatch'
       ? {
           ...parsed,
           ...CANONICAL_REVIEW_EDIT_FLAGS,
@@ -1012,7 +1013,8 @@ export async function commitVideoWorkspaceWithProjection(args: CommitVideoWorksp
     },
     isRecord(args.operation) &&
       (args.operation['target'] === 'advancedContent' ||
-        args.operation['target'] === 'timelineDeleteBatch'),
+        args.operation['target'] === 'timelineDeleteBatch' ||
+        args.operation['target'] === 'timelineInsertBatch'),
     effectSnapshots
   );
 }

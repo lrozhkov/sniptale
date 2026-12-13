@@ -655,3 +655,102 @@ it('rejects title pixels at the schema boundary with the field and units', async
   ).rejects.toThrow('operation:0:font-size-fraction');
   agent.close();
 });
+
+it('keeps object addresses through duplication, deletion, undo and stale edits', async () => {
+  const agent = open(() => {
+    throw new Error('unexpected-media');
+  });
+  agent.session.setAutosaveEnabled(false);
+  const send = async (type: string, fields: object = {}) =>
+    agent.execute({
+      type,
+      version: (await agent.inspect()).version,
+      requestId: crypto.randomUUID(),
+      ...fields,
+    });
+  const read = (id?: string) =>
+    agent.execute({ type: 'tracks.read', catalog: { kind: 'objects', id } });
+  const edit = (id: string, action: string, changes?: object[]) =>
+    send('timeline.edit', { edit: { kind: 'object', id, action, changes } });
+  try {
+    await send('edit.batch', {
+      operations: [
+        { type: 'title.create', text: 'first', start: 0, end: 1, timeDomain: 'result' },
+        {
+          type: 'focus.create',
+          centerX: 0.5,
+          centerY: 0.5,
+          scale: 1.5,
+          start: 0,
+          end: 1,
+          timeDomain: 'result',
+        },
+      ],
+    });
+    const state = await agent.inspect();
+    if (!('titles' in state)) throw new Error('missing-project');
+    const title = 'annotationEffects/textClips/@' + state.titles[0]!.id;
+    const focus = 'zoom/regions/@' + state.focus[0]!.id;
+    expect(await read()).toMatchObject({
+      value: expect.arrayContaining([expect.objectContaining({ id: title })]),
+    });
+    expect(await read(focus)).toMatchObject({
+      value: {
+        properties: expect.arrayContaining([
+          expect.objectContaining({
+            path: ['transform', 'scale'],
+            animation: 'focus-key',
+            current: 1.5,
+            min: 1,
+            max: 4,
+          }),
+        ]),
+      },
+    });
+    const copy = await edit(title, 'duplicate', [
+      { path: ['text'], action: 'set', value: 'second' },
+    ]);
+    if (!('id' in copy) || typeof copy.id !== 'string') throw new Error('missing-copy');
+    expect(copy.id).not.toBe(title);
+    await edit(title, 'delete');
+    await expect(read(title)).rejects.toThrow('missing-item');
+    expect(await read(copy.id)).toMatchObject({ value: { value: { text: 'second' } } });
+    await send('history.undo');
+    await edit(title, 'update', [{ path: ['text'], action: 'set', value: 'original' }]);
+    expect(await read(title)).toMatchObject({ value: { value: { text: 'original' } } });
+    await expect(
+      edit(copy.id, 'update', [{ path: ['id'], action: 'set', value: 'forged' }])
+    ).rejects.toThrow('protected-field');
+    const titleId = state.titles[0]!.id;
+    const container = 'annotationEffects';
+    const target = ['textClips', '@' + titleId];
+    for (const change of [
+      { path: [...target, 'id'], action: 'set', value: 'forged' },
+      { path: target, action: 'merge', value: { id: 'forged' } },
+      {
+        path: ['textClips'],
+        action: 'set',
+        value: agent.session
+          .getSnapshot()
+          .document.advancedContent.annotationEffects!.textClips!.map((clip) => ({
+            ...clip,
+            id: 'forged',
+          })),
+      },
+    ])
+      await expect(edit(container, 'update', [change])).rejects.toThrow('protected-field');
+    expect(await read(title)).toMatchObject({ value: { value: { text: 'original' } } });
+    await edit(container, 'update', [{ path: [...target, 'text'], action: 'set', value: 'valid' }]);
+    expect(await read(title)).toMatchObject({ value: { value: { text: 'valid' } } });
+    await expect(edit('background', 'duplicate')).rejects.toThrow('singleton');
+    await expect(
+      send('timeline.edit', {
+        version: state.version,
+        edit: { kind: 'object', action: 'delete', id: title },
+      })
+    ).rejects.toThrow('stale');
+  } finally {
+    agent.close();
+    await agent.session.dispose();
+  }
+});

@@ -178,7 +178,8 @@ export function applyLocalReviewChange(
     const canonicalOp =
       parsedOp.target === 'edit' ||
       parsedOp.target === 'editBatch' ||
-      parsedOp.target === 'timelineDeleteBatch'
+      parsedOp.target === 'timelineDeleteBatch' ||
+      parsedOp.target === 'timelineInsertBatch'
         ? { ...parsedOp, ...CANONICAL_REVIEW_EDIT_FLAGS }
         : parsedOp;
     const compactOp =

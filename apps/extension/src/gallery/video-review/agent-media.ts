@@ -1,3 +1,4 @@
+import { AUDIO_OUTPUT_MAX_BYTES } from '../../contracts/ai/audio';
 import { importReviewBackgroundImage } from '../../workflows/video-review/background-image';
 import { createReviewWatermarkImageAttachment } from '../../workflows/video-review/watermark-image';
 import { prepareStaticLogo } from '../../workflows/background-images/static-logo';
@@ -26,6 +27,7 @@ import {
 import { readReviewFreezeFrame } from '../../workflows/video-review/freeze-frame';
 import {
   applyReviewTextTakeBatch,
+  assertReviewTakeCapacity,
   reviewTextTakeRecovery,
 } from '../../workflows/video-review/text-take-batch';
 import {
@@ -38,12 +40,12 @@ export async function planTimelineEdit(
   { resource, exporter }: OutputContext,
   edit: Exclude<
     Extract<EditingRequest, { type: 'timeline.edit' }>['edit'],
-    { kind: 'update' | 'delete' | 'overlay' | 'animation' }
+    { kind: 'object' | 'update' | 'delete' | 'overlay' | 'animation' }
   >,
-  signal: AbortSignal
+  signal: AbortSignal,
+  document = resource.session.getSnapshot().document
 ) {
   const {
-    document,
     snapshot: { workspace },
   } = resource.session.getSnapshot();
   const duration = workspace.source.duration;
@@ -168,7 +170,23 @@ async function generate(
   }
 }
 export function createVoiceAttachment() {
-  let pending: { id: string; session: Session; entries: VoiceEntry[] } | undefined;
+  let pending: { id: string; session: Session; entries: VoiceEntry[]; silent: boolean } | undefined;
+  // Uncommitted previews are disposable. Losing one must never authorize a second paid request.
+  const generated = new Set<string>();
+  let retained:
+    | {
+        request: string;
+        entries: VoiceEntry[];
+        session: Session;
+        timer: ReturnType<typeof setTimeout>;
+      }
+    | undefined;
+  function discard() {
+    if (!retained) return;
+    clearTimeout(retained.timer);
+    release(retained.session, retained.entries);
+    retained = undefined;
+  }
   async function attach(
     { resource, exporter }: OutputContext,
     request: Extract<EditingRequest, { type: 'voice.attach' | 'voice.generate' }>,
@@ -177,9 +195,27 @@ export function createVoiceAttachment() {
   ) {
     const { session } = resource;
     const { document } = session.getSnapshot();
-    const entries = pending?.entries ?? [];
+    const signature = JSON.stringify(request);
+    const previous =
+      retained?.request === signature && retained.session === session ? retained : undefined;
+    if (previous) {
+      clearTimeout(previous.timer);
+      retained = undefined;
+    }
+    const entries = pending?.entries ?? previous?.entries ?? [];
+    const silent =
+      pending?.silent ?? (request.muteSource === true && exporter.index?.audioCodec === null);
+    const options = {
+      muteSource: !silent && (request.muteSource ?? false),
+      volume: request.volume ?? 1,
+      sourceAudioAvailable: () => Boolean(exporter.index?.audioCodec),
+    };
     try {
-      if (!pending && request.type === 'voice.generate') {
+      if (!pending && !previous && request.type === 'voice.generate') {
+        if (generated.has(request.requestId)) throw new Error('take-unavailable');
+        if (request.muteSource && exporter.index?.audioCodec === undefined)
+          throw new Error('indexing');
+        assertReviewTakeCapacity(session, 1, options);
         entries.push(
           await generate(
             session,
@@ -188,6 +224,7 @@ export function createVoiceAttachment() {
             () => available() && session.getSnapshot().document === document
           )
         );
+        generated.add(request.requestId);
       } else if (!pending && request.type === 'voice.attach')
         for (const [index, take] of request.takes.entries()) {
           const response = await fetchEditorResource('/audio/' + encodeURIComponent(take.file), {
@@ -216,32 +253,51 @@ export function createVoiceAttachment() {
         session,
         entries,
         signal,
-        options: {
-          muteSource: request.muteSource ?? false,
-          volume: request.volume ?? 1,
-          sourceAudioAvailable: () => Boolean(exporter.index?.audioCodec),
-        },
+        options,
       });
       pending = undefined;
-      return entries.map(({ preview }) => preview.clipId);
+      return {
+        ids: entries.map(({ preview }) => preview.clipId),
+        ...(silent ? { warning: 'source-silent' } : {}),
+      };
     } catch (error) {
       const recovery =
         !signal.aborted && entries[0] && reviewTextTakeRecovery(session, entries[0].preview);
       if (recovery) {
-        pending = { id: request.requestId, session, entries };
+        pending = { id: request.requestId, session, entries, silent };
         const code = recovery === 'publication' ? 'retry-publication' : 'voice-commit-unknown';
         throw new Error(code, { cause: error });
       }
       pending = undefined;
+      const preview = entries[0]?.preview;
+      if (
+        request.type === 'voice.generate' &&
+        preview &&
+        !signal.aborted &&
+        preview.blob.size <= AUDIO_OUTPUT_MAX_BYTES &&
+        preview.expiresAt > Date.now() &&
+        session.getSnapshot().document === document &&
+        !(error instanceof Error && error.message === 'stale')
+      ) {
+        discard();
+        retained = {
+          request: signature,
+          session,
+          entries,
+          timer: setTimeout(discard, preview.expiresAt - Date.now()),
+        };
+        throw new Error('retry-attachment', { cause: error });
+      }
       throw error;
     } finally {
-      if (!pending) release(session, entries);
+      if (!pending && retained?.entries !== entries) release(session, entries);
     }
   }
   return {
     attach,
     pendingId: () => pending?.id,
     close() {
+      discard();
       if (pending) release(pending.session, pending.entries);
       pending = undefined;
     },

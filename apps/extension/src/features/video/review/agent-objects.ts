@@ -1,0 +1,315 @@
+import { isPlainRecord } from '@sniptale/runtime-contracts/validation/primitives';
+import type { EditingRequest } from '@sniptale/runtime-contracts/video/editing';
+import { REVIEW_CLICK_BOUNDS } from '../project/action-feedback/validation';
+import { moveQuickEditAudioClip } from './advanced/audio';
+import { createQuickEditFocusKeyAtPhase } from './advanced/focus-keyframes';
+import {
+  MAX_QUICK_EDIT_BACKGROUND_SIZE,
+  MAX_QUICK_EDIT_CAMERA_SCALE,
+  MAX_QUICK_EDIT_TRANSITION,
+  MAX_BACKGROUND_BLUR,
+  MIN_QUICK_EDIT_CAMERA_SCALE,
+  MAX_QUICK_EDIT_CLIP_VOLUME,
+} from './advanced/validation';
+import { annotationLimits } from './annotation-effects/validation';
+import {
+  prepareReviewAnnotationAppend,
+  REVIEW_TEXT_LOOPS,
+  REVIEW_TEXT_TRANSITIONS,
+  REVIEW_TEXT_DIRECTIONS,
+} from './annotation-effects/types';
+import { equalAdvancedContentValue } from './document';
+import { REVIEW_SPEED_RATES } from './speed';
+import { patchTrackContent, patchTrackValue, trackMemberKey } from './track-editing';
+import type { ReviewDocument } from './types';
+import { parseReviewOperation } from './validation';
+
+type Request = Extract<
+  Extract<EditingRequest, { type: 'timeline.edit' }>['edit'],
+  { kind: 'object' }
+>;
+type Item = { path: string[]; value: Record<string, unknown>; member: boolean };
+
+function address(path: string[]) {
+  return path.map((key) => key.replaceAll('~', '~0').replaceAll('/', '~1')).join('/');
+}
+
+// Only persisted identities and named slots are stable through a reorder.
+function objects(document: ReviewDocument) {
+  const result = new Map<string, Item>();
+  function visit(value: unknown, path: string[], member: boolean) {
+    if (Array.isArray(value)) {
+      for (const entry of value) {
+        const key = trackMemberKey(entry);
+        if (key) visit(entry, [...path, key], true);
+      }
+      return;
+    }
+    if (!isPlainRecord(value)) return;
+    if (member || path.length === 1 || address(path) === 'audio/original') {
+      const id = address(path);
+      if (result.has(id)) throw new Error('ambiguous-object');
+      result.set(id, { path, value, member });
+    }
+    if (path.length >= 32) return;
+    for (const [name, child] of Object.entries(value)) {
+      if (['__proto__', 'prototype', 'constructor'].includes(name)) continue;
+      visit(child, [...path, name], false);
+    }
+  }
+  for (const [name, value] of Object.entries({
+    ...document.advancedContent,
+    edits: document.edits,
+    annotations: document.annotations,
+    canvasComments: document.canvasComments,
+  }))
+    visit(value, [name], false);
+  return result;
+}
+
+function constraints(path: string[], key: string, value: unknown) {
+  const range = ([min, max]: readonly [number, number], unit?: string) => ({
+    min,
+    max,
+    ...(unit ? { unit } : {}),
+  });
+  if (path[0] === 'clickAnimations' && Object.hasOwn(REVIEW_CLICK_BOUNDS, key))
+    return range(
+      REVIEW_CLICK_BOUNDS[key as keyof typeof REVIEW_CLICK_BOUNDS],
+      ['before', 'after', 'offset'].includes(key) ? 'seconds' : undefined
+    );
+  if (path[0] === 'annotationEffects' && path.length === 3) {
+    if (['transform.x', 'transform.y'].includes(key))
+      return range(annotationLimits.position, 'fraction');
+    if (['transform.width', 'transform.height'].includes(key))
+      return range(annotationLimits.extent, 'fraction');
+    if (key === 'transform.rotation') return range(annotationLimits.rotation, 'radians');
+    if (key === 'fontSize') return range(annotationLimits.fontSize, 'fraction-of-height');
+    if (key === 'loop.period') return range(annotationLimits.period, 'seconds');
+    if (key === 'loop.preset') return { values: REVIEW_TEXT_LOOPS };
+    if (key === 'loop.amount') return range(annotationLimits.fraction);
+    if (/^(entrance|exit)\.preset$/.test(key)) return { values: REVIEW_TEXT_TRANSITIONS };
+    if (/^(entrance|exit)\.direction$/.test(key)) return { values: REVIEW_TEXT_DIRECTIONS };
+    if (/^(entrance|exit)\.duration$/.test(key)) return range(annotationLimits.duration, 'seconds');
+    if (/^(entrance|exit)\.(distance|stagger)$/.test(key)) return range(annotationLimits.fraction);
+  }
+  if (path[0] === 'zoom' && ['enter.duration', 'exit.duration'].includes(key))
+    return { min: 0, max: MAX_QUICK_EDIT_TRANSITION, unit: 'seconds' };
+  if (path[0] === 'zoom' && key.startsWith('transform.')) {
+    if (key === 'transform.scale')
+      return { min: MIN_QUICK_EDIT_CAMERA_SCALE, max: MAX_QUICK_EDIT_CAMERA_SCALE };
+    if (key === 'transform.centerX' || key === 'transform.centerY')
+      return { min: 0, max: 1, unit: 'fraction' };
+  }
+  if (path[0] === 'audio' && ['volume', 'musicVolume', 'voiceoverVolume'].includes(key))
+    return { min: 0, max: MAX_QUICK_EDIT_CLIP_VOLUME };
+  if (path[0] === 'background' && ['layout.padding', 'layout.cornerRadius'].includes(key))
+    return { min: 0, max: MAX_QUICK_EDIT_BACKGROUND_SIZE, unit: 'px' };
+  if (path[0] === 'background' && key === 'layout.blur')
+    return { min: 0, max: MAX_BACKGROUND_BLUR, unit: 'px' };
+  if (path[0] === 'edits' && key === 'rate') return { values: REVIEW_SPEED_RATES };
+  if (key === 'at' && path.includes('keys')) return { min: 0, max: 1, unit: 'phase' };
+  if (['start', 'end', 'duration', 'timelineStart'].includes(key)) return { unit: 'seconds' };
+  return typeof value === 'number' ? { range: 'validate-with-dry-run' } : {};
+}
+
+function canDuplicate(item: Item) {
+  return (
+    item.member &&
+    !item.path.at(-1)?.startsWith('#') &&
+    !['clickAnimations', 'keyAnimations'].includes(item.path[0]!)
+  );
+}
+
+const protectedFields = new Set([
+  'id',
+  'ref',
+  'clipId',
+  'assetId',
+  'snapshotId',
+  'frameTime',
+  'frameDuration',
+  'schemaVersion',
+  'kind',
+]);
+
+// A set or merge on a parent must not bypass the identity rules on the child.
+function assertProtectedFields(before: unknown, after: unknown) {
+  if (before === after) return;
+  if (Array.isArray(before) || Array.isArray(after)) {
+    const left: unknown[] = Array.isArray(before) ? before : [];
+    const right: unknown[] = Array.isArray(after) ? after : [];
+    for (let i = 0; i < Math.max(left.length, right.length); i++)
+      assertProtectedFields(left[i], right[i]);
+    if (!isPlainRecord(before) && !isPlainRecord(after)) return;
+  }
+  const left = isPlainRecord(before) ? before : {};
+  const right = isPlainRecord(after) ? after : {};
+  for (const name of new Set([...Object.keys(left), ...Object.keys(right)])) {
+    if (protectedFields.has(name)) {
+      if (!equalAdvancedContentValue(left[name], right[name])) throw new Error('protected-field');
+    } else assertProtectedFields(left[name], right[name]);
+  }
+}
+
+function properties(item: Item, document: ReviewDocument) {
+  const { path, value } = item;
+  const camera = path.length === 3 && path[0] === 'zoom' && path[1] === 'regions';
+  const region = camera
+    ? document.advancedContent.zoom.regions.find((entry) => entry.id === value['id'])
+    : undefined;
+  const keys = region
+    ? [createQuickEditFocusKeyAtPhase(region, 0, 'probe'), ...(region.keys ?? [])]
+    : [];
+  function keyContains(fields: string[]) {
+    if (['id', 'at', 'family', 'transition'].includes(fields[0]!)) return false;
+    return keys.some((key) => {
+      let target: unknown = key;
+      for (const field of fields) {
+        if (!isPlainRecord(target) || !Object.hasOwn(target, field)) return false;
+        target = target[field];
+      }
+      return true;
+    });
+  }
+  const result: object[] = [];
+  function walk(data: Record<string, unknown>, parents: string[]) {
+    for (const [name, current] of Object.entries(data)) {
+      const fields = [...parents, name];
+      if (isPlainRecord(current)) {
+        walk(current, fields);
+        continue;
+      }
+      const locked = fields.some((field) => protectedFields.has(field));
+      const animated = keyContains(fields);
+      result.push({
+        path: fields,
+        current,
+        type: Array.isArray(current) ? 'array' : typeof current,
+        ...(locked ? { write: 'protected' } : { write: 'validate-with-dry-run' }),
+        ...(locked ? { reason: 'identity-or-source' } : {}),
+        animation: locked
+          ? 'none'
+          : animated
+            ? 'focus-key'
+            : path[1] === 'textClips' && ['entrance', 'exit', 'loop'].includes(fields[0]!)
+              ? 'phase'
+              : region
+                ? 'none'
+                : 'unknown',
+        ...constraints(path, fields.join('.'), current),
+      });
+    }
+  }
+  walk(value, []);
+  return result;
+}
+
+/** Enumerate addresses or read one object and its current constraints. */
+export function inspectReviewObjects(document: ReviewDocument, id?: string) {
+  const items = objects(document);
+  const describe = (key: string, item: Item) => ({
+    id: key,
+    path: item.path,
+    actions: canDuplicate(item)
+      ? ['update', 'duplicate', 'delete']
+      : item.member
+        ? ['update', 'delete']
+        : ['update'],
+  });
+  if (!id) return Array.from(items, ([key, item]) => describe(key, item));
+  const item = items.get(id);
+  if (!item) throw new Error('missing-item');
+  return {
+    ...describe(id, item),
+    value: structuredClone(item.value),
+    properties: properties(item, document),
+  };
+}
+
+/** Resolve only enumerated addresses. Existing document parsers decide admission. */
+export function planObjectEdit(document: ReviewDocument, duration: number, edit: Request) {
+  const item = objects(document).get(edit.id);
+  if (!item) throw new Error('missing-item');
+  const { path, value, member } = item;
+  const duplicate = edit.action === 'duplicate';
+  const remove = edit.action === 'delete';
+  if (!member && (duplicate || remove)) throw new Error('singleton');
+  if ((remove && edit.changes) || (edit.action === 'update' && !edit.changes))
+    throw new Error('invalid-request');
+  if (duplicate && !canDuplicate(item)) throw new Error('source-bound');
+  const next = patchTrackValue(value, edit.changes ?? []);
+  if (!isPlainRecord(next)) throw new Error('invalid-item');
+  assertProtectedFields(value, next);
+  const metadata = { id: crypto.randomUUID(), at: Date.now() };
+  const parent = path.slice(0, -1);
+  const copyId = crypto.randomUUID();
+  if (duplicate) next['id'] = copyId;
+  const id = duplicate ? address([...parent, '@' + copyId]) : edit.id;
+  const root = path[0];
+  if (root === 'edits' || root === 'annotations' || root === 'canvasComments') {
+    if (path.length !== 2) throw new Error('invalid-item');
+    const target =
+      root === 'edits' ? 'edit' : root === 'annotations' ? 'annotation' : 'canvasComment';
+    const after = remove ? null : next;
+    const operation = parseReviewOperation(
+      { ...metadata, target, before: duplicate ? null : value, after },
+      duration
+    );
+    if (
+      !operation ||
+      operation.target !== target ||
+      !equalAdvancedContentValue(operation.after, after)
+    )
+      throw new Error('invalid-item');
+    return { id, operation };
+  }
+  let content = document.advancedContent;
+  if (duplicate && root === 'annotationEffects' && path.length === 3) {
+    const { lane, order } = prepareReviewAnnotationAppend(content.annotationEffects);
+    content = { ...content, annotationEffects: lane };
+    next['order'] = order;
+  }
+  const linked: Parameters<typeof patchTrackContent>[1] = [];
+  if (root === 'audio' && path[1] === 'voiceover' && path.length === 3) {
+    const audio = content.audio;
+    const source = audio.voiceover.find((clip) => clip.id === value['id']);
+    const start = next['timelineStart'];
+    if (source?.sourceAnchor && typeof start === 'number' && start !== source.timelineStart) {
+      if (start < 0 || start > duration) throw new Error('invalid-range');
+      const moved = moveQuickEditAudioClip(source, start, duration, audio.voiceoverSegments);
+      next['sourceAnchor'] = moved.sourceAnchor;
+      next['timelineStart'] = moved.timelineStart;
+    }
+    const mute = audio.original.mutes?.find((m) => m.kind === 'take' && m.clipId === value['id']);
+    if (mute && (duplicate || remove)) {
+      const list = ['audio', 'original', 'mutes'];
+      linked.push(
+        remove
+          ? { action: 'remove', path: [...list, '@' + mute.id] }
+          : {
+              action: 'insert',
+              path: list,
+              value: { id: crypto.randomUUID(), kind: 'take', clipId: copyId },
+            }
+      );
+    }
+  }
+  const after = patchTrackContent(content, [
+    ...linked,
+    remove
+      ? { path, action: 'remove' }
+      : duplicate
+        ? { path: parent, action: 'insert', value: next }
+        : { path, action: 'set', value: next },
+  ]);
+  return {
+    id,
+    operation: {
+      ...metadata,
+      target: 'advancedContent' as const,
+      before: document.advancedContent,
+      after,
+    },
+  };
+}

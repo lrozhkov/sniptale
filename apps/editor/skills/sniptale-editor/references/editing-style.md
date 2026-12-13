@@ -11,6 +11,14 @@ Follow the user's creative direction. Treat the numbers below as defaults for a 
 5. If an effect is unavailable, keep the wide shot. Report the missing operation. Never substitute repeated zooms.
 6. If browser controls must remain hidden, check a static crop before camera work. If necessary, request a source with that crop. A zoom can expose the controls at both ends. Never promise redaction with a zoom.
 
+## Check the time budget before narration
+
+Distinguish required intervals from search landmarks. Compare the available action time with the requested duration at normal speed. If the brief permits it, inspect adjacent footage for the approach and response. Respect exact source limits.
+
+Check `inspect --rhythm` after assembly. Use `holdSeconds` for deliberate freezes. The source can also contain stationary scenes. Check the pictures before counting other time as movement.
+
+Read the emphasis total across titles and focus effects. Overlapping intervals count once. An outline on every action can distract as much as repeated camera movements. Keep the same composition while attention stays on one target. Try a short pan or a cut for a change of target. Check the return to the wide view.
+
 ## Keep the demonstration moving
 
 Plan the visible actions first. Preserve the approach, click, response, and enough time to read the result. A script time is a target for meaning. It does not require a separate still picture for each line.

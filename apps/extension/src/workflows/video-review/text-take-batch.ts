@@ -145,12 +145,20 @@ async function withAttachments<T>(prepared: readonly Prepared[], operation: () =
 
 function assertBases(attempt: Attempt) {
   for (const { preview } of attempt.entries) assertReviewTextTakeBasis(attempt.session, preview);
-  const audio = attempt.session.getSnapshot().document.advancedContent.audio;
+  assertReviewTakeCapacity(attempt.session, attempt.entries.length, attempt.options);
+}
+
+/** Check known track constraints before preparing external audio and again before commit. */
+export function assertReviewTakeCapacity(
+  session: Session,
+  count: number,
+  options?: ReviewTextTakeOptions
+) {
+  const audio = session.getSnapshot().document.advancedContent.audio;
   if (
-    audio.voiceover.length + attempt.entries.length > 512 ||
-    (attempt.options.muteSource &&
-      (!attempt.options.sourceAudioAvailable?.() ||
-        (audio.original.mutes?.length ?? 0) + attempt.entries.length > 512))
+    audio.voiceover.length + count > 512 ||
+    (options?.muteSource &&
+      (!options.sourceAudioAvailable?.() || (audio.original.mutes?.length ?? 0) + count > 512))
   )
     throw new Error('invalid-request');
 }

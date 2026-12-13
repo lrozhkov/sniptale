@@ -24,7 +24,7 @@ import type {
   VideoEditorMotionRegionPatch,
 } from '../../contracts/commands/patches';
 import type { VideoEditorObjectTrackActions } from '../../contracts/commands/object-tracks';
-import type { PreviewStageGuide } from './canvas/snap';
+
 import type { PreviewStageImportHandlers } from '../../contracts/insertion';
 import type {
   VideoPreviewRenderer,
@@ -42,6 +42,11 @@ export interface NativePreviewSourceRuntime extends NativePreviewSourceReader {
 export type PreviewStageInteractionMode = 'rotate' | 'move' | 'nw' | 'ne' | 'sw' | 'se';
 export type VideoPreviewCanvasInsertKind = 'arrow' | 'line' | 'shape' | 'text';
 export type PreviewStageAudioBankClip = VideoProjectAudioClip | VideoProjectVideoClip;
+export interface PreviewStageGuide {
+  axis: 'x' | 'y';
+  position: number;
+}
+
 export interface PreviewStageGridSettings {
   color: string;
   enabled: boolean;

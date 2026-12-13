@@ -133,9 +133,13 @@ Resource, backup, and sync boundaries remain explicit:
 - Backup: Portable backup exports physical format 6 as logical format 4 and strips transient `storageFormatVersion` plus format 6 physical head fields (`historyBytes`, `historyOperationIds`, `effectSchemas`, `baselineSchemaVersion`, `currentDocumentDigest`, `referenceCounts`, `effectSnapshotReferenceCounts`, `lastDelta`). It refuses corrupted format 6 workspaces (such as missing ordinal `-1`) before export, and restore admits logical format 4 into physical format 6 without leaking transient metadata.
 - Sync: When deferred sync checkpoints are enabled (`checkpointIntervalMs` set), narrow delta publication defers the checkpoint without a full graph freeze (`deferEnrolledVideoReviewCheckpointInTransaction`) only when no references changed, the review root is actively enrolled (non-deleted) or has an active pending checkpoint, and live primary source ownership (`media`, backing record, `AssetRef`, and `body` `AssetOwner`) is verified. In that path, `checkpointReceipt` commits inside `lastDelta.ack` before writing the head. Otherwise, full `captureVideoReviewInTransaction` runs in the same transaction after writing rows and head and updates `lastDelta.ack` when a receipt exists.
 
+### Gallery timeline insertions
+
+The [current database version](../engineering/project-facts.md) admits `timelineInsertBatch` through a change to the media library contract. The migration preserves all project rows and media files. Earlier writers refuse the new database. One history entry applies source edits in order before it applies the optional change to advanced content. The editor checks the content against the result of the source edits. A failure rejects the complete entry.
+
 ### Gallery workspace format 7
 
-The database version in [generated project facts](../engineering/project-facts.md) advances `mediaLibrary` from 70 to 71 through a contract-only additive migration. The migration preserves existing rows, stores, indexes, and immutable objects. Earlier writers refuse the newer database.
+The format 7 migration changes only the `mediaLibrary` contract. The migration preserves existing rows, stores, indexes, and immutable objects. Earlier writers refuse the newer database.
 
 Physical format 7 extends physical format 6 by splitting immutable `effectSnapshots` out of ordinal `0` into an optional ordinal `-2` row in `video_workspace_history`. Ordinal `-2` stores `{ aggregateId, ordinal: -2, effectSnapshots }` when and only when `workspace.effectSnapshots !== undefined` (including an empty array `[]` after pruning). Ordinal `0` stores only `baseline` and optional `recoveryV1` and forbids `ui` and `effectSnapshots`. The compact head adds required boolean `hasEffectSnapshotsRow` (required to be `true` whenever `effectSchemas.length > 0`). Physical history row count is `historyLength + 2 + (hasEffectSnapshotsRow ? 1 : 0)`.
 

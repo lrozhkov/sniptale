@@ -136,6 +136,23 @@ try {
     assert.ok(!reply.isError, JSON.stringify(reply.content));
     return reply.structuredContent;
   }
+  const catalogIndex = JSON.parse(run(bin, ['tools', 'index']));
+  assert.deepEqual(
+    JSON.parse((await client.readResource({ uri: 'sniptale://tools/index' })).contents[0].text),
+    catalogIndex
+  );
+  assert.ok(
+    catalogIndex.find((item) => item.name === 'edit.batch').actions.includes('track.patch')
+  );
+  const detail = JSON.parse(run(bin, ['tools', 'timeline.edit', 'animation']));
+  assert.equal(detail.dryRun, false);
+  assert.deepEqual(
+    JSON.parse(
+      (await client.readResource({ uri: 'sniptale://tools/timeline.edit/animation' })).contents[0]
+        .text
+    ),
+    detail
+  );
   const initial = await call('project.inspect');
   const cli = (...args) => JSON.parse(execFileSync(bin, args, { cwd, env, encoding: 'utf8' }));
   assert.equal(cli('inspect').version, initial.version);
@@ -152,6 +169,10 @@ try {
     cwd
   );
   assert.equal(overview.frames.length, 2);
+  const original = cli('frames', '--source', '--sample', '3', '--sheet', '--out', cwd);
+  assert.equal(original.frames[0].mapping.length, 3);
+  assert.ok(original.sourceId);
+  assert.equal(original.timeDomain, 'source');
   const times = overview.frames.flatMap((frame) => frame.times);
   assert.equal(times.length, 9);
   assert.ok(times[0] >= 1 && times.at(-1) < 4);
@@ -203,6 +224,10 @@ try {
     ],
   });
   assert.equal(batch.results.length, 3);
+  assert.equal(cli('inspect', '--rhythm').emphasisSeconds, 3);
+  const objectList = cli('tracks', 'objects').value;
+  const title = objectList.find((item) => item.path[1] === 'textClips');
+  assert.equal(cli('tracks', 'objects', title.id).value.value.text, 'First');
   const saved = await call('project.save', {
     version: batch.version,
     requestId: crypto.randomUUID(),
@@ -433,6 +458,71 @@ try {
   }
   await start();
   assert.deepEqual((await call('project.list')).projects, library.projects);
+  const fresh = cli('new', video);
+  assert.equal(fresh.width, 640);
+  assert.equal(fresh.projectId, (await call('project.inspect')).projectId);
+  const mixed = {
+    version: fresh.version,
+    timeline: [
+      { kind: 'cut', start: 1, end: 2 },
+      { kind: 'freeze', at: 3, duration: 1 },
+    ],
+    operations: [{ type: 'title.create', start: 2, end: 3, timeDomain: 'result', text: 'Proof' }],
+  };
+  const proposal = await call('edit.batch', {
+    ...mixed,
+    requestId: crypto.randomUUID(),
+    dryRun: true,
+  });
+  assert.equal(proposal.rhythm.holdSeconds, 1);
+  assert.equal((await call('project.inspect')).version, fresh.version);
+  const applied = await call('edit.batch', { ...mixed, requestId: crypto.randomUUID() });
+  const mapping = cli('frames', '--source', '1.5,3', '--sheet', '--out', cwd).frames[0].mapping;
+  assert.deepEqual(mapping[0].resultSlices, []);
+  assert.ok(mapping[1].resultSlices.some((range) => range.end - range.start === 1));
+  const savedBatch = await call('project.save', {
+    version: applied.version,
+    requestId: crypto.randomUUID(),
+  });
+  assert.equal(savedBatch.dirty, false);
+  let exported = await call('export.start', {
+    version: savedBatch.version,
+    requestId: crypto.randomUUID(),
+    format: 'video',
+    verify: true,
+  });
+  for (let poll = 0; exported.state === 'running' && poll < 300; poll++) {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    exported = await call('export.status', { jobId: exported.jobId });
+  }
+  assert.equal(exported.state, 'ready', JSON.stringify(exported));
+  assert.equal(exported.verification.samples.length, 3);
+  assert.ok(exported.verification.duration > 0);
+  assert.equal(typeof exported.verification.audio, 'boolean');
+  const another = cli('new', video);
+  assert.notEqual(fresh.projectId, another.projectId);
+  await client.close();
+  client = new Client({ name: 'gallery-grant', version: '1' });
+  await client.connect(
+    new StdioClientTransport({ command: bin, args: ['mcp', '--video', video], cwd, env })
+  );
+  const granted = await call('project.new', { version: another.version });
+  assert.notEqual(granted.projectId, another.projectId);
+  assert.equal(
+    (await client.callTool({ name: 'project.new', arguments: { version: another.version } }))
+      .isError,
+    true
+  );
+  assert.equal((await call('project.inspect')).projectId, granted.projectId);
+  await stop();
+  await start('--project', fresh.projectId);
+  const retained = await call('project.inspect');
+  assert.equal(retained.titles[0].text, 'Proof');
+  assert.equal(retained.edits.length, 2);
+  await call('history.undo', { version: retained.version, requestId: crypto.randomUUID() });
+  const unedited = await call('project.inspect');
+  assert.equal(unedited.edits.length, 0);
+  assert.equal(unedited.titles.length, 0);
   console.log(
     'Installed editor, MCP catalog, replay, stale requests, batch history, frames and save passed.'
   );

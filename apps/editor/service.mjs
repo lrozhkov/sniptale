@@ -60,6 +60,7 @@ export function createDispatcher({ execute, active, parse, validate }) {
         error.message === 'voice-commit-unknown';
       if (
         ambiguousVoice ||
+        (command.type === 'voice.generate' && error.message === 'retry-attachment') ||
         ((command.type === 'voice.attach' || command.type === 'voice.generate') &&
           error.message === 'retry-publication')
       )
@@ -205,7 +206,14 @@ export async function listen(socketPath, dispatch, present, link, journal, impor
       if (req.method === 'POST' && req.url === '/import' && importVideo) {
         const input = await body(req, 65536);
         const value = await importVideo(input, (file) =>
-          dispatch({ [privateCommand]: { type: 'editor.import', file, version: input.version } })
+          dispatch({
+            [privateCommand]: {
+              type: 'editor.import',
+              file,
+              version: input.version,
+              ...(input.replace === true ? { replace: true } : {}),
+            },
+          })
         );
         return res.end(JSON.stringify({ value }));
       }

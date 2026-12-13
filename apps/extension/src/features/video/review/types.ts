@@ -197,6 +197,13 @@ export type ReviewOperation = { id: string; at: number } & (
       before: import('./advanced/types').QuickEditAdvancedContent;
       after: import('./advanced/types').QuickEditAdvancedContent;
     } & ReviewEditPolicyFlags)
+  | ({
+      /** Ordered source insertions, then one content replacement on the projected document. */
+      target: 'timelineInsertBatch';
+      edits: readonly ReviewEdit[];
+      before: import('./advanced/types').QuickEditAdvancedContent;
+      after: import('./advanced/types').QuickEditAdvancedContent;
+    } & ReviewEditPolicyFlags)
   | {
       target: 'canvasComment';
       before: CanvasComment | null;

@@ -452,6 +452,18 @@ export function applyReviewOperation(
     }
     return current;
   }
+  if (operation.target === 'timelineInsertBatch') {
+    if (!operation.edits.length || operation.edits.length > 512)
+      throw new ReviewHistoryError('identity-invalid');
+    let current = document;
+    for (const edit of operation.edits)
+      current = applyReviewEditStep(current, null, edit, operation, source);
+    if (!equalAdvancedContentValue(current.advancedContent, operation.before))
+      throw new ReviewHistoryError('before-mismatch');
+    if (equalAdvancedContentValue(operation.before, operation.after)) return current;
+    admitAdvancedContentProjection(operation.after, source, current.edits);
+    return { ...current, advancedContent: operation.after };
+  }
   if (operation.target === 'timelineDeleteBatch') {
     if (operation.edits.length < 1) throw new ReviewHistoryError('identity-invalid');
     const seen = new Set<string>();
