@@ -80,7 +80,7 @@ try {
   );
   const offline = (...args) =>
     execFileSync(bin, args, { cwd, env, encoding: 'utf8', stdio: 'pipe' });
-  assert.throws(() => offline('serve', '--headless', '--port', '51847'), /omit --port/);
+  assert.throws(() => offline('serve', '--managed', '--port', '51847'), /omit --port/);
   assert.throws(() => offline('fields', 'zoom.unknown'), /available: .*regions/);
   assert.deepEqual(
     JSON.parse(offline('fields', 'focus')),
@@ -430,8 +430,78 @@ try {
   const attached = await call('media.import', imageRequest);
   assert.deepEqual(await call('media.import', imageRequest), attached);
   assert.equal((await call('project.inspect')).background.assetId, attached.assetId);
+  process.env.PLAYWRIGHT_BROWSERS_PATH = env.PLAYWRIGHT_BROWSERS_PATH;
+  const viewer = await require('playwright').chromium.launch({ channel: 'chromium' });
+  try {
+    const address = offline('url').trim();
+    const privateUrl = new URL(address);
+    const current = await call('project.inspect');
+    assert.equal(privateUrl.searchParams.get('mediaId'), current.projectId);
+    assert.equal(privateUrl.searchParams.get('mode'), 'edit');
+    assert.equal(privateUrl.hash.length, 65);
+    const agent = await call('review.attach', {
+      version: current.version,
+      client: 'other',
+      requestId: crypto.randomUUID(),
+    });
+    const view = async (page) =>
+      page.waitForFunction(() => globalThis.document.querySelector('img')?.naturalWidth > 0);
+    const a = await viewer.newPage({ viewport: { width: 1280, height: 560 } });
+    const b = await viewer.newPage({ viewport: { width: 1920, height: 900 } });
+    const deny = await viewer.newPage();
+    privateUrl.hash = '';
+    assert.equal((await deny.goto(privateUrl.href)).status(), 200);
+    assert.equal(await deny.locator('img').getAttribute('src'), null);
+    const wrong = new URL(address);
+    wrong.hash = 'f'.repeat(64);
+    wrong.searchParams.set('mediaId', second.projectId);
+    await deny.goto(wrong.href);
+    await deny.getByText('sniptale-editor show', { exact: false }).waitFor();
+    assert.equal((await call('project.inspect')).projectId, current.projectId);
+    await a.goto(address);
+    await view(a);
+    await a.reload();
+    await view(a);
+    await b.goto(address);
+    await view(b);
+    await a.close();
+    await b.close();
+    const connectionId = agent.connectionId;
+    assert.equal((await call('review.read', { connectionId })).version, current.version);
+    await call('review.detach', { connectionId });
+    const changed = await call('text.create', {
+      ...args,
+      version: current.version,
+      requestId: crypto.randomUUID(),
+      start: 3,
+      end: 4,
+      text: 'Without a viewer',
+    });
+    await call('project.save', { requestId: crypto.randomUUID(), version: changed.version });
+    await deny.goto('about:blank');
+    await deny.goto(address);
+    await view(deny);
+    assert.ok(
+      (await call('project.inspect')).text.some((item) => item.text === 'Without a viewer')
+    );
+    await navigate();
+    await deny.waitForFunction(() => globalThis.location.search === '?managed');
+    // Simulate reload before the closing project's URL update reaches this viewer.
+    const closed = await call('project.list');
+    await deny.evaluate((old) => globalThis.history.replaceState(null, '', old), address);
+    await deny.reload();
+    await view(deny);
+    assert.equal((await call('project.list')).version, closed.version);
+    assert.equal(new URL(deny.url()).search, '?managed');
+    await deny.goto('about:blank');
+    await deny.goto(address);
+    await view(deny);
+    assert.equal((await call('project.inspect')).projectId, current.projectId);
+  } finally {
+    await viewer.close();
+  }
   await stop();
-  await start(video, '--no-open', '--port', String(42001 + (process.pid % 12000)));
+  await start(video, '--no-open', '--browser-storage');
   assert.throws(
     () => execFileSync(bin, ['serve', video, '--headless'], { cwd, env, stdio: 'pipe' }),
     /profile-in-use/
@@ -628,6 +698,45 @@ try {
   const unedited = await call('project.inspect');
   assert.equal(unedited.edits.length, 0);
   assert.equal(unedited.titles.length, 0);
+  const sound = join(cwd, 'sound.webm');
+  run('ffmpeg', [
+    '-loglevel',
+    'error',
+    '-i',
+    video,
+    '-f',
+    'lavfi',
+    '-i',
+    'sine=frequency=450:duration=5',
+    '-c:v',
+    'copy',
+    '-c:a',
+    'libopus',
+    sound,
+  ]);
+  await stop();
+  await start(sound);
+  const demo = await call('project.inspect');
+  const proof = await require('playwright').chromium.launch({ channel: 'chromium' });
+  try {
+    const tab = await proof.newPage({ viewport: { width: 1280, height: 560 } });
+    const socketEvent = tab.waitForEvent('websocket');
+    await tab.goto(offline('url').trim());
+    const socket = await socketEvent;
+    await tab.waitForFunction(
+      () => globalThis.document.querySelector('img')?.naturalHeight === 560
+    );
+    const audio = socket.waitForEvent('framereceived', {
+      predicate: ({ payload }) => typeof payload === 'string' && payload.startsWith('{"pcm":'),
+    });
+    await tab.mouse.click(591, 408);
+    await audio;
+    await tab.keyboard.press('Space');
+    await tab.close();
+    assert.equal((await call('project.inspect')).projectId, demo.projectId);
+  } finally {
+    await proof.close();
+  }
   console.log(
     'Installed editor, MCP catalog, replay, stale requests, batch history, frames and save passed.'
   );

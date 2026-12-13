@@ -10,7 +10,7 @@ await rm(output, { recursive: true, force: true });
 await mkdir(output, { recursive: true });
 await writeFile(output + '/tracks.json', JSON.stringify(describeEditorTracks()));
 await cp('.tmp/editor-web', output + '/web', { recursive: true });
-for (const file of ['commands.mjs', 'client.mjs'])
+for (const file of ['commands.mjs', 'client.mjs', 'viewer.mjs', 'viewer-worklet.mjs'])
   await cp('apps/editor/' + file, output + '/web/' + file);
 await cp('apps/editor/skills', output + '/skills', { recursive: true });
 for (const item of ['LICENSE', 'LICENSES'])

@@ -578,6 +578,7 @@ export function bindGalleryAgentSession(
   Object.defineProperty(window, key, {
     configurable: true,
     value: Object.assign(agent.execute, {
+      projectId: session.getSnapshot().snapshot.workspace.aggregateId,
       health: agent.health,
       depart: agent.depart,
       heartbeat: agent.heartbeat,

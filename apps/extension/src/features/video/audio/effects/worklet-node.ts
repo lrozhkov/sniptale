@@ -36,7 +36,22 @@ export function preloadAudioProcessingWorklet(context: AudioContext): Promise<vo
   const cached = moduleRegistrations.get(context);
   if (cached) return cached;
   const registration = Promise.resolve()
-    .then(() => context.audioWorklet.addModule(audioRuntimeAssetUrl('audio-effects/worklet.mjs')))
+    .then(async () => {
+      const url = audioRuntimeAssetUrl('audio-effects/worklet.mjs');
+      if (import.meta.env.MODE !== 'standalone' || !Reflect.has(globalThis, 'sniptalePreviewMix'))
+        return context.audioWorklet.addModule(url);
+      // The service intercepts page requests. Worklet requests bypass that fixed asset route.
+      const response = await fetch(url, { credentials: 'omit', redirect: 'error' });
+      if (!response.ok) throw new Error('Fixed audio asset is unavailable.');
+      const blob = URL.createObjectURL(
+        new Blob([await response.blob()], { type: 'text/javascript' })
+      );
+      try {
+        await context.audioWorklet.addModule(blob);
+      } finally {
+        URL.revokeObjectURL(blob);
+      }
+    })
     .catch((error: unknown) => {
       moduleRegistrations.delete(context);
       throw error;

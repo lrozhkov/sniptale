@@ -138,10 +138,10 @@ async function openLink(url) {
 }
 
 // Other accounts can see process arguments. Only the private file contains the ticket.
-function launch(directory, url, sessions, opener) {
+function launch(directory, url, issue, opener) {
   const path = resolve(directory, 'launch-' + secret() + '.html');
   let created = false;
-  const token = sessions.issue(() => {
+  const token = issue(() => {
     if (!created) return;
     try {
       rmSync(path, { force: true });
@@ -159,6 +159,37 @@ function launch(directory, url, sessions, opener) {
   writeFileSync(path, html, { flag: 'wx', mode: 0o600 });
   created = true;
   return opener(pathToFileURL(path).href);
+}
+
+// A redirect file carries a single-use ticket, never the reusable viewer key.
+export function viewerAccess(directory, opener = openLink) {
+  const key = secret();
+  const tickets = new Map();
+  function issue(remove) {
+    const ticket = secret();
+    const expires = Date.now() + 60000;
+    const discard = () => {
+      clearTimeout(timer);
+      tickets.delete(ticket);
+      remove();
+    };
+    const timer = setTimeout(discard, 60000).unref();
+    tickets.set(ticket, { expires, discard });
+    return ticket;
+  }
+  return {
+    key,
+    present: (url) => launch(directory, url, issue, opener),
+    redeem(ticket) {
+      const entry = tickets.get(ticket);
+      if (!entry) return false;
+      entry.discard();
+      return Date.now() < entry.expires;
+    },
+    close() {
+      for (const entry of tickets.values()) entry.discard();
+    },
+  };
 }
 
 export async function serveBrowser({
@@ -274,7 +305,7 @@ export async function serveBrowser({
       }
     },
     present: (settings) =>
-      sessions.present(() => launch(directory, url, sessions, opener), settings),
+      sessions.present(() => launch(directory, url, sessions.issue, opener), settings),
     async close() {
       sessions.close();
       server.closeAllConnections();

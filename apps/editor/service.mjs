@@ -238,7 +238,7 @@ export async function listen(
         return res.end(JSON.stringify({ value: instance }));
       if (req.headers['x-sniptale-instance'] !== instance) throw new Error('closed');
       if (req.method === 'POST' && link && req.url === '/url')
-        return res.end(JSON.stringify({ value: link() }));
+        return res.end(JSON.stringify({ value: await link() }));
       if (req.method === 'POST' && present && (req.url === '/show' || req.url === '/settings')) {
         await present(req.url === '/settings');
         return res.end(JSON.stringify({ value: true }));

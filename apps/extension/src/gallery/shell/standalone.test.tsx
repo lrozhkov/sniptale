@@ -274,3 +274,19 @@ it('hands off only a saved, current editor and preserves manual drafts', async (
     await close();
   }
 });
+
+it('opens the project icon inside the mounted library without a second navigation', async () => {
+  const { host, open, close } = await mount();
+  try {
+    await act(async () => {
+      await open(null);
+    });
+    await act(async () => {
+      const event = new CustomEvent('sniptale-open-project', { detail: 'one', cancelable: true });
+      expect(window.dispatchEvent(event)).toBe(false);
+    });
+    expect(host.textContent).toBe('one');
+  } finally {
+    await close();
+  }
+});

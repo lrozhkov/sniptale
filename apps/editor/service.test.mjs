@@ -829,3 +829,53 @@ test('ordinary and granted imports cannot share temporary files in either admiss
     }
   }
 });
+
+test('viewer gestures have one owner until release, validate input, and release on disconnect', async () => {
+  const { screenInput } = await import('./screen-input.mjs');
+  const log = [];
+  const input = screenInput(
+    {
+      viewportSize: () => ({ width: 1280, height: 720 }),
+      mouse: {
+        move: (x, y) => log.push([x, y]),
+        down: () => log.push('down'),
+        up: () => log.push('up'),
+      },
+      keyboard: { down: (key) => log.push(key), up: (key) => log.push('up:' + key) },
+    },
+    { activate: () => {} }
+  );
+  const first = { readyState: 1 },
+    second = { readyState: 1 };
+  const point = { x: 0.25, y: 0.5 };
+  assert.throws(() => input.send(first, { type: 'move', x: 2, y: 0 }));
+  assert.throws(() => input.send(first, { type: 'evaluate', value: 'data' }));
+  await input.send(first, { ...point, type: 'down', button: 'left', count: 1 });
+  await input.send(second, { ...point, type: 'move' });
+  await input.disconnect(first);
+  await input.send(second, { type: 'press', key: 'Control' });
+  await input.send(second, { type: 'press', key: 'KeyV' });
+  await input.disconnect(second);
+  assert.deepEqual(log, [[320, 360], 'down', 'up', 'Control', 'up:Control']);
+});
+
+test('viewer redirects never store the session key and expire on use or shutdown', async (t) => {
+  const { viewerAccess } = await import('./http.mjs');
+  const directory = await mkdtemp(join(tmpdir(), 'viewer-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const access = viewerAccess(directory, (url) => new URL(url));
+  const launch = () => access.present('http://127.0.0.1:41419/?managed');
+  try {
+    const file = launch();
+    const body = await readFile(file, 'utf8');
+    assert.ok(!body.includes(access.key));
+    const ticket = body.match(/#([a-f0-9]{64})/)[1];
+    assert.equal(access.redeem(ticket), true);
+    assert.equal(access.redeem(ticket), false);
+    await assert.rejects(readFile(file), { code: 'ENOENT' });
+    launch();
+  } finally {
+    access.close();
+  }
+  assert.deepEqual(await readdir(directory), []);
+});

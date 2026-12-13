@@ -339,6 +339,12 @@ export function createReviewAudioEngine(
   const output = context.createGain();
   output.gain.value = 1;
   output.connect(context.destination);
+  if (import.meta.env.MODE === 'standalone') {
+    const viewer = globalThis as typeof globalThis & {
+      sniptalePreviewMix?: (mix: GainNode, original: GainNode | null) => void;
+    };
+    viewer.sniptalePreviewMix?.(output, originalGain);
+  }
   const handles = new Set<OwnedAudioHandle>();
   const decoding = new AbortController();
   const openSource = dependencies.openSource ?? openReviewAudioClipSource;

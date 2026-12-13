@@ -217,6 +217,18 @@ export function StandaloneReview() {
       });
       return { active };
     };
+    const fromLibrary = (event: Event) => {
+      if (!(event instanceof CustomEvent) || typeof event.detail !== 'string') return;
+      event.preventDefault();
+      if (!inLibrary.current) return;
+      void library({
+        type: 'project.open',
+        projectId: event.detail,
+        version: idleVersion,
+        requestId: crypto.randomUUID(),
+      }).catch(() => undefined);
+    };
+    window.addEventListener('sniptale-open-project', fromLibrary);
     Object.defineProperty(window, 'sniptaleLibraryCommand', {
       configurable: true,
       value: Object.assign(library, {
@@ -228,6 +240,7 @@ export function StandaloneReview() {
     });
     Object.defineProperty(window, 'sniptaleOpenReview', { configurable: true, value: open });
     return () => {
+      window.removeEventListener('sniptale-open-project', fromLibrary);
       window.removeEventListener('sniptale-session-change', nextSession);
       Reflect.deleteProperty(window, 'sniptaleLibraryCommand');
       Reflect.deleteProperty(window, 'sniptaleOpenReview');

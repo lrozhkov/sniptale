@@ -816,3 +816,51 @@ it('keeps object addresses through duplication, deletion, undo and stale edits',
     await agent.session.dispose();
   }
 });
+
+it('keeps the viewer project address stable across an agent batch and rejects delayed writes', async () => {
+  const { session, close } = open();
+  session.setAutosaveEnabled(false);
+  const target = new EventTarget();
+  vi.stubGlobal('window', target);
+  const unbind = bindGalleryAgentSession(
+    session,
+    () => true,
+    () =>
+      ({
+        resource: { session },
+        exporter: { index: { boundaries: [0, 4], audioCodec: 'opus' } },
+      }) as unknown as import('./agent-output').OutputContext
+  );
+  try {
+    const read = () =>
+      Reflect.get(target, 'sniptaleGalleryCommand') as ReturnType<
+        typeof createGalleryAgentSession
+      >['execute'] & { projectId: string };
+    const command = read();
+    expect(command.projectId).toBe('recording:r');
+    const { version } = await command({ type: 'project.inspect' });
+    const batch = {
+      type: 'edit.batch',
+      version,
+      requestId: crypto.randomUUID(),
+      timeline: [{ kind: 'cut', start: 1, end: 2 }],
+      operations: [{ type: 'title.create', text: 'Intro', start: 0, end: 1, timeDomain: 'result' }],
+    };
+    const pending = command(batch);
+    expect(read().projectId).toBe('recording:r');
+    const result = await pending;
+    expect(result.version).not.toBe(version);
+    expect(read().projectId).toBe('recording:r');
+    await expect(read()({ ...batch, requestId: crypto.randomUUID() })).rejects.toThrow('stale');
+    expect(await read()({ type: 'project.inspect' })).toMatchObject({
+      version: result.version,
+      resultDuration: 3,
+      titles: [{ text: 'Intro' }],
+    });
+  } finally {
+    unbind();
+    close();
+    vi.unstubAllGlobals();
+    await session.dispose();
+  }
+});

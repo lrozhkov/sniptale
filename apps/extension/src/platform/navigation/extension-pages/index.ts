@@ -323,6 +323,15 @@ export async function openGalleryPage(
 ): Promise<void> {
   const url = buildGalleryPageUrl(options);
   if (import.meta.env?.MODE === 'standalone') {
+    if (
+      options.quickEdit &&
+      options.mediaId &&
+      typeof window !== 'undefined' &&
+      !window.dispatchEvent(
+        new CustomEvent('sniptale-open-project', { detail: options.mediaId, cancelable: true })
+      )
+    )
+      return;
     location.assign(url);
     return;
   }

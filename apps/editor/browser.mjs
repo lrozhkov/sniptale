@@ -1,4 +1,5 @@
 import { executeEditing, waitForProject } from './commands.mjs';
+import { connectPreview } from './screen-audio.mjs';
 import { providerRelay } from './provider.mjs';
 import { chromium } from 'playwright';
 import { basename, resolve, sep } from 'node:path';
@@ -129,7 +130,7 @@ async function assets(context, output, page, audio, images) {
 }
 
 // Chromium keeps a file-backed Blob so Gallery can check size before reading media or ZIP data.
-async function openFile(page, path, input) {
+async function openFile(page, path, input, collect = false) {
   if (!(await stat(path)).isFile()) throw new Error('invalid-input');
   const picker = await page.evaluateHandle(() => {
     const element = globalThis.document.createElement('input');
@@ -139,6 +140,7 @@ async function openFile(page, path, input) {
   });
   try {
     await picker.setInputFiles(path);
+    if (collect) return await picker.evaluateHandle((element) => element.files[0]);
     return await picker.evaluate((element, request) => {
       const file = element.files[0];
       element.remove();
@@ -180,19 +182,37 @@ export async function loadAudio(audio) {
   return files;
 }
 
-async function mount(context, { input, projectId, directory, audio, images, headless }) {
+async function mount(
+  context,
+  { input, projectId, directory, audio, images, headless, archives = [], viewers }
+) {
   const page = context.pages()[0] ?? (await context.newPage());
   const output = outputSink(directory);
   context.once('close', () => output.close());
   await assets(context, output, page, audio, images);
+  if (viewers) await connectPreview(page, viewers);
   await page.goto(origin + gallery + '?managed');
   await page.waitForFunction(() => typeof globalThis.sniptaleOpenReview === 'function');
-  const target = input
-    ? await openFile(page, input)
-    : await page.evaluate(
-        (id) => globalThis.sniptaleOpenReview(id ? { projectId: id } : null),
-        projectId
+  async function restore() {
+    const files = [];
+    try {
+      for (const path of archives) files.push(await openFile(page, path, undefined, true));
+      return await page.evaluate(
+        ({ files, projectId }) => globalThis.sniptaleOpenReview({ archives: files, projectId }),
+        { files, projectId }
       );
+    } finally {
+      await Promise.all(files.map((file) => file.dispose()));
+    }
+  }
+  const target = archives.length
+    ? await restore()
+    : input
+      ? await openFile(page, input)
+      : await page.evaluate(
+          (id) => globalThis.sniptaleOpenReview(id ? { projectId: id } : null),
+          projectId
+        );
   // A reload starts at the library and never repeats a file import.
   page.on('load', () => {
     void page
@@ -251,6 +271,7 @@ export async function launchEditorBrowser(options) {
     viewport: null,
   });
   try {
+    if (options.viewers) return context;
     // Playwright otherwise redirects UI downloads to temporary GUID files removed on close.
     const session = await context.newCDPSession(context.pages()[0] ?? (await context.newPage()));
     await session.send('Browser.setDownloadBehavior', { behavior: 'default' });

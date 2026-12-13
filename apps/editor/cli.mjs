@@ -19,6 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { mkdir, cp, rm, writeFile, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
+import { serveScreen } from './screen.mjs';
 import { serveBrowser } from './http.mjs';
 import { browserPort, editorProfile } from './profile.mjs';
 import { parseArgs } from 'node:util';
@@ -106,7 +107,7 @@ function ready(status) {
 async function serve(options, socket, values) {
   const journal = createDiagnostics();
   const binding = await browserPort(options.directory, values.profile, values.port);
-  const host = await serveBrowser({
+  const host = await (values['browser-storage'] ? serveBrowser : serveScreen)({
     ...options,
     profile: values.profile,
     port: binding.port,
@@ -126,8 +127,14 @@ async function serve(options, socket, values) {
       host.clips
     );
     await binding.remember();
-    ready({ ready: true, url: host.url, profile: values.profile });
-    if (!values['no-open'])
+    ready({
+      ready: true,
+      ...(values['browser-storage']
+        ? { url: host.url }
+        : { linkCommand: 'sniptale-editor url --profile ' + values.profile }),
+      profile: values.profile,
+    });
+    if (!values['no-open'] && !values.headless)
       await host.present(false).catch(() => console.error('Use sniptale-editor url to connect.'));
   } catch (error) {
     await stop?.();
@@ -138,6 +145,7 @@ async function serve(options, socket, values) {
     await host.close();
     await stop();
   }
+  host.onEngineClose?.(() => void stop());
   process.once('SIGINT', close);
   process.once('SIGTERM', close);
 }
@@ -146,9 +154,9 @@ async function serveManaged(options, socket) {
   const journal = createDiagnostics();
   let editor;
   let dispatch;
-  let switching = false;
+
   function requireReady() {
-    if (!dispatch || switching) throw new Error('not-ready');
+    if (!dispatch) throw new Error('not-ready');
     return dispatch;
   }
   async function mount(input) {
@@ -163,41 +171,7 @@ async function serveManaged(options, socket) {
   }
   async function show(settings) {
     requireReady();
-    if (!options.headless) return editor.present(settings);
-    switching = true;
-    try {
-      const previous = editor;
-      const result = await previous.page.evaluate(async () => {
-        try {
-          return { projectId: await globalThis.sniptaleLibraryCommand.handoff() };
-        } catch (error) {
-          return { error: error.message === 'save-required' ? 'save-required' : 'busy' };
-        }
-      });
-      if (result.error) throw new Error(result.error);
-      editor = undefined;
-      dispatch = undefined;
-      journal.connected(false);
-      await previous.context.close();
-      const reopen = { ...options, input: undefined, projectId: result.projectId ?? undefined };
-      try {
-        await mount({ ...reopen, headless: false });
-        options.headless = false;
-      } catch {
-        await mount(reopen);
-        throw new Error('window-unavailable');
-      }
-      await editor.present(settings);
-    } catch (error) {
-      // Closing IPC waits for this very response to finish.
-      if (!editor) {
-        void stop();
-        throw new Error('browser-restart-failed', { cause: error });
-      }
-      throw error;
-    } finally {
-      switching = false;
-    }
+    return editor.present(settings);
   }
   // Acquire the profile before opening Chromium and keep it through a window change.
   const stop = await listen(
@@ -276,6 +250,7 @@ async function main() {
       audio: { type: 'string', multiple: true, default: [] },
       profile: { type: 'string', default: 'default' },
       background: { type: 'boolean' },
+      'browser-storage': { type: 'boolean' },
       headless: { type: 'boolean' },
       managed: { type: 'boolean' },
       'no-open': { type: 'boolean' },
@@ -294,7 +269,8 @@ async function main() {
         'sniptale-editor media background|watermark --file IMAGE --version VERSION    PNG/JPEG/WebP.\n' +
         'sniptale-editor serve|call|sequence|mcp [--media IMAGE] [--audio FILE]    Grant files by basename.\n' +
         'sniptale-editor serve --restore BACKUP.zip [--restore OTHER.zip] [--project ID]\n' +
-        'sniptale-editor serve --managed | --headless    Use show to open managed Chromium.\n' +
+        'sniptale-editor serve --headless    Keep Gallery running without opening a viewer.\n' +
+        'sniptale-editor serve --browser-storage    Access legacy browser projects for migration.\n' +
         'sniptale-editor url    Print a private pairing link. Do not share it.\n' +
         'sniptale-editor show | settings | new VIDEO | import VIDEO ' +
         '| mcp [--video FILE] | tools [index | NAME [ACTION]] [--compact]\n' +
@@ -490,12 +466,17 @@ async function main() {
   };
   if (archives.some((file) => !/\.zip$/i.test(file)) || (input && archives.length))
     throw new Error('invalid-input');
-  if (!values.headless && !values.managed) return serve(options, socket, values);
+  if (
+    (values.headless && values.managed) ||
+    (values['browser-storage'] && (values.managed || values.headless))
+  )
+    throw Error('invalid-input');
+  if (!values.managed) return serve(options, socket, values);
   if (values.port || values['no-open'] || archives.length)
     throw new Error(
       'managed-browser: omit --port, --no-open and --restore. Use --profile NAME and an optional file.'
     );
-  return serveManaged({ ...options, headless: Boolean(values.headless) }, socket);
+  return serveManaged({ ...options, headless: false }, socket);
 }
 main().catch((error) => {
   const message =
