@@ -1,3 +1,4 @@
+import { normalizePaintColor } from '@sniptale/foundation/paint';
 import { isPlainRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import type { EditingOperation, EditingRequest } from '@sniptale/runtime-contracts/video/editing';
 import { loadQuickEditAdvancedContentState } from './advanced/validation';
@@ -73,9 +74,24 @@ function changeValue(root: unknown, { path, action, value }: Patch) {
   } else throw new Error('invalid-path');
 }
 
+export class TrackChangeError extends Error {
+  readonly change: number;
+  constructor(change: number, cause: Error) {
+    super(cause.message, { cause });
+    this.change = change;
+  }
+}
+
 export function patchTrackValue(root: unknown, changes: Patch[]) {
   const result: unknown = structuredClone(root);
-  for (const change of structuredClone(changes)) changeValue(result, change);
+  for (const [index, change] of structuredClone(changes).entries()) {
+    try {
+      changeValue(result, change);
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      throw new TrackChangeError(index, error);
+    }
+  }
   return result;
 }
 
@@ -95,6 +111,26 @@ function resourceIds(content: QuickEditAdvancedContent) {
   return references([audio, background, sourceStyles, webcam, watermark, presentation]);
 }
 
+// Accept only color spelling changes made by the owner parser. Never admit discarded fields.
+function canonicalizeColors(raw: unknown, parsed: unknown) {
+  if (raw === parsed) return;
+  if (Array.isArray(raw) && Array.isArray(parsed)) {
+    raw.forEach((value, i) => canonicalizeColors(value, parsed[i]));
+  } else if (isPlainRecord(raw) && isPlainRecord(parsed)) {
+    for (const [key, value] of Object.entries(raw)) {
+      if (
+        /color$/i.test(key) &&
+        typeof value === 'string' &&
+        (value.length === 7 || value.length === 9) &&
+        /^#[a-f0-9]+$/i.test(value) &&
+        normalizePaintColor(value) === parsed[key]
+      )
+        raw[key] = parsed[key];
+      else if (typeof value === 'object') canonicalizeColors(value, parsed[key]);
+    }
+  }
+}
+
 export function patchTrackContent(content: QuickEditAdvancedContent, changes: Patch[]) {
   const candidate = patchTrackValue(content, changes);
   if (isPlainRecord(candidate) && isPlainRecord(candidate['annotationEffects'])) {
@@ -102,6 +138,7 @@ export function patchTrackContent(content: QuickEditAdvancedContent, changes: Pa
     if (Array.isArray(lane['textClips']) && !lane['textClips'].length) delete lane['textClips'];
   }
   const after = loadQuickEditAdvancedContentState(candidate);
+  if (after) canonicalizeColors(candidate, after);
   if (
     !after ||
     after.schemaVersion !== content.schemaVersion ||

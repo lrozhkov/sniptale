@@ -16,7 +16,13 @@ function actionsOf(tools) {
     return groups.flatMap(([field, union]) =>
       (union?.oneOf ?? []).map((schema) => {
         const key = schema.properties.type?.const ?? schema.properties.kind?.const;
-        return { tool: tool.name, field, action: key, dryRun: key !== 'animation', schema };
+        return {
+          tool: tool.name,
+          field,
+          action: key,
+          dryRun: !['animation', 'lottie'].includes(key),
+          schema,
+        };
       })
     );
   });
@@ -38,17 +44,31 @@ export function previewRequest(raw) {
   const definition = editorTools.find((tool) => tool.name === raw.type);
   const parsed = definition.request.safeParse({ ...raw, requestId: randomUUID(), dryRun: true });
   if (!parsed.success) {
-    const issue = parsed.error.issues[0];
-    const path = issue.path
-      .filter((part) => typeof part === 'number' || /^[a-zA-Z]+$/.test(part))
-      .join('.');
-    throw new Error(
-      'invalid-request ' + (path || raw.type) + ' ' + issue.code + '; see tools ' + raw.type
-    );
+    const errors = parsed.error.issues.slice(0, 32).map((issue) => {
+      const path = issue.path
+        .filter((part) => typeof part === 'number' || /^[a-zA-Z]{1,48}$/.test(part))
+        .join('.');
+      const expected =
+        issue.minimum !== undefined
+          ? 'min ' + issue.minimum
+          : issue.maximum !== undefined
+            ? 'max ' + issue.maximum
+            : (issue.expected ?? issue.values?.join('|') ?? '');
+      return [path || raw.type, issue.code, expected].filter(Boolean).join(' ');
+    });
+    throw new Error('invalid-request ' + errors.join(', ') + '; see tools ' + raw.type);
   }
   return parsed.data;
 }
 
+// Keep required fields, discriminators and bounds for quick lookup.
+export function compactHelp(value) {
+  return JSON.stringify(value, (key, v) =>
+    ['$schema', 'additionalProperties', 'outputSchema', 'description', 'pattern'].includes(key)
+      ? undefined
+      : v
+  );
+}
 export function actionHelp(tools, name, action) {
   const actions = actionsOf(tools);
   if (!action && name !== 'index') {
@@ -65,6 +85,28 @@ export function actionHelp(tools, name, action) {
   const detail = actions.find((item) => item.tool === name && item.action === action);
   if (!detail) throw new Error('unknown-action');
   return detail;
+}
+
+export async function bindLottieFile(request, file) {
+  if (!file) return request;
+  if (
+    request?.type !== 'timeline.edit' ||
+    request.edit?.kind !== 'lottie' ||
+    Object.hasOwn(request.edit, 'json') ||
+    !file.toLowerCase().endsWith('.json')
+  )
+    throw new Error('expected-lottie-edit');
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of createReadStream(file)) {
+    size += chunk.length;
+    if (size > 524288) throw new Error('lottie-too-large');
+    chunks.push(chunk);
+  }
+  const json = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
+  const result = { ...request, edit: { ...request.edit, json } };
+  if (Buffer.byteLength(JSON.stringify(result)) > 2 ** 20) throw new Error('lottie-too-large');
+  return result;
 }
 
 export async function readRequest(arg, file, stdin = process.stdin) {
@@ -132,6 +174,8 @@ export async function runSequence(send, plan) {
   for (const request of requests) {
     try {
       const result = await send({ ...request, version });
+      if (result.issues?.length)
+        throw new Error('preview-failed ' + JSON.stringify(result.issues.slice(0, 8)));
       version = result.version;
       results.push(result);
     } catch (error) {
@@ -215,7 +259,7 @@ function fieldPath(path) {
 }
 
 // Resolve one branch without sending the entire model to an agent.
-export function describeFields(types, path = '') {
+export function describeFields(types, path = '', compact = false) {
   function variants(ref) {
     const node = types[ref];
     if (node.items !== undefined) return variants(node.items);
@@ -238,7 +282,7 @@ export function describeFields(types, path = '') {
     nodes = [...refs].flatMap(variants);
   }
   return nodes.map(({ type, fields, values, additional }) => ({
-    type,
+    type: compact && values ? undefined : type,
     values,
     additional: types[additional]?.type,
     fields:
@@ -247,9 +291,22 @@ export function describeFields(types, path = '') {
         Object.entries(fields).map(([name, { ref, optional, description }]) => [
           name,
           {
-            type: types[ref].type,
-            optional,
-            description: description || undefined,
+            ...(compact
+              ? {
+                  type: types[ref].values
+                    ? undefined
+                    : types[ref].fields
+                      ? 'object'
+                      : types[ref].items !== undefined
+                        ? 'array'
+                        : types[ref].type,
+                  optional: optional || undefined,
+                }
+              : {
+                  type: types[ref].type,
+                  optional,
+                  description: description || undefined,
+                }),
             values: types[ref].values,
           },
         ])

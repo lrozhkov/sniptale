@@ -89,8 +89,12 @@ async function route(req, res, limit) {
       headers: () => req.headers,
       postDataBuffer: () => bytes,
     }),
-    abort: async () => fail(res),
+    abort: async () => {
+      res.relayFailure = true;
+      fail(res, 502);
+    },
     fulfill: async ({ status = 200, contentType = 'text/plain', body }) => {
+      res.upstream = true;
       res.writeHead(status, { 'content-type': contentType }).end(body);
     },
   };
@@ -170,7 +174,7 @@ export async function serveBrowser({
   journal,
   opener = openLink,
 }) {
-  const clips = await loadAudio(audio);
+  const clips = audio instanceof Map ? audio : await loadAudio(audio);
   const inputs = new Map();
   const files = [];
   const server = createServer();
@@ -223,7 +227,15 @@ export async function serveBrowser({
         if (req.headers.origin && req.headers.origin !== origin) return fail(res);
         if (url.pathname.startsWith('/provider/'))
           res.once('finish', () =>
-            journal?.record('ai', 'provider', res.statusCode >= 400 ? 'error' : 'info')
+            journal?.record(
+              'ai',
+              res.relayFailure
+                ? 'provider-relay-failed'
+                : [401, 402, 403, 429].includes(res.statusCode) && res.upstream
+                  ? 'provider-http-' + res.statusCode
+                  : 'provider',
+              res.statusCode >= 400 ? 'error' : 'info'
+            )
           );
         await resources(req, res, url.pathname, sessions.authorized(req), clips, inputs, images);
       } else await assets(req, res, url);
@@ -236,6 +248,7 @@ export async function serveBrowser({
   return {
     url,
     link,
+    clips,
     dispatch: sessions.run,
     async importVideo({ path, version }, dispatchImport) {
       if (

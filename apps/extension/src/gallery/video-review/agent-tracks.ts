@@ -1,4 +1,9 @@
-import { getEffectBundle, listEffectBundles } from '../../composition/persistence/effect-bundles';
+import { importAnimationArtifact } from '../../features/video/project/effect-bundle';
+import {
+  createTransientAnimationCatalog,
+  getEffectBundle,
+  listEffectBundles,
+} from '../../composition/persistence/effect-bundles';
 import { readVerifiedCatalogDocument } from '../../features/video/project/effect-instance/catalog-reader';
 import {
   createGlTransitionSelection,
@@ -80,7 +85,10 @@ export async function inspectTracks(state: ReturnType<Session['getSnapshot']>, r
         canvasComments: document.canvasComments,
         edits: document.edits,
       };
-  const value = readTrackValue(data, request.path ?? []);
+  const value =
+    !request.catalog && request.path?.length === 1 && request.path[0] === 'canvas'
+      ? (document.advancedContent.canvas ?? null)
+      : readTrackValue(data, request.path ?? []);
   return {
     projectId: workspace.aggregateId,
     enabled,
@@ -88,16 +96,40 @@ export async function inspectTracks(state: ReturnType<Session['getSnapshot']>, r
   };
 }
 
-export async function insertAnimation(
-  session: Session,
-  edit: Extract<Extract<EditingRequest, { type: 'timeline.edit' }>['edit'], { kind: 'animation' }>,
-  signal: AbortSignal,
-  assertCurrentTarget: () => void
-) {
+type AnimationEdit = Extract<
+  Extract<EditingRequest, { type: 'timeline.edit' }>['edit'],
+  { kind: 'animation' | 'lottie' }
+>;
+
+async function animationSource(edit: AnimationEdit, signal: AbortSignal) {
+  if (edit.kind === 'lottie') {
+    if (new TextEncoder().encode(edit.json).byteLength > 524288)
+      throw new Error('lottie-too-large');
+    const result = await importAnimationArtifact(new Blob([edit.json]), { signal });
+    signal.throwIfAborted();
+    if (!result.ok)
+      throw new Error('lottie:' + result.primaryCode.toLowerCase().replaceAll('_', '-'));
+    if (result.kind !== 'lottie-json' || result.documents.length !== 1)
+      throw new Error('invalid-lottie');
+    const catalog = await createTransientAnimationCatalog(result);
+    return { catalog, documentId: catalog.documents[0]!.id };
+  }
   const catalog = await getEffectBundle(edit.packId);
   const selected = catalog?.documents.find((d) => d.id === edit.documentId);
   if (!catalog || !selected || selected.sha256 !== edit.sha256)
     throw new Error('missing-animation');
+  return { catalog, documentId: edit.documentId };
+}
+
+export async function insertAnimation(
+  session: Session,
+  edit: AnimationEdit,
+  signal: AbortSignal,
+  assertCurrentTarget: () => void
+) {
+  const { catalog, documentId } = await animationSource(edit, signal);
+  signal.throwIfAborted();
+  assertCurrentTarget();
   const {
     document: project,
     snapshot: { workspace },
@@ -108,7 +140,7 @@ export async function insertAnimation(
   return applyReviewAnnotationCatalogDocument({
     session,
     catalog,
-    documentId: edit.documentId,
+    documentId,
     signal,
     assertCurrentTarget,
     start: edit.start,
@@ -116,7 +148,7 @@ export async function insertAnimation(
     plane,
     locale: document.documentElement.lang || 'en',
     ...(edit.attachment ? { attachment: edit.attachment } : {}),
-    ...(edit.presetId ? { presetId: edit.presetId } : {}),
+    ...(edit.kind === 'animation' && edit.presetId ? { presetId: edit.presetId } : {}),
     ...(edit.timeDomain === 'result' ? { timeDomain: 'result' } : {}),
   });
 }

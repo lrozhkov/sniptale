@@ -89,6 +89,68 @@ it('admits fifty styled titles as one undoable change and refuses the last bad o
     return agent.execute({ version, requestId: crypto.randomUUID(), type, ...args });
   };
   const inspect = () => agent.execute({ type: 'project.inspect' });
+  await expect(agent.execute({ type: 'tracks.read', path: ['canvas'] })).resolves.toMatchObject({
+    value: null,
+  });
+  const preview = await send('edit.batch', {
+    dryRun: true,
+    operations: [
+      { type: 'background.style', mode: 'gradient', color: '#101b2d', endColor: '#204768' },
+      {
+        type: 'track.patch',
+        changes: [
+          {
+            action: 'set',
+            path: ['background', 'layout', 'shadow'],
+            value: { color: '#081325', intensity: 26 },
+          },
+        ],
+      },
+    ],
+  });
+  expect(preview).toMatchObject({
+    applied: false,
+    results: [expect.anything(), expect.anything()],
+  });
+  expect(preview).not.toHaveProperty('issues');
+  const mixed = await send('edit.batch', {
+    dryRun: true,
+    operations: [
+      {
+        type: 'track.patch',
+        changes: [
+          { action: 'remove', path: ['background', 'nonexistent'] },
+          { action: 'set', path: ['audio', 'original', 'volume'], value: -1 },
+          { action: 'set', path: ['background', 'layout', 'padding'], value: 4 },
+        ],
+      },
+    ],
+  });
+  expect(mixed).toMatchObject({
+    issues: [
+      { change: 0, path: ['background', 'nonexistent'], code: 'missing-field' },
+      { change: 1, path: ['audio', 'original', 'volume'], code: 'invalid-track' },
+    ],
+  });
+  const invalid = await send('edit.batch', {
+    dryRun: true,
+    operations: [
+      { type: 'title.create', timeDomain: 'result', start: 1, end: 999, text: 'X' },
+      {
+        type: 'track.patch',
+        changes: [{ action: 'set', path: ['audio', 'original', 'volume'], value: -1 }],
+      },
+    ],
+  });
+  expect(invalid).toMatchObject({
+    applied: false,
+    results: [],
+    issues: [
+      { index: 0, code: 'invalid-range' },
+      { index: 1, path: ['audio', 'original', 'volume'] },
+    ],
+  });
+  expect(await inspect()).toMatchObject({ titles: [], undo: 0, dirty: false });
   const operations = [
     ...Array.from({ length: 50 }, (_, i) => ({
       type: i < 5 ? 'chapter.create' : 'title.create',

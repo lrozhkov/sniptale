@@ -86,6 +86,14 @@ try {
     JSON.parse(offline('fields', 'focus')),
     JSON.parse(offline('fields', 'zoom.regions'))
   );
+  for (const args of [
+    ['tools', 'title.create'],
+    ['fields', 'annotationEffects.textClips.entrance'],
+  ]) {
+    const compact = offline(...args, '--compact');
+    assert.ok(compact.length < offline(...args).length);
+    assert.ok(JSON.parse(compact));
+  }
   const transitions = JSON.parse(run(bin, ['fields', 'annotationEffects.textClips.entrance']));
   assert(transitions[0].fields.preset.values.includes('slide'));
   assert(JSON.parse(run(bin, ['fields', 'zoom.regions']))[0].fields.border);
@@ -121,16 +129,28 @@ try {
     ]);
     assert.ok(JSON.parse(ready).ready);
     client = new Client({ name: 'gallery-proof', version: '1' });
-    await client.connect(new StdioClientTransport({ command: bin, args: ['mcp'], cwd, env }));
+    await client.connect(
+      new StdioClientTransport({
+        command: bin,
+        args: ['mcp', '--audio', take],
+        cwd,
+        env,
+      })
+    );
   }
   const take = join(cwd, 'take.wav');
   run('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'anullsrc', '-t', '0.1', take]);
   const picture = join(cwd, 'test image.png');
   run('ffmpeg', ['-loglevel', 'error', '-i', video, '-frames:v', '1', picture]);
-  await start(video, '--audio', take, '--media', picture);
-  await rm(take);
+  await start(video);
   const tools = await client.listTools();
-  assert.deepEqual(tools.tools, JSON.parse(run(bin, ['tools'])).tools);
+  const expected = JSON.parse(run(bin, ['tools'])).tools;
+  const frame = expected.find((t) => t.name === 'frames.render').outputSchema.properties.frames
+    .items;
+  assert.ok(frame.properties.png);
+  delete frame.properties.png;
+  frame.required = frame.required.filter((name) => name !== 'png');
+  assert.deepEqual(tools.tools, expected);
   async function call(name, args = {}) {
     const reply = await client.callTool({ name, arguments: args });
     assert.ok(!reply.isError, JSON.stringify(reply.content));
@@ -221,6 +241,16 @@ try {
     arguments: { ...args, requestId: crypto.randomUUID() },
   });
   assert.equal(stale.isError, true);
+  const style = await readFile(join(skill, 'references/editing-style.md'), 'utf8');
+  const example = JSON.parse(style.split('```json\n')[1].split('```')[0]);
+  const styled = await call('edit.batch', {
+    version: (await call('project.inspect')).version,
+    requestId: crypto.randomUUID(),
+    operations: example,
+    dryRun: true,
+  });
+  assert.equal(styled.results.length, example.length);
+  assert.equal(styled.issues, undefined);
   const batch = await call('edit.batch', {
     version: project.version,
     requestId: crypto.randomUUID(),
@@ -256,6 +286,9 @@ try {
   for (const image of images)
     assert.equal(Buffer.from(image.data, 'base64').toString('ascii', 1, 4), 'PNG');
   const { fps, frames } = rendered.structuredContent;
+  assert.equal(Object.hasOwn(frames[0], 'png'), false);
+  assert.equal(JSON.stringify(rendered.structuredContent).includes(images[0].data), false);
+  assert.deepEqual(JSON.parse(rendered.content[0].text), rendered.structuredContent);
   assert.ok(Math.abs(frames[0].time - 0.75) <= 1 / fps);
   const undone = await call('history.undo', {
     version: saved.version,
@@ -366,6 +399,13 @@ try {
   assert.equal((await call('project.inspect')).text.length, 0);
   await navigate(initial.projectId);
   assert.equal((await call('project.inspect')).titles[0].color, '#abcdef');
+  const voice = await call('voice.attach', {
+    version: (await call('project.inspect')).version,
+    requestId: crypto.randomUUID(),
+    takes: [{ textId: created.id, file: 'take.wav' }],
+  });
+  assert.equal(voice.ids.length, 1);
+  await rm(take);
   const imageRequest = {
     version: (await call('project.inspect')).version,
     requestId: crypto.randomUUID(),
@@ -529,6 +569,56 @@ try {
     true
   );
   assert.equal((await call('project.inspect')).projectId, granted.projectId);
+  const json = style.split('```json\n')[2].split('```')[0].trim();
+  const marker = { kind: 'lottie', timeDomain: 'result', start: 1, end: 3, attachment: 'content' };
+  const annotation = { version: granted.version, requestId: crypto.randomUUID() };
+  const invalid = await client.callTool({
+    name: 'timeline.edit',
+    arguments: { ...annotation, edit: { ...marker, json: '{}' } },
+  });
+  assert.equal(invalid.isError, true);
+  assert.match(invalid.content[0].text, /^lottie:/);
+  const capture = async () =>
+    (
+      await client.callTool({
+        name: 'frames.render',
+        arguments: {
+          version: (await call('project.inspect')).version,
+          times: [2],
+        },
+      })
+    ).content.find((block) => block.type === 'image').data;
+  const before = await capture();
+  const inserted = await call('timeline.edit', {
+    ...annotation,
+    requestId: crypto.randomUUID(),
+    edit: { ...marker, json },
+  });
+  const instances = () => call('tracks.read', { path: ['annotationEffects', 'instances'] });
+  assert.equal((await instances()).value[0].id, inserted.id);
+  assert.ok((await capture()) !== before, 'Lottie must change visible pixels');
+  const removed = await call('history.undo', {
+    version: inserted.version,
+    requestId: crypto.randomUUID(),
+  });
+  assert.ok((await capture()) === before, 'Undo restores the original frame');
+  await writeFile(join(cwd, 'marker.json'), json);
+  const appliedMarker = cli(
+    'call',
+    JSON.stringify({
+      type: 'timeline.edit',
+      requestId: crypto.randomUUID(),
+      version: removed.version,
+      edit: marker,
+    }),
+    '--lottie',
+    join(cwd, 'marker.json')
+  );
+  await call('project.save', { version: appliedMarker.version, requestId: crypto.randomUUID() });
+  await stop();
+  await start('--project', granted.projectId);
+  assert.equal((await instances()).value[0].id, appliedMarker.id);
+  assert.ok((await capture()) !== before);
   await stop();
   await start('--project', fresh.projectId);
   const retained = await call('project.inspect');

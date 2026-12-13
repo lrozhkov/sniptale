@@ -74,6 +74,25 @@ This example shows the operations for one possible treatment. Choose the colors 
 
 Open a reduced result sheet after applying the treatment. Include the opening, a dense scene, the most precise highlight, and the closing frame. Compare them at the same size. Can the viewer still read the action? Do titles and accents lead to the intended control? If the surround hurts legibility, reduce it or keep the full frame. Retain the chosen typography and accent system. Adjust a misplaced highlight against the original source coordinates. Recheck the affected frames before export.
 
+### Custom motion cues
+
+Use a custom Lottie annotation when a native border or pointer cannot convey the action. Match its color to the selected accent. Keep it away from labels. Attach it to the content for camera moves. A viewport annotation stays in the same position while the camera moves. Remove repeated cues if they distract from the task.
+
+This self-contained marker grows once. Save it as `marker.json` for the CLI or send the JSON text with the MCP edit. Adapt the scale and placement after insertion.
+
+```json
+{
+  "v":"5.12.2","fr":30,"ip":0,"op":60,"w":120,"h":120,"ddd":0,"assets":[],
+  "layers":[{
+    "ty":4,"ind":1,"ddd":0,"ip":0,"op":60,"st":0,"sr":1,
+    "ks":{"p":{"a":0,"k":[60,60]},"a":{"a":0,"k":[0,0]},"o":{"a":0,"k":100},"r":{"a":0,"k":0},
+      "s":{"a":1,"k":[{"t":0,"s":[40,40],"i":{"x":0.5,"y":1},"o":{"x":0.2,"y":0}},{"t":10,"s":[100,100]}]}},
+    "shapes":[{"ty":"el","d":1,"p":{"a":0,"k":[0,0]},"s":{"a":0,"k":[92,92]}},
+      {"ty":"st","c":{"a":0,"k":[0.05,0.65,0.9,1]},"o":{"a":0,"k":100},"w":{"a":0,"k":8},"lc":2,"lj":2}]
+  }]
+}
+```
+
 ## Choose a timeline operation
 
 | Operation | Visible result | Check |

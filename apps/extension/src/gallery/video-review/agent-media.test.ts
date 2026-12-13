@@ -457,6 +457,25 @@ it('previews cuts, holds and styling and commits all or none under a single undo
   io.decode.mockResolvedValue({ frameTime: 4, frameDuration: 0.04 });
   try {
     await expect(
+      editor.send('edit.batch', {
+        timeline: [
+          timeline[0],
+          { kind: 'freeze', at: 2, duration: 1 },
+          { kind: 'speed', start: 4, end: 5, rate: 1.123, audio: 'speed' },
+        ],
+        operations: [{ ...operations[0], end: 100 }],
+        dryRun: true,
+      })
+    ).resolves.toMatchObject({
+      applied: false,
+      results: [],
+      issues: [
+        { section: 'timeline', index: 1, code: 'removed-range' },
+        { section: 'timeline', index: 2, code: 'unsupported-rate', path: ['rate'] },
+        { section: 'operations', index: 0, code: 'invalid-range' },
+      ],
+    });
+    await expect(
       editor.send('edit.batch', { timeline, operations, dryRun: true })
     ).resolves.toMatchObject({ applied: false, rhythm: { resultDuration: 9, holdSeconds: 1 } });
     await expect(

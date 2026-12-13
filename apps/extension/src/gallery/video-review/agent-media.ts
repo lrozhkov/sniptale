@@ -40,7 +40,7 @@ export async function planTimelineEdit(
   { resource, exporter }: OutputContext,
   edit: Exclude<
     Extract<EditingRequest, { type: 'timeline.edit' }>['edit'],
-    { kind: 'object' | 'update' | 'delete' | 'overlay' | 'animation' }
+    { kind: 'object' | 'update' | 'delete' | 'overlay' | 'animation' | 'lottie' }
   >,
   signal: AbortSignal,
   document = resource.session.getSnapshot().document

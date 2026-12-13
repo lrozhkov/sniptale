@@ -1,5 +1,7 @@
 import {
+  bindLottieFile,
   actionHelp,
+  compactHelp,
   previewRequest,
   describeRates,
   describeFields,
@@ -120,7 +122,8 @@ async function serve(options, socket, values) {
       host.link,
       journal,
       host.importVideo,
-      options.images
+      options.images,
+      host.clips
     );
     await binding.remember();
     ready({ ready: true, url: host.url, profile: values.profile });
@@ -207,10 +210,10 @@ async function serveManaged(options, socket) {
       requireReady();
       return editor.importVideo(input);
     },
-    options.images
+    options.images,
+    options.audio
   );
   try {
-    options = { ...options, audio: await loadAudio(options.audio) };
     await mount(options);
     ready({ ready: true, projectId: editor.projectId });
   } catch (error) {
@@ -242,8 +245,8 @@ async function trackTypes() {
   return JSON.parse(await readFile(new URL('./tracks.json', import.meta.url), 'utf8'));
 }
 
-async function catalogForHost(video) {
-  return describeRates(editingToolSchemas(video), await trackTypes());
+async function catalogForHost(video, mcp = false) {
+  return describeRates(editingToolSchemas(video, mcp), await trackTypes());
 }
 
 async function main() {
@@ -254,6 +257,8 @@ async function main() {
     allowPositionals: true,
     options: {
       help: { type: 'boolean', short: 'h' },
+      compact: { type: 'boolean' },
+      lottie: { type: 'string' },
       video: { type: 'string' },
       agent: { type: 'string' },
       file: { type: 'string' },
@@ -287,17 +292,18 @@ async function main() {
         '--to SEC] --sheet --out DIR    Sample equal intervals.\n' +
         'sniptale-editor frames 0,1.5,3 --sheet --out DIR    Save contact sheets with timestamps.\n' +
         'sniptale-editor media background|watermark --file IMAGE --version VERSION    PNG/JPEG/WebP.\n' +
-        'sniptale-editor serve --media IMAGE    Grant an image to media.import.\n' +
+        'sniptale-editor serve|call|sequence|mcp [--media IMAGE] [--audio FILE]    Grant files by basename.\n' +
         'sniptale-editor serve --restore BACKUP.zip [--restore OTHER.zip] [--project ID]\n' +
         'sniptale-editor serve --managed | --headless    Use show to open managed Chromium.\n' +
         'sniptale-editor url    Print a private pairing link. Do not share it.\n' +
         'sniptale-editor show | settings | new VIDEO | import VIDEO ' +
-        '| mcp [--video FILE] | tools [index | NAME [ACTION]]\n' +
+        '| mcp [--video FILE] | tools [index | NAME [ACTION]] [--compact]\n' +
         'sniptale-editor inspect [--rhythm] | list    Read the active project or the library.\n' +
         'sniptale-editor guide [style]    Read the installed skill or its editing guide.\n' +
-        'sniptale-editor fields [PATH]    List fields, e.g. annotationEffects.textClips.entrance.\n' +
+        'sniptale-editor fields [PATH] [--compact]    List fields, e.g. annotationEffects.textClips.entrance.\n' +
         'sniptale-editor tracks [PATH]    Read values, e.g. zoom.regions.0 or audio.original.\n' +
         'sniptale-editor tracks objects [ID] | transitions [NAME] | animations | animation PACK DOCUMENT\n' +
+        'sniptale-editor call --file PLAN.json --lottie FILE.json    Insert a local Lottie annotation.\n' +
         'sniptale-editor check --file PLAN.json    Preview edit.batch or timeline.edit with a fresh UUID.\n' +
         'sniptale-editor call [JSON | --file REQUEST.json]    Defaults to UTF-8 stdin.\n' +
         'sniptale-editor sequence --file PLAN.json    Run edits, batches, approved speech and saves.\n' +
@@ -326,17 +332,17 @@ async function main() {
   }
   if (action === 'fields' && !extra.length) {
     const types = await trackTypes();
-    return console.log(JSON.stringify(describeFields(types, arg)));
+    return console.log(JSON.stringify(describeFields(types, arg, values.compact)));
   }
   if (action === 'tools') {
+    const print = values.compact ? compactHelp : JSON.stringify;
     const catalog = await catalogForHost(arg === 'project.new');
     if ((arg === 'index' && !extra.length) || (extra.length === 1 && arg !== 'index'))
-      return console.log(JSON.stringify(actionHelp(catalog, arg, extra[0])));
+      return console.log(print(actionHelp(catalog, arg, extra[0])));
     const tools = catalog.filter((tool) => !arg || tool.name === arg);
-    if (!tools.length && !extra.length)
-      return console.log(JSON.stringify(actionHelp(catalog, arg)));
+    if (!tools.length && !extra.length) return console.log(print(actionHelp(catalog, arg)));
     if (!tools.length || extra.length) throw new Error('unknown-tool');
-    return console.log(JSON.stringify({ version: editingProtocolVersion, tools }));
+    return console.log(print({ version: editingProtocolVersion, tools }));
   }
   if (action === 'tracks') {
     const request = trackReadRequest(arg, extra);
@@ -345,6 +351,8 @@ async function main() {
   }
   if (extra.length) throw new Error('invalid-input');
   if (action === 'skill' && arg === 'install') return installSkill(values.agent);
+  if (values.lottie && action !== 'call') throw new Error('expected-lottie-edit');
+  const lottie = values.lottie && resolve(values.lottie);
   const file = values.file && resolve(values.file);
   const out = values.out && resolve(values.out);
   const input =
@@ -455,15 +463,15 @@ async function main() {
     return console.log(JSON.stringify(await send(request)));
   }
   if (action === 'sequence' || action === 'call' || action === 'mcp') {
-    const send = await connect(socket);
+    const send = await connect(socket, { audio, media });
     if (action !== 'mcp') {
-      const request = await readRequest(arg, file);
+      const request = await bindLottieFile(await readRequest(arg, file), lottie);
       return console.log(
         JSON.stringify(action === 'call' ? await send(request) : await runSequence(send, request))
       );
     }
     return connectMcp(
-      await catalogForHost(Boolean(video)),
+      await catalogForHost(Boolean(video), true),
       String(editingProtocolVersion),
       send.mcp,
       video ? (version) => createProject(send, video, version) : undefined
@@ -472,7 +480,14 @@ async function main() {
   if (action !== 'serve' || (arg && values.project) || (arg && !/\.(webm|mp4|mov|zip)$/i.test(arg)))
     throw new Error('invalid-input');
   const images = await loadImages(media);
-  const options = { directory, images, audio, input, projectId: values.project, archives };
+  const options = {
+    directory,
+    images,
+    audio: await loadAudio(audio),
+    input,
+    projectId: values.project,
+    archives,
+  };
   if (archives.some((file) => !/\.zip$/i.test(file)) || (input && archives.length))
     throw new Error('invalid-input');
   if (!values.headless && !values.managed) return serve(options, socket, values);

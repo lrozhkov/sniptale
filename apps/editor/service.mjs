@@ -1,4 +1,4 @@
-import { editorSignal } from '@sniptale/runtime-contracts/video/editing';
+import { editorSignal, showSessionTool } from '@sniptale/runtime-contracts/video/editing';
 import { createRequire } from 'node:module';
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer, request } from 'node:http';
@@ -164,7 +164,66 @@ export async function loadImages(paths) {
   return images;
 }
 
-export async function listen(socketPath, dispatch, present, link, journal, importVideo, images) {
+export async function listen(
+  socketPath,
+  dispatch,
+  present,
+  link,
+  journal,
+  importVideo,
+  images,
+  clips
+) {
+  // Plain readers may join a replay, but must settle before a temporary basename is published.
+  const readers = new Map();
+  const granting = new Set();
+  async function ordinary(command, via) {
+    const store =
+      command?.type === 'voice.attach'
+        ? clips
+        : command?.type === 'media.import'
+          ? images
+          : undefined;
+    if (!store) return observe(command, via);
+    if (granting.has(store)) throw Error('grant-conflict');
+    readers.set(store, (readers.get(store) ?? 0) + 1);
+    try {
+      return await observe(command, via);
+    } finally {
+      const left = readers.get(store) - 1;
+      if (left) readers.set(store, left);
+      else readers.delete(store);
+    }
+  }
+  async function granted({ command, paths }, via) {
+    const audio = command?.type === 'voice.attach';
+    const store = audio ? clips : command?.type === 'media.import' ? images : undefined;
+    if (
+      !store ||
+      !Array.isArray(paths) ||
+      !paths.length ||
+      paths.length > (audio ? 128 : 1) ||
+      paths.some((path) => typeof path !== 'string' || !isAbsolute(path))
+    )
+      throw Error('invalid-grant');
+    if (granting.has(store) || readers.has(store)) throw Error('grant-conflict');
+    granting.add(store);
+    try {
+      const files = audio
+        ? await (await import('./browser.mjs')).loadAudio(paths)
+        : await loadImages(paths);
+      for (const key of files.keys()) if (store.has(key)) throw Error('grant-conflict');
+      if (!audio && store.size + files.size > 16) throw Error('invalid-image-grant');
+      for (const [key, data] of files) store.set(key, data);
+      try {
+        return await observe(command, via);
+      } finally {
+        for (const key of files.keys()) store.delete(key);
+      }
+    } finally {
+      granting.delete(store);
+    }
+  }
   const diagnostics = (input) =>
     dispatch({ [privateCommand]: { type: 'editor.diagnostics', input } });
   journal?.bind(diagnostics);
@@ -190,11 +249,15 @@ export async function listen(socketPath, dispatch, present, link, journal, impor
         const value = await observe({ [privateCommand]: { type, input } }, req.url.slice(1));
         return res.end(JSON.stringify({ value }));
       }
+      if (req.method === 'POST' && (req.url === '/grant' || req.url === '/mcp-grant')) {
+        const value = await granted(await body(req, 2 ** 20), req.url === '/grant' ? 'cli' : 'mcp');
+        return res.end(JSON.stringify({ value }));
+      }
       if (req.method === 'POST' && req.url === '/media' && images) {
         const { target, path, version } = await body(req, 65536);
         const file = await grantImage(images, path, true);
         try {
-          const value = await observe(
+          const value = await ordinary(
             { type: 'media.import', target, file, version, requestId: randomUUID() },
             'cli'
           );
@@ -226,10 +289,16 @@ export async function listen(socketPath, dispatch, present, link, journal, impor
       if (req.method !== 'POST' || (req.url !== '/' && req.url !== '/mcp'))
         throw new Error('invalid-request');
       const command = await body(req, 2 ** 20);
+      if (command?.type === showSessionTool.name) {
+        if (!present || !showSessionTool.request.safeParse(command).success)
+          throw Error('invalid-request');
+        await present(false);
+        return res.end(JSON.stringify({ value: { requested: true } }));
+      }
       const value =
         journal && ['diagnostics.logs', 'diagnostics.doctor'].includes(command?.type)
           ? await journal.query(command, diagnostics)
-          : await observe(command, req.url === '/mcp' ? 'mcp' : 'cli');
+          : await ordinary(command, req.url === '/mcp' ? 'mcp' : 'cli');
       res.end(JSON.stringify({ value }));
     } catch (error) {
       res.statusCode = 400;
@@ -262,7 +331,7 @@ export async function listen(socketPath, dispatch, present, link, journal, impor
   };
 }
 
-export async function connect(socketPath) {
+export async function connect(socketPath, { audio = [], media = [] } = {}) {
   const windows = process.platform === 'win32';
   const instance = windows
     ? await readFile(socketPath, 'utf8')
@@ -280,10 +349,24 @@ export async function connect(socketPath) {
       if (error.code) throw new Error('closed', { cause: error });
       throw error;
     });
-  const call = (command) => post('/', command);
+  // Paths come only from process arguments. MCP arguments can select a granted basename.
+  const invoke = (command, mcp = false) => {
+    const voice = command?.type === 'voice.attach';
+    const names =
+      voice && Array.isArray(command.takes)
+        ? command.takes.map((take) => take?.file)
+        : command?.type === 'media.import'
+          ? [command.file]
+          : [];
+    const paths = (voice ? audio : media).filter((path) => names.includes(basename(path)));
+    return paths.length
+      ? post(mcp ? '/mcp-grant' : '/grant', { command, paths })
+      : post(mcp ? '/mcp' : '/', command);
+  };
+  const call = (command) => invoke(command);
   call.heartbeat = (connectionId, delivery) => post('/heartbeat', { connectionId, delivery });
   call.signal = (event) => post('/signal', event);
-  call.mcp = Object.assign((command) => post('/mcp', command), {
+  call.mcp = Object.assign((command) => invoke(command, true), {
     heartbeat: call.heartbeat,
     signal: call.signal,
   });

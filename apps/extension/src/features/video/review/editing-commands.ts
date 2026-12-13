@@ -1,4 +1,7 @@
-import { patchTrackContent } from './track-editing';
+import { normalizePaintColor } from '@sniptale/foundation/paint';
+import { constraints } from './agent-objects';
+import type { EditingBatchIssue } from '@sniptale/runtime-contracts/video/editing';
+import { patchTrackContent, TrackChangeError } from './track-editing';
 import {
   createQuickEditBorder,
   createQuickEditSpotlight,
@@ -151,7 +154,7 @@ function planBackground(
   input: Extract<EditingOperation, { type: 'background.style' }>
 ) {
   if (input.mode === 'none') return updateQuickEditBackground(current, { enabled: false });
-  const fill = input.color ?? '#000000ff';
+  const fill = normalizePaintColor(input.color ?? '#000000ff')!;
   if (input.mode === 'gradient' && (!input.color || !input.endColor))
     throw new Error('gradient-colors-required');
   if (input.mode === 'solid' && (!input.color || input.endColor || input.angle !== undefined))
@@ -169,7 +172,7 @@ function planBackground(
             angle: input.angle ?? 135,
             interpolation: 'srgb',
             repeat: { enabled: false, span: 1 },
-            stops: [fill, input.endColor!].map((color, position) => ({
+            stops: [fill, normalizePaintColor(input.endColor!)!].map((color, position) => ({
               id: crypto.randomUUID(),
               color,
               position,
@@ -339,10 +342,65 @@ function planStep(document: ReviewDocument, duration: number, input: EditingOper
   }
 }
 
+function patchIssues(
+  input: Extract<EditingOperation, { type: 'track.patch' }>,
+  index: number,
+  code: string,
+  failed?: number
+) {
+  const hints: EditingBatchIssue[] = [];
+  for (const [change, patch] of input.changes.entries()) {
+    if (change === failed) {
+      hints.push({ section: 'operations', index, change, path: patch.path, code });
+      continue;
+    }
+    function inspect(path: (string | number)[], value: unknown) {
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        for (const [name, child] of Object.entries(value)) inspect([...path, name], child);
+        return;
+      }
+      const root = path[0];
+      const n = root === 'annotationEffects' || root === 'zoom' ? 3 : root === 'audio' ? 2 : 1;
+      const limits = constraints(path.slice(0, n).map(String), path.slice(n).join('.'), value);
+      let expected;
+      if (
+        'min' in limits &&
+        limits.min !== undefined &&
+        limits.max !== undefined &&
+        (typeof value !== 'number' || value < limits.min || value > limits.max)
+      )
+        expected = limits.min + '..' + limits.max;
+      if ('values' in limits && limits.values && !limits.values.some((item) => item === value))
+        expected = limits.values.join(' | ');
+      if (expected)
+        hints.push({
+          section: 'operations',
+          index,
+          change,
+          path,
+          code: failed === undefined ? code : 'invalid-track',
+          expected,
+        });
+    }
+    if (patch.action !== 'remove') inspect(patch.path, patch.value);
+  }
+  if (hints.length) return hints;
+  const single = input.changes.length === 1 ? input.changes[0] : undefined;
+  hints.push({
+    section: 'operations',
+    index,
+    code,
+    ...(single ? { change: 0, path: single.path } : {}),
+    expected: 'Check the current object and field type with tracks.read or fields.',
+  });
+  return hints;
+}
+
 export function planReviewBatch(
   document: ReviewDocument,
   duration: number,
-  operations: EditingOperation[]
+  operations: EditingOperation[],
+  issues?: EditingBatchIssue[]
 ) {
   let after = document.advancedContent;
   const results = operations.map((input, index) => {
@@ -352,7 +410,31 @@ export function planReviewBatch(
       return step.result;
     } catch (error) {
       const reason = error instanceof Error ? error.message : 'invalid';
-      throw new Error('operation:' + index + ':' + reason, { cause: error });
+      if (!issues) throw new Error('operation:' + index + ':' + reason, { cause: error });
+      const code = /^[a-z0-9:-]{1,100}$/.test(reason) ? reason : 'invalid';
+      if (input.type === 'track.patch')
+        issues.push(
+          ...patchIssues(
+            input,
+            index,
+            code,
+            error instanceof TrackChangeError ? error.change : undefined
+          )
+        );
+      else if (code === 'invalid-range' && 'start' in input && 'end' in input) {
+        const limit =
+          input.timeDomain === 'source'
+            ? duration
+            : (buildReviewTimeMap(duration, document.edits).at(-1)?.resultEnd ?? 0);
+        issues.push({
+          section: 'operations',
+          index,
+          code,
+          path: [input.start >= limit ? 'start' : 'end'],
+          expected: '0 <= start < end <= ' + limit,
+        });
+      } else issues.push({ section: 'operations', index, code });
+      return {};
     }
   });
   return { after, results };

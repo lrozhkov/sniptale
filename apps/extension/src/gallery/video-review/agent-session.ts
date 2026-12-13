@@ -1,3 +1,5 @@
+import { REVIEW_SPEED_RATES } from '../../features/video/review/speed';
+import type { EditingBatchIssue } from '@sniptale/runtime-contracts/video/editing';
 import { measureRhythm } from './agent-rhythm';
 import { quickEditFocusType } from '../../features/video/review/advanced/focus-layout';
 import { inspectTracks, insertAnimation } from './agent-tracks';
@@ -133,7 +135,14 @@ function planContent(
   duration: number
 ) {
   if (request.type === 'edit.batch') {
-    const { after, results } = planReviewBatch(document, duration, request.operations);
+    const issues: EditingBatchIssue[] = [];
+    const { after, results } = planReviewBatch(
+      document,
+      duration,
+      request.operations,
+      request.dryRun ? issues : undefined
+    );
+    if (issues.length) return { issues };
     return { after, dryRun: request.dryRun, result: { applied: !request.dryRun, results } };
   }
   const id = crypto.randomUUID();
@@ -230,7 +239,7 @@ export function createGalleryAgentSession(
       assignment &&
       (request.type === 'tracks.switch' ||
         (request.type === 'timeline.edit' &&
-          ['overlay', 'animation', 'object'].includes(request.edit.kind)) ||
+          ['overlay', 'animation', 'lottie', 'object'].includes(request.edit.kind)) ||
         (request.type === 'edit.batch' &&
           (request.timeline || request.operations.some((op) => op.type === 'track.patch'))) ||
         request.type === 'media.import' ||
@@ -355,7 +364,7 @@ export function createGalleryAgentSession(
           return { version: currentVersion, dirty: after.dirty, ...receipt };
         }
         const input = request.edit;
-        if (input.kind === 'animation') {
+        if (input.kind === 'animation' || input.kind === 'lottie') {
           if (request.dryRun) throw new Error('animation-preview-unsupported');
           const id = await insertAnimation(session, input, lifetime.signal, () => {
             review.guard(undefined);
@@ -406,18 +415,39 @@ export function createGalleryAgentSession(
           at: Date.now(),
           ...CANONICAL_REVIEW_EDIT_FLAGS,
         };
+        const issues: EditingBatchIssue[] = [];
         for (const [index, input] of request.timeline.entries()) {
           const edit = await planTimelineEdit(context(), input, lifetime.signal, projected).catch(
             (error) => {
+              if (
+                request.dryRun &&
+                error instanceof Error &&
+                /^(invalid-[a-z-]+|removed-range|unsupported-rate)$/.test(error.message)
+              ) {
+                issues.push({
+                  section: 'timeline',
+                  index,
+                  code: error.message,
+                  ...(error.message === 'unsupported-rate'
+                    ? { path: ['rate'], expected: REVIEW_SPEED_RATES.join(' | ') }
+                    : {}),
+                });
+                return null;
+              }
               throw new Error(
                 'timeline:' + index + ':' + (error instanceof Error ? error.message : 'invalid'),
                 { cause: error }
               );
             }
           );
-          if (!edit) throw new Error('timeline:' + index + ':invalid-range');
           if (current().document !== document || currentVersion !== request.version)
             throw new Error('stale');
+          if (!edit) {
+            if (!request.dryRun) throw new Error('timeline:' + index + ':invalid-range');
+            if (issues.at(-1)?.index !== index)
+              issues.push({ section: 'timeline', index, code: 'invalid-range' });
+            continue;
+          }
           try {
             projected = applyReviewOperation(
               projected,
@@ -425,15 +455,21 @@ export function createGalleryAgentSession(
               workspace.source
             );
           } catch (error) {
-            throw new Error('timeline:' + index + ':invalid-range', { cause: error });
+            if (!request.dryRun)
+              throw new Error('timeline:' + index + ':invalid-range', { cause: error });
+            issues.push({ section: 'timeline', index, code: 'invalid-range' });
+            continue;
           }
           edits.push(edit);
         }
         const { after, results } = planReviewBatch(
           projected,
           workspace.source.duration,
-          request.operations
+          request.operations,
+          request.dryRun ? issues : undefined
         );
+        if (issues.length)
+          return { version: currentVersion, dirty, applied: false, results: [], issues };
         const preview = inspectProject(
           { ...current(), document: { ...projected, advancedContent: after } },
           currentVersion,
@@ -463,6 +499,8 @@ export function createGalleryAgentSession(
       }
     }
     const plan = planContent(request, document, workspace.source.duration);
+    if ('issues' in plan && plan.issues)
+      return { version: currentVersion, dirty, applied: false, results: [], issues: plan.issues };
     await apply(
       {
         id: crypto.randomUUID(),

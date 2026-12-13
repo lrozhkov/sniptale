@@ -326,6 +326,37 @@ function tool<Name extends string, Fields extends z.ZodRawShape, Output extends 
   };
 }
 
+const renderedFrames = z.strictObject({
+  version,
+  fps: z.number(),
+  sourceId: id.optional(),
+  timeDomain: z.enum(['source', 'result']).optional(),
+  frames: z.array(
+    z.strictObject({
+      time: z.number(),
+      width: z.number(),
+      height: z.number(),
+      png: z.string(),
+      times: z.array(z.number()).optional(),
+      mapping: z
+        .array(z.strictObject({ requested: z.number(), sourceTime: z.number(), resultSlices }))
+        .optional(),
+    })
+  ),
+});
+const mcpFrames = renderedFrames.extend({
+  frames: z.array(renderedFrames.shape.frames.element.omit({ png: true })),
+});
+const batchIssue = z.strictObject({
+  section: z.enum(['timeline', 'operations']),
+  index: z.int().nonnegative(),
+  code: z.string().max(100),
+  change: z.int().nonnegative().optional(),
+  path: z.array(z.union([z.string(), z.number()])).optional(),
+  expected: z.string().max(512).optional(),
+});
+export type EditingBatchIssue = z.infer<typeof batchIssue>;
+
 const job = z.strictObject({
   version,
   jobId: z.uuid(),
@@ -604,7 +635,7 @@ export const editingTools = [
   tool(
     'media.import',
     'Import an authorized PNG, JPEG or WebP into the saved project. ' +
-      'Use the basename granted by serve --media. Returns the attached project asset ID.',
+      'Use the basename granted by serve, call or mcp --media. Returns the attached project asset ID.',
     {
       ...write,
       target: z.enum(['background', 'watermark']),
@@ -617,7 +648,7 @@ export const editingTools = [
   ),
   tool(
     'voice.attach',
-    'Attach permitted files to cues in one saved change. Offset is in seconds from the cue. ' +
+    'Attach files from serve, call or mcp --audio to cues. Offset is in seconds from the cue. ' +
       'Volume is linear, 1 is unchanged. Mute applies only during takes. ' +
       'On voice-commit-unknown call project.inspect first. For this error or retry-publication, ' +
       'repeat the identical request including version and requestId.',
@@ -644,12 +675,26 @@ export const editingTools = [
   ),
   tool(
     'timeline.edit',
-    'Apply one edit on the source timeline in seconds. Set a cut transition or author a standalone transition. ' +
+    'Apply a timeline edit in seconds, including an inline Lottie annotation or a catalog animation. ' +
       'Read project.inspect after timeline changes.',
     {
       ...write,
       dryRun: z.boolean().optional(),
       edit: z.discriminatedUnion('kind', [
+        z
+          .strictObject({
+            kind: z.literal('lottie'),
+            ...interval,
+            json: z
+              .string()
+              .min(2)
+              .max(524288)
+              .describe(
+                'Raw self-contained Lottie JSON text. No URLs, executable expressions or paths.'
+              ),
+            attachment: z.enum(['content', 'viewport']).optional(),
+          })
+          .describe('Import and place one Lottie annotation in this project. No dryRun.'),
         z.strictObject({
           kind: z.literal('animation'),
           ...interval,
@@ -694,24 +739,7 @@ export const editingTools = [
       sheet: z.boolean().optional(),
       times: z.array(z.number().nonnegative()).min(1).max(8),
     },
-    z.strictObject({
-      version,
-      fps: z.number(),
-      sourceId: id.optional(),
-      timeDomain: z.enum(['source', 'result']).optional(),
-      frames: z.array(
-        z.strictObject({
-          time: z.number(),
-          width: z.number(),
-          height: z.number(),
-          png: z.string(),
-          times: z.array(z.number()).optional(),
-          mapping: z
-            .array(z.strictObject({ requested: z.number(), sourceTime: z.number(), resultSlices }))
-            .optional(),
-        })
-      ),
-    })
+    renderedFrames
   ),
   tool(
     'export.start',
@@ -739,7 +767,7 @@ export const editingTools = [
   tool('export.cancel', 'Cancel the current export.', { jobId: z.uuid() }, job),
   tool(
     'edit.batch',
-    'Apply an ordered script in one undo step. dryRun checks admission without writing. ' +
+    'One undo step. On dryRun, fix all issues and preview again before writing. ' +
       'Operation indexes start at zero. Chapters are editable title cards. Omit ids to style all titles.',
     {
       ...write,
@@ -757,6 +785,7 @@ export const editingTools = [
     },
     receipt.extend({
       applied: z.boolean(),
+      issues: z.array(batchIssue).optional(),
       rhythm: rhythm.optional(),
       timeline: z
         .array(z.strictObject({ id, start: z.number(), end: z.number(), kind: z.string() }))
@@ -824,6 +853,11 @@ export const editorLogEntry = z.strictObject({
       'saved',
       'configuration',
       'provider',
+      'provider-http-401',
+      'provider-http-402',
+      'provider-http-403',
+      'provider-http-429',
+      'provider-relay-failed',
       'failed',
       'invalid-request',
     ]),
@@ -855,15 +889,21 @@ export const diagnosticTools = [
     z.strictObject({ server: z.boolean(), browser: z.boolean(), session: editorHealth.nullable() })
   ),
 ] as const;
-export const editorTools = [...editingTools, ...diagnosticTools] as const;
+export const showSessionTool = tool(
+  'session.show',
+  'Show Gallery or reopen a disconnected tab. Check diagnostics.doctor and project.list before editing.',
+  {},
+  z.strictObject({ requested: z.literal(true) })
+);
+export const editorTools = [...editingTools, ...diagnosticTools, showSessionTool] as const;
 
-export function editingToolSchemas(video = false) {
+export function editingToolSchemas(video = false, mcp = false) {
   return (video ? [...editorTools, newProjectTool] : editorTools).map(
     ({ name, description, input, output }) => ({
       name,
       description,
       inputSchema: z.toJSONSchema(input, { io: 'input' }),
-      outputSchema: z.toJSONSchema(output),
+      outputSchema: z.toJSONSchema(mcp && name === 'frames.render' ? mcpFrames : output),
     })
   );
 }

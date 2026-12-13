@@ -1,4 +1,5 @@
 import { createDiagnostics } from './diagnostics.mjs';
+import { createServer } from 'node:http';
 import { Socket } from 'node:net';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
@@ -166,7 +167,9 @@ test('keeps window commands separate from project requests', async () => {
     const client = await connect(socket);
     await client.show(false);
     await client.show(true);
-    assert.deepEqual(shown, [false, true]);
+    await assert.rejects(client.mcp({ type: 'session.show', url: 'forbidden' }), /invalid-request/);
+    assert.deepEqual(await client.mcp({ type: 'session.show' }), { requested: true });
+    assert.deepEqual(shown, [false, true, false]);
     assert.equal(await client({ type: 'settings' }), 'project');
   } finally {
     await stop();
@@ -262,6 +265,7 @@ test('loopback admits one paired tab and revokes its file access when disconnect
   const { serveBrowser } = await import('./http.mjs');
   const { WebSocket } = await import('ws');
   const dir = await mkdtemp(join(tmpdir(), 'editor-'));
+  const journal = createDiagnostics();
   const track = join(dir, 'voice.wav');
   await writeFile(track, 'voice');
   const host = await serveBrowser({
@@ -269,6 +273,7 @@ test('loopback admits one paired tab and revokes its file access when disconnect
     profile: 'test',
     port: 0,
     audio: [track],
+    journal,
     archives: [],
     dispatch: () => () => 'connected',
   });
@@ -298,6 +303,32 @@ test('loopback admits one paired tab and revokes its file access when disconnect
   assert.equal((await get('bad')).status, 403);
   assert.equal(await (await get(payload.resource)).text(), 'voice');
   socket.send(JSON.stringify({ id, value: null }));
+  const failed = await fetch(origin + '/provider/invalid', {
+    headers: { 'sec-fetch-site': 'same-origin', 'x-sniptale-session': payload.resource },
+  });
+  assert.equal(failed.status, 502);
+  const upstream = createServer((_, res) => res.writeHead(403).end('private refusal'));
+  upstream.listen(0, '127.0.0.1');
+  await once(upstream, 'listening');
+  t.after(() => upstream.close());
+  const baseUrl = 'http://127.0.0.1:' + upstream.address().port + '/api';
+  const ask = once(socket, 'message');
+  const refused = fetch(origin + '/provider/' + crypto.randomUUID(), {
+    headers: { 'sec-fetch-site': 'same-origin', 'x-sniptale-session': payload.resource },
+  });
+  const [query] = await ask;
+  const grant = JSON.parse(query.toString());
+  assert.equal(grant.type, 'provider');
+  socket.send(
+    JSON.stringify({ id: grant.id, value: { baseUrl, url: baseUrl + '/speech', limit: 1024 } })
+  );
+  assert.equal((await refused).status, 403);
+  const log = await journal.query({ type: 'diagnostics.logs', source: 'ai' }, async () => []);
+  assert.deepEqual(
+    log.entries.map((e) => e.message),
+    ['provider-relay-failed', 'provider-http-403']
+  );
+  assert.ok(!JSON.stringify(log).includes('private refusal'));
   socket.close();
   await once(socket, 'close');
   await t.waitFor(() => assert.throws(() => host.dispatch(request), /closed/));
@@ -682,6 +713,7 @@ test('check keeps the document version and forces fresh previews without admitti
     dryRun: false,
     edit: { kind: 'cut', start: 1, end: 2 },
   };
+  assert.throws(() => previewRequest({ ...raw, edit: { kind: 'cut' } }), /edit.start.*edit.end/);
   const first = previewRequest(raw);
   assert.equal(first.dryRun, true);
   assert.equal(first.version, raw.version);
@@ -696,4 +728,104 @@ test('reads member addresses as printed by tracks objects and preserves dotted p
     assert.deepEqual(trackReadRequest(id, []), trackReadRequest('objects', [id]));
   }
   assert.deepEqual(trackReadRequest('zoom.regions.0', []).path, ['zoom', 'regions', 0]);
+});
+
+test('live grants are limited to requested basenames and revoked on failure or completion', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'editor-'));
+  const socket = join(dir, 'api.sock');
+  const audio = [join(dir, 'voice.wav'), join(dir, 'unused.wav')];
+  const media = [join(dir, 'image.png')];
+  await writeFile(audio[0], 'voice');
+  await writeFile(media[0], 'image');
+  const clips = new Map(),
+    images = new Map();
+  const stop = await listen(
+    socket,
+    (command) => {
+      const data = (command.type === 'voice.attach' ? clips : images).get(
+        command.file ?? command.takes[0].file
+      );
+      if (!data) throw Error('missing');
+      if (command.fail) throw Error('refused');
+      return data.toString();
+    },
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    images,
+    clips
+  );
+  t.after(async () => {
+    await stop();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const client = await connect(socket, { audio, media });
+  const input = { type: 'voice.attach', takes: [{ file: 'voice.wav' }] };
+  await assert.rejects(client.mcp({ ...input, fail: true }), /refused/);
+  assert.equal(clips.size, 0);
+  assert.equal(await client.mcp(input), 'voice');
+  assert.equal(clips.size, 0);
+  assert.equal(await client({ type: 'media.import', file: 'image.png' }), 'image');
+  assert.equal(images.size, 0);
+  clips.set('voice.wav', Buffer.from('prior'));
+  await assert.rejects(client(input), /grant-conflict/);
+  assert.equal(clips.get('voice.wav').toString(), 'prior');
+  await assert.rejects(client.mcp({ type: 'media.import', file: media[0] }), /missing/);
+});
+
+test('ordinary and granted imports cannot share temporary files in either admission order', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'editor-'));
+  const socket = join(dir, 'api.sock');
+  const audio = [join(dir, 'take.wav')],
+    media = [join(dir, 'img.png')];
+  await writeFile(audio[0], 'voice');
+  await writeFile(media[0], 'image');
+  const images = new Map(),
+    clips = new Map();
+  let entered, release;
+  const stop = await listen(
+    socket,
+    async (command) => {
+      if (command.hold) {
+        entered.resolve();
+        await release.promise;
+      }
+      return (command.type === 'voice.attach' ? clips : images).size;
+    },
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    images,
+    clips
+  );
+  t.after(async () => {
+    await stop();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const plain = await connect(socket),
+    granted = await connect(socket, { audio, media });
+  for (const input of [
+    { type: 'voice.attach', takes: [{ file: 'take.wav' }] },
+    { type: 'media.import', file: 'img.png' },
+  ]) {
+    for (const [first, second, count] of [
+      [plain, granted, 0],
+      [granted, plain, 1],
+    ]) {
+      entered = Promise.withResolvers();
+      release = Promise.withResolvers();
+      const pending = first.mcp({ ...input, hold: true });
+      await entered.promise;
+      try {
+        await assert.rejects(second(input), /grant-conflict/);
+      } finally {
+        release.resolve();
+        assert.equal(await pending, count);
+      }
+      assert.equal(await granted(input), 1);
+      assert.equal(await plain(input), 0);
+    }
+  }
 });

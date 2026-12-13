@@ -12,6 +12,7 @@ it('publishes unique strict object tools and versioned writes', () => {
         'tracks.read',
         'diagnostics.logs',
         'diagnostics.doctor',
+        'session.show',
         'review.list',
         'review.read',
         'review.next',

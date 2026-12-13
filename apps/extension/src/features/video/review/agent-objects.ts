@@ -67,7 +67,7 @@ function objects(document: ReviewDocument) {
   return result;
 }
 
-function constraints(path: string[], key: string, value: unknown) {
+export function constraints(path: string[], key: string, value: unknown) {
   const range = ([min, max]: readonly [number, number], unit?: string) => ({
     min,
     max,
@@ -105,6 +105,7 @@ function constraints(path: string[], key: string, value: unknown) {
     return { min: 0, max: MAX_QUICK_EDIT_CLIP_VOLUME };
   if (path[0] === 'background' && ['layout.padding', 'layout.cornerRadius'].includes(key))
     return { min: 0, max: MAX_QUICK_EDIT_BACKGROUND_SIZE, unit: 'px' };
+  if (path[0] === 'background' && key === 'layout.shadow.intensity') return { min: 0, max: 100 };
   if (path[0] === 'background' && key === 'layout.blur')
     return { min: 0, max: MAX_BACKGROUND_BLUR, unit: 'px' };
   if (path[0] === 'edits' && key === 'rate') return { values: REVIEW_SPEED_RATES };

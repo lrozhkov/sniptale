@@ -1,5 +1,5 @@
 import { newProjectTool } from '@sniptale/runtime-contracts/video/editing';
-import { actionHelp } from './requests.mjs';
+import { actionHelp, previewRequest } from './requests.mjs';
 import { bindReviewClient } from './wake.mjs';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -66,20 +66,23 @@ export async function connectMcp(tools, version, call, createProject) {
         !newProjectTool.input.safeParse(params.arguments).success
       )
         throw new Error('invalid-request');
+      if (
+        params.arguments?.dryRun === true &&
+        ['timeline.edit', 'edit.batch'].includes(params.name)
+      )
+        previewRequest({ ...params.arguments, type: params.name });
       const value =
         params.name === 'project.new'
           ? await createProject(params.arguments.version)
           : await client.invoke({ ...params.arguments, type: params.name });
-      if (params.name === 'frames.render')
+      if (params.name === 'frames.render') {
+        const metadata = { ...value, frames: value.frames.map(({ png: _png, ...frame }) => frame) };
         return {
-          structuredContent: value,
+          structuredContent: metadata,
           content: [
             {
               type: 'text',
-              text: JSON.stringify({
-                ...value,
-                frames: value.frames.map(({ png: _png, ...metadata }) => metadata),
-              }),
+              text: JSON.stringify(metadata),
             },
             ...value.frames.map((frame) => ({
               type: 'image',
@@ -88,11 +91,21 @@ export async function connectMcp(tools, version, call, createProject) {
             })),
           ],
         };
+      }
       return { structuredContent: value, content: [{ type: 'text', text: JSON.stringify(value) }] };
     } catch (error) {
       return {
         isError: true,
-        content: [{ type: 'text', text: error.code ? 'service-unavailable' : error.message }],
+        content: [
+          {
+            type: 'text',
+            text: error.code
+              ? 'service-unavailable'
+              : error.message === 'closed'
+                ? 'closed: check diagnostics.doctor, then session.show if offline. Inspect before retrying.'
+                : error.message,
+          },
+        ],
       };
     }
   });
