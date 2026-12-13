@@ -220,12 +220,19 @@ it.each(['border', 'spotlight'] as const)(
     commit.mockClear();
     act(() =>
       body().dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true })
+        new KeyboardEvent('keydown', {
+          key: 'ArrowRight',
+          code: 'ArrowRight',
+          shiftKey: true,
+          bubbles: true,
+        })
       )
     );
     expect(commit.mock.lastCall?.[1].focusEdit.settings.area.x).toBe(0.26);
     act(() =>
-      handle().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+      handle().dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowDown', code: 'ArrowDown', bubbles: true })
+      )
     );
     expect(commit.mock.lastCall?.[1].focusEdit.settings.area.height).toBe(0.501);
   }

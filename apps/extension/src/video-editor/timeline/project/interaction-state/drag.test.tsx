@@ -55,6 +55,7 @@ function createClip(trackId: string): VideoProjectClip {
 }
 
 function createTimelineHarness(props: {
+  suspended?: (value: boolean) => void;
   currentTime?: number;
   readTimelineStartTime?: (() => number) | undefined;
   historyTransaction?: VideoEditorProjectHistoryTransactionActions;
@@ -90,7 +91,7 @@ function createTimelineHarness(props: {
       onMoveClip: props.onMoveClip,
       onSelectClip: () => undefined,
       onSelectTrack: () => undefined,
-      onTimelinePreviewSuspendedChange: vi.fn(),
+      onTimelinePreviewSuspendedChange: props.suspended ?? vi.fn(),
       onTrimClipEnd: props.onTrimClipEnd,
       onTrimClipStart: props.onTrimClipStart,
     });
@@ -196,7 +197,9 @@ it('moves the selected clip through pointer listeners and clears interaction on 
   const historyLease = Symbol('test-history-transaction');
   const beginProjectHistoryTransaction = vi.fn(() => historyLease);
   const endProjectHistoryTransaction = vi.fn();
+  const suspended = vi.fn();
   const Harness = createTimelineHarness({
+    suspended,
     historyTransaction: {
       beginProjectHistoryTransaction,
       endProjectHistoryTransaction,
@@ -219,12 +222,20 @@ it('moves the selected clip through pointer listeners and clears interaction on 
     beginClipInteraction?.(createPointerEvent(100, 40), clip, 'move');
   });
 
+  const cursor = () => document.querySelector('[data-video-editor-pointer-cursor]');
+  expect(cursor()).toBeNull();
+  act(() => dispatchTimelinePointerMove(101, 40));
+  expect(cursor()).toBeNull();
+  expect(suspended).not.toHaveBeenCalled();
   act(() => {
     dispatchTimelinePointerMove(150, 40);
+    expect(cursor()?.textContent).toContain('grabbing');
     dispatchTimelinePointerMove(160, 40);
     window.dispatchEvent(new Event('pointerup'));
   });
 
+  expect(cursor()).toBeNull();
+  expect(suspended.mock.calls).toEqual([[true], [false]]);
   expect(onMoveClip).toHaveBeenCalledOnce();
   expect(onMoveClip).toHaveBeenCalledWith('clip-1', 11, project.tracks[0]!.id, 'line-1');
   expect(onTrimClipStart).not.toHaveBeenCalled();

@@ -135,12 +135,6 @@ for (const [index, size] of [
       project.clips.push(copy);
       const firstTarget = `${video.name} · ${project.tracks.find((track) => track.id === video.trackId)!.name} (1)`;
       const secondTarget = `${copy.name} · ${copyTrack.name} (2)`;
-      project.motionRegions = [
-        bindMotionRegionToClip(
-          { ...createVideoProjectMotionRegion(project, 0), id: 'border-native', duration: 1.2 },
-          video
-        ),
-      ];
       Object.assign(project, hydrateVideoProject(project));
       await applyHarnessBootstrap(page, {
         preserveMediaLibrary: true,
@@ -168,16 +162,13 @@ for (const [index, size] of [
       );
       await page.locator('[data-ui="video-editor.timeline.surface"]').waitFor();
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-      await page.locator('[data-timeline-effect-segment="border-native"] button').first().click();
+      await page.locator(`[data-project-timeline-clip="${video.id}"]`).click();
+      await page.locator('[data-ui="video-editor.timeline.toolbar.add-effect"]').click();
+      await page.locator('[data-ui="video-editor.effects-library.add-border"]').click();
       const inspector = page.locator('[data-ui="video-editor.floating.context-inspector"]');
-      await chooseInspectorValue(
-        page,
-        inspector,
-        label('gallery.videoReview.focusType'),
-        label('gallery.videoReview.focusBorder')
-      );
+      await expect(inspector.locator('[data-ui="video-editor.motion.border"]')).toBeVisible();
       const read = async () => (await readNativeVideoProject(page))!;
-      await expect.poll(async () => (await read()).motionRegions![0]!.borderTarget).toBe('window');
+      await expect.poll(async () => (await read()).motionRegions?.[0]?.borderTarget).toBe('window');
       const targetLabel = label('videoEditor.sidebar.borderTarget');
       const targetGroup = inspector.getByRole('group', { name: targetLabel, exact: true });
       if (await targetGroup.count()) {
@@ -265,11 +256,13 @@ for (const [index, size] of [
         .poll(async () => (await read()).motionRegions![0]!.border!.area.width)
         .toBeGreaterThan(initialWidth);
       await resize.focus();
+      const previousFocus = (await read()).motionRegions![0]!.focusPoint;
       const beforeKey = (await read()).motionRegions![0]!.border!.area.width;
       await resize.press('ArrowLeft');
       await expect
         .poll(async () => (await read()).motionRegions![0]!.border!.area.width)
         .toBeLessThan(beforeKey);
+      expect((await read()).motionRegions![0]!.focusPoint).toEqual(previousFocus);
       await chooseInspectorValue(
         page,
         inspector,
@@ -362,7 +355,9 @@ for (const [index, size] of [
       await speed.fill('2');
       await speed.press('Enter');
       await expect.poll(async () => (await read()).motionRegions![0]!.border!.period).toBe(1);
-      const rail = inspector.locator('[data-ui="video-editor.inspector.categories"] > nav');
+      const rail = inspector.locator(
+        '[data-ui="video-editor.inspector.categories"] [role="tablist"]'
+      );
       const railBefore = await rail.boundingBox();
       await enter
         .getByRole('textbox', {
@@ -439,6 +434,7 @@ for (const [index, size] of [
       expect(errors).toEqual([]);
       if (index === 0) {
         const authored = structuredClone(await read());
+        expect(isValidVideoProject(authored)).toBe(true);
         configureEncodedBorders(authored);
         for (const format of ['MP4', 'WEBM'] as const) {
           const proof = await encodedNativeVideoSamples(
@@ -562,7 +558,7 @@ function configureEncodedBorders(authored: VideoProject) {
       border: { ...createQuickEditBorder(), color: '#00ff00ff', width: 8, roundness: 0 },
     },
   ];
-  authored.version = 21;
+  authored.version = Math.max(authored.version, 21);
 }
 
 async function configureEncodedComposition(project: VideoProject) {

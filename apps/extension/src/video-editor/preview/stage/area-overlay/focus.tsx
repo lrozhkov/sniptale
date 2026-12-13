@@ -106,6 +106,7 @@ export function PreviewStageFocusAreaOverlay(params: AreaOverlayParams) {
       >
         <polygon
           data-preview-stage-focus-area="true"
+          data-video-editor-local-navigation="true"
           role="button"
           tabIndex={0}
           aria-label={translate('videoEditor.sidebar.selectAreaOnStage')}
@@ -123,6 +124,7 @@ export function PreviewStageFocusAreaOverlay(params: AreaOverlayParams) {
           key={corner}
           type="button"
           data-preview-stage-focus-handle={corner}
+          data-video-editor-local-navigation="true"
           aria-label={[
             translate('videoEditor.sidebar.resizeAreaOnStage'),
             translate(FOCUS_CORNER_LABELS[corner]),

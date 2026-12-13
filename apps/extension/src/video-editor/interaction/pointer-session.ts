@@ -1,4 +1,5 @@
 interface WindowPointerSessionParams {
+  cursorWhen?: () => boolean;
   cursor?:
     | 'grabbing'
     | 'ew-resize'
@@ -21,8 +22,10 @@ interface WindowPointerSessionParams {
 export function startWindowPointerSession(params: WindowPointerSessionParams): () => void {
   let active = true;
   // A session owns its override node, so stale cleanup cannot release a newer drag.
-  const cursorStyle = params.cursor ? document.createElement('style') : null;
-  if (cursorStyle) {
+  let cursorStyle: HTMLStyleElement | undefined;
+  function showCursor() {
+    if (!active || !params.cursor || cursorStyle || params.cursorWhen?.() === false) return;
+    cursorStyle = document.createElement('style');
     cursorStyle.setAttribute('data-video-editor-pointer-cursor', '');
     // Important rules in the first Tailwind layer outrank important resize/button utilities.
     cursorStyle.textContent = [
@@ -32,6 +35,7 @@ export function startWindowPointerSession(params: WindowPointerSessionParams): (
     document.head.appendChild(cursorStyle);
   }
 
+  showCursor();
   const cleanup = () => {
     if (!active) {
       return;
@@ -52,6 +56,7 @@ export function startWindowPointerSession(params: WindowPointerSessionParams): (
     }
 
     params.onMove(event);
+    showCursor();
   };
 
   const handleEnd = (event: PointerEvent) => {

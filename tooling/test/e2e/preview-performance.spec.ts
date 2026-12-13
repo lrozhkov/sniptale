@@ -10,13 +10,15 @@ import type { ReviewEdit } from '../../../apps/extension/src/features/video/revi
 import { computeQuickEditSceneSize } from '../../../apps/extension/src/features/video/review/advanced/scene';
 import {
   openFullPerformanceEditor,
+  previewPerformanceTest as test,
+  browserConnection,
   performanceModes,
   nativePerformancePreferences,
   measureFullEditorPlayback,
   measurePerformanceDrag,
 } from './support/preview-performance-editors';
 import { replaceNativeReviewWorkspace } from './support/native-review-workspace';
-import { chromium, expect, test as base, type Page, type ConsoleMessage } from '@playwright/test';
+import { expect, type Page, type ConsoleMessage } from '@playwright/test';
 import { previewPerformanceSummary } from './support/preview-performance-report';
 import {
   observePreviewAudioAlignment,
@@ -69,42 +71,6 @@ import {
   captureQuickPreviewPerformanceEnvironment,
 } from './support/quick-preview-performance-probe';
 import { applyHarnessBootstrap, GALLERY_HARNESS_PATH } from './extension-critical.helpers';
-
-function loopbackCdpEndpoint(): string | null {
-  const value = process.env['SNIPTALE_PREVIEW_PERFORMANCE_CDP'];
-  if (value === undefined) return null;
-  const endpoint = new URL(value);
-  if (
-    !['http:', 'https:', 'ws:', 'wss:'].includes(endpoint.protocol) ||
-    !['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname) ||
-    endpoint.username ||
-    endpoint.password ||
-    endpoint.hash
-  ) {
-    throw new Error('SNIPTALE_PREVIEW_PERFORMANCE_CDP must be a credential-free loopback CDP URL');
-  }
-  return endpoint.href;
-}
-
-const cdpEndpoint = loopbackCdpEndpoint();
-const test =
-  cdpEndpoint === null
-    ? base
-    : base.extend({
-        browser: [
-          async ({}, use) => {
-            const browser = await chromium.connectOverCDP(cdpEndpoint);
-            try {
-              // Playwright's context/page fixtures still create an isolated context for every test.
-              await use(browser);
-            } finally {
-              // A connected browser close disconnects this client; external process ownership stays with main.
-              await browser.close();
-            }
-          },
-          { scope: 'worker' },
-        ],
-      });
 
 const fullscreenMeasurement = process.env['SNIPTALE_PREVIEW_PERFORMANCE_FULLSCREEN'] === '1';
 const cameraDiagnostic = process.env['SNIPTALE_PREVIEW_PERFORMANCE_CAMERA_DIAGNOSTIC'] === '1';
@@ -642,11 +608,6 @@ for (const editor of selectedEditors)
             performanceScenario(recipe).operation === 'drag',
           'Canvas drag measurements require a manual composition preview'
         );
-        test.skip(
-          editor === 'native' &&
-            !!(performanceScenario(recipe).cursor || performanceScenario(recipe).recordedFeedback),
-          'This fixture uses the Gallery interaction inspector and recording telemetry.'
-        );
         test.setTimeout(5 * 60_000);
         page.setDefaultTimeout(15_000);
         const host = await startHostServer();
@@ -886,6 +847,15 @@ for (const editor of selectedEditors)
           if (editor === 'native') {
             const project = await openFullPerformanceEditor(page, host.origin);
             expect([project.width, project.height]).toEqual([sceneSize.width, sceneSize.height]);
+            const { cursor, recordedFeedback } = performanceScenario(recipe);
+            if (cursor) {
+              expect(project.cursorSamples).toBeGreaterThan(0);
+              expect(project.interaction?.cursorAppearance?.mode).toBe(cursor.mode);
+              expect(project.interaction?.cursorEnabled).toBe(cursor.enabled ?? true);
+              if (cursor.authored)
+                expect(project.interaction?.cursorMotions.length).toBeGreaterThan(0);
+            }
+            if (recordedFeedback) expect(project.actions).toBeGreaterThan(0);
             if (performanceScenario(recipe).operation === 'drag') {
               await measurePerformanceDrag(page, info, {
                 editor,
@@ -908,6 +878,7 @@ for (const editor of selectedEditors)
               return;
             }
             await measureFullEditorPlayback(page, info, {
+              windows: effectWindows,
               recipe,
               repetitions,
               warmupMs: playbackWarmupMs,
@@ -1005,7 +976,7 @@ for (const editor of selectedEditors)
             JSON.stringify(
               {
                 environment,
-                browserConnection: cdpEndpoint ? 'external-loopback-cdp' : 'playwright-managed',
+                browserConnection,
                 fixture: fixture.manifest,
                 recipe: recipeEvidence,
                 selectedRecipes: selected,

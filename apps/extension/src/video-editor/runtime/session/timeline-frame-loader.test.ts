@@ -31,10 +31,13 @@ function mediaHarness(synchronousSeek = false) {
     if (name === 'canvas') return canvas;
     return createElement(name);
   });
-  vi.stubGlobal('URL', {
-    createObjectURL: vi.fn(() => 'blob:decoded-frame'),
-    revokeObjectURL: vi.fn(),
-  });
+  vi.stubGlobal(
+    'URL',
+    class extends URL {
+      static override createObjectURL = vi.fn(() => 'blob:decoded-frame');
+      static override revokeObjectURL = vi.fn();
+    }
+  );
   return { video, drawImage, seek, finishSeek };
 }
 
@@ -112,4 +115,66 @@ it('keeps portrait pixels proportional inside a sufficiently detailed filmstrip 
   media.video.dispatchEvent(new Event('loadeddata'));
   await outcome;
   expect(media.drawImage).toHaveBeenCalledWith(media.video, 109.375, 0, 101.25, 180);
+});
+
+function workerHarness() {
+  const close = vi.fn();
+  const worker = {
+    postMessage: vi.fn(),
+    terminate: vi.fn(),
+    onmessage: null as null | ((event: MessageEvent) => void),
+  };
+  vi.stubGlobal(
+    'Worker',
+    class {
+      constructor() {
+        return worker;
+      }
+    }
+  );
+  vi.stubGlobal(
+    'createImageBitmap',
+    vi.fn(async () => ({ close }))
+  );
+  const media = mediaHarness(true);
+  const controller = new AbortController();
+  const outcome = loadTimelineVideoPreviewFrames({
+    assetUrl: 'blob:source',
+    signal: controller.signal,
+    samples: [
+      { cacheKey: 'one', sourceTime: 0 },
+      { cacheKey: 'two', sourceTime: 1 },
+    ],
+  }).catch((error: unknown) => error);
+  media.video.dispatchEvent(new Event('loadeddata'));
+  return { worker, controller, outcome, close };
+}
+
+it('transfers one scaled cell at a time and cancels pending encoding without publishing partial results', async () => {
+  const { worker, controller, outcome, close } = workerHarness();
+  await vi.waitFor(() => expect(worker.postMessage).toHaveBeenCalledOnce());
+  expect(worker.postMessage).toHaveBeenCalledWith({ bitmap: { close }, quality: 0.72 }, [
+    { close },
+  ]);
+  worker.onmessage!(
+    new MessageEvent('message', { data: new Blob(['ok'], { type: 'image/webp' }) })
+  );
+  await vi.waitFor(() => expect(worker.postMessage).toHaveBeenCalledTimes(2));
+  controller.abort();
+  expect(await outcome).toMatchObject({ name: 'AbortError' });
+  expect(URL.createObjectURL).toHaveBeenCalledOnce();
+  expect(URL.revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:decoded-frame');
+  expect(worker.terminate).toHaveBeenCalledOnce();
+  expect(worker.onmessage).toBeNull();
+  expect(close).toHaveBeenCalledTimes(2);
+});
+
+it('recovers the current and remaining cells on the original canvas after worker failure', async () => {
+  const { worker, outcome, close } = workerHarness();
+  await vi.waitFor(() => expect(worker.postMessage).toHaveBeenCalledOnce());
+  worker.onmessage!(new MessageEvent('message', { data: null }));
+  expect(await outcome).toHaveLength(2);
+  expect(worker.postMessage).toHaveBeenCalledOnce();
+  expect(worker.terminate).toHaveBeenCalledOnce();
+  expect(close).toHaveBeenCalledOnce();
 });

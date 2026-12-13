@@ -2,8 +2,14 @@ import { persistedReviewContent } from './voiceover-speech-fixture';
 import { DEFAULT_VIDEO_EDITOR_PREVIEW_PREFERENCES } from '../../../../apps/extension/src/composition/persistence/video-editor-preview-preferences/model';
 import { resolvePreviewRasterSize } from '../../../../apps/extension/src/features/video/preview/raster';
 import { resolveVideoEditorPreviewFrameRate } from '../../../../apps/extension/src/features/video/preview/preferences';
-import { captureVisiblePreview, measureVisibleDragSteps } from './preview-visible-frames';
-import { expect, type Page, type TestInfo } from '@playwright/test';
+import {
+  captureVisiblePreview,
+  measureVisibleDragSteps,
+  visiblePlaybackCadence,
+  visibleEffectWindows,
+  type PreviewEffectWindow,
+} from './preview-visible-frames';
+import { chromium, test as base, expect, type Page, type TestInfo } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
 import { translate } from './catalog-fixture';
 import { VIDEO_EDITOR_HARNESS_PATH } from '../extension-critical.helpers';
@@ -11,6 +17,44 @@ import { readNativeVideoProject } from './native-video-project';
 import { captureQuickPreviewPerformanceEnvironment } from './quick-preview-performance-probe';
 import { performancePercentiles, validPerformanceDrag } from './preview-performance-report';
 import { installGalleryPublicationObserver } from './gallery-preview-publication';
+
+function loopbackCdpEndpoint(): string | null {
+  const value = process.env['SNIPTALE_PREVIEW_PERFORMANCE_CDP'];
+  if (value === undefined) return null;
+  const endpoint = new URL(value);
+  if (
+    !['http:', 'https:', 'ws:', 'wss:'].includes(endpoint.protocol) ||
+    !['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname) ||
+    endpoint.username ||
+    endpoint.password ||
+    endpoint.hash
+  ) {
+    throw new Error('SNIPTALE_PREVIEW_PERFORMANCE_CDP must be a credential-free loopback CDP URL');
+  }
+  return endpoint.href;
+}
+
+const cdpEndpoint = loopbackCdpEndpoint();
+export const previewPerformanceTest =
+  cdpEndpoint === null
+    ? base
+    : base.extend({
+        browser: [
+          async ({}, use) => {
+            const browser = await chromium.connectOverCDP(cdpEndpoint);
+            try {
+              // Playwright's context/page fixtures still create an isolated context for every test.
+              await use(browser);
+            } finally {
+              // A connected browser close disconnects this client; external process ownership stays with main.
+              await browser.close();
+            }
+          },
+          { scope: 'worker' },
+        ],
+      });
+
+export const browserConnection = cdpEndpoint ? 'external-loopback-cdp' : 'playwright-managed';
 
 export const performanceModes = [
   'native',
@@ -52,7 +96,66 @@ export async function openFullPerformanceEditor(page: Page, origin: string) {
     fps: project.fps,
     regions: project.motionRegions?.length ?? 0,
     clips: project.clips.length,
+    cursorSamples: project.cursorTrack?.samples.length ?? 0,
+    interaction: project.sourceInteractionDocuments?.[0],
+    actions: project.actionEvents.length,
   };
+}
+
+// Arm before input, including when a separate steady-state sample has a warmup.
+async function observePlayStart(button: import('@playwright/test').Locator) {
+  return button.evaluateHandle((play) => {
+    let input: number | null = null;
+    let clicked: number | null = null;
+    let first: number | null = null;
+    let firstTime: number | null = null;
+    let advanced: number | null = null;
+    const pointerDown = (event: Event) => {
+      input = event.timeStamp;
+    };
+    const click = (event: Event) => {
+      clicked = event.timeStamp;
+    };
+    function accept(event: Event) {
+      if (
+        clicked === null ||
+        advanced !== null ||
+        event.target !==
+          document.querySelector(
+            '[data-ui="video.preview.stage.root"] canvas[data-preview-stage-canvas]'
+          )
+      )
+        return;
+      const time =
+        event instanceof CustomEvent && typeof event.detail?.time === 'number'
+          ? event.detail.time
+          : null;
+      const now = performance.now();
+      if (first === null) {
+        first = now;
+        firstTime = time;
+      }
+      if (time !== null && time > 0) advanced = now;
+    }
+    play.addEventListener('pointerdown', pointerDown, { capture: true, once: true });
+    play.addEventListener('click', click, { capture: true, once: true });
+    document.addEventListener('sniptale-preview-frame', accept, true);
+    return {
+      read: () => ({
+        input,
+        clicked,
+        first,
+        firstTime,
+        toAdvancedPublicationMs: input !== null && advanced !== null ? advanced - input : null,
+        toPublicationMs: input !== null && first !== null ? first - input : null,
+      }),
+      dispose() {
+        play.removeEventListener('pointerdown', pointerDown, true);
+        play.removeEventListener('click', click, true);
+        document.removeEventListener('sniptale-preview-frame', accept, true);
+      },
+    };
+  });
 }
 
 /** Measures completed canvas publication, independently from RAF and source video callbacks. */
@@ -61,6 +164,7 @@ export async function measureFullEditorPlayback(
   info: TestInfo,
   options: {
     recipe: string;
+    windows: PreviewEffectWindow[];
     repetitions: number;
     warmupMs: number;
     sampleMs: number;
@@ -107,12 +211,15 @@ export async function measureFullEditorPlayback(
       })
       .click();
     await expect.poll(readTime).toBeLessThan(0.05);
-    const visibleCapture =
-      process.env['SNIPTALE_PREVIEW_PERFORMANCE_VISIBLE'] === '1'
-        ? await captureVisiblePreview(page, page.locator('[data-preview-stage-canvas]'))
-        : undefined;
+    const play = control('videoEditor.timeline.play');
+    const startup = await observePlayStart(play);
+    let visibleCapture: Awaited<ReturnType<typeof captureVisiblePreview>> | undefined;
     try {
-      await control('videoEditor.timeline.play').click();
+      visibleCapture =
+        process.env['SNIPTALE_PREVIEW_PERFORMANCE_VISIBLE'] === '1'
+          ? await captureVisiblePreview(page, page.locator('[data-preview-stage-canvas]'))
+          : undefined;
+      await play.click();
       if (options.warmupMs) await page.waitForTimeout(options.warmupMs);
       const started = await readTime();
       const handle = await page.evaluateHandle(() => {
@@ -135,11 +242,20 @@ export async function measureFullEditorPlayback(
           else overflow = true;
         };
         stage.addEventListener('sniptale-preview-frame', publication);
+        const counter = document.querySelector('[data-playback-counter] > span:last-child');
+        const clock: { time: number; elapsedMs: number }[] = [];
         let frame = 0;
         const raf = (now: number) => {
           if (stopped) return;
           if (rafIntervals.length < 10000) rafIntervals.push(now - previous);
           else overflow = true;
+          const text = counter?.textContent?.split(' / ')[0];
+          if (text && clock.length < 10000) {
+            const time = text
+              .split(':')
+              .reduce((seconds, field) => seconds * 60 + Number(field), 0);
+            clock.push({ time, elapsedMs: performance.now() - start });
+          }
           previous = now;
           frame = requestAnimationFrame(raf);
         };
@@ -182,6 +298,7 @@ export async function measureFullEditorPlayback(
             overflow,
             samples,
             rafIntervals,
+            clock,
             valid: stage.isConnected && !!canvas?.isConnected,
             visibility: document.visibilityState,
             sourceDimensions: [...document.querySelectorAll('video')].map((video) => ({
@@ -200,13 +317,29 @@ export async function measureFullEditorPlayback(
       try {
         await page.waitForTimeout(options.sampleMs);
         const metrics = await handle.evaluate((probe) => probe.stop());
+        const onset = await startup.evaluate((probe) => probe.read());
         const ended = await readTime();
         const playingAtEnd = await control('videoEditor.timeline.pause').isVisible();
         if (playingAtEnd) await control('videoEditor.timeline.pause').click();
-        const visibleFrames = await visibleCapture?.finish({
+        const pixels = await visibleCapture?.finish({
           start: metrics.timeOrigin + metrics.start,
           end: metrics.timeOrigin + metrics.stop,
         });
+        const fps = resolveVideoEditorPreviewFrameRate(options.projectFps, preferences.frameRate);
+        // The plain source holds its final six seconds. Other recipes may author intentional pauses.
+        const moving =
+          options.recipe === 'zoom-borders-keys-clicks' ||
+          ((options.recipe === 'plain' || options.recipe === 'overlap') && ended <= 34);
+        const windows = pixels ? visibleEffectWindows(pixels, metrics.clock, options.windows) : [];
+        const cadence =
+          pixels &&
+          moving &&
+          options.sampleMs >= 30000 &&
+          (fps === 30 || fps === 60) &&
+          fps <= options.sourceProfile.fps
+            ? visiblePlaybackCadence(pixels, windows, fps)
+            : undefined;
+        const visibleFrames = pixels && { ...pixels, windows, ...(cadence ? { cadence } : {}) };
         const errors = options.runtimeErrors();
         const runtimeFailure =
           (await page.locator('[data-ui="video.preview.effect-runtime-error"]').count()) > 0;
@@ -219,15 +352,17 @@ export async function measureFullEditorPlayback(
         );
         const summary = {
           editor: 'native',
+          browserConnection,
           recipe: options.recipe,
           repeat: repeat + 1,
+          startup: { ...onset, firstPlay: repeat === 0, sampleStart: metrics.start },
           environment,
           errors,
           runtimeFailure,
           requestedPreview: {
             rasterPreset: preferences.rasterPreset,
             frameRate: preferences.frameRate,
-            fps: resolveVideoEditorPreviewFrameRate(options.projectFps, preferences.frameRate),
+            fps,
             projectFps: options.projectFps,
             mode: preferences.mode,
           },
@@ -247,12 +382,19 @@ export async function measureFullEditorPlayback(
             first && last && last.now > first.now
               ? (1000 * (samples.length - 1)) / (last.now - first.now)
               : null,
+          maximumPublicationGapMs: Math.max(
+            (first?.now ?? metrics.stop) - metrics.start,
+            ...samples.slice(1).map((sample, index) => sample.now - samples[index]!.now),
+            metrics.stop - (last?.now ?? metrics.start)
+          ),
           trailingPublicationGapMs: metrics.stop - (last?.now ?? metrics.start),
           compositionIntervalMs: performancePercentiles(
             samples.slice(1).map((sample, index) => sample.now - samples[index]!.now)
           ),
           rafIntervalMs: performancePercentiles(metrics.rafIntervals),
           valid:
+            onset.toPublicationMs !== null &&
+            onset.toPublicationMs >= 0 &&
             rasterValid &&
             (visibleFrames?.valid ?? true) &&
             !runtimeFailure &&
@@ -291,6 +433,8 @@ export async function measureFullEditorPlayback(
         await handle.dispose();
       }
     } finally {
+      await startup.evaluate((probe) => probe.dispose()).catch(() => undefined);
+      await startup.dispose();
       await visibleCapture?.dispose();
     }
   }

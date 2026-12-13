@@ -140,13 +140,6 @@ function beginTimelineClipInteraction(
   params.cleanupRef.current?.();
   params.setSnapGuideTime(null);
   params.interactionRef.current = createTimelineInteraction(args.event, args.clip, args.mode);
-  if (params.magnetEnabled)
-    params.interactionRef.current.editTargets = timelineEditTargets(
-      params.project,
-      args.clip.id,
-      params.playbackRange
-    );
-  params.onTimelinePreviewSuspendedChange(true);
   params.cleanupRef.current = attachTimelinePointerListeners(params);
 }
 
@@ -277,6 +270,7 @@ function useTimelineDragModel(
 }
 
 function attachTimelinePointerListeners({
+  playbackRange,
   viewport,
   currentTimeRef,
   historyTransaction,
@@ -323,7 +317,7 @@ function attachTimelinePointerListeners({
     refreshRef.current = null;
     setDragGhost(null);
     setSnapGuideTime(null);
-    onTimelinePreviewSuspendedChange(false);
+    if (dragActivated) onTimelinePreviewSuspendedChange(false);
   };
 
   let lastMove: PointerEvent | null = null;
@@ -357,7 +351,12 @@ function attachTimelinePointerListeners({
       return;
     }
 
-    dragActivated = true;
+    if (!dragActivated) {
+      dragActivated = true;
+      onTimelinePreviewSuspendedChange(true);
+      if (magnetEnabled)
+        interaction.editTargets = timelineEditTargets(project, interaction.clip.id, playbackRange);
+    }
     if (!historyTransactionLease) {
       historyTransactionLease = historyTransaction.beginProjectHistoryTransaction();
     }
@@ -390,6 +389,7 @@ function attachTimelinePointerListeners({
     if (lastMove) onMove(lastMove);
   };
   const cleanupPointerSession = startWindowPointerSession({
+    cursorWhen: () => !finished && (dragActivated || interactionRef.current?.mode !== 'move'),
     cursor: interactionRef.current?.mode === 'move' ? 'grabbing' : 'ew-resize',
     onMove,
     onEnd: () => {

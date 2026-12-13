@@ -16,10 +16,12 @@ export function drawSceneBorders(
   transform?: DOMMatrix2DInit
 ) {
   if (!frames.length) return;
-  const untransformed =
+  const plainComposite =
     context.globalCompositeOperation === 'source-over' &&
     context.filter === 'none' &&
-    context.shadowColor === 'rgba(0, 0, 0, 0)' &&
+    context.shadowColor === 'rgba(0, 0, 0, 0)';
+  const untransformed =
+    plainComposite &&
     !transform &&
     context.getTransform().isIdentity &&
     context.canvas.width === output.width &&
@@ -28,12 +30,9 @@ export function drawSceneBorders(
     paintUnmaskedBorders(context, frames, clip);
     return;
   }
-  const bounds =
-    untransformed && frames.every((frame) => frame.bounds)
-      ? frames.map((frame) =>
-          canPaintUnmaskedBorder(frame, clip) ? null : borderRasterBounds(frame, output)
-        )
-      : undefined;
+  const bounds = plainComposite
+    ? frameBounds(frames, output, clip, untransformed, transform)
+    : undefined;
   const backing = bounds
     ? {
         width: Math.max(1, ...bounds.map((rect) => rect?.width ?? 0)),
@@ -52,6 +51,41 @@ export function drawSceneBorders(
       layerLease.release();
     }
   }
+}
+
+function frameBounds(
+  frames: readonly SceneBorderFrame[],
+  output: { width: number; height: number },
+  clip: { rect: QuickEditBorder['area']; radius: number } | undefined,
+  untransformed: boolean,
+  transform?: DOMMatrix2DInit
+) {
+  if (!frames.every((frame) => frame.bounds)) return;
+  if (untransformed)
+    return frames.map((frame) =>
+      canPaintUnmaskedBorder(frame, clip) ? null : borderRasterBounds(frame, output)
+    );
+  if (!transform || transform.b !== 0 || transform.c !== 0) return;
+  const { a, d, e, f } = transform;
+  if (a === undefined || d === undefined || e === undefined || f === undefined || a <= 0 || d <= 0)
+    return;
+  // Keep the stroke and reveal mask in device pixels. Cropping at integer edges preserves dash phase.
+  return frames.map((frame) => {
+    const rect = frame.bounds!;
+    return borderRasterBounds(
+      {
+        ...frame,
+        width: frame.width * Math.max(a, d),
+        bounds: {
+          x: rect.x * a + e,
+          y: rect.y * d + f,
+          width: rect.width * a,
+          height: rect.height * d,
+        },
+      },
+      output
+    );
+  });
 }
 
 function canPaintUnmaskedBorder(
@@ -208,7 +242,16 @@ function paintBorders(
         maskLease,
         frame,
         length,
-        rect ? { a: 1, b: 0, c: 0, d: 1, e: -rect.x, f: -rect.y } : transform
+        rect
+          ? {
+              a: transform?.a ?? 1,
+              b: 0,
+              c: 0,
+              d: transform?.d ?? 1,
+              e: (transform?.e ?? 0) - rect.x,
+              f: (transform?.f ?? 0) - rect.y,
+            }
+          : transform
       );
       context.globalAlpha = inheritedOpacity * frame.opacity;
       context.drawImage(layerLease.canvas, rect?.x ?? 0, rect?.y ?? 0);

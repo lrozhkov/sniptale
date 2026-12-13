@@ -332,11 +332,43 @@ export function resolvePreviewCompositionFrameSize(
     : null;
 }
 
-/** Publishes one completed composition through the existing viewport and transaction canvas. */
+function fillsPreviewRaster(
+  input: CompletedCompositionPresentation,
+  frame: CanvasImageSource
+): frame is HTMLCanvasElement {
+  if (
+    input.sceneOutput ||
+    input.stagingCanvas ||
+    frame === input.canvas ||
+    !(frame instanceof HTMLCanvasElement) ||
+    frame.ownerDocument !== input.canvas.ownerDocument
+  )
+    return false;
+  const { viewport, backing, dpr } = resolvePreviewSceneCanvasLayout(input);
+  // Allow fractional CSS layout rounding only within 1/64 of a backing pixel per edge.
+  const tolerance = 1 / 64;
+  return (
+    frame.width > 0 &&
+    frame.height > 0 &&
+    frame.width === backing.width &&
+    frame.height === backing.height &&
+    Math.abs(viewport.offsetX * dpr) <= tolerance &&
+    Math.abs(viewport.offsetY * dpr) <= tolerance &&
+    Math.abs((viewport.offsetX + viewport.width) * dpr - backing.width) <= tolerance &&
+    Math.abs((viewport.offsetY + viewport.height) * dpr - backing.height) <= tolerance
+  );
+}
+
+/** A full-size completed canvas is already a transaction surface. */
 export function publishPreviewCompositionFrame(
   input: CompletedCompositionPresentation,
   frame: CanvasImageSource
 ) {
+  if (fillsPreviewRaster(input, frame)) {
+    input.signal?.throwIfAborted();
+    publishCompletedPreviewFrame(input.canvas, frame, !input.deferFrameEvent);
+    return;
+  }
   const owned = !input.stagingCanvas;
   const staging = input.stagingCanvas?.() ?? input.canvas.ownerDocument.createElement('canvas');
   if (staging === input.canvas || staging.ownerDocument !== input.canvas.ownerDocument)

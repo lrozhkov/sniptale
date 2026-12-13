@@ -109,6 +109,23 @@ function fixture() {
   return { owner, input, renderFrame, dispose, updateProject, frame, live, pixel };
 }
 
+it.each([8, 8.004])('publishes the finished raster directly at stage height %s', async (height) => {
+  const f = fixture();
+  vi.mocked(f.input.stage!.getBoundingClientRect).mockReturnValue(new DOMRect(0, 0, 16, height));
+  const published = vi.fn();
+  f.input.canvas.addEventListener('sniptale-preview-frame', published);
+  const draw = vi.spyOn(f.input.canvas.getContext('2d')!, 'drawImage');
+  await f.owner.render(f.input);
+  expect(draw).toHaveBeenCalledWith(f.frame, 0, 0);
+  expect(published).toHaveBeenCalledOnce();
+  expect(f.input.canvas.height).toBe(8);
+  expect(f.pixel(0, 0)).toEqual([255, 0, 0, 128]);
+  expect(f.pixel(15, 7)).toEqual([255, 0, 0, 128]);
+  await f.owner.render({ ...f.input, currentTime: 1.1, deferFrameEvent: true });
+  expect(published).toHaveBeenCalledOnce();
+  expect(draw).toHaveBeenCalledTimes(2);
+});
+
 it('publishes a completed viewport without duplicate alpha or live seeks', async () => {
   const f = fixture();
   const seek = vi.spyOn(f.live, 'currentTime', 'set');

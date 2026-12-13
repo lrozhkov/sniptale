@@ -26,6 +26,7 @@ export async function loadTimelineVideoPreviewFrames(
   plan: TimelineVideoFrameLoadPlan
 ): Promise<readonly TimelineVideoFrameLoadResult[]> {
   const video = createTimelinePreviewVideoElement(plan.assetUrl);
+  const encoder = createBatchEncoder(plan.signal);
   const createdResults: TimelineVideoFrameLoadResult[] = [];
 
   try {
@@ -34,7 +35,9 @@ export async function loadTimelineVideoPreviewFrames(
     for (const sample of plan.samples) {
       assertTimelinePreviewNotAborted(plan.signal);
       await seekTimelinePreviewVideo(video, sample.sourceTime, plan.signal);
-      const blob = await canvasToTimelinePreviewBlob(drawTimelinePreviewFrame(video));
+      assertTimelinePreviewNotAborted(plan.signal);
+      const blob = await encoder.encode(drawTimelinePreviewFrame(video));
+      assertTimelinePreviewNotAborted(plan.signal);
       const url = URL.createObjectURL(blob);
       createdResults.push({ cacheKey: sample.cacheKey, sourceTime: sample.sourceTime, url, blob });
       await yieldTimelinePreviewFrame();
@@ -43,6 +46,7 @@ export async function loadTimelineVideoPreviewFrames(
     revokePreviewUrls(createdResults.map((result) => result.url));
     throw error;
   } finally {
+    encoder.dispose();
     video.src = '';
   }
 
@@ -86,6 +90,64 @@ function drawTimelinePreviewFrame(video: HTMLVideoElement): HTMLCanvasElement {
   const height = sourceHeight * scale;
   context.drawImage(video, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
   return canvas;
+}
+
+// A batch awaits each result before seeking again, so only one cell can be in flight.
+function createBatchEncoder(signal?: AbortSignal) {
+  let worker: Worker | undefined;
+  let available = typeof Worker === 'function' && typeof createImageBitmap === 'function';
+  function dispose() {
+    worker?.terminate();
+    worker = undefined;
+    available = false;
+  }
+  return {
+    dispose,
+    async encode(canvas: HTMLCanvasElement) {
+      if (available) {
+        try {
+          worker ??= new Worker(new URL('./timeline-frame-worker.ts', import.meta.url), {
+            type: 'module',
+          });
+          const bitmap = await createImageBitmap(canvas);
+          try {
+            assertTimelinePreviewNotAborted(signal);
+            const blob = await encodeCell(worker, bitmap, signal);
+            if (blob) return blob;
+          } finally {
+            bitmap.close();
+          }
+        } catch {
+          // A failed worker or bitmap transfer leaves the original canvas available.
+        }
+        dispose();
+        assertTimelinePreviewNotAborted(signal);
+      }
+      return canvasToTimelinePreviewBlob(canvas);
+    },
+  };
+}
+
+function encodeCell(worker: Worker, bitmap: ImageBitmap, signal?: AbortSignal) {
+  return new Promise<Blob | null>((resolve) => {
+    function finish(blob: Blob | null) {
+      clearTimeout(deadline);
+      signal?.removeEventListener('abort', failed);
+      worker.onmessage = worker.onerror = worker.onmessageerror = null;
+      resolve(blob);
+    }
+    const failed = () => finish(null);
+    const deadline = setTimeout(failed, 5000);
+    signal?.addEventListener('abort', failed, { once: true });
+    worker.onerror = worker.onmessageerror = failed;
+    worker.onmessage = ({ data }: MessageEvent<unknown>) =>
+      finish(data instanceof Blob && data.type === 'image/webp' && data.size > 0 ? data : null);
+    try {
+      worker.postMessage({ bitmap, quality: TIMELINE_PREVIEW_FRAME_QUALITY }, [bitmap]);
+    } catch {
+      failed();
+    }
+  });
 }
 
 async function canvasToTimelinePreviewBlob(canvas: HTMLCanvasElement): Promise<Blob> {
