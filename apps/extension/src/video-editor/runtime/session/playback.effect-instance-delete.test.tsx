@@ -253,6 +253,13 @@ it.each(['ctrl', 'meta'] as const)(
       act(() => root.render(<Harness />));
       press('Delete', false, host.querySelector('input')!);
       press('KeyD', true, host.querySelector('input')!);
+      const slider = host.appendChild(document.createElement('input'));
+      slider.type = 'range';
+      const before = useVideoEditorStore.getState().project;
+      for (const key of ['Delete', 'Backspace']) {
+        press(key, false, slider);
+        expect(useVideoEditorStore.getState().project).toBe(before);
+      }
       expect(useVideoEditorStore.getState().project!.sourceVoiceoverDocuments).toHaveLength(1);
       press('KeyD', true);
       expect(useVideoEditorStore.getState().project!.sourceVoiceoverDocuments).toHaveLength(2);

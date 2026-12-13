@@ -71,7 +71,7 @@ export function MotionFocusModeField(props: {
           )
         }
       />
-      {!following ? (
+      {!following && !motionRegion.keys ? (
         <OptionButtonsField
           label={translate('editor.scene.cameraManualPlacement')}
           value={props.motionRegion.focusMode}
@@ -140,11 +140,23 @@ export function MotionBlurField(props: {
     props.panel.onUpdateMotionRegion(props.motionRegion.id, {
       motionBlurPhase: { phase: props.phase, ...patch },
     });
+  return <MotionBlurControls setting={setting} edit={edit} phase={props.phase} />;
+}
+
+export function MotionBlurControls({
+  setting,
+  phase,
+  edit,
+}: {
+  setting: { enabled: boolean; strength: number };
+  phase: MotionBlurPhase | 'key';
+  edit: (patch: { enabled?: boolean; strength?: number }) => void;
+}) {
   return (
     <div
       className="sniptale-parameter-stack space-y-1"
       data-ui="video-editor.motion.blur"
-      data-phase={props.phase}
+      data-phase={phase}
     >
       <ToggleField
         label={translate('gallery.videoReview.motionBlur')}

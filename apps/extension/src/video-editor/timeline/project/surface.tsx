@@ -1,6 +1,5 @@
 import { AutoProcessingReviewDock } from './toolbar/sections/auto-transform-modal';
-import { getMotionInsertionRange } from '../../../features/video/project/motion/placement';
-import { getVideoProjectUtilityLanes } from '../../../features/video/project/utility-lanes';
+import { resolveMotionInsertion } from '../../../features/video/project/motion/placement';
 import { FloatingChromePanel } from '@sniptale/ui/floating-chrome';
 import { ProjectTimelineToolbar } from './toolbar';
 import type { ProjectTimelineProps } from './types';
@@ -47,8 +46,11 @@ type ProjectTimelineSurfaceProps = Pick<
 };
 
 export function ProjectTimelineSurface(props: ProjectTimelineSurfaceProps) {
-  const motionLane = getVideoProjectUtilityLanes(props.project).camera;
-  const hasMotionRegions = (props.project.motionRegions?.length ?? 0) > 0;
+  const insertionTarget = resolveMotionInsertion(
+    props.project,
+    props.currentTime,
+    props.selectedClip?.id
+  );
   return (
     <FloatingChromePanel
       dataUi="video-editor.timeline.surface"
@@ -90,10 +92,8 @@ export function ProjectTimelineSurface(props: ProjectTimelineSurfaceProps) {
             onStepToPreviousFrame: props.onStepToPreviousFrame,
             duration: props.project.duration,
           }}
-          canAddMotionRegion={
-            getMotionInsertionRange(props.project, props.currentTime) !== null &&
-            (!hasMotionRegions || (motionLane.visible && !motionLane.locked))
-          }
+          canAddMotionRegion={Boolean(insertionTarget?.zoom)}
+          canAddSpatialRegion={Boolean(insertionTarget?.spatial)}
           canDuplicateSelection={props.canDuplicateSelection}
           canDeleteSelectedClip={props.canDeleteSelectedClip}
           canEditSelectedClip={props.canEditSelectedClip}

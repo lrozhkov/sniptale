@@ -1,4 +1,6 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
+import { openGalleryPage } from '../../../platform/navigation/extension-pages';
 import { translate } from '../../../platform/i18n';
 import { Skeleton } from '@sniptale/ui/skeleton';
 import { VIDEO_EDITOR_PANEL_STYLE } from '../../chrome/styles';
@@ -13,7 +15,7 @@ type VideoEditorStatusScreenProps =
     };
 
 /**
- * Renders non-interactive shell states for the video editor entrypoint.
+ * Renders loading and recovery states for the video editor entrypoint.
  */
 export function VideoEditorStatusScreen(props: VideoEditorStatusScreenProps): React.JSX.Element {
   return props.mode === 'loading' ? (
@@ -62,6 +64,13 @@ function VideoEditorLoadingState(): React.JSX.Element {
 }
 
 function VideoEditorErrorState({ error }: { error: string }): React.JSX.Element {
+  const [opening, setOpening] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const params = new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search);
+  const mediaId =
+    params.has('review') && !params.has('project')
+      ? (params.get('reviewOriginalId') ?? params.get('review'))
+      : null;
   return (
     <div
       className={[
@@ -71,23 +80,42 @@ function VideoEditorErrorState({ error }: { error: string }): React.JSX.Element 
       ].join(' ')}
     >
       <div
+        role="alert"
         className={[
-          'max-w-lg rounded-[4px] border',
-          'border-[color:color-mix(in_srgb,var(--sniptale-color-danger)_28%,var(--sniptale-color-border-soft)_72%)]',
-          'bg-[color:color-mix(in_srgb,var(--sniptale-color-danger-soft)_62%,var(--sniptale-color-surface-panel)_38%)]',
-          'px-8 py-7',
-          'shadow-sm',
+          'flex max-w-lg flex-col items-start gap-3 rounded-[4px] border',
+          'border-[color:var(--sniptale-color-border-soft)] bg-[var(--sniptale-color-surface-panel)]',
+          '!p-6 shadow-sm',
         ].join(' ')}
       >
-        <p className="text-sm leading-5 font-semibold text-[var(--sniptale-color-danger)]">
-          {translate('videoEditor.app.title')}
-        </p>
-        <h1 className="mt-2 text-sm leading-5 font-semibold text-[var(--sniptale-color-text-primary-strong)]">
+        <h1 className="text-base leading-6 font-semibold text-[var(--sniptale-color-text-primary-strong)]">
           {translate('videoEditor.app.openFailed')}
         </h1>
-        <p className="mt-3 text-sm text-[var(--sniptale-color-text-secondary)]">
+        <p className="text-sm leading-5 text-[var(--sniptale-color-text-secondary)]">
           {error || translate('videoEditor.app.projectMissing')}
         </p>
+        {mediaId && mediaId.length <= 256 && (
+          <div className="flex flex-col items-start gap-2">
+            <ProductActionButton
+              compact
+              tone="primary"
+              disabled={opening}
+              onClick={async () => {
+                setOpening(true);
+                setFailed(false);
+                try {
+                  await openGalleryPage({ mediaId, quickEdit: true });
+                } catch {
+                  setFailed(true);
+                } finally {
+                  setOpening(false);
+                }
+              }}
+            >
+              {translate('videoEditor.app.returnToReview')}
+            </ProductActionButton>
+            {failed && <p>{translate('common.errors.actionFailed')}</p>}
+          </div>
+        )}
       </div>
     </div>
   );

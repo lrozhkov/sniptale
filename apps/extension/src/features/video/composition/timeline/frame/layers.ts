@@ -1,3 +1,4 @@
+import { animatedTitleSample } from '../../../project/text/animated-title';
 import { resolveCameraShadowVector } from '../../../project/camera/shadow-direction';
 import { VIDEO_PROJECT_ATTACHMENT_GEOMETRY } from '../../../project/types/export';
 import type { VideoProjectRenderScope } from '../../../project/export/render-scope';
@@ -121,25 +122,42 @@ function createVisualLayer(
     }
     case 'IMAGE':
       return { ...resolvedBaseLayer, clip, kind: 'image' };
-    case 'TEXT':
     case 'SUBTITLE':
       return createTextVisualLayer(clip, project, resolvedBaseLayer);
     case 'ANNOTATION':
       return createAnnotationVisualLayer(clip, currentTime, project, zIndex);
+    case 'TEXT':
     case 'EFFECT': {
-      if (clip.attachment?.kind !== 'source') return { ...resolvedBaseLayer, clip, kind: 'effect' };
-      const geometryProject = project[VIDEO_PROJECT_ATTACHMENT_GEOMETRY] ?? project;
-      const source = resolveEffectSourceClip(geometryProject, clip, currentTime);
-      const mapping =
-        source && resolveCursorSourcePointMapping(geometryProject, source.id, currentTime);
-      const owner =
-        source && createVisualLayer(source, currentTime, geometryProject, zIndex, options);
-      if (!mapping || owner?.kind !== 'video') return null;
+      if (clip.type === 'TEXT' && !clip.title)
+        return createTextVisualLayer(clip, project, resolvedBaseLayer);
+      let sourceAttachment;
+      if (clip.attachment?.kind === 'source') {
+        const geometryProject = project[VIDEO_PROJECT_ATTACHMENT_GEOMETRY] ?? project;
+        const source = resolveEffectSourceClip(geometryProject, clip, currentTime);
+        const mapping =
+          source && resolveCursorSourcePointMapping(geometryProject, source.id, currentTime);
+        const owner =
+          source && createVisualLayer(source, currentTime, geometryProject, zIndex, options);
+        if (!mapping || owner?.kind !== 'video') return null;
+        sourceAttachment = { owner, mapping };
+      }
+      const base = sourceAttachment
+        ? { ...resolvedBaseLayer, sourceAttachment }
+        : resolvedBaseLayer;
+      if (clip.type === 'EFFECT') return { ...base, clip, kind: 'effect' };
+      const plane = sourceAttachment
+        ? {
+            width: sourceAttachment.mapping.sourceWidth,
+            height: sourceAttachment.mapping.sourceHeight,
+          }
+        : { width: project.width, height: project.height };
+      const sample = animatedTitleSample(clip, currentTime, plane);
+      if (!sample) return null;
+      const { id, style, text, trackId, type } = clip;
       return {
-        ...resolvedBaseLayer,
-        clip,
-        kind: 'effect',
-        sourceAttachment: { owner, mapping },
+        ...base,
+        kind: 'text',
+        clip: { id, style, text, trackId, type, titleSample: { ...sample, plane } },
       };
     }
     case 'SHAPE':

@@ -1,3 +1,5 @@
+import { cameraForSource } from './motion/layer-camera';
+import { mapCompositionPointThroughSourceContent } from './motion/source-window';
 import { resolveVideoProjectActionPresentations } from '../project/action-presentation';
 import {
   mapSourceNormalizedPointToVisualLayer,
@@ -92,9 +94,20 @@ export function prepareVideoActionOccurrencePoint(
     if (occurrence.clipId === null) return point;
     const mapping = resolveVideoCompositionActionSourceMapping(project, occurrence, time);
     const mapped = mapping && mapSourceNormalizedPointToVisualLayer({ ...mapping, point });
-    return mapped && clip && shouldLockVideoClipToViewport(clip, camera, project)
-      ? mapViewportPointToComposition(mapped, camera)
-      : mapped;
+    if (!mapped || !clip) return mapped;
+    const owner = cameraForSource(camera, clip.id);
+    if (
+      (owner.sourceClipId && owner.sourceClipId !== clip.id) ||
+      shouldLockVideoClipToViewport(clip, owner, project)
+    )
+      return mapViewportPointToComposition(mapped, camera);
+    const inner =
+      owner.sourceClipId === clip.id
+        ? mapCompositionPointThroughSourceContent(project, owner, time, mapped)
+        : mapped;
+    if (owner === camera) return inner;
+    const viewport = mapCompositionPointThroughCamera(inner, owner);
+    return viewport && mapViewportPointToComposition(viewport, camera);
   };
   // Receipt selection and the mounted handle read the same projected pose.
   let last:
@@ -126,10 +139,18 @@ export function mapScenePointToVideoActionOccurrence(
   if (!canEditVideoActionOccurrence(project, occurrence, currentTime)) return null;
   if (occurrence.clipId === null) return point;
   const clip = project.clips.find((item) => item.id === occurrence.clipId);
-  const mapped =
-    clip && shouldLockVideoClipToViewport(clip, camera, project)
-      ? mapCompositionPointThroughCamera(point, camera)
-      : point;
+  if (!clip) return null;
+  const owner = cameraForSource(camera, clip.id);
+  const locked =
+    (owner.sourceClipId && owner.sourceClipId !== clip.id) ||
+    shouldLockVideoClipToViewport(clip, owner, project);
+  let mapped: typeof point | null = point;
+  if (locked || owner !== camera) {
+    mapped = mapCompositionPointThroughCamera(point, camera);
+    if (mapped && !locked) mapped = mapViewportPointToComposition(mapped, owner);
+  }
+  if (mapped && !locked && owner.sourceClipId === clip.id)
+    mapped = mapCompositionPointThroughSourceContent(project, owner, currentTime, mapped, true);
   const mapping = resolveVideoCompositionActionSourceMapping(project, occurrence, currentTime);
   return mapping && mapped
     ? mapVisualLayerPointToSourceNormalized({ ...mapping, point: mapped })

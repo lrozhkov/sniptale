@@ -25,6 +25,8 @@ import {
 } from '../../../features/video/composition/effect-runtime';
 import {
   mapVisualLayerToViewportSpace,
+  cameraForLayer,
+  hasSpatialCamera,
   segmentVisualLayersByViewportLock,
 } from '../../../features/video/composition/motion/layer-camera';
 import { resolveVideoCompositionRenderPasses } from '../../../features/video/composition/timeline/render';
@@ -53,7 +55,7 @@ type DrawParams = Parameters<typeof drawVisualPasses>[0];
 
 function beginExportCameraPass(
   context: CanvasRenderingContext2D,
-  pass: VisualPass,
+  camera: VisualPass['frame']['camera'],
   params: Pick<DrawParams, 'offsetX' | 'offsetY' | 'scaleX' | 'scaleY' | 'settings'>
 ) {
   context.save();
@@ -63,11 +65,8 @@ function beginExportCameraPass(
   if (params.offsetX !== 0 || params.offsetY !== 0) {
     context.translate(params.offsetX, params.offsetY);
   }
-  context.scale(pass.frame.camera.scale, pass.frame.camera.scale);
-  context.translate(
-    -pass.frame.camera.viewportX * params.scaleX,
-    -pass.frame.camera.viewportY * params.scaleY
-  );
+  context.scale(camera.scale, camera.scale);
+  context.translate(-camera.viewportX * params.scaleX, -camera.viewportY * params.scaleY);
 }
 
 async function drawVisualPasses(params: {
@@ -282,13 +281,14 @@ function paintExportVisualSample(args: {
     sourceRasterScale,
     sharpTarget,
   } = args;
-  if (pass.frame.camera.spatial) {
+  const camera = cameraForLayer(pass.frame.camera, layers[0]);
+  if (camera.spatial) {
     if (!params.spatialRenderer) throw new Error('Perspective renderer is unavailable.');
     drawContext.save();
     try {
       drawContext.globalAlpha *= buffered ? 1 : pass.alpha;
       drawSpatialCompositionGroup({
-        camera: pass.frame.camera,
+        camera,
         context: drawContext,
         renderer: params.spatialRenderer(),
         clipMediaElements: media,
@@ -312,7 +312,7 @@ function paintExportVisualSample(args: {
                   sharpTarget?.transform ?? [1, 0, 0, 0, 1, 0, 0, 0, 1],
                   multiplyQuickEditProjections(
                     [1, 0, params.offsetX, 0, 1, params.offsetY, 0, 0, 1],
-                    motionCameraProjection(pass.frame.camera, params.scaleX)!
+                    motionCameraProjection(camera, params.scaleX)!
                   )
                 ),
               },
@@ -340,7 +340,7 @@ function paintExportVisualSample(args: {
     }
     return;
   }
-  beginExportCameraPass(drawContext, pass, params);
+  beginExportCameraPass(drawContext, camera, params);
   drawVisualPassLayers(
     drawContext,
     resolveOrderedVisualPassLayers(layers, pass.frame.visualLayers),
@@ -435,7 +435,7 @@ async function drawUnlockedOverlayGroup(
   try {
     if (
       params.renderPasses.visualPasses.length > 1 &&
-      params.renderPasses.visualPasses.some((pass) => pass.frame.camera.spatial) &&
+      params.renderPasses.visualPasses.some((pass) => hasSpatialCamera(pass.frame.camera)) &&
       !passBuffer
     )
       throw new Error('Motion blur buffer is unavailable.');

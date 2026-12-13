@@ -1,4 +1,10 @@
 import {
+  acceptsIntervalFocusEdit,
+  editMotionKeys,
+  linkedMotionParts,
+  canEditMotionParts,
+} from '../operations/motion-keys';
+import {
   editProjectSourceInteraction,
   deleteProjectSourceInteraction,
 } from '../../../features/video/project/source-interaction-authoring';
@@ -441,11 +447,33 @@ function applyCurrentMotionRegionPatch(
   if (isVideoProjectUtilityLaneLocked(project, 'camera')) return project;
   if (patch.focusArea?.axes !== undefined && !isMotionFocusArea(patch.focusArea)) return project;
   const target = project.motionRegions?.find((region) => region.id === motionRegionId);
+  if (!target) return project;
+  if (patch.keyEdit) {
+    if (Object.keys(patch).length !== 1) return project;
+    const motionRegions = editMotionKeys(project, target, patch.keyEdit);
+    return motionRegions ? applyVideoProjectMutationPatch(project, { motionRegions }) : project;
+  }
+  if (
+    target.keys &&
+    ((patch.focusEdit && !acceptsIntervalFocusEdit(target, patch.focusEdit)) ||
+      (patch.spatialEdit && ['motion', 'perspective', 'depth'].includes(patch.spatialEdit.kind)))
+  )
+    return project;
+  const parts = patch.spatialEdit ? linkedMotionParts(project, target) : [target];
+  if (!canEditMotionParts(project, parts)) return project;
   const edits = prepareMotionPatch(target, patch);
   if (!edits) return project;
   let focusRefused = false;
   const motionRegions = (project.motionRegions ?? []).map((region) => {
     if (region.id !== motionRegionId) {
+      if (parts.includes(region) && patch.spatialEdit) {
+        const siblingPatch = { spatialEdit: patch.spatialEdit };
+        const prepared = prepareMotionPatch(region, siblingPatch);
+        if (!prepared) return region;
+        const sibling = applyMotionRegionAuthoring(project, region, siblingPatch, prepared);
+        focusRefused ||= sibling.refused;
+        return sibling.region;
+      }
       const groupId = target?.sourceBinding?.animationGroupId;
       return groupId &&
         region.sourceBinding?.animationGroupId === groupId &&
@@ -457,7 +485,7 @@ function applyCurrentMotionRegionPatch(
         : region;
     }
     const result = applyMotionRegionAuthoring(project, region, patch, edits);
-    focusRefused = result.refused;
+    focusRefused ||= result.refused;
     return result.region;
   });
   if (focusRefused) return project;

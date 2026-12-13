@@ -17,6 +17,7 @@ export function createTextClipToAnnotationActions(
           if (
             !clipToConvert ||
             clipToConvert.type !== VideoProjectClipType.TEXT ||
+            clipToConvert.title ||
             !areClipTracksEditable(project, [clipId])
           ) {
             return project;

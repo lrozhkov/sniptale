@@ -129,6 +129,7 @@ export function editProjectSourceInteraction(
       : document
   );
   const parsed = parseVideoProjectSourceInteractionDocuments(documents, {
+    allowCursorAppearance: project.version >= 61,
     allowVisualAnchors: project.version >= 57,
   });
   return parsed ? { ...project, sourceInteractionDocuments: parsed } : project;
@@ -210,6 +211,7 @@ export function patchSourceInteractionFeedback(
       : document
   );
   const parsed = parseVideoProjectSourceInteractionDocuments(documents, {
+    allowCursorAppearance: project.version >= 61,
     allowVisualAnchors: project.version >= 57,
   });
   return parsed ? { ...project, sourceInteractionDocuments: parsed } : project;

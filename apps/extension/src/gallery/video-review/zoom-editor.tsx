@@ -118,15 +118,7 @@ export function withReviewFocusType(
       ? {
           ...camera,
           spotlight: {
-            ...createQuickEditSpotlight(),
-            ...(type === 'lens'
-              ? {
-                  effect: 'magnify' as const,
-                  magnification: 2,
-                  lensOptics: 'flat' as const,
-                  lensShape: 'circle' as const,
-                }
-              : {}),
+            ...createQuickEditSpotlight(type),
             ...(area ? { area: area.area, roundness: area.roundness } : {}),
           },
         }

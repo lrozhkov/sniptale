@@ -41,9 +41,11 @@ import {
   type ReviewAnnotationEffect,
   type ReviewAnnotationEffectSnapshot,
   type ReviewAnnotationPhaseKey,
-  type ReviewAnnotationPhaseTempo,
 } from '../../features/video/review/annotation-effects/types';
-import { resolveReviewAnnotationEffectPhases } from '../../features/video/review/annotation-effects/timing';
+import {
+  annotationPhaseKeys,
+  changeAnnotationPhaseTempo,
+} from '../../features/video/review/annotation-effects/timing';
 import { resolveReviewAnnotationEffectControls } from '../../features/video/review/annotation-effects/layout';
 import { readReviewAnnotationEffectDocument } from '../../features/video/review/annotation-effects/validation';
 import {
@@ -325,14 +327,7 @@ function AnnotationParameters(
       icon: effectControlRootIcon('appearance'),
       content: enabled,
     });
-  const phases = resolveReviewAnnotationEffectPhases(document, props.sourceDigest);
-  const phaseKeys: ReviewAnnotationPhaseKey[] = phases
-    ? [
-        ...(phases.enterEnd > document.animation.ip ? (['enter'] as const) : []),
-        ...(phases.exitStart > phases.enterEnd ? (['hold'] as const) : []),
-        ...(document.animation.op > phases.exitStart ? (['exit'] as const) : []),
-      ]
-    : [];
+  const phaseKeys = annotationPhaseKeys(document, props.sourceDigest);
   if (phaseKeys.length > 0) {
     const phaseLabels: Record<ReviewAnnotationPhaseKey, string> = {
       enter: translate('gallery.videoReview.annotationPhaseTempoEnter'),
@@ -340,10 +335,7 @@ function AnnotationParameters(
       exit: translate('gallery.videoReview.annotationPhaseTempoExit'),
     };
     const phaseTempoPatch = (phase: ReviewAnnotationPhaseKey, nextValue: number): Patch => {
-      const next: ReviewAnnotationPhaseTempo = { ...instance.phaseTempo };
-      if (nextValue === 1) delete next[phase];
-      else next[phase] = nextValue;
-      return { phaseTempo: Object.keys(next).length > 0 ? next : undefined };
+      return { phaseTempo: changeAnnotationPhaseTempo(instance.phaseTempo, phase, nextValue) };
     };
     const phaseControls = (
       <div className="flex min-w-0 flex-col gap-1">

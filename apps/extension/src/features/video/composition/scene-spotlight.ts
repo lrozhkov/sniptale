@@ -137,6 +137,43 @@ function expandSpotlightOpening(frame: SceneSpotlightFrame, output: SceneSpotlig
   };
 }
 
+export function applySpotlightEnvelope(
+  target: SceneSpotlightFrame,
+  reveal: QuickEditSpotlight['reveal'],
+  extent: SceneSpotlightRect,
+  progress: number
+): SceneSpotlightFrame {
+  const t = Math.max(0, Math.min(1, progress));
+  if (t >= 1) return target;
+  const expanded = expandSpotlightOpening(target, extent);
+  const startOpening = reveal === 'contract' ? expanded.opening : target.opening;
+  const startRadius =
+    reveal === 'contract' ? expanded.radius : target.lens?.shape === 'circle' ? target.radius : 0;
+  return {
+    opening: {
+      x: mix(startOpening.x, target.opening.x, t),
+      y: mix(startOpening.y, target.opening.y, t),
+      width: mix(startOpening.width, target.opening.width, t),
+      height: mix(startOpening.height, target.opening.height, t),
+    },
+    radius: mix(startRadius, target.radius, t),
+    ...(target.arcMix === undefined ? {} : { arcMix: target.arcMix }),
+    dim: target.dim * t,
+    blur: target.blur * t,
+    ...(target.lens
+      ? {
+          lens: {
+            ...target.lens,
+            scale: mix(1, target.lens.scale, t),
+            ...(target.lens.edgeWidth === undefined
+              ? {}
+              : { edgeWidth: mix(8, target.lens.edgeWidth, t) }),
+          },
+        }
+      : {}),
+  };
+}
+
 /** Numeric even-odd path shared by CSS clipping and Canvas Path2D. */
 export function sceneSpotlightPath(
   output: { width: number; height: number },

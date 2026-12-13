@@ -782,7 +782,7 @@ it('transfers independent original and external audio processing without applyin
   expect(input).toEqual(before);
 });
 
-it('refuses Montage conversion before materializing a project that would lose native text', () => {
+it('keeps a disabled Gallery title on an editable hidden track without changing the source', () => {
   const input = fixture();
   input.document.advancedContent.annotationEffects = {
     enabled: false,
@@ -790,10 +790,16 @@ it('refuses Montage conversion before materializing a project that would lose na
     textClips: [createReviewAnnotationTextClip('title', 'Keep me', 2, 4, 0)],
   };
   const before = structuredClone(input);
-  expect(planReviewProjectConversion(input)).toEqual({
-    status: 'blocked',
-    issues: [{ kind: 'unmapped-content', field: 'annotationEffects' }],
+  const plan = planReviewProjectConversion(input);
+  if (plan.status !== 'prepared') throw new Error(JSON.stringify(plan));
+  const title = plan.project.clips.find((clip) => clip.type === 'TEXT');
+  expect(title).toMatchObject({
+    text: 'Keep me',
+    startTime: 2,
+    duration: 2,
+    title: { enabled: true },
   });
+  expect(plan.project.tracks.find((track) => track.id === title?.trackId)?.visible).toBe(false);
   expect(input).toEqual(before);
 });
 
@@ -840,32 +846,86 @@ it('preserves old subtitle settings and voiceover and keeps native titles out of
   }
 });
 
-it('refuses to transfer a standalone Gallery transition that Native cannot represent', () => {
-  const input = fixture();
-  input.document.edits.push({
-    id: 'join',
-    kind: 'transition',
-    start: 2,
-    split: 3,
-    end: 4,
-    requestedStart: 2,
-    requestedEnd: 4,
-    effect: { type: 'dissolve' },
-  });
-  expect(planReviewProjectConversion(input)).toEqual({
-    status: 'blocked',
-    issues: [{ kind: 'unmapped-content', field: 'presentation-joins' }],
-  });
-});
+it.each(['basic', 'advanced'] as const)(
+  'transfers standalone transitions through speed and a physical splice in %s mode',
+  (mode) => {
+    const input = fixture();
+    input.ui.mode = mode;
+    input.document.edits.push({
+      kind: 'speed',
+      id: 'fast',
+      start: 0,
+      end: 2,
+      requestedStart: 0,
+      requestedEnd: 2,
+      rate: 2,
+      audio: 'mute',
+    });
+    for (const split of [1, 3])
+      input.document.edits.push({
+        id: 'join' + split,
+        kind: 'transition',
+        start: split - 0.5,
+        split,
+        end: split + 0.5,
+        requestedStart: split - 0.5,
+        requestedEnd: split + 0.5,
+        effect: { type: 'dissolve' },
+      });
+    const result = planReviewProjectConversion(input);
+    if (result.status !== 'prepared') throw new Error(JSON.stringify(result));
+    expect(result.project.version).toBe(61);
+    const reopened = parseHydratableVideoProject(structuredClone(result.project))!;
+    const joins = reopened.compositionJoins!.filter((join) => join.point);
+    expect(joins).toMatchObject([
+      { point: { clock: 'source', time: 1 }, transition: { before: 0.25, after: 0.25 } },
+      { point: { clock: 'splice', time: 4 }, transition: { before: 0.5, after: 0.5 } },
+    ]);
+    if (mode === 'basic') {
+      expect(joins.every((join) => join.disabled)).toBe(true);
+      expect(resolveVideoProjectCompositionJoinPlans(reopened)).toEqual([]);
+    }
+    const enabled = {
+      ...reopened,
+      compositionJoins: reopened.compositionJoins!.map(({ disabled: _disabled, ...join }) => join),
+    };
+    expect(
+      resolveVideoProjectCompositionJoinPlans(enabled).map(({ seam, before, after }) => ({
+        seam,
+        before,
+        after,
+      }))
+    ).toEqual(
+      planReviewCutTransitions(8, input.document.edits).map(({ seam, before, after }) => ({
+        seam,
+        before,
+        after,
+      }))
+    );
+  }
+);
 
-it('refuses Native transfer of a cut with a video-only transition', () => {
+it('preserves a video-only cut without altering paired audio or the Gallery document', () => {
   const input = fixture();
+  const hard = planReviewProjectConversion(input);
   const cut = input.document.edits.find((edit) => edit.kind === 'cut')!;
   cut.transition = { type: 'dissolve', before: 0.2, after: 0.2, scope: 'video' };
-  expect(planReviewProjectConversion(input)).toEqual({
-    status: 'blocked',
-    issues: [{ kind: 'unmapped-content', field: 'presentation-joins' }],
-  });
+  const before = structuredClone(input);
+  const result = planReviewProjectConversion(input);
+  if (result.status !== 'prepared' || hard.status !== 'prepared')
+    throw new Error(JSON.stringify(result));
+  expect(result.project.clips).toEqual(hard.project.clips);
+  expect(result.project.version).toBe(61);
+  const reopened = parseHydratableVideoProject(structuredClone(result.project))!;
+  expect(resolveVideoProjectCompositionJoinPlans(reopened)).toMatchObject([
+    {
+      boundary: { scope: 'video', transition: { type: 'dissolve' } },
+      seam: 3,
+      before: 0.2,
+      after: 0.2,
+    },
+  ]);
+  expect(input).toEqual(before);
 });
 
 it('projects anchored interactionTimeline onto retained slices and strips visualAnchor on export', () => {
@@ -929,3 +989,130 @@ it('projects anchored interactionTimeline onto retained slices and strips visual
   expect(timeline?.presses.every((p) => p.timeDomain === undefined)).toBe(true);
   expect(timeline?.presses.every((p) => p.visualAnchor === undefined)).toBe(true);
 });
+
+it.each(['basic', 'advanced'] as const)(
+  'matches Gallery %s time when a saved freeze is present',
+  (mode) => {
+    const input = fixture();
+    input.ui.mode = mode;
+    input.document.edits = [
+      {
+        id: 'hold',
+        kind: 'freeze',
+        start: 4,
+        end: 4,
+        requestedStart: 4,
+        requestedEnd: 4,
+        duration: 2,
+        frameTime: 3.98,
+        frameDuration: 0.04,
+      },
+    ];
+    const before = structuredClone(input);
+    const plan = planReviewProjectConversion(input);
+    if (plan.status !== 'prepared') throw new Error(JSON.stringify(plan.issues));
+    const project = parseHydratableVideoProject(plan.project);
+    expect(project?.duration).toBe(mode === 'basic' ? 8 : 10);
+    expect(project?.clips.filter((clip) => clip.playbackWindow?.holdAt === 0)).toHaveLength(
+      mode === 'basic' ? 0 : 1
+    );
+    const video = project?.clips.find((clip) => clip.type === 'VIDEO');
+    if (!project || !video) throw new Error('Missing transferred video');
+    if (mode === 'basic') {
+      expect(video.disabledFreezes).toEqual([
+        { id: 'hold', sourceTime: 4, duration: 2, frameTime: 3.98, frameDuration: 0.04 },
+      ]);
+      expect(parseHydratableVideoProject({ ...project, version: 60 })).toBeNull();
+      const freeze = video.disabledFreezes![0]!;
+      for (const invalid of [
+        [freeze, freeze],
+        [{ ...freeze, duration: 0 }],
+        [{ ...freeze, frameTime: 8 }],
+        [{ ...freeze, shiftAudio: 0 }],
+        [{ ...freeze, sourceTime: -1 }],
+      ]) {
+        const clips = project.clips.map((clip) =>
+          clip.id === video.id ? { ...clip, disabledFreezes: invalid } : clip
+        );
+        expect(parseHydratableVideoProject({ ...project, clips })).toBeNull();
+      }
+    } else {
+      expect(video.disabledFreezes).toBeUndefined();
+    }
+    expect(input).toEqual(before);
+  }
+);
+
+it.each(['basic', 'advanced'] as const)(
+  'matches Gallery %s join visibility without changing the saved cut',
+  (mode) => {
+    const input = fixture();
+    input.ui.mode = mode;
+    const cut = input.document.edits.find((edit) => edit.kind === 'cut')!;
+    cut.transition = { type: 'dissolve', before: 0.25, after: 0.25 };
+    const before = structuredClone(input);
+    const plan = planReviewProjectConversion(input);
+    if (plan.status !== 'prepared') throw new Error(JSON.stringify(plan.issues));
+    const project = parseHydratableVideoProject(plan.project);
+    if (!project) throw new Error('Cannot reopen converted project');
+    expect(project.duration).toBe(7);
+    expect(project.compositionJoins?.[0]?.transition).toEqual(cut.transition);
+    expect(project.compositionJoins?.[0]?.disabled).toBe(mode === 'basic' ? true : undefined);
+    expect(resolveVideoProjectCompositionJoinPlans(project)).toHaveLength(mode === 'basic' ? 0 : 1);
+    expect(input).toEqual(before);
+  }
+);
+
+it.each(['collapsed', 'slow'] as const)(
+  'preserves standalone transition recipes after %s placement through both readers',
+  async (placement) => {
+    const { parseReviewDocumentBaseline } = await import('./validation');
+    const { createReviewTransition } = await import('./transition-edit');
+    const input = fixture();
+    const edits = input.document.edits;
+    if (placement === 'slow')
+      edits.splice(0, 1, {
+        kind: 'speed',
+        id: 'slow',
+        start: 0,
+        requestedStart: 0,
+        end: 8,
+        requestedEnd: 8,
+        rate: 0.0625,
+        audio: 'mute',
+      });
+    const ranges =
+      placement === 'slow' ? [[1, 7] as const] : [[3, 3.4] as const, [3.6, 4] as const];
+    for (const [start, end] of ranges) {
+      const transition = createReviewTransition({
+        id: 'join-' + start,
+        selection: { kind: 'range', start, end },
+        duration: 8,
+        edits,
+      });
+      if (!transition) throw new Error('Gallery refused the transition');
+      edits.push(transition);
+    }
+    const document = parseReviewDocumentBaseline(JSON.parse(JSON.stringify(input.document)), 8);
+    if (!document) throw new Error('Gallery refused the document');
+    const before = structuredClone(document);
+    const expected = planReviewCutTransitions(8, document.edits);
+    expect(expected).toHaveLength(1);
+    const result = planReviewProjectConversion({ ...input, document });
+    if (result.status !== 'prepared') throw new Error(JSON.stringify(result));
+    const project = parseHydratableVideoProject(JSON.parse(JSON.stringify(result.project)))!;
+    const joins = project.compositionJoins!.filter((item) => item.point);
+    expect(joins).toHaveLength(ranges.length);
+    const plans = resolveVideoProjectCompositionJoinPlans(project);
+    expect(plans).toHaveLength(1);
+    expect(plans[0]!.boundary.id).toBe(joins[0]!.id);
+    for (const field of ['seam', 'before', 'after'] as const)
+      expect(plans[0]![field]).toBeCloseTo(expected[0]![field], 6);
+    if (placement === 'collapsed') {
+      joins[0]!.disabled = true;
+      delete joins[1]!.disabled;
+      expect(resolveVideoProjectCompositionJoinPlans(project)[0]?.boundary.id).toBe(joins[1]!.id);
+    }
+    expect(document).toEqual(before);
+  }
+);

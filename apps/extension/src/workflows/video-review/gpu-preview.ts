@@ -16,7 +16,7 @@ import {
   drawReviewAnnotationText,
   reviewActiveAnnotationText,
   reviewAnnotationLayers,
-} from './draw-annotation-text';
+} from '../../features/video/composition/draw/annotation-text';
 import type {
   ReviewAnnotationEffect,
   ReviewAnnotationTextClip,

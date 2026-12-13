@@ -1,3 +1,4 @@
+import type { AnimatedTitleEdit } from '../../../features/video/project/text/animated-title';
 import type { applyProjectSourceVoiceoverEdit } from '../../../features/video/project/source-voiceover';
 import type { VideoProjectBookendPresets } from '../../../features/video/project/scene/bookend-presets-types';
 import type { WindowHeader } from '@sniptale/runtime-contracts/window-header';
@@ -80,6 +81,11 @@ export interface VideoEditorProjectActions
     value: VideoProject['compositionJoins'],
     expectedProject: VideoProject
   ) => VideoEditorCompositionJoinUpdateResult;
+  restoreFreeze: (
+    clipId: string,
+    freezeId: string,
+    expectedProject: VideoProject
+  ) => VideoEditorBookendPresetUpdateResult;
   /** Inserts an editable edge material against the exact accepted inspector snapshot. */
   placeBookendMaterial: (
     assetId: string,
@@ -157,7 +163,14 @@ export interface VideoEditorProjectActions
   applyMediaClipVisualsToTrack: (clipId: string) => void;
   closeTrackGap: (trackId: string, gapStart: number, gapEnd: number) => void;
   updateTextClipContent: (clipId: string, text: string) => void;
-  updateTextClipStyle: (clipId: string, patch: Record<string, string | number>) => void;
+  updateTextClipStyle: (
+    clipId: string,
+    patch:
+      | (Record<string, string | number> & { animatedTitle?: never })
+      | {
+          animatedTitle: AnimatedTitleEdit;
+        }
+  ) => void;
   updateSubtitleTrackStyle: (trackId: string, patch: Record<string, string | number>) => void;
   updateShapeClipStyle: (clipId: string, patch: Record<string, string | number>) => void;
 }

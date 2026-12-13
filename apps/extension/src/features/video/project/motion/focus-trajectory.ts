@@ -1,6 +1,9 @@
-import type { QuickEditFocusKey } from './types';
+interface TrajectoryKey {
+  at: number;
+  transition?: 'linear' | 'ease-in-out' | 'hold';
+}
 
-export interface FocusTrajectorySpan<T extends QuickEditFocusKey> {
+export interface FocusTrajectorySpan<T extends TrajectoryKey> {
   from: T;
   to: T;
   previous?: T;
@@ -15,7 +18,7 @@ type Admissible = (position: Vector) => boolean;
 
 const RAMP_SECONDS = 0.12;
 
-export function smoothFocusSpan(key: QuickEditFocusKey): boolean {
+export function smoothFocusSpan(key: TrajectoryKey): boolean {
   return key.transition === undefined || key.transition === 'ease-in-out';
 }
 
@@ -57,7 +60,7 @@ function limitTangent(
   return velocity.map((value) => value * low);
 }
 
-function knotVelocity<T extends QuickEditFocusKey>(
+function knotVelocity<T extends TrajectoryKey>(
   before: T | undefined,
   key: T,
   after: T | undefined,
@@ -108,7 +111,7 @@ function sampleComponent(
 }
 
 /** Two-key and explicitly linear/held spans retain the existing authored curve. */
-export function sampleFocusTrajectory<T extends QuickEditFocusKey>(
+export function sampleFocusTrajectory<T extends TrajectoryKey>(
   span: FocusTrajectorySpan<T>,
   duration: number,
   read: ReadVector<T>,

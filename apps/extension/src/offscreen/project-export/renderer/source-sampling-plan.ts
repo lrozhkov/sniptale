@@ -23,7 +23,11 @@ import {
   type QuickEditHomography,
 } from '../../../features/video/composition/motion/spatial-geometry';
 import { motionCameraProjection } from '../../../features/video/composition/motion/spatial';
-import { shouldLockVisualLayerToViewport } from '../../../features/video/composition/motion/layer-camera';
+import {
+  cameraForLayer,
+  hasSpatialCamera,
+  shouldLockVisualLayerToViewport,
+} from '../../../features/video/composition/motion/layer-camera';
 import { resolveVideoCompositionRenderPasses } from '../../../features/video/composition/timeline/render';
 import type {
   VideoCompositionFrame,
@@ -318,20 +322,6 @@ export function resolveNativeSourceSamplingDemands(args: {
     0,
     1,
   ];
-  const camera = frame.camera.spatial
-    ? motionCameraProjection(frame.camera)
-    : ([
-        frame.camera.scale,
-        0,
-        -frame.camera.viewportX * frame.camera.scale,
-        0,
-        frame.camera.scale,
-        -frame.camera.viewportY * frame.camera.scale,
-        0,
-        0,
-        1,
-      ] satisfies QuickEditHomography);
-  if (!camera) throw new Error('Export sampling camera is unavailable.');
   const viewport = { x: 0, y: 0, width: settings.width, height: settings.height };
   const lensFrame = args.lensFrame ?? frame;
   const sceneLenses =
@@ -368,6 +358,21 @@ export function resolveNativeSourceSamplingDemands(args: {
     if (!metadata || !(metadata.width > 0 && metadata.height > 0))
       throw new Error('Export source dimensions are unavailable.');
     const sourceSize = { width: metadata.width, height: metadata.height };
+    const pose = cameraForLayer(frame.camera, layer);
+    const camera = pose.spatial
+      ? motionCameraProjection(pose)
+      : ([
+          pose.scale,
+          0,
+          -pose.viewportX * pose.scale,
+          0,
+          pose.scale,
+          -pose.viewportY * pose.scale,
+          0,
+          0,
+          1,
+        ] satisfies QuickEditHomography);
+    if (!camera) throw new Error('Export sampling camera is unavailable.');
     const cameraOutput = multiplyQuickEditProjections(
       fit,
       shouldLockVisualLayerToViewport(layer, frame.camera) ? IDENTITY : camera
@@ -378,7 +383,7 @@ export function resolveNativeSourceSamplingDemands(args: {
       isolatedScale = 1,
       captureId = 'body'
     ) =>
-      (frame.camera.spatial && args.captureRasterScales?.has(captureId)
+      (pose.spatial && args.captureRasterScales?.has(captureId)
         ? args.captureRasterScales!.get(captureId)! *
           samplingRasterSize({ roi: layer, projection: layerTransform(layer) }).density *
           isolatedScale
@@ -584,7 +589,7 @@ export function resolveNativeSourceSamplingDemands(args: {
     });
   }
   if (
-    frame.camera.spatial &&
+    hasSpatialCamera(frame.camera) &&
     args.captureRasterScales === undefined &&
     frame.visualLayers.some(
       (layer) =>

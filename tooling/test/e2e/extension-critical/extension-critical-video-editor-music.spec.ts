@@ -132,7 +132,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
       await (
         await openNumericControl(sections, label('videoEditor.sidebar.volumeLabel'))
       ).fill('70');
-      await gain.press('Tab');
+      await gain.press('Enter');
       await expect
         .poll(async () => {
           const value = await readMusic();
@@ -203,7 +203,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
           label('videoEditor.sidebar.trackVolumeLabel')
         )
       ).fill('150');
-      await master.press('Tab');
+      await master.press('Enter');
       await expect
         .poll(
           async () =>

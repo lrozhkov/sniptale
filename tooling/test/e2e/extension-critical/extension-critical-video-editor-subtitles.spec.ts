@@ -84,7 +84,7 @@ for (const variant of [
       await expect(panel.getByRole('status')).toHaveText(
         label('gallery.videoReview.subtitlesDownloadStarted')
       );
-      const shown = panel.getByRole('switch', {
+      const shown = panel.getByRole('checkbox', {
         name: label('gallery.videoReview.subtitlesOnlyShown'),
         exact: true,
       });

@@ -30,6 +30,7 @@ type AreaGesture = { area: VideoProjectMotionArea; start: Point; corner: Corner 
 type Point = { x: number; y: number };
 
 export interface FramingPreviewProps {
+  frameTime?: number | undefined;
   project: VideoProject;
   region: VideoProjectMotionRegion;
   assetUrls: Record<string, string>;
@@ -43,9 +44,10 @@ export function useFramingInteraction(
   cursorViewport?: VideoCompositionCameraState
 ) {
   const { project, region, assetUrls } = props;
+  const time = props.frameTime ?? region.startTime + region.duration / 2;
   const targetAvailable =
     region.sourceBinding?.coordinateSpace !== 'source-window' ||
-    resolveMotionSourceWindow(project, region, region.startTime + region.duration / 2) !== null;
+    resolveMotionSourceWindow(project, region, time) !== null;
   const gesture = useRef<{
     pointer: number | null;
     grabOffset: Point;
@@ -61,6 +63,7 @@ export function useFramingInteraction(
     areaDraft,
     overview,
     gesture.current.world,
+    time,
     cursorViewport
   );
 
@@ -90,7 +93,7 @@ export function useFramingInteraction(
         x: world.left + ((event.clientX - bounds.left) / bounds.width) * world.width,
         y: world.top + ((event.clientY - bounds.top) / bounds.height) * world.height,
       },
-      region.startTime + region.duration / 2,
+      time,
       true
     );
     return clamp({
@@ -114,9 +117,7 @@ export function useFramingInteraction(
 
   return {
     areaMode,
-    areaPoints: area
-      ? motionWindowAreaPoints(project, region, area, region.startTime + region.duration / 2)
-      : null,
+    areaPoints: area ? motionWindowAreaPoints(project, region, area, time) : null,
     viewport,
     left,
     top,
@@ -145,12 +146,7 @@ export function useFramingInteraction(
           setAreaDraft(initial.area);
           return;
         }
-        const worldPoint = motionWindowFocusToComposition(
-          project,
-          region,
-          point,
-          region.startTime + region.duration / 2
-        );
+        const worldPoint = motionWindowFocusToComposition(project, region, point, time);
         if (
           worldPoint.x >= viewport.viewportX &&
           worldPoint.x <= viewport.viewportX + viewport.viewportWidth &&
@@ -308,6 +304,7 @@ function resolveFramingView(
   areaDraft: VideoProjectMotionArea | null,
   overview: boolean,
   fixedWorld: { left: number; top: number; width: number; height: number } | null,
+  time: number,
   cursorViewport?: VideoCompositionCameraState
 ) {
   if (region.focusMode === VideoMotionFocusMode.CURSOR) {
@@ -333,23 +330,15 @@ function resolveFramingView(
     : (draft ?? region.focusPoint ?? { x: project.width / 2, y: project.height / 2 });
   const scale = area ? motionFocusAreaScale(project, area) : region.scale;
   const viewport =
-    resolveSourceWindowCamera(
-      project,
-      region,
-      region.startTime + region.duration / 2,
-      focus,
-      scale,
-      1
-    ) ?? resolveCameraViewportFrame(project, focus, scale);
+    resolveSourceWindowCamera(project, region, time, focus, scale, 1) ??
+    resolveCameraViewportFrame(project, focus, scale);
   const overviewScale = Math.min(1, region.scale);
   let width = overview ? project.width / overviewScale : viewport.viewportWidth;
   let height = overview ? project.height / overviewScale : viewport.viewportHeight;
   let left = overview ? (project.width - width) / 2 : viewport.viewportX;
   let top = overview ? (project.height - height) / 2 : viewport.viewportY;
   if (overview && area) {
-    const points = Object.values(
-      motionWindowAreaPoints(project, region, area, region.startTime + region.duration / 2)
-    );
+    const points = Object.values(motionWindowAreaPoints(project, region, area, time));
     const clearance = Math.max(project.width, project.height) * 0.06;
     const minX = Math.min(left, ...points.map((point) => point.x - clearance));
     const minY = Math.min(top, ...points.map((point) => point.y - clearance));

@@ -39,6 +39,7 @@ let root: Root;
 let host: HTMLDivElement;
 const draw = vi.fn();
 const pending: {
+  time: number;
   resolve: (canvas: HTMLCanvasElement, output?: GpuPreviewOutput) => void;
   factory?: GpuPreviewTargetFactory;
   reject: (error: Error) => void;
@@ -87,6 +88,7 @@ beforeEach(() => {
     ) =>
       new Promise<MaterializedPreviewFrame>((resolve, reject) =>
         pending.push({
+          time: _time,
           resolve: (canvas, output) =>
             resolve({
               canvas,
@@ -414,6 +416,53 @@ it('shows a full-scene navigator and switches to the composed result without ano
   pointer('pointerup', 200, 120);
   expect(commit).not.toHaveBeenCalled();
   expect(mocks.create).toHaveBeenCalledOnce();
+});
+
+it('renders the selected spatial key at its source time and angle, not the midpoint', async () => {
+  const panel = createMotionPanelProps();
+  const selected = {
+    ...region,
+    effect: '3d' as const,
+    duration: 4,
+    scale: 1,
+    focusMode: VideoMotionFocusMode.MANUAL,
+    keys: [0, 0.25, 1].map((at, i) => ({
+      family: '3d' as const,
+      id: 'key' + i,
+      at,
+      perspective: { ...DEFAULT_CAMERA_PERSPECTIVE, enabled: true, rotateY: i === 1 ? 35 : 10 },
+    })),
+  };
+  panel.project = { ...project, duration: 5, motionRegions: [selected] };
+  act(() =>
+    root.render(
+      <RuntimePreviewContext.Provider
+        value={{
+          assetUrls,
+          registerPreviewRuntime: vi.fn(),
+          setTimelinePreviewSuspended: vi.fn(),
+          setTimelinePreviewViewport: vi.fn(),
+          timelinePreviews: {},
+        }}
+      >
+        <MotionFramingPreview motionRegion={selected} panel={panel} keyId="key1" />
+      </RuntimePreviewContext.Provider>
+    )
+  );
+  await ready();
+  expect(pending.at(-1)).toMatchObject({
+    time: 1,
+    camera: {
+      spatial: {
+        rotation: [
+          0,
+          expect.closeTo(Math.sin((35 * Math.PI) / 360), 12),
+          0,
+          expect.closeTo(Math.cos((35 * Math.PI) / 360), 12),
+        ],
+      },
+    },
+  });
 });
 
 it('uses the presented spatial region for the thumbnail without authoring its accepted target', async () => {

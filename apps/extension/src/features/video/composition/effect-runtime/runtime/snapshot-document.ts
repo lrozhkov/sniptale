@@ -1,7 +1,5 @@
-import {
-  parseAnimationTemplateSource,
-  type AnimationTemplate,
-} from '@sniptale/runtime-contracts/animation-template';
+import { readReviewAnnotationEffectDocument } from '../../../review/annotation-effects/validation';
+import type { AnimationTemplate } from '@sniptale/runtime-contracts/animation-template';
 
 class EffectRuntimeSnapshotDocumentError extends Error {
   constructor() {
@@ -20,11 +18,11 @@ export function parseEffectRuntimeSnapshotDocument(snapshot: {
   const cached = documents.get(snapshot);
   if (cached?.source === source) return cached.document;
   documents.delete(snapshot);
-  const validation = parseAnimationTemplateSource(source);
-  if (!validation.ok) throw new EffectRuntimeSnapshotDocumentError();
-  freezeDocument(validation.template);
-  documents.set(snapshot, { source, document: validation.template });
-  return validation.template;
+  const document = readReviewAnnotationEffectDocument(source);
+  if (!document) throw new EffectRuntimeSnapshotDocumentError();
+  freezeDocument(document);
+  documents.set(snapshot, { source, document });
+  return document;
 }
 
 function freezeDocument(value: unknown): void {

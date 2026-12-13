@@ -1,3 +1,12 @@
+import {
+  annotationPhaseKeys,
+  isLegacyBundledPhaseTemplateId,
+} from '../../../../../features/video/review/annotation-effects/timing';
+import { readReviewAnnotationEffectDocument } from '../../../../../features/video/review/annotation-effects/validation';
+import {
+  REVIEW_ANNOTATION_PHASE_TEMPO_MIN,
+  REVIEW_ANNOTATION_PHASE_TEMPO_MAX,
+} from '../../../../../features/video/review/annotation-effects/types';
 import { EffectControl } from './control-field';
 import { EffectControlTree } from '../../../../../ui/effect-control-presentation/groups';
 import {
@@ -136,7 +145,23 @@ export function createEffectInstanceGroups(
     const snapshot = args.project.effectSnapshots?.find((item) => item.id === instance.snapshotId);
     const validation = snapshot ? readEffectPresentationDocument(snapshot.source) : null;
     if (!validation?.document) continue;
+    const template = validation.document;
+    const source =
+      !template.phases && isLegacyBundledPhaseTemplateId(template.id) && snapshot
+        ? readReviewAnnotationEffectDocument(snapshot.source, snapshot.sha256)
+        : template;
+    const phases = source ? annotationPhaseKeys(source, snapshot?.sha256) : [];
     const sections = getEffectControlSections(validation.document);
+    if (phases.length && !sections.some((section) => section.id === 'animation')) {
+      sections.push({
+        id: 'animation',
+        semantic: 'animation',
+        label: translate('videoEditor.effectsLibrary.effectAnimation'),
+        advanced: false,
+        controls: [],
+      });
+    }
+
     if (
       validation.document.objectLayout?.handles?.some(
         (handle) => instance.sceneAnchors?.[handle.id]
@@ -159,6 +184,34 @@ export function createEffectInstanceGroups(
           {instances.length > 1 && (
             <p className="text-xs font-medium">{readLocaleText(validation.document.label)}</p>
           )}
+          {section.id === 'animation' &&
+            phases.map((phase) => {
+              const previous = instance.phaseTempo?.[phase] ?? 1;
+              return (
+                <div key={phase} data-annotation-phase-tempo={phase}>
+                  <NumberInput
+                    label={translate(
+                      phase === 'enter'
+                        ? 'gallery.videoReview.annotationPhaseTempoEnter'
+                        : phase === 'hold'
+                          ? 'gallery.videoReview.annotationPhaseTempoHold'
+                          : 'gallery.videoReview.annotationPhaseTempoExit'
+                    )}
+                    min={REVIEW_ANNOTATION_PHASE_TEMPO_MIN}
+                    max={REVIEW_ANNOTATION_PHASE_TEMPO_MAX}
+                    step={0.05}
+                    unit="x"
+                    value={previous}
+                    disabled={args.disabled ?? false}
+                    onChange={(value) =>
+                      args.onUpdateEffectInstance(instance.id, {
+                        phaseChange: { phase, previous, value },
+                      })
+                    }
+                  />
+                </div>
+              );
+            })}
           <EffectInstanceControls
             {...args}
             instance={instance}

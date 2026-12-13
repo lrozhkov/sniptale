@@ -312,6 +312,7 @@ export function useVideoEditorPreviewController(followPlaybackTime = true) {
   const updaterStore = {
     project: lifecycleProject,
     getCurrentTime: getCurrentVideoEditorCurrentTime,
+    selectedClipId: selection.selectedClipId,
     selectMotionRegion: selection.selectMotionRegion,
     clearCursorSampleSkinOverride: timeline.clearCursorSampleSkinOverride,
     updateActionPresentation: timeline.updateActionPresentation,

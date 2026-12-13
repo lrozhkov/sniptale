@@ -1,8 +1,8 @@
-import { drawReviewAnnotationText } from '../../../../apps/extension/src/workflows/video-review/draw-annotation-text';
+import { drawReviewAnnotationText } from '../../../../apps/extension/src/features/video/composition/draw/annotation-text';
 import {
   prepareReviewAnnotationTextFonts,
   reviewAnnotationTextFont,
-} from '../../../../apps/extension/src/workflows/video-review/annotation-text-fonts';
+} from '../../../../apps/extension/src/features/video/composition/draw/annotation-text-fonts';
 import {
   applyReviewTextTemplate,
   REVIEW_TEXT_TEMPLATE_IDS,

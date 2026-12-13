@@ -1,3 +1,8 @@
+import {
+  parsePhaseTempo,
+  readReviewAnnotationEffectDocument,
+} from '../../review/annotation-effects/validation';
+import { resolveReviewAnnotationPhaseTiming } from '../../review/annotation-effects/timing';
 import { parseAnimationTemplateSource } from '@sniptale/runtime-contracts/animation-template';
 
 import type {
@@ -114,6 +119,7 @@ function isEffectInstance(value: unknown): value is VideoProjectEffectInstance {
           ? /^builtin:[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value['catalogPackId'])
           : /^[A-Za-z0-9][A-Za-z0-9._-]{0,191}$/.test(value['catalogPackId'])))) &&
     isKind(value['kind']) &&
+    parsePhaseTempo(value['phaseTempo']) !== null &&
     typeof value['enabled'] === 'boolean' &&
     value['rangeMode'] === undefined &&
     isNonNegativeFinite(value['startTime']) &&
@@ -179,9 +185,13 @@ function hasValidInstanceLayout(
   instance: VideoProjectEffectInstance,
   snapshot: VideoProjectEffectSnapshot
 ): boolean {
-  const parsed = parseAnimationTemplateSource(snapshot.source);
-  if (!parsed.ok) return false;
-  const document = parsed.template;
+  const document = readReviewAnnotationEffectDocument(snapshot.source);
+  if (
+    !document ||
+    (instance.phaseTempo &&
+      !resolveReviewAnnotationPhaseTiming(document, instance.phaseTempo, snapshot.sha256))
+  )
+    return false;
   const handles = document.objectLayout?.handles ?? [];
   const anchors = instance.sceneAnchors ?? {};
   return (

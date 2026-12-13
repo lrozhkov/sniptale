@@ -172,6 +172,8 @@ function layerBounds(
       ? pad(frame, Math.ceil(shadow.blur + Math.abs(shadow.offsetX) + Math.abs(shadow.offsetY) + 2))
       : frame;
   }
+  // Animated glyphs paint against the output plane already included in the union.
+  if (layer.kind === 'text' && layer.clip.titleSample) return frame;
   if (layer.kind === 'text') return textLayerBounds(context, layer, frame, scale);
   if (layer.kind === 'shape') return shapeLayerBounds(layer, frame);
   if (layer.kind === 'annotation' && layer.clip.scene)

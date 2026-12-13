@@ -282,7 +282,27 @@ it('externalizes and restores authored montage clip headers', async () => {
       project: encodePortableVideoProjectAssetRefs({
         ...base.project,
         id: 'p',
-        clips: [{ ...clip, windowHeader: header }],
+        version: 61,
+        clips: [
+          {
+            ...clip,
+            windowHeader: header,
+            sourceStyles: [
+              { id: 'one', start: 0, end: 0.25, windowHeader: altHeader },
+              { id: 'off', start: 0.25, end: 0.5, windowHeader: null },
+            ],
+            disabledFreezes: [
+              {
+                id: 'pause',
+                sourceTime: 0,
+                duration: 1,
+                frameTime: 0,
+                frameDuration: 0.04,
+                sourceStyles: [{ id: 'held', start: 0, end: 1, windowHeader: altHeader }],
+              },
+            ],
+          },
+        ],
       }),
     },
     projectAssets: [
@@ -294,10 +314,18 @@ it('externalizes and restores authored montage clip headers', async () => {
     ],
     projectExports: [],
   };
-  const { envelope } = await roundtrip(inventory(metadata, 'video-project', 'p'));
-  expect(
-    parsePortableVideoProjectMetadata(envelope.metadata).entry.project.clips[0]
-  ).toHaveProperty('windowHeader.faviconDataUrl', favicon);
+  const { envelope, raw } = await roundtrip(inventory(metadata, 'video-project', 'p'));
+  expect(raw.metadata).toMatchObject({
+    faviconObjectIds: [expect.any(String), expect.any(String)],
+  });
+  const restored = parsePortableVideoProjectMetadata(envelope.metadata).entry.project.clips[0];
+  expect(restored).toHaveProperty('windowHeader.faviconDataUrl', favicon);
+  expect(restored).toHaveProperty('sourceStyles.0.windowHeader.faviconDataUrl', faviconAlt);
+  expect(restored).toHaveProperty('sourceStyles.1.windowHeader', null);
+  expect(restored).toHaveProperty(
+    'disabledFreezes.0.sourceStyles.0.windowHeader.faviconDataUrl',
+    faviconAlt
+  );
 });
 
 it('rejects non-JSON structures and excessive decoded depth independently of authored strings', () => {
@@ -801,7 +829,27 @@ it('roundtrips Style favicons in video project asset and export reviews', async 
       project: encodePortableVideoProjectAssetRefs({
         ...base.project,
         id: 'p',
-        clips: [{ ...clip, windowHeader: header }],
+        version: 61,
+        clips: [
+          {
+            ...clip,
+            windowHeader: header,
+            sourceStyles: [
+              { id: 'one', start: 0, end: 0.25, windowHeader: altHeader },
+              { id: 'off', start: 0.25, end: 0.5, windowHeader: null },
+            ],
+            disabledFreezes: [
+              {
+                id: 'pause',
+                sourceTime: 0,
+                duration: 1,
+                frameTime: 0,
+                frameDuration: 0.04,
+                sourceStyles: [{ id: 'held', start: 0, end: 1, windowHeader: altHeader }],
+              },
+            ],
+          },
+        ],
       }),
     },
     projectAssets: [

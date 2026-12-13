@@ -428,3 +428,33 @@ it('does not move an edge-docked circle outside its window through keyboard nudg
     );
   expect(commit).not.toHaveBeenCalled();
 });
+
+it('moves only the authored border key at the playhead and hides handles between keys', () => {
+  const region = params.selectedMotionRegion!;
+  const { area, width, color, style, roundness } = region.border!;
+  region.keys = [0, 0.25, 1].map((at, i) => ({
+    family: 'border',
+    id: 'k' + i,
+    at,
+    border: { area: { ...area, x: i === 1 ? 0.125 : area.x }, width, color, style, roundness },
+  }));
+  render();
+  expect(handle().style.left).toBe('62.5%');
+  pointer(body(), 'pointerdown', 100, 50);
+  pointer(window, 'pointermove', 120, 60);
+  expect(preview).toHaveBeenLastCalledWith(expect.objectContaining({ keyId: 'k1' }));
+  pointer(window, 'pointerup', 120, 60);
+  expect(commit).toHaveBeenCalledExactlyOnceWith('border', {
+    keyEdit: {
+      kind: 'appearance',
+      id: 'k1',
+      edit: {
+        kind: 'border',
+        settings: { area: { x: expect.closeTo(0.225, 8), y: 0.35, width: 0.5, height: 0.5 } },
+      },
+    },
+  });
+  params.currentTime = 1.5;
+  render();
+  expect(handle()).toBeNull();
+});

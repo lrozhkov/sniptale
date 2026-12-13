@@ -10,8 +10,8 @@ export type VideoEditorMotionPreview = {
   project: VideoProject;
   regionId: string;
 } & (
-  | { kind: 'spatial'; edit: MotionSpatialEdit }
-  | { kind: 'focus'; edit: MotionFocusEdit; transition?: MotionTransitionPhaseEdit }
+  | { kind: 'spatial'; edit: MotionSpatialEdit; keyId?: string }
+  | { kind: 'focus'; keyId?: string; edit: MotionFocusEdit; transition?: MotionTransitionPhaseEdit }
 );
 
 /** A scene draft is valid only for its accepted document snapshot. */

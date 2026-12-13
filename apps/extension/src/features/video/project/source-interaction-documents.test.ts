@@ -352,7 +352,7 @@ it('requires the result clock when an override retains a detached result press',
   expect(parseHydratableVideoProject({ ...project, clips: [video] })).toBeNull();
 });
 
-it('refuses Gallery per-point cursor motion easing at the Native source-interaction admission boundary', () => {
+it('admits cursor point easing only on the extended Native schema', () => {
   const { document } = fixture();
   for (const easing of ['linear', 'smooth', 'hold'] as const) {
     const withPointEasing = {
@@ -368,6 +368,11 @@ it('refuses Gallery per-point cursor motion easing at the Native source-interact
       ],
     };
     expect(parseVideoProjectSourceInteractionDocuments([withPointEasing])).toBeNull();
+    expect(
+      parseVideoProjectSourceInteractionDocuments([withPointEasing], {
+        allowCursorAppearance: true,
+      })
+    ).toEqual([withPointEasing]);
   }
   expect(parseVideoProjectSourceInteractionDocuments([document])).toEqual([document]);
 });

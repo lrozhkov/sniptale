@@ -533,3 +533,30 @@ it('preserves new edits and keeps the current project after the advisory New req
     await f.cleanup();
   }
 });
+
+it.each(['accepted', 'new-edit'] as const)(
+  'checks the same saved revision from the project menu and coalesces double activation (%s)',
+  async (outcome) => {
+    const f = await mount();
+    const rpc = deferred<unknown>();
+    sync.exit.mockReturnValueOnce(rpc.promise);
+    try {
+      await f.click('moreActions');
+      const action = document
+        .querySelector('[data-ui="gallery.videoReview.createNativeCopy"]')
+        ?.closest<HTMLButtonElement>('button');
+      if (!action) throw new Error('Missing copy action');
+      await act(async () => {
+        action.click();
+        action.click();
+      });
+      expect(sync.exit).toHaveBeenCalledExactlyOnceWith(receipt(1));
+      expect(sync.open).not.toHaveBeenCalled();
+      if (outcome === 'new-edit') await act(async () => sync.sessions[0]!.saveDraft(null, null));
+      await act(async () => rpc.resolve({ kind: 'checkpoint-exit', outcome: 'requested' }));
+      expect(sync.open).toHaveBeenCalledTimes(outcome === 'accepted' ? 1 : 0);
+    } finally {
+      await f.cleanup();
+    }
+  }
+);

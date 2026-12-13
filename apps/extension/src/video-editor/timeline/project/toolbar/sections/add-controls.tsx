@@ -43,6 +43,7 @@ const TRACK_MENU_OPTIONS = [
 export function ProjectTimelineAddControls(props: {
   insertion: ProjectTimelineInsertionActions;
   canAddMotionRegion: boolean;
+  canAddSpatialRegion?: boolean;
 }) {
   return (
     <div className="flex min-w-0 shrink-0 flex-nowrap items-center gap-1">
@@ -61,6 +62,7 @@ export function ProjectTimelineAddControls(props: {
       </ContentToolbarButton>
       <ContentToolbarButton
         type="button"
+        disabled={props.canAddSpatialRegion === false}
         onClick={() => props.insertion.onAddMotionRegion(undefined, '3d')}
         className={toolbarButtonClassName}
         title={translate('gallery.videoReview.focus3d')}

@@ -1,3 +1,5 @@
+import { readNativeVideoProject } from '../support/native-video-project';
+import { encodedNativeVideoSamples } from '../support/native-video-export-proof';
 import {
   replayReviewHistory,
   reviewDocumentBaseline,
@@ -16,6 +18,7 @@ import { persistedReviewContent } from '../support/voiceover-speech-fixture';
 import {
   applyHarnessBootstrap,
   GALLERY_HARNESS_PATH,
+  VIDEO_EDITOR_HARNESS_PATH,
   SETTINGS_HARNESS_PATH,
 } from '../extension-critical.helpers';
 
@@ -1964,6 +1967,78 @@ for (const variant of [
           ),
           fullPage: false,
         });
+
+        await dialog.locator('[data-ui="gallery.videoReview.moreActions"]').click();
+        await page
+          .getByRole('menuitem', { name: label('gallery.videoReview.openVideoEditor') })
+          .click();
+        await expect
+          .poll(() => page.evaluate(() => window.__sniptaleHarness?.getCreatedTabs().length))
+          .toBe(1);
+        const tab = await page.evaluate(() => window.__sniptaleHarness!.getCreatedTabs()[0]!);
+        await page.goto(host.origin + VIDEO_EDITOR_HARNESS_PATH + new URL(tab.url!).search);
+        await page.locator('[data-ui="video-editor.timeline.surface"]').waitFor();
+        const native = (await readNativeVideoProject(page))!;
+        expect(native.effectInstances).toHaveLength(1);
+        const hosts = native.clips.filter((c) => c.type === 'EFFECT');
+        expect(hosts).toHaveLength(1);
+        const body = page.locator(`[data-project-timeline-clip="${hosts[0]!.id}"]`);
+        await body.click();
+        await page
+          .getByRole('button', {
+            name: label('videoEditor.effectsLibrary.effectAnimation'),
+            exact: true,
+          })
+          .click({ timeout: 5000 });
+        const control = page.locator('[data-annotation-phase-tempo="hold"]').getByRole('textbox');
+        await expect.poll(() => readNumber(control)).toBeCloseTo(0.75, 2);
+        await control.fill('1.25');
+        await control.press('Enter');
+        const tempos = async () =>
+          (await readNativeVideoProject(page))?.effectInstances?.map((i) => i.phaseTempo);
+        await expect.poll(tempos).toEqual([{ enter: 1.5, hold: 1.25, exit: 2 }]);
+        const bounds = (await body.boundingBox())!;
+        const ruler = (await page
+          .locator('[data-ui="video-editor.timeline.ruler"]')
+          .boundingBox())!;
+        await page.mouse.click(bounds.x + bounds.width * 0.25, ruler.y + 10);
+        // The lower third paints a 90% opaque #10141b panel over the saturated video bars.
+        await expect
+          .poll(() =>
+            page.locator('[data-preview-stage-canvas]').evaluate(
+              (canvas: HTMLCanvasElement, box) => {
+                const surface = document.createElement('canvas');
+                surface.width = 320;
+                surface.height = 180;
+                const ctx = surface.getContext('2d')!;
+                ctx.drawImage(canvas, 0, 0, 320, 180);
+                const pixels = ctx.getImageData(box.x, box.y, box.width, box.height).data;
+                let panel = 0;
+                for (let i = 0; i < pixels.length; i += 4) {
+                  const [r, g, b] = [pixels[i]!, pixels[i + 1]!, pixels[i + 2]!];
+                  if (r >= 10 && r <= 44 && g >= 14 && g <= 48 && b >= 20 && b <= 54) panel++;
+                }
+                return (4 * panel) / pixels.length;
+              },
+              {
+                x: before.transform.x * 320,
+                y: before.transform.y * 180,
+                width: before.transform.width * 320,
+                height: before.transform.height * 180,
+              }
+            )
+          )
+          .toBeGreaterThan(0.15);
+        await page.screenshot({
+          path: info.outputPath(`native-phases-${variant.width}.png`),
+          fullPage: false,
+        });
+        await page.reload();
+        await expect(body).toBeVisible();
+        await expect.poll(tempos).toEqual([{ enter: 1.5, hold: 1.25, exit: 2 }]);
+        expect((await readNativeVideoProject(page))!.effectSnapshots).toEqual(
+          native.effectSnapshots
+        );
         expect(errors).toEqual([]);
       } finally {
         await new Promise<void>((resolve, reject) =>
@@ -2124,6 +2199,165 @@ test('custom PNG annotation without phases omits phase tempo controls in Gallery
       fullPage: false,
     });
     expect(errors).toEqual([]);
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      host.server.close((error) => (error ? reject(error) : resolve()))
+    );
+  }
+});
+
+test('Native marker title survives Gallery transfer, reload and export without subtitles', async ({
+  page,
+}, info) => {
+  test.setTimeout(150000);
+  const host = await startHostServer();
+  const label = (key: Parameters<typeof translate>[0]) => translate(key, 'en');
+  const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
+  const button = (key: Parameters<typeof translate>[0]) =>
+    dialog.getByRole('button', { name: label(key), exact: true });
+  try {
+    await applyHarnessBootstrap(page, {
+      preserveMediaLibrary: true,
+      storage: { 'sniptale-locale-preference': 'en' },
+    });
+    await page.goto(host.origin + GALLERY_HARNESS_PATH);
+    await page.locator('[data-ui="gallery.page.root"]').waitFor();
+    await seedReviewVideo(page, 'review-vp8-opus.webm', { width: 160, height: 90, duration: 12 });
+    await page.reload();
+    await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+    await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+    await button('gallery.videoReview.advancedEditing').click();
+    await dialog
+      .locator('[data-review-header-track="annotationEffects"] [data-review-track-select]')
+      .click();
+    await button('gallery.videoReview.annotationTextAdd').click();
+    const inspector = dialog.locator('[data-ui="gallery.videoReview.annotationTextInspector"]');
+    const text = inspector.getByRole('textbox', {
+      name: label('gallery.videoReview.annotationText'),
+      exact: true,
+    });
+    const witness = 'AAA\u2003\u2003\u2003AAA';
+    await text.fill(witness);
+    await text.press('Tab');
+    await inspector
+      .getByRole('button', {
+        name: label('gallery.videoReview.annotationTextTemplates'),
+        exact: true,
+      })
+      .click();
+    const drawer = dialog.locator('[data-ui="gallery.videoReview.presetDrawer"]');
+    await drawer
+      .getByRole('button', {
+        name: label('gallery.videoReview.annotationTextTemplate_marker'),
+        exact: true,
+      })
+      .dblclick();
+    await expect(drawer).toBeHidden();
+    await expect
+      .poll(() => new URL(page.url()).searchParams.get('mediaId'))
+      .toMatch(/^recording:quick-project:/);
+    const id = new URL(page.url()).searchParams.get('mediaId')!;
+    const source = async () => {
+      const workspace = await readNativeReviewWorkspace(page, id);
+      if (!workspace) return;
+      return replayReviewHistory(
+        workspace.history,
+        workspace.cursor,
+        workspace.source,
+        reviewDocumentBaseline(workspace)
+      ).advancedContent.annotationEffects?.textClips?.[0];
+    };
+    await expect.poll(source).toMatchObject({ text: witness, entrance: { preset: 'cascade' } });
+    const original = (await source())!;
+    await dialog.locator('[data-ui="gallery.videoReview.moreActions"]').click();
+    await page
+      .getByRole('menuitem', { name: label('gallery.videoReview.openVideoEditor') })
+      .click();
+    await expect
+      .poll(() => page.evaluate(() => window.__sniptaleHarness?.getCreatedTabs().length))
+      .toBe(1);
+    const tab = await page.evaluate(() => window.__sniptaleHarness!.getCreatedTabs()[0]!);
+    await page.goto(host.origin + VIDEO_EDITOR_HARNESS_PATH + new URL(tab.url!).search);
+    await page.locator('[data-ui="video-editor.timeline.surface"]').waitFor();
+
+    await page.reload();
+    await page.locator('[data-ui="video-editor.timeline.surface"]').waitFor();
+    const project = (await readNativeVideoProject(page))!;
+    const title = project.clips.find((c) => c.type === 'TEXT' && c.title)!;
+    expect(title).toMatchObject({
+      text: witness,
+      title: {
+        appearance: original.appearance,
+        entrance: original.entrance,
+        loop: original.loop,
+        exit: original.exit,
+      },
+    });
+    const item = page.locator(`[data-project-timeline-clip="${title.id}"]`);
+    await item.click();
+    const bounds = (await item.boundingBox())!;
+    const ruler = (await page.locator('[data-ui="video-editor.timeline.ruler"]').boundingBox())!;
+    await page.mouse.click(bounds.x + bounds.width / 2, ruler.y + 10);
+    const expected = [255, 223, 115];
+    await expect
+      .poll(() =>
+        page.locator('[data-preview-stage-canvas]').evaluate((node: HTMLCanvasElement, rgb) => {
+          const ctx = document.createElement('canvas').getContext('2d')!;
+          ctx.drawImage(node, 0, 0, 160, 90);
+          const actual = ctx.getImageData(80, 45, 1, 1).data;
+          return Math.max(...rgb.map((v, i) => Math.abs(v - actual[i]!)));
+        }, expected)
+      )
+      .toBeLessThan(14);
+    const style = page.getByRole('button', {
+      name: label('videoEditor.sidebar.inspectorGroupStyle'),
+      exact: true,
+    });
+    await style.click({ timeout: 5000 });
+    await expect(
+      page.getByRole('button', {
+        name: label('videoEditor.sidebar.textTemplateUpgradeLabel'),
+        exact: true,
+      })
+    ).toHaveCount(0);
+    const panel = page.locator('[data-ui="video-editor.animated-title"]');
+    const savedTitle = async () =>
+      (await readNativeVideoProject(page))?.clips.find((c) => c.id === title.id);
+    const entrance = panel
+      .getByLabel(label('gallery.videoReview.annotationTextEntrance'), { exact: true })
+      .filter({ visible: true })
+      .last();
+    await entrance.click({ timeout: 5000 });
+    await page
+      .getByRole('option', {
+        name: label('gallery.videoReview.annotationTextPreset_fade'),
+        exact: true,
+      })
+      .click({ timeout: 5000 });
+    await expect.poll(savedTitle).toMatchObject({ title: { entrance: { preset: 'fade' } } });
+    await page.screenshot({ path: info.outputPath('native-marker.png'), fullPage: false });
+    await page.keyboard.press('Control+z');
+    await expect.poll(savedTitle).toMatchObject({ title: { entrance: original.entrance } });
+    await page.keyboard.press('Control+Shift+z');
+    await expect.poll(savedTitle).toMatchObject({ title: { entrance: { preset: 'fade' } } });
+    await page.reload();
+    await expect(item).toBeVisible();
+    const edited = (await readNativeVideoProject(page))!;
+    expect(edited.clips.find((c) => c.id === title.id)).toMatchObject({
+      title: { entrance: { preset: 'fade' }, appearance: original.appearance },
+    });
+    expect(await source()).toEqual(original);
+    const point = {
+      time: title.startTime + title.duration / 2,
+      x: project.width / 2,
+      y: project.height / 2,
+      expected,
+    };
+    const output = await encodedNativeVideoSamples(page, host.origin, edited, 'WEBM', [point], {
+      start: 0,
+      end: title.startTime + title.duration,
+    });
+    expect(output.samples[0]!.error, JSON.stringify(output.samples)).toBeLessThan(14);
   } finally {
     await new Promise<void>((resolve, reject) =>
       host.server.close((error) => (error ? reject(error) : resolve()))

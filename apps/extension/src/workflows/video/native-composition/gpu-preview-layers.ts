@@ -1,3 +1,4 @@
+import { sceneOverlayFrames } from '../../../features/video/composition/timeline/frame';
 import { nativeCameraUsesDepth } from './frame-plan';
 import type { SceneSpotlightMaterialSource } from '../../../features/video/composition/draw/spotlight-material';
 import type { GlTrackNode } from '../../../features/video/project/transition/gl-track-plan';
@@ -50,6 +51,7 @@ import {
 } from '../../../features/video/composition/draw/effect-runtime';
 import {
   shouldLockVisualLayerToViewport,
+  cameraForLayer,
   segmentVisualLayersByViewportLock,
 } from '../../../features/video/composition/motion/layer-camera';
 import {
@@ -254,10 +256,12 @@ export async function buildNativeGpuPreviewLayers(args: {
     const bounds = integerArtworkBounds(resolveActionCompositionPaintBounds(action, 1));
     return bounds ? [bounds] : [];
   });
-  const cursorBounds = passes.overlayFrame.cursor
-    ? integerArtworkBounds(resolveCursorCompositionPaintBounds(passes.overlayFrame.cursor))
-    : null;
-  if (cursorBounds) extraBounds.push(cursorBounds);
+  const cursors = sceneOverlayFrames(passes.overlayFrame).flatMap(({ cursor, camera }) => {
+    if (!cursor?.visible) return [];
+    const bounds = integerArtworkBounds(resolveCursorCompositionPaintBounds(cursor));
+    if (bounds) extraBounds.push(bounds);
+    return [{ cursor, camera, bounds }];
+  });
   const left = Math.floor(Math.min(-PADDING, paintBounds.x, ...extraBounds.map((rect) => rect.x)));
   const top = Math.floor(Math.min(-PADDING, paintBounds.y, ...extraBounds.map((rect) => rect.y)));
   const right = Math.ceil(
@@ -651,7 +655,9 @@ export async function buildNativeGpuPreviewLayers(args: {
           const painted = paintLayers(part.layers, request.frames);
           const items = mergeSharp(painted);
           result.push(
-            ...(!segment.isLocked && request.camera ? cameraLayers(items, request.camera) : items)
+            ...(!segment.isLocked && request.camera
+              ? cameraLayers(items, cameraForLayer(request.camera, part.layers[0]))
+              : items)
           );
           if (part.afterClipId && request.scene) {
             const scene = request.scene;
@@ -671,7 +677,7 @@ export async function buildNativeGpuPreviewLayers(args: {
               const lowerPaint = mergeSharp(paintLayers(lowerSegment.layers, request.frames));
               underlay.push(
                 ...(!lowerSegment.isLocked && request.camera
-                  ? cameraLayers(lowerPaint, request.camera)
+                  ? cameraLayers(lowerPaint, cameraForLayer(request.camera, lowerSegment.layers[0]))
                   : lowerPaint)
               );
             }
@@ -729,9 +735,10 @@ export async function buildNativeGpuPreviewLayers(args: {
                 pass.frame,
                 pass.time
               );
-              const projected = cameraLayers(frameLayers.content, pass.frame.camera);
+              const camera = cameraForLayer(pass.frame.camera, part.layers[0]);
+              const projected = cameraLayers(frameLayers.content, camera);
               if (frameLayers.sharp.length)
-                projected.push(...cameraLayers(frameLayers.sharp, pass.frame.camera, true));
+                projected.push(...cameraLayers(frameLayers.sharp, camera, true));
               if (passes.visualPasses.length === 1 && pass.alpha === 1) exposure.push(...projected);
               else {
                 const exposureLayer: GpuPreviewLayer = {
@@ -845,7 +852,11 @@ export async function buildNativeGpuPreviewLayers(args: {
               stateLayers.push(
                 ...(owner && shouldLockVisualLayerToViewport(owner, passes.overlayFrame.camera)
                   ? [artwork]
-                  : cameraLayers([artwork], passes.overlayFrame.camera, true))
+                  : cameraLayers(
+                      [artwork],
+                      cameraForLayer(passes.overlayFrame.camera, owner),
+                      true
+                    ))
               );
             }
             result = groupLayer(stateLayers);
@@ -898,17 +909,11 @@ export async function buildNativeGpuPreviewLayers(args: {
           : cameraLayers([artwork], passes.overlayFrame.camera, true))
       );
     }
-    if (passes.overlayFrame.cursor?.visible)
+    for (const { cursor, camera, bounds } of cursors)
       layers.push(
         ...cameraLayers(
-          [
-            raster(
-              (context) => drawCursorCompositionState(context, passes.overlayFrame.cursor!),
-              true,
-              cursorBounds
-            ),
-          ],
-          passes.overlayFrame.camera,
+          [raster((context) => drawCursorCompositionState(context, cursor), true, bounds)],
+          camera,
           true
         )
       );

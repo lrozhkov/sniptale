@@ -1,6 +1,6 @@
-import { wrapReviewCaptionText } from '../../features/video/review/caption-lines';
-import type { ReviewTextAppearance } from '../../features/video/review/annotation-effects/text-appearance';
-import type { ReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/types';
+import { wrapReviewCaptionText } from '../../review/caption-lines';
+import type { ReviewTextAppearance } from '../../review/annotation-effects/text-appearance';
+import type { ReviewAnnotationTextClip } from '../../review/annotation-effects/types';
 import { reviewAnnotationTextFont } from './annotation-text-fonts';
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });

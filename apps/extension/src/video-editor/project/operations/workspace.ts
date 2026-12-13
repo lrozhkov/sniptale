@@ -8,15 +8,17 @@ import {
 import { verifyReviewAnnotationEffectSnapshot } from '../../../features/video/review/annotation-effects/validation';
 import type { ReviewAnnotationEffectSnapshot } from '../../../features/video/review/annotation-effects/types';
 import type { VideoProjectEffectSnapshot } from '../../../features/video/project/effect-instance/types';
-import type {
-  VideoReviewOriginalIdentity,
-  VideoWorkspaceSnapshot,
+import {
+  VideoWorkspaceError,
+  type VideoReviewOriginalIdentity,
+  type VideoWorkspaceSnapshot,
 } from '../../../composition/persistence/review-workspaces/contracts';
 import {
   replayReviewHistory,
   reviewDocumentBaseline,
 } from '../../../features/video/review/document';
 import { planReviewProjectConversion } from '../../../features/video/review/project-conversion';
+import { resolveQuickEditEffectiveEdits } from '../../../features/video/review/advanced/effective';
 import { buildReviewAudioTimeMap } from '../../../features/video/review/timeline';
 import type { ReviewProjectCameraResource } from '../../../features/video/review/project-camera';
 import { assertImportableProjectAssetFile } from './import-validation';
@@ -25,6 +27,7 @@ import {
   prepareReviewProjectVoiceSnapshots,
   type ReviewProjectAudioResources,
 } from '../../../features/video/review/project-audio';
+import type { QuickEditUiState } from '../../../features/video/review/advanced/types';
 import type { ReviewDocument } from '../../../features/video/review/types';
 import { loadAudioMetadata, loadImageMetadata, loadVideoMetadata } from '../media-metadata';
 import {
@@ -96,8 +99,25 @@ async function commitNewProject(
 
 /** Carries a safe refusal category across the operation-to-bootstrap boundary. */
 export class ReviewProjectTransferError extends Error {
-  constructor(readonly reason: 'timing' | 'joins' | 'overlays' | 'resources' | 'settings') {
-    super('Review project settings cannot be transferred.');
+  constructor(
+    readonly reason:
+      | 'timing'
+      | 'joins'
+      | 'overlays'
+      | 'resources'
+      | 'settings'
+      | 'changed'
+      | 'invalid'
+      | 'video'
+      | 'audio'
+      | 'image'
+      | 'camera'
+      | 'motion'
+      | 'annotations'
+      | 'interactions',
+    message = 'Review project settings cannot be transferred.'
+  ) {
+    super(message);
     this.name = 'ReviewProjectTransferError';
   }
 }
@@ -230,6 +250,7 @@ async function createProjectFromRecordingId(
 async function prepareReviewResources(
   project: VideoProject,
   document: ReviewDocument,
+  mode: QuickEditUiState['mode'],
   snapshots: readonly ReviewAnnotationEffectSnapshot[],
   sourceDuration: number
 ): Promise<{
@@ -306,18 +327,16 @@ async function prepareReviewResources(
     )?.filename;
     const image = imageIds.has(id) || bookendReferences.images.includes(id);
     const video = id === cameraId || bookendReferences.videos.includes(id);
-    const unavailable = () =>
-      new Error(
-        id === cameraId
-          ? 'Review camera resource is unavailable.'
-          : bookendIds.has(id)
-            ? 'Review bookend resource is unavailable.'
-            : image
-              ? 'Review image resource is unavailable.'
-              : 'Review audio resource is unavailable.'
+    const unavailable = () => {
+      const role =
+        id === cameraId ? 'camera' : bookendIds.has(id) ? 'bookend' : image ? 'image' : 'audio';
+      return new ReviewProjectTransferError(
+        role === 'bookend' ? 'resources' : role,
+        `Review ${role} resource is unavailable.`
       );
+    };
     if (Number(image) + Number(video) + Number(audioIds.has(id)) > 1)
-      throw new Error('Review resource roles conflict.');
+      throw new ReviewProjectTransferError('invalid', 'Review resource roles conflict.');
     if (!id.startsWith('project-asset:') || id.length <= 'project-asset:'.length)
       throw unavailable();
     const projectAssetId = id.slice('project-asset:'.length);
@@ -450,7 +469,10 @@ async function prepareReviewResources(
             voiceSnapshots: await prepareReviewProjectVoiceSnapshots(
               project.id,
               audio,
-              buildReviewAudioTimeMap(sourceDuration, document.edits)
+              buildReviewAudioTimeMap(
+                sourceDuration,
+                resolveQuickEditEffectiveEdits(document.edits, mode)
+              )
             ),
             tracks: {
               voiceover: createVideoProjectTrack(
@@ -510,12 +532,12 @@ async function createProjectFromReview(
       loaded.snapshot.workspace.revision !== revision ||
       loaded.snapshot.workspace.sourceAssetId !== sourceAssetId
     )
-      throw new Error('Review original changed before transfer.');
+      throw new ReviewProjectTransferError('changed', 'Review original changed before transfer.');
     snapshot = loaded.snapshot;
   } else {
     const saved = await readVideoWorkspace(aggregateId);
     if (!matchesReviewSnapshot(saved, aggregateId, revision, createdAt, sourceAssetId))
-      throw new Error('Review project changed before transfer.');
+      throw new ReviewProjectTransferError('changed', 'Review project changed before transfer.');
     snapshot = saved;
   }
   const document = replayReviewHistory(
@@ -538,13 +560,16 @@ async function createProjectFromReview(
   );
   const primary = assets[0];
   if (!primary || (primary.type !== 'VIDEO' && primary.type !== 'RECORDING'))
-    throw new Error('Review video source is unavailable.');
+    throw new ReviewProjectTransferError('video', 'Review video source is unavailable.');
   let seed: VideoProject;
   if (primary.source.kind === 'recording') {
     const recordingId = primary.source.recordingId;
     const entry = await getRecording(recordingId);
     if (!entry || entry.assetId !== snapshot.workspace.sourceAssetId)
-      throw new Error('Review video source changed before transfer.');
+      throw new ReviewProjectTransferError(
+        'changed',
+        'Review video source changed before transfer.'
+      );
     seed = await buildRecordingSourceProject(
       primary,
       entry,
@@ -559,6 +584,7 @@ async function createProjectFromReview(
   const resources = await prepareReviewResources(
     seed,
     document,
+    snapshot.workspace.advanced.ui.mode,
     snapshot.workspace.effectSnapshots ?? [],
     snapshot.workspace.source.duration
   );
@@ -575,23 +601,44 @@ async function createProjectFromReview(
     ...(resources.camera ? { camera: resources.camera } : {}),
   });
   if (result.status !== 'prepared') {
-    const field = result.issues.find((issue) => issue.kind === 'unmapped-content')?.field;
-    const reason =
-      field === 'presentation-timing'
-        ? 'timing'
-        : field === 'presentation-joins'
-          ? 'joins'
-          : field === 'presentation-overlays'
-            ? 'overlays'
-            : field === 'presentation-assets'
-              ? 'resources'
-              : 'settings';
-    throw new ReviewProjectTransferError(reason);
+    const issue = result.issues[0];
+    const reason = issue && (issue.kind === 'unmapped-content' ? issue.field : issue.kind);
+    switch (reason) {
+      case 'changed-source':
+        throw new ReviewProjectTransferError('changed');
+      case 'invalid-document':
+        throw new ReviewProjectTransferError('invalid');
+      case 'camera-resources':
+        throw new ReviewProjectTransferError('camera');
+      case 'scene-resources':
+        throw new ReviewProjectTransferError('image');
+      case 'audio-asset':
+      case 'audio-resources':
+        throw new ReviewProjectTransferError('audio');
+      case 'interaction-source':
+      case 'interactionTimeline':
+        throw new ReviewProjectTransferError('interactions');
+      case 'zoom':
+        throw new ReviewProjectTransferError('motion');
+      case 'annotationEffects':
+        throw new ReviewProjectTransferError('annotations');
+      case 'presentation-timing':
+        throw new ReviewProjectTransferError('timing');
+      case 'presentation-joins':
+        throw new ReviewProjectTransferError('joins');
+      case 'presentation-overlays':
+        throw new ReviewProjectTransferError('overlays');
+      case 'presentation-assets':
+        throw new ReviewProjectTransferError('resources');
+      case undefined:
+      default:
+        throw new ReviewProjectTransferError('settings');
+    }
   }
   if (!original) {
     const latest = await readVideoWorkspace(aggregateId);
     if (!matchesReviewSnapshot(latest, aggregateId, revision, createdAt, sourceAssetId))
-      throw new Error('Review project changed before transfer.');
+      throw new ReviewProjectTransferError('changed', 'Review project changed before transfer.');
   }
   return commitNewProject(result.project, {
     ...(original
@@ -645,7 +692,7 @@ export async function loadInitialProjectFromLocation(): Promise<{
       !Number.isSafeInteger(revision) ||
       !Number.isSafeInteger(createdAt)
     )
-      throw new Error('Review project transfer target is invalid.');
+      throw new ReviewProjectTransferError('invalid', 'Review project transfer target is invalid.');
     const originalId = params.get('reviewOriginalId');
     const originalCreatedAtInput = params.get('reviewOriginalCreatedAt');
     const originalGeneration = params.get('reviewOriginalGeneration');
@@ -663,20 +710,34 @@ export async function loadInitialProjectFromLocation(): Promise<{
         originalGeneration === null ||
         originalGeneration.length > 200
       )
-        throw new Error('Review original transfer target is invalid.');
+        throw new ReviewProjectTransferError(
+          'invalid',
+          'Review original transfer target is invalid.'
+        );
       original = {
         mediaId: originalId,
         createdAt: originalCreatedAt,
         generation: originalGeneration || null,
       };
     }
-    workspace = await createProjectFromReview(
-      reviewId,
-      revision,
-      createdAt,
-      sourceAssetId,
-      original
-    );
+    try {
+      workspace = await createProjectFromReview(
+        reviewId,
+        revision,
+        createdAt,
+        sourceAssetId,
+        original
+      );
+    } catch (error) {
+      if (!(error instanceof VideoWorkspaceError)) throw error;
+      const reasons = {
+        conflict: 'changed',
+        'changed-source': 'changed',
+        'missing-media': 'video',
+        invalid: 'invalid',
+      } as const;
+      throw new ReviewProjectTransferError(reasons[error.code]);
+    }
     recordingId = workspace.project.baseRecordingId;
   }
 

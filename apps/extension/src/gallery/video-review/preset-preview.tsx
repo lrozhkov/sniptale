@@ -13,7 +13,7 @@ import type {
   ReviewTextTransition,
 } from '../../features/video/review/annotation-effects/types';
 import { translate } from '../../platform/i18n';
-import { drawReviewAnnotationText } from '../../workflows/video-review/draw-annotation-text';
+import { drawReviewAnnotationText } from '../../features/video/composition/draw/annotation-text';
 import {
   readReviewAnnotationInkBounds,
   renderReviewAnnotationReferenceFrame,

@@ -388,3 +388,41 @@ it('hides paused resize controls on another source and restores them on backward
   display(0.5, first.id);
   expect(handles()).toHaveLength(4);
 });
+
+it.each([true, false])(
+  'uses the presented clip pose for both selection and hit testing (second zoom %s)',
+  (zoomed) => {
+    const project = createSelectionProject();
+    const selectedClip = project.clips[0]!;
+    const stage = createStage(200, 100);
+    const primary = createCamera({ sourceClipId: 'other', scale: 3, viewportX: 120 });
+    const secondary = createCamera({ sourceClipId: selectedClip.id, scale: 2 });
+    const camera = zoomed ? { ...primary, sourceCameras: [primary, secondary] } : primary;
+    const beginInteraction = vi.fn();
+    const event = createPointerEvent(zoomed ? 132 : 45, 50);
+    handleStagePointerDown(event, {
+      activeClips: [selectedClip],
+      beginInteraction,
+      camera,
+      onSelectClip: vi.fn(),
+      project,
+      stageRef: { current: stage },
+    });
+    expect(beginInteraction).toHaveBeenCalledWith(event, selectedClip, 'move');
+    act(() =>
+      root?.render(
+        <PreviewStageSelectionOverlay
+          beginInteraction={beginInteraction}
+          camera={camera}
+          project={project}
+          selectedClip={selectedClip}
+          selectedClipLocked={false}
+          stageRef={{ current: stage }}
+        />
+      )
+    );
+    const outline = container!.querySelector<HTMLElement>('.border-dashed')!;
+    expect(parseFloat(outline.style.left)).toBeCloseTo(zoomed ? 30 : 15, 4);
+    expect(parseFloat(outline.style.width)).toBeCloseTo(zoomed ? 70 : 35, 4);
+  }
+);

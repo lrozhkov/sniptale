@@ -2,11 +2,16 @@ import { CAMERA_SPLIT_FRAMING_PROJECT_VERSION, usesCameraSplitFraming } from './
 import { MAX_CAMERA_HIDDEN_RANGES } from './camera/visibility';
 import {
   hasAnchoredSourceInteractionContent,
+  usesExtendedCursor,
   hasResultSourceInteractionContent,
 } from './source-interaction-documents';
 import { requiresExtendedBorderSchema } from './scene/focus-appearance';
 import { CAMERA_PHASE_PROJECT_SCHEMA_VERSION } from './camera/transition-phase';
-import { SOURCE_VOICEOVER_CLOCK_PROJECT_VERSION } from './types/model';
+import {
+  DISABLED_TIMELINE_EDITS_PROJECT_VERSION,
+  FOCUS_KEYS_PROJECT_VERSION,
+  SOURCE_VOICEOVER_CLOCK_PROJECT_VERSION,
+} from './types/model';
 import type { VideoProject } from './types/index';
 
 /**
@@ -23,6 +28,16 @@ function getMutationSchemaVersion(
   patch: MutationPatch
 ): VideoProject['version'] {
   const requirements: VideoProject['version'][] = [
+    (patch.sourceInteractionDocuments ?? project.sourceInteractionDocuments)?.some(
+      usesExtendedCursor
+    )
+      ? 61
+      : 2,
+    (patch.compositionJoins ?? project.compositionJoins)?.some(
+      (join) => join.disabled || join.scope || join.point
+    )
+      ? DISABLED_TIMELINE_EDITS_PROJECT_VERSION
+      : 2,
     (patch.sceneBackground ?? project.sceneBackground)?.motion !== undefined ? 51 : 2,
     project.version,
     motionSchemaRequirement(patch.motionRegions ?? project.motionRegions),
@@ -36,6 +51,15 @@ function getMutationSchemaVersion(
 }
 
 function motionSchemaRequirement(regions: VideoProject['motionRegions']): VideoProject['version'] {
+  if (
+    regions?.some(
+      (region) =>
+        region.overlapPolicy !== undefined ||
+        region.keys !== undefined ||
+        region.sourceBinding?.linkedEdits
+    )
+  )
+    return FOCUS_KEYS_PROJECT_VERSION;
   if (regions?.some((region) => region.effect === '3d')) return 55;
   if (regions?.some((region) => region.cursorComposition !== undefined)) return 51;
   if (regions?.some((region) => requiresExtendedBorderSchema(region.border))) return 48;
@@ -76,6 +100,15 @@ function motionSchemaRequirement(regions: VideoProject['motionRegions']): VideoP
 }
 
 function clipSchemaRequirement(clips: VideoProject['clips']): VideoProject['version'] {
+  if (
+    clips.some(
+      (clip) =>
+        (clip.type === 'TEXT' && clip.title) || (clip.type === 'EFFECT' && clip.animationClock)
+    )
+  )
+    return 61;
+  if (clips.some((clip) => clip.type === 'VIDEO' && (clip.disabledFreezes || clip.sourceStyles)))
+    return DISABLED_TIMELINE_EDITS_PROJECT_VERSION;
   if (clips.some(usesCameraSplitFraming)) return CAMERA_SPLIT_FRAMING_PROJECT_VERSION;
   if (
     clips.some(

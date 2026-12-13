@@ -527,3 +527,18 @@ it('evaluates dynamic shadow direction from the moving camera window on each sou
   expect(vector(4)).toEqual({ x: -1, y: 0 });
   expect(vector(2)).toEqual({ x: 1, y: 0 });
 });
+
+it('keeps an offset camera hold visible only while its sample belongs to the asset', () => {
+  const project = createEmptyVideoProject();
+  const asset = createMediaAsset('camera', 'Camera', VideoProjectAssetType.VIDEO, 4, false);
+  const clip = createVideoClipFromAsset(project.tracks[0]!.id, asset, 1280, 720, 0);
+  if (clip.type !== 'VIDEO') throw new Error('Expected video fixture');
+  clip.cameraTiming = { offsetSeconds: -1, transitions: 'bounded' };
+  clip.playbackWindow = { offset: 0, extent: 4, holdAt: 2 };
+  project.assets = [asset];
+  project.clips = [clip];
+  const frame = resolveVideoCompositionFrame(project, 3.5);
+  expect(frame.visualLayers.map((layer) => layer.clipId)).toEqual([clip.id]);
+  clip.cameraTiming.offsetSeconds = -2;
+  expect(resolveVideoCompositionFrame(project, 3.5).visualLayers).toHaveLength(0);
+});

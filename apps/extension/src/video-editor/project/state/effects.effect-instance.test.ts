@@ -1,3 +1,6 @@
+import { createReviewAnnotationTextClip } from '../../../features/video/review/annotation-effects/text-animation';
+import { animatedTitleSample } from '../../../features/video/project/text/animated-title';
+import { animationElapsed } from '../../../features/video/project/effect-instance/timing';
 import { createHash } from 'node:crypto';
 import { createVideoProjectAsset } from '../../../features/video/project/factories/creation';
 import { createBookendImagePresentation } from '../../../features/video/project/scene/bookend-media';
@@ -306,7 +309,11 @@ it('selects FX without seeking and bypasses a clip without rewriting individual 
   expect(getEffectInstanceLabel(project, 'clip')).toBeTruthy();
 });
 
-async function attachmentStoreFixture(lateAnnotation = false) {
+async function attachmentStoreFixture(
+  lateAnnotation = false,
+  anchored: boolean | 'hold' | 'mixed' = false,
+  holdTime = 2
+) {
   const input = fixture();
   input.document.edits = [];
   input.document.advancedContent.canvas = { width: 320, height: 180 };
@@ -357,6 +364,46 @@ async function attachmentStoreFixture(lateAnnotation = false) {
       },
     ],
   };
+  if (anchored === 'hold' || anchored === 'mixed') {
+    input.ui.mode = 'basic';
+    input.document.edits = [
+      {
+        id: 'pause',
+        kind: 'freeze',
+        start: holdTime,
+        end: holdTime,
+        requestedStart: holdTime,
+        requestedEnd: holdTime,
+        duration: 1,
+        frameTime: holdTime,
+        frameDuration: 0.04,
+      },
+    ];
+    const annotations = input.document.advancedContent.annotationEffects;
+    const item = annotations.instances[0]!;
+    item.timeDomain = 'result';
+    item.start = holdTime + 0.2;
+    item.end = holdTime + 0.8;
+    item.visualAnchor = [
+      { start: 0.2, end: 0.8, offset: 0, rate: 1, freezeId: 'pause', sourceTime: holdTime },
+    ];
+    if (anchored === 'mixed') {
+      item.start = 1;
+      item.end = 4;
+      item.visualAnchor = [
+        { start: 1, end: 2, offset: 0, rate: 1 },
+        { start: 0, end: 1, offset: 1, rate: 1, freezeId: 'pause', sourceTime: 2 },
+        { start: 2, end: 3, offset: 2, rate: 1 },
+      ];
+    }
+    const title = createReviewAnnotationTextClip('t', 'Held', item.start, item.end, 1);
+    title.visualAnchor = structuredClone(item.visualAnchor);
+    annotations.textClips = [title];
+  } else if (anchored) {
+    const item = input.document.advancedContent.annotationEffects.instances[0]!;
+    item.timeDomain = 'result';
+    item.visualAnchor = [{ start: 1.25, end: 7.25, offset: 0, rate: 1 }];
+  }
   const card = lateAnnotation
     ? createVideoProjectAsset(
         'Tail card',
@@ -615,3 +662,136 @@ it('keeps the held EffectV1 document phase through a real Native split and JSON 
   expect(actual[0]!.effectInstanceId).not.toBe(expected[0]!.effectInstanceId);
   expect(reopened.effectInstances).toHaveLength(2);
 });
+
+it('changes one phase without splitting the object and keeps its clock across a user split', async () => {
+  const { store, host } = await attachmentStoreFixture();
+  const edit = (previous: number, value: number) =>
+    store.getState().updateEffectInstance(host.effectInstanceId, {
+      phaseChange: { phase: 'enter', previous, value },
+    });
+  const current = () => store.getState().project!;
+  const start = host.startTime;
+  const before = resolveEffectRuntimeFramePlans(current(), start + 0.1)[0]!;
+  edit(1, 2);
+  const changed = current();
+  expect(changed.effectInstances).toHaveLength(1);
+  expect(changed.effectInstances![0]!.phaseTempo).toEqual({ enter: 2 });
+  expect(resolveEffectRuntimeFramePlans(changed, start + 0.1)[0]!.time).toBeCloseTo(
+    before.time * 2,
+    8
+  );
+  edit(1, 3);
+  edit(2, 0);
+  expect(current()).toEqual(changed);
+  const split = splitStandaloneEffectHost(changed, host.id, start + 0.3)!;
+  const reopened = hydrateVideoProject(JSON.parse(JSON.stringify(split)));
+  expect(isExportReadyVideoProject(reopened)).toBe(true);
+  for (const t of [0.2, 0.3, 1, 3, 5.9]) {
+    const actual = resolveEffectRuntimeFramePlans(reopened, start + t);
+    expect(actual).toHaveLength(1);
+    expect(actual[0]!.time).toBeCloseTo(
+      resolveEffectRuntimeFramePlans(changed, start + t)[0]!.time,
+      8
+    );
+  }
+  edit(2, 1);
+  expect(current().effectInstances![0]!.phaseTempo).toBeUndefined();
+});
+
+it('restores a moved Gallery visual anchor without retiming its animation phases', async () => {
+  const { store, host } = await attachmentStoreFixture(false, true);
+  const current = () => store.getState().project!;
+  expect(host.startTime).toBe(1.25);
+  store.getState().updateEffectInstance(host.effectInstanceId, {
+    phaseChange: { phase: 'enter', previous: 1, value: 2 },
+  });
+  const original = current();
+  store.getState().moveClip(host.id, 0.5);
+  expect(current().clips.find((clip) => clip.id === host.id)?.startTime).toBe(0.5);
+  store.getState().setProject(hydrateVideoProject(JSON.parse(JSON.stringify(current()))));
+  expect(store.getState().restoreEffectSourceRange(host.effectInstanceId)).toBe(true);
+  expect(current().clips.find((clip) => clip.id === host.id)).toEqual(host);
+  expect(current().effectInstances).toEqual(original.effectInstances);
+  for (const t of [1.35, 3, 7.2])
+    expect(resolveEffectRuntimeFramePlans(current(), t)).toEqual(
+      resolveEffectRuntimeFramePlans(original, t)
+    );
+  expect(store.getState().restoreEffectSourceRange(host.effectInstanceId)).toBe(false);
+});
+
+it('restores hold-only title and Lottie phases after Basic transfer and reopen', async () => {
+  const { store } = await attachmentStoreFixture(false, 'hold');
+  const before = hydrateVideoProject(JSON.parse(JSON.stringify(store.getState().project)));
+  expect(before.duration).toBe(8);
+  const owner = before.clips.find((c) => c.type === 'VIDEO' && c.disabledFreezes?.length)!;
+  store.getState().setProject(before);
+  expect(store.getState().restoreFreeze(owner.id, 'pause', store.getState().project!).status).toBe(
+    'updated'
+  );
+  for (const clip of before.clips)
+    if (clip.type === 'TEXT' || clip.type === 'EFFECT')
+      store.getState().toggleTrackVisibility(clip.trackId);
+  const restored = hydrateVideoProject(JSON.parse(JSON.stringify(store.getState().project)));
+  expect(restored.duration).toBe(9);
+  const text = restored.clips.find((c) => c.type === 'TEXT')!;
+  const effect = restored.clips.find((c) => c.type === 'EFFECT')!;
+  expect(animatedTitleSample(text, 2.5, restored)?.time).toBeCloseTo(0.3, 6);
+  expect(animatedTitleSample(text, 2.9, restored)).toBeNull();
+  expect(effect.sourceRange?.dormant).toBeFalsy();
+  expect(animationElapsed(effect, 2.5)).toBeCloseTo(0.3, 6);
+  expect(
+    restored.effectInstances?.find((e) => e.id === effect.effectInstanceId)?.startTime
+  ).toBeCloseTo(2.2, 6);
+  expect(isExportReadyVideoProject(restored)).toBe(true);
+});
+
+it('keeps the continuous clock either side of a restored hold and rejects an out-of-bounds phase', async () => {
+  const { store } = await attachmentStoreFixture(false, 'mixed');
+  const before = store.getState().project!;
+  const owner = before.clips.find((c) => c.type === 'VIDEO' && c.disabledFreezes?.length)!;
+  if (owner.type !== 'VIDEO') throw new Error('Expected hold');
+  const bad = structuredClone(owner);
+  bad.disabledFreezes![0]!.annotations![0]!.clock.slices[0]!.end = 2;
+  expect(
+    isExportReadyVideoProject({
+      ...before,
+      clips: before.clips.map((c) => (c.id === bad.id ? bad : c)),
+    })
+  ).toBe(false);
+  const title = before.clips.find((c) => c.type === 'TEXT')!;
+  store.getState().toggleTrackLock(title.trackId);
+  const locked = store.getState().project!;
+  expect(store.getState().restoreFreeze(owner.id, 'pause', locked).status).toBe('rejected');
+  expect(store.getState().project).toBe(locked);
+  store.getState().toggleTrackLock(title.trackId);
+  expect(store.getState().restoreFreeze(owner.id, 'pause', store.getState().project!).status).toBe(
+    'updated'
+  );
+  const project = hydrateVideoProject(JSON.parse(JSON.stringify(store.getState().project)));
+  for (const time of [1.5, 2.5, 3.5]) {
+    const active = project.clips.filter(
+      (c) => c.startTime <= time && time < c.startTime + c.duration
+    );
+    const titles = active.filter((c) => c.type === 'TEXT');
+    const effects = active.filter((c) => c.type === 'EFFECT');
+    expect(titles).toHaveLength(1);
+    expect(effects).toHaveLength(1);
+    expect(animatedTitleSample(titles[0]!, time, project)?.time).toBeCloseTo(time - 1, 6);
+    expect(animationElapsed(effects[0]!, time)).toBeCloseTo(time - 1, 6);
+  }
+});
+
+it.each([0.5, 0.58])(
+  'does not split inactive animation placeholders while inserting at %s',
+  async (time) => {
+    const { store } = await attachmentStoreFixture(false, 'hold', time);
+    const project = store.getState().project!;
+    const owner = project.clips.find((c) => c.type === 'VIDEO' && c.disabledFreezes?.length)!;
+    expect(store.getState().restoreFreeze(owner.id, 'pause', project).status).toBe('updated');
+    const restored = store.getState().project!;
+    expect(restored.clips.filter((c) => c.type === 'EFFECT')).toHaveLength(1);
+    expect(restored.effectInstances).toHaveLength(1);
+    expect(restored.effectInstances![0]!.startTime).toBeCloseTo(time + 0.2, 6);
+    expect(restored.clips.filter((c) => c.type === 'TEXT')).toHaveLength(1);
+  }
+);

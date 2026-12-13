@@ -32,6 +32,24 @@ export interface ReviewProjectCameraResource {
   track: VideoProjectTrack;
 }
 
+/** Ordered result intervals need the neighbours to reproduce a phase paused in a gap. */
+function placementIntervals<T extends { start: number; end: number }>(
+  intervals: readonly T[],
+  clip: { startTime: number; duration: number }
+) {
+  const end = clip.startTime + clip.duration;
+  let low = 0;
+  let high = intervals.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (intervals[mid]!.end <= clip.startTime) low = mid + 1;
+    else high = mid;
+  }
+  const from = Math.max(0, low - 1);
+  while (low < intervals.length && intervals[low]!.start < end) low++;
+  return intervals.slice(from, low + 1);
+}
+
 /** Preserve authored main-source settings independently of decoder coverage. */
 export function planReviewProjectCamera(args: {
   operationId: string;
@@ -106,7 +124,28 @@ export function planReviewProjectCamera(args: {
   if (hiddenRangeCount > MAX_RETAINED_CAMERA_HIDDEN_RANGES) return null;
   const hiddenUnits =
     hiddenRangeCount > MAX_CAMERA_HIDDEN_RANGES ? hiddenRangeCount * timing.length : 0;
-  if (projectedUnits + hiddenUnits > MAX_CAMERA_PROJECT_PHASE_UNITS) return null;
+  const local = projectedUnits + hiddenUnits > MAX_CAMERA_PROJECT_PHASE_UNITS;
+  if (local && webcam.timeDomain !== 'result') return null;
+  const rangesByClip = timing.map((clip) =>
+    local && hiddenUnits ? placementIntervals(hiddenRanges, clip) : hiddenRanges
+  );
+  const slicesFor = (
+    slices: NonNullable<ReturnType<typeof getProjectedWebcamPhase>>['slices'],
+    index: number
+  ) => (local ? placementIntervals(slices, timing[index]!) : slices);
+  if (local) {
+    let remaining = MAX_CAMERA_PROJECT_PHASE_UNITS;
+    for (const [index, positions] of positionsByClip.entries()) {
+      const ranges = rangesByClip[index]!;
+      if (ranges.length > MAX_CAMERA_HIDDEN_RANGES) remaining -= ranges.length;
+      for (const position of positions) {
+        const phase = getProjectedWebcamPhase(position);
+        if (phase && phase.duration > 0 && position.transition.type !== 'none')
+          remaining -= 1 + slicesFor(phase.slices, index).length;
+      }
+      if (remaining < 0) return null;
+    }
+  }
   const transform = (placement: QuickEditWebcamPlacement) => ({
     x: placement.x * args.scene.width,
     y: placement.y * args.scene.height,
@@ -125,7 +164,7 @@ export function planReviewProjectCamera(args: {
     fitMode: 'COVER' as const,
     ...(position.crop ? { crop: structuredClone(position.crop) } : {}),
   });
-  const cameraPositions = (positions: readonly QuickEditWebcamPosition[]) =>
+  const cameraPositions = (positions: readonly QuickEditWebcamPosition[], clipIndex: number) =>
     positions.map((position, index) => {
       const phase = getProjectedWebcamPhase(position);
       const predecessor = phase?.previous;
@@ -146,7 +185,7 @@ export function planReviewProjectCamera(args: {
           ? {
               phase: {
                 duration: phase.duration,
-                slices: phase.slices.map(({ start, end, offset, rate }) => ({
+                slices: slicesFor(phase.slices, clipIndex).map(({ start, end, offset, rate }) => ({
                   start,
                   end,
                   offset,
@@ -211,8 +250,8 @@ export function planReviewProjectCamera(args: {
       },
       cameraAppearance: structuredClone(webcam.appearance),
       cameraMirrored: webcam.mirrored,
-      cameraHiddenRanges: structuredClone(hiddenRanges),
-      cameraPositions: cameraPositions(positionsByClip[index]!),
+      cameraHiddenRanges: structuredClone(rangesByClip[index]!),
+      cameraPositions: cameraPositions(positionsByClip[index]!, index),
       ...(webcam.shadow
         ? {
             shadowIntensity: webcam.shadow.intensity,

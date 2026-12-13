@@ -10,7 +10,7 @@ import type { CursorTrajectoryDescriptor } from '../../project/cursor-trajectory
 import type { RecordingActionEvent, VideoProjectCursorSample } from '../../project/types';
 import { isBoundedNumber } from '../../project/validation/primitives';
 import { reviewRecordingWindow } from '../telemetry';
-import type { ReviewCursorFacts } from './cursor-focus-path';
+import type { RecordedCursorFacts } from '../../project/cursor-focus-path/recorded';
 import type {
   QuickEditCursorAppearance,
   QuickEditCursorAppearanceMode,
@@ -19,7 +19,7 @@ import type {
   QuickEditCursorMotionInherit,
 } from './types';
 
-export type ReviewCursorRecordedFacts = ReviewCursorFacts & {
+export type ReviewCursorRecordedFacts = RecordedCursorFacts & {
   cursorTrajectory?: CursorTrajectoryDescriptor | undefined;
 };
 

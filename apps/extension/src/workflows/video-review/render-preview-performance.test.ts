@@ -52,8 +52,9 @@ vi.mock('../../features/video/review/advanced/camera-plan-preparation', async (o
     },
   };
 });
-vi.mock('./annotation-text-fonts', async (original) => {
-  const actual = await original<typeof import('./annotation-text-fonts')>();
+vi.mock('../../features/video/composition/draw/annotation-text-fonts', async (original) => {
+  const actual =
+    await original<typeof import('../../features/video/composition/draw/annotation-text-fonts')>();
   return {
     ...actual,
     prepareReviewAnnotationTextFonts: (

@@ -1,3 +1,5 @@
+import { FOCUS_KEYS_PROJECT_VERSION } from '../project/types/model';
+import { parseQuickEditFocusKeys, motionFocusFamily } from '../project/motion/focus-keyframes';
 import { projectReviewFocusGroups } from './focus-edits';
 import type { ReviewTimeSegment } from './timeline';
 import { requiresExtendedBorderSchema } from '../project/scene/focus-appearance';
@@ -22,7 +24,19 @@ export function planReviewProjectMotion(
   segments?: readonly ReviewTimeSegment[]
 ): VideoProject | null {
   if (!content.zoom.regions.length) return project;
-  if (content.zoom.regions.some((region) => region.keys?.length)) return null;
+  if (
+    content.zoom.regions.some(
+      (region) =>
+        region.keys !== undefined &&
+        !parseQuickEditFocusKeys(region.keys, motionFocusFamily(region))
+    )
+  )
+    return null;
+  if (
+    project.version < FOCUS_KEYS_PROJECT_VERSION &&
+    content.zoom.regions.some((region) => region.keys || region.overlapPolicy)
+  )
+    project = { ...project, version: FOCUS_KEYS_PROJECT_VERSION };
   if (project.version < 55 && content.zoom.regions.some((r) => r.effect === '3d'))
     project = { ...project, version: 55 };
   if (content.zoom.regions.some((region) => region.border && region.spotlight)) return null;
@@ -32,13 +46,9 @@ export function planReviewProjectMotion(
       project.tracks.some((track) => track.id === clip.trackId && track.isRoot)
   );
   if (!clips.length) return null;
-  const activeIds = new Set(
-    resolveQuickEditActiveFocusRegions(content.zoom.regions).map((region) => region.id)
-  );
-  // Unresolved source placements keep their existing dormant bindings; conflicting copies do not render.
-  const authored = content.zoom.regions.filter(
-    (region) => region.effect === '3d' || region.dormant || activeIds.has(region.id)
-  );
+  const authored = content.zoom.regions;
+  const active = resolveQuickEditActiveFocusRegions(authored);
+  const activeIds = new Set(active.map((item) => item.id));
   const regions: VideoProjectMotionRegion[] = [];
   const groups = new Map<string, VideoProjectMotionRegion[]>();
   const retained =
@@ -51,8 +61,20 @@ export function planReviewProjectMotion(
         )
       : undefined;
   for (const region of authored) {
-    const slices = region.visualAnchor && retained ? (retained.get(region.id) ?? []) : [region];
+    const slices =
+      region.visualAnchor && retained
+        ? (retained.get(region.id) ?? projectReviewFocusGroups([region], segments)[0]?.slices ?? [])
+        : [region];
     const mapped = slices.flatMap((slice) => mapReviewMotionSlice(project, content, slice, clips));
+    if ((region.effect === '3d' || region.keys?.length) && mapped.length > 1) {
+      for (const part of mapped) if (part.sourceBinding) part.sourceBinding.linkedEdits = true;
+      if (project.version < FOCUS_KEYS_PROJECT_VERSION)
+        project = { ...project, version: FOCUS_KEYS_PROJECT_VERSION };
+    }
+    if (region.visualAnchor)
+      for (const part of mapped)
+        if (part.sourceBinding)
+          part.sourceBinding.animationGroupId = `${project.id}:motion:${region.id}`;
     regions.push(...mapped);
     groups.set(region.id, mapped);
   }
@@ -60,7 +82,11 @@ export function planReviewProjectMotion(
     if (!region.linkTo) continue;
     const retainedTarget = authored.find((target) => target.id === region.linkTo);
     const link =
-      resolveQuickEditFocusLink(authored, region.id, { sourceTime: true }) ??
+      resolveQuickEditFocusLink(
+        activeIds.has(region.id) && activeIds.has(region.linkTo) ? active : authored,
+        region.id,
+        { sourceTime: true }
+      ) ??
       (retainedTarget && (region.dormant || retainedTarget.dormant)
         ? { source: region, target: retainedTarget }
         : null);
@@ -187,6 +213,8 @@ function mappedRegion(
       ? { cursorComposition: structuredClone(region.cursorComposition) }
       : {}),
     ...(region.effect ? { effect: region.effect } : {}),
+    ...(region.overlapPolicy ? { overlapPolicy: region.overlapPolicy } : {}),
+    ...(region.keys ? { keys: structuredClone(region.keys) } : {}),
     ...(region.spatialMotion ? { spatialMotion: structuredClone(region.spatialMotion) } : {}),
     ...(region.perspective ? { perspective: structuredClone(region.perspective) } : {}),
     ...(region.depthOfField ? { depthOfField: structuredClone(region.depthOfField) } : {}),

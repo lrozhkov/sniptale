@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { reviewBuiltinTextTemplates } from '../../../../../features/video/review/annotation-effects/text-templates';
 
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -21,10 +22,22 @@ vi.mock('../../../../../platform/i18n', async (importOriginal) => ({
 let container: HTMLDivElement | null = null;
 let root: Root | null = null;
 
-async function renderFields() {
+async function renderFields(animated = false) {
   const onConvertTextClipToAnnotation = vi.fn();
   const onUpdateTextStyle = vi.fn();
   const clip = createTextClip('track-overlay', 1280, 720, 0);
+  if (animated) {
+    const { version: _version, ...settings } = reviewBuiltinTextTemplates.marker;
+    clip.title = {
+      ...settings,
+      id: 'marker',
+      enabled: true,
+      offset: 0,
+      rate: 1,
+      duration: clip.duration,
+    };
+    clip.attachment = { kind: 'viewport' };
+  }
 
   container = document.createElement('div');
   document.body.appendChild(container);
@@ -88,6 +101,15 @@ describe('workspace-sidebar/selection/text-shape', () => {
 });
 
 function registerTextFieldTests() {
+  it('uses the shared font, cascade and loop controls for a title', async () => {
+    const { onUpdateTextStyle } = await renderFields(true);
+    const panel = container!.querySelector('[data-ui="video-editor.animated-title"]')!;
+    expect(panel.textContent).toContain('gallery.videoReview.annotationTextFamily');
+    expect(panel.textContent).toContain('gallery.videoReview.annotationTextPreset_cascade');
+    expect(panel.textContent).toContain('gallery.videoReview.annotationTextHold');
+    expect(container!.textContent).not.toContain('videoEditor.sidebar.textWeightLabel');
+    expect(onUpdateTextStyle).not.toHaveBeenCalled();
+  });
   it('renders the full text style surface with shared controls', async () => {
     const { onUpdateTextStyle } = await renderFields();
 

@@ -3,6 +3,7 @@ import { App } from './shell/app';
 import { EditorResourceAdmission } from '../composition/editor-resource-admission';
 import { initTracer } from '@sniptale/platform/observability/message-tracer';
 import '@sniptale/ui/styles';
+import '../features/video/composition/draw/annotation-text-fonts.css';
 import '@sniptale/ui/styles/ai-modal';
 import '@sniptale/ui/styles/glass';
 import '@sniptale/ui/styles/toolbar';

@@ -291,3 +291,35 @@ it('applies a saved catalogue scene join through history and restores it with Un
     vi.mocked(useGlTransitionCatalog).mockImplementation(createGlCatalogFixture);
   }
 });
+
+it('restores a transferred transition in one step and retains its exact settings across Undo', () => {
+  const project = useVideoEditorStore.getState().project!;
+  const transition = { type: 'dissolve' as const, before: 0.35, after: 0.15 };
+  const join = { ...project.compositionJoins![0]!, transition };
+  useVideoEditorStore.getState().setProject({
+    ...project,
+    version: 61,
+    compositionJoins: [{ ...join, disabled: true }],
+  });
+  render();
+  const before = useVideoEditorStore.getState();
+  const toggle = () => {
+    const button = host.querySelector<HTMLButtonElement>('[role="switch"]');
+    if (!button) throw new Error('Transition switch missing');
+    act(() => button.click());
+  };
+  toggle();
+  expect(useVideoEditorStore.getState().project?.compositionJoins).toEqual([join]);
+  expect(useVideoEditorStore.getState().projectHistory.past).toHaveLength(
+    before.projectHistory.past.length + 1
+  );
+  act(() => useVideoEditorStore.getState().undoProject());
+  expect(useVideoEditorStore.getState().project?.compositionJoins).toEqual(
+    before.project?.compositionJoins
+  );
+  act(() => useVideoEditorStore.getState().redoProject());
+  toggle();
+  expect(useVideoEditorStore.getState().project?.compositionJoins).toEqual(
+    before.project?.compositionJoins
+  );
+});

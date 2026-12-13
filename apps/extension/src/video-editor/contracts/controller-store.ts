@@ -43,6 +43,7 @@ type TimelineClipAction =
   | 'placeBookendMaterial'
   | 'updateBookendPresets'
   | 'updateCompositionJoins'
+  | 'restoreFreeze'
   | 'insertMaterial'
   | 'overlayMaterial'
   | 'renameAsset'

@@ -1,3 +1,4 @@
+import { animationElapsed } from '../effect-instance/timing';
 import { reconcileVideoProjectCompositionJoins } from '../scene/joins';
 import {
   VideoClipLinkMode,
@@ -55,6 +56,7 @@ export function calculateProjectDuration(project: VideoProject): number {
     (maxEnd, clip) =>
       (clip.duration === 0 && clip.playbackWindow !== undefined) ||
       (clip.type === VideoProjectClipType.EFFECT && clip.sourceRange?.dormant) ||
+      (clip.type === 'TEXT' && clip.title?.dormant) ||
       (clip.type === VideoProjectClipType.AUDIO &&
         clip.durationMode === VideoProjectDurationMode.PROJECT)
         ? maxEnd
@@ -116,7 +118,13 @@ export function isClipActiveAtTime(clip: VideoProjectClip, currentTime: number):
   return (
     !(clip.type === VideoProjectClipType.EFFECT && clip.sourceRange?.dormant) &&
     currentTime >= clip.startTime &&
-    currentTime < getClipEndTime(clip)
+    currentTime < getClipEndTime(clip) &&
+    !(clip.type === 'TEXT' && clip.title?.dormant) &&
+    !(
+      (clip.type === 'TEXT' || clip.type === 'EFFECT') &&
+      clip.animationClock &&
+      animationElapsed(clip, currentTime) === null
+    )
   );
 }
 

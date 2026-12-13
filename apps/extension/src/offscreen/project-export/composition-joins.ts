@@ -1,3 +1,7 @@
+import {
+  prepareSourceJoin,
+  sourceJoinAt,
+} from '../../workflows/video/native-composition/source-join';
 import { createGlTransitionCanvas } from '../../features/video/composition/canvas/gl-transition';
 import type { ProjectCompositionSceneInput } from './types';
 import { renderSharedProjectComposition } from './shared-composition';
@@ -115,7 +119,21 @@ function createProjectExportCompositionJoinRenderer(
   );
   let nestedCuts: ProjectExportCompositionJoinRenderer | undefined;
   let cutSampler: ReturnType<typeof createCompositionCutSampleSource> | undefined;
-  const renderSample = async (time: number, signal: AbortSignal) => {
+  let outputTime = 0;
+  const renderSample = async (sampleTime: number, signal: AbortSignal) => {
+    const endpoints =
+      cutPlan?.boundary.scope === 'video' && cutPlan.boundary.transition?.type !== 'fade-black'
+        ? resolveVideoProjectCompositionJoinEndpoints(cutPlan, args.settings.fps, outputTime)
+        : undefined;
+    const join =
+      cutPlan &&
+      sourceJoinAt(
+        cutPlan,
+        outputTime,
+        sampleTime,
+        endpoints && (outputTime < cutPlan.seam ? endpoints.incomingTime : endpoints.outgoingTime)
+      );
+    const time = join?.time ?? sampleTime;
     const nested = cutPlan
       ? undefined
       : resolveActiveVideoProjectCompositionJoinPlan(cutPlans, time);
@@ -163,7 +181,36 @@ function createProjectExportCompositionJoinRenderer(
         ? await cutSampler!.sample(time, signal, !cutPlan || time < cutPlan.seam ? 'last' : 'first')
         : undefined;
     let sample: ReturnType<typeof resources.canvas> | undefined;
+    let joined: Awaited<ReturnType<typeof prepareSourceJoin>> | undefined;
     try {
+      if (frames && join) {
+        const peer =
+          join.peerTime === undefined
+            ? undefined
+            : await cutSampler!.sample(
+                join.peerTime,
+                signal,
+                join.peerTime < join.plan.seam ? 'last' : 'first'
+              );
+        joined = await prepareSourceJoin(
+          args.project,
+          join,
+          {
+            nominal: frames.media,
+            bindings: frames.bindings,
+            media: frames.forFrame,
+            release() {},
+          },
+          peer && {
+            nominal: peer.media,
+            bindings: peer.bindings,
+            media: peer.forFrame,
+            release: peer.release,
+          },
+          ownerDocument,
+          signal
+        );
+      }
       sample = resources.canvas('export-composition-sample', size);
       if (nested) {
         nestedCuts ??= createProjectExportCompositionJoinRenderer(args);
@@ -179,8 +226,11 @@ function createProjectExportCompositionJoinRenderer(
                   time < cutPlan.seam ? ('last' as const) : ('first' as const),
               }
             : {}),
+          ...(managed && join ? { sourceJoin: join } : {}),
           captionSampleTime: time,
-          clipMediaElements: managed ? args.job.clipMediaElements : (frames?.media ?? videos),
+          clipMediaElements: managed
+            ? args.job.clipMediaElements
+            : (joined?.nominal ?? frames?.media ?? videos),
           ownerDocument,
           effectRuntime,
           signal,
@@ -191,6 +241,7 @@ function createProjectExportCompositionJoinRenderer(
       sample?.release();
       throw error;
     } finally {
+      joined?.release();
       frames?.release();
     }
   };
@@ -227,6 +278,8 @@ function createProjectExportCompositionJoinRenderer(
       if (disposed) throw new Error('Composition export sampler is disposed.');
       const samplingSignal = AbortSignal.any([signal, controller.signal]);
       samplingSignal.throwIfAborted();
+      outputTime = time;
+      if (plan?.boundary.point || plan?.boundary.scope === 'video') endpoints.clear();
       cutPlan = plan?.boundary.sampling === 'cut' ? plan : undefined;
       if (cutPlan) {
         nestedCuts?.dispose();
@@ -241,12 +294,16 @@ function createProjectExportCompositionJoinRenderer(
         cutSampler?.dispose();
         cutSampler = undefined;
       }
-      if (!plan || plan.boundary.transition?.type === 'fade-black') {
+      if (
+        !plan ||
+        plan.boundary.scope === 'video' ||
+        plan.boundary.transition?.type === 'fade-black'
+      ) {
         const sample = await renderSample(time, samplingSignal);
         try {
           context.clearRect(0, 0, size.width, size.height);
           context.drawImage(sample.canvas, 0, 0);
-          if (plan) {
+          if (plan && plan.boundary.scope !== 'video') {
             const blend = evaluateCompositionJoin(
               time,
               plan.seam,

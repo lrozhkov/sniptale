@@ -1,3 +1,11 @@
+import {
+  annotationPhaseKeys,
+  changeAnnotationPhaseTempo,
+} from '../../../features/video/review/annotation-effects/timing';
+import {
+  readReviewAnnotationEffectDocument,
+  parsePhaseTempo,
+} from '../../../features/video/review/annotation-effects/validation';
 import { animationRuntimeDuration } from '../../../contracts/effect-runtime/animation';
 import {
   resolveEffectSourceInterval,
@@ -8,7 +16,10 @@ import { transformReviewAnnotationEffectAttachment } from '../../../features/vid
 import { resolveVideoCompositionFrame } from '../../../features/video/composition/timeline/frame';
 import { resolveEffectSourceProjection } from '../../../features/video/composition/motion/source-window';
 import { motionCameraProjection } from '../../../features/video/composition/motion/spatial';
-import { shouldLockVisualLayerToViewport } from '../../../features/video/composition/motion/layer-camera';
+import {
+  cameraForLayer,
+  shouldLockVisualLayerToViewport,
+} from '../../../features/video/composition/motion/layer-camera';
 import {
   invertQuickEditProjection,
   multiplyQuickEditProjections,
@@ -284,14 +295,69 @@ function createUpdateEffectInstance(
 ): EffectInstanceActions['updateEffectInstance'] {
   return (instanceId, patch) =>
     set((state) =>
-      applyProjectUpdate(state, (project) =>
-        applyVideoProjectMutationPatch(project, {
+      applyProjectUpdate(state, (project) => {
+        if (patch.phaseChange) return applyPhaseEdit(project, instanceId, patch.phaseChange);
+        return applyVideoProjectMutationPatch(project, {
           effectInstances: (project.effectInstances ?? []).map((instance) =>
             updateMatchingEffectInstance(project, instance, instanceId, patch)
           ),
-        })
-      )
+        });
+      })
     );
+}
+
+function applyPhaseEdit(
+  project: VideoProject,
+  id: string,
+  edit: NonNullable<Parameters<EffectInstanceActions['updateEffectInstance']>[1]['phaseChange']>
+) {
+  const instance = project.effectInstances?.find((i) => i.id === id);
+  const host = project.clips.find((c) => c.type === 'EFFECT' && c.effectInstanceId === id);
+  if (
+    !instance ||
+    host?.type !== 'EFFECT' ||
+    !isEffectInstanceEditable(project, instance) ||
+    (instance.phaseTempo?.[edit.phase] ?? 1) !== edit.previous ||
+    edit.previous === edit.value
+  )
+    return project;
+  const snapshot = project.effectSnapshots?.find((s) => s.id === instance.snapshotId);
+  const document = snapshot && readReviewAnnotationEffectDocument(snapshot.source, snapshot.sha256);
+  if (!document || !annotationPhaseKeys(document, snapshot.sha256).includes(edit.phase))
+    return project;
+  const tempo = parsePhaseTempo(
+    changeAnnotationPhaseTempo(instance.phaseTempo, edit.phase, edit.value)
+  );
+  if (tempo === null) return project;
+  const updated = { ...instance };
+  if (tempo) updated.phaseTempo = tempo;
+  else delete updated.phaseTempo;
+  let clips = project.clips;
+  if (!host.animationClock) {
+    const offset = instance.sourceStart ?? 0;
+    const rate = instance.playbackRate;
+    const extent =
+      host.playbackWindow?.extent ?? (host.playbackWindow?.offset ?? 0) + host.duration;
+    const duration = animationRuntimeDuration(document);
+    const animationClock = {
+      duration: Math.max(duration, offset),
+      slices: [{ start: 0, end: extent, sourceStart: 0, sourceEnd: duration, offset, rate }],
+    };
+    const playbackWindow = { offset: 0, ...host.playbackWindow, extent };
+    if (
+      playbackWindow.holdAt !== undefined &&
+      Math.abs(offset + playbackWindow.holdAt * rate - duration) < 1e-7
+    )
+      delete playbackWindow.holdAt;
+    clips = project.clips.map((c) =>
+      c === host ? { ...host, animationClock, playbackWindow } : c
+    );
+    Object.assign(updated, { sourceStart: 0, duration, playbackRate: 1 });
+  }
+  return applyVideoProjectMutationPatch(project, {
+    clips,
+    effectInstances: project.effectInstances!.map((i) => (i === instance ? updated : i)),
+  });
 }
 
 function updateMatchingEffectInstance(
@@ -444,7 +510,7 @@ function effectAttachmentPlane(project: VideoProject, host: VideoProjectEffectCl
       ? resolveEffectSourceProjection(project, host, frame.camera, time)
       : ([1, 0, 0, 0, 1, 0, 0, 0, 1] satisfies QuickEditHomography);
   if (!sourceMatrix) return null;
-  const camera = frame.camera;
+  const camera = cameraForLayer(frame.camera, layer);
   const outer: QuickEditHomography | null = shouldLockVisualLayerToViewport(layer, camera)
     ? [1, 0, 0, 0, 1, 0, 0, 0, 1]
     : camera.spatial
@@ -488,6 +554,25 @@ export function planEffectSourceRangeRestore(project: VideoProject, instanceId: 
   const document = snapshot && readEffectPresentationDocument(snapshot.source).document;
   if (!interval || !document) return null;
   const duration = interval.end - interval.start;
+  if (host.animationClock) {
+    // Moving the host leaves the intrinsic document duration and authored phase clock intact.
+    const window = host.playbackWindow;
+    if (!window?.extent || Math.abs(window.extent - duration) > 1e-6) return null;
+    if (
+      !host.sourceRange.dormant &&
+      Math.abs(host.startTime - interval.start) <= 1e-7 &&
+      Math.abs(host.duration - duration) <= 1e-7 &&
+      window.offset === 0
+    )
+      return null;
+    const restored = {
+      ...activateRetainedEffectHost(host),
+      startTime: interval.start,
+      duration: window.extent,
+      playbackWindow: { ...window, offset: 0 },
+    };
+    return validateRestoredTiming(project, restored, { ...instance, startTime: interval.start });
+  }
   const playbackRate = animationRuntimeDuration(document) / duration;
   if (
     !host.sourceRange.dormant &&
@@ -499,11 +584,19 @@ export function planEffectSourceRangeRestore(project: VideoProject, instanceId: 
     return null;
   const restored = { ...activateRetainedEffectHost(host), startTime: interval.start, duration };
   const timed = { ...instance, startTime: interval.start, duration, sourceStart: 0, playbackRate };
+  return validateRestoredTiming(project, restored, timed);
+}
+
+function validateRestoredTiming(
+  project: VideoProject,
+  restored: VideoProjectEffectClip,
+  timed: NonNullable<VideoProject['effectInstances']>[number]
+) {
   return isExportReadyVideoProject({
     ...project,
-    clips: project.clips.map((clip) => (clip.id === host.id ? restored : clip)),
+    clips: project.clips.map((clip) => (clip.id === restored.id ? restored : clip)),
     effectInstances: (project.effectInstances ?? []).map((entry) =>
-      entry.id === instanceId ? timed : entry
+      entry.id === timed.id ? timed : entry
     ),
   })
     ? { host: restored, instance: timed }

@@ -31,6 +31,7 @@ type Passes = ReturnType<typeof resolveVideoCompositionRenderPasses>;
 
 /** The raster program is needed only when the resolved camera actually samples depth. */
 export function nativeCameraUsesDepth(camera: VideoCompositionCameraState): boolean {
+  if (camera.sourceCameras) return camera.sourceCameras.some(nativeCameraUsesDepth);
   return (
     camera.spatial?.focus.some(
       ({ settings, weight }) => settings.enabled && settings.strength > 0 && weight > 0

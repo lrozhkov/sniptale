@@ -160,7 +160,10 @@ function renderCombinedTextFields(
     <div className="space-y-3">
       {content}
       {style}
-      {selectedClip && isTextClip(selectedClip) && onConvertTextClipToAnnotation ? (
+      {selectedClip &&
+      isTextClip(selectedClip) &&
+      !selectedClip.title &&
+      onConvertTextClipToAnnotation ? (
         <TextTemplateUpgradeFields
           key={selectedClip.id}
           clipId={selectedClip.id}

@@ -1,3 +1,4 @@
+import { cameraForLayer, cameraForSource } from '../../motion/layer-camera';
 import {
   buildGlTrackPlan,
   type GlTrackJunction,
@@ -78,53 +79,74 @@ export function resolveVideoCompositionFrame(
       ...(options.cameraViewport ? { cameraViewport: options.cameraViewport } : {}),
     });
   const cursor = resolveVideoCompositionCursor(project, currentTime, actions);
-  const sourceContentTransform = camera.sourceContentTransform;
   const contentLayers = (layers: VideoCompositionFrame['visualLayers']) =>
-    sourceContentTransform
-      ? layers.map((layer) =>
-          layer.kind === 'video' && layer.clipId === camera.sourceClipId
-            ? { ...layer, sourceContentTransform }
-            : layer.kind === 'effect' &&
-                layer.sourceAttachment &&
-                layer.sourceAttachment.owner.clipId === camera.sourceClipId
-              ? {
-                  ...layer,
-                  sourceAttachment: {
-                    ...layer.sourceAttachment,
-                    innerTransform: sourceContentTransform,
-                  },
-                }
-              : layer
-        )
+    camera.sourceContentTransform || camera.sourceCameras
+      ? layers.map((layer) => {
+          const { sourceContentTransform, sourceClipId } = cameraForLayer(camera, layer);
+          if (!sourceContentTransform) return layer;
+          if (layer.kind === 'video' && layer.clipId === sourceClipId)
+            return { ...layer, sourceContentTransform };
+          if (
+            (layer.kind === 'effect' || layer.kind === 'text') &&
+            layer.sourceAttachment &&
+            layer.sourceAttachment.owner.clipId === sourceClipId
+          )
+            return {
+              ...layer,
+              sourceAttachment: {
+                ...layer.sourceAttachment,
+                innerTransform: sourceContentTransform,
+              },
+            };
+          return layer;
+        })
       : layers;
   const visualLayers = contentLayers(
     resolveVideoCompositionVisualLayers(project, currentTime, layerOptions)
   );
   const glTrackPlans = resolveTrackPlans(project, currentTime, visualLayers, timelineIndex);
+  const documents = project.sourceInteractionDocuments;
+  const authoredLayers = documents?.length
+    ? visualLayers.filter(
+        (layer) =>
+          layer.kind === 'video' &&
+          documents.some(
+            (doc) =>
+              doc.binding.sourceInstanceId === layer.clip.sourceInstanceId &&
+              doc.binding.assetId === layer.clip.assetId
+          )
+      )
+    : [];
+  const concurrent = authoredLayers.length > 1;
   const sourceCursors = new Map<string, NonNullable<VideoCompositionFrame['cursor']>>();
   for (const layer of visualLayers) {
-    if (layer.kind !== 'video' || !glTrackPlans.has(layer.clip.trackId)) continue;
+    if (layer.kind !== 'video' || (!concurrent && !glTrackPlans.has(layer.clip.trackId))) continue;
     const scoped = resolveVideoCompositionCursor(project, currentTime, actions, layer.clipId);
+    const pose = cameraForSource(camera, layer.clipId);
+    const sourceContentTransform = pose.sourceContentTransform;
     if (scoped)
       sourceCursors.set(
         layer.clipId,
-        sourceContentTransform && layer.clipId === camera.sourceClipId
+        sourceContentTransform && layer.clipId === pose.sourceClipId
           ? {
               ...scoped,
-              ...mapCompositionPointThroughSourceContent(project, camera, currentTime, scoped),
+              ...mapCompositionPointThroughSourceContent(project, pose, currentTime, scoped),
               scale:
                 scoped.scale * Math.hypot(sourceContentTransform[0], sourceContentTransform[3]),
             }
           : scoped
       );
   }
+  const sourceContentTransform = camera.sourceContentTransform;
   const liftedCursor =
-    cursorSample?.sourceAnchor &&
-    visualLayers.some(
-      (layer) =>
-        layer.clipId === cursorSample.sourceAnchor?.sourceClipId &&
-        glTrackPlans.has(layer.clip.trackId)
-    );
+    concurrent ||
+    (cursor?.artwork && authoredLayers.some((layer) => sourceCursors.has(layer.clipId))) ||
+    (cursorSample?.sourceAnchor &&
+      visualLayers.some(
+        (layer) =>
+          layer.clipId === cursorSample.sourceAnchor?.sourceClipId &&
+          glTrackPlans.has(layer.clip.trackId)
+      ));
   return {
     ...(glTrackPlans.size ? { glTrackPlans } : {}),
     ...(sourceCursors.size ? { sourceCursors } : {}),
@@ -206,4 +228,31 @@ function resolveTrackPlans(
     plans.set(trackId, result.root);
   }
   return plans;
+}
+
+/** GL state painting already owns its pointers. Other simultaneous sources use their own poses. */
+export function sceneOverlayFrames(frame: VideoCompositionFrame): VideoCompositionFrame[] {
+  const result = [frame];
+  if (!frame.sourceCursors) return result;
+  for (const layer of frame.visualLayers) {
+    if (layer.kind !== 'video' || frame.glTrackPlans?.has(layer.clip.trackId)) continue;
+    const cursor = frame.sourceCursors.get(layer.clipId);
+    if (!cursor?.visible) continue;
+    const pose = cameraForLayer(frame.camera, layer);
+    const camera =
+      pose.sourceClipId && pose.sourceClipId !== layer.clipId
+        ? {
+            focusPoint: pose.focusPoint,
+            motionBlurAmount: 0,
+            regionId: null,
+            scale: 1,
+            viewportX: 0,
+            viewportY: 0,
+            viewportWidth: pose.viewportWidth * pose.scale,
+            viewportHeight: pose.viewportHeight * pose.scale,
+          }
+        : pose;
+    result.push({ ...frame, actions: [], camera, cursor });
+  }
+  return result;
 }

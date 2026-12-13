@@ -33,6 +33,7 @@ import {
   backupReview,
   flushReviewTextVoiceBuffers,
   leaveReviewInspector,
+  openReviewInspectorInVideoEditor,
 } from './inspector-binding';
 import { useReviewProjectCommands } from './project-controls';
 import { ReviewKeyboardHelp } from './keyboard-help';
@@ -468,6 +469,7 @@ type ReviewInspectorHostProps = {
   watermarkRetryGeneration: number;
   presentationSettings: ReviewInspectorBindingProps['editors']['presentation']['settings'];
   presentationPending: boolean;
+  presentationPicker: ReviewInspectorBindingProps['editors']['presentation']['picker'];
   presentationError: ReviewInspectorBindingProps['editors']['presentation']['error'];
   backgroundImportPending: boolean;
   backgroundImportFailed: boolean;
@@ -1492,6 +1494,20 @@ function ReviewEditor({
       onBasicMode: () => latestTimelineHandlers.current.state.setMode('basic'),
       onCloseEditor: () => latestTimelineHandlers.current.leaveEditor(),
       onNewProject: () => latestTimelineHandlers.current.projectCommands.newProject?.(),
+      onOpenVideoEditor: () => {
+        const { state: current, canvasComments: comments } = latestTimelineHandlers.current;
+        const source = exitOwner.current.resource;
+        current.pause();
+        openReviewInspectorInVideoEditor(
+          current,
+          comments,
+          () =>
+            exitOwner.current.active &&
+            exitOwner.current.resource === source &&
+            exitOwner.current.session === current.session,
+          source
+        );
+      },
       onBackup: () => {
         const { state: currentState, canvasComments: currentComments } =
           latestTimelineHandlers.current;
@@ -1637,6 +1653,9 @@ function ReviewEditor({
         onBasicMode={features.mode === 'advanced' ? timelineCommands.onBasicMode : undefined}
         busy={busy || editing.exporter.phase !== 'idle'}
         onClose={panelsEnabled ? timelineCommands.onCloseEditor : undefined}
+        onOpenVideoEditor={
+          import.meta.env.MODE === 'standalone' ? undefined : timelineCommands.onOpenVideoEditor
+        }
         onNewProject={timelineCanNewProject ? timelineCommands.onNewProject : undefined}
         onBackup={timelineCanBackup ? timelineCommands.onBackup : undefined}
       />
@@ -1964,6 +1983,7 @@ function ReviewEditor({
                 watermarkRetryGeneration={state.watermark.resourceRetryGeneration}
                 presentationSettings={state.presentation.settings}
                 presentationPending={state.presentation.pending}
+                presentationPicker={state.presentation.picker}
                 presentationError={state.presentation.error}
                 backgroundImportPending={state.backgroundImport.pending}
                 backgroundImportFailed={state.backgroundImport.failed}

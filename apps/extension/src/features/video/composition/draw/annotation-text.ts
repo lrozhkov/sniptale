@@ -2,7 +2,7 @@ import {
   legacyReviewTextAppearance,
   reviewTextCssColor,
   type ReviewTextAppearance,
-} from '../../features/video/review/annotation-effects/text-appearance';
+} from '../../review/annotation-effects/text-appearance';
 import {
   prepareReviewAnnotationTextLayout,
   reviewAnnotationTextBackgroundRect,
@@ -11,10 +11,10 @@ import {
   reviewTextRevealUnit,
   sampleReviewAnnotationText,
   sampleReviewTextReveal,
-} from '../../features/video/review/annotation-effects/text-animation';
-import { resolveReviewAnnotationTextTime } from '../../features/video/review/annotation-effects/timing';
-import type { ReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/types';
-import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
+} from '../../review/annotation-effects/text-animation';
+import { resolveReviewAnnotationTextTime } from '../../review/annotation-effects/timing';
+import type { ReviewAnnotationTextClip } from '../../review/annotation-effects/types';
+import type { ReviewTimeSegment } from '../../review/time-segment';
 
 type Size = { width: number; height: number };
 
@@ -67,13 +67,15 @@ export function drawReviewAnnotationText(
   clip: ReviewAnnotationTextClip,
   time: number,
   plane: Size,
-  output: Size & { x?: number; y?: number },
+  output: Size & { x?: number; y?: number; opacity?: number; layerBlur?: number },
   segments?: readonly ReviewTimeSegment[],
   localMaterial = false
 ) {
   const sample = sampleReviewAnnotationText(clip, time, segments);
   if (!sample || !clip.text.trim()) return;
   const { motion, reveal } = sample;
+  const opacityMultiplier = output.opacity ?? 1;
+  const layerBlur = output.layerBlur ?? 0;
   const { transform } = clip;
   const width = transform.width * plane.width;
   const height = transform.height * plane.height;
@@ -135,7 +137,16 @@ export function drawReviewAnnotationText(
       for (const part of parts ?? []) {
         rows?.set(part.row, Math.max(rows.get(part.row) ?? 0, part.state.opacity));
       }
-      paintTextBackground(context, appearance, layout, fontSize, motion.opacity, rows, viewport);
+      paintTextBackground(
+        context,
+        appearance,
+        layout,
+        fontSize,
+        motion.opacity * opacityMultiplier,
+        rows,
+        viewport,
+        layerBlur
+      );
     }
     context.fillStyle = clip.color;
     if (motion.shine > 0) {
@@ -185,10 +196,10 @@ export function drawReviewAnnotationText(
         x - padding > viewport.right
       )
         return;
-      context.globalAlpha = opacity;
+      context.globalAlpha = opacity * opacityMultiplier;
       context.filter =
-        blur > 0
-          ? `blur(${reviewAnnotationTextBlurPixels(blur, fontSize, output.height / plane.height)}px)`
+        blur > 0 || layerBlur > 0
+          ? `blur(${reviewAnnotationTextBlurPixels(blur, fontSize, output.height / plane.height) + layerBlur}px)`
           : 'none';
       if (stroke) {
         context.shadowColor = 'transparent';
@@ -231,11 +242,12 @@ function paintTextBackground(
   fontSize: number,
   opacity: number,
   visibleRows: ReadonlyMap<number, number> | null,
-  viewport: ReturnType<typeof localViewport>
+  viewport: ReturnType<typeof localViewport>,
+  layerBlur: number
 ) {
   if (layout.width <= 0 || opacity <= 0) return;
   context.fillStyle = background.color;
-  context.filter = 'none';
+  context.filter = layerBlur > 0 ? `blur(${layerBlur}px)` : 'none';
   if (background.mode === 'block') {
     context.globalAlpha = opacity * background.opacity;
     const { x, y, width, height } = reviewAnnotationTextBackgroundRect(

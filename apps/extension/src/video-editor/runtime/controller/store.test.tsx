@@ -124,6 +124,7 @@ const expectedKeys = {
     'placeBookendMaterial',
     'updateBookendPresets',
     'updateCompositionJoins',
+    'restoreFreeze',
     'insertMaterial',
     'overlayMaterial',
     'addAssetClip',

@@ -3,7 +3,11 @@ import { InspectProjectRecognition } from './recognition';
 import { CameraAppearanceControls } from '../inputs/camera-appearance';
 import { activeCameraPosition } from '../../../../../features/video/project/camera/animation';
 import type React from 'react';
-import { translate } from '../../../../../platform/i18n';
+import { useState } from 'react';
+import { InspectorActionButton } from '../shared/actions';
+import { useVideoEditorTimelineEditingPort } from '../../../../runtime/controller/store';
+import type { VideoProjectVideoClip } from '../../../../../features/video/project/types/model';
+import { formatNumber, translate, useAppLocale } from '../../../../../platform/i18n';
 import {
   isAnnotationClip,
   isSubtitleClip,
@@ -243,9 +247,9 @@ function createStandardClipGroups(
       id: 'conversion',
       semantic: 'processing' as const,
       label: translate('videoEditor.sidebar.textTemplateUpgradeLabel'),
-      visible: isTextClip(clip) && !!props.onConvertTextClipToAnnotation,
+      visible: isTextClip(clip) && !clip.title && !!props.onConvertTextClipToAnnotation,
       content:
-        isTextClip(clip) && props.onConvertTextClipToAnnotation ? (
+        isTextClip(clip) && !clip.title && props.onConvertTextClipToAnnotation ? (
           <TextTemplateUpgradeFields
             key={clip.id}
             clipId={clip.id}
@@ -386,6 +390,48 @@ function isMediaFrameClip(clip: NonNullable<WorkspaceSidebarSelectionPanelProps[
   return isVideoClip(clip) || clip.type === VideoProjectClipType.IMAGE;
 }
 
+function SavedFreezeControls({
+  clip,
+  project,
+  locked,
+}: {
+  clip: VideoProjectVideoClip;
+  project: WorkspaceSidebarSelectionPanelProps['project'];
+  locked: boolean;
+}) {
+  const restore = useVideoEditorTimelineEditingPort((port) => port.restoreFreeze);
+  const [refused, setRefused] = useState(false);
+  const locale = useAppLocale();
+  const seconds = (value: number) =>
+    [
+      formatNumber(value, { maximumFractionDigits: 3 }, locale),
+      translate('videoEditor.sidebar.typingSeconds'),
+    ].join(' ');
+  return (
+    <div className="sniptale-parameter-stack">
+      {clip.disabledFreezes?.map((point) => (
+        <InspectorActionButton
+          key={point.id}
+          type="button"
+          className="w-full justify-between gap-1 tabular-nums"
+          disabled={locked}
+          onClick={() => setRefused(restore(clip.id, point.id, project).status === 'rejected')}
+        >
+          <span>{translate('videoEditor.sidebar.restoreFreeze')}</span>
+          <span>
+            {seconds(point.sourceTime)} · +{seconds(point.duration)}
+          </span>
+        </InspectorActionButton>
+      ))}
+      {refused && (
+        <p role="alert" className="text-xs">
+          {translate('videoEditor.sidebar.restoreFreezeFailed')}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function createTimingGroup(
   props: WorkspaceSidebarSelectionPanelProps,
   clip: NonNullable<WorkspaceSidebarSelectionPanelProps['selectedClip']>,
@@ -406,6 +452,9 @@ function createTimingGroup(
               ? { onEditCameraPosition: props.onEditCameraPosition }
               : {})}
           />
+        ) : null}
+        {clip.type === 'VIDEO' && clip.disabledFreezes?.length ? (
+          <SavedFreezeControls key={clip.id} clip={clip} project={props.project} locked={locked} />
         ) : null}
         <ClipTimingControls {...props} clip={clip} locked={locked} />
       </>

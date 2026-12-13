@@ -117,7 +117,7 @@ function parseAnchors(raw: unknown): ReviewAnnotationEffect['anchors'] | null {
   return anchors;
 }
 
-function parsePhaseTempo(raw: unknown): ReviewAnnotationPhaseTempo | undefined | null {
+export function parsePhaseTempo(raw: unknown): ReviewAnnotationPhaseTempo | undefined | null {
   if (raw === undefined) return undefined;
   if (!isPlainRecord(raw)) return null;
   const tempo: ReviewAnnotationPhaseTempo = {};
@@ -200,7 +200,7 @@ export function parseTextLoop(raw: unknown): ReviewTextLoop | null {
   return { preset, period: raw['period'], amount: raw['amount'] };
 }
 
-function parseTextClip(raw: unknown): ReviewAnnotationTextClip | null {
+export function parseTextClip(raw: unknown): ReviewAnnotationTextClip | null {
   if (
     !isRecord(raw) ||
     !identity(raw['id']) ||
@@ -623,7 +623,12 @@ export function reviewAnnotationTextWorkFitsSegments(
   return advanceUnanchoredBefore(unanchored, Infinity);
 }
 
-function textWorkFitsUnanchored(clips: readonly ReviewAnnotationTextClip[]) {
+export function textWorkFitsUnanchored(
+  clips: readonly Pick<
+    ReviewAnnotationTextClip,
+    'start' | 'end' | 'enabled' | 'text' | 'visualAnchor'
+  >[]
+) {
   const intervals: { start: number; end: number; work: number }[] = [];
   for (const clip of clips) {
     if (clip.visualAnchor || !clip.enabled || !clip.text.trim()) continue;

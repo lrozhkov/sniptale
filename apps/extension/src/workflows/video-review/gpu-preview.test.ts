@@ -53,7 +53,7 @@ import {
 import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import { createReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/text-animation';
-import * as annotationText from './draw-annotation-text';
+import * as annotationText from '../../features/video/composition/draw/annotation-text';
 import * as preparedText from './prepared-annotation-text';
 import {
   createQuickEditSourceStyle,

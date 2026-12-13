@@ -1,3 +1,4 @@
+import { AnimatedTitleFields } from './animated-title';
 import { translate } from '../../../../../platform/i18n';
 import { isTextClip } from '../../../../../features/video/project/timeline';
 import type { WorkspaceSidebarProps } from '../../contracts/props';
@@ -154,14 +155,21 @@ export function renderTextStyleFields(
 
   return (
     <div className="sniptale-parameter-stack space-y-3">
-      <TextStyleFields
-        clipId={selectedClip.id}
+      <AnimatedTitleFields
+        clip={selectedClip}
         disabled={selectedTrackLocked}
-        style={selectedClip.style}
-        recentColors={recentColors}
-        onRememberRecentColor={onRememberRecentColor}
-        onUpdateTextStyle={onUpdateTextStyle}
+        update={onUpdateTextStyle}
       />
+      {!selectedClip.title && (
+        <TextStyleFields
+          clipId={selectedClip.id}
+          disabled={selectedTrackLocked}
+          style={selectedClip.style}
+          recentColors={recentColors}
+          onRememberRecentColor={onRememberRecentColor}
+          onUpdateTextStyle={onUpdateTextStyle}
+        />
+      )}
     </div>
   );
 }

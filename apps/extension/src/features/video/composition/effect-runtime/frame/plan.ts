@@ -1,4 +1,9 @@
 import {
+  sampleReviewAnnotationEffect,
+  resolveReviewAnnotationPhaseTiming,
+} from '../../../review/annotation-effects/timing';
+import { animationPlacementTime } from '../../../project/effect-instance/timing';
+import {
   resolveAnimationObjectRenderBounds,
   resolveAnimationObjectBitmapBounds,
 } from '@sniptale/runtime-contracts/animation-template';
@@ -64,7 +69,23 @@ export function resolveEffectRuntimeFramePlans(
     const host = project.clips.find(
       (clip) => clip.type === 'EFFECT' && clip.effectInstanceId === instance.id
     );
-    const timing = resolveEffectInstanceTime(instance, duration, projectTime, host);
+    let timing = resolveEffectInstanceTime(instance, duration, projectTime, host);
+    if (timing && host?.type === 'EFFECT' && host.animationClock) {
+      const phases = resolveReviewAnnotationPhaseTiming(
+        document,
+        instance.phaseTempo,
+        snapshot.sha256
+      );
+      if (instance.phaseTempo && !phases)
+        throw new EffectRuntimePlanError('effectPlanIntegrityFailure');
+      const sample = sampleReviewAnnotationEffect(
+        host.animationClock,
+        duration,
+        animationPlacementTime(host, projectTime),
+        phases
+      );
+      timing = sample ? { effectTime: sample.time, progress: sample.progress } : null;
+    }
     if (!timing) continue;
     const target = resolveEffectRuntimeFrameTarget(project, instance, projectTime);
     if (target === null) continue;

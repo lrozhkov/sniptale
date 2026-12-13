@@ -1,3 +1,4 @@
+import { hasCameraMediaAt } from '../../../../features/video/project/camera/animation';
 import { expect, it } from 'vitest';
 import { createStore } from 'zustand/vanilla';
 import {
@@ -542,3 +543,17 @@ import { applyVideoProjectMutationPatch } from '../../../../features/video/proje
 import { isExportReadyVideoProject } from '../../../../features/video/project/validation/root';
 import { hydrateVideoProject } from '../../../../features/video/project/hydration';
 import { resolveVideoCompositionFrame } from '../../../../features/video/composition/timeline/frame';
+
+it('retains the held sample on both sides of a linked camera split at double speed', () => {
+  const { project, screen, camera } = setup(4, 5);
+  camera.cameraTiming = { offsetSeconds: 0, transitions: 'bounded' };
+  camera.sourceStart = 9;
+  camera.sourceDuration = 3;
+  camera.playbackWindow = { offset: 0, extent: 5, holdAt: 1 };
+  const result = splitProjectClipsAtTimeWithResult(project, screen.id, 6)!;
+  const parts = result.project.clips.filter((clip) => clip.trackId === camera.trackId);
+  expect(parts).toHaveLength(2);
+  for (const part of parts) {
+    expect(hasCameraMediaAt(result.project, part, part.startTime + part.duration - 0.1)).toBe(true);
+  }
+});

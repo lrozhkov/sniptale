@@ -1,13 +1,18 @@
+import type { VideoEditorInsertionActions } from './contracts/insertion';
+import {
+  createQuickEditBorder,
+  createQuickEditSpotlight,
+} from '../../../features/video/project/scene/focus-appearance';
 import { parseCameraBackgroundZoomBehavior } from '../../../features/video/project/motion/spatial';
 import { DEFAULT_MOTION_PHASE_TRANSITIONS } from '../../../features/video/project/motion/transitions';
 import type { VideoEditorSceneBackgroundEdit } from '../../contracts/commands/patches';
 import { isRecord, isBoundedNumber } from '../../../features/video/project/validation/primitives';
 import { parseSceneBackgroundSettings } from '../../../features/video/project/scene/background-settings';
-import { getMotionInsertionRange } from '../../../features/video/project/motion/placement';
+import { resolveMotionInsertion } from '../../../features/video/project/motion/placement';
 import { getVideoProjectUtilityLanes } from '../../../features/video/project/utility-lanes';
 import { getVideoProjectActionPresentation } from '../../../features/video/project/action-presentation';
 import { createVideoProjectMotionRegion } from '../../../features/video/project/motion';
-import { bindMotionRegionToUniqueVideo } from '../../../features/video/project/motion/source-binding';
+import { bindMotionRegionToClip } from '../../../features/video/project/motion/source-binding';
 import { createVideoProjectCursorTrack } from '../../../features/video/project/defaults';
 import {
   syncProjectSceneBackground,
@@ -49,6 +54,7 @@ type SharedTimelineAction =
   | 'upsertObjectTrackCorrectionAnchor';
 
 type WorkspaceProjectUpdaterStore = Pick<ProjectLifecyclePort, 'project'> & {
+  selectedClipId?: string | null;
   getCurrentTime: () => number;
 } & Pick<ClipSelectionPort, 'selectMotionRegion'> &
   Pick<RecordingTelemetryPort, 'recordingTelemetry'> &
@@ -56,6 +62,7 @@ type WorkspaceProjectUpdaterStore = Pick<ProjectLifecyclePort, 'project'> & {
   EffectEditingPort;
 
 type PreviewProjectUpdaterStore = Pick<ProjectLifecyclePort, 'project'> & {
+  selectedClipId?: string | null;
   getCurrentTime: () => number;
 } & Pick<ClipSelectionPort, 'selectMotionRegion'> &
   Pick<
@@ -232,39 +239,63 @@ function createMotionRegionUpdaters(store: WorkspaceProjectUpdaterStore) {
   };
 }
 
-function createMotionRegionAdder(store: PreviewProjectUpdaterStore) {
-  return (startTime?: number, effect?: '3d') => {
+function createMotionRegionAdder(
+  store: PreviewProjectUpdaterStore
+): VideoEditorInsertionActions['onAddMotionRegion'] {
+  return (startTime, effect = 'zoom') => {
     store.updateProject((project) => {
-      if (project.motionRegions?.length && getVideoProjectUtilityLanes(project).camera.locked)
-        return project;
-      const time = startTime ?? store.getCurrentTime();
+      const target = resolveMotionInsertion(
+        project,
+        startTime ?? store.getCurrentTime(),
+        store.selectedClipId
+      );
       const range =
-        effect === '3d'
-          ? Number.isFinite(time) && time >= 0 && time < project.duration
-            ? { startTime: time, duration: project.duration - time }
-            : null
-          : getMotionInsertionRange(project, time);
-      if (!range) return project;
+        effect === '3d' ? target?.spatial : effect === 'zoom' ? target?.zoom : target?.appearance;
+      if (!target || !range) return project;
       const created = createVideoProjectMotionRegion(
         project,
         range.startTime,
         DEFAULT_MOTION_PHASE_TRANSITIONS
       );
-      const region = bindMotionRegionToUniqueVideo(project, {
-        ...created,
-        ...(created.cursorComposition
-          ? { cursorComposition: { ...created.cursorComposition, mode: 'off' as const } }
-          : {}),
-        ...(effect === '3d'
-          ? {
-              effect,
-              focusMode: 'MANUAL' as const,
-              scale: 1,
-              perspective: { enabled: true, rotateX: -12, rotateY: 18, rotateZ: 0, strength: 0.5 },
-            }
-          : {}),
-        duration: Math.min(created.duration, range.duration),
-      });
+      const region = bindMotionRegionToClip(
+        {
+          ...created,
+          ...(created.cursorComposition
+            ? { cursorComposition: { ...created.cursorComposition, mode: 'off' as const } }
+            : {}),
+          ...(effect === 'border'
+            ? {
+                border: createQuickEditBorder(),
+                borderTarget: 'window' as const,
+                zoomInDuration: 1,
+              }
+            : {}),
+          ...(effect === 'lens' || effect === 'spotlight'
+            ? {
+                spotlight: createQuickEditSpotlight(effect),
+                spotlightTarget: 'source-scene' as const,
+                focusMode: 'MANUAL' as const,
+              }
+            : {}),
+          ...(effect === '3d'
+            ? {
+                effect,
+                focusMode: 'MANUAL' as const,
+                scale: 1,
+                perspective: {
+                  enabled: true,
+                  rotateX: -12,
+                  rotateY: 18,
+                  rotateZ: 0,
+                  strength: 0.5,
+                },
+              }
+            : {}),
+          duration: Math.min(created.duration, range.duration),
+        },
+        target.clip,
+        'source-window'
+      );
       queueMicrotask(() => store.selectMotionRegion(region.id));
       return {
         ...project,

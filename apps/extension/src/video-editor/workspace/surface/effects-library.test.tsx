@@ -372,6 +372,12 @@ it.each(['targetEffect', 'transition'] as const)(
               button.textContent?.includes('Fade')
       );
       expect(action?.disabled).toBe(true);
+      if (kind === 'targetEffect')
+        expect(
+          fixture.host.querySelector<HTMLButtonElement>(
+            '[data-ui="video-editor.effects-library.add-3d"]'
+          )?.disabled
+        ).toBe(true);
       const before = useVideoEditorStore.getState().project;
       await act(async () => action!.click());
       expect(useVideoEditorStore.getState().project).toBe(before);
@@ -491,3 +497,31 @@ it('uses imported checked GL presets in the library and keeps unsupported source
     vi.mocked(useGlTransitionCatalog).mockImplementation(createGlCatalogFixture);
   }
 });
+
+it.each(['3d', 'zoom'])(
+  'applies %s from Effects to the selected source at a join and refuses duplicates',
+  async (kind) => {
+    const fixture = await mountNativeLibrary('targetEffect');
+    try {
+      const button = () =>
+        fixture.host.querySelector<HTMLButtonElement>(
+          `[data-ui="video-editor.effects-library.add-${kind}"]`
+        );
+      expect(button()?.disabled).toBe(false);
+      await act(async () => button()!.click());
+      const state = useVideoEditorStore.getState();
+      expect(state.project?.motionRegions).toHaveLength(1);
+      const part = state.project!.motionRegions![0]!;
+      expect(part.sourceBinding?.clipId).toBe(fixture.first.id);
+      expect(part.effect === '3d').toBe(kind === '3d');
+      expect(part.startTime).toBe(4.5);
+      expect(part.duration).toBeLessThanOrEqual(0.5);
+      await act(async () => state.selectClip(fixture.first.id));
+      expect(button()?.disabled).toBe(true);
+      await act(async () => useVideoEditorStore.getState().undoProject());
+      expect(button()?.disabled).toBe(false);
+    } finally {
+      fixture.dispose();
+    }
+  }
+);

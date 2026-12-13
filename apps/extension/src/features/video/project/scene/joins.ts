@@ -27,7 +27,18 @@ export function parseVideoProjectCompositionJoins(
     if (
       !isRecord(entry) ||
       Object.keys(entry).some(
-        (key) => !['id', 'clipId', 'edge', 'transition', 'sampling', 'sourceRange'].includes(key)
+        (key) =>
+          ![
+            'id',
+            'clipId',
+            'edge',
+            'transition',
+            'sampling',
+            'sourceRange',
+            'disabled',
+            'point',
+            'scope',
+          ].includes(key)
       ) ||
       !identity(entry['id']) ||
       (entry['sampling'] !== undefined && entry['sampling'] !== 'cut')
@@ -63,7 +74,45 @@ export function parseVideoProjectCompositionJoins(
         : !sourceRange
     )
       return null;
+    const scope = entry['scope'];
+    if (scope !== undefined && (scope !== 'video' || entry['sampling'] !== 'cut')) return null;
+    const rawPoint = entry['point'];
+    let point: VideoProjectCompositionJoin['point'];
+    if (rawPoint !== undefined) {
+      if (
+        entry['sampling'] !== 'cut' ||
+        entry['edge'] !== 'start' ||
+        range !== undefined ||
+        !isRecord(rawPoint) ||
+        Object.keys(rawPoint).some(
+          (key) =>
+            key !== 'clock' && key !== 'time' && key !== 'freezeId' && key !== 'authoredSplit'
+        ) ||
+        (rawPoint['clock'] !== 'source' &&
+          rawPoint['clock'] !== 'hold' &&
+          rawPoint['clock'] !== 'splice') ||
+        !isBoundedNumber(rawPoint['time'], 0, MAX_VIDEO_PROJECT_DURATION_SECONDS)
+      )
+        return null;
+      const freezeId = rawPoint['freezeId'];
+      if (freezeId !== undefined && (!identity(freezeId) || rawPoint['clock'] !== 'hold'))
+        return null;
+      const authoredSplit = rawPoint['authoredSplit'];
+      if (
+        authoredSplit !== undefined &&
+        !isBoundedNumber(authoredSplit, 0, MAX_VIDEO_PROJECT_DURATION_SECONDS)
+      )
+        return null;
+      point = {
+        ...(authoredSplit !== undefined ? { authoredSplit } : {}),
+        clock: rawPoint['clock'],
+        time: rawPoint['time'],
+        ...(freezeId ? { freezeId } : {}),
+      };
+    }
     const raw = entry['transition'];
+    const disabled = entry['disabled'];
+    if (disabled !== undefined && (disabled !== true || raw === undefined)) return null;
     if (
       raw !== undefined &&
       (!isRecord(raw) ||
@@ -71,13 +120,22 @@ export function parseVideoProjectCompositionJoins(
           Object.keys(raw).some((key) => !['type', 'before', 'after', 'color'].includes(key))))
     )
       return null;
-    const transition = raw === undefined ? undefined : parseCompositionJoinSettings(raw);
-    const pair = hasAnchor ? JSON.stringify([entry['clipId'], entry['edge']]) : undefined;
+    const transition =
+      raw === undefined
+        ? undefined
+        : parseCompositionJoinSettings(raw, point ? MAX_VIDEO_PROJECT_DURATION_SECONDS : undefined);
+    const pair = hasAnchor ? JSON.stringify([entry['clipId'], entry['edge'], point]) : undefined;
     if (transition === null || ids.has(entry['id']) || (pair !== undefined && edges.has(pair)))
       return null;
     ids.add(entry['id']);
     if (pair !== undefined) edges.add(pair);
-    const base = { id: entry['id'], ...(transition ? { transition } : {}) };
+    const base = {
+      id: entry['id'],
+      ...(point ? { point } : {}),
+      ...(scope ? { scope: 'video' as const } : {}),
+      ...(transition ? { transition } : {}),
+      ...(disabled ? { disabled: true as const } : {}),
+    };
     if (identity(entry['clipId']) && (entry['edge'] === 'start' || entry['edge'] === 'end')) {
       const anchor: { clipId: string; edge: 'start' | 'end' } = {
         clipId: entry['clipId'],
@@ -112,6 +170,12 @@ export function hasValidVideoProjectCompositionJoinReferences(project: VideoProj
     return project.clips.some(
       (clip) =>
         clip.id === entry.clipId &&
+        (!(entry.point || entry.scope) || clip.type === 'VIDEO') &&
+        (!entry.point?.freezeId ||
+          (clip.type === 'VIDEO' &&
+            !!clip.disabledFreezes?.some(
+              (hold) => hold.id === entry.point?.freezeId && entry.point.time <= hold.duration
+            ))) &&
         (clip.type === 'IMAGE' || clip.type === 'VIDEO') &&
         (!range ||
           (clip.type === 'VIDEO' &&
@@ -119,6 +183,29 @@ export function hasValidVideoProjectCompositionJoinReferences(project: VideoProj
             (clip.sourceInstanceId ?? clip.id) === range.sourceInstanceId))
     );
   });
+}
+
+/** Map a continuous seam without rounding to a preview or export cadence. */
+export function compositionJoinSeam(
+  boundary: VideoProjectCompositionJoin,
+  clip: VideoProject['clips'][number]
+) {
+  const point = boundary.point;
+  if (!point) return boundary.edge === 'start' ? clip.startTime : clip.startTime + clip.duration;
+  if (
+    clip.type !== 'VIDEO' ||
+    point.freezeId ||
+    (point.clock === 'hold' && clip.playbackWindow?.holdAt === undefined)
+  )
+    return null;
+  const offset =
+    point.clock === 'hold'
+      ? point.time - (clip.playbackWindow?.offset ?? 0)
+      : (point.time - clip.sourceStart) / (clip.playbackRate ?? 1);
+  // One microsecond covers round-off at a shared source edge after a speed change.
+  return offset < -0.000001 || offset > clip.duration + 0.000001
+    ? null
+    : clip.startTime + Math.min(clip.duration, Math.max(0, offset));
 }
 
 /** Split endpoints follow their descendant; deletion never redirects to a neighbouring track. */
@@ -144,7 +231,21 @@ export function reconcileVideoProjectCompositionJoins(
       compositionJoins.push(entry);
       continue;
     }
-    const descendant = entry.edge === 'end' ? splitLineage?.get(entry.clipId) : undefined;
+    const tail = splitLineage?.get(entry.clipId);
+    const descendant =
+      entry.edge === 'end' ||
+      (entry.point &&
+        tail &&
+        project.clips.some(
+          (item) =>
+            item.id === tail &&
+            (entry.point?.freezeId
+              ? item.type === 'VIDEO' &&
+                item.disabledFreezes?.some((hold) => hold.id === entry.point?.freezeId)
+              : compositionJoinSeam(entry, item) !== null)
+        ))
+        ? tail
+        : undefined;
     const clipId = descendant && media.has(descendant) ? descendant : entry.clipId;
     const clip = project.clips.find((item) => item.id === clipId);
     if (
@@ -183,14 +284,16 @@ function firstTickAtOrAfter(time: number, fps: number): number {
 export function resolveVideoProjectCompositionJoinPlans(
   project: VideoProject
 ): VideoProjectCompositionJoinPlan[] {
-  const positions = (project.compositionJoins ?? [])
+  const anchored = (project.compositionJoins ?? [])
     .flatMap((boundary) => {
       if (boundary.clipId === undefined) return [];
       const clip = project.clips.find(
         (item) => item.id === boundary.clipId && (item.type === 'IMAGE' || item.type === 'VIDEO')
       );
       if (!clip) throw new Error('Missing composition join anchor.');
-      const seam = boundary.edge === 'start' ? clip.startTime : clip.startTime + clip.duration;
+      const seam = compositionJoinSeam(boundary, clip);
+      if (seam === null || (boundary.point && (!boundary.transition || boundary.disabled)))
+        return [];
       const range = boundary.sourceRange;
       if (range) {
         const others = project.clips.filter(
@@ -212,16 +315,44 @@ export function resolveVideoProjectCompositionJoinPlans(
       return [{ boundary, seam }];
     })
     .sort((a, b) => a.seam - b.seam);
+  // A standalone transition on a removed interval takes precedence over that cut's
+  // own transition. Keep the underlying descriptor so disabling the override restores it.
+  const positions = anchored.filter((position, index) => {
+    if (position.boundary.sampling !== 'cut') return true;
+    const overriding = anchored.findIndex(
+      (other) => other.boundary.point && Math.abs(other.seam - position.seam) <= 0.000001
+    );
+    return overriding < 0 || overriding === index;
+  });
   const presentationPositions = positions.filter(({ boundary }) => boundary.sampling !== 'cut');
   const plans: VideoProjectCompositionJoinPlan[] = [];
   for (const position of positions) {
     const { boundary, seam } = position;
     const transition = boundary.transition;
-    if (!transition || seam <= 0 || seam >= project.duration) continue;
+    if (
+      boundary.disabled ||
+      !transition ||
+      (!boundary.point && (seam <= 0 || seam >= project.duration))
+    )
+      continue;
     const bounds = boundary.sampling === 'cut' ? positions : presentationPositions;
     const index = bounds.indexOf(position);
     const beforeStart = bounds[index - 1]?.seam ?? 0;
     const afterEnd = bounds[index + 1]?.seam ?? project.duration;
+    if (boundary.point && beforeStart <= seam && seam <= afterEnd) {
+      const before = Math.min(transition.before, seam - beforeStart);
+      const after = Math.min(transition.after, afterEnd - seam);
+      if (before + after > 0)
+        plans.push({
+          boundary,
+          seam,
+          before,
+          after,
+          outgoingStart: beforeStart,
+          incomingEnd: afterEnd,
+        });
+      continue;
+    }
     if (beforeStart >= seam || afterEnd <= seam)
       throw new Error('Composition join regions have collapsed.');
     plans.push({
@@ -239,6 +370,17 @@ export function resolveVideoProjectCompositionJoinPlans(
       const previous = layer[index - 1]!;
       const current = layer[index]!;
       const span = current.seam - previous.seam;
+      if (previous.boundary.point || current.boundary.point) {
+        if (previous.after + current.before <= span) continue;
+        if (!previous.boundary.point) previous.after = Math.max(0, span - current.before);
+        else if (!current.boundary.point) current.before = Math.max(0, span - previous.after);
+        else {
+          const fitted = fitCompositionJoinPortions(previous.after, current.before, span);
+          previous.after = fitted.outgoing;
+          current.before = fitted.incoming;
+        }
+        continue;
+      }
       const outgoing = previous.boundary.transition,
         incoming = current.boundary.transition;
       if (
@@ -263,7 +405,7 @@ export function resolveVideoProjectCompositionJoinPlans(
       }
     }
   }
-  return plans;
+  return plans.filter((plan) => plan.before + plan.after > 0);
 }
 
 /** Presentation joins wrap the main composition, including its independently allocated source cuts. */
@@ -295,6 +437,8 @@ export function resolveVideoProjectCompositionJoinEndpoints(
       time >= plan.seam + plan.after
     )
       throw new Error('Invalid moving composition join time.');
+    if (plan.seam === 0 || plan.seam === plan.incomingEnd)
+      return { outgoingTime: time, incomingTime: time };
     const bits = new DataView(new ArrayBuffer(8));
     bits.setFloat64(0, plan.seam);
     bits.setBigUint64(0, bits.getBigUint64(0) - 1n);

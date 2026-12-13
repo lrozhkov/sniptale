@@ -30,7 +30,10 @@ import {
   spatialReviewCommentSpace,
 } from './scene-frame';
 import { drawReviewAnnotationFrame } from './annotation-renderer';
-import { drawReviewAnnotationText, reviewAnnotationLayers } from './draw-annotation-text';
+import {
+  drawReviewAnnotationText,
+  reviewAnnotationLayers,
+} from '../../features/video/composition/draw/annotation-text';
 import type { ReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/types';
 import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
 import { drawReviewClicks } from './render-click-animation';

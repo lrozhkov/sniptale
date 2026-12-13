@@ -1,3 +1,4 @@
+import { cameraForSource } from '../../../../../features/video/composition/motion/layer-camera';
 import { projectCursorSpatialSettings } from '../../../../../features/video/composition/motion/cursor-orientation';
 import { cameraSpatialMotionPose } from '../../../../../features/video/project/motion/spatial';
 import type { GpuPreviewOutput } from '../../../../../features/video/composition/canvas/preview-presentation';
@@ -45,7 +46,8 @@ export function useFramingFrame(
   const { project, region, assetUrls } = props;
   const renderer = useContext(WorkspacePreviewContext)?.preferences.preferences.renderer ?? 'gpu';
   const identity = useFramingSourceIdentity(project);
-  const time = Math.min(project.duration, region.startTime + region.duration / 2);
+  const time =
+    props.frameTime ?? Math.min(project.duration, region.startTime + region.duration / 2);
   const key = JSON.stringify([
     renderer,
     time,
@@ -216,12 +218,15 @@ export function useFramingFrame(
 function prepareFramingRequest(input: FramingRequest, time: number) {
   if (input.region.focusMode !== VideoMotionFocusMode.CURSOR)
     return { camera: input.camera, nominalScale: input.region.scale };
-  const viewport = resolveVideoCompositionCamera({
+  const frameCamera = resolveVideoCompositionCamera({
     project: input.project,
     currentTime: time,
     actions: [],
     cursorSample: null,
   });
+  const viewport = input.region.sourceBinding
+    ? cameraForSource(frameCamera, input.region.sourceBinding.clipId)
+    : frameCamera;
   const plan = isVideoProjectUtilityLaneVisible(input.project, 'camera')
     ? resolveProjectCursorCameraPlan(input.project, input.region)
     : null;
@@ -232,7 +237,7 @@ function prepareFramingRequest(input: FramingRequest, time: number) {
 
 /** Rendering owns the selected target pose; gestures consume only its projected world. */
 export function resolveFramingRenderCamera(
-  props: Pick<FramingPreviewProps, 'project' | 'region'>,
+  props: Pick<FramingPreviewProps, 'project' | 'region' | 'frameTime'>,
   overview: boolean,
   view: Pick<
     ReturnType<typeof useFramingInteraction>,
@@ -253,7 +258,7 @@ export function resolveFramingRenderCamera(
               ? projectCursorSpatialSettings(
                   project,
                   region,
-                  region.startTime + region.duration / 2
+                  props.frameTime ?? region.startTime + region.duration / 2
                 )
               : region,
             region.effect === '3d' && region.cursorComposition?.mode !== 'off' ? 0 : 0.5

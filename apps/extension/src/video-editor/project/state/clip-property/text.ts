@@ -1,3 +1,8 @@
+import {
+  titleSettings,
+  validAnimatedTitle,
+  validAnimatedTitleWork,
+} from '../../../../features/video/project/text/animated-title';
 import { applyVideoProjectMutationPatch } from '../../../../features/video/project/mutation';
 import {
   VideoProjectClipType,
@@ -82,14 +87,23 @@ function createTextClipContentUpdater(
           return project;
         }
 
-        return applyVideoProjectMutationPatch(project, {
-          clips: project.clips.map((clip) =>
-            clip.id === clipId &&
-            (clip.type === VideoProjectClipType.TEXT || clip.type === VideoProjectClipType.SUBTITLE)
-              ? { ...clip, text }
-              : clip
-          ),
-        });
+        const clips = project.clips.map((clip) =>
+          clip.id === clipId && (clip.type === 'TEXT' || clip.type === 'SUBTITLE')
+            ? { ...clip, text }
+            : clip
+        );
+        if (
+          clips.some(
+            (clip) =>
+              clip.id === clipId &&
+              clip.type === 'TEXT' &&
+              clip.title &&
+              !validAnimatedTitle(clip.title, text)
+          ) ||
+          !validAnimatedTitleWork(clips)
+        )
+          return project;
+        return applyVideoProjectMutationPatch(project, { clips });
       })
     );
 }
@@ -97,11 +111,46 @@ function createTextClipContentUpdater(
 function createTextClipStyleUpdater(
   set: VideoEditorStoreSet
 ): VideoEditorProjectState['updateTextClipStyle'] {
-  return createClipStyleUpdater(set, TEXT_STYLE_LIMITS, (clip, clipId, normalizedPatch) =>
-    clip.id === clipId && clip.type === VideoProjectClipType.TEXT
+  const plain = createClipStyleUpdater(set, TEXT_STYLE_LIMITS, (clip, clipId, normalizedPatch) =>
+    clip.id === clipId && clip.type === VideoProjectClipType.TEXT && !clip.title
       ? { ...clip, style: { ...clip.style, ...normalizedPatch } }
       : clip
   );
+  return (clipId, patch) => {
+    const edit = patch.animatedTitle;
+    if (!edit) return plain(clipId, patch);
+    set((state) =>
+      applyProjectUpdate(state, (project) => {
+        const clip = project.clips.find((c) => c.id === clipId);
+        if (
+          clip?.type !== 'TEXT' ||
+          !areClipTracksEditable(project, [clipId]) ||
+          JSON.stringify(clip.title) !== JSON.stringify(edit.previous)
+        )
+          return project;
+        const clock = clip.title ?? { id: clip.id, offset: 0, rate: 1, duration: clip.duration };
+        const title = { ...clock, ...structuredClone(titleSettings(edit.settings)) };
+        if (
+          !validAnimatedTitle(title, clip.text) ||
+          JSON.stringify(clip.title) === JSON.stringify(title)
+        )
+          return project;
+        const clips = project.clips.map((c) =>
+          c === clip
+            ? {
+                ...clip,
+                title,
+                playbackWindow: clip.playbackWindow ?? { offset: 0, extent: clip.duration },
+                attachment: clip.attachment ?? { kind: 'viewport' as const },
+              }
+            : c
+        );
+        return validAnimatedTitleWork(clips)
+          ? applyVideoProjectMutationPatch(project, { clips })
+          : project;
+      })
+    );
+  };
 }
 
 function createShapeClipStyleUpdater(
@@ -122,9 +171,7 @@ function createClipStyleUpdater(
     clipId: string,
     normalizedPatch: Record<string, string | number>
   ) => VideoProjectClip
-):
-  | VideoEditorProjectState['updateTextClipStyle']
-  | VideoEditorProjectState['updateShapeClipStyle'] {
+): VideoEditorProjectState['updateShapeClipStyle'] {
   return (clipId, patch) =>
     set((state) => {
       const normalizedPatch = normalizeNumericStylePatch(patch, limits);

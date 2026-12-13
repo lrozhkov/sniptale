@@ -15,14 +15,16 @@ import type { VideoCompositionCameraState } from '../types';
 /** Montage owns its canvas reference and clock; shared interpolation owns only the pose. */
 export function evaluateMotionSpatial(
   project: { width: number; height: number },
-  from: (MotionSpatialSettings & { focusMode?: string }) | null,
-  to: MotionSpatialSettings & { focusMode?: string },
+  from: (MotionSpatialSettings & { focusMode?: string; keepPerspectiveWindow?: boolean }) | null,
+  to: MotionSpatialSettings & { focusMode?: string; keepPerspectiveWindow?: boolean },
   progress: number,
   cursorActivation?: number
 ): VideoCompositionCameraState['spatial'] {
   if (
     !(from?.focusMode === 'CURSOR' && hasCursorComposition(from.cursorComposition)) &&
     !(to.focusMode === 'CURSOR' && hasCursorComposition(to.cursorComposition)) &&
+    !from?.keepPerspectiveWindow &&
+    !to.keepPerspectiveWindow &&
     !hasCameraPerspective(from?.perspective) &&
     !hasCameraPerspective(to.perspective) &&
     !from?.depthOfField?.enabled &&
@@ -47,6 +49,14 @@ export function evaluateMotionSpatial(
       ...(cursorActivation !== undefined ? { progress: cursorActivation } : {}),
       to: to.focusMode === 'CURSOR' && hasCursorComposition(to.cursorComposition),
     }),
+    ...(from?.keepPerspectiveWindow || to.keepPerspectiveWindow
+      ? {
+          lockBackground: true,
+          windowMotion:
+            (from?.keepPerspectiveWindow || hasCameraPerspective(from?.perspective) ? 1 - t : 0) +
+            (to.keepPerspectiveWindow || hasCameraPerspective(to.perspective) ? t : 0),
+        }
+      : {}),
     reference,
   };
 }

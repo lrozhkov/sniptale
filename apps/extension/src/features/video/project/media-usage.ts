@@ -1,3 +1,4 @@
+import { videoSourceStyleImageIds } from './scene/source-styles';
 import { getSourceVoiceoverAssetReferences } from './source-voiceover';
 import { getVideoProjectWatermarkAsset } from './scene/watermark';
 import type { VideoProject } from './types';
@@ -21,6 +22,10 @@ export type ProjectAssetUse = { assetId: string } & (
 export function getProjectAssetUses(project: VideoProject): ProjectAssetUse[] {
   const uses: ProjectAssetUse[] = [];
   for (const clip of project.clips) {
+    if (clip.type === VideoProjectClipType.VIDEO && (clip.sourceStyles || clip.disabledFreezes)) {
+      for (const assetId of videoSourceStyleImageIds(clip))
+        uses.push({ assetId, kind: 'clip', clipId: clip.id });
+    }
     if (clip.type === VideoProjectClipType.AUDIO) {
       for (const replacement of clip.transcript?.replacements ?? [])
         uses.push({ assetId: replacement.assetId, kind: 'clip', clipId: clip.id });

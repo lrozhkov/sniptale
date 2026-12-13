@@ -401,3 +401,37 @@ it.each([
       expect(restore.title).toBe(translate('gallery.videoReview.windowLayoutFitCanvas'));
   }
 );
+
+it('opens local cursor fields without Gallery and respects track locks when adding a motion', async () => {
+  const onEditMediaClip = vi.fn();
+  await renderHarness({ onEditMediaClip }, true);
+  const summary = [...container!.querySelectorAll('summary')].find((item) =>
+    item.textContent?.includes(translate('gallery.videoReview.cursorMotionTrack'))
+  )!;
+  await act(async () => summary.click());
+  const add = () =>
+    [
+      ...container!.querySelectorAll<HTMLButtonElement>(
+        '[data-ui="video-editor.source-cursor"] button'
+      ),
+    ].find((item) => item.textContent?.includes(translate('gallery.videoReview.cursorMotionAdd')))!;
+  expect(add().disabled).toBe(true);
+  await act(async () => add().click());
+  expect(onEditMediaClip).not.toHaveBeenCalled();
+  await renderHarness({ onEditMediaClip }, false);
+  await act(async () => add().click());
+  expect(onEditMediaClip).toHaveBeenCalledWith(
+    'clip-1',
+    expect.objectContaining({
+      kind: 'source-cursor',
+      sourceInstanceId: 'clip-1',
+      value: expect.objectContaining({
+        cursorMotions: [expect.objectContaining({ inherit: { appearance: true } })],
+      }),
+    })
+  );
+});
+
+vi.mock('../../../../../features/video/project/cursor-motion/paint', () => ({
+  appleCursorDataUrl: () => 'data:image/png;base64,cursor',
+}));

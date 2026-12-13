@@ -6,6 +6,7 @@ import {
   REVIEW_ANNOTATION_PHASE_TEMPO_MIN,
   type ReviewAnnotationEffect,
   type ReviewAnnotationPhaseTempo,
+  type ReviewAnnotationPhaseKey,
   type ReviewAnnotationTextClip,
 } from './types';
 
@@ -126,6 +127,29 @@ export function resolveReviewAnnotationEffectPhases(
   return { enterEnd: legacy.enterEnd, exitStart: legacy.exitStart };
 }
 
+export function annotationPhaseKeys(
+  document: AnimationTemplate,
+  digest?: string
+): ReviewAnnotationPhaseKey[] {
+  const phases = resolveReviewAnnotationEffectPhases(document, digest);
+  if (!phases) return [];
+  const keys: ReviewAnnotationPhaseKey[] = [];
+  if (phases.enterEnd > document.animation.ip) keys.push('enter');
+  if (phases.exitStart > phases.enterEnd) keys.push('hold');
+  if (document.animation.op > phases.exitStart) keys.push('exit');
+  return keys;
+}
+export function changeAnnotationPhaseTempo(
+  current: ReviewAnnotationPhaseTempo | undefined,
+  phase: ReviewAnnotationPhaseKey,
+  value: number
+) {
+  const next = { ...current };
+  if (value === 1) delete next[phase];
+  else next[phase] = value;
+  return Object.keys(next).length ? next : undefined;
+}
+
 /** Resolves second-domain phase boundaries and tempo for a template, or undefined when unavailable. */
 export function resolveReviewAnnotationPhaseTiming(
   document: AnimationTemplate,
@@ -199,7 +223,7 @@ export function projectReviewAnnotationEffect(
   return { slices, duration };
 }
 
-function activeReviewAnnotationSlice(
+export function activeReviewAnnotationSlice(
   projection: ReturnType<typeof projectReviewAnnotationEffect>,
   resultTime: number
 ): ReviewAnnotationEffectSlice | undefined {

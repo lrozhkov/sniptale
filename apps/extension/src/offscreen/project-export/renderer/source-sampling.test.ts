@@ -1583,3 +1583,64 @@ it('preserves a retained exposure after another preparation fails and drains it 
   expect(f.clones[0]!.close).toHaveBeenCalledOnce();
   expect(f.canvases.every((canvas) => canvas.width === 0 && canvas.height === 0)).toBe(true);
 });
+
+it('keeps the continuous join source separate from an ordinary export at the same time', async () => {
+  const f = fixture();
+  vi.stubGlobal('VideoFrame', class {});
+  const frame = resolveVideoCompositionRenderPasses(f.project, 1.2).overlayFrame;
+  const retained = vi.fn(),
+    moving = vi.fn(),
+    release = vi.fn();
+  const sample = vi.fn(async (time: number) => {
+    const media = new Map([
+      [f.clip.id, { sourceWidth: 640, sourceHeight: 360, draw: time === 1.5 ? retained : moving }],
+    ]);
+    return { media, bindings: new Map<string, never>(), forFrame: () => media, release };
+  });
+  const owner = createProjectExportSourceSampling({
+    ...f,
+    ownerDocument: {} as Document,
+    sourceUrl: () => 'physical',
+    createSamples: () => ({ sample, dispose: vi.fn() }),
+  });
+  try {
+    const input = {
+      project: f.project,
+      frame,
+      time: 1.2,
+      fallback: 'last' as const,
+      media: new Map(),
+    };
+    const prepared = await owner.prepare({
+      ...input,
+      sourceJoin: {
+        time: 1.2,
+        peerTime: 1.5,
+        plan: {
+          boundary: {
+            id: 'join',
+            sampling: 'cut',
+            edge: 'start',
+            clipId: f.clip.id,
+            point: { clock: 'source', time: 1.5 },
+            transition: { type: 'dissolve', before: 0.5, after: 0.5 },
+          },
+          seam: 1.5,
+          before: 0.5,
+          after: 0.5,
+          outgoingStart: 0,
+          incomingEnd: 4,
+        },
+      },
+    });
+    expect(prepared.media.get(f.clip.id)).toMatchObject({ draw: retained });
+    const ordinary = await owner.prepare(input);
+    expect(ordinary.media.get(f.clip.id)).toMatchObject({ draw: moving });
+    expect(release).toHaveBeenCalledTimes(2);
+    ordinary.release();
+    expect(release).toHaveBeenCalledTimes(3);
+  } finally {
+    await owner.dispose();
+    vi.unstubAllGlobals();
+  }
+});

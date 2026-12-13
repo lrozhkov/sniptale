@@ -18,7 +18,8 @@ type MaterialInsertRoomResult =
 export function makeRoomForMaterial(
   project: VideoProject,
   time: number,
-  duration: number
+  duration: number,
+  stationary?: ReadonlySet<string>
 ): MaterialInsertRoomResult {
   if (!Number.isFinite(time) || time < 0 || !Number.isFinite(duration) || duration <= 0) {
     return { status: 'rejected', reason: 'invalid-cut' };
@@ -31,7 +32,7 @@ export function makeRoomForMaterial(
   }
   const affectedIds = new Set(
     project.clips
-      .filter((clip) => clip.startTime + clip.duration > time)
+      .filter((clip) => !stationary?.has(clip.id) && clip.startTime + clip.duration > time)
       .flatMap((clip) => getLinkedClipIds(project, clip.id))
   );
   if (
@@ -45,6 +46,7 @@ export function makeRoomForMaterial(
   let divided = project;
   const trailingClipIdsBySourceId = new Map<string, string>();
   for (const original of project.clips) {
+    if (stationary?.has(original.id)) continue;
     const clip = divided.clips.find(({ id }) => id === original.id);
     if (!clip || clip.startTime >= time || clip.startTime + clip.duration <= time) continue;
     const result = splitProjectClipsAtTimeWithResult(divided, clip.id, time);
@@ -55,7 +57,9 @@ export function makeRoomForMaterial(
     divided = result.project;
   }
   const tailIds = new Set(
-    divided.clips.filter(({ startTime }) => startTime >= time).map(({ id }) => id)
+    divided.clips
+      .filter(({ id, startTime }) => !stationary?.has(id) && startTime >= time)
+      .map(({ id }) => id)
   );
   return {
     status: 'ready',

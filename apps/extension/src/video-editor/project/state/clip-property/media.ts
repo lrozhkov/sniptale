@@ -1,3 +1,10 @@
+import {
+  parseVideoProjectSourceInteractionDocuments,
+  hasValidVideoProjectSourceInteractionReferences,
+} from '../../../../features/video/project/source-interaction-documents';
+import { isVideoProjectUtilityLaneLocked } from '../../../../features/video/project/utility-lanes';
+import { isVideoProjectClipCollection } from '../../../../features/video/project/validation/clips';
+import { videoSourceStyleImageIds } from '../../../../features/video/project/scene/source-styles';
 import { parseSourceImageFilterStack } from '../../../../features/image-filters/contract';
 import {
   resolveMediaPaddingLayout,
@@ -56,6 +63,82 @@ export function createClipMediaStyleActions(
         applyProjectUpdate(state, (project) => {
           const clip = project.clips.find((item) => item.id === clipId);
           if (!isMediaClip(clip) || !areClipTracksEditable(project, [clipId])) return project;
+          if (edit.kind === 'source-cursor') {
+            if (
+              clip.type !== 'VIDEO' ||
+              isVideoProjectUtilityLaneLocked(project, 'actions') ||
+              edit.sourceInstanceId !== (clip.sourceInstanceId ?? clip.id)
+            )
+              return project;
+            const sourceInstanceId = edit.sourceInstanceId;
+            const documents = project.sourceInteractionDocuments ?? [];
+            const owner = documents.find(
+              (doc) =>
+                doc.binding.assetId === clip.assetId &&
+                doc.binding.sourceInstanceId === sourceInstanceId
+            );
+            const current = owner && {
+              cursorEnabled: owner.cursorEnabled,
+              cursorMotions: owner.cursorMotions,
+              cursorAppearance: owner.cursorAppearance,
+            };
+            const key = (value: typeof current | typeof edit.previous) =>
+              value &&
+              JSON.stringify([value.cursorEnabled, value.cursorMotions, value.cursorAppearance]);
+            if (key(edit.previous) !== key(current) || key(current) === key(edit.value))
+              return project;
+            const { cursorAppearance: _old, ...base } = owner ?? {
+              id: crypto.randomUUID(),
+              binding: { assetId: clip.assetId, sourceInstanceId },
+              timeline: { presses: [], overrides: [] },
+              keyboardEnabled: true,
+              mouseEnabled: true,
+              cursorAppearance: undefined,
+            };
+            const { cursorEnabled, cursorMotions, cursorAppearance } = edit.value;
+            const updated = {
+              ...base,
+              cursorEnabled,
+              cursorMotions,
+              ...(cursorAppearance !== undefined ? { cursorAppearance } : {}),
+            };
+            const next = owner
+              ? documents.map((doc) => (doc === owner ? updated : doc))
+              : [...documents, updated];
+            const parsed = parseVideoProjectSourceInteractionDocuments(next, {
+              allowVisualAnchors: true,
+              allowCursorAppearance: true,
+            });
+            if (!parsed) return project;
+            const candidate = applyVideoProjectMutationPatch(project, {
+              ...(!clip.sourceInstanceId
+                ? {
+                    clips: project.clips.map((item) =>
+                      item === clip ? { ...clip, sourceInstanceId } : item
+                    ),
+                  }
+                : {}),
+              sourceInteractionDocuments: parsed,
+            });
+            return hasValidVideoProjectSourceInteractionReferences(candidate) ? candidate : project;
+          }
+          if (edit.kind === 'source-styles') {
+            if (
+              clip.type !== VideoProjectClipType.VIDEO ||
+              JSON.stringify(edit.previous) !== JSON.stringify(clip.sourceStyles) ||
+              JSON.stringify(edit.styles) === JSON.stringify(clip.sourceStyles ?? [])
+            )
+              return project;
+            const updated = { ...clip };
+            if (edit.styles.length) updated.sourceStyles = structuredClone(edit.styles);
+            else delete updated.sourceStyles;
+            const clips = project.clips.map((item) => (item.id === clipId ? updated : item));
+            if (!isVideoProjectClipCollection(clips)) return project;
+            for (const id of videoSourceStyleImageIds(updated)) {
+              if (getAssetById(project, id)?.type !== 'IMAGE') return project;
+            }
+            return applyVideoProjectMutationPatch(project, { clips });
+          }
           if (edit.kind === 'source-filters') {
             if (clip.type !== VideoProjectClipType.VIDEO) return project;
             const stack = edit.stack === null ? undefined : parseSourceImageFilterStack(edit.stack);

@@ -63,6 +63,7 @@ export interface ProjectCompositionSceneInput {
   currentTime: number;
   captionSampleTime?: number;
   sourceSamplingFallback?: 'first' | 'last';
+  sourceJoin?: import('../../workflows/video/native-composition/source-join').SourceJoin;
   job: Pick<
     ExportJobState,
     | 'sourceSampling'

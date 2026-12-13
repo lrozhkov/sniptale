@@ -1,5 +1,10 @@
+import { sampleQuickEditFocusKeySpan } from '../../project/motion/focus-keyframes';
 import type { VideoProject, VideoProjectMotionRegion } from '../../project/types';
-import { motionTransitionSettings, getMotionAnimationTime } from '../../project/motion/timing';
+import {
+  motionKeyPhase,
+  motionTransitionSettings,
+  getMotionAnimationTime,
+} from '../../project/motion/timing';
 import { motionBlurPhaseSetting } from '../../project/motion/blur';
 
 /** Camera exposure in seconds: 100% spans one 30 FPS frame, independent of playback refresh. */
@@ -38,8 +43,17 @@ export function regionMotionBlurAmount(
   edges: { connectedIn: boolean; connectedOut: boolean },
   project?: VideoProject
 ) {
-  if (region.motionBlur === undefined) return region.motionBlurAmount ?? 0;
   const phase = motionRegionBlurPhase(region, time, edges, project);
+  if (project && region.keys?.[0]?.family === 'zoom' && phase === 'hold') {
+    const span = sampleQuickEditFocusKeySpan(
+      region.keys,
+      motionKeyPhase(project, region, time).phase
+    );
+    const key = span?.from;
+    if (key?.family === 'zoom' && key.transition !== 'hold' && key.motionBlur?.enabled)
+      return key.motionBlur.strength;
+  }
+  if (region.motionBlur === undefined) return region.motionBlurAmount ?? 0;
   if (phase === 'hold' || motionTransitionSettings(region, phase).instant) return 0;
   const setting = motionBlurPhaseSetting(region.motionBlur, phase);
   return setting.enabled ? setting.strength : 0;

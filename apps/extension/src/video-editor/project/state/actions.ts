@@ -54,6 +54,7 @@ type VideoEditorProjectActionKeys =
   | 'placeBookendMaterial'
   | 'updateBookendPresets'
   | 'updateCompositionJoins'
+  | 'restoreFreeze'
   | 'insertMaterial'
   | 'overlayMaterial'
   | 'addAnnotationOverlay'

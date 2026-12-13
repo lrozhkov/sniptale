@@ -16,6 +16,8 @@ import type { InspectorDisclosureProps } from './compact-inspector-controls/shar
 export function PresentationJoinFields(props: {
   label: string;
   value: CompositionJoinSettings | undefined;
+  hideTiming?: boolean;
+  maximumDuration?: number;
   timing?: CompositionJoinSettings | undefined;
   Details: ComponentType<InspectorDisclosureProps>;
   preferenceId: string;
@@ -42,7 +44,7 @@ export function PresentationJoinFields(props: {
         )}
         value={timing[edge]}
         min={value[opposite] === 0 ? 0.05 : 0}
-        max={60 - value[opposite]}
+        max={(props.maximumDuration ?? 60) - value[opposite]}
         scrubEnabled={false}
         stepperPlacement="sides"
         step={0.05}
@@ -119,7 +121,7 @@ export function PresentationJoinFields(props: {
             label={translate('gallery.videoReview.presentationDuration')}
             value={timing.before + timing.after}
             min={0.05}
-            max={60}
+            max={props.maximumDuration ?? 60}
             scrubEnabled={false}
             stepperPlacement="sides"
             step={0.05}
@@ -129,13 +131,15 @@ export function PresentationJoinFields(props: {
             onPreview={(total) => props.onPreview(total === null ? null : resize(total))}
           />
           {props.children}
-          <Details
-            label={translate('gallery.videoReview.presentationJoinTiming')}
-            preferenceId={`${props.preferenceId}.joinTiming`}
-          >
-            {number('before')}
-            {number('after')}
-          </Details>
+          {!props.hideTiming && (
+            <Details
+              label={translate('gallery.videoReview.presentationJoinTiming')}
+              preferenceId={`${props.preferenceId}.joinTiming`}
+            >
+              {number('before')}
+              {number('after')}
+            </Details>
+          )}
         </>
       )}
     </div>
@@ -147,4 +151,23 @@ export function PresentationJoinFields(props: {
       ? { ...value, before, after: total - before }
       : { type: 'dissolve', before, after: total - before };
   }
+}
+
+export function TransitionScopeField(props: {
+  className?: string;
+  scope: 'video' | undefined;
+  onChange(scope: 'scene' | 'video'): void;
+}) {
+  return (
+    <SelectField<'scene' | 'video'>
+      {...(props.className ? { className: props.className } : {})}
+      label={translate('gallery.videoReview.transitionScope')}
+      value={props.scope ?? 'scene'}
+      options={[
+        { value: 'scene', label: translate('gallery.videoReview.transitionScopeScene') },
+        { value: 'video', label: translate('gallery.videoReview.transitionScopeVideo') },
+      ]}
+      onChange={props.onChange}
+    />
+  );
 }

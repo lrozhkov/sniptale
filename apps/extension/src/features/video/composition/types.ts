@@ -60,6 +60,11 @@ interface VideoCompositionLayerBase<TClip, TKind extends string> {
 }
 
 export interface VideoCompositionResolvedTextClip {
+  titleSample?: {
+    document: import('../review/annotation-effects/types').ReviewAnnotationTextClip;
+    time: number;
+    plane: { width: number; height: number };
+  };
   id: string;
   text: string;
   trackId: string;
@@ -104,7 +109,17 @@ export interface VideoCompositionSpotlightState {
   phase: 'enter' | 'hold' | 'exit';
   progress: number;
   from?: QuickEditSpotlight;
+  keyBlend?: { from: QuickEditSpotlight; progress: number };
   clipId?: string;
+}
+
+interface VideoCompositionAttachment {
+  /** Disposable source geometry; the host still owns body geometry and animation timing. */
+  sourceAttachment?: {
+    owner: Extract<VideoCompositionVisualLayer, { kind: 'video' }>;
+    mapping: Omit<VisualLayerSourcePointMapping, 'point'>;
+    innerTransform?: QuickEditHomography;
+  };
 }
 
 export type VideoCompositionVisualLayer =
@@ -124,16 +139,10 @@ export type VideoCompositionVisualLayer =
       spotlights?: readonly VideoCompositionSpotlightState[];
     })
   | VideoCompositionLayerBase<VideoProjectImageClip, 'image'>
-  | VideoCompositionLayerBase<VideoCompositionResolvedTextClip, 'text'>
+  | (VideoCompositionLayerBase<VideoCompositionResolvedTextClip, 'text'> &
+      VideoCompositionAttachment)
   | VideoCompositionLayerBase<VideoCompositionResolvedAnnotationClip, 'annotation'>
-  | (VideoCompositionLayerBase<VideoProjectEffectClip, 'effect'> & {
-      /** Disposable source geometry; the host still owns body geometry and animation timing. */
-      sourceAttachment?: {
-        owner: Extract<VideoCompositionVisualLayer, { kind: 'video' }>;
-        mapping: Omit<VisualLayerSourcePointMapping, 'point'>;
-        innerTransform?: QuickEditHomography;
-      };
-    })
+  | (VideoCompositionLayerBase<VideoProjectEffectClip, 'effect'> & VideoCompositionAttachment)
   | VideoCompositionLayerBase<VideoProjectShapeClip, 'shape'>;
 
 export interface VideoCompositionCursorState {
@@ -173,6 +182,8 @@ export interface VideoCompositionActionState {
 }
 
 export interface VideoCompositionCameraState {
+  /** Independent poses for concurrent source windows, in project layer order. */
+  sourceCameras?: readonly VideoCompositionCameraState[];
   /** A source-window camera leaves all other visual layers outside its exposure passes. */
   sourceClipId?: string;
   /** Inner source motion in the clip plane, before outer window projection. */

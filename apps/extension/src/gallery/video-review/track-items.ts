@@ -1,3 +1,4 @@
+import { reviewCursorMotionShapeTitleKeys } from '../../ui/cursor-shape-labels';
 import type {
   QuickEditAdvancedContent,
   QuickEditTrack,
@@ -45,14 +46,6 @@ import {
 import { createTrackProjection, reviewOriginalAudioDisplayRange } from './track-projection';
 import { translate, formatNumber, type AppLocale } from '../../platform/i18n';
 import type { ReviewAudioAsset } from './use-review-audio';
-
-export const reviewCursorMotionShapeTitleKeys = {
-  arrow: 'gallery.videoReview.cursorShapeArrow',
-  pointer: 'gallery.videoReview.cursorShapePointer',
-  grab: 'gallery.videoReview.cursorShapeGrab',
-  text: 'gallery.videoReview.cursorShapeText',
-  crosshair: 'gallery.videoReview.cursorShapeCrosshair',
-} as const;
 
 export const reviewTrackTitleKeys = {
   source: 'gallery.videoReview.sourceVideo',

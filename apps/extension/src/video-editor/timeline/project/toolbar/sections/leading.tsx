@@ -16,6 +16,7 @@ export function ProjectTimelineToolbarLeadingControls({
   historyVisible,
   hasHistory,
   canAddMotionRegion,
+  canAddSpatialRegion,
   canDuplicateSelection,
   canDeleteSelectedClip,
   canEditSelectedClip,
@@ -32,6 +33,7 @@ export function ProjectTimelineToolbarLeadingControls({
   | 'historyVisible'
   | 'hasHistory'
   | 'canAddMotionRegion'
+  | 'canAddSpatialRegion'
   | 'canDuplicateSelection'
   | 'canDeleteSelectedClip'
   | 'canEditSelectedClip'
@@ -76,7 +78,11 @@ export function ProjectTimelineToolbarLeadingControls({
           </span>
         </ContentToolbarButton>
       ) : null}
-      <ProjectTimelineAddControls insertion={insertion} canAddMotionRegion={canAddMotionRegion} />
+      <ProjectTimelineAddControls
+        insertion={insertion}
+        canAddMotionRegion={canAddMotionRegion}
+        canAddSpatialRegion={canAddSpatialRegion ?? true}
+      />
       <ToolbarSeparator />
       <div className="flex shrink-0 items-center gap-[var(--timeline-control-gap)]">
         <ProjectTimelineClipActions

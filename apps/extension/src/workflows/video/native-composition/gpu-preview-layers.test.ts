@@ -2831,3 +2831,33 @@ it('preserves retained header source and cache metadata inside enhanced sourceRa
     paint.mockRestore();
   }
 });
+
+it('projects simultaneous video textures with distinct GPU inverses', async () => {
+  const f = fixture();
+  const layer = f.passes.overlayFrame.visualLayers[0]!;
+  if (layer.kind !== 'video') throw new Error('Expected video');
+  const second = {
+    ...layer,
+    clipId: 'inset',
+    clip: { ...layer.clip, id: 'inset', trackId: 'upper' },
+  };
+  const primary = {
+    ...f.passes.overlayFrame.camera,
+    sourceClipId: layer.clipId,
+    scale: 2,
+    viewportX: 3,
+    viewportY: 4,
+  };
+  const other = { ...primary, sourceClipId: second.clipId, scale: 4, viewportX: 1 };
+  const inset = new VideoFrame(f.input.canvas, { timestamp: 1000000 });
+  f.sources.set(second.clipId, inset);
+  f.media.set(second.clipId, f.borrowed);
+  for (const frame of [f.passes.overlayFrame, f.passes.visualPasses[0]!.frame]) {
+    frame.camera = { ...primary, sourceCameras: [primary, other] };
+    frame.visualLayers = [layer, second];
+  }
+  const plan = await buildNativeGpuPreviewLayers(f);
+  plans.push(plan);
+  expect(plan.layers[1]?.inverse).toEqual([0.5, 0, 3, 0, 0.5, 4, 0, 0, 1]);
+  expect(plan.layers[2]?.inverse).toEqual([0.25, 0, 1, 0, 0.25, 4, 0, 0, 1]);
+});

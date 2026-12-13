@@ -1,3 +1,10 @@
+import {
+  canEditMotionParts,
+  linkedMotionParts,
+  motionKeyPosition,
+  motionAppearanceAtKey,
+} from '../../../project/operations/motion-keys';
+import { cameraForSource } from '../../../../features/video/composition/motion/layer-camera';
 import type { VideoCompositionVisualLayer } from '../../../../features/video/composition/types';
 import { DEFAULT_CAMERA_APPEARANCE } from '../../../../features/video/project/camera/appearance';
 import {
@@ -65,12 +72,16 @@ export function editableStageFocusRegion(
 
 /** A focus-area gesture presents one disposable draft and commits once against its accepted snapshot. */
 export function PreviewStageFocusAreaOverlay(params: AreaOverlayParams) {
-  const region = editableStageFocusRegion(params);
-  const displayed = params.project.motionRegions?.find((item) => item.id === region?.id) ?? region;
+  const accepted = params.motionProject ?? params.project;
+  const source = editableStageFocusRegion(params);
+  const keyId = source?.keys ? stageKey(accepted, source, params.currentTime) : undefined;
+  const region = source?.keys ? (keyId ? motionAppearanceAtKey(source, keyId) : null) : source;
+  const draft = params.project.motionRegions?.find((item) => item.id === region?.id) ?? region;
+  const displayed = keyId && draft ? motionAppearanceAtKey(draft, keyId) : draft;
   const stage = params.stageRef.current;
   const displayedAppearance = displayed?.border ?? displayed?.spotlight;
   const mapping = region && stage ? focusTargetMapping(params, stage) : null;
-  const editing = useFocusAreaEditing(params, mapping);
+  const editing = useFocusAreaEditing(params, mapping, region, keyId);
   if (!displayedAppearance || !mapping || !editing) return null;
   const area = displayed?.spotlight
     ? resolveQuickEditLensArea(displayed.spotlight, mapping.window)
@@ -127,13 +138,32 @@ export function PreviewStageFocusAreaOverlay(params: AreaOverlayParams) {
   );
 }
 
+function stageKey(
+  project: AreaOverlayParams['project'],
+  region: NonNullable<AreaOverlayParams['selectedMotionRegion']>,
+  time: number | undefined
+) {
+  if (time === undefined || !canEditMotionParts(project, linkedMotionParts(project, region)))
+    return;
+  let found: string | undefined;
+  for (const key of region.keys ?? []) {
+    const position = motionKeyPosition(project, [region], key.at);
+    if (!position || Math.abs(position.seekTime - time) > 1e-8) continue;
+    if (found) return;
+    found = key.id;
+  }
+  return found;
+}
+
 function useFocusAreaEditing(
   params: AreaOverlayParams,
-  mapping: ReturnType<typeof focusTargetMapping>
+  mapping: ReturnType<typeof focusTargetMapping>,
+  region: ReturnType<typeof editableStageFocusRegion>,
+  keyId: string | undefined
 ) {
   const accepted = params.motionProject ?? params.project;
   const id = params.selectedMotionRegion?.id;
-  const region = accepted.motionRegions?.find((item) => item.id === id);
+
   const locked = getVideoProjectUtilityLanes(accepted).camera.locked;
   const session = useRef<(() => void) | null>(null);
   const live = useRef(params);
@@ -163,6 +193,7 @@ function useFocusAreaEditing(
             project: accepted,
             regionId: region.id,
             kind: 'focus',
+            ...(keyId ? { keyId } : {}),
             edit: { kind, settings: { area: authoredArea(next) } },
           }
         : null
@@ -176,9 +207,12 @@ function useFocusAreaEditing(
     if (areQuickEditSpotlightAreasEqual(next, originArea)) return;
     const area = authoredArea(next);
     if (isCurrent() && !areQuickEditSpotlightAreasEqual(area, authoredArea(originArea)))
-      params.onUpdateMotionRegion(region.id, {
-        focusEdit: { kind, settings: { area } },
-      });
+      params.onUpdateMotionRegion(
+        region.id,
+        keyId
+          ? { keyEdit: { kind: 'appearance', id: keyId, edit: { kind, settings: { area } } } }
+          : { focusEdit: { kind, settings: { area } } }
+      );
   };
   const begin = (
     event: ReactPointerEvent<SVGPolygonElement | HTMLButtonElement>,
@@ -304,6 +338,7 @@ function focusTargetMapping(params: AreaOverlayParams, stage: HTMLDivElement) {
   const layer = resolveStageFocusTarget(project, region, params.currentTime ?? 0);
   if (!layer) return null;
   if (layer !== 'viewport') {
+    params = { ...params, camera: cameraForSource(params.camera, layer.clipId) };
     mapping = focusWindowMapping(project, layer);
     if (region.sourceBinding?.coordinateSpace)
       mapping.coordinateSpace = region.sourceBinding.coordinateSpace;

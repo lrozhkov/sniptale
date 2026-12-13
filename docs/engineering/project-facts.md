@@ -161,6 +161,8 @@ This inventory is projected from the live source tree. It is navigation data, no
 - `apps/extension/src/platform/runtime-messaging`
 - `apps/extension/src/platform/security-e2e-control`
 - `apps/extension/src/ui/action-audio`
+- `apps/extension/src/ui/animated-title-appearance.tsx`
+- `apps/extension/src/ui/animated-title-motion.tsx`
 - `apps/extension/src/ui/annotation-template-query`
 - `apps/extension/src/ui/audio`
 - `apps/extension/src/ui/background-thumbnails`
@@ -176,6 +178,9 @@ This inventory is projected from the live source tree. It is navigation data, no
 - `apps/extension/src/ui/cursor-focus-control-layout.ts`
 - `apps/extension/src/ui/cursor-focus-timeline-keys.test.tsx`
 - `apps/extension/src/ui/cursor-focus-timeline-keys.tsx`
+- `apps/extension/src/ui/cursor-shape-labels.ts`
+- `apps/extension/src/ui/cursor-style-fields.test.tsx`
+- `apps/extension/src/ui/cursor-style-fields.tsx`
 - `apps/extension/src/ui/document-autosave-labels.ts`
 - `apps/extension/src/ui/drawing-tools`
 - `apps/extension/src/ui/editor-start`

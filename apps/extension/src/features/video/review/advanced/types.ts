@@ -5,7 +5,6 @@ import type { VideoSceneBackgroundMotion } from '../../project/types/layout';
 import type {
   CameraPerspective as QuickEditPerspective,
   CameraDepthOfField as QuickEditDepthOfField,
-  CameraSpatialFrame as QuickEditSpatialFrame,
 } from '../../project/motion/spatial';
 export type {
   CameraPerspective as QuickEditPerspective,
@@ -14,7 +13,7 @@ export type {
   SpatialQuaternion,
 } from '../../project/motion/spatial';
 import type { CameraTransition } from '../../project/motion/transitions';
-import type { MotionBlurPhases, MotionBlurSetting } from '../../project/motion/blur';
+import type { MotionBlurPhases } from '../../project/motion/blur';
 import type { Gradient, Paint } from '@sniptale/foundation/paint';
 import type { ReviewTimeSegment, QuickEditVoiceoverAnchor } from '../time-segment';
 export type { QuickEditVoiceoverAnchor } from '../time-segment';
@@ -28,7 +27,23 @@ import type {
   CameraSplitSide,
 } from '../../project/camera/split';
 import type { CameraHiddenRange } from '../../project/camera/visibility';
-import type { QuickEditBorder, QuickEditSpotlight } from '../../project/scene/focus-appearance';
+import type {
+  QuickEditCameraTransform,
+  QuickEditFocusKey,
+} from '../../project/motion/focus-keyframes';
+export type {
+  QuickEditCameraTransform,
+  QuickEditFocusKeyEasing,
+  QuickEditSpotlightKeyPayload,
+  QuickEditLensKeyPayload,
+  QuickEditBorderKeyPayload,
+  QuickEditZoomFocusKey,
+  QuickEditSpotlightFocusKey,
+  QuickEditLensFocusKey,
+  QuickEditBorderFocusKey,
+  QuickEditSpatialFocusKey,
+  QuickEditFocusKey,
+} from '../../project/motion/focus-keyframes';
 
 export const QUICK_EDIT_ADVANCED_SCHEMA_VERSION = 49;
 
@@ -105,14 +120,6 @@ export type QuickEditCameraSceneInput = {
 };
 
 /** Camera target normalized over the whole window (video plus optional header), excluding background. */
-export interface QuickEditCameraTransform {
-  /** Evaluated only; storage parsers discard this renderer state. */
-  spatial?: QuickEditSpatialFrame;
-  scale: number;
-  centerX: number;
-  centerY: number;
-}
-
 /**
  * Zoom interval on the quick-editor timeline. `start`/`end` are timeline seconds,
  * matching the shared ReviewTimeMap coordinate domain.
@@ -179,69 +186,6 @@ export interface QuickEditZoomRegion extends ReviewVisualPlacement {
   /** Kept but not applied: its interval could not be proven in result time. */
   dormant?: boolean;
 }
-
-export type QuickEditFocusKeyEasing = 'linear' | 'ease-in-out' | 'hold';
-
-interface QuickEditFocusKeyBase {
-  id: string;
-  /** Normalized authored phase in [0, 1], strictly ascending across keys. */
-  at: number;
-  /** Outgoing curve to the next key; forbidden/omitted on the terminal key. */
-  transition?: QuickEditFocusKeyEasing;
-}
-
-export type QuickEditSpotlightKeyPayload = Pick<
-  QuickEditSpotlight,
-  'area' | 'strength' | 'blur' | 'roundness'
-> & {
-  effect: 'dim' | 'blur';
-};
-
-export type QuickEditLensKeyPayload = Pick<
-  QuickEditSpotlight,
-  'area' | 'magnification' | 'lensOptics' | 'lensShape' | 'lensEdgeWidth' | 'roundness'
->;
-
-export type QuickEditBorderKeyPayload = Pick<
-  QuickEditBorder,
-  'area' | 'color' | 'width' | 'roundness' | 'style'
->;
-
-export interface QuickEditZoomFocusKey extends QuickEditFocusKeyBase {
-  family: 'zoom';
-  transform: QuickEditCameraTransform;
-  /** Optional outgoing camera exposure to the next key; forbidden/omitted on the terminal key. */
-  motionBlur?: MotionBlurSetting;
-}
-
-export interface QuickEditSpotlightFocusKey extends QuickEditFocusKeyBase {
-  family: 'spotlight';
-  spotlight: QuickEditSpotlightKeyPayload;
-}
-
-export interface QuickEditLensFocusKey extends QuickEditFocusKeyBase {
-  family: 'lens';
-  spotlight: QuickEditLensKeyPayload;
-}
-
-export interface QuickEditBorderFocusKey extends QuickEditFocusKeyBase {
-  family: 'border';
-  border: QuickEditBorderKeyPayload;
-}
-
-export interface QuickEditSpatialFocusKey extends QuickEditFocusKeyBase {
-  family: '3d';
-  perspective: QuickEditPerspective;
-  depthOfField?: QuickEditDepthOfField;
-  cursorComposition?: CursorCompositionSettings;
-}
-
-export type QuickEditFocusKey =
-  | QuickEditZoomFocusKey
-  | QuickEditSpotlightFocusKey
-  | QuickEditLensFocusKey
-  | QuickEditBorderFocusKey
-  | QuickEditSpatialFocusKey;
 
 export interface QuickEditZoomState {
   enabled: boolean;

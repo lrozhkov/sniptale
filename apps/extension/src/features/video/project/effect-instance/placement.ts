@@ -43,7 +43,7 @@ export function getEffectInsertionError(
 /** Selects this source placement only; an absent placement does not select another video. */
 export function resolveEffectSourceClip(
   project: VideoProjectRenderScope,
-  host: VideoProjectEffectClip,
+  host: Pick<VideoProjectEffectClip, 'attachment'>,
   time: number
 ): VideoProjectVideoClip | undefined {
   const binding = host.attachment;

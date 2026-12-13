@@ -7,7 +7,11 @@ type SourceSceneInput = Pick<
 >;
 import { drawSpatialCompositionGroup } from '../../draw/spatial';
 import { resolveEffectRuntimeVisualLayers } from '../../draw/effect-runtime';
-import { segmentVisualLayersByViewportLock } from '../../motion/layer-camera';
+import {
+  cameraForLayer,
+  hasSpatialCamera,
+  segmentVisualLayersByViewportLock,
+} from '../../motion/layer-camera';
 import type { ReviewSpatialRenderer } from '../../canvas/spatial-renderer';
 import { shouldLockVisualLayerToViewport } from '../../motion/layer-camera';
 import type { VideoCompositionCameraState } from '../../types';
@@ -304,10 +308,11 @@ function drawInputLayers(
           !grouped &&
           !shouldLockVisualLayerToViewport(layer, args.camera)
         ) {
-          context.scale(args.camera.scale, args.camera.scale);
+          const camera = cameraForLayer(args.camera, layer);
+          context.scale(camera.scale, camera.scale);
           context.translate(
-            (-args.camera.viewportX * args.renderDimensions.width) / args.dimensions.width,
-            (-args.camera.viewportY * args.renderDimensions.height) / args.dimensions.height
+            (-camera.viewportX * args.renderDimensions.width) / args.dimensions.width,
+            (-camera.viewportY * args.renderDimensions.height) / args.dimensions.height
           );
         }
         if (
@@ -341,7 +346,7 @@ function drawSpatialInputLayers(
   context: CanvasRenderingContext2D,
   state: ReturnType<typeof createEffectRuntimeDrawState>
 ): boolean {
-  if (!args.layers || !args.camera?.spatial) return false;
+  if (!args.layers || !args.camera || !hasSpatialCamera(args.camera)) return false;
   const sx = args.renderDimensions.width / args.dimensions.width;
   const sy = args.renderDimensions.height / args.dimensions.height;
   const layers = resolveEffectRuntimeVisualLayers([...args.layers], args.frames);
@@ -350,10 +355,11 @@ function drawSpatialInputLayers(
       segment.layers,
       args.scene?.frame.sceneSpotlights
     )) {
-      if (!segment.isLocked) {
+      const camera = cameraForLayer(args.camera, part.layers[0]);
+      if (!segment.isLocked && camera.spatial) {
         if (!args.spatialRenderer) throw new Error('EFFECT_RUNTIME_SPATIAL_RENDERER_UNAVAILABLE');
         drawSpatialCompositionGroup({
-          camera: args.camera,
+          camera,
           context,
           renderer: args.spatialRenderer(),
           clipMediaElements: args.clipMediaElements,
@@ -370,6 +376,10 @@ function drawSpatialInputLayers(
         for (const layer of part.layers) {
           context.save();
           try {
+            if (!segment.isLocked) {
+              context.scale(camera.scale, camera.scale);
+              context.translate(-camera.viewportX * sx, -camera.viewportY * sy);
+            }
             if (
               !drawEffectRuntimeVisualLayer({
                 context,

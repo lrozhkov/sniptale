@@ -760,3 +760,37 @@ it('presents a composition join draft through the existing accepted-scene previe
   const restored = structuredClone(project);
   expect(presentWorkspaceSceneEdgesPreview(restored, { kind: 'scene' }, preview)).toBe(restored);
 });
+
+it('previews only the selected 3D key on the accepted project revision', () => {
+  const project = createEmptyVideoProject('Keys');
+  project.version = 61;
+  const region = {
+    ...createVideoProjectMotionRegion(project, 0),
+    effect: '3d' as const,
+    keys: [
+      {
+        family: '3d' as const,
+        id: 'k',
+        at: 0.4,
+        perspective: { ...DEFAULT_CAMERA_PERSPECTIVE, enabled: true, rotateY: 15 },
+      },
+    ],
+  };
+  project.motionRegions = [region];
+  const selection = { kind: VideoEditorSelectionKind.MOTION_REGION, motionRegionId: region.id };
+  const preview = {
+    project,
+    regionId: region.id,
+    kind: 'spatial' as const,
+    keyId: 'k',
+    edit: { kind: 'perspective' as const, rotateY: -20 },
+  };
+  const presented = presentWorkspaceMotionPreview(project, selection, preview);
+  expect(presented.motionRegions![0]?.keys?.[0]).toMatchObject({ perspective: { rotateY: -20 } });
+  expect(region.keys[0]!.perspective.rotateY).toBe(15);
+  const newer = { ...project };
+  expect(presentWorkspaceMotionPreview(newer, selection, preview)).toBe(newer);
+  expect(presentWorkspaceMotionPreview(project, selection, { ...preview, keyId: 'missing' })).toBe(
+    project
+  );
+});

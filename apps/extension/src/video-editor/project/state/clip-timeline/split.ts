@@ -438,6 +438,20 @@ function splitProjectClip(
       sourceDuration: clip.sourceDuration - sourceOffset,
     });
 
+    if (
+      clip.type === 'VIDEO' &&
+      clip.disabledFreezes &&
+      firstClip.type === 'VIDEO' &&
+      secondClip.type === 'VIDEO'
+    ) {
+      const split = secondClip.sourceStart;
+      const left = clip.disabledFreezes.filter((hold) => hold.sourceTime < split);
+      const right = clip.disabledFreezes.filter((hold) => hold.sourceTime >= split);
+      if (left.length) firstClip.disabledFreezes = left;
+      else delete firstClip.disabledFreezes;
+      if (right.length) secondClip.disabledFreezes = right;
+      else delete secondClip.disabledFreezes;
+    }
     return [firstClip, secondClip];
   }
 

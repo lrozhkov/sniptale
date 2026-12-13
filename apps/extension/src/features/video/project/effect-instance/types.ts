@@ -26,6 +26,7 @@ export type VideoProjectEffectTarget =
   | { kind: 'transition'; transitionId: string };
 
 export interface VideoProjectEffectInstance {
+  phaseTempo?: import('../../review/annotation-effects/types').ReviewAnnotationPhaseTempo;
   /** Catalog identity for preferences only; rendering uses immutable snapshots. */
   catalogPackId?: string;
   /** Authoritative logical scene positions; local handle controls are derived at render time. */

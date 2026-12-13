@@ -15,11 +15,11 @@ import type { ReviewAnnotationEffectTransform } from '../../features/video/revie
 import {
   prepareReviewAnnotationTextFonts,
   reviewAnnotationTextFont,
-} from '../../workflows/video-review/annotation-text-fonts';
+} from '../../features/video/composition/draw/annotation-text-fonts';
 import {
   prepareReviewAnnotationTextLayout,
   reviewAnnotationTextSelectionBounds,
-} from '../../workflows/video-review/annotation-text-layout';
+} from '../../features/video/composition/draw/annotation-text-layout';
 import {
   reviewAnnotationCanonicalPointer,
   reviewAnnotationClipPolygons,

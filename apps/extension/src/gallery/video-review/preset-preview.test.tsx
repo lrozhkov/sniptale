@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { drawReviewAnnotationText } from '../../workflows/video-review/draw-annotation-text';
+import { drawReviewAnnotationText } from '../../features/video/composition/draw/annotation-text';
 import { readReviewAnnotationEffectDocument } from '../../features/video/review/annotation-effects/validation';
 import type { ReviewAnnotationEffectSnapshot } from '../../features/video/review/annotation-effects/types';
 import type { EffectRuntimeSandboxExecutor } from '../../contracts/effect-runtime/types';
@@ -19,7 +19,7 @@ import {
   ReviewTextPresetPreview,
 } from './preset-preview';
 
-vi.mock('../../workflows/video-review/draw-annotation-text', () => ({
+vi.mock('../../features/video/composition/draw/annotation-text', () => ({
   drawReviewAnnotationText: vi.fn(),
 }));
 vi.mock('../../ui/effect-catalog-preview', () => ({ useEffectCatalogPreviewQueue: vi.fn() }));

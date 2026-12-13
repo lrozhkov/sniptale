@@ -1,3 +1,4 @@
+import { builtAudioRuntimes } from '../support/quick-review-annotation-bundle';
 import { createInlineWorkerBundlePlugin } from '../support/inline-worker-bundle';
 import { build } from 'esbuild';
 import { encodeRecordingKeyboardRhythm } from '../../../../apps/extension/src/features/video/project/keyboard-rhythm';
@@ -189,7 +190,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
       await choose('gallery.videoReview.actionAudioMouseAlternate');
       await expect.poll(async () => (await setting())?.presetId).toBe('mouse-alternate-v1');
       await expect(
-        owner.getByRole('switch', {
+        owner.getByRole('radiogroup', {
           name: label('gallery.videoReview.actionAudioDown'),
           exact: true,
         })
@@ -205,10 +206,12 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
       await choose('gallery.videoReview.actionAudioMousePaired');
       await expect.poll(async () => (await setting())?.presetId).toBe('mouse-classic-paired-v2');
       await expect(
-        owner.getByRole('switch', {
-          name: label('gallery.videoReview.actionAudioDown'),
-          exact: true,
-        })
+        owner
+          .getByRole('radiogroup', {
+            name: label('gallery.videoReview.actionAudioDown'),
+            exact: true,
+          })
+          .getByRole('radio', { name: label('shared.ui.stateChoice.on'), exact: true })
       ).toBeChecked();
       const volume = await openNumericControl(
         owner,
@@ -380,7 +383,7 @@ for (const format of ['WEBM', 'MP4'] as const) {
         platform: 'browser',
         write: false,
         loader: { '.woff2': 'dataurl', '.bin': 'dataurl' },
-        plugins: [createInlineWorkerBundlePlugin()],
+        plugins: [createInlineWorkerBundlePlugin(), builtAudioRuntimes(host.origin)],
         define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}' },
       });
       await applyHarnessBootstrap(page, { preserveMediaLibrary: true });

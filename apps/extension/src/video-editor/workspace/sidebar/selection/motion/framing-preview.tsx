@@ -1,3 +1,4 @@
+import { linkedMotionParts, motionKeyPosition } from '../../../../project/operations/motion-keys';
 import { useCursorTrajectoryProject } from '../../../../preview/stage/runtime/cursor-trajectory';
 import { OptionButtonsField } from '../shared/option-buttons';
 import { InspectorActionButton } from '../shared/actions';
@@ -15,18 +16,44 @@ import { useFramingInteraction, type FramingPreviewProps } from './framing-previ
 
 export function MotionFramingPreview(props: {
   motionRegion: VideoProjectMotionRegion;
+  keyId?: string | undefined;
   panel: WorkspaceSidebarSelectionPanelProps;
 }) {
   const runtime = useContext(RuntimePreviewContext);
   if (!runtime) return null;
+  const project = props.panel.project;
+  const region =
+    project.motionRegions?.find((item) => item.id === props.motionRegion.id) ?? props.motionRegion;
+  const key = region.keys?.find((item) => item.id === props.keyId);
+  let pose = region;
+  let frameTime: number | undefined;
+  if (key?.family === '3d' || key?.family === 'zoom') {
+    const position = motionKeyPosition(project, linkedMotionParts(project, region), key.at);
+    if (!position) return null;
+    const { depthOfField: _depth, spatialMotion: _motion, ...base } = position.part;
+    pose =
+      key.family === 'zoom'
+        ? {
+            ...base,
+            scale: key.transform.scale,
+            focusPoint: {
+              x: key.transform.centerX * project.width,
+              y: key.transform.centerY * project.height,
+            },
+          }
+        : {
+            ...base,
+            perspective: key.perspective,
+            ...(key.depthOfField ? { depthOfField: key.depthOfField } : {}),
+          };
+    frameTime = position.seekTime;
+  }
   return (
     <FramingPreviewSurface
       key={props.motionRegion.id}
       project={props.panel.project}
-      region={
-        props.panel.project.motionRegions?.find((region) => region.id === props.motionRegion.id) ??
-        props.motionRegion
-      }
+      region={pose}
+      frameTime={frameTime}
       assetUrls={runtime.assetUrls}
       onCommitArea={(focusArea) => {
         props.panel.onClearPlacementMode();
@@ -37,6 +64,19 @@ export function MotionFramingPreview(props: {
       }}
       onCommit={(focusPoint) => {
         props.panel.onClearPlacementMode();
+        if (key?.family === 'zoom') {
+          props.panel.onUpdateMotionRegion(props.motionRegion.id, {
+            keyEdit: {
+              kind: 'zoom',
+              id: key.id,
+              transform: {
+                centerX: focusPoint.x / project.width,
+                centerY: focusPoint.y / project.height,
+              },
+            },
+          });
+          return;
+        }
         props.panel.onUpdateMotionRegion(props.motionRegion.id, {
           focusPoint,
           focusMode: VideoMotionFocusMode.MANUAL,
@@ -47,7 +87,9 @@ export function MotionFramingPreview(props: {
 }
 
 export function FramingPreviewSurface(props: FramingPreviewProps) {
-  const time = Math.min(props.project.duration, props.region.startTime + props.region.duration / 2);
+  const time =
+    props.frameTime ??
+    Math.min(props.project.duration, props.region.startTime + props.region.duration / 2);
   const preparation = useCursorTrajectoryProject(props.project, time);
   const { project, cameraFailed, retryCamera } = preparation;
   const cameraReady = preparation.canRender(time);

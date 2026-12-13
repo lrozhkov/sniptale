@@ -1,3 +1,8 @@
+import { prepareProjectTitleFonts } from '../../../features/video/composition/draw/annotation-text-fonts';
+import { resolveVideoSourceStyleFrame } from '../../../features/video/project/scene/source-style-frame';
+import { createStyleRenderer } from './style-render';
+import { prepareSourceJoin, sourceJoinAt, type SourceJoin } from './source-join';
+import type { PreviewSceneSourceFrames } from './types';
 import { createMaterializedRecordingFacts } from './materializer-history';
 import { createNativeGlTrackCanvas } from './gl-track-canvas';
 import { createGlTransitionCanvas } from '../../../features/video/composition/canvas/gl-transition';
@@ -313,7 +318,8 @@ export function createNativeCompositionMaterializer(options: {
   prepareSources?: (
     input: PreviewSceneRenderInput,
     passes: ReturnType<typeof resolveVideoCompositionRenderPasses>,
-    fallback?: 'first' | 'last'
+    fallback?: 'first' | 'last',
+    sourceJoin?: SourceJoin
   ) => Promise<import('./types').PreviewSceneSourceFrames>;
   /** Live can preserve the source when archived camera facts are confirmed missing. */
   allowLiveHistoryFallback?: boolean;
@@ -552,8 +558,10 @@ function createMaterializedJoinPresentation(
     params.previewRenderer,
     params.gpuPreview
   );
+  let styleRenderer: ReturnType<typeof createStyleRenderer> | undefined;
   const settleRetirement = () => {
     if (disposed && !busy && !drawingGraphs) {
+      styleRenderer?.dispose();
       resources.dispose();
       colors.dispose();
     }
@@ -565,13 +573,105 @@ function createMaterializedJoinPresentation(
       cameraOverride = camera;
     }
   };
+  const renderMaterializedFrame = async (...args: Parameters<typeof renderMaterializedScene>) => {
+    const [
+      options,
+      media,
+      target,
+      stage,
+      time,
+      signal,
+      camera,
+      edges,
+      acquire,
+      endpoint,
+      submitted,
+      consume,
+      frame,
+    ] = args;
+    const captured = (frame?.sources ?? media.drawSources)?.leafAt(time, endpoint?.fallback);
+    if (!captured) {
+      const current = resolveVideoSourceStyleFrame(options.project, time);
+      if (!current.edge && current.project === options.project)
+        return renderMaterializedScene(...args);
+    }
+    const style =
+      captured?.style ??
+      resolveVideoSourceStyleFrame(
+        await media.history.prepare(options.project, time, signal),
+        time
+      );
+    if (!style.edge) {
+      return renderMaterializedScene(
+        options,
+        media,
+        target,
+        stage,
+        time,
+        signal,
+        camera,
+        edges,
+        acquire,
+        endpoint,
+        submitted,
+        consume,
+        frame,
+        style.project
+      );
+    }
+    const context = target.getContext('2d');
+    if (!context) throw new Error('Style transition surface is unavailable.');
+    styleRenderer ??= createStyleRenderer(options.ownerDocument, options.rasterSize);
+    const result = await styleRenderer.draw(style, context, signal, async (view, surface, side) => {
+      const completed = await renderMaterializedScene(
+        options,
+        media,
+        surface.canvas,
+        stage,
+        time,
+        signal,
+        camera,
+        'omit',
+        undefined,
+        endpoint,
+        undefined,
+        undefined,
+        frame,
+        view,
+        side
+      );
+      return completed.presentation;
+    });
+    throwIfAborted(signal);
+    if (edges !== 'omit')
+      drawVideoProjectSceneEdges(
+        context,
+        options.project,
+        time,
+        undefined,
+        options.sampleFps ?? options.project.fps
+      );
+    if (acquire) {
+      const output = await gpuComposer.present(
+        [materializedSourceLayer(target, options.rasterSize)],
+        signal,
+        acquire,
+        submitted
+      );
+      if (output) return { canvas: output.canvas, presentation: { ...result, output } };
+    }
+    return { canvas: target, presentation: result };
+  };
+  let outputTime = 0;
   const renderLeaf = async (
     time: number,
     signal: AbortSignal,
     fallback?: 'first' | 'last',
     target?: GpuPreviewTargetFactory,
     consume?: PreviewSceneRenderInput['consumeGpuFrame'],
-    frame?: IsolatedDraw
+    frame?: IsolatedDraw,
+    sourceJoin?: SourceJoin,
+    applyEdges = false
   ) => {
     if (frame || !fallback || state.drawSources || params.prepareSources)
       return renderMaterializedFrame(
@@ -582,9 +682,9 @@ function createMaterializedJoinPresentation(
         time,
         signal,
         frame ? frame.job.cameraOverride : cameraOverride,
-        'omit',
+        applyEdges ? 'apply' : 'omit',
         target,
-        fallback ? { fallback } : undefined,
+        fallback ? { fallback, sourceJoin } : undefined,
         undefined,
         consume,
         frame
@@ -611,9 +711,9 @@ function createMaterializedJoinPresentation(
         time,
         signal,
         cameraOverride,
-        'omit',
+        applyEdges ? 'apply' : 'omit',
         target,
-        { source, fallback },
+        { source, fallback, sourceJoin },
         undefined,
         consume
       );
@@ -624,6 +724,17 @@ function createMaterializedJoinPresentation(
     }
   };
   const renderSample = async (time: number, signal: AbortSignal) => {
+    const join = cutPlan && sourceJoinAt(cutPlan, outputTime, time);
+    if (join)
+      return renderLeaf(
+        join.time,
+        signal,
+        join.time < join.plan.seam ? 'last' : 'first',
+        directSamples ? state.gpuOutputs.acquire : undefined,
+        undefined,
+        undefined,
+        join
+      );
     const sample = materializedSampleSource(cutPlan, cutPlans, time);
     if (!sample.nested)
       return renderLeaf(
@@ -732,7 +843,8 @@ function createMaterializedJoinPresentation(
                   submittedLeaf = undefined;
                 }
               },
-              frame
+              frame,
+              scene.sourceJoin
             );
             if (!consumed) await consume(output.canvas);
           },
@@ -835,7 +947,9 @@ function createMaterializedJoinPresentation(
             job.cameraOverride,
             'apply',
             acquire,
-            undefined,
+            sources.root.fallback
+              ? { fallback: sources.root.fallback, sourceJoin: sources.root.sourceJoin }
+              : undefined,
             job.onGpuSubmitted,
             undefined,
             frame
@@ -896,6 +1010,7 @@ function createMaterializedJoinPresentation(
       directSamples = !!acquireGpuOutput && params.previewRenderer !== 'legacy';
       let completedOutput: GpuPreviewOutput | undefined;
       try {
+        outputTime = time;
         const plan = resolveActiveVideoProjectCompositionJoinPlan(plans, time);
         cutPlan = plan?.boundary.sampling === 'cut' ? plan : undefined;
         if (cutPlan || !plan) {
@@ -922,6 +1037,29 @@ function createMaterializedJoinPresentation(
             onGpuSubmitted
           );
         }
+        if (plan.boundary.scope === 'video') {
+          endpoints.clear();
+          graph.clear();
+          const root = resolveMaterializedOutputTree(
+            plans,
+            params.sampleFps ?? params.project.fps,
+            time
+          );
+          if (root.kind !== 'scene' || !root.sourceJoin)
+            throw new Error('Missing source transition.');
+          return await renderLeaf(
+            time,
+            signal,
+            root.fallback,
+            acquireGpuOutput,
+            undefined,
+            undefined,
+            root.sourceJoin,
+            sceneEdges !== 'omit'
+          );
+        }
+        // A continuous transition retains footage, while the camera and decorations keep moving.
+        if (plan.boundary.point && plan.boundary.point.clock !== 'splice') endpoints.clear();
         const facts =
           state.drawSources?.projectAt(time) ??
           (await state.history.prepare(params.project, time, signal));
@@ -1193,7 +1331,7 @@ function recordingHistoryIssues(
     : {};
 }
 
-async function renderMaterializedFrame(
+async function renderMaterializedScene(
   params: Parameters<typeof createNativeCompositionMaterializer>[0],
   state: VideoPreviewMaterializerState,
   canvas: HTMLCanvasElement,
@@ -1205,19 +1343,27 @@ async function renderMaterializedFrame(
   acquireGpuOutput?: GpuPreviewTargetFactory,
   endpointSource?: {
     source?: ReturnType<typeof createCompositionCutSampleSource>;
+    sourceJoin?: SourceJoin | undefined;
     fallback: 'first' | 'last';
   },
   onGpuSubmitted?: () => void,
   consumeGpuFrame?: PreviewSceneRenderInput['consumeGpuFrame'],
-  frame?: IsolatedDraw
+  frame?: IsolatedDraw,
+  view?: VideoProject,
+  side = 0
 ): Promise<MaterializedPreviewFrame> {
   const assertActive = () => {
     throwIfAborted(signal);
     if (state.disposed) throw new DOMException('Preview preparation was cancelled', 'AbortError');
   };
+  const fonts = prepareProjectTitleFonts(params.project.clips, signal);
+  if (fonts) {
+    await fonts;
+    assertActive();
+  }
   const sources = frame?.sources ?? state.drawSources;
   const effectPreparation = frame ? frame.job.effectPreparation : state.effectPreparation;
-  const captured = sources?.leafAt(time, endpointSource?.fallback);
+  const captured = sources?.leafAt(time, endpointSource?.fallback, side);
   const sourceRoute = endpointSource
     ? { kind: 'endpoint' as const, ...endpointSource }
     : typeof VideoDecoder !== 'undefined' && typeof VideoFrame !== 'undefined'
@@ -1227,6 +1373,7 @@ async function renderMaterializedFrame(
   let sampled:
     | Awaited<ReturnType<ReturnType<typeof createCompositionCutSampleSource>['sample']>>
     | undefined;
+  let joinedCanvas: PreviewSceneSourceFrames | undefined;
   let completedOutput: GpuPreviewOutput | undefined;
   let prepared: Awaited<ReturnType<typeof prepareNativePreviewSceneFrame>>;
   let handedOff = false;
@@ -1266,7 +1413,9 @@ async function renderMaterializedFrame(
     else state.videoRefs = {};
     assertActive();
     const renderProject =
-      sources?.projectAt(time) ?? (await state.history.prepare(params.project, time, signal));
+      view ??
+      sources?.projectAt(time) ??
+      (await state.history.prepare(params.project, time, signal));
     assertActive();
     let input: PreviewSceneRenderInput = {
       assetUrls: params.assetUrls,
@@ -1355,13 +1504,57 @@ async function renderMaterializedFrame(
           }
         : {}),
     };
-    if (captured || params.prepareSources) {
+    const join = endpointSource?.sourceJoin;
+    if (join && (captured || !params.prepareSources)) {
+      const currentInput = input;
+      const prepare = async (passes: ReturnType<typeof resolveVideoCompositionRenderPasses>) => {
+        const current = captured
+          ? captured.frames
+          : await currentInput.prepareSourceFrames!(passes);
+        const peerTime = join.peerTime;
+        let peer: PreviewSceneSourceFrames | undefined;
+        try {
+          if (peerTime !== undefined) {
+            const fallback = peerTime < join.plan.seam ? 'last' : 'first';
+            if (sources) peer = sources.leafAt(peerTime, fallback).frames;
+            else {
+              const lease = await endpointSource.source!.sample(
+                peerTime,
+                signal,
+                fallback,
+                renderProject
+              );
+              peer = {
+                nominal: lease.media,
+                bindings: lease.bindings,
+                media: lease.forFrame,
+                release: lease.release,
+              };
+            }
+          }
+        } catch (error) {
+          current.release();
+          throw error;
+        }
+        return prepareSourceJoin(renderProject, join, current, peer, params.ownerDocument, signal);
+      };
+      input = { ...input, prepareSourceFrames: prepare };
+    }
+    if (join && typeof VideoFrame === 'undefined' && !params.prepareSources) {
+      joinedCanvas = await input.prepareSourceFrames!(
+        resolveVideoCompositionRenderPasses(renderProject, time)
+      );
+      input = { ...input, decodedVideoFrames: joinedCanvas.nominal };
+    } else if (captured || params.prepareSources || join) {
       input = {
         ...input,
         ...(frame || params.requireGpu ? { gpuOnly: true } : {}),
-        prepareSourceFrames: captured
-          ? async () => captured.frames
-          : (passes) => params.prepareSources!(input, passes, endpointSource?.fallback),
+        prepareSourceFrames:
+          join && (captured || !params.prepareSources)
+            ? input.prepareSourceFrames!
+            : captured
+              ? async () => captured.frames
+              : (passes) => params.prepareSources!(input, passes, endpointSource?.fallback, join),
       };
       prepared = await prepareNativePreviewSceneFrame(
         input,
@@ -1436,7 +1629,8 @@ async function renderMaterializedFrame(
       try {
         prepared?.release();
       } finally {
-        sampled?.release();
+        if (joinedCanvas) joinedCanvas.release();
+        else sampled?.release();
       }
       samplesReleased = true;
     } finally {

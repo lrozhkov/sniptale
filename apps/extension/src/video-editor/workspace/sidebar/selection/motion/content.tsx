@@ -15,6 +15,7 @@ import { ManualAreaFields } from './area';
 import { MotionFramingPreview } from './framing-preview';
 import {
   MotionBlurField,
+  MotionBlurControls,
   MotionTransitionTypeField,
   MotionFocusModeField,
   MotionOverlayZoomField,
@@ -24,9 +25,23 @@ import { ManualFocusFields } from './focus';
 import { DetailItem, DetailList } from '../shared/panel';
 
 export function MotionCameraFields(props: {
+  keyId?: string | undefined;
   motionRegion: VideoProjectMotionRegion;
   panel: WorkspaceSidebarSelectionPanelProps;
 }) {
+  const keys = props.motionRegion.keys;
+  const picked = keys?.find((key) => key.id === props.keyId);
+  const zoom = picked?.family === 'zoom' ? picked : undefined;
+  const update = (transform: number | { centerX: number } | { centerY: number }) => {
+    if (zoom)
+      props.panel.onUpdateMotionRegion(props.motionRegion.id, {
+        keyEdit: {
+          kind: 'zoom',
+          id: zoom.id,
+          transform: typeof transform === 'number' ? { scale: transform } : transform,
+        },
+      });
+  };
   return (
     <div className="sniptale-parameter-stack grid grid-cols-1 gap-3">
       <MotionFocusModeField motionRegion={props.motionRegion} panel={props.panel} />
@@ -52,7 +67,48 @@ export function MotionCameraFields(props: {
       props.motionRegion.focusMode === VideoMotionFocusMode.CURSOR ? (
         <MotionFramingPreview {...props} />
       ) : null}
-      <MotionScaleFields motionRegion={props.motionRegion} panel={props.panel} />
+      <MotionScaleFields
+        motionRegion={props.motionRegion}
+        panel={props.panel}
+        {...(zoom ? { picked: { id: zoom.id, scale: zoom.transform.scale, update } } : {})}
+      />
+      {zoom && props.motionRegion.focusMode === 'MANUAL' ? (
+        <>
+          <DraftNumericRow
+            label={translate('videoEditor.sidebar.motionFocusXLabel')}
+            rangePresentation="field"
+            min={0}
+            max={100}
+            step={1}
+            precision={2}
+            unit="%"
+            value={zoom.transform.centerX * 100}
+            onChange={(value) => update({ centerX: value / 100 })}
+          />
+          <DraftNumericRow
+            label={translate('videoEditor.sidebar.motionFocusYLabel')}
+            rangePresentation="field"
+            min={0}
+            max={100}
+            step={1}
+            precision={2}
+            unit="%"
+            value={zoom.transform.centerY * 100}
+            onChange={(value) => update({ centerY: value / 100 })}
+          />
+        </>
+      ) : null}
+      {zoom && zoom !== keys?.at(-1) && zoom.transition !== 'hold' ? (
+        <MotionBlurControls
+          setting={zoom.motionBlur ?? { enabled: false, strength: 0.5 }}
+          phase="key"
+          edit={(patch) =>
+            props.panel.onUpdateMotionRegion(props.motionRegion.id, {
+              keyEdit: { kind: 'blur', id: zoom.id, patch },
+            })
+          }
+        />
+      ) : null}
       {props.motionRegion.focusMode === VideoMotionFocusMode.CURSOR ? (
         <>
           <InspectorDetails
@@ -83,7 +139,9 @@ export function MotionCameraFields(props: {
           </InspectorDetails>
         </>
       ) : null}
-      <MotionPlacementFields motionRegion={props.motionRegion} panel={props.panel} />
+      {!zoom ? (
+        <MotionPlacementFields motionRegion={props.motionRegion} panel={props.panel} />
+      ) : null}
     </div>
   );
 }
@@ -167,6 +225,7 @@ export function MotionBehaviorFields(props: {
 }
 
 function MotionScaleFields(props: {
+  picked?: { id: string; scale: number; update(scale: number): void };
   motionRegion: VideoProjectMotionRegion;
   panel: WorkspaceSidebarSelectionPanelProps;
 }) {
@@ -176,17 +235,19 @@ function MotionScaleFields(props: {
 
   return (
     <DraftNumericRow
-      key={props.motionRegion.id}
+      key={props.picked?.id ?? props.motionRegion.id}
       label={translate('videoEditor.sidebar.motionScaleLabel')}
       rangePresentation="field"
-      value={Math.round(props.motionRegion.scale * 100)}
-      min={10}
+      value={Math.round((props.picked?.scale ?? props.motionRegion.scale) * 100)}
+      min={props.picked ? 100 : 10}
       max={400}
       step={5}
       precision={0}
       unit="%"
       onChange={(value) =>
-        props.panel.onUpdateMotionRegion(props.motionRegion.id, { scale: value / 100 })
+        props.picked
+          ? props.picked.update(value / 100)
+          : props.panel.onUpdateMotionRegion(props.motionRegion.id, { scale: value / 100 })
       }
     />
   );

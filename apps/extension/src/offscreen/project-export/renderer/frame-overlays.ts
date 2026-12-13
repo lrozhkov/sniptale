@@ -1,3 +1,4 @@
+import { sceneOverlayFrames } from '../../../features/video/composition/timeline/frame';
 import { drawSpatialSceneOverlays } from '../../../features/video/composition/draw/spatial';
 import type { ReviewSpatialRenderer } from '../../../features/video/composition/canvas/spatial-renderer';
 import {
@@ -18,6 +19,13 @@ export function drawExportOverlayPass(
     spatialRenderer?: (() => ReviewSpatialRenderer) | undefined;
   }
 ): void {
+  for (const frame of sceneOverlayFrames(overlayFrame))
+    drawOverlay(context, frame, scaleX, scaleY, spatial);
+}
+
+function drawOverlay(
+  ...[context, overlayFrame, scaleX, scaleY, spatial]: Parameters<typeof drawExportOverlayPass>
+) {
   if (overlayFrame.camera.spatial) {
     if (!spatial) throw new Error('Perspective reference is unavailable.');
     if (

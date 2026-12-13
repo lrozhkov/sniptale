@@ -1,3 +1,4 @@
+import { createReviewAnnotationTextClip } from './annotation-effects/text-animation';
 import { createGlTransitionSelection } from '../project/transition/gl-catalog';
 import {
   planReviewProjectPresentation,
@@ -723,5 +724,43 @@ it('preserves pinned GL identity and easing when promoting bookends to Native co
   expect(hydrateVideoProject(structuredClone(result.project)).compositionJoins).toEqual(
     result.project.compositionJoins
   );
+  expect(input).toEqual(before);
+});
+
+it('reopens editable titles together with result captions limited by the outro', () => {
+  const input = bookendFixture();
+  const content = input.document.advancedContent;
+  Object.assign(content.text!.fragments[0]!, { timeDomain: 'result', end: 8 });
+  content.annotationEffects = {
+    enabled: true,
+    instances: [],
+    textClips: [createReviewAnnotationTextClip('title', 'Still editable', 1, 2, 0)],
+  };
+  const result = planReviewProjectConversion(input);
+  if (result.status !== 'prepared') throw new Error(JSON.stringify(result));
+  const project = hydrateVideoProject(JSON.parse(JSON.stringify(result.project)));
+  expect(project.clips.find((clip) => clip.type === 'TEXT')).toMatchObject({
+    title: { enabled: true },
+    text: 'Still editable',
+  });
+  expect(project.textDocuments?.[0]?.resultEndLimits).toEqual([{ fragmentId: 'text', end: 8 }]);
+});
+
+it.each([6, 7.25])('keeps music starting at %s out of an exact-frame outro', (start) => {
+  const bookends = bookendFixture();
+  const input = { ...externalAudioFixture(), bookendAssets: bookends.bookendAssets };
+  input.document.advancedContent.presentation = bookends.document.advancedContent.presentation!;
+  input.document.advancedContent.audio.music[0]!.timelineStart = start;
+  const before = structuredClone(input);
+  const result = planReviewProjectConversion(input);
+  if (result.status !== 'prepared') throw new Error(JSON.stringify(result));
+  const project = hydrateVideoProject(JSON.parse(JSON.stringify(result.project)));
+  const music = project.clips.find((clip) => clip.trackId === 'music-track')!;
+  expect(isClipActiveAtTime(music, 8.5)).toBe(false);
+  expect(music.playbackWindow?.extent).toBe(3);
+  if (start === 6) {
+    expect(isClipActiveAtTime(music, 7.9)).toBe(true);
+    expect(getClipAudioGain(music, 7.9)).toBeCloseTo(0.45, 8);
+  }
   expect(input).toEqual(before);
 });

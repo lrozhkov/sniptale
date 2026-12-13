@@ -70,13 +70,16 @@ import {
   chooseInspectorValue,
 } from '../support/inspector-utilities';
 
-async function drawAnnotation(page: Page, start: number, end: number) {
-  const lane = page.locator('[data-ui="gallery.videoReview.annotationEffectsLane"]');
+async function selectRulerInterval(page: Page, start: number, end: number) {
+  const lane = page.locator('[data-ui="gallery.videoReview.ruler"]');
   await lane.scrollIntoViewIfNeeded();
   const box = (await lane.boundingBox())!;
-  await page.mouse.move(box.x + (box.width * start) / 12, box.y + box.height / 2);
+  const duration = Number(
+    await page.locator('[data-ui="gallery.videoReview.timePlane"]').getAttribute('aria-valuemax')
+  );
+  await page.mouse.move(box.x + (box.width * start) / duration, box.y + box.height / 2);
   await page.mouse.down();
-  await page.mouse.move(box.x + (box.width * end) / 12, box.y + box.height / 2, { steps: 8 });
+  await page.mouse.move(box.x + (box.width * end) / duration, box.y + box.height / 2, { steps: 8 });
   await page.mouse.up();
 }
 
@@ -390,7 +393,7 @@ async function prepareResultVoiceGalleryFixture(
   await replaceNativeReviewWorkspace(page, aggregate, inspected.workspace);
   await writeFile(outputPath('result-voice-gallery.json'), JSON.stringify(inspected.workspace));
   await page.goto(
-    `${origin}${GALLERY_HARNESS_PATH}?recordingId=beta-v1-recording&mode=edit&theme=${theme}`
+    `${origin}${GALLERY_HARNESS_PATH}?mediaId=${encodeURIComponent(aggregate)}&mode=edit&theme=${theme}`
   );
   await expect(dialog).toBeVisible();
 }
@@ -406,7 +409,7 @@ async function checkTransferredResultVoiceEditing(
     ? hydrateVideoProject(native).clips.find((clip) => clip.id === resultTake.id)
     : undefined;
   if (resultTake?.type !== 'AUDIO') throw new Error('Missing transferred result take');
-  expect(native.version).toBe(44);
+  expect(native.version).toBe(61);
   expect(resultTake).toMatchObject({
     startTime: 1,
     sourceStart: 0.5,
@@ -437,7 +440,7 @@ async function checkTransferredResultVoiceEditing(
     name: label('videoEditor.sidebar.inspectorGroupAudio'),
     exact: true,
   });
-  if ((await audio.getAttribute('aria-expanded')) === 'false') await audio.click();
+  await audio.click();
   const volume = numericControl(page, label('videoEditor.sidebar.volumeLabel'));
   await expect(volume).toBeVisible();
   await expect(volume).toHaveValue('80');
@@ -459,10 +462,12 @@ async function checkTransferredResultVoiceEditing(
     })
     .click();
   const textPanel = page.locator('[data-ui="video-editor.text.panel"]');
-  await textPanel
-    .getByRole('group', { name: label('gallery.videoReview.textView'), exact: true })
-    .getByRole('button', { name: label('gallery.videoReview.textViewCards'), exact: true })
-    .click();
+  await chooseInspectorValue(
+    page,
+    textPanel,
+    label('gallery.videoReview.textView'),
+    label('gallery.videoReview.textViewCards')
+  );
   const phrase = textPanel.locator('[data-text-id="current-result-phrase"]');
   await expect(phrase).toContainText('Current editable words');
   const editor = phrase.getByRole('textbox', {
@@ -697,10 +702,12 @@ async function checkCreatedSpeechTransfer(
     .getByRole('button', { name: label('videoEditor.sidebar.textDocuments'), exact: true })
     .click();
   const textPanel = page.locator('[data-ui="video-editor.text.panel"]');
-  await textPanel
-    .getByRole('group', { name: label('gallery.videoReview.textView'), exact: true })
-    .getByRole('button', { name: label('gallery.videoReview.textViewCards'), exact: true })
-    .click();
+  await chooseInspectorValue(
+    page,
+    textPanel,
+    label('gallery.videoReview.textView'),
+    label('gallery.videoReview.textViewCards')
+  );
   const phrase = textPanel.locator(`[data-text-id="${created.fragment.id}"]`);
   const editor = phrase.getByRole('textbox', {
     name: label('gallery.videoReview.speechText'),
@@ -1303,11 +1310,12 @@ async function checkRestoredNativeExport(args: {
   await page
     .getByRole('button', { name: label('videoEditor.sidebar.textDocuments'), exact: true })
     .click();
-  await page
-    .locator('[data-ui="video-editor.text.panel"]')
-    .getByRole('group', { name: label('gallery.videoReview.textView'), exact: true })
-    .getByRole('button', { name: label('gallery.videoReview.textViewCards'), exact: true })
-    .click();
+  await chooseInspectorValue(
+    page,
+    page.locator('[data-ui="video-editor.text.panel"]'),
+    label('gallery.videoReview.textView'),
+    label('gallery.videoReview.textViewCards')
+  );
   const fragment = restored.textDocuments![0]!.document.fragments[0]!;
   const phrase = page.locator(`[data-text-id="${fragment.id}"]`);
   const editor = phrase.getByRole('textbox', {
@@ -1708,7 +1716,6 @@ for (const {
       const host = await startHostServer();
       await page.emulateMedia({ colorScheme: theme });
       const label = (key: Parameters<typeof translate>[0]) => translate(key, locale);
-      const aggregate = 'recording:beta-v1-recording';
       const title = 'Retained SVG annotation';
       const outroFixture =
         activeIntro || fractionalVideo ? 'review-cut-vfr-audio.webm' : 'review-cut-vfr.webm';
@@ -1775,18 +1782,43 @@ for (const {
         const button = (key: Parameters<typeof translate>[0]) =>
           dialog.getByRole('button', { name: label(key), exact: true });
         await button('gallery.videoReview.advancedEditing').click();
+        await expect
+          .poll(() => new URL(page.url()).searchParams.get('mediaId'))
+          .toMatch(/^recording:quick-project:/);
+        const aggregate = new URL(page.url()).searchParams.get('mediaId')!;
+        const sourceTab = async (key: Parameters<typeof translate>[0]) => {
+          await dialog
+            .locator('[data-review-header-track="source"] [data-review-track-select]')
+            .click();
+          await dialog.getByRole('tab', { name: label(key), exact: true }).click();
+        };
         if (crop) {
-          await button('gallery.videoReview.scene').click();
-          await button('gallery.videoReview.sourceCropEnable').click();
+          await sourceTab('gallery.videoReview.canvas');
+          await chooseInspectorValue(
+            page,
+            dialog,
+            label('gallery.videoReview.sourceCropMode'),
+            label('gallery.videoReview.sourceCropEnable')
+          );
           await button('gallery.videoReview.sourceCropEdit').click();
-          const size = dialog.getByRole('textbox', {
-            name: label('gallery.videoReview.sourceCropSize'),
-            exact: true,
-          });
+          const size = await openNumericControl(
+            dialog,
+            label('gallery.videoReview.sourceCropSize')
+          );
           await size.fill('80');
           await size.press('Enter');
           await button('gallery.videoReview.sourceCropApply').click();
-          await button('windowHeader.browser').click();
+          await sourceTab('videoEditor.sidebar.inspectorGroupStyle');
+          const style = dialog.locator('[data-ui="gallery.videoReview.sourceStyleInspector"]');
+          await style
+            .getByRole('tab', { name: label('gallery.videoReview.styleHeader'), exact: true })
+            .click();
+          await chooseInspectorValue(
+            page,
+            style,
+            label('windowHeader.type'),
+            label('windowHeader.browser')
+          );
         }
         if (spotlight) {
           for (const start of [0, 6]) {
@@ -1862,24 +1894,29 @@ for (const {
           await tilt.press('Enter');
           if (spatialDetails) await configureGallerySpatialDetails(page, dialog, label);
         }
-        for (const [start, end] of [
-          [1, 5],
-          [6, 10],
-        ]) {
+        const addAnnotation = async (start: number, end: number) => {
           await dialog
             .locator('[data-review-header-track="annotationEffects"] [data-review-track-select]')
             .click();
+          await selectRulerInterval(page, start, end);
           await button('gallery.videoReview.annotationEffectsAdd').click();
-          await button('gallery.videoReview.annotationEffectsChoose').click();
-          await page.getByRole('option', { name: title, exact: true }).click();
-          await drawAnnotation(page, start!, end!);
-        }
+          const drawer = dialog.locator('[data-ui="gallery.videoReview.presetDrawer"]');
+          await drawer.getByRole('button', { name: title, exact: true }).dblclick();
+          await expect(drawer).toBeHidden();
+        };
+        await addAnnotation(1, 5);
+        await addAnnotation(6, 10);
         await expect(dialog.locator('[data-annotation-effect-id]')).toHaveCount(2);
-        await button('gallery.videoReview.pointerTool').click();
+        await page.keyboard.press('v');
         await dialog.locator('[data-annotation-effect-id]').last().click();
         const attachment = button('gallery.videoReview.annotationAttachment');
         if (!(await attachment.isVisible()))
-          await button('gallery.videoReview.annotationPlacement').click();
+          await dialog
+            .getByRole('tab', {
+              name: label('gallery.videoReview.annotationPlacement'),
+              exact: true,
+            })
+            .click();
         await attachment.click();
         await page
           .getByRole('option', {
@@ -1887,13 +1924,7 @@ for (const {
             exact: true,
           })
           .click();
-        await dialog
-          .locator('[data-review-header-track="annotationEffects"] [data-review-track-select]')
-          .click();
-        await button('gallery.videoReview.annotationEffectsAdd').click();
-        await button('gallery.videoReview.annotationEffectsChoose').click();
-        await page.getByRole('option', { name: title, exact: true }).click();
-        await drawAnnotation(page, 0.1, 0.6);
+        await addAnnotation(0.1, 0.6);
         await expect(dialog.locator('[data-annotation-effect-id]')).toHaveCount(3);
         const createdSpeech = spatialDetails
           ? await createGallerySpeechForTransfer(page, dialog, label, (name) =>
@@ -1903,36 +1934,15 @@ for (const {
         await dialog
           .locator('[data-review-header-track="source"] [data-review-track-select]')
           .click();
-        await button('gallery.videoReview.cutMode').click();
         const plane = dialog.locator('[data-ui="gallery.videoReview.timePlane"]');
-        const cutLane = plane.locator(
-          (await plane.getAttribute('data-active-tool-lane')) === 'source'
-            ? '[data-ui="gallery.videoReview.sourceLane"]'
-            : '[data-ui="gallery.videoReview.ruler"]'
-        );
-        await cutLane.scrollIntoViewIfNeeded();
-        const cutBox = (await cutLane.boundingBox())!;
         const sourceDuration = Number(await plane.getAttribute('aria-valuemax'));
-        await page.mouse.move(cutBox.x + (cutBox.width * 0.05) / sourceDuration, cutBox.y + 12);
-        await page.mouse.down();
-        await page.mouse.move(cutBox.x + (cutBox.width * 0.8) / sourceDuration, cutBox.y + 12, {
-          steps: 8,
-        });
-        await page.mouse.up();
+        const cutStart = bookends ? 0.03 : 0.05;
+        const cutEnd = bookends ? sourceDuration - (fractionalMain ? 11.21 : 11.2) + cutStart : 0.8;
+        await selectRulerInterval(page, cutStart, cutEnd);
+        await button('gallery.videoReview.cutMode').click();
+        await expect(dialog.locator('[data-ui="gallery.videoReview.editBlock"]')).toHaveCount(1);
         if (bookends) {
-          const fields = dialog.locator('[data-ui="gallery.videoReview.editRangeFields"]');
-          for (const [field, value] of [
-            ['gallery.videoReview.rangeStart', '0.03'],
-            [
-              'gallery.videoReview.rangeEnd',
-              (sourceDuration - (fractionalMain ? 11.21 : 11.2) + 0.03).toFixed(6),
-            ],
-          ] as const) {
-            const input = fields.getByRole('textbox', { name: label(field), exact: true });
-            await input.fill(value);
-            await input.press('Enter');
-          }
-          await button('gallery.videoReview.scene').click();
+          await sourceTab('gallery.videoReview.presentation');
           const presentation = dialog.locator(
             '[data-ui="gallery.videoReview.presentationInspector"]'
           );
@@ -1997,6 +2007,20 @@ for (const {
               .click();
           }
           if (fractionalVideo) {
+            await expect
+              .poll(async () => (await persistedReviewContent(page))?.presentation?.intro.mode)
+              .toBe('image');
+            await expect(
+              dialog.locator('[data-ui="autosave-control"] button').first()
+            ).toHaveAttribute(
+              'aria-label',
+              `${label('editor.documentActions.autosaveTitle')}: ${label('common.states.saved')}`
+            );
+            await page.goto(
+              `${host.origin}${GALLERY_HARNESS_PATH}?mediaId=${encodeURIComponent(aggregate)}&mode=edit&theme=${theme}`
+            );
+            await sourceTab('gallery.videoReview.presentation');
+            await expect(intro).toContainText('retained-opening.png');
             const movie = page.waitForEvent('filechooser');
             await intro
               .getByRole('button', {
@@ -2029,6 +2053,9 @@ for (const {
               })
               .toBe(0.15);
           }
+          await presentation
+            .getByRole('tab', { name: label('gallery.videoReview.presentationOutro'), exact: true })
+            .click();
           const outro = presentation.locator(
             `section[aria-label="${label('gallery.videoReview.presentationOutro')}"]`
           );
@@ -2151,7 +2178,13 @@ for (const {
             } finally {
               await cadencePage.close();
             }
-            await button('gallery.videoReview.scene').click();
+            await sourceTab('gallery.videoReview.presentation');
+            await presentation
+              .getByRole('tab', {
+                name: label('gallery.videoReview.presentationIntro'),
+                exact: true,
+              })
+              .click();
             const duration = intro
               .locator('[data-ui="shared.ui.presentation-media-fields"]')
               .getByRole('textbox', {
@@ -2162,7 +2195,7 @@ for (const {
             await duration.press('Enter');
           }
           await page.screenshot({ path: info.outputPath('gallery-bookends.png'), fullPage: false });
-          await button('gallery.videoReview.pointerTool').click();
+          await page.keyboard.press('v');
           await dialog.locator('[data-ui="gallery.videoReview.editBlock"]').first().click();
         }
         if (heldExposure) {
@@ -2273,7 +2306,7 @@ for (const {
               );
             await replaceNativeReviewWorkspace(page, aggregate, fixture);
             await page.goto(
-              `${host.origin}${GALLERY_HARNESS_PATH}?recordingId=beta-v1-recording&mode=edit&theme=${theme}`
+              `${host.origin}${GALLERY_HARNESS_PATH}?mediaId=${encodeURIComponent(aggregate)}&mode=edit&theme=${theme}`
             );
             await expect(dialog).toBeVisible();
             await dialog.locator('[data-ui="gallery.videoReview.openExport"]').click();
@@ -2556,16 +2589,20 @@ for (const {
               .locator('summary')
               .filter({ hasText: label('gallery.videoReview.cutTransition') })
               .click();
-          await chooseInspectorValue(
-            page,
-            settings,
-            label('gallery.videoReview.cutTransition'),
-            label(
-              galleryCut === 'dissolve'
-                ? 'gallery.videoReview.cutDissolve'
-                : 'gallery.videoReview.cutFadeColor'
-            )
-          );
+          await settings
+            .getByRole('button', { name: label('gallery.videoReview.cutTransition'), exact: true })
+            .click();
+          await dialog
+            .locator('[data-ui="gallery.videoReview.presetDrawer"]')
+            .getByRole('button', {
+              name: label(
+                galleryCut === 'dissolve'
+                  ? 'gallery.videoReview.cutDissolve'
+                  : 'gallery.videoReview.cutFadeColor'
+              ),
+              exact: true,
+            })
+            .dblclick();
         }
         await expect
           .poll(
@@ -2573,11 +2610,7 @@ for (const {
           )
           .toBe(1);
         if (activeIntro) {
-          await button('gallery.videoReview.scene').click();
-          const category = dialog
-            .locator('[data-ui="gallery.videoReview.inspectorCategories"] nav')
-            .getByRole('button', { name: label('gallery.videoReview.watermark'), exact: true });
-          if (await category.count()) await category.click();
+          await sourceTab('gallery.videoReview.watermark');
           const watermark = dialog.locator('[data-ui="gallery.videoReview.watermarkInspector"]');
           await chooseInspectorValue(
             page,
@@ -2829,7 +2862,7 @@ for (const {
               reviewDocumentBaseline(beforeCut)
             )
           );
-          await button('gallery.videoReview.scene').click();
+          await sourceTab('gallery.videoReview.canvas');
         }
         if (resultVoice)
           await prepareResultVoiceGalleryFixture(
@@ -2903,7 +2936,7 @@ for (const {
           ).toBe(true);
         if (activeIntro) expect(native.id).not.toBe(dormantNativeProjectId);
         if (bookends) {
-          expect(native.version).toBe(fractionalVideo ? 43 : 41);
+          expect(native.version).toBe(61);
           expect(
             native.assets.find(({ id }) => id === native.bookendPresets?.intro.image?.assetId)?.name
           ).toBe('retained-opening.png');
@@ -3423,12 +3456,12 @@ for (const {
         const beforeAttachmentBox = (await page
           .locator('[data-preview-selection-state="editable"]')
           .boundingBox())!;
-        await attachmentControl
-          .getByRole('button', {
-            name: label('gallery.videoReview.annotationViewportAttachment'),
-            exact: true,
-          })
-          .click();
+        await chooseInspectorValue(
+          page,
+          attachmentControl,
+          label('gallery.videoReview.annotationAttachment'),
+          label('gallery.videoReview.annotationViewportAttachment')
+        );
         const attachmentKind = async () => {
           const host = (await readNativeVideoProject(page))?.clips.find(
             (item) => item.id === content.id
@@ -3448,12 +3481,12 @@ for (const {
         await expect.poll(attachmentKind).toBe('source');
         await page.locator('[data-ui="video-editor.timeline.toolbar.redo"]').click();
         await expect.poll(attachmentKind).toBe('viewport');
-        await attachmentControl
-          .getByRole('button', {
-            name: label('gallery.videoReview.annotationContentAttachment'),
-            exact: true,
-          })
-          .click();
+        await chooseInspectorValue(
+          page,
+          attachmentControl,
+          label('gallery.videoReview.annotationAttachment'),
+          label('gallery.videoReview.annotationContentAttachment')
+        );
         await expect.poll(attachmentKind).toBe('source');
         await checkInspectorPaintedFont(page, attachmentControl, 'transferred-attachment-control');
         await page.screenshot({
@@ -3711,7 +3744,7 @@ for (const {
             .last();
           await joined.scrollIntoViewIfNeeded();
           await joined.click();
-          await chooseGlTransition(page, 'Fade');
+          await chooseGlTransition(page, label('videoEditor.glTransitions.names.Fade'));
           if (sourceTransitionPair) {
             const current = (await readNativeVideoProject(page))!;
             await overlapTimelineClips(page, {
@@ -3725,7 +3758,7 @@ for (const {
               .nth(1);
             await sourceJunction.scrollIntoViewIfNeeded();
             await sourceJunction.click();
-            await chooseGlTransition(page, 'Fade');
+            await chooseGlTransition(page, label('videoEditor.glTransitions.names.Fade'));
             const transitioned = (await readNativeVideoProject(page))!;
             const junction = transitioned.transitions!.find(
               (item) =>
@@ -3966,6 +3999,10 @@ for (const {
             .toEqual(placed.clips);
           expect((await readNativeVideoProject(page))?.sceneEdges).toEqual(placed.sceneEdges);
         }
+        await expect(page.locator('[data-ui="autosave-control"] button').first()).toHaveAttribute(
+          'aria-label',
+          `${label('editor.documentActions.autosaveTitle')}: ${label('common.states.saved')}`
+        );
         const final = (await readNativeVideoProject(page))!;
         if (resultVoice) {
           expect(final.clips.find((clip) => clip.id === resultTake?.id)).toEqual(

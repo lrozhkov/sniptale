@@ -1,3 +1,4 @@
+import { buildVideoEditorUrl } from '../app-model/utils';
 import type { VideoProject } from '../../../features/video/project/types/index';
 import type { VideoEditorLibrariesState } from '../app-model/types';
 import type { VideoEditorExportActions } from '../../contracts/commands/export';
@@ -32,7 +33,11 @@ export function createApplyLoadedProject(
   return (project, recordingId = null, workspace) => {
     setProject(project, recordingId, workspace);
     setError(null);
-    replaceVideoEditorUrl(project.id, recordingId);
+    if (
+      window.location.pathname + window.location.search + window.location.hash !==
+      buildVideoEditorUrl(project.id, recordingId)
+    )
+      replaceVideoEditorUrl(project.id, recordingId);
   };
 }
 

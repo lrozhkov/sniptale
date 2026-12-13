@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { VideoWorkspaceError } from '../../../composition/persistence/review-workspaces/contracts';
 import { readValidAnimationSnapshot } from '../../../composition/persistence/effect-bundles/fixture.test-support';
 
 import { Blob as NodeBlob, File as NodeFile } from 'node:buffer';
@@ -368,6 +369,36 @@ it.each(['basic', 'advanced'] as const)(
     expect(snapshot).toEqual(before);
   }
 );
+
+it.each([
+  ['conflict', 'changed'],
+  ['changed-source', 'changed'],
+  ['missing-media', 'video'],
+  ['invalid', 'invalid'],
+] as const)(
+  'reports a publication refusal (%s) and retries from the current Gallery snapshot',
+  async (code, reason) => {
+    const snapshot = await transferFixture();
+    const original = structuredClone(snapshot);
+    saveVideoProject.mockRejectedValueOnce(new VideoWorkspaceError(code));
+    await expect(loadInitialProjectFromLocation()).rejects.toMatchObject({
+      name: 'ReviewProjectTransferError',
+      reason,
+    });
+    expect(snapshot).toEqual(original);
+    expect(deleteProjectAsset).not.toHaveBeenCalled();
+    readVideoWorkspace.mockClear();
+    expect((await loadInitialProjectFromLocation()).project).not.toBeNull();
+    expect(readVideoWorkspace).toHaveBeenCalled();
+  }
+);
+
+it('preserves a storage failure during publication', async () => {
+  await transferFixture();
+  const full = new DOMException('No space', 'QuotaExceededError');
+  saveVideoProject.mockRejectedValueOnce(full);
+  await expect(loadInitialProjectFromLocation()).rejects.toBe(full);
+});
 
 it('opens the saved Native root on reload instead of creating another migration', async () => {
   await transferFixture();
@@ -1557,3 +1588,37 @@ it('transfers review workspace containing timelineDeleteBatch history into nativ
   expect(result.project!.duration).toBeCloseTo(5, 6);
   expect(saveVideoProject).toHaveBeenCalledOnce();
 });
+
+it.each(['basic', 'advanced'] as const)(
+  'opens the saved %s Gallery clock through transfer with a cut and a later freeze',
+  async (mode) => {
+    const snapshot = await transferFixture();
+    snapshot.workspace.advanced.ui.mode = mode;
+    snapshot.workspace.history.push({
+      id: 'hold-op',
+      at: 12,
+      target: 'edit',
+      before: null,
+      after: {
+        id: 'hold',
+        kind: 'freeze',
+        start: 3,
+        end: 3,
+        requestedStart: 3,
+        requestedEnd: 3,
+        duration: 2,
+        frameTime: 2.98,
+        frameDuration: 0.04,
+      },
+    });
+    snapshot.workspace.cursor = 2;
+    const before = structuredClone(snapshot);
+    const { project } = await loadInitialProjectFromLocation();
+    expect(project?.duration).toBe(mode === 'basic' ? 4 : 6);
+    expect(project?.clips.filter((clip) => clip.type === 'VIDEO').at(-1)?.startTime).toBe(
+      mode === 'basic' ? 1 : 4
+    );
+    expect(snapshot).toEqual(before);
+    expect(saveVideoProject).toHaveBeenCalledTimes(1);
+  }
+);

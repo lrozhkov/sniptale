@@ -1,3 +1,4 @@
+import type { VideoEditorInsertionActions } from '../contracts/insertion';
 import type { VideoProjectActionPreset } from '../../../../features/video/project/types';
 import type { VideoEditorRuntimeController } from '../../session';
 import type { SaveStateMeta, VideoEditorLibrariesState } from '../../app-model/types';
@@ -210,7 +211,7 @@ export function createWorkspacePreviewController(
   project: NonNullable<ProjectLifecyclePort['project']>,
   projectUpdaters: {
     addActionEvent: (preset: VideoProjectActionPreset) => void;
-    addMotionRegion: () => void;
+    addMotionRegion: VideoEditorInsertionActions['onAddMotionRegion'];
     enableCursorTrack: () => void;
   },
   motionProject: NonNullable<ProjectLifecyclePort['project']> = project

@@ -1,3 +1,5 @@
+import { resolveVideoSourceStyleFrame } from '../../../features/video/project/scene/source-style-frame';
+import { sourceJoinAt, type SourceJoin } from './source-join';
 import {
   resolveActiveVideoProjectCompositionJoinPlan,
   resolveVideoProjectCompositionJoinEndpoints,
@@ -24,7 +26,7 @@ type RangeFallback = 'first' | 'last';
 type SamplePose = { time: number; fixed: boolean; fallback?: RangeFallback | undefined };
 /** One output describes both the source samples and how their scenes compose. */
 export type MaterializedOutputNode =
-  | { kind: 'scene'; time: number; fallback?: RangeFallback | undefined }
+  | { kind: 'scene'; sourceJoin?: SourceJoin; time: number; fallback?: RangeFallback | undefined }
   | {
       kind: 'join';
       time: number;
@@ -64,12 +66,31 @@ export function resolveMaterializedOutputTree(
   const visit = (time: number, plan: VideoProjectCompositionJoinPlan): MaterializedOutputNode => {
     const endpoints = materializedJoinEndpoints(plan, fps, time);
     const times = endpoints ? [endpoints.outgoingTime, endpoints.incomingTime] : [time];
+    const peer = times.find((sample) => sample !== time) ?? times[0]!;
+    if (plan.boundary.scope === 'video')
+      return {
+        kind: 'scene',
+        time,
+        fallback: time < plan.seam ? 'last' : 'first',
+        sourceJoin: sourceJoinAt(plan, time, time, endpoints ? peer : undefined)!,
+      };
     return {
       kind: 'join',
       time,
       plan,
       inputs: times.map((sample) => {
         const source = materializedSampleSource(plan, cuts, sample);
+        const sourceJoin = sourceJoinAt(plan, time, sample);
+        if (sourceJoin)
+          return {
+            fixed: true,
+            node: {
+              kind: 'scene',
+              time,
+              sourceJoin,
+              fallback: time < plan.seam ? 'last' : 'first',
+            },
+          };
         return {
           fixed: Boolean(endpoints && (plan.boundary.sampling !== 'cut' || time !== sample)),
           node: source.nested
@@ -92,6 +113,16 @@ function sourcePoses(root: MaterializedOutputNode) {
       for (const input of node.inputs) visit(input.node, held || input.fixed);
       return;
     }
+    const peer = node.sourceJoin?.peerTime;
+    if (peer !== undefined && peer !== node.time)
+      visit(
+        {
+          kind: 'scene',
+          time: peer,
+          fallback: peer < node.sourceJoin!.plan.seam ? 'last' : 'first',
+        },
+        true
+      );
     const previous = leaves.find(
       (leaf) => leaf.time === node.time && leaf.fallback === node.fallback
     );
@@ -107,14 +138,19 @@ function resolveExposures(
   leaves: SamplePose[],
   projectAt: (time: number) => VideoProject
 ) {
-  return leaves.map((leaf) => ({
-    ...leaf,
-    passes: resolveNativeSceneRenderPasses({
-      ...input,
-      project: projectAt(leaf.time),
-      currentTime: leaf.time,
-    }),
-  }));
+  return leaves.flatMap((leaf) => {
+    const style = resolveVideoSourceStyleFrame(projectAt(leaf.time), leaf.time);
+    const views =
+      style.edge && style.edge.transition.type !== 'fade-black' && style.from && style.to
+        ? [style.from, style.to]
+        : [style.project];
+    return views.map((project, side) => ({
+      ...leaf,
+      style,
+      side,
+      passes: resolveNativeSceneRenderPasses({ ...input, project, currentTime: leaf.time }),
+    }));
+  });
 }
 
 function independentSourceDemands(
@@ -186,7 +222,10 @@ function annotationIdentity(frame: UpcomingNativeEffectFrame): string {
 }
 
 function transitionPrograms(node: MaterializedOutputNode): GlTransitionSelection[] {
-  if (node.kind === 'scene') return [];
+  if (node.kind === 'scene') {
+    const transition = node.sourceJoin?.plan.boundary.transition;
+    return transition?.type === 'gl' ? [transition.selection] : [];
+  }
   const transition = node.plan.boundary.transition;
   return [
     ...(transition?.type === 'gl' ? [transition.selection] : []),
@@ -477,19 +516,22 @@ export async function captureMaterializedSources(
     projectAt,
     canShareGpuDraw() {
       return exposures.every(
-        ({ passes }) =>
+        ({ passes, style }) =>
+          !style.edge &&
           nativeSceneGpuSupport(input, [
             passes.overlayFrame,
             ...passes.visualPasses.map((pass) => pass.frame),
           ]).independent
       );
     },
-    leafAt(time: number, fallback: RangeFallback | undefined) {
-      const index = exposures.findIndex((leaf) => leaf.time === time && leaf.fallback === fallback);
+    leafAt(time: number, fallback: RangeFallback | undefined, side = 0) {
+      const index = exposures.findIndex(
+        (leaf) => leaf.time === time && leaf.fallback === fallback && leaf.side === side
+      );
       const leaf = exposures[index];
       const frames = acquired.frames[index];
       if (!leaf || !frames) throw new Error('Unprepared composition source.');
-      return { passes: leaf.passes, frames };
+      return { passes: leaf.passes, frames, style: leaf.style };
     },
     release: acquired.release,
   };

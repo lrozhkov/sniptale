@@ -1,4 +1,9 @@
-import { SpatialMotionFields } from '../../../../../ui/focus-appearance/spatial';
+import {
+  SpatialMotionFields,
+  SpatialNumericField,
+  depthLabels,
+  perspectiveLabels,
+} from '../../../../../ui/focus-appearance/spatial';
 import { useEffect } from 'react';
 import {
   DEFAULT_CAMERA_DEPTH,
@@ -17,31 +22,52 @@ import { CameraCompositionControls } from '../../../../../ui/camera-composition-
 type SpatialFieldProps = {
   motionRegion: VideoProjectMotionRegion;
   panel: WorkspaceSidebarSelectionPanelProps;
+  keyId?: string | undefined;
 };
 
 /** Commands use accepted settings; only the presentation receives a gesture draft. */
-function useMotionSpatialEditing({ motionRegion, panel }: SpatialFieldProps) {
-  const project = panel.typingProject ?? panel.project;
-  const preview = panel.onPreviewMotion;
-  useEffect(() => () => preview?.(null), [preview, project, motionRegion.id]);
+function spatialTarget(region: VideoProjectMotionRegion, keyId?: string) {
+  const key = keyId ? region.keys?.find((key) => key.id === keyId) : null;
+  if (key?.family !== '3d') return region;
+  const { depthOfField: _depth, ...rest } = region;
   return {
-    presented:
-      panel.project.motionRegions?.find((region) => region.id === motionRegion.id) ?? motionRegion,
-    preview: (edit: MotionSpatialEdit | null) =>
-      preview?.(edit ? { project, regionId: motionRegion.id, kind: 'spatial', edit } : null),
-    commit: (edit: MotionSpatialEdit) => {
-      preview?.(null);
-      panel.onUpdateMotionRegion(motionRegion.id, { spatialEdit: edit });
-    },
+    ...rest,
+    perspective: key.perspective,
+    ...(key.depthOfField ? { depthOfField: key.depthOfField } : {}),
   };
 }
 
-const perspectiveLabels = {
-  rotateX: 'gallery.videoReview.perspectiveX',
-  rotateY: 'gallery.videoReview.perspectiveY',
-  rotateZ: 'gallery.videoReview.perspectiveZ',
-  strength: 'gallery.videoReview.perspectiveStrength',
-} as const;
+function useMotionSpatialEditing({ motionRegion, panel, keyId }: SpatialFieldProps) {
+  const project = panel.typingProject ?? panel.project;
+  const preview = panel.onPreviewMotion;
+  useEffect(() => () => preview?.(null), [preview, project, motionRegion.id, keyId]);
+  return {
+    accepted: spatialTarget(motionRegion, keyId),
+    presented: spatialTarget(
+      panel.project.motionRegions?.find((region) => region.id === motionRegion.id) ?? motionRegion,
+      keyId
+    ),
+    preview: (edit: MotionSpatialEdit | null) =>
+      preview?.(
+        edit
+          ? {
+              project,
+              regionId: motionRegion.id,
+              kind: 'spatial',
+              edit,
+              ...(keyId ? { keyId } : {}),
+            }
+          : null
+      ),
+    commit: (edit: MotionSpatialEdit) => {
+      preview?.(null);
+      panel.onUpdateMotionRegion(
+        motionRegion.id,
+        keyId ? { keyEdit: { kind: 'value', id: keyId, edit } } : { spatialEdit: edit }
+      );
+    },
+  };
+}
 
 /** Automatic settings use the same disposable preview and single history commit as manual poses. */
 export function MotionCursorCompositionFields(props: SpatialFieldProps) {
@@ -60,7 +86,7 @@ export function MotionCursorCompositionFields(props: SpatialFieldProps) {
 
 export function MotionPerspectiveFields(props: SpatialFieldProps) {
   const editing = useMotionSpatialEditing(props);
-  const accepted = props.motionRegion.perspective ?? DEFAULT_CAMERA_PERSPECTIVE;
+  const accepted = editing.accepted.perspective ?? DEFAULT_CAMERA_PERSPECTIVE;
   const displayed = editing.presented.perspective ?? DEFAULT_CAMERA_PERSPECTIVE;
   return (
     <div className="sniptale-parameter-stack" data-ui="video-editor.motion.perspective">
@@ -69,32 +95,20 @@ export function MotionPerspectiveFields(props: SpatialFieldProps) {
         value={accepted.enabled}
         onChange={(enabled) => editing.commit({ kind: 'perspective', enabled })}
       />
-      {(Object.keys(perspectiveLabels) as Array<keyof typeof perspectiveLabels>).map((key) => {
-        const angle = key !== 'strength';
-        const factor = angle ? 1 : 100;
-        const limit = key === 'rotateZ' ? 180 : 60;
-        return (
-          <PreviewNumericRow
-            key={key}
-            enterBehavior="blur"
-            label={translate(perspectiveLabels[key])}
-            value={accepted[key] * factor}
-            previewValue={displayed[key] * factor}
-            unit={angle ? 'deg' : '%'}
-            min={angle ? -limit : 0}
-            max={angle ? limit : 100}
-            step={0.1}
-            precision={1}
-            disabled={!accepted.enabled}
-            onPreview={(value) =>
-              editing.preview(
-                value === null ? null : { kind: 'perspective', [key]: value / factor }
-              )
-            }
-            onChange={(value) => editing.commit({ kind: 'perspective', [key]: value / factor })}
-          />
-        );
-      })}
+      {(Object.keys(perspectiveLabels) as Array<keyof typeof perspectiveLabels>).map((key) => (
+        <SpatialNumericField
+          key={key}
+          field={key}
+          kind="perspective"
+          value={accepted[key]}
+          previewValue={displayed[key]}
+          disabled={!accepted.enabled}
+          onChange={(value) => editing.commit({ kind: 'perspective', [key]: value })}
+          onPreview={(value) =>
+            editing.preview(value === null ? null : { kind: 'perspective', [key]: value })
+          }
+        />
+      ))}
       <InspectorActionButton
         onClick={() => editing.commit({ kind: 'perspective', ...DEFAULT_CAMERA_PERSPECTIVE })}
       >
@@ -104,17 +118,9 @@ export function MotionPerspectiveFields(props: SpatialFieldProps) {
   );
 }
 
-const depthLabels = {
-  strength: 'gallery.videoReview.depthStrength',
-  softness: 'gallery.videoReview.depthSoftness',
-  x: 'gallery.videoReview.depthX',
-  y: 'gallery.videoReview.depthY',
-  width: 'gallery.videoReview.depthWidth',
-} as const;
-
 export function MotionDepthFields(props: SpatialFieldProps) {
   const editing = useMotionSpatialEditing(props);
-  const accepted = props.motionRegion.depthOfField ?? DEFAULT_CAMERA_DEPTH;
+  const accepted = editing.accepted.depthOfField ?? DEFAULT_CAMERA_DEPTH;
   const displayed = editing.presented.depthOfField ?? DEFAULT_CAMERA_DEPTH;
   return (
     <div className="sniptale-parameter-stack" data-ui="video-editor.motion.depth">
@@ -134,22 +140,17 @@ export function MotionDepthFields(props: SpatialFieldProps) {
         onChange={(mode) => editing.commit({ kind: 'depth', mode })}
       />
       {(Object.keys(depthLabels) as Array<keyof typeof depthLabels>).map((key) => (
-        <PreviewNumericRow
+        <SpatialNumericField
           key={key}
-          enterBehavior="blur"
-          label={translate(depthLabels[key])}
-          value={accepted[key] * 100}
-          previewValue={displayed[key] * 100}
-          unit="%"
-          min={key === 'softness' ? 1 : 0}
-          max={100}
-          step={0.1}
-          precision={1}
+          field={key}
+          kind="depth"
+          value={accepted[key]}
+          previewValue={displayed[key]}
           disabled={!accepted.enabled}
+          onChange={(value) => editing.commit({ kind: 'depth', [key]: value })}
           onPreview={(value) =>
-            editing.preview(value === null ? null : { kind: 'depth', [key]: value / 100 })
+            editing.preview(value === null ? null : { kind: 'depth', [key]: value })
           }
-          onChange={(value) => editing.commit({ kind: 'depth', [key]: value / 100 })}
         />
       ))}
       <InspectorActionButton

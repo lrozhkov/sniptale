@@ -10,6 +10,7 @@ import {
 import { watchReviewTimelineMenu } from './timeline-menu';
 import {
   Archive,
+  Clapperboard,
   FilePlus2,
   History,
   Keyboard,
@@ -111,6 +112,7 @@ function KeyboardHelpDialog({ anchor, onClose }: { anchor: HTMLButtonElement; on
 /** Rare project commands share one menu; help retains its native modal and return target. */
 export function ReviewKeyboardHelp(props: {
   busy?: boolean | undefined;
+  onOpenVideoEditor?: (() => void) | undefined;
   onNewProject?: (() => void) | undefined;
   onOpenEditHistory?: (() => void) | undefined;
   onBackup?: (() => void) | undefined;
@@ -210,6 +212,28 @@ export function ReviewKeyboardHelp(props: {
                     <FilePlus2 size={16} aria-hidden="true" />
                     <span data-ui="gallery.videoReview.newProject">
                       {translate('videoEditor.app.newProjectAction')}
+                    </span>
+                  </ProductDropdownItem>
+                ) : null}
+                {props.onOpenVideoEditor ? (
+                  <ProductDropdownItem
+                    role="menuitem"
+                    disabled={Boolean(props.busy)}
+                    aria-label={translate('gallery.videoReview.openVideoEditor')}
+                    onClick={() => {
+                      close();
+                      props.onOpenVideoEditor?.();
+                    }}
+                  >
+                    <Clapperboard size={16} className="shrink-0" aria-hidden="true" />
+                    <span
+                      data-ui="gallery.videoReview.createNativeCopy"
+                      className="min-w-0 whitespace-normal text-left"
+                    >
+                      {translate('gallery.videoReview.openVideoEditor')}
+                      <span className="block text-xs text-[var(--sniptale-color-text-secondary)]">
+                        {translate('gallery.videoReview.nativeCopyHint')}
+                      </span>
                     </span>
                   </ProductDropdownItem>
                 ) : null}

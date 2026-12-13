@@ -3,18 +3,17 @@ import {
   legacyReviewTextAppearance,
   reviewTextTypefaces,
   type ReviewTextAppearance,
-} from '../../features/video/review/annotation-effects/text-appearance';
-import type { ReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/types';
-import { translate } from '../../platform/i18n';
-import {
-  ColorField,
-  NumericRow,
-  SelectField,
-  ToggleField,
-} from '../../ui/compact-inspector-controls';
-import { ReviewDetails, reviewSelectFieldClassName } from './controls';
+} from '../features/video/review/annotation-effects/text-appearance';
+import type { ReviewAnnotationTextClip } from '../features/video/review/annotation-effects/types';
+import { translate } from '../platform/i18n';
+import { ColorField, NumericRow, SelectField, ToggleField } from './compact-inspector-controls';
+import type { ComponentType } from 'react';
+import type { InspectorDisclosureProps } from './compact-inspector-controls/shared';
 
 type Props = {
+  Details: ComponentType<InspectorDisclosureProps>;
+  dependentClassName: string;
+  selectClassName: string;
   clip: ReviewAnnotationTextClip;
   disabled: boolean;
   change(edit: (clip: ReviewAnnotationTextClip) => ReviewAnnotationTextClip): void;
@@ -61,7 +60,14 @@ function TextColor(props: {
 }
 
 /** Uses the same versioned appearance model as the video frame renderer. */
-export function ReviewAnnotationTextAppearance({ clip, disabled, change }: Props) {
+export function ReviewAnnotationTextAppearance({
+  clip,
+  disabled,
+  change,
+  Details,
+  dependentClassName,
+  selectClassName,
+}: Props) {
   const style = clip.appearance ?? legacyReviewTextAppearance;
   const { minWeight, maxWeight } = reviewTextTypefaces[style.family];
   const update = (edit: (appearance: ReviewTextAppearance) => ReviewTextAppearance) =>
@@ -108,13 +114,13 @@ export function ReviewAnnotationTextAppearance({ clip, disabled, change }: Props
         disabled={disabled}
         onChange={(enabled) => change((item) => ({ ...item, enabled }))}
       />
-      <ReviewDetails
+      <Details
         label={label('gallery.videoReview.annotationTextFont')}
         preferenceId="text-font"
         initiallyOpen
       >
         <SelectField
-          className={reviewSelectFieldClassName}
+          className={selectClassName}
           label={label('gallery.videoReview.annotationTextFamily')}
           disabled={disabled}
           value={style.family}
@@ -132,7 +138,7 @@ export function ReviewAnnotationTextAppearance({ clip, disabled, change }: Props
           }}
         />
         <SelectField
-          className={reviewSelectFieldClassName}
+          className={selectClassName}
           label={label('gallery.videoReview.annotationTextWeight')}
           disabled={disabled}
           value={String(style.weight)}
@@ -164,7 +170,7 @@ export function ReviewAnnotationTextAppearance({ clip, disabled, change }: Props
           onChange={(color) => change((item) => ({ ...item, color }))}
         />
         <SelectField
-          className={reviewSelectFieldClassName}
+          className={selectClassName}
           label={label('gallery.videoReview.annotationTextAlign')}
           disabled={disabled}
           value={style.align}
@@ -189,14 +195,14 @@ export function ReviewAnnotationTextAppearance({ clip, disabled, change }: Props
           35,
           (letterSpacing) => patch({ letterSpacing })
         )}
-      </ReviewDetails>
-      <ReviewDetails
+      </Details>
+      <Details
         label={label('gallery.videoReview.annotationTextBackground')}
         preferenceId="text-background"
         initiallyOpen={style.background.mode !== 'none'}
       >
         <SelectField
-          className={reviewSelectFieldClassName}
+          className={selectClassName}
           label={label('gallery.videoReview.annotationTextBackgroundMode')}
           disabled={disabled}
           value={style.background.mode}
@@ -208,7 +214,7 @@ export function ReviewAnnotationTextAppearance({ clip, disabled, change }: Props
           onChange={(mode) => background({ mode })}
         />
         {style.background.mode !== 'none' && (
-          <div className="review-annotation-dependent">
+          <div className={dependentClassName}>
             <TextColor
               label={label('gallery.videoReview.annotationTextBackgroundColor')}
               value={style.background.color}
@@ -246,8 +252,8 @@ export function ReviewAnnotationTextAppearance({ clip, disabled, change }: Props
               )}
           </div>
         )}
-      </ReviewDetails>
-      <ReviewDetails
+      </Details>
+      <Details
         label={label('gallery.videoReview.annotationTextEffects')}
         preferenceId="text-effects"
         initiallyOpen={style.outline.enabled || style.shadow.enabled}
@@ -260,7 +266,7 @@ export function ReviewAnnotationTextAppearance({ clip, disabled, change }: Props
           onChange={(enabled) => outline({ enabled })}
         />
         {style.outline.enabled && (
-          <div className="review-annotation-dependent">
+          <div className={dependentClassName}>
             {number(
               'gallery.videoReview.annotationTextOutlineWidth',
               style.outline.width,
@@ -291,7 +297,7 @@ export function ReviewAnnotationTextAppearance({ clip, disabled, change }: Props
           onChange={(enabled) => shadow({ enabled })}
         />
         {style.shadow.enabled && (
-          <div className="review-annotation-dependent">
+          <div className={dependentClassName}>
             {number(
               'gallery.videoReview.annotationTextShadowOpacity',
               style.shadow.opacity,
@@ -299,7 +305,7 @@ export function ReviewAnnotationTextAppearance({ clip, disabled, change }: Props
               100,
               (opacity) => shadow({ opacity })
             )}
-            <ReviewDetails
+            <Details
               label={label('gallery.videoReview.annotationTextShadowDetails')}
               preferenceId="text-shadow-details"
             >
@@ -322,10 +328,10 @@ export function ReviewAnnotationTextAppearance({ clip, disabled, change }: Props
               {number('gallery.videoReview.annotationTextShadowY', style.shadow.y, -100, 100, (y) =>
                 shadow({ y })
               )}
-            </ReviewDetails>
+            </Details>
           </div>
         )}
-      </ReviewDetails>
+      </Details>
     </>
   );
 }

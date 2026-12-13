@@ -1,3 +1,4 @@
+import type { QuickEditFocusKeyEasing } from '../../features/video/project/motion/focus-keyframes';
 import { translate } from '../../platform/i18n';
 import { SegmentedRow, ToggleField } from '../compact-inspector-controls';
 import { PreviewNumericRow } from '../compact-inspector-controls/numeric-preview';
@@ -105,5 +106,81 @@ export function SpatialMotionFields(props: {
         </div>
       ) : null}
     </div>
+  );
+}
+
+export function FocusKeyCurve(props: {
+  value: QuickEditFocusKeyEasing | undefined;
+  onChange(value: QuickEditFocusKeyEasing): void;
+}) {
+  const label = translate('gallery.videoReview.focusCurveType');
+  return (
+    <SegmentedRow<QuickEditFocusKeyEasing>
+      columns={3}
+      ariaLabel={label}
+      label={label}
+      value={props.value ?? 'ease-in-out'}
+      options={[
+        { value: 'linear', label: translate('gallery.videoReview.focusCurveLinear') },
+        { value: 'ease-in-out', label: translate('gallery.videoReview.transitionSmooth') },
+        { value: 'hold', label: translate('gallery.videoReview.focusKeyHold') },
+      ]}
+      onChange={props.onChange}
+    />
+  );
+}
+
+export const perspectiveLabels = {
+  rotateX: 'gallery.videoReview.perspectiveX',
+  rotateY: 'gallery.videoReview.perspectiveY',
+  rotateZ: 'gallery.videoReview.perspectiveZ',
+  strength: 'gallery.videoReview.perspectiveStrength',
+} as const;
+export const depthLabels = {
+  strength: 'gallery.videoReview.depthStrength',
+  softness: 'gallery.videoReview.depthSoftness',
+  x: 'gallery.videoReview.depthX',
+  y: 'gallery.videoReview.depthY',
+  width: 'gallery.videoReview.depthWidth',
+} as const;
+
+export function SpatialNumericField(props: {
+  field: keyof typeof perspectiveLabels | keyof typeof depthLabels;
+  kind: 'depth' | 'perspective';
+  compactStrength?: boolean;
+  value: number;
+  previewValue?: number | undefined;
+  disabled?: boolean;
+  onChange(value: number): void;
+  onPreview(value: number | null): void;
+}) {
+  const { field, kind } = props;
+  const angle = kind === 'perspective' && field !== 'strength';
+  const limit = angle ? (field === 'rotateZ' ? 180 : 60) : 100;
+  const factor = angle ? 1 : 100;
+  const label =
+    kind === 'perspective'
+      ? perspectiveLabels[field as keyof typeof perspectiveLabels]
+      : depthLabels[field as keyof typeof depthLabels];
+  return (
+    <PreviewNumericRow
+      enterBehavior="blur"
+      label={translate(label)}
+      value={props.value * factor}
+      previewValue={props.previewValue === undefined ? undefined : props.previewValue * factor}
+      rangePresentation={
+        props.compactStrength && (field === 'strength' || field === 'softness')
+          ? 'field'
+          : undefined
+      }
+      unit={angle ? 'deg' : '%'}
+      min={angle ? -limit : field === 'softness' ? 1 : 0}
+      max={limit}
+      step={0.1}
+      precision={1}
+      disabled={props.disabled ?? false}
+      onPreview={(value) => props.onPreview(value === null ? null : value / factor)}
+      onChange={(value) => props.onChange(value / factor)}
+    />
   );
 }

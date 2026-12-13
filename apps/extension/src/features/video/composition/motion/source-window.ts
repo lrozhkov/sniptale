@@ -1,3 +1,4 @@
+import { cameraForSource } from './layer-camera';
 import {
   projectCursorSpatialSettings,
   projectCursorActivationPlan,
@@ -401,6 +402,7 @@ export function resolveEffectSourceProjection(
   const source = resolveEffectSourceClip(project, clip, time);
   const mapping = source && resolveCursorSourcePointMapping(project, source.id, time);
   if (!source || !mapping) return null;
+  camera = cameraForSource(camera, source.id);
   const map = (x: number, y: number) => {
     const point = mapCursorFocusControlPoint(mapping, {
       x: x / mapping.sourceWidth,

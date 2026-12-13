@@ -1,3 +1,4 @@
+import { cameraForSource } from '../../../../features/video/composition/motion/layer-camera';
 import { motionFocusAreaPoint } from '../../../../features/video/project/motion/focus-area';
 import type { CSSProperties } from 'react';
 import { getCompositionPointStageStyle } from '../canvas/geometry';
@@ -34,6 +35,11 @@ export function selectedMotionFocusArea(region: AreaOverlayParams['selectedMotio
 
 export function PreviewStageMotionAreaOverlay(params: AreaOverlayParams) {
   const motionRegion = params.selectedMotionRegion;
+  if (motionRegion?.sourceBinding)
+    params = {
+      ...params,
+      camera: cameraForSource(params.camera, motionRegion.sourceBinding.clipId),
+    };
   if (motionRegion?.border || motionRegion?.spotlight)
     return <PreviewStageFocusAreaOverlay {...params} />;
   if (

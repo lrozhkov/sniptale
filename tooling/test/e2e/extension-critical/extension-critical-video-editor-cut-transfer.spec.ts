@@ -1,15 +1,21 @@
+import { createVideoProjectTrack } from '../../../../apps/extension/src/features/video/project/factories/creation';
+import {
+  VideoClipLinkMode,
+  VideoTrackKind,
+} from '../../../../apps/extension/src/features/video/project/types';
+import { isHydratableVideoProject } from '../../../../apps/extension/src/features/video/project/validation/root';
 import { numericControl, openNumericControl } from '../support/inspector-numeric';
 import { inspectVideoWorkspace } from '../../../../apps/extension/src/composition/persistence/review-workspaces/parser';
 import { readNativeReviewWorkspace } from '../support/native-review-workspace';
 import { hydrateVideoProject } from '../../../../apps/extension/src/features/video/project/hydration';
 import { resolveVideoProjectCompositionJoinPlans } from '../../../../apps/extension/src/features/video/project/scene/joins';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { ALL_FORMATS, BlobSource, EncodedPacketSink, Input } from 'mediabunny';
 import { translate } from '../support/catalog-fixture';
 import { PRIMARY_BROWSER_VIEWPORTS } from '../support/browser-viewport';
 import { startHostServer } from '../support/host-server';
-import { seedReviewVideo } from '../support/quick-editor-media-fixture';
+import { readFixtureReviewWorkspace, seedReviewVideo } from '../support/quick-editor-media-fixture';
 import { checkInspectorPaintedFont, chooseInspectorValue } from '../support/inspector-utilities';
 import { readNativeVideoProject } from '../support/native-video-project';
 import { encodedNativeVideoSamples } from '../support/native-video-export-proof';
@@ -75,6 +81,30 @@ async function readGalleryPixels(
     },
     { bytes, times, mimeType }
   );
+}
+
+async function openGalleryCutFixture(
+  page: Page,
+  host: { origin: string },
+  theme: 'dark' | 'light'
+) {
+  await applyHarnessBootstrap(page, {
+    preserveMediaLibrary: true,
+    storage: { 'sniptale-locale-preference': 'en', 'sniptale-theme-preference': theme },
+  });
+  await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?theme=${theme}`);
+  await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+  await page.locator('[data-ui="gallery.page.root"]').waitFor();
+  await seedReviewVideo(page, 'review-cut-vfr.webm', { width: 160, height: 90, duration: 6 });
+  await page.reload();
+  await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+  await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+  const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
+  const label = (key: Parameters<typeof translate>[0]) => translate(key, 'en');
+  const button = (key: Parameters<typeof translate>[0]) =>
+    dialog.getByRole('button', { name: label(key), exact: true });
+  await button('gallery.videoReview.advancedEditing').click();
+  return { dialog, button, label };
 }
 
 for (const variant of [
@@ -154,22 +184,7 @@ for (const variant of [
         } finally {
           source.dispose();
         }
-        await applyHarnessBootstrap(page, {
-          preserveMediaLibrary: true,
-          storage: { 'sniptale-locale-preference': 'en', 'sniptale-theme-preference': theme },
-        });
-        await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?theme=${theme}`);
-        await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-        await page.locator('[data-ui="gallery.page.root"]').waitFor();
-        await seedReviewVideo(page, 'review-cut-vfr.webm', { width: 160, height: 90, duration: 6 });
-        await page.reload();
-        await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
-        await page.locator('[data-ui="gallery.videoReview.enter"]').click();
-        const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
-        const label = (key: Parameters<typeof translate>[0]) => translate(key, 'en');
-        const button = (key: Parameters<typeof translate>[0]) =>
-          dialog.getByRole('button', { name: label(key), exact: true });
-        await button('gallery.videoReview.advancedEditing').click();
+        const { dialog, button, label } = await openGalleryCutFixture(page, host, theme);
         const ranges = variant.inactive
           ? [
               [0, 0.3],
@@ -910,3 +925,569 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     }
   });
 }
+
+async function transferBasicEdit(
+  page: Page,
+  host: { origin: string },
+  info: TestInfo,
+  kind: 'freeze' | 'cut'
+) {
+  const { dialog, button, label } = await openGalleryCutFixture(page, host, 'light');
+  const ruler = dialog.locator('[data-ui="gallery.videoReview.ruler"]');
+  const box = (await ruler.boundingBox())!;
+  await ruler.click({ position: { x: box.width / 3, y: 8 } });
+  if (kind === 'freeze') {
+    await button('gallery.videoReview.freezeFrame').click();
+    await expect(dialog.locator('[data-ui="gallery.videoReview.freezeBlock"]')).toHaveCount(1);
+  } else {
+    await button('gallery.videoReview.cutMode').click();
+    const fields = dialog.locator('[data-ui="gallery.videoReview.cutTransition"]');
+    await fields
+      .getByRole('button', { name: label('gallery.videoReview.cutTransition'), exact: true })
+      .click();
+    await page
+      .locator('[data-ui="gallery.videoReview.presetDrawer"]')
+      .getByRole('button', { name: label('gallery.videoReview.cutDissolve'), exact: true })
+      .dblclick();
+    const total = await openNumericControl(
+      fields,
+      label('gallery.videoReview.zoomTransitionDuration')
+    );
+    await total.fill('1');
+    await total.press('Tab');
+    await chooseInspectorValue(
+      page,
+      fields,
+      label('gallery.videoReview.transitionScope'),
+      label('gallery.videoReview.transitionScopeVideo')
+    );
+  }
+  const mode = button('gallery.videoReview.advancedEditing');
+  await dialog.locator('[data-ui="gallery.videoReview.moreActions"]').click();
+  await page.getByRole('menuitem', { name: label('gallery.videoReview.returnBasicMode') }).click();
+  await expect(mode).toHaveAttribute('data-suppressed-advanced', 'true');
+  await expect
+    .poll(async () => (await readFixtureReviewWorkspace(page))?.advanced.ui.mode)
+    .toBe('basic');
+  const original = (await readFixtureReviewWorkspace(page))!;
+  if (kind === 'freeze') {
+    await dialog.locator('[data-ui="gallery.videoReview.moreActions"]').click();
+    const copy = page.getByRole('menuitem', { name: label('gallery.videoReview.openVideoEditor') });
+    await expect(copy).toContainText(label('gallery.videoReview.nativeCopyHint'));
+    await copy.focus();
+    await page.screenshot({ path: info.outputPath('copy-menu.png'), fullPage: false });
+    await copy.press('Enter');
+  } else {
+    await dialog.locator('[data-ui="gallery.videoReview.openExport"]').click();
+    const copy = dialog.locator('[data-ui="gallery.videoReview.openVideoEditor"]');
+    await expect(copy).toContainText(label('gallery.videoReview.nativeCopyHint'));
+    await copy.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath('copy-export.png'), fullPage: false });
+    await copy.click();
+  }
+  await expect
+    .poll(() => page.evaluate(() => window.__sniptaleHarness?.getCreatedTabs().length ?? 0))
+    .toBe(1);
+  const tab = (await page.evaluate(() => window.__sniptaleHarness?.getCreatedTabs() ?? []))[0]!;
+  const url = host.origin + VIDEO_EDITOR_HARNESS_PATH;
+  const target = new URL(tab.url!).searchParams;
+  if (kind === 'freeze') {
+    const stale = new URLSearchParams(target);
+    stale.set('reviewRevision', String(original.revision + 1));
+    await page.goto(`${url}?${stale}`);
+    await expect(
+      page.getByText(label('videoEditor.app.transferSourceChanged'), { exact: true })
+    ).toBeVisible();
+    expect(await readNativeVideoProject(page)).toBeUndefined();
+    const alert = page.getByRole('alert');
+    const heading = alert.getByRole('heading', { name: label('videoEditor.app.openFailed') });
+    const recoveryButton = alert.getByRole('button', {
+      name: label('videoEditor.app.returnToReview'),
+    });
+    const bounds = (await alert.boundingBox())!;
+    const title = (await heading.boundingBox())!;
+    const action = (await recoveryButton.boundingBox())!;
+    expect(title.x - bounds.x).toBeGreaterThanOrEqual(16);
+    expect(bounds.y + bounds.height - action.y - action.height).toBeGreaterThanOrEqual(16);
+    await page.screenshot({ path: info.outputPath('transfer-refused.png'), fullPage: false });
+    await recoveryButton.click();
+    await expect
+      .poll(async () => {
+        const tabs = await page.evaluate(() => window.__sniptaleHarness?.getCreatedTabs() ?? []);
+        return tabs.at(-1)?.url;
+      })
+      .toContain('mode=edit');
+    const recovery = await page.evaluate(
+      () => window.__sniptaleHarness?.getCreatedTabs().at(-1)?.url
+    );
+    expect(new URL(recovery!).searchParams.get('mediaId')).toBe(original.aggregateId);
+  }
+  await page.goto(`${url}?${target}`);
+  const timeline = page.locator('[data-ui="video-editor.timeline.surface"]');
+  await timeline.waitFor();
+  const project = (await readNativeVideoProject(page))!;
+  return { original, project, label, url, timeline };
+}
+
+for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
+  test(`Basic cut transition can be restored in Native at ${viewport.size.width}`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ ...viewport.size });
+    const host = await startHostServer();
+    try {
+      const { original, project, label, url, timeline } = await transferBasicEdit(
+        page,
+        host,
+        info,
+        'cut'
+      );
+      const cut = inspectVideoWorkspace(original).document?.edits.find(
+        (edit) => edit.kind === 'cut'
+      );
+      // Ruler coordinates round to screen pixels. Transfer must retain the exact saved values.
+      expect(cut?.start).toBeCloseTo(2, 2);
+      expect(cut?.end).toBeCloseTo(4, 2);
+      const join = project.compositionJoins?.[0];
+      expect(join).toMatchObject({
+        sourceRange: { start: cut!.start, end: cut!.end },
+        disabled: true,
+        transition: { type: 'dissolve', before: 0.5, after: 0.5 },
+      });
+      expect(resolveVideoProjectCompositionJoinPlans(project)).toEqual([]);
+      for (const key of ['sceneProperties', 'sceneEdges'] as const) {
+        await page
+          .getByRole('button', { name: label(`videoEditor.sidebar.${key}`), exact: true })
+          .click();
+      }
+      const enabled = page.getByRole('switch', {
+        name: label('videoEditor.sidebar.compositionJoinEnabled'),
+        exact: true,
+      });
+      await expect(enabled).toHaveAttribute('aria-checked', 'false');
+      await enabled.click();
+      await expect(enabled).toHaveAttribute('aria-checked', 'true');
+      await expect
+        .poll(async () =>
+          resolveVideoProjectCompositionJoinPlans((await readNativeVideoProject(page))!)
+        )
+        .toHaveLength(1);
+      expect(join?.scope).toBe('video');
+      const scope = label('gallery.videoReview.transitionScope');
+      const body = page.locator('body');
+      await chooseInspectorValue(
+        page,
+        body,
+        scope,
+        label('gallery.videoReview.transitionScopeScene')
+      );
+      await expect
+        .poll(
+          async () => (await readNativeVideoProject(page))?.compositionJoins?.[0]?.scope ?? 'scene'
+        )
+        .toBe('scene');
+      await chooseInspectorValue(
+        page,
+        body,
+        scope,
+        label('gallery.videoReview.transitionScopeVideo')
+      );
+      await expect
+        .poll(async () => (await readNativeVideoProject(page))?.compositionJoins?.[0]?.scope)
+        .toBe('video');
+      await page
+        .getByRole('button', { name: label('videoEditor.sidebar.compositionJoinSeek') })
+        .click();
+      // Verify the published canvas, not just the saved selection.
+      await expect
+        .poll(() =>
+          page.locator('[data-preview-stage-canvas]').evaluate((node: HTMLCanvasElement) => {
+            const sample = document.createElement('canvas');
+            const context = sample.getContext('2d')!;
+            context.drawImage(node, 0, 0, 16, 9);
+            const [red, green, blue] = context.getImageData(8, 4, 1, 1).data;
+            return Math.max(red!, Math.abs(green! - 128), Math.abs(blue! - 128));
+          })
+        )
+        .toBeLessThan(15);
+      await page.screenshot({ path: info.outputPath('restored-join.png'), fullPage: false });
+      await page.goto(`${url}?project=${encodeURIComponent(project.id)}`);
+      await timeline.waitFor();
+      const reopened = (await readNativeVideoProject(page))!;
+      expect(reopened.compositionJoins?.[0]?.transition).toEqual(join!.transition);
+      expect(resolveVideoProjectCompositionJoinPlans(reopened)).toHaveLength(1);
+      expect(await readNativeReviewWorkspace(page, original.aggregateId)).toEqual(original);
+      expect(reopened.compositionJoins?.[0]?.scope).toBe('video');
+      if (viewport.size.width === 1280) {
+        const output = await encodedNativeVideoSamples(page, host.origin, reopened, 'WEBM', [
+          { x: reopened.width / 2, y: reopened.height / 2, time: 2, expected: [0, 128, 128] },
+        ]);
+        await writeFile(info.outputPath('video-cut-export.json'), JSON.stringify(output, null, 2));
+        // Retained PTS 1.8 is blue, 4.2 is green. Allow one output tick plus VP9 rounding.
+        expect(output.samples[0]!.error, JSON.stringify(output.samples)).toBeLessThan(15);
+      }
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        host.server.close((error) => (error ? reject(error) : resolve()))
+      );
+    }
+  });
+
+  test(`Basic freeze can be restored in Native at ${viewport.size.width}`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ ...viewport.size });
+    const host = await startHostServer();
+    try {
+      const { original, project, label, url, timeline } = await transferBasicEdit(
+        page,
+        host,
+        info,
+        'freeze'
+      );
+      const hold = inspectVideoWorkspace(original).document?.edits.find(
+        (edit) => edit.kind === 'freeze'
+      );
+      if (!hold) throw new Error('Missing Gallery freeze');
+      expect(project.duration).toBe(6);
+      const video = project.clips.find(
+        (clip) => clip.type === 'VIDEO' && clip.disabledFreezes?.length
+      );
+      if (!video) throw new Error('Missing dormant freeze');
+      await page.locator(`[data-project-timeline-clip="${video.id}"]`).click();
+      await page
+        .getByRole('button', {
+          name: label('videoEditor.sidebar.inspectorGroupTiming'),
+          exact: true,
+        })
+        .click();
+      const insert = page.getByRole('button', { name: label('videoEditor.sidebar.restoreFreeze') });
+      await insert.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: info.outputPath('saved-freeze.png'), fullPage: false });
+      await insert.click();
+      await expect(insert).toHaveCount(0);
+      await expect
+        .poll(async () => (await readNativeVideoProject(page))?.duration)
+        .toBeCloseTo(6 + hold.duration, 6);
+      await page.goto(`${url}?project=${encodeURIComponent(project.id)}`);
+      await timeline.waitFor();
+      const reopened = (await readNativeVideoProject(page))!;
+      const held = reopened.clips.filter((clip) => clip.playbackWindow?.holdAt === 0);
+      expect(held).toHaveLength(1);
+      expect(held[0]).toMatchObject({
+        type: 'VIDEO',
+        muted: true,
+        sourceStart: hold.frameTime,
+        startTime: hold.start,
+        duration: hold.duration,
+      });
+      expect(await readNativeReviewWorkspace(page, original.aggregateId)).toEqual(original);
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        host.server.close((error) => (error ? reject(error) : resolve()))
+      );
+    }
+  });
+}
+
+for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
+  test(`Native keyed 3D survives split, undo and reopen at ${viewport.size.width}`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ ...viewport.size });
+    const host = await startHostServer();
+    try {
+      const { project, original, timeline, label, url } = await transferBasicEdit(
+        page,
+        host,
+        info,
+        'cut'
+      );
+      const video = project.clips.find((clip) => clip.type === 'VIDEO' && clip.startTime === 0)!;
+      const source = page.locator(`[data-project-timeline-clip="${video.id}"]`);
+      await source.click({ position: { x: 18, y: 12 } });
+      await page.locator('[data-ui="video-editor.library-tab.effects"]').press('Enter');
+      const add = page.locator('[data-ui="video-editor.effects-library.add-3d"]');
+      await expect(add).toBeEnabled();
+      await add.press('Enter');
+      const keys = page.locator('[data-ui="video-editor.motion.keys"]');
+      await expect(keys).toBeVisible();
+      const poses = async () =>
+        (await readNativeVideoProject(page))?.motionRegions?.filter((part) => part.effect === '3d');
+      await expect.poll(poses).toHaveLength(1);
+      expect((await poses())![0]!.sourceBinding?.clipId).toBe(video.id);
+      const handle = page.locator('[data-ui="video-editor.timeline.playhead-handle"]');
+      for (let step = 0; step < 24; step++) await handle.press('ArrowRight');
+      const addKey = keys.getByRole('button', {
+        name: label('gallery.videoReview.focusAddKey'),
+        exact: true,
+      });
+      await addKey.press('Enter');
+      await expect.poll(async () => (await poses())?.[0]?.keys).toHaveLength(3);
+      await page
+        .getByRole('button', { name: label('gallery.videoReview.perspective'), exact: true })
+        .click();
+      const perspective = page.locator('[data-ui="video-editor.motion.perspective"]');
+      const tilt = perspective.getByRole('textbox', {
+        name: label('gallery.videoReview.perspectiveY'),
+        exact: true,
+      });
+      await tilt.fill('35');
+      await tilt.press('Tab');
+      await expect
+        .poll(async () => (await poses())?.[0]?.keys?.[1])
+        .toMatchObject({ family: '3d', perspective: { rotateY: 35 } });
+      const accepted = (await poses())![0]!;
+      await keys.getByRole('button', { name: label('gallery.videoReview.focusKeyPrev') }).click();
+      await keys.getByRole('button', { name: label('gallery.videoReview.focusKeyNext') }).click();
+      await expect(tilt).toHaveValue('35');
+      await tilt.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: info.outputPath('keyed-3d.png'), fullPage: false });
+      await source.click();
+      await handle.press('ArrowRight');
+      await page.keyboard.press('s');
+      await expect.poll(poses).toHaveLength(2);
+      const split = (await poses())!;
+      expect(split[0]!.animation!.end).toBeCloseTo(split[1]!.animation!.start, 8);
+      expect(split.map((part) => part.keys)).toEqual([accepted.keys, accepted.keys]);
+      await page.locator('[data-ui="video-editor.timeline.toolbar.undo"]').click();
+      await expect.poll(poses).toEqual([accepted]);
+      await page.locator('[data-ui="video-editor.timeline.toolbar.redo"]').click();
+      await expect.poll(poses).toEqual(split);
+      await page.goto(`${url}?project=${encodeURIComponent(project.id)}`);
+      await timeline.waitFor();
+      expect(await poses()).toEqual(split);
+      expect(await readNativeReviewWorkspace(page, original.aggregateId)).toEqual(original);
+      if (viewport.size.width === 1280) {
+        const reopened = (await readNativeVideoProject(page))!;
+        const { width, height } = reopened;
+        const points = [
+          [0.5, 0.5],
+          [0.04, 0.04],
+          [0.96, 0.04],
+          [0.04, 0.96],
+          [0.96, 0.96],
+        ] as const;
+        const output = await encodedNativeVideoSamples(
+          page,
+          host.origin,
+          reopened,
+          'WEBM',
+          points.map(([x, y]) => ({
+            x: x * width,
+            y: y * height,
+            time: 0.8,
+            expected: [255, 0, 0],
+          }))
+        );
+        await writeFile(info.outputPath('keyed-3d-export.json'), JSON.stringify(output, null, 2));
+        // Flat source is solid red. Allow VP9 chroma error on the interior, and
+        // require the uncovered background at a corner of the tilted plane.
+        expect(output.samples[0]!.error).toBeLessThan(12);
+        expect(output.samples.slice(1).some((sample) => sample.error > 50)).toBe(true);
+      } else {
+        if (video.type !== 'VIDEO') throw Error('Missing transferred video');
+        const { width, height } = project;
+        const upper = createVideoProjectTrack(
+          'V2',
+          Math.max(...project.tracks.map((track) => track.order)) + 1,
+          VideoTrackKind.PRIMARY
+        );
+        const left = {
+          ...video,
+          transform: {
+            ...video.transform,
+            x: 0,
+            y: height / 4,
+            width: width / 2,
+            height: height / 2,
+          },
+        };
+        const right = {
+          ...left,
+          id: 'right',
+          sourceInstanceId: 'other-placement',
+          trackId: upper.id,
+          groupId: null,
+          linkMode: VideoClipLinkMode.DETACHED,
+          timelineLaneId: null,
+          transform: { ...left.transform, x: width / 2 },
+        };
+        const opposite = {
+          ...accepted,
+          id: 'opposite',
+          sourceBinding: { ...accepted.sourceBinding!, clipId: right.id },
+          keys: accepted.keys!.map((key) =>
+            key.family === '3d'
+              ? { ...key, perspective: { ...key.perspective, rotateY: -key.perspective.rotateY } }
+              : key
+          ),
+        };
+        const pair = {
+          ...project,
+          tracks: [...project.tracks, upper],
+          clips: [...project.clips.map((clip) => (clip.id === left.id ? left : clip)), right],
+          motionRegions: [accepted, opposite],
+        };
+        expect(isHydratableVideoProject(pair)).toBe(true);
+        const output = await encodedNativeVideoSamples(
+          page,
+          host.origin,
+          pair,
+          'WEBM',
+          [0.05, 0.25, 0.45, 0.55, 0.75, 0.95].map((x, i) => ({
+            x: x * width,
+            y: height / 2,
+            time: 0.8,
+            expected: [i === 2 || i === 3 ? 0 : 255, 0, 0],
+          }))
+        );
+        await writeFile(info.outputPath('dual-3d-export.json'), JSON.stringify(output, null, 2));
+        for (const sample of output.samples)
+          expect(sample.error, JSON.stringify(sample)).toBeLessThan(15);
+      }
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        host.server.close((error) => (error ? reject(error) : resolve()))
+      );
+    }
+  });
+}
+
+for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
+  test(`Native layers masks on the selected clip through Effects at ${viewport.size.width}`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ ...viewport.size });
+    const host = await startHostServer();
+    try {
+      const { project, original, timeline, label } = await transferBasicEdit(
+        page,
+        host,
+        info,
+        'cut'
+      );
+      const video = project.clips.find((clip) => clip.type === 'VIDEO' && clip.startTime === 0)!;
+      const source = page.locator(`[data-project-timeline-clip="${video.id}"]`);
+      await source.click({ position: { x: 18, y: 12 } });
+      await page.locator('[data-ui="video-editor.library-tab.effects"]').press('Enter');
+      const masks = async () =>
+        (await readNativeVideoProject(page))?.motionRegions?.filter(
+          (part) => part.border || part.spotlight
+        ) ?? [];
+      for (const [index, family] of (['spotlight', 'lens', 'border'] as const).entries()) {
+        if (index) await source.click({ position: { x: 18, y: 12 } });
+        const button = page.locator(`[data-ui="video-editor.effects-library.add-${family}"]`);
+        await expect(button).toBeEnabled();
+        await button.click();
+        await expect.poll(masks).toHaveLength(index + 1);
+        const part = (await masks())[index]!;
+        expect(part.sourceBinding?.clipId).toBe(video.id);
+        expect(part.startTime + part.duration).toBeLessThanOrEqual(video.duration);
+        expect(
+          part.border ? 'border' : part.spotlight?.effect === 'magnify' ? 'lens' : 'spotlight'
+        ).toBe(family);
+      }
+      const playhead = page.locator('[data-ui="video-editor.timeline.playhead-handle"]');
+      for (let i = 0; i < 15; i++) await playhead.press('ArrowRight');
+      const keys = page.locator('[data-ui="video-editor.motion.keys"]');
+      await keys
+        .getByRole('button', { name: label('gallery.videoReview.focusAddKey'), exact: true })
+        .click();
+      await expect.poll(async () => (await masks())[2]?.keys).toHaveLength(3);
+      const saved = await masks();
+      await expect(page.locator('[data-preview-stage-focus-area]')).toBeVisible();
+      await page.screenshot({ path: info.outputPath('mask-catalog.png'), fullPage: false });
+      await page.reload();
+      await timeline.waitFor();
+      expect(await masks()).toEqual(saved);
+      expect(await readNativeReviewWorkspace(page, original.aggregateId)).toEqual(original);
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        host.server.close((error) => (error ? reject(error) : resolve()))
+      );
+    }
+  });
+}
+
+test('Continuous transition preserves a moving source without splitting the clip', async ({
+  page,
+}, info) => {
+  const host = await startHostServer();
+  try {
+    const { dialog, button, label } = await openGalleryCutFixture(page, host, 'light');
+    const ruler = dialog.locator('[data-ui="gallery.videoReview.ruler"]');
+    await ruler.click({ position: { x: (await ruler.boundingBox())!.width / 5, y: 8 } });
+    await button('gallery.videoReview.transitionMode').click();
+    await expect(dialog.locator('[data-edit-kind="transition"]')).toHaveCount(1);
+    await dialog.locator('[data-ui="gallery.videoReview.moreActions"]').click();
+    await page
+      .getByRole('menuitem', { name: label('gallery.videoReview.openVideoEditor') })
+      .click();
+    await expect
+      .poll(() => page.evaluate(() => window.__sniptaleHarness?.getCreatedTabs().length))
+      .toBe(1);
+    const tab = await page.evaluate(() => window.__sniptaleHarness!.getCreatedTabs()[0]!);
+    const original = (await readFixtureReviewWorkspace(page))!;
+    const edit = inspectVideoWorkspace(original).document?.edits.find(
+      (entry) => entry.kind === 'transition'
+    );
+    if (!edit) throw new Error('Missing Gallery transition');
+    expect(edit.split).toBeCloseTo(2.2, 2);
+    await page.goto(host.origin + VIDEO_EDITOR_HARNESS_PATH + new URL(tab.url!).search);
+    await page.locator('[data-ui="video-editor.timeline.surface"]').waitFor();
+    const project = (await readNativeVideoProject(page))!;
+    const videos = project.clips.filter((clip) => clip.type === 'VIDEO');
+    expect(videos).toHaveLength(1);
+    expect(project.duration).toBe(6);
+    expect(resolveVideoProjectCompositionJoinPlans(project)).toMatchObject([
+      { seam: edit.split, boundary: { point: { clock: 'source' } } },
+    ]);
+    const bounds = (await page
+      .locator(`[data-project-timeline-clip="${videos[0]!.id}"]`)
+      .boundingBox())!;
+    const nativeRuler = (await page
+      .locator('[data-ui="video-editor.timeline.ruler"]')
+      .boundingBox())!;
+    // Live PTS 1.8 is blue. The retained frame at the continuous split is red.
+    for (const time of [1.9, 2]) {
+      await page.mouse.click(
+        bounds.x + (bounds.width * time) / project.duration,
+        nativeRuler.y + 10
+      );
+      const red = (255 * (time - edit.start)) / (edit.end - edit.start);
+      await expect
+        .poll(() =>
+          page
+            .locator('[data-preview-stage-canvas]')
+            .evaluate((node: HTMLCanvasElement) => {
+              const ctx = document.createElement('canvas').getContext('2d')!;
+              ctx.drawImage(node, 0, 0, 16, 9);
+              return ctx.getImageData(8, 4, 1, 1).data[0];
+            })
+            .then((value) => Math.abs(value! - red))
+        )
+        .toBeLessThan(9);
+    }
+    await page.screenshot({ path: info.outputPath('continuous-join.png'), fullPage: false });
+    expect(await readNativeReviewWorkspace(page, original.aggregateId)).toEqual(original);
+    const output = await encodedNativeVideoSamples(
+      page,
+      host.origin,
+      project,
+      'WEBM',
+      [1.9, 2].map((time) => {
+        const red = Math.round((255 * (time - edit.start)) / (edit.end - edit.start));
+        return { x: project.width / 2, y: project.height / 2, time, expected: [red, 0, 255 - red] };
+      })
+    );
+    await writeFile(info.outputPath('continuous-export.json'), JSON.stringify(output, null, 2));
+    // Allow one output tick and VP9 quantization. A fully red or blue frame must fail.
+    for (const sample of output.samples)
+      expect(sample.error, JSON.stringify(sample)).toBeLessThan(12);
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      host.server.close((error) => (error ? reject(error) : resolve()))
+    );
+  }
+});

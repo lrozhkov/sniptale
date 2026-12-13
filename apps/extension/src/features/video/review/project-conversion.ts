@@ -1,3 +1,4 @@
+import { planReviewCutTransitions, reviewStandaloneTransitionPlacements } from './cuts';
 import {
   CAMERA_SPLIT_FRAMING_PROJECT_VERSION,
   usesCameraSplitFraming,
@@ -6,11 +7,15 @@ import { projectReviewInteractionTimeline } from './interaction-timeline';
 import { reviewTrackEnabled } from './advanced/track-controls';
 import {
   hasAnchoredSourceInteractionContent,
+  usesExtendedCursor,
   hasResultSourceInteractionContent,
   type VideoProjectSourceInteractionDocument,
 } from '../project/source-interaction-documents';
 import { CAMERA_PHASE_PROJECT_SCHEMA_VERSION } from '../project/camera/transition-phase';
-import { SOURCE_VOICEOVER_CLOCK_PROJECT_VERSION } from '../project/types/model';
+import {
+  DISABLED_TIMELINE_EDITS_PROJECT_VERSION,
+  SOURCE_VOICEOVER_CLOCK_PROJECT_VERSION,
+} from '../project/types/model';
 import { MAX_CAMERA_HIDDEN_RANGES } from '../project/camera/visibility';
 import {
   planReviewProjectPresentation,
@@ -19,14 +24,20 @@ import {
 import type { VideoProjectCompositionJoin } from '../project/scene/joins-types';
 import { planReviewProjectAnnotations } from './project-annotations';
 import type { VideoProjectEffectSnapshot } from '../project/effect-instance/types';
-import { hasCursorMotionPointEasing } from '../project/cursor-motion';
 import { planReviewProjectMotion } from './project-motion';
 import { materializeVideoProjectCursorSourceObservations } from '../project/cursor-source-observations';
 import { planReviewProjectCursor } from './project-cursor';
 import { applyRecordingReviewInteractions } from './standalone-interactions';
-import { planReviewProjectScene, type ReviewProjectSceneImageResource } from './project-scene';
+import {
+  bindReviewSourceStyles,
+  planReviewProjectScene,
+  type ReviewProjectSceneImageResource,
+} from './project-scene';
 import { loadQuickEditAdvancedState } from './advanced/validation';
-import { resolveQuickEditEffectiveFeatures } from './advanced/effective';
+import {
+  resolveQuickEditEffectiveEdits,
+  resolveQuickEditEffectiveFeatures,
+} from './advanced/effective';
 import { buildReviewAudioTimeMap, buildReviewCameraTimeMap, buildReviewTimeMap } from './timeline';
 import type {
   VideoProject,
@@ -135,11 +146,10 @@ export function planReviewProjectConversion(args: {
     return blocked({ kind: 'changed-source' });
   const document = parseReviewDocumentBaseline(args.document, args.source.duration);
   if (!document) return blocked({ kind: 'invalid-document' });
-  if (document.advancedContent.annotationEffects?.textClips?.length)
-    return blocked({ kind: 'unmapped-content', field: 'annotationEffects' });
   const advanced = loadQuickEditAdvancedState({ ...document.advancedContent, ui: args.ui });
   if (!advanced) return blocked({ kind: 'invalid-document', field: 'ui' });
   const application = resolveQuickEditEffectiveFeatures(advanced);
+  const edits = resolveQuickEditEffectiveEdits(document.edits, args.ui.mode);
   const pending = pendingContent(document.advancedContent);
   const scene = planReviewProjectScene({
     content: document.advancedContent,
@@ -196,7 +206,7 @@ export function planReviewProjectConversion(args: {
     timeline = planReviewProjectTimeline({
       operationId: args.seed.id,
       source: args.source,
-      edits: document.edits,
+      edits,
       video: source.video,
       ...(source.audio ? { audio: source.audio } : {}),
     });
@@ -208,31 +218,112 @@ export function planReviewProjectConversion(args: {
       });
     throw error;
   }
-  if (
-    document.edits.some(
-      (edit) =>
-        edit.kind === 'transition' || (edit.kind === 'cut' && edit.transition?.scope === 'video')
+  const activeHolds = new Set(timeline.slices.map(({ segment }) => segment.freezeId));
+  for (const edit of document.edits) {
+    if (edit.kind !== 'freeze' || activeHolds.has(edit.id)) continue;
+    // Prefer the incoming slice at a speed boundary. Keep covered points dormant on the
+    // nearest following slice, or the final slice when the source ends with a cut.
+    const owner =
+      timeline.videoClips.find(
+        (clip) => !clip.playbackWindow && clip.sourceStart + clip.sourceDuration > edit.start
+      ) ?? timeline.videoClips.at(-1)!;
+    owner.disabledFreezes ??= [];
+    owner.disabledFreezes.push({
+      id: edit.id,
+      sourceTime: edit.start,
+      duration: edit.duration,
+      frameTime: edit.frameTime,
+      frameDuration: edit.frameDuration,
+      ...(edit.shiftCamera !== undefined ? { shiftCamera: edit.shiftCamera } : {}),
+      ...(edit.shiftAudio !== undefined ? { shiftAudio: edit.shiftAudio } : {}),
+    });
+  }
+  const cutTransitions = new Map(
+    document.edits.flatMap((edit) =>
+      edit.kind === 'cut' && edit.transition ? [[edit.id, edit.transition] as const] : []
     )
-  )
-    return blocked({ kind: 'unmapped-content', field: 'presentation-joins' });
-  const authoredCutTransitions = timeline.cuts.filter((cut) => cut.edit.transition !== undefined);
-  const compositionJoins: VideoProjectCompositionJoin[] = authoredCutTransitions.length
-    ? timeline.cuts.map((cut) => {
-        const clipId = cut.incomingClipId && cut.outgoingClipId ? cut.incomingClipId : undefined;
-        const recipe = {
-          id: `${args.seed.id}:cut:${cut.edit.id}`,
-          sampling: 'cut' as const,
-          sourceRange: {
-            assetId: asset.id,
-            sourceInstanceId: timeline.sourceInstanceId,
-            start: cut.edit.start,
-            end: cut.edit.end,
-          },
-          ...(cut.edit.transition ? { transition: structuredClone(cut.edit.transition) } : {}),
-        };
-        return clipId ? { ...recipe, clipId, edge: 'start' as const } : recipe;
-      })
-    : [];
+  );
+  const standalone = document.edits.filter((edit) => edit.kind === 'transition');
+  const compositionJoins: VideoProjectCompositionJoin[] =
+    cutTransitions.size || standalone.length
+      ? timeline.cuts.map((cut) => {
+          const clipId = cut.incomingClipId && cut.outgoingClipId ? cut.incomingClipId : undefined;
+          const authored = cutTransitions.get(cut.edit.id);
+          const transition = authored && structuredClone(authored);
+          if (transition) delete transition.scope;
+          const recipe = {
+            id: `${args.seed.id}:cut:${cut.edit.id}`,
+            sampling: 'cut' as const,
+            sourceRange: {
+              assetId: asset.id,
+              sourceInstanceId: timeline.sourceInstanceId,
+              start: cut.edit.start,
+              end: cut.edit.end,
+            },
+            ...(transition ? { transition } : {}),
+            ...(authored?.scope ? { scope: authored.scope } : {}),
+            ...(authored && !cut.edit.transition ? { disabled: true as const } : {}),
+          };
+          return clipId ? { ...recipe, clipId, edge: 'start' as const } : recipe;
+        })
+      : [];
+  if (standalone.length) {
+    const hidden = args.ui.mode === 'basic';
+    const plans = hidden
+      ? planReviewCutTransitions(args.source.duration, document.edits)
+      : timeline.transitions;
+    const segments = hidden
+      ? buildReviewTimeMap(args.source.duration, document.edits)
+      : timeline.slices.map((slice) => slice.segment);
+    const visible = new Map(plans.map((plan) => [plan.id, plan]));
+    const retained = standalone.some((edit) => !visible.has(edit.id))
+      ? new Map(
+          reviewStandaloneTransitionPlacements(
+            args.source.duration,
+            document.edits,
+            buildReviewTimeMap(args.source.duration, document.edits)
+          ).map((plan) => [plan.id, plan])
+        )
+      : undefined;
+    for (const edit of standalone) {
+      const plan = visible.get(edit.id) ?? retained?.get(edit.id);
+      if (!plan) return blocked({ kind: 'unmapped-content', field: 'presentation-joins' });
+      const segment =
+        segments.find((part) => part.resultStart <= plan.seam && plan.seam < part.resultEnd) ??
+        segments.findLast((part) => part.kind !== 'cut')!;
+      const freezeId = hidden ? segment.freezeId : undefined;
+      const sourceTime = segment.sourceStart + (plan.seam - segment.resultStart) * segment.rate;
+      const owner = hidden
+        ? timeline.videoClips.find((clip) =>
+            freezeId
+              ? clip.disabledFreezes?.some((hold) => hold.id === freezeId)
+              : sourceTime >= clip.sourceStart &&
+                sourceTime < clip.sourceStart + clip.sourceDuration
+          )
+        : timeline.videoClips[segments.indexOf(segment)];
+      const target = owner ?? timeline.videoClips.at(-1)!;
+      const elapsed = Math.max(0, plan.seam - segment.resultStart);
+      const { scope, ...effect } = edit.effect;
+      compositionJoins.push({
+        id: `${args.seed.id}:transition:${edit.id}`,
+        sampling: 'cut',
+        clipId: target.id,
+        edge: 'start',
+        point:
+          segment.kind === 'freeze'
+            ? { clock: 'hold', time: elapsed, ...(freezeId ? { freezeId } : {}) }
+            : {
+                clock:
+                  plan.standaloneSplice && plan.sourceSplit === undefined ? 'splice' : 'source',
+                time: sourceTime,
+                ...(retained?.has(edit.id) ? { authoredSplit: edit.split } : {}),
+              },
+        transition: { ...structuredClone(effect), before: plan.before, after: plan.after },
+        ...(scope ? { scope } : {}),
+        ...(hidden || !visible.has(edit.id) ? { disabled: true } : {}),
+      });
+    }
+  }
   if (timeline.videoClips.some((clip) => !isPlaybackRate(clip.playbackRate)))
     return blocked({ kind: 'native-rate' });
   const cursor = source.cursorTrack;
@@ -247,8 +338,22 @@ export function planReviewProjectConversion(args: {
       ? { captions: { ...document.advancedContent.captions, enabled: application.captionsApplied } }
       : {}),
   });
-  const segments = buildReviewTimeMap(args.source.duration, document.edits);
-  const audioTimeline = buildReviewAudioTimeMap(args.source.duration, document.edits, segments);
+  const segments = buildReviewTimeMap(args.source.duration, edits);
+  if (document.advancedContent.sourceStyles?.length) {
+    // Removed footage keeps its local settings. The destination clips apply their
+    // own trims and rates when projecting the windows onto the montage.
+    bindReviewSourceStyles(
+      timeline,
+      document.advancedContent,
+      buildReviewTimeMap(
+        args.source.duration,
+        document.edits.filter((edit) => edit.kind === 'freeze')
+      ),
+      args.imageAssets ?? [],
+      args.ui.mode === 'basic'
+    );
+  }
+  const audioTimeline = buildReviewAudioTimeMap(args.source.duration, edits, segments);
   const externalAudio = planReviewProjectAudio({
     operationId: args.seed.id,
     audio: document.advancedContent.audio,
@@ -286,7 +391,7 @@ export function planReviewProjectConversion(args: {
     scene: scene.scene,
     timeline,
     segments: document.advancedContent.webcam
-      ? buildReviewCameraTimeMap(args.source.duration, document.edits)
+      ? buildReviewCameraTimeMap(args.source.duration, edits)
       : segments,
   });
   if (!camera) return blocked({ kind: 'camera-resources' });
@@ -314,10 +419,17 @@ export function planReviewProjectConversion(args: {
       linkMode: 'LINKED',
     }));
   }
+  const cameraSourceInstanceId = camera.clips[0]?.sourceInstanceId;
+  if (cameraSourceInstanceId)
+    for (const clip of timeline.videoClips) {
+      for (const hold of clip.disabledFreezes ?? [])
+        if (hold.shiftCamera !== false) hold.cameraSourceInstanceId = cameraSourceInstanceId;
+    }
   const annotations = planReviewProjectAnnotations({
     operationId: args.seed.id,
     annotations: document.advancedContent.annotationEffects,
     snapshots: args.annotationSnapshots ?? [],
+    disabledFreezes: timeline.videoClips.flatMap((clip) => clip.disabledFreezes ?? []),
     segments,
     source: { ...args.source, assetId: asset.id, sourceInstanceId: timeline.sourceInstanceId },
     scene: { width: scene.scene.width, height: scene.scene.height },
@@ -332,6 +444,7 @@ export function planReviewProjectConversion(args: {
   if (projectedInteractionTimeline === null)
     return blocked({ kind: 'unmapped-content', field: 'interactionTimeline' });
   const sourceInteractionDocuments: VideoProjectSourceInteractionDocument[] =
+    authored.cursorAppearance !== undefined ||
     authored.cursorMotions !== undefined ||
     authored.cursorMotionEnabled !== undefined ||
     authored.interactionTimeline !== undefined ||
@@ -353,8 +466,11 @@ export function planReviewProjectConversion(args: {
                   },
                 }
               : {}),
+            ...(authored.cursorAppearance
+              ? { cursorAppearance: structuredClone(authored.cursorAppearance) }
+              : {}),
             cursorMotions: structuredClone(
-              (document.edits.some((edit) => edit.kind === 'freeze') ||
+              (edits.some((edit) => edit.kind === 'freeze') ||
               authored.cursorMotions?.some((motion) => motion.visualAnchor)
                 ? projectReviewCursorMotions(authored.cursorMotions, segments)
                 : authored.cursorMotions) ?? []
@@ -474,9 +590,16 @@ export function planReviewProjectConversion(args: {
     compositionVersionWithPlaybackClock < 43
       ? 43
       : compositionVersionWithPlaybackClock;
+  const requiredVersion =
+    annotations.clips.some((clip) => clip.type === 'TEXT' || clip.animationClock) ||
+    sourceInteractionDocuments.some(usesExtendedCursor) ||
+    compositionJoins.some((join) => join.disabled || join.scope || join.point) ||
+    timeline.videoClips.some((clip) => clip.disabledFreezes || clip.sourceStyles)
+      ? DISABLED_TIMELINE_EDITS_PROJECT_VERSION
+      : minimumVersion;
   let project: VideoProject = {
     ...structuredClone(args.seed),
-    version: args.seed.version > minimumVersion ? args.seed.version : minimumVersion,
+    version: args.seed.version > requiredVersion ? args.seed.version : requiredVersion,
     name: args.name,
     cursorTrack: cursor,
     ...(sourceInteractionDocuments.length ? { sourceInteractionDocuments } : {}),
@@ -568,7 +691,7 @@ export function planReviewProjectConversion(args: {
     project,
     document.advancedContent,
     application.zoomApplied,
-    buildReviewTimeMap(args.source.duration, document.edits)
+    segments
   );
   if (!motion) return blocked({ kind: 'unmapped-content', field: 'zoom' });
   project = motion;
@@ -713,11 +836,11 @@ function pendingContent(content: QuickEditAdvancedContent): ReviewProjectConvers
     captions: false,
     actionsEnabled: false,
     interactionTimeline: false,
-    zoom: content.zoom.regions.some((region) => Boolean(region.keys?.length)),
+    zoom: false,
     background: false,
     audio: false,
     sourceFilters: false,
-    sourceStyles: Boolean(content.sourceStyles?.length),
+    sourceStyles: false,
     canvas: false,
     windowHeader: false,
     webcam: false,
@@ -726,18 +849,18 @@ function pendingContent(content: QuickEditAdvancedContent): ReviewProjectConvers
     presentation: false,
     cameraFollowDefaults: false,
     cursorFocusPath: false,
-    cursorAppearance: content.cursorAppearance !== undefined,
-    cursorMotions:
-      hasCursorMotionPointEasing(content.cursorMotions) ||
-      Boolean(content.cursorMotions?.some((motion) => motion.inherit !== undefined)),
+    cursorAppearance: false,
+    cursorMotions: false,
     cursorMotionEnabled: false,
 
     actionAudio: false,
     clickAnimations: false,
     keyAnimations: false,
   };
-  return Object.entries(pending).flatMap(([field, unmapped]) =>
-    unmapped ? [{ kind: 'unmapped-content' as const, field }] : []
+  return Object.keys(content).flatMap((field) =>
+    pending[field as keyof QuickEditAdvancedContent] !== false
+      ? [{ kind: 'unmapped-content' as const, field }]
+      : []
   );
 }
 import { projectReviewCursorMotions } from './timeline-placement';

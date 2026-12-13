@@ -934,16 +934,21 @@ function ReviewProjectActions(
 ) {
   return (
     <>
-      {props.onOpenVideoEditor ? (
+      {props.onOpenVideoEditor && import.meta.env.MODE !== 'standalone' ? (
         <ReviewButton
           label={translate('gallery.videoReview.openVideoEditor')}
           disabled={props.busy}
-          className={`${reviewTextButtonClassName} justify-start`}
+          className={`${reviewTextButtonClassName} !h-auto justify-start py-1`}
           data-ui="gallery.videoReview.openVideoEditor"
           onClick={props.onOpenVideoEditor}
         >
-          <Clapperboard size={15} aria-hidden="true" />
-          <span>{translate('gallery.videoReview.openVideoEditor')}</span>
+          <Clapperboard size={15} className="shrink-0" aria-hidden="true" />
+          <span className="whitespace-normal text-left">
+            {translate('gallery.videoReview.openVideoEditor')}
+            <span className="block text-xs text-[var(--sniptale-color-text-secondary)]">
+              {translate('gallery.videoReview.nativeCopyHint')}
+            </span>
+          </span>
         </ReviewButton>
       ) : null}
     </>

@@ -13,7 +13,10 @@ export type CompositionJoinSettings = { before: number; after: number } & (
 );
 
 /** Preserves Gallery wire admission; each root owns its unknown-field policy. */
-export function parseCompositionJoinSettings(value: unknown): CompositionJoinSettings | null {
+export function parseCompositionJoinSettings(
+  value: unknown,
+  maximumDuration = 60
+): CompositionJoinSettings | null {
   if (!isRecord(value)) return null;
   const type = value['type'];
   const before = value['before'];
@@ -27,7 +30,7 @@ export function parseCompositionJoinSettings(value: unknown): CompositionJoinSet
     before < 0 ||
     after < 0 ||
     before + after <= 0 ||
-    before + after > 60
+    before + after > maximumDuration
   )
     return null;
   if (type === 'gl') {

@@ -1,20 +1,8 @@
 import { reviewVisualAnchorSourceRange } from '../visual-anchor';
 import type { QuickEditZoomRegion } from './types';
 
-/** The sole discriminator for the retained focus collection. */
-export function quickEditFocusType(
-  region: Pick<QuickEditZoomRegion, 'effect' | 'spotlight' | 'border'>
-) {
-  return region.effect === '3d'
-    ? '3d'
-    : region.border
-      ? 'border'
-      : region.spotlight?.effect === 'magnify'
-        ? 'lens'
-        : region.spotlight
-          ? 'spotlight'
-          : 'zoom';
-}
+import { motionFocusFamily } from '../../project/motion/focus-keyframes';
+export const quickEditFocusType = motionFocusFamily;
 
 /** Authored intervals continue reserving source frames when a cut hides them. */
 function quickEditFocusInterval(region: QuickEditZoomRegion) {

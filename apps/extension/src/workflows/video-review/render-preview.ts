@@ -141,7 +141,7 @@ import {
   drawReviewAnnotationText,
   reviewActiveAnnotationText,
   reviewAnnotationLayers,
-} from './draw-annotation-text';
+} from '../../features/video/composition/draw/annotation-text';
 import { drawReviewSceneOverlays } from './render-scene-overlays';
 import { drawReviewWebcam } from './render-webcam';
 import { drawReviewKeys } from './render-key-animation';
@@ -160,7 +160,7 @@ import {
 } from './cut-transition-frames';
 import { QuickEditExportUnavailable } from './export-unavailable';
 import { prepareReviewCaptions } from './render-captions';
-import { prepareReviewAnnotationTextFonts } from './annotation-text-fonts';
+import { prepareReviewAnnotationTextFonts } from '../../features/video/composition/draw/annotation-text-fonts';
 import { reviewCaptionReservations } from './caption-reservations';
 import {
   createReviewAnnotationRenderer,

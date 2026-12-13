@@ -1,3 +1,4 @@
+import { motionAppearanceAtKey } from '../../../../project/operations/motion-keys';
 import { useEffect } from 'react';
 import {
   VideoMotionFocusMode,
@@ -25,21 +26,23 @@ import { InspectorDetails } from '../shared/details';
 import { MotionTransitionTypeField } from './fields';
 
 type FocusProps = {
+  keyId?: string | undefined;
   motionRegion: VideoProjectMotionRegion;
   panel: WorkspaceSidebarSelectionPanelProps;
 };
 
 /** One accepted snapshot owns previews. Current-project commands own durable partial merges. */
-function useFocusEditing({ motionRegion, panel }: FocusProps) {
+function useFocusEditing({ motionRegion, panel, keyId }: FocusProps) {
   const project = panel.typingProject ?? panel.project;
   const preview = panel.onPreviewMotion;
-  useEffect(() => () => preview?.(null), [preview, project, motionRegion.id]);
+  useEffect(() => () => preview?.(null), [preview, project, motionRegion.id, keyId]);
   return {
     preview: (edit: MotionFocusEdit | null, transition?: MotionTransitionPhaseEdit) =>
       preview?.(
         edit
           ? {
               kind: 'focus',
+              ...(keyId ? { keyId } : {}),
               project,
               regionId: motionRegion.id,
               edit,
@@ -49,6 +52,12 @@ function useFocusEditing({ motionRegion, panel }: FocusProps) {
       ),
     commit: (edit: MotionFocusEdit, transition?: MotionTransitionPhaseEdit) => {
       preview?.(null);
+      if (keyId) {
+        panel.onUpdateMotionRegion(motionRegion.id, {
+          keyEdit: { kind: 'appearance', id: keyId, edit },
+        });
+        return;
+      }
       panel.onUpdateMotionRegion(motionRegion.id, {
         focusEdit: edit,
         ...(transition ? { motionTransitionPhase: transition } : {}),
@@ -60,14 +69,19 @@ function useFocusEditing({ motionRegion, panel }: FocusProps) {
 export function MotionFocusFields(props: FocusProps) {
   const editing = useFocusEditing(props);
   const { motionRegion } = props;
-  const { border, spotlight } = motionRegion;
+  const { border, spotlight } = props.keyId
+    ? motionAppearanceAtKey(motionRegion, props.keyId)
+    : motionRegion;
   if (!border && !spotlight) return null;
   return (
     <div
       className="sniptale-parameter-stack"
       data-ui={border ? 'video-editor.motion.border' : 'video-editor.motion.spotlight'}
     >
-      <MotionFocusTargetFields {...props} onEdit={editing.commit} />
+      <MotionFocusTargetFields
+        {...props}
+        onEdit={(edit) => props.panel.onUpdateMotionRegion(motionRegion.id, { focusEdit: edit })}
+      />
       {spotlight?.effect === 'magnify' ? (
         <CameraFollowTargetControls
           following={motionRegion.focusMode === VideoMotionFocusMode.CURSOR}

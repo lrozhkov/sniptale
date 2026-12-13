@@ -1,9 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { createReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/text-animation';
+import { createReviewAnnotationTextClip } from '../../review/annotation-effects/text-animation';
 import {
   applyReviewTextTemplate,
   reviewBuiltinTextTemplates,
-} from '../../features/video/review/annotation-effects/text-templates';
+} from '../../review/annotation-effects/text-templates';
 import {
   prepareReviewAnnotationTextFonts,
   reviewAnnotationTextFont,

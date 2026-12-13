@@ -5,7 +5,10 @@ import type { VideoProjectActionPreset } from '../../../../features/video/projec
 export interface VideoEditorInsertionActions {
   onAddAnnotationOverlay: VideoEditorProjectActions['addAnnotationOverlay'];
   onAddActionEvent: (preset: VideoProjectActionPreset) => void;
-  onAddMotionRegion: (startTime?: number, effect?: '3d') => void;
+  onAddMotionRegion: (
+    startTime?: number,
+    effect?: import('../../../../features/video/project/motion/focus-keyframes').QuickEditFocusKey['family']
+  ) => void;
   onAddShapeOverlay: VideoEditorProjectActions['addShapeOverlay'];
   onAddSubtitleOverlay?: () => void;
   onAddTextOverlay: () => string | null;

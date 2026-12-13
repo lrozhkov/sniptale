@@ -711,3 +711,68 @@ it.each([
     }
   }
 );
+
+it.each([false, true])(
+  'keeps focus capture while awaiting a draft picture and cancels after document replacement (%s)',
+  async (replace) => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const project = createProject([createVideoClip()]);
+    const region = {
+      ...createVideoProjectMotionRegion(project, 0),
+      duration: 3,
+      border: createQuickEditBorder(),
+      borderTarget: 'viewport' as const,
+    };
+    project.motionRegions = [region];
+    const commit = vi.fn(),
+      preview = vi.fn();
+    const props = rootProps({
+      project,
+      motionProject: project,
+      selectedMotionRegion: region,
+      currentTime: 1,
+      isPlaying: false,
+      activeInsertKind: null,
+      onPreviewMotion: preview,
+      onUpdateMotionRegion: commit,
+    });
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const handle = () => container.querySelector('[data-preview-stage-focus-area]');
+    const pointer = (target: EventTarget, type: string, x: number) => {
+      const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: 50, button: 0 });
+      Object.defineProperty(event, 'pointerId', { value: 1 });
+      act(() => target.dispatchEvent(event));
+    };
+    try {
+      await act(async () => root.render(<PreviewStageRoot {...props} />));
+      vi.spyOn(props.stageRef.current!, 'getBoundingClientRect').mockReturnValue(
+        new DOMRect(0, 0, 200, 100)
+      );
+      await act(async () => root.render(<PreviewStageRoot {...props} cameraInteractionEnabled />));
+      const captured = handle()!;
+      pointer(captured, 'pointerdown', 100);
+      pointer(window, 'pointermove', 110);
+      expect(preview).toHaveBeenCalledWith(expect.objectContaining({ kind: 'focus' }));
+      await act(async () =>
+        root.render(
+          <PreviewStageRoot
+            {...props}
+            project={{ ...project }}
+            motionProject={replace ? { ...project } : project}
+            cameraInteractionEnabled={false}
+          />
+        )
+      );
+      if (!replace) expect(handle()).toBe(captured);
+      pointer(window, 'pointerup', 120);
+      expect(commit).toHaveBeenCalledTimes(replace ? 0 : 1);
+      expect(handle()).toBeNull();
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+      vi.unstubAllGlobals();
+    }
+  }
+);

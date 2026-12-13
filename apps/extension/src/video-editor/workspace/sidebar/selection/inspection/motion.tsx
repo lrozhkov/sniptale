@@ -1,3 +1,10 @@
+import { useState } from 'react';
+import { MotionKeys } from '../motion/keys';
+import {
+  canEditMotionParts,
+  linkedMotionParts,
+  supportsMotionKeys,
+} from '../../../../project/operations/motion-keys';
 import { MotionFramingPreview } from '../motion/framing-preview';
 import { Crosshair } from 'lucide-react';
 import { OptionButtonsField } from '../shared/option-buttons';
@@ -79,17 +86,34 @@ export function InspectMotionConnectionPanel(props: WorkspaceSidebarSelectionPan
 }
 
 export function InspectMotionPanel(props: WorkspaceSidebarSelectionPanelProps) {
+  const [picked, setPicked] = useState<{ regionId: string; keyId: string } | null>(null);
   const motionRegion = props.selectedMotionRegion;
   if (!motionRegion) {
     return <SelectionEmptyState />;
   }
-  const isLocked = getVideoProjectUtilityLanes(props.project).camera.locked;
+  const accepted = props.typingProject ?? props.project;
+  const isLocked = !canEditMotionParts(accepted, linkedMotionParts(accepted, motionRegion));
+  const keys = motionRegion.keys ?? [];
+  const keyId =
+    keys.find((key) => picked?.regionId === motionRegion.id && key.id === picked.keyId)?.id ??
+    keys[0]?.id;
   const manualCamera =
     motionRegion.effect === '3d' &&
     (!motionRegion.cursorComposition || motionRegion.cursorComposition.mode === 'off');
 
   return (
     <section className={PANEL_SECTION_CLASS_NAME}>
+      {supportsMotionKeys(motionRegion) ? (
+        <MotionKeys
+          key={motionRegion.id}
+          project={accepted}
+          region={motionRegion}
+          currentTime={props.currentTime ?? motionRegion.startTime}
+          selectedId={keyId}
+          onSelect={(keyId) => setPicked({ regionId: motionRegion.id, keyId })}
+          onEdit={(keyEdit) => props.onUpdateMotionRegion(motionRegion.id, { keyEdit })}
+        />
+      ) : null}
       <InspectorGroupedPanel
         groups={[
           {
@@ -129,16 +153,20 @@ export function InspectMotionPanel(props: WorkspaceSidebarSelectionPanelProps) {
                   ) : null}
                   {motionRegion.effect === '3d' ? (
                     <>
-                      <MotionFramingPreview motionRegion={motionRegion} panel={props} />
+                      <MotionFramingPreview
+                        keyId={keyId}
+                        motionRegion={motionRegion}
+                        panel={props}
+                      />
                       <MotionCursorCompositionFields motionRegion={motionRegion} panel={props} />
-                      {manualCamera ? (
+                      {manualCamera && !keys.length ? (
                         <MotionSpatialMotionFields motionRegion={motionRegion} panel={props} />
                       ) : null}
                     </>
                   ) : !isCameraMotionRegion(motionRegion) ? (
-                    <MotionFocusFields motionRegion={motionRegion} panel={props} />
+                    <MotionFocusFields keyId={keyId} motionRegion={motionRegion} panel={props} />
                   ) : (
-                    <MotionCameraFields motionRegion={motionRegion} panel={props} />
+                    <MotionCameraFields keyId={keyId} motionRegion={motionRegion} panel={props} />
                   )}
                 </div>
               </MotionInspectorFieldset>
@@ -151,7 +179,7 @@ export function InspectMotionPanel(props: WorkspaceSidebarSelectionPanelProps) {
             label: translate('gallery.videoReview.perspective'),
             content: (
               <MotionInspectorFieldset locked={isLocked}>
-                <MotionPerspectiveFields motionRegion={motionRegion} panel={props} />
+                <MotionPerspectiveFields keyId={keyId} motionRegion={motionRegion} panel={props} />
               </MotionInspectorFieldset>
             ),
           },
@@ -162,7 +190,7 @@ export function InspectMotionPanel(props: WorkspaceSidebarSelectionPanelProps) {
             label: translate('gallery.videoReview.depthOfField'),
             content: (
               <MotionInspectorFieldset locked={isLocked}>
-                <MotionDepthFields motionRegion={motionRegion} panel={props} />
+                <MotionDepthFields keyId={keyId} motionRegion={motionRegion} panel={props} />
               </MotionInspectorFieldset>
             ),
           },

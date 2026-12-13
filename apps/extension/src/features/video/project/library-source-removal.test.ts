@@ -1,3 +1,5 @@
+import { createReviewAnnotationTextClip } from '../review/annotation-effects/text-animation';
+import { planReviewProjectAnnotations } from '../review/project-annotations';
 import { createHash } from 'node:crypto';
 import { createGlTransitionSelection } from './transition/gl-catalog';
 import { createVideoProjectTrack } from './factories/creation';
@@ -810,4 +812,79 @@ it('purges confirmed source-attached effect hosts but retains viewport hosts and
   const unique = removeVideoProjectLibrarySources(onlyAttached, [source]);
   expect(unique.effectInstances).toEqual([]);
   expect(unique.effectSnapshots).toEqual([]);
+});
+
+it('removes style image references while preserving the clip and local fallback paint', () => {
+  const source = { kind: 'project-asset' as const, projectAssetId: 'source' };
+  const { project, keptClip, removed } = fixture(source);
+  if (keptClip.type !== 'VIDEO') throw new Error('Expected video');
+  project.version = 61;
+  keptClip.sourceStyles = [
+    {
+      id: 'local',
+      start: 1,
+      end: 3,
+      background: {
+        layout: { padding: 0, windowCornerRadius: 4 },
+        fill: {
+          kind: 'image',
+          assetId: removed.id,
+          remembered: {
+            solid: { kind: 'solid', color: '#abcdef' },
+            image: { kind: 'image', assetId: removed.id },
+          },
+        },
+      },
+    },
+  ];
+  const result = removeVideoProjectLibrarySources(project, [source]);
+  const clip = result.clips.find((candidate) => candidate.type === 'VIDEO')!;
+  expect(clip.sourceStyles?.[0]?.background?.fill).toMatchObject({
+    kind: 'solid',
+    color: '#abcdef',
+  });
+  expect(clip.sourceStyles?.[0]?.background?.fill.remembered?.image).toBeUndefined();
+  expect(keptClip.sourceStyles[0]!.background!.fill.kind).toBe('image');
+});
+
+it('purges only titles attached to the removed Library insertion', () => {
+  const source = { kind: 'library-asset' as const, mediaId: 'source' };
+  const { project, removed, kept, removedClip, keptClip } = fixture(source);
+  project.version = 61;
+  for (const [clip, asset] of [
+    [removedClip, removed],
+    [keptClip, kept],
+  ] as const) {
+    if (clip.type !== 'VIDEO') throw new Error('Expected video');
+    clip.sourceInstanceId = clip.id;
+    const content = {
+      ...createReviewAnnotationTextClip(clip.id, asset.name, 0, 1, 0),
+      attachment: 'content' as const,
+    };
+    const viewport = createReviewAnnotationTextClip('screen', 'Overlay', 0, 1, 1);
+    const titles = planReviewProjectAnnotations({
+      operationId: clip.id,
+      annotations: {
+        enabled: true,
+        instances: [],
+        textClips: asset === kept ? [content] : [content, viewport],
+      },
+      source: { assetId: asset.id, sourceInstanceId: clip.id, width: 100, height: 100 },
+      scene: project,
+      visible: true,
+      tracks: project.tracks,
+      snapshots: [],
+      segments: [],
+    })!;
+    project.clips.push(...titles.clips);
+    project.tracks.push(...titles.tracks);
+  }
+  expect(isExportReadyVideoProject(project)).toBe(true);
+  const cleaned = removeVideoProjectLibrarySources(project, [source]);
+  expect(cleaned.clips.filter((c) => c.type === 'TEXT').map((c) => c.text)).toEqual([
+    'Overlay',
+    kept.name,
+  ]);
+  expect(cleaned.assets).toEqual([kept]);
+  expect(isExportReadyVideoProject(cleaned)).toBe(true);
 });

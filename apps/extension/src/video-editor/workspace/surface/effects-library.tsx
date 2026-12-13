@@ -1,3 +1,6 @@
+import { Box, ZoomIn, Scan, Search, Frame } from 'lucide-react';
+import { resolveMotionInsertion } from '../../../features/video/project/motion/placement';
+import type { VideoEditorInsertionActions } from '../../runtime/controller/contracts/insertion';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { translate } from '../../../platform/i18n';
 import { SourceImageFilterFields } from '../../../ui/source-image-filter-fields';
@@ -90,6 +93,9 @@ export function VideoEditorWorkspaceEffectsLibrary(props: {
             key={selectedClip?.id ?? 'empty'}
             project={preview.project}
             clip={selectedClip ?? null}
+            currentTime={preview.transport.currentTime}
+            selectedClipId={preview.selection.selectedClipId}
+            onAddMotionRegion={preview.editing.onAddMotionRegion}
             disabled={props.effectOperations.disabled}
             commands={commands}
           />
@@ -153,10 +159,14 @@ type LibraryCommands = Pick<
 function NativeSourceFilterLibrary(props: {
   project: VideoProject;
   clip: VideoProjectClip | null;
+  currentTime: number;
+  selectedClipId: string | null;
+  onAddMotionRegion: VideoEditorInsertionActions['onAddMotionRegion'];
   disabled: boolean;
   commands: LibraryCommands;
 }) {
-  const clip = props.clip;
+  const insertion = resolveMotionInsertion(props.project, props.currentTime, props.selectedClipId);
+  const clip = props.clip ?? insertion?.clip;
   if (clip?.type !== VideoProjectClipType.VIDEO)
     return (
       <p role="status" className="p-3 text-xs text-[var(--sniptale-color-text-secondary)]">
@@ -171,6 +181,44 @@ function NativeSourceFilterLibrary(props: {
       data-ui="video-editor.effects-library.source-filters"
       className="min-h-0 flex-1 overflow-y-auto p-2"
     >
+      <div className="mb-2 flex flex-wrap items-center gap-1">
+        <ContentToolbarButton
+          type="button"
+          dataUi="video-editor.effects-library.add-zoom"
+          disabled={disabled || insertion?.clip.id !== clip.id || !insertion.zoom}
+          onClick={() => props.onAddMotionRegion()}
+        >
+          <ZoomIn size={14} />
+          {translate('videoEditor.timeline.addZoomRegion')}
+        </ContentToolbarButton>
+        <ContentToolbarButton
+          type="button"
+          dataUi="video-editor.effects-library.add-3d"
+          disabled={disabled || insertion?.clip.id !== clip.id || !insertion.spatial}
+          onClick={() => props.onAddMotionRegion(undefined, '3d')}
+        >
+          <Box size={14} />
+          {translate('gallery.videoReview.focus3d')}
+        </ContentToolbarButton>
+        {(
+          [
+            ['spotlight', 'gallery.videoReview.focusSpotlight', Scan],
+            ['lens', 'gallery.videoReview.focusLens', Search],
+            ['border', 'gallery.videoReview.focusBorder', Frame],
+          ] as const
+        ).map(([family, label, Icon]) => (
+          <ContentToolbarButton
+            key={family}
+            type="button"
+            dataUi={`video-editor.effects-library.add-${family}`}
+            disabled={disabled || insertion?.clip.id !== clip.id || !insertion.appearance}
+            onClick={() => props.onAddMotionRegion(undefined, family)}
+          >
+            <Icon size={14} />
+            {translate(label)}
+          </ContentToolbarButton>
+        ))}
+      </div>
       <SourceImageFilterFields
         value={clip.sourceFilters}
         disabled={disabled}

@@ -2,7 +2,12 @@ import { buildProjectTransitionSegments } from '../../../project/transition/proj
 import { getClipCompositeVisualOpacity } from '../../../project/timeline/presentation';
 import { projectMotionSourcePhases } from '../../../project/motion/source-binding';
 import { isVideoProjectUtilityLaneVisible } from '../../../project/utility-lanes';
-import { getMotionAnimationTime, motionTransitionSettings } from '../../../project/motion/timing';
+import { sampleSpotlightFocusKeys } from '../../../project/motion/focus-keyframes';
+import {
+  motionKeyPhase,
+  getMotionAnimationTime,
+  motionTransitionSettings,
+} from '../../../project/motion/timing';
 import { cameraTransitionProgress } from '../../../project/motion/transitions';
 import {
   resolveMotionConnectionSource,
@@ -14,6 +19,20 @@ import { VideoMotionFocusMode } from '../../../project/types';
 import { resolveProjectCursorFocus } from '../../../project/cursor-focus-path/projection';
 import { motionConnectionProgress } from '../../motion/math';
 import type { VideoCompositionSpotlightState } from '../../types';
+
+function keyedSpotlight(
+  project: VideoProject,
+  region: VideoProjectMotionRegion,
+  time: number,
+  endpoint?: number
+) {
+  if (!region.keys) return { spotlight: region.spotlight! };
+  const { phase, duration } = motionKeyPhase(project, region, time);
+  const sample = sampleSpotlightFocusKeys(region, endpoint ?? phase, duration);
+  if (sample?.kind === 'blend')
+    return { spotlight: sample.to, keyBlend: { from: sample.from, progress: sample.t } };
+  return { spotlight: sample?.spotlight ?? region.spotlight! };
+}
 
 /** Resolve Native clocks and compatible morphs before attachment geometry is known. */
 export function resolveVideoCompositionSpotlights(project: VideoProject, time: number) {
@@ -41,18 +60,18 @@ export function resolveVideoCompositionSpotlights(project: VideoProject, time: n
     const sampled: VideoCompositionSpotlightState = inGap
       ? {
           id: region.id,
-          spotlight: region.spotlight!,
+          ...keyedSpotlight(project, region, time, 0),
           phase: 'enter',
           progress: motionConnectionProgress(
             region,
             (time - incoming.startTime - incoming.duration) /
               (region.startTime - incoming.startTime - incoming.duration)
           ),
-          from: incoming.spotlight!,
+          from: keyedSpotlight(project, incoming, time, 1).spotlight,
         }
       : {
           id: region.id,
-          spotlight: region.spotlight!,
+          ...keyedSpotlight(project, region, time),
           ...sampleSpotlightPhase(region, time, edges.connectedIn, edges.connectedOut, project),
         };
     const clipId =

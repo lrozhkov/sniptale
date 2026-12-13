@@ -1,3 +1,4 @@
+import { suppressedMotionCopies } from '../../../../features/video/project/motion/connections';
 import { resolveActiveSpatialMotionRegions } from '../../../../features/video/project/motion';
 import type { VideoEditorRecordingActionObservation } from '../../../contracts/recording-events';
 import { motionFocusAreaScale } from '../../../../features/video/project/motion/focus-area';
@@ -262,9 +263,12 @@ function MotionSegments(
     rows: Map<string, number>;
   }
 ) {
+  const copies = suppressedMotionCopies(props.project);
   const activeSpatial = new Set(resolveActiveSpatialMotionRegions(props.project).map((r) => r.id));
   return props.segments.map((segment) => {
-    const suppressed = segment.region.effect === '3d' && !activeSpatial.has(segment.region.id);
+    const suppressed =
+      copies.has(segment.region.id) ||
+      (segment.region.effect === '3d' && !activeSpatial.has(segment.region.id));
     const border = segment.region.border;
     const spotlight = segment.region.spotlight;
     const label = translate(
@@ -311,7 +315,11 @@ function MotionSegments(
         }
         title={
           suppressed
-            ? translate('gallery.videoReview.focus3dConflict')
+            ? translate(
+                segment.region.effect === '3d'
+                  ? 'gallery.videoReview.focus3dConflict'
+                  : 'gallery.videoReview.focusOverlapConflict'
+              )
             : border || spotlight || segment.region.effect === '3d'
               ? label
               : `${label} · ${subtitle}`

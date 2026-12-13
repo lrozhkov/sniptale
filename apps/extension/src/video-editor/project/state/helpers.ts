@@ -89,7 +89,9 @@ export function ensureTrackForKind(
 export function applyGuardedProjectRootMutation(
   set: VideoEditorProjectSliceSet,
   expectedProject: VideoProject,
-  prepare: (project: VideoProject) => VideoProject | null
+  prepare: (
+    project: VideoProject
+  ) => VideoProject | { project: VideoProject; splitLineage: ReadonlyMap<string, string> } | null
 ): VideoEditorBookendPresetUpdateResult {
   let outcome: VideoEditorBookendPresetUpdateResult = { status: 'rejected', reason: 'no-project' };
   set((state) => {
@@ -101,13 +103,15 @@ export function applyGuardedProjectRootMutation(
     if (!project) return state;
     if (project !== expectedProject) return refuse('stale-project');
     if (state.projectHistory.transaction) return refuse('history-busy');
-    const proposed = prepare(project);
-    if (!proposed) return refuse('invalid-project');
+    const plan = prepare(project);
+    if (!plan) return refuse('invalid-project');
+    const proposed = 'splitLineage' in plan ? plan.project : plan;
+    const splitLineage = 'splitLineage' in plan ? plan.splitLineage : undefined;
     if (proposed === project) {
       outcome = { status: 'unchanged' };
       return state;
     }
-    const update = applyProjectUpdate(state, () => proposed);
+    const update = applyProjectUpdate(state, () => proposed, splitLineage);
     if (!update.project || !isHydratableVideoProject(update.project))
       return refuse('invalid-project');
     if (update.projectHistory?.error) return refuse('history-unavailable');

@@ -81,10 +81,15 @@ export function parseQuickEditSpotlight(value: unknown): QuickEditSpotlight | nu
 }
 
 /** Stable, centered starting point for a new spotlight. */
-export function createQuickEditSpotlight(): QuickEditSpotlight {
+export function createQuickEditSpotlight(
+  type: 'spotlight' | 'lens' = 'spotlight'
+): QuickEditSpotlight {
   return {
     area: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 },
-    effect: 'dim',
+    effect: type === 'lens' ? 'magnify' : 'dim',
+    ...(type === 'lens'
+      ? { magnification: 2, lensOptics: 'flat' as const, lensShape: 'circle' as const }
+      : {}),
     strength: 0.65,
     blur: 12,
     roundness: 0.04,

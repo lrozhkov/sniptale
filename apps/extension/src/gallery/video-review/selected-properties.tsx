@@ -1,3 +1,4 @@
+import { TransitionScopeField } from '../../ui/presentation-join-fields';
 import { REVIEW_TRANSITION_MIN_SIDE } from '../../features/video/review/transition-edit';
 import {
   ReviewTransitionEffectParameters,
@@ -44,7 +45,7 @@ import {
   resolveQuickEditSourceAppearanceAtTime,
 } from '../../features/video/review/advanced/source-style';
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
-import { NumericRow, SelectField, ToggleField } from '../../ui/compact-inspector-controls';
+import { NumericRow, ToggleField } from '../../ui/compact-inspector-controls';
 import type {
   ReviewEdit,
   ReviewSelection,
@@ -910,14 +911,9 @@ function CutTransitionFields(props: {
       />
       {draft ? (
         <>
-          <SelectField<'scene' | 'video'>
+          <TransitionScopeField
             className={reviewSelectFieldClassName}
-            label={translate('gallery.videoReview.transitionScope')}
-            value={draft.scope ?? 'scene'}
-            options={[
-              { value: 'scene', label: translate('gallery.videoReview.transitionScopeScene') },
-              { value: 'video', label: translate('gallery.videoReview.transitionScopeVideo') },
-            ]}
+            scope={draft.scope}
             onChange={(scope) => {
               const { scope: _scope, ...settings } = draft;
               void commit(scope === 'video' ? { ...settings, scope } : settings);

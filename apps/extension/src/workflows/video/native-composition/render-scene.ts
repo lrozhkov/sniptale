@@ -1,3 +1,4 @@
+import { hasSpatialCamera } from '../../../features/video/composition/motion/layer-camera';
 import type { PreparedPreviewSceneCanvas } from './types';
 import { scaleEffectRuntimeFramePlan } from '../../../features/video/composition/effect-runtime/render/wave';
 import { preparePreviewImageResources } from './image-resources';
@@ -50,7 +51,10 @@ import {
 
 import { mapCompositionPointThroughCamera } from '../../../features/video/composition/motion';
 import type { resolveVideoCompositionRenderPasses } from '../../../features/video/composition/timeline/render';
-import type { resolveVideoCompositionFrame } from '../../../features/video/composition/timeline/frame';
+import {
+  sceneOverlayFrames,
+  type resolveVideoCompositionFrame,
+} from '../../../features/video/composition/timeline/frame';
 
 import { prepareNativePreviewGpuComposition, resolveNativeSceneRenderPasses } from './frame-plan';
 import { drawPreviewVisualPasses } from './render-visual';
@@ -462,7 +466,7 @@ async function drawResolvedPreviewScene(args: ResolvedPreviewSceneArgs): Promise
   const spatial = [
     args.renderPasses.overlayFrame,
     ...args.renderPasses.visualPasses.map((pass) => pass.frame),
-  ].some((frame) => frame.camera.spatial !== undefined);
+  ].some((frame) => hasSpatialCamera(frame.camera));
   if (!spatial && !args.watermark && !args.effectRuntimeFrames?.prepareVisualPass) {
     const drawn = await drawResolvedPreviewSceneContent(args);
     if (drawn && !args.params.deferFrameEvent)
@@ -584,15 +588,16 @@ function drawResolvedPreviewSceneOverlays(
     );
   if (viewportArtworkOnly && artworkPhase === 'borders') return;
   if (!viewportArtworkOnly)
-    drawPreviewSceneOverlays({
-      camera: args.renderPasses.overlayFrame.camera,
-      context: overlayPrepared.context,
-      frame: args.renderPasses.overlayFrame,
-      viewport: overlayPrepared.viewport,
-      logicalSize: { width: args.params.project.width, height: args.params.project.height },
-      rasterScale: overlayPrepared.viewport.scale * overlayPrepared.dpr,
-      spatialRenderer: args.params.spatialRenderer,
-    });
+    for (const frame of sceneOverlayFrames(args.renderPasses.overlayFrame))
+      drawPreviewSceneOverlays({
+        camera: frame.camera,
+        context: overlayPrepared.context,
+        frame,
+        viewport: overlayPrepared.viewport,
+        logicalSize: { width: args.params.project.width, height: args.params.project.height },
+        rasterScale: overlayPrepared.viewport.scale * overlayPrepared.dpr,
+        spatialRenderer: args.params.spatialRenderer,
+      });
   const { context, viewport } = overlayPrepared;
   const split = viewportArtworkOnly
     ? null

@@ -1,3 +1,4 @@
+import { MAX_VIDEO_PROJECT_DURATION_SECONDS } from '../../../../../features/video/project/validation/primitives';
 import { useGlTransitionCatalog } from '../../../../../composition/gl-transition-presets/catalog';
 import { GlTransitionPresetActions } from '../../../../../composition/gl-transition-presets/actions';
 import { DetailList, DetailItem } from '../shared/panel';
@@ -5,11 +6,18 @@ import { useLayoutEffect, useState } from 'react';
 import { ArrowRightLeft, LocateFixed } from 'lucide-react';
 import { InspectorActionButton } from '../shared/actions';
 import type { CompositionJoinSettings } from '../../../../../features/video/project/scene/composition-join';
-import { parseVideoProjectCompositionJoins } from '../../../../../features/video/project/scene/joins';
+import {
+  compositionJoinSeam,
+  parseVideoProjectCompositionJoins,
+} from '../../../../../features/video/project/scene/joins';
 import type { VideoProjectCompositionJoin } from '../../../../../features/video/project/scene/joins-types';
 import type { VideoProject } from '../../../../../features/video/project/types/model';
 import { formatNumber, translate, useAppLocale } from '../../../../../platform/i18n';
-import { PresentationJoinFields } from '../../../../../ui/presentation-join-fields';
+import { ToggleField } from '../../../../../ui/compact-inspector-controls';
+import {
+  PresentationJoinFields,
+  TransitionScopeField,
+} from '../../../../../ui/presentation-join-fields';
 import type { VideoEditorSceneEdgesInspectorRuntime } from '../../../../contracts/workspace';
 import {
   useVideoEditorPlaybackPort,
@@ -36,12 +44,15 @@ export function SceneJoinFields(props: {
   if (boundaries.length === 0) return null;
   const propose = (
     boundary: VideoProjectCompositionJoin,
-    value: CompositionJoinSettings | null
+    value: CompositionJoinSettings | null,
+    disabled: boolean = boundary.disabled ?? false
   ) => {
-    const { transition: _previous, ...rest } = boundary;
+    const { transition: _previous, disabled: _disabled, ...rest } = boundary;
     return parseVideoProjectCompositionJoins(
       boundaries.map((item) =>
-        item.id === boundary.id ? { ...rest, ...(value ? { transition: value } : {}) } : item
+        item.id === boundary.id
+          ? { ...rest, ...(value ? { transition: value, ...(disabled ? { disabled } : {}) } : {}) }
+          : item
       )
     );
   };
@@ -64,8 +75,11 @@ export function SceneJoinFields(props: {
           if (clip && clip.type !== 'VIDEO' && clip.type !== 'IMAGE') return null;
           const assetId = clip?.assetId ?? boundary.sourceRange?.assetId;
           const asset = props.project.assets.find((item) => item.id === assetId);
-          const commitTransition = (value: CompositionJoinSettings | null) => {
-            const proposal = propose(boundary, value);
+          const commitTransition = (
+            value: CompositionJoinSettings | null,
+            disabled: boolean = boundary.disabled ?? false
+          ) => {
+            const proposal = propose(boundary, value, disabled);
             const result = proposal ? update(proposal, props.project) : null;
             setRefused(!result || result.status === 'rejected');
             onPreview(null);
@@ -116,7 +130,30 @@ export function SceneJoinFields(props: {
                   />
                 </DetailList>
               ) : null}
+              {boundary.transition && (
+                <ToggleField
+                  label={translate('videoEditor.sidebar.compositionJoinEnabled')}
+                  value={!boundary.disabled}
+                  onChange={(enabled) => commitTransition(boundary.transition ?? null, !enabled)}
+                />
+              )}
+              {boundary.transition && boundary.sampling === 'cut' && (
+                <TransitionScopeField
+                  scope={boundary.scope}
+                  onChange={(scope) => {
+                    const { scope: _scope, ...rest } = boundary;
+                    const value = scope === 'video' ? { ...rest, scope } : rest;
+                    const result = update(
+                      boundaries.map((item) => (item === boundary ? value : item)),
+                      props.project
+                    );
+                    setRefused(!result || result.status === 'rejected');
+                    onPreview(null);
+                  }}
+                />
+              )}
               <PresentationJoinFields
+                maximumDuration={boundary.point ? MAX_VIDEO_PROJECT_DURATION_SECONDS : 60}
                 glCatalog={glCatalog}
                 label={translate('videoEditor.sidebar.compositionJoin')}
                 value={boundary.transition}
@@ -156,6 +193,6 @@ export function SceneJoinFields(props: {
   );
   function seam(boundary: VideoProjectCompositionJoin) {
     const clip = props.project.clips.find((item) => item.id === boundary.clipId);
-    return clip ? clip.startTime + (boundary.edge === 'end' ? clip.duration : 0) : 0;
+    return clip ? (compositionJoinSeam(boundary, clip) ?? clip.startTime) : 0;
   }
 }

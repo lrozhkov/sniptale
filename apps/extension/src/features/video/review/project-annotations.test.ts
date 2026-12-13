@@ -1,3 +1,5 @@
+import { exportVideoProjectSubtitles } from '../project/text/subtitle-export';
+import { createReviewAnnotationTextClip } from './annotation-effects/text-animation';
 import { createVideoProjectAsset } from '../project/factories/creation';
 import { createBookendImagePresentation } from '../project/scene/bookend-media';
 import { createNeutralPresentationSettings } from './advanced/presentation';
@@ -410,6 +412,10 @@ it.each([3.87, 3.86])(
     input.document.edits[0]!.requestedEnd = cutEnd;
     for (const annotation of input.document.advancedContent.annotationEffects!.instances)
       annotation.end = input.source.duration;
+    const animated = createReviewAnnotationTextClip('last', 'Last', 0, 8, 2);
+    animated.visualAnchor = [{ start: 0, end: 8, offset: 0, rate: 1 }];
+    animated.exit.preset = 'fade';
+    input.document.advancedContent.annotationEffects!.textClips = [animated];
     const baseline = planReviewProjectConversion(input);
     if (baseline.status !== 'prepared') throw new Error(JSON.stringify(baseline));
     const settings = createNeutralPresentationSettings();
@@ -464,6 +470,13 @@ it.each([3.87, 3.86])(
         expanding ? Math.min(time, hold) : time
       );
       expect(expected).toHaveLength(2);
+      const titleTime = (value: typeof project, t: number) =>
+        resolveVideoCompositionFrame(value, t).visualLayers.flatMap((layer) =>
+          layer.kind === 'text' && layer.clip.titleSample ? [layer.clip.titleSample.time] : []
+        );
+      const before = titleTime(baseline.project, expanding ? Math.min(time, hold) : time);
+      expect(before).toHaveLength(1);
+      expect(titleTime(project, time)[0]).toBeCloseTo(before[0]!, 7);
       const plans = resolveEffectRuntimeFramePlans(project, time);
       expect(plans).toHaveLength(2);
       for (const [i, plan] of plans.entries()) {
@@ -612,6 +625,8 @@ it('preserves intrinsic clock across anchored cuts, speed overrun, held tail, an
     hydrateVideoProject(JSON.parse(JSON.stringify(result.project)))
   );
   expect(reopened.version).toBeGreaterThanOrEqual(43);
+  expect(reopened.clips.filter((c) => c.type === 'EFFECT')).toHaveLength(2);
+  expect(reopened.effectInstances).toHaveLength(2);
   expect(isExportReadyVideoProject(reopened)).toBe(true);
   const annotation = input.document.advancedContent.annotationEffects!.instances[0]!;
   const document = readReviewAnnotationEffectDocument(input.annotationSnapshots[0]!.source)!;
@@ -697,8 +712,17 @@ it('converts phase tempo with piecewise clock, end-hold, and reopen parity', asy
   const reopened = syncProjectDuration(
     hydrateVideoProject(JSON.parse(JSON.stringify(result.project)))
   );
+  expect(reopened.clips.filter((c) => c.type === 'EFFECT')).toHaveLength(2);
+  expect(reopened.effectInstances).toHaveLength(2);
   expect(isExportReadyVideoProject(reopened)).toBe(true);
 
+  const invalid = structuredClone(reopened);
+  invalid.effectInstances![0]!.phaseTempo = { enter: -1 };
+  expect(parseHydratableVideoProject(invalid)).toBeNull();
+  const badClock = structuredClone(reopened);
+  badClock.clips.find((c) => c.type === 'EFFECT')!.animationClock!.slices[0]!.rate = -1;
+  expect(parseHydratableVideoProject(badClock)).toBeNull();
+  expect(parseHydratableVideoProject({ ...reopened, version: 60 })).toBeNull();
   const annotation = input.document.advancedContent.annotationEffects!.instances[0]!;
   const snapshot = input.annotationSnapshots[0]!;
   const document = readReviewAnnotationEffectDocument(snapshot.source)!;
@@ -837,4 +861,66 @@ it('preserves legacy bundled phase tempo in Native and refuses custom templates'
     (annotation as { phaseTempo?: { enter: number } }).phaseTempo = { enter: 2 };
   }
   expect(planReviewProjectConversion(customInput).status).toBe('blocked');
+});
+
+it('interleaves two editable titles and an immutable package in authored order after reopen', async () => {
+  const input = await annotationsFixture();
+  const lane = input.document.advancedContent.annotationEffects!;
+  lane.instances = [{ ...lane.instances[1]!, order: 1 }];
+  const bottom = createReviewAnnotationTextClip('bottom', 'Bottom', 1, 5, 0);
+  const top = createReviewAnnotationTextClip('top', 'Top', 1, 5, 2);
+  top.attachment = 'content';
+  top.entrance.preset = 'fade';
+  lane.textClips = [bottom, top];
+  const before = structuredClone(input);
+  const plan = planReviewProjectConversion(input);
+  if (plan.status !== 'prepared') throw new Error(JSON.stringify(plan));
+  const project = hydrateVideoProject(JSON.parse(JSON.stringify(plan.project)));
+  const tracks = new Map(project.tracks.map((track) => [track.id, track.order]));
+  const clips = project.clips
+    .filter((clip) => clip.type === 'TEXT' || clip.type === 'EFFECT')
+    .sort((a, b) => tracks.get(b.trackId)! - tracks.get(a.trackId)!);
+  expect(clips).toMatchObject([
+    { type: 'TEXT', text: 'Bottom', attachment: { kind: 'viewport' } },
+    { type: 'EFFECT' },
+    {
+      type: 'TEXT',
+      text: 'Top',
+      attachment: { kind: 'source' },
+      title: { entrance: { preset: 'fade' } },
+    },
+  ]);
+  const frame = resolveVideoCompositionFrame(project, 2);
+  const stack = frame.visualLayers.filter((layer) =>
+    clips.some((clip) => clip.id === layer.clipId)
+  );
+  expect(stack.map((layer) => layer.clipId)).toEqual(clips.map((clip) => clip.id));
+  expect(stack[0]).toMatchObject({
+    kind: 'text',
+    clip: { titleSample: { time: 1, document: { text: 'Bottom', attachment: 'viewport' } } },
+  });
+  expect(stack[2]).toMatchObject({
+    kind: 'text',
+    clip: { titleSample: { time: 1, document: { text: 'Top', attachment: 'content' } } },
+    sourceAttachment: { owner: { kind: 'video' } },
+  });
+  expect(
+    resolveVideoCompositionFrame(project, 5).visualLayers.some(
+      (layer) => layer.kind === 'text' && layer.clip.titleSample
+    )
+  ).toBe(false);
+  for (const format of ['srt', 'vtt'] as const) {
+    const exported = exportVideoProjectSubtitles(project, { format });
+    if (!exported.ok) throw new Error(exported.reason);
+    expect(exported.text).toContain('Text');
+    expect(exported.text).not.toMatch(/Bottom|Top/);
+  }
+  expect(project.effectSnapshots).toHaveLength(1);
+  expect(isExportReadyVideoProject(project)).toBe(true);
+  expect(parseHydratableVideoProject({ ...project, version: 60 })).toBeNull();
+  const corrupted = structuredClone(project);
+  const title = corrupted.clips.find((clip) => clip.type === 'TEXT')!;
+  title.title!.loop.period = -1;
+  expect(parseHydratableVideoProject(corrupted)).toBeNull();
+  expect(input).toEqual(before);
 });

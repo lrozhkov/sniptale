@@ -173,7 +173,7 @@ export interface WorkspaceSidebarProps {
   onUpdateShapeStyle: (clipId: string, patch: Record<string, string | number>) => void;
   onUpdateSubtitleTrackStyle?: (trackId: string, patch: Record<string, string | number>) => void;
   onUpdateTextContent: (clipId: string, text: string) => void;
-  onUpdateTextStyle: (clipId: string, patch: Record<string, string | number>) => void;
+  onUpdateTextStyle: VideoEditorProjectActions['updateTextClipStyle'];
   onUpdateTransitionDuration?: (transitionId: string, duration: number) => void;
   onUpdateTransitionEasing?: (transitionId: string, easing: VideoTransitionEasing) => void;
   onUpdateTransitionTemplate?: (

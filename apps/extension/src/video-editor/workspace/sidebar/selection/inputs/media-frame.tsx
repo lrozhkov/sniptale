@@ -1,3 +1,5 @@
+import { SourceCursor } from './source-cursor';
+import { SourceStyles } from './source-styles';
 import { SourceImageFilterFields } from '../../../../../ui/source-image-filter-fields';
 import { RotateCcw } from 'lucide-react';
 import { getFittedMediaWindowFrame } from '../../../../../features/video/composition/draw/fitted-media';
@@ -190,6 +192,12 @@ export function MediaFrameControls(props: MediaFrameControlsProps) {
           />
         </InspectorDetails>
       ) : null}
+      {props.clip.type === VideoProjectClipType.VIDEO && (
+        <SourceStyles key={props.clip.id} {...props} clip={props.clip} />
+      )}
+      {props.clip.type === VideoProjectClipType.VIDEO && (
+        <SourceCursor key={'cursor:' + props.clip.id} {...props} clip={props.clip} />
+      )}
       <MediaApplyVisualsButton
         clip={props.clip}
         disabled={props.locked}

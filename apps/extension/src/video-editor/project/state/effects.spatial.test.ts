@@ -273,3 +273,177 @@ it('authors independent 3D motion through the existing Undo and hydration owners
   if (undo?.status !== 'applied') throw new Error('Expected spatial motion undo');
   expect(undo.project.motionRegions).toEqual(before.motionRegions);
 });
+
+it('preserves the animated pose across a Native cut and edits the trailing key independently', () => {
+  const { store, region, clip } = setup();
+  store.getState().updateMotionRegion(region.id, { focusEdit: { kind: '3d', enabled: true } });
+  store.getState().updateMotionRegion(region.id, {
+    spatialEdit: { kind: 'perspective', enabled: true, rotateY: 15 },
+  });
+  store
+    .getState()
+    .updateMotionRegion(region.id, { keyEdit: { kind: 'add', time: 3, id: 'middle' } });
+  store.getState().updateMotionRegion(region.id, {
+    keyEdit: { kind: 'value', id: 'middle', edit: { kind: 'perspective', rotateY: -30 } },
+  });
+  store.getState().updateMotionRegion(region.id, {
+    keyEdit: { kind: 'transition', id: 'middle', transition: 'hold' },
+  });
+  const project = store.getState().project!;
+  expect(project.motionRegions![0]?.keys?.[1]).toMatchObject({
+    at: 0.5,
+    transition: 'hold',
+    perspective: { rotateY: -30 },
+  });
+  expect(isHydratableVideoProject(project)).toBe(true);
+  store.getState().splitClipAt(clip.id, 2.5);
+  const split = store.getState().project!;
+  const pose = (input: typeof split, currentTime: number) =>
+    resolveVideoCompositionCamera({ project: input, currentTime, actions: [], cursorSample: null })
+      .spatial;
+  for (const time of [2.499, 2.5, 2.501, 3.5]) {
+    expect(pose(split, time)).toBeDefined();
+    expect(pose(split, time)).toEqual(pose(project, time));
+  }
+  const child = split.motionRegions!.find((part) => part.effect === '3d' && part.id !== region.id)!;
+  store.getState().updateMotionRegion(child.id, {
+    keyEdit: { kind: 'value', id: 'middle', edit: { kind: 'perspective', rotateX: 24 } },
+  });
+  const edited = store.getState().project!;
+  expect(edited.motionRegions![0]?.keys).toEqual(project.motionRegions![0]?.keys);
+  expect(edited.motionRegions!.find((part) => part.id === child.id)?.keys?.[1]).toMatchObject({
+    perspective: { rotateX: 24, rotateY: -30 },
+  });
+  const undone = undoVideoEditorProjectHistory(store.getState().projectHistory, edited);
+  if (undone?.status !== 'applied') throw new Error('Expected key undo');
+  expect(undone.project.motionRegions).toEqual(split.motionRegions);
+  const redone = redoVideoEditorProjectHistory(undone.history, undone.project);
+  if (redone?.status !== 'applied') throw new Error('Expected key redo');
+  expect(redone.project.motionRegions).toEqual(edited.motionRegions);
+  store.getState().updateMotionRegion(child.id, { keyEdit: { kind: 'delete', id: 'middle' } });
+  expect(
+    store.getState().project!.motionRegions!.find((part) => part.id === child.id)?.keys
+  ).toBeUndefined();
+});
+
+it('authors zoom position, scale and outgoing blur on one key with undo and refusal', () => {
+  const { store, region } = setup();
+  const current = () => store.getState().project!.motionRegions![0]!;
+  store.getState().updateMotionRegion(region.id, { keyEdit: { kind: 'add', id: 'mid', time: 3 } });
+  const added = current();
+  expect(added.keys?.[1]).toMatchObject({
+    family: 'zoom',
+    id: 'mid',
+    at: 0.5,
+    transform: { scale: region.scale },
+  });
+  store.getState().updateMotionRegion(region.id, {
+    keyEdit: { kind: 'zoom', id: 'mid', transform: { scale: 2.5, centerX: 0.6 } },
+  });
+  store.getState().updateMotionRegion(region.id, {
+    keyEdit: { kind: 'zoom', id: 'mid', transform: { centerY: 0.25 } },
+  });
+  const pose = current();
+  expect(pose.scale).toBe(region.scale);
+  expect(pose.keys?.[1]).toMatchObject({ transform: { scale: 2.5, centerX: 0.6, centerY: 0.25 } });
+  expect(pose.keys?.[0]).toEqual(added.keys?.[0]);
+  store.getState().updateMotionRegion(region.id, {
+    keyEdit: { kind: 'zoom', id: 'mid', transform: { centerY: -1 } },
+  });
+  expect(current()).toEqual(pose);
+  store.getState().updateMotionRegion(region.id, {
+    keyEdit: { kind: 'blur', id: 'mid', patch: { enabled: true, strength: 0.75 } },
+  });
+  expect(current().keys?.[1]).toMatchObject({ motionBlur: { enabled: true, strength: 0.75 } });
+  expect(isHydratableVideoProject(store.getState().project)).toBe(true);
+  const undo = undoVideoEditorProjectHistory(
+    store.getState().projectHistory,
+    store.getState().project!
+  );
+  if (undo?.status !== 'applied') throw Error('Missing zoom key undo');
+  expect(undo.project.motionRegions?.[0]).toEqual(pose);
+});
+
+it.each(['spotlight', 'lens', 'border'] as const)(
+  'edits only the selected %s appearance and keeps reveal on the interval',
+  (family) => {
+    const { store, region } = setup();
+    const kind = family === 'border' ? 'border' : 'spotlight';
+    const current = () => store.getState().project!.motionRegions![0]!;
+    const update = store.getState().updateMotionRegion;
+    update(region.id, {
+      focusEdit:
+        family === 'border'
+          ? { kind: 'border', enabled: true }
+          : {
+              kind: 'spotlight',
+              enabled: true,
+              settings: { effect: family === 'lens' ? 'magnify' : 'dim' },
+            },
+    });
+    update(region.id, { keyEdit: { kind: 'add', id: 'mid', time: 3 } });
+    const initial = current();
+    expect(initial.keys?.[1]).toMatchObject({ family, id: 'mid' });
+    const edit =
+      family === 'border'
+        ? ({ kind: 'border', settings: { width: 12 } } as const)
+        : family === 'lens'
+          ? ({ kind: 'spotlight', settings: { magnification: 3 } } as const)
+          : ({ kind: 'spotlight', settings: { effect: 'blur' } } as const);
+    update(region.id, { keyEdit: { kind: 'appearance', id: 'mid', edit } });
+    const changed = current();
+    expect(changed.keys?.[1]).toMatchObject({ [kind]: edit.settings });
+    expect(changed[kind]).toEqual(initial[kind]);
+    expect(changed.keys?.[0]).toEqual(initial.keys?.[0]);
+    expect(changed.keys?.[2]).toEqual(initial.keys?.[2]);
+    const undo = undoVideoEditorProjectHistory(
+      store.getState().projectHistory,
+      store.getState().project!
+    );
+    if (undo?.status !== 'applied') throw Error('Missing appearance undo');
+    expect(undo.project.motionRegions?.[0]).toEqual(initial);
+    update(region.id, { keyEdit: { kind: 'appearance', id: 'stale', edit } });
+    update(region.id, {
+      keyEdit: {
+        kind: 'appearance',
+        id: 'mid',
+        edit: { kind: 'spotlight', settings: { effect: family === 'lens' ? 'dim' : 'magnify' } },
+      },
+    });
+    update(region.id, { focusEdit: edit });
+    expect(current()).toEqual(changed);
+    update(region.id, {
+      focusEdit:
+        kind === 'border'
+          ? { kind, settings: { reveal: 'draw-ccw' } }
+          : { kind, settings: { reveal: 'contract' } },
+    });
+    expect(current()[kind]?.reveal).toBe(kind === 'border' ? 'draw-ccw' : 'contract');
+    expect(current().keys).toEqual(changed.keys);
+    expect(isHydratableVideoProject(store.getState().project)).toBe(true);
+  }
+);
+
+import { resolveVideoCompositionFrame } from '../../../features/video/composition/timeline/frame';
+
+it('lets a suppressed zoom move to a free interval then restores the conflict on undo', () => {
+  const { store, region, clip } = setup();
+  const project = store.getState().project!;
+  const original = bindMotionRegionToClip({ ...region, duration: 2, startTime: 1 }, clip);
+  const copy = bindMotionRegionToClip(
+    { ...original, id: 'copy', startTime: 1.5, scale: 3, overlapPolicy: 'suppress' },
+    clip
+  );
+  store.getState().setProject({ ...project, version: 61, motionRegions: [copy, original] });
+  const current = () => store.getState().project!;
+  expect(resolveVideoCompositionFrame(current(), 3.2).camera.scale).toBe(1);
+  store.getState().updateMotionRegion(copy.id, { startTime: 4 });
+  expect(current().motionRegions!.find((part) => part.id === copy.id)).toMatchObject({
+    startTime: 4,
+    overlapPolicy: 'suppress',
+  });
+  expect(resolveVideoCompositionFrame(current(), 5).camera.scale).toBeCloseTo(3);
+  const undo = undoVideoEditorProjectHistory(store.getState().projectHistory, current());
+  if (undo?.status !== 'applied') throw Error('Missing move undo');
+  expect(resolveVideoCompositionFrame(undo.project, 3.2).camera.scale).toBe(1);
+});

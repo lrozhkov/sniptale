@@ -34,6 +34,7 @@ function createToolbarLeadingControlsProps({
   historyVisible,
   hasHistory,
   canAddMotionRegion,
+  canAddSpatialRegion,
   canDuplicateSelection,
   canDeleteSelectedClip,
   canEditSelectedClip,
@@ -50,6 +51,7 @@ function createToolbarLeadingControlsProps({
   | 'historyVisible'
   | 'hasHistory'
   | 'canAddMotionRegion'
+  | 'canAddSpatialRegion'
   | 'canDuplicateSelection'
   | 'canDeleteSelectedClip'
   | 'canEditSelectedClip'
@@ -66,6 +68,7 @@ function createToolbarLeadingControlsProps({
     historyVisible: historyVisible ?? false,
     hasHistory: hasHistory ?? false,
     canAddMotionRegion,
+    canAddSpatialRegion: canAddSpatialRegion ?? true,
     canDuplicateSelection,
     canDeleteSelectedClip,
     canEditSelectedClip,

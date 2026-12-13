@@ -20,7 +20,7 @@ import {
 import type { QuickEditZoomRegion } from '../../features/video/review/advanced/types';
 import type { QuickEditZoomRegionPatch } from '../../features/video/review/advanced/zoom';
 import { formatNumber, translate, useAppLocale, type AppLocale } from '../../platform/i18n';
-import { SegmentedRow } from '../../ui/compact-inspector-controls';
+import { FocusKeyCurve } from '../../ui/focus-appearance/spatial';
 import { ReviewButton, reviewTextButtonClassName } from './controls';
 import { focusKeyBoundaryKind, resolveFocusKeyLabel } from './keyframe-markers';
 
@@ -31,21 +31,9 @@ export function ReviewFocusKeyTransitionControl(props: {
   selectedKey: QuickEditFocusKey;
   onChange(transition: QuickEditFocusKeyEasing): void;
 }) {
-  const label = translate('gallery.videoReview.focusCurveType');
   return (
     <div data-ui="gallery.videoReview.focusKeyTransition">
-      <SegmentedRow<QuickEditFocusKeyEasing>
-        columns={3}
-        ariaLabel={label}
-        label={label}
-        value={props.selectedKey.transition ?? 'ease-in-out'}
-        options={[
-          { value: 'linear', label: translate('gallery.videoReview.focusCurveLinear') },
-          { value: 'ease-in-out', label: translate('gallery.videoReview.transitionSmooth') },
-          { value: 'hold', label: translate('gallery.videoReview.focusKeyHold') },
-        ]}
-        onChange={props.onChange}
-      />
+      <FocusKeyCurve value={props.selectedKey.transition} onChange={props.onChange} />
     </div>
   );
 }

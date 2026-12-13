@@ -63,7 +63,21 @@ export function mapBackupHeaders(
   }
   if (descriptor.rootKind === 'video-project') {
     const project = record(record(root['entry'])?.['project']);
-    if (Array.isArray(project?.['clips'])) for (const clip of project['clips']) headerSlot(clip);
+    if (Array.isArray(project?.['clips']))
+      for (const clip of project['clips']) {
+        headerSlot(clip);
+        const video = record(clip);
+        if (video?.['type'] !== 'VIDEO') continue;
+        const mapStyles = (owner: typeof video | undefined) => {
+          if (Array.isArray(owner?.['sourceStyles']))
+            for (const style of owner['sourceStyles']) {
+              if (record(style)?.['windowHeader'] !== null) headerSlot(style);
+            }
+        };
+        mapStyles(video);
+        if (Array.isArray(video['disabledFreezes']))
+          for (const hold of video['disabledFreezes']) mapStyles(record(hold));
+      }
     for (const key of ['projectAssets', 'projectExports']) {
       const items = root[key];
       if (Array.isArray(items)) for (const item of items) review(record(item)?.['videoReview']);

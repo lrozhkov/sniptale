@@ -1,3 +1,5 @@
+import { createQuickEditSourceStyle } from './advanced/source-style';
+import { anchorReviewVisualSource } from './visual-anchor';
 import { expect, it } from 'vitest';
 import {
   createQuickEditWatermark,
@@ -247,4 +249,37 @@ it('maps text watermark settings without acquiring image materials', () => {
   expect(result.project.watermark).toEqual(input.document.advancedContent.watermark);
   expect(result.project.assets).toEqual(input.seed.assets);
   expect(input).toEqual(before);
+});
+
+it('requires local style images and remaps their identities independently of the base', () => {
+  const input = imagesFixture();
+  const ref = 'project-asset:style-image';
+  input.document.advancedContent.sourceStyles = [
+    createQuickEditSourceStyle({
+      id: 'image',
+      placement: { start: 0, end: 2, visualAnchor: anchorReviewVisualSource({ start: 0, end: 2 }) },
+      appearance: {
+        background: {
+          enabled: true,
+          type: 'image',
+          assetId: ref,
+          imageFit: 'cover',
+          layout: { padding: 8, cornerRadius: 4 },
+        },
+      },
+    })!,
+  ];
+  expect(planReviewProjectConversion(input)).toMatchObject({
+    status: 'blocked',
+    issues: [{ kind: 'scene-resources' }],
+  });
+  input.imageAssets.push(image(ref, 'style-material'));
+  const converted = planReviewProjectConversion(input);
+  if (converted.status !== 'prepared') throw new Error(JSON.stringify(converted));
+  const reopened = hydrateVideoProject(JSON.parse(JSON.stringify(converted.project)));
+  expect(isExportReadyVideoProject(reopened)).toBe(true);
+  expect(
+    reopened.clips.find((clip) => clip.type === 'VIDEO')!.sourceStyles![0]!.background?.fill
+  ).toMatchObject({ kind: 'image', assetId: 'style-material' });
+  expect(reopened.sceneBackground).toMatchObject({ kind: 'image', assetId: 'native-background' });
 });

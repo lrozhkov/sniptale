@@ -574,3 +574,43 @@ it('uses distinct icons for simultaneous inspector categories', () => {
   expect(icons.length).toBeGreaterThan(1);
   expect(new Set(icons).size).toBe(icons.length);
 });
+
+it('selects and edits a specific spatial key without replacing the base pose', () => {
+  const perspective = { enabled: true, rotateX: 5, rotateY: 15, rotateZ: 0, strength: 0.6 };
+  const props = createMotionPanelProps({
+    effect: '3d',
+    startTime: 0,
+    duration: 4,
+    perspective,
+    keys: [
+      { family: '3d', at: 0, id: 'a', perspective },
+      { family: '3d', at: 0.5, id: 'b', perspective: { ...perspective, rotateY: 35 } },
+      { family: '3d', at: 1, id: 'c', perspective },
+    ],
+  });
+  const update = vi.fn();
+  props.onUpdateMotionRegion = update;
+  act(() => root!.render(<InspectMotionPanel {...props} />));
+  const controls = container!.querySelector('[data-ui="video-editor.motion.keys"]')!;
+  const next = controls.querySelector<HTMLButtonElement>(
+    '[aria-label="gallery.videoReview.focusKeyNext"]'
+  )!;
+  act(() => next.click());
+  expect(update).not.toHaveBeenCalled();
+  const remove = controls.querySelector<HTMLButtonElement>(
+    '[aria-label="gallery.videoReview.focusDeleteKey"]'
+  )!;
+  expect(remove).toBeTruthy();
+  const curve = Array.from(controls.querySelectorAll('button')).find((button) =>
+    button.textContent?.includes('gallery.videoReview.focusKeyHold')
+  );
+  expect(curve).toBeTruthy();
+  act(() => curve!.click());
+  expect(update).toHaveBeenLastCalledWith(props.selectedMotionRegion!.id, {
+    keyEdit: { kind: 'transition', id: 'b', transition: 'hold' },
+  });
+  act(() => remove.click());
+  expect(update).toHaveBeenLastCalledWith(props.selectedMotionRegion!.id, {
+    keyEdit: { kind: 'delete', id: 'b' },
+  });
+});

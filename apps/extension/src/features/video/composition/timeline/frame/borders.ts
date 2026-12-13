@@ -1,5 +1,10 @@
 import { isVideoProjectUtilityLaneVisible } from '../../../project/utility-lanes';
-import { getMotionAnimationTime, motionTransitionSettings } from '../../../project/motion/timing';
+import { sampleBorderFocusKeys } from '../../../project/motion/focus-keyframes';
+import {
+  motionKeyPhase,
+  getMotionAnimationTime,
+  motionTransitionSettings,
+} from '../../../project/motion/timing';
 import type { VideoProject } from '../../../project/types';
 import type { VideoCompositionBorderState } from '../../types';
 
@@ -23,9 +28,10 @@ export function resolveVideoCompositionBorders(project: VideoProject, time: numb
   for (const region of regions) {
     const binding = region.sourceBinding;
     if (binding && !videoIds.has(binding.clipId)) continue;
+    const clock = region.keys && motionKeyPhase(project, region, time);
     const state: VideoCompositionBorderState = {
       id: region.id,
-      border: region.border!,
+      border: clock ? sampleBorderFocusKeys(region, clock.phase, clock.duration) : region.border!,
       ...(binding?.coordinateSpace ? { coordinateSpace: binding.coordinateSpace } : {}),
       clock: {
         time: getMotionAnimationTime(region, time - region.startTime, project),

@@ -23,7 +23,7 @@ import type { ReviewOperation } from '../../features/video/review/types';
 import { translate } from '../../platform/i18n';
 import { TextField } from '../../ui/compact-inspector-controls';
 import { InspectorDisclosureView } from '../../ui/compact-inspector-controls/disclosure';
-import { reviewTextPreferredFont } from '../../workflows/video-review/annotation-text-fonts';
+import { reviewTextPreferredFont } from '../../features/video/composition/draw/annotation-text-fonts';
 import { ReviewButton, reviewDeleteButtonClassName, reviewTextButtonClassName } from './controls';
 import { useReviewTextTemplateCatalog } from './use-annotation-text-template-catalog';
 import type {
@@ -32,7 +32,7 @@ import type {
   ReviewContentHistoryTransition,
 } from './use-advanced-content';
 import { ReviewPresetField } from './preset-drawer';
-import './annotation-text-fonts.css';
+import '../../features/video/composition/draw/annotation-text-fonts.css';
 
 type Editor = { id: string; name: string } & (
   | { type: 'create'; afterDeletion: string | null }

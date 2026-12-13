@@ -1,3 +1,4 @@
+import { cameraForSource } from '../../../../features/video/composition/motion/layer-camera';
 import { resolvePreviewStageViewportMetrics } from '../../../../features/video/composition/canvas/viewport';
 export { resolvePreviewStageViewportMetrics };
 import { resolveEffectSourceProjection as resolvePreviewEffectSourceProjection } from '../../../../features/video/composition/motion/source-window';
@@ -61,14 +62,17 @@ export function mapClientPointToCompositionPoint(params: {
     y: (viewportY / viewport.height) * params.project.height,
   };
 
+  const camera = params.clip
+    ? previewClipCamera(params.clip, params.camera, params.project)
+    : params.camera;
   const point = params.lockToViewport
     ? viewportPoint
-    : mapViewportPointToComposition(viewportPoint, params.camera);
+    : mapViewportPointToComposition(viewportPoint, camera);
   return point && params.clip
     ? mapPreviewEffectPoint(
         params.project,
         params.clip,
-        params.camera,
+        camera,
         params.currentTime ?? 0,
         point,
         true
@@ -201,14 +205,41 @@ export function getPreviewStageInteractionScale(
   };
 }
 
+type PreviewCameraClip = Pick<VideoProjectClip, 'type' | 'trackId'> & {
+  id?: string;
+  attachment?: VideoProjectEffectClip['attachment'];
+};
+type PreviewCameraProject = Pick<VideoProject, 'tracks'> & Partial<Pick<VideoProject, 'clips'>>;
+
+export function previewClipCamera(
+  clip: PreviewCameraClip,
+  camera: PreviewStageCanvasProps['camera'],
+  project: PreviewCameraProject
+) {
+  if (!camera.sourceCameras) return camera;
+  const binding = clip.attachment;
+  if (clip.type === 'EFFECT' && binding?.kind === 'source')
+    return (
+      camera.sourceCameras.find((pose) =>
+        project.clips?.some(
+          (source) =>
+            source.type === 'VIDEO' &&
+            source.id === pose.sourceClipId &&
+            source.assetId === binding.assetId &&
+            (source.sourceInstanceId ?? source.id) === binding.sourceInstanceId
+        )
+      ) ?? camera
+    );
+  return clip.id ? cameraForSource(camera, clip.id) : camera;
+}
+
 /** Explicit Effect attachments use their source owner's camera partition. */
 export function shouldLockPreviewClipToViewport(
-  clip: Pick<VideoProjectClip, 'type' | 'trackId'> & {
-    attachment?: VideoProjectEffectClip['attachment'];
-  },
+  clip: PreviewCameraClip,
   camera: PreviewStageCanvasProps['camera'],
-  project: Pick<VideoProject, 'tracks'> & Partial<Pick<VideoProject, 'clips'>>
+  project: PreviewCameraProject
 ) {
+  camera = previewClipCamera(clip, camera, project);
   if (clip.type === 'EFFECT' && clip.attachment) {
     if (clip.attachment.kind === 'viewport') return true;
     const binding = clip.attachment;
@@ -223,6 +254,7 @@ export function shouldLockPreviewClipToViewport(
       )
     );
   }
+  if (camera.sourceClipId && clip.id && camera.sourceClipId !== clip.id) return true;
   return shouldLockVideoClipToViewport(clip, camera, project);
 }
 

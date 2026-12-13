@@ -428,7 +428,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
       await (
         await openNumericControl(inspector, label('gallery.videoReview.audioClipVolume'))
       ).fill('65');
-      await level.press('Tab');
+      await level.press('Enter');
       await expect.poll(async () => (await take())?.volume).toBe(0.65);
       await page.locator('[data-ui="video-editor.timeline.toolbar.undo"]').click();
       await expect.poll(async () => (await take())?.volume).toBe(0.8);
@@ -502,7 +502,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
       await (
         await openNumericControl(inspector, label('videoEditor.sidebar.originalAudioLevel'))
       ).fill('50');
-      await originalLevel.press('Tab');
+      await originalLevel.press('Enter');
       await expect
         .poll(
           async () =>
@@ -889,7 +889,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
       await (
         await openNumericControl(inspector, label('gallery.videoReview.audioClipVolume'))
       ).fill('55');
-      await level.press('Tab');
+      await level.press('Enter');
       await expect.poll(async () => (await take())?.volume).toBe(0.55);
       const savedWithoutSources = await readNativeVideoProject(page);
       await page.reload();

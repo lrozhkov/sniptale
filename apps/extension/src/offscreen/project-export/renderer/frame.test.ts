@@ -806,3 +806,56 @@ it('releases locked-overlay sharp resources when source sampling fails before pa
   expect(releasePass).toHaveBeenCalledOnce();
   expect(context.restore).toHaveBeenCalledOnce();
 });
+
+it('exports independent zoom and perspective in visual order', async () => {
+  const { drawProjectFrame } = await import('./frame');
+  const path = '../../../features/video/composition/motion/layer-camera';
+  const actual =
+    await vi.importActual<typeof import('../../../features/video/composition/motion/layer-camera')>(
+      path
+    );
+  const { segmentVisualLayersByViewportLock } =
+    await import('../../../features/video/composition/motion/layer-camera');
+  vi.mocked(segmentVisualLayersByViewportLock).mockImplementationOnce(
+    actual.segmentVisualLayersByViewportLock
+  );
+  const { frame, project, settings } = createRenderedFrame();
+  const flat = { ...frame.camera, sourceClipId: 'one', scale: 2 };
+  const tilt = {
+    ...flat,
+    sourceClipId: 'two',
+    scale: 3,
+    spatial: {
+      rotation: [0, 0, 0, 1],
+      perspective: 0.5,
+      windowMotion: 1,
+      lockBackground: true,
+      focus: [],
+      reference: { x: 0, y: 0, width: 100, height: 50 },
+    },
+  };
+  const combined = {
+    ...frame,
+    cursor: null,
+    actions: [],
+    camera: { ...flat, sourceCameras: [flat, tilt] },
+    visualLayers: [
+      { clipId: 'one', kind: 'video' },
+      { clipId: 'two', kind: 'video' },
+    ],
+  };
+  resolveVideoCompositionRenderPassesMock.mockReturnValue({
+    overlayFrame: combined,
+    visualPasses: [{ time: 1, alpha: 1, frame: combined }],
+  });
+  const context = createContext();
+  spatialDrawMock.mockClear();
+  await drawProjectFrame(context, project, settings, 1, {}, new Map(), {
+    spatialRenderer: () => ({}) as never,
+  });
+  expect(context.scale).toHaveBeenCalledWith(2, 2);
+  expect(spatialDrawMock).toHaveBeenCalledOnce();
+  expect(spatialDrawMock).toHaveBeenCalledWith(
+    expect.objectContaining({ camera: tilt, layers: [combined.visualLayers[1]] })
+  );
+});

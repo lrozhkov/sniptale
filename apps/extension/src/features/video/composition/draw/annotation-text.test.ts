@@ -1,16 +1,16 @@
 import {
   applyReviewTextTemplate,
   reviewBuiltinTextTemplates,
-} from '../../features/video/review/annotation-effects/text-templates';
+} from '../../review/annotation-effects/text-templates';
 import { expect, it, vi } from 'vitest';
 import {
   layoutReviewAnnotationText,
   prepareReviewAnnotationTextLayout,
   reviewAnnotationTextSelectionBounds,
 } from './annotation-text-layout';
-import { legacyReviewTextAppearance } from '../../features/video/review/annotation-effects/text-appearance';
-import { createReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/text-animation';
-import { drawReviewAnnotationText, reviewAnnotationLayers } from './draw-annotation-text';
+import { legacyReviewTextAppearance } from '../../review/annotation-effects/text-appearance';
+import { createReviewAnnotationTextClip } from '../../review/annotation-effects/text-animation';
+import { drawReviewAnnotationText, reviewAnnotationLayers } from './annotation-text';
 
 it('keeps combined accents and joined emoji intact and measures against the full line', () => {
   const measure = (text: string) => Array.from(text).length * 10;

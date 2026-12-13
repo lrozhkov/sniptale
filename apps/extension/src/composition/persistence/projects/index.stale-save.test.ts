@@ -608,7 +608,9 @@ it.each([
   }
 );
 
-async function convertedGalleryImageFixture(backgroundMode: 'active' | 'remembered' = 'active') {
+async function convertedGalleryImageFixture(
+  backgroundMode: 'active' | 'remembered' | 'local' = 'active'
+) {
   const fixture = createReviewWorkspaceStoreFixture(() => false);
   fixture.rows.set('project_export_inputs', new Map());
   projectsDbMocks.initDBMock.mockResolvedValue({
@@ -671,6 +673,22 @@ async function convertedGalleryImageFixture(backgroundMode: 'active' | 'remember
       },
     };
   });
+  const { createQuickEditSourceStyle } =
+    await import('../../../features/video/review/advanced/source-style');
+  const { anchorReviewVisualSource } = await import('../../../features/video/review/visual-anchor');
+  const local = createQuickEditSourceStyle({
+    id: 'local-background',
+    placement: { start: 0, end: 2, visualAnchor: anchorReviewVisualSource({ start: 0, end: 2 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'image',
+        assetId: 'project-asset:gallery-background',
+        imageFit: 'cover',
+        layout: { padding: 8, cornerRadius: 4 },
+      },
+    },
+  })!;
   const captured = await saveVideoWorkspaceAdvanced({
     aggregateId: id,
     expectedRevision: opened.workspace.revision,
@@ -712,20 +730,26 @@ async function convertedGalleryImageFixture(backgroundMode: 'active' | 'remember
         ],
         overrides: [],
       },
+      ...(backgroundMode === 'local' ? { sourceStyles: [local] } : {}),
       background:
-        backgroundMode === 'active'
-          ? {
-              enabled: true,
-              type: 'image',
-              assetId: 'project-asset:gallery-background',
-              imageFit: 'cover',
-              zoomBehavior: 'window',
-              layout: { padding: 20, cornerRadius: 10 },
-            }
-          : {
-              enabled: false,
-              rememberedImage: { assetId: 'project-asset:gallery-background', imageFit: 'contain' },
-            },
+        backgroundMode === 'local'
+          ? { enabled: false }
+          : backgroundMode === 'active'
+            ? {
+                enabled: true,
+                type: 'image',
+                assetId: 'project-asset:gallery-background',
+                imageFit: 'cover',
+                zoomBehavior: 'window',
+                layout: { padding: 20, cornerRadius: 10 },
+              }
+            : {
+                enabled: false,
+                rememberedImage: {
+                  assetId: 'project-asset:gallery-background',
+                  imageFit: 'contain',
+                },
+              },
       watermark: {
         ...createQuickEditWatermark('Retained logo'),
         mode: 'none',
@@ -767,7 +791,7 @@ async function convertedGalleryImageFixture(backgroundMode: 'active' | 'remember
   return { ...fixture, id, captured, convert };
 }
 
-it.each(['active', 'remembered'] as const)(
+it.each(['active', 'remembered', 'local'] as const)(
   'keeps transferred %s background and inactive logo bytes after Gallery purge ' +
     'and deletion of one parallel destination',
   async (backgroundMode) => {
@@ -819,11 +843,18 @@ it.each(['active', 'remembered'] as const)(
         'Cmd',
         'K',
       ]);
-      expect(saved.project.sceneBackground).toMatchObject(
-        backgroundMode === 'active'
-          ? { kind: 'image', assetId: 'native-background' }
-          : { kind: 'solid', remembered: { image: { assetId: 'native-background' } } }
-      );
+      if (backgroundMode === 'local') {
+        expect(saved.project.sceneBackground).not.toHaveProperty('assetId');
+        expect(
+          saved.project.clips.find((clip) => clip.type === 'VIDEO')?.sourceStyles?.[0]?.background
+            ?.fill
+        ).toMatchObject({ kind: 'image', assetId: 'native-background' });
+      } else
+        expect(saved.project.sceneBackground).toMatchObject(
+          backgroundMode === 'active'
+            ? { kind: 'image', assetId: 'native-background' }
+            : { kind: 'solid', remembered: { image: { assetId: 'native-background' } } }
+        );
       expect(saved.project.watermark).toMatchObject({
         mode: 'none',
         image: { assetId: 'project-asset:native-logo' },

@@ -14,7 +14,7 @@ import { createQuickEditZoomRegion } from '../../features/video/review/advanced/
 import type { ReviewSpatialRenderer } from '../../features/video/composition/canvas/spatial-renderer';
 import type { ReviewAnnotationEffect } from '../../features/video/review/annotation-effects/types';
 import { createReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/text-animation';
-import * as annotationText from './draw-annotation-text';
+import * as annotationText from '../../features/video/composition/draw/annotation-text';
 import * as cursorPaint from '../../features/video/project/cursor-motion/paint';
 vi.mock('../../features/video/composition/draw/spotlight', () => ({
   drawSceneSpotlights: vi.fn(),

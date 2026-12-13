@@ -189,7 +189,22 @@ describe('useVideoEditorBootstrap', () => {
     expect(setError.mock.calls[0]?.[0]).toMatch(/Sniptale/);
     expect(setReady).toHaveBeenCalledWith(true);
   });
-  it.each(['timing', 'joins', 'overlays', 'resources', 'settings'] as const)(
+  it.each([
+    'changed',
+    'invalid',
+    'video',
+    'audio',
+    'image',
+    'camera',
+    'motion',
+    'annotations',
+    'interactions',
+    'timing',
+    'joins',
+    'overlays',
+    'resources',
+    'settings',
+  ] as const)(
     'reports a %s transfer refusal without a false storage diagnosis or technical text',
     async (reason) => {
       const applyLoadedProject = vi.fn<ApplyLoadedProject>();
@@ -217,6 +232,15 @@ describe('useVideoEditorBootstrap', () => {
         expect(message).not.toContain(t('common.errors.storageDetail'));
       }
       const key = {
+        changed: 'videoEditor.app.transferSourceChanged',
+        invalid: 'videoEditor.app.transferInvalid',
+        video: 'videoEditor.app.transferVideoMissing',
+        audio: 'videoEditor.app.transferAudioMissing',
+        image: 'videoEditor.app.transferImageMissing',
+        camera: 'videoEditor.app.transferCameraMissing',
+        motion: 'videoEditor.app.transferMotionUnsupported',
+        annotations: 'videoEditor.app.transferAnnotationsUnsupported',
+        interactions: 'videoEditor.app.transferInteractionsUnsupported',
         timing: 'videoEditor.app.transferTimingUnsupported',
         joins: 'videoEditor.app.transferJoinsUnsupported',
         overlays: 'videoEditor.app.transferOverlaysUnsupported',
@@ -258,4 +282,81 @@ describe('useVideoEditorBootstrap', () => {
     'keeps an admitted project editable when an advisory library refresh fails',
     verifyRefreshFailuresKeepProjectReady
   );
+});
+
+function galleryBootstrapProps() {
+  return {
+    applyLoadedProject: vi.fn<ApplyLoadedProject>(),
+    refreshProjectExports: vi.fn(async () => {}),
+    refreshRecordings: vi.fn(async () => {}),
+    refreshProjects: vi.fn(async () => {}),
+    setError: vi.fn(),
+    setReady: vi.fn(),
+  };
+}
+it('shares a pending Gallery copy across remounts and records its ID before applying', async () => {
+  const original = location.href;
+  try {
+    history.replaceState({}, '', '/video-editor.html?review=copy');
+    const project = createEmptyVideoProject('Transferred');
+    const load = createDeferred<{ project: typeof project; recordingId: null }>();
+    loadInitialProjectFromLocationMock.mockReturnValue(load.promise);
+    const first = galleryBootstrapProps();
+    await renderBootstrapHarness(first);
+    act(() => root!.unmount());
+    root = createRoot(container!);
+    const next = galleryBootstrapProps();
+    let appliedAt = '';
+    next.applyLoadedProject.mockImplementation(() => {
+      appliedAt = location.search;
+      throw Error('session failed');
+    });
+    await renderBootstrapHarness(next);
+    load.resolve({ project, recordingId: null });
+    await flushEffects();
+    expect(first.applyLoadedProject).not.toHaveBeenCalled();
+    expect(next.applyLoadedProject).toHaveBeenCalledOnce();
+    expect(next.setError).toHaveBeenCalledOnce();
+    expect(appliedAt).toBe('?project=' + project.id);
+    expect(loadInitialProjectFromLocationMock).toHaveBeenCalledOnce();
+    act(() => root!.unmount());
+    root = createRoot(container!);
+    const retry = galleryBootstrapProps();
+    loadInitialProjectFromLocationMock.mockImplementationOnce(async () => {
+      expect(location.search).toBe('?project=' + project.id);
+      return { project, recordingId: null };
+    });
+    await renderBootstrapHarness(retry);
+    await flushEffects();
+    expect(retry.applyLoadedProject).toHaveBeenCalledWith(project, null, undefined);
+    expect(retry.setError).not.toHaveBeenCalled();
+    expect(loadInitialProjectFromLocationMock).toHaveBeenCalledTimes(2);
+  } finally {
+    history.replaceState({}, '', original);
+  }
+});
+
+it('retries a refused Gallery copy and leaves a different location alone', async () => {
+  const original = location.href;
+  try {
+    history.replaceState({}, '', '/video-editor.html?review=copy');
+    const project = createEmptyVideoProject('Transferred');
+    const load = createDeferred<{ project: typeof project; recordingId: null }>();
+    loadInitialProjectFromLocationMock
+      .mockRejectedValueOnce(new ReviewProjectTransferError('changed'))
+      .mockReturnValueOnce(load.promise);
+    const first = galleryBootstrapProps();
+    await renderBootstrapHarness(first);
+    expect(first.setError).toHaveBeenCalledOnce();
+    const next = galleryBootstrapProps();
+    await renderBootstrapHarness(next);
+    history.replaceState({}, '', '/video-editor.html?project=other');
+    load.resolve({ project, recordingId: null });
+    await flushEffects();
+    expect(loadInitialProjectFromLocationMock).toHaveBeenCalledTimes(2);
+    expect(location.search).toBe('?project=other');
+    expect(next.applyLoadedProject).not.toHaveBeenCalled();
+  } finally {
+    history.replaceState({}, '', original);
+  }
 });

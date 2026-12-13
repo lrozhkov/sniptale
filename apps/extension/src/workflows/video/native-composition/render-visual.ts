@@ -29,6 +29,8 @@ import {
 import {
   mapVisualLayerToViewportSpace,
   shouldLockVisualLayerToViewport,
+  cameraForLayer,
+  hasSpatialCamera,
   segmentVisualLayersByViewportLock,
 } from '../../../features/video/composition/motion/layer-camera';
 import type { resolveVideoCompositionRenderPasses } from '../../../features/video/composition/timeline/render';
@@ -91,14 +93,15 @@ function drawPreparedPreviewVisualPass(params: {
   effectRuntimeFrames: EffectRuntimeRenderedFrameMap | undefined;
   effectRuntimeState: EffectRuntimeDrawState;
 }) {
-  if (params.pass.frame.camera.spatial) {
+  const camera = cameraForLayer(params.pass.frame.camera, params.layers[0]);
+  if (camera.spatial) {
     if (!params.spatialRenderer) throw new Error('Perspective renderer is unavailable.');
     const { viewport, dpr, context } = params.prepared;
     context.save();
     try {
       context.globalAlpha *= params.pass.alpha;
       drawSpatialCompositionGroup({
-        camera: params.pass.frame.camera,
+        camera,
         context,
         renderer: params.spatialRenderer(),
         clipMediaElements: params.clipMediaElements,
@@ -127,7 +130,7 @@ function drawPreparedPreviewVisualPass(params: {
     }
     return;
   }
-  beginPreviewCameraPass(params.prepared, params.pass.frame.camera);
+  beginPreviewCameraPass(params.prepared, camera);
 
   for (const layer of params.layers) {
     if (
@@ -351,7 +354,7 @@ async function drawPreviewUnlockedLayerGroup(params: {
   try {
     if (
       params.passes.length > 1 &&
-      params.passes.some((pass) => pass.frame.camera.spatial) &&
+      params.passes.some((pass) => hasSpatialCamera(pass.frame.camera)) &&
       !passTarget.drawPass
     )
       throw new Error('Motion blur buffer is unavailable.');
@@ -469,13 +472,14 @@ async function drawPreviewGlTrackLayers(
           const cursor = params.frame.sourceCursors?.get(id);
           if (!cursor?.visible) continue;
           const owner = selected.find((layer) => layer.clipId === id);
-          const locked = owner && shouldLockVisualLayerToViewport(owner, params.frame.camera);
+          const camera = cameraForLayer(params.frame.camera, owner);
+          const locked = owner && shouldLockVisualLayerToViewport(owner, camera);
           if (
             !locked &&
             drawSpatialSceneOverlays({
               actions: [],
               cursor,
-              camera: params.frame.camera,
+              camera,
               context: target.context,
               destination: { x: 0, y: 0, width: viewport.width, height: viewport.height },
               logicalSize: { width: params.project.width, height: params.project.height },
@@ -485,15 +489,13 @@ async function drawPreviewGlTrackLayers(
             })
           )
             continue;
-          const point = locked
-            ? cursor
-            : mapCompositionPointThroughCamera(cursor, params.frame.camera);
+          const point = locked ? cursor : mapCompositionPointThroughCamera(cursor, camera);
           if (point)
             drawCursorCompositionState(target.context, {
               ...cursor,
               x: point.x * viewport.scale,
               y: point.y * viewport.scale,
-              scale: cursor.scale * viewport.scale * (locked ? 1 : params.frame.camera.scale),
+              scale: cursor.scale * viewport.scale * (locked ? 1 : camera.scale),
             });
         }
       },

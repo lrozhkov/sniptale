@@ -37,7 +37,7 @@ import { createReviewExportDiagnostics } from './export-diagnostics';
 import { EffectRuntimeFrameError } from '../../features/video/composition/effect-runtime/runtime/frame-error';
 import { createReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/text-animation';
 import { legacyReviewTextAppearance } from '../../features/video/review/annotation-effects/text-appearance';
-import { reviewAnnotationLayers } from './draw-annotation-text';
+import { reviewAnnotationLayers } from '../../features/video/composition/draw/annotation-text';
 import {
   createQuickEditSourceStyle,
   projectQuickEditSourceStyles,

@@ -4,6 +4,7 @@ import { createEmptyVideoProject } from '../../../features/video/project/factori
 import { hydrateVideoProject } from '../../../features/video/project/hydration';
 import {
   createProject,
+  createTrack,
   createVideoClip,
 } from '../../../features/video/project/timeline/project-meta.test.helpers.ts';
 import type { VideoProject } from '../../../features/video/project/types';
@@ -70,7 +71,7 @@ function createStore(project: TestVideoProject) {
 it.each([createWorkspaceProjectUpdaters, createWorkspacePreviewProjectUpdaters])(
   'recreates the first zoom as visible and editable in the same project update (%#)',
   (createActions) => {
-    const project = createEmptyVideoProject('Zoom');
+    const project = createProject([createVideoClip()]);
     project.duration = 10;
     project.utilityLanes = {
       actions: { visible: true, locked: false },
@@ -86,7 +87,7 @@ it.each([createWorkspaceProjectUpdaters, createWorkspacePreviewProjectUpdaters])
 );
 
 it('rejects an occupied zoom insertion and fits the next free gap', () => {
-  const project = createEmptyVideoProject('Zoom placement');
+  const project = createProject([createVideoClip()]);
   project.duration = 10;
   const store = createStore(project);
   const actions = createWorkspaceProjectUpdaters(store);
@@ -235,7 +236,7 @@ it('creates new phase curves through the actual project mutation and history', (
   const actions = createWorkspaceProjectUpdaters({ ...store.getState(), getCurrentTime: () => 0 });
   actions.addMotionRegion(1);
   const project = store.getState().project!;
-  expect(project.version).toBe(18);
+  expect(project.version).toBe(34);
   expect(project.motionRegions?.[0]?.phaseTransitions).toEqual({
     enter: 'ease-in-out',
     exit: 'ease-in-out',
@@ -295,7 +296,7 @@ it('changes camera mode in one history operation and keeps equal retries as no-o
 });
 
 it('adds independent 3D on an occupied zoom interval without changing the zoom', () => {
-  const project = createEmptyVideoProject('Spatial placement');
+  const project = createProject([createVideoClip()]);
   project.duration = 10;
   const store = createStore(project);
   const actions = createWorkspaceProjectUpdaters(store);
@@ -306,3 +307,101 @@ it('adds independent 3D on an occupied zoom interval without changing the zoom',
   expect(project.motionRegions![0]).toEqual(zoom);
   expect(project.motionRegions![1]).toMatchObject({ effect: '3d', scale: 1, startTime: 2 });
 });
+
+it.each([createWorkspaceProjectUpdaters, createWorkspacePreviewProjectUpdaters])(
+  'targets independent zoom and 3D effects on two visible instances of the same video (%#)',
+  (createActions) => {
+    const v1 = createVideoClip({ id: 'one', trackId: 'v1' });
+    const v2 = createVideoClip({ id: 'two', trackId: 'v2', duration: 3, sourceDuration: 3 });
+    const project = createProject([v1, v2], [createTrack('v1', 0), createTrack('v2', 1)]);
+    const add = (selectedClipId: string | null, time: number, effect?: '3d') =>
+      createActions({ ...createStore(project), selectedClipId }).addMotionRegion(time, effect);
+    add(null, 1);
+    add('missing', 1);
+    add(v2.id, 3);
+    expect(project.motionRegions ?? []).toHaveLength(0);
+    add(v1.id, 1);
+    add(v2.id, 1);
+    add(v2.id, 1);
+    add(v2.id, 1, '3d');
+    add(v1.id, 1, '3d');
+    expect(project.motionRegions).toMatchObject([
+      {
+        startTime: 1,
+        duration: 2.8,
+        sourceBinding: { clipId: v1.id, coordinateSpace: 'source-window' },
+      },
+      {
+        startTime: 1,
+        duration: 2,
+        sourceBinding: { clipId: v2.id, coordinateSpace: 'source-window' },
+      },
+      { effect: '3d', duration: 2, sourceBinding: { clipId: v2.id } },
+      { effect: '3d', duration: 2.8, sourceBinding: { clipId: v1.id } },
+    ]);
+  }
+);
+
+it('does not silently redirect motion from a locked, hidden or absent video', () => {
+  const clip = createVideoClip();
+  const project = createProject([clip]);
+  const actions = createWorkspaceProjectUpdaters({
+    ...createStore(project),
+    selectedClipId: clip.id,
+  });
+  const track = project.tracks.find((entry) => entry.id === clip.trackId)!;
+  track.locked = true;
+  actions.addMotionRegion(1);
+  track.locked = false;
+  track.visible = false;
+  actions.addMotionRegion(1, '3d');
+  project.clips = [];
+  actions.addMotionRegion(1);
+  expect(project.motionRegions ?? []).toHaveLength(0);
+});
+
+it.each([createWorkspaceProjectUpdaters, createWorkspacePreviewProjectUpdaters])(
+  'attaches all masks to a zoomed clip, clips their tails, and keeps undoable settings (%#)',
+  (createActions) => {
+    const store = useVideoEditorStore;
+    store.setState(store.getInitialState(), true);
+    try {
+      const clip = createVideoClip({ duration: 5, sourceDuration: 5 });
+      store.getState().setProject(createProject([clip]));
+      const actions = createActions({
+        ...store.getState(),
+        selectedClipId: clip.id,
+        getCurrentTime: () => 4,
+      });
+      actions.addMotionRegion(4);
+      for (const family of ['spotlight', 'lens', 'border'] as const)
+        actions.addMotionRegion(4, family);
+      const project = store.getState().project!;
+      expect(project.motionRegions).toHaveLength(4);
+      const parts = project.motionRegions!.slice(1);
+      expect(parts).toMatchObject([
+        { spotlight: { effect: 'dim' }, spotlightTarget: 'source-scene' },
+        {
+          spotlight: { effect: 'magnify', lensShape: 'circle', magnification: 2 },
+          spotlightTarget: 'source-scene',
+        },
+        { border: { style: 'solid' }, borderTarget: 'window' },
+      ]);
+      for (const part of parts)
+        expect(part).toMatchObject({
+          duration: 1,
+          startTime: 4,
+          sourceBinding: { clipId: clip.id, coordinateSpace: 'source-window' },
+        });
+      expect(isHydratableVideoProject(project)).toBe(true);
+      store.getState().undoProject();
+      expect(store.getState().project!.motionRegions).toHaveLength(3);
+      store.getState().redoProject();
+      expect(store.getState().project!.motionRegions).toEqual(project.motionRegions);
+      actions.addMotionRegion(4.99, 'lens');
+      expect(store.getState().project!.motionRegions).toEqual(project.motionRegions);
+    } finally {
+      store.setState(store.getInitialState(), true);
+    }
+  }
+);

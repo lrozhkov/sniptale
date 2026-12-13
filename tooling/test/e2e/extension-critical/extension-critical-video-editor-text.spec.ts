@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { parseHydratableVideoProject } from '../../../../apps/extension/src/features/video/project/validation/root';
 import { translate } from '../support/catalog-fixture';
 import { startHostServer } from '../support/host-server';
-import { checkInspectorPaintedFont } from '../support/inspector-utilities';
+import { chooseInspectorValue, checkInspectorPaintedFont } from '../support/inspector-utilities';
 import { applyHarnessBootstrap, VIDEO_EDITOR_HARNESS_PATH } from '../extension-critical.helpers';
 
 async function savedProject(page: Page) {
@@ -71,10 +71,15 @@ for (const variant of [
           exact: true,
         });
       await textCategory().click();
-      await page
-        .getByRole('button', { name: label('gallery.videoReview.textViewCards'), exact: true })
-        .click();
       const panel = page.locator('[data-ui="video-editor.text.panel"]');
+      const showCards = () =>
+        chooseInspectorValue(
+          page,
+          panel,
+          label('gallery.videoReview.textView'),
+          label('gallery.videoReview.textViewCards')
+        );
+      await showCards();
       await panel
         .getByRole('button', { name: label('videoEditor.sidebar.newProjectText'), exact: true })
         .click();
@@ -98,9 +103,12 @@ for (const variant of [
         .click();
       const appearance = panel.locator('details').first();
       await appearance.locator('summary').click();
-      await appearance
-        .getByRole('button', { name: label('gallery.videoReview.captionTop'), exact: true })
-        .click();
+      await chooseInspectorValue(
+        page,
+        appearance,
+        label('gallery.videoReview.captionPosition'),
+        label('gallery.videoReview.captionTop')
+      );
       await appearance.locator('summary').click();
       await expect
         .poll(async () => (await savedProject(page))?.textDocuments?.[0]?.captions?.style.position)
@@ -140,9 +148,7 @@ for (const variant of [
         `${host.origin}${VIDEO_EDITOR_HARNESS_PATH}?project=${saved.id}&theme=${variant.theme}`
       );
       await textCategory().click();
-      await page
-        .getByRole('button', { name: label('gallery.videoReview.textViewCards'), exact: true })
-        .click();
+      await showCards();
       await panel.locator('article > button[aria-expanded]').click();
       await expect(field).toHaveValue('Montage text / Текст');
       await expect(
@@ -156,16 +162,11 @@ for (const variant of [
         .filter({
           hasText: label('videoEditor.sidebar.contentDuration'),
         });
-      const followProject = modeRow.getByRole('button', {
-        name: label('videoEditor.sidebar.contentDurationProject'),
-        exact: true,
-      });
-      const includeText = modeRow.getByRole('button', {
-        name: label('videoEditor.sidebar.textDurationContent'),
-        exact: true,
-      });
-      await followProject.scrollIntoViewIfNeeded();
-      await followProject.click();
+      const duration = label('videoEditor.sidebar.contentDuration');
+      const follow = label('videoEditor.sidebar.contentDurationProject');
+      const include = label('videoEditor.sidebar.textDurationContent');
+      const modeButton = modeRow.getByRole('button', { name: duration, exact: true });
+      await chooseInspectorValue(page, modeRow, duration, follow);
       await expect.poll(async () => (await savedProject(page))?.duration).toBe(0);
       await expect
         .poll(async () => (await savedProject(page))?.textDocuments?.[0]?.durationMode)
@@ -181,16 +182,14 @@ for (const variant of [
       await expect.poll(async () => (await savedProject(page))?.duration).toBe(0);
       await page.reload();
       await textCategory().click();
-      await page
-        .getByRole('button', { name: label('gallery.videoReview.textViewCards'), exact: true })
-        .click();
-      await expect(followProject).toHaveAttribute('aria-pressed', 'true');
-      await followProject.scrollIntoViewIfNeeded();
+      await showCards();
+      await expect(modeButton).toContainText(follow);
+      await modeButton.scrollIntoViewIfNeeded();
       await page.screenshot({
         path: info.outputPath('text-duration-project.png'),
         fullPage: false,
       });
-      await includeText.click();
+      await chooseInspectorValue(page, modeRow, duration, include);
       await expect.poll(async () => (await savedProject(page))?.duration).toBe(3);
       await expect.poll(async () => (await savedProject(page))?.version).toBe(29);
       await expect
@@ -202,7 +201,7 @@ for (const variant of [
         )
         .toBe('Montage text / Текст');
       await page.evaluate(() => document.fonts.ready);
-      await checkInspectorPaintedFont(page, includeText, 'text-duration-font');
+      await checkInspectorPaintedFont(page, modeButton, 'text-duration-font');
       await page.screenshot({
         path: info.outputPath('text-duration-content.png'),
         fullPage: false,

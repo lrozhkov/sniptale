@@ -361,15 +361,20 @@ function sequencePlacements(sequence: PresentationSequencePlan) {
 function fitMainPlacement(
   project: VideoProject,
   duration: number,
-  hold: number
+  hold: number,
+  hasOutro: boolean
 ): VideoProject | null {
-  if (Math.abs(duration - project.duration) <= 0.000001) return project;
+  const aligned = Math.abs(duration - project.duration) <= 0.000001;
+  if (aligned && !hasOutro) return project;
+  if (aligned) duration = project.duration;
   const expanding = duration > project.duration;
   const boundary = expanding ? hold : duration;
   const clips: VideoProjectClip[] = [];
   for (const clip of project.clips) {
     const end = clip.startTime + clip.duration;
     if (
+      (aligned && clip.type !== 'AUDIO') ||
+      (clip.type === 'TEXT' && clip.title?.dormant) ||
       (clip.type === 'EFFECT' && clip.sourceRange?.dormant) ||
       end <= boundary ||
       (clip.type === 'AUDIO' && end <= duration && end < project.duration - 0.000001)
@@ -397,6 +402,10 @@ function fitMainPlacement(
         });
         continue;
       }
+      if (clip.type === 'TEXT' && clip.title) {
+        clips.push({ ...clip, title: { ...clip.title, dormant: true } });
+        continue;
+      }
       if (clip.type !== 'EFFECT' || !clip.sourceRange) return null;
       clips.push({ ...clip, sourceRange: { ...clip.sourceRange, dormant: true } });
       continue;
@@ -405,11 +414,13 @@ function fitMainPlacement(
       end < project.duration - 0.000001 &&
       clip.type !== 'VIDEO' &&
       clip.type !== 'AUDIO' &&
-      clip.type !== 'EFFECT'
+      clip.type !== 'EFFECT' &&
+      !(clip.type === 'TEXT' && clip.title)
     )
       return null;
     const existingWindow = clip.playbackWindow;
-    if (existingWindow && clip.type !== 'EFFECT') return null;
+    if (existingWindow && clip.type !== 'EFFECT' && !(clip.type === 'TEXT' && clip.title))
+      return null;
     const placementDuration = duration - clip.startTime;
     const offset = existingWindow?.offset ?? 0;
     const holdAt =
@@ -431,6 +442,7 @@ function fitMainPlacement(
       },
     });
   }
+  if (aligned && clips.every((clip, index) => clip === project.clips[index])) return project;
   const fitted: VideoProject = {
     ...project,
     version: project.version < 43 ? 43 : project.version,
@@ -475,7 +487,8 @@ export function planReviewProjectPresentation(args: {
       ? fitMainPlacement(
           args.project,
           mainPlacement.duration,
-          presentationMainHoldTime(sequence.plan)
+          presentationMainHoldTime(sequence.plan),
+          resolved.outro.mode !== 'none'
         )
       : args.project;
   if (!mainProject) return { status: 'blocked', field: 'presentation-timing' };
@@ -548,7 +561,10 @@ export function planReviewProjectPresentation(args: {
   }
   if (active && !preservesJoinTiming(args.project, project, sequence.plan))
     return { status: 'blocked', field: 'presentation-joins' };
-  if (project.textDocuments?.some((entry) => entry.resultEndLimits !== undefined))
+  if (
+    project.version < 45 &&
+    project.textDocuments?.some((entry) => entry.resultEndLimits !== undefined)
+  )
     project.version = 45;
   return { status: 'prepared', project };
 }

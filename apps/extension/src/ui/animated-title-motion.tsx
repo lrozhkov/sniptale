@@ -1,0 +1,274 @@
+import type { ComponentType } from 'react';
+import {
+  REVIEW_TEXT_DIRECTIONS,
+  REVIEW_TEXT_LOOPS,
+  REVIEW_TEXT_TRANSITIONS,
+  type ReviewAnnotationTextClip,
+} from '../features/video/review/annotation-effects/types';
+import { translate } from '../platform/i18n';
+import { NumericRow, SelectField } from './compact-inspector-controls';
+import { PresetDrawerField } from './preset-drawer/drawer';
+const textMotionGroups = {
+  none: null,
+  fade: 'Blend',
+  slide: 'Motion',
+  pop: 'Motion',
+  zoom: 'Motion',
+  bounce: 'Motion',
+  wipe: 'Wipe',
+  words: 'Text',
+  letters: 'Text',
+  tracking: 'Text',
+  typewriter: 'Text',
+  blur: 'Blend',
+  cascade: 'Text',
+  rise: 'Motion',
+  squeeze: 'Motion',
+} as const;
+
+export function AnimatedTitleMotion({
+  clip,
+  disabled,
+  change,
+  Preview,
+  phaseClassName,
+  dependentClassName,
+  selectClassName,
+}: PhaseFields & { phaseClassName: string }) {
+  const phases = [
+    { id: 'entrance', label: translate('gallery.videoReview.annotationTextEntrance') },
+    { id: 'hold', label: translate('gallery.videoReview.annotationTextHold') },
+    { id: 'exit', label: translate('gallery.videoReview.annotationTextExit') },
+  ] as const;
+  return phases.map((phase) => (
+    <fieldset key={phase.id} aria-label={phase.label} className={phaseClassName}>
+      {phase.id === 'hold' ? (
+        <ReviewTextLoopFields
+          label={phase.label}
+          clip={clip}
+          disabled={disabled}
+          change={change}
+          dependentClassName={dependentClassName}
+          selectClassName={selectClassName}
+          Preview={Preview}
+        />
+      ) : (
+        <ReviewTextTransitionFields
+          phase={phase.id}
+          label={phase.label}
+          clip={clip}
+          disabled={disabled}
+          change={change}
+          dependentClassName={dependentClassName}
+          selectClassName={selectClassName}
+          Preview={Preview}
+        />
+      )}
+    </fieldset>
+  ));
+}
+type PhaseFields = {
+  Preview:
+    | ComponentType<
+        (
+          | { phase: 'hold'; preset: ReviewAnnotationTextClip['loop']['preset'] }
+          | { phase: 'entrance' | 'exit'; preset: ReviewAnnotationTextClip['entrance']['preset'] }
+        ) & { playing: boolean }
+      >
+    | undefined;
+  dependentClassName: string;
+  selectClassName: string;
+  clip: ReviewAnnotationTextClip;
+  disabled: boolean;
+  change(edit: (current: ReviewAnnotationTextClip) => ReviewAnnotationTextClip): void;
+};
+
+function ReviewTextTransitionFields({
+  clip,
+  disabled,
+  change,
+  Preview,
+  dependentClassName,
+  selectClassName,
+  phase,
+  label,
+}: PhaseFields & {
+  phase: 'entrance' | 'exit';
+  label: string;
+}) {
+  const current = clip[phase];
+  const update = (patch: Partial<typeof current>) =>
+    change((item) => ({ ...item, [phase]: { ...item[phase], ...patch } }));
+  const hasDistance = ['slide', 'bounce', 'tracking', 'blur', 'cascade', 'rise'].includes(
+    current.preset
+  );
+  const hasStagger = ['words', 'letters', 'cascade'].includes(current.preset);
+  return (
+    <>
+      {Preview ? (
+        <PresetDrawerField
+          label={label}
+          disabled={disabled}
+          value={current.preset}
+          options={REVIEW_TEXT_TRANSITIONS.map((value) => {
+            const group = textMotionGroups[value];
+            return {
+              value,
+              label: translate(`gallery.videoReview.annotationTextPreset_${value}`),
+              categories: group ? [translate(`gallery.videoReview.presetDrawerGroup${group}`)] : [],
+            };
+          })}
+          onChange={({ value: preset }) => update({ preset })}
+          renderPreview={({ value: preset }, playing) => (
+            <Preview phase={phase} preset={preset} playing={playing} />
+          )}
+        />
+      ) : (
+        <SelectField
+          className={selectClassName}
+          label={label}
+          disabled={disabled}
+          value={current.preset}
+          options={REVIEW_TEXT_TRANSITIONS.map((value) => ({
+            value,
+            label: translate(`gallery.videoReview.annotationTextPreset_${value}`),
+          }))}
+          onChange={(preset) => update({ preset })}
+        />
+      )}
+      {current.preset !== 'none' && (
+        <div className={dependentClassName}>
+          <NumericRow
+            appearance="plain"
+            label={translate('gallery.videoReview.annotationTextPhaseTime')}
+            disabled={disabled}
+            value={current.duration}
+            min={0}
+            max={30}
+            step={0.05}
+            precision={2}
+            unit="s"
+            onPreviewValue={() => undefined}
+            onCommitValue={(duration) => update({ duration })}
+          />
+          {current.preset === 'slide' && (
+            <SelectField
+              className={selectClassName}
+              label={translate('gallery.videoReview.annotationTextDirection')}
+              disabled={disabled}
+              value={current.direction}
+              options={REVIEW_TEXT_DIRECTIONS.map((value) => ({
+                value,
+                label: translate(`gallery.videoReview.annotationTextDirection_${value}`),
+              }))}
+              onChange={(direction) => update({ direction })}
+            />
+          )}
+          {hasDistance && (
+            <NumericRow
+              appearance="plain"
+              label={translate('gallery.videoReview.annotationTextDistance')}
+              disabled={disabled}
+              value={current.distance * 100}
+              min={0}
+              max={100}
+              step={1}
+              unit="%"
+              onPreviewValue={() => undefined}
+              onCommitValue={(value) => update({ distance: value / 100 })}
+            />
+          )}
+          {hasStagger && (
+            <NumericRow
+              appearance="plain"
+              label={translate('gallery.videoReview.annotationTextStagger')}
+              disabled={disabled}
+              value={current.stagger * 100}
+              min={0}
+              max={100}
+              step={1}
+              unit="%"
+              onPreviewValue={() => undefined}
+              onCommitValue={(value) => update({ stagger: value / 100 })}
+            />
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+function ReviewTextLoopFields({
+  clip,
+  disabled,
+  change,
+  Preview,
+  dependentClassName,
+  selectClassName,
+  label,
+}: PhaseFields & {
+  label: string;
+}) {
+  const update = (patch: Partial<ReviewAnnotationTextClip['loop']>) =>
+    change((item) => ({ ...item, loop: { ...item.loop, ...patch } }));
+  return (
+    <>
+      {Preview ? (
+        <PresetDrawerField
+          label={label}
+          disabled={disabled}
+          value={clip.loop.preset}
+          options={REVIEW_TEXT_LOOPS.map((value) => ({
+            value,
+            label: translate(`gallery.videoReview.annotationTextPreset_${value}`),
+          }))}
+          onChange={({ value: preset }) => update({ preset })}
+          renderPreview={({ value: preset }, playing) => (
+            <Preview phase="hold" preset={preset} playing={playing} />
+          )}
+        />
+      ) : (
+        <SelectField
+          className={selectClassName}
+          label={label}
+          disabled={disabled}
+          value={clip.loop.preset}
+          options={REVIEW_TEXT_LOOPS.map((value) => ({
+            value,
+            label: translate(`gallery.videoReview.annotationTextPreset_${value}`),
+          }))}
+          onChange={(preset) => update({ preset })}
+        />
+      )}
+      {clip.loop.preset !== 'none' && (
+        <div className={dependentClassName}>
+          <NumericRow
+            appearance="plain"
+            label={translate('gallery.videoReview.annotationTextPeriod')}
+            disabled={disabled}
+            value={clip.loop.period}
+            min={0.1}
+            max={30}
+            step={0.05}
+            precision={2}
+            unit="s"
+            onPreviewValue={() => undefined}
+            onCommitValue={(period) => update({ period })}
+          />
+          <NumericRow
+            appearance="plain"
+            label={translate('gallery.videoReview.annotationTextAmount')}
+            disabled={disabled}
+            value={clip.loop.amount * 100}
+            min={0}
+            max={100}
+            step={1}
+            unit="%"
+            onPreviewValue={() => undefined}
+            onCommitValue={(value) => update({ amount: value / 100 })}
+          />
+        </div>
+      )}
+    </>
+  );
+}

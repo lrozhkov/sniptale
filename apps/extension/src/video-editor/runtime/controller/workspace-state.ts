@@ -1,3 +1,9 @@
+import {
+  acceptsIntervalFocusEdit,
+  editMotionKeys,
+  linkedMotionParts,
+  canEditMotionParts,
+} from '../../project/operations/motion-keys';
 import { editMotionTransitionPhase } from '../../../features/video/project/motion/timing';
 import { editMotionFocus } from '../../../features/video/project/motion/focus-appearance';
 import { editMotionSpatialSettings } from '../../../features/video/project/motion/spatial';
@@ -393,6 +399,15 @@ export function presentWorkspaceMotionPreview(
   const region = project.motionRegions?.find((item) => item.id === preview.regionId);
   if (!region) return project;
   if (preview.kind === 'focus') {
+    if (preview.keyId) {
+      const motionRegions = editMotionKeys(project, region, {
+        kind: 'appearance',
+        id: preview.keyId,
+        edit: preview.edit,
+      });
+      return motionRegions ? { ...project, motionRegions } : project;
+    }
+    if (!acceptsIntervalFocusEdit(region, preview.edit)) return project;
     const focus = editMotionFocus(project, region, preview.edit);
     if (!focus) return project;
     const edited = preview.transition
@@ -406,6 +421,16 @@ export function presentWorkspaceMotionPreview(
       motionRegions: project.motionRegions!.map((item) => (item === region ? edited : item)),
     };
   }
+  if (preview.keyId) {
+    const motionRegions = editMotionKeys(project, region, {
+      kind: 'value',
+      id: preview.keyId,
+      edit: preview.edit,
+    });
+    return motionRegions ? { ...project, motionRegions } : project;
+  }
+  const parts = linkedMotionParts(project, region);
+  if (!canEditMotionParts(project, parts)) return project;
   const edited = editMotionSpatialSettings(region, preview.edit);
   if (!edited || edited === region) return project;
   const { spatialReference: _reference, ...retained } = region;
@@ -413,7 +438,11 @@ export function presentWorkspaceMotionPreview(
     ...project,
     version: project.version >= 19 ? project.version : 19,
     motionRegions: project.motionRegions!.map((item) =>
-      item === region ? { ...retained, ...edited } : item
+      item === region
+        ? { ...retained, ...edited }
+        : parts.includes(item)
+          ? { ...item, ...editMotionSpatialSettings(item, preview.edit) }
+          : item
     ),
   };
 }

@@ -1,3 +1,7 @@
+import {
+  prepareSourceJoin,
+  type SourceJoin,
+} from '../../../workflows/video/native-composition/source-join';
 import { hasSourceImageFilters } from '../../../features/image-filters/contract';
 import type { VideoSample } from 'mediabunny';
 import {
@@ -68,6 +72,7 @@ export interface ProjectExportSourceSampling {
     time: number;
     sceneTime?: number;
     fallback?: 'first' | 'last';
+    sourceJoin?: SourceJoin;
     media: ReadonlyMap<string, VideoCompositionMediaSource>;
     images?: Record<string, HTMLImageElement>;
     lensFrame?: VideoCompositionFrame;
@@ -182,6 +187,7 @@ export function createProjectExportSourceSampling(args: {
         lensFrame: VideoCompositionFrame | undefined;
         sceneTime: number | undefined;
         fallback: 'first' | 'last' | undefined;
+        sourceJoin: SourceJoin | undefined;
         project: VideoProject;
         media: ReadonlyMap<string, VideoCompositionMediaSource>;
       }
@@ -350,6 +356,7 @@ export function createProjectExportSourceSampling(args: {
       lensFrame: input.lensFrame,
       sceneTime: input.sceneTime,
       fallback: input.fallback,
+      sourceJoin: input.sourceJoin,
       project: input.project,
       media: input.media,
     };
@@ -367,6 +374,7 @@ export function createProjectExportSourceSampling(args: {
       key.lensFrame === input.lensFrame &&
       key.sceneTime === input.sceneTime &&
       key.fallback === input.fallback &&
+      key.sourceJoin === input.sourceJoin &&
       key.project === input.project &&
       key.media === input.media
     ) {
@@ -435,6 +443,42 @@ export function createProjectExportSourceSampling(args: {
         conversion: 'native',
       });
       decoded = await samples.sample(input.time, signal, input.fallback ?? 'first', input.project);
+    }
+    if (input.sourceJoin && managesSources) {
+      const { peerTime, plan } = input.sourceJoin;
+      const nominal = new Map<string, VideoCompositionFrameSource>();
+      for (const [id, source] of decoded.media)
+        if (isVideoCompositionFrameSource(source)) nominal.set(id, source);
+      let peer;
+      try {
+        if (peerTime !== undefined) {
+          if (!samples) throw new Error('Missing export cut sampler.');
+          const lease = await samples.sample(
+            peerTime,
+            signal,
+            peerTime < plan.seam ? 'last' : 'first',
+            input.project
+          );
+          peer = {
+            nominal: lease.media,
+            bindings: lease.bindings,
+            media: lease.forFrame,
+            release: lease.release,
+          };
+        }
+      } catch (error) {
+        decoded.release();
+        throw error;
+      }
+      const joined = await prepareSourceJoin(
+        input.project,
+        input.sourceJoin,
+        { nominal, media: () => nominal, bindings: new Map(), release: decoded.release },
+        peer,
+        args.ownerDocument ?? document,
+        signal
+      );
+      decoded = { media: new Map([...decoded.media, ...joined.nominal]), release: joined.release };
     }
     if (!magnified) {
       try {

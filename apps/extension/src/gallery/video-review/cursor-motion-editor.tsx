@@ -65,7 +65,7 @@ import {
   reviewTrackStatusButtonClassName,
   reviewTimeLabel,
 } from './controls';
-import { CursorStyleFields } from './cursor-appearance-editor';
+import { CursorStyleFields } from '../../ui/cursor-style-fields';
 import { ReviewInspectorDetailDrawer } from './preset-drawer';
 import {
   ReviewTrackRow,

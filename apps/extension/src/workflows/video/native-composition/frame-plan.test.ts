@@ -1,3 +1,5 @@
+import { DEFAULT_CAMERA_DEPTH } from '../../../features/video/project/motion/spatial';
+import { createDefaultCameraState } from '../../../features/video/composition/motion/defaults';
 // @vitest-environment jsdom
 import { createHash } from 'node:crypto';
 import { animationRuntimeDuration } from '../../../contracts/effect-runtime/animation';
@@ -20,6 +22,7 @@ import {
 } from '../../../features/video/project/timeline/project-meta.test.helpers';
 import { resolveVideoCompositionRenderPasses } from '../../../features/video/composition/timeline/render';
 import {
+  nativeCameraUsesDepth,
   captureNativePreviewSources,
   prepareNativePreviewSceneFrame,
   type NativeAnnotationPreparation,
@@ -674,4 +677,22 @@ it('retains a later effect-plan dependency until the same preparation owner is a
     pending.resolve();
     owner.clear();
   }
+});
+
+it('prepares depth when only a secondary source camera uses it', () => {
+  const first = { ...createDefaultCameraState({ width: 200, height: 100 }), sourceClipId: 'main' };
+  const second = {
+    ...first,
+    sourceClipId: 'secondary',
+    spatial: {
+      rotation: [0, 0, 0, 1] as const,
+      perspective: 0.5,
+      windowMotion: 1,
+      lockBackground: true,
+      reference: { x: 0, y: 0, width: 200, height: 100 },
+      focus: [{ settings: { ...DEFAULT_CAMERA_DEPTH, enabled: true, strength: 0.4 }, weight: 1 }],
+    },
+  };
+  expect(nativeCameraUsesDepth({ ...first, sourceCameras: [first, second] })).toBe(true);
+  expect(nativeCameraUsesDepth(first)).toBe(false);
 });

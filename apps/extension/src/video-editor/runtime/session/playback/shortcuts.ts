@@ -122,6 +122,9 @@ function handlePlaybackShortcutKeyDown(
     return;
   }
 
+  if (getComposedEventTargetElement(event)?.closest('input[type="range"], [role="slider"]')) {
+    return;
+  }
   event.preventDefault();
   handleSelectionDelete(latestState, handlersRef);
 }

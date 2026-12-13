@@ -1537,29 +1537,38 @@ function reviewTextCutRange(editor: ReviewInspectorEditors['text'], ids: readonl
   };
 }
 
+const pendingTransfers = new WeakSet<Session>();
+
 /** Transfers only a flushed checkpoint while the originating inspector still owns the session. */
-function openReviewInspectorInVideoEditor(
+export function openReviewInspectorInVideoEditor(
   state: ReviewInspectorBuffers & Pick<ReviewInspectorExit, 'run' | 'session'>,
   canvasComments: Pick<ReturnType<typeof useCanvasComments>, 'flushTexts'>,
   isCurrent: () => boolean,
   resource: Pick<LoadedReview, 'original' | 'snapshot'>
 ) {
+  if (pendingTransfers.has(state.session)) return;
   void state.run(async () => {
-    await flushReviewTextVoiceBuffers(state, canvasComments);
-    const saved = await state.session.saveBuffered();
-    if (!isCurrent() || !state.composer.endCheckpointEditAfterFlush()) return;
-    const canLeave = await prepareReviewCheckpointExit(state.session, isCurrent, saved);
-    if (!canLeave()) return;
-    const original =
-      resource.original && saved.workspace.revision === resource.snapshot.workspace.revision
-        ? resource.original
-        : undefined;
-    await openVideoEditorPage(null, null, {
-      aggregateId: saved.workspace.aggregateId,
-      revision: saved.workspace.revision,
-      createdAt: saved.workspace.createdAt,
-      sourceAssetId: saved.workspace.sourceAssetId,
-      ...(original ? { original } : {}),
-    });
+    if (!isCurrent() || pendingTransfers.has(state.session)) return;
+    pendingTransfers.add(state.session);
+    try {
+      await flushReviewTextVoiceBuffers(state, canvasComments);
+      const saved = await state.session.saveBuffered();
+      if (!isCurrent() || !state.composer.endCheckpointEditAfterFlush()) return;
+      const canLeave = await prepareReviewCheckpointExit(state.session, isCurrent, saved);
+      if (!canLeave()) return;
+      const original =
+        resource.original && saved.workspace.revision === resource.snapshot.workspace.revision
+          ? resource.original
+          : undefined;
+      await openVideoEditorPage(null, null, {
+        aggregateId: saved.workspace.aggregateId,
+        revision: saved.workspace.revision,
+        createdAt: saved.workspace.createdAt,
+        sourceAssetId: saved.workspace.sourceAssetId,
+        ...(original ? { original } : {}),
+      });
+    } finally {
+      pendingTransfers.delete(state.session);
+    }
   });
 }

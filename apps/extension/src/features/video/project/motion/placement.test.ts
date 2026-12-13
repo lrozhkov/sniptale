@@ -1,3 +1,6 @@
+import { createProject, createVideoClip, createTrack } from '../timeline/project-meta.test.helpers';
+import { bindMotionRegionToClip } from './source-binding';
+import { resolveActiveSpatialMotionRegions, resolveMotionConnectionSource } from './index';
 import { createQuickEditBorder, createQuickEditSpotlight } from '../scene/focus-appearance';
 import { describe, expect, it } from 'vitest';
 import { createEmptyVideoProject } from '../factories/creation';
@@ -107,4 +110,81 @@ it('moves and resizes spotlight intervals independently of camera occupancy and 
     duration: 10,
   });
   expect(getMotionInsertionRange(project, 5)).toEqual({ startTime: 5, duration: 2 });
+});
+
+it.each([false, true])(
+  'isolates movement, resizing and connections between video instances (3D %s)',
+  (spatial) => {
+    const first = createVideoClip({ id: 'one', trackId: 'v1' });
+    const second = createVideoClip({ id: 'two', trackId: 'v2' });
+    const project = createProject([first, second], [createTrack('v1', 0), createTrack('v2', 1)]);
+    const make = (clip: typeof first, time: number) =>
+      bindMotionRegionToClip(
+        {
+          ...createVideoProjectMotionRegion(project, time),
+          ...(spatial ? { effect: '3d' as const } : {}),
+          duration: 1,
+        },
+        clip,
+        'source-window'
+      );
+    const source = make(first, 0);
+    const other = make(second, 2);
+    const destination = make(first, 5);
+    destination.incomingConnection = { fromRegionId: other.id, easing: other.easing };
+    project.motionRegions = [source, other, destination];
+    expect(resolveMotionConnectionSource(project, destination)).toBeNull();
+    destination.incomingConnection.fromRegionId = source.id;
+    expect(resolveMotionConnectionSource(project, destination)).toBe(source);
+    expect(getMotionInsertionRange(project, 3, first.id, spatial)).toBeNull();
+    expect(getMotionInsertionRange(project, 3, second.id, spatial)).toEqual({
+      startTime: 3,
+      duration: 5,
+    });
+    expect(constrainMotionTiming(project, other, { startTime: 0, duration: 1 }, true)).toEqual({
+      startTime: 0,
+      duration: 1,
+    });
+    expect(constrainMotionTiming(project, other, { startTime: 0, duration: 12 }, false)).toEqual({
+      startTime: 0,
+      duration: 8,
+    });
+    if (spatial) expect(resolveActiveSpatialMotionRegions(project)).toEqual(project.motionRegions);
+  }
+);
+
+import { projectMotionSourcePhases } from './source-binding';
+it('keeps a copied zoom from taking over a linked gap or blocking a new edit', () => {
+  const { project, first, second } = fixture();
+  second.incomingConnection = { fromRegionId: first.id, easing: first.easing };
+  const copy = {
+    ...first,
+    startTime: 5,
+    id: 'copy',
+    duration: 1,
+    overlapPolicy: 'suppress' as const,
+  };
+  project.motionRegions!.push(copy);
+  expect(projectMotionSourcePhases(project).motionRegions).toEqual([first, second]);
+  expect(getMotionInsertionRange(project, 4.5)).toBeNull();
+  const free = {
+    ...project,
+    motionRegions: [first, { ...copy, startTime: 3, duration: 2 }],
+  };
+  expect(getMotionInsertionRange(free, 4.5)).toEqual({ startTime: 4.5, duration: 7.5 });
+});
+
+it('reserves an active copy only for the same source instance, in author order', () => {
+  const first = createVideoClip({ id: 'one', trackId: 'v1' });
+  const second = createVideoClip({ id: 'two', trackId: 'v2' });
+  const project = createProject([first, second], [createTrack('v1', 0), createTrack('v2', 1)]);
+  const a = bindMotionRegionToClip(
+    { ...createVideoProjectMotionRegion(project, 1), overlapPolicy: 'suppress' },
+    first,
+    'source-window'
+  );
+  const b = bindMotionRegionToClip({ ...a, id: 'b' }, second, 'source-window');
+  const blocked = { ...a, id: 'blocked', startTime: 1.5 };
+  project.motionRegions = [a, b, blocked];
+  expect(projectMotionSourcePhases(project).motionRegions).toEqual([a, b]);
 });

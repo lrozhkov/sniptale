@@ -33,3 +33,19 @@ it('forwards the observed native opening snapshot to the session owner', () => {
   createApplyLoadedProject(setProject, vi.fn())(project, null, workspace);
   expect(setProject).toHaveBeenCalledWith(project, null, workspace);
 });
+
+it('does not replace the already published copy URL again on session setup', async () => {
+  const original = location.href;
+  try {
+    const project = createEmptyVideoProject('Transferred');
+    const { replaceVideoEditorUrl } = await import('../browser-driver');
+    vi.mocked(replaceVideoEditorUrl).mockClear();
+    history.replaceState({}, '', '/video-editor.html?project=' + project.id);
+    const setProject = vi.fn();
+    createApplyLoadedProject(setProject, vi.fn())(project, null);
+    expect(setProject).toHaveBeenCalledOnce();
+    expect(replaceVideoEditorUrl).not.toHaveBeenCalled();
+  } finally {
+    history.replaceState({}, '', original);
+  }
+});

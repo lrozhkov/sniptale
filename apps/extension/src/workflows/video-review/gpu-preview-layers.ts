@@ -57,7 +57,10 @@ import {
   preparedReviewKey,
 } from './prepared-feedback';
 import { type createReviewAnnotationRenderer } from './annotation-renderer';
-import { drawReviewAnnotationText, reviewAnnotationLayers } from './draw-annotation-text';
+import {
+  drawReviewAnnotationText,
+  reviewAnnotationLayers,
+} from '../../features/video/composition/draw/annotation-text';
 import type { ReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/types';
 import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
 import { reviewGpuAnnotationLayer, reviewGpuAnnotationDensity } from './gpu-preview-annotations';

@@ -1,3 +1,4 @@
+import type { VideoSourceStyle } from '../../../features/video/project/scene/source-styles';
 import type { GlTransitionSelection } from '../../../features/video/project/transition/gl-catalog';
 import type { MotionFocusEdit } from '../../../features/video/project/motion/focus-appearance';
 import type { MotionSpatialEdit } from '../../../features/video/project/motion/spatial';
@@ -50,6 +51,29 @@ export type VideoEditorActionEventPatch = {
     | null;
 };
 
+export type MotionKeyEdit =
+  | { kind: 'add'; time: number; id: string }
+  | { kind: 'detach' }
+  | { kind: 'delete'; id: string }
+  | { kind: 'move'; id: string; time: number }
+  | {
+      kind: 'transition';
+      id: string;
+      transition: import('../../../features/video/project/motion/focus-keyframes').QuickEditFocusKeyEasing;
+    }
+  | {
+      kind: 'zoom';
+      id: string;
+      transform: Partial<{ scale: number; centerX: number; centerY: number }>;
+    }
+  | {
+      kind: 'blur';
+      id: string;
+      patch: Partial<import('../../../features/video/project/motion/blur').MotionBlurSetting>;
+    }
+  | { kind: 'appearance'; id: string; edit: MotionFocusEdit }
+  | { kind: 'value'; id: string; edit: MotionSpatialEdit };
+
 export type VideoEditorMotionRegionPatch = Partial<
   Pick<
     VideoProjectMotionRegion,
@@ -73,6 +97,7 @@ export type VideoEditorMotionRegionPatch = Partial<
   focusEdit?: MotionFocusEdit;
   motionBlurPhase?: MotionBlurPhaseEdit;
   spatialEdit?: MotionSpatialEdit;
+  keyEdit?: MotionKeyEdit;
   motionTransitionPhase?: MotionTransitionPhaseEdit;
   cameraFollow?: VideoProjectMotionRegion['cameraFollow'] | null;
 };
@@ -83,6 +108,11 @@ export type VideoEditorTransitionTemplatePatch = {
 };
 
 export type VideoProjectEffectInstancePatch = {
+  phaseChange?: {
+    phase: import('../../../features/video/review/annotation-effects/types').ReviewAnnotationPhaseKey;
+    value: number;
+    previous: number;
+  };
   duration?: number;
   rangeMode?: 'owner' | 'interval';
   sceneAnchors?: VideoProjectEffectInstance['sceneAnchors'];
@@ -91,8 +121,20 @@ export type VideoProjectEffectInstancePatch = {
   startTime?: number;
 };
 
+export type SourceCursorEdit = Pick<
+  import('../../../features/video/project/types/model').VideoProjectSourceInteractionDocument,
+  'cursorEnabled' | 'cursorMotions' | 'cursorAppearance'
+>;
+
 /** Original-source media edits; placement and source timing remain independent. */
 export type VideoEditorMediaClipEdit =
+  | {
+      kind: 'source-cursor';
+      previous: SourceCursorEdit | undefined;
+      value: SourceCursorEdit;
+      sourceInstanceId: string;
+    }
+  | { kind: 'source-styles'; styles: VideoSourceStyle[]; previous: VideoSourceStyle[] | undefined }
   | {
       kind: 'source-filters';
       stack: import('../../../features/image-filters/contract').SourceImageFilterStack | null;

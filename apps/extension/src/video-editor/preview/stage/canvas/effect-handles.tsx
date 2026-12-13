@@ -5,6 +5,7 @@ import {
   getCompositionRectStageStyle,
   mapPreviewEffectPoint,
   mapClientPointToCompositionPoint,
+  previewClipCamera,
   shouldLockPreviewClipToViewport,
 } from './geometry';
 import type { PreviewStageCanvasProps } from '../types';
@@ -38,7 +39,8 @@ export function PreviewEffectHandles(props: Props) {
   const instance = props.project.effectInstances?.find((item) => item.id === clip.effectInstanceId);
   const layout = getEffectClipObjectLayout(props.project, clip);
   if (!instance?.sceneAnchors || !layout?.handles) return null;
-  const lockToViewport = shouldLockPreviewClipToViewport(clip, props.camera, props.project);
+  const camera = previewClipCamera(clip, props.camera, props.project);
+  const lockToViewport = shouldLockPreviewClipToViewport(clip, camera, props.project);
   return (
     <>
       {layout.handles.map((handle) => {
@@ -47,7 +49,7 @@ export function PreviewEffectHandles(props: Props) {
         const mapped = mapPreviewEffectPoint(
           props.project,
           clip,
-          props.camera,
+          camera,
           props.currentTime,
           anchor
         );
@@ -55,7 +57,7 @@ export function PreviewEffectHandles(props: Props) {
         const style = getCompositionRectStageStyle(
           props.project,
           { ...clip.transform, ...mapped, width: 0, height: 0 },
-          props.camera,
+          camera,
           lockToViewport,
           stage
         );

@@ -39,7 +39,7 @@ export function removeVideoProjectLibrarySources(
       .filter(
         (clip) =>
           ('assetId' in clip && removedAssetIds.has(clip.assetId)) ||
-          (clip.type === 'EFFECT' &&
+          ((clip.type === 'EFFECT' || clip.type === 'TEXT') &&
             clip.attachment?.kind === 'source' &&
             removedAssetIds.has(clip.attachment.assetId)) ||
           (clip.type === 'EFFECT' &&
@@ -59,6 +59,21 @@ export function removeVideoProjectLibrarySources(
     .filter(({ id }) => !removedClipIds.has(id))
     .map((clip) => {
       const next = { ...clip };
+      if (next.type === 'VIDEO' && (next.sourceStyles || next.disabledFreezes)) {
+        const removeImage = (style: import('./scene/source-styles').VideoSourceStyle) => {
+          if (!style.background) return style;
+          const { sceneBackground: fill } = removeSourceBackground(
+            { ...project, sceneBackground: style.background.fill },
+            removedAssetIds
+          );
+          return fill ? { ...style, background: { ...style.background, fill } } : style;
+        };
+        if (next.sourceStyles) next.sourceStyles = next.sourceStyles.map(removeImage);
+        if (next.disabledFreezes)
+          next.disabledFreezes = next.disabledFreezes.map((hold) =>
+            hold.sourceStyles ? { ...hold, sourceStyles: hold.sourceStyles.map(removeImage) } : hold
+          );
+      }
       if (
         next.type === 'AUDIO' &&
         next.transcript?.replacements.some((replacement) =>

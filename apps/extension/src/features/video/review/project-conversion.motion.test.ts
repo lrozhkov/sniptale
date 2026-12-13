@@ -1,3 +1,4 @@
+import { motionBlurSampleBounds } from '../composition/motion/camera-interval';
 import { resolveProjectCameraConflicts } from '../composition/motion/project-follow';
 import { expect, it } from 'vitest';
 import { createVideoProjectFromRecording } from '../project/factories/creation';
@@ -139,13 +140,29 @@ it('carries a following optical lens from Gallery into a reopened Native project
 
 it.each([
   ...[true, false].flatMap((anchor) =>
-    [false, true].map((follow) => [anchor, follow, false] as const)
+    [false, true].map((follow) => [anchor, follow, false, false, false] as const)
   ),
-  [true, true, true] as const,
+  [true, true, true, false, false] as const,
+  [true, false, false, true, false] as const,
+  [true, false, false, true, true] as const,
+  [false, false, false, true, false] as const,
+  [true, true, false, true, false] as const,
 ])(
-  'converts and reopens Gallery framing with sourceAnchor=%s follow=%s cropExcursion=%s',
-  (anchor, follow, cropExcursion) => {
+  'converts and reopens Gallery framing with sourceAnchor=%s follow=%s cropExcursion=%s keys=%s longReveal=%s',
+  (anchor, follow, cropExcursion, keyed, longReveal) => {
     const input = motionFixture(anchor, follow);
+    if (keyed) {
+      const region = input.document.advancedContent.zoom.regions[0]!;
+      region.enter = { type: 'linear', duration: longReveal ? 5 : 0.3 };
+      region.exit = { type: 'linear', duration: longReveal ? 5 : 0.3 };
+      region.keys = [0, 0.2, 0.35, 0.65, 1].map((at, i) => ({
+        id: 'pose' + i,
+        family: 'zoom',
+        at,
+        ...(at === 1 ? {} : { transition: i === 1 ? ('hold' as const) : ('ease-in-out' as const) }),
+        transform: { scale: 1.55 + at, centerX: 0.15 + at * 0.7, centerY: 0.8 - at * 0.6 },
+      }));
+    }
     if (cropExcursion)
       input.seed.cursorTrack!.samples = input.seed.cursorTrack!.samples.map((sample, index) => {
         const x = [0.02, 0.95, 0.3, 0.9][index]!;
@@ -154,13 +171,15 @@ it.each([
     const before = structuredClone(input);
     const result = planReviewProjectConversion(input);
     if (result.status !== 'prepared') throw new Error(JSON.stringify(result));
-    expect(result.project.version).toBe(34);
+    expect(result.project.version).toBe(keyed ? 61 : 34);
     expect(isExportReadyVideoProject(result.project)).toBe(true);
     const project = hydrateVideoProject(JSON.parse(JSON.stringify(result.project)));
+    if (keyed && anchor && !longReveal)
+      expect(motionBlurSampleBounds(project, 1.195, 1).end).toBeCloseTo(1.2, 7);
     const raw = input.document.advancedContent.zoom.regions[0]!;
     for (const region of project.motionRegions!) {
-      expect(region.zoomInDuration).toBe(5);
-      expect(region.zoomOutDuration).toBe(5);
+      expect(region.zoomInDuration).toBe(keyed && !longReveal ? 0.3 : 5);
+      expect(region.zoomOutDuration).toBe(keyed && !longReveal ? 0.3 : 5);
       expect(region.perspective).toEqual(raw.perspective);
       expect(region.depthOfField).toEqual(raw.depthOfField);
       expect(region.motionBlur).toEqual(raw.motionBlur);
@@ -619,7 +638,7 @@ it.each([
   expect(input).toEqual(before);
 });
 
-it('omits a conflicting camera copy from Native composition without changing its retained Gallery content', () => {
+it('retains a conflicting camera copy without painting it or its non-overlapping tail', () => {
   const input = motionFixture();
   const original = input.document.advancedContent.zoom.regions[0]!;
   const copy = {
@@ -627,13 +646,39 @@ it('omits a conflicting camera copy from Native composition without changing its
     id: 'conflicting-copy',
     overlapPolicy: 'suppress' as const,
   };
-  input.document.advancedContent.zoom.regions.push(copy);
+  original.end = 2;
+  original.sourceAnchor = { start: 0, end: 2 };
+  copy.start = 1.5;
+  copy.sourceAnchor = { start: 1.5, end: 7 };
+  copy.transform.scale = 3.5;
+  const baseline = planReviewProjectConversion(input);
+  if (baseline.status !== 'prepared') throw Error('Missing baseline');
+  input.document.advancedContent.zoom.regions.unshift(copy);
   const result = planReviewProjectConversion(input);
   if (result.status !== 'prepared') throw new Error(JSON.stringify(result));
-  expect(result.project.motionRegions!.some((region) => region.id.includes(copy.id))).toBe(false);
-  expect(result.project.motionRegions!.some((region) => region.id.includes(original.id))).toBe(
+  const reopened = hydrateVideoProject(JSON.parse(JSON.stringify(result.project)));
+  const copies = reopened.motionRegions!.filter((part) => part.id.includes(copy.id));
+  expect(copies.length).toBeGreaterThan(1);
+  expect(copies.every((part) => part.overlapPolicy === 'suppress' && part.scale === 3.5)).toBe(
     true
   );
+  expect(isExportReadyVideoProject(reopened)).toBe(true);
+  expect(isHydratableVideoProject({ ...reopened, version: 60 })).toBe(false);
+  expect(
+    isHydratableVideoProject({
+      ...reopened,
+      motionRegions: [{ ...copies[0], overlapPolicy: 'bad' }],
+    })
+  ).toBe(false);
+  for (const time of [0.2, 1.3, 1.75, 2.4, 4.4]) {
+    const a = resolveVideoCompositionFrame(reopened, time).camera;
+    const b = resolveVideoCompositionFrame(baseline.project, time).camera;
+    expect(a.scale).toBeCloseTo(b.scale, 8);
+    expect(a.focusPoint).toEqual(b.focusPoint);
+  }
+  expect(
+    resolveVideoCompositionFrame({ ...reopened, motionRegions: copies }, 2.4).camera.scale
+  ).toBeGreaterThan(1);
   expect(input.document.advancedContent.zoom.regions).toContainEqual(copy);
 });
 
@@ -653,7 +698,8 @@ it('keeps independent spatial motion consistent in Gallery and reopened Native e
   const plan = planReviewProjectConversion(input);
   if (plan.status !== 'prepared') throw new Error(JSON.stringify(plan));
   const project = hydrateVideoProject(JSON.parse(JSON.stringify(plan.project)));
-  expect(project.version).toBe(55);
+  expect(project.version).toBe(61);
+  expect(project.motionRegions!.every((item) => item.sourceBinding?.linkedEdits)).toBe(true);
   expect(isExportReadyVideoProject(project)).toBe(true);
   const regions = projectReviewFocus(
     input.document.advancedContent.zoom.regions,
@@ -719,4 +765,194 @@ it.each([false, true])('transfers linked focus with a split or hidden endpoint (
     expect(from).toHaveLength(2);
     expect(target?.incomingConnection).toEqual({ fromRegionId: from[1]!.id, easing: 'LINEAR' });
   }
+});
+
+it.each([true, false])(
+  'transfers held and interpolated 3D keys through speed changes and reopening (visible %s)',
+  (visible) => {
+    const input = motionFixture(true, false);
+    input.ui.tracks.zoom = visible;
+    const region = input.document.advancedContent.zoom.regions[0]!;
+    region.effect = '3d';
+    region.transform = { scale: 1, centerX: 0.5, centerY: 0.5 };
+    region.enter = { type: 'linear', duration: 0.3 };
+    region.exit = { type: 'linear', duration: 0.3 };
+    const angle = (rotateY: number) => ({
+      enabled: true,
+      rotateX: 0,
+      rotateY,
+      rotateZ: 0,
+      strength: 0.7,
+    });
+    region.keys = [
+      { id: 'start', at: 0, family: '3d', perspective: angle(-22), transition: 'linear' },
+      { id: 'middle', at: 0.5, family: '3d', perspective: angle(22), transition: 'hold' },
+      { id: 'hold', at: 0.75, family: '3d', perspective: angle(-15), transition: 'ease-in-out' },
+      {
+        id: 'end',
+        at: 1,
+        family: '3d',
+        perspective: angle(30),
+        depthOfField: { ...region.depthOfField!, enabled: true },
+      },
+    ];
+    const original = structuredClone(input);
+    const plan = planReviewProjectConversion(input);
+    if (plan.status !== 'prepared') throw new Error(JSON.stringify(plan));
+    const project = hydrateVideoProject(JSON.parse(JSON.stringify(plan.project)));
+    expect(project.version).toBe(61);
+    expect(isExportReadyVideoProject(project)).toBe(true);
+    expect(isHydratableVideoProject({ ...project, version: 60 })).toBe(false);
+    expect(project.motionRegions!.length).toBeGreaterThan(1);
+    for (const part of project.motionRegions!) expect(part.keys).toEqual(region.keys);
+    const regions = projectReviewFocus(
+      input.document.advancedContent.zoom.regions,
+      buildReviewTimeMap(input.source.duration, input.document.edits)
+    );
+    for (const time of [0.15, 0.8, 1, 1.375, 1.75, 2, 2.5, 4, 4.25, 5.7]) {
+      const gallery = evaluateQuickEditCameraAtTime(regions, time);
+      const native = resolveVideoCompositionCamera({
+        project,
+        currentTime: time,
+        actions: [],
+        cursorSample: null,
+      });
+      if (!visible || !gallery.spatial) expect(native.spatial).toBeUndefined();
+      else {
+        expect(native.spatial?.perspective, 'perspective ' + time).toBeCloseTo(
+          gallery.spatial.perspective,
+          8
+        );
+        gallery.spatial.rotation.forEach((value, i) =>
+          expect(native.spatial?.rotation[i], 'rotation ' + time).toBeCloseTo(value, 8)
+        );
+        expect(native.spatial?.focus).toEqual(gallery.spatial.focus);
+      }
+    }
+    expect(input).toEqual(original);
+    for (const invalid of [
+      [],
+      [region.keys[1], region.keys[0]],
+      [{ ...region.keys[0], unexpected: 1 }],
+      Array(257).fill(region.keys[0]),
+      [{ id: 'bad', at: 0, family: 'zoom', transform: region.transform }],
+    ]) {
+      expect(
+        isHydratableVideoProject({
+          ...project,
+          motionRegions: [{ ...project.motionRegions![0], keys: invalid }],
+        })
+      ).toBe(false);
+    }
+  }
+);
+
+import {
+  createQuickEditFocusKeyAtPhase,
+  evaluateQuickEditBorderKeyAtPhase,
+  evaluateQuickEditFocusPhase,
+} from './advanced/focus-keyframes';
+import { evaluateQuickEditSpotlightsAtTime } from './advanced/focus';
+import { sampleCompositionSpotlightLayer } from '../composition/draw/project-spotlight';
+
+it.each(['spotlight', 'lens', 'border'] as const)(
+  'reopens keyed %s and samples its appearance across speed and cut boundaries',
+  (family) => {
+    const input = motionFixture();
+    const region = input.document.advancedContent.zoom.regions[0]!;
+    if (family === 'border') region.border = createQuickEditBorder();
+    else
+      region.spotlight = {
+        ...createQuickEditSpotlight(),
+        ...(family === 'lens'
+          ? ({ effect: 'magnify', lensShape: 'rounded', magnification: 2 } as const)
+          : ({ effect: 'dim' } as const)),
+      };
+    const first = createQuickEditFocusKeyAtPhase(region, 0, 'first')!;
+    const last = createQuickEditFocusKeyAtPhase(region, 1, 'last')!;
+    if (last.family === 'border') Object.assign(last.border, { width: 12, color: '#abcdefab' });
+    if (last.family === 'spotlight') Object.assign(last.spotlight, { effect: 'blur', blur: 16 });
+    if (last.family === 'lens')
+      Object.assign(last.spotlight, { lensShape: 'circle', magnification: 3 });
+    region.keys = [{ ...first, transition: 'linear' }, last];
+    const plan = planReviewProjectConversion(input);
+    if (plan.status !== 'prepared') throw new Error(JSON.stringify(plan));
+    const project = hydrateVideoProject(JSON.parse(JSON.stringify(plan.project)));
+    expect(isExportReadyVideoProject(project)).toBe(true);
+    for (const part of project.motionRegions!) expect(part.keys).toEqual(region.keys);
+    const invalid = structuredClone(project);
+    invalid.motionRegions![0]!.keys![0] = {
+      family: 'zoom',
+      id: 'first',
+      at: 0,
+      transform: region.transform,
+    };
+    expect(isHydratableVideoProject(invalid)).toBe(false);
+    const regions = projectReviewFocus(
+      input.document.advancedContent.zoom.regions,
+      buildReviewTimeMap(input.source.duration, input.document.edits)
+    );
+    const video = { x: 0, y: 0, width: 640, height: 360 };
+    for (const time of [0.2, 1.3, 1.8, 2.2, 4.2]) {
+      const frame = resolveVideoCompositionFrame(project, time);
+      const active = regions.find((item) => time >= item.start && time < item.end)!;
+      if (family === 'border') {
+        const layer = frame.visualLayers.find(
+          (layer) => layer.kind === 'video' && layer.borders?.length
+        );
+        expect(layer?.kind === 'video' && layer.borders![0]!.border).toEqual(
+          evaluateQuickEditBorderKeyAtPhase(active, evaluateQuickEditFocusPhase(active, time))
+        );
+      } else {
+        const expected = evaluateQuickEditSpotlightsAtTime({
+          regions,
+          time,
+          video,
+          output: video,
+          scale: 1,
+        })[0]!;
+        const actual = sampleCompositionSpotlightLayer({
+          state: frame.sceneSpotlights![0]!,
+          window: video,
+          extent: video,
+          scale: 1,
+          projection: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+        });
+        expect(actual).toMatchObject(expected);
+      }
+    }
+  }
+);
+
+it('uses the last and first authored spotlight poses inside a link gap', () => {
+  const input = motionFixture();
+  const source = input.document.advancedContent.zoom.regions[0]!;
+  source.end = 1;
+  source.sourceAnchor = { start: 0, end: 1 };
+  source.spotlight = createQuickEditSpotlight();
+  const target = {
+    ...structuredClone(source),
+    id: 'next',
+    start: 2,
+    end: 3,
+    sourceAnchor: { start: 2, end: 3 },
+  };
+  source.linkTo = target.id;
+  source.linkEasing = 'linear';
+  for (const item of [source, target]) {
+    item.keys = [0, 1].map((at) => {
+      const key = createQuickEditFocusKeyAtPhase(item, at, 'point-' + at)!;
+      if (key.family !== 'spotlight') throw Error('wrong family');
+      key.spotlight.strength = (item === source ? 0.1 : 0.6) + 0.2 * at;
+      return key;
+    });
+  }
+  input.document.advancedContent.zoom.regions.push(target);
+  const plan = planReviewProjectConversion(input);
+  if (plan.status !== 'prepared') throw Error(JSON.stringify(plan));
+  const project = hydrateVideoProject(JSON.parse(JSON.stringify(plan.project)));
+  const state = resolveVideoCompositionFrame(project, 1.25).sceneSpotlights?.[0];
+  expect(state?.from?.strength).toBeCloseTo(0.3);
+  expect(state?.spotlight.strength).toBeCloseTo(0.6);
+  expect(state?.progress).toBeCloseTo(0.5);
 });

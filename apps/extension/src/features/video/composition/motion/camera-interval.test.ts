@@ -251,3 +251,23 @@ it('selects archived follow demand on active regions and validated connections o
   };
   expect(hasCursorFollowingCameraAt(retained, 2)).toBe(true);
 });
+
+it('clamps a keyed zoom exposure to its moving span before a held key', () => {
+  const { project, first } = fixture();
+  const region: VideoProjectMotionRegion = {
+    ...first,
+    keys: [0, 0.5, 1].map((at, i) => ({
+      family: 'zoom',
+      at,
+      id: 'p' + i,
+      transform: { scale: 1.4 + at, centerX: 0.5, centerY: 0.5 },
+      ...(i === 2
+        ? {}
+        : { transition: i === 0 ? 'linear' : 'hold', motionBlur: { enabled: true, strength: 1 } }),
+    })),
+  };
+  project.motionRegions = [region];
+  expect(camera(project, 1.995).motionBlurAmount).toBe(1);
+  expect(camera(project, 2.005).motionBlurAmount).toBe(0);
+  expect(motionBlurSampleBounds(project, 1.995, 1).end).toBeCloseTo(2, 7);
+});

@@ -12,6 +12,7 @@ import {
   createVideoBlockInsertionAction,
 } from './helpers';
 import { createBookendPlacementAction } from './bookend';
+import { createRestoreFreezeAction } from './freeze';
 import { createMaterialPlacementAction } from './material';
 
 type VideoEditorStoreSet = VideoEditorProjectSliceSet;
@@ -26,6 +27,7 @@ export function createVideoEditorProjectInsertionActions(
   | 'placeMaterial'
   | 'appendMaterial'
   | 'placeBookendMaterial'
+  | 'restoreFreeze'
   | 'insertMaterial'
   | 'overlayMaterial'
   | 'addAnnotationOverlay'
@@ -39,6 +41,7 @@ export function createVideoEditorProjectInsertionActions(
       createMaterialPlacementAction(set, 'drop', target)(assetId, undefined, telemetry),
     placeBookendMaterial: createBookendPlacementAction(set),
     appendMaterial: createMaterialPlacementAction(set, 'append'),
+    restoreFreeze: createRestoreFreezeAction(set),
     insertMaterial: createMaterialPlacementAction(set, 'insert'),
     overlayMaterial: createMaterialPlacementAction(set, 'overlay'),
     addAssetClip: createAssetInsertionAction(set, get),

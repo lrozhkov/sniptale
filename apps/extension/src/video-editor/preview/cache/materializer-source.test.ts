@@ -522,3 +522,109 @@ it('advances a clip under a cut without moving its independently held read posit
     f.owner.dispose();
   }
 });
+
+it('draws one current scene for a video-only cut, leaving the overlay on its own sample', async () => {
+  const f = mountedCutFixture(true);
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    save: vi.fn(),
+    restore: vi.fn(),
+    drawImage: vi.fn(),
+    clearRect: vi.fn(),
+    setTransform: vi.fn(),
+  } as unknown as CanvasRenderingContext2D);
+  try {
+    const project = {
+      ...f.project,
+      clips: f.project.clips.map((clip) => ({ ...clip, sourceInstanceId: 'original' })),
+      compositionJoins: [{ ...f.project.compositionJoins[0]!, scope: 'video' as const }],
+    };
+    expect(f.owner.updateProject(project)).toBe(true);
+    for (const currentTime of [0.9, 1.1]) {
+      const input = { ...f.input, project, currentTime };
+      const prepared = await f.owner.prepareFrame(input);
+      try {
+        await prepared!.draw(input, f.controller.signal);
+        const scene: PreviewSceneRenderInput = io.render.mock.calls.at(-1)![0];
+        expect(scene.currentTime).toBe(currentTime);
+        const active = scene.preparedFrame!.sourceFrames!.nominal.get(
+          currentTime < 1 ? 'left' : 'right'
+        );
+        expect(active).toBeDefined();
+        expect(active!.orientation).toBeUndefined();
+        expect(
+          [...scene.preparedFrame!.sourceFrames!.bindings.values()].some(
+            (binding) => binding.source === active
+          )
+        ).toBe(true);
+        expect(scene.decodedVideoFrames!.get('overlay')?.orientation).toEqual({
+          rotation: 90,
+          flip: true,
+        });
+      } finally {
+        prepared?.release();
+      }
+    }
+    expect(io.render).toHaveBeenCalledTimes(2);
+    expect(f.release).toHaveBeenCalledTimes(2);
+  } finally {
+    f.owner.dispose();
+  }
+});
+
+it('renders two style endpoints with one lease and one current clock', async () => {
+  const f = mountedCutFixture();
+  const drawImage = vi.fn();
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
+    this: HTMLCanvasElement
+  ) {
+    return {
+      canvas: this,
+      save: vi.fn(),
+      restore: vi.fn(),
+      drawImage,
+      clearRect: vi.fn(),
+      setTransform: vi.fn(),
+    } as unknown as CanvasRenderingContext2D;
+  });
+  try {
+    const project = {
+      ...f.project,
+      compositionJoins: [],
+      clips: f.project.clips.map((clip) => ({
+        ...clip,
+        sourceStyles: [
+          {
+            id: 'style',
+            start: 0,
+            end: 1,
+            enter: { type: 'dissolve' as const, duration: 1 },
+            background: {
+              fill: { kind: 'solid' as const, color: '#ffee99' },
+              layout: { padding: 8, windowCornerRadius: 4 },
+            },
+          },
+        ],
+      })),
+    };
+    expect(f.owner.updateProject(project)).toBe(true);
+    const input = { ...f.input, project, currentTime: 0.5 };
+    const captured = await f.owner.prepareFrame(input);
+    try {
+      await captured!.draw(input, f.controller.signal);
+      expect(io.render).toHaveBeenCalledTimes(2);
+      const scenes = io.render.mock.calls.map(([scene]) => scene as PreviewSceneRenderInput);
+      expect(scenes.map((scene) => scene.currentTime)).toEqual([0.5, 0.5]);
+      expect(scenes[0]!.project.sceneBackground).not.toEqual({ kind: 'solid', color: '#ffee99' });
+      expect(scenes[1]!.project.sceneBackground).toEqual({ kind: 'solid', color: '#ffee99' });
+      expect(drawImage).toHaveBeenCalledTimes(2);
+      expect(f.provider.acquire).toHaveBeenCalledOnce();
+      expect(vi.mocked(f.provider.acquire).mock.calls[0]![0]).toHaveLength(1);
+      expect(f.release).not.toHaveBeenCalled();
+    } finally {
+      captured?.release();
+    }
+    expect(f.release).toHaveBeenCalledOnce();
+  } finally {
+    f.owner.dispose();
+  }
+});

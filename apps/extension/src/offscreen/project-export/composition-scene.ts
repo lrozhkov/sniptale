@@ -1,3 +1,6 @@
+import { prepareProjectTitleFonts } from '../../features/video/composition/draw/annotation-text-fonts';
+import { resolveVideoSourceStyleFrame } from '../../features/video/project/scene/source-style-frame';
+import { createStyleRenderer } from '../../workflows/video/native-composition/style-render';
 import { resolveVideoCompositionRenderPasses } from '../../features/video/composition/timeline/render';
 import { hasCursorFollowingCameraAt } from '../../features/video/composition/motion/camera-interval';
 import { disposeEffectRuntimeComposition } from '../../features/video/composition/effect-runtime';
@@ -16,11 +19,38 @@ import type { ProjectCompositionSceneInput } from './types';
 export async function renderProjectCompositionScene(
   args: ProjectCompositionSceneInput
 ): Promise<void> {
+  const style = resolveVideoSourceStyleFrame(args.project, args.currentTime);
+  if (!style.edge && style.project === args.project) return renderScene(args);
+  // A precomputed index references the base clips and cannot describe local style views.
+  const { compositionIndex: _base, ...view } = args;
+  if (!style.edge) return renderScene({ ...view, project: style.project });
+  const renderer = createStyleRenderer(
+    args.ownerDocument ?? args.context.canvas.ownerDocument,
+    args.settings
+  );
+  try {
+    await renderer.draw(
+      style,
+      args.context,
+      args.signal ?? new AbortController().signal,
+      (project, context) => renderScene({ ...view, project, context })
+    );
+  } finally {
+    renderer.dispose();
+  }
+}
+
+async function renderScene(args: ProjectCompositionSceneInput) {
   const { context, currentTime, job, project, settings, signal } = args;
   const assertLive = () => {
     if (job.cancelled || signal?.aborted) throw new Error('PROJECT_EXPORT_CANCELLED');
   };
   assertLive();
+  const fonts = prepareProjectTitleFonts(project.clips, signal);
+  if (fonts) {
+    await fonts;
+    assertLive();
+  }
   let renderProject = project;
   if (hasCursorFollowingCameraAt(project, currentTime)) {
     job.cursorTrajectoryRenderer ??= createRecordingCursorTrajectoryRenderer();
@@ -70,6 +100,15 @@ export async function renderProjectCompositionScene(
         ...(args.compositionIndex ? { timelineIndex: args.compositionIndex } : {}),
       })
     : undefined;
+  const sampling = job.sourceSampling;
+  const join = args.sourceJoin;
+  const sourceSampling: typeof sampling =
+    sampling && join
+      ? {
+          ...sampling,
+          prepare: (input) => sampling.prepare({ ...input, sourceJoin: join }),
+        }
+      : sampling;
   const frameArgs = {
     ...(renderPasses ? { renderPasses } : {}),
     ...(args.compositionIndex ? { compositionIndex: args.compositionIndex } : {}),
@@ -81,7 +120,7 @@ export async function renderProjectCompositionScene(
     project: renderProject,
     ...(signal ? { signal } : {}),
     spatialRenderer: () => getProjectExportSpatialRenderer(job, signal),
-    ...(job.sourceSampling ? { sourceSampling: job.sourceSampling } : {}),
+    ...(sourceSampling ? { sourceSampling } : {}),
   };
   let frames: Awaited<ReturnType<typeof renderOffscreenProjectEffectFrames>>;
   try {
@@ -102,9 +141,7 @@ export async function renderProjectCompositionScene(
         ...(args.sourceSamplingFallback
           ? { sourceSamplingFallback: args.sourceSamplingFallback }
           : {}),
-        ...(job.sourceSampling
-          ? { sourceSampling: job.sourceSampling, ...(signal ? { signal } : {}) }
-          : {}),
+        ...(sourceSampling ? { sourceSampling, ...(signal ? { signal } : {}) } : {}),
         ...(args.compositionIndex ? { compositionIndex: args.compositionIndex } : {}),
         ...(frames ? { effectRuntimeFrames: frames } : {}),
         ...(args.backgroundCache ? { backgroundCache: args.backgroundCache } : {}),

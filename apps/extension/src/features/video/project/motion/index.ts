@@ -1,5 +1,6 @@
+import { parseQuickEditFocusKeys, motionFocusFamily } from './focus-keyframes';
 import { parseQuickEditBorder, parseQuickEditSpotlight } from '../scene/focus-appearance';
-import { isCameraMotionRegion } from './normalization';
+import { resolveMotionConnectionSource } from './connections';
 import { DEFAULT_CURSOR_COMPOSITION, normalizeMotionSpatialSettings } from './spatial';
 import { parseMotionPhaseTransitions } from './transitions';
 import type { MotionPhaseTransitions } from './transitions';
@@ -13,7 +14,6 @@ import {
   type VideoProject,
   type VideoProjectMotionArea,
   type VideoProjectMotionRegion,
-  type VideoProjectVideoClip,
 } from '../types/index';
 import {
   clampFocusAreaOrigin,
@@ -49,186 +49,13 @@ function normalizeMotionConnection(value: unknown): VideoProjectMotionRegion['in
   return easing ? { fromRegionId: value.fromRegionId, easing } : undefined;
 }
 
-/** Resolves a connection against current neighbours, never a second persisted timeline. */
-export function resolveMotionConnectionSource(
-  project: Pick<VideoProject, 'motionRegions' | 'clips'>,
-  destination: VideoProjectMotionRegion
-): VideoProjectMotionRegion | null {
-  if (!destination.incomingConnection) return null;
-  const previous = resolveMotionConnectionCandidate(project, destination);
-  const authoredSource = project.motionRegions?.find(
-    (region) => region.id === destination.incomingConnection?.fromRegionId
-  );
-  const sourceGroup = authoredSource?.sourceBinding?.animationGroupId;
-  const matchesSource =
-    previous &&
-    (previous.id === destination.incomingConnection.fromRegionId ||
-      (sourceGroup && previous.sourceBinding?.animationGroupId === sourceGroup));
-  return previous && matchesSource ? previous : null;
-}
-
-/** Nearest compatible held state; the UI can offer it before a connection is authored. */
-export function resolveMotionConnectionCandidate(
-  project: Pick<VideoProject, 'motionRegions' | 'clips'>,
-  destination: VideoProjectMotionRegion
-): VideoProjectMotionRegion | null {
-  if (destination.duration <= 0 || !isConnectableMotionState(destination)) return null;
-  let previous: VideoProjectMotionRegion | null = null;
-  for (const region of project.motionRegions ?? []) {
-    if (
-      !hasSameMotionConnectionTarget(project, region, destination) ||
-      region.duration <= 0 ||
-      region.id === destination.id ||
-      region.startTime > destination.startTime
-    )
-      continue;
-    if (!previous || region.startTime > previous.startTime) previous = region;
-  }
-  return previous &&
-    previous.startTime + previous.duration <= destination.startTime &&
-    isConnectableMotionState(previous)
-    ? previous
-    : null;
-}
-
-function hasSameMotionConnectionTarget(
-  project: Pick<VideoProject, 'clips'>,
-  source: VideoProjectMotionRegion,
-  destination: VideoProjectMotionRegion
-): boolean {
-  if (source.effect === '3d' || destination.effect === '3d')
-    return source.effect === destination.effect;
-  if (source.spotlight && destination.spotlight) {
-    return (
-      source.spotlightTarget === destination.spotlightTarget &&
-      (source.spotlightTarget === 'viewport' ||
-        (source.sourceBinding?.coordinateSpace === 'source-window' ||
-        destination.sourceBinding?.coordinateSpace === 'source-window'
-          ? motionWindowConnectionClips(project, source, destination) !== null
-          : source.sourceBinding !== undefined &&
-            source.sourceBinding.clipId === destination.sourceBinding?.clipId))
-    );
-  }
-  if (!isCameraMotionRegion(source) || !isCameraMotionRegion(destination)) return false;
-  const sourceWindow = source.sourceBinding?.coordinateSpace === 'source-window';
-  const targetWindow = destination.sourceBinding?.coordinateSpace === 'source-window';
-  return sourceWindow || targetWindow
-    ? sourceWindow &&
-        targetWindow &&
-        motionWindowConnectionClips(project, source, destination) !== null
-    : true;
-}
-
-/** Split authoring parts share only their own compatible incoming and outgoing connections. */
-export function resolveMotionConnectionEdges(
-  project: Pick<VideoProject, 'clips' | 'motionRegions'>,
-  region: VideoProjectMotionRegion
-) {
-  const group = region.sourceBinding?.animationGroupId;
-  const sameKind = (item: VideoProjectMotionRegion) =>
-    region.effect === '3d'
-      ? item.effect === '3d'
-      : region.spotlight
-        ? item.spotlight !== undefined && item.spotlightTarget === region.spotlightTarget
-        : isCameraMotionRegion(item);
-  const parts = group
-    ? (project.motionRegions ?? [])
-        .filter(sameKind)
-        .filter((item) => item.duration > 0 && item.sourceBinding?.animationGroupId === group)
-        .toSorted((a, b) => (a.animation?.start ?? 0) - (b.animation?.start ?? 0))
-    : [region];
-  const first = parts[0] ?? region,
-    last = parts.at(-1) ?? region;
-  return {
-    connectedIn: resolveMotionConnectionSource(project, first) !== null,
-    connectedOut: (project.motionRegions ?? [])
-      .filter(sameKind)
-      .some((item) => resolveMotionConnectionSource(project, item)?.id === last.id),
-  };
-}
-
-/** Resolve the visible clip without crossing an independent instance, timeline gap, overlap, or layout change. */
-export function resolveMotionConnectionVideo(
-  project: Pick<VideoProject, 'clips'>,
-  source: VideoProjectMotionRegion,
-  destination: VideoProjectMotionRegion,
-  time: number
-): VideoProjectVideoClip | null {
-  return (
-    motionWindowConnectionClips(project, source, destination)?.find(
-      (clip) => time >= clip.startTime && time < clip.startTime + clip.duration
-    ) ?? null
-  );
-}
-
-function motionWindowConnectionClips(
-  project: Pick<VideoProject, 'clips'>,
-  source: VideoProjectMotionRegion,
-  destination: VideoProjectMotionRegion
-): VideoProjectVideoClip[] | null {
-  if (
-    source.sourceBinding?.coordinateSpace !== 'source-window' ||
-    destination.sourceBinding?.coordinateSpace !== 'source-window'
-  )
-    return null;
-  const first = project.clips.find((clip) => clip.id === source.sourceBinding?.clipId);
-  const last = project.clips.find((clip) => clip.id === destination.sourceBinding?.clipId);
-  if (first?.type !== 'VIDEO' || last?.type !== 'VIDEO') return null;
-  if (first.id === last.id) return [first];
-  if (
-    !first.sourceInstanceId ||
-    first.sourceInstanceId !== last.sourceInstanceId ||
-    first.trackId !== last.trackId ||
-    first.assetId !== last.assetId
-  )
-    return null;
-  const geometry = (clip: VideoProjectVideoClip) =>
-    JSON.stringify({
-      transform: clip.transform,
-      crop: clip.sourceCrop,
-      fit: clip.fitMode,
-      header: clip.windowHeader,
-      corner: clip.windowCornerRadius,
-    });
-  const expected = geometry(first);
-  const chain = project.clips
-    .filter(
-      (clip): clip is VideoProjectVideoClip =>
-        clip.type === 'VIDEO' &&
-        clip.duration > 0 &&
-        clip.trackId === first.trackId &&
-        clip.assetId === first.assetId &&
-        clip.sourceInstanceId === first.sourceInstanceId &&
-        clip.startTime < last.startTime + last.duration &&
-        clip.startTime + clip.duration > first.startTime
-    )
-    .toSorted((a, b) => a.startTime - b.startTime);
-  if (
-    chain[0]?.id !== first.id ||
-    chain.at(-1)?.id !== last.id ||
-    chain.some((clip) => geometry(clip) !== expected)
-  )
-    return null;
-  for (let index = 1; index < chain.length; index++) {
-    const previous = chain[index - 1]!,
-      current = chain[index]!;
-    if (Math.abs(previous.startTime + previous.duration - current.startTime) > 1e-6) return null;
-  }
-  return chain;
-}
-
-function isConnectableMotionState(region: VideoProjectMotionRegion): boolean {
-  return (
-    region.effect === '3d' ||
-    Boolean(region.spotlight) ||
-    (isCameraMotionRegion(region) &&
-      (region.focusMode === VideoMotionFocusMode.MANUAL ||
-        region.focusMode === VideoMotionFocusMode.MANUAL_AREA ||
-        region.focusMode === VideoMotionFocusMode.ACTION ||
-        (region.focusMode === VideoMotionFocusMode.CURSOR &&
-          region.sourceBinding?.coordinateSpace === 'source-window')))
-  );
-}
+export {
+  resolveMotionConnectionCandidate,
+  resolveMotionConnectionSource,
+  resolveMotionConnectionEdges,
+  resolveMotionConnectionVideo,
+  motionWindowConnectionClips,
+} from './connections';
 
 export function createMotionFocusAreaFromPointScale(
   project: Pick<VideoProject, 'height' | 'width'>,
@@ -353,6 +180,7 @@ export function normalizeVideoProjectMotionRegion(
   project: Pick<VideoProject, 'actionEvents' | 'clips' | 'duration' | 'height' | 'width'>,
   region: VideoProjectMotionRegion
 ): VideoProjectMotionRegion {
+  const keys = parseQuickEditFocusKeys(region.keys, motionFocusFamily(region));
   const sourceBinding = parseMotionSourceBinding(region.sourceBinding);
   const border = parseQuickEditBorder(region.border);
   const borderTarget = region.borderTarget;
@@ -381,6 +209,8 @@ export function normalizeVideoProjectMotionRegion(
     retainedPhases || exit.type === 'none' ? region.zoomOutDuration : exit.duration;
 
   return projectMotionSourceBinding(project, {
+    ...(region.overlapPolicy === 'suppress' ? { overlapPolicy: region.overlapPolicy } : {}),
+    ...(keys ? { keys } : {}),
     ...(region.effect === '3d' ? { effect: '3d' as const } : {}),
     ...(region.effect === '3d' && region.spatialMotion
       ? { spatialMotion: region.spatialMotion }
@@ -444,6 +274,12 @@ export function resolveActiveSpatialMotionRegions(
     if (region.effect !== '3d' || region.duration <= 0 || region.sourceBinding?.dormant) continue;
     if (
       accepted.some((other) => {
+        if (
+          other.sourceBinding?.coordinateSpace === 'source-window' &&
+          region.sourceBinding?.coordinateSpace === 'source-window' &&
+          other.sourceBinding.clipId !== region.sourceBinding.clipId
+        )
+          return false;
         const destination = project.motionRegions?.find(
           (r) => r.effect === '3d' && resolveMotionConnectionSource(project, r)?.id === other.id
         );

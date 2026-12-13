@@ -129,20 +129,15 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
       };
       await expect(page.locator('[data-ui="video-editor.timeline.surface"]')).toBeVisible();
       await selectAudio();
-      const mode = page.getByRole('group', {
+      const mode = page.getByRole('button', {
         name: label('videoEditor.sidebar.contentDuration'),
         exact: true,
       });
-      const follow = mode.getByRole('button', {
-        name: label('videoEditor.sidebar.contentDurationProject'),
-        exact: true,
-      });
-      const include = mode.getByRole('button', {
-        name: label('videoEditor.sidebar.audioDurationContent'),
-        exact: true,
-      });
-      await expect(include).toHaveAttribute('aria-pressed', 'true');
-      await follow.focus();
+      const follow = label('videoEditor.sidebar.contentDurationProject');
+      const include = label('videoEditor.sidebar.audioDurationContent');
+      await expect(mode).toContainText(include);
+      await mode.click();
+      await page.getByRole('option', { name: follow, exact: true }).focus();
       await page.keyboard.press('Enter');
       await expect.poll(async () => (await readNativeVideoProject(page))?.duration).toBe(2);
       await page.locator('[data-ui="video-editor.timeline.toolbar.undo"]').click();
@@ -152,7 +147,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
       await page.reload();
       await expect(page.locator('[data-ui="video-editor.timeline.surface"]')).toBeVisible();
       await selectAudio();
-      await expect(follow).toHaveAttribute('aria-pressed', 'true');
+      await expect(mode).toContainText(follow);
       const saved = (await readNativeVideoProject(page))!;
       expect(saved.version).toBe(30);
       expect(saved.clips.find((clip) => clip.id === audio.id)).toMatchObject({
@@ -161,12 +156,13 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
         fadeOutMs: 1500,
         durationMode: 'project',
       });
-      await checkInspectorPaintedFont(page, follow, 'audio-duration-font');
+      await checkInspectorPaintedFont(page, mode, 'audio-duration-font');
       await page.screenshot({
         path: info.outputPath('audio-duration-project.png'),
         fullPage: false,
       });
-      await include.click();
+      await mode.click();
+      await page.getByRole('option', { name: include, exact: true }).click();
       await expect.poll(async () => (await readNativeVideoProject(page))?.duration).toBe(4);
       const reference = (await readNativeVideoProject(page))!;
       await page.screenshot({
@@ -191,7 +187,8 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
           await expect
             .poll(async () => Math.round((await inspector.boundingBox())!.width))
             .toBe(width);
-          await expect(include).toBeVisible();
+          await expect(mode).toBeVisible();
+          await expect(mode).toContainText(include);
           expect(await mode.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(
             true
           );

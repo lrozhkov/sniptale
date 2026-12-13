@@ -17,7 +17,11 @@ import {
 } from '../../review/advanced/scene';
 import type { QuickEditZoomRegion } from '../../review/advanced/types';
 import { getFittedMediaWindowFrame, getFittedMediaContentFrame } from '../draw/fitted-media';
-import { shouldLockVisualLayerToViewport } from './layer-camera';
+import {
+  cameraForLayer,
+  segmentVisualLayersByViewportLock,
+  shouldLockVisualLayerToViewport,
+} from './layer-camera';
 import { resolveVideoCompositionFrame, resolveVideoCompositionCursor } from '../timeline/frame';
 import { applyVideoProjectMutationPatch } from '../../project/mutation';
 import { isExportReadyVideoProject } from '../../project/validation/root';
@@ -1063,3 +1067,76 @@ it('keeps the cursor of a second video independent from inner source motion', ()
   expect(frame.camera.sourceContentTransform).toBeDefined();
   expect(frame.cursor).toEqual(baseline);
 });
+
+it.each(['content', 'window'] as const)(
+  'keeps simultaneous %s zoom and perspective on their own tracks',
+  (zoomBehavior) => {
+    const conversion = planReviewProjectConversion(fixture());
+    if (conversion.status !== 'prepared') throw new Error(JSON.stringify(conversion));
+    const project = conversion.project;
+    project.sceneBackground = { ...project.sceneBackground!, zoomBehavior };
+    const main = project.clips.find((clip) => clip.type === 'VIDEO')!;
+    const track = project.tracks.find((track) => track.id === main.trackId)!;
+    project.tracks.push({ ...track, id: 'upper', order: 20 });
+    const inset = {
+      ...main,
+      id: 'inset',
+      sourceInstanceId: 'independent',
+      trackId: 'upper',
+      transform: { ...main.transform, x: 120, width: 140, height: 90 },
+    };
+    project.clips.push(inset);
+    const effects = [main, inset].flatMap((clip, index) => {
+      const zoom = {
+        ...createVideoProjectMotionRegion(project, 0),
+        duration: 2,
+        scale: index ? 1.5 : 2,
+        focusMode: 'MANUAL' as const,
+        sourceBinding: {
+          clipId: clip.id,
+          coordinateSpace: 'source-window' as const,
+          sourceStart: 0,
+          sourceEnd: 2,
+          animation: { start: 0, end: 2, duration: 2 },
+        },
+      };
+      return [
+        zoom,
+        {
+          ...zoom,
+          id: 'pose-' + clip.id,
+          effect: '3d' as const,
+          scale: 1,
+          perspective: {
+            enabled: true,
+            rotateX: -12,
+            rotateY: index ? 18 : -18,
+            rotateZ: 0,
+            strength: 0.5,
+          },
+        },
+      ];
+    });
+    const frame = resolveVideoCompositionFrame({ ...project, motionRegions: effects }, 0.75);
+    const videos = frame.visualLayers
+      .filter((layer) => layer.kind === 'video')
+      .filter((layer) => [main.id, inset.id].includes(layer.clipId));
+    expect(videos).toHaveLength(2);
+    const groups = segmentVisualLayersByViewportLock(videos, frame.camera);
+    expect(groups.map((group) => group.isLocked)).toEqual([false, false]);
+    for (const layer of videos) {
+      const expected = resolveVideoCompositionFrame(
+        {
+          ...project,
+          motionRegions: effects.filter((effect) => effect.sourceBinding.clipId === layer.clipId),
+        },
+        0.75
+      );
+      expect(expected.camera.spatial).toBeDefined();
+      expect(layer.sourceContentTransform).toEqual(expected.camera.sourceContentTransform);
+      const group = groups.find((group) => group.layers.includes(layer))!;
+      expect(group.layers).toEqual([layer]);
+      expect(cameraForLayer(frame.camera, layer)).toEqual(expected.camera);
+    }
+  }
+);

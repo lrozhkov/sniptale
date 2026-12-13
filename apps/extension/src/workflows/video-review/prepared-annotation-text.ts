@@ -10,8 +10,11 @@ import type { ReviewTimeSegment } from '../../features/video/review/time-segment
 import {
   prepareReviewAnnotationTextLayout,
   reviewAnnotationTextSelectionBounds,
-} from './annotation-text-layout';
-import { drawReviewAnnotationText, reviewAnnotationTextBlurPixels } from './draw-annotation-text';
+} from '../../features/video/composition/draw/annotation-text-layout';
+import {
+  drawReviewAnnotationText,
+  reviewAnnotationTextBlurPixels,
+} from '../../features/video/composition/draw/annotation-text';
 import type { ReviewGpuRasterPrimitives } from './preview-render-resources';
 
 type Size = { width: number; height: number };
@@ -230,6 +233,13 @@ export function preparedReviewTextLayer(args: {
   const { clip, plane, target, density, primitives } = args;
   const sample = sampleReviewAnnotationText(clip, args.time, args.segments);
   if (!sample || sample.reveal) return null;
+  // A local texture resamples fractional marker edges when a reveal settles. Keep the
+  // same destination-aligned raster throughout the clip for these hard-edged rows.
+  if (
+    clip.appearance?.background.mode === 'marker' &&
+    (reviewTextRevealUnit(clip.entrance) || reviewTextRevealUnit(clip.exit))
+  )
+    return null;
   const { motion } = sample;
   if (
     motion.opacity !== 1 ||

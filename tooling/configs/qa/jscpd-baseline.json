@@ -1930,6 +1930,24 @@
       }
     },
     {
+      "id": "829644b35c7810a9b04f9bff625f761c3dcae3a793034aaa53d9792ad1873be0",
+      "classification": "tool-noise",
+      "owner": "Video composition annotation font faces",
+      "reason": "The Latin subset descriptors for JetBrains Mono and Literata share a Unicode range. Each font face requires its own family, weight range, and asset URL. CSS font-face descriptors cannot use a shared declaration or a custom property for unicode-range.",
+      "removalCondition": "Remove when this exact pair of face definitions disappears or the font owner generates the declarations from a shared subset inventory.",
+      "reviewBy": "2027-02-20",
+      "firstFile": {
+        "path": "apps/extension/src/features/video/composition/draw/annotation-text-fonts.css",
+        "start": 15,
+        "end": 22
+      },
+      "secondFile": {
+        "path": "apps/extension/src/features/video/composition/draw/annotation-text-fonts.css",
+        "start": 35,
+        "end": 42
+      }
+    },
+    {
       "id": "82c1a40b87c65980d36919ded64396ed05c07b6749b21e3a4546cbf4292389d0",
       "classification": "tool-noise",
       "owner": "features/video/project/cursor-motion/apple pinned source artwork",
@@ -2635,7 +2653,7 @@
       "id": "aa6914db950192ac7705fe43e6d735e74c09a67144a00f8e226e9e406d75743e",
       "classification": "tool-noise",
       "owner": "features/video/audio/source-envelope",
-      "reason": "The common initial loop shape surrounds materially different accepted intent: gain allows volume\u22642, minimum0.001s, sorts and rejects overlap; attenuation allows volume\u22641, anypositive duration and retains overlapping/order intent.",
+      "reason": "The common initial loop shape surrounds materially different accepted intent: gain allows volume≤2, minimum0.001s, sorts and rejects overlap; attenuation allows volume≤1, anypositive duration and retains overlapping/order intent.",
       "removalCondition": "Remove the exact pair when its endpoints change or disappear; reassess if both contracts acquire one accepted authority.",
       "reviewBy": "2027-04-15",
       "firstFile": {
@@ -3745,24 +3763,6 @@
         "path": "apps/extension/src/content/selection/design-review/picker.ts",
         "start": 117,
         "end": 134
-      }
-    },
-    {
-      "id": "fd611d8dc78895db0746bae5922ae46612b2144b06cac74df764ce91483241b7",
-      "classification": "tool-noise",
-      "owner": "Gallery annotation font faces",
-      "reason": "The Latin subset descriptors for JetBrains Mono and Literata share a Unicode range. Each font face requires its own family, weight range, and asset URL. CSS font-face descriptors cannot use a shared declaration or a custom property for unicode-range.",
-      "removalCondition": "Remove when this exact pair of face definitions disappears or the font owner generates the declarations from a shared subset inventory.",
-      "reviewBy": "2027-02-20",
-      "firstFile": {
-        "path": "apps/extension/src/gallery/video-review/annotation-text-fonts.css",
-        "start": 15,
-        "end": 22
-      },
-      "secondFile": {
-        "path": "apps/extension/src/gallery/video-review/annotation-text-fonts.css",
-        "start": 35,
-        "end": 42
       }
     },
     {

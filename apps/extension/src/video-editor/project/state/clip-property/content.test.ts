@@ -1,3 +1,6 @@
+import { splitProjectClipsAtTime } from '../clip-timeline/split';
+import { animatedTitleSample } from '../../../../features/video/project/text/animated-title';
+import { reviewBuiltinTextTemplates } from '../../../../features/video/review/annotation-effects/text-templates';
 import { expect, it } from 'vitest';
 import {
   VideoMediaFitMode,
@@ -230,4 +233,51 @@ it('supports style swaps that preserve placement, target, and timing overrides',
       type: VideoProjectClipType.ANNOTATION,
     })
   );
+});
+
+it('retains the title clock on a preset edit and refuses stale, invalid and locked changes', () => {
+  const store = createContentStore();
+  store.getState().setProject(createProjectWithMediaTrack());
+  const read = () =>
+    store.getState().project!.clips.find((c) => c.type === 'TEXT' && c.id === 'clip-text');
+  const settings = { ...reviewBuiltinTextTemplates.marker, enabled: true };
+  const apply = store.getState().updateTextClipStyle;
+  apply('clip-text', { animatedTitle: { previous: undefined, settings } });
+  const selected = read()!;
+  if (selected.type !== 'TEXT' || !selected.title) throw new Error('Missing title');
+  const split = splitProjectClipsAtTime(
+    store.getState().project!,
+    selected.id,
+    selected.startTime + 0.75
+  );
+  const tail = split.clips.find((c) => c.type === 'TEXT' && c.id !== selected.id && c.title);
+  if (tail?.type !== 'TEXT') throw new Error('Missing trailing title');
+  expect(animatedTitleSample(tail, tail.startTime + 0.25, split)?.time).toBeCloseTo(1, 7);
+  const previous = selected.title;
+  expect(previous).toMatchObject({
+    duration: 2,
+    rate: 1,
+    offset: 0,
+    entrance: { preset: 'cascade' },
+  });
+  const patch = { animatedTitle: { previous, settings: { ...settings, fontSize: 0.2 } } };
+  apply('clip-text', patch);
+  expect(read()).toMatchObject({ title: { ...previous, fontSize: 0.2 } });
+  const changed = read()!;
+  apply('clip-text', { animatedTitle: { previous, settings } });
+  expect(read()).toEqual(changed);
+  if (changed.type !== 'TEXT') throw new Error();
+  apply('clip-text', {
+    animatedTitle: { previous: changed.title, settings: { ...settings, fontSize: 3 } },
+  });
+  store.getState().convertTextClipToAnnotation('clip-text', VideoOverlayTemplateKind.TITLE_REVEAL);
+  expect(read()).toEqual(changed);
+  store.getState().updateTextClipContent('clip-text', 'x'.repeat(4097));
+  expect(read()).toEqual(changed);
+  const project = store.getState().project!;
+  store
+    .getState()
+    .setProject({ ...project, tracks: project.tracks.map((t) => ({ ...t, locked: true })) });
+  apply('clip-text', { animatedTitle: { previous: changed.title, settings } });
+  expect(read()).toEqual(changed);
 });

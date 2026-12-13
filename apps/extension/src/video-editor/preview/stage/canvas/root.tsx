@@ -255,7 +255,36 @@ function PreviewStageRootOverlayLayer(props: {
     params.camera,
     params.currentTime
   );
-  if (!accepted || params.cameraInteractionEnabled === false)
+  // The next picture can still be pending while the pointer owns an accepted mask.
+  // Keep that gesture mounted only for its original document, playhead and selection.
+  const [capture, setCapture] = React.useState<{
+    project: typeof project;
+    time: number;
+    regionId: string;
+  } | null>(null);
+  const previewMotion: typeof params.onPreviewMotion = params.onPreviewMotion
+    ? (draft) => {
+        if (draft?.kind === 'focus') {
+          setCapture(
+            (previous) =>
+              previous ?? {
+                project: draft.project,
+                time: params.currentTime,
+                regionId: draft.regionId,
+              }
+          );
+        } else setCapture(null);
+        params.onPreviewMotion?.(draft);
+      }
+    : undefined;
+  const movingFocus =
+    capture &&
+    !params.isPlaying &&
+    capture.project === params.motionProject &&
+    capture.regionId === region?.id &&
+    capture.time === params.currentTime &&
+    !!initial.focusHandle;
+  if (!accepted || (params.cameraInteractionEnabled === false && !movingFocus))
     return (
       <>
         <PreviewStageGridOverlay project={params.project} {...gridProps} />
@@ -278,7 +307,7 @@ function PreviewStageRootOverlayLayer(props: {
         onUpdateActionEventDetails={params.onUpdateActionEventDetails}
         onUpdateMotionRegion={params.onUpdateMotionRegion}
         motionProject={params.motionProject}
-        onPreviewMotion={params.onPreviewMotion}
+        onPreviewMotion={previewMotion}
         onUpsertObjectTrackCorrectionAnchor={params.onUpsertObjectTrackCorrectionAnchor}
         placementMode={params.placementMode}
         project={facts}

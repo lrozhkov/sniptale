@@ -72,7 +72,7 @@ function createSharedProjectComposition(input: Input): SharedProjectExportCompos
     ...(enhanced
       ? {
           requireGpu: true,
-          async prepareSources(scene, passes, endpointFallback) {
+          async prepareSources(scene, passes, endpointFallback, sourceJoin) {
             const sampling = currentInput.job.sourceSampling;
             if (!sampling) throw new Error('Enhanced export source owner is unavailable.');
             const contexts = [
@@ -98,6 +98,7 @@ function createSharedProjectComposition(input: Input): SharedProjectExportCompos
                 if (times.has(context.time)) continue;
                 const pass = await sampling.prepare({
                   project: scene.project,
+                  ...(sourceJoin ? { sourceJoin } : {}),
                   frame: context.frame,
                   time: context.time,
                   sceneTime: scene.currentTime,

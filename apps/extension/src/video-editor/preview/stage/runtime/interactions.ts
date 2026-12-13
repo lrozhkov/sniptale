@@ -10,6 +10,7 @@ import type {
 import {
   getPreviewStageInteractionScale,
   mapClientPointToCompositionPoint,
+  previewClipCamera,
   shouldLockPreviewClipToViewport,
 } from '../canvas/geometry';
 import {
@@ -57,7 +58,8 @@ function createPreviewStageInteractionState(params: {
   project: VideoProject;
   stage: HTMLDivElement;
 }): InteractionState | null {
-  const { clip, camera, event, mode, project, stage } = params;
+  const { clip, event, mode, project, stage } = params;
+  const camera = previewClipCamera(clip, params.camera, project);
   const interactionScale = getPreviewStageInteractionScale(
     stage,
     project,

@@ -9,6 +9,7 @@ import {
   resolvePreviewEffectSourceProjection,
   getCompositionPointStageStyle,
   mapClientPointToCompositionPoint,
+  previewClipCamera,
   shouldLockPreviewClipToViewport,
 } from './geometry';
 import { resolvePreviewClipTransform } from './clip-layout';
@@ -125,8 +126,9 @@ export function PreviewStageSelectionOverlay(
   > & { currentTime?: number }
 ) {
   const stage = params.stageRef.current;
-  const { project, selectedClip, camera } = params;
+  const { project, selectedClip } = params;
   if (!selectedClip || !stage) return null;
+  const camera = previewClipCamera(selectedClip, params.camera, project);
   const attached = selectedClip.type === 'EFFECT' && selectedClip.attachment?.kind === 'source';
   const projection = attached
     ? resolvePreviewEffectSourceProjection(project, selectedClip, camera, params.currentTime ?? 0)
