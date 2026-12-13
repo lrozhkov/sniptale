@@ -35,8 +35,8 @@ const input = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('reset') }),
   z.strictObject({
     type: z.literal('resize'),
-    width: z.int().min(1).max(16384),
-    height: z.int().min(1).max(16384),
+    width: z.int().min(0).max(16384),
+    height: z.int().min(0).max(16384),
   }),
 ]);
 
@@ -64,6 +64,7 @@ export function screenInput(page, files) {
     if (owner && owner !== socket) return;
     if (event.type === 'reset') return reset();
     if (event.type === 'resize') {
+      if (!event.width || !event.height) return;
       const width = Math.max(960, Math.min(event.width, 2560)),
         height = Math.max(520, Math.min(event.height, 1440));
       const current = page.viewportSize();
@@ -71,6 +72,7 @@ export function screenInput(page, files) {
         await page.setViewportSize({ width, height });
       return;
     }
+    if (event.type === 'up' && !buttons.has(event.button)) return;
     if (['down', 'up', 'press'].includes(event.type)) files.activate(socket);
     if ('x' in event) {
       const { width, height } = page.viewportSize();

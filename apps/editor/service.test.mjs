@@ -847,12 +847,15 @@ test('viewer gestures have one owner until release, validate input, and release 
   );
   const first = { readyState: 1 },
     second = { readyState: 1 };
+  await input.send(first, { type: 'resize', width: 1280, height: 0 });
+  await input.send(first, { type: 'resize', width: 0, height: 720 });
   const point = { x: 0.25, y: 0.5 };
   assert.throws(() => input.send(first, { type: 'move', x: 2, y: 0 }));
   assert.throws(() => input.send(first, { type: 'evaluate', value: 'data' }));
   await input.send(first, { ...point, type: 'down', button: 'left', count: 1 });
   await input.send(second, { ...point, type: 'move' });
   await input.disconnect(first);
+  await input.send(second, { ...point, type: 'up', button: 'left', count: 1 });
   await input.send(second, { type: 'press', key: 'Control' });
   await input.send(second, { type: 'press', key: 'KeyV' });
   await input.disconnect(second);

@@ -156,11 +156,12 @@ async function mirror(editor, dispatch, server, host, access, clients) {
         else if (packet?.type !== 'resize' || clients.size === 1)
           await controls.send(socket, packet);
       } catch (error) {
-        send(socket, {
-          error: ['stale', 'busy', 'save-required', 'project-unavailable'].includes(error.message)
-            ? error.message
-            : 'denied',
-        });
+        if (!clients.has(socket))
+          send(socket, {
+            error: ['stale', 'busy', 'save-required', 'project-unavailable'].includes(error.message)
+              ? error.message
+              : 'denied',
+          });
         socket.close();
       }
     });

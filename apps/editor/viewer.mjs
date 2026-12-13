@@ -19,22 +19,44 @@ const failed = russian
 function connect(token) {
   // Reload and history restoration follow the live session, even before the next URL update.
   const navigation = globalThis.performance.getEntriesByType('navigation')[0];
-  const projectId = navigation?.type === 'navigate' ? address.searchParams.get('mediaId') : null;
-  const socket = new WebSocket('ws://' + location.host + '/view');
+  let projectId = navigation?.type === 'navigate' ? address.searchParams.get('mediaId') : null;
+  let socket;
+  let leaving = false;
+  let retry;
+  let delay = 300;
   let ready = false;
+  let interactive = false;
   let problem;
   const send = (data) => {
     if (ready && socket.readyState === 1 && (data.type !== 'move' || socket.bufferedAmount < 16384))
       socket.send(JSON.stringify(data));
   };
-  socket.onopen = () => socket.send(JSON.stringify({ type: 'join', key: token, projectId }));
-  socket.onclose = () => {
-    status.textContent = problem ?? failed;
-    status.style.display = 'grid';
-  };
-  const resize = () =>
-    send({ type: 'resize', width: globalThis.innerWidth, height: globalThis.innerHeight });
-  socket.onmessage = ({ data }) => {
+  function open() {
+    socket = new WebSocket('ws://' + location.host + '/view');
+    socket.onopen = () => socket.send(JSON.stringify({ type: 'join', key: token, projectId }));
+    socket.onmessage = receive;
+    socket.onclose = () => {
+      ready = false;
+      interactive = false;
+      if (view.src) URL.revokeObjectURL(view.src);
+      view.removeAttribute('src');
+      held.clear();
+      if (leaving) return;
+      status.style.display = 'grid';
+      if (problem) {
+        status.textContent = problem;
+        return;
+      }
+      status.textContent = russian ? 'Восстанавливаем соединение…' : 'Reconnecting…';
+      retry = setTimeout(open, delay);
+      delay = Math.min(5000, delay * 2);
+    };
+  }
+  function resize() {
+    const { innerWidth: width, innerHeight: height } = globalThis;
+    if (width && height) send({ type: 'resize', width, height });
+  }
+  function receive({ data }) {
     if (typeof data === 'string') {
       const message = JSON.parse(data);
       if (message.pcm) return playAudio(message.pcm);
@@ -47,11 +69,13 @@ function connect(token) {
         return;
       }
       if (message.error) {
-        if (message.error !== 'denied') problem = 'Sniptale · ' + message.error;
+        problem = message.error === 'denied' ? failed : 'Sniptale · ' + message.error;
         return;
       }
       if (!ready) {
         ready = true;
+        projectId = null;
+        delay = 300;
         token = message.key ?? token;
         resize();
       }
@@ -64,19 +88,29 @@ function connect(token) {
     const previous = view.src;
     view.src = URL.createObjectURL(data);
     if (previous) URL.revokeObjectURL(previous);
-  };
+  }
   view.onload = () => {
-    if (socket.readyState === 1) status.style.display = 'none';
+    if (ready && socket.readyState === 1) {
+      interactive = true;
+      status.style.display = 'none';
+    }
   };
   function position(event) {
     const w = view.naturalWidth,
       h = view.naturalHeight;
+    if (!w || !h || !view.clientWidth || !view.clientHeight) return null;
     const scale = Math.min(view.clientWidth / w, view.clientHeight / h);
     const bound = (v) => Math.max(0, Math.min(1, v));
     return {
       x: bound(0.5 + (event.clientX - view.clientWidth / 2) / (w * scale)),
       y: bound(0.5 + (event.clientY - view.clientHeight / 2) / (h * scale)),
     };
+  }
+  function pointer(event, data) {
+    if (!interactive) return;
+    const point = position(event);
+    if (point) send({ ...data, ...point });
+    else if (data.type === 'up') reset();
   }
   let count = 1,
     last = -Infinity,
@@ -94,31 +128,37 @@ function connect(token) {
     lastX = event.clientX;
     lastY = event.clientY;
     last = event.timeStamp;
-    send({ type: 'down', ...position(event), button: buttons[event.button], count });
+    pointer(event, { type: 'down', button: buttons[event.button], count });
   };
-  view.onpointermove = (event) => send({ type: 'move', ...position(event) });
+  view.onpointermove = (event) => pointer(event, { type: 'move' });
   view.onpointerup = (event) => {
-    if (buttons[event.button])
-      send({ type: 'up', ...position(event), button: buttons[event.button], count });
+    if (buttons[event.button]) pointer(event, { type: 'up', button: buttons[event.button], count });
   };
   view.oncontextmenu = (event) => event.preventDefault();
   view.onwheel = (event) => {
     event.preventDefault();
     const limit = (n) => Math.min(10000, Math.max(-10000, n));
-    send({ type: 'wheel', ...position(event), dx: limit(event.deltaX), dy: limit(event.deltaY) });
+    pointer(event, { type: 'wheel', dx: limit(event.deltaX), dy: limit(event.deltaY) });
   };
   const held = new Map();
   document.onkeydown = (event) => {
     const shortcut = event.ctrlKey || event.metaKey;
+    if (shortcut && event.code === 'KeyV') {
+      if (event.repeat || !interactive || socket.readyState !== 1) event.preventDefault();
+      return;
+    }
     if (
       event.isComposing ||
       event.key === 'F5' ||
-      (shortcut && ['KeyL', 'KeyV', 'KeyR', 'KeyW', 'KeyT', 'KeyN'].includes(event.code))
+      (shortcut && ['KeyL', 'KeyR', 'KeyW', 'KeyT', 'KeyN'].includes(event.code))
     )
       return;
     event.preventDefault();
-    if (event.key.length === 1 && !shortcut && !event.altKey && !/^[ -~]$/.test(event.key))
+    if (!interactive || socket.readyState !== 1 || (event.repeat && !held.has(event.code))) return;
+    if (event.key.length === 1 && !shortcut && !event.altKey && !/^[ -~]$/.test(event.key)) {
+      held.set(event.code, null);
       return send({ type: 'text', text: event.key });
+    }
     const key = shortcut && /^Key[A-Z]$/.test(event.code) ? event.code : event.key;
     held.set(event.code, key);
     send({ type: 'press', key });
@@ -130,6 +170,7 @@ function connect(token) {
   };
   document.onpaste = (event) => {
     event.preventDefault();
+    if (!interactive) return;
     send({ type: 'text', text: event.clipboardData.getData('text/plain').slice(0, 32768) });
   };
   const reset = () => {
@@ -139,11 +180,20 @@ function connect(token) {
   view.onpointercancel = reset;
   globalThis.addEventListener('blur', reset);
   globalThis.addEventListener('resize', resize);
-  globalThis.addEventListener('pagehide', () => socket.close(), { once: true });
+  globalThis.addEventListener(
+    'pagehide',
+    () => {
+      leaving = true;
+      clearTimeout(retry);
+      socket.close();
+    },
+    { once: true }
+  );
   globalThis.addEventListener('pageshow', (event) => {
     if (event.persisted) location.reload();
   });
   globalThis.addEventListener('hashchange', () => location.reload());
+  open();
 }
 if (/^[a-f0-9]{64}$/.test(key ?? '')) connect(key);
 else status.textContent = failed;

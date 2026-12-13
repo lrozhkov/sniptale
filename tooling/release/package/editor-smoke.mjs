@@ -458,8 +458,77 @@ try {
     await deny.goto(wrong.href);
     await deny.getByText('sniptale-editor show', { exact: false }).waitFor();
     assert.equal((await call('project.inspect')).projectId, current.projectId);
+    await a.addInitScript(() => {
+      globalThis.WebSocket = class extends globalThis.WebSocket {
+        constructor(...args) {
+          super(...args);
+          globalThis.viewerSocket = this;
+        }
+      };
+    });
     await a.goto(address);
     await view(a);
+    await a.evaluate(() => {
+      const height = Object.getOwnPropertyDescriptor(globalThis, 'innerHeight');
+      Object.defineProperty(globalThis, 'innerHeight', { configurable: true, value: 0 });
+      globalThis.dispatchEvent(new Event('resize'));
+      Object.defineProperty(globalThis, 'innerHeight', height);
+    });
+    await a.setViewportSize({ width: 1366, height: 600 });
+    await a.waitForFunction(() => globalThis.document.querySelector('img')?.naturalWidth === 1366);
+    await a.keyboard.down('Backspace');
+    const reconnect = a.waitForEvent('websocket');
+    await a.evaluate(() => {
+      globalThis.history.replaceState(null, '', '?mediaId=stale' + globalThis.location.hash);
+      globalThis.viewerSocket.close();
+    });
+    await reconnect;
+    await a.waitForFunction((id) => {
+      const url = new URL(globalThis.location.href);
+      return url.searchParams.get('mediaId') === id && !globalThis.document.body.innerText.trim();
+    }, current.projectId);
+    await view(a);
+    const repeat = await a.evaluate(() => {
+      const sent = [];
+      const socket = globalThis.viewerSocket;
+      const send = socket.send;
+      socket.send = (raw) => sent.push(JSON.parse(raw).type);
+      try {
+        for (const [key, code] of [
+          ['Backspace', 'Backspace'],
+          ['я', 'KeyZ'],
+        ]) {
+          const dispatch = (type, repeat) =>
+            globalThis.document.dispatchEvent(
+              new globalThis.KeyboardEvent(type, { code, key, repeat, cancelable: true })
+            );
+          dispatch('keydown', true);
+          dispatch('keyup', false);
+          dispatch('keydown', false);
+          dispatch('keydown', true);
+          dispatch('keyup', false);
+        }
+        const paste = (repeat) =>
+          globalThis.document.dispatchEvent(
+            new globalThis.KeyboardEvent('keydown', {
+              code: 'KeyV',
+              key: 'v',
+              ctrlKey: true,
+              repeat,
+              cancelable: true,
+            })
+          );
+        return { sent, repeatedPaste: paste(true), freshPaste: paste(false) };
+      } finally {
+        socket.send = send;
+      }
+    });
+    assert.deepEqual(repeat, {
+      sent: ['press', 'press', 'release', 'text', 'text'],
+      repeatedPaste: false,
+      freshPaste: true,
+    });
+    await a.keyboard.up('Backspace');
     await a.reload();
     await view(a);
     await b.goto(address);
