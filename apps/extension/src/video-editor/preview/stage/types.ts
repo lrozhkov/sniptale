@@ -39,7 +39,7 @@ export interface NativePreviewSourceRuntime extends NativePreviewSourceReader {
   prepare(time: number, signal: AbortSignal): Promise<'ready' | 'retry'>;
 }
 
-export type PreviewStageInteractionMode = 'move' | 'nw' | 'ne' | 'sw' | 'se';
+export type PreviewStageInteractionMode = 'rotate' | 'move' | 'nw' | 'ne' | 'sw' | 'se';
 export type VideoPreviewCanvasInsertKind = 'arrow' | 'line' | 'shape' | 'text';
 export type PreviewStageAudioBankClip = VideoProjectAudioClip | VideoProjectVideoClip;
 export interface PreviewStageGridSettings {

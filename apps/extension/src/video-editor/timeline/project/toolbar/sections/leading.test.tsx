@@ -43,7 +43,6 @@ function renderLeadingControls(options?: {
   historyVisible?: boolean;
   hasHistory?: boolean;
   historyLocked?: boolean;
-  canAddMotionRegion?: boolean;
   canDeleteSelectedClip?: boolean;
   canEditSelectedClip?: boolean;
   canSplitSelectedClip?: boolean;
@@ -58,6 +57,7 @@ function renderLeadingControls(options?: {
   const handlers = {
     onAddActionEvent: vi.fn(),
     onAddMotionRegion: vi.fn(),
+    onOpenEffects: vi.fn(),
     onAddTrack: vi.fn(),
     onToggleTelemetryLaneVisibility: vi.fn(),
     onZoomChange: vi.fn(),
@@ -87,7 +87,7 @@ function renderLeadingControls(options?: {
             onSeek: vi.fn(),
             onModalVisibilityChange: vi.fn(),
           }}
-          canAddMotionRegion={options?.canAddMotionRegion ?? true}
+          onOpenEffects={handlers.onOpenEffects}
           canDuplicateSelection={
             (options?.canEditSelectedClip ?? options?.selectedClip ?? false) &&
             (options?.selectedClip ?? false)
@@ -212,17 +212,12 @@ it('restores focus to the add-track trigger when Escape dismisses the menu', () 
   expect(document.activeElement).toBe(trigger);
 });
 
-it('adds zoom at the playhead through the explicit toolbar action', () => {
+it('opens the effect catalog without adding a global zoom or 3D effect', () => {
   const handlers = renderLeadingControls();
-  act(() => getButtonByText('videoEditor.timeline.addZoomRegion').click());
-  expect(handlers.onAddMotionRegion).toHaveBeenCalledWith();
-});
-
-it('does not add zoom while its lane is unavailable for editing', () => {
-  const handlers = renderLeadingControls({ canAddMotionRegion: false });
-  const button = getButtonByText('videoEditor.timeline.addZoomRegion');
-  expect(button.disabled).toBe(true);
-  act(() => button.click());
+  act(() => getButtonByText('videoEditor.effectsLibrary.openCatalog').click());
+  expect(handlers.onOpenEffects).toHaveBeenCalledOnce();
+  expect(container!.textContent).not.toContain('videoEditor.timeline.addZoomRegion');
+  expect(container!.textContent).not.toContain('gallery.videoReview.focus3d');
   expect(handlers.onAddMotionRegion).not.toHaveBeenCalled();
 });
 
@@ -296,12 +291,9 @@ it.each([false, true])(
       expect(auto.disabled).toBe(true);
       expect(auto.title).toBe('videoEditor.timeline.historySelectTrack');
     }
-    const click = container!.querySelector<HTMLButtonElement>(
-      '[data-ui="video-editor.timeline.toolbar.add-click"]'
-    )!;
-    expect(click.disabled).toBe(true);
-    expect(click.title).toBe('videoEditor.timeline.historySelectTrack');
-    act(() => click.click());
+    expect(
+      container!.querySelector('[data-ui="video-editor.timeline.toolbar.add-click"]')
+    ).toBeNull();
     expect(handlers.onAddActionEvent).not.toHaveBeenCalled();
   }
 );

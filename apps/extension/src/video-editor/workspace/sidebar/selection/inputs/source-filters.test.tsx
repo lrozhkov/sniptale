@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { MediaFrameControls } from './media-frame';
+import { MediaFilterControls } from './media-frame';
 import { translate } from '../../../../../platform/i18n';
 import { createProjectWithMediaTrack } from '../../../../project/state/clip-property/content.test-support';
 let host: HTMLDivElement, root: ReturnType<typeof createRoot>;
@@ -32,17 +32,11 @@ it('dispatches source filter insertion through the selected video edit callback 
     onUpdateMediaClipShadowMode: vi.fn(),
     onUpdateMediaClipShadowColor: vi.fn(),
   };
-  act(() => root.render(<MediaFrameControls {...props} />));
+  act(() => root.render(<MediaFilterControls {...props} />));
   const add = [...host.querySelectorAll('button')].find(
     (item) => item.getAttribute('aria-label') === translate('videoEditor.sidebar.sourceFiltersAdd')
   );
   if (!add) throw new Error('Missing shared source filter action');
-  const disclosure = add.closest('details');
-  if (disclosure)
-    act(() => {
-      disclosure.open = true;
-      disclosure.dispatchEvent(new Event('toggle'));
-    });
   await act(async () => add.click());
   const blur = [...document.querySelectorAll<HTMLButtonElement>('button[role="option"]')].find(
     (item) => item.textContent === translate('videoEditor.sidebar.sourceFiltersAddBlur')
@@ -63,7 +57,7 @@ it('dispatches source filter insertion through the selected video edit callback 
       ],
     },
   });
-  act(() => root.render(<MediaFrameControls {...props} locked />));
+  act(() => root.render(<MediaFilterControls {...props} locked />));
   expect(
     [...host.querySelectorAll('button')]
       .find(
@@ -73,6 +67,6 @@ it('dispatches source filter insertion through the selected video edit callback 
       ?.matches(':disabled')
   ).toBe(true);
   const image = project.clips.find((item) => item.id === 'clip-image')!;
-  act(() => root.render(<MediaFrameControls {...props} clip={image} />));
+  act(() => root.render(<MediaFilterControls {...props} clip={image} />));
   expect(host.querySelector('[data-ui="shared.ui.source-image-filter-fields"]')).toBeNull();
 });

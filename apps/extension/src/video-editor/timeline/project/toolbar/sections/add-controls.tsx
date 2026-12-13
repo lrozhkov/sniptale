@@ -6,7 +6,7 @@ import {
   resolveThemeSafePortalTarget,
   useResolvedPortalTheme,
 } from '@sniptale/ui/theme/safe-portal';
-import { Box, Camera, Music, Plus, Video, ZoomIn } from 'lucide-react';
+import { Camera, Music, Plus, Video, WandSparkles } from 'lucide-react';
 import { translate } from '../../../../../platform/i18n';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import {
@@ -40,38 +40,19 @@ const TRACK_MENU_OPTIONS = [
   },
 ] as const;
 
-export function ProjectTimelineAddControls(props: {
-  insertion: ProjectTimelineInsertionActions;
-  canAddMotionRegion: boolean;
-  canAddSpatialRegion?: boolean;
-}) {
+export function ProjectTimelineAddControls(props: { onOpenEffects: () => void }) {
+  const label = translate('videoEditor.effectsLibrary.openCatalog');
   return (
-    <div className="flex min-w-0 shrink-0 flex-nowrap items-center gap-1">
-      <ContentToolbarButton
-        type="button"
-        disabled={!props.canAddMotionRegion}
-        onClick={() => props.insertion.onAddMotionRegion()}
-        className={toolbarButtonClassName}
-        title={translate('videoEditor.timeline.addZoomRegion')}
-        dataUi="video-editor.timeline.toolbar.add-zoom"
-      >
-        <ZoomIn size={14} strokeWidth={2} />
-        <span className="@max-[1600px]/timeline:sr-only">
-          {translate('videoEditor.timeline.addZoomRegion')}
-        </span>
-      </ContentToolbarButton>
-      <ContentToolbarButton
-        type="button"
-        disabled={props.canAddSpatialRegion === false}
-        onClick={() => props.insertion.onAddMotionRegion(undefined, '3d')}
-        className={toolbarButtonClassName}
-        title={translate('gallery.videoReview.focus3d')}
-        dataUi="video-editor.timeline.toolbar.add-3d"
-      >
-        <Box size={14} strokeWidth={2} />
-        <span>{translate('gallery.videoReview.focus3d')}</span>
-      </ContentToolbarButton>
-    </div>
+    <ContentToolbarButton
+      type="button"
+      onClick={props.onOpenEffects}
+      className={toolbarButtonClassName}
+      title={label}
+      dataUi="video-editor.timeline.toolbar.add-effect"
+    >
+      <WandSparkles size={14} strokeWidth={2} />
+      <span className="@max-[1600px]/timeline:sr-only">{label}</span>
+    </ContentToolbarButton>
   );
 }
 

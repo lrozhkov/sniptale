@@ -52,6 +52,7 @@ export type TimelineRevealTarget =
 export type TimelineRevealRequest = TimelineRevealTarget & { serial: number };
 
 export interface ProjectTimelineProps {
+  onOpenEffects?: (() => void) | undefined;
   collapsedFxByTrackId?: Readonly<Record<string, boolean>> | undefined;
   revealRequest?: TimelineRevealRequest | undefined;
   canDuplicateSelection: boolean;

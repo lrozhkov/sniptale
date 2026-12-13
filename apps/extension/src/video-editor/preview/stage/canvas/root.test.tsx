@@ -776,3 +776,80 @@ it.each([false, true])(
     }
   }
 );
+
+it('offers only editable layers under the pointer and dismisses stale choices on the mounted stage', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+  HTMLElement.prototype.scrollIntoView = vi.fn();
+  const props = rootProps({ activeInsertKind: null });
+  const track = props.project.tracks[0]!;
+  props.project.tracks.push({ ...track, id: 'locked', locked: true });
+  const clips = ['back', 'front', 'locked'].map((name) => ({
+    ...createTextClip(name === 'locked' ? name : track.id, 200, 100, 0),
+    id: name,
+    name,
+    transform: { x: 40, y: 20, width: 120, height: 60, rotation: 0, opacity: 1 },
+  }));
+  props.project.clips = clips;
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const render = (overrides: Partial<PreviewStageRootSurfaceProps> = {}) =>
+    act(() =>
+      root.render(
+        <PreviewStageRoot {...props} activeClips={clips} selectedClipId="front" {...overrides} />
+      )
+    );
+  const items = () => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
+  try {
+    render();
+    const stage = props.stageRef.current!;
+    stage.getBoundingClientRect = () => new DOMRect(0, 0, 200, 100);
+    const open = (x = 100) => {
+      const event = new MouseEvent('contextmenu', {
+        bubbles: true,
+        cancelable: true,
+        clientX: x,
+        clientY: 50,
+      });
+      act(() => {
+        stage.dispatchEvent(event);
+      });
+      return event.defaultPrevented;
+    };
+    expect(open(10)).toBe(false);
+    expect(open()).toBe(true);
+    expect(items()).toHaveLength(2);
+    expect(items()[0]?.textContent).toContain('front');
+    expect(items()[0]?.getAttribute('aria-checked')).toBe('true');
+    expect(items()[1]?.textContent).toContain('back');
+    act(() => {
+      items()[0]!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
+    });
+    expect(document.activeElement).toBe(stage);
+    expect(items()).toHaveLength(0);
+    open();
+    act(() => {
+      document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    });
+    expect(items()).toHaveLength(0);
+    open();
+    render({ currentTime: 1 });
+    expect(items()).toHaveLength(0);
+    expect(props.onSelectClip).not.toHaveBeenCalled();
+    open();
+    act(() => items()[1]!.click());
+    expect(props.onSelectClip).toHaveBeenCalledWith('back');
+    expect(items()).toHaveLength(0);
+    render({ mode: 'player' });
+    expect(open()).toBe(false);
+    render({ activeClips: clips.slice(1) });
+    expect(open()).toBe(false);
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+    if (original) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', original);
+    else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    vi.unstubAllGlobals();
+  }
+});

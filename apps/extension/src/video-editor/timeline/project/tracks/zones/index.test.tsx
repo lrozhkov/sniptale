@@ -10,6 +10,7 @@ import { VideoTrackKind } from '../../../../../features/video/project/types';
 import { writeVideoEditorEffectDocumentDragPayload } from '../../../../contracts/effect-document-drag';
 import {
   ProjectTimelineTrackZones,
+  buildTrackTransitionRows,
   buildTrackCutZones,
   buildTrackGapZones,
   buildTrackJunctionZones,
@@ -325,4 +326,25 @@ it('does not accept visual effect documents on an audio junction', () => {
   act(() => target.dispatchEvent(event));
   expect(drop).not.toHaveBeenCalled();
   expect(event.defaultPrevented).toBe(false);
+});
+
+it('resolves independent cut targets when a second logical lane interleaves or shares a cut', () => {
+  const project = createEmptyVideoProject('stacked');
+  const id = project.tracks[0]!.id;
+  const clip = createVideoClipFromAsset(id, createTimelineZoneAsset('stacked'), 1280, 720, 0);
+  project.clips = [
+    { ...clip, id: 'a', duration: 3, timelineLaneId: 'line-1' },
+    { ...clip, id: 'b', startTime: 3, duration: 3, timelineLaneId: 'line-1' },
+    { ...clip, id: 'c', startTime: 1, duration: 1, timelineLaneId: 'line-2' },
+  ];
+  expect(buildTrackCutZones(project, id)).toMatchObject([
+    { leadingClipId: 'a', trailingClipId: 'b' },
+  ]);
+  project.clips[2]!.duration = 2;
+  project.clips.push({ ...clip, id: 'd', startTime: 3, duration: 3, timelineLaneId: 'line-2' });
+  const rows = buildTrackTransitionRows(project, id, 48);
+  expect(buildTrackCutZones(project, id, rows)).toMatchObject([
+    { leadingClipId: 'a', trailingClipId: 'b', time: 3, row: { top: 0, height: 24 } },
+    { leadingClipId: 'c', trailingClipId: 'd', time: 3, row: { top: 24, height: 24 } },
+  ]);
 });

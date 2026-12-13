@@ -4,7 +4,7 @@
   container: inspector-surface / inline-size;
 }
 
-/* Only categorized panels transfer scrolling from the body to their two columns. */
+/* Only categorized panels transfer scrolling from the body to the active tab panel. */
 [data-ui='video-editor.inspector.body']:has([data-ui='video-editor.inspector.categories']),
 [data-ui='video-editor.inspector.body']
   > section:has([data-ui='video-editor.inspector.categories']),
@@ -15,12 +15,9 @@
   flex-direction: column;
   overflow: hidden;
 }
-/* Keep the category rail inside every clipping ancestor, including selection sections. */
+/* Keep the tab list inside every clipping ancestor, including selection sections. */
 [data-ui='video-editor.inspector.body']:has([data-ui='video-editor.inspector.categories']) {
   padding-inline: 0;
-}
-[data-ui='video-editor.inspector.sections']:has(> [data-ui='video-editor.inspector.categories']) {
-  margin-inline: 0;
 }
 
 .video-editor-inspector-select-menu .truncate {

@@ -15,8 +15,7 @@ export function ProjectTimelineToolbarLeadingControls({
   historySelected,
   historyVisible,
   hasHistory,
-  canAddMotionRegion,
-  canAddSpatialRegion,
+  onOpenEffects,
   canDuplicateSelection,
   canDeleteSelectedClip,
   canEditSelectedClip,
@@ -32,8 +31,7 @@ export function ProjectTimelineToolbarLeadingControls({
   | 'historySelected'
   | 'historyVisible'
   | 'hasHistory'
-  | 'canAddMotionRegion'
-  | 'canAddSpatialRegion'
+  | 'onOpenEffects'
   | 'canDuplicateSelection'
   | 'canDeleteSelectedClip'
   | 'canEditSelectedClip'
@@ -54,18 +52,12 @@ export function ProjectTimelineToolbarLeadingControls({
           disabledReason={translate('videoEditor.timeline.historySelectTrack')}
         />
       ) : null}
-      {historyActions && historyVisible ? (
+      {historyActions && historyVisible && historySelected ? (
         <ContentToolbarButton
           className={toolbarButtonClassName}
           dataUi="video-editor.timeline.toolbar.add-click"
-          title={translate(
-            !historySelected
-              ? 'videoEditor.timeline.historySelectTrack'
-              : 'videoEditor.timeline.historyAddClick'
-          )}
-          disabled={
-            !historySelected || getVideoProjectUtilityLanes(historyActions.project).actions.locked
-          }
+          title={translate('videoEditor.timeline.historyAddClick')}
+          disabled={getVideoProjectUtilityLanes(historyActions.project).actions.locked}
           onClick={() =>
             insertion.onAddActionEvent(
               getVideoProjectActionPresentation(historyActions.project).clickPreset
@@ -78,11 +70,7 @@ export function ProjectTimelineToolbarLeadingControls({
           </span>
         </ContentToolbarButton>
       ) : null}
-      <ProjectTimelineAddControls
-        insertion={insertion}
-        canAddMotionRegion={canAddMotionRegion}
-        canAddSpatialRegion={canAddSpatialRegion ?? true}
-      />
+      {onOpenEffects && <ProjectTimelineAddControls onOpenEffects={onOpenEffects} />}
       <ToolbarSeparator />
       <div className="flex shrink-0 items-center gap-[var(--timeline-control-gap)]">
         <ProjectTimelineClipActions

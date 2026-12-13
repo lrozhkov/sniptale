@@ -364,7 +364,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
         (await readNativeVideoProject(page))?.sourceVoiceoverDocuments?.[0]?.take;
       await inspector
         .locator('nav')
-        .getByRole('button', {
+        .getByRole('tab', {
           name: label('videoEditor.sidebar.inspectorGroupTiming'),
           exact: true,
         })
@@ -419,7 +419,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
       expect((await readNativeVideoProject(page))?.clips).toEqual(canonicalClips);
       await inspector
         .locator('nav')
-        .getByRole('button', {
+        .getByRole('tab', {
           name: label('videoEditor.sidebar.inspectorGroupAudio'),
           exact: true,
         })
@@ -453,7 +453,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
         path: info.outputPath('source-voice-audio-inspector.png'),
         fullPage: false,
       });
-      const animation = inspector.locator('nav').getByRole('button', {
+      const animation = inspector.locator('nav').getByRole('tab', {
         name: label('videoEditor.sidebar.inspectorGroupAnimation'),
         exact: true,
       });
@@ -476,7 +476,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
       const rail = inspector.locator('nav');
       await expect(rail).toBeVisible();
       await rail
-        .getByRole('button', {
+        .getByRole('tab', {
           name: label('videoEditor.sidebar.inspectorGroupAudio'),
           exact: true,
         })
@@ -493,7 +493,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
         false
       );
       await rail
-        .getByRole('button', { name: label('gallery.videoReview.audioOriginal'), exact: true })
+        .getByRole('tab', { name: label('gallery.videoReview.audioOriginal'), exact: true })
         .click();
       const originalLevel = numericControl(
         inspector,
@@ -519,7 +519,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
         )
         .toBe(0.25);
       await rail
-        .getByRole('button', { name: label('gallery.videoReview.actionActions'), exact: true })
+        .getByRole('tab', { name: label('gallery.videoReview.actionActions'), exact: true })
         .click();
       await page.screenshot({
         path: info.outputPath('source-voice-actions-inspector.png'),
@@ -546,7 +546,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
         .poll(async () => (await readNativeVideoProject(page))?.sourceVoiceoverDocuments?.length)
         .toBe(1);
       await rail
-        .getByRole('button', {
+        .getByRole('tab', {
           name: label('videoEditor.sidebar.inspectorGroupAudio'),
           exact: true,
         })
@@ -593,7 +593,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
       await page.locator('[data-ui="video-editor.timeline.toolbar.undo"]').click();
       await expect.poll(documentCount).toBe(1);
       await rail
-        .getByRole('button', {
+        .getByRole('tab', {
           name: label('videoEditor.sidebar.inspectorGroupAudio'),
           exact: true,
         })
@@ -881,7 +881,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
       expect(await counter.textContent()).toBe(beforeDormantUse);
       await inspector
         .locator('nav')
-        .getByRole('button', {
+        .getByRole('tab', {
           name: label('videoEditor.sidebar.inspectorGroupAudio'),
           exact: true,
         })

@@ -146,6 +146,8 @@ export function resolveMotionOverlayZoomMode(
     : DEFAULT_VIDEO_MOTION_OVERLAY_ZOOM_MODE;
 }
 
+export const DEFAULT_MOTION_REGION_DURATION = 2.8;
+
 export function createVideoProjectMotionRegion(
   project: Pick<VideoProject, 'height' | 'width' | 'cursorFocusPath'>,
   startTime: number,
@@ -156,7 +158,7 @@ export function createVideoProjectMotionRegion(
     ...(project.cursorFocusPath?.mode === 'follow'
       ? { cursorComposition: { ...DEFAULT_CURSOR_COMPOSITION } }
       : {}),
-    duration: 2.8,
+    duration: DEFAULT_MOTION_REGION_DURATION,
     easing: VideoTemporalEasing.EASE_IN_OUT,
     focusArea: null,
     focusMode:

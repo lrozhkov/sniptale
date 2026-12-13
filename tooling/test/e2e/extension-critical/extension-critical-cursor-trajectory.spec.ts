@@ -487,10 +487,12 @@ for (const viewport of [PRIMARY_BROWSER_VIEWPORTS[1]]) {
       const category = (key: Parameters<typeof translate>[0]) =>
         page
           .locator('nav')
-          .getByRole('button', { name: label(key), exact: true })
+          .getByRole('tab', { name: label(key), exact: true })
           .click();
       await page.locator('[data-ui="video-editor.timeline.playhead-handle"]').press('Home');
-      await page.locator('[data-ui="video-editor.timeline.toolbar.add-zoom"]').click();
+      await page.locator('[data-ui="video-editor.timeline.toolbar.add-effect"]').press('Enter');
+      await page.locator('[data-ui="video-editor.effects-library.add-zoom"]').press('Enter');
+      await page.locator('[data-ui="video-editor.materials.close"]').click();
       await expect
         .poll(
           async () =>

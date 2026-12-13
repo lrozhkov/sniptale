@@ -1,4 +1,5 @@
-import { isVisualClip } from '../../../../features/video/project/timeline';
+import { resolveActivePreviewClips } from '../runtime/index';
+import { resolvePreviewClipTransform } from './clip-layout';
 import type {
   VideoProject,
   VideoProjectClip,
@@ -46,10 +47,17 @@ function getSceneTargets(project: VideoProject, axis: 'x' | 'y'): number[] {
   return [0, size / 2, size];
 }
 
-function getSiblingTargets(project: VideoProject, clipId: string, axis: 'x' | 'y'): number[] {
-  return project.clips
-    .filter((clip) => clip.id !== clipId && isVisualClip(clip))
-    .flatMap((clip) => getRectAnchors(getPreviewTransformBounds(clip.transform), axis));
+export function previewSnapTargets(project: VideoProject, clipId: string, currentTime: number) {
+  const bounds = resolveActivePreviewClips(project, currentTime)
+    .filter((clip) => clip.id !== clipId)
+    .map((clip) =>
+      getPreviewTransformBounds(resolvePreviewClipTransform(project, clip, currentTime))
+    );
+  const targets = (axis: 'x' | 'y') => [
+    ...getSceneTargets(project, axis),
+    ...bounds.flatMap((rect) => getRectAnchors(rect, axis)),
+  ];
+  return { x: targets('x'), y: targets('y') };
 }
 
 function resolveAxisMagnetOffset(params: {
@@ -96,6 +104,8 @@ function snapRectToGrid(
 
 export function snapClipTransform(params: {
   clip: VideoProjectClip;
+  currentTime?: number;
+  targets?: ReturnType<typeof previewSnapTargets> | undefined;
   project: VideoProject;
   mode: 'move' | 'resize';
   settings: PreviewStageSnapSettings;
@@ -108,20 +118,16 @@ export function snapClipTransform(params: {
 
   const guides: PreviewStageGuide[] = [];
   const next = { ...params.transform, ...gridRect };
+  const targets =
+    params.targets ?? previewSnapTargets(params.project, params.clip.id, params.currentTime ?? 0);
   const visualBounds = getPreviewTransformBounds(params.transform);
   const xMagnet = resolveAxisMagnetOffset({
     anchors: getRectAnchors(visualBounds, 'x'),
-    targets: [
-      ...getSceneTargets(params.project, 'x'),
-      ...getSiblingTargets(params.project, params.clip.id, 'x'),
-    ],
+    targets: targets.x,
   });
   const yMagnet = resolveAxisMagnetOffset({
     anchors: getRectAnchors(visualBounds, 'y'),
-    targets: [
-      ...getSceneTargets(params.project, 'y'),
-      ...getSiblingTargets(params.project, params.clip.id, 'y'),
-    ],
+    targets: targets.y,
   });
 
   if (xMagnet) {

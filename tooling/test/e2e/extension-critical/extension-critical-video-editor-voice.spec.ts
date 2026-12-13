@@ -203,7 +203,7 @@ async function verifyTrackAudioMaster(
   await operate(
     sections
       .locator('nav')
-      .getByRole('button', { name: label('videoEditor.sidebar.inspectorGroupAudio'), exact: true })
+      .getByRole('tab', { name: label('videoEditor.sidebar.inspectorGroupAudio'), exact: true })
   );
   const owner = page.locator('[data-ui="video-editor.inspector.track-audio"]');
   const level = numericControl(owner, label('videoEditor.sidebar.trackVolumeLabel'));
@@ -497,7 +497,7 @@ async function prepareMicrophoneTake({
     await preview.locator('audio').evaluateAll((nodes) => nodes.every((audio) => audio.paused))
   ).toBe(true);
   await operate(
-    page.getByRole('button', {
+    page.getByRole('tab', {
       name: label('videoEditor.sidebar.inspectorGroupCanvas'),
       exact: true,
     })
@@ -915,7 +915,7 @@ for (const input of ['ai', 'file', 'library', 'microphone', 'microphone-interrup
         await position.press('Tab');
         // Category navigation unmounts the view, but the mounted session retains its take.
         await operate(
-          page.getByRole('button', {
+          page.getByRole('tab', {
             name: label('videoEditor.sidebar.inspectorGroupCanvas'),
             exact: true,
           })
@@ -1345,7 +1345,7 @@ for (const variant of [
       await checkBatchTextFont(page, rows.first().locator('[data-project-voice-text]'));
       await checkBatchTextFont(page, voice.locator('[data-ui="video-editor.text-voice.text"]'));
       await operate(
-        page.getByRole('button', {
+        page.getByRole('tab', {
           name: label('videoEditor.sidebar.inspectorGroupCanvas'),
           exact: true,
         })

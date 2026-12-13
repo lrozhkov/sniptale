@@ -101,7 +101,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
         .click({ modifiers: ['Control'] });
       const sections = page.locator('[data-ui="video-editor.inspector.sections"]');
       await operate(
-        sections.locator('nav').getByRole('button', {
+        sections.locator('nav').getByRole('tab', {
           name: label('videoEditor.sidebar.inspectorGroupAudio'),
           exact: true,
         })
@@ -140,7 +140,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
         })
         .toBe(0.7);
       await operate(
-        sections.locator('nav').getByRole('button', {
+        sections.locator('nav').getByRole('tab', {
           name: label('videoEditor.sidebar.inspectorGroupTiming'),
           exact: true,
         })
@@ -173,7 +173,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
         fullPage: false,
       });
       await operate(
-        sections.locator('nav').getByRole('button', {
+        sections.locator('nav').getByRole('tab', {
           name: label('videoEditor.sidebar.inspectorGroupAudio'),
           exact: true,
         })
@@ -188,7 +188,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
           .first()
       );
       await operate(
-        sections.locator('nav').getByRole('button', {
+        sections.locator('nav').getByRole('tab', {
           name: label('videoEditor.sidebar.inspectorGroupAudio'),
           exact: true,
         })
@@ -222,7 +222,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
         .locator(`[data-project-timeline-clip="${music.id}"]`)
         .click({ modifiers: ['Control'] });
       await operate(
-        sections.locator('nav').getByRole('button', {
+        sections.locator('nav').getByRole('tab', {
           name: label('videoEditor.sidebar.inspectorGroupAudio'),
           exact: true,
         })

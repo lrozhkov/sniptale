@@ -1,3 +1,4 @@
+import { useInspectorGroupFocusIntent } from '../grouped-inspector/focus';
 import { SourceCursor } from './source-cursor';
 import { SourceStyles } from './source-styles';
 import { SourceImageFilterFields } from '../../../../../ui/source-image-filter-fields';
@@ -175,28 +176,15 @@ export function MediaFrameControls(props: MediaFrameControlsProps) {
         disabled={props.locked || !props.onUpdateMediaClipWindowHeader}
         onChange={(header) => props.onUpdateMediaClipWindowHeader?.(props.clip.id, header)}
       />
-      {props.clip.type === VideoProjectClipType.VIDEO ? (
-        <InspectorDetails
-          preferenceId="media-frame:source-filters"
-          label={translate('videoEditor.sidebar.sourceFiltersTitle')}
-        >
-          <SourceImageFilterFields
-            value={props.clip.sourceFilters}
-            disabled={props.locked || !props.onEditMediaClip}
-            onChange={(stack) =>
-              props.onEditMediaClip?.(props.clip.id, {
-                kind: 'source-filters',
-                stack: stack ?? null,
-              })
-            }
-          />
-        </InspectorDetails>
-      ) : null}
       {props.clip.type === VideoProjectClipType.VIDEO && (
-        <SourceStyles key={props.clip.id} {...props} clip={props.clip} />
+        <div data-clip-detail="source-styles">
+          <SourceStyles key={props.clip.id} {...props} clip={props.clip} />
+        </div>
       )}
       {props.clip.type === VideoProjectClipType.VIDEO && (
-        <SourceCursor key={'cursor:' + props.clip.id} {...props} clip={props.clip} />
+        <div data-clip-detail="source-cursor">
+          <SourceCursor key={'cursor:' + props.clip.id} {...props} clip={props.clip} />
+        </div>
       )}
       <MediaApplyVisualsButton
         clip={props.clip}
@@ -472,6 +460,26 @@ function MediaPaddingControl(props: MediaFrameControlsProps) {
         if (value !== padding)
           props.onEditMediaClip?.(clip.id, { kind: 'padding', padding: value });
       }}
+    />
+  );
+}
+
+export function MediaFilterControls(
+  props: Pick<MediaFrameControlsProps, 'clip' | 'locked' | 'onEditMediaClip'>
+) {
+  const intent = useInspectorGroupFocusIntent();
+  if (props.clip.type !== VideoProjectClipType.VIDEO) return null;
+  return (
+    <SourceImageFilterFields
+      revealId={intent?.groupId === 'filters' ? intent.token : undefined}
+      value={props.clip.sourceFilters}
+      disabled={props.locked || !props.onEditMediaClip}
+      onChange={(stack) =>
+        props.onEditMediaClip?.(props.clip.id, {
+          kind: 'source-filters',
+          stack: stack ?? null,
+        })
+      }
     />
   );
 }

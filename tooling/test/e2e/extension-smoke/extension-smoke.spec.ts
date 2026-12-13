@@ -706,17 +706,17 @@ test('video editor keeps webcam independent with camera timeline and inspector c
   await timelineClip.click();
 
   const inspector = page.locator('[data-ui="video-editor.floating.context-inspector"]');
-  const cameraGroup = inspector.getByRole('button', {
+  const cameraGroup = inspector.getByRole('tab', {
     name: translate('videoEditor.sidebar.inspectorGroupCamera', 'ru'),
     exact: true,
   });
-  await expect(cameraGroup).toHaveAttribute('aria-pressed', 'true');
+  await expect(cameraGroup).toHaveAttribute('aria-selected', 'true');
   await cameraGroup.focus();
   await page.keyboard.press('ArrowRight');
-  await expect(cameraGroup).toHaveAttribute('aria-pressed', 'false');
+  await expect(cameraGroup).toHaveAttribute('aria-selected', 'false');
   await cameraGroup.focus();
   await page.keyboard.press('Enter');
-  await expect(cameraGroup).toHaveAttribute('aria-pressed', 'true');
+  await expect(cameraGroup).toHaveAttribute('aria-selected', 'true');
   await inspector
     .getByRole('button', {
       name: translate('videoEditor.sidebar.cameraPlacementBottomLeft', 'ru'),
@@ -742,7 +742,7 @@ test('video editor keeps webcam independent with camera timeline and inspector c
   const dock = inspector.locator('[data-ui="video-editor.inspector.dock-toggle"]');
   await dock.click();
   await expect(dock).toHaveAttribute('aria-pressed', 'true');
-  await expect(cameraGroup).toHaveAttribute('aria-pressed', 'true');
+  await expect(cameraGroup).toHaveAttribute('aria-selected', 'true');
   await page.setViewportSize({ width: 1280, height: 720 });
   const divider = page.locator('[data-ui="video-editor.floating.context-inspector.resize"]');
   await divider.focus();
@@ -751,8 +751,8 @@ test('video editor keeps webcam independent with camera timeline and inspector c
     'aria-valuenow',
     (await divider.getAttribute('aria-valuemax'))!
   );
-  const zoomButtonBounds = await page
-    .locator('[data-ui="video-editor.timeline.toolbar.add-zoom"]')
+  const effectButtonBounds = await page
+    .locator('[data-ui="video-editor.timeline.toolbar.add-effect"]')
     .evaluate((element) => {
       const button = element.getBoundingClientRect();
       const label = element.querySelector('span')?.getBoundingClientRect();
@@ -765,9 +765,9 @@ test('video editor keeps webcam independent with camera timeline and inspector c
         iconWidth: icon?.width,
       };
     });
-  expect(zoomButtonBounds.labelLeft).toBeGreaterThanOrEqual(zoomButtonBounds.left);
-  expect(zoomButtonBounds.labelRight).toBeLessThanOrEqual(zoomButtonBounds.right);
-  expect(zoomButtonBounds.iconWidth).toBeGreaterThanOrEqual(12);
+  expect(effectButtonBounds.labelLeft).toBeGreaterThanOrEqual(effectButtonBounds.left);
+  expect(effectButtonBounds.labelRight).toBeLessThanOrEqual(effectButtonBounds.right);
+  expect(effectButtonBounds.iconWidth).toBeGreaterThanOrEqual(12);
   const fullInspector = await inspector.boundingBox();
   const fullTimeline = await page
     .locator('[data-ui="video-editor.timeline.surface"]')
@@ -804,12 +804,14 @@ test('video editor keeps webcam independent with camera timeline and inspector c
 
   await verifyVideoEditorAddTrackMenu(page, testInfo.outputPath('video-editor-add-track-menu.png'));
 
-  const addZoomButton = page.locator('[data-ui="video-editor.timeline.toolbar.add-zoom"]');
+  const effectsButton = page.locator('[data-ui="video-editor.timeline.toolbar.add-effect"]');
   await expect(
     page.getByText(translate('videoEditor.timeline.motionLane', 'ru'), { exact: true })
   ).toHaveCount(0);
-  await expect(addZoomButton).toBeEnabled();
-  await addZoomButton.click();
+  await expect(effectsButton).toBeEnabled();
+  await effectsButton.click();
+  await page.locator('[data-ui="video-editor.effects-library.add-zoom"]').click();
+  await page.locator('[data-ui="video-editor.materials.close"]').click();
   await expect(page.locator('[data-ui="video-editor.timeline.motion-lane-select"]')).toBeVisible();
   const groupLabels = inspector.locator('[data-ui="video-editor.inspector.sections"] nav button');
   await expect(groupLabels).not.toHaveCount(0);

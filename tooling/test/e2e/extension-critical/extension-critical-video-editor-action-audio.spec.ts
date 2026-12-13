@@ -171,7 +171,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
         await page.locator('[data-ui="video-editor.timeline.history-event"]').first().click();
         await page
           .locator('nav')
-          .getByRole('button', { name: label('gallery.videoReview.actionAudio'), exact: true })
+          .getByRole('tab', { name: label('gallery.videoReview.actionAudio'), exact: true })
           .click();
       };
       await select();

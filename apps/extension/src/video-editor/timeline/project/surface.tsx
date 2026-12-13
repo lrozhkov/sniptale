@@ -1,5 +1,4 @@
 import { AutoProcessingReviewDock } from './toolbar/sections/auto-transform-modal';
-import { resolveMotionInsertion } from '../../../features/video/project/motion/placement';
 import { FloatingChromePanel } from '@sniptale/ui/floating-chrome';
 import { ProjectTimelineToolbar } from './toolbar';
 import type { ProjectTimelineProps } from './types';
@@ -28,6 +27,7 @@ type ProjectTimelineSurfaceProps = Pick<
   | 'canSplitSelectedClip'
   | 'fitSelectionDuration'
   | 'insertion'
+  | 'onOpenEffects'
   | 'onDeleteSelectedClip'
   | 'onDuplicateSelectedClip'
   | 'onFitProject'
@@ -46,11 +46,6 @@ type ProjectTimelineSurfaceProps = Pick<
 };
 
 export function ProjectTimelineSurface(props: ProjectTimelineSurfaceProps) {
-  const insertionTarget = resolveMotionInsertion(
-    props.project,
-    props.currentTime,
-    props.selectedClip?.id
-  );
   return (
     <FloatingChromePanel
       dataUi="video-editor.timeline.surface"
@@ -92,8 +87,7 @@ export function ProjectTimelineSurface(props: ProjectTimelineSurfaceProps) {
             onStepToPreviousFrame: props.onStepToPreviousFrame,
             duration: props.project.duration,
           }}
-          canAddMotionRegion={Boolean(insertionTarget?.zoom)}
-          canAddSpatialRegion={Boolean(insertionTarget?.spatial)}
+          onOpenEffects={props.onOpenEffects}
           canDuplicateSelection={props.canDuplicateSelection}
           canDeleteSelectedClip={props.canDeleteSelectedClip}
           canEditSelectedClip={props.canEditSelectedClip}

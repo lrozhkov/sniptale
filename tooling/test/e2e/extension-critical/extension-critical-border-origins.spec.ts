@@ -456,7 +456,7 @@ for (const { size } of PRIMARY_BROWSER_VIEWPORTS) {
       await page.locator(`[data-timeline-effect-segment="${region.id}"] button`).first().click();
       const nativeInspector = page.locator('[data-ui="video-editor.floating.context-inspector"]');
       await nativeInspector
-        .getByRole('button', {
+        .getByRole('tab', {
           name: label('videoEditor.sidebar.inspectorGroupAppearance'),
           exact: true,
         })
@@ -482,7 +482,7 @@ for (const { size } of PRIMARY_BROWSER_VIEWPORTS) {
         .toMatchObject({ origin: 'top-right' });
       await chooseOrigin(nativeInspector, locale, 'top-left');
       await nativeInspector
-        .getByRole('button', {
+        .getByRole('tab', {
           name: label('videoEditor.sidebar.inspectorGroupAnimation'),
           exact: true,
         })

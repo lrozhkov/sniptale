@@ -85,7 +85,7 @@ function createToolbarProps(): ProjectTimelineToolbarTestProps {
       onStepToNextFrame: vi.fn(),
       onStepToPreviousFrame: vi.fn(),
     },
-    canAddMotionRegion: true,
+    onOpenEffects: vi.fn(),
     canDuplicateSelection: true,
     canDeleteSelectedClip: true,
     canEditSelectedClip: true,
@@ -128,7 +128,7 @@ it('keeps editing, playback and view controls together in the timeline header', 
   const regions = toolbar ? Array.from(toolbar.children) : [];
   expect(regions[0]?.textContent).not.toContain('videoEditor.timeline.addButton');
   expect(regions[0]?.textContent).not.toContain('videoEditor.timeline.addTrack');
-  expect(regions[0]?.textContent).toContain('videoEditor.timeline.addZoomRegion');
+  expect(regions[0]?.textContent).toContain('videoEditor.effectsLibrary.openCatalog');
   expect(regions[0]?.textContent).toContain('videoEditor.timeline.split');
   expect(regions).toHaveLength(3);
   expect(toolbar?.querySelector('[data-playback-counter]')).not.toBeNull();

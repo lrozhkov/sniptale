@@ -180,3 +180,24 @@ it('snaps overlay points to scene guides', () => {
     { axis: 'y', position: 360 },
   ]);
 });
+
+it('ignores hidden and expired guides but keeps the visible locked reference', () => {
+  const clip = createClip('target', 202);
+  const hidden = { ...createClip('hidden', 303), trackId: 'hidden' };
+  const ended = { ...createClip('ended', 304), duration: 1 };
+  const reference = { ...createClip('reference', 307), trackId: 'locked' };
+  const project = createProject([clip, hidden, ended, reference]);
+  project.tracks.push(
+    { ...project.tracks[0]!, id: 'hidden', visible: false },
+    { ...project.tracks[0]!, id: 'locked', locked: true }
+  );
+  const result = snapClipTransform({
+    clip,
+    project,
+    currentTime: 1,
+    mode: 'move',
+    settings: { gridEnabled: false, gridSize: 50, gridSnapEnabled: false, magnetEnabled: true },
+    transform: clip.transform,
+  });
+  expect(result.transform.x).toBe(207);
+});

@@ -101,7 +101,7 @@ for (const [index, size] of [
       const inspector = page.locator('[data-ui="video-editor.comment.inspector"]');
       await inspector.waitFor();
       await inspector
-        .getByRole('button', {
+        .getByRole('tab', {
           name: label('videoEditor.sidebar.inspectorGroupContent'),
           exact: true,
         })
@@ -139,7 +139,7 @@ for (const [index, size] of [
         .toBe(edited);
       const acceptedClips = structuredClone((await read()).clips);
       await inspector
-        .getByRole('button', {
+        .getByRole('tab', {
           name: label('videoEditor.sidebar.inspectorGroupTiming'),
           exact: true,
         })
@@ -195,7 +195,7 @@ for (const [index, size] of [
         .toBe(edited);
       await noteMarker(edited).click();
       await inspector
-        .getByRole('button', {
+        .getByRole('tab', {
           name: label('videoEditor.sidebar.inspectorGroupTiming'),
           exact: true,
         })
@@ -216,7 +216,7 @@ for (const [index, size] of [
         page.locator('[data-ui="video-editor.timeline.playhead-handle"]')
       ).toHaveAttribute('aria-valuenow', '20');
       await inspector
-        .getByRole('button', {
+        .getByRole('tab', {
           name: label('videoEditor.sidebar.inspectorGroupContent'),
           exact: true,
         })

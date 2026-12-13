@@ -229,9 +229,9 @@ async function inspectVideoCommands(page: Page, locale: Locale, info: TestInfo) 
     expect.soft(caption.bottom).toBeLessThanOrEqual(caption.targetBottom + 1);
   }
   const categories = inspector.locator('[data-ui="video-editor.inspector.categories"] nav');
-  for (const button of await categories.getByRole('button').all()) {
+  for (const button of await categories.getByRole('tab').all()) {
     await button.click();
-    await expect(button).toHaveAttribute('aria-pressed', 'true');
+    await expect(button).toHaveAttribute('aria-selected', 'true');
     expect(
       await inspector.evaluate((node) => node.scrollWidth - node.clientWidth)
     ).toBeLessThanOrEqual(1);
@@ -474,7 +474,7 @@ test('standalone timeline container thresholds and outer horizontal scroll', asy
   for (const name of ['video-editor.materials.dock-toggle', 'video-editor.inspector.dock-toggle']) {
     const button = ui(page, name);
     if ((await button.getAttribute('aria-pressed')) !== 'true') await button.click();
-    await expect(button).toHaveAttribute('aria-pressed', 'true');
+    await expect(button).toHaveAttribute('aria-selected', 'true');
   }
   const timeline = ui(page, 'video-editor.timeline.surface');
   for (const target of [999, 1000, 1001, 1399, 1400, 1401, 1599, 1600, 1601]) {

@@ -1,3 +1,5 @@
+import { RotateCw } from 'lucide-react';
+import { translate } from '../../../../platform/i18n';
 import type React from 'react';
 import { projectQuickEditPoint } from '../../../../features/video/composition/motion/spatial-geometry';
 import type {
@@ -48,6 +50,7 @@ export function handleStagePointerDown(
     'activeClips' | 'beginInteraction' | 'camera' | 'onSelectClip' | 'project' | 'stageRef'
   > & { currentTime?: number }
 ): void {
+  if (event.button === 2) return;
   const target = event.target;
   if (
     target instanceof HTMLElement &&
@@ -63,14 +66,14 @@ export function handleStagePointerDown(
     return;
   }
 
-  const clip = getTopmostClipAtPointer(
+  const clip = clipsAtPointer(
     params.activeClips,
     event,
     stage,
     params.project,
     params.camera,
     params.currentTime ?? 0
-  );
+  ).next().value;
   if (!clip) {
     params.onSelectClip(null);
     return;
@@ -79,14 +82,14 @@ export function handleStagePointerDown(
   params.beginInteraction(event, clip, 'move');
 }
 
-function getTopmostClipAtPointer(
+export function* clipsAtPointer(
   activeClips: VideoProjectClip[],
-  event: React.PointerEvent<HTMLDivElement>,
+  event: React.MouseEvent<HTMLDivElement>,
   stage: HTMLDivElement,
   project: VideoProject,
   camera: PreviewStageCanvasProps['camera'],
   currentTime: number
-): VideoProjectClip | null {
+): Generator<VideoProjectClip, void> {
   for (const clip of [...activeClips].reverse()) {
     if (!isClipCanvasEditable(project, clip)) {
       continue;
@@ -104,14 +107,12 @@ function getTopmostClipAtPointer(
     if (!point) {
       continue;
     }
-    const transform = resolvePreviewClipTransform(project, clip);
+    const transform = resolvePreviewClipTransform(project, clip, currentTime);
 
     if (isPointInsidePreviewTransform({ point, transform })) {
-      return clip;
+      yield clip;
     }
   }
-
-  return null;
 }
 
 function isClipCanvasEditable(project: VideoProject, clip: VideoProjectClip): boolean {
@@ -134,7 +135,7 @@ export function PreviewStageSelectionOverlay(
     ? resolvePreviewEffectSourceProjection(project, selectedClip, camera, params.currentTime ?? 0)
     : null;
   if (attached && !projection) return null;
-  const transform = resolvePreviewClipTransform(project, selectedClip);
+  const transform = resolvePreviewClipTransform(project, selectedClip, params.currentTime);
   const lockToViewport = shouldLockPreviewClipToViewport(selectedClip, camera, project);
   const projected = !!projection || (camera.spatial && !lockToViewport);
   const outline = getCompositionRectStageStyle(
@@ -145,6 +146,16 @@ export function PreviewStageSelectionOverlay(
     stage,
     projection ?? undefined
   );
+  const rotationAnchor = getPreviewTransformHandlePoint(
+    { ...transform, width: 0, x: transform.x + transform.width / 2 },
+    'ne'
+  );
+  const rotationPoint = projection
+    ? projectQuickEditPoint(projection, rotationAnchor)
+    : rotationAnchor;
+  const rotationStyle =
+    rotationPoint &&
+    getCompositionPointStageStyle(project, rotationPoint, camera, lockToViewport, stage);
   const handles = params.selectedClipLocked
     ? null
     : (['nw', 'ne', 'sw', 'se'] as const satisfies PreviewStageInteractionMode[]).map((handle) => {
@@ -193,6 +204,23 @@ export function PreviewStageSelectionOverlay(
         {projected ? null : handles}
       </div>
       {projected ? handles : null}
+      {!params.selectedClipLocked && rotationStyle && outline.display !== 'none' ? (
+        <button
+          type="button"
+          aria-label={translate('videoEditor.sidebar.rotationLabel')}
+          data-preview-rotation-handle="true"
+          className={[
+            'pointer-events-auto absolute grid size-6 -translate-x-1/2 -translate-y-1/2 cursor-grab',
+            'place-items-center rounded-full border text-[var(--sniptale-color-text-primary-strong)]',
+            PREVIEW_SELECTION_HANDLE_SURFACE_CLASS_NAME,
+            PREVIEW_SELECTION_HANDLE_SHADOW_CLASS_NAME,
+          ].join(' ')}
+          style={{ ...rotationStyle, top: `clamp(15px, ${rotationStyle.top}, calc(100% - 15px))` }}
+          onPointerDown={(event) => params.beginInteraction(event, selectedClip, 'rotate')}
+        >
+          <RotateCw size={14} aria-hidden="true" />
+        </button>
+      ) : null}
     </>
   );
 }

@@ -731,3 +731,52 @@ it('refuses an unavailable GL implementation without publishing a project or his
   expect(store.getState().project).toBe(before);
   expect(store.getState().projectHistory).toBe(history);
 });
+
+it('creates and reverses the cut overlap and its GL preset in one history entry', () => {
+  const store = createStoreState();
+  const project = createEffectProject();
+  project.clips[1]!.startTime = 3;
+  project.transitions = [];
+  store.getState().setProject(project);
+  const before = store.getState().project!;
+  const selection = createGlTransitionSelection('CrossZoom')!;
+  const id = store.getState().createTransitionAtCut('clip-a', 'clip-b', { selection });
+  expect(id).toBeTruthy();
+  const after = store.getState().project!;
+  expect(after.transitions).toMatchObject([{ id, selection, duration: 0.5 }]);
+  expect(after.clips[1]!.startTime).toBe(2.5);
+  expect(store.getState().createTransitionAtCut('clip-a', 'clip-b', { selection })).toBeNull();
+  const undo = undoVideoEditorProjectHistory(store.getState().projectHistory, after);
+  if (undo?.status !== 'applied') throw new Error('Expected undo');
+  expect(undo.project.clips).toEqual(before.clips);
+  expect(undo.project.transitions).toEqual(before.transitions);
+  const redo = redoVideoEditorProjectHistory(undo.history, undo.project);
+  if (redo?.status !== 'applied') throw new Error('Expected redo');
+  expect(redo.project.transitions).toEqual(after.transitions);
+  expect(redo.project.clips).toEqual(after.clips);
+});
+
+it.each(['gap', 'lock', 'lane', 'length', 'invalid', 'camera'])(
+  'refuses a cut without moving media for %s',
+  (reason) => {
+    const store = createStoreState();
+    const project = createEffectProject();
+    project.clips[1]!.startTime = reason === 'gap' ? 3.1 : 3;
+    project.transitions = [];
+    if (reason === 'lock') project.tracks[0]!.locked = true;
+    if (reason === 'lane') project.clips[1]!.timelineLaneId = 'line-2';
+    if (reason === 'length') project.clips[1]!.duration = 1 / project.fps;
+    if (reason === 'camera') project.tracks[0]!.role = 'CAMERA';
+    store.getState().setProject(project);
+    const before = store.getState();
+    const selection = createGlTransitionSelection('CrossZoom')!;
+    expect(
+      before.createTransitionAtCut('clip-a', 'clip-b', {
+        selection,
+        ...(reason === 'invalid' ? { presetId: '' } : {}),
+      })
+    ).toBeNull();
+    expect(store.getState().project).toBe(before.project);
+    expect(store.getState().projectHistory).toBe(before.projectHistory);
+  }
+);

@@ -31,7 +31,7 @@ import {
   Blend,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { WorkspaceInspectorCategories } from '../../../../../ui/workspace-inspector-categories';
+import { WorkspaceInspectorTabs } from '../../../../../ui/workspace-inspector-categories';
 import { translate } from '../../../../../platform/i18n';
 import { InspectorGroupSection } from './section';
 import { useInspectorGroupFocusIntent } from './focus';
@@ -119,7 +119,9 @@ export function InspectorGroupedPanel<TId extends string>(props: {
           <Icon size={16} aria-hidden="true" />
           <span>{group.label}</span>
         </h3>
-        <InspectorGroupSection meta={group.meta}>{group.content}</InspectorGroupSection>
+        <InspectorGroupSection groupId={group.id} meta={group.meta}>
+          {group.content}
+        </InspectorGroupSection>
       </div>
     );
   }
@@ -149,7 +151,9 @@ export function InspectorGroupedPanel<TId extends string>(props: {
                 icon={Icon}
                 initiallyOpen
               >
-                <InspectorGroupSection meta={group.meta}>{group.content}</InspectorGroupSection>
+                <InspectorGroupSection groupId={group.id} meta={group.meta}>
+                  {group.content}
+                </InspectorGroupSection>
               </InspectorDetails>
             </section>
           );
@@ -157,8 +161,8 @@ export function InspectorGroupedPanel<TId extends string>(props: {
       </div>
     );
   return (
-    <div ref={surface} className="-mx-3" data-ui="video-editor.inspector.sections">
-      <WorkspaceInspectorCategories
+    <div ref={surface} data-ui="video-editor.inspector.sections">
+      <WorkspaceInspectorTabs
         dataUi="video-editor.inspector.categories"
         key={memory.family}
         onSectionChange={memory.remember}
@@ -174,7 +178,9 @@ export function InspectorGroupedPanel<TId extends string>(props: {
           const group = groups.find((candidate) => candidate.id === id);
           return group ? (
             <div key={id} data-section={id}>
-              <InspectorGroupSection meta={group.meta}>{group.content}</InspectorGroupSection>
+              <InspectorGroupSection groupId={group.id} meta={group.meta}>
+                {group.content}
+              </InspectorGroupSection>
             </div>
           ) : null;
         }}

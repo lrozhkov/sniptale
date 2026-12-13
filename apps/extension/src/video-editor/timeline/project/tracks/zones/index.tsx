@@ -5,7 +5,7 @@ import {
   type TimelineProjection,
 } from '../../interaction-state/projection';
 import { Trash2 } from 'lucide-react';
-import type { ReactNode, PointerEvent as ReactPointerEvent } from 'react';
+import { useState, type ReactNode, type PointerEvent as ReactPointerEvent } from 'react';
 import { translate } from '../../../../../platform/i18n';
 import { TIMELINE_OBJECT_MARKER_PROPS } from '../../canvas/hover-preview';
 import type { TimelineCutZone, TimelineGapZone, TimelineJunctionZone } from './model';
@@ -15,7 +15,12 @@ import {
 } from '../../../../contracts/effect-document-drag';
 import type { ProjectTimelineProps } from '../../types';
 export type { TimelineJunctionZone } from './model';
-export { buildTrackCutZones, buildTrackGapZones, buildTrackJunctionZones } from './model';
+export {
+  buildTrackTransitionRows,
+  buildTrackCutZones,
+  buildTrackGapZones,
+  buildTrackJunctionZones,
+} from './model';
 
 type TransitionTrimHandler = (
   event: ReactPointerEvent,
@@ -102,6 +107,14 @@ function TrackJunctionZoneButton(props: {
   zone: TimelineJunctionZone;
 }) {
   const { drag } = useEffectDocumentDrag();
+  const destination = { kind: 'transition' as const, transitionId: props.zone.id };
+  const tool =
+    drag?.kind === 'cutTool' &&
+    !props.zone.audio &&
+    !props.zone.locked &&
+    drag.resolve(destination, props.zone.start)
+      ? drag
+      : null;
   const geometry = props.projection
     ? projectTimelineInterval(props.projection, props.zone.start, props.zone.end)
     : {
@@ -125,17 +138,33 @@ function TrackJunctionZoneButton(props: {
         'group absolute bottom-2 z-30 flex h-5 items-center justify-center overflow-hidden',
         'rounded-sm outline outline-1 -outline-offset-1 px-0 text-[10px] font-semibold',
         'bg-[var(--sniptale-color-surface-overlay)] text-[var(--sniptale-color-text-secondary)]',
-        props.selected
+        props.selected || tool
           ? 'video-editor-timeline-item-selected outline-[var(--sniptale-color-border-strong)]'
           : 'outline-[var(--sniptale-color-border-strong)]',
       ].join(' ')}
-      style={{ left: geometry.left, width: geometry.width }}
+      style={{
+        left: geometry.left,
+        width: geometry.width,
+        ...(props.zone.row
+          ? {
+              top: props.zone.row.top + Math.max(0, props.zone.row.height - 28),
+              height: Math.min(20, props.zone.row.height),
+              bottom: 'auto',
+            }
+          : {}),
+      }}
       onClick={(event) => {
         event.stopPropagation();
         props.onSelectTransition?.(props.zone.id);
       }}
       onPointerDown={stopPointerPropagation}
       onDragOver={(event) => {
+        if (tool) {
+          event.preventDefault();
+          event.stopPropagation();
+          event.dataTransfer.dropEffect = 'copy';
+          return;
+        }
         if (!hasVideoEditorEffectDocumentDragType(event.dataTransfer)) return;
         event.stopPropagation();
         if (
@@ -152,6 +181,12 @@ function TrackJunctionZoneButton(props: {
         event.dataTransfer.dropEffect = 'copy';
       }}
       onDrop={(event) => {
+        if (tool) {
+          event.preventDefault();
+          event.stopPropagation();
+          tool.drop(event, destination, props.zone.start);
+          return;
+        }
         if (props.zone.audio || props.zone.locked) return;
         if (!hasVideoEditorEffectDocumentDragType(event.dataTransfer)) return;
         event.stopPropagation();
@@ -244,23 +279,44 @@ function TrackCutZoneLayer(props: {
   projection?: TimelineProjection | undefined;
 }) {
   const { drag } = useEffectDocumentDrag();
+  const [hover, setHover] = useState<{ drag: typeof drag; id: string } | null>(null);
   return props.cutZones.map((zone) => {
     const left = props.projection
       ? projectTimelinePoint(props.projection, zone.time)
       : zone.time * props.pixelsPerSecond;
     if (left === null) return null;
-    const active = drag?.kind === 'transition' && zone.leadingClipId && zone.trailingClipId;
+    const destination =
+      zone.leadingClipId && zone.trailingClipId
+        ? {
+            kind: 'junction' as const,
+            leadingClipId: zone.leadingClipId,
+            trailingClipId: zone.trailingClipId,
+          }
+        : null;
+    const tool =
+      destination && drag?.kind === 'cutTool' && drag.resolve(destination, zone.time) ? drag : null;
+    const active = destination && (drag?.kind === 'transition' || tool);
     return (
       <div
         key={zone.id}
         data-ui="timeline.transition-cut-drop"
+        onDragLeave={() => setHover(null)}
         onDragOver={(event) => {
           if (!active) return;
+          setHover((previous) =>
+            previous?.drag === drag && previous.id === zone.id ? previous : { drag, id: zone.id }
+          );
           event.preventDefault();
           event.stopPropagation();
           event.dataTransfer.dropEffect = 'copy';
         }}
         onDrop={(event) => {
+          if (tool && destination) {
+            event.preventDefault();
+            event.stopPropagation();
+            tool.drop(event, destination, zone.time);
+            return;
+          }
           const payload = readVideoEditorEffectDocumentDragPayload(event.dataTransfer);
           if (
             !active ||
@@ -290,8 +346,29 @@ function TrackCutZoneLayer(props: {
           'bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-canvas)_80%,transparent)]',
           'shadow-[0_0_0_1px_color-mix(in_srgb,var(--sniptale-color-border-strong)_40%,transparent)]',
         ].join(' ')}
-        style={{ left }}
-      />
+        style={{
+          left,
+          ...(zone.row
+            ? {
+                top: zone.row.top + Math.min(2, zone.row.height / 4),
+                height: Math.max(zone.row.height / 2, zone.row.height - 4),
+                bottom: 'auto',
+              }
+            : {}),
+        }}
+      >
+        {active && hover?.drag === drag && hover.id === zone.id && zone.title ? (
+          <span
+            data-ui="timeline.cut-pair"
+            className={[
+              'pointer-events-none absolute bottom-full left-1/2 z-50 max-w-60 -translate-x-1/2 truncate',
+              'rounded-sm bg-[var(--sniptale-color-surface-panel)] !px-2 text-xs shadow-sm',
+            ].join(' ')}
+          >
+            {zone.title}
+          </span>
+        ) : null}
+      </div>
     );
   });
 }

@@ -322,7 +322,7 @@ for (const [index, size] of [
         fullPage: false,
       });
       await inspector
-        .getByRole('button', {
+        .getByRole('tab', {
           name: label('videoEditor.sidebar.inspectorGroupAnimation'),
           exact: true,
         })

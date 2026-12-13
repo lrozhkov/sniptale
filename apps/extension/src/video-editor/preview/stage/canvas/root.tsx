@@ -1,3 +1,4 @@
+import { usePreviewLayerMenu } from './layer-menu';
 import type { GpuPreviewFramePresenter } from '../../../../features/video/composition/canvas/preview-presentation';
 import { PreviewEffectHandles } from './effect-handles';
 import { useVideoEditorClipSelectionPort } from '../../../runtime/controller/store';
@@ -31,6 +32,7 @@ import { prepareCursorFocusKeyPlacement } from '../../../../features/video/compo
 
 export function PreviewStageRootSurface(params: PreviewStageRootSurfaceProps) {
   const canvasInteractionActive = usePreviewCanvasInteractionFocus(params.stageRef);
+  const layers = usePreviewLayerMenu(params);
   const cameraReady = params.cameraInteractionEnabled !== false;
   const gridProps = params.grid ? { grid: params.grid } : {};
   const onGuideChange = params.onGuideChange ?? (() => undefined);
@@ -39,40 +41,44 @@ export function PreviewStageRootSurface(params: PreviewStageRootSurfaceProps) {
   );
 
   return (
-    <div
-      ref={params.stageRef as React.RefObject<HTMLDivElement>}
-      data-ui="video.preview.stage.root"
-      data-canvas-interaction-active={canvasInteractionActive}
-      className={[
-        'relative m-auto shrink-0 overflow-hidden bg-[color:var(--sniptale-color-surface-panel)]',
-        params.activeInsertKind && cameraReady ? 'cursor-crosshair' : 'cursor-default',
-      ].join(' ')}
-      style={params.stageSizeStyle}
-      onPointerDownCapture={cameraReady ? insertPointerHandlers.onPointerDownCapture : undefined}
-      onPointerDown={cameraReady ? insertPointerHandlers.onPointerDown : undefined}
-      onKeyDown={cameraReady ? insertPointerHandlers.onKeyDown : undefined}
-      onPointerMove={insertPointerHandlers.onPointerMove}
-      onPointerUp={insertPointerHandlers.onPointerUp}
-      onPointerCancel={insertPointerHandlers.cancel}
-      tabIndex={0}
-    >
-      <PreviewStageRootMediaLayer params={params} />
-      <PreviewStageRootOverlayLayer
-        canvasInteractionActive={canvasInteractionActive}
-        gridProps={gridProps}
-        onGuideChange={onGuideChange}
-        params={params}
-      />
-      {cameraReady ? (
-        <PreviewStageGuideOverlay guides={params.guides ?? []} project={params.project} />
-      ) : null}
-      <PreviewStageInsertPreviewOverlay
-        camera={params.camera}
-        frame={cameraReady ? insertPreviewFrame : null}
-        project={params.project}
-        stageRef={params.stageRef}
-      />
-    </div>
+    <>
+      <div
+        onContextMenu={layers.onContextMenu}
+        ref={params.stageRef as React.RefObject<HTMLDivElement>}
+        data-ui="video.preview.stage.root"
+        data-canvas-interaction-active={canvasInteractionActive}
+        className={[
+          'relative m-auto shrink-0 overflow-hidden bg-[color:var(--sniptale-color-surface-panel)]',
+          params.activeInsertKind && cameraReady ? 'cursor-crosshair' : 'cursor-default',
+        ].join(' ')}
+        style={params.stageSizeStyle}
+        onPointerDownCapture={cameraReady ? insertPointerHandlers.onPointerDownCapture : undefined}
+        onPointerDown={cameraReady ? insertPointerHandlers.onPointerDown : undefined}
+        onKeyDown={cameraReady ? insertPointerHandlers.onKeyDown : undefined}
+        onPointerMove={insertPointerHandlers.onPointerMove}
+        onPointerUp={insertPointerHandlers.onPointerUp}
+        onPointerCancel={insertPointerHandlers.cancel}
+        tabIndex={0}
+      >
+        <PreviewStageRootMediaLayer params={params} />
+        <PreviewStageRootOverlayLayer
+          canvasInteractionActive={canvasInteractionActive}
+          gridProps={gridProps}
+          onGuideChange={onGuideChange}
+          params={params}
+        />
+        {cameraReady ? (
+          <PreviewStageGuideOverlay guides={params.guides ?? []} project={params.project} />
+        ) : null}
+        <PreviewStageInsertPreviewOverlay
+          camera={params.camera}
+          frame={cameraReady ? insertPreviewFrame : null}
+          project={params.project}
+          stageRef={params.stageRef}
+        />
+      </div>
+      {layers.content}
+    </>
   );
 }
 

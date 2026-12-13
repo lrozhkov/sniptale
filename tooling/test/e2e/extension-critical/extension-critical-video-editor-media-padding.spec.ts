@@ -174,7 +174,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
       await page
         .locator(`[data-project-timeline-clip="${selected.id}"]`)
         .click({ modifiers: ['Control'] });
-      const group = page.getByRole('button', {
+      const group = page.getByRole('tab', {
         name: label('videoEditor.sidebar.inspectorGroupFraming'),
         exact: true,
       });
@@ -208,7 +208,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
       await field.press('Enter');
       expect(await readNativeVideoProject(page)).toEqual(retry);
       await page
-        .getByRole('button', {
+        .getByRole('tab', {
           name: label('videoEditor.sidebar.inspectorGroupTransform'),
           exact: true,
         })
@@ -372,7 +372,7 @@ for (const format of ['MP4', 'WEBM'] as const) {
       await page
         .locator(`[data-project-timeline-clip="${video.id}"]`)
         .click({ modifiers: ['Control'] });
-      const group = page.getByRole('button', {
+      const group = page.getByRole('tab', {
         name: translate('videoEditor.sidebar.inspectorGroupFraming', 'en'),
         exact: true,
       });

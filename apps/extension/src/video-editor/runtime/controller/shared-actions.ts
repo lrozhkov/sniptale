@@ -242,12 +242,13 @@ function createMotionRegionUpdaters(store: WorkspaceProjectUpdaterStore) {
 function createMotionRegionAdder(
   store: PreviewProjectUpdaterStore
 ): VideoEditorInsertionActions['onAddMotionRegion'] {
-  return (startTime, effect = 'zoom') => {
+  return (startTime, effect = 'zoom', targetClipId, selection) => {
     store.updateProject((project) => {
       const target = resolveMotionInsertion(
         project,
         startTime ?? store.getCurrentTime(),
-        store.selectedClipId
+        targetClipId ?? store.selectedClipId,
+        selection
       );
       const range =
         effect === '3d' ? target?.spatial : effect === 'zoom' ? target?.zoom : target?.appearance;
@@ -291,7 +292,7 @@ function createMotionRegionAdder(
                 },
               }
             : {}),
-          duration: Math.min(created.duration, range.duration),
+          duration: range.duration,
         },
         target.clip,
         'source-window'

@@ -307,7 +307,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
         expect(retained.duration).toBeCloseTo(transition.duration, 7);
       }
       await page
-        .getByRole('button', {
+        .getByRole('tab', {
           name: label('videoEditor.sidebar.inspectorGroupTransform'),
           exact: true,
         })

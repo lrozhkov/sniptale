@@ -1,3 +1,4 @@
+import type { ToolDrag } from '../../../../chrome/effect-document-drag';
 import type React from 'react';
 import type { VideoProject, VideoProjectTrack } from '../../../../../features/video/project/types';
 import {
@@ -11,6 +12,12 @@ import {
 } from '../../interaction-state/projection';
 
 export function createTrackEffectDropHandlers(args: {
+  tool?: ToolDrag | undefined;
+  onToolPreview?: (
+    event: React.DragEvent<HTMLDivElement>,
+    name: string,
+    interval?: { startTime: number; duration: number }
+  ) => void;
   dragKind?: string | undefined;
   header?: boolean;
   project: VideoProject;
@@ -21,8 +28,8 @@ export function createTrackEffectDropHandlers(args: {
   resolveTimelineLaneId?: (event: React.DragEvent<HTMLDivElement>) => string | null;
   onHighlight(trackId: string | null, clipId?: string | null): void;
 }) {
-  const editable =
-    args.track.kind === 'PRIMARY' && !args.track.locked && args.track.role !== 'CAMERA';
+  const videoTrack = args.track.kind === 'PRIMARY' && !args.track.locked;
+  const editable = videoTrack && args.track.role !== 'CAMERA';
   const resolveClip = (event: React.DragEvent<HTMLDivElement>) => {
     if (args.header) return undefined;
     const element =
@@ -34,8 +41,38 @@ export function createTrackEffectDropHandlers(args: {
         clip.type !== 'AUDIO'
     );
   };
+  const timeAt = (event: React.DragEvent<HTMLDivElement>) => {
+    const x = event.clientX - event.currentTarget.getBoundingClientRect().left;
+    return Math.max(
+      0,
+      args.projection ? timelineViewportXToTime(args.projection, x) : x / args.pixelsPerSecond
+    );
+  };
+  const handleTool = (event: React.DragEvent<HTMLDivElement>, commit: boolean) => {
+    if (!args.tool) return false;
+    event.stopPropagation();
+    const clip = resolveClip(event);
+    const target = clip ? { kind: 'clip' as const, clipId: clip.id } : null;
+    const time = timeAt(event);
+    const action =
+      target && videoTrack && args.track.visible ? args.tool.resolve(target, time) : null;
+    if (!commit) args.onToolPreview?.(event, clip?.name ?? args.track.name, action?.interval);
+    if (!target || !action) {
+      event.dataTransfer.dropEffect = 'none';
+      args.onHighlight(null);
+      return true;
+    }
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+    if (commit) {
+      args.onHighlight(null);
+      args.tool.drop(event, target, time);
+    } else args.onHighlight(args.track.id, target.clipId);
+    return true;
+  };
   return {
     onDragOver(event: React.DragEvent<HTMLDivElement>): boolean {
+      if (handleTool(event, false)) return true;
       if (!hasVideoEditorEffectDocumentDragType(event.dataTransfer)) return false;
       event.stopPropagation();
       if (
@@ -57,6 +94,7 @@ export function createTrackEffectDropHandlers(args: {
       return true;
     },
     onDrop(event: React.DragEvent<HTMLDivElement>): boolean {
+      if (handleTool(event, true)) return true;
       if (!hasVideoEditorEffectDocumentDragType(event.dataTransfer)) return false;
       event.preventDefault();
       event.stopPropagation();
@@ -64,11 +102,7 @@ export function createTrackEffectDropHandlers(args: {
       const payload = readVideoEditorEffectDocumentDragPayload(event.dataTransfer);
       if (!editable || !payload || !args.onDrop || (args.header && payload.kind !== 'targetEffect'))
         return true;
-      const x = event.clientX - event.currentTarget.getBoundingClientRect().left;
-      const time = Math.max(
-        0,
-        args.projection ? timelineViewportXToTime(args.projection, x) : x / args.pixelsPerSecond
-      );
+      const time = timeAt(event);
       if (payload.kind === 'standalone') {
         args.onDrop(
           payload,

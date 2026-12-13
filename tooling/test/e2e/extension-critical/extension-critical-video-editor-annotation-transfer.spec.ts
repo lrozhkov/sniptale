@@ -436,7 +436,7 @@ async function checkTransferredResultVoiceEditing(
     false
   );
   await page.locator(`[data-project-timeline-clip="${resultTake.id}"]`).click();
-  const audio = page.getByRole('button', {
+  const audio = page.getByRole('tab', {
     name: label('videoEditor.sidebar.inspectorGroupAudio'),
     exact: true,
   });
@@ -794,7 +794,7 @@ async function checkTransferredSpatialDetails(
   await page.locator(`[data-timeline-effect-segment="${region.id}"] button[title]`).click();
   await page
     .locator('[data-ui="video-editor.inspector.categories"] > nav')
-    .getByRole('button', { name: label('gallery.videoReview.depthOfField'), exact: true })
+    .getByRole('tab', { name: label('gallery.videoReview.depthOfField'), exact: true })
     .click();
   const depth = page.locator('[data-ui="video-editor.motion.depth"]');
   await chooseInspectorValue(
@@ -861,7 +861,7 @@ async function checkTransferredSpatialDetails(
   await expect.poll(pixels).toBe(focused);
   await page
     .locator('[data-ui="video-editor.inspector.categories"] > nav')
-    .getByRole('button', {
+    .getByRole('tab', {
       name: label('videoEditor.sidebar.inspectorGroupAnimation'),
       exact: true,
     })
@@ -891,7 +891,7 @@ async function checkTransferredSpatialDetails(
   await page.locator(`[data-timeline-effect-segment="${blurRegion.id}"] button[title]`).click();
   await page
     .locator('[data-ui="video-editor.inspector.categories"] > nav')
-    .getByRole('button', {
+    .getByRole('tab', {
       name: label('videoEditor.sidebar.inspectorGroupAnimation'),
       exact: true,
     })
@@ -950,7 +950,7 @@ async function checkTransferredRotatedArea(args: {
   await playhead.press('Home');
   for (let frame = 0; frame < 18; frame++) await playhead.press('ArrowRight');
   await page
-    .getByRole('button', {
+    .getByRole('tab', {
       name: label('videoEditor.sidebar.inspectorGroupTransform'),
       exact: true,
     })
@@ -976,7 +976,7 @@ async function checkTransferredRotatedArea(args: {
   await page.locator(`[data-timeline-effect-segment="${args.regionId}"] button[title]`).click();
   await page
     .locator('[data-ui="video-editor.inspector.categories"] > nav')
-    .getByRole('button', { name: label('videoEditor.sidebar.inspectorGroupFraming'), exact: true })
+    .getByRole('tab', { name: label('videoEditor.sidebar.inspectorGroupFraming'), exact: true })
     .click();
   const inspector = page.locator('[data-ui="video-editor.inspector.categories"]');
   await chooseInspectorValue(
@@ -2535,7 +2535,7 @@ for (const {
             await expect(node).toBeVisible();
             await node.click();
             await page
-              .getByRole('button', {
+              .getByRole('tab', {
                 name: label('videoEditor.sidebar.inspectorGroupTiming'),
                 exact: true,
               })
@@ -3004,7 +3004,7 @@ for (const {
             .click();
           await page
             .locator('[data-ui="video-editor.inspector.categories"] > nav')
-            .getByRole('button', { name: label('gallery.videoReview.watermark'), exact: true })
+            .getByRole('tab', { name: label('gallery.videoReview.watermark'), exact: true })
             .click();
           const watermark = page.locator('[data-ui="video-editor.watermark.inspector"]');
           const size = watermark.getByRole('textbox', {
@@ -3098,7 +3098,7 @@ for (const {
           await bookendPlayhead.press('End');
           for (let n = 0; n < 15; n++) await bookendPlayhead.press('ArrowLeft');
           await page
-            .getByRole('button', {
+            .getByRole('tab', {
               name: label('videoEditor.sidebar.inspectorGroupTransform'),
               exact: true,
             })
@@ -3240,7 +3240,7 @@ for (const {
           const inspector = page.locator('[data-ui="video-editor.floating.context-inspector"]');
           await inspector
             .locator('nav')
-            .getByRole('button', {
+            .getByRole('tab', {
               name: label('videoEditor.sidebar.inspectorGroupAppearance'),
               exact: true,
             })
@@ -3397,7 +3397,7 @@ for (const {
         expect((await readNativeVideoProject(page))!.duration).toBe(durationBeforeDormantEdit);
         await dragTimelineClip(content.id, 60);
         await page
-          .getByRole('button', {
+          .getByRole('tab', {
             name: label('videoEditor.sidebar.inspectorGroupTiming'),
             exact: true,
           })
@@ -3446,7 +3446,7 @@ for (const {
         await reveal.press('Enter');
         await checkInspectorPaintedFont(page, reveal, 'transferred-annotation-control');
         await page
-          .getByRole('button', {
+          .getByRole('tab', {
             name: label('videoEditor.sidebar.inspectorGroupTransform'),
             exact: true,
           })
@@ -3629,7 +3629,7 @@ for (const {
           .toBe(initialVideoCount + 2);
         await page.locator(`[data-project-timeline-clip="${appended.id}"]`).click();
         await page
-          .getByRole('button', {
+          .getByRole('tab', {
             name: label('videoEditor.sidebar.inspectorGroupTiming'),
             exact: true,
           })
@@ -3805,7 +3805,7 @@ for (const {
               exact: true,
             })
             .click();
-          const backgroundTab = page.getByRole('button', {
+          const backgroundTab = page.getByRole('tab', {
             name: label('videoEditor.sidebar.inspectorGroupBackground'),
             exact: true,
           });
@@ -3856,7 +3856,7 @@ for (const {
             const inspector = page.locator('[data-ui="video-editor.floating.context-inspector"]');
             await inspector
               .locator('nav')
-              .getByRole('button', {
+              .getByRole('tab', {
                 name: label('videoEditor.sidebar.inspectorGroupTransform'),
                 exact: true,
               })

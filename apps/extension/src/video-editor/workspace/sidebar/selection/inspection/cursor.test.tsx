@@ -290,7 +290,7 @@ it('opens recorded focus geometry before legacy appearance and keeps embedded gu
   expect(panel!.textContent).not.toContain('videoEditor.sidebar.cursorFocusEmbedded');
   expect(panel!.getAttribute('title')).toBe('videoEditor.sidebar.cursorFocusEmbedded');
   expect(panel!.querySelector('input[aria-label="X"]')).not.toBeNull();
-  expect(container!.querySelector('nav button[aria-pressed="true"]')?.getAttribute('title')).toBe(
+  expect(container!.querySelector('nav button[aria-selected="true"]')?.getAttribute('title')).toBe(
     'videoEditor.sidebar.cursorFocusPathTitle'
   );
 });

@@ -212,6 +212,18 @@ function registerManualAreaNudgeTest() {
       useVideoEditorPlayback,
     });
 
+    const menu = document.createElement('div');
+    menu.setAttribute('role', 'menu');
+    const item = document.createElement('button');
+    item.setAttribute('role', 'menuitemradio');
+    menu.append(item);
+    document.body.append(menu);
+    act(() => {
+      item.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowDown', bubbles: true }));
+    });
+    menu.remove();
+    expect(updateMotionRegion).not.toHaveBeenCalled();
+
     act(() => {
       window.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowDown', bubbles: true }));
     });

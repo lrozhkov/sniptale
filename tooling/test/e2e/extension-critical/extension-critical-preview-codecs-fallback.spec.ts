@@ -315,7 +315,7 @@ test('Native main and camera recover when VideoFrame is absent', async ({ page }
       .locator(`[data-project-timeline-clip="${camera.id}"]`)
       .click({ modifiers: ['Control'] });
     await operate(
-      page.getByRole('button', {
+      page.getByRole('tab', {
         name: translate('videoEditor.sidebar.inspectorGroupStyle', 'en'),
         exact: true,
       })

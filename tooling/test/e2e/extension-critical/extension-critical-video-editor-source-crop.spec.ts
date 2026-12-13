@@ -110,7 +110,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
         await page
           .locator(`[data-project-timeline-clip="${clip.id}"]`)
           .click({ modifiers: ['Control'] });
-        const framing = page.getByRole('button', {
+        const framing = page.getByRole('tab', {
           name: label('videoEditor.sidebar.inspectorGroupFraming'),
           exact: true,
         });

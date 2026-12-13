@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { createTextClip } from '../../../../../features/video/project/factories/overlay-clip';
 import type React from 'react';
 import { expect, it, vi } from 'vitest';
 import { createTrackEffectDropHandlers } from './effect-drop';
@@ -109,4 +110,82 @@ it('applies video effects to the actual clip under the pointer', async () => {
     { kind: 'clip', clipId: 'video' },
     2
   );
+});
+
+it('resolves tools at the hovered clip and projected time, refusing stale, locked and blank drops', () => {
+  const project = createEmptyVideoProject('tools');
+  const track = project.tracks[0]!;
+  project.clips.push({
+    ...createTextClip(track.id, project.width, project.height, 10),
+    id: 'hovered',
+  });
+  const drag = event('targetEffect');
+  const node = document.createElement('div');
+  node.dataset['projectTimelineClip'] = 'hovered';
+  Object.defineProperty(drag, 'target', { value: node });
+  const tool = {
+    kind: 'clipTool' as const,
+    resolve: vi.fn<() => null | { apply: () => void }>(() => ({ apply: vi.fn() })),
+    drop: vi.fn(),
+  };
+  const onHighlight = vi.fn();
+  const handlers = createTrackEffectDropHandlers({
+    project,
+    track,
+    pixelsPerSecond: 50,
+    tool,
+    onDrop: undefined,
+    onHighlight,
+    projection: createTimelineProjection({
+      extentSeconds: 50,
+      pixelsPerSecond: 50,
+      viewportWidth: 500,
+      startTime: 10,
+    }),
+  });
+  handlers.onDragOver(drag);
+  expect(onHighlight).toHaveBeenCalledWith(track.id, 'hovered');
+  handlers.onDrop(drag);
+  expect(tool.drop).toHaveBeenCalledWith(drag, { kind: 'clip', clipId: 'hovered' }, 12);
+  handlers.onDrop(event('standalone'));
+  tool.resolve.mockReturnValue(null);
+  handlers.onDrop(drag);
+  tool.resolve.mockReturnValue({ apply: vi.fn() });
+  track.locked = true;
+  createTrackEffectDropHandlers({
+    project,
+    track,
+    pixelsPerSecond: 50,
+    tool,
+    onDrop: undefined,
+    onHighlight,
+  }).onDrop(drag);
+  expect(tool.drop).toHaveBeenCalledTimes(1);
+});
+
+it('allows a built-in filter on camera video and preserves camera locks and document restrictions', async () => {
+  const project = createEmptyVideoProject('camera');
+  const track = project.tracks[0]!;
+  track.role = 'CAMERA';
+  const { createVideoClip } =
+    await import('../../../../../features/video/project/timeline/project-meta.test.helpers');
+  project.clips.push(createVideoClip({ trackId: track.id, id: 'camera' }));
+  const e = event('targetEffect');
+  const node = document.createElement('div');
+  node.dataset['projectTimelineClip'] = 'camera';
+  Object.defineProperty(e, 'target', { value: node });
+  const tool = {
+    kind: 'clipTool' as const,
+    resolve: vi.fn(() => ({ apply: vi.fn() })),
+    drop: vi.fn(),
+  };
+  const args = { project, track, pixelsPerSecond: 50, onDrop: vi.fn(), onHighlight: vi.fn() };
+  createTrackEffectDropHandlers({ ...args, tool }).onDrop(e);
+  expect(tool.drop).toHaveBeenCalledWith(e, { kind: 'clip', clipId: 'camera' }, 2);
+  track.locked = true;
+  createTrackEffectDropHandlers({ ...args, tool }).onDrop(e);
+  expect(tool.drop).toHaveBeenCalledTimes(1);
+  track.locked = false;
+  createTrackEffectDropHandlers(args).onDrop(e);
+  expect(args.onDrop).not.toHaveBeenCalled();
 });

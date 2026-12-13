@@ -74,7 +74,7 @@ async function selectBackground(page: Page, locale: 'en' | 'ru') {
       exact: true,
     })
     .click();
-  const background = page.getByRole('button', {
+  const background = page.getByRole('tab', {
     name: translate('videoEditor.sidebar.inspectorGroupBackground', locale),
     exact: true,
   });

@@ -1,3 +1,4 @@
+import { ListFilter } from 'lucide-react';
 import { CameraVisibilityControls } from '../inputs/camera-visibility';
 import { InspectProjectRecognition } from './recognition';
 import { CameraAppearanceControls } from '../inputs/camera-appearance';
@@ -28,6 +29,7 @@ import { createSelectionRuntime, SelectionEmptyState } from './helpers';
 import { renderAudioFields, renderClipLinkFields } from '../inputs/audio-fields';
 import {
   MediaFrameControls,
+  MediaFilterControls,
   MediaShadowControls,
   MediaApplyVisualsButton,
 } from '../inputs/media-frame';
@@ -177,6 +179,17 @@ function createStandardClipGroups(
     createCameraPlacementGroup(props, clip, runtime.selectedTrackLocked, transformContent),
     createCameraAppearanceGroup(props, clip, runtime.selectedTrackLocked),
     createFramingGroup(props, clip, runtime.selectedTrackLocked),
+    {
+      id: 'filters',
+      icon: ListFilter,
+      semantic: 'processing' as const,
+      label: translate('videoEditor.sidebar.sourceFiltersTitle'),
+      visible: clip.type === VideoProjectClipType.VIDEO,
+      content:
+        clip.type === VideoProjectClipType.VIDEO ? (
+          <MediaFilterControls {...props} clip={clip} locked={runtime.selectedTrackLocked} />
+        ) : null,
+    },
     createTransformGroup(
       clip,
       isCameraRoleVideoClip(props.project, clip) ? null : transformContent

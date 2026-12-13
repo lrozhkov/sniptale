@@ -12,6 +12,11 @@ import type {
 export interface VideoEditorTemporalActions {
   updateTransitionDuration: (transitionId: string, duration: number) => void;
   updateTransitionEasing: (transitionId: string, easing: VideoTransitionEasing) => void;
+  createTransitionAtCut: (
+    leadingClipId: string,
+    trailingClipId: string,
+    patch: VideoEditorTransitionTemplatePatch
+  ) => string | null;
   updateTransitionTemplate: (
     transitionId: string,
     patch: VideoEditorTransitionTemplatePatch

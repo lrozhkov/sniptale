@@ -77,7 +77,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
       const selectTiming = async () => {
         await page.locator(`[data-project-timeline-clip="${video.id}"]`).click();
         await page
-          .getByRole('button', {
+          .getByRole('tab', {
             name: label('videoEditor.sidebar.inspectorGroupTiming'),
             exact: true,
           })

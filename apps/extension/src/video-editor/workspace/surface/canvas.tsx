@@ -116,6 +116,7 @@ export function VideoEditorWorkspaceCanvas(props: VideoEditorWorkspaceCanvasProp
 
 interface VideoEditorWorkspaceCanvasProps {
   onRevealWatermark: () => void;
+  onRevealEffect?: (groupId: string, token: string) => void;
   onRevealBookends: () => void;
   inspectorPanel: { isOpen: boolean; onToggle: () => void };
   onMaterialsOpenChange: (open: boolean) => void;
@@ -217,6 +218,11 @@ function VideoEditorWorkspaceUpper(
           />
         )}
         <VideoEditorWorkspaceEffectsLibrary
+          onRevealEffect={(groupId, token) => {
+            setSourceActive(false);
+            setSelectedAssetId(null);
+            props.onRevealEffect?.(groupId, token);
+          }}
           effectBundles={props.effectBundles}
           effectOperations={props.effectOperations}
           isOpen={props.effectsLibraryDockOpen}
@@ -522,6 +528,7 @@ function VideoEditorWorkspaceTimeline(
   return (
     <div className="min-h-[220px] min-w-0 flex-1">
       <ProjectTimeline
+        onOpenEffects={() => props.onEffectsLibraryDockOpenChange(true, 'targetEffect')}
         revealRequest={props.revealRequest}
         panelPrefs={presentation.panelPrefs}
         {...getProjectTimelineProps(

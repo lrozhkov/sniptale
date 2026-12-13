@@ -122,7 +122,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
       const open = async () => {
         await page.locator('[data-ui="video-editor.viewer.scene"]').click();
         await page
-          .getByRole('button', { name: label('videoEditor.sidebar.sourceAudio'), exact: true })
+          .getByRole('tab', { name: label('videoEditor.sidebar.sourceAudio'), exact: true })
           .click();
       };
       await open();
@@ -256,7 +256,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
         .getByRole('option', { name: label('videoEditor.sidebar.sourceAudio'), exact: true })
         .click();
       await expect(
-        page.getByRole('button', { name: label('videoEditor.sidebar.sourceAudio'), exact: true })
+        page.getByRole('tab', { name: label('videoEditor.sidebar.sourceAudio'), exact: true })
       ).toBeVisible();
       const output = await encodedNativeVideoSamples(page, host.origin, saved, format, []);
       const actual = await latestExportRms(page);

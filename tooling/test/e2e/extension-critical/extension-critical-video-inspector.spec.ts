@@ -18,12 +18,12 @@ import { createTextClip } from '../../../../apps/extension/src/features/video/pr
 async function checkInspectorScroll(page: Page, panel: Locator, info: TestInfo) {
   const categories = panel.locator('[data-ui="video-editor.inspector.categories"]');
   const rail = categories.locator(':scope > nav');
-  const settings = categories.locator(':scope > div');
+  const settings = categories.getByRole('tabpanel');
   const header = page.locator('[data-ui="video-editor.inspector.presentation-toggle"]');
   await page.evaluate(() => document.fonts.ready);
   await expect(settings).toHaveCSS('overflow-y', 'auto');
   const bodyBox = (await panel.locator('[data-ui="video-editor.inspector.body"]').boundingBox())!;
-  const buttonBox = (await rail.getByRole('button').first().boundingBox())!;
+  const buttonBox = (await rail.getByRole('tab').first().boundingBox())!;
   expect(buttonBox.x).toBeGreaterThanOrEqual(bodyBox.x);
   const railGeometry = await rail.evaluate((node) => {
     const box = node.getBoundingClientRect();
@@ -42,7 +42,13 @@ async function checkInspectorScroll(page: Page, panel: Locator, info: TestInfo) 
       scrollWidth: node.scrollWidth,
       buttons: [...node.querySelectorAll('button')].map((button) => {
         const rect = button.getBoundingClientRect();
-        return { name: button.title, left: rect.left, right: rect.right, width: rect.width };
+        return {
+          name: button.getAttribute('aria-label') ?? '',
+          top: rect.top,
+          left: rect.left,
+          right: rect.right,
+          width: rect.width,
+        };
       }),
     };
   });
@@ -54,7 +60,8 @@ async function checkInspectorScroll(page: Page, panel: Locator, info: TestInfo) 
   for (const button of railGeometry.buttons) {
     expect(button.left, button.name).toBeGreaterThanOrEqual(railGeometry.clippingLeft + 4);
     expect(button.right, button.name).toBeLessThanOrEqual(railGeometry.right - 4);
-    expect(button.width, button.name).toBe(36);
+    expect(button.width, button.name).toBeGreaterThanOrEqual(28);
+    expect(button.top, button.name).toBeCloseTo(railGeometry.buttons[0]!.top, 0);
   }
   const railBox = (await rail.boundingBox())!;
   const headerBox = (await header.boundingBox())!;
@@ -74,13 +81,13 @@ async function checkInspectorScroll(page: Page, panel: Locator, info: TestInfo) 
       fullPage: false,
     });
   }
-  const first = rail.getByRole('button').first();
+  const first = rail.getByRole('tab').first();
   await first.focus();
   await first.press('End');
-  await expect(rail.getByRole('button').last()).toBeFocused();
-  await expect(rail.getByRole('button').last()).toBeInViewport();
+  await expect(rail.getByRole('tab').last()).toBeFocused();
+  await expect(rail.getByRole('tab').last()).toBeInViewport();
   expect((await header.boundingBox())!.y).toBeCloseTo(headerBox.y, 0);
-  await rail.getByRole('button').last().press('Home');
+  await rail.getByRole('tab').last().press('Home');
   await expect(first).toBeFocused();
   await expect(first).toBeInViewport();
 }
@@ -137,7 +144,7 @@ for (const locale of ['ru', 'en'] as const) {
       });
       const categories = panel.locator('[data-ui="video-editor.inspector.categories"]');
       await categories
-        .getByRole('button', {
+        .getByRole('tab', {
           name: translate('videoEditor.sidebar.inspectorGroupStyle', locale),
           exact: true,
         })
@@ -145,14 +152,14 @@ for (const locale of ['ru', 'en'] as const) {
       await page.evaluate(() => document.fonts.ready);
       await page.screenshot({ path: info.outputPath('inspector-categories.png'), fullPage: false });
       await checkInspectorScroll(page, panel, info);
-      const active = categories.locator('nav button[aria-pressed="true"]');
+      const active = categories.locator('nav button[aria-selected="true"]');
       await expect
         .poll(() =>
           active.evaluate((node) => {
             const style = getComputedStyle(node);
             const probe = document.createElement('span');
-            probe.style.backgroundColor = 'var(--sniptale-color-surface-hover)';
-            probe.style.color = 'var(--sniptale-color-text-primary)';
+            probe.style.backgroundColor = 'var(--sniptale-color-surface-panel)';
+            probe.style.color = 'var(--sniptale-color-text-primary-strong)';
             node.append(probe);
             const expected = getComputedStyle(probe);
             const matches =
@@ -164,7 +171,7 @@ for (const locale of ['ru', 'en'] as const) {
         .toBe(true);
       await checkInspectorHeadingFont(page);
       const activeName = await active.getAttribute('aria-label');
-      await categories.locator('nav button[aria-pressed="false"]').first().hover();
+      await categories.locator('nav button[aria-selected="false"]').first().hover();
       await expect(active).toHaveAttribute('aria-label', activeName!);
       const headings = categories.locator(
         '[data-ui="shared.categorized-inspector.section-heading"]'

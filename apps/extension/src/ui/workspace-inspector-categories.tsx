@@ -9,39 +9,27 @@ import {
   type ComponentProps,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { CategorizedInspector, InspectorSectionHeading } from '@sniptale/ui/categorized-inspector';
+import {
+  type CategorizedInspector,
+  InspectorSectionHeading,
+} from '@sniptale/ui/categorized-inspector';
 import { useCommandPress } from '@sniptale/ui/control-language/press';
 import { useOverflowHintScope } from './compact-inspector-controls/overflow-hint';
 import { InspectorSectionTabs } from './inspector-section-tabs';
 import { useWorkspaceInspectorSectionMemory } from './workspace-inspector-memory';
 import './workspace-inspector-categories.css';
 
-/** Workspace inspectors share the category rail, heading and keyboard entry point. */
-export function WorkspaceInspectorCategories<SectionId extends string>({
-  sectionFamily,
-  onSectionChange,
-  ...props
-}: Omit<
+type WorkspaceTabProps<SectionId extends string> = Pick<
   ComponentProps<typeof CategorizedInspector<SectionId>>,
-  'className' | 'showSectionHeading' | 'singleTabStop'
-> & { sectionFamily?: string }) {
-  const memory = useWorkspaceInspectorSectionMemory(sectionFamily);
-  const remembered = props.sections.find(({ id }) => id === memory.remembered)?.id;
-  return (
-    <CategorizedInspector
-      {...props}
-      key={sectionFamily}
-      initialSection={remembered ?? props.initialSection}
-      onSectionChange={(section) => {
-        memory.remember(section);
-        onSectionChange?.(section);
-      }}
-      className="sniptale-workspace-inspector-categories"
-      showSectionHeading
-      singleTabStop
-    />
-  );
-}
+  | 'activeSectionRequest'
+  | 'ariaLabel'
+  | 'dataUi'
+  | 'initialSection'
+  | 'onSectionChange'
+  | 'renderSection'
+  | 'renderSectionHeadingControl'
+  | 'sections'
+> & { hideSectionHeading?: boolean };
 
 function needsWorkspaceSectionTabTitle(button: HTMLButtonElement): boolean {
   const labelNode = button.querySelector<HTMLElement>('.review-inspector-tab-label');
@@ -139,14 +127,12 @@ export function WorkspaceSectionTabs(
   return <InspectorSectionTabs {...props} Button={WorkspaceSectionTab} />;
 }
 
-/** Reuses the source track's compact tabs with scenario-owned section content. */
+/** Reuses the source track's compact tabs with workspace-owned section content. */
 export function WorkspaceInspectorTabs<SectionId extends string>({
   hideSectionHeading = false,
   sectionFamily,
   ...props
-}: Omit<ComponentProps<typeof WorkspaceInspectorCategories<SectionId>>, 'activeSectionRequest'> & {
-  hideSectionHeading?: boolean;
-}) {
+}: WorkspaceTabProps<SectionId> & { sectionFamily?: string }) {
   const memory = useWorkspaceInspectorSectionMemory(sectionFamily);
   const remembered = props.sections.find(({ id }) => id === memory.remembered)?.id;
   return (
@@ -172,16 +158,22 @@ function WorkspaceInspectorTabPanel<SectionId extends string>({
   renderSection,
   renderSectionHeadingControl,
   sections,
-}: Omit<
-  ComponentProps<typeof WorkspaceInspectorCategories<SectionId>>,
-  'activeSectionRequest' | 'sectionFamily'
-> & { hideSectionHeading?: boolean }) {
+  activeSectionRequest,
+}: WorkspaceTabProps<SectionId>) {
   const id = useId();
   const navigation = useRef<HTMLElement>(null);
   const [active, setActive] = useState(initialSection);
   const [activeLabelClipped, setActiveLabelClipped] = useState(false);
   const breadcrumb = useContext(WorkspaceInspectorBreadcrumb);
   const current = sections.find((section) => section.id === active) ?? sections[0];
+  const requested = activeSectionRequest?.id;
+  useLayoutEffect(() => {
+    if (requested !== undefined) setActive(requested);
+  }, [requested, activeSectionRequest?.token]);
+  const content = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (content.current) content.current.scrollTop = 0;
+  }, [current?.id]);
   if (!current) return null;
   const hasTabs = sections.length > 1;
   const headingControl = renderSectionHeadingControl?.(current.id);
@@ -231,6 +223,7 @@ function WorkspaceInspectorTabPanel<SectionId extends string>({
         </nav>
       )}
       <div
+        ref={content}
         role={sections.length > 1 ? 'tabpanel' : undefined}
         id={`${id}-${current.id}`}
         aria-labelledby={sections.length > 1 ? `${id}-${current.id}-tab` : undefined}

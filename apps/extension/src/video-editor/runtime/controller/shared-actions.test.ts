@@ -405,3 +405,39 @@ it.each([createWorkspaceProjectUpdaters, createWorkspacePreviewProjectUpdaters])
     }
   }
 );
+
+it('targets a dropped motion tool independently of selection and refuses stale or locked targets', () => {
+  const one = createVideoClip({ id: 'one', trackId: 'v1' });
+  const two = createVideoClip({ id: 'two', trackId: 'v2' });
+  const project = createProject([one, two], [createTrack('v1', 0), createTrack('v2', 1)]);
+  const actions = createWorkspacePreviewProjectUpdaters({
+    ...createStore(project),
+    selectedClipId: one.id,
+  });
+  actions.addMotionRegion(1, '3d', 'missing');
+  project.tracks[1]!.locked = true;
+  actions.addMotionRegion(1, '3d', two.id);
+  expect(project.motionRegions ?? []).toHaveLength(0);
+  project.tracks[1]!.locked = false;
+  actions.addMotionRegion(1, '3d', two.id);
+  expect(project.motionRegions).toMatchObject([
+    { startTime: 1, effect: '3d', sourceBinding: { clipId: two.id } },
+  ]);
+});
+
+it('uses a selection within the clip ahead of the pointer and stops at the next zoom', () => {
+  const video = createVideoClip({ id: 'one', trackId: 'video', duration: 10, sourceDuration: 10 });
+  const project = createProject([video], [createTrack('video', 0)]);
+  project.duration = 10;
+  const actions = createWorkspacePreviewProjectUpdaters(createStore(project));
+  actions.addMotionRegion(5, 'zoom', video.id);
+  actions.addMotionRegion(9, 'zoom', video.id, { start: 1, end: 7 });
+  actions.addMotionRegion(9, '3d', video.id, { start: 1, end: 7 });
+  actions.addMotionRegion(9, 'border', video.id, { start: 1, end: 11 });
+  expect(project.motionRegions).toMatchObject([
+    { startTime: 5, duration: 2.8 },
+    { startTime: 1, duration: 4 },
+    { startTime: 1, duration: 6 },
+    { startTime: 9, duration: 1 },
+  ]);
+});

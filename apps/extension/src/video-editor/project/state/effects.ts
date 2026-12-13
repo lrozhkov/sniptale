@@ -84,6 +84,7 @@ import {
   createTransitionDurationUpdater,
   createTransitionEasingUpdater,
   createTransitionTemplateUpdater,
+  createTransitionAtCutAction,
 } from './effects.transition';
 import { createEffectInstanceActions } from './effects.effect-instance';
 
@@ -111,6 +112,7 @@ type VideoEditorProjectEffectActionSurface = Pick<
   | 'updateMotionRegion'
   | 'updateTransitionDuration'
   | 'updateTransitionEasing'
+  | 'createTransitionAtCut'
   | 'updateTransitionTemplate'
   | 'restoreEffectSourceRange'
   | 'updateEffectAttachment'
@@ -152,6 +154,7 @@ export function createVideoEditorProjectEffectActions(
     updateMotionRegion,
     updateTransitionDuration,
     updateTransitionEasing,
+    createTransitionAtCut: createTransitionAtCutAction(set),
     updateTransitionTemplate,
   };
 }

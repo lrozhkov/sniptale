@@ -348,3 +348,35 @@ it.each(['commit', 'cancel'] as const)(
     expect(preview).toHaveBeenLastCalledWith(host.id, null);
   }
 );
+
+it.each(['pointerup', 'pointercancel'])(
+  'rotates about the clip center without resizing on %s',
+  (end) => {
+    const scenario = createUnlockedStageScenario();
+    createStageRectSpy(scenario.stage);
+    beginPreviewStageInteraction({
+      ...scenario,
+      interactionRef: { current: null },
+      event: createPointerEvent(140, 30),
+      mode: 'rotate',
+      tracks: scenario.project.tracks,
+    });
+    act(() => {
+      dispatchPointerMove(190, 60);
+      dispatchPointerMove(220, 110);
+    });
+    expect(scenario.onUpdateClipTransform).not.toHaveBeenCalled();
+    act(() => {
+      window.dispatchEvent(new Event(end));
+    });
+    if (end === 'pointercancel') {
+      expect(scenario.onUpdateClipTransform).not.toHaveBeenCalled();
+      return;
+    }
+    expect(scenario.onUpdateClipTransform).toHaveBeenCalledTimes(1);
+    expect(scenario.onUpdateClipTransform).toHaveBeenCalledWith(scenario.clip.id, {
+      ...scenario.clip.transform,
+      rotation: expect.closeTo(90, 8),
+    });
+  }
+);

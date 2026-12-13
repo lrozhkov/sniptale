@@ -2433,7 +2433,9 @@ for (const family of ['3d', 'zoom', 'spotlight', 'lens', 'border'] as const) {
         await page
           .locator(`[data-project-timeline-clip="${clip.id}"]`)
           .click({ position: { x: 18, y: 12 } });
-        await page.locator('[data-ui="video-editor.timeline.toolbar.add-zoom"]').press('Enter');
+        await page.locator('[data-ui="video-editor.timeline.toolbar.add-effect"]').press('Enter');
+        await page.locator('[data-ui="video-editor.effects-library.add-zoom"]').press('Enter');
+        await page.locator('[data-ui="video-editor.materials.close"]').click();
         await expect
           .poll(async () => (await zooms())?.some((item) => item.sourceBinding?.clipId === clip.id))
           .toBe(true);

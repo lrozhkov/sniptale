@@ -223,7 +223,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
           exact: true,
         })
         .click();
-      const group = page.getByRole('button', {
+      const group = page.getByRole('tab', {
         name: label('videoEditor.sidebar.inspectorGroupAnimation'),
         exact: true,
       });

@@ -13,10 +13,17 @@
 [data-ui='video-editor.inspector.categories'] {
   flex: 1;
   min-height: 0;
-  grid-template-rows: minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
 }
-[data-ui='video-editor.inspector.categories'] > :is(nav, div) {
+[data-ui='video-editor.inspector.categories'] > nav {
+  flex: none;
+  padding-inline: 12px;
+}
+[data-ui='video-editor.inspector.categories'] > [role='tabpanel']:not([hidden]) {
+  flex: 1;
   min-height: 0;
+  padding-inline: 12px;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior-y: contain;

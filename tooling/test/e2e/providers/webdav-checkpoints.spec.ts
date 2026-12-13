@@ -423,7 +423,7 @@ async function disclosure(page: Page, key: Parameters<typeof translate>[0]) {
 async function category(page: Page, key: Parameters<typeof translate>[0]) {
   const button = page
     .locator('[data-ui="video-editor.inspector.categories"] nav')
-    .getByRole('button', { name: label(key), exact: true });
+    .getByRole('tab', { name: label(key), exact: true });
   if (await button.count()) await button.click();
   else await disclosure(page, key);
 }

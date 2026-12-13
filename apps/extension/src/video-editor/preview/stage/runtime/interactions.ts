@@ -16,6 +16,7 @@ import {
 import {
   DEFAULT_PREVIEW_STAGE_SNAP_SETTINGS,
   snapClipTransform,
+  previewSnapTargets,
   type PreviewStageGuide,
   type PreviewStageSnapSettings,
 } from '../canvas/snap';
@@ -33,7 +34,7 @@ import {
   type PreviewTransformGestureState,
 } from '../canvas/transform/state';
 
-type ResizeHandle = 'move' | PreviewTransformResizeHandle;
+type ResizeHandle = 'rotate' | 'move' | PreviewTransformResizeHandle;
 const PREVIEW_RESIZE_MIN_SIZE = 40;
 
 export interface InteractionState extends PreviewTransformGestureState {
@@ -68,6 +69,7 @@ function createPreviewStageInteractionState(params: {
   );
   let projectivePointer: InteractionState['projectivePointer'];
   if (
+    mode === 'rotate' ||
     (clip.type === 'EFFECT' && clip.attachment?.kind === 'source') ||
     (camera.spatial && !shouldLockPreviewClipToViewport(clip, camera, project))
   ) {
@@ -122,6 +124,7 @@ export function beginPreviewStageInteraction(params: {
   stage: HTMLDivElement | null;
   tracks: VideoProject['tracks'];
 }): void {
+  if (params.event.button === 2) return;
   stopPreviewStagePointerEvent(params.event);
   if (isPreviewStageInteractionBlocked(params.tracks, params.clip.trackId, params.stage)) return;
   params.onSelectClip(params.clip.id);
@@ -148,6 +151,9 @@ function startPreviewStageTransform(
   state: InteractionState
 ): void {
   const onGuideChange = params.onGuideChange ?? (() => undefined);
+  const targets = params.snapSettings?.magnetEnabled
+    ? previewSnapTargets(params.project, state.clip.id, params.currentTime ?? 0)
+    : undefined;
   params.cleanupRef.current = startPreviewTransformGesture({
     ...params.gestureHooks,
     onCommit: (clipId, transform) =>
@@ -164,6 +170,7 @@ function startPreviewStageTransform(
     },
     resolveTransform: (point) =>
       resolvePreviewStageTransform({
+        targets,
         onGuideChange,
         point,
         project: params.project,
@@ -175,6 +182,7 @@ function startPreviewStageTransform(
 }
 
 function resolvePreviewStageTransform(params: {
+  targets: ReturnType<typeof previewSnapTargets> | undefined;
   onGuideChange: (guides: PreviewStageGuide[]) => void;
   point: PreviewTransformClientPoint;
   project: VideoProject;
@@ -184,6 +192,18 @@ function resolvePreviewStageTransform(params: {
   const pointer = params.state.projectivePointer;
   const point = pointer?.map(params.point);
   if (pointer && !point) return null;
+  if (params.state.mode === 'rotate') {
+    if (!pointer || !point) return null;
+    const transform = params.state.authoritativeTransform;
+    const cx = transform.x + transform.width / 2;
+    const cy = transform.y + transform.height / 2;
+    if (point.x === cx && point.y === cy) return params.state.previewTransform;
+    const angle =
+      Math.atan2(point.y - cy, point.x - cx) -
+      Math.atan2(pointer.origin.y - cy, pointer.origin.x - cx);
+    const degrees = (Math.atan2(Math.sin(angle), Math.cos(angle)) * 180) / Math.PI;
+    return { ...transform, rotation: (transform.rotation + degrees) % 360 };
+  }
   const delta =
     pointer && point
       ? {
@@ -194,12 +214,13 @@ function resolvePreviewStageTransform(params: {
           x: (params.point.clientX - params.state.origin.clientX) / params.state.scaleX,
           y: (params.point.clientY - params.state.origin.clientY) / params.state.scaleY,
         };
-  const transform = resolveUnsnappedTransform(params.state, delta);
+  const transform = resolveUnsnappedTransform(params.state, params.state.mode, delta);
   if (params.state.clip.type === 'EFFECT' && params.state.clip.attachment?.kind === 'source') {
     params.onGuideChange([]);
     return transform;
   }
   const snapped = snapClipTransform({
+    targets: params.targets,
     clip: params.state.clip,
     mode: params.state.mode === 'move' || params.state.aspectRatio ? 'move' : 'resize',
     project: params.project,
@@ -212,9 +233,10 @@ function resolvePreviewStageTransform(params: {
 
 function resolveUnsnappedTransform(
   state: InteractionState,
+  mode: Exclude<ResizeHandle, 'rotate'>,
   delta: { x: number; y: number }
 ): VideoProjectTransform {
-  if (state.mode === 'move') {
+  if (mode === 'move') {
     return {
       ...state.authoritativeTransform,
       x: state.authoritativeTransform.x + delta.x,
@@ -224,7 +246,7 @@ function resolveUnsnappedTransform(
   return resizePreviewTransform({
     aspectRatio: state.aspectRatio,
     delta,
-    handle: state.mode,
+    handle: mode,
     minSize: PREVIEW_RESIZE_MIN_SIZE,
     transform: state.authoritativeTransform,
   });

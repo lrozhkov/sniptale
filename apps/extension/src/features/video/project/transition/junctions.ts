@@ -43,7 +43,7 @@ function dedupeTrackJunctions(junctions: TrackJunction[]): TrackJunction[] {
   });
 }
 
-function groupTrackClipsByLogicalLane(trackClips: readonly VideoProjectClip[]) {
+export function groupTrackClipsByLogicalLane(trackClips: readonly VideoProjectClip[]) {
   const clipsByLaneId = new Map<string, VideoProjectClip[]>();
 
   for (const clip of trackClips) {

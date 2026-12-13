@@ -74,7 +74,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
           .click();
         await page
           .locator('[data-ui="video-editor.inspector.categories"] > nav')
-          .getByRole('button', { name: label('gallery.videoReview.watermark'), exact: true })
+          .getByRole('tab', { name: label('gallery.videoReview.watermark'), exact: true })
           .click();
       };
       await select();
@@ -289,7 +289,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
       await expect(
         page
           .locator('[data-ui="video-editor.inspector.categories"] nav')
-          .getByRole('button', { name: label('gallery.videoReview.watermark'), exact: true })
+          .getByRole('tab', { name: label('gallery.videoReview.watermark'), exact: true })
       ).toHaveAttribute('aria-pressed', 'true');
       await expect(page.locator('[data-ui="video-editor.source-viewer"]')).toBeHidden();
       expect(Number(await playhead.getAttribute('aria-valuenow'))).toBeCloseTo(time, 5);

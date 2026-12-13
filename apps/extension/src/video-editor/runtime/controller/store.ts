@@ -120,6 +120,7 @@ function selectTimelineEditingPort(state: VideoEditorState): TimelineEditingPort
     updateProject: state.updateProject,
     updateTransitionDuration: state.updateTransitionDuration,
     updateTransitionEasing: state.updateTransitionEasing,
+    createTransitionAtCut: state.createTransitionAtCut,
     updateTransitionTemplate: state.updateTransitionTemplate,
     renameAsset: state.renameAsset,
     upsertAsset: state.upsertAsset,

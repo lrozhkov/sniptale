@@ -136,6 +136,7 @@ const expectedKeys = {
     'clearCursorSampleSkinOverride',
     'clearUtilityLane',
     'closeTrackGap',
+    'createTransitionAtCut',
     'deleteActionEvent',
     'editSourceVoiceover',
     'deleteSourceVoiceover',

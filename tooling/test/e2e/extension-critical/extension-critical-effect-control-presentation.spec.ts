@@ -172,9 +172,9 @@ async function checkNativeParameters(
   expect(project.effectInstances?.[0]?.controls['entry']).toBe(30);
   await page.locator(`[data-project-timeline-clip="${clip.id}"]`).click();
   if (!(await page.getByRole('textbox', { name: entryLabel, exact: true }).isVisible()))
-    await page.getByRole('button', { name: animation, exact: true }).click();
+    await page.getByRole('tab', { name: animation, exact: true }).click();
   const categoryIcons = await page
-    .locator('[data-ui="video-editor.inspector.categories"] nav button svg')
+    .locator('[data-ui="video-editor.inspector.categories"] nav [role="tab"] svg')
     .evaluateAll((icons) => icons.map((icon) => icon.getAttribute('class')));
   expect(categoryIcons.length).toBeGreaterThan(1);
   expect(new Set(categoryIcons).size).toBe(categoryIcons.length);
@@ -206,7 +206,7 @@ async function checkNativeParameters(
   await expect(page.locator('[data-ui="video-editor.timeline.surface"]')).toBeVisible();
   await page.locator(`[data-project-timeline-clip="${clip.id}"]`).click();
   if (!(await page.getByRole('textbox', { name: entryLabel, exact: true }).isVisible()))
-    await page.getByRole('button', { name: animation, exact: true }).click();
+    await page.getByRole('tab', { name: animation, exact: true }).click();
   await expect(page.getByRole('textbox', { name: entryLabel, exact: true })).toHaveValue('35');
   expect((await readNativeVideoProject(page))?.effectSnapshots?.[0]?.source).toBe(snapshot?.source);
 }

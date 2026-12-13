@@ -382,11 +382,13 @@ it('hides paused resize controls on another source and restores them on backward
   const handles = () => container!.querySelectorAll('button[data-preview-selection-handle]');
   display(0.5, first.id);
   expect(handles()).toHaveLength(4);
+  expect(container!.querySelector('[data-preview-rotation-handle]')).not.toBeNull();
   display(1.2, second.id);
   expect(handles()).toHaveLength(0);
   expect(container!.querySelector('[data-preview-selection-state]')).toBeNull();
   display(0.5, first.id);
   expect(handles()).toHaveLength(4);
+  expect(container!.querySelector('[data-preview-rotation-handle]')).not.toBeNull();
 });
 
 it.each([true, false])(

@@ -110,6 +110,7 @@ type VideoEditorProjectActionKeys =
   | 'updateShapeClipStyle'
   | 'updateTransitionDuration'
   | 'updateTransitionEasing'
+  | 'createTransitionAtCut'
   | 'updateTransitionTemplate'
   | 'insertCursorSample'
   | 'deleteCursorSample'

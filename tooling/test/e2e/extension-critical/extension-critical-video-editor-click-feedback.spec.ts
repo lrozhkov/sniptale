@@ -268,7 +268,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
     const label = (key: Parameters<typeof translate>[0]) => translate(key, locale);
     const owner = page.locator('[data-ui="video-editor.inspector.history-event"]');
     const category = (key: Parameters<typeof translate>[0]) =>
-      owner.locator('nav').getByRole('button', { name: label(key), exact: true });
+      owner.locator('nav').getByRole('tab', { name: label(key), exact: true });
     const field = (key: Parameters<typeof translate>[0]) =>
       owner.getByRole('textbox', { name: label(key), exact: true });
     const number = async (key: Parameters<typeof translate>[0], value: string) => {
@@ -969,7 +969,7 @@ for (const format of ['WEBM', 'MP4'] as const) {
       for (const effect of ['off', 'ripple', 'press', 'glow', 'magnify'] as const) {
         await owner
           .locator('nav')
-          .getByRole('button', {
+          .getByRole('tab', {
             name: translate('videoEditor.sidebar.historyClickEffects', 'en'),
             exact: true,
           })
@@ -983,7 +983,7 @@ for (const format of ['WEBM', 'MP4'] as const) {
         if (effect === 'magnify') {
           await owner
             .locator('nav')
-            .getByRole('button', {
+            .getByRole('tab', {
               name: translate('gallery.videoReview.clickTiming', 'en'),
               exact: true,
             })
@@ -1007,7 +1007,7 @@ for (const format of ['WEBM', 'MP4'] as const) {
           );
           await owner
             .locator('nav')
-            .getByRole('button', {
+            .getByRole('tab', {
               name: translate('gallery.videoReview.clickAppearance', 'en'),
               exact: true,
             })
@@ -1423,7 +1423,7 @@ for (const format of ['WEBM', 'MP4'] as const) {
               .click();
             const owner = page.locator('[data-ui="video-editor.inspector.history-event"]');
             const category = (key: Parameters<typeof translate>[0]) =>
-              owner.locator('nav').getByRole('button', { name: translate(key, 'en'), exact: true });
+              owner.locator('nav').getByRole('tab', { name: translate(key, 'en'), exact: true });
             await category('videoEditor.sidebar.historyClickEffects').click();
             await chooseInspectorValue(
               page,
@@ -1609,7 +1609,7 @@ test('Native source click without a captured point refuses position editing', as
     const owner = page.locator('[data-ui="video-editor.inspector.history-event"]');
     await owner
       .locator('nav')
-      .getByRole('button', {
+      .getByRole('tab', {
         name: translate('gallery.videoReview.clickPosition', 'en'),
         exact: true,
       })
@@ -1641,7 +1641,7 @@ test('Native source click without a captured point refuses position editing', as
     await page.screenshot({ path: info.outputPath('missing-point-position.png'), fullPage: false });
     await owner
       .locator('nav')
-      .getByRole('button', {
+      .getByRole('tab', {
         name: translate('videoEditor.sidebar.inspectorGroupInfo', 'en'),
         exact: true,
       })

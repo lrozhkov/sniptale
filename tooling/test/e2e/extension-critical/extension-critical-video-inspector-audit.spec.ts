@@ -534,9 +534,9 @@ async function auditSelection(
   const selectedTitle = await header.innerText();
   if (await panel.locator('[data-presentation="all"]').count()) await page.locator(TOGGLE).click();
   const rail = panel.locator('[data-ui="video-editor.inspector.categories"] > nav');
-  const categories = await rail.getByRole('button').count();
+  const categories = await rail.getByRole('tab').count();
   for (let index = 0; index < categories; index++) {
-    const button = rail.getByRole('button').nth(index);
+    const button = rail.getByRole('tab').nth(index);
     const category = (await button.getAttribute('aria-label')) ?? (await button.innerText());
     await button.click();
     await expect(header).toHaveText(selectedTitle);
@@ -553,7 +553,8 @@ async function auditSelection(
       await captureScrollPositions(page, panel, info, `${name}-category-${index}`);
     } else if (capture) {
       await panel
-        .locator('[data-ui="video-editor.inspector.categories"] > div')
+        .locator('[data-ui="video-editor.inspector.categories"]')
+        .getByRole('tabpanel')
         .evaluate((node) => {
           node.scrollTop = 0;
         });
@@ -634,7 +635,9 @@ async function collectParameters(panel: Locator) {
 
 async function captureScrollPositions(page: Page, panel: Locator, info: TestInfo, name: string) {
   await page.evaluate(() => document.fonts.ready);
-  const categorized = panel.locator('[data-ui="video-editor.inspector.categories"] > div');
+  const categorized = panel
+    .locator('[data-ui="video-editor.inspector.categories"]')
+    .getByRole('tabpanel');
   const settings = (await categorized.count())
     ? categorized
     : panel.locator('[data-ui="video-editor.inspector.body"]');
@@ -862,11 +865,11 @@ async function auditNarrowChoices(page: Page, info: TestInfo, inventory: unknown
   const panel = page.locator(INSPECTOR);
   await page.locator(TOGGLE).click();
   const rail = panel.locator('[data-ui="video-editor.inspector.categories"] > nav');
-  const first = rail.getByRole('button').first();
+  const first = rail.getByRole('tab').first();
   await first.focus();
   await first.press('End');
-  await expect(rail.getByRole('button').last()).toBeFocused();
-  await rail.getByRole('button').last().press('Home');
+  await expect(rail.getByRole('tab').last()).toBeFocused();
+  await rail.getByRole('tab').last().press('Home');
   await expect(first).toBeFocused();
   await page.locator(TOGGLE).click();
   await openAllDetails(panel);
@@ -1034,7 +1037,7 @@ async function auditImportedEffects(
 
   await selectAuditClip(page, fixture.image.first, locale);
   await page.locator('[data-ui="timeline.track-transition-zone"]').first().click();
-  await chooseGlTransition(page, 'CrossZoom');
+  await chooseGlTransition(page, translate('videoEditor.glTransitions.names.CrossZoom', locale));
   await expect
     .poll(async () =>
       (await readNativeVideoProject(page))?.transitions?.some(

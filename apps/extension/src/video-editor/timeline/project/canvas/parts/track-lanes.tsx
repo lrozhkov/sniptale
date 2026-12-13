@@ -1,3 +1,5 @@
+import { translate } from '../../../../../platform/i18n';
+import { formatPreciseTime } from '../../interaction-state/helpers';
 import { ProjectTimelineSourceVoiceoverViews } from './source-voiceover';
 import { useTrackMaterialDrop } from './material-drop';
 import { useEffectDocumentDrag } from '../../../../chrome/effect-document-drag';
@@ -16,6 +18,7 @@ import {
 import type { TimelineTrackLayout, TimelineTrackLayoutModel } from '../../tracks/layout';
 import {
   buildTrackGapZones,
+  buildTrackTransitionRows,
   buildTrackCutZones,
   buildTrackJunctionZones,
   ProjectTimelineTrackZones,
@@ -117,7 +120,7 @@ export const ProjectTimelineTrackLanes = memo(function ProjectTimelineTrackLanes
           trackLayout={props.trackLayoutModel.layoutByTrackId.get(track.id)}
           dropActive={dropTarget?.drag === drag && dropTarget?.trackId === track.id}
           dropClipId={
-            drag?.kind === 'targetEffect' &&
+            (drag?.kind === 'targetEffect' || drag?.kind === 'clipTool') &&
             dropTarget?.drag === drag &&
             dropTarget?.trackId === track.id
               ? dropTarget.clipId
@@ -149,6 +152,12 @@ function ProjectTimelineTrackLane(props: ProjectTimelineTrackLaneProps) {
     projection: props.projection,
   });
   const { drag } = useEffectDocumentDrag();
+  const [hint, setHint] = useState<{
+    drag: typeof drag;
+    left: number;
+    text: string;
+    valid: boolean;
+  } | null>(null);
   const [hover, setHover] = useState<{ time: number; laneId: string | null } | null>(null);
   const preview =
     props.dropActive && drag?.kind === 'standalone' && hover
@@ -183,7 +192,7 @@ function ProjectTimelineTrackLane(props: ProjectTimelineTrackLaneProps) {
       style={{ height: props.trackLayout?.rowHeight }}
       {...createTrackLaneEventProps(
         props,
-        drag?.kind,
+        drag,
         (event) => {
           const x = event.clientX - event.currentTarget.getBoundingClientRect().left;
           setHover({
@@ -191,10 +200,37 @@ function ProjectTimelineTrackLane(props: ProjectTimelineTrackLaneProps) {
             laneId: resolveTimelineLaneIdFromDropEvent(event, props.trackLayout),
           });
         },
-        materials
+        materials,
+        (event, name, interval) => {
+          const bounds = event.currentTarget.getBoundingClientRect();
+          const left = Math.max(0, Math.min(event.clientX - bounds.left, bounds.width - 240));
+          const label = interval
+            ? `${formatPreciseTime(interval.startTime)} – ${formatPreciseTime(interval.startTime + interval.duration)}`
+            : props.track.locked
+              ? translate('videoEditor.sidebar.lockedTrackTitle')
+              : translate('videoEditor.effectsLibrary.dropUnavailable');
+          const text = `${props.track.locked ? props.track.name : name} · ${label}`;
+          setHint({ left, text, valid: !!interval, drag });
+        },
+        () => setHint(null)
       )}
     >
       {materials.preview}
+      {drag && hint?.drag === drag && (
+        <div
+          data-ui="timeline.tool-preview"
+          className={[
+            'pointer-events-none absolute top-0 z-40 max-w-60 truncate rounded-sm',
+            'bg-[var(--sniptale-color-surface-panel)] !px-2 text-xs shadow-sm',
+            hint.valid
+              ? 'text-[var(--sniptale-color-text-primary)]'
+              : 'text-[var(--sniptale-color-danger)]',
+          ].join(' ')}
+          style={{ left: hint.left }}
+        >
+          {hint.text}
+        </div>
+      )}
       {preview && (
         <div
           aria-hidden="true"
@@ -303,12 +339,16 @@ function getDragDisplayProject(project: VideoProject, ghost: TimelineClipDragGho
 
 function createTrackLaneEventProps(
   props: ProjectTimelineTrackLaneProps,
-  dragKind: string | undefined,
+  drag: ReturnType<typeof useEffectDocumentDrag>['drag'],
   onEffectHover: (event: React.DragEvent<HTMLDivElement>) => void,
-  materials: ReturnType<typeof useTrackMaterialDrop>
+  materials: ReturnType<typeof useTrackMaterialDrop>,
+  onToolPreview: NonNullable<Parameters<typeof createTrackEffectDropHandlers>[0]['onToolPreview']>,
+  clearHint: () => void
 ) {
   const effects = createTrackEffectDropHandlers({
-    dragKind,
+    onToolPreview,
+    dragKind: drag?.kind,
+    tool: drag?.kind === 'clipTool' ? drag : undefined,
     project: props.project,
     track: props.track,
     projection: props.projection,
@@ -328,13 +368,17 @@ function createTrackLaneEventProps(
   return {
     onClick: (event: React.MouseEvent) => event.stopPropagation(),
     onDragLeave: (event: React.DragEvent<HTMLDivElement>) => {
+      if (
+        !(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))
+      )
+        clearHint();
       materials.onDragLeave(event);
       createTrackFileDragLeaveHandler(props.onSetDropTrackId)(event);
     },
     onDragOver: (event: React.DragEvent<HTMLDivElement>) => {
       if (materials.onDragOver(event)) return;
       if (!effects.onDragOver(event)) fileDrag(event);
-      else onEffectHover(event);
+      else if (drag?.kind === 'standalone') onEffectHover(event);
     },
     onDrop: (event: React.DragEvent<HTMLDivElement>) => {
       if (materials.onDrop(event)) return;
@@ -367,6 +411,7 @@ function resolveTimelineLaneIdFromDropEvent(
 }
 
 function createTrackZoneProps(props: {
+  trackLayout?: TimelineTrackLayout | undefined;
   onBeginClipInteraction: ProjectTimelineTrackLanesProps['onBeginClipInteraction'];
   pixelsPerSecond: number;
   projection?: TimelineProjection | undefined;
@@ -377,6 +422,11 @@ function createTrackZoneProps(props: {
   onSelectTransition: (transitionId: string) => void;
   selection: VideoEditorSelection;
 }): React.ComponentProps<typeof ProjectTimelineTrackZones> {
+  const rows = buildTrackTransitionRows(
+    props.project,
+    props.track.id,
+    props.trackLayout?.clipRowHeight
+  );
   return {
     onBeginTransitionTrim: props.track.locked
       ? undefined
@@ -388,12 +438,12 @@ function createTrackZoneProps(props: {
           props.onBeginClipInteraction(event, clip, edge === 'start' ? 'trim-start' : 'trim-end');
           props.onSelectTransition(transitionId);
         },
-    cutZones: buildTrackCutZones(props.project, props.track.id),
+    cutZones: buildTrackCutZones(props.project, props.track.id, rows),
     gapZones: buildTrackGapZones(props.project, props.track.id),
     renderGapAction: (zone) => (
       <AudioGapRecordingAction project={props.project} trackId={props.track.id} range={zone} />
     ),
-    junctionZones: buildTrackJunctionZones(props.project, props.track.id),
+    junctionZones: buildTrackJunctionZones(props.project, props.track.id, rows),
     pixelsPerSecond: props.pixelsPerSecond,
     projection: props.projection,
     selectedTransitionId:

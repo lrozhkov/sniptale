@@ -308,7 +308,7 @@ for (const declined of [false, true]) {
         .locator(`[data-project-timeline-clip="${camera.id}"]`)
         .click({ modifiers: ['Control'] });
       await page
-        .getByRole('button', {
+        .getByRole('tab', {
           name: label('videoEditor.sidebar.inspectorGroupStyle'),
           exact: true,
         })

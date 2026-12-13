@@ -171,7 +171,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
         await page
           .locator(`[data-project-timeline-clip="${selected.id}"]`)
           .click({ modifiers: ['Control'] });
-        const group = page.getByRole('button', {
+        const group = page.getByRole('tab', {
           name: label('videoEditor.sidebar.inspectorGroupFraming'),
           exact: true,
         });

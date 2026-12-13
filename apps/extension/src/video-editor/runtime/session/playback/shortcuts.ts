@@ -80,9 +80,11 @@ function handlePlaybackShortcutKeyDown(
   togglePlayback: () => void
 ): void {
   const latestState = latestStateRef.current;
+  const target = getComposedEventTargetElement(event);
   if (
     !latestState.project ||
-    isEditableTarget(getComposedEventTargetElement(event)) ||
+    isEditableTarget(target) ||
+    target?.closest('[role="menu"]') ||
     isControlNavigation(event)
   ) {
     return;

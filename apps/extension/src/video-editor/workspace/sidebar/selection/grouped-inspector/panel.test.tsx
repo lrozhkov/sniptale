@@ -39,7 +39,9 @@ it('exposes SDK parameter groups with their semantic icons and independent conte
   });
   try {
     act(() => root.render(<InspectorGroupedPanel groups={groups} />));
-    expect(host.querySelectorAll('nav button')).toHaveLength(semantics.length + 1);
+    expect(host.querySelectorAll('[role="tablist"] [role="tab"]')).toHaveLength(
+      semantics.length + 1
+    );
     const icons = [...host.querySelectorAll('nav button svg')].map((icon) =>
       icon.getAttribute('class')
     );
@@ -48,6 +50,9 @@ it('exposes SDK parameter groups with their semantic icons and independent conte
       const button = host.querySelector<HTMLButtonElement>(`nav button[aria-label="${semantic}"]`)!;
       expect(button.querySelector('svg')).not.toBeNull();
       act(() => button.click());
+      expect(button.getAttribute('aria-selected')).toBe('true');
+      const panel = document.getElementById(button.getAttribute('aria-controls')!);
+      expect(panel?.getAttribute('aria-labelledby')).toBe(button.id);
       expect(host.querySelector(`[data-section="${semantic}"]`)?.textContent).toContain(
         `Settings for ${semantic}`
       );

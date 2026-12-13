@@ -299,7 +299,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
     const label = (key: Parameters<typeof translate>[0]) => translate(key, locale);
     const owner = page.locator('[data-ui="video-editor.inspector.history-event"]');
     const category = (key: Parameters<typeof translate>[0]) =>
-      owner.locator('nav').getByRole('button', { name: label(key), exact: true });
+      owner.locator('nav').getByRole('tab', { name: label(key), exact: true });
     const select = async () => {
       await page.locator('[data-ui="video-editor.timeline.history-event"]').first().click();
     };
@@ -705,7 +705,7 @@ for (const format of ['WEBM', 'MP4'] as const) {
       await page.locator('[data-ui="video-editor.timeline.history-event"]').first().click();
       const owner = page.locator('[data-ui="video-editor.inspector.history-event"]');
       const category = (key: Parameters<typeof translate>[0]) =>
-        owner.locator('nav').getByRole('button', { name: label(key), exact: true });
+        owner.locator('nav').getByRole('tab', { name: label(key), exact: true });
       const number = async (key: Parameters<typeof translate>[0], value: string) => {
         const input = owner.getByRole('textbox', { name: label(key), exact: true });
         await input.fill(value);
@@ -996,7 +996,7 @@ for (const format of ['WEBM', 'MP4'] as const) {
       const owner = page.locator('[data-ui="video-editor.inspector.history-event"]');
       await owner
         .locator('nav')
-        .getByRole('button', {
+        .getByRole('tab', {
           name: label('videoEditor.sidebar.historyClickEffects'),
           exact: true,
         })

@@ -102,7 +102,7 @@ export function createTransitionE2eProject(): VideoProject {
     duration: 2,
     transitions: [
       parseVideoProjectTransition({
-        duration: 1,
+        duration: leading.startTime + leading.duration - trailing.startTime,
         easing: VideoTransitionEasing.EASE_IN_OUT,
         id: 'e2e-transition-junction',
         kind: 'gl' as const,
@@ -195,7 +195,10 @@ export async function applyBuiltinSourceFilter(page: Page, locale: 'en' | 'ru' =
     .click();
   await page.locator('[data-ui="video-editor.materials.close"]').click();
 }
-export async function chooseGlTransition(page: Page, name: 'Fade' | 'CrossZoom' = 'CrossZoom') {
+export async function chooseGlTransition(
+  page: Page,
+  name = translate('videoEditor.glTransitions.names.CrossZoom', 'ru')
+) {
   await openCurrentLibrary(page, 'transitions');
   const fields = page.locator('[data-ui="video-editor.effects-library.gl"]');
   await fields.locator('button[aria-haspopup="listbox"]').first().click();

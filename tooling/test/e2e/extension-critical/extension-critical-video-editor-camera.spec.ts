@@ -375,7 +375,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
         .locator(`[data-project-timeline-clip="${camera.id}"]`)
         .click({ modifiers: ['Control'] });
       await operate(
-        page.getByRole('button', {
+        page.getByRole('tab', {
           name: label('videoEditor.sidebar.inspectorGroupStyle'),
           exact: true,
         })
@@ -505,7 +505,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
         .locator(`[data-project-timeline-clip="${camera.id}"]`)
         .click({ modifiers: ['Control'] });
       await operate(
-        page.getByRole('button', {
+        page.getByRole('tab', {
           name: label('videoEditor.sidebar.inspectorGroupStyle'),
           exact: true,
         })
@@ -652,7 +652,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
         .locator(`[data-project-timeline-clip="${camera.id}"]`)
         .click({ modifiers: ['Control'] });
       await operate(
-        page.getByRole('button', {
+        page.getByRole('tab', {
           name: label('videoEditor.sidebar.inspectorGroupStyle'),
           exact: true,
         })
@@ -698,7 +698,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
       await operate(page.locator('[data-ui="video-editor.timeline.toolbar.redo"]'));
       await expect.poll(cameraShape).toBe('circle');
       await operate(
-        page.getByRole('button', {
+        page.getByRole('tab', {
           name: label('videoEditor.sidebar.inspectorGroupCamera'),
           exact: true,
         })
@@ -729,7 +729,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
       expect(circlePixels.outsideError).toBeLessThan(1);
       await writeFile(info.outputPath('circle-pixels.json'), JSON.stringify(circlePixels, null, 2));
       await operate(
-        page.getByRole('button', {
+        page.getByRole('tab', {
           name: label('videoEditor.sidebar.inspectorGroupStyle'),
           exact: true,
         })
@@ -770,7 +770,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
         .locator(`[data-project-timeline-clip="${camera.id}"]`)
         .click({ modifiers: ['Control'] });
       await operate(
-        page.getByRole('button', {
+        page.getByRole('tab', {
           name: label('videoEditor.sidebar.inspectorGroupStyle'),
           exact: true,
         })
@@ -791,7 +791,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
       await page.screenshot({ path: info.outputPath('circle-reopened.png'), fullPage: false });
       const selectDestination = async () => {
         await operate(
-          page.getByRole('button', {
+          page.getByRole('tab', {
             name: label('videoEditor.sidebar.inspectorGroupCamera'),
             exact: true,
           })
@@ -804,7 +804,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
         );
         await operate(page.getByRole('option', { name: '0:02.000', exact: true }));
         await operate(
-          page.getByRole('button', {
+          page.getByRole('tab', {
             name: label('videoEditor.sidebar.inspectorGroupStyle'),
             exact: true,
           })
@@ -915,7 +915,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
       expect(await cropVideo.getAttribute('data-native-load-count')).toBe('0');
 
       await operate(
-        page.getByRole('button', {
+        page.getByRole('tab', {
           name: label('videoEditor.sidebar.inspectorGroupCamera'),
           exact: true,
         })
@@ -1032,7 +1032,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
         .locator(`[data-project-timeline-clip="${camera.id}"]`)
         .click({ modifiers: ['Control'] });
       await operate(
-        page.getByRole('button', {
+        page.getByRole('tab', {
           name: label('videoEditor.sidebar.inspectorGroupCamera'),
           exact: true,
         })
@@ -1139,7 +1139,7 @@ for (const variant of [
         .locator(`[data-project-timeline-clip="${camera.id}"]`)
         .click({ modifiers: ['Control'] });
       await operate(
-        page.getByRole('button', {
+        page.getByRole('tab', {
           name: label('videoEditor.sidebar.inspectorGroupStyle'),
           exact: true,
         })

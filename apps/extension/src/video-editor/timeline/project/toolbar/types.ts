@@ -10,8 +10,7 @@ export interface ProjectTimelineToolbarProps {
   historyVisible?: boolean;
   hasHistory?: boolean;
   playback: ComponentProps<typeof ProjectTimelinePlaybackSummary>;
-  canAddMotionRegion: boolean;
-  canAddSpatialRegion?: boolean;
+  onOpenEffects?: (() => void) | undefined;
   canDuplicateSelection: boolean;
   canDeleteSelectedClip: boolean;
   canEditSelectedClip: boolean;

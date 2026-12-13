@@ -171,6 +171,7 @@ it('keeps actual effect controls current across open, closed, reopened and trans
     expect(segments.map(({ id }) => id)).toEqual(['first', 'second']);
     await act(async () => render(true, 'transition'));
     for (const segment of segments) {
+      act(() => useVideoEditorStore.getState().selectScene());
       act(() => useVideoEditorStore.getState().setCurrentTime((segment.start + segment.end) / 2));
       const select = [
         ...container.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="listbox"]'),
@@ -190,6 +191,7 @@ it('keeps actual effect controls current across open, closed, reopened and trans
           .getState()
           .project!.transitions!.find((entry) => entry.id === segment.id)
       ).toMatchObject({ kind: 'gl', selection: { name: 'CrossZoom' } });
+      expect(useVideoEditorStore.getState().selection).toMatchObject({ transitionId: segment.id });
       expect(apply).toHaveBeenCalledTimes(previousCalls);
     }
   } finally {
@@ -209,7 +211,7 @@ vi.mock('../../../composition/gl-transition-presets/catalog', async (original) =
   };
 });
 
-async function mountNativeLibrary(kind: 'targetEffect' | 'transition') {
+async function mountNativeLibrary(kind: 'targetEffect' | 'transition', camera = false) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const { createVideoProjectFromRecording } =
     await import('../../../features/video/project/factories/creation');
@@ -223,6 +225,7 @@ async function mountNativeLibrary(kind: 'targetEffect' | 'transition') {
     mimeType: 'video/webm',
   });
   const first = project.clips.find((clip) => clip.type === 'VIDEO')!;
+  if (camera) project.tracks.find((track) => track.id === first.trackId)!.role = 'CAMERA';
   project.clips = [
     first,
     { ...first, id: 'second', sourceInstanceId: 'second-placement', startTime: 4 },
@@ -287,39 +290,44 @@ async function mountNativeLibrary(kind: 'targetEffect' | 'transition') {
   };
 }
 
-it('edits source filters from the Effects library through the actual project command and Undo', async () => {
-  const fixture = await mountNativeLibrary('targetEffect');
-  try {
-    const add = [...fixture.host.querySelectorAll('button')].find(
-      (button) =>
-        button.getAttribute('aria-label') === translate('videoEditor.sidebar.sourceFiltersAdd')
-    );
-    expect(add).toBeDefined();
-    await act(async () => add!.click());
-    const blur = [...document.querySelectorAll<HTMLButtonElement>('button[role="option"]')].find(
-      (button) => button.textContent === translate('videoEditor.sidebar.sourceFiltersAddBlur')
-    );
-    if (!blur) throw new Error('Missing Blur option');
-    await act(async () => blur.click());
-    const changed = useVideoEditorStore
-      .getState()
-      .project!.clips.find((clip) => clip.id === fixture.first.id)!;
-    if (changed.type !== 'VIDEO') throw Error('Expected video clip');
-    expect(changed.sourceFilters?.filters).toEqual([
-      expect.objectContaining({ kind: 'blur', enabled: true, parameters: { radius: 8 } }),
-    ]);
-    act(() => useVideoEditorStore.getState().undoProject());
-    expect(
-      useVideoEditorStore.getState().project!.clips.find((clip) => clip.id === fixture.first.id)
-    ).toEqual(fixture.first);
-    act(() => useVideoEditorStore.getState().redoProject());
-    expect(
-      useVideoEditorStore.getState().project!.clips.find((clip) => clip.id === fixture.first.id)
-    ).toEqual(changed);
-  } finally {
-    fixture.dispose();
+it.each([false, true])(
+  'edits filters through the project command and Undo (camera %s)',
+  async (camera) => {
+    const fixture = await mountNativeLibrary('targetEffect', camera);
+    try {
+      const add = [...fixture.host.querySelectorAll('button')].find(
+        (button) =>
+          button.getAttribute('aria-label') === translate('videoEditor.sidebar.sourceFiltersAdd')
+      );
+      expect(add).toBeDefined();
+      await act(async () => add!.click());
+      const blur = [...document.querySelectorAll<HTMLButtonElement>('button[role="option"]')].find(
+        (button) => button.textContent === translate('videoEditor.sidebar.sourceFiltersAddBlur')
+      );
+      if (!blur) throw new Error('Missing Blur option');
+      await act(async () => blur.click());
+      expect(fixture.host.querySelector('[data-source-filter-id]')).toBeNull();
+      expect(useVideoEditorStore.getState().selection).toMatchObject({ clipId: fixture.first.id });
+      const changed = useVideoEditorStore
+        .getState()
+        .project!.clips.find((clip) => clip.id === fixture.first.id)!;
+      if (changed.type !== 'VIDEO') throw Error('Expected video clip');
+      expect(changed.sourceFilters?.filters).toEqual([
+        expect.objectContaining({ kind: 'blur', enabled: true, parameters: { radius: 8 } }),
+      ]);
+      act(() => useVideoEditorStore.getState().undoProject());
+      expect(
+        useVideoEditorStore.getState().project!.clips.find((clip) => clip.id === fixture.first.id)
+      ).toEqual(fixture.first);
+      act(() => useVideoEditorStore.getState().redoProject());
+      expect(
+        useVideoEditorStore.getState().project!.clips.find((clip) => clip.id === fixture.first.id)
+      ).toEqual(changed);
+    } finally {
+      fixture.dispose();
+    }
   }
-});
+);
 
 it('edits GL selection from the Transitions library without changing join timing and supports Undo', async () => {
   const fixture = await mountNativeLibrary('transition');
@@ -525,3 +533,28 @@ it.each(['3d', 'zoom'])(
     }
   }
 );
+
+it('shows each proposed duration constrained by the next zoom or spatial region', async () => {
+  const fixture = await mountNativeLibrary('targetEffect');
+  try {
+    const button = (id: string) =>
+      fixture.host.querySelector<HTMLButtonElement>(
+        `[data-ui="video-editor.effects-library.add-${id}"]`
+      )!;
+    const selectAt = async (time: number) =>
+      act(async () => {
+        useVideoEditorStore.getState().selectClip(fixture.first.id);
+        useVideoEditorStore.getState().setCurrentTime(time);
+      });
+    await selectAt(1);
+    await act(async () => button('zoom').click());
+    await selectAt(2);
+    await act(async () => button('3d').click());
+    await selectAt(0);
+    expect(button('zoom').textContent).toContain('0:00.0 – 0:01.0');
+    expect(button('3d').textContent).toContain('0:00.0 – 0:02.0');
+    expect(button('border').textContent).toContain('0:00.0 – 0:02.8');
+  } finally {
+    fixture.dispose();
+  }
+});

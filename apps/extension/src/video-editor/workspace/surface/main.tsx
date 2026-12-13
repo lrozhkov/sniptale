@@ -88,6 +88,19 @@ export function VideoEditorWorkspaceMain({
                 <VideoProjectStorageStatus />
                 <VideoEditorWorkspaceCanvas
                   inspectorPanel={inspector}
+                  onRevealEffect={(groupId, token) => {
+                    if (!inspector.isOpen) inspector.onToggle();
+                    setInspectorGroupFocus({
+                      token,
+                      ...(groupId === 'source-styles' || groupId === 'source-cursor'
+                        ? { groupId: 'framing', detail: groupId }
+                        : { groupId }),
+                      onHandled: () =>
+                        setInspectorGroupFocus((pending) =>
+                          pending?.token === token ? null : pending
+                        ),
+                    });
+                  }}
                   onRevealBookends={() =>
                     setInspectorGroupFocus({ groupId: 'scene-edges', token: crypto.randomUUID() })
                   }

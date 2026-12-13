@@ -1,3 +1,4 @@
+import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { useGlTransitionCatalog } from '../../../../../../composition/gl-transition-presets/catalog';
 import {
   glTransitionChoices,
@@ -72,9 +73,20 @@ export function InspectTransitionPanel(props: TransitionPanelProps) {
                 />
                 {transition.kind === 'gl' ? (
                   <>
+                    {glCatalog.loading && (
+                      <p role="status">{translate('videoEditor.effectsLibrary.catalogLoading')}</p>
+                    )}
+                    {glCatalog.error && (
+                      <div role="alert">
+                        {translate('videoEditor.effectsLibrary.catalogLoadFailed')}
+                        <ContentToolbarButton onClick={() => void glCatalog.reload()}>
+                          {translate('common.actions.retry')}
+                        </ContentToolbarButton>
+                      </div>
+                    )}
                     <SelectField
                       label={translate('videoEditor.sidebar.inspectorGroupTransition')}
-                      disabled={disabled}
+                      disabled={disabled || glCatalog.error || glCatalog.loading}
                       value={glTransitionChoiceValue(glCatalog, transition.selection)}
                       options={glTransitionChoices(glCatalog, transition.selection)}
                       onChange={(name) => {

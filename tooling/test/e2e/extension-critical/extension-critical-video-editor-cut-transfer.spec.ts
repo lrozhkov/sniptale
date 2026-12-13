@@ -428,7 +428,7 @@ for (const variant of [
           await page.locator('[data-ui="video-editor.timeline.toolbar.fit-project"]').click();
           await page.locator(`[data-project-timeline-clip="${intro.id}"]`).click();
           await page
-            .getByRole('button', {
+            .getByRole('tab', {
               name: label('videoEditor.sidebar.inspectorGroupTransform'),
               exact: true,
             })
@@ -569,7 +569,7 @@ for (const variant of [
           );
           await sourceNode.click();
           await page
-            .getByRole('button', {
+            .getByRole('tab', {
               name: label('videoEditor.sidebar.inspectorGroupTiming'),
               exact: true,
             })
@@ -867,7 +867,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await page.goto(reopenUrl);
       await page.locator('[data-ui="video-editor.timeline.surface"]').waitFor();
       await page.locator(`[data-project-timeline-clip="${audio.id}"]`).click();
-      const group = page.getByRole('button', {
+      const group = page.getByRole('tab', {
         name: label('videoEditor.sidebar.inspectorGroupAudio'),
         exact: true,
       });
@@ -1156,7 +1156,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       if (!video) throw new Error('Missing dormant freeze');
       await page.locator(`[data-project-timeline-clip="${video.id}"]`).click();
       await page
-        .getByRole('button', {
+        .getByRole('tab', {
           name: label('videoEditor.sidebar.inspectorGroupTiming'),
           exact: true,
         })

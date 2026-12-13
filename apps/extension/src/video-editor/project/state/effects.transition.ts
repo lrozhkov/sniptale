@@ -1,3 +1,5 @@
+import { ApplyEffectInstanceError } from '../../../features/video/project/effect-instance/errors';
+import { resolveEffectApplicationTarget } from './effects.junction';
 import type { VideoProject, VideoProjectTransition } from '../../../features/video/project/types';
 import { applyVideoProjectMutationPatch } from '../../../features/video/project/mutation';
 import { getClipEndTime } from '../../../features/video/project/timeline';
@@ -79,4 +81,36 @@ function updateTransitionSelection(
   if (patch.presetId === null) delete next.presetId;
   else if (patch.presetId !== undefined) next.presetId = patch.presetId;
   return parseVideoProjectTransition(next) ?? transition;
+}
+
+export function createTransitionAtCutAction(
+  set: VideoEditorStoreSet
+): VideoEditorProjectState['createTransitionAtCut'] {
+  return (leadingClipId, trailingClipId, patch) => {
+    let created: string | null = null;
+    set((state) => {
+      if (!state.project) return {};
+      try {
+        const { project, target } = resolveEffectApplicationTarget(state.project, {
+          kind: 'junction',
+          leadingClipId,
+          trailingClipId,
+        });
+        if (target.kind !== 'transition') return {};
+        const join = project.transitions?.find((item) => item.id === target.transitionId);
+        if (join?.kind !== 'gl') return {};
+        const selected = updateTransitionSelection(join, patch);
+        if (selected === join) return {};
+        const result = applyProjectUpdate(state, () =>
+          updateExplicitTransition(project, join.id, () => selected)
+        );
+        if (result.project?.transitions?.some((item) => item.id === join.id)) created = join.id;
+        return created ? result : {};
+      } catch (error) {
+        if (error instanceof ApplyEffectInstanceError) return {};
+        throw error;
+      }
+    });
+    return created;
+  };
 }

@@ -519,7 +519,7 @@ for (const variant of variants) {
       expect((await savedProject(page))?.textDocuments).toEqual(before.textDocuments);
       // Completed work survives category navigation, inspector collapse and export presentation.
       await operate(
-        page.getByRole('button', {
+        page.getByRole('tab', {
           name: label('videoEditor.sidebar.inspectorGroupCanvas'),
           exact: true,
         })

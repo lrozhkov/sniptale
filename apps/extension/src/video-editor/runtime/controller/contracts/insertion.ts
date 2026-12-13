@@ -7,7 +7,9 @@ export interface VideoEditorInsertionActions {
   onAddActionEvent: (preset: VideoProjectActionPreset) => void;
   onAddMotionRegion: (
     startTime?: number,
-    effect?: import('../../../../features/video/project/motion/focus-keyframes').QuickEditFocusKey['family']
+    effect?: import('../../../../features/video/project/motion/focus-keyframes').QuickEditFocusKey['family'],
+    targetClipId?: string,
+    selection?: import('../../../interaction/playback/range').VideoEditorPlaybackRange | null
   ) => void;
   onAddShapeOverlay: VideoEditorProjectActions['addShapeOverlay'];
   onAddSubtitleOverlay?: () => void;

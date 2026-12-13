@@ -567,7 +567,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
       };
       const categories = page.locator('[data-ui="video-editor.inspector.categories"]');
       const rail = categories.locator(':scope > nav');
-      const content = categories.locator(':scope > div');
+      const content = categories.getByRole('tabpanel');
       const exposeFrame = async () => {
         const railBefore = await rail.boundingBox();
         await canvas.scrollIntoViewIfNeeded();
@@ -1195,9 +1195,9 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
       await select();
       const categories = page.locator('[data-ui="video-editor.inspector.categories"]');
       const rail = categories.locator(':scope > nav');
-      const content = categories.locator(':scope > div');
+      const content = categories.getByRole('tabpanel');
       const group = async (key: Parameters<typeof translate>[0], dataUi: string) => {
-        await rail.getByRole('button', { name: label(key), exact: true }).click();
+        await rail.getByRole('tab', { name: label(key), exact: true }).click();
         const owner = page.locator(`[data-ui="${dataUi}"]`);
         await expect(owner).toBeVisible();
         await checkInspectorParameterRows(owner);
@@ -2186,7 +2186,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
       await page.locator(`[data-project-timeline-clip="${video.id}"]`).click();
       await page
         .locator('nav')
-        .getByRole('button', {
+        .getByRole('tab', {
           name: label('videoEditor.sidebar.inspectorGroupTiming'),
           exact: true,
         })
@@ -2256,7 +2256,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
         .click();
       await page
         .locator('nav')
-        .getByRole('button', {
+        .getByRole('tab', {
           name: label('videoEditor.sidebar.inspectorGroupFraming'),
           exact: true,
         })
@@ -2322,7 +2322,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
           .click();
         await page
           .locator('nav')
-          .getByRole('button', {
+          .getByRole('tab', {
             name: label('videoEditor.sidebar.inspectorGroupFraming'),
             exact: true,
           })
@@ -2341,7 +2341,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
       await page.locator(`[data-project-timeline-clip="${video.id}"]`).click();
       await page
         .locator('nav')
-        .getByRole('button', {
+        .getByRole('tab', {
           name: label('videoEditor.sidebar.inspectorGroupTransform'),
           exact: true,
         })
@@ -2461,7 +2461,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
           .click();
         await page
           .locator('nav')
-          .getByRole('button', {
+          .getByRole('tab', {
             name: label('videoEditor.sidebar.inspectorGroupFraming'),
             exact: true,
           })
@@ -2603,7 +2603,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
           .click();
         await page
           .locator('nav')
-          .getByRole('button', {
+          .getByRole('tab', {
             name: label('videoEditor.sidebar.inspectorGroupFraming'),
             exact: true,
           })
@@ -2675,7 +2675,7 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
       assertArea((await readNativeVideoProject(page))!);
       await page
         .locator('nav')
-        .getByRole('button', { name: label('gallery.videoReview.perspective'), exact: true })
+        .getByRole('tab', { name: label('gallery.videoReview.perspective'), exact: true })
         .click();
       const perspective = page.locator('[data-ui="video-editor.motion.perspective"]');
       await perspective

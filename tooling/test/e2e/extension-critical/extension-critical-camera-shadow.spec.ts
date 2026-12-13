@@ -502,7 +502,7 @@ for (const { size } of PRIMARY_BROWSER_VIEWPORTS) {
         .locator(`[data-project-timeline-clip="${camera.id}"]`)
         .click({ modifiers: ['Control'] });
       await page
-        .getByRole('button', {
+        .getByRole('tab', {
           name: label('videoEditor.sidebar.inspectorGroupStyle'),
           exact: true,
         })
