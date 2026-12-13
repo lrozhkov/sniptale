@@ -2,11 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { parseEditingRequest } from '@sniptale/runtime-contracts/video/editing';
+import { editorTools, parseEditingRequest } from '@sniptale/runtime-contracts/video/editing';
 
 // Derive the action list from the same discriminated schemas exported by MCP.
-export function actionHelp(tools, name, action) {
-  const actions = tools.flatMap((tool) => {
+function actionsOf(tools) {
+  return tools.flatMap((tool) => {
     const fields = tool.inputSchema.properties ?? {};
     const groups = [
       ['operations', fields.operations?.items],
@@ -20,6 +20,42 @@ export function actionHelp(tools, name, action) {
       })
     );
   });
+}
+
+// The package builder extracts the literal union from Gallery's persisted speed type.
+export function describeRates(tools, types) {
+  const [{ values }] = describeFields(types, 'edits.rate');
+  if (!values?.length || !values.every(Number.isFinite)) throw new Error('missing-speed-rates');
+  for (const entry of actionsOf(tools)) {
+    if (entry.action === 'speed') entry.schema.properties.rate.enum = values;
+  }
+  return tools;
+}
+
+export function previewRequest(raw) {
+  if (!['timeline.edit', 'edit.batch'].includes(raw?.type))
+    throw new Error('check-requires-timeline.edit-or-edit.batch');
+  const definition = editorTools.find((tool) => tool.name === raw.type);
+  const parsed = definition.request.safeParse({ ...raw, requestId: randomUUID(), dryRun: true });
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    const path = issue.path
+      .filter((part) => typeof part === 'number' || /^[a-zA-Z]+$/.test(part))
+      .join('.');
+    throw new Error(
+      'invalid-request ' + (path || raw.type) + ' ' + issue.code + '; see tools ' + raw.type
+    );
+  }
+  return parsed.data;
+}
+
+export function actionHelp(tools, name, action) {
+  const actions = actionsOf(tools);
+  if (!action && name !== 'index') {
+    const matches = actions.filter((item) => item.action === name);
+    if (!matches.length) throw new Error('unknown-tool');
+    return matches.length === 1 ? matches[0] : matches;
+  }
   if (name === 'index')
     return tools.map((tool) => ({
       name: tool.name,
@@ -222,6 +258,8 @@ export function describeFields(types, path = '') {
 }
 
 export function trackReadRequest(arg, extra) {
+  if (!extra.length && /\/[@#]/.test(arg ?? ''))
+    return { type: 'tracks.read', catalog: { kind: 'objects', id: arg } };
   if (arg === 'objects' && extra.length <= 1)
     return {
       type: 'tracks.read',

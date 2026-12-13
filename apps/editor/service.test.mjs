@@ -534,7 +534,13 @@ test('bounds diagnostics while Gallery is unavailable', async () => {
   assert.equal(entries[0].context, '88 ms');
 });
 
-import { readRequest, runSequence, saveFrames } from './requests.mjs';
+import {
+  trackReadRequest,
+  previewRequest,
+  readRequest,
+  runSequence,
+  saveFrames,
+} from './requests.mjs';
 import { Readable } from 'node:stream';
 test('reads UTF-8 BOM from stdin and files without leaking malformed requests', async () => {
   const raw = Buffer.from('\uFEFF{"text":"Привет"}');
@@ -639,4 +645,28 @@ test('keeps file grants on the private import path and refuses stale clients', a
     await stop();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('check keeps the document version and forces fresh previews without admitting paid work', () => {
+  const raw = {
+    type: 'timeline.edit',
+    version: crypto.randomUUID(),
+    requestId: crypto.randomUUID(),
+    dryRun: false,
+    edit: { kind: 'cut', start: 1, end: 2 },
+  };
+  const first = previewRequest(raw);
+  assert.equal(first.dryRun, true);
+  assert.equal(first.version, raw.version);
+  assert.notEqual(first.requestId, raw.requestId);
+  assert.notEqual(first.requestId, previewRequest(raw).requestId);
+  assert.throws(() => previewRequest({ type: 'voice.generate' }), /check-requires/);
+  assert.throws(() => previewRequest({ ...raw, edit: { kind: 'cut', end: 1 } }), /edit.start/);
+});
+
+test('reads member addresses as printed by tracks objects and preserves dotted paths', () => {
+  for (const id of ['edits/@a.b', 'actionAudio/#signal:1']) {
+    assert.deepEqual(trackReadRequest(id, []), trackReadRequest('objects', [id]));
+  }
+  assert.deepEqual(trackReadRequest('zoom.regions.0', []).path, ['zoom', 'regions', 0]);
 });

@@ -156,6 +156,21 @@ try {
   const initial = await call('project.inspect');
   const cli = (...args) => JSON.parse(execFileSync(bin, args, { cwd, env, encoding: 'utf8' }));
   assert.equal(cli('inspect').version, initial.version);
+  assert.deepEqual(cli('tools', 'title.create'), cli('tools', 'edit.batch', 'title.create'));
+  const speeds = cli('tools', 'speed');
+  assert.equal(speeds.length, 2);
+  for (const item of speeds)
+    assert.deepEqual(item.schema.properties.rate.enum, cli('fields', 'edits.rate')[0].values);
+  const check = {
+    type: 'edit.batch',
+    version: initial.version,
+    dryRun: false,
+    operations: [
+      { type: 'title.create', start: 0, end: 1, timeDomain: 'result', text: 'Preview only' },
+    ],
+  };
+  assert.equal(cli('check', JSON.stringify(check)).applied, false);
+  assert.equal(cli('inspect').version, initial.version);
   const overview = cli(
     'frames',
     '--sample',

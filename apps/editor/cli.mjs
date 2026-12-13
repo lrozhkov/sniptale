@@ -1,5 +1,7 @@
 import {
   actionHelp,
+  previewRequest,
+  describeRates,
   describeFields,
   trackReadRequest,
   readRequest,
@@ -236,6 +238,14 @@ async function createProject(send, path, version) {
   });
 }
 
+async function trackTypes() {
+  return JSON.parse(await readFile(new URL('./tracks.json', import.meta.url), 'utf8'));
+}
+
+async function catalogForHost(video) {
+  return describeRates(editingToolSchemas(video), await trackTypes());
+}
+
 async function main() {
   const {
     values,
@@ -288,6 +298,7 @@ async function main() {
         'sniptale-editor fields [PATH]    List fields, e.g. annotationEffects.textClips.entrance.\n' +
         'sniptale-editor tracks [PATH]    Read values, e.g. zoom.regions.0 or audio.original.\n' +
         'sniptale-editor tracks objects [ID] | transitions [NAME] | animations | animation PACK DOCUMENT\n' +
+        'sniptale-editor check --file PLAN.json    Preview edit.batch or timeline.edit with a fresh UUID.\n' +
         'sniptale-editor call [JSON | --file REQUEST.json]    Defaults to UTF-8 stdin.\n' +
         'sniptale-editor sequence --file PLAN.json    Run edits, batches, approved speech and saves.\n' +
         'sniptale-editor frames 1,3.5,7 --out DIRECTORY    Write PNG files from the current project.\n' +
@@ -314,14 +325,16 @@ async function main() {
     );
   }
   if (action === 'fields' && !extra.length) {
-    const types = JSON.parse(await readFile(new URL('./tracks.json', import.meta.url), 'utf8'));
+    const types = await trackTypes();
     return console.log(JSON.stringify(describeFields(types, arg)));
   }
   if (action === 'tools') {
-    const catalog = editingToolSchemas(arg === 'project.new');
+    const catalog = await catalogForHost(arg === 'project.new');
     if ((arg === 'index' && !extra.length) || (extra.length === 1 && arg !== 'index'))
       return console.log(JSON.stringify(actionHelp(catalog, arg, extra[0])));
     const tools = catalog.filter((tool) => !arg || tool.name === arg);
+    if (!tools.length && !extra.length)
+      return console.log(JSON.stringify(actionHelp(catalog, arg)));
     if (!tools.length || extra.length) throw new Error('unknown-tool');
     return console.log(JSON.stringify({ version: editingProtocolVersion, tools }));
   }
@@ -436,6 +449,11 @@ async function main() {
   }
   if (action === 'frames')
     return console.log(JSON.stringify(await saveFrames(await connect(socket), arg, out, values)));
+  if (action === 'check') {
+    const request = previewRequest(await readRequest(arg, file));
+    const send = await connect(socket);
+    return console.log(JSON.stringify(await send(request)));
+  }
   if (action === 'sequence' || action === 'call' || action === 'mcp') {
     const send = await connect(socket);
     if (action !== 'mcp') {
@@ -445,7 +463,7 @@ async function main() {
       );
     }
     return connectMcp(
-      editingToolSchemas(Boolean(video)),
+      await catalogForHost(Boolean(video)),
       String(editingProtocolVersion),
       send.mcp,
       video ? (version) => createProject(send, video, version) : undefined
@@ -468,7 +486,11 @@ main().catch((error) => {
   const message =
     error.code === 'EADDRINUSE' || error.message === 'profile-in-use'
       ? 'profile-in-use: check doctor, use show or import VIDEO. Do not stop other processes.'
-      : error.message;
+      : error.message === 'request-conflict'
+        ? 'request-conflict: changed input needs a new requestId. For a preview use check --file PLAN.json.'
+        : error.message.endsWith('unsupported-rate')
+          ? error.message + ' (run tools timeline.edit speed for valid rates)'
+          : error.message;
   if (process.send && process.argv.includes('--background'))
     process.send({ error: message }, () => process.disconnect());
   else console.error(message);
