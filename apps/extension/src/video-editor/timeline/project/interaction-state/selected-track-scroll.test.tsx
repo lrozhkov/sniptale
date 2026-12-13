@@ -206,3 +206,32 @@ it.each(['motion-region', 'motion-connection'] as const)(
     }
   }
 );
+
+it('reveals a reordered header below history and preserves later manual scroll', () => {
+  const fixture = mount();
+  const { params, trackId, timeline, trackList, render } = fixture;
+  try {
+    params.selectedTrackId = trackId;
+    params.selection = { kind: 'track', trackId };
+    render();
+    const row = document.createElement('div');
+    row.dataset['trackHeader'] = trackId;
+    row.dataset['selected'] = 'true';
+    row.getBoundingClientRect = () => new DOMRect(0, 130, 180, 60);
+    trackList.append(row);
+    const layout = params.trackLayoutModel.layoutByTrackId.get(trackId)!;
+    params.trackLayoutModel = {
+      ...params.trackLayoutModel,
+      layoutByTrackId: new Map([[trackId, { ...layout, top: 77 }]]),
+    };
+    render();
+    expect(timeline.scrollTop).toBe(57);
+    expect(trackList.scrollTop).toBe(57);
+    timeline.scrollTop = trackList.scrollTop = 90;
+    params.trackLayoutModel = { ...params.trackLayoutModel };
+    render();
+    expect(timeline.scrollTop).toBe(90);
+  } finally {
+    fixture.dispose();
+  }
+});

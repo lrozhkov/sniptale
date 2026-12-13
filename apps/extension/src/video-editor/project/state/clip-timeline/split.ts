@@ -127,8 +127,16 @@ function planClipSplit(
     if (item.id === clipId) trailingClipId = splitClips[1]?.id ?? null;
     return splitClips;
   });
+  const followOutgoingEdge = (item: NonNullable<VideoProject['transitions']>[number]) => {
+    const tail = trailingClipIdsBySourceId.get(item.leadingClipId);
+    return tail ? { ...item, leadingClipId: tail } : item;
+  };
   const nextProject = applyVideoProjectMutationPatch(project, {
     clips,
+    ...(project.transitions ? { transitions: project.transitions.map(followOutgoingEdge) } : {}),
+    ...(project.inactiveTransitions
+      ? { inactiveTransitions: project.inactiveTransitions.map(followOutgoingEdge) }
+      : {}),
     ...(project.effectInstances
       ? {
           effectInstances: splitClipEffects(

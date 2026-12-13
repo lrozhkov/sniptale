@@ -1,3 +1,6 @@
+import { applyVideoProjectMutationPatch } from '../../../../features/video/project/mutation';
+import type { VideoEditorFreezeRequest } from '../../../contracts/commands/project';
+import { getFreezeCamera } from '../../operations/freeze-source';
 import {
   getClipPlaybackOffset,
   getSourceTimedClipProjectOffset,
@@ -165,99 +168,176 @@ export function createRestoreFreezeAction(
       const time = owner.startTime + offset;
       if (offset < 0 || offset > owner.duration || areMaterialInsertActionsLocked(project, time))
         return null;
-      const locked = new Set(
-        project.tracks.filter((track) => track.locked).map((track) => track.id)
-      );
-      if (locked.has(owner.trackId)) return null;
-      const cameras = new Set(
-        project.tracks.filter((track) => track.role === 'CAMERA').map((track) => track.id)
-      );
-      const linkedCamera =
-        hold.shiftCamera !== false && owner.linkMode === 'LINKED' && owner.groupId
-          ? project.clips.find(
-              (clip) =>
-                clip.groupId === owner.groupId &&
-                clip.linkMode === 'LINKED' &&
-                cameras.has(clip.trackId)
-            )
-          : undefined;
-      const camera =
-        linkedCamera ??
-        (hold.shiftCamera !== false && hold.cameraSourceInstanceId
-          ? project.clips.find(
-              (clip) =>
-                clip.type === 'VIDEO' &&
-                clip.sourceInstanceId === hold.cameraSourceInstanceId &&
-                cameras.has(clip.trackId) &&
-                clip.startTime <= time &&
-                time < clip.startTime + clip.duration
-            )
-          : undefined);
-      const group = linkedCamera ? crypto.randomUUID() : null;
-      const frame = heldFrame(project, owner, hold, time, group);
-      if (!frame) return null;
-      const inserted = [frame];
-      const prepared = prepareFreezeClips(project, owner, hold, time, cameras, locked);
-      if (!prepared) return null;
-      const { clips, stationary } = prepared;
-      if (camera) {
-        if (camera.type !== 'VIDEO' || locked.has(camera.trackId)) return null;
-        const window = camera.playbackWindow;
-        if (
-          !linkedCamera &&
-          camera.linkMode === 'DETACHED' &&
-          window?.holdAt !== undefined &&
-          window.holdAt <= getClipPlaybackOffset(camera, time)
-        ) {
-          // Extending the same exposure preserves both the sampled frame and the running
-          // camera pose. Splitting would restart the pose on each new fragment.
-          stationary.add(camera.id);
-          clips[clips.indexOf(camera)] = {
-            ...camera,
-            duration: camera.duration + hold.duration,
-            playbackWindow: {
-              ...window,
-              extent: (window.extent ?? window.offset + camera.duration) + hold.duration,
-            },
-          };
-        } else {
-          const { sourceStyles: _mainStyles, ...cameraHold } = hold;
-          if (!linkedCamera)
-            cameraHold.frameTime =
-              getVideoClipSourceTime(camera, time) + (camera.cameraTiming?.offsetSeconds ?? 0);
-          const second = heldFrame(project, camera, cameraHold, time, group);
-          if (!second) return null;
-          inserted.push(second);
-        }
-      }
-      const room = makeRoomForMaterial({ ...project, clips }, time, hold.duration, stationary);
-      if (room.status !== 'ready') return null;
-      const lineage = room.trailingClipIdsBySourceId;
-      const shifted = insertMaterialActionGap(
-        reconcileRecordingInteractionAnchors(project, room.project, lineage),
-        time,
-        hold.duration
-      );
-      const result = insertMaterialCursorGap(
-        project,
-        { ...shifted, clips: [...shifted.clips, ...inserted] },
-        time,
-        hold.duration,
-        lineage
-      );
-      if (
-        result.compositionJoins?.some(
-          (join) => join.clipId === owner.id && join.point?.freezeId === hold.id
-        )
-      ) {
-        result.compositionJoins = result.compositionJoins.map((join) => {
-          if (join.clipId !== owner.id || join.point?.freezeId !== hold.id) return join;
-          const { freezeId: _pending, ...point } = join.point;
-          return { ...join, clipId: frame.id, point };
-        });
-      }
-      const restored = restoreHoldAnnotations(result, hold, time, locked);
-      return restored ? { project: restored, splitLineage: lineage } : null;
+      return prepareFreezeInsertion(project, owner, hold, time);
     });
   };
+}
+
+function coversTime(
+  sample: Pick<VideoEditorFreezeRequest, 'frameTime' | 'frameDuration'>,
+  time: number
+) {
+  return (
+    Number.isFinite(sample.frameTime) &&
+    sample.frameTime >= 0 &&
+    Number.isFinite(sample.frameDuration) &&
+    sample.frameDuration > 0 &&
+    (time === 0 || sample.frameTime <= time) &&
+    sample.frameTime + sample.frameDuration >= time - 1e-6
+  );
+}
+
+export function createInsertFreezeAction(
+  set: VideoEditorProjectSliceSet
+): VideoEditorProjectState['insertFreeze'] {
+  return (clipId, request, expected) =>
+    applyGuardedProjectRootMutation(set, expected, (project) => {
+      const owner = project.clips.find((clip) => clip.id === clipId);
+      const { time, duration, shiftAudio, shiftCamera, frameTime, frameDuration } = request;
+      if (
+        owner?.type !== 'VIDEO' ||
+        owner.playbackWindow?.holdAt !== undefined ||
+        project.tracks.some((track) => track.id === owner.trackId && track.role === 'CAMERA') ||
+        !Number.isFinite(duration) ||
+        duration < 0.04 ||
+        duration > 600 ||
+        !Number.isFinite(time) ||
+        time < owner.startTime ||
+        time >= owner.startTime + owner.duration ||
+        areMaterialInsertActionsLocked(project, time)
+      )
+        return null;
+      const sourceTime = getVideoClipSourceTime(owner, time, project.fps);
+      if (!coversTime(request, sourceTime)) return null;
+      const camera = shiftCamera ? getFreezeCamera(project, owner, time) : undefined;
+      if (
+        camera &&
+        (!request.camera ||
+          !coversTime(request.camera, getVideoClipSourceTime(camera, time, project.fps)))
+      )
+        return null;
+      const style = owner.sourceStyles?.find(
+        (item) => item.start <= sourceTime && sourceTime < item.end
+      );
+      const hold: VideoProjectDisabledFreeze = {
+        id: crypto.randomUUID(),
+        duration,
+        frameTime,
+        frameDuration,
+        sourceTime,
+        shiftAudio,
+        shiftCamera,
+      };
+      if (style) {
+        const { enter: _enter, exit: _exit, ...appearance } = style;
+        hold.sourceStyles = [{ ...appearance, start: 0, end: duration }];
+      }
+      return prepareFreezeInsertion(project, owner, hold, time, request);
+    });
+}
+
+function prepareFreezeInsertion(
+  project: VideoProject,
+  owner: VideoProjectVideoClip,
+  hold: VideoProjectDisabledFreeze,
+  time: number,
+  request?: VideoEditorFreezeRequest
+) {
+  const locked = new Set(project.tracks.filter((track) => track.locked).map((track) => track.id));
+  if (locked.has(owner.trackId)) return null;
+  const cameras = new Set(
+    project.tracks.filter((track) => track.role === 'CAMERA').map((track) => track.id)
+  );
+  const linkedCamera = request
+    ? request.shiftCamera
+      ? getFreezeCamera(project, owner, time)
+      : undefined
+    : hold.shiftCamera !== false && owner.linkMode === 'LINKED' && owner.groupId
+      ? project.clips.find(
+          (clip) =>
+            clip.groupId === owner.groupId &&
+            clip.linkMode === 'LINKED' &&
+            cameras.has(clip.trackId)
+        )
+      : undefined;
+  const camera =
+    linkedCamera ??
+    (hold.shiftCamera !== false && hold.cameraSourceInstanceId
+      ? project.clips.find(
+          (clip) =>
+            clip.type === 'VIDEO' &&
+            clip.sourceInstanceId === hold.cameraSourceInstanceId &&
+            cameras.has(clip.trackId) &&
+            clip.startTime <= time &&
+            time < clip.startTime + clip.duration
+        )
+      : undefined);
+  const group = linkedCamera ? crypto.randomUUID() : null;
+  const frame = heldFrame(project, owner, hold, time, group);
+  if (!frame) return null;
+  const inserted = [frame];
+  const prepared = prepareFreezeClips(project, owner, hold, time, cameras, locked);
+  if (!prepared) return null;
+  const { clips, stationary } = prepared;
+  if (camera) {
+    if (camera.type !== 'VIDEO' || locked.has(camera.trackId)) return null;
+    const window = camera.playbackWindow;
+    if (
+      !linkedCamera &&
+      camera.linkMode === 'DETACHED' &&
+      window?.holdAt !== undefined &&
+      window.holdAt <= getClipPlaybackOffset(camera, time)
+    ) {
+      // Extending the same exposure preserves both the sampled frame and the running
+      // camera pose. Splitting would restart the pose on each new fragment.
+      stationary.add(camera.id);
+      clips[clips.indexOf(camera)] = {
+        ...camera,
+        duration: camera.duration + hold.duration,
+        playbackWindow: {
+          ...window,
+          extent: (window.extent ?? window.offset + camera.duration) + hold.duration,
+        },
+      };
+    } else {
+      const { sourceStyles: _mainStyles, ...cameraHold } = hold;
+      if (request?.camera) {
+        cameraHold.frameTime = request.camera.frameTime + (camera.cameraTiming?.offsetSeconds ?? 0);
+        cameraHold.frameDuration = request.camera.frameDuration;
+      } else if (!linkedCamera)
+        cameraHold.frameTime =
+          getVideoClipSourceTime(camera, time) + (camera.cameraTiming?.offsetSeconds ?? 0);
+      const second = heldFrame(project, camera, cameraHold, time, group);
+      if (!second) return null;
+      inserted.push(second);
+    }
+  }
+  const room = makeRoomForMaterial({ ...project, clips }, time, hold.duration, stationary);
+  if (room.status !== 'ready') return null;
+  const lineage = room.trailingClipIdsBySourceId;
+  const shifted = insertMaterialActionGap(
+    reconcileRecordingInteractionAnchors(project, room.project, lineage),
+    time,
+    hold.duration
+  );
+  const result = insertMaterialCursorGap(
+    project,
+    applyVideoProjectMutationPatch(shifted, { clips: [...shifted.clips, ...inserted] }),
+    time,
+    hold.duration,
+    lineage
+  );
+  if (
+    result.compositionJoins?.some(
+      (join) => join.clipId === owner.id && join.point?.freezeId === hold.id
+    )
+  ) {
+    result.compositionJoins = result.compositionJoins.map((join) => {
+      if (join.clipId !== owner.id || join.point?.freezeId !== hold.id) return join;
+      const { freezeId: _pending, ...point } = join.point;
+      return { ...join, clipId: frame.id, point };
+    });
+  }
+  const restored = restoreHoldAnnotations(result, hold, time, locked);
+  return restored ? { project: restored, splitLineage: lineage } : null;
 }

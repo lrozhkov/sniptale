@@ -1,3 +1,4 @@
+import { occupiedTimelineLanes } from '../stacking';
 import { groupTrackClipsByLogicalLane } from '../../../../../features/video/project/transition/junctions';
 import { resolveClipLogicalLaneId } from '../../../../../features/video/project/timeline/logical-lanes';
 import { visualCutDuration } from '../../../../../features/video/project/transition/rules';
@@ -20,9 +21,7 @@ export function buildTrackTransitionRows(
   const rows = new Map<string, ZoneRow>();
   if (!height) return rows;
   // Legacy lanes share one track, but their simultaneous transitions need separate pointer targets.
-  const ids = [...new Set(getTrackClips(project, trackId).map(resolveClipLogicalLaneId))].sort(
-    (a, b) => a.localeCompare(b, 'en', { numeric: true })
-  );
+  const ids = occupiedTimelineLanes(getTrackClips(project, trackId));
   ids.forEach((id, index) =>
     rows.set(id, { row: { top: (height * index) / ids.length, height: height / ids.length } })
   );

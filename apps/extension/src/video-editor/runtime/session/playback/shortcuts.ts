@@ -3,7 +3,7 @@ import { usePlaybackSpaceShortcut } from '../../../../composition/library-previe
 import { useEffect } from 'react';
 import type { MutableRefObject } from 'react';
 import { isEditableTarget } from '../../app-model/utils';
-import { VideoEditorSelectionKind } from '../../../contracts/selection';
+import { selectedSplitTarget, VideoEditorSelectionKind } from '../../../contracts/selection';
 import { applyPlaybackSelectionNudge, resolvePlaybackSelectionNudge } from './nudge';
 import type { PlaybackHandlers, PlaybackLatestState } from '../../../interaction/playback/types';
 
@@ -81,12 +81,40 @@ function handlePlaybackShortcutKeyDown(
 ): void {
   const latestState = latestStateRef.current;
   const target = getComposedEventTargetElement(event);
+  const edgeKey = event.code === 'PageUp' || event.code === 'PageDown';
+  const playhead = target?.closest('[data-ui="video-editor.timeline.playhead-handle"]');
   if (
     !latestState.project ||
     isEditableTarget(target) ||
     target?.closest('[role="menu"]') ||
-    isControlNavigation(event)
+    (isControlNavigation(event) && !(edgeKey && playhead))
   ) {
+    return;
+  }
+
+  if (edgeKey && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+    const { project, currentTime } = latestState;
+    const forward = event.code === 'PageDown';
+    let destination = forward ? project.duration : 0;
+    for (const clip of project.clips) {
+      if (
+        clip.duration <= 0 ||
+        (clip.type === 'EFFECT' && clip.sourceRange?.dormant) ||
+        (clip.type === 'TEXT' && clip.title?.dormant)
+      )
+        continue;
+      for (const edge of [clip.startTime, clip.startTime + clip.duration]) {
+        const epsilon = 16 * Number.EPSILON * Math.max(1, currentTime, edge);
+        if (
+          forward
+            ? edge > currentTime + epsilon && edge < destination
+            : edge < currentTime - epsilon && edge > destination
+        )
+          destination = edge;
+      }
+    }
+    event.preventDefault();
+    seekTo(destination);
     return;
   }
 
@@ -162,6 +190,15 @@ function handleSelectedClipShortcut(
   latestState: PlaybackLatestState,
   handlersRef: MutableRefObject<PlaybackHandlers>
 ): boolean {
+  if (event.code === 'KeyS' && !event.altKey && !event.ctrlKey && !event.metaKey) {
+    const target = event.shiftKey
+      ? { kind: 'all' as const }
+      : selectedSplitTarget(latestState.selection, latestState.selectedClipId);
+    if (!target) return false;
+    event.preventDefault();
+    handlersRef.current.splitClipAt(target, latestState.currentTime);
+    return true;
+  }
   if (latestState.selection.kind === VideoEditorSelectionKind.SOURCE_VOICEOVER) {
     if (
       event.code === 'KeyD' &&
@@ -185,18 +222,6 @@ function handleSelectedClipShortcut(
   ) {
     event.preventDefault();
     handlersRef.current.duplicateClip(latestState.selectedClipId);
-    return true;
-  }
-
-  if (
-    event.code === 'KeyS' &&
-    !event.altKey &&
-    !event.ctrlKey &&
-    !event.metaKey &&
-    !event.shiftKey
-  ) {
-    event.preventDefault();
-    handlersRef.current.splitClipAt(latestState.selectedClipId, latestState.currentTime);
     return true;
   }
 

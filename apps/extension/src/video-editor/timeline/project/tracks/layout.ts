@@ -1,4 +1,4 @@
-import { buildVideoCompositionTransitionSegments } from '../../../../features/video/composition/timeline/lanes';
+import { FX_ROW_HEIGHT, type ClipInterval } from '../effect-lanes/clip-intervals';
 import { createVideoProjectClipLogicalLaneId } from '../../../../features/video/project/timeline/logical-lanes';
 import type { VideoProject } from '../../../../features/video/project/types';
 import type { VideoEditorTrackHeightMultiplier } from '../../../persistence/track-panel';
@@ -7,7 +7,6 @@ import type { TimelineJunctionZone } from './zones/index';
 import {
   buildTimelineTrackClipRows,
   getTimelineTrackLogicalLaneMetrics,
-  getTimelineTrackLogicalRowCount,
   type TimelineLogicalLaneMetrics,
 } from './stacking';
 
@@ -44,6 +43,7 @@ export interface TimelineTrackLayoutModel {
 }
 
 export function buildTimelineTrackLayoutModel(params: {
+  expandedFx?: ReadonlyMap<string, ClipInterval[]> | undefined;
   collapsedFxByTrackId?: Readonly<Record<string, boolean>> | undefined;
   project: VideoProject;
   trackHeightByTrackId: Record<string, VideoEditorTrackHeightMultiplier>;
@@ -56,24 +56,19 @@ export function buildTimelineTrackLayoutModel(params: {
   for (const track of params.tracks) {
     const multiplier = params.trackHeightByTrackId[track.id] ?? 1;
     const trackBaseRowHeight = Math.round(TRACK_ROW_HEIGHT * multiplier);
-    const logicalRows = getTimelineTrackLogicalRowCount(params.project, track.id);
     const logicalLaneMetrics = getTimelineTrackLogicalLaneMetrics({
       clipRows: buildTimelineTrackClipRows(params.project, track.id),
-      project: params.project,
       trackBaseRowHeight,
-      trackId: track.id,
-      transitionSegments: buildVideoCompositionTransitionSegments(params.project),
     });
-    const clipRowHeight = Math.max(
-      trackBaseRowHeight * logicalRows,
-      [...logicalLaneMetrics.values()].reduce((total, metrics) => total + metrics.rowHeight, 0)
-    );
-    const logicalRowHeight = clipRowHeight / logicalRows;
+    const logicalRows = logicalLaneMetrics.size;
+    const clipRowHeight = trackBaseRowHeight * logicalRows;
+    const logicalRowHeight = trackBaseRowHeight;
     const transitionRowCount = 0;
-    const fxInstanceIds: string[] = [];
-    const fxRows: string[][] = [];
-    const fxCollapsed = false;
-    const fxHeight = 0;
+    const intervals = params.expandedFx?.get(track.id) ?? [];
+    const fxInstanceIds = intervals.map((item) => item.id);
+    const fxCollapsed = !!params.collapsedFxByTrackId?.[track.id];
+    const fxRows = fxCollapsed ? [] : fxInstanceIds.map((id) => [id]);
+    const fxHeight = intervals.length ? Math.max(1, fxRows.length) * FX_ROW_HEIGHT : 0;
     const rowHeight = clipRowHeight + fxHeight;
     const layout = {
       fxInstanceIds,
@@ -156,7 +151,14 @@ export function resolveTrackPlacementFromClientY(params: {
     };
   }
 
-  const projectedY = originalLayout.center + params.currentClientY - params.originalClientY;
+  const origin =
+    originalLayout.logicalLaneMetrics.get(
+      params.originalTimelineLaneId ?? createVideoProjectClipLogicalLaneId(0)
+    ) ?? originalLayout.logicalLaneMetrics.values().next().value;
+  const center = origin
+    ? originalLayout.top + origin.clipTop + origin.clipRowHeight / 2
+    : originalLayout.center;
+  const projectedY = center + params.currentClientY - params.originalClientY;
   const targetLayout =
     findContainingTrackLayout(params.layoutModel.layouts, projectedY) ??
     findNearestTrackLayout(params.layoutModel.layouts, projectedY);
@@ -164,8 +166,12 @@ export function resolveTrackPlacementFromClientY(params: {
     return undefined;
   }
 
+  const lanes = [...targetLayout.logicalLaneMetrics.values()];
+  const target =
+    lanes.find((lane) => projectedY < targetLayout.top + lane.rowTop + lane.rowHeight) ??
+    lanes.at(-1);
   return {
-    timelineLaneId: createVideoProjectClipLogicalLaneId(0),
+    timelineLaneId: target?.logicalLaneId ?? createVideoProjectClipLogicalLaneId(0),
     trackId: targetLayout.trackId,
   };
 }

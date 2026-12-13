@@ -141,6 +141,24 @@ function createSelectTrackAction(set: VideoEditorStoreSet): VideoEditorState['se
 function createSelectClipAction(set: VideoEditorStoreSet): VideoEditorState['selectClip'] {
   return (selectedClipId, intent = 'replace') =>
     set((state): Partial<VideoEditorState> => {
+      if (typeof intent === 'object') {
+        if (!state.project) return state;
+        const ids = new Set(state.project.clips.map((clip) => clip.id));
+        const clipIds = [...new Set(intent.clipIds)].filter((id) => ids.has(id));
+        if (intent.clipIds.length && !clipIds.length) return state;
+        if (clipIds.length > 1)
+          return {
+            selection: {
+              kind: VideoEditorSelectionKind.CLIP_GROUP,
+              clipIds,
+              anchorClipId: clipIds[0]!,
+            },
+            selectedTrackId: null,
+            placementMode: null,
+          };
+        selectedClipId = clipIds[0] ?? null;
+        intent = 'replace';
+      }
       if (selectedClipId && intent !== 'replace' && state.project) {
         const ordered = [...state.project.clips]
           .sort((a, b) => {

@@ -64,3 +64,15 @@ export type VideoEditorSelection =
 export function resolveSelectedClipId(selection: VideoEditorSelection): string | null {
   return selection.kind === VideoEditorSelectionKind.CLIP ? selection.clipId : null;
 }
+
+export type VideoEditorSplitTarget = string | { kind: 'selection' | 'all' };
+
+export function selectedSplitTarget(
+  selection: VideoEditorSelection | undefined,
+  clipId: string | null
+): VideoEditorSplitTarget | null {
+  if (!selection || selection.kind === 'clip') return clipId;
+  if (selection.kind === 'clip-group' || selection.kind === 'track' || selection.kind === 'scene')
+    return { kind: 'selection' };
+  return null;
+}

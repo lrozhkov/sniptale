@@ -1,6 +1,9 @@
 import { clampTimelineScale } from '../../contracts/timeline-scale';
 import { normalizeClipPlaybackRate } from '../../../features/video/project/timeline/basics';
-import { getMediaClipSourceTime } from '../../../features/video/project/timeline';
+import {
+  getMediaClipSourceTime,
+  getVideoClipSourceTime,
+} from '../../../features/video/project/timeline';
 import {
   VideoProjectClipType,
   type VideoProject,
@@ -176,6 +179,14 @@ function buildVideoPreviewSourceSlots(
   const sourceRange = resolvePreviewSourceRange(clip, viewport);
   if (!sourceRange) {
     return [];
+  }
+
+  const window = clip.playbackWindow;
+  if (window?.holdAt !== undefined && window.holdAt <= window.offset) {
+    // A held fragment can be much longer than the media interval, even after scrolling.
+    const sourceStart = getVideoClipSourceTime(clip, clip.startTime);
+    const sourceEnd = Math.min(sourceStart + clip.sourceDuration, assetDuration ?? Infinity);
+    return sourceStart >= 0 && sourceStart < sourceEnd ? [{ sourceStart, sourceEnd }] : [];
   }
 
   const start = Math.max(0, sourceRange.start);

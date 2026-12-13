@@ -71,3 +71,17 @@ it('routes a whole take only to document commands even if an obsolete clip ID is
   expect(store.duplicateClip).not.toHaveBeenCalled();
   expect(store.splitClipAt).not.toHaveBeenCalled();
 });
+
+it('uses the live selection for group splits and exposes a separate all-tracks operation', () => {
+  const store = {
+    ...createStore(null),
+    selection: { kind: 'clip-group' as const, clipIds: ['a', 'b'], anchorClipId: 'b' },
+  };
+  const actions = createSelectedClipActions(store);
+  actions.splitSelectedClip();
+  actions.splitSelectedClip('all');
+  expect(store.splitClipAt.mock.calls).toEqual([
+    [{ kind: 'selection' }, 4],
+    [{ kind: 'all' }, 4],
+  ]);
+});

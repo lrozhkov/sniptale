@@ -1,3 +1,4 @@
+import type { VideoEditorSplitTarget } from '../../contracts/selection';
 // @vitest-environment jsdom
 import { type VideoProjectActionOccurrence } from '../../../features/video/project/action-occurrences';
 
@@ -73,7 +74,7 @@ interface PlaybackHarnessProps {
   selectedMotionRegion?: PlaybackHarnessMotionRegion | null;
   setCurrentTime: (time: number) => void;
   setPlaying: (playing: boolean) => void;
-  splitClipAt: (clipId: string, time: number) => void;
+  splitClipAt: (target: VideoEditorSplitTarget, time: number) => void;
   updateActionEventDetails: (actionEventId: string, patch: Record<string, unknown>) => void;
   updateClipTransform: (clipId: string, patch: Record<string, unknown>) => void;
   updateMotionRegion: (motionRegionId: string, patch: Record<string, unknown>) => void;
@@ -234,7 +235,7 @@ it('returns playback to the session start when the project duration is reached',
     selectedClipId: 'clip-1',
     setCurrentTime,
     setPlaying,
-    splitClipAt: vi.fn<(clipId: string, time: number) => void>(),
+    splitClipAt: vi.fn<(target: VideoEditorSplitTarget, time: number) => void>(),
     updateActionEventDetails: vi.fn(),
     updateClipTransform: vi.fn(),
     updateMotionRegion: vi.fn(),
@@ -263,7 +264,7 @@ it('routes playback shortcuts through the supplied callbacks', async () => {
   project.duration = 2;
   project.clips = [createVideoClip(project.tracks[0]!.id)];
   const setPlaying = vi.fn<(playing: boolean) => void>();
-  const splitClipAt = vi.fn<(clipId: string, time: number) => void>();
+  const splitClipAt = vi.fn<(target: VideoEditorSplitTarget, time: number) => void>();
   const deleteClip = vi.fn<(clipId: string | readonly string[]) => void>();
   const duplicateClip = vi.fn<(clipId: string) => void>();
   const setCurrentTime = vi.fn<(time: number) => void>();
@@ -321,7 +322,7 @@ it('blocks editor mutation shortcuts while a project-history transaction is acti
   project.clips = [createVideoClip(project.tracks[0]!.id)];
   const deleteClip = vi.fn<(clipId: string | readonly string[]) => void>();
   const duplicateClip = vi.fn<(clipId: string) => void>();
-  const splitClipAt = vi.fn<(clipId: string, time: number) => void>();
+  const splitClipAt = vi.fn<(target: VideoEditorSplitTarget, time: number) => void>();
   const updateClipTransform = vi.fn<(clipId: string, patch: Record<string, unknown>) => void>();
   const setPlaying = vi.fn<(playing: boolean) => void>();
   renderPlaybackHarness(root, {
@@ -386,7 +387,7 @@ it('keeps modified arrow shortcuts inert for selection nudging', async () => {
     selectedClipId: 'clip-1',
     setCurrentTime: vi.fn<(time: number) => void>(),
     setPlaying: vi.fn<(playing: boolean) => void>(),
-    splitClipAt: vi.fn<(clipId: string, time: number) => void>(),
+    splitClipAt: vi.fn<(target: VideoEditorSplitTarget, time: number) => void>(),
     updateActionEventDetails: vi.fn(),
     updateClipTransform,
     updateMotionRegion: vi.fn(),
@@ -408,13 +409,14 @@ it('keeps modified arrow shortcuts inert for selection nudging', async () => {
   expect(updateClipTransform).not.toHaveBeenCalled();
 });
 
-it('deletes a selected group with one callback and leaves single-clip commands inactive', async () => {
+it('routes group delete and split once and leaves single-clip duplication inactive', async () => {
   const useVideoEditorPlayback = await importPlaybackHook();
   const project = createEmptyVideoProject('Playback shortcuts');
   project.duration = 2;
   project.clips = [createVideoClip(project.tracks[0]!.id)];
+  Object.assign(project.clips[0]!, { startTime: 0.25, duration: 1 });
   const setPlaying = vi.fn<(playing: boolean) => void>();
-  const splitClipAt = vi.fn<(clipId: string, time: number) => void>();
+  const splitClipAt = vi.fn<(target: VideoEditorSplitTarget, time: number) => void>();
   const deleteClip = vi.fn<(clipId: string | readonly string[]) => void>();
   const duplicateClip = vi.fn<(clipId: string) => void>();
   const setCurrentTime = vi.fn<(time: number) => void>();
@@ -446,11 +448,20 @@ it('deletes a selected group with one callback and leaves single-clip commands i
     updateMotionRegion: vi.fn(),
     useVideoEditorPlayback,
   });
+  act(() => {
+    for (const code of ['PageDown', 'PageUp'])
+      window.dispatchEvent(new KeyboardEvent('keydown', { code, bubbles: true }));
+  });
+  expect(setCurrentTime).toHaveBeenCalledWith(1.25);
+  expect(setCurrentTime).toHaveBeenCalledWith(0.25);
 
   act(() => {
     window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', bubbles: true }));
     window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyK', bubbles: true }));
     window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyS', bubbles: true }));
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { code: 'KeyS', shiftKey: true, bubbles: true })
+    );
     window.dispatchEvent(
       new KeyboardEvent('keydown', { code: 'KeyD', ctrlKey: true, bubbles: true })
     );
@@ -461,7 +472,10 @@ it('deletes a selected group with one callback and leaves single-clip commands i
   });
 
   expect(setPlaying).toHaveBeenCalledWith(true);
-  expect(splitClipAt).not.toHaveBeenCalled();
+  expect(splitClipAt.mock.calls).toEqual([
+    [{ kind: 'selection' }, 0.75],
+    [{ kind: 'all' }, 0.75],
+  ]);
   expect(duplicateClip).not.toHaveBeenCalled();
   expect(updateClipTransform).not.toHaveBeenCalled();
   expect(setCurrentTime).toHaveBeenCalledWith(0);
@@ -495,7 +509,7 @@ it('stops a voice-over range at its end without restarting', async () => {
     selectedClipId: 'clip-1',
     setCurrentTime,
     setPlaying,
-    splitClipAt: vi.fn<(clipId: string, time: number) => void>(),
+    splitClipAt: vi.fn<(target: VideoEditorSplitTarget, time: number) => void>(),
     updateActionEventDetails: vi.fn(),
     updateClipTransform: vi.fn(),
     updateMotionRegion: vi.fn(),

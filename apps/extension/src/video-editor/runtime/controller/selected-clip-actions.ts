@@ -1,4 +1,8 @@
-import type { VideoEditorSelection } from '../../contracts/selection';
+import {
+  selectedSplitTarget,
+  type VideoEditorSplitTarget,
+  type VideoEditorSelection,
+} from '../../contracts/selection';
 interface SelectedClipActionStore {
   currentTime: number;
   selection?: VideoEditorSelection;
@@ -7,7 +11,7 @@ interface SelectedClipActionStore {
   duplicateSourceVoiceover: (documentId: string) => string | null;
   deleteClip: (clipId: string | readonly string[]) => void;
   duplicateClip: (clipId: string) => void;
-  splitClipAt: (clipId: string, time: number) => void;
+  splitClipAt: (target: VideoEditorSplitTarget, time: number) => void;
 }
 
 export function createSelectedClipActions(store: SelectedClipActionStore) {
@@ -23,9 +27,12 @@ export function createSelectedClipActions(store: SelectedClipActionStore) {
         store.duplicateSourceVoiceover(store.selection.documentId);
       else if (store.selectedClipId) store.duplicateClip(store.selectedClipId);
     },
-    splitSelectedClip() {
-      if (store.selection?.kind === 'source-voiceover') return;
-      if (store.selectedClipId) store.splitClipAt(store.selectedClipId, store.currentTime);
+    splitSelectedClip(scope?: 'all') {
+      const target =
+        scope === 'all'
+          ? { kind: 'all' as const }
+          : selectedSplitTarget(store.selection, store.selectedClipId);
+      if (target) store.splitClipAt(target, store.currentTime);
     },
   };
 }

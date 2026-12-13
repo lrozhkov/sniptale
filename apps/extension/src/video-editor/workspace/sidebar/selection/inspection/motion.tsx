@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useInspectorGroupFocusIntent } from '../grouped-inspector/focus';
+import { useLayoutEffect, useState } from 'react';
 import { MotionKeys } from '../motion/keys';
 import {
   canEditMotionParts,
@@ -88,6 +89,11 @@ export function InspectMotionConnectionPanel(props: WorkspaceSidebarSelectionPan
 export function InspectMotionPanel(props: WorkspaceSidebarSelectionPanelProps) {
   const [picked, setPicked] = useState<{ regionId: string; keyId: string } | null>(null);
   const motionRegion = props.selectedMotionRegion;
+  const intent = useInspectorGroupFocusIntent();
+  useLayoutEffect(() => {
+    if (intent?.groupId === 'zoom' && motionRegion?.keys?.some((key) => key.id === intent.token))
+      setPicked({ regionId: motionRegion.id, keyId: intent.token });
+  }, [intent, motionRegion]);
   if (!motionRegion) {
     return <SelectionEmptyState />;
   }

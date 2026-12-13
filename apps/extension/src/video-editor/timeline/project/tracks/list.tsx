@@ -11,11 +11,7 @@ import type { ProjectTimelineInsertionActions } from '../types';
 import { useLayoutEffect, useMemo, useRef, type MutableRefObject } from 'react';
 import { translate, useAppLocale } from '../../../../platform/i18n';
 import type { VideoProjectUtilityLaneKind } from '../../../../features/video/project/utility-lanes';
-import {
-  VideoProjectTrackRole,
-  VideoTrackKind,
-  type VideoProject,
-} from '../../../../features/video/project/types';
+import { VideoTrackKind, type VideoProject } from '../../../../features/video/project/types';
 import { ProjectTimelineEffectLaneLabelRows } from '../effect-lanes/labels';
 import type { TimelineTrackLayoutModel } from './layout';
 import { ProjectTimelineTelemetryLaneLabelRow } from '../effect-lanes/telemetry-lane';
@@ -369,23 +365,8 @@ function ProjectTimelineRailRows(props: {
 function getTrackPositionLabel(tracks: VideoProject['tracks'], trackIndex: number): string {
   const track = tracks[trackIndex];
   if (!track) return '';
-  if (track.role === VideoProjectTrackRole.CAMERA) {
-    const cameraPosition = tracks
-      .slice(0, trackIndex + 1)
-      .filter((item) => item.role === VideoProjectTrackRole.CAMERA).length;
-    return `C${cameraPosition}`;
+  if (track.kind === VideoTrackKind.PRIMARY) {
+    return `V${tracks.slice(trackIndex).filter((item) => item.kind === track.kind).length}`;
   }
-  const position = tracks
-    .slice(0, trackIndex + 1)
-    .filter(
-      (item) =>
-        item.kind === track.kind &&
-        (track.kind !== VideoTrackKind.PRIMARY || item.role !== VideoProjectTrackRole.CAMERA)
-    ).length;
-  const prefix = {
-    [VideoTrackKind.PRIMARY]: 'V',
-    [VideoTrackKind.AUDIO]: 'A',
-    [VideoTrackKind.SUBTITLE]: 'S',
-  }[track.kind];
-  return `${prefix}${position}`;
+  return `A${tracks.slice(0, trackIndex + 1).filter((item) => item.kind === track.kind).length}`;
 }

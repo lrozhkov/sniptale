@@ -73,7 +73,7 @@ function TrackInspectorContent(
         ]}
       />
       <TrackPanelDeleteButton
-        canDeleteTrack={!props.selectedTrack.isRoot}
+        canDeleteTrack={!props.selectedTrack.isRoot && !props.selectedTrack.locked}
         trackId={props.selectedTrack.id}
         onDeleteTrack={props.onDeleteTrack}
       />

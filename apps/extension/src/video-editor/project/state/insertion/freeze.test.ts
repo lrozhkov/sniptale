@@ -267,3 +267,48 @@ it('samples the held camera frame when restoring three points out of order', () 
     expect(hasCameraMediaAt(project, { ...clip, sourceStart: 10 }, time)).toBe(false);
   }
 });
+
+const sample = {
+  time: 2,
+  duration: 2,
+  frameTime: 1.98,
+  frameDuration: 0.04,
+  shiftAudio: true,
+  shiftCamera: true,
+  camera: { frameTime: 1.9, frameDuration: 0.15 },
+};
+
+it('inserts decoded exposures independently without consuming a saved freeze', () => {
+  const { store, owner, camera, project } = setup();
+  expect(store.getState().insertFreeze(owner.id, sample, project)).toEqual({ status: 'updated' });
+  const result = store.getState().project!;
+  expect(isExportReadyVideoProject(result)).toBe(true);
+  const clips = hydrateVideoProject(result).clips;
+  for (const [trackId, sourceStart] of [
+    [owner.trackId, 1.98],
+    [camera, 1.9],
+  ] as const) {
+    expect(
+      clips.find((clip) => clip.trackId === trackId && clip.playbackWindow?.holdAt === 0)
+    ).toMatchObject({ startTime: 2, duration: 2, sourceStart, muted: true });
+  }
+  expect(
+    clips.flatMap((clip) => (clip.type === 'VIDEO' ? (clip.disabledFreezes ?? []) : []))
+  ).toMatchObject([{ id: 'hold' }]);
+  const after = store.getState();
+  expect(
+    undoVideoEditorProjectHistory(after.projectHistory, result, after.selection)
+  ).toMatchObject({ status: 'applied', project: { clips: project.clips } });
+});
+
+it.each([
+  { frameTime: 1 },
+  { duration: 0 },
+  { time: 8 },
+  { camera: { frameTime: 3, frameDuration: 1 } },
+])('refuses a stale or invalid decoded interval %j', (patch) => {
+  const { store, owner, project } = setup();
+  const before = store.getState();
+  expect(before.insertFreeze(owner.id, { ...sample, ...patch }, project).status).toBe('rejected');
+  expect(store.getState()).toBe(before);
+});

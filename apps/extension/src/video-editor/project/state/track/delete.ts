@@ -11,7 +11,7 @@ function canDeleteProjectTrack(project: VideoProject, trackId: string): boolean 
     return false;
   }
 
-  return !track.isRoot;
+  return !track.isRoot && !track.locked;
 }
 
 export function deleteProjectTrack(project: VideoProject, trackId: string): VideoProject {

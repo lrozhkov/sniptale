@@ -1,3 +1,4 @@
+import type { VideoEditorSplitTarget } from '../../contracts/selection';
 import type { VideoEditorAnnotationActions } from '../../contracts/commands/annotation';
 import type { VideoProjectActionOccurrence } from '../../../features/video/project/action-occurrences';
 import type { VideoProject, VideoProjectClip } from '../../../features/video/project/types/index';
@@ -45,7 +46,7 @@ export interface PlaybackHandlers {
   duplicateClip: (clipId: string) => void;
   setCurrentTime: (time: number) => void;
   setPlaying: (playing: boolean) => void;
-  splitClipAt: (clipId: string, time: number) => void;
+  splitClipAt: (target: VideoEditorSplitTarget, time: number) => void;
   updateActionEventDetails: (actionEventId: string, patch: VideoEditorActionEventPatch) => void;
   updateClipTransform: (clipId: string, patch: Partial<VideoProjectClip['transform']>) => void;
   updateMotionRegion: (motionRegionId: string, patch: VideoEditorMotionRegionPatch) => void;

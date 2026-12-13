@@ -549,6 +549,8 @@ export interface VideoProject {
   tracks: VideoProjectTrack[];
   clips: VideoProjectClip[];
   transitions?: VideoProjectTransition[];
+  /** A separated pair retains its authored settings until its overlap returns. */
+  inactiveTransitions?: VideoProjectTransition[];
   effectInstances?: VideoProjectEffectInstance[];
   effectSnapshots?: VideoProjectEffectSnapshot[];
   objectTracks?: VideoObjectTrack[];

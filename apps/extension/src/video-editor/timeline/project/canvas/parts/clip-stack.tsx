@@ -1,6 +1,6 @@
+import { ClipEffectRows } from '../../effect-lanes/clip-effects';
 import { useMemo } from 'react';
 import type { TimelineProjection } from '../../interaction-state/projection';
-import { buildVideoCompositionTransitionSegments } from '../../../../../features/video/composition/timeline/lanes';
 import { getTrackClips } from '../../../../../features/video/project/timeline';
 import { getTrackJunctions } from '../../../../../features/video/project/transition/junctions';
 import type { VideoProject } from '../../../../../features/video/project/types';
@@ -48,6 +48,16 @@ export function ProjectTimelineTrackClipStack(props: {
       style={{ height: props.trackLayout?.clipRowHeight }}
     >
       <ProjectTimelineTrackClipItems {...props} {...stackLayout} />
+      {props.trackLayout && (
+        <ClipEffectRows
+          trackId={props.trackId}
+          project={props.project}
+          projection={props.projection}
+          pixelsPerSecond={props.pixelsPerSecond}
+          top={props.trackLayout.clipRowHeight}
+          collapsed={props.trackLayout.fxCollapsed}
+        />
+      )}
     </div>
   );
 }
@@ -63,10 +73,7 @@ function getTrackClipStackLayout(
     props.trackLayout?.logicalLaneMetrics ??
     getTimelineTrackLogicalLaneMetrics({
       clipRows,
-      project: props.project,
       trackBaseRowHeight: props.trackLayout?.trackBaseRowHeight ?? 0,
-      trackId: props.trackId,
-      transitionSegments: buildVideoCompositionTransitionSegments(props.project),
     });
   const clips = getTrackClips(props.project, props.trackId);
   const junctions = clips.length ? getTrackJunctions(props.project) : [];

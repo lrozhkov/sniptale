@@ -1,3 +1,5 @@
+import { createDefaultVideoProjectTransition } from '../../../../features/video/project/transition/contract';
+import { syncProjectTransitions } from '../../../../features/video/project/transition/project';
 import { hasCameraMediaAt } from '../../../../features/video/project/camera/animation';
 import { expect, it } from 'vitest';
 import { createStore } from 'zustand/vanilla';
@@ -557,3 +559,41 @@ it('retains the held sample on both sides of a linked camera split at double spe
     expect(hasCameraMediaAt(result.project, part, part.startTime + part.duration - 0.1)).toBe(true);
   }
 });
+
+it.each([true, false])(
+  'keeps an outgoing transition on the last piece when initially active=%s',
+  (active) => {
+    const project = createVideoProjectFromRecording({
+      recordingId: 'recording',
+      filename: 'rec.webm',
+      width: 320,
+      height: 180,
+      duration: 5,
+      mimeType: 'video/webm',
+      size: 10,
+      hasAudio: false,
+    });
+    const first = project.clips[0]!;
+    const second = { ...first, id: 'next', startTime: active ? 4 : 6 };
+    project.clips = [first, second];
+    const transition = createDefaultVideoProjectTransition(
+      {
+        leadingClipId: first.id,
+        trailingClipId: second.id,
+        id: 'seam',
+        duration: 1,
+        easing: 'EASE_IN_OUT',
+      },
+      false
+    );
+    project[active ? 'transitions' : 'inactiveTransitions'] = [transition];
+    const result = splitProjectClipsAtTimeWithResult(project, first.id, 2)!;
+    const joined = syncProjectTransitions({
+      ...result.project,
+      clips: result.project.clips.map((clip) =>
+        clip.id === second.id ? { ...clip, startTime: 4 } : clip
+      ),
+    });
+    expect(joined.transitions).toEqual([{ ...transition, leadingClipId: result.trailingClipId }]);
+  }
+);

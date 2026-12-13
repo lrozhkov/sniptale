@@ -90,7 +90,8 @@ export function TrackLayoutFields({
   const presentation = useWorkspaceTrackPresentation();
   if (!presentation) return null;
   const { panelPrefs, tracks, onMoveTrack } = presentation;
-  const position = tracks.findIndex(({ id }) => id === track.id);
+  const peers = tracks.filter((item) => item.kind === track.kind);
+  const position = peers.findIndex(({ id }) => id === track.id);
   const setHeight = (value: number) =>
     panelPrefs.setTrackHeight(track.id, Math.round(value / 0.25) * 0.25);
   return (
@@ -114,7 +115,7 @@ export function TrackLayoutFields({
             compact
             tone="secondary"
             className="!h-8 !min-w-8 !px-1.5"
-            disabled={position < 0 || position === tracks.length - 1}
+            disabled={position < 0 || position === peers.length - 1}
             onClick={() => onMoveTrack(track.id, 'down')}
           >
             <ArrowDown size={14} aria-hidden="true" />

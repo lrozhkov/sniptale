@@ -1,3 +1,4 @@
+import { VideoClipLinkMode } from '../../../../features/video/project/types';
 import { translate } from '../../../../platform/i18n';
 import type {
   ProjectLifecyclePort,
@@ -8,7 +9,7 @@ type TimelineTrackStore = TimelineEditingPort & Pick<ProjectLifecyclePort, 'proj
 import type { VideoEditorWorkspaceState } from '../workspace-state';
 
 export function requestTrackDeletion(
-  store: TimelineTrackStore,
+  store: Pick<TimelineTrackStore, 'project' | 'deleteTrack'>,
   workspace: Pick<VideoEditorWorkspaceState, 'confirm'>,
   trackId: string
 ) {
@@ -18,17 +19,26 @@ export function requestTrackDeletion(
   }
 
   const track = project.tracks.find((item) => item.id === trackId);
-  if (!track) {
+  if (!track || track.locked || track.isRoot) {
     return;
   }
 
+  const clips = project.clips.filter((clip) => clip.trackId === trackId);
+  const links = new Set(
+    clips.flatMap((clip) =>
+      clip.linkMode === VideoClipLinkMode.LINKED && clip.groupId ? [clip.groupId] : []
+    )
+  );
   void workspace.confirm
     .request({
       cancelText: translate('common.actions.cancel'),
       confirmText: translate('common.actions.delete'),
-      message: project.clips.some((clip) => clip.trackId === trackId)
-        ? translate('videoEditor.timeline.deleteTrackWithClipsConfirm')
-        : translate('videoEditor.timeline.deleteTrackConfirm'),
+      message:
+        clips.length > 0
+          ? translate('videoEditor.timeline.deleteTrackWithClipsConfirm')
+              .replace('{clips}', String(clips.length))
+              .replace('{links}', String(links.size))
+          : translate('videoEditor.timeline.deleteTrackConfirm'),
       title: `${translate('videoEditor.timeline.deleteTrackTitle')} · ${track.name}`,
     })
     .then((confirmed) => {

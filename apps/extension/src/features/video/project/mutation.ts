@@ -28,6 +28,9 @@ function getMutationSchemaVersion(
   patch: MutationPatch
 ): VideoProject['version'] {
   const requirements: VideoProject['version'][] = [
+    patch.inactiveTransitions || project.inactiveTransitions
+      ? DISABLED_TIMELINE_EDITS_PROJECT_VERSION
+      : 2,
     (patch.sourceInteractionDocuments ?? project.sourceInteractionDocuments)?.some(
       usesExtendedCursor
     )

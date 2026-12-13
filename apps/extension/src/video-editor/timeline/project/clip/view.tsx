@@ -1,3 +1,4 @@
+import { ClipEffectsToggle } from '../effect-lanes/clip-effects';
 import type React from 'react';
 import { Link2 } from 'lucide-react';
 import { cameraTimelineTime } from '../../../../features/video/project/camera/animation';
@@ -85,6 +86,7 @@ export function ProjectTimelineClipLayout({
         }
       }}
     >
+      <ClipEffectsToggle clip={clip} width={viewModel.width} />
       <ProjectTimelineClipContent
         clip={clip}
         {...(preview ? { preview } : {})}
@@ -211,6 +213,8 @@ function ProjectTimelineVisualClipPreview({
       : 1;
   const sourceStart =
     clip.type === VideoProjectClipType.VIDEO ? getMediaClipSourceTime(clip, clip.startTime) : 0;
+  const window = clip.type === VideoProjectClipType.VIDEO ? clip.playbackWindow : undefined;
+  const held = window?.holdAt !== undefined && window.holdAt <= window.offset;
   const boundedCamera = clip.type === VideoProjectClipType.VIDEO && !!clip.cameraTiming;
   const scale = visibleDuration > 0 ? width / visibleDuration : 0;
   const offsetPixels = offsetSeconds * scale;
@@ -225,8 +229,10 @@ function ProjectTimelineVisualClipPreview({
       style={{ top: labelHeight }}
     >
       {frames.map((frame) => {
-        const start = Math.max(0, (frame.sourceStart - sourceStart) / rate);
-        const end = Math.min(clip.duration, (frame.sourceEnd - sourceStart) / rate);
+        const start = held ? 0 : Math.max(0, (frame.sourceStart - sourceStart) / rate);
+        const end = held
+          ? clip.duration
+          : Math.min(clip.duration, (frame.sourceEnd - sourceStart) / rate);
         const firstCell = Math.ceil((start * scale) / tileWidth);
         const lastCell = Math.ceil((end * scale) / tileWidth);
         const left = Math.max(

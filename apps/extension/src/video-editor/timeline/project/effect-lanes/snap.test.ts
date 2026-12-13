@@ -1,3 +1,5 @@
+import { createVideoProjectMotionRegion } from '../../../../features/video/project/motion';
+import { editMotionKeys } from '../../../project/operations/motion-keys';
 import { expect, it } from 'vitest';
 import { createEmptyVideoProject } from '../../../../features/video/project/factories/creation';
 import {
@@ -6,7 +8,7 @@ import {
   VideoMediaFitMode,
   VideoProjectClipType,
 } from '../../../../features/video/project/types';
-import { resolveTimelineSnap, snapTimelineTime } from './snap';
+import { resolveTimelineSnap, snapTimelineTime, timelineEditTargets } from './snap';
 
 function addClip(project: ReturnType<typeof createEmptyVideoProject>) {
   project.clips = [
@@ -63,4 +65,23 @@ it('keeps the snap threshold in screen pixels at overview scale', () => {
   project.duration = 10000;
   expect(resolveTimelineSnap(500, project, 0.01).targetTime).toBe(0);
   expect(resolveTimelineSnap(900, project, 0.01).targetTime).toBeNull();
+});
+
+it('includes the authored middle key projected through motion timing', () => {
+  const project = createEmptyVideoProject('Motion targets');
+  project.duration = 10;
+  const region = {
+    ...createVideoProjectMotionRegion(project, 2),
+    duration: 4,
+    effect: '3d' as const,
+  };
+  project.motionRegions = [region];
+  project.motionRegions = editMotionKeys(project, region, {
+    kind: 'add',
+    id: crypto.randomUUID(),
+    time: 3.25,
+  })!;
+  const times = timelineEditTargets(project, 'other');
+  expect(times).toContain(3.25);
+  expect(resolveTimelineSnap(3.26, project, 100, { additionalTimes: times }).time).toBe(3.25);
 });

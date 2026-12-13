@@ -85,7 +85,7 @@ interface VideoEditorTimelineActions {
   onSelectTrack: VideoEditorSessionActions['selectTrack'];
   onSelectTransition: VideoEditorSessionActions['selectTransition'];
   onSetPlaybackRange: VideoEditorWorkspaceState['setPlaybackRange'];
-  onSplitSelectedClip: () => void;
+  onSplitSelectedClip: (scope?: 'all') => void;
   onTogglePlay: () => void;
   onToggleTrackLock: VideoEditorProjectActions['toggleTrackLock'];
   onToggleTrackVisibility: VideoEditorProjectActions['toggleTrackVisibility'];

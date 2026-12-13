@@ -6,8 +6,7 @@ import {
 import type { TimelineEditingPort } from '../../contracts/controller-store';
 import type { VideoProject } from '../../../features/video/project/types';
 import { useProjectTimelinePanelPrefs } from '../../timeline/project/panel/prefs';
-import { getSortedTracks } from '../../../features/video/project/timeline';
-import { isVideoEditorPresentedTrack } from '../../project/operations/presented-tracks';
+import { getPresentedTracks } from '../../project/operations/presented-tracks';
 
 const TrackPresentationContext = createContext<{
   panelPrefs: ReturnType<typeof useProjectTimelinePanelPrefs>;
@@ -41,7 +40,7 @@ function ProjectTrackPresentation({
     <TrackPresentationContext.Provider
       value={{
         panelPrefs,
-        tracks: getSortedTracks(project).filter(isVideoEditorPresentedTrack),
+        tracks: getPresentedTracks(project),
         onMoveTrack,
       }}
     >

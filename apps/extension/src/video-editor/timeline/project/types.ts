@@ -52,6 +52,7 @@ export type TimelineRevealTarget =
 export type TimelineRevealRequest = TimelineRevealTarget & { serial: number };
 
 export interface ProjectTimelineProps {
+  onRevealEffect?: ((groupId: string, token: string) => void) | undefined;
   onOpenEffects?: (() => void) | undefined;
   collapsedFxByTrackId?: Readonly<Record<string, boolean>> | undefined;
   revealRequest?: TimelineRevealRequest | undefined;
@@ -86,7 +87,7 @@ export interface ProjectTimelineProps {
     | ((documentId: string, commentId: string, projectTime?: number) => void)
     | undefined;
   onSelectScene: () => void;
-  onSelectClip: (clipId: string | null, intent?: 'replace' | 'toggle' | 'range') => void;
+  onSelectClip: import('../../contracts/commands/session').VideoEditorSessionActions['selectClip'];
   onSelectTrack: (trackId: string | null) => void;
   onSelectTransition: (transitionId: string) => void;
   onDropEffectDocument?: (
@@ -117,7 +118,7 @@ export interface ProjectTimelineProps {
   onRenameTrack: (trackId: string, name: string) => void;
   onTrimClipStart: VideoEditorTrimClipAction;
   onTrimClipEnd: VideoEditorTrimClipAction;
-  onSplitSelectedClip: () => void;
+  onSplitSelectedClip: (scope?: 'all') => void;
   onDuplicateSelectedClip: () => void;
   onDeleteSelectedClip: () => void;
   onUpdateSelectedClipPlaybackRate: (playbackRate: number) => void;
@@ -223,6 +224,7 @@ export type TimelineEffectDragTarget =
     };
 
 export interface TimelineInteraction {
+  editTargets?: number[];
   mode: DragMode;
   clip: VideoProjectClip;
   originalStart: number;

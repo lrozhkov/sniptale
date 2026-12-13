@@ -257,3 +257,25 @@ it('requests no camera frames while its media URL is pending or its clip is outs
   expect(plans[0]!.slots).toEqual([]);
   expect(getNextTimelinePreviewFrameBatch(plans, new Map())).toBeNull();
 });
+
+it('requests only the retained sample when scrolled into a freeze', () => {
+  const project = createProjectWithVisualClip(VideoProjectAssetType.VIDEO, { duration: 300 });
+  const clip = project.clips[0] as VideoProjectVideoClip;
+  Object.assign(clip, {
+    sourceStart: 1.8,
+    sourceDuration: 0.3,
+    startTime: 0,
+    duration: 20,
+    playbackWindow: { offset: 0, holdAt: 0, extent: 20 },
+  });
+  const plans = buildTimelinePreviewPlans(
+    project,
+    { 'asset-video': 'blob:video' },
+    {
+      startTime: 14,
+      endTime: 16,
+      pixelsPerSecond: 128,
+    }
+  );
+  expect(plans[0]!.slots).toMatchObject([{ sourceStart: 1.8, sourceEnd: 2.1 }]);
+});

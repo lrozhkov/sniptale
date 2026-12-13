@@ -1,3 +1,4 @@
+import type { VideoEditorSplitTarget } from '../selection';
 import type { AnimatedTitleEdit } from '../../../features/video/project/text/animated-title';
 import type { applyProjectSourceVoiceoverEdit } from '../../../features/video/project/source-voiceover';
 import type { VideoProjectBookendPresets } from '../../../features/video/project/scene/bookend-presets-types';
@@ -81,6 +82,11 @@ export interface VideoEditorProjectActions
     value: VideoProject['compositionJoins'],
     expectedProject: VideoProject
   ) => VideoEditorCompositionJoinUpdateResult;
+  insertFreeze: (
+    clipId: string,
+    request: VideoEditorFreezeRequest,
+    expectedProject: VideoProject
+  ) => VideoEditorBookendPresetUpdateResult;
   restoreFreeze: (
     clipId: string,
     freezeId: string,
@@ -132,7 +138,7 @@ export interface VideoEditorProjectActions
   swapClip: (clipId: string, direction: 'left' | 'right') => void;
   trimClipStart: VideoEditorTrimClipAction;
   trimClipEnd: VideoEditorTrimClipAction;
-  splitClipAt: (clipId: string, splitTime: number) => void;
+  splitClipAt: (target: VideoEditorSplitTarget, splitTime: number) => void;
   deleteClip: (clipId: string | readonly string[]) => void;
   duplicateClip: (clipId: string) => void;
   detachClipGroup: (clipId: string) => void;
@@ -173,4 +179,17 @@ export interface VideoEditorProjectActions
   ) => void;
   updateSubtitleTrackStyle: (trackId: string, patch: Record<string, string | number>) => void;
   updateShapeClipStyle: (clipId: string, patch: Record<string, string | number>) => void;
+}
+
+interface FreezeSample {
+  frameTime: number;
+  frameDuration: number;
+}
+
+export interface VideoEditorFreezeRequest extends FreezeSample {
+  time: number;
+  duration: number;
+  shiftCamera: boolean;
+  shiftAudio: boolean;
+  camera?: FreezeSample;
 }

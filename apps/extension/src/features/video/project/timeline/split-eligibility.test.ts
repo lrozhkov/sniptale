@@ -18,8 +18,8 @@ it('admits only interior cut points on editable clip tracks', () => {
   const project = createProject();
 
   expect(canSplitProjectClipAtTime(project, 'primary', 3)).toBe(true);
-  expect(canSplitProjectClipAtTime(project, 'primary', 1.05)).toBe(false);
-  expect(canSplitProjectClipAtTime(project, 'primary', 4.95)).toBe(false);
+  expect(canSplitProjectClipAtTime(project, 'primary', 1.025)).toBe(false);
+  expect(canSplitProjectClipAtTime(project, 'primary', 4.975)).toBe(false);
   expect(canSplitProjectClipAtTime(project, 'primary', 6)).toBe(false);
 
   project.tracks[0]!.locked = true;
@@ -42,3 +42,19 @@ it('requires the cut point to be valid for every linked counterpart', () => {
   counterpart.startTime = 1;
   expect(canSplitProjectClipAtTime(project, 'primary', 3)).toBe(true);
 });
+
+it.each([24, 30, 60, 120])(
+  'keeps at least one full project frame on each side at %i fps',
+  (fps) => {
+    const project = createProject();
+    project.fps = fps;
+    const primary = project.clips[0]!;
+    primary.startTime = 32000;
+    primary.duration = 2 / fps;
+    const center = primary.startTime + 1 / fps;
+    expect(canSplitProjectClipAtTime(project, primary.id, center)).toBe(true);
+    for (const time of [center - 1e-6, center + 1e-6, NaN, primary.startTime]) {
+      expect(canSplitProjectClipAtTime(project, primary.id, time)).toBe(false);
+    }
+  }
+);

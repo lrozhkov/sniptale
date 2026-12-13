@@ -1,3 +1,4 @@
+import { getSortedTracks } from '../../../features/video/project/timeline';
 import {
   VideoTrackKind,
   type VideoProject,
@@ -16,4 +17,13 @@ export function isVideoEditorPresentedClip(
 ): boolean {
   const track = project.tracks.find((candidate) => candidate.id === clip.trackId);
   return track !== undefined && isVideoEditorPresentedTrack(track);
+}
+
+/** Preserve composition order within video, including cameras and imported layers. */
+export function getPresentedTracks(project: VideoProject): VideoProjectTrack[] {
+  const tracks = getSortedTracks(project);
+  return [
+    ...tracks.filter((track) => track.kind === VideoTrackKind.PRIMARY),
+    ...tracks.filter((track) => track.kind === VideoTrackKind.AUDIO),
+  ];
 }

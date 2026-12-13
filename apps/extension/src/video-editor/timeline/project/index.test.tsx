@@ -177,12 +177,22 @@ it('shows authored history by default without a sidecar and respects explicit co
   expect(props.project.actionEvents).toHaveLength(1);
 });
 
-it('keeps enabled empty history selectable for adding the first click', () => {
+it('opens empty history explicitly for the first click without changing saved preferences', () => {
   const props = createProps();
   props.panelPrefs.telemetryLaneVisible = true;
+  const save = vi.fn();
+  props.panelPrefs.setCollapsedTelemetryLaneVisible = save;
   mountTimeline(props);
+  const toggle = container.querySelector<HTMLButtonElement>(
+    '[data-ui="video-editor.timeline.toolbar.telemetry-lane"]'
+  )!;
+  expect(container.querySelector('[data-ui="video-editor.timeline.history-row"]')).toBeNull();
+  act(() => toggle.click());
   expect(container.querySelector('[data-ui="video-editor.timeline.history-row"]')).not.toBeNull();
   expect(container.querySelector('[data-ui="video-editor.timeline.history-lane"]')).not.toBeNull();
+  act(() => toggle.click());
+  expect(container.querySelector('[data-ui="video-editor.timeline.history-lane"]')).toBeNull();
+  expect(save).not.toHaveBeenCalled();
 });
 
 it('sizes the track rail by names independently of row height', () => {

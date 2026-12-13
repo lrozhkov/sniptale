@@ -80,6 +80,15 @@ it('removes embedded references, background, transitions and object-track source
       easing: VideoTransitionEasing.LINEAR,
     },
   ];
+  project.version = 61;
+  project.inactiveTransitions = [
+    {
+      ...project.transitions[0]!,
+      id: 'paused',
+      leadingClipId: keptClip.id,
+      trailingClipId: removedClip.id,
+    },
+  ];
   const sample = { time: 1, x: 1, y: 1, visible: true, confidence: 1 };
   project.objectTracks = [
     {
@@ -115,6 +124,7 @@ it('removes embedded references, background, transitions and object-track source
     expect.not.objectContaining({ embeddedAsset: expect.anything() })
   );
   expect(result.transitions).toEqual([]);
+  expect(result.inactiveTransitions).toEqual([]);
   expect(result.objectTracks).toEqual([
     {
       ...project.objectTracks[1],
@@ -887,4 +897,33 @@ it('purges only titles attached to the removed Library insertion', () => {
   ]);
   expect(cleaned.assets).toEqual([kept]);
   expect(isExportReadyVideoProject(cleaned)).toBe(true);
+});
+
+it('restores a surviving pair when a removed source no longer separates the two clips', () => {
+  const source = { kind: 'recording' as const, recordingId: 'source' };
+  const { project, keptClip, removedClip } = fixture(source);
+  const a = { ...keptClip, startTime: 0, duration: 4, sourceDuration: 4 };
+  const b = { ...removedClip, startTime: 1, duration: 1, sourceDuration: 1 };
+  const c = { ...keptClip, id: 'c', startTime: 3, duration: 3, sourceDuration: 3 };
+  const d = { ...keptClip, id: 'd', startTime: 5, duration: 3, sourceDuration: 3 };
+  project.version = 61;
+  project.duration = 8;
+  project.clips = [a, b, c, d];
+  const saved = {
+    id: 'restored',
+    leadingClipId: a.id,
+    trailingClipId: c.id,
+    duration: 0.5,
+    kind: 'gl' as const,
+    selection: createGlTransitionSelection('CrossZoom')!,
+    easing: VideoTransitionEasing.LINEAR,
+  };
+  project.inactiveTransitions = [saved];
+  expect(isExportReadyVideoProject(project)).toBe(true);
+  const next = removeVideoProjectLibrarySources(project, [source]);
+  expect(next.clips.map((clip) => clip.id)).toEqual([a.id, c.id, d.id]);
+  expect(next.transitions).toEqual([{ ...saved, duration: 1 }]);
+  expect(next.inactiveTransitions).toEqual([]);
+  expect(isExportReadyVideoProject(next)).toBe(true);
+  expect(project.inactiveTransitions).toEqual([saved]);
 });

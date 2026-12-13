@@ -1,4 +1,7 @@
-import { createVideoProjectTrack } from '../../../../apps/extension/src/features/video/project/factories/creation';
+import {
+  createVideoProjectFromRecording,
+  createVideoProjectTrack,
+} from '../../../../apps/extension/src/features/video/project/factories/creation';
 import {
   VideoClipLinkMode,
   VideoTrackKind,
@@ -18,7 +21,10 @@ import { startHostServer } from '../support/host-server';
 import { readFixtureReviewWorkspace, seedReviewVideo } from '../support/quick-editor-media-fixture';
 import { checkInspectorPaintedFont, chooseInspectorValue } from '../support/inspector-utilities';
 import { readNativeVideoProject } from '../support/native-video-project';
-import { encodedNativeVideoSamples } from '../support/native-video-export-proof';
+import {
+  encodedNativeVideoSamples,
+  readEncodedAudioWindows,
+} from '../support/native-video-export-proof';
 import {
   applyHarnessBootstrap,
   GALLERY_HARNESS_PATH,
@@ -1491,3 +1497,270 @@ test('Continuous transition preserves a moving source without splitting the clip
     );
   }
 });
+
+async function openFrameFixture(page: Page, origin: string, fps: 30 | 60) {
+  const hasAudio = fps === 60;
+  const filename = hasAudio ? 'review-vp8-opus.webm' : 'review-cut-vfr.webm';
+  const bytes = await readFile(new URL(`../fixtures/${filename}`, import.meta.url));
+  const size = { width: 160, height: 90, duration: hasAudio ? 12 : 6 };
+  const project = createVideoProjectFromRecording({
+    ...size,
+    recordingId: 'beta-v1-recording',
+    filename: 'beta-v1.webm',
+    mimeType: 'video/webm',
+    size: bytes.length,
+    hasAudio,
+  });
+  project.fps = fps;
+  project.duration = 1;
+  for (const clip of project.clips) {
+    clip.duration = 1;
+    if (clip.type === 'VIDEO' || clip.type === 'AUDIO') {
+      clip.sourceDuration = 1;
+      if (!hasAudio) clip.sourceStart = 1.78;
+    }
+  }
+  const reference = structuredClone(project);
+  expect(isHydratableVideoProject(project)).toBe(true);
+  await page.setViewportSize(PRIMARY_BROWSER_VIEWPORTS[hasAudio ? 1 : 0]!.size);
+  await applyHarnessBootstrap(page, {
+    preserveMediaLibrary: true,
+    videoProjects: [project],
+    storage: { 'sniptale-locale-preference': 'en' },
+  });
+  await page.goto(origin + GALLERY_HARNESS_PATH);
+  await page.locator('[data-ui="gallery.page.root"]').waitFor();
+  await seedReviewVideo(page, filename, size);
+  await page.goto(`${origin}${VIDEO_EDITOR_HARNESS_PATH}?project=${project.id}`);
+  await page.locator('[data-ui="video-editor.timeline.surface"]').waitFor();
+  const video = project.clips.find((clip) => clip.type === 'VIDEO')!;
+  await page.locator(`[data-project-timeline-clip="${video.id}"]`).click();
+  const playhead = page.locator('[data-ui="video-editor.timeline.playhead-handle"]');
+  return { hasAudio, project, reference, playhead };
+}
+
+for (const fps of [30, 60] as const) {
+  test(`Native frame edge split and encoded output at ${fps} fps`, async ({ page }, info) => {
+    const host = await startHostServer();
+    try {
+      const { hasAudio, project, reference, playhead } = await openFrameFixture(
+        page,
+        host.origin,
+        fps
+      );
+      const split = page.getByRole('button', { name: 'Split', exact: true });
+      for (const [index, steps] of [1, 2].entries()) {
+        for (let frame = 0; frame < steps; frame++) await playhead.press('ArrowRight');
+        await expect
+          .poll(async () => Number(await playhead.getAttribute('aria-valuenow')))
+          .toBeCloseTo((index === 0 ? 1 : 3) / fps, 6);
+        await expect(split).toBeEnabled();
+        await split.click();
+        await expect(page.locator('[data-project-timeline-clip]')).toHaveCount(
+          reference.clips.length * (index + 2)
+        );
+      }
+      await expect
+        .poll(async () => (await readNativeVideoProject(page, project.id))?.clips.length)
+        .toBe(reference.clips.length * 3);
+      const saved = (await readNativeVideoProject(page, project.id))!;
+      for (const track of project.tracks) {
+        const clips = saved.clips
+          .filter((clip) => clip.trackId === track.id)
+          .sort((a, b) => a.startTime - b.startTime);
+        expect(clips[0]!.duration).toBeCloseTo(1 / fps, 6);
+        expect(clips[1]!.duration).toBeCloseTo(2 / fps, 6);
+        expect(clips[2]!.startTime).toBeCloseTo(3 / fps, 6);
+      }
+      const worker = await page.context().newPage();
+      try {
+        await applyHarnessBootstrap(worker, { preserveMediaLibrary: true });
+        await worker.goto(`${host.origin}${VIDEO_EDITOR_HARNESS_PATH}?project=${project.id}`);
+        await expect(worker.locator('[data-project-timeline-clip]')).toHaveCount(
+          saved.clips.length
+        );
+        const preview = worker.locator('[data-preview-stage-canvas]');
+        const center = () =>
+          preview.evaluate((node: HTMLCanvasElement) => {
+            const ctx = document.createElement('canvas').getContext('2d')!;
+            ctx.drawImage(node, 0, 0, 16, 9);
+            const pixel = ctx.getImageData(8, 4, 1, 1).data;
+            return pixel[0]! - pixel[2]!;
+          });
+        // Solid red and blue identify the actual VFR boundary after hydration.
+        if (hasAudio) await expect.poll(center).toBeLessThan(-180);
+        else await expect.poll(center).toBeGreaterThan(180);
+        await worker.screenshot({ path: info.outputPath('frame-cut.png'), fullPage: false });
+        await worker
+          .locator('[data-ui="video-editor.timeline.playhead-handle"]')
+          .press('ArrowRight');
+        await expect.poll(center).toBeLessThan(-180);
+        const settings = {
+          format: 'WEBM',
+          fps,
+          width: project.width,
+          height: project.height,
+          resolution: 'SOURCE',
+          quality: 'MEDIUM',
+          scope: 'project',
+          burnInSubtitles: false,
+          downloadAfterExport: false,
+          subtitleSidecarFormats: [],
+          webmVideoCodec: 'VP9',
+        } as const;
+        const points = [0, 1, 2, 3, 5].map((frame) => ({
+          x: project.width / 2,
+          y: project.height / 2,
+          time: (frame + 0.1) / fps,
+          expected: [255, 0, 0],
+        }));
+        const baseline = await encodedNativeVideoSamples(
+          worker,
+          host.origin,
+          reference,
+          'WEBM',
+          points,
+          undefined,
+          undefined,
+          settings
+        );
+        const times = [0.004, 0.022, 0.056, 0.125];
+        const levels = hasAudio ? await readEncodedAudioWindows(worker, times, 0.01) : [];
+        const output = await encodedNativeVideoSamples(
+          worker,
+          host.origin,
+          saved,
+          'WEBM',
+          points.map((point, i) => ({
+            ...point,
+            expected: baseline.samples[i]!.pixel.slice(0, 3),
+          })),
+          undefined,
+          undefined,
+          settings
+        );
+        const actual = hasAudio ? await readEncodedAudioWindows(worker, times, 0.01) : [];
+        await writeFile(
+          info.outputPath('frames.json'),
+          JSON.stringify({ baseline, output, levels, actual })
+        );
+        for (const sample of output.samples)
+          expect(sample.error, JSON.stringify(sample)).toBeLessThan(12);
+        for (const [i, level] of levels.entries()) {
+          expect(level).toBeGreaterThan(0.001);
+          expect(Math.abs(actual[i]! / level - 1)).toBeLessThan(0.1);
+        }
+      } finally {
+        await worker.close();
+      }
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        host.server.close((error) => (error ? reject(error) : resolve()))
+      );
+    }
+  });
+
+  test(`Native freeze insertion with decoded frame and audio at ${fps} fps`, async ({
+    page,
+  }, info) => {
+    const host = await startHostServer();
+    try {
+      const { hasAudio, project, playhead } = await openFrameFixture(page, host.origin, fps);
+      for (let frame = 0; frame < fps / 5; frame++) await playhead.press('ArrowRight');
+      await expect
+        .poll(async () => Number(await playhead.getAttribute('aria-valuenow')))
+        .toBeCloseTo(0.2, 6);
+      await page.getByRole('tab', { name: 'Timing', exact: true }).click();
+      const freeze = page.getByRole('button', { name: 'Freeze frame', exact: true });
+      await freeze.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: info.outputPath('freeze-controls.png'), fullPage: false });
+      await freeze.click();
+      const duration = async () => (await readNativeVideoProject(page, project.id))?.duration;
+      await expect.poll(duration).toBeCloseTo(3, 6);
+      await page.keyboard.press('Control+z');
+      await expect.poll(duration).toBeCloseTo(1, 6);
+      await page.keyboard.press('Control+Shift+z');
+      await expect.poll(duration).toBeCloseTo(3, 6);
+      const saved = (await readNativeVideoProject(page, project.id))!;
+      const held = saved.clips.find((clip) => clip.playbackWindow?.holdAt === 0);
+      if (held?.type !== 'VIDEO') throw new Error('Missing freeze');
+      expect(held.startTime).toBeCloseTo(0.2, 6);
+      expect(held.duration).toBe(2);
+      if (!hasAudio) expect(held.sourceStart).toBeCloseTo(1.8, 6);
+      const worker = await page.context().newPage();
+      try {
+        await applyHarnessBootstrap(worker, { preserveMediaLibrary: true });
+        await worker.goto(`${host.origin}${VIDEO_EDITOR_HARNESS_PATH}?project=${project.id}`);
+        await worker.locator(`[data-project-timeline-clip="${held.id}"]`).waitFor();
+        const preview = worker.locator('[data-preview-stage-canvas]');
+        const center = () =>
+          preview.evaluate((node: HTMLCanvasElement) => {
+            const ctx = document.createElement('canvas').getContext('2d')!;
+            ctx.drawImage(node, 0, 0, 16, 9);
+            const pixel = ctx.getImageData(8, 4, 1, 1).data;
+            return pixel[0]! - pixel[2]!;
+          });
+        await expect
+          .poll(center)
+          [hasAudio ? 'toBeLessThan' : 'toBeGreaterThan'](hasAudio ? -180 : 180);
+        const cursor = worker.locator('[data-ui="video-editor.timeline.playhead-handle"]');
+        for (let frame = 0; frame < fps / 2; frame++) await cursor.press('ArrowRight');
+        await expect.poll(center).toBeLessThan(-180);
+        const tiles = worker.locator(
+          `[data-project-timeline-clip="${held.id}"] [data-timeline-frame-source]`
+        );
+        await expect(tiles).toHaveCount(1);
+        await expect
+          .poll(async () =>
+            tiles.evaluate((tile) => tile.clientWidth / tile.parentElement!.clientWidth)
+          )
+          .toBeCloseTo(1, 2);
+        await worker.screenshot({ path: info.outputPath('freeze-live.png'), fullPage: false });
+        const settings = {
+          format: 'WEBM',
+          fps,
+          width: project.width,
+          height: project.height,
+          resolution: 'SOURCE',
+          quality: 'MEDIUM',
+          scope: 'project',
+          burnInSubtitles: false,
+          downloadAfterExport: false,
+          subtitleSidecarFormats: [],
+          webmVideoCodec: 'VP9',
+        } as const;
+        const output = await encodedNativeVideoSamples(
+          worker,
+          host.origin,
+          saved,
+          'WEBM',
+          [0.005, 0.5, 1.6, 2.15, 2.7].map((time, index) => ({
+            time,
+            x: project.width / 2,
+            y: project.height / 2,
+            expected: !hasAudio && (index === 0 || index === 4) ? [255, 0, 0] : [0, 0, 255],
+          })),
+          undefined,
+          undefined,
+          settings
+        );
+        if (!hasAudio) {
+          for (const sample of output.samples)
+            expect(sample.error, JSON.stringify(sample)).toBeLessThan(12);
+        } else {
+          const levels = await readEncodedAudioWindows(worker, [0.08, 0.6, 1.7, 2.52], 0.04);
+          expect(levels[0]).toBeGreaterThan(0.01);
+          expect(levels[1]).toBeLessThan(0.001);
+          expect(levels[2]).toBeLessThan(0.001);
+          expect(levels[3]).toBeGreaterThan(0.01);
+        }
+      } finally {
+        await worker.close();
+      }
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        host.server.close((error) => (error ? reject(error) : resolve()))
+      );
+    }
+  });
+}

@@ -9,8 +9,14 @@ import { translate } from '../support/catalog-fixture';
 import { test } from '../support/extension-fixture';
 import { applyHarnessBootstrap, VIDEO_EDITOR_HARNESS_PATH } from '../extension-critical.helpers';
 import { createVideoClipFromAsset } from '../../../../apps/extension/src/features/video/project/factories/clip';
-import { VideoProjectAssetType } from '../../../../apps/extension/src/features/video/project/types';
-import { createVideoProjectAsset } from '../../../../apps/extension/src/features/video/project/factories/creation';
+import {
+  VideoProjectAssetType,
+  VideoTrackKind,
+} from '../../../../apps/extension/src/features/video/project/types';
+import {
+  createVideoProjectAsset,
+  createVideoProjectTrack,
+} from '../../../../apps/extension/src/features/video/project/factories/creation';
 import { createEmptyVideoProject } from '../../../../apps/extension/src/features/video/project/factories/creation';
 import { createVideoProjectFromMultiSourceRecording } from '../../../../apps/extension/src/features/video/project/factories/multi-source-recording';
 import { createTextClip } from '../../../../apps/extension/src/features/video/project/factories/overlay-clip';
@@ -635,5 +641,286 @@ for (const viewport of [
     }
     await chooseHeaderValue('Type', 'Off');
     await expect(settings.getByRole('textbox')).toHaveCount(0);
+  });
+}
+
+for (const { size } of PRIMARY_BROWSER_VIEWPORTS) {
+  test(`video track operations ${size.width}`, async ({ page, hostOrigin }, info) => {
+    await page.setViewportSize(size);
+    const project = createEmptyVideoProject('Track operations');
+    project.tracks[0]!.name = 'Screen';
+    const overlay = createVideoProjectTrack('Overlay', -1, VideoTrackKind.PRIMARY);
+    project.tracks.push(overlay);
+    project.clips.push({
+      ...createTextClip(overlay.id, project.width, project.height, 0),
+      text: 'Overlay',
+    });
+    await applyHarnessBootstrap(page, {
+      apiBehavior: { runtimeFallback: 'typed-success' },
+      videoProjects: [project],
+      storage: { 'sniptale-locale-preference': 'en' },
+    });
+    await page.addInitScript(() => localStorage.setItem('sniptale-locale-preference', 'en'));
+    await page.goto(`${hostOrigin}${VIDEO_EDITOR_HARNESS_PATH}?project=${project.id}`);
+    const rows = page.locator('[data-ui="video-editor.timeline.track-select"]');
+    await expect(rows).toHaveText([/V2.*Overlay/, /V1/]);
+    for (const kind of ['audio', 'camera']) {
+      await page.locator('[data-ui="video-editor.timeline.toolbar.add-track"]').click();
+      await page.locator(`[data-ui="video-editor.timeline.toolbar.add-track.${kind}"]`).click();
+    }
+    await expect(rows).toHaveText([/V3/, /V2.*Overlay/, /V1/, /A1/]);
+    await rows.nth(1).click();
+    const panel = page.locator('[data-ui="video-editor.inspector.content"]');
+    await panel.getByRole('tab', { name: 'Track display' }).click();
+    const down = panel.getByRole('button', { name: 'Move track down' });
+    await down.click();
+    await expect(rows).toHaveText([/V3/, /V2/, /V1.*Overlay/, /A1/]);
+    await expect(down).toBeDisabled();
+    await expect(rows.nth(2)).toBeInViewport({ ratio: 0.95 });
+    await page.screenshot({ path: info.outputPath('tracks.png'), fullPage: false });
+    const remove = panel.getByRole('button', { name: 'Delete track', exact: true });
+    await remove.click();
+    const dialog = page.getByRole('alertdialog');
+    await expect(dialog).toContainText('Clips on track: 1. Linked groups: 0.');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(rows).toHaveCount(4);
+    await remove.click();
+    await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
+    await expect(rows).toHaveCount(3);
+    await page.keyboard.press('Control+z');
+    await expect(rows).toHaveText([/V3/, /V2/, /V1.*Overlay/, /A1/]);
+  });
+}
+
+for (const { size } of PRIMARY_BROWSER_VIEWPORTS) {
+  test(`video split commands ${size.width}`, async ({ page, hostOrigin }, info) => {
+    await page.setViewportSize(size);
+    const project = createEmptyVideoProject('Cut');
+    project.tracks[0]!.name = 'Screen';
+    project.tracks.push(createVideoProjectTrack('Overlay', -1, VideoTrackKind.PRIMARY));
+    project.clips = project.tracks.map((track) => ({
+      ...createTextClip(track.id, project.width, project.height, 0),
+      text: track.name,
+      name: track.name,
+    }));
+    project.duration = Math.max(...project.clips.map((clip) => clip.duration));
+    await applyHarnessBootstrap(page, {
+      apiBehavior: { runtimeFallback: 'typed-success' },
+      videoProjects: [project],
+      storage: { 'sniptale-locale-preference': 'en' },
+    });
+    await page.addInitScript(() => localStorage.setItem('sniptale-locale-preference', 'en'));
+    await page.goto(`${hostOrigin}${VIDEO_EDITOR_HARNESS_PATH}?project=${project.id}`);
+    const clips = page.locator('[data-project-timeline-clip]');
+    const screen = page.locator(`[data-project-timeline-clip="${project.clips[0]!.id}"]`);
+    const overlay = page.locator(`[data-project-timeline-clip="${project.clips[1]!.id}"]`);
+    await expect(clips).toHaveCount(2);
+    await page
+      .locator('[data-ui="video-editor.timeline.ruler"]')
+      .click({ position: { x: 180, y: 8 } });
+    const playhead = page.locator('[data-ui="video-editor.timeline.playhead-handle"]');
+    await expect
+      .poll(async () => Number(await playhead.getAttribute('aria-valuenow')))
+      .toBeGreaterThan(0);
+    const menu = page.getByRole('menu').filter({ hasText: 'Split all available tracks' });
+    const split = page.getByRole('button', { name: 'Split', exact: true });
+    const selectPair = async () => {
+      await screen.click();
+      await overlay.click({ modifiers: ['Control'] });
+    };
+    const undo = async () => {
+      await page.keyboard.press('Control+z');
+      await expect(clips).toHaveCount(2);
+    };
+    await selectPair();
+    await overlay.click({ button: 'right' });
+    await expect(menu).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+    await expect(page.locator('[data-ui="video-editor.timeline.canvas-scroll"]')).toBeFocused();
+    await screen.click({ button: 'right' });
+    await expect(menu).toBeVisible();
+    await page.screenshot({ path: info.outputPath('split-menu.png'), fullPage: false });
+    await expect(menu.getByRole('menuitem').first()).toBeEnabled();
+    await menu.getByRole('menuitem').first().click();
+    await expect(clips).toHaveCount(4);
+    await undo();
+    await page.keyboard.press('Control+Shift+z');
+    await expect(clips).toHaveCount(4);
+    await undo();
+    await screen.click();
+    const [upper, lower] = [(await screen.boundingBox())!, (await overlay.boundingBox())!].sort(
+      (a, b) => a.y - b.y
+    );
+    const marquee = page.locator('[data-ui="video-editor.timeline.marquee"]');
+    for (const cancel of [true, false]) {
+      await page.keyboard.down('Control');
+      await page.mouse.move(upper!.x + 50, upper!.y - 4);
+      await page.mouse.down();
+      await page.mouse.move(lower!.x + 160, lower!.y + lower!.height / 2, { steps: 6 });
+      await expect(marquee).toBeVisible();
+      if (cancel) await page.keyboard.press('Escape');
+      else await page.screenshot({ path: info.outputPath('marquee.png'), fullPage: false });
+      await page.mouse.up();
+      await page.keyboard.up('Control');
+      await expect(marquee).toBeHidden();
+      if (cancel) {
+        await expect(page.getByRole('button', { name: 'Duplicate', exact: true })).toBeEnabled();
+      }
+    }
+    await split.click();
+    await expect(clips).toHaveCount(4);
+    await undo();
+    await selectPair();
+    await page.keyboard.press('s');
+    await expect(clips).toHaveCount(4);
+    await undo();
+    await screen.click();
+    await overlay.click({ button: 'right' });
+    await expect(menu.getByRole('menuitem').first()).toBeEnabled();
+    await menu.getByRole('menuitem').first().click();
+    await expect(clips).toHaveCount(3);
+    await undo();
+    await screen.click();
+    await overlay.click({ modifiers: ['Control'] });
+    const inspector = page.locator('[data-ui="video-editor.inspector.clip-group"]');
+    await inspector.getByRole('button', { name: 'Link clips (2)' }).click();
+    await expect(inspector.getByRole('button', { name: 'Unlink clips (2)' })).toBeVisible();
+    await screen.click();
+    await page.keyboard.press('s');
+    await expect(clips).toHaveCount(4);
+    await undo();
+    await screen.click({ button: 'right' });
+    await menu.getByRole('menuitem', { name: 'Unlink clips (2)' }).click();
+    await screen.click();
+    await page.keyboard.press('s');
+    await expect(clips).toHaveCount(3);
+    await undo();
+    await page.keyboard.press('Control+z');
+    await screen.click({ button: 'right' });
+    await expect(menu.getByRole('menuitem', { name: 'Unlink clips (2)' })).toBeEnabled();
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Control+z');
+    await screen.click();
+    await page.keyboard.press('Shift+s');
+    await expect(clips).toHaveCount(4);
+    await undo();
+    await screen.click({ button: 'right' });
+    await menu.getByRole('menuitem').filter({ hasText: 'Split all available tracks' }).click();
+    await expect(clips).toHaveCount(4);
+  });
+}
+
+for (const { size } of PRIMARY_BROWSER_VIEWPORTS) {
+  test(`video trim commands ${size.width}`, async ({ page, hostOrigin }, info) => {
+    await page.setViewportSize(size);
+    const project = createEmptyVideoProject('Trim');
+    project.tracks[0]!.name = 'Titles';
+    project.duration = 6;
+    project.clips = ['A', 'B', 'C'].map((name, i) => ({
+      ...createTextClip(project.tracks[0]!.id, project.width, project.height, i * 2),
+      name,
+      text: name,
+      duration: 2,
+    }));
+    await applyHarnessBootstrap(page, {
+      apiBehavior: { runtimeFallback: 'typed-success' },
+      videoProjects: [project],
+      storage: { 'sniptale-locale-preference': 'en' },
+    });
+    await page.addInitScript(() => localStorage.setItem('sniptale-locale-preference', 'en'));
+    await page.goto(`${hostOrigin}${VIDEO_EDITOR_HARNESS_PATH}?project=${project.id}`);
+    const first = page.locator(`[data-project-timeline-clip="${project.clips[0]!.id}"]`);
+    const second = page.locator(`[data-project-timeline-clip="${project.clips[1]!.id}"]`);
+    const handle = page.locator('[data-ui="video-editor.timeline.playhead-handle"]');
+    const width = async () => (await first.boundingBox())!.width;
+    await expect(first).toBeVisible();
+    for (const [command, edge] of [
+      ['PageDown', 2],
+      ['PageDown', 4],
+      ['PageUp', 2],
+      ['PageUp', 0],
+    ] as const) {
+      await handle.press(command);
+      await expect(handle).toHaveAttribute('aria-valuenow', String(edge));
+    }
+    const before = await width();
+    const ruler = page.locator('[data-ui="video-editor.timeline.ruler"]');
+    await ruler.click({ position: { x: before * 0.65, y: 8 } });
+    const target = Number(await handle.getAttribute('aria-valuenow'));
+    expect(target).toBeGreaterThan(1);
+    expect(target).toBeLessThan(2);
+    await first.click({ button: 'right' });
+    const roll = page.getByRole('menuitem', { name: /Roll end to playhead/ });
+    await expect(roll).toBeEnabled();
+    await page.screenshot({ path: info.outputPath('trim-menu.png'), fullPage: false });
+    await roll.click();
+    await expect.poll(width).toBeLessThan(before - 5);
+    await expect.poll(async () => (await second.boundingBox())!.width).toBeGreaterThan(before + 5);
+    await expect(handle).toHaveAttribute('aria-valuemax', '6');
+    await page.keyboard.press('Control+z');
+    await expect.poll(width).toBeCloseTo(before, 0);
+    for (const edge of ['start', 'end']) {
+      await first.click({ button: 'right' });
+      await page.getByRole('menuitem', { name: new RegExp('Ripple trim ' + edge) }).click();
+      await expect
+        .poll(async () => Number(await handle.getAttribute('aria-valuemax')))
+        .toBeCloseTo(edge === 'start' ? 6 - target : 4 + target, 5);
+      await page.keyboard.press('Control+z');
+      await expect(handle).toHaveAttribute('aria-valuemax', '6');
+    }
+    const third = page.locator(`[data-project-timeline-clip="${project.clips[2]!.id}"]`);
+    const allClips = page.locator('[data-project-timeline-clip]');
+    const apply = page.getByRole('menuitem', { name: 'Apply edit' });
+    await third.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Overwrite at playhead' }).click();
+    await expect(apply).toBeEnabled();
+    await expect(page.getByRole('menu')).toContainText('Titles');
+    await page.screenshot({ path: info.outputPath('overwrite.png'), fullPage: false });
+    await page.getByRole('menuitem', { name: 'Cancel' }).click();
+    await expect(handle).toHaveAttribute('aria-valuemax', '6');
+    await third.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Overwrite at playhead' }).click();
+    await apply.click();
+    await expect(handle).toHaveAttribute('aria-valuemax', '4');
+    const retained = page.locator('[data-project-timeline-clip][title="B"]');
+    await expect(retained).toHaveCount(1);
+    expect((await third.boundingBox())!.x).toBeLessThan((await retained.boundingBox())!.x);
+    await page.keyboard.press('Control+z');
+    await expect(handle).toHaveAttribute('aria-valuemax', '6');
+    await first.click();
+    await third.click({ modifiers: ['Control'] });
+    await first.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Ripple delete' }).click();
+    await expect(apply).toBeEnabled();
+    await page.screenshot({ path: info.outputPath('ripple.png'), fullPage: false });
+    await apply.click();
+    await expect(handle).toHaveAttribute('aria-valuemax', '2');
+    await expect(allClips).toHaveCount(1);
+    await expect(second).toBeVisible();
+    await page.keyboard.press('Control+z');
+    await expect(handle).toHaveAttribute('aria-valuemax', '6');
+    await page.locator('[data-ui="video-editor.timeline.toolbar.fit-project"]').click();
+    await expect(allClips).toHaveCount(3);
+    await expect(third).toBeVisible();
+    await first.click();
+    await page.locator('[data-ui="video-editor.timeline.toolbar.fit-selection"]').click();
+    await expect.poll(width).toBeGreaterThan(before * 1.3);
+    const canvas = page.locator('[data-ui="video-editor.timeline.canvas-scroll"]');
+    const viewport = (await canvas.boundingBox())!;
+    const start = (await first.boundingBox())!;
+    await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(viewport.x + viewport.width - 12, start.y + start.height / 2, {
+      steps: 6,
+    });
+    await expect.poll(async () => canvas.evaluate((node) => node.scrollLeft)).toBeGreaterThan(32);
+    await page.screenshot({ path: info.outputPath('edge-scroll.png'), fullPage: false });
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    await expect(page.locator('[data-ui="video-editor.timeline.clip-drag-ghost"]')).toHaveCount(0);
+    await page.locator('[data-ui="video-editor.timeline.toolbar.fit-project"]').click();
+    await expect(allClips).toHaveCount(3);
+    await expect(handle).toHaveAttribute('aria-valuemax', '6');
   });
 }

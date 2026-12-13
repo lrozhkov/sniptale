@@ -156,8 +156,13 @@ it('projects valid selected-clip split eligibility into the timeline controller'
   expect(createController().state.canEditSelectedClip).toBe(false);
   project.tracks.find((track) => track.id === 'track-video')!.locked = false;
   store.currentTime = 0.05;
+  expect(createController().state.canSplitSelectedClip).toBe(true);
+  store.currentTime = 0.5 / project.fps;
   expect(createController().state.canSplitSelectedClip).toBe(false);
+  store.currentTime = 3;
   store.selectedClipId = null;
+  store.selection = { kind: VideoEditorSelectionKind.SCENE };
+  store.selectedTrackId = null;
   expect(createController().state.canSplitSelectedClip).toBe(false);
 });
 

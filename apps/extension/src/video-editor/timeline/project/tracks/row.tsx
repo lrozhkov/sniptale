@@ -82,6 +82,7 @@ export function ProjectTimelineTrackRow({
           trackLayout?.fxHeight ? '!border-b-0' : '',
         ].join(' ')}
         data-selected={isSelected}
+        data-track-header={track.id}
         style={{ height: trackLayout?.clipRowHeight }}
       >
         <ProjectTimelineTrackMeta

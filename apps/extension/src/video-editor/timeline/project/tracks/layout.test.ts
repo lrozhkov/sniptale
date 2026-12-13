@@ -14,7 +14,7 @@ import {
 } from './layout';
 import { createTimelineZoneAsset } from './zones/test-support';
 
-it('collapses persisted logical lanes into one physical track row', () => {
+it('gives each occupied lane its own row under the track header', () => {
   const project = createOverlappingTransitionProject();
   const trackId = project.tracks[0]!.id;
   const layoutModel = buildTimelineTrackLayoutModel({
@@ -26,9 +26,9 @@ it('collapses persisted logical lanes into one physical track row', () => {
   const audioLayout = layoutModel.layoutByTrackId.get(project.tracks[1]!.id);
 
   expect(primaryLayout?.transitionRowCount).toBe(0);
-  expect(primaryLayout?.logicalRows).toBe(1);
-  expect(primaryLayout?.logicalLaneMetrics.size).toBe(1);
-  expect(primaryLayout?.rowHeight).toBe(TRACK_ROW_HEIGHT);
+  expect(primaryLayout?.logicalRows).toBe(3);
+  expect(primaryLayout?.logicalLaneMetrics.size).toBe(3);
+  expect(primaryLayout?.rowHeight).toBe(3 * TRACK_ROW_HEIGHT);
   expect(primaryLayout?.junctionZones).toEqual([]);
   expect(audioLayout?.rowHeight).toBe(TRACK_ROW_HEIGHT);
 });
@@ -214,3 +214,25 @@ function createTransition(id: string, leadingClipId: string, trailingClipId: str
     trailingClipId,
   };
 }
+
+it('targets only occupied rows with stable IDs when legacy lane numbers skip', () => {
+  const project = createOverlappingTransitionProject();
+  const trackId = project.tracks[0]!.id;
+  project.clips = project.clips.filter((clip) => clip.timelineLaneId !== 'line-2');
+  const layoutModel = buildTimelineTrackLayoutModel({
+    project,
+    tracks: project.tracks,
+    trackHeightByTrackId: {},
+  });
+  const move = (delta: number) =>
+    resolveTrackPlacementFromClientY({
+      currentClientY: 400 + delta,
+      originalClientY: 400,
+      originalTrackId: trackId,
+      originalTimelineLaneId: 'line-3',
+      layoutModel,
+    });
+  expect(move(0)).toEqual({ trackId, timelineLaneId: 'line-3' });
+  expect(move(-TRACK_ROW_HEIGHT)).toEqual({ trackId, timelineLaneId: 'line-1' });
+  expect(move(TRACK_ROW_HEIGHT)?.trackId).toBe(project.tracks[1]!.id);
+});

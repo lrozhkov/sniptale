@@ -1,3 +1,4 @@
+import { syncProjectTransitions } from './transition/project';
 import { getSceneBackgroundLegacyColor } from './scene/background';
 import { materializeVideoProjectCursorSourceObservations } from './cursor-source-observations';
 import { reconcileVideoProjectCompositionJoins } from './scene/joins';
@@ -189,6 +190,15 @@ export function removeVideoProjectLibrarySources(
         }
       : {}),
     actionEvents,
+    ...(project.inactiveTransitions
+      ? {
+          inactiveTransitions: project.inactiveTransitions.filter(
+            (transition) =>
+              !removedClipIds.has(transition.leadingClipId) &&
+              !removedClipIds.has(transition.trailingClipId)
+          ),
+        }
+      : {}),
     ...(project.transitions
       ? { transitions: project.transitions.filter(({ id }) => !removedTransitionIds.has(id)) }
       : {}),
@@ -228,10 +238,13 @@ export function removeVideoProjectLibrarySources(
     ...next,
     ...reconcileVideoProjectInteractionSources(project, next),
   });
-  const reconciled = {
+  const detached = {
     ...reconciledProject,
     cursorTrack: materializeVideoProjectCursorSourceObservations(reconciledProject),
   };
+  const reconciled = detached.inactiveTransitions?.length
+    ? syncProjectTransitions(detached, { createMissingTransitions: false })
+    : detached;
   assertExportReadyVideoProject(reconciled);
   return reconciled;
 }

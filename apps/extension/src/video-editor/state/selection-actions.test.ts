@@ -494,3 +494,24 @@ it('keeps one bound streamed action observation in selection and refuses stale o
   expect(getState().project).toBe(project);
   expect(project.actionEvents).toEqual([]);
 });
+
+it('accepts a rectangular set once, preserving visible order and excluding obsolete targets', () => {
+  const store = createSelectionStore();
+  seedSelectionProject(store);
+  const project = store.getState().project!;
+  project.clips.push({ ...project.clips[0]!, id: 'second' });
+  const select = (...clipIds: string[]) =>
+    store.actions.selectClip(clipIds[0] ?? null, { kind: 'marquee', clipIds });
+  select('second', 'gone', 'clip-1', 'second');
+  expect(store.getState().selection).toEqual({
+    kind: 'clip-group',
+    anchorClipId: 'second',
+    clipIds: ['second', 'clip-1'],
+  });
+  select('gone');
+  expect(store.getState().selection.kind).toBe('clip-group');
+  select('gone', 'clip-1');
+  expect(store.getState().selection).toEqual({ kind: 'clip', clipId: 'clip-1' });
+  select();
+  expect(store.getState().selection.kind).toBe('scene');
+});

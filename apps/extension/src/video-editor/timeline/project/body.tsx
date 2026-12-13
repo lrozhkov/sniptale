@@ -1,3 +1,4 @@
+import { useTimelineClipMenu } from './clip/menu';
 import type { ComponentProps } from 'react';
 import { VideoEditorSelectionKind } from '../../contracts/selection';
 import { ProjectTimelineCanvas } from './canvas';
@@ -8,6 +9,12 @@ import type { useProjectTimelineState } from './interaction-state/index';
 
 type ProjectTimelineBodyProps = Pick<
   ProjectTimelineProps & ReturnType<typeof useProjectTimelineState>,
+  | 'canDeleteSelectedClip'
+  | 'canDuplicateSelection'
+  | 'canSplitSelectedClip'
+  | 'onSplitSelectedClip'
+  | 'onDuplicateSelectedClip'
+  | 'onDeleteSelectedClip'
   | 'beginClipInteraction'
   | 'beginEffectInteraction'
   | 'beginEffectRangeSelection'
@@ -77,15 +84,18 @@ type ProjectTimelineBodyCanvasProps = ComponentProps<typeof ProjectTimelineCanva
 type ProjectTimelineBodyTrackListProps = ComponentProps<typeof ProjectTimelineTrackList>;
 
 export function ProjectTimelineBody(props: ProjectTimelineBodyProps) {
+  const menu = useTimelineClipMenu(props);
   return (
     <div
       className="grid min-h-0 flex-1 overflow-hidden"
+      onContextMenu={menu.open}
       style={{
         gridTemplateColumns: props.trackPanelPrefs.prefs.hideTrackNames
           ? '136px minmax(0,1fr)'
           : '220px minmax(0,1fr)',
       }}
     >
+      {menu.content}
       <ProjectTimelineBodyTrackList {...props} />
       <ProjectTimelineBodyCanvas {...props} />
     </div>

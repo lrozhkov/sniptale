@@ -56,7 +56,7 @@ it('keeps explicit overlapping clips on the same logical line', () => {
   expect(rows.get('clip-b')).toEqual({ logicalLaneId: 'line-1', rowCount: 1, rowIndex: 0 });
 });
 
-it('collapses explicit legacy clip lanes into one visual row', () => {
+it('keeps occupied legacy rows separately accessible', () => {
   const project = createEmptyVideoProject('Explicit rows');
   const trackId = project.tracks[0]!.id;
   const firstClip = createClip('clip-a', trackId, 0, 4);
@@ -67,8 +67,8 @@ it('collapses explicit legacy clip lanes into one visual row', () => {
 
   const rows = buildTimelineTrackClipRows(project, trackId);
 
-  expect(rows.get('clip-a')).toEqual({ logicalLaneId: 'line-1', rowCount: 1, rowIndex: 0 });
-  expect(rows.get('clip-b')).toEqual({ logicalLaneId: 'line-1', rowCount: 1, rowIndex: 0 });
+  expect(rows.get('clip-a')).toEqual({ logicalLaneId: 'line-1', rowCount: 2, rowIndex: 0 });
+  expect(rows.get('clip-b')).toEqual({ logicalLaneId: 'line-2', rowCount: 2, rowIndex: 1 });
 });
 
 it('ignores empty persisted logical lanes in visual row assignment', () => {

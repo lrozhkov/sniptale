@@ -1,5 +1,8 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { getClipEndTime, getSortedTracks } from '../../../../features/video/project/timeline';
+import { timelineEditTargets } from '../effect-lanes/snap';
+import type { VideoEditorPlaybackRange } from '../../../interaction/playback/range';
+import { ClipEffectContext } from '../effect-lanes/clip-intervals';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { getClipEndTime } from '../../../../features/video/project/timeline';
 import type { VideoEditorTrackHeightMultiplier } from '../../../persistence/track-panel';
 import type { VideoProject, VideoProjectClip } from '../../../../features/video/project/types';
 import { startWindowPointerSession } from '../../../interaction/pointer-session';
@@ -11,13 +14,17 @@ import {
   type MoveClipHandler,
   type TrimClipHandler,
 } from './drag-move';
-import { isVideoEditorPresentedTrack } from '../../../project/operations/presented-tracks';
+import { getPresentedTracks } from '../../../project/operations/presented-tracks';
 import type {
   VideoEditorProjectHistoryTransactionActions,
   VideoEditorProjectHistoryTransactionLease,
 } from '../../../contracts/commands/history';
 
 interface UseProjectTimelineDragOptions {
+  playbackRange?: VideoEditorPlaybackRange | null | undefined;
+  viewport?:
+    | { element: React.RefObject<HTMLDivElement | null>; navigateTo(time: number): void }
+    | undefined;
   collapsedFxByTrackId?: Readonly<Record<string, boolean>> | undefined;
   currentTime: number;
   historyTransaction: VideoEditorProjectHistoryTransactionActions;
@@ -56,6 +63,8 @@ type TimelineDragSessionParams = Pick<
   | 'onTrimClipStart'
   | 'pixelsPerSecond'
   | 'readTimelineStartTime'
+  | 'viewport'
+  | 'playbackRange'
 > & {
   cleanupRef: React.MutableRefObject<(() => void) | null>;
   refreshRef: React.MutableRefObject<(() => void) | null>;
@@ -81,6 +90,8 @@ type TimelineDragListenerParams = Pick<
   | 'onTrimClipStart'
   | 'pixelsPerSecond'
   | 'readTimelineStartTime'
+  | 'viewport'
+  | 'playbackRange'
   | 'project'
   | 'setDragGhost'
   | 'setSnapGuideTime'
@@ -129,6 +140,12 @@ function beginTimelineClipInteraction(
   params.cleanupRef.current?.();
   params.setSnapGuideTime(null);
   params.interactionRef.current = createTimelineInteraction(args.event, args.clip, args.mode);
+  if (params.magnetEnabled)
+    params.interactionRef.current.editTargets = timelineEditTargets(
+      params.project,
+      args.clip.id,
+      params.playbackRange
+    );
   params.onTimelinePreviewSuspendedChange(true);
   params.cleanupRef.current = attachTimelinePointerListeners(params);
 }
@@ -150,6 +167,8 @@ function createTimelineInteraction(
 }
 
 export function useProjectTimelineDrag({
+  viewport,
+  playbackRange,
   currentTime,
   historyTransaction,
   magnetEnabled,
@@ -208,6 +227,8 @@ export function useProjectTimelineDrag({
     beginTimelineClipInteraction(
       {
         pixelsPerSecond,
+        viewport,
+        playbackRange,
         readTimelineStartTime,
         currentTimeRef,
         historyTransaction,
@@ -239,24 +260,24 @@ function useTimelineDragModel(
   trackHeightByTrackId: Record<string, VideoEditorTrackHeightMultiplier>,
   collapsedFxByTrackId?: Readonly<Record<string, boolean>>
 ) {
-  const tracks = useMemo(
-    () => getSortedTracks(project).filter(isVideoEditorPresentedTrack),
-    [project]
-  );
+  const expandedFx = useContext(ClipEffectContext)?.visible;
+  const tracks = useMemo(() => getPresentedTracks(project), [project]);
   const trackLayoutModel = useMemo(
     () =>
       buildTimelineTrackLayoutModel({
         project,
         trackHeightByTrackId,
         tracks,
+        expandedFx,
         collapsedFxByTrackId,
       }),
-    [project, trackHeightByTrackId, tracks, collapsedFxByTrackId]
+    [project, trackHeightByTrackId, tracks, collapsedFxByTrackId, expandedFx]
   );
   return { trackLayoutModel, tracks };
 }
 
 function attachTimelinePointerListeners({
+  viewport,
   currentTimeRef,
   historyTransaction,
   interactionRef,
@@ -278,6 +299,7 @@ function attachTimelinePointerListeners({
   let dragActivated = false;
   let historyTransactionLease: VideoEditorProjectHistoryTransactionLease | null = null;
   let finished = false;
+  let frame: number | null = null;
   const draft = createTimelineDragDraft({
     project,
     onMoveClip,
@@ -295,6 +317,7 @@ function attachTimelinePointerListeners({
   const finishInteraction = () => {
     if (finished) return;
     finished = true;
+    if (frame !== null) cancelAnimationFrame(frame);
     endHistoryTransaction();
     interactionRef.current = null;
     refreshRef.current = null;
@@ -304,6 +327,25 @@ function attachTimelinePointerListeners({
   };
 
   let lastMove: PointerEvent | null = null;
+  function edgeStep() {
+    const element = viewport?.element.current;
+    if (!element || !lastMove) return 0;
+    const bounds = element.getBoundingClientRect();
+    if (bounds.width < 64 || lastMove.clientY < bounds.top || lastMove.clientY > bounds.bottom)
+      return 0;
+    const x = lastMove.clientX;
+    if (x < bounds.left || x > bounds.right) return 0;
+    const distance = Math.min(x - bounds.left, bounds.right - x);
+    return Math.max(0, 32 - distance) * (x < bounds.left + 32 ? -0.5 : 0.5);
+  }
+  function scrollAtEdge() {
+    frame = null;
+    const delta = edgeStep();
+    if (!delta || finished || !viewport || !readTimelineStartTime) return;
+    const before = readTimelineStartTime();
+    viewport.navigateTo(before + delta / pixelsPerSecond);
+    if (readTimelineStartTime() !== before && lastMove) onMove(lastMove);
+  }
   const onMove = (moveEvent: PointerEvent) => {
     lastMove = moveEvent;
     const interaction = interactionRef.current;
@@ -326,6 +368,7 @@ function attachTimelinePointerListeners({
       finishInteraction();
       return;
     }
+    if (frame === null && edgeStep()) frame = requestAnimationFrame(scrollAtEdge);
     applyTimelineDragMove({
       viewportDeltaSeconds: (readTimelineStartTime?.() ?? 0) - initialStartTime,
       currentTime: currentTimeRef.current,

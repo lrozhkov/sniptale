@@ -104,3 +104,34 @@ it('protects root tracks while allowing selected extra tracks to fall back to th
     trackId: runtime.getState().project!.tracks[0]!.id,
   });
 });
+
+it('stops video movement at audio and skips hidden subtitle rows between video peers', () => {
+  const runtime = createMutableState();
+  const structure = createProjectTrackStructureActions(runtime.set);
+  const root = runtime.getState().project!.tracks[0]!;
+  structure.addTrack(VideoTrackKind.SUBTITLE);
+  structure.addTrack(VideoTrackKind.PRIMARY);
+  const overlayId = runtime.getState().selectedTrackId;
+  structure.addTrack(VideoTrackKind.AUDIO);
+  const before = runtime.getState().project!;
+  structure.moveTrack(root.id, 'down');
+  expect(runtime.getState().project).toBe(before);
+  structure.moveTrack(root.id, 'up');
+  expect(getSortedTracks(runtime.getState().project!).map((track) => track.id)).toEqual([
+    root.id,
+    before.tracks.find((track) => track.kind === VideoTrackKind.SUBTITLE)!.id,
+    overlayId,
+    runtime.getState().selectedTrackId,
+  ]);
+});
+
+it('keeps a locked track when a pending confirmation resolves', () => {
+  const runtime = createMutableState();
+  const structure = createProjectTrackStructureActions(runtime.set);
+  structure.addTrack(VideoTrackKind.AUDIO);
+  const id = runtime.getState().selectedTrackId!;
+  createProjectTrackToggleActions(runtime.set).toggleTrackLock(id);
+  const before = runtime.getState().project;
+  structure.deleteTrack(id);
+  expect(runtime.getState().project).toBe(before);
+});

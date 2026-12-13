@@ -33,10 +33,10 @@ export function ProjectTimelineClipActions({
         disabled={!canSplitSelectedClip}
         icon={<Scissors size={14} strokeWidth={2} />}
         label={getClipActionLabel('split')}
-        onClick={onSplitSelectedClip}
+        onClick={() => onSplitSelectedClip()}
         title={
-          selectedClip
-            ? getSplitActionTitle(canSplitSelectedClip, canEditSelectedClip)
+          selectedClip || canSplitSelectedClip
+            ? getSplitActionTitle(canSplitSelectedClip, canEditSelectedClip || canSplitSelectedClip)
             : translate('videoEditor.timeline.splitUnavailableTitle')
         }
       />

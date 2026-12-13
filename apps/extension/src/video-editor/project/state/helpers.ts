@@ -1,3 +1,4 @@
+import { MAX_VIDEO_PROJECT_ITEMS } from '../../../features/video/project/validation/primitives';
 import { isHydratableVideoProject } from '../../../features/video/project/validation/root';
 import type { VideoEditorBookendPresetUpdateResult } from '../../contracts/insertion';
 import { reconcileVideoProjectCompositionJoins } from '../../../features/video/project/scene/joins';
@@ -135,6 +136,7 @@ export function applyProjectUpdate(
     return {};
   }
   const nextProject = reconcileProjectMutation(state.project, updatedProject, splitLineage);
+  if ((nextProject.inactiveTransitions?.length ?? 0) > MAX_VIDEO_PROJECT_ITEMS) return {};
   if (!sourceVoiceoverProjectionFits(nextProject.sourceVoiceoverDocuments, nextProject.clips))
     return {};
   return {

@@ -72,6 +72,10 @@ function createHistory() {
 
 function createHarness(options: {
   currentTime?: number;
+  navigation?: Pick<
+    Parameters<typeof useProjectTimelineDrag>[0],
+    'viewport' | 'playbackRange' | 'readTimelineStartTime'
+  >;
   history?: VideoEditorProjectHistoryTransactionActions;
   magnetEnabled?: boolean;
   onMoveClip?: Parameters<typeof useProjectTimelineDrag>[0]['onMoveClip'];
@@ -88,6 +92,7 @@ function createHarness(options: {
   const onTrimClipStart = options.onTrimClipStart ?? vi.fn();
   function Harness(props: { currentTime: number }) {
     const drag = useProjectTimelineDrag({
+      ...options.navigation,
       onSwapClip: vi.fn(),
       currentTime: props.currentTime,
       historyTransaction: history,
@@ -445,3 +450,76 @@ it.each(['trim-start', 'trim-end'] as const)(
     expect(useVideoEditorStore.getState().project!.clips).toEqual(before.clips);
   }
 );
+
+it('uses range edges and projected notes for clip edits unless Alt is held', () => {
+  const project = createEmptyVideoProject('Magnet');
+  project.duration = 20;
+  const clip = createClip(project.tracks[0]!.id);
+  project.clips = [clip];
+  project.commentDocuments = [
+    {
+      id: 'notes',
+      binding: { kind: 'project' },
+      canvasComments: [],
+      annotations: [{ id: 'note', text: 'Target', anchor: { kind: 'range', start: 6, end: 11 } }],
+    },
+  ];
+  const harness = createHarness({ project, navigation: { playbackRange: { start: 7, end: 16 } } });
+  harness.render();
+  act(() => harness.begin()?.(pointerStart(), clip, 'trim-end'));
+  act(() => pointerMove(94));
+  expect(harness.guides.at(-1)).toBe(7);
+  act(() => pointerMove(129));
+  expect(harness.guides.at(-1)).toBeNull(); // Outside the source.
+  act(() => pointerMove(81));
+  expect(harness.guides.at(-1)).toBe(6);
+  act(() => pointerMove(81, true));
+  expect(harness.guides.at(-1)).toBeNull();
+  act(() => window.dispatchEvent(new Event('pointercancel')));
+});
+
+it('advances the draft at the viewport edge and stops on Escape without applying', () => {
+  const project = createEmptyVideoProject('Scroll');
+  project.duration = 25;
+  const clip = createClip(project.tracks[0]!.id);
+  project.clips = [clip];
+  const onMoveClip = vi.fn();
+  const element = document.createElement('div');
+  element.getBoundingClientRect = () => new DOMRect(0, 0, 180, 120);
+  let start = 0;
+  let frame: FrameRequestCallback | undefined;
+  vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => {
+    frame = fn;
+    return 13;
+  });
+  const cancel = vi.fn();
+  vi.stubGlobal('cancelAnimationFrame', cancel);
+  try {
+    const harness = createHarness({
+      project,
+      magnetEnabled: false,
+      onMoveClip,
+      navigation: {
+        viewport: {
+          element: { current: element },
+          navigateTo: (time) => {
+            start = time;
+          },
+        },
+        readTimelineStartTime: () => start,
+      },
+    });
+    harness.render();
+    act(() => harness.begin()?.(pointerStart(), clip, 'move'));
+    act(() => pointerMove(170));
+    const first = harness.ghosts.at(-1)!.startTime;
+    act(() => frame?.(10));
+    expect(harness.ghosts.at(-1)!.startTime).toBeGreaterThan(first);
+    act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+    expect(cancel).toHaveBeenCalledWith(13);
+    expect(harness.ghosts.at(-1)).toBeNull();
+    expect(onMoveClip).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

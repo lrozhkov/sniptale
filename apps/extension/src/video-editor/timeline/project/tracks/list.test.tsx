@@ -210,14 +210,14 @@ it('distinguishes a camera source track from the motion camera utility lane', ()
 
   renderTrackList(project, { showTelemetryLane: false });
 
-  expect(container?.textContent).toContain('C1');
+  expect(container?.textContent).toContain('V2');
   expect(container?.textContent).toContain('V1');
   expect(container?.textContent).toContain('Webcam');
   expect(container?.querySelector('[data-camera-track-icon]')).not.toBeNull();
   expect(container?.textContent).not.toContain('videoEditor.timeline.motionLane');
 });
 
-it('numbers multiple explicit camera sources independently from video tracks', () => {
+it('numbers camera rows as video from the bottom up', () => {
   const project = createEmptyVideoProject('Multiple cameras');
   project.tracks = [
     { ...project.tracks[0]!, name: 'Camera A', role: VideoProjectTrackRole.CAMERA },
@@ -232,8 +232,8 @@ it('numbers multiple explicit camera sources independently from video tracks', (
 
   renderTrackList(project, { showTelemetryLane: false });
 
-  expect(container?.textContent).toContain('C1');
-  expect(container?.textContent).toContain('C2');
+  expect(container?.textContent).toContain('V2');
+  expect(container?.textContent).toContain('V1');
 });
 
 function renderTrackList(

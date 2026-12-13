@@ -26,17 +26,17 @@ const TRACK_MENU_OPTIONS = [
     labelKey: 'videoEditor.timeline.addVideoTrack',
   },
   {
+    icon: <Music size={14} strokeWidth={2.1} />,
+    hintKey: 'videoEditor.timeline.addAudioTrackNote',
+    kind: VideoTrackKind.AUDIO,
+    labelKey: 'videoEditor.timeline.addAudioTrack',
+  },
+  {
     icon: <Camera size={14} strokeWidth={2.1} />,
     hintKey: 'videoEditor.timeline.addCameraTrackNote',
     kind: VideoTrackKind.PRIMARY,
     role: VideoProjectTrackRole.CAMERA,
     labelKey: 'videoEditor.timeline.addCameraTrack',
-  },
-  {
-    icon: <Music size={14} strokeWidth={2.1} />,
-    hintKey: 'videoEditor.timeline.addAudioTrackNote',
-    kind: VideoTrackKind.AUDIO,
-    labelKey: 'videoEditor.timeline.addAudioTrack',
   },
 ] as const;
 

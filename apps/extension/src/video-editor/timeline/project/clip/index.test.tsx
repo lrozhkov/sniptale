@@ -504,3 +504,33 @@ it('reuses clip geometry across handler changes and invalidates selection, trim 
   );
   expect(buildProjectTimelineClipViewModel).toHaveBeenCalledTimes(2);
 });
+
+it('fills the complete hold with one source sample', () => {
+  const project = createEmptyVideoProject('Freeze');
+  const clip = createClip(project.tracks[0]!.id);
+  clip.playbackWindow = { offset: 0, holdAt: 0, extent: 3 };
+  clip.sourceStart = 1.8;
+  clip.sourceDuration = 0.3;
+  clip.duration = 3;
+  act(() => {
+    root?.render(
+      <ProjectTimelineClip
+        clip={clip}
+        project={project}
+        isHovered={false}
+        isSelected={false}
+        pixelsPerSecond={100}
+        preview={{
+          kind: 'video',
+          frames: [{ url: 'blob:held', sourceStart: 1.8, sourceEnd: 2.1 }],
+        }}
+        trackLocked={false}
+        onClipHoverChange={vi.fn()}
+        onSelectClip={vi.fn()}
+        onBeginClipInteraction={vi.fn()}
+      />
+    );
+  });
+  const frame = container?.querySelector<HTMLElement>('[data-timeline-frame-source]');
+  expect(frame?.style.width).toBe('300px');
+});

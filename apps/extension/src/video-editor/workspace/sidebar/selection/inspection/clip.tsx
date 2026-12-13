@@ -1,3 +1,4 @@
+import { FreezeControls } from '../inputs/freeze';
 import { ListFilter } from 'lucide-react';
 import { CameraVisibilityControls } from '../inputs/camera-visibility';
 import { InspectProjectRecognition } from './recognition';
@@ -464,6 +465,18 @@ function createTimingGroup(
             {...(props.onEditCameraPosition
               ? { onEditCameraPosition: props.onEditCameraPosition }
               : {})}
+          />
+        ) : null}
+        {clip.type === 'VIDEO' &&
+        !props.project.tracks.some(
+          (track) => track.id === clip.trackId && track.role === 'CAMERA'
+        ) &&
+        clip.playbackWindow?.holdAt === undefined ? (
+          <FreezeControls
+            key={`freeze-${clip.id}`}
+            clip={clip}
+            project={props.project}
+            locked={locked}
           />
         ) : null}
         {clip.type === 'VIDEO' && clip.disabledFreezes?.length ? (

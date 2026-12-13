@@ -21,7 +21,7 @@ export function syncProjectTransitions(
 ): VideoProject {
   const junctions = getTrackJunctions(project);
   const transitionByPair = new Map(
-    (project.transitions ?? []).map((transition) => [
+    [...(project.inactiveTransitions ?? []), ...(project.transitions ?? [])].map((transition) => [
       buildPairKey(transition.leadingClipId, transition.trailingClipId),
       transition,
     ])
@@ -60,6 +60,13 @@ export function syncProjectTransitions(
       );
     });
 
+  const active = new Set(transitions.map((transition) => transition.id));
+  const clipIds = new Set(project.clips.map((clip) => clip.id));
+  const inactive = [...transitionByPair.values()].filter(
+    (item) =>
+      !active.has(item.id) && clipIds.has(item.leadingClipId) && clipIds.has(item.trailingClipId)
+  );
+
   const trailingTransitionIds = new Set(transitions.map((transition) => transition.trailingClipId));
   const leadingTransitionIds = new Set(transitions.map((transition) => transition.leadingClipId));
   const clips = project.clips.map((clip) => {
@@ -75,6 +82,10 @@ export function syncProjectTransitions(
   });
 
   return applyVideoProjectMutationPatch(project, {
+    ...(inactive.length !== (project.inactiveTransitions?.length ?? 0) ||
+    inactive.some((item, index) => item !== project.inactiveTransitions?.[index])
+      ? { inactiveTransitions: inactive }
+      : {}),
     clips: clips.every((clip, index) => clip === project.clips[index]) ? project.clips : clips,
     transitions:
       transitions.length === project.transitions?.length &&

@@ -1,3 +1,4 @@
+import { resolveSplitAnchors } from '../../operations/split-targets';
 import { activateRetainedEffectHost } from '../../../../features/video/project/effect-instance/placement';
 import { getLinkedClipIds } from '../../../../features/video/project/timeline/basics';
 import { swapProjectClips } from './reorder';
@@ -66,16 +67,28 @@ function createDuplicateClipAction(
 }
 
 function createSplitClipAction(set: VideoEditorStoreSet): VideoEditorProjectState['splitClipAt'] {
-  return (clipId, splitTime) =>
+  return (target, splitTime) =>
     set((state) => {
       if (!state.project) return {};
-      const result = splitProjectClipsAtTimeWithResult(state.project, clipId, splitTime);
-      if (!result) return {};
-      const patch = applyProjectUpdate(
-        state,
-        () => result.project,
-        result.trailingClipIdsBySourceId
+      const anchors = resolveSplitAnchors(
+        state.project,
+        state.selection,
+        state.selectedTrackId,
+        target,
+        splitTime
       );
+      const lineage = new Map<string, string>();
+      let project = state.project;
+      let result: ReturnType<typeof splitProjectClipsAtTimeWithResult> = null;
+      for (const id of anchors) {
+        const split = splitProjectClipsAtTimeWithResult(project, id, splitTime);
+        if (!split) return {};
+        result ??= split;
+        for (const [source, child] of split.trailingClipIdsBySourceId) lineage.set(source, child);
+        project = split.project;
+      }
+      if (!result) return {};
+      const patch = applyProjectUpdate(state, () => project, lineage);
       if (!patch.project || state.selection.kind === VideoEditorSelectionKind.ACTION_OCCURRENCE)
         return patch;
       return {

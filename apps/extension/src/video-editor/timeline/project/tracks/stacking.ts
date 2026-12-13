@@ -1,7 +1,7 @@
-import type { VideoCompositionTransitionSegment } from '../../../../features/video/composition/types';
 import { getTrackClips } from '../../../../features/video/project/timeline';
 import {
   DEFAULT_LOGICAL_LANE_ID,
+  resolveClipLogicalLaneId,
   type VideoProjectClipLogicalLaneAssignment,
 } from '../../../../features/video/project/timeline/logical-lanes';
 import type { VideoProject } from '../../../../features/video/project/types';
@@ -21,54 +21,52 @@ export interface TimelineLogicalLaneMetrics {
   transitionBoundaryGutterHeight: number;
 }
 
+// Keep legacy identifiers for edits but reserve screen space only for occupied lanes.
+export function occupiedTimelineLanes(clips: VideoProject['clips']) {
+  return [...new Set(clips.map(resolveClipLogicalLaneId))].sort((a, b) =>
+    a.localeCompare(b, 'en', { numeric: true })
+  );
+}
+
 export function buildTimelineTrackClipRows(
   project: VideoProject,
   trackId: string
 ): Map<string, TimelineLogicalRowAssignment> {
+  const clips = getTrackClips(project, trackId);
+  const lanes = occupiedTimelineLanes(clips);
+  const indexes = new Map(lanes.map((id, index) => [id, index]));
   return new Map(
-    getTrackClips(project, trackId).map((clip) => [
-      clip.id,
-      {
-        logicalLaneId: DEFAULT_LOGICAL_LANE_ID,
-        rowCount: 1,
-        rowIndex: 0,
-      },
-    ])
+    clips.map((clip) => {
+      const logicalLaneId = resolveClipLogicalLaneId(clip);
+      return [
+        clip.id,
+        { logicalLaneId, rowCount: lanes.length, rowIndex: indexes.get(logicalLaneId)! },
+      ];
+    })
   );
 }
 
-export function getTimelineTrackLogicalRowCount(_project: VideoProject, _trackId: string): number {
-  return 1;
-}
-
 export function getTimelineTrackLogicalLaneMetrics(params: {
-  project: VideoProject;
   trackBaseRowHeight: number;
-  trackId: string;
-  transitionSegments: readonly VideoCompositionTransitionSegment[];
-  clipRows?: ReadonlyMap<string, TimelineLogicalRowAssignment>;
+  clipRows: ReadonlyMap<string, TimelineLogicalRowAssignment>;
 }): Map<string, TimelineLogicalLaneMetrics> {
-  const laneIds = [DEFAULT_LOGICAL_LANE_ID];
+  const laneIds: string[] = [];
+  for (const row of params.clipRows.values()) laneIds[row.rowIndex] = row.logicalLaneId;
+  if (!laneIds.length) laneIds.push(DEFAULT_LOGICAL_LANE_ID);
+  const rowHeight = params.trackBaseRowHeight;
   const metrics = new Map<string, TimelineLogicalLaneMetrics>();
-  let rowTop = 0;
-
   for (const [rowIndex, laneId] of laneIds.entries()) {
-    const templateLaneAreaHeight = 0;
-    const transitionBoundaryGutterHeight = 0;
-    const rowHeight =
-      params.trackBaseRowHeight + templateLaneAreaHeight + transitionBoundaryGutterHeight;
+    const rowTop = rowIndex * rowHeight;
     metrics.set(laneId, {
-      clipRowHeight: params.trackBaseRowHeight,
-      clipTop: rowTop + templateLaneAreaHeight + transitionBoundaryGutterHeight,
+      clipRowHeight: rowHeight,
+      clipTop: rowTop,
       logicalLaneId: laneId,
       rowHeight,
       rowIndex,
       rowTop,
-      templateLaneAreaHeight,
-      transitionBoundaryGutterHeight,
+      templateLaneAreaHeight: 0,
+      transitionBoundaryGutterHeight: 0,
     });
-    rowTop += rowHeight;
   }
-
   return metrics;
 }

@@ -56,17 +56,16 @@ function moveProjectTrack(project: VideoProject, trackId: string, direction: 'up
     return project;
   }
 
-  const targetIndex = direction === 'up' ? index - 1 : index + 1;
-  if (targetIndex < 0 || targetIndex >= tracks.length) {
-    return project;
+  const track = tracks[index]!;
+  const step = direction === 'up' ? -1 : 1;
+  let targetIndex = index + step;
+  while (tracks[targetIndex] && tracks[targetIndex]?.kind !== track.kind) {
+    targetIndex += step;
   }
-
-  const [track] = tracks.splice(index, 1);
-  if (!track) {
-    return project;
-  }
-
-  tracks.splice(targetIndex, 0, track);
+  const neighbor = tracks[targetIndex];
+  if (!neighbor) return project;
+  tracks[index] = neighbor;
+  tracks[targetIndex] = track;
   return applyVideoProjectMutationPatch(project, {
     tracks: tracks.map((item, order) => ({ ...item, order })),
   });

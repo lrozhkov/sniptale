@@ -528,6 +528,7 @@ function VideoEditorWorkspaceTimeline(
   return (
     <div className="min-h-[220px] min-w-0 flex-1">
       <ProjectTimeline
+        onRevealEffect={props.onRevealEffect}
         onOpenEffects={() => props.onEffectsLibraryDockOpenChange(true, 'targetEffect')}
         revealRequest={props.revealRequest}
         panelPrefs={presentation.panelPrefs}

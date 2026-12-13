@@ -2,7 +2,10 @@ import { sliceClipPlaybackWindow } from '../../../../features/video/project/time
 import { activateRetainedEffectHost } from '../../../../features/video/project/effect-instance/placement';
 import { getEffectClipLabel } from '../../../../features/video/project/effect-instance/presentation';
 import { applyVideoProjectMutationPatch } from '../../../../features/video/project/mutation';
-import { applyTimelinePlacementPolicy } from '../../../../features/video/project/timeline';
+import {
+  applyTimelinePlacementPolicy,
+  canSplitProjectClipAtTime,
+} from '../../../../features/video/project/timeline';
 import {
   VideoProjectClipType,
   type VideoProject,
@@ -86,7 +89,7 @@ export function splitStandaloneEffectHostWithResult(
   if (!source) return null;
   const { sourceHost, sourceInstance } = source;
   const localOffset = splitTime - sourceHost.startTime;
-  if (localOffset <= 0.05 || localOffset >= sourceHost.duration - 0.05) return null;
+  if (!canSplitProjectClipAtTime(project, hostClipId, splitTime)) return null;
 
   const activeHost = activateRetainedEffectHost(sourceHost);
   const secondDuration = sourceHost.duration - localOffset;

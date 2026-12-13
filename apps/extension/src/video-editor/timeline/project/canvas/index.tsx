@@ -1,3 +1,4 @@
+import { useTimelineMarquee } from './parts/marquee';
 import { useTimelineRecordingEvents } from './recording-events';
 import { translate, useAppLocale } from '../../../../platform/i18n';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
@@ -105,7 +106,7 @@ interface ProjectTimelineCanvasProps {
     clipId: string | null,
     observedAction?: VideoEditorRecordingActionObservation
   ) => void;
-  onSelectClip: (clipId: string | null, intent?: 'replace' | 'toggle' | 'range') => void;
+  onSelectClip: import('../../../contracts/commands/session').VideoEditorSessionActions['selectClip'];
   onSelectCursorSegment: (sampleId: string) => void;
   onSelectMotionRegion: (motionRegionId: string, part?: 'connection') => void;
   onConnectMotionRegions?: ((fromRegionId: string, toRegionId: string) => void) | undefined;
@@ -146,6 +147,7 @@ function resolveTimelinePlayheadHeight(params: {
 export function ProjectTimelineCanvas(props: ProjectTimelineCanvasProps) {
   useAppLocale();
   const model = useProjectTimelineCanvasModel(props);
+  const marquee = useTimelineMarquee(props.project.id, props.onSelectClip);
   const effectDraft = useContext(TimelineEffectDraftContext);
 
   return (
@@ -154,7 +156,11 @@ export function ProjectTimelineCanvas(props: ProjectTimelineCanvasProps) {
       data-ui="video-editor.timeline.canvas-scroll"
       aria-busy={model.history.status === 'loading'}
       tabIndex={-1}
-      onPointerDownCapture={focusTimelineWorkingSurface}
+      onClickCapture={marquee.consumeClick}
+      onPointerDownCapture={(event) => {
+        focusTimelineWorkingSurface(event);
+        marquee.begin(event);
+      }}
       className="relative isolate min-w-0 overflow-auto outline-none"
       onClick={createCanvasSeekHandler(
         props.consumeCompletedScrubClick,
@@ -169,6 +175,7 @@ export function ProjectTimelineCanvas(props: ProjectTimelineCanvasProps) {
         model.publishPreviewViewport();
       }}
     >
+      {marquee.overlay}
       {model.history.status !== 'ready' && (
         <div
           className="sticky left-0 top-0 z-30 h-0"

@@ -1,3 +1,7 @@
+import { Link2, Unlink } from 'lucide-react';
+import { resolveClipLinkEdit } from '../../../project/operations/clip-links';
+import { useVideoEditorTimelineEditingPort } from '../../../runtime/controller/store';
+import { InspectorActionButton } from './shared/actions';
 import { InspectorNumericHistoryProvider } from './shared/numeric-history';
 import { InspectSourceVoiceoverPanel } from './inspection/source-voiceover';
 import { EffectPresetEditingProvider } from './effect-instance/editing';
@@ -103,6 +107,7 @@ function SelectionBody(props: WorkspaceSidebarSelectionPanelProps) {
           <p className={PANEL_META_CLASS_NAME}>
             {translate('videoEditor.sidebar.clipGroup')}: {clips.length}
           </p>
+          <SelectionLinks {...props} />
           <InspectorDetails
             preferenceId="inspect:videoEditor.sidebar.inspectorMoreDetails"
             label={translate('videoEditor.sidebar.inspectorMoreDetails')}
@@ -153,4 +158,30 @@ function SelectionBody(props: WorkspaceSidebarSelectionPanelProps) {
         <SelectionEmptyState />
       );
   }
+}
+
+function SelectionLinks({ project, selection }: WorkspaceSidebarSelectionPanelProps) {
+  const updateProject = useVideoEditorTimelineEditingPort((port) => port.updateProject);
+  const edit = resolveClipLinkEdit(project, selection);
+  if (!edit) return null;
+  const Icon = edit.detach ? Unlink : Link2;
+  const label = translate(
+    edit.detach ? 'videoEditor.timeline.unlinkClips' : 'videoEditor.timeline.linkClips'
+  );
+  return (
+    <InspectorActionButton
+      compact
+      tone="secondary"
+      disabled={!edit.enabled}
+      title={
+        edit.enabled
+          ? label.replace('{count}', String(edit.count))
+          : translate('videoEditor.timeline.clipLockedTitle')
+      }
+      onClick={() => updateProject(edit.apply)}
+    >
+      <Icon aria-hidden="true" size={14} />
+      {label.replace('{count}', String(edit.count))}
+    </InspectorActionButton>
+  );
 }

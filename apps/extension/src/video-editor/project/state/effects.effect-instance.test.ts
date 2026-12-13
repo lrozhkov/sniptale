@@ -795,3 +795,27 @@ it.each([0.5, 0.58])(
     expect(restored.clips.filter((c) => c.type === 'TEXT')).toHaveLength(1);
   }
 );
+
+it('leaves hold-only placeholders dormant on split all and restores each exactly once', async () => {
+  const { store } = await attachmentStoreFixture(false, 'hold');
+  const project = hydrateVideoProject(JSON.parse(JSON.stringify(store.getState().project)));
+  const hosts = project.clips.filter((c) => c.type === 'EFFECT' || c.type === 'TEXT');
+  const host = hosts.find((c) => c.type === 'EFFECT')!;
+  expect(host.sourceRange?.dormant).toBe(true);
+  store.getState().setProject(project);
+  store.getState().splitClipAt({ kind: 'all' }, host.startTime + host.duration / 2);
+  const cut = store.getState().project!;
+  expect(cut.clips.filter((c) => c.type === 'EFFECT' || c.type === 'TEXT')).toEqual(hosts);
+  expect(cut.effectInstances).toEqual(project.effectInstances);
+  expect(cut.clips.filter((c) => c.type === 'VIDEO').length).toBeGreaterThan(
+    project.clips.filter((c) => c.type === 'VIDEO').length
+  );
+  const owner = cut.clips.find((c) => c.type === 'VIDEO' && c.disabledFreezes?.length)!;
+  expect(store.getState().restoreFreeze(owner.id, 'pause', cut).status).toBe('updated');
+  const restored = hydrateVideoProject(JSON.parse(JSON.stringify(store.getState().project)));
+  expect(restored.clips.filter((c) => c.type === 'TEXT')).toHaveLength(1);
+  expect(restored.clips.filter((c) => c.type === 'EFFECT')).toHaveLength(1);
+  expect(restored.effectInstances).toHaveLength(1);
+  expect(restored.duration).toBe(9);
+  expect(isExportReadyVideoProject(restored)).toBe(true);
+});

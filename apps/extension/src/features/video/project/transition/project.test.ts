@@ -1,3 +1,5 @@
+import { hydrateVideoProject } from '../hydration';
+import { isHydratableVideoProject, isExportReadyVideoProject } from '../validation/root';
 import { describe, expect, it, vi } from 'vitest';
 import { buildProjectTransitionSegments } from './project';
 import { createEmptyVideoProject, createVideoProjectAsset } from '../factories/creation';
@@ -320,4 +322,47 @@ it('uses the directed visual fold for audio weights across an active A/B/C chain
     ab * (1 - bc)
   );
   expect(resolveClipTransitionAudioMultiplier(project, c, time)).toBeCloseTo(bc);
+});
+
+it('recalls a separated GL pair after reopening but never transfers its selection to another neighbor', () => {
+  const project = createLightSweepTransitionProject();
+  const [a, b] = project.clips;
+  const away = syncProjectTransitions({
+    ...project,
+    duration: 14,
+    clips: [a!, { ...b!, startTime: 9 }],
+  });
+  expect(away.transitions).toEqual([]);
+  expect(away.inactiveTransitions).toEqual(project.transitions);
+  expect(buildProjectTransitionSegments(away)).toEqual([]);
+  expect(isExportReadyVideoProject(away)).toBe(true);
+  const reopened = hydrateVideoProject(JSON.parse(JSON.stringify(away)));
+  const other = syncProjectTransitions({
+    ...reopened,
+    clips: [...reopened.clips, { ...b!, id: 'new' }],
+  });
+  expect(other.transitions).toMatchObject([{ trailingClipId: 'new', selection: { name: 'Fade' } }]);
+  expect(other.inactiveTransitions).toEqual(project.transitions);
+  const restored = syncProjectTransitions({ ...other, clips: [a!, { ...b!, startTime: 4.5 }] });
+  expect(restored.transitions).toEqual([{ ...project.transitions[0], duration: 0.5 }]);
+  expect(restored.inactiveTransitions ?? []).toEqual([]);
+  expect(isExportReadyVideoProject(restored)).toBe(true);
+  expect(syncProjectTransitions({ ...away, clips: [b!] }).inactiveTransitions ?? []).toEqual([]);
+});
+
+it('refuses invalid, duplicate, dangling or unsupported inactive transition metadata', () => {
+  const project = createLightSweepTransitionProject();
+  const inactive = project.transitions[0]!;
+  for (const patch of [
+    { inactiveTransitions: [inactive] },
+    { version: 60, inactiveTransitions: [inactive] },
+    { inactiveTransitions: [inactive, inactive] },
+    { inactiveTransitions: [{ ...inactive, leadingClipId: 'gone' }] },
+    { inactiveTransitions: [{ ...inactive, kind: 'audio' }] },
+    { inactiveTransitions: [{ ...inactive, selection: {} }] },
+    { inactiveTransitions: [inactive], transitions: [inactive] },
+  ])
+    expect(isHydratableVideoProject({ ...project, version: 61, transitions: [], ...patch })).toBe(
+      false
+    );
 });

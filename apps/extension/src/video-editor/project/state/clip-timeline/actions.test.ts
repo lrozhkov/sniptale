@@ -334,7 +334,7 @@ it('keeps selection and history unchanged when the split point is invalid', () =
   seedSingleClipState(runtime);
   const before = runtime.getState();
 
-  actions.splitClipAt('clip-1', 1.05);
+  actions.splitClipAt('clip-1', 1.025);
 
   expect(runtime.getState().project).toBe(before.project);
   expect(runtime.getState().selection).toBe(before.selection);
@@ -535,4 +535,62 @@ it('duplicates linked audio DSP values with fresh instances and no shared parame
   );
   copy.audioProcessing.effects[0]!.wet = 0.2;
   expect(project).toEqual(before);
+});
+
+function seedSplitSelection() {
+  const runtime = createMutableState();
+  seedLinkedClipState(runtime);
+  const project = runtime.getState().project!;
+  const layer = createVideoProjectTrack('Overlay', -1, VideoTrackKind.PRIMARY);
+  project.tracks.push(layer);
+  project.clips.push(createVideoClip(layer.id, project.assets[0]!.id));
+  runtime.set({
+    selection: {
+      kind: 'clip-group',
+      anchorClipId: 'audio-1',
+      clipIds: ['clip-1', 'video-1', 'audio-1'],
+    },
+  });
+  const actions = createVideoEditorProjectClipTimelineActions(runtime.set);
+  return { runtime, project, actions };
+}
+
+it('splits selected linked and independent clips once in one history step, keeping the anchor', () => {
+  const { runtime, actions } = seedSplitSelection();
+  actions.splitClipAt({ kind: 'selection' }, 3);
+  const state = runtime.getState();
+  expect(state.projectHistory.past).toHaveLength(1);
+  expect(state.project!.clips).toHaveLength(6);
+  const right = state.project!.clips.filter((clip) => clip.startTime === 3);
+  expect(right).toHaveLength(3);
+  expect(state.selection).toEqual({
+    kind: 'clip',
+    clipId: right.find((clip) => clip.type === 'AUDIO')!.id,
+  });
+});
+
+it('refuses locked linked selections atomically and skips unavailable groups for split all', () => {
+  const { runtime, project, actions } = seedSplitSelection();
+  project.tracks[1]!.locked = true;
+  actions.splitClipAt({ kind: 'selection' }, 3);
+  expect(runtime.getState().project).toBe(project);
+  actions.splitClipAt({ kind: 'all' }, 3);
+  expect(runtime.getState().project!.clips).toHaveLength(4);
+  expect(runtime.getState().project!.clips.find((clip) => clip.id === 'clip-1')!.duration).toBe(2);
+  expect(runtime.getState().projectHistory.past).toHaveLength(1);
+});
+
+it('only splits an unambiguous active track at an interior time without a selection', () => {
+  const { runtime, project, actions } = seedSplitSelection();
+  const trackId = project.tracks[0]!.id;
+  project.clips[2]!.trackId = trackId;
+  runtime.set({ selectedTrackId: trackId, selection: { kind: 'scene' } });
+  actions.splitClipAt({ kind: 'selection' }, 3);
+  expect(runtime.getState().project).toBe(project);
+  project.clips[2]!.startTime = 3;
+  actions.splitClipAt({ kind: 'selection' }, 1);
+  expect(runtime.getState().project).toBe(project);
+  actions.splitClipAt({ kind: 'selection' }, 3);
+  expect(runtime.getState().project!.clips).toHaveLength(5);
+  expect(runtime.getState().projectHistory.past).toHaveLength(1);
 });

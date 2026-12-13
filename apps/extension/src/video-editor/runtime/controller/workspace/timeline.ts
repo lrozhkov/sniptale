@@ -1,3 +1,5 @@
+import { resolveSplitAnchors } from '../../../project/operations/split-targets';
+import { selectedSplitTarget } from '../../../contracts/selection';
 import { isProjectSourceVoiceoverEditable } from '../../../../features/video/project/source-voiceover';
 import type { VideoProjectActionPreset } from '../../../../features/video/project/types';
 import type { VideoEditorActionHandlers } from '../../commands';
@@ -21,7 +23,6 @@ import { createWorkspaceTimelineInsertionActions } from './timeline-insertion';
 import {
   areProjectClipsEditable,
   canEditProjectClip,
-  canSplitProjectClipAtTime,
 } from '../../../../features/video/project/timeline';
 
 type TimelineImportHandlers = Pick<
@@ -48,7 +49,7 @@ type TimelineProjectUpdaters = {
 type TimelineSelectedClipActions = {
   deleteSelectedClip: () => void;
   duplicateSelectedClip: () => void;
-  splitSelectedClip: () => void;
+  splitSelectedClip: (scope?: 'all') => void;
 };
 
 function createWorkspaceTimelineActions(
@@ -86,6 +87,7 @@ function createWorkspaceTimelineState(
   workspace: TimelineStateWorkspace
 ) {
   const selection = store.selection;
+  const splitTarget = selectedSplitTarget(selection, store.selectedClipId);
   const voice =
     selection.kind === 'source-voiceover'
       ? project.sourceVoiceoverDocuments?.find((document) => document.id === selection.documentId)
@@ -104,8 +106,9 @@ function createWorkspaceTimelineState(
     canEditSelectedClip:
       store.selectedClipId !== null && canEditProjectClip(project, store.selectedClipId),
     canSplitSelectedClip:
-      store.selectedClipId !== null &&
-      canSplitProjectClipAtTime(project, store.selectedClipId, store.currentTime),
+      splitTarget !== null &&
+      resolveSplitAnchors(project, selection, store.selectedTrackId, splitTarget, store.currentTime)
+        .length > 0,
     currentTime: store.currentTime,
     isPlaying: store.isPlaying,
     isPreparingPlayback: runtime.isPreparingPlayback,

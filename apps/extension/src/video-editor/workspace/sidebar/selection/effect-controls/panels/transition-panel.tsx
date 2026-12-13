@@ -8,7 +8,7 @@ import {
 import { GlTransitionPresetActions } from '../../../../../../composition/gl-transition-presets/actions';
 import type { VideoProjectClip } from '../../../../../../features/video/project/types';
 
-import { translate } from '../../../../../../platform/i18n';
+import { formatNumber, translate, useAppLocale } from '../../../../../../platform/i18n';
 import { SelectField } from '../../../../../../ui/compact-inspector-controls';
 import { GlTransitionFields } from '../../../../../../ui/gl-transition-fields';
 import type { WorkspaceSidebarSelectionPanelProps } from '../../../contracts/selection-panel';
@@ -29,11 +29,20 @@ type TransitionPanelProps = Pick<
 >;
 
 export function InspectTransitionPanel(props: TransitionPanelProps) {
+  const locale = useAppLocale();
   const glCatalog = useGlTransitionCatalog();
   const transition = props.selectedTransition;
   if (!transition) return <SelectionEmptyState />;
   const leading = props.project.clips.find((clip) => clip.id === transition.leadingClipId);
   const trailing = props.project.clips.find((clip) => clip.id === transition.trailingClipId);
+  const limit = Math.max(
+    1 / props.project.fps,
+    Math.min(
+      5,
+      (leading?.duration ?? 1) - 1 / props.project.fps,
+      (trailing?.duration ?? 1) - 1 / props.project.fps
+    )
+  );
   const disabled =
     !leading ||
     !trailing ||
@@ -57,20 +66,19 @@ export function InspectTransitionPanel(props: TransitionPanelProps) {
                   label={translate('videoEditor.sidebar.actionTimePrefix')}
                   value={transition.duration}
                   min={1 / props.project.fps}
-                  max={Math.max(
-                    1 / props.project.fps,
-                    Math.min(
-                      5,
-                      (leading?.duration ?? 1) - 1 / props.project.fps,
-                      (trailing?.duration ?? 1) - 1 / props.project.fps
-                    )
-                  )}
+                  max={limit}
                   step={1 / props.project.fps}
                   onChange={(value) => {
                     if (!disabled) props.onUpdateTransitionDuration(transition.id, value);
                   }}
                   formatValue={(value) => `${value.toFixed(2)} s`}
                 />
+                <p className="text-xs text-[var(--sniptale-color-text-secondary)]">
+                  {translate('videoEditor.sidebar.transitionDurationLimit').replace(
+                    '{limit}',
+                    formatNumber(limit, { maximumFractionDigits: 3 }, locale)
+                  )}
+                </p>
                 {transition.kind === 'gl' ? (
                   <>
                     {glCatalog.loading && (

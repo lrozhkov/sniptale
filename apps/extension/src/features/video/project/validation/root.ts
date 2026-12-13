@@ -16,6 +16,7 @@ import {
 import { getVideoClipInteractionRate, getVideoClipInteractionTime } from '../timeline/rate';
 import {
   parseVideoProjectTransition,
+  hasValidInactiveTransitions,
   hasValidVideoProjectTransitionReferences,
 } from '../transition/contract';
 import { requiresExtendedBorderSchema } from '../scene/focus-appearance';
@@ -555,6 +556,10 @@ function isHydratableProjectShape(value: unknown, effectMode: 'native' | 'metada
     (value['sceneBackground'] === undefined ||
       parseSceneBackgroundSettings(value['sceneBackground']) !== null) &&
     (value['transitions'] === undefined || isBoundedArray(value['transitions'], isTransition)) &&
+    (value['inactiveTransitions'] === undefined ||
+      (value['version'] === DISABLED_TIMELINE_EDITS_PROJECT_VERSION &&
+        isBoundedArray(value['inactiveTransitions'], isTransition) &&
+        hasValidInactiveTransitions(value as unknown as VideoProject))) &&
     !Object.hasOwn(value, 'templateInstances') &&
     (effectMode === 'native'
       ? isEffectProjectBranches(value['effectSnapshots'], value['effectInstances'])

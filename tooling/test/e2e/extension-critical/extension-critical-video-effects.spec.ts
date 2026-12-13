@@ -1,3 +1,10 @@
+import { createEmptyVideoProject } from '../../../../apps/extension/src/features/video/project/factories/creation';
+import { fileURLToPath } from 'node:url';
+import { openNumericControl } from '../support/inspector-numeric';
+import {
+  encodedNativeVideoSamples,
+  readEncodedAudioWindows,
+} from '../support/native-video-export-proof';
 import { parseAnimationTemplateSource } from '@sniptale/runtime-contracts/animation-template';
 import { readNativeVideoProject } from '../support/native-video-project';
 import { PRIMARY_BROWSER_VIEWPORTS } from '../support/browser-viewport';
@@ -467,6 +474,50 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await reopened.reload();
       await expect(reopened.locator('[data-ui="timeline.track-transition-zone"]')).toHaveCount(1);
       await expect.poll(() => read(reopened)).toMatchObject(applied);
+      const originalId = (await read(reopened)).joins[0]!.id;
+      for (const edge of ['start', 'end']) {
+        const handle = reopened.locator(`[data-transition-trim="${edge}"]`);
+        await handle.scrollIntoViewIfNeeded();
+        const box = (await handle.boundingBox())!;
+        const x = box.x + box.width / 2;
+        const y = box.y + box.height / 2;
+        await reopened.keyboard.down('Alt');
+        await reopened.mouse.move(x, y);
+        await reopened.mouse.down();
+        await reopened.mouse.move(x + (edge === 'start' ? 22 : -22), y, { steps: 5 });
+        await reopened.mouse.up();
+        await reopened.keyboard.up('Alt');
+        await expect.poll(async () => (await read(reopened)).joins[0]?.duration).toBeLessThan(0.5);
+        await expect.poll(async () => (await read(reopened)).joins[0]?.id).toBe(originalId);
+        await reopened.keyboard.press('Control+z');
+        await expect.poll(() => read(reopened)).toMatchObject(applied);
+      }
+      const moveTrailing = async (delta: number) => {
+        const body = reopened.locator(`[data-project-timeline-clip="${second.id}"]`);
+        await body.scrollIntoViewIfNeeded();
+        const box = (await body.boundingBox())!;
+        const x = box.x + box.width / 2;
+        const y = box.y + box.height / 2;
+        await reopened.keyboard.down('Alt');
+        await reopened.mouse.move(x, y);
+        await reopened.mouse.down();
+        await reopened.mouse.move(x + (delta * box.width) / 2, y, { steps: 10 });
+        await reopened.mouse.up();
+        await reopened.keyboard.up('Alt');
+      };
+      await moveTrailing(0.65);
+      await expect
+        .poll(async () => (await readNativeVideoProject(reopened))?.inactiveTransitions)
+        .toMatchObject([{ id: originalId, selection: { name: 'CrossZoom' } }]);
+      await reopened.reload();
+      await reopened.locator(`[data-project-timeline-clip="${second.id}"]`).waitFor();
+      await expect(reopened.locator('[data-ui="timeline.track-transition-zone"]')).toHaveCount(0);
+      await moveTrailing(-0.65);
+      await expect
+        .poll(async () => (await read(reopened)).joins)
+        .toMatchObject([{ id: originalId, selection: { name: 'CrossZoom' } }]);
+      await expect(reopened.locator('[data-ui="timeline.track-transition-zone"]')).toHaveCount(1);
+      await reopened.screenshot({ path: info.outputPath('restored-pair.png'), fullPage: false });
     } finally {
       await reopened.close();
     }
@@ -481,6 +532,14 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     await page.setViewportSize(viewport.size);
     await openEffectVideoEditorHarness(page, hostOrigin);
     await importVideoInput(page);
+    const history = page.locator('[data-ui="video-editor.timeline.history-lane"]');
+    const historyToggle = page.locator('[data-ui="video-editor.timeline.toolbar.telemetry-lane"]');
+    await expect(history).toHaveCount(0);
+    await historyToggle.click();
+    await history.click();
+    await expect(page.locator('[data-ui="video-editor.timeline.toolbar.add-click"]')).toBeVisible();
+    await historyToggle.click();
+    await expect(history).toHaveCount(0);
     const clip = page.locator('[data-project-timeline-clip]').first();
     await clip.click();
     const add = page.locator('[data-ui="video-editor.timeline.toolbar.add-effect"]');
@@ -525,6 +584,49 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       page.locator('[data-ui="video-editor.inspector.content"] [data-section="zoom"]')
     ).toBeVisible();
     await page.screenshot({ path: info.outputPath('catalog-3d.png'), fullPage: false });
+    const toggle = clip.locator('[data-clip-effects]');
+    await toggle.click();
+    const row = page.locator('[data-fx-kind="motion"]');
+    await expect(row).toHaveCount(1);
+    await expect(page.locator('[data-fx-kind="filters"]')).toHaveCount(1);
+    const pin = clip.getByRole('button', {
+      name: translate('videoEditor.effectsLibrary.pinTimelineEffects', 'ru'),
+    });
+    await pin.click();
+    await expect(clip.locator('[aria-pressed="true"]')).toHaveCount(1);
+    await row.scrollIntoViewIfNeeded();
+    const box = (await row.boundingBox())!;
+    await page.mouse.dblclick(box.x + box.width * 0.45, box.y + box.height / 2);
+    const keys = async () => (await readNativeVideoProject(page))?.motionRegions?.[0]?.keys;
+    await expect.poll(async () => (await keys())?.length).toBe(3);
+    const key = (await keys())![1]!;
+    const diamond = row.locator(`[data-fx-key="${key.id}"]`);
+    await diamond.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath('fx-keys.png'), fullPage: false });
+    const from = (await diamond.boundingBox())!;
+    const moveKey = async () => {
+      await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(from.x + from.width / 2 + box.width * 0.15, from.y + from.height / 2, {
+        steps: 8,
+      });
+    };
+    await moveKey();
+    await expect.poll(async () => (await diamond.boundingBox())!.x).toBeGreaterThan(from.x + 1);
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    await expect
+      .poll(async () => Math.abs((await diamond.boundingBox())!.x - from.x))
+      .toBeLessThan(1);
+    expect((await keys())![1]).toEqual(key);
+    await moveKey();
+    await page.mouse.up();
+    await expect.poll(async () => (await keys())?.[1]?.at).toBeGreaterThan(key.at);
+    await page.keyboard.press('Control+z');
+    await expect.poll(async () => (await keys())?.[1]?.at).toBeCloseTo(key.at, 6);
+    await toggle.click();
+    await expect(row).toHaveCount(0);
+    expect(await keys()).toHaveLength(3);
   });
 }
 
@@ -680,6 +782,13 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     const fourth = { ...second, id: 'lower-b', timelineLaneId: 'line-2', name: 'Lower ending' };
     project.clips.push(third, fourth);
     await openEffectVideoEditorHarness(page, hostOrigin, project);
+    const upperBox = (await page
+      .locator(`[data-project-timeline-clip="${first.id}"]`)
+      .boundingBox())!;
+    const lowerBox = (await page
+      .locator(`[data-project-timeline-clip="${third.id}"]`)
+      .boundingBox())!;
+    expect(lowerBox.y).toBeGreaterThanOrEqual(upperBox.y + upperBox.height);
     const zones = page.locator('[data-ui="timeline.transition-cut-drop"]');
     await expect(zones).toHaveCount(2);
     const lower = viewport.size.width > 1280;
@@ -730,5 +839,172 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       ]);
     await expect(page.locator('[data-ui="shared.ui.gl-transition-fields"]')).toBeVisible();
     await page.screenshot({ path: info.outputPath('drop-gl.png'), fullPage: false });
+  });
+}
+
+for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
+  test(`Native three material montage through export ${viewport.name}`, async ({
+    page,
+    hostOrigin,
+  }, info) => {
+    await page.setViewportSize(viewport.size);
+    const project = createEmptyVideoProject('Монтаж', 320, 180);
+    project.tracks = project.tracks.map((track) => ({
+      ...track,
+      name: track.kind === 'AUDIO' ? 'Звук 1' : 'Видео 1',
+    }));
+    project.fps = 30;
+    await openEffectVideoEditorHarness(page, hostOrigin, project);
+    const read = () => readNativeVideoProject(page);
+    const fit = page.locator('[data-ui="video-editor.timeline.toolbar.fit-project"]');
+    const playhead = page.locator('[data-ui="video-editor.timeline.playhead-handle"]');
+    const add = page.locator('[data-ui="video-editor.timeline.toolbar.add-effect"]');
+    const viewer = page.locator('[data-ui="video-editor.source-viewer"]');
+    const clip = (id: string) => page.locator(`[data-project-timeline-clip="${id}"]`);
+    const place = async (file: string, count: number, overlay = false) => {
+      await page
+        .locator('input[type="file"][accept*="video"]')
+        .first()
+        .setInputFiles(fileURLToPath(new URL('../fixtures/' + file, import.meta.url)));
+      await page
+        .locator('[data-ui="video-editor.materials"]')
+        .getByRole('button', { name: file, exact: true })
+        .click();
+      await viewer
+        .getByTitle(
+          translate(
+            overlay ? 'videoEditor.app.materialsOverlay' : 'videoEditor.app.materialsAppend',
+            'ru'
+          ),
+          { exact: true }
+        )
+        .click();
+      await expect
+        .poll(async () => (await read())?.clips.filter((item) => item.type === 'VIDEO').length)
+        .toBe(count);
+      await fit.click();
+    };
+    await place('review-cut-vfr-audio.webm', 1);
+    await place('review-cut-vfr.webm', 2);
+    const body = (await read())!;
+    const [opening, ending] = body.clips
+      .filter((item) => item.type === 'VIDEO')
+      .sort((a, b) => a.startTime - b.startTime);
+    expect(opening!.trackId).toBe(ending!.trackId);
+    expect(body.clips.filter((item) => item.type === 'AUDIO')).toHaveLength(1);
+    await playhead.press('Home');
+    await place('cache-source.webm', 3, true);
+    const stacked = (await read())!;
+    const top = stacked.clips.find(
+      (item) => item.type === 'VIDEO' && item.trackId !== opening!.trackId
+    )!;
+    expect(top.startTime).toBeCloseTo(0, 5);
+    await clip(opening!.id).click();
+    await chooseGlTransition(page);
+    await expect
+      .poll(async () => (await read())?.transitions)
+      .toMatchObject([
+        {
+          leadingClipId: opening!.id,
+          trailingClipId: ending!.id,
+          selection: { name: 'CrossZoom' },
+        },
+      ]);
+    await fit.click();
+    await playhead.press('Home');
+    await clip(top.id).click();
+    await add.click();
+    await page.locator('[data-ui="video-editor.effects-library.add-3d"]').click();
+    await expect
+      .poll(async () => (await read())?.motionRegions)
+      .toMatchObject([{ effect: '3d', sourceBinding: { clipId: top.id } }]);
+    await clip(top.id).click({ button: 'right' });
+    await page
+      .getByRole('menuitem', {
+        name: translate('videoEditor.sidebar.inspectorGroupTiming', 'ru'),
+        exact: true,
+      })
+      .click();
+    const inspector = page.locator('[data-ui="video-editor.inspector.content"]');
+    const rate = await openNumericControl(
+      inspector,
+      translate('videoEditor.sidebar.playbackRateLabel', 'ru')
+    );
+    await rate.fill('2');
+    await rate.press('Enter');
+    const duration = async () => (await read())?.clips.find((item) => item.id === top.id)?.duration;
+    await expect.poll(duration).toBeCloseTo(top.duration / 2, 4);
+    await clip(top.id).click();
+    await page.keyboard.press('Control+z');
+    await expect.poll(duration).toBeCloseTo(top.duration, 4);
+    await page.keyboard.press('Control+Shift+z');
+    await expect.poll(duration).toBeCloseTo(top.duration / 2, 4);
+    await fit.click();
+    const ruler = page.locator('[data-ui="video-editor.timeline.ruler"]');
+    const endBox = (await clip(ending!.id).boundingBox())!;
+    const origin = (await ruler.boundingBox())!;
+    await ruler.click({ position: { x: endBox.x - origin.x + endBox.width * 0.68, y: 10 } });
+    await add.click();
+    await page.locator('[data-ui="video-editor.effects-library.add-text"]').click();
+    await expect
+      .poll(async () => (await read())?.clips.some((item) => item.type === 'TEXT'))
+      .toBe(true);
+    await fit.click();
+    const saved = (await read())!;
+    expect(saved.assets).toHaveLength(3);
+    expect(saved.motionRegions?.[0]?.duration).toBeLessThanOrEqual(top.duration / 2 + 1e-6);
+    await page.screenshot({ path: info.outputPath('montage.png'), fullPage: false });
+    const worker = await page.context().newPage();
+    try {
+      await worker.setViewportSize(viewport.size);
+      await applyHarnessBootstrap(worker, { preserveMediaLibrary: true });
+      await worker.goto(page.url());
+      await worker.locator(`[data-project-timeline-clip="${top.id}"]`).waitFor();
+      await worker.locator('[data-ui="video-editor.timeline.toolbar.fit-project"]').click();
+      await expect(worker.locator('[data-ui="timeline.track-transition-zone"]')).toHaveCount(1);
+      const reopened = (await readNativeVideoProject(worker))!;
+      expect(reopened.clips).toEqual(saved.clips);
+      expect(reopened.motionRegions).toEqual(saved.motionRegions);
+      expect(reopened.transitions).toEqual(saved.transitions);
+      const blue = reopened.clips.find((item) => item.id === ending!.id)!.startTime + 1.93;
+      const frame = worker.locator('[data-preview-stage-canvas]');
+      const sample = async () =>
+        frame.evaluate((node: HTMLCanvasElement) => {
+          const ctx = document.createElement('canvas').getContext('2d')!;
+          ctx.drawImage(node, 0, 0, 16, 9);
+          const pixel = ctx.getImageData(8, 4, 1, 1).data;
+          return pixel[2]! - pixel[0]!;
+        });
+      const incoming = worker.locator(`[data-project-timeline-clip="${ending!.id}"]`);
+      const box = (await incoming.boundingBox())!;
+      const scale = box.width / ending!.duration;
+      const line = worker.locator('[data-ui="video-editor.timeline.ruler"]');
+      await line.click({
+        position: { x: box.x - (await line.boundingBox())!.x + scale * 1.93, y: 9 },
+      });
+      await expect.poll(sample).toBeGreaterThan(170);
+      await worker.screenshot({ path: info.outputPath('montage-reopen.png'), fullPage: false });
+      const output = await encodedNativeVideoSamples(
+        worker,
+        hostOrigin,
+        reopened,
+        'WEBM',
+        [3.1, blue, blue + 0.65].map((time, i) => ({
+          time,
+          x: reopened.width / 2,
+          y: reopened.height / 2,
+          expected: i === 1 ? [0, 0, 255] : [255, 0, 0],
+        }))
+      );
+      expect(output.duration).toBeCloseTo(reopened.duration, 1);
+      for (const point of output.samples)
+        expect(point.error, JSON.stringify(point)).toBeLessThan(14);
+      const levels = await readEncodedAudioWindows(worker, [0.65, 4.35, blue], 0.04);
+      expect(levels[0]).toBeGreaterThan(0.01);
+      expect(levels[1]).toBeGreaterThan(0.01);
+      expect(levels[2]).toBeLessThan(0.001);
+    } finally {
+      await worker.close();
+    }
   });
 }

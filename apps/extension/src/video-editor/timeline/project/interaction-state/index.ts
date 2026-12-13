@@ -27,11 +27,14 @@ type TrackHeightState = Record<string, VideoEditorTrackHeightMultiplier>;
 function useProjectTimelineInteractions(
   props: ProjectTimelineProps,
   trackHeightByTrackId: TrackHeightState,
+  viewport: { element: React.RefObject<HTMLDivElement | null>; navigateTo(time: number): void },
   readTimelineStartTime: () => number
 ) {
   const pointerSessionCleanupRef = useRef<(() => void) | null>(null);
   const { beginClipInteraction, dragGhost, snapGuideTime, trackLayoutModel, tracks } =
     useProjectTimelineDrag({
+      viewport,
+      playbackRange: props.playbackRange,
       collapsedFxByTrackId: props.collapsedFxByTrackId,
       currentTime: props.currentTime,
       historyTransaction: props.historyTransaction,
@@ -218,6 +221,7 @@ export function useProjectTimelineState(
   const interactions = useProjectTimelineInteractions(
     props,
     trackHeightByTrackId,
+    { element: scroll.timelineRef, navigateTo: viewState.navigateTo },
     viewState.readTimelineStartTime
   );
   const playbackNavigation = useProjectTimelinePlaybackNavigation(

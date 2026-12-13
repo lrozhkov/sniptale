@@ -33,7 +33,7 @@ type TimelineWorkspace = Pick<
 type SelectedClipActions = {
   deleteSelectedClip: () => void;
   duplicateSelectedClip: () => void;
-  splitSelectedClip: () => void;
+  splitSelectedClip: (scope?: 'all') => void;
 };
 type NonEffectTimelineSelection = Exclude<
   ClipSelectionPort['selection'],

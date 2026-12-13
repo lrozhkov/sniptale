@@ -61,6 +61,7 @@ function selectTimelineEditingPort(state: VideoEditorState): TimelineEditingPort
     placeBookendMaterial: state.placeBookendMaterial,
     updateBookendPresets: state.updateBookendPresets,
     updateCompositionJoins: state.updateCompositionJoins,
+    insertFreeze: state.insertFreeze,
     restoreFreeze: state.restoreFreeze,
     insertMaterial: state.insertMaterial,
     overlayMaterial: state.overlayMaterial,

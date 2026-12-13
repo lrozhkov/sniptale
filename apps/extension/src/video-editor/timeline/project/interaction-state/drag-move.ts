@@ -156,6 +156,7 @@ export function applyTimelineDragMove({
   if (interaction.mode === 'trim-start') {
     setDragGhost(null);
     const result = resolveClipEdgeSnap({
+      editTargets: interaction.editTargets,
       clipId: interaction.clip.id,
       currentTime,
       magnetEnabled: magnetEnabled && !moveEvent.altKey,
@@ -180,6 +181,7 @@ export function applyTimelineDragMove({
 
   setDragGhost(null);
   const result = resolveClipEdgeSnap({
+    editTargets: interaction.editTargets,
     clipId: interaction.clip.id,
     currentTime,
     magnetEnabled: magnetEnabled && !moveEvent.altKey,
@@ -240,6 +242,7 @@ function applyTimelineClipMove({
   });
   const rawStartTime = Math.max(0, interaction.originalStart + deltaSeconds);
   const snapResult = resolveMovingClipSnap({
+    editTargets: interaction.editTargets,
     clip,
     currentTime,
     magnetEnabled,
@@ -324,6 +327,7 @@ function resolveAppliedSnapGuide(targetTime: number | null, appliedEdgeTime: num
 }
 
 function resolveClipEdgeSnap(params: {
+  editTargets: number[] | undefined;
   clipId: string;
   currentTime: number;
   magnetEnabled: boolean;
@@ -333,13 +337,14 @@ function resolveClipEdgeSnap(params: {
 }) {
   if (!params.magnetEnabled) return { targetTime: null, time: params.time };
   return resolveTimelineSnap(params.time, params.project, params.pixelsPerSecond, {
-    additionalTimes: [params.currentTime],
+    additionalTimes: [params.currentTime, ...(params.editTargets ?? [])],
     excludedClipId: params.clipId,
     includeMotionRegions: false,
   });
 }
 
 function resolveMovingClipSnap(params: {
+  editTargets: number[] | undefined;
   clip: VideoProjectClip;
   currentTime: number;
   magnetEnabled: boolean;
@@ -349,7 +354,7 @@ function resolveMovingClipSnap(params: {
 }) {
   if (!params.magnetEnabled) return { targetTime: null, time: params.rawStartTime };
   const options = {
-    additionalTimes: [params.currentTime],
+    additionalTimes: [params.currentTime, ...(params.editTargets ?? [])],
     excludedClipId: params.clip.id,
     includeMotionRegions: false,
   };

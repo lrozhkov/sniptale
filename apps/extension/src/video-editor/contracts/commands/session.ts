@@ -30,7 +30,10 @@ export interface VideoEditorSessionActions {
   selectSourceVoiceover: (documentId: string) => void;
   selectComment: (documentId: string, commentId: string, projectTime?: number) => void;
   selectTrack: (trackId: string | null) => void;
-  selectClip: (clipId: string | null, intent?: 'replace' | 'toggle' | 'range') => void;
+  selectClip: (
+    clipId: string | null,
+    intent?: 'replace' | 'toggle' | 'range' | { kind: 'marquee'; clipIds: readonly string[] }
+  ) => void;
   selectTransition: (transitionId: string) => void;
   selectCursorSegment: (sampleId: string) => void;
   selectObjectTrack: (objectTrackId: string) => void;

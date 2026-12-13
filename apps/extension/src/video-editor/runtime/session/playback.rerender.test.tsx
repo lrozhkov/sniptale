@@ -1,3 +1,4 @@
+import type { VideoEditorSplitTarget } from '../../contracts/selection';
 // @vitest-environment jsdom
 
 import { act } from 'react';
@@ -16,7 +17,7 @@ interface PlaybackHarnessProps {
   project: ReturnType<typeof createEmptyVideoProject> | null;
   setCurrentTime: (time: number) => void;
   setPlaying: (playing: boolean) => void;
-  splitClipAt: (clipId: string, time: number) => void;
+  splitClipAt: (target: VideoEditorSplitTarget, time: number) => void;
   useVideoEditorPlayback: (typeof import('./playback'))['useVideoEditorPlayback'];
 }
 
@@ -177,7 +178,7 @@ it('keeps the playback loop stable across current-time rerenders and uses latest
   const project = createRerenderProject();
   const setCurrentTime = vi.fn<(time: number) => void>();
   const setPlaying = vi.fn<(playing: boolean) => void>();
-  const splitClipAt = vi.fn<(clipId: string, time: number) => void>();
+  const splitClipAt = vi.fn<(target: VideoEditorSplitTarget, time: number) => void>();
 
   renderPlaybackRerenders({
     project,
