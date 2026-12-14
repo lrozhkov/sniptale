@@ -259,7 +259,12 @@ type CurveSelection = {
   id: string;
   selectedId?: string | undefined;
   name: string;
-  points: readonly { id: string; at: number; target: number }[];
+  points: readonly {
+    id: string;
+    at: number;
+    target: number;
+    project?: (result: number) => { at: number; commit(): void } | null;
+  }[];
   seek(time: number): void;
 };
 function createCurveSelection() {
@@ -903,14 +908,18 @@ export function useReviewAnnotationEffects(
         };
       });
     },
-    changeShape: (id: string, edit: (clip: ReviewShapeClip) => ReviewShapeClip) => {
+    changeShape: (
+      id: string,
+      edit: (clip: ReviewShapeClip) => ReviewShapeClip,
+      onStaged?: () => void
+    ) => {
       if (draft.current) return;
       void stageField((lane) => {
         const clip = lane?.shapeClips?.find((c) => c.id === id);
         if (!clip || !lane) return lane;
         const next = edit(clip);
         return next === clip ? lane : replaceClip(lane, next);
-      });
+      }, onStaged);
     },
     changeText: (
       id: string,

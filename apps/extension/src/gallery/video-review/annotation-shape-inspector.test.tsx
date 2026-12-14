@@ -20,7 +20,7 @@ it('edits the selected curve, distinguishes a sampled point and removes keys ind
     clip = change(clip);
   };
   const hide = vi.fn();
-  const show = vi.fn(() => hide);
+  const show = vi.fn((_curve: Parameters<Editor['curveSelection']['show']>[0]) => hide);
   const splitShape = vi.fn();
   const editor = {
     splitShape,
@@ -79,6 +79,18 @@ it('edits the selected curve, distinguishes a sampled point and removes keys ind
     act(() => hold!.click());
     expect(clip.keys?.opacity?.[1]?.transition).toBe('hold');
     render(1.15);
+    const points = show.mock.calls.at(-1)![0].points;
+    expect(points[0]!.project).toBeUndefined();
+    expect(points.at(-1)!.project).toBeUndefined();
+    const before = clip.keys!.opacity![1]!;
+    const project = points[1]!.project!;
+    expect(project(1.3)).toBeNull();
+    expect(project(0.9)).toBeNull();
+    project(1.2)!.commit();
+    expect(clip.keys?.opacity?.[1]).toEqual({ ...before, at: 1.2 - 1 });
+    project(1.1)!.commit();
+    expect(clip.keys?.opacity?.[1]?.at).toBeCloseTo(0.2);
+    render(1.2);
     click(translate('gallery.videoReview.focusDeleteKey') + opacity);
     expect(clip.keys!.opacity).toHaveLength(4);
     render(1.15);

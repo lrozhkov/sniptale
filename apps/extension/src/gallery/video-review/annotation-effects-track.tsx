@@ -909,35 +909,15 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
           );
         })}
         {curve && curveRow !== undefined && !preview && (
-          <div
-            role="group"
-            aria-label={curve.name}
-            data-shape-key-row=""
-            className="absolute inset-x-0 overflow-hidden"
-            style={{ top: (curveRow + 1) * height, height }}
-          >
-            <ReviewKeyframeMarkers
-              pillSelected
-              dataAttr="property-key"
-              disabled={props.busy}
-              markers={curve.points.map((point) => {
-                const target = display?.resultToDisplay(point.target) ?? point.target;
-                const label = curve.name + ' · ' + point.at.toFixed(1);
-                return {
-                  id: point.id,
-                  label,
-                  title: label,
-                  positionPercent: (target / props.duration) * 100,
-                  selected: curve.selectedId === point.id,
-                  draggable: false,
-                };
-              })}
-              onSelect={(id) => {
-                const point = curve.points.find((p) => p.id === id);
-                if (point) curve.seek(point.target);
-              }}
-            />
-          </div>
+          <PropertyKeyRow
+            curve={curve}
+            top={(curveRow + 1) * height}
+            height={height}
+            busy={props.busy || !!props.drawing}
+            duration={props.duration}
+            projection={props.projection}
+            beforeAction={props.beforeAction}
+          />
         )}
         <ReviewTrackCuts projection={props.projection} />
         {guide !== null ? (
@@ -952,3 +932,137 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
     </ReviewTrackRow>
   );
 });
+
+type PropertyCurve = NonNullable<AnnotationTrackVisual['curve']>;
+type KeyDrag = {
+  node: HTMLButtonElement;
+  pointerId: number;
+  x: number;
+  width: number;
+  admission?: ReturnType<typeof deferReviewGesture>;
+  point: PropertyCurve['points'][number];
+  ended: boolean;
+};
+
+function PropertyKeyRow(
+  props: Pick<AnnotationTrackVisual, 'busy' | 'duration' | 'projection'> & {
+    curve: PropertyCurve;
+    top: number;
+    height: number;
+    beforeAction: AnnotationTrackCommands['beforeAction'];
+  }
+) {
+  const { curve } = props;
+  const display = props.projection?.display;
+  const drag = useRef<KeyDrag | null>(null);
+  const suppress = useRef<string | null>(null);
+  const [preview, setPreview] = useState<{ id: string; target: number; at: number } | null>(null);
+  useReviewDragEscape(drag, () => setPreview(null));
+  function cancel() {
+    const d = drag.current;
+    drag.current = null;
+    d?.admission?.cancel();
+    if (d?.node.hasPointerCapture(d.pointerId)) d.node.releasePointerCapture(d.pointerId);
+    setPreview(null);
+  }
+  useLayoutEffect(() => {
+    window.addEventListener('blur', cancel);
+    return () => {
+      window.removeEventListener('blur', cancel);
+      cancel();
+    };
+  }, [curve.points, display, props.duration, props.busy]);
+  function lost(event: React.PointerEvent) {
+    const d = drag.current;
+    if (d && !d.ended && event.pointerId === d.pointerId) cancel();
+  }
+  function project(d: KeyDrag, x: number) {
+    const start = display?.resultToDisplay(d.point.target) ?? d.point.target;
+    const pos = start + ((x - d.x) / d.width) * props.duration;
+    if (pos < 0 || pos > props.duration) return null;
+    const target = display?.displayToResult(pos) ?? pos;
+    const update = d.point.project?.(target);
+    return update ? { ...update, target } : null;
+  }
+  return (
+    <div
+      role="group"
+      aria-label={curve.name}
+      data-shape-key-row=""
+      className="absolute inset-x-0 overflow-hidden"
+      style={{ top: props.top, height: props.height }}
+      onPointerDown={(event) => {
+        event.stopPropagation();
+        if (drag.current?.ended) cancel();
+        if (props.busy || event.button !== 0 || drag.current) return;
+        suppress.current = null;
+        const node = (event.target as Element).closest<HTMLButtonElement>('[data-property-key]');
+        const point = curve.points.find((p) => p.id === node?.dataset['propertyKey']);
+        const width = event.currentTarget.getBoundingClientRect().width;
+        if (!node || !point?.project || !(width > 0)) return;
+        node.setPointerCapture(event.pointerId);
+        drag.current = {
+          node,
+          pointerId: event.pointerId,
+          x: event.clientX,
+          width,
+          point,
+          ended: false,
+        };
+      }}
+      onPointerMove={(event) => {
+        const d = drag.current;
+        if (!d || d.ended || event.pointerId !== d.pointerId) return;
+        event.stopPropagation();
+        if (!d.admission && Math.abs(event.clientX - d.x) < 3) return;
+        d.admission ??= deferReviewGesture(props.beforeAction, () => {});
+        suppress.current = d.point.id;
+        const next = project(d, event.clientX);
+        setPreview(next ? { id: d.point.id, target: next.target, at: next.at } : null);
+      }}
+      onPointerUp={(event) => {
+        const d = drag.current;
+        if (!d || d.ended || event.pointerId !== d.pointerId) return;
+        event.stopPropagation();
+        d.ended = true;
+        setPreview(null);
+        const next = d.admission ? project(d, event.clientX) : null;
+        if (!next || !d.admission) {
+          cancel();
+          return;
+        }
+        d.admission.commit(() => {
+          if (drag.current !== d) return;
+          drag.current = null;
+          next.commit();
+        });
+      }}
+      onPointerCancel={lost}
+      onLostPointerCapture={lost}
+    >
+      <ReviewKeyframeMarkers
+        pillSelected
+        dataAttr="property-key"
+        disabled={props.busy}
+        suppressClickIdRef={suppress}
+        markers={curve.points.map((item) => {
+          const point = preview?.id === item.id ? preview : item;
+          const target = display?.resultToDisplay(point.target) ?? point.target;
+          const label = curve.name + ' · ' + point.at.toFixed(1);
+          return {
+            id: point.id,
+            label,
+            title: label,
+            positionPercent: (target / props.duration) * 100,
+            selected: curve.selectedId === point.id,
+            draggable: !!item.project,
+          };
+        })}
+        onSelect={(id) => {
+          const point = curve.points.find((p) => p.id === id);
+          if (point) props.beforeAction(() => curve.seek(point.target));
+        }}
+      />
+    </div>
+  );
+}

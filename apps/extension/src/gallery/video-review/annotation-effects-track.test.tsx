@@ -890,3 +890,76 @@ it('shows only the active rectangle curve and seeks the mapped time from its mar
   render({ ...props, selectedId: null });
   expect(host.querySelector('[data-shape-key-row]')).toBeNull();
 });
+
+it('moves one property key on release and discards cancelled or superseded gestures', async () => {
+  const { createReviewRectangle } =
+    await import('../../features/video/review/annotation-effects/shape');
+  const commit = vi.fn(),
+    seek = vi.fn();
+  const point = {
+    id: 'point',
+    at: 1,
+    target: 3,
+    project: (target: number) =>
+      target < 4 ? { at: target - 2, commit: () => commit(target) } : null,
+  };
+  const curve = { id: 'first', name: 'Y', points: [point], seek };
+  const props = {
+    instances: [],
+    shapeClips: [{ ...createReviewRectangle(2, 5, 0), id: 'first' }],
+    curveSelection: { read: () => curve, subscribe: () => () => {}, show: () => () => {} },
+  };
+  render(props);
+  const marker = host.querySelector<HTMLButtonElement>('[data-property-key]')!;
+  const row = marker.closest<HTMLElement>('[data-shape-key-row]')!;
+  vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 20));
+  Object.assign(marker, {
+    setPointerCapture: vi.fn(),
+    hasPointerCapture: () => true,
+    releasePointerCapture: vi.fn(),
+  });
+  const move = (end: number) => {
+    pointer(marker, 'pointerdown', 300);
+    pointer(marker, 'pointermove', end);
+  };
+  move(350);
+  expect(marker.getAttribute('aria-label')).toBe('Y · 1.5');
+  expect(commit).not.toHaveBeenCalled();
+  act(() => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  });
+  pointer(marker, 'pointerup', 350);
+  expect(marker.getAttribute('aria-label')).toBe('Y · 1.0');
+  move(350);
+  pointer(marker, 'pointercancel', 350);
+  move(350);
+  act(() => {
+    window.dispatchEvent(new Event('blur'));
+  });
+  expect(marker.getAttribute('aria-label')).toBe('Y · 1.0');
+  pointer(marker, 'pointerup', 350);
+  move(400);
+  pointer(marker, 'pointerup', 400);
+  expect(commit).not.toHaveBeenCalled();
+  move(350);
+  pointer(marker, 'pointerup', 350);
+  marker.click();
+  expect(seek).not.toHaveBeenCalled();
+  expect(commit).toHaveBeenCalledExactlyOnceWith(3.5);
+  let allow = () => {};
+  render({
+    ...props,
+    beforeAction: (action) => {
+      allow = action;
+    },
+  });
+  move(350);
+  pointer(marker, 'pointerup', 350);
+  const stale = allow;
+  move(360);
+  pointer(marker, 'pointerup', 360);
+  act(() => stale());
+  render({ ...props, busy: true });
+  act(() => allow());
+  expect(commit).toHaveBeenCalledTimes(1);
+});

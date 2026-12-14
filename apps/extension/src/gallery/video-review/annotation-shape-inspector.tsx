@@ -6,7 +6,7 @@ import {
 } from '../../features/video/project/motion/property-keys';
 import { trackRegion } from '../../workflows/video-review/track-region';
 import type { LoadedReview } from './use-session';
-import { useEffect, useMemo, useState, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useState, useRef } from 'react';
 import {
   Square,
   Diamond,
@@ -319,10 +319,37 @@ export function ReviewShapeInspector({
   const [expanded, setExpanded] = useState(true);
   const channel = clip.keys?.[active];
   const curveLabel = labels[active];
+  const curveActions = useRef({ editor, seek });
+  useLayoutEffect(() => {
+    curveActions.current = { editor, seek };
+  });
   const points = useMemo(() => {
     const { slices } = projectReviewAnnotationTextClip(clip, segments);
     return (
-      channel?.flatMap((key) => {
+      channel?.flatMap((key, index) => {
+        function project(result: number) {
+          const time = resolveReviewAnnotationTextTime(clip, result, segments);
+          if (!time) return null;
+          const at = time.elapsed;
+          // Leave enough space to distinguish keys on the paused microsecond clock.
+          const left = channel?.[index - 1]?.at ?? 0;
+          const right = channel?.[index + 1]?.at ?? duration;
+          if (at - left < 1e-6 || right - at < 1e-6 || Math.abs(at - key.at) < 1e-6) return null;
+          return {
+            at,
+            commit() {
+              const { editor, seek } = curveActions.current;
+              editor.changeShape(
+                clip.id,
+                (current) =>
+                  JSON.stringify(current) === JSON.stringify(clip)
+                    ? changeRectangleKey(current, active, key.id, { ...key, at })
+                    : current,
+                () => seek(result)
+              );
+            },
+          };
+        }
         for (const slice of slices) {
           const rate = 'rate' in slice && typeof slice.rate === 'number' ? slice.rate : 1;
           const target = slice.start + (key.at - slice.offset) / rate;
@@ -331,6 +358,7 @@ export function ReviewShapeInspector({
               {
                 id: key.id,
                 at: key.at,
+                ...(key.at > 0 && key.at < duration ? { project } : {}),
                 target: Math.min(target, slice.end - 1e-8 / Math.max(1, rate)),
               },
             ];
@@ -338,7 +366,7 @@ export function ReviewShapeInspector({
         return [];
       }) ?? []
     );
-  }, [clip, channel, segments]);
+  }, [clip, channel, segments, active, duration]);
   const show = expanded && !locked(active) && points.length > 0;
   useEffect(() => {
     if (show)
