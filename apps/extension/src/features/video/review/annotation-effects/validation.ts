@@ -1,3 +1,4 @@
+import { parseShapeParent } from '../../project/motion/shape-parent';
 import { MAX_RECTANGLE_KEYS, rectangleKeyCount } from '../../project/motion/rectangle';
 import { parseReviewShape } from './shape';
 import { isCanonicalReviewVisualAnchor, parseReviewVisualAnchor } from '../visual-anchor';
@@ -241,6 +242,14 @@ export function parseTextClip(raw: unknown): ReviewAnnotationTextClip | null {
     !/^#[a-f0-9]{6}$/iu.test(raw['color'])
   )
     return null;
+  const parent = raw['parent'] === undefined ? undefined : parseShapeParent(raw['parent']);
+  const clipped = raw['clipToBox'];
+  if (
+    parent === null ||
+    (clipped !== undefined && (clipped !== true || parent)) ||
+    ((parent || clipped) && raw['attachment'] === 'content')
+  )
+    return null;
   const attachment = raw['attachment'];
   if (attachment !== undefined && attachment !== 'content' && attachment !== 'viewport')
     return null;
@@ -262,6 +271,7 @@ export function parseTextClip(raw: unknown): ReviewAnnotationTextClip | null {
     end: raw['end'],
     ...(visualAnchor ? { visualAnchor } : {}),
     ...(attachment ? { attachment } : {}),
+    ...(parent ? { parent } : clipped ? { clipToBox: true as const } : {}),
     transform,
     color: raw['color'],
     fontSize: raw['fontSize'],
@@ -726,6 +736,10 @@ export function parseReviewAnnotationEffects(
     ids.add(shape.id);
     orders.add(shape.order);
     shapeClips.push(shape);
+  }
+  if (textClips.some((c) => c.parent)) {
+    const parents = new Set(shapeClips.map((shape) => shape.id));
+    if (textClips.some((c) => c.parent && !parents.has(c.parent.id))) return null;
   }
   if (
     segments

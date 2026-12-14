@@ -248,7 +248,9 @@ function hasBaseClipFields(value: Record<string, unknown>): boolean {
     (value['title'] === undefined ||
       (value['type'] === 'TEXT' &&
         isEffectAttachment(value['attachment']) &&
-        validAnimatedTitle(value['title'], value['text']))) &&
+        validAnimatedTitle(value['title'], value['text']) &&
+        ((!value['title'].parent && !value['title'].clipToBox) ||
+          (isRecord(value['attachment']) && value['attachment']['kind'] === 'viewport')))) &&
     (value['attachment'] === undefined ||
       ((value['type'] === VideoProjectClipType.EFFECT ||
         (value['type'] === 'TEXT' && value['title'] !== undefined)) &&
@@ -521,7 +523,7 @@ export function isVideoProjectClipCollection(
   let remainingStyles = MAX_VIDEO_PROJECT_ITEMS;
   let remainingFreezes = MAX_VIDEO_PROJECT_ITEMS;
   const titles: VideoProjectClip[] = [];
-  const valid = isBoundedArray(value, (clip) => {
+  const valid = isBoundedArray<VideoProjectClip>(value, (clip) => {
     if (!admitVideoProjectClip(clip, budget)) return false;
     if (clip.type === 'SHAPE' && clip.rectangle) {
       remainingKeys -= rectangleKeyCount(clip.rectangle);
@@ -552,7 +554,16 @@ export function isVideoProjectClipCollection(
     }
     return remainingFreezes >= 0 && remainingStyles >= 0;
   });
-  return valid && validAnimatedTitleWork(titles);
+  if (!valid || !validAnimatedTitleWork(titles)) return false;
+  if (titles.some((c) => c.type === 'TEXT' && c.title?.parent)) {
+    const parents = new Set(
+      value.filter((c) => c.type === 'SHAPE' && c.rectangle).map((c) => c.id)
+    );
+    return titles.every(
+      (c) => c.type !== 'TEXT' || !c.title?.parent || parents.has(c.title.parent.id)
+    );
+  }
+  return true;
 }
 
 function validDisabledFreezes(value: unknown): boolean {

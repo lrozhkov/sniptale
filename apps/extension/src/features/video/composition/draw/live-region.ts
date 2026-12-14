@@ -13,6 +13,7 @@ import type { VideoCompositionFrameSource } from './media-source';
 type Rect = MediaSourceCrop;
 type Size = Pick<Rect, 'width' | 'height'>;
 interface RegionSource extends Size {
+  isolateSample?: boolean | undefined;
   crop?: MediaSourceCrop | undefined;
 }
 export interface CanvasRegionSource extends RegionSource {
@@ -124,13 +125,13 @@ export function drawLiveRegion(
           paint: (target, s) => source.sample.draw(target, 0, 0, s.width, s.height),
         },
         (canvas) =>
-          source.crop
+          source.crop || source.isolateSample
             ? paintCrop(context, source, area, box, (ctx, ...rect) =>
                 ctx.drawImage(canvas, ...rect)
               )
             : context.drawImage(canvas, full.x, full.y, full.width, full.height)
       );
-    } else if (source.crop)
+    } else if (source.crop || source.isolateSample)
       paintCrop(context, source, area, box, source.sample.draw.bind(source.sample));
     else source.sample.draw(context, full.x, full.y, full.width, full.height);
   } finally {
@@ -176,7 +177,7 @@ export function liveRegionLayers(
   const { source: video, imageFilters, orientation } = source.picture;
   // A soft edge can sample outside the box by half a destination pixel. Isolate the
   // requested UV range first. The outer pass can then sample only that region.
-  if (source.crop) {
+  if (source.crop || source.isolateSample) {
     const output = {
       width: Math.ceil(Math.min(source.width * area.width, box.width)),
       height: Math.ceil(Math.min(source.height * area.height, box.height)),

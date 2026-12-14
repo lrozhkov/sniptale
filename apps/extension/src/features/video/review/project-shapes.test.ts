@@ -1,3 +1,5 @@
+import { shapeParent } from '../project/motion/shape-parent';
+import { reviewGraphicsAt } from '../composition/draw/annotation-graphics';
 import { expect, it } from 'vitest';
 import { resolveVideoCompositionFrame } from '../composition/timeline/frame';
 import { hydrateVideoProject } from '../project/hydration';
@@ -422,3 +424,91 @@ it('binds a lifted rectangle to the transferred instance without new audio or a 
   ).toBeNull();
   expect(project.clips.map((c) => c.type)).toEqual(before.project.clips.map((c) => c.type));
 });
+
+it('follows a later painted shape in Gallery and Native without moving an independent title', () => {
+  const { input, shape } = scene();
+  const lane = input.document.advancedContent.annotationEffects!;
+  const label = createReviewAnnotationTextClip('linked', 'Row', 0, 9, 0);
+  const title = createReviewAnnotationTextClip('fixed', 'Result', 0, 9, 2);
+  shape.order = 1;
+  label.parent = shapeParent(shape.id, reviewShapeAt(shape, 0)!);
+  lane.textClips = [label, title];
+  expect(
+    loadQuickEditAdvancedContentState({ ...input.document.advancedContent, schemaVersion: 58 })
+  ).toBeNull();
+  expect(parseReviewAnnotationEffects({ ...lane, shapeClips: [] })).toBeNull();
+  expect(
+    parseReviewAnnotationEffects({ ...lane, textClips: [{ ...label, attachment: 'content' }] })
+  ).toBeNull();
+  expect(
+    parseReviewAnnotationEffects({ ...lane, shapeClips: [{ ...shape, parent: label.parent }] })
+  ).toBeNull();
+  expect(parseReviewAnnotationEffects(lane)).toEqual(lane);
+  const plan = planReviewProjectConversion(input);
+  if (plan.status !== 'prepared') throw Error(JSON.stringify(plan.issues));
+  expect(plan.project.version).toBe(70);
+  expect(parseHydratableVideoProject({ ...plan.project, version: 69 })).toBeNull();
+  const project = hydrateVideoProject(JSON.parse(JSON.stringify(plan.project)));
+  expect(isExportReadyVideoProject(project)).toBe(true);
+  const parent = project.clips.find((clip) => clip.type === 'SHAPE')!;
+  const native = project.clips.find((clip) => clip.type === 'TEXT' && clip.title?.id === 'linked');
+  if (native?.type !== 'TEXT') throw Error('missing label');
+  expect(native.title?.parent?.id).toBe(parent.id);
+  for (const at of [0, 2, 4, 5, 7.5]) {
+    const gallery = reviewGraphicsAt(lane, at, undefined, project);
+    const layers = resolveVideoCompositionFrame(project, at).visualLayers;
+    for (const text of [title, label]) {
+      const frame = gallery.find((item) => item.id === text.id);
+      const layer = layers.find(
+        (item) => item.kind === 'text' && item.clip.titleSample?.document.id === text.id
+      );
+      if (text === label && at >= 7) {
+        expect(frame).toBeUndefined();
+        expect(layer).toBeUndefined();
+        continue;
+      }
+      if (!frame || 'kind' in frame) throw Error('missing title');
+      const dx = text === label ? reviewShapeAt(shape, at)!.x : 0;
+      expect(frame.transform.x).toBeCloseTo(text.transform.x + dx, 8);
+      expect(layer?.x).toBeCloseTo(frame.transform.x * project.width, 7);
+    }
+  }
+  const clips = project.clips.filter((clip) => clip.id !== parent.id);
+  expect(parseHydratableVideoProject({ ...project, clips })).toBeNull();
+  const deleted = applyVideoProjectClipsPatch(project, clips);
+  expect(deleted.clips.find((clip) => clip.id === native.id)).toMatchObject({
+    title: { id: 'linked' },
+  });
+  expect(deleted.clips.find((clip) => clip.id === native.id)).not.toHaveProperty('title.parent');
+});
+
+it.each([true, false])(
+  'keeps only a safely separated live label after transfer (attached %s)',
+  (attached) => {
+    const { input, shape } = scene();
+    input.ui.tracks.zoom = true;
+    input.document.advancedContent.zoom.enabled = true;
+    Object.assign(shape, {
+      sourceX: 0.2,
+      sourceY: 0.42,
+      sourceWidth: 0.5,
+      sourceHeight: 0.12,
+      shadow: 0.4,
+    });
+    const label = createReviewAnnotationTextClip('caption', 'Row', 0, 4, 1);
+    if (attached) label.parent = shapeParent(shape.id, reviewShapeAt(shape, 0)!);
+    else label.clipToBox = true;
+    input.document.advancedContent.annotationEffects!.textClips = [label];
+    for (const y of [0.06, 0.42]) {
+      label.transform = { x: 0.12, y, width: 0.35, height: 0.1, rotation: 0 };
+      const plan = planReviewProjectConversion(input);
+      if (plan.status !== 'prepared') throw Error('missing transfer');
+      const project = hydrateVideoProject(plan.project);
+      const layers = resolveVideoCompositionFrame(project, 1).visualLayers;
+      expect(layers.some((l) => l.kind === 'text')).toBe(true);
+      expect(layers.some((l) => l.kind === 'shape' && l.sampleOwner)).toBe(y === 0.06);
+      if (y === 0.06)
+        expect(layers.find((l) => l.kind === 'shape')).toMatchObject({ isolateSample: true });
+    }
+  }
+);

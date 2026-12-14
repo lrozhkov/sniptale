@@ -1,5 +1,6 @@
 import {
   drawReviewGraphic,
+  needsLabelIsolation,
   reviewRegionBlocked,
   reviewGraphicsAt,
 } from '../../features/video/composition/draw/annotation-graphics';
@@ -1399,7 +1400,7 @@ async function drawPreparedCanvasFrame(
   const annotationSegments = scene.annotationEffects?.segments;
   const nativeGraphics =
     lane?.enabled && (lane.textClips || lane.shapeClips)
-      ? reviewGraphicsAt(lane, annotationTextTime, annotationSegments)
+      ? reviewGraphicsAt(lane, annotationTextTime, annotationSegments, dimensions.canonical)
       : undefined;
   const regionAllowed =
     nativeGraphics?.some((c) => 'kind' in c && c.frame.sourceX !== undefined) &&
@@ -1408,7 +1409,21 @@ async function drawPreparedCanvasFrame(
       scene.zoomRegions,
       annotationTextTime,
       lane,
-      annotationSegments
+      annotationSegments,
+      !frame.transition &&
+        !styleTransition &&
+        !frame.cameraTransform &&
+        !request.canonicalLayout.spatial &&
+        !scene.webcam &&
+        !scene.background.motion &&
+        !scene.sourceStyles?.length &&
+        !scene.sourceFilters
+        ? {
+            plane: dimensions.canonical,
+            source: scene.source,
+            video: request.canonicalLayout.videoTransform,
+          }
+        : undefined
     );
   const finalAnnotationText =
     !deferStyleViewportAnnotations && transformMain
@@ -1801,6 +1816,11 @@ async function drawPreparedCanvasFrame(
                             height: scene.source.height,
                             time: frame.resultTime,
                             resources,
+                            isolateSample: needsLabelIsolation(
+                              nativeGraphics,
+                              annotationTextTime,
+                              annotationSegments
+                            ),
                             crop: request.layout.sourceCrop,
                             filters: effectiveSourceFilters,
                           }

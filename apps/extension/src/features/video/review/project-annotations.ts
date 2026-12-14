@@ -115,6 +115,10 @@ export function planReviewProjectAnnotations(args: {
     ...(annotations.textClips ?? []),
     ...(annotations.shapeClips ?? []),
   ].sort((a, b) => a.order - b.order);
+  const shapeIds = new Map<string, string>();
+  for (const [index, item] of ordered.entries()) {
+    if ('kind' in item) shapeIds.set(item.id, `${args.operationId}:shape:${index}:0`);
+  }
   for (const [index, annotation] of ordered.entries()) {
     if ('text' in annotation || 'kind' in annotation) {
       const projection = projectReviewAnnotationTextClip(annotation, args.segments);
@@ -198,7 +202,9 @@ export function planReviewProjectAnnotations(args: {
       }
       const plane = annotation.attachment === 'content' ? args.source : args.scene;
       const { x, y, width, height, rotation } = annotation.transform;
-      const { id, enabled, fontSize, color, appearance, entrance, loop, exit } = annotation;
+      const { id, enabled, fontSize, color, appearance, entrance, loop, exit, parent } = annotation;
+      const parentId = parent && shapeIds.get(parent.id);
+      if (parent && !parentId) throw new Error('missing-shape-parent');
       result.clips.push({
         ...placement,
         type: 'TEXT',
@@ -208,6 +214,11 @@ export function planReviewProjectAnnotations(args: {
           id,
           enabled,
           fontSize,
+          ...(parentId && parent
+            ? { parent: { ...parent, id: parentId } }
+            : annotation.clipToBox
+              ? { clipToBox: true as const }
+              : {}),
           color,
           ...(appearance ? { appearance } : {}),
           entrance,

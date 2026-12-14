@@ -86,8 +86,14 @@ function overlays(
   layout: ReturnType<typeof computeQuickEditSceneLayout>
 ) {
   const annotations = effective.annotationEffects;
-  const titles = (annotations?.textClips ?? []).flatMap((clip) =>
-    clip.enabled && clip.text.trim() && resolveReviewAnnotationTextTime(clip, at, fullMap)
+  const graphics = annotations
+    ? reviewGraphicsAt(annotations, at, fullMap, geometry?.viewport)
+    : [];
+  const titles = graphics.flatMap((clip) =>
+    !('kind' in clip) &&
+    clip.enabled &&
+    clip.text.trim() &&
+    resolveReviewAnnotationTextTime(clip, at, fullMap)
       ? [
           {
             id: clip.id,
@@ -125,11 +131,19 @@ function overlays(
   const blocked =
     annotations?.shapeClips?.some((c) => c.sourceX !== undefined) &&
     reviewRegionBlocked(
-      reviewGraphicsAt(annotations, at, fullMap),
+      graphics,
       effective.zoomRegions,
       at,
       annotations,
-      fullMap
+      fullMap,
+      geometry &&
+        !layout.spatial &&
+        !effective.webcam &&
+        !effective.background.motion &&
+        !effective.sourceStyles?.length &&
+        !effective.sourceFilters
+        ? { plane: geometry.viewport, source: geometry.content, video: layout.videoTransform }
+        : undefined
     );
   const shapes = (annotations?.shapeClips ?? []).flatMap((clip) => {
     const frame = reviewShapeAt(clip, at, fullMap);

@@ -153,6 +153,8 @@ Create a shape. Give it a local name with `ref`. In the same batch, refer to it 
 
 To lift a live detail, give `shape.create` a `source` box. Set the destination in `values`. Use fractions of the original video for the source and fractions of the screen for the destination. Inspect the layer at the target time. If the layer reports `unavailable`, respect the crop and privacy limits. To follow motion, add `"follow":{"id":"$row","at":1}` to the batch for a shape with `ref: "row"`. See the [editing guide](references/editing-style.md) for a moving example.
 
+To keep a label with a moving shape, set `parent` on `title.create`. Use the shape address or a batch reference and a result time. Use `titles.style` to change the parent. See “Follow a shape” in the style guide.
+
 One `edit.batch` can contain up to 512 operations in one history step. Use `text.create`, `text.update`, or `text.delete` for narration cues. Use `captions.style` for subtitles. Use `focus.create` or `focus.update` for zooms. Use `spatial.create` for a 3D tilt or selective focus. For a virtual camera, use `camera` or `preset`. Choose `detail`, `shift` or `return` for two editable keys. See “Move between two targets” in the style guide. A zoom and a tilt can overlap. Link targets of the same type only. Check that the zoom track is on. For a move between two targets, name the first zoom with `ref: "first"`. Add `"connect":{"from":"$first"}` to the next zoom in the batch. Leave a gap for the move. Specify `start`, `end`, and `timeDomain` for new cues and zooms. Choose `source` or `result`. Use `title.create` for labels. A chapter also creates an editable title. For `titles.style`, specify `ids` to protect existing titles. Without IDs, the style affects all titles.
 
 ```json

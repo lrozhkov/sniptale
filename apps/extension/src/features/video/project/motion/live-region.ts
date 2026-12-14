@@ -73,3 +73,50 @@ export function liveSourceLimits(source: { width: number; height: number }, crop
     bottom: max(crop.y + crop.height, source.height),
   };
 }
+
+type Size = { width: number; height: number };
+type Rect = Size & { x: number; y: number };
+type LabelBox = Rect & { rotation: number };
+
+/** A parented title paints inside this viewport aperture, including shadows and animated ink. */
+export function labelAperture(box: LabelBox, plane: Size): Rect {
+  const cos = Math.abs(Math.cos(box.rotation));
+  const sin = Math.abs(Math.sin(box.rotation));
+  const w = box.width * plane.width;
+  const h = box.height * plane.height;
+  const width = w * cos + h * sin;
+  const height = w * sin + h * cos;
+  return {
+    x: box.x * plane.width + (w - width) / 2,
+    y: box.y * plane.height + (h - height) / 2,
+    width,
+    height,
+  };
+}
+
+export interface FlatSource {
+  plane: Size;
+  source: Size;
+  video: Rect;
+}
+
+/** Admit only a known flat source mapping with clear space for edge filtering on both planes. */
+export function clearOfLabel(frame: Partial<LiveValues>, label: LabelBox, mapping: FlatSource) {
+  const { plane, source, video } = mapping;
+  const sample = liveSourceRect(frame, source);
+  if (!sample || !(video.width > 0 && video.height > 0 && plane.width > 0 && plane.height > 0))
+    return false;
+  const box = labelAperture(label, plane);
+  const x = video.x + sample.x * video.width;
+  const y = video.y + sample.y * video.height;
+  const w = sample.width * video.width;
+  const h = sample.height * video.height;
+  const marginX = Math.max(8, plane.width * 0.02, (4 * video.width) / source.width);
+  const marginY = Math.max(8, plane.height * 0.02, (4 * video.height) / source.height);
+  return (
+    x + w + marginX < box.x ||
+    box.x + box.width + marginX < x ||
+    y + h + marginY < box.y ||
+    box.y + box.height + marginY < y
+  );
+}

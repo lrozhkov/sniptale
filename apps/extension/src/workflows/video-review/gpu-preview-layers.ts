@@ -1,5 +1,6 @@
 import {
   drawReviewGraphic,
+  needsLabelIsolation,
   reviewRegionBlocked,
   reviewGraphicsAt,
 } from '../../features/video/composition/draw/annotation-graphics';
@@ -278,6 +279,8 @@ function gpuAnnotationStack<T extends { instance: { order: number } }>(
         preparedText &&
         layers.length <= GPU_PREVIEW_LIMITS.layersPerPass - 16 &&
         !('kind' in layer.clip) &&
+        !layer.clip.parent &&
+        !layer.clip.clipToBox &&
         preparedReviewTextLayer({
           ...preparedText,
           clip: layer.clip,
@@ -339,6 +342,7 @@ export async function reviewGpuContentLayers(args: {
   geometry: ReviewPresentedGeometry;
   annotationTextTime?: number;
   includeAnnotationText?: boolean;
+  flatSample?: boolean;
   preparedWindow?: boolean;
   prepareViewportText?: boolean;
   sourceTime: number;
@@ -554,7 +558,7 @@ export async function reviewGpuContentLayers(args: {
     const annotationSegments = scene.annotationEffects?.segments;
     const annotationTextTime = args.annotationTextTime ?? geometry.resultTime;
     const nativeGraphics = lane?.enabled
-      ? reviewGraphicsAt(lane, annotationTextTime, annotationSegments)
+      ? reviewGraphicsAt(lane, annotationTextTime, annotationSegments, dimensions.canonical)
       : [];
     const contentAnnotations = reviewAnnotationLayers(
       content,
@@ -709,10 +713,27 @@ export async function reviewGpuContentLayers(args: {
             scene.zoomRegions,
             annotationTextTime,
             lane,
-            annotationSegments
+            annotationSegments,
+            args.flatSample &&
+              !geometry.layout.spatial &&
+              !scene.webcam &&
+              !scene.background.motion &&
+              !scene.sourceStyles?.length &&
+              !scene.sourceFilters
+              ? {
+                  plane: dimensions.canonical,
+                  source: scene.source,
+                  video: geometry.layout.videoTransform,
+                }
+              : undefined
           )
             ? {
                 picture: args.picture,
+                isolateSample: needsLabelIsolation(
+                  nativeGraphics,
+                  annotationTextTime,
+                  annotationSegments
+                ),
                 width: scene.source.width,
                 height: scene.source.height,
                 crop: base.sourceCrop,

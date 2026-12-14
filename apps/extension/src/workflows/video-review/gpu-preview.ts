@@ -1371,7 +1371,7 @@ export function createReviewGpuPreview(args: {
       const finalAnnotationText =
         !deferStyleViewportAnnotations && transformMain && lane?.enabled
           ? reviewActiveAnnotationText(
-              reviewGraphicsAt(lane, graphicTime, annotationSegments),
+              reviewGraphicsAt(lane, graphicTime, annotationSegments, dimensions.canonical),
               graphicTime,
               'viewport',
               annotationSegments
@@ -1467,6 +1467,7 @@ export function createReviewGpuPreview(args: {
         image: currentImage,
         resultTime: geometry.resultTime,
         omitAnnotationText: deferStyleViewportAnnotations || finalAnnotationText.length > 0,
+        flatSample: !input.transition && !styleTransition && !input.cameraOverride && !splitScreen,
         primitives,
         cameraOverride: input.cameraOverride,
         fps: input.fps,
@@ -1622,7 +1623,12 @@ export function createReviewGpuPreview(args: {
         )
           return [];
         dissolveTextLayers ??= reviewGpuViewportAnnotationLayers({
-          clips: reviewGraphicsAt(lane, geometry.resultTime, annotationSegments),
+          clips: reviewGraphicsAt(
+            lane,
+            geometry.resultTime,
+            annotationSegments,
+            dimensions.canonical
+          ),
           primitives,
           dimensions,
           time: geometry.resultTime,
@@ -2270,7 +2276,7 @@ export function createReviewGpuPreview(args: {
       if (deferStyleViewportAnnotations && lane?.enabled) {
         const ordered = reviewAnnotationLayers<(typeof deferredStyleViewportEntries)[number]>(
           deferredStyleViewportEntries,
-          reviewGraphicsAt(lane, geometry.resultTime, annotationSegments),
+          reviewGraphicsAt(lane, geometry.resultTime, annotationSegments, dimensions.canonical),
           geometry.resultTime,
           'viewport',
           annotationSegments

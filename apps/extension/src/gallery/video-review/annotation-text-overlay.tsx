@@ -25,6 +25,7 @@ import {
   reviewAnnotationClipPolygons,
   reviewAnnotationPlanePoint,
   reviewAnnotationTextAttachment,
+  reviewTitlePlacement,
   reviewAnnotationTextSelectionCorners,
   type ReviewAnnotationGeometry,
 } from './annotation-effects-geometry';
@@ -75,9 +76,18 @@ export function ReviewAnnotationTextOverlay({
   const measurement = useRef<CanvasRenderingContext2D | null | undefined>(undefined);
   const editorRef = useRef(binding.editor);
   editorRef.current = binding.editor;
-  const clip = binding.editor.previewLane?.textClips?.find(
+  const authored = binding.editor.previewLane?.textClips?.find(
     (item) => item.id === binding.selectedId
   );
+  const clip =
+    authored &&
+    reviewTitlePlacement(
+      authored,
+      binding.editor.previewLane?.shapeClips,
+      binding.time,
+      binding.segments,
+      geometry.viewport
+    );
   const enabled = clip?.enabled ?? false;
   const text = clip?.text ?? '';
   const appearance = clip?.appearance ?? legacyReviewTextAppearance;
@@ -127,6 +137,7 @@ export function ReviewAnnotationTextOverlay({
   );
   if (!clip?.enabled || !resolveReviewAnnotationTextTime(clip, binding.time, binding.segments))
     return null;
+  const placement = clip.parent ? { parent: clip.parent, fontSize: clip.fontSize } : {};
   const attachment = reviewAnnotationTextAttachment(clip);
   const { viewport } = geometry;
   const textPlane = geometry[attachment];
@@ -170,6 +181,7 @@ export function ReviewAnnotationTextOverlay({
       return;
     }
     editorRef.current.previewGesture({
+      ...placement,
       transform: move(
         current.transform,
         current.delta.x / current.size.width,
@@ -314,7 +326,7 @@ export function ReviewAnnotationTextOverlay({
       }
       const apply = () => {
         if (!editorRef.current.beginGesture(clip.id)) return;
-        editorRef.current.previewGesture({ transform: nextTransform });
+        editorRef.current.previewGesture({ ...placement, transform: nextTransform });
         void editorRef.current.commitGesture();
       };
       if (binding.beforeAction) binding.beforeAction(apply);

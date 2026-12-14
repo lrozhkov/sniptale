@@ -265,3 +265,75 @@ it('keeps masked pixels out of the picker even while a live copy fades to zero',
     }
   }
 });
+
+it('requires a separated linked title, a unique sample and a known mapping before showing a lift', () => {
+  const shape = createReviewRectangle(0, 4, 0, true);
+  Object.assign(shape, frame);
+  const title = createReviewAnnotationTextClip('t', 'Row', 0, 4, 1);
+  title.transform = { x: 0.25, y: 0.1, width: 0.45, height: 0.12, rotation: 0 };
+  title.parent = { id: shape.id, pose: shape };
+  const lane = { enabled: true, instances: [], textClips: [title], shapeClips: [shape] };
+  const plane = { width: 1280, height: 720 };
+  const flat = { plane, source: plane, video: { x: 0, y: 0, ...plane } };
+  const graphics = reviewGraphicsAt(lane, 1, undefined, plane);
+  expect(reviewRegionMasked(graphics, [], 1, lane)).toBe(true);
+  expect(reviewRegionBlocked(graphics, [], 1, lane)).toBe(true);
+  expect(reviewRegionBlocked(graphics, [], 1, lane, undefined, flat)).toBe(false);
+  expect(
+    reviewRegionBlocked(graphics, [], 1, lane, undefined, {
+      ...flat,
+      video: { ...flat.video, y: -300 },
+    })
+  ).toBe(true);
+  const wider = reviewGraphicsAt(
+    { ...lane, shapeClips: [shape, { ...shape, id: 'second' }] },
+    1,
+    undefined,
+    plane
+  );
+  expect(reviewRegionBlocked(wider, [], 1, lane, undefined, flat)).toBe(true);
+  for (const transform of [
+    { ...title.transform, rotation: Math.PI / 2 },
+    { ...title.transform, y: 0.45 },
+  ]) {
+    const changed = { ...lane, textClips: [{ ...title, transform }] };
+    expect(
+      reviewRegionBlocked(
+        reviewGraphicsAt(changed, 1, undefined, plane),
+        [],
+        1,
+        changed,
+        undefined,
+        flat
+      )
+    ).toBe(true);
+  }
+  delete title.parent;
+  title.clipToBox = true;
+  expect(
+    reviewRegionBlocked(reviewGraphicsAt(lane, 1, undefined, plane), [], 1, lane, undefined, flat)
+  ).toBe(false);
+  expect(reviewRegionMasked(reviewGraphicsAt(lane, 1, undefined, plane), [], 1, lane)).toBe(true);
+  title.transform.y = 0.45;
+  expect(
+    reviewRegionBlocked(reviewGraphicsAt(lane, 1, undefined, plane), [], 1, lane, undefined, flat)
+  ).toBe(true);
+  title.transform.y = 0.1;
+  delete title.clipToBox;
+  expect(
+    reviewRegionBlocked(reviewGraphicsAt(lane, 1, undefined, plane), [], 1, lane, undefined, flat)
+  ).toBe(true);
+});
+
+it('isolates a four-pixel fractional edge next to a bounded label without a source crop', () => {
+  const size = { width: 1920, height: 1080, isolateSample: true };
+  const area = { ...frame, sourceY: 0.4, sourceHeight: 0.5, shadow: 0 };
+  const box = { x: 100, y: 600.75, width: 120, height: 4 };
+  const [outer] = liveRegionLayers({ ...size, picture }, area, box, 0, inverse, 1, vi.fn());
+  expect(outer?.source).toMatchObject({ kind: 'group', output: { height: 4 } });
+  expect(outer?.clampSourceEdges).toContain('top');
+  const group = outer!.source;
+  if (!('kind' in group) || group.kind !== 'group') throw Error('missing isolation');
+  const inner = group.layers[0]!;
+  expect((0.5 - inner.rect.y) / inner.rect.height).toBeGreaterThanOrEqual(area.sourceY);
+});

@@ -4,6 +4,7 @@ import { ReviewAnnotationTextAppearance } from '../../../../../ui/animated-title
 import { SelectField } from '../../../../../ui/compact-inspector-controls';
 import {
   animatedTitleDocument,
+  titleParentAt,
   titleSettings,
 } from '../../../../../features/video/project/text/animated-title';
 import {
@@ -20,7 +21,9 @@ export function AnimatedTitleFields({
   clip,
   disabled,
   update,
+  scene,
 }: {
+  scene?: { project: WorkspaceSidebarProps['project']; time: number } | undefined;
   clip: VideoProjectTextClip;
   disabled: boolean;
   update: WorkspaceSidebarProps['onUpdateTextStyle'];
@@ -59,6 +62,24 @@ export function AnimatedTitleFields({
   if (!document) return presets;
   const change = (edit: (item: ReviewAnnotationTextClip) => ReviewAnnotationTextClip) =>
     update(clip.id, { animatedTitle: { previous, settings: titleSettings(edit(document)) } });
+  const shapes =
+    scene && clip.attachment?.kind === 'viewport'
+      ? scene.project.clips.flatMap((item) =>
+          item.type === 'SHAPE' && item.rectangle
+            ? [
+                {
+                  value: '@' + item.id,
+                  label: item.rectangle.live
+                    ? translate('gallery.videoReview.liftedRegion')
+                    : item.name,
+                  disabled:
+                    !titleParentAt(scene.project, item, scene.time) ||
+                    !scene.project.tracks.some((t) => t.id === item.trackId && t.visible),
+                },
+              ]
+            : []
+        )
+      : [];
   const fields = {
     clip: document,
     selectClassName: 'w-full min-w-0',
@@ -69,6 +90,29 @@ export function AnimatedTitleFields({
   return (
     <div data-ui="video-editor.animated-title" className="sniptale-parameter-stack space-y-2">
       {presets}
+      {shapes.length > 0 && (
+        <SelectField<string>
+          label={translate('gallery.videoReview.annotationAttachment')}
+          value={previous?.parent ? '@' + previous.parent.id : 'viewport'}
+          options={[
+            {
+              value: 'viewport',
+              label: translate('gallery.videoReview.annotationViewportAttachment'),
+            },
+            ...shapes,
+          ]}
+          disabled={disabled}
+          onChange={(id) =>
+            update(clip.id, {
+              animatedTitle: {
+                previous,
+                settings: titleSettings(document),
+                parentId: id === 'viewport' ? null : id.slice(1),
+              },
+            })
+          }
+        />
+      )}
       <InspectorDetails
         preferenceId="title-motion"
         initiallyOpen

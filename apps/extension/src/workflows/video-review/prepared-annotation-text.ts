@@ -1,3 +1,4 @@
+import { labelAperture } from '../../features/video/project/motion/live-region';
 import { arrowHeadSize } from '../../features/video/composition/draw/shape';
 import type { GpuPreviewLayer } from '../../features/video/composition/canvas/gpu-preview';
 import { legacyReviewTextAppearance } from '../../features/video/review/annotation-effects/text-appearance';
@@ -210,6 +211,15 @@ export function preparedReviewTextBatchBounds(args: {
       right = Math.max(right, cx + halfWidth);
       top = Math.min(top, cy - halfHeight);
       bottom = Math.max(bottom, cy + halfHeight);
+      continue;
+    }
+    if (clip.parent || clip.clipToBox) {
+      // Animated ink cannot escape the aperture. No glyph measurement is needed for allocation.
+      const area = labelAperture(clip.transform, plane);
+      left = Math.min(left, area.x * density.width - 1);
+      top = Math.min(top, area.y * density.height - 1);
+      right = Math.max(right, (area.x + area.width) * density.width + 1);
+      bottom = Math.max(bottom, (area.y + area.height) * density.height + 1);
       continue;
     }
     const sample = sampleReviewAnnotationText(clip, time, segments);

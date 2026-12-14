@@ -796,3 +796,54 @@ it('applies a camera preset as ordinary focus keys without storing the preset', 
     'invalid-spatial'
   );
 });
+
+it('binds by batch reference, preserves screen pose on reparent and unlinks on deletion', () => {
+  const range = { start: 0, end: 4, timeDomain: 'result' as const };
+  const shape = {
+    type: 'shape.create' as const,
+    ...range,
+    ref: 'row',
+    keys: [
+      { property: 'x' as const, at: 0, value: 0 },
+      { property: 'x' as const, at: 4, value: 0.4 },
+    ],
+  };
+  const text = {
+    type: 'title.create' as const,
+    ...range,
+    ref: 'label',
+    text: 'Row',
+    box: { x: 0.1, y: 0.2, width: 0.25, height: 0.1 },
+    parent: { id: '$row', at: 0 },
+  };
+  const bind = { type: 'titles.style' as const, ids: ['$label'], parent: { id: '$other', at: 2 } };
+  const size = () => ({ width: 1920, height: 1080 });
+  const operations = [shape, text, { ...shape, ref: 'other' }, bind];
+  const { after } = planReviewBatch(document, 12, operations, undefined, undefined, size);
+  const title = after.annotationEffects!.textClips![0]!;
+  expect(title.parent?.id).toBe(after.annotationEffects!.shapeClips![1]!.id);
+  expect(title.transform.x).toBeCloseTo(0.3, 8);
+  const detached = planReviewBatch(
+    document,
+    12,
+    [...operations, { ...bind, parent: { id: null, at: 3 } }],
+    undefined,
+    undefined,
+    size
+  );
+  expect(detached.after.annotationEffects?.textClips?.[0]?.transform.x).toBeCloseTo(0.4, 8);
+  expect(detached.after.annotationEffects?.textClips?.[0]?.parent).toBeUndefined();
+  expect(detached.after.annotationEffects?.textClips?.[0]?.clipToBox).toBe(true);
+  const removed = planReviewBatch(document, 12, [
+    shape,
+    text,
+    { type: 'object.edit', action: 'delete', id: '$row' },
+  ]);
+  expect(removed.after.annotationEffects?.textClips?.[0]?.parent).toBeUndefined();
+  expect(() =>
+    planReviewBatch(document, 12, [shape, text, { ...bind, parent: { id: '$label', at: 1 } }])
+  ).toThrow('missing-active-shape');
+  expect(() =>
+    planReviewBatch(document, 12, [shape, { ...text, parent: { id: '$row', at: 6 } }])
+  ).toThrow('inactive-title');
+});

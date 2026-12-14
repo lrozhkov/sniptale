@@ -295,3 +295,27 @@ it('describes camera moves on spatial.create and rejects unknown names', () => {
     parseEditingRequest({ ...batch, operations: [{ ...pose, preset: 'spin' }] })
   ).toThrow('operation:0:invalid-request');
 });
+
+it('accepts shape binding and timed release on the existing title operations', () => {
+  const command = {
+    type: 'edit.batch',
+    requestId: crypto.randomUUID(),
+    version: crypto.randomUUID(),
+    operations: [
+      {
+        type: 'title.create',
+        timeDomain: 'result',
+        start: 0,
+        end: 3,
+        text: 'Row',
+        parent: { id: '$row', at: 0 },
+      },
+      { type: 'titles.style', ids: ['label'], parent: { id: null, at: 2 } },
+    ],
+  };
+  expect(parseEditingRequest(command)).toEqual(command);
+  for (const parent of [{ id: 'x', at: -1 }, { id: 'x' }, { id: 'x', at: 0, pose: {} }])
+    expect(() =>
+      parseEditingRequest({ ...command, operations: [{ ...command.operations[0], parent }] })
+    ).toThrow('invalid-request');
+});

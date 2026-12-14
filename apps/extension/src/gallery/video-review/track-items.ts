@@ -1,3 +1,4 @@
+import { removeReviewGraphics } from '../../features/video/review/annotation-effects/types';
 import { graphicName } from './graphic-kind';
 import { removeReviewFocusRegions } from '../../features/video/review/advanced/zoom';
 import { reviewCursorMotionShapeTitleKeys } from '../../ui/cursor-shape-labels';
@@ -430,16 +431,7 @@ export function removeReviewTrackItems(
   if (track === 'annotationEffects' && content.annotationEffects)
     return {
       ...content,
-      annotationEffects: {
-        ...content.annotationEffects,
-        instances: content.annotationEffects.instances.filter((item) => !ids.has(item.id)),
-        ...(content.annotationEffects.shapeClips
-          ? { shapeClips: content.annotationEffects.shapeClips.filter((item) => !ids.has(item.id)) }
-          : {}),
-        ...(content.annotationEffects.textClips
-          ? { textClips: content.annotationEffects.textClips.filter((item) => !ids.has(item.id)) }
-          : {}),
-      },
+      annotationEffects: removeReviewGraphics(content.annotationEffects, ids),
     };
   if (track === 'voiceover' || track === 'music')
     return {

@@ -1,11 +1,15 @@
 import { cameraPresetKeys, defaultVirtualCamera } from '../project/motion/virtual-camera';
 import { normalizePaintColor } from '@sniptale/foundation/paint';
 import {
+  reviewShapeAt,
   checkedShape,
   createReviewRectangle,
   editRectangleKeys,
   splitReviewRectangle,
 } from './annotation-effects/shape';
+import { shapeParent } from '../project/motion/shape-parent';
+import { reparentTitle } from '../project/text/animated-title';
+import { resolveReviewAnnotationTextTime } from './annotation-effects/timing';
 import { address, constraints, planObjectEdit } from './agent-objects';
 import type { EditingBatchIssue } from '@sniptale/runtime-contracts/video/editing';
 import { patchTrackContent, TrackChangeError } from './track-editing';
@@ -287,15 +291,41 @@ function insertSpatialTarget(
   return next;
 }
 
+type SceneSizeAt = (document: ReviewDocument, at: number) => { width: number; height: number };
+
 function planStep(
   document: ReviewDocument,
   duration: number,
   input: EditingOperation,
-  ui?: import('./advanced/types').QuickEditUiState
+  ui?: import('./advanced/types').QuickEditUiState,
+  sceneSizeAt?: SceneSizeAt
 ) {
   const content = document.advancedContent;
   const segments = buildReviewTimeMap(duration, document.edits);
   const id = 'id' in input ? input.id : crypto.randomUUID();
+  let size: ReturnType<SceneSizeAt> | undefined;
+  function place(clip: ReviewAnnotationTextClip, op: Parameters<typeof styleTitle>[1]) {
+    const link = op.parent;
+    if (!link) return styleTitle(clip, op);
+    const { at } = link;
+    const shapes = content.annotationEffects?.shapeClips;
+    if (!resolveReviewAnnotationTextTime(clip, at, segments)) throw new Error('inactive-title');
+    const target = shapes?.find(
+      (c) => address(['annotationEffects', 'shapeClips', '@' + c.id]) === link.id
+    );
+    const frame = target && reviewShapeAt(target, at, segments);
+    if (link.id !== null && (!target || !frame)) throw new Error('missing-active-shape');
+    const previous = clip.parent && shapes?.find((c) => c.id === clip.parent?.id);
+    if (previous) size ??= sceneSizeAt?.(document, at);
+    const next = reparentTitle(
+      clip,
+      target && frame ? shapeParent(target.id, frame) : null,
+      (previous && reviewShapeAt(previous, at, segments)) || undefined,
+      size
+    );
+    if (!next) throw new Error('invalid-title-parent');
+    return styleTitle(next, op);
+  }
   switch (input.type) {
     case 'shape.create': {
       const range = reviewInsertionInterval(input, duration, segments);
@@ -522,7 +552,7 @@ function planStep(
     case 'chapter.create': {
       const range = reviewInsertionInterval(input, duration, segments);
       const { lane, order } = prepareReviewAnnotationAppend(content.annotationEffects);
-      const clip = styleTitle(
+      const clip = place(
         createReviewAnnotationTextClip(id, input.text, range.start, range.end, order),
         input
       );
@@ -539,14 +569,14 @@ function planStep(
       if (
         !ids.size ||
         !lane?.textClips ||
-        (!input.color && !input.fontSize && !input.template && !input.box)
+        (!input.color && !input.fontSize && !input.template && !input.box && !input.parent)
       )
         throw new Error('empty-patch');
       let count = 0;
       const textClips = lane.textClips.map((item) => {
         if (!ids.has(item.id)) return item;
         count++;
-        return styleTitle(item, input);
+        return place(item, input);
       });
       if (count !== ids.size) throw new Error('missing-title');
       const annotationEffects = parseReviewAnnotationEffects({ ...lane, textClips }, segments);
@@ -656,7 +686,8 @@ export function planReviewBatch(
   duration: number,
   operations: EditingOperation[],
   issues?: EditingBatchIssue[],
-  ui?: import('./advanced/types').QuickEditUiState
+  ui?: import('./advanced/types').QuickEditUiState,
+  sceneSizeAt?: SceneSizeAt
 ) {
   let after = document.advancedContent;
   const refs = new Map<string, string>();
@@ -673,7 +704,35 @@ export function planReviewBatch(
         if (!target) throw new Error('missing-ref');
         input = { ...input, id: target };
       }
-      const step = planStep({ ...document, advancedContent: after }, duration, input, ui);
+      const resolve = (id: string) => {
+        if (!id.startsWith('$')) return id;
+        const target = refs.get(id.slice(1));
+        if (!target) throw new Error('missing-ref');
+        return target;
+      };
+      if ('parent' in input && input.parent?.id) {
+        input = { ...input, parent: { ...input.parent, id: resolve(input.parent.id) } };
+      }
+      if (input.type === 'titles.style' && input.ids) {
+        const titles = after.annotationEffects?.textClips;
+        input = {
+          ...input,
+          ids: input.ids.map((id) => {
+            const key = resolve(id);
+            return (
+              titles?.find((c) => address(['annotationEffects', 'textClips', '@' + c.id]) === key)
+                ?.id ?? key
+            );
+          }),
+        };
+      }
+      const step = planStep(
+        { ...document, advancedContent: after },
+        duration,
+        input,
+        ui,
+        sceneSizeAt
+      );
       if ('connect' in input && input.connect && 'id' in step.result && step.result.id) {
         const { from, easing } = input.connect;
         const previous = from.startsWith('$') ? refs.get(from.slice(1)) : from;

@@ -1,3 +1,4 @@
+import { labelAperture } from '../../project/motion/live-region';
 import {
   legacyReviewTextAppearance,
   reviewTextCssColor,
@@ -98,6 +99,12 @@ export function drawReviewAnnotationText(
   try {
     if (output.x || output.y) context.translate(output.x ?? 0, output.y ?? 0);
     context.scale(output.width / plane.width, output.height / plane.height);
+    if (clip.parent || clip.clipToBox) {
+      const area = labelAperture(transform, plane);
+      context.beginPath();
+      context.rect(area.x, area.y, area.width, area.height);
+      context.clip();
+    }
     context.translate(x, y);
     context.rotate(angle);
     context.scale(motion.scaleX, motion.scaleY);

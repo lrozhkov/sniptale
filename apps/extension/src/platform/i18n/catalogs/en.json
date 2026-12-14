@@ -7654,6 +7654,7 @@
       "annotationEffects": "Annotations",
       "annotationText": "Text",
       "annotationTextAdd": "Add text",
+      "liftedRegion": "Live region",
       "liftRegion": "Lift region",
       "liveAdjust": "Position and keys",
       "liveRatio": "Lock ratio",

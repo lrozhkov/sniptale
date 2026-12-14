@@ -170,6 +170,24 @@ export function patchTrackContent(content: QuickEditAdvancedContent, changes: Pa
   const candidate = patchTrackValue(content, changes);
   if (isPlainRecord(candidate) && isPlainRecord(candidate['annotationEffects'])) {
     const lane = candidate['annotationEffects'];
+    if (Array.isArray(lane['textClips']) && content.annotationEffects?.shapeClips) {
+      const remaining = new Set(
+        Array.isArray(lane['shapeClips'])
+          ? lane['shapeClips'].filter(isPlainRecord).map((c) => c['id'])
+          : []
+      );
+      const removed = new Set(
+        content.annotationEffects.shapeClips.filter((c) => !remaining.has(c.id)).map((c) => c.id)
+      );
+      for (const clip of lane['textClips']) {
+        if (!isPlainRecord(clip) || !isPlainRecord(clip['parent'])) continue;
+        const id = clip['parent']['id'];
+        if (typeof id === 'string' && removed.has(id)) {
+          delete clip['parent'];
+          clip['clipToBox'] = true;
+        }
+      }
+    }
     if (Array.isArray(lane['shapeClips']) && !lane['shapeClips'].length) delete lane['shapeClips'];
     if (Array.isArray(lane['textClips']) && !lane['textClips'].length) delete lane['textClips'];
   }

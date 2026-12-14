@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { createReviewRectangle } from '../../features/video/review/annotation-effects/shape';
 import { createLiveTool } from './live-region-edit';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -1022,6 +1023,71 @@ it.each([false, true])(
     expect(editor.commitGesture).toHaveBeenCalledOnce();
   }
 );
+
+it('binds a title to a moving shape and releases it in place at the selected time', async () => {
+  const { editor } = fixture();
+  const shape = createReviewRectangle(1, 4, 1);
+  shape.keys = {
+    x: [
+      { at: 0, id: 'left', value: 0, transition: 'linear' },
+      { at: 2, id: 'right', value: 0.2, transition: 'linear' },
+    ],
+  };
+  const geometry = createReviewAnnotationGeometry({
+    source: { width: 640, height: 360 },
+    output: { width: 1280, height: 720 },
+    camera: { scale: 1, centerX: 0.5, centerY: 0.5 },
+    background: { enabled: false },
+  })!;
+  let value = title;
+  function Harness({ time }: { time: number }) {
+    const [clip, setClip] = useState(title);
+    value = clip;
+    const lane = { ...editor.lane, textClips: [clip], shapeClips: [shape] };
+    return (
+      <ReviewInspectorPresentation value="all">
+        <ReviewAnnotationTextInspector
+          time={time}
+          clip={clip}
+          busy={false}
+          editor={{
+            ...editor,
+            lane,
+            previewLane: lane,
+            geometry: { read: () => geometry, subscribe: () => () => undefined },
+            changeText: (_id, edit) => setClip(edit),
+          }}
+        />
+      </ReviewInspectorPresentation>
+    );
+  }
+  act(() => root.render(<Harness time={1} />));
+  const select = host.querySelector<HTMLButtonElement>(
+    `button[aria-label="${labels('gallery.videoReview.annotationAttachment')}"]`
+  )!;
+  await act(async () => select.click());
+  const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((item) =>
+    item.textContent?.includes(labels('gallery.videoReview.shapeName'))
+  )!;
+  await act(async () => option.click());
+  expect(value.parent?.id).toBe(shape.id);
+  const end = shape.end;
+  shape.end = 2;
+  act(() => root.render(<Harness time={3} />));
+  expect(select.disabled).toBe(true);
+  await act(async () => select.click());
+  expect(value.parent?.id).toBe(shape.id);
+  shape.end = end;
+  act(() => root.render(<Harness time={3} />));
+  expect(select.disabled).toBe(false);
+  await choose(
+    'gallery.videoReview.annotationAttachment',
+    'gallery.videoReview.annotationViewportAttachment'
+  );
+  expect(value.parent).toBeUndefined();
+  expect(value.clipToBox).toBe(true);
+  expect(value.transform.x).toBeCloseTo(title.transform.x + 0.2, 8);
+});
 
 it('switches text attachment in Placement and rejects unavailable conversions', async () => {
   const { editor } = fixture();

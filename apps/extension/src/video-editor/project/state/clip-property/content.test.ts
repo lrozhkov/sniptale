@@ -381,3 +381,64 @@ it('edits transferred shape curves without changing the clock, other channels or
   apply(id, { rectanglePoint: { ...edit, value: null, previous: changed } });
   expect(current()).toEqual(changed);
 });
+
+it('releases the title at the current keyed shape position and refuses stale or locked reparenting', () => {
+  const store = createContentStore();
+  const project = createProjectWithMediaTrack();
+  const clip = createShapeClip(
+    project.tracks[1]!.id,
+    project.width,
+    project.height,
+    0,
+    VideoProjectShapeType.RECTANGLE
+  );
+  store.getState().setProject({
+    ...project,
+    clips: [
+      ...project.clips,
+      {
+        ...clip,
+        duration: 3,
+        rectangle: {
+          id: 'row',
+          duration: 3,
+          enabled: true,
+          fullFrame: false,
+          keys: {
+            x: [
+              { id: 'p', at: 1, value: 0, transition: 'linear' },
+              { id: 'q', at: 2, value: 0.1, transition: 'linear' },
+            ],
+          },
+        },
+      },
+    ],
+  });
+  const read = () => {
+    const item = store.getState().project!.clips.find((c) => c.id === 'clip-text');
+    if (item?.type !== 'TEXT') throw Error('missing title');
+    return item;
+  };
+  const apply = store.getState().updateTextClipStyle;
+  const settings = { ...reviewBuiltinTextTemplates.marker, enabled: true };
+  apply('clip-text', { animatedTitle: { previous: undefined, settings } });
+  const before = read();
+  store.setState({ currentTime: 1 });
+  apply('clip-text', { animatedTitle: { previous: before.title, settings, parentId: clip.id } });
+  const linked = read();
+  expect(linked.title?.parent?.id).toBe(clip.id);
+  store.setState({ currentTime: 2 });
+  apply('clip-text', { animatedTitle: { previous: before.title, settings, parentId: null } });
+  expect(read()).toEqual(linked);
+  apply('clip-text', { animatedTitle: { previous: linked.title, settings, parentId: null } });
+  const detached = read();
+  expect(detached.title?.parent).toBeUndefined();
+  expect(detached.title?.clipToBox).toBe(true);
+  expect(detached.transform.x).toBeCloseTo(before.transform.x + project.width * 0.1, 7);
+  const updated = store.getState().project!;
+  store
+    .getState()
+    .setProject({ ...updated, tracks: updated.tracks.map((t) => ({ ...t, locked: true })) });
+  apply('clip-text', { animatedTitle: { previous: detached.title, settings, parentId: clip.id } });
+  expect(read()).toEqual(detached);
+});

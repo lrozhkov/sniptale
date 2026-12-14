@@ -1,6 +1,10 @@
 import { Clapperboard, Copy, Move, Paintbrush, RotateCcw, Trash2, Type } from 'lucide-react';
 import { useRef, useSyncExternalStore } from 'react';
 import { type ReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/types';
+import { shapeParent } from '../../features/video/project/motion/shape-parent';
+import { reviewShapeAt } from '../../features/video/review/annotation-effects/shape';
+import { resolveReviewAnnotationTextTime } from '../../features/video/review/annotation-effects/timing';
+import { graphicName } from './graphic-kind';
 import { translate } from '../../platform/i18n';
 import { SelectField, TextareaField } from '../../ui/compact-inspector-controls';
 import {
@@ -14,6 +18,7 @@ import type { useReviewAnnotationEffects } from './annotation-effects-editor';
 import {
   convertReviewAnnotationTextAttachment,
   reviewAnnotationTextAttachment,
+  reviewTitlePlacement,
 } from './annotation-effects-geometry';
 import { AnnotationNumeric } from './annotation-effects-numeric';
 import {
@@ -32,9 +37,18 @@ type Props = {
   clip: ReviewAnnotationTextClip;
   history?: Parameters<typeof useReviewAnnotationTextTemplates>[3];
   busy: boolean;
+  time?: number;
+  segments?: Parameters<typeof reviewShapeAt>[2];
 };
 
-export function ReviewAnnotationTextInspector({ editor, clip, history, busy }: Props) {
+export function ReviewAnnotationTextInspector({
+  editor,
+  clip,
+  history,
+  busy,
+  time = clip.start,
+  segments,
+}: Props) {
   const visible = editor.previewLane?.textClips?.find((item) => item.id === clip.id) ?? clip;
   const disabled = busy || editor.pending || editor.placementGestureActive;
   const cancelling = useRef(false);
@@ -105,7 +119,15 @@ export function ReviewAnnotationTextInspector({ editor, clip, history, busy }: P
       id: 'placement',
       label: translate('gallery.videoReview.annotationPlacement'),
       icon: Move,
-      content: <ReviewAnnotationTextPlacement editor={editor} clip={visible} disabled={disabled} />,
+      content: (
+        <ReviewAnnotationTextPlacement
+          editor={editor}
+          clip={visible}
+          time={time}
+          segments={segments}
+          disabled={disabled}
+        />
+      ),
     },
     {
       id: 'appearance',
@@ -193,10 +215,16 @@ export function ReviewAnnotationTextInspector({ editor, clip, history, busy }: P
 
 function ReviewAnnotationTextPlacement({
   editor,
-  clip,
+  clip: authored,
+  time = authored.start,
+  segments,
   disabled,
-}: Pick<Props, 'editor' | 'clip'> & { disabled: boolean }) {
+}: Pick<Props, 'editor' | 'clip' | 'time' | 'segments'> & { disabled: boolean }) {
   const geometry = useSyncExternalStore(editor.geometry.subscribe, editor.geometry.read);
+  const shapes = editor.previewLane?.shapeClips;
+  const placed = reviewTitlePlacement(authored, shapes, time, segments, geometry?.viewport);
+  const clip = placed ?? authored;
+  const active = !!resolveReviewAnnotationTextTime(clip, time, segments);
   const attachment = reviewAnnotationTextAttachment(clip);
   const opposite = attachment === 'content' ? 'viewport' : 'content';
   const converted = geometry
@@ -204,6 +232,7 @@ function ReviewAnnotationTextPlacement({
     : null;
   const place = (patch: Partial<ReviewAnnotationTextClip['transform']>) => ({
     transform: { ...clip.transform, ...patch },
+    ...(clip.parent ? { parent: clip.parent, fontSize: clip.fontSize } : {}),
   });
   const placementNumber = (
     key: string,
@@ -221,7 +250,7 @@ function ReviewAnnotationTextPlacement({
       key={key}
       label={label}
       value={value}
-      disabled={disabled}
+      disabled={disabled || !placed}
       min={min}
       max={max}
       step={1}
@@ -231,11 +260,11 @@ function ReviewAnnotationTextPlacement({
   );
   return (
     <>
-      <SelectField
+      <SelectField<string>
         className={reviewSelectFieldClassName}
         label={translate('gallery.videoReview.annotationAttachment')}
-        value={attachment}
-        disabled={disabled}
+        value={clip.parent ? '@' + clip.parent.id : attachment}
+        disabled={disabled || (!!clip.parent && (!placed || !active))}
         options={[
           {
             value: 'content',
@@ -247,16 +276,51 @@ function ReviewAnnotationTextPlacement({
             label: translate('gallery.videoReview.annotationViewportAttachment'),
             disabled: attachment !== 'viewport' && !converted,
           },
+          ...(shapes ?? []).map((item, index) => ({
+            value: '@' + item.id,
+            label:
+              (item.sourceX === undefined
+                ? graphicName(item.kind)
+                : translate('gallery.videoReview.liftedRegion')) +
+              ' ' +
+              (index + 1),
+            disabled:
+              !active ||
+              !geometry ||
+              !placed ||
+              (attachment === 'content' && !converted) ||
+              !reviewShapeAt(item, time, segments),
+          })),
         ]}
         onChange={(nextAttachment) => {
-          if (!geometry || nextAttachment === attachment) return;
           editor.changeText(clip.id, (current) => {
-            const acceptedGeometry = editor.geometry.read();
-            if (!acceptedGeometry) return current;
-            return (
-              convertReviewAnnotationTextAttachment(current, nextAttachment, acceptedGeometry) ??
-              current
+            const accepted = editor.geometry.read();
+            const sampled = reviewTitlePlacement(
+              current,
+              shapes,
+              time,
+              segments,
+              accepted?.viewport
             );
+            if (!accepted || !sampled) return current;
+            if (
+              (current.parent || nextAttachment.startsWith('@')) &&
+              !resolveReviewAnnotationTextTime(current, time, segments)
+            )
+              return current;
+            const { parent: _, clipToBox: __, ...base } = sampled;
+            const next = convertReviewAnnotationTextAttachment(
+              base,
+              nextAttachment === 'content' ? 'content' : 'viewport',
+              accepted
+            );
+            if (!next) return current;
+            if (nextAttachment === 'content') return next;
+            if (nextAttachment === 'viewport')
+              return current.parent || current.clipToBox ? { ...next, clipToBox: true } : next;
+            const item = shapes?.find((c) => '@' + c.id === nextAttachment);
+            const frame = item && reviewShapeAt(item, time, segments);
+            return item && frame ? { ...next, parent: shapeParent(item.id, frame) } : current;
           });
         }}
       />

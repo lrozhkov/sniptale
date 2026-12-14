@@ -1,3 +1,4 @@
+import type { ShapeParent } from '../../project/motion/shape-parent';
 import type { GraphicKind } from '@sniptale/runtime-contracts/video/rectangle';
 import type { RectangleValues, RectangleMotion } from '../../project/motion/rectangle';
 import type { ReviewTextAppearance } from './text-appearance';
@@ -128,6 +129,8 @@ export interface ReviewAnnotationTextClip extends ReviewVisualPlacement {
   end: number;
   /** An absent attachment preserves the original viewport placement. */
   attachment?: ReviewAnnotationEffect['attachment'];
+  parent?: ShapeParent;
+  clipToBox?: true;
   transform: ReviewAnnotationEffectTransform;
   color: string;
   fontSize: number;
@@ -210,3 +213,25 @@ type RectangleFrame = {
   frame: RectangleValues;
 };
 export type ReviewGraphic = ReviewAnnotationTextClip | RectangleFrame;
+
+export function removeReviewGraphics(
+  lane: ReviewAnnotationEffects,
+  ids: ReadonlySet<string>
+): ReviewAnnotationEffects {
+  return {
+    ...lane,
+    instances: lane.instances.filter((clip) => !ids.has(clip.id)),
+    ...(lane.shapeClips ? { shapeClips: lane.shapeClips.filter((clip) => !ids.has(clip.id)) } : {}),
+    ...(lane.textClips
+      ? {
+          textClips: lane.textClips
+            .filter((clip) => !ids.has(clip.id))
+            .map((clip) => {
+              if (!clip.parent || !ids.has(clip.parent.id)) return clip;
+              const { parent: _, ...rest } = clip;
+              return { ...rest, clipToBox: true as const };
+            }),
+        }
+      : {}),
+  };
+}

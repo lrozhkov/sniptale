@@ -18,6 +18,7 @@ import {
 } from '../../features/video/composition/motion/spatial-geometry';
 import type {
   ReviewAnnotationEffect,
+  ReviewShapeClip,
   ReviewAnnotationTextClip,
 } from '../../features/video/review/annotation-effects/types';
 import {
@@ -25,6 +26,11 @@ import {
   resolveReviewAnnotationEffectControls,
   transformReviewAnnotationEffectAttachment,
 } from '../../features/video/review/annotation-effects/layout';
+
+import { shapeParent } from '../../features/video/project/motion/shape-parent';
+import { reparentTitle } from '../../features/video/project/text/animated-title';
+import { reviewShapeAt } from '../../features/video/review/annotation-effects/shape';
+import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
 
 type Size = { width: number; height: number };
 type Point = { x: number; y: number };
@@ -365,6 +371,21 @@ export function convertReviewAnnotationAttachment(
 }
 
 /** Legacy text clips omit attachment and live on the canonical viewport plane. */
+export function reviewTitlePlacement(
+  clip: ReviewAnnotationTextClip,
+  shapes: readonly ReviewShapeClip[] | undefined,
+  time: number,
+  segments: readonly ReviewTimeSegment[] | undefined,
+  viewport: Size | undefined
+) {
+  if (!clip.parent) return clip;
+  const item = shapes?.find((c) => c.id === clip.parent?.id);
+  const frame = item && reviewShapeAt(item, time, segments);
+  return frame && viewport
+    ? reparentTitle(clip, shapeParent(clip.parent.id, frame), frame, viewport)
+    : null;
+}
+
 export function reviewAnnotationTextAttachment(
   clip: Pick<ReviewAnnotationTextClip, 'attachment'>
 ): ReviewAnnotationEffect['attachment'] {

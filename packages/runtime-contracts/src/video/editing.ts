@@ -68,6 +68,15 @@ const titleBox = z.strictObject({
   height: z.number().positive().max(1),
 });
 const titleStyle = {
+  parent: z
+    .strictObject({
+      id: z.string().min(1).max(1024).nullable(),
+      at: z.number().nonnegative(),
+    })
+    .optional()
+    .describe(
+      'Follow a shape ID or $ref. Null detaches. Preserve pose at result seconds while both are active.'
+    ),
   box: titleBox
     .optional()
     .describe('Normalized top-left and size on the canvas after applying the template.'),

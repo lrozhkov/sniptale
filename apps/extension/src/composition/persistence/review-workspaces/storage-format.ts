@@ -181,8 +181,13 @@ export function reviewDocumentAtStoredSchema(raw: unknown, parsed: ReviewDocumen
                   (schemaVersion === 51 ||
                     (schemaVersion === 49 && !shapes?.length) ||
                     (schemaVersion === 50 && !shapes?.some((c) => c.sourceX !== undefined))))))))));
-  return content.schemaVersion === 58 &&
-    !content.zoom.regions.some((region) => region.perspective?.camera) &&
+  if (
+    content.schemaVersion !== 59 ||
+    content.annotationEffects?.textClips?.some((c) => c.parent || c.clipToBox)
+  )
+    return parsed;
+  if (schemaVersion === 58) return { ...parsed, advancedContent: { ...content, schemaVersion } };
+  return !content.zoom.regions.some((region) => region.perspective?.camera) &&
     (schemaVersion === 57 ||
       (!shapes?.some((c) => c.kind !== 'rectangle') &&
         (schemaVersion === 56 ||
@@ -212,8 +217,9 @@ export function matchesStoredBaselineSchema(
         expected === 54 ||
         expected === 55 ||
         expected === 56 ||
-        expected === 57) &&
-        parsed === 58))
+        expected === 57 ||
+        expected === 58) &&
+        parsed === 59))
   );
 }
 

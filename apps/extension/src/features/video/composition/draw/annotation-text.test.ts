@@ -228,3 +228,26 @@ it('fits glyph overhang and outline when there is no background', () => {
     height: 7.6,
   });
 });
+
+it('clips animated label ink before drawing a parented title', () => {
+  const text = createReviewAnnotationTextClip('text', 'Attached', 0, 3, 1);
+  text.transform = { x: 0.25, y: 0.25, width: 0.5, height: 0.25, rotation: 0 };
+  text.parent = { id: 'shape', pose: text.transform };
+  const ctx = {
+    save: vi.fn(),
+    restore: vi.fn(),
+    translate: vi.fn(),
+    scale: vi.fn(),
+    rotate: vi.fn(),
+    beginPath: vi.fn(),
+    rect: vi.fn(),
+    clip: vi.fn(),
+    fillText: vi.fn(),
+    strokeText: vi.fn(),
+    measureText: () => ({ width: 50 }),
+  };
+  const plane = { width: 640, height: 360 };
+  drawReviewAnnotationText(ctx as unknown as CanvasRenderingContext2D, text, 1, plane, plane);
+  expect(ctx.rect).toHaveBeenCalledWith(160, 90, 320, 90);
+  expect(ctx.clip).toHaveBeenCalledBefore(ctx.fillText);
+});

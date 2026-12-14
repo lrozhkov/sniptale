@@ -559,7 +559,8 @@ function renderClipStyleFields(
       runtime.selectedTrackLocked,
       props.onUpdateTextStyle,
       props.recentColors,
-      props.onRememberRecentColor
+      props.onRememberRecentColor,
+      { project: props.project, time: props.currentTime ?? clip.startTime }
     ) ??
     renderShapeStyleFields(
       clip,

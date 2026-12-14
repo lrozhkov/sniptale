@@ -147,7 +147,8 @@ export function renderTextStyleFields(
   selectedTrackLocked: boolean,
   onUpdateTextStyle: WorkspaceSidebarProps['onUpdateTextStyle'],
   recentColors?: WorkspaceSidebarProps['recentColors'],
-  onRememberRecentColor?: WorkspaceSidebarProps['onRememberRecentColor']
+  onRememberRecentColor?: WorkspaceSidebarProps['onRememberRecentColor'],
+  scene?: { project: WorkspaceSidebarProps['project']; time: number }
 ) {
   if (!selectedClip || !isTextClip(selectedClip)) {
     return null;
@@ -156,6 +157,7 @@ export function renderTextStyleFields(
   return (
     <div className="sniptale-parameter-stack space-y-3">
       <AnimatedTitleFields
+        scene={scene}
         clip={selectedClip}
         disabled={selectedTrackLocked}
         update={onUpdateTextStyle}

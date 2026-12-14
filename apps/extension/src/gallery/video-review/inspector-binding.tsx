@@ -1307,6 +1307,8 @@ function ReviewSelectionBinding({
     if (clip)
       return (
         <ReviewAnnotationTextInspector
+          time={position.resultTime}
+          segments={state.model.segments}
           key={`${state.model.workspace.sourceAssetId}:${clip.id}`}
           clip={clip}
           editor={state.editors.annotationEffects}

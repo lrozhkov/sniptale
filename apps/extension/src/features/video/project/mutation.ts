@@ -14,6 +14,7 @@ import {
   TRACK_MIX_PROJECT_VERSION,
   GAIN_POINTS_PROJECT_VERSION,
   BEAT_MARKERS_PROJECT_VERSION,
+  SHAPE_PARENT_PROJECT_VERSION,
   VIRTUAL_CAMERA_PROJECT_VERSION,
   GRAPHIC_KEYS_PROJECT_VERSION,
   TRACK_PROCESSING_PROJECT_VERSION,
@@ -128,12 +129,15 @@ function motionSchemaRequirement(regions: VideoProject['motionRegions']): VideoP
 }
 
 function clipSchemaRequirement(clips: VideoProject['clips']): VideoProject['version'] {
+  if (clips.some((c) => c.type === 'TEXT' && (c.title?.parent || c.title?.clipToBox)))
+    return SHAPE_PARENT_PROJECT_VERSION;
   if (clips.some((c) => c.type === 'SHAPE' && c.rectangle && c.shapeType !== 'RECTANGLE'))
     return GRAPHIC_KEYS_PROJECT_VERSION;
   if (clips.some((c) => c.type === 'AUDIO' && c.beatMarkers !== undefined))
     return BEAT_MARKERS_PROJECT_VERSION;
   if (clips.some((c) => c.type === 'AUDIO' && c.gainPoints !== undefined))
     return GAIN_POINTS_PROJECT_VERSION;
+
   if (clips.some((c) => c.type === 'SHAPE' && c.rectangle?.live))
     return LIVE_REGION_PROJECT_VERSION;
   if (clips.some((clip) => clip.type === 'SHAPE' && clip.rectangle))
@@ -372,6 +376,24 @@ export function applyVideoProjectMutationPatch(
   project: VideoProject,
   patch: Omit<Partial<VideoProject>, 'updatedAt'>
 ): VideoProject {
+  if (patch.clips?.some((clip) => clip.type === 'TEXT' && clip.title?.parent)) {
+    const ids = new Set(patch.clips.map((clip) => clip.id));
+    const removed = new Set(
+      project.clips
+        .filter((clip) => clip.type === 'SHAPE' && !ids.has(clip.id))
+        .map((clip) => clip.id)
+    );
+    if (removed.size)
+      patch = {
+        ...patch,
+        clips: patch.clips.map((clip) => {
+          if (clip.type !== 'TEXT' || !clip.title?.parent || !removed.has(clip.title.parent.id))
+            return clip;
+          const { parent: _, ...title } = clip.title;
+          return { ...clip, title: { ...title, clipToBox: true as const } };
+        }),
+      };
+  }
   return {
     ...project,
     ...patch,

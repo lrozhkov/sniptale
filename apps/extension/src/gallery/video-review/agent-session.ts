@@ -183,7 +183,8 @@ function planContent(
   request: Extract<EditingRequest, { type: 'edit.batch' | 'focus.create' | 'text.create' }>,
   document: ReturnType<ReviewSession['getSnapshot']>['document'],
   duration: number,
-  ui: import('../../features/video/review/advanced/types').QuickEditUiState
+  ui: import('../../features/video/review/advanced/types').QuickEditUiState,
+  sceneSizeAt: Parameters<typeof planReviewBatch>[5]
 ) {
   if (request.type === 'edit.batch') {
     const issues: EditingBatchIssue[] = [];
@@ -192,7 +193,8 @@ function planContent(
       duration,
       request.operations,
       request.dryRun ? issues : undefined,
-      ui
+      ui,
+      sceneSizeAt
     );
     if (issues.length) return { issues };
     return { after, dryRun: request.dryRun, result: { applied: !request.dryRun, results } };
@@ -572,6 +574,8 @@ export function createGalleryAgentSession(
         preparing = false;
       }
     }
+    const batchScene = (projected: typeof document, at: number) =>
+      inspectScene({ ...current(), document: projected }, currentVersion, at, context?.()).scene;
     if (request.type === 'edit.batch' && request.timeline) {
       if (!context) throw new Error('unavailable');
       preparing = true;
@@ -635,7 +639,8 @@ export function createGalleryAgentSession(
           workspace.source.duration,
           request.operations,
           request.dryRun ? issues : undefined,
-          ui
+          ui,
+          batchScene
         );
         if (issues.length)
           return { version: currentVersion, dirty, applied: false, results: [], issues };
@@ -676,7 +681,8 @@ export function createGalleryAgentSession(
       request,
       contentBase?.document ?? document,
       workspace.source.duration,
-      ui
+      ui,
+      batchScene
     );
     if ('issues' in plan && plan.issues)
       return { version: currentVersion, dirty, applied: false, results: [], issues: plan.issues };

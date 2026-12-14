@@ -1,7 +1,9 @@
+import { clearOfLabel } from '../../../project/motion/live-region';
+import { getFittedMediaContentFrame } from '../../draw/fitted-media';
 import { animationElapsed } from '../../../project/effect-instance/timing';
 import { rectangleTransform, nativeRectangleValues } from '../../../project/motion/rectangle';
 import type { VideoProjectShapeClip } from '../../../project/types/model';
-import { animatedTitleSample } from '../../../project/text/animated-title';
+import { animatedTitleSample, attachedTitle } from '../../../project/text/animated-title';
 import { resolveCameraShadowVector } from '../../../project/camera/shadow-direction';
 import { VIDEO_PROJECT_ATTACHMENT_GEOMETRY } from '../../../project/types/export';
 import type { VideoProjectRenderScope } from '../../../project/export/render-scope';
@@ -214,6 +216,7 @@ export function resolveVideoCompositionVisualLayers(
   const timelineIndex = options.timelineIndex ?? createVideoCompositionTimelineIndex(project);
   const visualLayers: VideoCompositionVisualLayer[] = [];
   let hasLive = false;
+  let hasBoundedTitles = false;
   let zIndex = 0;
 
   for (const track of timelineIndex.tracksInRenderOrder) {
@@ -229,17 +232,29 @@ export function resolveVideoCompositionVisualLayers(
       const layer = createVisualLayer(clip, currentTime, project, zIndex, resolvedOptions);
       if (layer) {
         if (layer.kind === 'shape' && layer.clip.rectangle?.live) hasLive = true;
+        if (
+          layer.kind === 'text' &&
+          (layer.clip.titleSample?.document.parent || layer.clip.titleSample?.document.clipToBox)
+        )
+          hasBoundedTitles = true;
         visualLayers.push(layer);
         zIndex += 1;
       }
     }
   }
 
+  if (hasBoundedTitles) resolveTitleParents(visualLayers, project);
   if (!hasLive) return visualLayers;
   const protectedScene =
-    visualLayers.some((layer) =>
-      layer.kind === 'shape' ? !layer.clip.rectangle?.live : layer.kind !== 'video'
-    ) ||
+    visualLayers.some((layer) => {
+      if (layer.kind === 'shape') return !layer.clip.rectangle?.live;
+      if (
+        layer.kind === 'text' &&
+        (layer.clip.titleSample?.document.parent || layer.clip.titleSample?.document.clipToBox)
+      )
+        return false;
+      return layer.kind !== 'video';
+    }) ||
     resolveVideoCompositionSpotlights(project, currentTime).scene.some(
       (s) => s.spotlight.effect !== 'magnify'
     );
@@ -260,9 +275,88 @@ export function resolveVideoCompositionVisualLayers(
       owner.spotlights?.some((s) => s.spotlight.effect !== 'magnify')
     )
       return false;
+    if (hasBoundedTitles && !clearOfLinkedTitles(project, visualLayers, layer, owner, currentTime))
+      return false;
+    if (hasBoundedTitles) layer.isolateSample = true;
     layer.sampleOwner = owner;
     return true;
   });
+}
+
+function clearOfLinkedTitles(
+  project: VideoProjectRenderScope,
+  layers: VideoCompositionVisualLayer[],
+  lift: Extract<VideoCompositionVisualLayer, { kind: 'shape' }>,
+  owner: Extract<VideoCompositionVisualLayer, { kind: 'video' }>,
+  time: number
+) {
+  const live = lift.clip.rectangle?.live;
+  if (
+    !live ||
+    owner.rotation ||
+    owner.trackRole === 'CAMERA' ||
+    owner.clip.sourceStyles?.length ||
+    owner.clip.sourceFilters ||
+    owner.clip.cameraSplit ||
+    project.sceneBackground?.motion ||
+    project.transitions?.length ||
+    project.compositionJoins?.length ||
+    project.effectInstances?.length ||
+    project.motionRegions?.length ||
+    layers.filter((layer) => layer.kind === 'shape').length !== 1
+  )
+    return false;
+  const mapping = resolveCursorSourcePointMapping(project, owner.clipId, time);
+  if (!mapping) return false;
+  const video = getFittedMediaContentFrame(mapping);
+  const source = { width: mapping.sourceWidth, height: mapping.sourceHeight };
+  return layers.every((layer) => {
+    if (layer.kind !== 'text') return true;
+    const label = layer.clip.titleSample?.document;
+    return (
+      (label?.clipToBox || label?.parent?.id === lift.clipId) &&
+      clearOfLabel(live, label.transform, { plane: project, source, video })
+    );
+  });
+}
+
+function resolveTitleParents(
+  layers: VideoCompositionVisualLayer[],
+  plane: { width: number; height: number }
+) {
+  const shapes = new Map<string, VideoCompositionVisualLayer>();
+  for (const layer of layers) {
+    if (layer.kind === 'shape' && layer.clip.rectangle) shapes.set(layer.clipId, layer);
+  }
+  let count = 0;
+  for (const layer of layers) {
+    const sample = layer.kind === 'text' && layer.clip.titleSample;
+    if (sample && sample.document.parent) {
+      const owner = shapes.get(sample.document.parent.id);
+      if (!owner) continue;
+      const frame = attachedTitle(
+        sample.document,
+        {
+          x: owner.x / plane.width,
+          y: owner.y / plane.height,
+          width: owner.width / plane.width,
+          height: owner.height / plane.height,
+          rotation: owner.rotation,
+        },
+        plane
+      );
+      if (!frame) continue;
+      sample.document = frame;
+      const box = frame.transform;
+      layer.x = box.x * plane.width;
+      layer.y = box.y * plane.height;
+      layer.width = box.width * plane.width;
+      layer.height = box.height * plane.height;
+      layer.rotation = (box.rotation * 180) / Math.PI;
+    }
+    layers[count++] = layer;
+  }
+  layers.length = count;
 }
 
 export function resolveVideoCompositionEffectInputLayers(

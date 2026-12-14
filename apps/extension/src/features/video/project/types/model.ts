@@ -94,6 +94,7 @@ export const GAIN_POINTS_PROJECT_VERSION = 66;
 export const BEAT_MARKERS_PROJECT_VERSION = 67;
 export const GRAPHIC_KEYS_PROJECT_VERSION = 68;
 export const VIRTUAL_CAMERA_PROJECT_VERSION = 69;
+export const SHAPE_PARENT_PROJECT_VERSION = 70;
 export const TRACK_PROCESSING_PROJECT_VERSION = 65;
 
 /** Freeze pauses on the original Gallery scene and its separate audio clock. */
@@ -532,7 +533,8 @@ export interface VideoProject {
     | 66
     | 67
     | 68
-    | 69;
+    | 69
+    | 70;
   sourceInteractionDocuments?: VideoProjectSourceInteractionDocument[];
   sourceVoiceoverDocuments?: VideoProjectSourceVoiceoverDocument[];
   sourceAudioDocuments?: VideoProjectSourceAudioDocument[];
@@ -606,7 +608,16 @@ export interface VideoSourceStyle {
 /** Host owns editable text, geometry, placement and trim. This clock retains authored animation time. */
 export type AnimatedTitle = Pick<
   ReviewAnnotationTextClip,
-  'id' | 'enabled' | 'fontSize' | 'color' | 'appearance' | 'entrance' | 'exit' | 'loop'
+  | 'id'
+  | 'parent'
+  | 'clipToBox'
+  | 'enabled'
+  | 'fontSize'
+  | 'color'
+  | 'appearance'
+  | 'entrance'
+  | 'exit'
+  | 'loop'
 > & {
   duration: number;
   offset: number;

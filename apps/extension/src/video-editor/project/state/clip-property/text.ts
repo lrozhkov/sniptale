@@ -1,5 +1,6 @@
 import {
   titleSettings,
+  linkAnimatedTitle,
   validAnimatedTitle,
   validAnimatedTitleWork,
 } from '../../../../features/video/project/text/animated-title';
@@ -8,6 +9,7 @@ import {
   MAX_RECTANGLE_KEYS,
   rectangleKeyCount,
 } from '../../../../features/video/project/motion/rectangle';
+import { isVideoProjectClip } from '../../../../features/video/project/validation/clips';
 import { applyVideoProjectMutationPatch } from '../../../../features/video/project/mutation';
 import {
   VideoProjectClipType,
@@ -133,6 +135,13 @@ function createTextClipStyleUpdater(
           JSON.stringify(clip.title) !== JSON.stringify(edit.previous)
         )
           return project;
+        if (edit.parentId !== undefined) {
+          const linked = linkAnimatedTitle(project, clip, edit.parentId, state.currentTime);
+          if (!linked || !isVideoProjectClip(linked)) return project;
+          return applyVideoProjectMutationPatch(project, {
+            clips: project.clips.map((c) => (c === clip ? linked : c)),
+          });
+        }
         const clock = clip.title ?? { id: clip.id, offset: 0, rate: 1, duration: clip.duration };
         const title = { ...clock, ...structuredClone(titleSettings(edit.settings)) };
         if (

@@ -7654,6 +7654,7 @@
       "annotationEffects": "Аннотации",
       "annotationText": "Текст",
       "annotationTextAdd": "Добавить текст",
+      "liftedRegion": "Фрагмент записи",
       "liftRegion": "Вынести на слой",
       "liveAdjust": "Размер, позиция и ключи",
       "liveRatio": "Пропорции",

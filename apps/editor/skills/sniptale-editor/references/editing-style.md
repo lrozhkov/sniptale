@@ -98,6 +98,18 @@ Use a rectangle to separate a title from a busy picture. Add the title after the
 {"type":"shape.create","ref":"plate","timeDomain":"result","start":1,"end":3,"fullFrame":true,"values":{"fill":"#182137ff"},"keys":[{"property":"opacity","at":0,"value":0,"transition":"ease-in-out"},{"property":"opacity","at":0.3,"value":1},{"property":"opacity","at":1.7,"value":1},{"property":"opacity","at":2,"value":0}]}
 ```
 
+### Follow a shape
+
+Keep a heading on the screen. Attach a short label to a moving shape when the label identifies that shape. Use a frame where both objects are visible. Set `parent.at` in result seconds. Position the label in screen coordinates at that time. The label follows the shape as it moves, turns and changes size. Its box clips the text. Leave room for accents and animation.
+
+```json
+{"operations":[{"type":"shape.create","ref":"badge","timeDomain":"result","start":1,"end":5,"values":{"x":0.1,"y":0.72,"width":0.3,"height":0.14,"fill":"#183451ff"},"keys":[{"at":0,"property":"x","value":0.1,"transition":"ease-in-out"},{"at":3,"property":"x","value":0.55}]},{"type":"title.create","ref":"name","timeDomain":"result","start":1,"end":5,"text":"STATUS","box":{"x":0.1,"y":0.72,"width":0.3,"height":0.14},"fontSize":0.05,"parent":{"id":"$badge","at":1}}]}
+```
+
+Use `titles.style` with `ids` and `parent` to change the link. To release the label in place, set `parent` to `{"id":null,"at":3}`. The link does not change the paint order. The label disappears outside the active interval of its parent.
+
+For a live detail, keep the label clear of the original source area. Check the first, middle and last frames. If the editor cannot check separation, it hides the copy. Keep masks in place.
+
 ### Lift a detail that changes
 
 Use a live sample for a counter, a row or a progress bar. Keep the surrounding page still. Place the copy in empty space. The sample follows the recording clock, including pauses. It adds no audio. The original stays visible.

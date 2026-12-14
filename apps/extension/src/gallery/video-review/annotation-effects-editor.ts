@@ -1,3 +1,4 @@
+import { removeReviewGraphics } from '../../features/video/review/annotation-effects/types';
 import { createLiveTool, startLiveArea, type LiveLayout } from './live-region-edit';
 import {
   createReviewRectangle,
@@ -976,19 +977,7 @@ export function useReviewAnnotationEffects(
     },
     remove: (id: string) => {
       if (draft.current) cancelGesture();
-      void mutate(
-        (lane) =>
-          lane && {
-            ...lane,
-            instances: lane.instances.filter((item) => item.id !== id),
-            ...(lane.shapeClips
-              ? { shapeClips: lane.shapeClips.filter((item) => item.id !== id) }
-              : {}),
-            ...(lane.textClips
-              ? { textClips: lane.textClips.filter((item) => item.id !== id) }
-              : {}),
-          }
-      );
+      void mutate((lane) => lane && removeReviewGraphics(lane, new Set([id])));
     },
     splitShape: (id: string, time: number) => {
       if (draft.current) return;

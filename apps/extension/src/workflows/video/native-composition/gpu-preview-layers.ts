@@ -596,7 +596,7 @@ export async function buildNativeGpuPreviewLayers(args: {
             : {}),
         };
         body = liveRegionLayers(
-          { ...size, picture, crop: owner.clip.sourceCrop },
+          { ...size, picture, crop: owner.clip.sourceCrop, isolateSample: layer.isolateSample },
           layer.clip.rectangle.live,
           { x: layer.x, y: layer.y, width: layer.width, height: layer.height },
           layer.clip.style.borderRadius,
