@@ -1190,7 +1190,17 @@ export const editingTools = [
             ),
             warnings: z.array(
               z.strictObject({
-                code: z.enum(['cropped', 'outside', 'title-overlap', 'abrupt-return', 'gain-risk']),
+                code: z.enum([
+                  'cropped',
+                  'outside',
+                  'protected',
+                  'outside-crop',
+                  'hidden',
+                  'transparent',
+                  'title-overlap',
+                  'abrupt-return',
+                  'gain-risk',
+                ]),
                 ids: z.array(z.string()),
               })
             ),
@@ -1198,7 +1208,7 @@ export const editingTools = [
         )
         .optional()
         .describe(
-          'Sampled geometry and gain risks only. Warnings do not block edits or prove clipping.'
+          'Sampled visibility, geometry and gain risks. Warnings do not block edits or prove audio clipping.'
         ),
       timeline: z
         .array(z.strictObject({ id, start: z.number(), end: z.number(), kind: z.string() }))

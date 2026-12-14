@@ -1,3 +1,5 @@
+import { buildReviewTimeMap } from '../../features/video/review/timeline';
+import { createReviewAdvancedContentOperation } from '../../features/video/review/document';
 import { createReviewCaptionSettings } from '../../features/video/review/text-document';
 import { editingTools } from '@sniptale/runtime-contracts/video/editing';
 import { expect, it, vi } from 'vitest';
@@ -445,6 +447,272 @@ it('moves between targets without a camera reset and undoes both as one edit', a
       requestId: crypto.randomUUID(),
     });
     expect(await agent.inspect()).toMatchObject({ focus: [] });
+  } finally {
+    agent.close();
+  }
+});
+
+it('checks a short lifted region and reports its actual visibility without committing the proposal', async () => {
+  const agent = open();
+  agent.session.setAutosaveEnabled(false);
+  try {
+    let before = await agent.inspect();
+    const source = { x: 0.1, y: 0.3, width: 0.4, height: 0.2 };
+    const live = { type: 'shape.create', timeDomain: 'result', start: 5, end: 6, source };
+    const cover = { type: 'shape.create', timeDomain: 'result', start: 5, end: 6, fullFrame: true };
+    const crop = {
+      type: 'track.patch',
+      changes: [
+        {
+          action: 'set',
+          path: ['canvas'],
+          value: { width: 640, height: 360, crop: { x: 0.2, y: 0, width: 0.8, height: 1 } },
+        },
+      ],
+    };
+    const check = async (operations: unknown[], inspectAt?: number[]) => {
+      const result = await agent.execute({
+        type: 'edit.batch',
+        version: before.version,
+        requestId: crypto.randomUUID(),
+        dryRun: true,
+        operations,
+        ...(inspectAt ? { inspectAt } : {}),
+      });
+      const contract = editingTools.find((tool) => tool.name === 'edit.batch')!;
+      expect(contract.output.parse(result)).toEqual(result);
+      return result;
+    };
+    expect(await check([live])).toMatchObject({
+      checks: [{ at: 5.5, layers: [], warnings: [{ code: 'hidden' }] }],
+    });
+    expect(await agent.inspect()).toEqual(before);
+    await agent.execute({
+      type: 'tracks.switch',
+      version: before.version,
+      requestId: crypto.randomUUID(),
+      enabled: { zoom: true, annotationEffects: true },
+    });
+    before = await agent.inspect();
+    expect(await check([live, cover])).toMatchObject({
+      applied: false,
+      checks: [{ at: 5.5, warnings: [{ code: 'protected', ids: [expect.any(String)] }] }],
+    });
+    expect(await check([crop, live], [6, 5.5])).toMatchObject({
+      checks: [
+        { at: 6, warnings: [] },
+        { at: 5.5, warnings: [{ code: 'outside-crop' }] },
+      ],
+    });
+    expect(await check([live])).toMatchObject({ checks: [{ at: 5.5, warnings: [] }] });
+    expect(await check([{ ...cover, values: { opacity: 0 } }])).toMatchObject({
+      checks: [{ at: 5.5, warnings: [{ code: 'transparent' }] }],
+    });
+    expect(await agent.inspect()).toEqual(before);
+  } finally {
+    agent.close();
+  }
+});
+
+it('reserves the bounded automatic checks for a late change on the edited clock', async () => {
+  const agent = open();
+  agent.session.setAutosaveEnabled(false);
+  try {
+    const { version } = await agent.inspect();
+    const shape = { type: 'shape.create', timeDomain: 'result', fullFrame: true };
+    await agent.execute({
+      version,
+      type: 'edit.batch',
+      requestId: crypto.randomUUID(),
+      operations: Array.from({ length: 10 }, (_, start) => ({ ...shape, start, end: start + 1 })),
+    });
+    const before = await agent.inspect();
+    const draft = await agent.execute({
+      version: before.version,
+      type: 'edit.batch',
+      requestId: crypto.randomUUID(),
+      dryRun: true,
+      timeline: [{ kind: 'cut', start: 20, end: 22 }],
+      operations: [{ ...shape, start: 30, end: 31, values: { fill: '#11223300' } }],
+    });
+    const result = editingTools.find((tool) => tool.name === 'edit.batch')!.output.parse(draft);
+    expect(result.checks).toHaveLength(8);
+    expect(result.checks?.[0]).toMatchObject({
+      at: 30.5,
+      sourceTime: 32.5,
+      warnings: [{ code: 'transparent' }],
+    });
+    expect(await agent.inspect()).toEqual(before);
+  } finally {
+    agent.close();
+  }
+});
+
+it('checks a hidden live clip changed through track.patch by index or address', async () => {
+  const agent = open();
+  agent.session.setAutosaveEnabled(false);
+  try {
+    const source = { x: 0.1, y: 0.3, width: 0.4, height: 0.2 };
+    await agent.execute({
+      version: (await agent.inspect()).version,
+      type: 'edit.batch',
+      requestId: crypto.randomUUID(),
+      operations: [1, 5].map((start) => ({
+        type: 'shape.create',
+        timeDomain: 'result',
+        start,
+        end: start + 1,
+        source,
+      })),
+    });
+    const before = await agent.inspect();
+    const id =
+      agent.session.getSnapshot().document.advancedContent.annotationEffects!.shapeClips![1]!.id;
+    for (const key of [1, '@' + id]) {
+      const result = await agent.execute({
+        version: before.version,
+        type: 'edit.batch',
+        requestId: crypto.randomUUID(),
+        dryRun: true,
+        ...(typeof key === 'string' ? { inspectAt: [5.5] } : {}),
+        operations: [
+          {
+            type: 'track.patch',
+            changes: [
+              {
+                action: 'set',
+                path: ['annotationEffects', 'shapeClips', key, 'shadow'],
+                value: 0.5,
+              },
+            ],
+          },
+        ],
+      });
+      expect(result).toMatchObject({
+        results: [{ count: 1 }],
+        checks: [{ at: 5.5, layers: [], warnings: [{ code: 'hidden', ids: [id] }] }],
+      });
+    }
+    expect(await agent.inspect()).toEqual(before);
+  } finally {
+    agent.close();
+  }
+});
+
+it('prioritizes both audible parts of an edited recording after an interior cut', async () => {
+  const agent = open();
+  agent.session.setAutosaveEnabled(false);
+  try {
+    const { version } = await agent.inspect();
+    await agent.execute({
+      version,
+      type: 'edit.batch',
+      requestId: crypto.randomUUID(),
+      operations: Array.from({ length: 8 }, (_, i) => ({
+        type: 'shape.create',
+        timeDomain: 'result',
+        start: i / 3,
+        end: (i + 1) / 3,
+      })),
+    });
+    const content = agent.session.getSnapshot().document.advancedContent;
+    const after = structuredClone(content);
+    after.audio.voiceoverSegments = buildReviewTimeMap(40, []);
+    after.audio.voiceover = [
+      {
+        id: 'voice',
+        assetId: 'project-asset:asset',
+        timelineStart: 3,
+        sourceOffset: 2,
+        duration: 4,
+        volume: 0.1,
+        muted: false,
+        fadeIn: 0,
+        fadeOut: 0,
+        sourceAnchor: [{ start: 3, end: 7, offset: 0, duration: 4 }],
+      },
+    ];
+    const operation = createReviewAdvancedContentOperation({
+      id: crypto.randomUUID(),
+      at: Date.now(),
+      before: content,
+      after,
+    });
+    if (!operation) throw new Error('Missing recording operation');
+    await agent.session.applyCommand(agent.session.getSnapshot().document, () => true, {
+      kind: 'commit',
+      consumeDraft: false,
+      operation,
+    });
+    await agent.execute({
+      type: 'tracks.switch',
+      version: (await agent.inspect()).version,
+      requestId: crypto.randomUUID(),
+      enabled: { voiceover: true, audio: true },
+    });
+    const before = await agent.inspect();
+    const draft = await agent.execute({
+      version: before.version,
+      type: 'edit.batch',
+      requestId: crypto.randomUUID(),
+      dryRun: true,
+      timeline: [{ kind: 'cut', start: 4, end: 5 }],
+      operations: [
+        {
+          type: 'track.patch',
+          changes: [{ action: 'set', path: ['audio', 'voiceover', '@voice', 'volume'], value: 1 }],
+        },
+      ],
+    });
+    const result = editingTools.find((tool) => tool.name === 'edit.batch')!.output.parse(draft);
+    expect(result.checks?.slice(0, 2).map((check) => check.at)).toEqual([3.5, 5]);
+    expect(await agent.inspect()).toEqual(before);
+  } finally {
+    agent.close();
+  }
+});
+
+it('checks the final return of a changed camera across a cut after earlier cameras', async () => {
+  const agent = open();
+  agent.session.setAutosaveEnabled(false);
+  try {
+    const { version } = await agent.execute({
+      type: 'tracks.switch',
+      version: (await agent.inspect()).version,
+      requestId: crypto.randomUUID(),
+      enabled: { zoom: true },
+    });
+    const created = await agent.execute({
+      version,
+      type: 'edit.batch',
+      requestId: crypto.randomUUID(),
+      operations: [1, 5, 10].map((start) => ({
+        type: 'focus.create',
+        timeDomain: 'result',
+        start,
+        end: start + (start === 10 ? 4 : 2),
+        scale: 1.5,
+        centerX: 0.4,
+        centerY: 0.5,
+      })),
+    });
+    const draft = await agent.execute({
+      version: created.version,
+      type: 'edit.batch',
+      requestId: crypto.randomUUID(),
+      dryRun: true,
+      timeline: [{ kind: 'cut', start: 11, end: 12 }],
+      operations: [
+        {
+          type: 'track.patch',
+          changes: [
+            { action: 'set', path: ['zoom', 'regions', 2, 'transform', 'scale'], value: 2 },
+          ],
+        },
+      ],
+    });
+    const result = editingTools.find((tool) => tool.name === 'edit.batch')!.output.parse(draft);
+    expect(result.checks?.slice(0, 4).map((check) => check.at)).toEqual([10.5, 11, 12, 13]);
   } finally {
     agent.close();
   }

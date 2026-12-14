@@ -127,7 +127,7 @@ Start with a static wide shot. Never use consecutive zooms to simulate a crop, o
 
 Before narration, call `project.inspect` with `scenes`. For example, use `{"scenes":[{"seconds":5,"source":[{"start":1,"end":3}]}]}`. Read `rhythm.budget`. The two seconds of footage leave a gap of three seconds at normal speed. Use a longer source interval if permitted.
 
-Prefer one `edit.batch` for related timeline and styling changes. Put source insertions in `timeline`. The editor computes result times before it applies `operations`. Check the proposed `rhythm` before the write. To compare drafts, set `"inspectAt":[0.5,2.5]` on both dry runs. Choose up to eight result times. Compare `checks` for camera scale, visible source and layer boxes. A warning can indicate a deliberate overlap. Check the frames before you adjust it. A gain warning indicates a risk. Use the mix preview to check the sound.
+Prefer one `edit.batch` for related timeline and styling changes. Put source insertions in `timeline`. The editor computes result times before it applies `operations`. Check the proposed `rhythm` before the write. The editor samples up to eight times. A short overlap can occur between samples. To compare drafts, set `"inspectAt":[0.5,2.5]` on both dry runs. Choose up to eight result times. Compare `checks` for camera scale, visible source and layer boxes. A warning can indicate a deliberate overlap. Check the frames before you adjust it. A gain warning indicates a risk. Use the mix preview to check the sound.
 
 ```json
 {"type":"edit.batch","version":"VERSION","dryRun":true,"timeline":[{"kind":"cut","start":1,"end":2},{"kind":"freeze","at":3,"duration":1}],"operations":[{"type":"title.create","timeDomain":"result","start":2,"end":3,"text":"Preview"}]}

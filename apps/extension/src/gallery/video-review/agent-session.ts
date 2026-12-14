@@ -12,6 +12,7 @@ import { quickEditFocusType } from '../../features/video/review/advanced/focus-l
 import { inspectTracks, insertAnimation } from './agent-tracks';
 import {
   applyReviewOperation,
+  equalAdvancedContentValue,
   CANONICAL_REVIEW_EDIT_FLAGS,
 } from '../../features/video/review/document';
 import { trackRegion } from '../../workflows/video-review/track-region';
@@ -140,26 +141,42 @@ function inspectProject(
   };
 }
 
+type Content = ReturnType<ReviewSession['getSnapshot']>['document']['advancedContent'];
+
+// A track patch can replace a collection or use numeric indexes. Compare the final objects by ID.
+function changedAddresses(before: Content, after: Content) {
+  const touched = new Set<string>();
+  type Items = readonly { id: string }[] | undefined;
+  const collect = (path: string[], previous: Items, next: Items) => {
+    if (!next || previous === next) return;
+    const originals = new Map(previous?.map((item) => [item.id, item]));
+    for (const item of next) {
+      if (!equalAdvancedContentValue(originals.get(item.id), item))
+        touched.add(address([...path, '@' + item.id]));
+    }
+  };
+  for (const key of ['shapeClips', 'textClips', 'instances'] as const)
+    collect(
+      ['annotationEffects', key],
+      before.annotationEffects?.[key],
+      after.annotationEffects?.[key]
+    );
+  collect(['zoom', 'regions'], before.zoom.regions, after.zoom.regions);
+  for (const key of ['music', 'voiceover'] as const)
+    collect(['audio', key], before.audio[key], after.audio[key]);
+  return touched;
+}
+
 function checkCandidate(
   state: ReturnType<ReviewSession['getSnapshot']>,
   version: string,
   requested: number[] | undefined,
+  before: Content,
   context?: OutputContext
 ) {
-  const { rhythm, titles, resultDuration, focus } = inspectProject(state, version, true);
-  const samples = new Set<number>();
-  for (const [index, items] of [focus, titles].entries()) {
-    for (const item of items) {
-      const first = item.resultSlices[0];
-      if (!first || first.start >= resultDuration) continue;
-      const end = Math.min(resultDuration, item.resultSlices.at(-1)!.end);
-      samples.add((first.start + end) / 2);
-      if (!index && end < resultDuration) samples.add(end);
-      if (samples.size >= (index ? 8 : 4)) break;
-    }
-  }
-  if (!samples.size && resultDuration > 0) samples.add(resultDuration / 2);
-  return { rhythm, checks: checkScenes(state, version, requested ?? [...samples], context) };
+  const { rhythm } = inspectProject(state, version, true);
+  const touched = changedAddresses(before, state.document.advancedContent);
+  return { rhythm, checks: checkScenes(state, version, requested, touched, context) };
 }
 
 function planContent(
@@ -586,7 +603,13 @@ export function createGalleryAgentSession(
           return { version: currentVersion, dirty, applied: false, results: [], issues };
         const candidate = { ...current(), document: { ...projected, advancedContent: after } };
         const preview = request.dryRun
-          ? checkCandidate(candidate, currentVersion, request.inspectAt, context?.())
+          ? checkCandidate(
+              candidate,
+              currentVersion,
+              request.inspectAt,
+              projected.advancedContent,
+              context?.()
+            )
           : { rhythm: inspectProject(candidate, currentVersion, true).rhythm };
         await apply(
           {
@@ -677,6 +700,7 @@ export function createGalleryAgentSession(
             { ...after, document: { ...document, advancedContent: plan.after } },
             currentVersion,
             request.inspectAt,
+            document.advancedContent,
             context?.()
           )
         : {}),

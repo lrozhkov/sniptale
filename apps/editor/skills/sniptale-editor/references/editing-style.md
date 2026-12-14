@@ -98,7 +98,14 @@ Use a live sample for a counter, a row or a progress bar. Keep the surrounding p
 {"type":"shape.create","ref":"detail","timeDomain":"result","start":1,"end":5,"source":{"x":0.1,"y":0.4,"width":0.5,"height":0.1},"values":{"x":0.1,"y":0.08,"width":0.8,"height":0.16,"radius":8},"shadow":0.25,"keys":[{"at":0,"property":"sourceY","value":0.4},{"at":2,"property":"sourceY","value":0.3}]}
 ```
 
-The example follows a row that moves up during a scroll. Sample the start, middle and end to check the digits against the original. Adjust `sourceX`, `sourceY`, `sourceWidth` and `sourceHeight` to follow the content. Use `x` and `y` to move the copy. Match the two aspect ratios to avoid distortion. A crop or a protective overlay can hide the copy. Check `project.inspect` for the cause. Never remove a privacy mask to make the copy visible.
+The example follows a row that moves up during a scroll. Sample the start, middle and end to check the digits against the original. Adjust `sourceX`, `sourceY`, `sourceWidth` and `sourceHeight` to follow the content. Use `x` and `y` to move the copy. Match the two aspect ratios to avoid distortion. A crop or a protective overlay can hide the copy. Check `checks[].warnings` in the batch preview. Use `project.inspect` at the same result time after the edit.
+
+| Warning | Action |
+| --- | --- |
+| `hidden` | Check the object and track switches. A live copy uses Focus. A title or a plain rectangle uses Annotations. |
+| `protected` | Select a different interval. Never remove a privacy mask to make the copy visible. |
+| `outside-crop` | Move the source box inside the crop. Leave a small margin at each cut edge. |
+| `transparent` | Check the opacity keys and the fill color. A fade can start or end at zero opacity. |
 
 For a distinct moving feature, try this batch with the current version. Use result seconds for `follow.at` and the optional `follow.end`.
 

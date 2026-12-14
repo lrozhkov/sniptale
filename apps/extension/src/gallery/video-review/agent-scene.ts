@@ -1,3 +1,6 @@
+import { projectReviewFocusGroups } from '../../features/video/review/focus-edits';
+import { projectReviewVoiceover } from '../../features/video/review/voiceover-edits';
+import { address } from '../../features/video/review/agent-objects';
 import { liveSourceRect } from '../../features/video/project/motion/live-region';
 import {
   reviewGraphicsAt,
@@ -30,6 +33,7 @@ import {
 import {
   activeReviewAnnotationSlice,
   projectReviewAnnotationEffect,
+  projectReviewAnnotationTextClip,
   resolveReviewAnnotationTextTime,
 } from '../../features/video/review/annotation-effects/timing';
 import { projectReviewTextFragment } from '../../features/video/review/text-projection';
@@ -207,7 +211,7 @@ function sceneReader(state: State, version: string, context?: OutputContext) {
     facts: context?.resource.telemetry ?? null,
   });
   const styles = projectQuickEditSourceStyles(effective.sourceStyles, fullMap, effective);
-  return (at: number) => {
+  const read = (at: number) => {
     const segment = reviewSegmentAtResult(fullMap, at);
     if (!segment) throw new Error('invalid-time');
     const style = resolveQuickEditSourceStyleSliceAtTime(styles, at);
@@ -258,10 +262,11 @@ function sceneReader(state: State, version: string, context?: OutputContext) {
       },
     };
   };
+  return { read, effective, timeline };
 }
 
 export function inspectScene(state: State, version: string, at: number, context?: OutputContext) {
-  return sceneReader(state, version, context)(at);
+  return sceneReader(state, version, context).read(at);
 }
 
 type Scene = ReturnType<typeof inspectScene>['scene'];
@@ -275,6 +280,18 @@ function risks(scene: Scene, previous: Scene | undefined, sourceAudio: boolean) 
   const titles: Scene['layers'] = [];
   for (const layer of scene.layers) {
     const { viewportBox: box, id, space } = layer;
+    if ('unavailable' in layer && typeof layer.unavailable === 'string') {
+      warnings.push({ code: layer.unavailable, ids: [id] });
+      continue;
+    }
+    if (
+      'opacity' in layer &&
+      (layer.opacity === 0 ||
+        ('fill' in layer && typeof layer.fill === 'string' && layer.fill.endsWith('00')))
+    ) {
+      warnings.push({ code: 'transparent', ids: [id] });
+      continue;
+    }
     if (!box) continue;
     if (
       space === 'content' &&
@@ -285,9 +302,11 @@ function risks(scene: Scene, previous: Scene | undefined, sourceAudio: boolean) 
       warnings.push({ code: 'outside', ids: [id] });
       continue;
     }
-    if (!overlap(box, { x: 0, y: 0, width: 1, height: 1 }))
+    if (!overlap(box, { x: 0, y: 0, width: 1, height: 1 })) {
       warnings.push({ code: 'outside', ids: [id] });
-    else if (box.x < 0 || box.y < 0 || box.x + box.width > 1 || box.y + box.height > 1)
+      continue;
+    }
+    if (box.x < 0 || box.y < 0 || box.x + box.width > 1 || box.y + box.height > 1)
       warnings.push({ code: 'cropped', ids: [id] });
     if (layer.kind === 'title') {
       const other = titles.find((t) => t.viewportBox && overlap(t.viewportBox, box));
@@ -303,16 +322,116 @@ function risks(scene: Scene, previous: Scene | undefined, sourceAudio: boolean) 
   return warnings;
 }
 
+function changedGraphics({ advanced, fullMap }: Timeline, touched: ReadonlySet<string>) {
+  if (!touched.size) return [];
+  const lane = advanced.annotationEffects;
+  return (['shapeClips', 'textClips', 'instances'] as const).flatMap((key) => {
+    const kind = key === 'shapeClips' ? 'rectangle' : key === 'textClips' ? 'title' : 'annotation';
+    return (lane?.[key] ?? []).flatMap((clip) => {
+      if (!touched.has(address(['annotationEffects', key, '@' + clip.id]))) return [];
+      const { slices } =
+        'snapshotId' in clip
+          ? projectReviewAnnotationEffect(clip, fullMap)
+          : projectReviewAnnotationTextClip(clip, fullMap);
+      return [{ id: clip.id, kind, slices }];
+    });
+  });
+}
+
+// Keep at most eight samples per set even on a long timeline. Never average across a cut.
+function sampleTimes(
+  effective: Effective,
+  { advanced, fullMap }: Timeline,
+  touched: ReadonlySet<string>,
+  graphics: ReturnType<typeof changedGraphics>
+) {
+  const duration = fullMap.at(-1)?.resultEnd ?? 0;
+  const priority = new Set<number>();
+  const other = new Set<number>();
+  const add = (changed: boolean, start: number, end: number, camera = false) => {
+    const times = changed ? priority : other;
+    const stop = Math.min(end, duration);
+    if (times.size >= 8 || start < 0 || start >= stop) return;
+    times.add((start + stop) / 2);
+    if (camera && stop < duration && times.size < 8) times.add(stop);
+  };
+  for (const clip of graphics) {
+    for (const { start, end } of clip.slices) {
+      add(true, start, end);
+      if (priority.size === 8) return [...priority];
+    }
+  }
+  const lane = effective.annotationEffects;
+  if (effective.zoomRegions.length) {
+    const groups = projectReviewFocusGroups(
+      advanced.zoom.regions,
+      advanced.focusTimeline ?? advanced.audio.voiceoverSegments
+    );
+    for (const { region, slices } of groups) {
+      const changed = touched.has(address(['zoom', 'regions', '@' + region.id]));
+      for (const slice of slices)
+        if (changed || other.size < 4) add(changed, slice.start, slice.end, true);
+    }
+  }
+  for (const kind of ['textClips', 'shapeClips'] as const) {
+    for (const clip of lane?.[kind] ?? []) {
+      if (other.size >= 8) break;
+      if (!clip.enabled) continue;
+      for (const { start, end } of projectReviewAnnotationTextClip(clip, fullMap).slices)
+        add(false, start, end);
+    }
+  }
+  for (const clip of lane?.instances ?? []) {
+    if (other.size >= 8) break;
+    if (!clip.enabled) continue;
+    for (const { start, end } of projectReviewAnnotationEffect(clip, fullMap).slices)
+      add(false, start, end);
+  }
+  for (const kind of ['music', 'voiceover'] as const) {
+    if (!effective[kind].length) continue;
+    // A cut or hold can give one authored recording several playback IDs.
+    const changed = advanced.audio[kind].filter((clip) =>
+      touched.has(address(['audio', kind, '@' + clip.id]))
+    );
+    const parts = projectReviewVoiceover(
+      changed,
+      advanced.audioTimeline ?? advanced.audio.voiceoverSegments,
+      kind === 'music' ? 'fill' : 'continue'
+    );
+    const ids = new Set(parts.map((part) => part.id));
+    for (const clip of effective[kind])
+      add(ids.has(clip.id), clip.timelineStart, clip.timelineStart + clip.duration);
+  }
+  for (const time of other) if (priority.size < 8) priority.add(time);
+  if (!priority.size && duration > 0) priority.add(duration / 2);
+  return [...priority];
+}
+
 /** Bounded advice on a hypothetical document. Never decode media or submit an edit. */
 export function checkScenes(
   state: State,
   version: string,
-  times: number[],
+  requested: number[] | undefined,
+  touched: ReadonlySet<string>,
   context?: OutputContext
 ) {
-  const at = sceneReader(state, version, context);
+  const { read: at, effective, timeline } = sceneReader(state, version, context);
+  const graphics = changedGraphics(timeline, touched);
+  const times = requested ?? sampleTimes(effective, timeline, touched, graphics);
   return times.map((time) => {
     const scene = at(time).scene;
+    const warnings = risks(
+      scene,
+      time >= 1 / 30 ? at(time - 1 / 30).scene : undefined,
+      !!context?.exporter.index?.audioCodec
+    );
+    for (const { id, kind, slices } of graphics) {
+      if (
+        slices.some(({ start, end }) => start <= time && time < end) &&
+        !scene.layers.some((layer) => layer.id === id && layer.kind === kind)
+      )
+        warnings.push({ code: 'hidden', ids: [id] });
+    }
     return {
       at: time,
       sourceTime: scene.sourceTime,
@@ -324,11 +443,7 @@ export function checkScenes(
         box,
         viewportBox,
       })),
-      warnings: risks(
-        scene,
-        time >= 1 / 30 ? at(time - 1 / 30).scene : undefined,
-        !!context?.exporter.index?.audioCodec
-      ),
+      warnings,
     };
   });
 }
