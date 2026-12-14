@@ -143,6 +143,7 @@ it('accepts a plate and a linked change but rejects unsupported curves and value
     requestId: crypto.randomUUID(),
     operations: [
       shape,
+      { type: 'object.split', id: '$plate', at: 1, ref: 'second' },
       {
         type: 'object.edit',
         id: '$plate',

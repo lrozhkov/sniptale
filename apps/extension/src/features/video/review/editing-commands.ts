@@ -1,6 +1,11 @@
 import { normalizePaintColor } from '@sniptale/foundation/paint';
-import { checkedShape, createReviewRectangle, editRectangleKeys } from './annotation-effects/shape';
-import { constraints, planObjectEdit } from './agent-objects';
+import {
+  checkedShape,
+  createReviewRectangle,
+  editRectangleKeys,
+  splitReviewRectangle,
+} from './annotation-effects/shape';
+import { address, constraints, planObjectEdit } from './agent-objects';
 import type { EditingBatchIssue } from '@sniptale/runtime-contracts/video/editing';
 import { patchTrackContent, TrackChangeError } from './track-editing';
 import {
@@ -239,6 +244,20 @@ function planStep(document: ReviewDocument, duration: number, input: EditingOper
         result: { id: 'annotationEffects/shapeClips/@' + clip.id, ...range },
       };
     }
+    case 'object.split': {
+      const lane = content.annotationEffects;
+      const shape = lane?.shapeClips?.find(
+        (c) => address(['annotationEffects', 'shapeClips', '@' + c.id]) === input.id
+      );
+      if (!shape) throw new Error('missing-item');
+      const split = splitReviewRectangle(lane, shape.id, input.at, segments);
+      const annotationEffects = parseReviewAnnotationEffects(split.lane, segments);
+      if (!annotationEffects) throw new Error('invalid-shape');
+      return {
+        after: { ...content, annotationEffects },
+        result: { id: address(['annotationEffects', 'shapeClips', '@' + split.rightId]) },
+      };
+    }
     case 'object.edit': {
       const planned = planObjectEdit(
         document,
@@ -446,7 +465,10 @@ export function planReviewBatch(
       const ref = 'ref' in input ? input.ref : undefined;
       if (ref && (refs.has(ref) || (input.type === 'object.edit' && input.action === 'delete')))
         throw new Error('invalid-ref');
-      if (input.type === 'object.edit' && input.id.startsWith('$')) {
+      if (
+        (input.type === 'object.edit' || input.type === 'object.split') &&
+        input.id.startsWith('$')
+      ) {
         const target = refs.get(input.id.slice(1));
         if (!target) throw new Error('missing-ref');
         input = { ...input, id: target };

@@ -7650,6 +7650,7 @@
       "shapeOpacity": "Opacity",
       "shapeFill": "Fill",
       "shapeFull": "Full frame",
+      "shapeSplit": "Split at playhead",
       "shapeFade": "Fade in and out",
       "shapeClear": "Clear animation",
       "shapeSmooth": "Ease in and out",

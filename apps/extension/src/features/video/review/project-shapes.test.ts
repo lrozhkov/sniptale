@@ -7,6 +7,7 @@ import { fixture } from './project-conversion.test-support';
 import { planReviewProjectConversion } from './project-conversion';
 import {
   movedRectangle,
+  splitReviewRectangle,
   createReviewRectangle,
   parseReviewShape,
   reviewShapeAt,
@@ -204,4 +205,139 @@ it('preserves a hold change on frame 51 at 30 fps when shifting the left edge', 
     expect(reviewShapeAt(next, frame / 30)?.opacity).toBe(
       reviewShapeAt(shape, frame / 30)?.opacity
     );
+});
+
+it('splits anchored motion on the result clock and preserves layer order through Native', () => {
+  const { input, shape } = scene();
+  const original = structuredClone(shape);
+  const lane = input.document.advancedContent.annotationEffects!;
+  const covering = createReviewRectangle(0, 1, 1);
+  lane.shapeClips!.push(covering);
+  shape.visualAnchor = [{ start: 0, end: 7, offset: 0, rate: 1 }];
+  input.document.edits = [
+    {
+      id: 'fast',
+      kind: 'speed',
+      start: 1,
+      end: 3,
+      requestedStart: 1,
+      requestedEnd: 3,
+      rate: 2,
+      audio: 'speed',
+    },
+    { id: 'skip', kind: 'cut', start: 3, end: 4, requestedStart: 3, requestedEnd: 4 },
+  ];
+  const segments = buildReviewTimeMap(input.source.duration, input.document.edits);
+  const split = splitReviewRectangle(lane, shape.id, 3, segments);
+  const [left, right, other] = split.lane.shapeClips;
+  expect([left?.id, right?.id, other?.id]).toEqual([shape.id, split.rightId, covering.id]);
+  expect(left?.end).toBe(5);
+  expect(right?.start).toBe(5);
+  expect(right?.keys?.x?.at(-1)?.id).toBe('right');
+  const ids = split.lane.shapeClips.flatMap((c) => c.keys?.x?.map((k) => k.id) ?? []);
+  expect(new Set(ids).size).toBe(ids.length);
+  expect(lane.shapeClips).toHaveLength(2);
+  expect(shape.keys).toEqual(original.keys);
+  input.document.advancedContent.annotationEffects = split.lane;
+  const plan = planReviewProjectConversion(input);
+  if (plan.status !== 'prepared') throw Error(JSON.stringify(plan.issues));
+  const project = hydrateVideoProject(JSON.parse(JSON.stringify(plan.project)));
+  expect(isExportReadyVideoProject(project)).toBe(true);
+  for (const at of [1.5, 2, 2.999, 3, 3.01, 4.99]) {
+    const frames = [left!, right!].map((c) => reviewShapeAt(c, at, segments)).filter(Boolean);
+    expect(frames).toHaveLength(1);
+    const expected = reviewShapeAt(shape, at, segments)!.x;
+    expect(frames[0]?.x).toBeCloseTo(expected, 9);
+    const layers = resolveVideoCompositionFrame(project, at).visualLayers.filter(
+      (l) => l.kind === 'shape'
+    );
+    expect(layers).toHaveLength(1);
+    expect(layers[0]!.x / project.width).toBeCloseTo(expected, 9);
+  }
+});
+
+it('rejects a split in a hidden gap and keeps the visible source spans on each side', () => {
+  const { input, shape } = scene();
+  const lane = input.document.advancedContent.annotationEffects!;
+  shape.visualAnchor = [
+    { start: 0, end: 1, offset: 0, rate: 1 },
+    { start: 3, end: 6, offset: 2, rate: 1 },
+  ];
+  const segments = buildReviewTimeMap(input.source.duration, []);
+  expect(() => splitReviewRectangle(lane, shape.id, 2, segments)).toThrow('invalid-split');
+  const { lane: split } = splitReviewRectangle(lane, shape.id, 4, segments);
+  const [left, right] = split.shapeClips;
+  expect(left?.visualAnchor?.[1]).toMatchObject({ start: 3, end: 4, offset: 2 });
+  expect(right?.visualAnchor?.[0]).toMatchObject({ start: 4, end: 6, offset: 0 });
+  expect(parseReviewAnnotationEffects(split, segments)).toBeTruthy();
+});
+
+it('shows only the recolored right piece on frame 27 at double speed', () => {
+  const { input, shape } = scene();
+  const lane = input.document.advancedContent.annotationEffects!;
+  shape.start = 0.6;
+  shape.end = 3;
+  delete shape.keys;
+  shape.visualAnchor = [{ start: 0.6, end: 3, offset: 0, rate: 1 }];
+  input.document.edits = [
+    {
+      id: 'fast',
+      kind: 'speed',
+      start: 0,
+      end: 3,
+      requestedStart: 0,
+      requestedEnd: 3,
+      rate: 2,
+      audio: 'speed',
+    },
+  ];
+  const segments = buildReviewTimeMap(input.source.duration, input.document.edits);
+  const at = 27 / 30;
+  const { lane: split } = splitReviewRectangle(lane, shape.id, at, segments);
+  const [left, right] = split.shapeClips;
+  right!.fill = '#88aaffff';
+  expect(reviewShapeAt(left!, at, segments)).toBeNull();
+  expect(reviewShapeAt(right!, at, segments)?.fill).toBe('#88aaffff');
+  expect(reviewShapeAt(right!, 26 / 30, segments)).toBeNull();
+  input.document.advancedContent.annotationEffects = split;
+  const plan = planReviewProjectConversion(input);
+  if (plan.status !== 'prepared') throw Error(JSON.stringify(plan.issues));
+  const project = hydrateVideoProject(JSON.parse(JSON.stringify(plan.project)));
+  const layers = resolveVideoCompositionFrame(project, at).visualLayers.filter(
+    (l) => l.kind === 'shape'
+  );
+  expect(layers.map((l) => l.clip.style.fillColor)).toEqual(['#88aaffff']);
+});
+
+it('partitions a held frame on the freeze clock without reusing its source time', () => {
+  const { input, shape } = scene();
+  const lane = input.document.advancedContent.annotationEffects!;
+  const segments = buildReviewTimeMap(input.source.duration, [
+    {
+      id: 'hold',
+      kind: 'freeze',
+      start: 4,
+      end: 4,
+      requestedStart: 4,
+      requestedEnd: 4,
+      duration: 2,
+      frameTime: 3.9,
+      frameDuration: 0.1,
+    },
+  ]);
+  shape.visualAnchor = [
+    { start: 0, end: 4, offset: 0, rate: 1 },
+    { start: 0, end: 2, offset: 4, rate: 1, freezeId: 'hold', sourceTime: 4 },
+    { start: 4, end: 5, offset: 6, rate: 1 },
+  ];
+  const { lane: split } = splitReviewRectangle(lane, shape.id, 4.75, segments);
+  const [left, right] = split.shapeClips;
+  expect(left?.visualAnchor?.at(-1)).toMatchObject({ end: 0.75, freezeId: 'hold' });
+  expect(right?.visualAnchor?.[0]).toMatchObject({ start: 0.75, offset: 0, freezeId: 'hold' });
+  expect(parseReviewAnnotationEffects(split, segments)).toBeTruthy();
+  for (const at of [3.99, 4, 4.74, 4.75, 5.25, 6.01]) {
+    const frames = [left!, right!].map((c) => reviewShapeAt(c, at, segments)).filter(Boolean);
+    expect(frames).toHaveLength(1);
+    expect(frames[0]?.x).toBeCloseTo(reviewShapeAt(shape, at, segments)!.x, 9);
+  }
 });

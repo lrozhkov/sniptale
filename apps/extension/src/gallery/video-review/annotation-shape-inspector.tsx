@@ -12,6 +12,7 @@ import {
   Trash2,
   BringToFront,
   SendToBack,
+  Scissors,
 } from 'lucide-react';
 import type { ReviewShapeClip } from '../../features/video/review/annotation-effects/types';
 import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
@@ -339,6 +340,7 @@ export function ReviewShapeInspector({ clip, editor, busy, time, segments, seek 
         onClick={() => editor.orderShape(clip.id, true)}
       >
         <BringToFront size={16} />
+        <span>{translate('gallery.videoReview.shapeFront')}</span>
       </ReviewButton>
       <ReviewButton
         className={reviewIconButtonClassName}
@@ -347,6 +349,16 @@ export function ReviewShapeInspector({ clip, editor, busy, time, segments, seek 
         onClick={() => editor.orderShape(clip.id, false)}
       >
         <SendToBack size={16} />
+        <span>{translate('gallery.videoReview.shapeBack')}</span>
+      </ReviewButton>
+      <ReviewButton
+        className={reviewIconButtonClassName}
+        label={translate('gallery.videoReview.shapeSplit')}
+        disabled={disabled || !clock || clock.elapsed <= 0 || clock.elapsed >= duration}
+        onClick={() => editor.splitShape(clip.id, time)}
+      >
+        <Scissors size={16} />
+        <span>{translate('gallery.videoReview.shapeSplit')}</span>
       </ReviewButton>
       <ReviewButton
         selectionAction="duplicate"
@@ -356,6 +368,7 @@ export function ReviewShapeInspector({ clip, editor, busy, time, segments, seek 
         onClick={() => editor.duplicate(clip.id)}
       >
         <Copy size={16} />
+        <span>{translate('gallery.videoReview.annotationDuplicate')}</span>
       </ReviewButton>
       <ReviewButton
         selectionAction="delete"
@@ -365,6 +378,7 @@ export function ReviewShapeInspector({ clip, editor, busy, time, segments, seek 
         onClick={() => editor.remove(clip.id)}
       >
         <Trash2 size={16} />
+        <span>{translate('gallery.videoReview.deleteSelected')}</span>
       </ReviewButton>
     </>
   );

@@ -1,6 +1,7 @@
 import {
   createReviewRectangle,
   movedRectangle,
+  splitReviewRectangle,
   editRectangleKeys,
 } from '../../features/video/review/annotation-effects/shape';
 import type { ReviewShapeClip } from '../../features/video/review/annotation-effects/types';
@@ -969,6 +970,41 @@ export function useReviewAnnotationEffects(
               : {}),
           }
       );
+    },
+    splitShape: (id: string, time: number) => {
+      if (draft.current) return;
+      const before = findClip(args.readLane(), id);
+      const context = args.commands?.capture();
+      if (!before || (args.commands && !context)) return;
+      void execute(async (owner, controller) => {
+        const state = owner.session.getSnapshot();
+        const current = findClip(state.document.advancedContent.annotationEffects, id);
+        if (
+          !current ||
+          !sameClip(before, current) ||
+          (context && !owner.commands?.isCurrent(context, 'temporal'))
+        ) {
+          setFailure('stale');
+          return false;
+        }
+        const segments = buildReviewTimeMap(
+          state.snapshot.workspace.source.duration,
+          state.document.edits
+        );
+        const { lane, rightId } = splitReviewRectangle(
+          state.document.advancedContent.annotationEffects,
+          id,
+          time,
+          segments
+        );
+        if (!valid(lane)) {
+          setFailure('invalid');
+          return false;
+        }
+        owner.setLane(() => lane, true);
+        await drainLocal(owner);
+        if (active(owner, controller)) owner.select({ kind: 'annotation-effect', id: rightId });
+      });
     },
     duplicate: (id: string) => {
       if (draft.current) return;

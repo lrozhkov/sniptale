@@ -566,3 +566,39 @@ export function moveReviewVisualDisplayRange(
   const forward = advanceFrom(0, authoredDuration);
   return forward.remaining <= 1e-9 ? { start: 0, end: forward.time } : null;
 }
+
+/** Partition on the active source or freeze axis. The result frame at the cut belongs to the right. */
+export function splitReviewVisualAnchor(
+  anchor: VisualSpan[],
+  segments: readonly ReviewTimeSegment[],
+  time: number
+) {
+  const segment = findReviewTimeSegmentAtResultTime(segments, time);
+  if (!segment) throw new Error('invalid-split');
+  const origin = segmentAxisOrigin(segment);
+  const limit = segmentAxisLimit(segment);
+  const rate = segmentAxisRate(segment);
+  const freeze = segment.kind === 'freeze' ? segment.freezeId : undefined;
+  const index = anchor.findIndex(
+    (span) =>
+      span.freezeId === freeze &&
+      resolveSpanTimeInSegment(segment, span, origin, limit, rate, time) !== null
+  );
+  const span = anchor[index];
+  if (!span) throw new Error('invalid-split');
+  const min = Math.max(origin, span.start);
+  let edge = Math.max(min, origin + (time - segment.resultStart) * rate);
+  // Bias only a rounded-up inverse projection toward the earlier representable boundary.
+  if (segment.resultStart + (edge - origin) / rate > time || edge >= Math.min(limit, span.end))
+    edge = Math.max(min, edge - 2 * Number.EPSILON * Math.max(1, edge));
+  const elapsed = span.offset + (edge - span.start) / span.rate;
+  const left = anchor.slice(0, index);
+  if (edge > span.start) left.push({ ...span, end: edge });
+  const right = [
+    { ...span, start: edge, offset: 0 },
+    ...anchor
+      .slice(index + 1)
+      .map((item) => ({ ...item, offset: Math.max(0, item.offset - elapsed) })),
+  ];
+  return { left, right, elapsed };
+}

@@ -401,6 +401,7 @@ it('claims once, serializes clarification against edits and cancels a wait on di
     const before = session.getSnapshot().snapshot.workspace.cursor;
     for (const operation of [
       { type: 'object.edit', action: 'delete', id: 'annotations/@a' },
+      { type: 'object.split', id: 'annotationEffects/shapeClips/@a', at: 1 },
       {
         type: 'track.patch',
         changes: [{ action: 'set', path: ['zoom', 'enabled'], value: false }],
@@ -874,6 +875,31 @@ it('keeps the viewer project address stable across an agent batch and rejects de
       timeline: [{ kind: 'cut', start: 1, end: 2 }],
       operations: [{ type: 'title.create', text: 'Intro', start: 0, end: 1, timeDomain: 'result' }],
     };
+    const splitPreview = (at: number) =>
+      command({
+        ...batch,
+        requestId: crypto.randomUUID(),
+        dryRun: true,
+        inspectAt: [0.5, 1],
+        operations: [
+          { type: 'shape.create', timeDomain: 'result', start: 0, end: 2, ref: 'plate' },
+          { type: 'object.split', at, id: '$plate', ref: 'right' },
+        ],
+      });
+    await expect(splitPreview(2)).resolves.toMatchObject({
+      applied: false,
+      issues: [{ section: 'operations', index: 1, code: 'invalid-split' }],
+    });
+    await expect(splitPreview(1)).resolves.toMatchObject({
+      version,
+      applied: false,
+      results: [{ ref: 'plate' }, { ref: 'right' }],
+      checks: [
+        { at: 0.5, layers: [{ id: expect.any(String), space: 'viewport', box: { width: 0.5 } }] },
+        { at: 1, layers: [{ id: expect.any(String), space: 'viewport', box: { width: 0.5 } }] },
+      ],
+    });
+    expect(session.getSnapshot().snapshot.workspace.cursor).toBe(0);
     const pending = command(batch);
     expect(read().projectId).toBe('recording:r');
     const result = await pending;

@@ -288,7 +288,8 @@ export function createGalleryAgentSession(
         (request.type === 'edit.batch' &&
           (request.timeline ||
             request.operations.some(
-              (op) => op.type === 'track.patch' || op.type === 'object.edit'
+              (op) =>
+                op.type === 'track.patch' || op.type === 'object.edit' || op.type === 'object.split'
             ))) ||
         request.type === 'audio.import' ||
         request.type === 'media.import' ||

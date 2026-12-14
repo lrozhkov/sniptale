@@ -229,3 +229,38 @@ it('trims both edges in a batch and exposes the sampled color and protected smoo
     'easeWeights'
   );
 });
+
+it('splits by address and changes only the right side through a batch reference', () => {
+  const doc: ReviewDocument = {
+    edits: [],
+    annotations: [],
+    canvasComments: [],
+    advancedContent: createQuickEditAdvancedContent(),
+  };
+  const create = {
+    type: 'shape.create',
+    timeDomain: 'result',
+    start: 1,
+    end: 3,
+    ref: 'plate',
+  } as const;
+  const split = { type: 'object.split', at: 2, id: '$plate', ref: 'right' } as const;
+  for (const at of [0, 1, 3, 4])
+    expect(() => planReviewBatch(doc, 10, [create, { ...split, at }])).toThrow('invalid-split');
+  const batch = planReviewBatch(doc, 10, [
+    create,
+    split,
+    {
+      type: 'object.edit',
+      action: 'update',
+      id: '$right',
+      changes: [{ action: 'set', path: ['radius'], value: 18 }],
+    },
+  ]);
+  const clips = batch.after.annotationEffects!.shapeClips!;
+  expect(clips).toHaveLength(2);
+  expect(clips[0]!.radius).not.toBe(18);
+  expect(clips[1]!.radius).toBe(18);
+  expect(batch.results[1]).toMatchObject({ id: 'annotationEffects/shapeClips/@' + clips[1]!.id });
+  expect(doc.advancedContent.annotationEffects).toBeUndefined();
+});

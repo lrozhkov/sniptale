@@ -1,6 +1,6 @@
 import type { EditingOperation } from '@sniptale/runtime-contracts/video/editing';
 import type { PropertyKey } from '../../project/motion/property-keys';
-import type { ReviewShapeClip } from './types';
+import type { ReviewAnnotationEffects, ReviewShapeClip } from './types';
 import { isRecord, isBoundedNumber } from '../../project/validation/primitives';
 import { isPropertyKeyId, slicePropertyKeys } from '../../project/motion/property-keys';
 import {
@@ -9,9 +9,13 @@ import {
   rectangleProperties,
   sampleRectangle,
 } from '../../project/motion/rectangle';
-import { isCanonicalReviewVisualAnchor, parseReviewVisualAnchor } from '../visual-anchor';
+import {
+  isCanonicalReviewVisualAnchor,
+  parseReviewVisualAnchor,
+  splitReviewVisualAnchor,
+} from '../visual-anchor';
 import type { ReviewTimeSegment } from '../time-segment';
-import { resolveReviewAnnotationTextTime } from './timing';
+import { projectReviewAnnotationTextClip, resolveReviewAnnotationTextTime } from './timing';
 
 export function createReviewRectangle(start: number, end: number, order: number): ReviewShapeClip {
   const values = rectangleProperties;
@@ -280,4 +284,72 @@ export function changeRectangleKey(
   }
   next.sort((a, b) => Number(isRecord(a) && a['at']) - Number(isRecord(b) && b['at']));
   return checkedShape({ ...clip, keys: { ...keys, [name]: next } });
+}
+
+function rectanglePiece(clip: ReviewShapeClip, start: number, end: number) {
+  const part = { ...clip, start, end };
+  if (clip.keys) part.keys = trimmedKeys(clip, start, end);
+  return part;
+}
+
+/** Split on the visible result clock, keeping both pieces between the same neighbouring layers. */
+export function splitReviewRectangle(
+  lane: ReviewAnnotationEffects | undefined,
+  id: string,
+  time: number,
+  segments: readonly ReviewTimeSegment[]
+) {
+  const clip = lane?.shapeClips?.find((c) => c.id === id);
+  if (!lane || !clip) throw new Error('missing-item');
+  const clock = resolveReviewAnnotationTextTime(clip, time, segments);
+  const limit = segments.at(-1)?.resultEnd ?? 0;
+  if (!clock || time >= limit || clock.elapsed <= 0 || clock.elapsed >= clock.duration)
+    throw new Error('invalid-split');
+  const spans = clip.visualAnchor && splitReviewVisualAnchor(clip.visualAnchor, segments, time);
+  const cut = spans ? clip.start + spans.elapsed : time;
+  if (cut <= clip.start || cut >= clip.end) throw new Error('invalid-split');
+  const left = rectanglePiece(clip, clip.start, cut);
+  const right = rectanglePiece(clip, cut, clip.end);
+  if (spans) {
+    left.visualAnchor = spans.left;
+    right.visualAnchor = spans.right;
+    if (
+      !spans.left.length ||
+      !projectReviewAnnotationTextClip(left, segments).slices.length ||
+      resolveReviewAnnotationTextTime(left, time, segments) ||
+      !resolveReviewAnnotationTextTime(right, time, segments)
+    )
+      throw new Error('invalid-split');
+  }
+  right.id = crypto.randomUUID();
+  // A boundary key borrowed from the other piece needs a fresh identity.
+  const owner = new Map<string, boolean>();
+  for (const curve of Object.values(clip.keys ?? {}))
+    for (const key of curve) owner.set(key.id, key.at < clock.elapsed);
+  for (const part of [left, right]) {
+    for (const curve of Object.values(part.keys ?? {}))
+      for (const key of curve)
+        if (owner.get(key.id) !== (part === left)) key.id = crypto.randomUUID();
+  }
+  const layers = [...lane.instances, ...(lane.textClips ?? []), ...(lane.shapeClips ?? [])].sort(
+    (a, b) => a.order - b.order
+  );
+  const orders = new Map(
+    layers.map((item, index) => [item.id, index + Number(item.order > clip.order)])
+  );
+  const reorder = <T extends { id: string; order: number }>(c: T): T => ({
+    ...c,
+    order: orders.get(c.id)!,
+  });
+  left.order = orders.get(id)!;
+  right.order = left.order + 1;
+  return {
+    rightId: right.id,
+    lane: {
+      ...lane,
+      instances: lane.instances.map(reorder),
+      ...(lane.textClips ? { textClips: lane.textClips.map(reorder) } : {}),
+      shapeClips: lane.shapeClips!.flatMap((c) => (c.id === id ? [left, right] : [reorder(c)])),
+    },
+  };
 }

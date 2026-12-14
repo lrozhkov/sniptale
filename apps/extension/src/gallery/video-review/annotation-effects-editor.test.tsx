@@ -2029,3 +2029,22 @@ it('releases a refused rectangle range before a decimal move and a phase-preserv
   await act(async () => editor.flush());
   expect(editor.lane!.shapeClips![0]!.keys?.opacity).toEqual([{ ...final, at: 4.59 - 3 }]);
 });
+
+it('commits both rectangle pieces together and selects the right side', async () => {
+  const { commands, select } = setup(false, true);
+  await act(async () => {
+    expect(await editor.addText({ start: 0, end: 1.6 }, null, commands!.capture()!)).toBe(true);
+  });
+  const id = editor.lane!.shapeClips![0]!.id;
+  const cursor = session.getSnapshot().snapshot.workspace.cursor;
+  await settle(() => editor.splitShape(id, 0.8));
+  expect(editor.lane?.shapeClips).toMatchObject([
+    { id, start: 0, end: 0.8 },
+    { start: 0.8, end: 1.6 },
+  ]);
+  expect(session.getSnapshot().snapshot.workspace.cursor).toBe(cursor + 1);
+  expect(select).toHaveBeenLastCalledWith({
+    kind: 'annotation-effect',
+    id: editor.lane!.shapeClips![1]!.id,
+  });
+});

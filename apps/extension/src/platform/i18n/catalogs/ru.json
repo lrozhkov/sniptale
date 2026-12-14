@@ -7650,6 +7650,7 @@
       "shapeOpacity": "Непрозрачность",
       "shapeFill": "Заливка",
       "shapeFull": "На весь кадр",
+      "shapeSplit": "Разрезать по курсору",
       "shapeFade": "Плавный вход и выход",
       "shapeClear": "Убрать анимацию",
       "shapeSmooth": "Плавно",

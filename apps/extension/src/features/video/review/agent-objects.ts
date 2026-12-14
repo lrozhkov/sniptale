@@ -41,7 +41,7 @@ type Request = Extract<
 >;
 type Item = { path: string[]; value: Record<string, unknown>; member: boolean };
 
-function address(path: string[]) {
+export function address(path: string[]) {
   return path.map((key) => key.replaceAll('~', '~0').replaceAll('/', '~1')).join('/');
 }
 

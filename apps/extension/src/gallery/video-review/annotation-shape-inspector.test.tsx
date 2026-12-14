@@ -18,7 +18,12 @@ it('edits the selected curve, distinguishes a sampled point and removes keys ind
     clip = change(clip);
   };
   const hide = vi.fn();
-  const editor = { changeShape, curveSelection: { show: () => hide } } as unknown as Editor;
+  const splitShape = vi.fn();
+  const editor = {
+    splitShape,
+    changeShape,
+    curveSelection: { show: () => hide },
+  } as unknown as Editor;
   const seek = vi.fn();
   function render(time: number) {
     act(() =>
@@ -41,10 +46,14 @@ it('edits the selected curve, distinguishes a sampled point and removes keys ind
       (item) => item.getAttribute('aria-label') === name
     );
     if (!button) throw new Error(name + ' ' + host.textContent);
+    if (name === translate('gallery.videoReview.shapeSplit'))
+      expect(button.textContent).toContain(name);
     act(() => button.click());
   }
   try {
     render(1);
+    click(translate('gallery.videoReview.shapeSplit'));
+    expect(splitShape).not.toHaveBeenCalled();
     click(translate('gallery.videoReview.shapeFade'));
     expect(clip.keys?.opacity?.map((k) => k.value)).toEqual([0, 1, 1, 0]);
     render(1.15);
@@ -62,6 +71,8 @@ it('edits the selected curve, distinguishes a sampled point and removes keys ind
     expect(clip.keys).toBeUndefined();
     render(1.15);
     expect(hide).toHaveBeenCalled();
+    click(translate('gallery.videoReview.shapeSplit'));
+    expect(splitShape).toHaveBeenCalledWith(clip.id, 1.15);
   } finally {
     act(() => root.unmount());
     host.remove();

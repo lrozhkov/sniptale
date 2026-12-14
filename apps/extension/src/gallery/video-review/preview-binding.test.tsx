@@ -767,6 +767,7 @@ it('uses effective preview controls and retains geometry while overlays are hidd
     add: vi.fn(),
     addText: vi.fn(),
     changeShape: vi.fn(),
+    splitShape: vi.fn(),
     orderShape: vi.fn(),
     curveSelection: { read: () => null, subscribe: () => () => {}, show: () => () => {} },
     changeText: vi.fn(),

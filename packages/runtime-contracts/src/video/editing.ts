@@ -249,6 +249,16 @@ const operation = z.discriminatedUnion('type', [
     ),
   z
     .strictObject({
+      type: z.literal('object.split'),
+      id: objectEdit.id,
+      ref,
+      at: z.number().positive(),
+    })
+    .describe(
+      'Split a rectangle at a result time in seconds. The returned id and ref address the right piece.'
+    ),
+  z
+    .strictObject({
       type: z.literal('object.edit'),
       ...objectEdit,
       ref,
