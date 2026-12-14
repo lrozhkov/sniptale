@@ -1156,7 +1156,6 @@ function ReviewZoomRegionBlock(
         <span
           key={edge}
           data-zoom-edge={edge}
-          style={{ maxWidth: '50%' }}
           className={`${reviewTimelineResizeHandleClassName}
               ${edge === 'start' ? 'left-0' : 'right-0'}`}
         ></span>

@@ -56,7 +56,7 @@ export function reviewTimelineItemTone(
 
 /** Consistent visible grips and hit areas across editable timeline lanes. */
 export const reviewTimelineResizeHandleClassName =
-  'review-timeline-resize-handle absolute inset-y-0 z-10 flex w-3 max-w-[50%] items-center justify-center rounded ' +
+  'review-timeline-resize-handle absolute inset-y-0 z-10 flex w-3 max-w-[33%] items-center justify-center rounded ' +
   '!cursor-ew-resize disabled:!cursor-default [&_*]:!cursor-[inherit] ' +
   'bg-[var(--sniptale-color-surface-hover)]';
 

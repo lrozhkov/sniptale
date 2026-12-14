@@ -362,6 +362,16 @@ it('moves a whole region and keeps a trim drag inside the neighbor window', asyn
   expect(commit).toHaveBeenCalledTimes(3);
 });
 
+it('reserves the middle third of a minimum-width focus clip for selection and movement', () => {
+  const block = renderTrack([zoom('a', 2, 2.24)], vi.fn()).blocks[0]!;
+  const handles = block.querySelectorAll<HTMLElement>('[data-zoom-edge]');
+  expect(handles).toHaveLength(2);
+  for (const handle of handles) {
+    expect(handle.classList.contains('max-w-[33%]')).toBe(true);
+    expect(handle.style.maxWidth).toBe('');
+  }
+});
+
 for (const width of [1000, 4000]) {
   for (const edge of ['start', 'end'] as const) {
     it(`clamps ${edge} through the opposite edge at timeline width ${width}`, async () => {
