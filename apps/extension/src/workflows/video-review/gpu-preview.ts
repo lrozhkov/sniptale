@@ -1787,8 +1787,9 @@ export function createReviewGpuPreview(args: {
               'preview-gpu-annotation-endpoint',
               endpointDimensions.backing.width * endpointDimensions.backing.height * 4
             );
-          if (fixed)
+          if (fixed || input.exportEnhancer)
             preparedEndpoint = await prepareEffectRuntimeGpuScene({
+              boundTextures: !!input.exportEnhancer,
               layers: endpoint.layers,
               gpu: renderer!,
               signal,

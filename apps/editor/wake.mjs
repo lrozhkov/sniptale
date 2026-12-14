@@ -470,6 +470,9 @@ export function desktopSession(call, profile = 'default', adapter = installedQue
     return client.invoke({ type: action, connectionId: id });
   }
   return {
+    owner(thread) {
+      return !closed && binding && binding.thread === thread ? binding.id : undefined;
+    },
     async invoke(input) {
       if (closed) throw Error('closed');
       if (!validThread(input?.thread)) throw Error('missing-thread');

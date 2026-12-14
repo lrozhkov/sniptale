@@ -732,7 +732,8 @@ it('prepares 3D and 1.5x zoom motion blur with five exposures within 128 MiB', a
   try {
     expect(prepared!.plan.layout.spatial).toBeDefined();
     expect(prepared!.plan.exposures).toHaveLength(5);
-    expect(model.withEnhancedRegion).toHaveBeenCalledTimes(5);
+    expect(model.withEnhancedRegion).toHaveBeenCalledOnce();
+    const shared = model.withEnhancedRegion.mock.calls[0]![0];
     const usage = budget.snapshot();
     expect(usage.bytes).toBeGreaterThan(0);
     expect(usage.bytes).toBeLessThanOrEqual(EFFECT_RUNTIME_RESOURCE_LIMITS.maxDecodedRasterBytes);
@@ -741,7 +742,22 @@ it('prepares 3D and 1.5x zoom motion blur with five exposures within 128 MiB', a
       EFFECT_RUNTIME_RESOURCE_LIMITS.maxDecodedRasterEntries
     );
     for (const [index, exposure] of prepared!.plan.exposures.entries()) {
-      const demandRoi = exposure.body.originalPixelROI;
+      const demandRoi = shared.roi;
+      const original = exposure.body.originalPixelROI;
+      expect(demandRoi.x).toBeLessThanOrEqual(original.x);
+      expect(demandRoi.y).toBeLessThanOrEqual(original.y);
+      expect(demandRoi.x + demandRoi.width).toBeGreaterThanOrEqual(
+        original.x + original.width - 1e-6
+      );
+      expect(demandRoi.y + demandRoi.height).toBeGreaterThanOrEqual(
+        original.y + original.height - 1e-6
+      );
+      expect(shared.targetSize.width / demandRoi.width).toBeGreaterThanOrEqual(
+        exposure.body.targetRasterSize.width / original.width - 1e-9
+      );
+      expect(shared.targetSize.height / demandRoi.height).toBeGreaterThanOrEqual(
+        exposure.body.targetRasterSize.height / original.height - 1e-9
+      );
       expect(demandRoi.width).toBeLessThan(fixture.sourceSize.width);
       expect(demandRoi.height).toBeLessThan(fixture.sourceSize.height);
       const tiles: Array<{
@@ -819,6 +835,8 @@ it('refuses over-budget 3D motion blur without retaining resources or calling th
   expect(plan.layout.spatial).toBeDefined();
   expect(plan.exposures).toHaveLength(5);
   const budget = createPreparedSourceBudget();
+  // The merged source now fits on its own. Model a simultaneous retained endpoint.
+  const release = budget.reserveBytes(110 * 1024 * 1024);
   const model = enhancer();
   await expect(
     prepareReviewExportSourceSampling({
@@ -832,6 +850,8 @@ it('refuses over-budget 3D motion blur without retaining resources or calling th
       signal: new AbortController().signal,
     })
   ).rejects.toBeInstanceOf(EffectRuntimeResourceError);
+  expect(budget.snapshot()).toEqual({ bytes: 110 * 1024 * 1024, entries: 0 });
+  release();
   expect(budget.snapshot()).toEqual({ bytes: 0, entries: 0 });
   expect(model.withEnhancedRegion).not.toHaveBeenCalled();
 });

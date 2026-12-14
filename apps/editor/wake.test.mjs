@@ -419,6 +419,8 @@ test('Desktop keeps the same lease across calls and rejects foreign and retired 
   try {
     await assert.rejects(run('session.attach', 'bad'), /missing-thread/);
     const first = await run('session.attach');
+    assert.equal(owner.owner(thread), first.connectionId);
+    assert.equal(owner.owner(foreign), undefined);
     assert.equal(first.paused, true);
     assert.equal((await run('session.attach')).connectionId, first.connectionId);
     await assert.rejects(run('review.next', foreign), /review-closed/);

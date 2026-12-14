@@ -1,3 +1,4 @@
+import { updateQuickEditAudioClip } from '../../features/video/review/advanced/audio';
 import { createReviewMusicAttachment } from '../../workflows/video-review/music-library';
 import { commitMusicClip } from './music-import';
 import type { AudioAction } from './music-import';
@@ -11,7 +12,11 @@ export async function attachProjectAudio(
   session: ReturnType<
     typeof import('../../workflows/video-review/session').createVideoReviewSession
   >,
-  input: Placement,
+  input: Placement & {
+    volume?: number | undefined;
+    fadeIn?: number | undefined;
+    fadeOut?: number | undefined;
+  },
   file: File | undefined,
   assertCurrent: () => void,
   run = importReviewAudio
@@ -81,11 +86,14 @@ export async function attachProjectAudio(
       hasDurableReference: (assetId) => session.hasRetainedAssetReference(assetId),
       async attach(assetId, length) {
         assertCurrent();
-        const clip = {
-          ...importedAudioClip(assetId, length, at, limit),
-          id: clipId,
-          timeDomain: 'result' as const,
-        };
+        const clip = updateQuickEditAudioClip(
+          {
+            ...importedAudioClip(assetId, length, at, limit),
+            id: clipId,
+            timeDomain: 'result' as const,
+          },
+          { volume: input.volume ?? 1, fadeIn: input.fadeIn ?? 0, fadeOut: input.fadeOut ?? 0 }
+        );
         const audio = appendReviewAudioClip(before.audio, clip, lane, {
           audioTimeline,
           sourceDuration: duration,

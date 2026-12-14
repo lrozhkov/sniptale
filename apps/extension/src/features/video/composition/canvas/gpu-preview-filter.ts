@@ -77,6 +77,10 @@ function mipSizes(source: Pick<GPUTexture, 'width' | 'height'>) {
   return sizes;
 }
 
+export function gpuPreviewFilterBytes(source: Pick<GPUTexture, 'width' | 'height'>) {
+  return mipSizes(source).reduce((sum, size) => sum + size.width * size.height * 8, 0);
+}
+
 /** Conservative source-texel support of the reduction chain and cubic reconstruction. */
 export function gpuPreviewFilterSupport(
   source: { width: number; height: number },
@@ -155,6 +159,13 @@ export function createGpuPreviewFilter(
   const allocate = (source: GPUTexture) => {
     const sizes = mipSizes(source);
     const count = sizes.reduce((sum, size) => sum + size.width * size.height * 8, 0);
+    // Unused entries belong to an already drained frame. Evict only under pressure.
+    if (count <= MAX_TEXTURE_BYTES && count + textureBytes > MAX_TEXTURE_BYTES) {
+      for (const [key, entry] of entries) {
+        if (!used.has(key)) release(key, entry);
+        if (count + textureBytes <= MAX_TEXTURE_BYTES) break;
+      }
+    }
     if (!Number.isSafeInteger(count) || count + textureBytes > MAX_TEXTURE_BYTES)
       throw new Error('GPU preview filter texture budget exceeded.');
     const reservation = admit(count);

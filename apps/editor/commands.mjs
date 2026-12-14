@@ -31,7 +31,8 @@ export async function executeEditing(request) {
   if (!fn) return { error: 'closed' };
   try {
     if (request.type === 'review.heartbeat') return { value: await fn.heartbeat(request.input) };
-    return { value: await fn(request) };
+    const { desktopOwner, ...command } = request;
+    return { value: await fn(command, desktopOwner) };
   } catch (error) {
     return { error: error.message || 'unknown-result' };
   }

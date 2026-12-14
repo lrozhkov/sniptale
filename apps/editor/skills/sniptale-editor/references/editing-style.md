@@ -2,6 +2,14 @@
 
 Follow the user's creative direction. Treat the numbers below as defaults for a new edit. Keep the project ID, version, and original track settings available. Check `sniptale-editor tools edit.batch` for supported operations.
 
+## Direct a cinematic promo
+
+Start with the product benefit. Choose a visible problem, a decisive action and a result that proves the benefit. Cut setup time and repeated navigation. Let each shot change what the viewer knows. Hold the final result long enough to read it.
+
+Choose one visual idea from the product. For example, use the geometry of a dashboard to align the first title and the final number. For a spatial reveal, inspect `zoom.regions.perspective`, `depthOfField` and `motionBlur` with `editor.guide`. Test a slight tilt, a consistent shadow and a restrained change of depth. Return to a readable front view for data. Check the middle of the move for clipped corners and blurred text. Avoid a camera reset at every cut.
+
+Plan the sound with the picture. Use a suitable authorized music bed if available. Align a change in the music with the reveal. Reserve a short effect for a meaningful action. Use `audio.import` for independent clips. Leave space for speech and fade the end. Never claim that a silent edit has a soundtrack.
+
 ## Plan the picture before the camera
 
 1. Make one row per action. Record source time, result time, visible change, target, spoken cue, and camera choice.
@@ -101,7 +109,7 @@ This self-contained marker grows once. Save it as `marker.json` for the CLI or s
 | `speed` | At 2×, four seconds of scrolling take about two seconds. | Keep the final selection readable. |
 | `freeze` | Adds time on a still image. Result tracks continue. | Choose a complete frame before the cut starts. Avoid loading indicators. |
 | `chapter.create`, `title.create` | Adds an editable label. | Keep labels clear of controls. Remove them before the next task. |
-| `text.create` | Creates a narration cue. | Use `captions.style` for subtitles. Only `voice.generate` or `voice.attach` adds audio. |
+| `text.create` | Creates a narration cue. | Use `captions.style` for subtitles. Use `voice.generate` or `voice.attach` for speech tied to a cue. |
 
 Check `resultDuration` and `resultSlices` after each timeline change. Use `result` seconds inside a hold. A source interval across a cut can produce one focus from the first surviving part to the last.
 

@@ -122,6 +122,8 @@ export async function prepareSourceSampling(args: {
   identity: SourceSamplingIdentity;
   source: CanvasImageSource;
   demands: readonly SourceSamplingDemand[];
+  /** Exposures of the same plane within this decoded sample only. */
+  exposures?: ReadonlySet<string>;
   /** Materialize a contiguous source plane at the original requested density for spatial filters. */
   fullSourceSupport?: boolean;
   signal?: AbortSignal;
@@ -194,6 +196,46 @@ export async function prepareSourceSampling(args: {
       reservations: [],
     });
   }
+  // The enhancement kernel sees source pixels and scale, never camera transforms.
+  // Share an enclosing raster only when it costs less than the separate destinations.
+  const aliases = new Map<string, string>();
+  const motion = [...demands.values()].filter(
+    (item) => item.magnified && args.exposures?.has(item.demand.id)
+  );
+  if (motion.length > 1) {
+    const first = motion[0]!;
+    let x = identity.sourceSize.width,
+      y = identity.sourceSize.height,
+      right = 0,
+      bottom = 0,
+      sx = 0,
+      sy = 0,
+      pixels = 0;
+    for (const {
+      demand: { originalPixelROI: r, targetRasterSize: size },
+    } of motion) {
+      x = Math.min(x, r.x);
+      y = Math.min(y, r.y);
+      right = Math.max(right, r.x + r.width);
+      bottom = Math.max(bottom, r.y + r.height);
+      sx = Math.max(sx, size.width / r.width);
+      sy = Math.max(sy, size.height / r.height);
+      pixels += size.width * size.height;
+    }
+    const roi = { x, y, width: right - x, height: bottom - y };
+    const target = { width: Math.ceil(roi.width * sx), height: Math.ceil(roi.height * sy) };
+    if (
+      target.width * target.height < pixels &&
+      x + roi.width <= identity.sourceSize.width &&
+      y + roi.height <= identity.sourceSize.height
+    ) {
+      first.demand = { ...first.demand, originalPixelROI: roi, targetRasterSize: target };
+      for (const { demand } of motion.slice(1)) {
+        aliases.set(demand.id, first.demand.id);
+        demands.delete(demand.id);
+      }
+    }
+  }
   let disposed = false;
   const releases: (() => void)[] = [];
   const dispose = () => {
@@ -208,7 +250,7 @@ export async function prepareSourceSampling(args: {
   const entry = (id: string) => {
     args.signal?.throwIfAborted();
     if (disposed) throw new Error('Prepared source pass is disposed.');
-    const item = demands.get(id);
+    const item = demands.get(aliases.get(id) ?? id);
     if (!item) throw new Error('Prepared source demand is missing.');
     return item;
   };

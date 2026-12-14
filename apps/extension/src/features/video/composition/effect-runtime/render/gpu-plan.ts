@@ -1,4 +1,9 @@
-import { gpuPreviewTextureBytes, MAX_TEXTURE_BYTES } from '../../canvas/gpu-preview-plan';
+import { gpuPreviewFilterBytes } from '../../canvas/gpu-preview-filter';
+import {
+  requiresGpuPreviewFilter,
+  gpuPreviewTextureBytes,
+  MAX_TEXTURE_BYTES,
+} from '../../canvas/gpu-preview-plan';
 import type { EffectRuntimeGpuPlanResult } from '../../../../../contracts/effect-runtime/types';
 import type { EffectRuntimeGpuPass } from '../../../../../contracts/effect-runtime/gpu-plan';
 import {
@@ -182,6 +187,78 @@ export function buildEffectRuntimeGpuPlan(plan: EffectRuntimeGpuPlanResult): Gpu
   return root;
 }
 
+// A materialized plane still needs its own filter. Only its children disappear.
+function filterBytes(layers: readonly GpuPreviewLayer[], staged?: GpuPreviewGroup) {
+  const seen = new Set<GpuPreviewGroup>();
+  const filtered = new Set<GpuPreviewGroup>();
+  function visit(items: readonly GpuPreviewLayer[]): number {
+    let bytes = 0;
+    for (const layer of items) {
+      const group = layer.source;
+      if (!isGroup(group)) continue;
+      if (
+        requiresGpuPreviewFilter(layer) &&
+        (!filtered.has(group) || layer.cssFilter || layer.imageFilters)
+      ) {
+        bytes += gpuPreviewFilterBytes(group.output);
+        filtered.add(group);
+      }
+      if (group === staged || seen.has(group)) continue;
+      seen.add(group);
+      bytes += visit(group.layers);
+    }
+    return bytes;
+  }
+  return visit(layers);
+}
+
+// Preserve order and weights. An additive prefix on transparent black can be
+// resolved into the same output raster before later exposures are added.
+function partitionExposures(
+  layers: readonly GpuPreviewLayer[],
+  memo = new Map<GpuPreviewGroup, GpuPreviewGroup>()
+): readonly GpuPreviewLayer[] {
+  return layers.map((layer) => {
+    const group = layer.source;
+    if (!isGroup(group)) return layer;
+    let source = memo.get(group);
+    if (!source) {
+      let children = partitionExposures(group.layers, memo);
+      if (!group.composition && children.every((item) => item.blend === 'add')) {
+        const batch: GpuPreviewLayer[] = [];
+        let cost = 0;
+        for (const item of children) {
+          const bytes = filterBytes([item]);
+          if (cost && cost + bytes > MAX_TEXTURE_BYTES) {
+            const prefix = { ...group, layers: batch.splice(0) };
+            batch.push({
+              source: prefix,
+              rect: { x: 0, y: 0, ...group.logical },
+              inverse: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+            });
+            cost = 0;
+          }
+          batch.push(item);
+          cost += bytes;
+        }
+        children = batch;
+      }
+      source = { ...group, layers: children };
+      memo.set(group, source);
+    }
+    if (layer.depth && gpuPreviewFilterBytes(source.output) > MAX_TEXTURE_BYTES) {
+      // An rgba16float mip chain needs at most 4/3 times its base pixels.
+      // Bound only the offscreen supersampling. Preserve logical geometry and delivery size.
+      const { width, height } = source.output;
+      const scale = Math.sqrt((MAX_TEXTURE_BYTES * 3) / (4 * 8 * width * height));
+      const output = { width: Math.floor(width * scale), height: Math.floor(height * scale) };
+      if (output.width >= source.logical.width && output.height >= source.logical.height)
+        source = { ...source, output };
+    }
+    return { ...layer, source };
+  });
+}
+
 /** Check the entire final graph, including editor wrappers, before choosing same-device chunks. */
 export async function prepareEffectRuntimeGpuScene(args: {
   /** Enhanced exports admit texture-sized stages; ordinary scene scheduling is unchanged. */
@@ -270,9 +347,14 @@ export async function prepareEffectRuntimeGpuScene(args: {
       (sum, bitmap) => sum + bitmap.width * bitmap.height * 4,
       0
     );
-    while (args.boundTextures && gpuPreviewTextureBytes(layers) > MAX_TEXTURE_BYTES) {
+    if (args.boundTextures && filterBytes(layers) > MAX_TEXTURE_BYTES)
+      layers = partitionExposures(layers);
+    while (args.boundTextures) {
+      const filters = filterBytes(layers);
+      const pressure = filters > MAX_TEXTURE_BYTES ? filterBytes : gpuPreviewTextureBytes;
+      const currentBytes = filters > MAX_TEXTURE_BYTES ? filters : gpuPreviewTextureBytes(layers);
+      if (currentBytes <= MAX_TEXTURE_BYTES) break;
       args.signal.throwIfAborted();
-      const currentBytes = gpuPreviewTextureBytes(layers);
       type Candidate = { group: GpuPreviewGroup; bytes: number; benefit: number };
       const seen = new Set<GpuPreviewGroup>();
       const inspect = (
@@ -295,8 +377,13 @@ export async function prepareEffectRuntimeGpuScene(args: {
             owned.size < EFFECT_RUNTIME_RESOURCE_LIMITS.maxDecodedRasterEntries
           ) {
             const cost = gpuPreviewTextureBytes(group.layers);
-            const benefit = currentBytes - gpuPreviewTextureBytes(layers, group);
-            if (cost <= MAX_TEXTURE_BYTES && benefit > (selected?.benefit ?? 0))
+            const benefit = currentBytes - pressure(layers, group);
+            if (
+              !group.composition &&
+              cost <= MAX_TEXTURE_BYTES &&
+              filterBytes(group.layers) <= MAX_TEXTURE_BYTES &&
+              benefit > (selected?.benefit ?? 0)
+            )
               selected = { group, bytes, benefit };
           }
           selected = inspect(group.layers, selected);

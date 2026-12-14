@@ -267,3 +267,19 @@ it('rejects conflicting content on the same source within a frame and defaults t
   expect(mock.pass.draw).toHaveBeenCalledTimes(16);
   filter.endFrame(true);
 });
+
+it('evicts a drained pyramid under pressure but retains active targets', async () => {
+  const mock = graphics();
+  const { filter, device } = await filterOwner(mock.reserve);
+  const source = device.createTexture({ size: [5000, 3000], format: 'rgba8unorm', usage: 4 });
+  const encoder = device.createCommandEncoder();
+  filter.beginFrame();
+  const old = filter.prepare(encoder, source, 'old');
+  filter.endFrame();
+  filter.beginFrame();
+  const current = filter.prepare(encoder, source, 'current');
+  expect(old.destroy).toHaveBeenCalledOnce();
+  expect(() => filter.prepare(encoder, source, 'overflow')).toThrow('texture budget');
+  expect(current.destroy).not.toHaveBeenCalled();
+  filter.endFrame();
+});

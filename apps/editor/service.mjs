@@ -1,5 +1,8 @@
+import { actionHelp, describeFields } from './requests.mjs';
 import { desktopSession } from './wake.mjs';
 import {
+  automaticRequestId,
+  guideTool,
   desktopTools,
   editorSignal,
   showSessionTool,
@@ -29,9 +32,9 @@ export async function readConfiguration(stream) {
 export function createDispatcher({ execute, active, parse, validate }) {
   const responses = new Map();
   let uncertain;
-  async function invoke(command) {
+  async function invoke(command, owner) {
     const observed = uncertain;
-    const value = await execute(command);
+    const value = await execute(owner ? { ...command, desktopOwner: owner } : command);
     if (!validate(command, value)) throw new Error('unknown-result');
     if (
       (command.type === 'project.inspect' || (command.type === 'project.list' && !value.active)) &&
@@ -40,7 +43,7 @@ export function createDispatcher({ execute, active, parse, validate }) {
       uncertain = undefined;
     return value;
   }
-  return async (raw) => {
+  return async (raw, owner) => {
     if (raw?.[privateCommand]) {
       if (!(await active())) throw new Error('closed');
       return execute(raw[privateCommand]);
@@ -49,7 +52,7 @@ export function createDispatcher({ execute, active, parse, validate }) {
     const session = await active();
     if (!session) throw new Error('closed');
     const id = command.requestId;
-    if (!id || command.type === 'review.attach') return invoke(command);
+    if (!id || command.type === 'review.attach') return invoke(command, owner);
     const digest = createHash('sha256').update(JSON.stringify(command)).digest('hex');
     const prior = responses.get(id);
     if (prior) {
@@ -59,7 +62,7 @@ export function createDispatcher({ execute, active, parse, validate }) {
     }
     if (uncertain) throw new Error('inspect-required');
     if (!prior && responses.size >= 10000) throw new Error('session-limit');
-    const promise = invoke(command).catch((error) => {
+    const promise = invoke(command, owner).catch((error) => {
       const ambiguousVoice =
         (command.type === 'voice.attach' || command.type === 'voice.generate') &&
         error.message === 'voice-commit-unknown';
@@ -178,31 +181,32 @@ export async function listen(
   importVideo,
   images,
   clips,
-  { ticket, profile } = {}
+  { ticket, profile, queue } = {}
 ) {
   // Plain readers may join a replay, but must settle before a temporary basename is published.
+  const startupAudio = Array.from(clips?.keys() ?? [], decodeURIComponent);
   const readers = new Map();
   const granting = new Set();
-  async function ordinary(command, via) {
+  async function ordinary(command, via, owner) {
     const store =
-      command?.type === 'voice.attach'
+      command?.type === 'voice.attach' || command?.type === 'audio.import'
         ? clips
         : command?.type === 'media.import'
           ? images
           : undefined;
-    if (!store) return observe(command, via);
+    if (!store) return observe(command, via, owner);
     if (granting.has(store)) throw Error('grant-conflict');
     readers.set(store, (readers.get(store) ?? 0) + 1);
     try {
-      return await observe(command, via);
+      return await observe(command, via, owner);
     } finally {
       const left = readers.get(store) - 1;
       if (left) readers.set(store, left);
       else readers.delete(store);
     }
   }
-  async function granted({ command, paths }, via) {
-    const audio = command?.type === 'voice.attach';
+  async function granted({ command, paths }, via, owner) {
+    const audio = command?.type === 'voice.attach' || command?.type === 'audio.import';
     const store = audio ? clips : command?.type === 'media.import' ? images : undefined;
     if (
       !store ||
@@ -222,7 +226,7 @@ export async function listen(
       if (!audio && store.size + files.size > 16) throw Error('invalid-image-grant');
       for (const [key, data] of files) store.set(key, data);
       try {
-        return await observe(command, via);
+        return await observe(command, via, owner);
       } finally {
         for (const key of files.keys()) store.delete(key);
       }
@@ -233,8 +237,10 @@ export async function listen(
   const diagnostics = (input) =>
     dispatch({ [privateCommand]: { type: 'editor.diagnostics', input } });
   journal?.bind(diagnostics);
-  const observe = (command, via) =>
-    journal ? journal.observe(command, via, () => dispatch(command)) : dispatch(command);
+  const observe = (command, via, owner) =>
+    journal
+      ? journal.observe(command, via, () => dispatch(command, owner))
+      : dispatch(command, owner);
   const desktop = desktopSession(
     Object.assign((request) => ordinary(request, 'cli'), {
       heartbeat: (connectionId, delivery) =>
@@ -246,7 +252,7 @@ export async function listen(
         journal?.record('delivery', code, code === 'accepted' ? 'info' : 'warn'),
     }),
     profile,
-    undefined,
+    queue,
     ticket
   );
   const instance = randomUUID();
@@ -257,6 +263,8 @@ export async function listen(
       if (!windows && req.method === 'GET' && req.url === '/session')
         return res.end(JSON.stringify({ value: instance }));
       if (req.headers['x-sniptale-instance'] !== instance) throw new Error('closed');
+      if (req.method === 'POST' && req.url === '/audio-grants')
+        return res.end(JSON.stringify({ value: startupAudio }));
       if (req.method === 'POST' && ticket && req.url === '/ticket')
         return res.end(JSON.stringify({ value: await ticket() }));
       if (req.method === 'POST' && req.url === '/desktop')
@@ -274,7 +282,11 @@ export async function listen(
         return res.end(JSON.stringify({ value }));
       }
       if (req.method === 'POST' && (req.url === '/grant' || req.url === '/mcp-grant')) {
-        const value = await granted(await body(req, 2 ** 20), req.url === '/grant' ? 'cli' : 'mcp');
+        const value = await granted(
+          await body(req, 2 ** 20),
+          req.url === '/grant' ? 'cli' : 'mcp',
+          desktop.owner(req.headers['x-sniptale-thread'])
+        );
         return res.end(JSON.stringify({ value }));
       }
       if (req.method === 'POST' && req.url === '/media' && images) {
@@ -283,7 +295,8 @@ export async function listen(
         try {
           const value = await ordinary(
             { type: 'media.import', target, file, version, requestId: randomUUID() },
-            'cli'
+            'cli',
+            desktop.owner(req.headers['x-sniptale-thread'])
           );
           return res.end(JSON.stringify({ value }));
         } finally {
@@ -322,7 +335,11 @@ export async function listen(
       const value =
         journal && ['diagnostics.logs', 'diagnostics.doctor'].includes(command?.type)
           ? await journal.query(command, diagnostics)
-          : await ordinary(command, req.url === '/mcp' ? 'mcp' : 'cli');
+          : await ordinary(
+              command,
+              req.url === '/mcp' ? 'mcp' : 'cli',
+              desktop.owner(req.headers['x-sniptale-thread'])
+            );
       res.end(JSON.stringify({ value }));
     } catch (error) {
       res.statusCode = 400;
@@ -356,17 +373,26 @@ export async function listen(
   };
 }
 
-export async function connect(socketPath, { audio = [], media = [] } = {}) {
+export async function connect(socketPath, { audio = [], media = [], trackTypes, catalog } = {}) {
   const windows = process.platform === 'win32';
   const instance = windows
     ? await readFile(socketPath, 'utf8')
     : await send(socketPath, { method: 'GET', path: '/session' });
   if (typeof instance !== 'string' || !/^[0-9a-f-]{36}$/.test(instance)) throw new Error('closed');
   const endpoint = windows ? pipe(instance) : socketPath;
-  const post = (path, command) =>
+  const post = (path, command, thread) =>
     send(
       endpoint,
-      { method: 'POST', path, headers: { 'x-sniptale-instance': instance } },
+      {
+        method: 'POST',
+        path,
+        headers: {
+          'x-sniptale-instance': instance,
+          ...(typeof thread === 'string' && /^[a-f0-9-]{36}$/.test(thread)
+            ? { 'x-sniptale-thread': thread }
+            : {}),
+        },
+      },
       command
     ).catch((error) => {
       if (error.code === 'EPERM' || error.code === 'EACCES')
@@ -375,18 +401,60 @@ export async function connect(socketPath, { audio = [], media = [] } = {}) {
       throw error;
     });
   // Paths come only from process arguments. MCP arguments can select a granted basename.
-  const invoke = (command, mcp = false) => {
-    const voice = command?.type === 'voice.attach';
+  const invoke = async (
+    command,
+    mcp = false,
+    thread = mcp ? undefined : process.env.CODEX_THREAD_ID
+  ) => {
+    if (command?.type === guideTool.name && catalog) {
+      const parsed = guideTool.request.safeParse(command);
+      if (!parsed.success) throw Error('invalid-request');
+      const { action, field } = parsed.data;
+      if (field !== undefined && action) throw Error('invalid-request');
+      const examples =
+        'Save before audio.import {target:"music", file:"music.wav", at:0, volume:0.18, fadeOut:1}. ' +
+        'Export saved edits with export.start {format:"video",settings:{frameRate:30},verify:true}. ' +
+        'Include the current version for each write.';
+      return {
+        audio: [
+          ...new Set([...(await post('/audio-grants')), ...audio.map((path) => basename(path))]),
+        ],
+        guide:
+          field !== undefined
+            ? JSON.stringify(describeFields(await trackTypes(), field, true))
+            : (action ? '' : examples + '\n') +
+              JSON.stringify(actionHelp(await catalog(), action ?? 'index')),
+      };
+    }
+    if (automaticRequestId(command?.type) && !Object.hasOwn(command, 'requestId'))
+      command = { ...command, requestId: randomUUID() };
+    if (command?.type === 'export.status') {
+      const deadline =
+        Date.now() +
+        (Number.isInteger(command.waitMs) && command.waitMs >= 0 && command.waitMs <= 30000
+          ? command.waitMs
+          : command.waitMs === undefined && mcp
+            ? 20000
+            : 0);
+      const status = () => post(mcp ? '/mcp' : '/', command);
+      let job = await status();
+      while (job.state === 'running' && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, Math.min(1000, deadline - Date.now())));
+        job = await status();
+      }
+      return job;
+    }
+    const voice = command?.type === 'voice.attach' || command?.type === 'audio.import';
     const names =
-      voice && Array.isArray(command.takes)
+      command?.type === 'voice.attach' && Array.isArray(command.takes)
         ? command.takes.map((take) => take?.file)
-        : command?.type === 'media.import'
+        : command?.type === 'media.import' || command?.type === 'audio.import'
           ? [command.file]
           : [];
     const paths = (voice ? audio : media).filter((path) => names.includes(basename(path)));
     return paths.length
-      ? post(mcp ? '/mcp-grant' : '/grant', { command, paths })
-      : post(mcp ? '/mcp' : '/', command);
+      ? post(mcp ? '/mcp-grant' : '/grant', { command, paths }, thread)
+      : post(mcp ? '/mcp' : '/', command, thread);
   };
   const call = (command) => invoke(command);
   call.heartbeat = (connectionId, delivery) => post('/heartbeat', { connectionId, delivery });
@@ -395,7 +463,7 @@ export async function connect(socketPath, { audio = [], media = [] } = {}) {
     heartbeat: call.heartbeat,
     signal: call.signal,
   });
-  call.media = (input) => post('/media', input);
+  call.media = (input) => post('/media', input, process.env.CODEX_THREAD_ID);
   call.importVideo = (input) => post('/import', input);
   call.ai = (input) => post('/ai', input);
   call.desktop = (action, tag) =>
@@ -403,7 +471,14 @@ export async function connect(socketPath, { audio = [], media = [] } = {}) {
   // Desktop grants never enter the ordinary JSON command channel.
   call.desktopMcp = ({ name, arguments: args, _meta }) => {
     const tool = desktopTools.find((entry) => entry.name === name);
-    if (!tool) return;
+    if (!tool) {
+      if (
+        typeof _meta?.threadId === 'string' &&
+        (automaticRequestId(name) || name === 'voice.generate' || name === 'voice.attach')
+      )
+        return invoke({ ...args, type: name }, true, _meta.threadId);
+      return;
+    }
     const parsed = tool.input.safeParse(args ?? {});
     if (!parsed.success) throw Error('invalid-request');
     const thread = _meta?.threadId;

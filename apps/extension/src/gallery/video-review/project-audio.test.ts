@@ -58,7 +58,7 @@ it('imports a clip once into the accepted track', async () => {
   const { session, commit } = setup();
   const seconds = await attachProjectAudio(
     session,
-    input,
+    { ...input, volume: 0.3, fadeOut: 0.5 },
     file,
     () => {},
     (args) => args.attach('project-asset:one', 5)
@@ -68,7 +68,16 @@ it('imports a clip once into the accepted track', async () => {
   expect(commit.mock.calls[0]?.[0]).toMatchObject({
     after: {
       audio: {
-        music: [{ id: input.clipId, assetId: 'project-asset:one', duration: 2, timelineStart: 1 }],
+        music: [
+          {
+            id: input.clipId,
+            assetId: 'project-asset:one',
+            duration: 2,
+            timelineStart: 1,
+            volume: 0.3,
+            fadeOut: 0.5,
+          },
+        ],
       },
     },
   });

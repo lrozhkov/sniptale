@@ -47,7 +47,10 @@ it('renews a single idle lease and refuses expired, recycled and stale identitie
     await expect(call(read)).resolves.toMatchObject({ connectionId, assignment: null });
     vi.advanceTimersByTime(60000);
     await expect(call(attach)).resolves.toMatchObject({ connectionId });
+    expect(() => agent.guardDirect(connectionId)).not.toThrow();
+    expect(() => agent.guardDirect(crypto.randomUUID())).toThrow('review-closed');
     agent.configure({ paused: true });
+    expect(() => agent.guardDirect(connectionId)).toThrow('review-required');
     await expect(call({ ...attach, resume: true })).resolves.toMatchObject({ paused: false });
     expect(() => agent.guard(undefined)).toThrow('review-required');
     vi.advanceTimersByTime(120001);
@@ -143,6 +146,7 @@ it('delivers saved work once across an offline wait, manual reconnect and renewe
     });
     agent.configure({ retry: 1 });
     expect(link('automatic')).toMatchObject({ retry: 1, signal: 2, wakeIdle: true });
+    expect(() => agent.guardDirect(connectionId)).toThrow('review-required');
     const change = session.changeReview.bind(session);
     let duringClaim = -1;
     const spy = vi.spyOn(session, 'changeReview').mockImplementationOnce((...args) => {
@@ -154,6 +158,7 @@ it('delivers saved work once across an offline wait, manual reconnect and renewe
     expect(duringClaim).toBe(0);
     if (!('assignment' in claim) || !claim.assignment) throw new Error('claim required');
     expect(claim.assignment.text).toBe('Task');
+    expect(() => agent.guardDirect(connectionId)).toThrow('review-required');
     expect(link('denied').assignment).toBeNull();
     const review = {
       connectionId,

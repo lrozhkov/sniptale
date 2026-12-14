@@ -219,12 +219,17 @@ function exportFailureCode(error: unknown) {
     : 'export-failed';
 }
 
+type ExportOptions = Extract<
+  import('@sniptale/runtime-contracts/video/editing').EditingRequest,
+  { type: 'export.start' }
+>['settings'];
 async function transfer(
   context: OutputContext,
   format: 'video' | 'archive',
   job: Job,
   verify: boolean,
   container: 'mp4' | 'webm' | undefined,
+  overrides: ExportOptions,
   signal: AbortSignal
 ) {
   const { resource, exporter } = context;
@@ -278,7 +283,7 @@ async function transfer(
     } else {
       const { index, renderSettings } = exporter;
       if (!index || exporter.checkingCodecs) throw new Error('indexing');
-      const settings = { ...renderSettings };
+      const settings = { ...renderSettings, ...overrides };
       if (container && container !== (settings.format ?? index.container)) {
         settings.format = container;
         delete settings.codec;
@@ -287,7 +292,8 @@ async function transfer(
         diagnostics,
         snapshot,
         index,
-        renderSettings: container ? settings : renderSettings,
+        renderSettings:
+          container || overrides ? (settings as typeof renderSettings) : renderSettings,
         signal,
         destination: 'download',
         onProgress: (fraction) => {
@@ -339,12 +345,21 @@ export function createAgentOutput(context: () => OutputContext) {
       jobId: string,
       format: 'video' | 'archive',
       verify = false,
-      container?: 'mp4' | 'webm'
+      container?: 'mp4' | 'webm',
+      overrides?: ExportOptions
     ) {
       const job: Job = { version, jobId, progress: 0, state: 'running' };
       current = job;
       controller = new AbortController();
-      void transfer(context(), format, job, verify, container, controller.signal).finally(() => {
+      void transfer(
+        context(),
+        format,
+        job,
+        verify,
+        container,
+        overrides,
+        controller.signal
+      ).finally(() => {
         controller = undefined;
       });
       return { ...job };

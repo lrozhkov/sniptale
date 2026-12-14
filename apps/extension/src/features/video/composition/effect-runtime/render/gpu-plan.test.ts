@@ -277,3 +277,63 @@ it('keeps retained GPU stage bitmaps within the existing 128MiB limit', async ()
   expect(outputs).toHaveLength(4);
   expect(outputs.every((bitmap) => bitmap.close.mock.calls.length === 1)).toBe(true);
 });
+
+it('stages additive depth exposures when only the half-float filter pyramids exceed budget', async () => {
+  const size = { width: 3300, height: 1850 };
+  const exposures = Array.from({ length: 5 }, () => ({
+    ...layer({ kind: 'group', output: size, logical: size, layers: [] }),
+    blend: 'add' as const,
+    blur: 2,
+    opacity: 0.2,
+  }));
+  const output = { width: 1920, height: 1080 };
+  const layers = [layer({ kind: 'group', output, logical: output, layers: exposures })];
+  const { gpu, render } = backend();
+  const staged = new Bitmap(output.width, output.height);
+  render.mockResolvedValueOnce(staged);
+  const scene = await prepareEffectRuntimeGpuScene({
+    boundTextures: true,
+    layers,
+    gpu,
+    signal: new AbortController().signal,
+  });
+  try {
+    expect(render).toHaveBeenCalledOnce();
+    expect(render.mock.calls[0]![0].layers).toEqual(exposures.slice(0, 4));
+    const remaining = scene.layers[0]!.source as GpuPreviewGroup;
+    expect(remaining.layers[0]!.source).toBe(staged);
+    expect(remaining.layers.slice(1)).toEqual(exposures.slice(4));
+  } finally {
+    scene.release();
+  }
+  expect(staged.close).toHaveBeenCalledOnce();
+});
+
+it('bounds supersampled depth planes to a single pyramid without changing placement or output', async () => {
+  const output = { width: 1920, height: 1080 };
+  const source: GpuPreviewGroup = {
+    kind: 'group',
+    output: { width: 6932, height: 3900 },
+    logical: output,
+    layers: [],
+  };
+  const exposure = { ...layer(source), depth: {} as NonNullable<GpuPreviewLayer['depth']> };
+  const { gpu, render } = backend();
+  const scene = await prepareEffectRuntimeGpuScene({
+    boundTextures: true,
+    layers: [exposure],
+    gpu,
+    signal: new AbortController().signal,
+  });
+  try {
+    expect(render).not.toHaveBeenCalled();
+    const bounded = scene.layers[0]!.source as GpuPreviewGroup;
+    expect(bounded.logical).toEqual(output);
+    expect(bounded.output.width).toBeGreaterThan(output.width);
+    expect(bounded.output.width * bounded.output.height).toBeLessThanOrEqual(25165824);
+    expect({ ...scene.layers[0], source }).toEqual(exposure);
+    expect(source.output.width).toBe(6932);
+  } finally {
+    scene.release();
+  }
+});

@@ -1,3 +1,4 @@
+import { attachProjectAudio } from './project-audio';
 import { projectReview } from './project-review';
 import { projectResources } from './project-resources';
 import { editingLease, projectCommands } from './project-commands';
@@ -21,6 +22,7 @@ import { buildReviewAudioTimeMap, buildReviewTimeMap } from '../../features/vide
 import { projectReviewFocus } from '../../features/video/review/focus-edits';
 import { projectReviewVisualAnchor } from '../../features/video/review/visual-anchor';
 import {
+  agentAudioFile,
   attachAgentImage,
   readSpeechProfile,
   createVoiceAttachment,
@@ -195,7 +197,7 @@ export function createGalleryAgentSession(
   };
   const idle = (reading = false) =>
     open && !output?.busy() && available() && (reading || !editing.blocked());
-  async function execute(raw: unknown) {
+  async function execute(raw: unknown, owner?: string) {
     const request = parseEditingRequest(raw);
     if (
       request.type === 'project.open' ||
@@ -249,7 +251,9 @@ export function createGalleryAgentSession(
       return output.status(request.jobId, request.type === 'export.cancel');
     }
     const assignment = 'review' in request ? request.review : undefined;
-    if (request.type !== 'frames.render') review.guard(assignment);
+    const guard = () =>
+      owner && !assignment ? review.guardDirect(owner) : review.guard(assignment);
+    if (request.type !== 'frames.render') guard();
     if (
       assignment &&
       (request.type === 'tracks.switch' ||
@@ -257,6 +261,7 @@ export function createGalleryAgentSession(
           ['overlay', 'animation', 'lottie', 'object'].includes(request.edit.kind)) ||
         (request.type === 'edit.batch' &&
           (request.timeline || request.operations.some((op) => op.type === 'track.patch'))) ||
+        request.type === 'audio.import' ||
         request.type === 'media.import' ||
         request.type === 'voice.attach' ||
         request.type === 'voice.generate' ||
@@ -287,7 +292,7 @@ export function createGalleryAgentSession(
       return session.applyCommand(
         document,
         () => {
-          review.guard(assignment);
+          guard();
           return idle(!!contentBase);
         },
         { kind: 'commit', consumeDraft: false, operation },
@@ -316,14 +321,17 @@ export function createGalleryAgentSession(
     const advancedReady = ui.mode === 'advanced' && !ui.modeSelectionPending;
     if (request.type === 'export.start') {
       if (!output || dirty || error) throw new Error('save-required');
-      if (request.format === 'video' && request.container && !advancedReady)
+      if (request.format === 'archive' && (request.settings || request.container || request.verify))
+        throw Error('invalid-request');
+      if (request.format === 'video' && (request.container || request.settings) && !advancedReady)
         throw new Error('advanced-required');
       return output.start(
         currentVersion,
         request.requestId,
         request.format,
         request.verify,
-        request.container
+        request.container,
+        request.settings
       );
     }
     if (request.type === 'project.save') {
@@ -335,10 +343,17 @@ export function createGalleryAgentSession(
       const undo = request.type === 'history.undo';
       if (undo ? workspace.cursor === 0 : workspace.cursor === workspace.history.length)
         throw new Error('empty-history');
-      await session.applyCommand(document, idle, {
-        kind: 'history',
-        direction: undo ? 'undo' : 'redo',
-      });
+      await session.applyCommand(
+        document,
+        () => {
+          guard();
+          return idle();
+        },
+        {
+          kind: 'history',
+          direction: undo ? 'undo' : 'redo',
+        }
+      );
       const after = current();
       return { version: currentVersion, dirty: after.dirty };
     }
@@ -349,7 +364,7 @@ export function createGalleryAgentSession(
       });
       if (!changes.length) throw new Error('empty-patch');
       await session.setTrackControls(changes, () => {
-        review.guard(undefined);
+        guard();
         current();
         return request.version === currentVersion && idle();
       });
@@ -357,16 +372,38 @@ export function createGalleryAgentSession(
       return { version: currentVersion, dirty: after.dirty };
     }
     if (!retry && !advancedReady) throw new Error('advanced-required');
-    if (request.type === 'media.import') {
+    if (request.type === 'media.import' || request.type === 'audio.import') {
       if (dirty || error) throw new Error('save-required');
       if (voice.pendingId()) throw new Error('publication-pending');
       preparing = true;
       try {
-        const assetId = await attachAgentImage(session, request, lifetime.signal, () => {
-          review.guard(undefined);
+        const check = () => {
+          guard();
           current();
           if (currentVersion !== request.version || !idle()) throw new Error('stale');
-        });
+        };
+        if (request.type === 'audio.import') {
+          const id = 'audio-' + request.requestId;
+          const file = await agentAudioFile(request.file, lifetime.signal);
+          await attachProjectAudio(
+            session,
+            {
+              kind: 'audio',
+              lane: request.target === 'voiceover' ? 'voiceover' : 'music',
+              clipId: id,
+              at: request.at,
+              end: request.end ?? Number.MAX_SAFE_INTEGER,
+              volume: request.volume,
+              fadeIn: request.fadeIn,
+              fadeOut: request.fadeOut,
+            },
+            file,
+            check
+          );
+          const after = current();
+          return { version: currentVersion, dirty: after.dirty, id };
+        }
+        const assetId = await attachAgentImage(session, request, lifetime.signal, check);
         const after = current();
         return { version: currentVersion, dirty: after.dirty, assetId };
       } finally {
@@ -385,7 +422,7 @@ export function createGalleryAgentSession(
           if (!retry && voice.pendingId()) throw new Error('publication-pending');
           if (!retry && (dirty || error)) throw new Error('save-required');
           const receipt = await voice.attach(context(), request, lifetime.signal, () => {
-            review.guard(assignment);
+            guard();
             return idle();
           });
           const after = current();
@@ -395,7 +432,7 @@ export function createGalleryAgentSession(
         if (input.kind === 'animation' || input.kind === 'lottie') {
           if (request.dryRun) throw new Error('animation-preview-unsupported');
           const id = await insertAnimation(session, input, lifetime.signal, () => {
-            review.guard(undefined);
+            guard();
             current();
             if (currentVersion !== request.version || !idle()) throw new Error('stale');
           });

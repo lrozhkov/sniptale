@@ -719,3 +719,33 @@ it('releases expanded source reservations before a refused backend allocation ca
   expect(source.width).toBe(1920);
   expect(demand.originalPixelROI).toEqual({ x: 0, y: 0, width: 1920, height: 8 });
 });
+
+it('shares overlapping motion samples only within one source pass at the highest required density', async () => {
+  const { identity, demand, source } = fixture();
+  const enhancer = tileDriver();
+  const budget = createPreparedSourceBudget();
+  const pass = await prepareSourceSampling({
+    identity,
+    source,
+    budget,
+    enhancer,
+    exposures: new Set(['body:0', 'body:1']),
+    demands: [
+      { ...demand, id: 'body:0' },
+      {
+        ...demand,
+        id: 'body:1',
+        originalPixelROI: { x: 10, y: 0, width: 1900, height: 8 },
+        targetRasterSize: { width: 3800, height: 16 },
+      },
+    ],
+  });
+  try {
+    expect(enhancer.withEnhancedRegion).toHaveBeenCalledOnce();
+    for (const id of ['body:0', 'body:1'])
+      expect(pass.sampling.visitPreparedTiles(id, () => {})).toBe(true);
+  } finally {
+    pass.dispose();
+  }
+  expect(budget.snapshot()).toEqual({ bytes: 0, entries: 0 });
+});

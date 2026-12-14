@@ -761,9 +761,9 @@ test('live grants are limited to requested basenames and revoked on failure or c
   const stop = await listen(
     socket,
     (command) => {
-      const data = (command.type === 'voice.attach' ? clips : images).get(
-        command.file ?? command.takes[0].file
-      );
+      const data = (
+        command.type === 'voice.attach' || command.type === 'audio.import' ? clips : images
+      ).get(command.file ?? command.takes[0].file);
       if (!data) throw Error('missing');
       if (command.fail) throw Error('refused');
       return data.toString();
@@ -781,6 +781,9 @@ test('live grants are limited to requested basenames and revoked on failure or c
   });
   const client = await connect(socket, { audio, media });
   const input = { type: 'voice.attach', takes: [{ file: 'voice.wav' }] };
+  assert.equal(await client.mcp({ type: 'audio.import', file: 'voice.wav' }), 'voice');
+  assert.equal(clips.size, 0);
+  await assert.rejects(client.mcp({ type: 'audio.import', file: 'private.wav' }), /missing/);
   await assert.rejects(client.mcp({ ...input, fail: true }), /refused/);
   assert.equal(clips.size, 0);
   assert.equal(await client.mcp(input), 'voice');
@@ -810,7 +813,8 @@ test('ordinary and granted imports cannot share temporary files in either admiss
         entered.resolve();
         await release.promise;
       }
-      return (command.type === 'voice.attach' ? clips : images).size;
+      return (command.type === 'voice.attach' || command.type === 'audio.import' ? clips : images)
+        .size;
     },
     undefined,
     undefined,
@@ -884,4 +888,96 @@ test('viewer redirects never store the session key and expire on use or shutdown
     access.close();
   }
   assert.deepEqual(await readdir(directory), []);
+});
+
+test('assigns ordinary IDs, preserves paid requests and waits for the same export job', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'editor-'));
+  const socket = join(dir, 'api.sock');
+  let checks = 0;
+  const stop = await listen(socket, (command) =>
+    command.type === 'export.status'
+      ? { state: ++checks === 1 ? 'running' : 'ready', jobId: command.jobId }
+      : command
+  );
+  t.after(async () => {
+    await stop();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const send = await connect(socket);
+  const a = await send.mcp({ type: 'text.create' });
+  assert.match(a.requestId, /^[a-f0-9-]{36}$/);
+  assert.notEqual((await send({ type: 'text.create' })).requestId, a.requestId);
+  assert.deepEqual(await send(a), a);
+  assert.equal((await send({ type: 'voice.generate' })).requestId, undefined);
+  assert.deepEqual(await send.mcp({ type: 'export.status', jobId: 'same', waitMs: 1500 }), {
+    state: 'ready',
+    jobId: 'same',
+  });
+});
+
+test('the media shortcut forwards only the attached CLI owner', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'editor-'));
+  const socket = join(dir, 'api.sock');
+  const path = join(dir, 'image.png');
+  await writeFile(path, 'image');
+  const connectionId = crypto.randomUUID();
+  const thread = crypto.randomUUID();
+  const previous = process.env.CODEX_THREAD_ID;
+  const stop = await listen(
+    socket,
+    (cmd, owner) => {
+      if (cmd.type === 'project.list') return { active: 'p', version: 'v' };
+      if (cmd.type === 'media.import') return owner ?? 'unbound';
+      return { connectionId, paused: false };
+    },
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    new Map(),
+    new Map(),
+    { queue: () => undefined }
+  );
+  t.after(async () => {
+    if (previous === undefined) delete process.env.CODEX_THREAD_ID;
+    else process.env.CODEX_THREAD_ID = previous;
+    await stop();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const client = await connect(socket);
+  process.env.CODEX_THREAD_ID = thread;
+  await client.desktop('session.attach');
+  const input = { path, target: 'background', version: 'v' };
+  assert.equal(await client.media(input), connectionId);
+  process.env.CODEX_THREAD_ID = crypto.randomUUID();
+  assert.equal(await client.media(input), 'unbound');
+});
+
+test('guide combines startup and client grants without listing temporary imports', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'editor-'));
+  const socket = join(dir, 'api.sock');
+  const clips = new Map([['theme%20song.wav', Buffer.from('music')]]);
+  const stop = await listen(
+    socket,
+    () => {},
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    new Map(),
+    clips
+  );
+  t.after(async () => {
+    await stop();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const catalog = () => [];
+  const plain = await connect(socket, { catalog });
+  const granted = await connect(socket, { catalog, audio: [join(dir, 'take.wav')] });
+  clips.set('temporary.wav', Buffer.from('other'));
+  assert.deepEqual((await plain.mcp({ type: 'editor.guide' })).audio, ['theme song.wav']);
+  assert.deepEqual((await granted.mcp({ type: 'editor.guide' })).audio, [
+    'theme song.wav',
+    'take.wav',
+  ]);
 });

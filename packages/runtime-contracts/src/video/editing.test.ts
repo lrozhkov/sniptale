@@ -9,6 +9,7 @@ it('publishes unique strict object tools and versioned writes', () => {
     expect(tool.outputSchema).toMatchObject({ type: 'object' });
     if (
       ![
+        'editor.guide',
         'tracks.read',
         'diagnostics.logs',
         'diagnostics.doctor',
@@ -25,7 +26,7 @@ it('publishes unique strict object tools and versioned writes', () => {
         'export.cancel',
       ].includes(tool.name)
     )
-      expect(tool.inputSchema.required).toEqual(expect.arrayContaining(['requestId', 'version']));
+      expect(tool.inputSchema.required).toEqual(expect.arrayContaining(['version']));
   }
 });
 it('refuses arbitrary snapshots and unrecognized operations', () => {
@@ -101,4 +102,23 @@ it('limits Desktop sessions to the explicit MCP catalog and rejects thread argum
   }
   expect(catalog.some((item) => item.name === 'review.attach')).toBe(false);
   expect(() => parseEditingRequest({ type: 'session.open' })).toThrow('invalid-request');
+});
+it('limits audio imports to basenames and keeps paid IDs mandatory', () => {
+  const audio = {
+    type: 'audio.import',
+    target: 'sfx',
+    at: 1,
+    version: crypto.randomUUID(),
+    requestId: crypto.randomUUID(),
+    file: 'hit.wav',
+  };
+  expect(parseEditingRequest(audio)).toEqual(audio);
+  expect(() => parseEditingRequest({ ...audio, file: '../hit.wav' })).toThrow();
+  const catalog = editingToolSchemas(true, true, true);
+  expect(catalog.find((t) => t.name === 'audio.import')?.inputSchema.required).not.toContain(
+    'requestId'
+  );
+  expect(catalog.find((t) => t.name === 'voice.generate')?.inputSchema.required).toContain(
+    'requestId'
+  );
 });

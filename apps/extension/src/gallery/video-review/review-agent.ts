@@ -358,6 +358,17 @@ export function createReviewAgent(session: Session) {
     },
     heartbeat,
     guard,
+    guardDirect(id: string) {
+      const owner = authorized(id);
+      const ledger = session.getSnapshot().snapshot.workspace.advanced.ui.review;
+      if (
+        owner.paused ||
+        unavailable(owner) ||
+        (ledger &&
+          (reviewOrder(ledger).length || ledger.jobs.some((job) => job.state === 'working')))
+      )
+        throw Error('review-required');
+    },
     commit,
     detach,
     onIntent(listener: (intent: Intent) => void) {

@@ -146,6 +146,7 @@ export async function runSequence(send, plan) {
         'tracks.switch',
         'edit.batch',
         'project.save',
+        'audio.import',
         'media.import',
         'voice.generate',
       ].includes(step?.type) ||

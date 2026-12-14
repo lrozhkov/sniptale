@@ -143,9 +143,16 @@ it('reports missing audio encoding and allows a different container for just one
   output.start('version', 'one', 'video');
   await vi.waitFor(() => expect(output.busy()).toBe(false));
   expect(output.status('one', false)).toMatchObject({ state: 'failed', error: 'audio-encoder' });
-  output.start('version', 'two', 'video', true, 'webm');
+  output.start('version', 'two', 'video', true, 'webm', {
+    frameRate: 60,
+    detailEnhancement: 'bicubic-sharpen',
+  });
   await vi.waitFor(() => expect(output.busy()).toBe(false));
-  expect(io.encode.mock.calls[1]?.[0].renderSettings).toEqual({ format: 'webm', frameRate: 30 });
+  expect(io.encode.mock.calls[1]?.[0].renderSettings).toEqual({
+    format: 'webm',
+    frameRate: 60,
+    detailEnhancement: 'bicubic-sharpen',
+  });
   expect(context.exporter.renderSettings).toEqual({ format: 'mp4', codec: 'avc', frameRate: 30 });
 });
 
@@ -176,6 +183,11 @@ vi.mock('../../workflows/video-review/text-take-batch', async (original) => ({
 vi.mock('../../workflows/background-images/intake', async (original) => ({
   ...(await original<typeof import('../../workflows/background-images/intake')>()),
   probeStoredBackgroundRaster: async () => ({ width: 64, height: 64 }),
+}));
+vi.mock('../../workflows/video-review/audio-import', async (original) => ({
+  ...(await original<typeof import('../../workflows/video-review/audio-import')>()),
+  importReviewAudio: async ({ attach }: { attach(id: string, length: number): Promise<void> }) =>
+    attach('project-asset:' + crypto.randomUUID(), 2),
 }));
 vi.mock('../../workflows/video-review/background-image', () => ({
   importReviewBackgroundImage: async ({ attach }: { attach(id: string): Promise<void> }) =>
@@ -235,6 +247,10 @@ it('checks each review command response against its published schema', async () 
 
     await call('voice.generate', { textId: 'text-0', selection });
     await call('voice.attach', { takes: [{ textId: 'text-0', file: 'a.wav' }] });
+    await call('audio.import', { target: 'sfx', file: 'a.wav', at: 1, volume: 0.25 });
+    expect(session.getSnapshot().document.advancedContent.audio.music).toMatchObject([
+      { timelineStart: 1, volume: 0.25 },
+    ]);
     await call('media.import', { target: 'background', file: 'example.png' });
     await call('tracks.switch', { enabled: { music: false, zoom: true } });
     await call('text.create', { ...interval, text: 'Script' });

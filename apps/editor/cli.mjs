@@ -177,7 +177,7 @@ async function serveManaged(options, socket) {
   // Acquire the profile before opening Chromium and keep it through a window change.
   const stop = await listen(
     socket,
-    (raw) => requireReady()(raw),
+    (raw, owner) => requireReady()(raw, owner),
     show,
     undefined,
     journal,
@@ -462,7 +462,12 @@ async function main() {
     return console.log(JSON.stringify(await send(request)));
   }
   if (action === 'sequence' || action === 'call' || action === 'mcp') {
-    const send = await connect(socket, { audio, media });
+    const send = await connect(socket, {
+      audio,
+      media,
+      trackTypes,
+      catalog: () => catalogForHost(Boolean(video), action === 'mcp', values.desktop),
+    });
     if (action !== 'mcp') {
       const request = await bindLottieFile(await readRequest(arg, file), lottie);
       return console.log(

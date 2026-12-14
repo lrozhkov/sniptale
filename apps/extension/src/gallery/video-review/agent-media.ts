@@ -222,17 +222,7 @@ export function createVoiceAttachment() {
         generated.add(request.requestId);
       } else if (!pending && request.type === 'voice.attach')
         for (const [index, take] of request.takes.entries()) {
-          const response = await fetchEditorResource('/audio/' + encodeURIComponent(take.file), {
-            signal,
-          });
-          if (!response.ok) throw new Error('take:' + index + ':unavailable');
-          const blob = await response.blob();
-          const type = resolveGalleryMediaImportMimeType(new File([], take.file))?.replace(
-            'video/webm',
-            'audio/webm'
-          );
-          if (!type?.startsWith('audio/')) throw new Error('unsupported-audio');
-          const file = new File([blob], take.file, { type });
+          const file = await agentAudioFile(take.file, signal, 'take:' + index + ':unavailable');
           const preview = await prepareReviewLocalTextVoice({
             session,
             fragmentId: take.textId,
@@ -321,4 +311,22 @@ export async function attachAgentImage(
   });
   assertCurrent();
   return attachProjectImage(session, { target: request.target }, file, signal, assertCurrent);
+}
+
+export async function agentAudioFile(
+  name: string,
+  signal: AbortSignal,
+  failure = 'audio-unavailable'
+) {
+  const response = await fetchEditorResource('/audio/' + encodeURIComponent(name), {
+    signal,
+  });
+  if (!response.ok) throw new Error(failure);
+  const blob = await response.blob();
+  const type = resolveGalleryMediaImportMimeType(new File([], name))?.replace(
+    'video/webm',
+    'audio/webm'
+  );
+  if (!type?.startsWith('audio/')) throw new Error('unsupported-audio');
+  return new File([blob], name, { type });
 }

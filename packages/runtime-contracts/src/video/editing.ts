@@ -1,3 +1,5 @@
+import { VideoQuality } from './types/quality.ts';
+import { VideoResolutionPreset } from './types/output-profile.ts';
 import { z } from 'zod';
 
 export const editingProtocolVersion = 1;
@@ -633,6 +635,25 @@ export const editingTools = [
     receipt.extend({ ids: z.array(id), warning: z.literal('source-silent').optional() })
   ),
   tool(
+    'audio.import',
+    'Import a granted --audio basename without a text cue. Place at result seconds. ' +
+      'Music and SFX use independent music clips. Save first.',
+    {
+      ...write,
+      file: z
+        .string()
+        .max(255)
+        .regex(/^[^/\\:\p{Cc}]+\.(wav|mp3|ogg|webm|flac|m4a)$/iu),
+      target: z.enum(['music', 'sfx', 'voiceover']),
+      at: z.number().nonnegative(),
+      end: z.number().positive().optional(),
+      volume: z.number().min(0).max(2).optional(),
+      fadeIn: z.number().min(0).max(60).optional(),
+      fadeOut: z.number().min(0).max(60).optional(),
+    },
+    receipt.extend({ id })
+  ),
+  tool(
     'media.import',
     'Import an authorized PNG, JPEG or WebP into the saved project. ' +
       'Use the basename granted by serve, call or mcp --media. Returns the attached project asset ID.',
@@ -747,6 +768,16 @@ export const editingTools = [
     {
       ...write,
       format: z.enum(['video', 'archive']),
+      settings: z
+        .strictObject({
+          frameRate: z.literal([0, 24, 30, 60]).optional(),
+          frameRateMode: z.enum(['constant', 'adaptive']).optional(),
+          quality: z.enum(VideoQuality).optional(),
+          resolution: z.enum(VideoResolutionPreset).optional(),
+          detailEnhancement: z.enum(['off', 'bicubic-sharpen', 'clark-x2']).optional(),
+        })
+        .optional()
+        .describe('Advanced video only. Overrides apply to one export.'),
       container: z
         .enum(['mp4', 'webm'])
         .optional()
@@ -763,7 +794,22 @@ export const editingTools = [
     },
     job
   ),
-  tool('export.status', 'Read export state and confirmed filename.', { jobId: z.uuid() }, job),
+  tool(
+    'export.status',
+    'Read export state and confirmed filename.',
+    {
+      jobId: z.uuid(),
+      waitMs: z
+        .int()
+        .min(0)
+        .max(30000)
+        .optional()
+        .describe(
+          'Wait up to 30000 ms for a terminal state. MCP defaults to 20000. Use 0 for an immediate snapshot.'
+        ),
+    },
+    job
+  ),
   tool('export.cancel', 'Cancel the current export.', { jobId: z.uuid() }, job),
   tool(
     'edit.batch',
@@ -895,7 +941,25 @@ export const showSessionTool = tool(
   {},
   z.strictObject({ requested: z.literal(true) })
 );
-export const editorTools = [...editingTools, ...diagnosticTools, showSessionTool] as const;
+export const guideTool = tool(
+  'editor.guide',
+  'Discover available actions, granted audio basenames and examples. ' +
+    'Pass action for one schema or field for track properties, e.g. zoom.regions.perspective.',
+  { action: z.string().min(1).max(80).optional(), field: z.string().max(200).optional() },
+  z.strictObject({ guide: z.string(), audio: z.array(z.string()) })
+);
+export function automaticRequestId(name: string) {
+  return (
+    !['voice.generate', 'voice.attach', 'review.attach'].includes(name) &&
+    editingTools.some((tool) => tool.name === name && 'requestId' in tool.input.shape)
+  );
+}
+export const editorTools = [
+  guideTool,
+  ...editingTools,
+  ...diagnosticTools,
+  showSessionTool,
+] as const;
 
 /** Only a trusted Desktop MCP host can supply the thread identity for these tools. */
 export const desktopTools = [
@@ -952,7 +1016,12 @@ export function editingToolSchemas(video = false, mcp = false, desktop = false) 
     ({ name, description, input, output }) => ({
       name,
       description,
-      inputSchema: z.toJSONSchema(input, { io: 'input' }),
+      inputSchema: (() => {
+        const schema = z.toJSONSchema(input, { io: 'input' });
+        if (automaticRequestId(name) && schema.required)
+          schema.required = schema.required.filter((key) => key !== 'requestId');
+        return schema;
+      })(),
       outputSchema: z.toJSONSchema(mcp && name === 'frames.render' ? mcpFrames : output),
     })
   );

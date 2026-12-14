@@ -1006,3 +1006,35 @@ it.each([true, false])(
     }
   }
 );
+
+it('accepts a direct edit from the attached idle thread and refuses a retired owner', async () => {
+  const agent = open();
+  try {
+    const { version } = await agent.inspect();
+    const connected = await agent.execute({
+      type: 'review.attach',
+      client: 'codex',
+      version,
+      requestId: crypto.randomUUID(),
+    });
+    if (!('connectionId' in connected)) throw Error('attach');
+    const { connectionId } = connected;
+    const command = {
+      type: 'text.create',
+      requestId: crypto.randomUUID(),
+      version,
+      start: 1,
+      end: 2,
+      timeDomain: 'source',
+      text: 'Hi',
+    };
+    await expect(agent.execute(command)).rejects.toThrow('review-required');
+    await expect(agent.execute(command, crypto.randomUUID())).rejects.toThrow('review-closed');
+    await agent.execute(command, connectionId);
+    expect(await agent.inspect()).toMatchObject({ undo: 1 });
+    await agent.execute({ type: 'review.detach', connectionId });
+    await expect(agent.execute(command, connectionId)).rejects.toThrow('review-closed');
+  } finally {
+    agent.close();
+  }
+});
