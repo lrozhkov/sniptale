@@ -979,6 +979,15 @@ function PropertyKeyRow(
   }
 ) {
   const { curve } = props;
+  const row = useRef<HTMLDivElement>(null);
+  const expanded = !!curve.speed;
+  useLayoutEffect(() => {
+    if (!expanded) return;
+    const frame = requestAnimationFrame(() => {
+      row.current?.scrollIntoView?.({ block: 'end', inline: 'nearest' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [expanded, curve.selectedId]);
   const display = props.projection?.display;
   const drag = useRef<KeyDrag | null>(null);
   const suppress = useRef<string | null>(null);
@@ -1014,6 +1023,7 @@ function PropertyKeyRow(
     <div
       role="group"
       aria-label={curve.name}
+      ref={row}
       data-shape-key-row=""
       className="pointer-events-none absolute inset-0"
       onPointerDown={(event) => {

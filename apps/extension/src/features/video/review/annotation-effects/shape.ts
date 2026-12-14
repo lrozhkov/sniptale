@@ -273,7 +273,7 @@ export function editRectangleKeys(clip: ReviewShapeClip, edits: RectangleEdits, 
     keys[name] = curve.map((key) => (duplicate ? { ...key, id: crypto.randomUUID() } : key));
   }
   const seen = new Set<string>();
-  for (const { property, at: input, value, transition } of edits) {
+  for (const { property, at: input, value, transition, speed } of edits) {
     const at = localKeyTime(clip, input);
     const slot = property + '@' + at;
     if (
@@ -284,7 +284,8 @@ export function editRectangleKeys(clip: ReviewShapeClip, edits: RectangleEdits, 
       throw new Error('invalid-shape-key');
     seen.add(slot);
     const curve = (keys[property] ??= []);
-    setRectanglePoint(curve, at, value, transition);
+    if (speed && transition) throw new Error('invalid-key-speed');
+    setRectanglePoint(curve, at, value, transition, speed);
   }
   for (const curve of Object.values(keys)) curve.sort((a, b) => a.at - b.at);
   return checkedShape({ ...clip, ...(Object.keys(keys).length ? { keys } : {}) });

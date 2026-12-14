@@ -151,6 +151,8 @@ Use `shape.create` for screen graphics. Set `kind` to `rectangle` (default), `el
 
 Create a shape. Give it a local name with `ref`. In the same batch, refer to it as `$name` in `object.edit`. After the write, use the returned object address. Read `tracks.read` with `catalog: {"kind":"objects","id":"ADDRESS","at":1.5}` for limits and computed values at a result time. Use `object.edit` for advanced content. For cuts and other timeline edits, use `timeline.edit`.
 
+To adjust a shape or live region, set `speed` on the outgoing key in `shape.create` or `object.edit`. See “Control the speed between two keys” in the [editing guide](references/editing-style.md).
+
 To lift a live detail, give `shape.create` a `source` box. Set the destination in `values`. Use fractions of the original video for the source and fractions of the screen for the destination. Inspect the layer at the target time. If the layer reports `unavailable`, respect the crop and privacy limits. To follow motion, add `"follow":{"id":"$row","at":1}` to the batch for a shape with `ref: "row"`. See the [editing guide](references/editing-style.md) for a moving example.
 
 To keep a label with a moving shape, set `parent` on `title.create`. Use the shape address or a batch reference and a result time. Use `titles.style` to change the parent. See “Follow a shape” in the style guide.

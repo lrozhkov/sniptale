@@ -269,7 +269,8 @@ function RectangleKeys({
               }
               return null;
             }}
-            onChange={(property, at, input, transition) => {
+            speedControl
+            onChange={(property, at, input, transition, speed) => {
               const value = typeof input === 'string' ? normalizePaintColor(input) : input;
               if (locked || elapsed === null || (input !== null && value == null)) return;
               update(clip.id, {
@@ -278,6 +279,7 @@ function RectangleKeys({
                   at,
                   value: value ?? null,
                   transition,
+                  speed,
                   previous: motion,
                 },
               });

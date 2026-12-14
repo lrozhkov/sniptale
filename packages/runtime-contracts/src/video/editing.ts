@@ -13,6 +13,8 @@ import {
   rectangleFields,
   rectangleColor,
   rectangleTransitions,
+  keySpeedLimits,
+  validKeySpeed,
 } from './rectangle.ts';
 import { VideoQuality } from './types/quality.ts';
 import { VideoResolutionPreset } from './types/output-profile.ts';
@@ -234,17 +236,26 @@ const regionValues = z.strictObject({
   sourceHeight: numberField(liveFields.sourceHeight),
   shadow: numberField(liveFields.shadow),
 });
+const relativeSpeed = z.number().min(keySpeedLimits.min).max(keySpeedLimits.max);
 const shapeKeys = z
   .array(
-    z.strictObject({
-      property: rectangleValues.extend(regionValues.shape).keyof(),
-      at: z.number().nonnegative().describe('Local seconds from the start of the shape.'),
-      value: z.union([z.number(), rectangleValues.shape.fill]),
-      transition: z
-        .enum(rectangleTransitions)
-        .optional()
-        .describe('Outgoing interpolation. Default linear.'),
-    })
+    z
+      .strictObject({
+        property: rectangleValues.extend(regionValues.shape).keyof(),
+        at: z.number().nonnegative().describe('Local seconds from the start of the shape.'),
+        value: z.union([z.number(), rectangleValues.shape.fill]),
+        transition: z
+          .enum(rectangleTransitions)
+          .optional()
+          .describe('Outgoing interpolation. Default linear.'),
+        speed: z
+          .strictObject({ start: relativeSpeed, end: relativeSpeed })
+          .optional()
+          .describe(
+            'Cubic Bézier speeds relative to average. Sum up to 2. Omit transition. Use 0 and 1 to start gently.'
+          ),
+      })
+      .refine((k) => !k.speed || (k.transition === undefined && validKeySpeed(k.speed)))
   )
   .min(1)
   .max(256);

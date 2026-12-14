@@ -7,6 +7,7 @@ import {
 } from '@sniptale/runtime-contracts/video/rectangle';
 import { normalizePaintColor } from '@sniptale/foundation/paint';
 import {
+  keySpeed,
   editablePropertyKey,
   MAX_PROPERTY_KEYS,
 } from '../../features/video/project/motion/property-keys';
@@ -25,6 +26,7 @@ import {
   DiamondMinus,
   ChevronLeft,
   ChevronRight,
+  ChartSpline,
   Copy,
   Trash2,
   BringToFront,
@@ -319,6 +321,30 @@ export function ReviewShapeInspector({
       }) ?? []
     );
   }, [clip, channel, segments, active, duration]);
+  const [graphOpen, openGraph] = useState(false);
+  const activeClock = !!clock;
+  const speed = useMemo(() => {
+    if (!graphOpen || !selected || disabled || !activeClock || !channel) return;
+    const outgoing = channel.find((k) => k.at > selected.at);
+    const value = keySpeed(selected);
+    if (!value || !outgoing) return;
+    return {
+      name: curveLabel,
+      from: selected.at,
+      to: outgoing.at,
+      speed: value,
+      close: () => openGraph(false),
+      commit(speed: import('@sniptale/runtime-contracts/video/rectangle').KeySpeed) {
+        curveActions.current.editor.changeShape(clip.id, (current) =>
+          JSON.stringify(current) === JSON.stringify(clip)
+            ? editRectangleKeys(current, [
+                { property: active, at: selected.at, value: selected.value, speed },
+              ])
+            : current
+        );
+      },
+    };
+  }, [graphOpen, selected, disabled, activeClock, channel, clip, active, curveLabel]);
   const show = expanded && !locked(active) && points.length > 0;
   useEffect(() => {
     if (show)
@@ -328,8 +354,9 @@ export function ReviewShapeInspector({
         points,
         seek,
         selectedId: selected?.id,
+        speed,
       });
-  }, [show, clip.id, curveLabel, points, seek, editor.curveSelection, selected?.id]);
+  }, [show, clip.id, curveLabel, points, seek, editor.curveSelection, selected?.id, speed]);
   const prev = points.findLast((p) => p.at < (selected?.at ?? at));
   const next = points.find((p) => p.at > (selected?.at ?? at));
   const guides = useMemo(
@@ -390,10 +417,39 @@ export function ReviewShapeInspector({
               value={selected.transition}
               onChange={(transition) =>
                 change((current) =>
-                  changeRectangleKey(current, active, selected.id, { ...selected, transition })
+                  changeRectangleKey(current, active, selected.id, {
+                    id: selected.id,
+                    at: selected.at,
+                    value: selected.value,
+                    transition,
+                  })
                 )
               }
             />
+            {selected.transition !== 'hold' && (
+              <ReviewButton
+                className={
+                  reviewTextButtonClassName +
+                  ' aria-expanded:bg-[var(--sniptale-color-surface-active)]'
+                }
+                label={translate('gallery.videoReview.keySpeedGraph')}
+                aria-expanded={!!speed && show}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape' && speed) {
+                    e.stopPropagation();
+                    openGraph(false);
+                  }
+                }}
+                disabled={!clock}
+                onClick={() => {
+                  setExpanded(true);
+                  openGraph(!(speed && show));
+                }}
+              >
+                <ChartSpline size={14} />
+                {translate('gallery.videoReview.keySpeedGraph')}
+              </ReviewButton>
+            )}
           </fieldset>
         )}
         <ReviewButton

@@ -127,6 +127,7 @@ type TimelineProps = ReviewCursorTimelineInteractions &
     navigationRevision?: number | undefined;
     zoomAnchor?: ReviewTimelineZoomAnchor | undefined;
     authoredSelectionDisplay?: ReviewAuthoredSelectionDisplay | undefined;
+    speedEditor?: ReactNode;
     historyControls?: ReactNode;
     utilityControls?: ReactNode;
     navigationControls?: ReactNode;
@@ -355,20 +356,23 @@ function ReviewTimelineSurface(
         overflow-hidden border-t border-[var(--sniptale-color-border-soft)]`}
     >
       <ReviewTimelineHints />
-      <ReviewToolbar
-        {...props}
-        playbackRange={props.playbackRange}
-        onClearPlaybackRange={ruler.clear}
-        navigation={navigation}
-        onNavigate={navigate}
-        resultDuration={
-          props.resultDuration ??
-          createReviewTimeMap(props.duration, props.edits ?? []).getDuration()
-        }
-        zoom={zoom}
-        onPlay={() => (props.beforeAction ?? ((action) => action()))(props.onPlay)}
-        onZoom={onZoom}
-      />
+      <div className="shrink-0" data-ui="gallery.videoReview.timelineChrome">
+        <ReviewToolbar
+          {...props}
+          playbackRange={props.playbackRange}
+          onClearPlaybackRange={ruler.clear}
+          navigation={navigation}
+          onNavigate={navigate}
+          resultDuration={
+            props.resultDuration ??
+            createReviewTimeMap(props.duration, props.edits ?? []).getDuration()
+          }
+          zoom={zoom}
+          onPlay={() => (props.beforeAction ?? ((action) => action()))(props.onPlay)}
+          onZoom={onZoom}
+        />
+        {props.speedEditor}
+      </div>
       <ReviewTimelinePanes
         viewport={viewport}
         busy={props.busy}

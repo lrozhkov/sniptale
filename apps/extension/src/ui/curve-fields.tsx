@@ -1,7 +1,10 @@
+import type { KeySpeed } from '@sniptale/runtime-contracts/video/rectangle';
+import { KeySpeedGraph } from './key-speed';
 import { useState } from 'react';
 import { ChevronLeft, ChevronRight, DiamondPlus, DiamondMinus } from 'lucide-react';
 import { translate } from '../platform/i18n';
 import {
+  keySpeed,
   editablePropertyKey,
   MAX_PROPERTY_KEYS,
   type PropertyKey,
@@ -18,6 +21,7 @@ export function CurveFields<K extends string>({
   time,
   fields,
   sample,
+  speedControl = false,
   snapTarget,
   onChange,
 }: {
@@ -26,15 +30,18 @@ export function CurveFields<K extends string>({
   curves: Partial<Record<K, readonly Point[]>> | undefined;
   time: number;
   fields: Record<K, ChannelSpec>;
+  speedControl?: boolean;
   snapTarget?: (property: K, key: Point) => { result: number; move: () => void } | null;
   sample: (property: K, at: number) => string | number;
   onChange: (
     property: K,
     at: number,
     value: string | number | null,
-    transition?: Point['transition']
+    transition?: Point['transition'],
+    speed?: KeySpeed
   ) => void;
 }) {
+  const [open, expand] = useState(false);
   const [selected, setSelected] = useState<K>();
   const property =
     selected && channels.includes(selected)
@@ -52,8 +59,11 @@ export function CurveFields<K extends string>({
   const spec = fields[property];
   const value = sample(property, at);
   const disabled = !current && keys.length >= MAX_PROPERTY_KEYS;
-  const change = (value: string | number | null, transition = current?.transition) =>
-    onChange(property, at, value, transition);
+  const speed = current && keySpeed(current);
+  const change = (
+    value: string | number | null,
+    transition: Point['transition'] | undefined = speedControl ? undefined : current?.transition
+  ) => onChange(property, at, value, transition);
   const scale = 'unit' in spec && spec.unit === 'fraction' ? 100 : 1;
   const button =
     'inline-flex size-7 items-center justify-center rounded hover:bg-white/10 disabled:opacity-40';
@@ -169,6 +179,31 @@ export function CurveFields<K extends string>({
           ]}
           onChange={(v) => change(current.value, v)}
         />
+      )}
+      {speedControl && current && next && speed && (
+        <>
+          <button
+            type="button"
+            className="w-full rounded py-1 text-xs hover:bg-current/10"
+            aria-expanded={open}
+            onClick={() => expand(!open)}
+          >
+            {translate('gallery.videoReview.keySpeedGraph')}
+          </button>
+          {open && (
+            <KeySpeedGraph
+              key={current.id}
+              interval={{
+                name: label,
+                from: current.at,
+                to: next.at,
+                speed,
+                close: () => expand(false),
+                commit: (value) => onChange(property, current.at, current.value, undefined, value),
+              }}
+            />
+          )}
+        </>
       )}
     </>
   );

@@ -40,7 +40,11 @@ function setup(initialReady = true, withToolbar = false) {
       0,
       0,
       500,
-      this.dataset['ui'] === 'gallery.videoReview.toolbar' ? frame.toolbar : 140
+      this.dataset['ui'] === 'gallery.videoReview.timelineChrome'
+        ? frame.toolbar
+        : this.dataset['ui'] === 'key-speed-graph'
+          ? 64
+          : 140
     );
   });
   const host = document.createElement('dialog');
@@ -64,7 +68,7 @@ function setup(initialReady = true, withToolbar = false) {
         <div ref={layout.timeline}>
           {withToolbar ? (
             <>
-              <div data-ui="gallery.videoReview.toolbar" />
+              <div data-ui="gallery.videoReview.timelineChrome" />
               <div data-ui="gallery.videoReview.timelineViewport" />
             </>
           ) : null}
@@ -131,7 +135,7 @@ it('raises the effective timeline minimum for wrapped chrome and preserves the r
   const minimum = () => Number(timeline().getAttribute('aria-valuemin'));
   try {
     expect(fixture.observe).toHaveBeenCalledWith(
-      fixture.host.querySelector('[data-ui="gallery.videoReview.toolbar"]')
+      fixture.host.querySelector('[data-ui="gallery.videoReview.timelineChrome"]')
     );
     fixture.key('timeline', 'Home');
     expect(minimum()).toBe(120);
@@ -422,3 +426,22 @@ it.each(['inspector', 'timeline'])(
     }
   }
 );
+
+it('reserves the expanded graph above the track budget and restores the preferred height', () => {
+  const fixture = setup(true, true);
+  try {
+    fixture.key('timeline', 'Home');
+    const graph = document.createElement('section');
+    graph.dataset['ui'] = 'key-speed-graph';
+    fixture.host.querySelector('[data-ui="gallery.videoReview.timelineChrome"]')!.append(graph);
+    fixture.frame.toolbar = 106;
+    fixture.measure();
+    expect(fixture.handle('timeline').getAttribute('aria-valuenow')).toBe('184');
+    graph.remove();
+    fixture.frame.toolbar = 41;
+    fixture.measure();
+    expect(fixture.handle('timeline').getAttribute('aria-valuenow')).toBe('120');
+  } finally {
+    fixture.cleanup();
+  }
+});

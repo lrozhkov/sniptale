@@ -1,3 +1,4 @@
+import type { SpeedInterval } from '../../ui/key-speed';
 import { removeReviewGraphics } from '../../features/video/review/annotation-effects/types';
 import { createLiveTool, startLiveArea, type LiveLayout } from './live-region-edit';
 import {
@@ -258,6 +259,7 @@ function isTimingOnlyPatch(patch: GesturePatch) {
 }
 
 type CurveSelection = {
+  speed?: SpeedInterval | undefined;
   id: string;
   selectedId?: string | undefined;
   name: string;

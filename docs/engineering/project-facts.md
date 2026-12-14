@@ -206,6 +206,8 @@ This inventory is projected from the live source tree. It is navigation data, no
 - `apps/extension/src/ui/inspector-section-tabs.css`
 - `apps/extension/src/ui/inspector-section-tabs.test.tsx`
 - `apps/extension/src/ui/inspector-section-tabs.tsx`
+- `apps/extension/src/ui/key-speed.test.tsx`
+- `apps/extension/src/ui/key-speed.tsx`
 - `apps/extension/src/ui/keyboard`
 - `apps/extension/src/ui/keyboard-feedback`
 - `apps/extension/src/ui/media-library-header.test.tsx`

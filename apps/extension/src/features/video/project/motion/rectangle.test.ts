@@ -161,3 +161,30 @@ it('retimes a retained key and refuses replay or crossing its neighbour', () => 
   expect(changeNativeRectangle(result!, plane, edit)).toBeNull();
   expect(changeNativeRectangle(target, plane, { ...edit, moveTo: 0 })).toBeNull();
 });
+
+it('changes cubic endpoint speeds in Native and preserves them through value updates', () => {
+  const plane = { width: 800, height: 600 };
+  const previous = {
+    duration: 3,
+    id: 'motion',
+    enabled: true,
+    fullFrame: false,
+    keys: { x: [a, b] },
+  };
+  const target = {
+    rectangle: previous,
+    transform: rectangleTransform(base, plane),
+    style: { fillColor: base.fill, borderRadius: base.radius },
+  };
+  const edit = { property: 'x' as const, at: 0, value: 0, previous };
+  const result = changeNativeRectangle(target, plane, { ...edit, speed: { start: 0, end: 2 } })!;
+  expect(result.rectangle.keys.x[0]).toMatchObject({ id: 'a', easeWeights: [0, 1, 0] });
+  const next = changeNativeRectangle(result, plane, {
+    ...edit,
+    value: 0.1,
+    previous: result.rectangle,
+  })!;
+  expect(next.rectangle.keys.x[0]).toMatchObject({ id: 'a', value: 0.1, easeWeights: [0, 1, 0] });
+  expect(changeNativeRectangle(result, plane, { ...edit, speed: { start: 1, end: 0 } })).toBeNull();
+  expect(changeNativeRectangle(target, plane, { ...edit, speed: { start: 2, end: 1 } })).toBeNull();
+});

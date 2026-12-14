@@ -1,5 +1,10 @@
 import { canSnapKey } from '../../audio/rhythm';
-import { liveFields, isLiveField } from '@sniptale/runtime-contracts/video/rectangle';
+import {
+  liveFields,
+  isLiveField,
+  validKeySpeed,
+  type KeySpeed,
+} from '@sniptale/runtime-contracts/video/rectangle';
 import {
   validNativeLive,
   acceptsLiveMotion,
@@ -10,6 +15,7 @@ import {
 import { rectangleFields, rectangleColor } from '@sniptale/runtime-contracts/video/rectangle';
 import { isBoundedNumber, isRecord } from '../validation/primitives';
 import {
+  speedWeights,
   interpolateNumber,
   lerpHexRgba,
   parsePropertyKeys,
@@ -192,7 +198,8 @@ export function setRectanglePoint(
   curve: PropertyKey<string | number>[],
   at: number,
   value: number | string,
-  transition?: PropertyKey<number>['transition']
+  transition?: PropertyKey<number>['transition'],
+  speed?: KeySpeed
 ) {
   const index = curve.findIndex((key) => key.at === at);
   const prev = curve[index];
@@ -200,15 +207,18 @@ export function setRectanglePoint(
     at,
     value,
     id: prev?.id ?? crypto.randomUUID(),
-    transition: transition ?? prev?.transition ?? 'linear',
-    ...(prev?.easeWeights && (!transition || transition === prev.transition)
-      ? { easeWeights: prev.easeWeights }
-      : {}),
+    transition: speed ? 'ease-in-out' : (transition ?? prev?.transition ?? 'linear'),
+    ...(speed
+      ? { easeWeights: speedWeights(speed) }
+      : prev?.easeWeights && !transition
+        ? { easeWeights: prev.easeWeights }
+        : {}),
   };
 }
 
 export interface RectanglePointEdit {
   previous: NativeRectangleMotion;
+  speed?: KeySpeed | undefined;
   moveTo?: number;
   property: keyof RectangleValues;
   at: number;
@@ -225,6 +235,11 @@ export function changeNativeRectangle<T extends RectangleTarget>(
   if (!motion) return null;
   const { property, at, value, transition } = edit;
   if (
+    (edit.speed !== undefined &&
+      (!validKeySpeed(edit.speed) ||
+        transition !== undefined ||
+        value === null ||
+        edit.moveTo !== undefined)) ||
     !isRectangleProperty(property) ||
     motion.dormant ||
     !motion.enabled ||
@@ -247,7 +262,7 @@ export function changeNativeRectangle<T extends RectangleTarget>(
     if (index < 0) return null;
     curve.splice(index, 1);
   } else {
-    setRectanglePoint(curve, at, value, transition);
+    setRectanglePoint(curve, at, value, transition, edit.speed);
     curve.sort((a, b) => a.at - b.at);
   }
   delete keys[property];

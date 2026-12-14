@@ -47,6 +47,12 @@ it.each(['rectangle', 'ellipse', 'line', 'arrow'] as const)(
   (kind) => {
     const { input, shape } = scene();
     shape.kind = kind;
+    if (kind === 'arrow')
+      shape.keys!.x![0] = {
+        ...shape.keys!.x![0]!,
+        transition: 'ease-in-out',
+        easeWeights: [0, 1, 0],
+      };
     const connector = kind === 'line' || kind === 'arrow';
     if (connector) shape.strokeWidth = 6;
     if (kind !== 'rectangle')

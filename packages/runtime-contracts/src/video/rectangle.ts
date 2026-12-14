@@ -29,6 +29,18 @@ export function isConnector(kind: GraphicKind) {
   return kind === 'line' || kind === 'arrow';
 }
 export const rectangleColor = /^#[0-9a-fA-F]{8}$/;
+export type KeySpeed = { start: number; end: number };
+export const keySpeedLimits = { min: 0, max: 2, maxSum: 2 } as const;
+export function validKeySpeed({ start, end }: KeySpeed) {
+  return (
+    Number.isFinite(start) &&
+    Number.isFinite(end) &&
+    start >= 0 &&
+    end >= 0 &&
+    start + end <= keySpeedLimits.maxSum
+  );
+}
+
 export const rectangleTransitions = ['linear', 'ease-in-out', 'hold'] as const;
 
 /** Normalized sampling region on the primary recording, independent of the output transform. */

@@ -148,12 +148,15 @@ it('accepts a plate and a linked change but rejects unsupported curves and value
         type: 'object.edit',
         id: '$plate',
         action: 'update',
-        keys: [{ at: 0, property: 'fill', value: '#ffffff00' }],
+        keys: [{ at: 0, property: 'fill', value: '#ffffff00', speed: { start: 0, end: 1 } }],
       },
     ],
   };
   expect(parseEditingRequest(batch)).toEqual(batch);
   for (const patch of [
+    { keys: [{ at: 0, property: 'x', value: 0, speed: { start: 1.5, end: 1 } }] },
+    { keys: [{ at: 0, property: 'x', value: 0, speed: { start: 0, end: 1 }, transition: 'hold' }] },
+    { keys: [{ at: 0, property: 'x', value: 0, speed: { start: -1, end: 1 } }] },
     { kind: 'spiral' },
     { kind: 'line', strokeWidth: 33 },
     { kind: 'arrow', strokeWidth: 0 },

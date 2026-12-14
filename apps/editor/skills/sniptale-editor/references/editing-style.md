@@ -92,6 +92,18 @@ Use Focus for a border, its entrance or exit animation, a pulse, a spotlight or 
 
 The line runs through the vertical center of the box. At zero rotation the tip is at the right edge. Rotation turns the shape clockwise about its center. Use 180 degrees for a left arrow. Set the thickness with `strokeWidth`. To change a shape, set its `kind` with `object.edit`. The shape keeps its position and keys. Only rectangles show corner rounding.
 
+### Control the speed between two keys
+
+Use `speed` on the first key of a shape interval. Set `start` and `end` as fractions of the average speed. Each value can be 0 to 2. The sum cannot exceed 2. Omit `transition` when you set `speed`.
+
+```json
+{"type":"object.edit","id":"$plate","action":"update","keys":[{"property":"x","at":0,"value":0.1,"speed":{"start":2,"end":0}},{"property":"x","at":1,"value":0.6}]}
+```
+
+This move starts quickly and stops gently. It covers three quarters of the distance in the first half of the interval. Use 0 and 2 for acceleration. Use 0 and 0 for a soft start and stop. Use the same times and speeds on X and Y to keep a straight path. Different speeds can bend the path. Check the midpoint in `project.inspect`.
+
+The speed graph shows a percentage. A value of 1 in the command is 100% in the graph. The key times stay fixed. Use `transition: "linear"` to restore constant speed.
+
 Use a rectangle to separate a title from a busy picture. Add the title after the rectangle. Keep the text editable. For a chapter break, `fullFrame` fits the rectangle to the output. For a small label, omit that flag. Set `x` and `y` from the top left. Use fractions of the frame for position and size. Use pixels for the corner radius and degrees for rotation.
 
 ```json

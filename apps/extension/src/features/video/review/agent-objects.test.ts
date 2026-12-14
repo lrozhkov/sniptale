@@ -897,3 +897,48 @@ it('exposes camera limits and edits the target in a single batch', () => {
     ]),
   });
 });
+
+it('reports cubic speeds by stable key address and changes the outgoing curve without moving the key', () => {
+  const doc: ReviewDocument = {
+    edits: [],
+    annotations: [],
+    canvasComments: [],
+    advancedContent: createQuickEditAdvancedContent(),
+  };
+  const speed = { start: 0, end: 2 };
+  const make = {
+    type: 'shape.create' as const,
+    start: 1,
+    end: 4,
+    timeDomain: 'result' as const,
+    keys: [
+      { property: 'x' as const, at: 0, value: 0, speed },
+      { property: 'x' as const, at: 2, value: 1 },
+    ],
+  };
+  doc.advancedContent = planReviewBatch(doc, 5, [make]).after;
+  const clip = doc.advancedContent.annotationEffects!.shapeClips![0]!;
+  const id = 'annotationEffects/shapeClips/@' + clip.id;
+  const key = clip.keys!.x![0]!;
+  const address = id + '/keys/x/@' + key.id;
+  expect(inspectReviewObjects(doc, address)).toMatchObject({
+    properties: expect.arrayContaining([
+      expect.objectContaining({ path: ['speed'], current: speed, maxSum: 2 }),
+    ]),
+  });
+  const check = (computed: number) =>
+    expect(inspectReviewObjects(doc, id, 2, 5)).toMatchObject({
+      properties: expect.arrayContaining([expect.objectContaining({ path: ['x'], computed })]),
+    });
+  check(0.25);
+  const change = { type: 'object.edit' as const, id, action: 'update' as const };
+  doc.advancedContent = planReviewBatch(doc, 5, [
+    { ...change, keys: [{ at: 0, value: 0, property: 'x', speed: { start: 2, end: 0 } }] },
+  ]).after;
+  check(0.75);
+  expect(doc.advancedContent.annotationEffects!.shapeClips![0]!.keys!.x![0]!.id).toBe(key.id);
+  doc.advancedContent = planReviewBatch(doc, 5, [
+    { ...change, keys: [{ at: 0, value: 0, property: 'x', transition: 'ease-in-out' }] },
+  ]).after;
+  check(0.5);
+});

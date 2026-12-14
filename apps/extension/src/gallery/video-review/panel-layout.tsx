@@ -79,6 +79,7 @@ export function useReviewPanelLayout(enabled: boolean, ready = true) {
     height: 536,
     timeline: 140,
     toolbar: 0,
+    speed: 0,
     scrollbar: 0,
   });
   const timelineMax = Math.max(BASE_TIMELINE_MIN, frame.height - PREVIEW_MIN_HEIGHT);
@@ -96,7 +97,7 @@ export function useReviewPanelLayout(enabled: boolean, ready = true) {
       max: Math.max(WORKSPACE_INSPECTOR_MIN_WIDTH, Math.min(800, frame.width - 512)),
     },
     timeline: {
-      min: Math.min(timelineMax, Math.max(BASE_TIMELINE_MIN, timelineFloor)),
+      min: Math.min(timelineMax, Math.max(BASE_TIMELINE_MIN + frame.speed, timelineFloor)),
       max: timelineMax,
     },
   };
@@ -127,8 +128,9 @@ export function useReviewPanelLayout(enabled: boolean, ready = true) {
     const measure = () => {
       const style = getComputedStyle(node);
       const toolbar =
-        timeline.current?.querySelector<HTMLElement>('[data-ui="gallery.videoReview.toolbar"]') ??
-        null;
+        timeline.current?.querySelector<HTMLElement>(
+          '[data-ui="gallery.videoReview.timelineChrome"]'
+        ) ?? null;
       if (toolbar !== observedToolbar) {
         if (observedToolbar) observer.unobserve?.(observedToolbar);
         observedToolbar = toolbar;
@@ -154,6 +156,9 @@ export function useReviewPanelLayout(enabled: boolean, ready = true) {
           parseFloat(style.paddingBottom || '0'),
         timeline: timeline.current?.getBoundingClientRect().height ?? 140,
         toolbar: toolbar ? Math.ceil(toolbar.getBoundingClientRect().height) : 0,
+        speed: Math.ceil(
+          toolbar?.querySelector('[data-ui="key-speed-graph"]')?.getBoundingClientRect().height ?? 0
+        ),
         scrollbar: viewport
           ? Math.max(0, Math.ceil(viewport.offsetHeight - viewport.clientHeight))
           : 0,
@@ -163,6 +168,7 @@ export function useReviewPanelLayout(enabled: boolean, ready = true) {
         old.height === next.height &&
         old.timeline === next.timeline &&
         old.toolbar === next.toolbar &&
+        old.speed === next.speed &&
         old.scrollbar === next.scrollbar
           ? old
           : next

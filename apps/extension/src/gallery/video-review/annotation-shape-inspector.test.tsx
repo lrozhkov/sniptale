@@ -106,6 +106,14 @@ it('edits the selected curve, distinguishes a sampled point and removes keys ind
     expect(show).toHaveBeenLastCalledWith(
       expect.objectContaining({ selectedId: clip.keys!.opacity![1]!.id })
     );
+    click(translate('gallery.videoReview.keySpeedGraph'));
+    const graph = show.mock.calls.at(-1)![0].speed!;
+    expect(graph.speed).toEqual({ start: 1, end: 1 });
+    act(() => graph.commit({ start: 0, end: 2 }));
+    expect(clip.keys?.opacity?.[1]?.easeWeights).toEqual([0, 1, 0]);
+    act(() => graph.commit({ start: 2, end: 0 }));
+    expect(clip.keys?.opacity?.[1]?.easeWeights).toEqual([0, 1, 0]);
+    render(1.15);
     click(translate('gallery.videoReview.focusKeyNext'));
     expect(seek).toHaveBeenLastCalledWith(1.3);
     act(() => hold!.click());

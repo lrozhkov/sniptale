@@ -1,3 +1,4 @@
+import { validKeySpeed, type KeySpeed } from '@sniptale/runtime-contracts/video/rectangle';
 import type { QuickEditFocusKeyEasing } from '../types/interaction';
 import { isBoundedNumber, isRecord } from '../validation/primitives';
 import { cameraTransitionProgress } from './transitions';
@@ -20,6 +21,27 @@ export interface PropertyKey<T> {
   transition: QuickEditFocusKeyEasing;
   /** Normalized coefficients of the derivative L(1-t) + Rt + Ct(1-t) after a trim. */
   easeWeights?: EaseWeights;
+}
+
+/** Cubic Bézier controls (1/3, start/3), (2/3, 1-end/3). Time is linear.
+ * Integrating the stored speed polynomial gives the same curve after a trim. */
+export function speedWeights(speed: KeySpeed): EaseWeights {
+  if (!validKeySpeed(speed)) throw new Error('invalid-key-speed');
+  const { start, end } = speed;
+  const curvature = 3 * (2 - (start + end));
+  const scale = Math.max(start, end, curvature);
+  return [start / scale, end / scale, curvature / scale];
+}
+
+export function keySpeed(
+  key: Pick<PropertyKey<unknown>, 'transition' | 'easeWeights'>
+): KeySpeed | null {
+  if (key.transition === 'hold') return null;
+  if (key.transition === 'linear') return { start: 1, end: 1 };
+  const [a, b, c] = key.easeWeights ?? [0, 0, 1];
+  const area = (a + b) / 2 + c / 6;
+  const start = a / area;
+  return { start, end: Math.min(b / area, 2 - start) };
 }
 
 /** Editing only. A paused media clock can lose a fraction of a microsecond on seek. */

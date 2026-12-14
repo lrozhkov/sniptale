@@ -1,3 +1,4 @@
+import { KeySpeedGraph } from '../../ui/key-speed';
 import { liveLayout } from './live-region-edit';
 import { reviewCommandInsertion, type ReviewCommandPort } from './command-context';
 import { reviewTrackEnabled } from '../../features/video/review/advanced/track-controls';
@@ -40,6 +41,7 @@ import { translate, useAppLocale } from '../../platform/i18n';
 import type { ReviewPlaybackRange } from './playback-range';
 import type { ReviewBeforeAction } from './note-transitions';
 import {
+  useSyncExternalStore,
   useCallback,
   useEffect,
   useMemo,
@@ -364,6 +366,23 @@ function ReviewTimelineToolsBinding(
 }
 
 /** One timeline binding: tools, zoom track, edit lanes, and the selection contract. */
+function TimelineSpeedEditor({
+  editor,
+}: {
+  editor: NonNullable<TimelineBindingProps['annotationEffects']>;
+}) {
+  const selection = useSyncExternalStore(
+    editor.curveSelection.subscribe,
+    editor.curveSelection.read
+  );
+  if (!selection?.speed) return null;
+  return (
+    <div className="shrink-0 border-b border-[var(--sniptale-color-border-soft)]">
+      <KeySpeedGraph wide key={selection.selectedId} interval={selection.speed} />
+    </div>
+  );
+}
+
 export function ReviewTimelineBinding(props: TimelineBindingProps) {
   const effectiveEdits = useMemo(
     () => resolveQuickEditEffectiveEdits(props.edits, props.advanced.ui.mode),
@@ -513,6 +532,11 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
         }}
       >
         <ReviewTimeline
+          speedEditor={
+            props.annotationEffects?.curveSelection && !blocked ? (
+              <TimelineSpeedEditor editor={props.annotationEffects} />
+            ) : null
+          }
           resultTime={props.outputTime}
           resultDuration={props.resultDuration}
           onSeekResult={props.onSeekResult}

@@ -21,7 +21,9 @@ import {
   isLiveField,
   rectangleFields as paintFields,
   rectangleTransitions,
+  keySpeedLimits,
 } from '@sniptale/runtime-contracts/video/rectangle';
+import { keySpeed } from '../project/motion/property-keys';
 import { isRectangleProperty } from '../project/motion/rectangle';
 import {
   movedRectangle,
@@ -273,6 +275,20 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
     });
   }
   const result: object[] = [];
+  if (shape && path.length === 6 && path[3] === 'keys' && isRectangleProperty(path[4]!)) {
+    const point = shape.keys?.[path[4]!]?.find((k) => k.id === value['id']);
+    if (point)
+      result.push({
+        path: ['speed'],
+        current: keySpeed(point),
+        type: 'object',
+        unit: 'relative-to-average',
+        ...keySpeedLimits,
+        write: 'object.edit.keys',
+        property: path[4],
+        at: point.at,
+      });
+  }
   const background =
     path[0] === 'background' && path.length === 1
       ? document.advancedContent.background
@@ -402,6 +418,7 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
           write: 'validate-with-dry-run',
           animation: 'keys',
           interpolation: rectangleTransitions,
+          speed: keySpeedLimits,
           ...(pinned ? { reason: 'full-frame' } : {}),
           ...(at === undefined ? {} : { computed: frame?.[name] ?? null }),
         });

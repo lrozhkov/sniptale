@@ -17,6 +17,8 @@ import {
   interpolateNumber,
   interpolatePoint,
   lerpHexRgba,
+  speedWeights,
+  keySpeed,
   parsePropertyKeys,
   propertyKeyAtOrBefore,
   removePropertyKey,
@@ -172,4 +174,30 @@ it('selects the nearest editing key within one microsecond and prefers exact pos
   expect(editablePropertyKey(keys, 0.0999992)).toBe(keys[0]);
   expect(editablePropertyKey(keys, 0.100002)).toBeUndefined();
   expect(editablePropertyKey(undefined, 0)).toBeUndefined();
+});
+
+it('keeps normalized Bézier speeds and phase through successive cuts', () => {
+  for (const [start, end] of [
+    [0, 0],
+    [1, 1],
+    [0.2, 1.3],
+    [2, 0],
+    [0, 2],
+    [0.55, 0.12],
+  ] as const) {
+    const first = { ...keys[0]!, easeWeights: speedWeights({ start, end }) };
+    const decoded = keySpeed(first)!;
+    expect(decoded.start).toBeCloseTo(start, 12);
+    expect(decoded.end).toBeCloseTo(end, 12);
+    const full = [first, keys[1]!];
+    const cut = slicePropertyKeys(slicePropertyKeys(full, 1.25, 4.75, scalar), 0.25, 3, scalar);
+    for (const at of [0, 0.25, 1.45, 2, 2.75]) {
+      const t = (at + 0.5) / 4;
+      const progress = start * t * (1 - t) ** 2 + (3 - end) * t * t * (1 - t) + t ** 3;
+      expect(sampleProperty(0, cut, at, scalar)).toBeCloseTo(progress, 9);
+    }
+  }
+  expect(keySpeed(keys[1]!)).toBeNull();
+  expect(keySpeed(keys[2]!)).toEqual({ start: 1, end: 1 });
+  expect(() => speedWeights({ start: 2, end: 1 })).toThrow('invalid-key-speed');
 });
