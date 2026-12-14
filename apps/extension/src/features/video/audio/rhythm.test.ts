@@ -105,3 +105,29 @@ it('snaps file marks after trim and speed, excludes the end and breaks ties earl
   for (const at of [0, 1, 1.2, 1.3, 1.1999999]) expect(canSnapKey(keys, 1, 2, at)).toBe(false);
   for (const i of [0, 3, -1]) expect(canSnapKey(keys, i, 2, i === 0 ? 0.5 : 1.5)).toBe(false);
 });
+
+it('finds the pulse under sustained music with syncopated and unrelated attacks', () => {
+  const peaks = Array.from(
+    { length: 3200 },
+    (_, i) => 0.22 + 0.08 * Math.sin(i * 0.31) + 0.06 * Math.sin(i * 0.57)
+  );
+  for (let i = 0; i < 32; i++) {
+    const beat = 34 + Math.round((i * 12000) / 126);
+    peaks[beat] = i % 2 ? 0.87 : 0.99;
+    if (i % 4 !== 2) peaks[beat + 48] = 0.78;
+    peaks[beat + 20 + ((i * 17) % 18)] = 0.59;
+  }
+  const estimate = estimateBeats(peaks, 30, 46);
+  expect(estimate).not.toBeNull();
+  expect(Math.abs(estimate!.bpm - 126)).toBeLessThan(1);
+  expect(Math.abs(estimate!.first - 30.17)).toBeLessThan(0.025);
+});
+
+it('does not impose a tempo on uncorrelated background noise', () => {
+  let seed = 41;
+  const noise = Array.from({ length: 3200 }, () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return 0.3 + 0.4 * (seed / 2 ** 32);
+  });
+  expect(estimateBeats(noise, 0, 16)).toBeNull();
+});

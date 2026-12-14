@@ -1,3 +1,5 @@
+import { estimateMixedPulse } from './pulse';
+
 /** Times use the original file clock. Keep marks outside a trim for later edits. */
 export const MAX_BEAT_MARKERS = 2048;
 export const MAX_BEAT_SECONDS = 86400;
@@ -242,11 +244,10 @@ export function estimateBeats(
     if (score >= 0.5 && score > (best?.confidence ?? 0))
       best = { bpm, first: start + phase, confidence: score };
   }
-  return best
-    ? {
-        ...best,
-        first: Math.max(start, Math.round(best.first * 1000) / 1000),
-        confidence: Math.round(best.confidence * 100) / 100,
-      }
-    : null;
+  if (!best) return estimateMixedPulse(peaks, start, duration);
+  return {
+    ...best,
+    first: Math.max(start, Math.round(best.first * 1000) / 1000),
+    confidence: Math.round(best.confidence * 100) / 100,
+  };
 }
