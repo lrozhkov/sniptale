@@ -166,13 +166,15 @@ export function reviewDocumentAtStoredSchema(raw: unknown, parsed: ReviewDocumen
   const schemaVersion = raw['advancedContent']['schemaVersion'];
   const shapes = content.annotationEffects?.shapeClips;
   const gains = content.audio.laneVolumes;
-  return content.schemaVersion === 52 &&
-    gains?.sfx === undefined &&
-    gains?.ambience === undefined &&
-    !content.audio.music.some((clip) => clip.role !== undefined) &&
-    (schemaVersion === 51 ||
-      (schemaVersion === 49 && !shapes?.length) ||
-      (schemaVersion === 50 && !shapes?.some((c) => c.sourceX !== undefined)))
+  return content.schemaVersion === 53 &&
+    !content.audio.roleModes &&
+    (schemaVersion === 52 ||
+      (gains?.sfx === undefined &&
+        gains?.ambience === undefined &&
+        !content.audio.music.some((clip) => clip.role !== undefined) &&
+        (schemaVersion === 51 ||
+          (schemaVersion === 49 && !shapes?.length) ||
+          (schemaVersion === 50 && !shapes?.some((c) => c.sourceX !== undefined)))))
     ? { ...parsed, advancedContent: { ...content, schemaVersion } }
     : parsed;
 }
@@ -188,7 +190,7 @@ export function matchesStoredBaselineSchema(
     isRecord(raw['advancedContent']) &&
     raw['advancedContent']['schemaVersion'] === expected &&
     (expected === parsed ||
-      ((expected === 49 || expected === 50 || expected === 51) && parsed === 52))
+      ((expected === 49 || expected === 50 || expected === 51 || expected === 52) && parsed === 53))
   );
 }
 

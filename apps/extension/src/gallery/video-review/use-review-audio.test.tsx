@@ -467,6 +467,9 @@ it('keeps lane gains and mute independent of clip samples and enforces the sourc
     run(() => hook.setLaneVolume('voiceover', 3));
     run(() => hook.setLaneVolume('music', -0.5));
     run(() => hook.setLaneVolume('music', Number.NaN));
+    run(() => hook.setRoleMode('sfx', 'mute'));
+    run(() => hook.setRoleMode('voiceover', 'solo'));
+    expect(audio.roleModes).toEqual({ sfx: 'mute', voiceover: 'solo' });
     expect(audio.laneVolumes).toEqual({ voiceover: 2, music: 0, sfx: 0.6, ambience: 0.25 });
     run(() => hook.toggleLaneMute('voiceover'));
     expect(audio.voiceover[0]).toEqual({ ...clip, muted: true });

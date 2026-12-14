@@ -26,6 +26,7 @@ import {
   DISABLED_TIMELINE_EDITS_PROJECT_VERSION,
   RECTANGLE_PROJECT_VERSION,
   LIVE_REGION_PROJECT_VERSION,
+  TRACK_MIX_PROJECT_VERSION,
   FOCUS_KEYS_PROJECT_VERSION,
   SOURCE_VOICEOVER_CLOCK_PROJECT_VERSION,
 } from '../types/model';
@@ -281,7 +282,7 @@ function isProjectSchemaCompatible(
   }
   return (
     hasOrigins &&
-    isBoundedNumber(version, 2, LIVE_REGION_PROJECT_VERSION) &&
+    isBoundedNumber(version, 2, TRACK_MIX_PROJECT_VERSION) &&
     Number.isInteger(version) &&
     (version >= DISABLED_TIMELINE_EDITS_PROJECT_VERSION ||
       !Array.isArray(clips) ||
@@ -421,6 +422,11 @@ function isProjectSchemaCompatible(
       (value['sceneBackground']['remembered'] === undefined &&
         value['sceneBackground']['imageFit'] === undefined)) &&
     (version >= 5 || value['textDocuments'] === undefined) &&
+    (version >= TRACK_MIX_PROJECT_VERSION ||
+      !Array.isArray(value['tracks']) ||
+      value['tracks'].every(
+        (track: unknown) => !isRecord(track) || track['audioMode'] === undefined
+      )) &&
     (version >= 7 ||
       !Array.isArray(value['tracks']) ||
       value['tracks'].every(
@@ -565,7 +571,7 @@ function isHydratableProjectShape(value: unknown, effectMode: 'native' | 'metada
       (isBoundedNumber(
         value['version'],
         DISABLED_TIMELINE_EDITS_PROJECT_VERSION,
-        LIVE_REGION_PROJECT_VERSION
+        TRACK_MIX_PROJECT_VERSION
       ) &&
         isBoundedArray(value['inactiveTransitions'], isTransition) &&
         hasValidInactiveTransitions(value as unknown as VideoProject))) &&

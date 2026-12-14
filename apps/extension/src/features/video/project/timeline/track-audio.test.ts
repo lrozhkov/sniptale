@@ -11,7 +11,11 @@ import { parseHydratableVideoProject } from '../validation/root';
 import { getClipCompositeAudioGain } from './presentation.gain';
 import { getProjectOriginalAudioRanges } from './original-audio';
 import { resolveSceneBackgroundAudioEnvelope } from '../scene/background-audio';
-import { getProjectTrackAudioVolume, updateProjectTrackAudioVolume } from './track-audio';
+import {
+  updateProjectTrackAudioMode,
+  getProjectTrackAudioVolume,
+  updateProjectTrackAudioVolume,
+} from './track-audio';
 
 function fixture() {
   const project = createEmptyVideoProject('Track master');
@@ -117,4 +121,29 @@ it('roundtrips schema seven through admission and hydration without changing aut
   expect(parseHydratableVideoProject({ ...changed, version: 19 })).not.toBeNull();
   for (const version of [2, 3, 4, 5, 6, 7])
     expect(parseHydratableVideoProject({ ...project, version })).not.toBeNull();
+});
+
+it('isolates visible occupied tracks and restores gain without rewriting clips', () => {
+  const { project, track, other, neighbor } = fixture();
+  const start = updateProjectTrackAudioVolume(project, track.id, 0.65);
+  const solo = updateProjectTrackAudioMode(start, track.id, 'solo');
+  expect(solo.version).toBe(64);
+  expect(parseHydratableVideoProject(solo)).toBeTruthy();
+  expect(parseHydratableVideoProject({ ...solo, version: 63 })).toBeNull();
+  expect(getProjectTrackAudioVolume(solo, other.id)).toBe(0);
+  expect(getProjectTrackAudioVolume({ ...solo, clips: [neighbor] }, other.id)).toBe(1);
+  const hidden = {
+    ...solo,
+    tracks: solo.tracks.map((t) =>
+      t.id === track.id ? { ...t, visible: false, locked: true } : t
+    ),
+  };
+  expect(getProjectTrackAudioVolume(hidden, other.id)).toBe(1);
+  expect(updateProjectTrackAudioMode(hidden, track.id, 'mix')).toBe(hidden);
+  const muted = updateProjectTrackAudioMode(solo, track.id, 'mute');
+  expect(getProjectTrackAudioVolume(muted, track.id)).toBe(0);
+  expect(getProjectTrackAudioVolume(muted, other.id)).toBe(1);
+  const restored = updateProjectTrackAudioMode(muted, track.id, 'mix');
+  expect(getProjectTrackAudioVolume(restored, track.id)).toBe(0.65);
+  expect(restored.clips).toBe(project.clips);
 });

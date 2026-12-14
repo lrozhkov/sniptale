@@ -235,12 +235,14 @@ export function planReviewProjectAudio(args: {
       !track.visible ||
       track.locked ||
       track.isRoot ||
+      track.audioMode !== undefined ||
       (track.audioVolume !== undefined && track.audioVolume !== 1) ||
       tracks.some((entry) => entry.id === track.id)
     )
       return blocked({ kind: 'audio-track', lane });
     tracks.push({
       ...structuredClone(track),
+      ...(audio.roleModes?.[role] ? { audioMode: audio.roleModes[role] } : {}),
       audioVolume: audio.laneVolumes?.[role] ?? 1,
       visible:
         lane === 'voiceover' ? args.application.voiceoverApplied : args.application.musicApplied,

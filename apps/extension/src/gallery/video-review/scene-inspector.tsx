@@ -1,5 +1,6 @@
 import { type ReviewOriginal } from '../../workflows/video-review/original-source';
 import { WindowHeaderSettings } from '../../workflows/browser-frame/settings';
+import { AudioMixModeRow } from '../../ui/audio/take-fields';
 import { useEffect, useRef, useState } from 'react';
 import { translate } from '../../platform/i18n';
 import { SelectField, SegmentedRow } from '../../ui/compact-inspector-controls';
@@ -161,10 +162,17 @@ export function ReviewCanvasSettings(props: {
 
 /** Lane masters preserve clip-level gains and remain separate from track visibility. */
 export function ReviewSceneAudio(props: {
+  disabled?: boolean;
   lane?: 'original' | 'voiceover' | 'music' | undefined;
   audio: QuickEditAudioState;
   hasOriginalAudio: boolean;
   onOriginal(volume: number): void;
+  onRoleMode?:
+    | ((
+        role: ReviewAudioRole,
+        mode: import('../../features/video/project/types/layout').AudioMixMode
+      ) => void)
+    | undefined;
   onLaneVolume(lane: ReviewAudioRole, volume: number): void;
 }) {
   const lanes = [
@@ -202,29 +210,36 @@ export function ReviewSceneAudio(props: {
   return (
     <section className="review-inspector-columns" data-ui="gallery.videoReview.sceneAudio">
       {lanes
-        .filter(
-          (lane) =>
-            !props.lane ||
-            lane.key === props.lane ||
-            (props.lane === 'music' && (lane.key === 'sfx' || lane.key === 'ambience'))
-        )
+        .filter((lane) => !props.lane || (props.lane === 'original') === (lane.key === 'original'))
         .map((lane) => {
           const change = (value: number) =>
             lane.key === 'original'
               ? props.onOriginal(value / 100)
               : props.onLaneVolume(lane.key, value / 100);
           return (
-            <ReviewNumberRow
-              key={lane.key}
-              label={translate(lane.label)}
-              rangePresentation="field"
-              unit="%"
-              value={Math.round(lane.volume * 100)}
-              min={0}
-              max={200}
-              step={1}
-              onChange={change}
-            />
+            <div className="sniptale-parameter-stack" key={lane.key}>
+              <ReviewNumberRow
+                disabled={!!props.disabled}
+                label={translate(lane.label)}
+                rangePresentation="field"
+                unit="%"
+                value={Math.round(lane.volume * 100)}
+                min={0}
+                max={200}
+                step={1}
+                onChange={change}
+              />
+              {lane.key !== 'original' && props.onRoleMode && (
+                <AudioMixModeRow
+                  label={translate(lane.label)}
+                  disabled={!!props.disabled}
+                  mode={props.audio.roleModes?.[lane.key] ?? 'mix'}
+                  onChange={(mode) => {
+                    props.onRoleMode?.(lane.key, mode);
+                  }}
+                />
+              )}
+            </div>
           );
         })}
     </section>

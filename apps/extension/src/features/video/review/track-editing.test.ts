@@ -116,6 +116,19 @@ it('creates optional role gains from a single field without resetting other chan
     },
   ]);
   expect(after.audio.laneVolumes).toEqual({ music: 1, voiceover: 1, sfx: 0.5, ambience: 0.3 });
+  const modes = planReviewBatch(doc, 10, [
+    {
+      type: 'object.edit',
+      action: 'update',
+      id: 'audio',
+      changes: [{ action: 'set', path: ['roleModes', 'music'], value: 'solo' }],
+    },
+    {
+      type: 'track.patch',
+      changes: [{ action: 'set', path: ['audio', 'roleModes', 'sfx'], value: 'mute' }],
+    },
+  ]);
+  expect(modes.after.audio.roleModes).toEqual({ music: 'solo', sfx: 'mute' });
   const first = patchTrackContent(doc.advancedContent, [
     { action: 'set', path: ['audio', 'laneVolumes', 'sfx'], value: 0.7 },
   ]);

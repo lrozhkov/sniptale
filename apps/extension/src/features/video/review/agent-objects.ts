@@ -1,3 +1,4 @@
+import { audioMixModes } from '../project/types/layout';
 import {
   perspectiveFields,
   depthFields,
@@ -158,6 +159,8 @@ export function constraints(path: string[], key: string, value: unknown) {
     if (key === 'transform.centerX' || key === 'transform.centerY')
       return { min: 0, max: 1, unit: 'fraction' };
   }
+  if (path[0] === 'audio' && /^roleModes\.(voiceover|music|sfx|ambience)$/.test(key))
+    return { values: audioMixModes, initial: 'mix' };
   if (path[0] === 'audio' && /^laneVolumes\.(voiceover|music|sfx|ambience)$/.test(key))
     return { min: 0, max: MAX_QUICK_EDIT_CLIP_VOLUME, initial: 1, step: 0.01 };
   if (path[0] === 'audio' && path[1] === 'music' && key === 'role')
@@ -362,6 +365,8 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
   if (path.length === 1 && path[0] === 'audio') {
     const gains = document.advancedContent.audio.laneVolumes;
     for (const role of ['voiceover', ...reviewMusicRoles] as const) {
+      if (document.advancedContent.audio.roleModes?.[role] === undefined)
+        walk({ [role]: 'mix' }, ['roleModes']);
       if (gains?.[role] === undefined) walk({ [role]: 1 }, ['laneVolumes']);
     }
   }

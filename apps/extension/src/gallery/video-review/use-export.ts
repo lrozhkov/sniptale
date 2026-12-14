@@ -651,12 +651,12 @@ function reviewExportInputPlan(
     ).markers,
     settings: advanced.actionAudio ?? [],
     segments: fullMap,
-    applied: resolveQuickEditEffectiveFeatures(advanced).actionsApplied,
+    applied: resolveQuickEditEffectiveFeatures(advanced).actionAudioApplied,
   });
   const actionAudioPresent =
     !!(
       telemetry?.recordingEvents?.totalBlocks &&
-      resolveQuickEditEffectiveFeatures(advanced).actionsApplied &&
+      resolveQuickEditEffectiveFeatures(advanced).actionAudioApplied &&
       advanced.actionAudio?.some(
         (setting) => setting.enabled && setting.presetId !== null && setting.volume > 0
       )

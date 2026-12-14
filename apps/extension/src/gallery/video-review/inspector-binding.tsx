@@ -274,6 +274,7 @@ type ReviewInspectorAudio = Pick<
   | 'removeOriginal'
   | 'setOriginal'
   | 'setLaneVolume'
+  | 'setRoleMode'
 >;
 
 type ReviewInspectorAccess = {
@@ -1199,6 +1200,7 @@ function ReviewScenePropertiesBinding({
       hasOriginalAudio={state.output.index === null || !!state.output.index.audioCodec}
       onOriginalVolume={(volume) => audio.setOriginal({ volume })}
       onLaneVolume={audio.setLaneVolume}
+      onRoleMode={audio.setRoleMode}
       busy={busy || state.output.phase !== 'idle'}
       pending={state.editors.backgroundImport.pending}
       failed={state.editors.backgroundImport.failed}

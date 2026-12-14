@@ -1118,7 +1118,7 @@ function useReviewEditorTimeline(
     ...(advanced.actionAudio ? { actionAudio: advanced.actionAudio } : {}),
     interactionTimeline: advanced.interactionTimeline,
     interactionEnabled: advanced.ui.tracks,
-    actionsApplied: features.actionsApplied,
+    actionsApplied: features.actionAudioApplied,
     onSeek: (next) => {
       setSelection((current) =>
         current.kind === 'point' || next < current.start || next >= current.end

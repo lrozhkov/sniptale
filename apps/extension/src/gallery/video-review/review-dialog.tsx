@@ -30,9 +30,21 @@ export function ReviewDialog({ children }: { children: ReactNode }) {
     const node = dialog.current;
     // The editor close procedure owns dismissal; a native cancel request never closes the modal.
     const cancel = (event: Event) => event.preventDefault();
+    // History can disable the focused button during a React commit, before synthetic events resume.
+    const retainFocus = (event: FocusEvent) => {
+      if (
+        event.relatedTarget === null &&
+        event.target instanceof HTMLButtonElement &&
+        event.target.disabled &&
+        reviewKeyboardTarget(event)
+      )
+        node?.focus({ preventScroll: true });
+    };
+    node?.addEventListener('focusout', retainFocus);
     node?.addEventListener('cancel', cancel);
     node?.showModal();
     return () => {
+      node?.removeEventListener('focusout', retainFocus);
       node?.removeEventListener('cancel', cancel);
       node?.close();
     };

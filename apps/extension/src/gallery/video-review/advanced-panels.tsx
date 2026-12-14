@@ -165,6 +165,12 @@ export function ReviewSceneProperties(props: {
   hasOriginalAudio: boolean;
   onCanvas(canvas: QuickEditAdvancedState['canvas']): void;
   onOriginalVolume(volume: number): void;
+  onRoleMode?:
+    | ((
+        role: ReviewAudioRole,
+        mode: import('../../features/video/project/types/layout').AudioMixMode
+      ) => void)
+    | undefined;
   onLaneVolume(lane: ReviewAudioRole, volume: number): void;
   busy: boolean;
   pending: boolean;
@@ -300,6 +306,8 @@ export function ReviewSceneProperties(props: {
                         hasOriginalAudio={props.hasOriginalAudio}
                         onOriginal={props.onOriginalVolume}
                         onLaneVolume={props.onLaneVolume}
+                        onRoleMode={props.onRoleMode}
+                        disabled={props.busy}
                       />
                     ),
                   },

@@ -4,8 +4,43 @@ import { AudioProcessingFields } from './processing-fields';
 import type { QuickEditAudioClip } from '../../features/video/review/advanced/types';
 import { getAudioFadeLimitSeconds } from '../../features/video/audio/fades';
 import { translate } from '../../platform/i18n';
-import { SelectField } from '../compact-inspector-controls';
+import type { AudioMixMode } from '../../features/video/project/types/layout';
+import { SegmentedRow, SelectField } from '../compact-inspector-controls';
 import { DraftNumericRow } from '../compact-inspector-controls/numeric-preview';
+
+export function AudioMixModeRow(props: {
+  label: string;
+  mode: AudioMixMode;
+  disabled: boolean;
+  onChange(mode: AudioMixMode): void;
+}) {
+  return (
+    <SegmentedRow<AudioMixMode>
+      columns={3}
+      showOptionLabels
+      ariaLabel={props.label}
+      value={props.mode}
+      options={[
+        {
+          value: 'mix',
+          disabled: props.disabled,
+          label: translate('gallery.videoReview.audioMixNormal'),
+        },
+        {
+          value: 'mute',
+          disabled: props.disabled,
+          label: translate('gallery.videoReview.audioMixMute'),
+        },
+        {
+          value: 'solo',
+          disabled: props.disabled,
+          label: translate('gallery.videoReview.audioMixSolo'),
+        },
+      ]}
+      onChange={props.onChange}
+    />
+  );
+}
 
 interface TakeFieldProps {
   clip: QuickEditAudioClip;

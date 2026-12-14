@@ -1,5 +1,6 @@
+import { AudioMixModeRow } from '../../../../../ui/audio/take-fields';
 import {
-  getProjectTrackAudioVolume,
+  updateProjectTrackAudioMode,
   updateProjectTrackAudioVolume,
 } from '../../../../../features/video/project/timeline/track-audio';
 import type { VideoProject } from '../../../../../features/video/project/types';
@@ -168,7 +169,7 @@ export function TrackAudioFields(props: {
         label={translate('videoEditor.sidebar.trackVolumeLabel')}
         rangePresentation="field"
         scrub={{ min: 0, max: 200, step: 1 }}
-        value={getProjectTrackAudioVolume(props.project, props.selectedTrack.id) * 100}
+        value={(props.selectedTrack.audioVolume ?? 1) * 100}
         min={0}
         max={200}
         step={1}
@@ -177,6 +178,18 @@ export function TrackAudioFields(props: {
         disabled={props.selectedTrack.locked}
         onPreviewValue={change}
         onCommitValue={change}
+      />
+      <AudioMixModeRow
+        label={props.selectedTrack.name}
+        mode={props.selectedTrack.audioMode ?? 'mix'}
+        disabled={props.selectedTrack.locked}
+        onChange={(mode) =>
+          updateProject((current) =>
+            current === props.project
+              ? updateProjectTrackAudioMode(current, props.selectedTrack.id, mode)
+              : current
+          )
+        }
       />
     </div>
   );

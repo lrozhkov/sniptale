@@ -275,7 +275,9 @@ const operation = z.discriminatedUnion('type', [
   z
     .strictObject({ type: z.literal('track.patch'), changes: trackChanges })
     .describe(
-      'Apply ordered changes to track settings and clips. Use tracks.read first. No new asset references.'
+      'Apply ordered changes to track settings and clips. Use tracks.read first. No new asset references. ' +
+        'Set audio.roleModes.<role> to mix, mute or solo. ' +
+        'Solo isolates selected roles from the source and automatic clicks.'
     ),
   z
     .strictObject({

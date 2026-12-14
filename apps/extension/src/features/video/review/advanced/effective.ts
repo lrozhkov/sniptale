@@ -34,6 +34,7 @@ import type {
   QuickEditAdvancedContent,
   QuickEditAdvancedState,
   QuickEditAudioClip,
+  ReviewAudioRole,
   QuickEditBackgroundSettings,
   QuickEditCanvasSize,
   QuickEditOriginalAudio,
@@ -56,6 +57,8 @@ interface QuickEditEffectiveFeatures {
   overlaysVisible: boolean;
   /** Advanced effects are suppressed while the editor is in basic mode. */
   actionsApplied: boolean;
+  actionAudioApplied: boolean;
+  hasAudioSolo: boolean;
   webcamApplied: boolean;
   watermarkApplied: boolean;
   captionsApplied: boolean;
@@ -75,10 +78,46 @@ interface QuickEditEffectiveFeatures {
 export function resolveQuickEditEffectiveFeatures(
   state: QuickEditAdvancedState
 ): QuickEditEffectiveFeatures {
+  return effectiveFeatures(state);
+}
+
+function projectedMix(state: QuickEditAdvancedState) {
+  const advanced = state.ui.mode === 'advanced';
+  const timeline = state.audioTimeline ?? state.audio.voiceoverSegments;
+  const last = state.audio.voiceoverSegments?.at(-1);
+  const voiceover =
+    advanced && reviewTrackEnabled(state.ui, 'voiceover')
+      ? projectReviewVoiceover(state.audio.voiceover, timeline).filter((clip) => !clip.dormant)
+      : [];
+  const music =
+    advanced && reviewTrackEnabled(state.ui, 'music')
+      ? projectReviewVoiceover(state.audio.music, timeline, 'fill').filter(
+          (clip) => !clip.dormant && (!last || clip.timelineStart < last.resultEnd)
+        )
+      : [];
+  return { voiceover, music };
+}
+
+function effectiveFeatures(
+  state: QuickEditAdvancedState,
+  mix?: ReturnType<typeof projectedMix>
+): QuickEditEffectiveFeatures {
   const advanced = state.ui.mode === 'advanced';
   const zoomApplied = advanced && state.ui.tracks.zoom && state.zoom.enabled;
   const lane = state.annotationEffects;
   const graphics = advanced && state.ui.tracks.annotationEffects !== false && !!lane?.enabled;
+  const actionsApplied =
+    advanced &&
+    state.actionsEnabled !== false &&
+    (reviewTrackEnabled(state.ui, 'keyboard') || reviewTrackEnabled(state.ui, 'mouse'));
+  const modes = state.audio.roleModes;
+  let hasAudioSolo = false;
+  if (advanced && modes && Object.values(modes).includes('solo')) {
+    const applied = mix ?? projectedMix(state);
+    hasAudioSolo =
+      (modes.voiceover === 'solo' && applied.voiceover.length > 0) ||
+      applied.music.some((clip) => modes[clip.role ?? 'music'] === 'solo');
+  }
   return {
     mode: state.ui.mode,
     actionsTrackVisible: advanced,
@@ -109,10 +148,9 @@ export function resolveQuickEditEffectiveFeatures(
       !!state.captions?.enabled &&
       !!state.text?.fragments.some((fragment) => fragment.showInVideo && fragment.text.trim()),
     presentationApplied: advanced && hasPresentationEffects(state),
-    actionsApplied:
-      advanced &&
-      state.actionsEnabled !== false &&
-      (reviewTrackEnabled(state.ui, 'keyboard') || reviewTrackEnabled(state.ui, 'mouse')),
+    actionsApplied,
+    hasAudioSolo,
+    actionAudioApplied: actionsApplied && !hasAudioSolo,
     overlaysVisible: advanced && state.ui.overlaysVisible,
     zoomApplied,
     backgroundApplied: advanced && state.background.enabled,
@@ -184,10 +222,17 @@ export function resolveQuickEditEffectiveState(
   cursorFacts?: CursorFactsInput
 ): QuickEditEffectiveState {
   const advanced = state.ui.mode === 'advanced';
-  const features = resolveQuickEditEffectiveFeatures(state);
+  const mix = projectedMix(state);
+  const features = effectiveFeatures(state, mix);
   const segments = state.audio.voiceoverSegments;
   const focusTimeline = state.focusTimeline ?? segments;
   const audioTimeline = state.audioTimeline ?? segments;
+  const master = (role: ReviewAudioRole) => {
+    const mode = state.audio.roleModes?.[role];
+    return mode === 'mute' || (features.hasAudioSolo && mode !== 'solo')
+      ? 0
+      : (state.audio.laneVolumes?.[role] ?? 1);
+  };
   const webcam = state.webcam;
   const anchoredCamera = webcam && hasReviewWebcamAnchors(webcam);
   const cameraTimeline = state.cameraTimeline ?? (anchoredCamera ? undefined : segments);
@@ -258,31 +303,16 @@ export function resolveQuickEditEffectiveState(
         : undefined,
     originalAudio: {
       ...resolveOriginalSourceAudio(state.audio, features.voiceoverApplied, audioTimeline),
-      ...(!features.originalAudioApplied ? { muted: true } : {}),
+      ...(!features.originalAudioApplied || features.hasAudioSolo ? { muted: true } : {}),
     },
-    voiceover: projectReviewVoiceover(
-      features.voiceoverApplied ? state.audio.voiceover : [],
-      audioTimeline
-    )
-      .filter((clip) => !clip.dormant)
-      .map((clip) => ({
-        ...clip,
-        volume: clip.volume * (state.audio.laneVolumes?.voiceover ?? 1),
-      })),
-    music: projectReviewVoiceover(
-      features.musicApplied ? state.audio.music : [],
-      audioTimeline,
-      'fill'
-    )
-      .filter((clip) => !clip.dormant)
-      .filter((clip) => {
-        const last = state.audio.voiceoverSegments?.at(-1);
-        return !last || clip.timelineStart < last.resultEnd;
-      })
-      .map((clip) => ({
-        ...clip,
-        volume: clip.volume * (state.audio.laneVolumes?.[clip.role ?? 'music'] ?? 1),
-      })),
+    voiceover: mix.voiceover.map((clip) => ({
+      ...clip,
+      volume: clip.volume * master('voiceover'),
+    })),
+    music: mix.music.map((clip) => ({
+      ...clip,
+      volume: clip.volume * master(clip.role ?? 'music'),
+    })),
   };
 }
 
@@ -807,7 +837,7 @@ export function resolveQuickEditExportPlan(args: {
   }
   if (features.voiceoverApplied && effective.voiceover.length > 0) audio.push('voiceover');
   if (features.musicApplied && effective.music.length > 0) audio.push('music');
-  if (features.actionsApplied && args.actionAudioPresent) audio.push('action-audio');
+  if (features.actionAudioApplied && args.actionAudioPresent) audio.push('action-audio');
   if (
     (args.originalAudioPresent !== false &&
       (args.originalAudioTimelineIndependent ??

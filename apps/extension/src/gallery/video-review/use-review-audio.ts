@@ -265,6 +265,15 @@ function createReviewAudioClipActions(
         const muted = !clips.every((clip) => clip.muted);
         return clips.map((clip) => ({ ...clip, muted }));
       }),
+    setRoleMode: (
+      role: ReviewAudioRole,
+      mode: import('../../features/video/project/types/layout').AudioMixMode
+    ) => {
+      args.setAudio(
+        (audio) => ({ ...audio, roleModes: { ...audio.roleModes, [role]: mode } }),
+        true
+      );
+    },
     setLaneVolume: (lane: ReviewAudioRole, volume: number) => {
       if (!Number.isFinite(volume)) return;
       args.setAudio((audio) => ({

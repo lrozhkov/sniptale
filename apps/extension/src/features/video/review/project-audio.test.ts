@@ -3,6 +3,8 @@ import { parseVideoProjectSourceVoiceoverDocuments } from '../project/source-voi
 import { buildReviewAudioTimeMap, buildReviewTimeMap } from './timeline';
 import { expect, it } from 'vitest';
 import { createVideoProjectFromRecording } from '../project/factories/creation';
+import { hasProjectAudioSolo } from '../project/timeline/track-audio';
+import { createEmptyVideoProject } from '../project/factories/creation';
 import { getClipCompositeAudioGain } from '../project/timeline/presentation.gain';
 import { isExportReadyVideoProject, parseHydratableVideoProject } from '../project/validation/root';
 import type { VideoProject, VideoProjectAsset } from '../project/types/model';
@@ -774,12 +776,24 @@ it('keeps dormant anchorless takes with their raw metadata and fallback review r
   const input = wholeFixture();
   const take = input.audio.voiceover[0]!;
   take.dormant = true;
+  input.audio.roleModes = { voiceover: 'solo' };
   delete take.sourceAnchor;
   delete input.audio.voiceoverSegments;
   const before = structuredClone(input);
   const result = planReviewProjectAudio(input);
   if (result.status !== 'prepared') throw new Error(JSON.stringify(result.issues));
   expect(result.clips).toEqual([]);
+  expect(
+    result.tracks.find((track) => track.id === result.sourceVoiceoverDocuments[0]!.trackId)
+      ?.audioMode
+  ).toBe('solo');
+  expect(
+    hasProjectAudioSolo({
+      ...createEmptyVideoProject('Transferred'),
+      tracks: result.tracks,
+      sourceVoiceoverDocuments: result.sourceVoiceoverDocuments,
+    })
+  ).toBe(false);
   expect(result.sourceVoiceoverDocuments[0]).toMatchObject({
     enabled: true,
     reference: input.source.reference,
@@ -1114,6 +1128,7 @@ it('routes mixed roles to editable Native masters without changing IDs, fades or
     { ...take, id: 'song' },
     { ...take, id: 'room', role: 'ambience' },
   ];
+  input.audio.roleModes = { voiceover: 'mute', sfx: 'solo' };
   input.audio.laneVolumes = { music: 0.4, voiceover: 1.8, sfx: 0.65, ambience: 0.2 };
   expect(planReviewProjectAudio(input)).toMatchObject({
     status: 'blocked',
@@ -1126,6 +1141,12 @@ it('routes mixed roles to editable Native masters without changing IDs, fades or
   const result = planReviewProjectAudio(input);
   if (result.status !== 'prepared') throw Error(JSON.stringify(result.issues));
   expect(result.assets).toHaveLength(1);
+  expect(result.tracks.map((track) => track.audioMode)).toEqual([
+    'mute',
+    undefined,
+    'solo',
+    undefined,
+  ]);
   expect(result.tracks.map((track) => [track.id, track.audioVolume])).toEqual([
     ['voice', 1.8],
     ['music', 0.4],

@@ -94,6 +94,14 @@ it('edits the track master with one history change and restores it through Undo 
   expect(host.querySelector('input')?.value).toBe('100');
   act(() => useVideoEditorStore.getState().redoProject());
   expect(host.querySelector('input')?.value).toBe('150');
+  const solo = host.querySelector<HTMLButtonElement>(
+    '[aria-label="gallery.videoReview.audioMixSolo"]'
+  )!;
+  act(() => solo.click());
+  expect(solo.getAttribute('aria-pressed')).toBe('true');
+  expect(host.querySelector('input')?.value).toBe('150');
+  act(() => useVideoEditorStore.getState().undoProject());
+  expect(solo.getAttribute('aria-pressed')).toBe('false');
 });
 it.each(['parallel', 'removed', 'recreated'] as const)(
   'refuses stale track controls after %s replacement and accepts only a fresh retry',

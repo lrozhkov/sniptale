@@ -146,9 +146,16 @@ export interface VideoProjectShapeStyle {
   borderRadius: number;
 }
 
+export const audioMixModes = ['mix', 'mute', 'solo'] as const;
+export type AudioMixMode = (typeof audioMixModes)[number];
+export function isAudioMixMode(value: unknown): value is AudioMixMode {
+  return audioMixModes.some((mode) => mode === value);
+}
+
 export interface VideoProjectTrack {
   /** Independent AUDIO track master; omission means unity. */
   audioVolume?: number;
+  audioMode?: AudioMixMode;
   effectsBypassed?: boolean;
   id: string;
   name: string;

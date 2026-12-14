@@ -89,6 +89,7 @@ export const DISABLED_TIMELINE_EDITS_PROJECT_VERSION = 61;
 export const FOCUS_KEYS_PROJECT_VERSION = 61;
 export const RECTANGLE_PROJECT_VERSION = 62;
 export const LIVE_REGION_PROJECT_VERSION = 63;
+export const TRACK_MIX_PROJECT_VERSION = 64;
 
 /** Freeze pauses on the original Gallery scene and its separate audio clock. */
 export interface VideoProjectSourceVoiceoverClock {
@@ -518,7 +519,8 @@ export interface VideoProject {
     | 60
     | 61
     | 62
-    | 63;
+    | 63
+    | 64;
   sourceInteractionDocuments?: VideoProjectSourceInteractionDocument[];
   sourceVoiceoverDocuments?: VideoProjectSourceVoiceoverDocument[];
   sourceAudioDocuments?: VideoProjectSourceAudioDocument[];

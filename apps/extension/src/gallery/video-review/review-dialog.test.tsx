@@ -46,6 +46,12 @@ it('guards native dismissal and keeps control outlines visible during keyboard n
     button.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
     expect(dialog.dataset['playbackFocus']).toBeUndefined();
     expect(document.activeElement).toBe(button);
+    button.disabled = true;
+    // jsdom does not dispatch the browser's focusout when a focused button is disabled.
+    button.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    expect(document.activeElement).toBe(dialog);
+    button.disabled = false;
+    button.focus();
     button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
     expect(dialog.dataset['playbackFocus']).toBeUndefined();
     host

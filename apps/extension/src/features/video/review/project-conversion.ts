@@ -16,6 +16,7 @@ import {
   DISABLED_TIMELINE_EDITS_PROJECT_VERSION,
   RECTANGLE_PROJECT_VERSION,
   LIVE_REGION_PROJECT_VERSION,
+  TRACK_MIX_PROJECT_VERSION,
   SOURCE_VOICEOVER_CLOCK_PROJECT_VERSION,
 } from '../project/types/model';
 import { MAX_CAMERA_HIDDEN_RANGES } from '../project/camera/visibility';
@@ -593,16 +594,18 @@ export function planReviewProjectConversion(args: {
     compositionVersionWithPlaybackClock < 43
       ? 43
       : compositionVersionWithPlaybackClock;
-  const requiredVersion = annotations.clips.some((c) => c.type === 'SHAPE' && c.rectangle?.live)
-    ? LIVE_REGION_PROJECT_VERSION
-    : annotations.clips.some((clip) => clip.type === 'SHAPE')
-      ? RECTANGLE_PROJECT_VERSION
-      : annotations.clips.some((clip) => clip.type === 'TEXT' || clip.animationClock) ||
-          sourceInteractionDocuments.some(usesExtendedCursor) ||
-          compositionJoins.some((join) => join.disabled || join.scope || join.point) ||
-          timeline.videoClips.some((clip) => clip.disabledFreezes || clip.sourceStyles)
-        ? DISABLED_TIMELINE_EDITS_PROJECT_VERSION
-        : minimumVersion;
+  const requiredVersion = externalAudio.tracks.some((track) => track.audioMode !== undefined)
+    ? TRACK_MIX_PROJECT_VERSION
+    : annotations.clips.some((c) => c.type === 'SHAPE' && c.rectangle?.live)
+      ? LIVE_REGION_PROJECT_VERSION
+      : annotations.clips.some((clip) => clip.type === 'SHAPE')
+        ? RECTANGLE_PROJECT_VERSION
+        : annotations.clips.some((clip) => clip.type === 'TEXT' || clip.animationClock) ||
+            sourceInteractionDocuments.some(usesExtendedCursor) ||
+            compositionJoins.some((join) => join.disabled || join.scope || join.point) ||
+            timeline.videoClips.some((clip) => clip.disabledFreezes || clip.sourceStyles)
+          ? DISABLED_TIMELINE_EDITS_PROJECT_VERSION
+          : minimumVersion;
   let project: VideoProject = {
     ...structuredClone(args.seed),
     version: args.seed.version > requiredVersion ? args.seed.version : requiredVersion,

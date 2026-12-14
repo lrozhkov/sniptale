@@ -112,7 +112,7 @@ it('fences whole source voice takes at schema 31 without changing old documents'
   expect(parseHydratableVideoProject({ ...changed, version: 52 })).not.toBeNull();
   expect(parseHydratableVideoProject({ ...changed, version: 55 })).not.toBeNull();
   expect(parseHydratableVideoProject({ ...changed, version: 57 })).not.toBeNull();
-  expect(parseHydratableVideoProject({ ...changed, version: 64 })).toBeNull();
+  expect(parseHydratableVideoProject({ ...changed, version: 65 })).toBeNull();
   expect(applyVideoProjectMutationPatch(changed, { sourceVoiceoverDocuments: [] }).version).toBe(
     31
   );

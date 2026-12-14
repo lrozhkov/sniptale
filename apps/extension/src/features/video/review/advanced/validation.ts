@@ -1,3 +1,4 @@
+import { isAudioMixMode } from '../../project/types/layout';
 import { reviewLedgerSchema } from '../ledger';
 import { parseReviewVisualAnchor } from '../visual-anchor';
 import type { QuickEditCursorMotion } from './types';
@@ -715,7 +716,19 @@ function parseAudioState(value: unknown, version: unknown): QuickEditAudioState 
     music.some((clip) => clip.tempo !== undefined)
   )
     return null;
+  const modes = value['roleModes'];
+  const roleModes: NonNullable<QuickEditAudioState['roleModes']> = {};
+  if (modes !== undefined) {
+    if (!supportsAdvancedSchema(version, 53) || !isRecord(modes)) return null;
+    for (const [role, mode] of Object.entries(modes)) {
+      if (role !== 'voiceover' && role !== 'music' && role !== 'sfx' && role !== 'ambience')
+        return null;
+      if (!isAudioMixMode(mode)) return null;
+      roleModes[role] = mode;
+    }
+  }
   const timing = {
+    ...(modes !== undefined ? { roleModes } : {}),
     ...(segments ? { voiceoverSegments: segments } : {}),
     ...(originalSpeech ? { originalSpeech } : {}),
   };
@@ -1089,7 +1102,7 @@ export function supportsAdvancedSchema(version: unknown, firstHistorical: number
     [
       2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
       27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49,
-      50, 51,
+      50, 51, 52,
     ].some((known) => known >= firstHistorical && version === known)
   );
 }

@@ -1,3 +1,4 @@
+import { hasProjectAudioSolo } from '../project/timeline/track-audio';
 import {
   attachReviewMarkerVisualAnchor,
   resolveReviewInteractions,
@@ -183,7 +184,7 @@ export function buildProjectActionAudioPlan(
   ) => readonly ReviewTelemetryMarker[]
 ): ReviewActionAudioPlan {
   const descriptors: ReviewActionAudioPlan['descriptors'][number][] = [];
-  if (!getVideoProjectActionPresentation(project).enabled)
+  if (hasProjectAudioSolo(project) || !getVideoProjectActionPresentation(project).enabled)
     return { duration: project.duration, descriptors };
   const inputs = [
     ...(project.actionFeedback ?? []).map((group) => {

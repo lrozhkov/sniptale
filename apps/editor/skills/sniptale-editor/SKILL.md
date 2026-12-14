@@ -302,6 +302,8 @@ To adjust a role without changing individual clips, use this operation in `edit.
 {"type":"object.edit","id":"audio","action":"update","changes":[{"action":"set","path":["laneVolumes","sfx"],"value":0.65}]}
 ```
 
+Use the path `["roleModes","sfx"]` to change the mode of the effects. Use `mix`, `mute`, or `solo` for each role. Solo isolates all selected roles and silences the source and automatic clicks. Save the previous modes before a test. Restore them before delivery.
+
 For approved files on a running service, use `call --audio take.wav --file attach.json` or `call --media cover.png --file import.json`. Repeat the file flag for each input. For MCP, set `--audio` or `--media` on the MCP process at startup. Tool arguments accept only the basename. If the tool is unavailable, use an authorized CLI connection.
 
 Check `sourceAudio` before muting the original. Wait for indexing if necessary. A `source-silent` warning means the editor omitted the redundant mute.

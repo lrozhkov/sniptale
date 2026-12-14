@@ -56,6 +56,7 @@ it('selects aspect and resolution, returns to native, and edits a lane master se
     { ...audio.music[0]!, id: 'fx', role: 'sfx' },
     { ...audio.music[0]!, id: 'bg', role: 'ambience' }
   );
+  const mode = vi.fn();
   audio.laneVolumes = { music: 1, voiceover: 1, sfx: 0.3, ambience: 0.4 };
   function Harness() {
     const [canvas, setCanvas] = useState<QuickEditCanvasSize>();
@@ -75,6 +76,7 @@ it('selects aspect and resolution, returns to native, and edits a lane master se
           hasOriginalAudio={false}
           onOriginal={vi.fn()}
           onLaneVolume={volume}
+          onRoleMode={mode}
         />
       </>
     );
@@ -91,6 +93,11 @@ it('selects aspect and resolution, returns to native, and edits a lane master se
   };
   try {
     await act(async () => root.render(<Harness />));
+    const solo = host.querySelectorAll<HTMLButtonElement>(
+      `[aria-label="${translate('gallery.videoReview.audioMixSolo')}"]`
+    );
+    await act(async () => solo[1]!.click());
+    expect(mode).toHaveBeenCalledWith('sfx', 'solo');
     await choose(translate('videoEditor.sidebar.canvasFormatLabel'), '9:16');
     expect(changed).toHaveBeenLastCalledWith({ width: 1080, height: 1920 });
     await choose(translate('videoEditor.sidebar.canvasResolutionLabel'), '720 × 1280');

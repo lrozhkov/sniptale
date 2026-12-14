@@ -458,6 +458,11 @@ it('describes implicit music and independent default role gains before the first
   expect(inspectReviewObjects(doc, 'audio')).toMatchObject({
     properties: expect.arrayContaining([
       expect.objectContaining({ path: ['laneVolumes', 'sfx'], current: 1, min: 0, max: 2 }),
+      expect.objectContaining({
+        path: ['roleModes', 'sfx'],
+        current: 'mix',
+        values: ['mix', 'mute', 'solo'],
+      }),
     ]),
   });
   const id = 'audio/music/@bed';

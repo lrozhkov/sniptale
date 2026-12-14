@@ -88,15 +88,20 @@ export function patchTrackValue(root: unknown, changes: Patch[], audioRoot = fal
     try {
       // A new document omits unity gains. Materialize only the requested mix parent.
       const path = change.path;
-      if (change.action === 'set' && path.at(-2) === 'laneVolumes' && isPlainRecord(result)) {
+      const parent = path.at(-2);
+      if (
+        change.action === 'set' &&
+        (parent === 'laneVolumes' || parent === 'roleModes') &&
+        isPlainRecord(result)
+      ) {
         const audio =
           audioRoot && path.length === 2
             ? result
             : path.length === 3 && path[0] === 'audio'
               ? result['audio']
               : undefined;
-        if (isPlainRecord(audio) && !Object.hasOwn(audio, 'laneVolumes'))
-          audio['laneVolumes'] = { voiceover: 1, music: 1 };
+        if (isPlainRecord(audio) && !Object.hasOwn(audio, parent))
+          audio[parent] = parent === 'roleModes' ? {} : { voiceover: 1, music: 1 };
       }
       changeValue(result, change);
     } catch (error) {

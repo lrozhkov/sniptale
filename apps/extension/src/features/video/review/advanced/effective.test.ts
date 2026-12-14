@@ -2079,8 +2079,22 @@ it('applies independent role gains once and admits only music roles in current w
     ['room', 0.125],
   ]);
   expect(admitted.audio).toEqual(state.audio);
+  admitted.audio.roleModes = { music: 'solo', ambience: 'solo', voiceover: 'mute' };
+  const solo = resolveQuickEditEffectiveState(admitted);
+  expect(buildQuickEditAudioPlan(solo).map((x) => x.volume)).toEqual([0, 0.25, 0, 0.125]);
+  expect(solo.originalAudio.muted).toBe(true);
+  expect(solo.actionAudioApplied).toBe(false);
+  expect(solo.actionsApplied).toBe(applied.actionsApplied);
+  expect(loadQuickEditAdvancedState({ ...admitted, schemaVersion: 52 })).toBeNull();
+  admitted.audio.roleModes = { music: 'mute' };
+  expect(
+    buildQuickEditAudioPlan(resolveQuickEditEffectiveState(admitted)).map((x) => x.volume)
+  ).toEqual([0.75, 0, 0, 0.125]);
+  admitted.audio.roleModes = { music: 'solo' };
   expect(loadQuickEditAdvancedState({ ...state, schemaVersion: 51 })).toBeNull();
   for (const patch of [
+    { roleModes: { unknown: 'mix' } },
+    { roleModes: { music: 'bad' } },
     { music: [{ ...clip, role: 'other' }] },
     { voiceover: [{ ...clip, role: 'sfx' }] },
     { laneVolumes: { ...state.audio.laneVolumes, sfx: 2.1 } },
@@ -2089,5 +2103,45 @@ it('applies independent role gains once and admits only music roles in current w
       loadQuickEditAdvancedState({ ...state, audio: { ...state.audio, ...patch } })
     ).toBeNull();
   admitted.ui.tracks.music = false;
+  expect(resolveQuickEditEffectiveState(admitted).hasAudioSolo).toBe(false);
+  admitted.ui.tracks.music = true;
+  admitted.audio.music = [];
+  expect(resolveQuickEditEffectiveState(admitted).hasAudioSolo).toBe(false);
   expect(resolveQuickEditEffectiveState(admitted).music).toEqual([]);
 });
+
+it.each(['music', 'voiceover'] as const)(
+  'suspends %s solo on a complete cut and restores it with its placement',
+  (lane) => {
+    const state = createQuickEditAdvancedState();
+    state.ui.mode = 'advanced';
+    state.ui.tracks.audio = true;
+    const map = buildReviewTimeMap(12, []);
+    state.audio[lane] = [
+      anchorReviewVoiceover(
+        {
+          id: 'take',
+          assetId: 'asset',
+          timelineStart: 2,
+          sourceOffset: 0,
+          duration: 3,
+          volume: 1,
+          muted: false,
+          fadeIn: 0,
+          fadeOut: 0,
+        },
+        map
+      ),
+    ];
+    state.audio.roleModes = { [lane]: 'solo' };
+    state.audio.voiceoverSegments = buildReviewTimeMap(12, [
+      { kind: 'cut', id: 'cut', start: 1, end: 8, requestedStart: 1, requestedEnd: 8 },
+    ]);
+    const cut = resolveQuickEditEffectiveState(state);
+    expect(cut[lane]).toEqual([]);
+    expect(cut.hasAudioSolo).toBe(false);
+    expect(cut.originalAudio.muted).toBe(false);
+    state.audio.voiceoverSegments = map;
+    expect(resolveQuickEditEffectiveState(state).hasAudioSolo).toBe(true);
+  }
+);

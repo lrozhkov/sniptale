@@ -415,7 +415,7 @@ async function prepareReviewExport(args: ReviewExportInput, deps: typeof persist
     ).markers,
     settings: advanced.actionAudio ?? [],
     segments: fullMap,
-    applied: resolveQuickEditEffectiveFeatures(advanced).actionsApplied,
+    applied: resolveQuickEditEffectiveFeatures(advanced).actionAudioApplied,
   });
   const fragmentOffset = fragment?.result.start ?? 0;
   const action = {
@@ -431,7 +431,7 @@ async function prepareReviewExport(args: ReviewExportInput, deps: typeof persist
     original.historyProject.actionFeedback?.some(
       (group) => group.events && group.events.totalBlocks > 0
     ) &&
-    resolveQuickEditEffectiveFeatures(advanced).actionsApplied &&
+    resolveQuickEditEffectiveFeatures(advanced).actionAudioApplied &&
     advanced.actionAudio?.some(
       (setting) => setting.enabled && setting.presetId !== null && setting.volume > 0
     )

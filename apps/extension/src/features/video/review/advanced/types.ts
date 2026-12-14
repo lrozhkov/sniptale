@@ -1,7 +1,7 @@
 import type { ReviewVisualPlacement } from '../visual-anchor';
 import type { CursorCompositionSettings } from '../../project/motion/spatial';
 import type { SourceAudioGainRange } from '../../audio/source-envelope';
-import type { VideoSceneBackgroundMotion } from '../../project/types/layout';
+import type { AudioMixMode, VideoSceneBackgroundMotion } from '../../project/types/layout';
 import type {
   CameraPerspective as QuickEditPerspective,
   CameraDepthOfField as QuickEditDepthOfField,
@@ -45,7 +45,7 @@ export type {
   QuickEditFocusKey,
 } from '../../project/motion/focus-keyframes';
 
-export const QUICK_EDIT_ADVANCED_SCHEMA_VERSION = 52;
+export const QUICK_EDIT_ADVANCED_SCHEMA_VERSION = 53;
 
 /** Bumped in v2: v1 placements were stored in source time, v2 stores result time. */
 export const QUICK_EDIT_ADVANCED_SCHEMA_V1 = 1;
@@ -304,6 +304,7 @@ export interface QuickEditAudioState {
   /** Current video mapping used only to project anchored voiceover into playback slices. */
   voiceoverSegments?: ReviewTimeSegment[];
   /** Master gains multiply individual clip gains; omitted means unity. */
+  roleModes?: Partial<Record<ReviewAudioRole, AudioMixMode>>;
   laneVolumes?: { voiceover: number; music: number; sfx?: number; ambience?: number };
   original: QuickEditOriginalAudio;
   voiceover: QuickEditAudioClip[];
