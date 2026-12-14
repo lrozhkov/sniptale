@@ -317,6 +317,7 @@ export function ReviewInspectorSections({
         ) : current ? (
           <>
             <ReviewInspectorSectionNavigation
+              requireFullTrackLabels
               id={id}
               value={current.id}
               items={sections}

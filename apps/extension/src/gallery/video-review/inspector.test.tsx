@@ -1627,6 +1627,21 @@ it('keeps selected-item tabs and breadcrumb in sync across inspector views', asy
     await act(async () => render());
     expect(host.querySelector('[role="tablist"]')?.getAttribute('data-variant')).toBe('track');
     expect(crumb()).toBeNull();
+    // 45 characters at 7px, 12px for the row, plus 14px or 34px per tab.
+    for (const [available, layout] of [
+      [464, 'labels'],
+      [463, 'labels'],
+      [462, 'labels-compact'],
+      [384, 'labels-compact'],
+      [383, 'labels-compact'],
+      [382, 'icons'],
+    ] as const) {
+      width = available;
+      await act(async () => resizeCallbacks.forEach((cb) => cb([], {} as ResizeObserver)));
+      expect(host.querySelector('[role="tablist"]')?.getAttribute('data-track-layout')).toBe(
+        layout
+      );
+    }
     width = 305;
     await act(async () => resizeCallbacks.forEach((cb) => cb([], {} as ResizeObserver)));
     expect(crumb()?.textContent).toBe('Framing');
