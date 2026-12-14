@@ -967,7 +967,8 @@ export const editingTools = [
   tool(
     'frames.render',
     'Render up to eight times in seconds. Default result includes edits. Source decodes ' +
-      'the original, including removed intervals. Use sheet for labeled frames.',
+      'the original, including removed intervals. Use sheet for labeled frames. ' +
+      'On protected-source, use result times and omit timeDomain. Keep protective edits in place.',
     {
       version,
       timeDomain: z.enum(['source', 'result']).optional(),

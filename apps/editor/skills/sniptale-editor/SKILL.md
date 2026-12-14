@@ -113,6 +113,8 @@ Use the latest `version` for each write. Omit `requestId` when optional. CLI and
 
 ## Edit the timeline
 
+If you get `protected-source`, check the reason and the source time in milliseconds in the error. Use `frames.render` with result times. For example, add `"times":[1,2],"sheet":true` to the request with the current version. Keep the crop, filters, masks, and overlays in place.
+
 Use `frames --source --sample 16 --sheet --out overview` for a quick survey. Open the labeled sheets. For long recordings, sample each relevant section with `--from 1200 --to 1800`. Check individual frames only where the overview leaves an action or a coordinate unclear. Once you can identify the scene boundaries, prepare the first cut. Reserve most of the time for the edit, narration, export, and checks. Work in sections and save after each section. Recheck result times after every cut.
 
 Start with a static wide shot. Never use consecutive zooms to simulate a crop, outline, or highlight. Check camera coverage across the entire timeline before you apply the batch. Follow the limits in the editing guide.

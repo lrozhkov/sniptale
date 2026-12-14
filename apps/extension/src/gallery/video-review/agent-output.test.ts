@@ -1,3 +1,6 @@
+import { createSourceImageFilter } from '../../features/image-filters/contract';
+import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
+import { createQuickEditSpotlight } from '../../features/video/project/scene/focus-appearance';
 import { QuickEditExportUnavailable } from '../../workflows/video-review/export-unavailable';
 import { editingTools, type EditingRequest } from '@sniptale/runtime-contracts/video/editing';
 import { createTextTakeBatchFixture } from '../../workflows/video-review/text-take-batch.test-support';
@@ -307,6 +310,7 @@ it('maps source samples through cuts and speed boundaries, including the last va
   const state = {
     snapshot: { workspace: { source, sourceAssetId: 'original' } },
     document: {
+      advancedContent: { zoom: { enabled: true, regions: [] } },
       edits: [
         { kind: 'cut', id: 'cut', start: 2, end: 4, requestedStart: 2, requestedEnd: 4 },
         {
@@ -360,6 +364,37 @@ it('maps source samples through cuts and speed boundaries, including the last va
     [9.75, 4]
   );
   await expect(output.frames([11], false, 'source')).rejects.toThrow('invalid-range');
+  Object.assign(state.document, {
+    edits: [
+      {
+        kind: 'freeze',
+        id: 'next',
+        start: 0.3,
+        end: 0.3,
+        requestedStart: 0.3,
+        requestedEnd: 0.3,
+        duration: 1,
+        frameTime: 0.3,
+        frameDuration: 0.2,
+      },
+    ],
+  });
+  io.decode.mockImplementation((_file, time: number) => ({ frameTime: time, frameDuration: 0.2 }));
+  expect(await output.frames([0.1, 0.3], true, 'source')).toMatchObject({
+    frames: [
+      {
+        mapping: [
+          { resultSlices: [{ start: 0.1, end: 0.3 }] },
+          {
+            resultSlices: [
+              { start: 0.3, end: 1.3 },
+              { start: 1.3, end: 1.5 },
+            ],
+          },
+        ],
+      },
+    ],
+  });
   source.width = 4096;
   source.height = 2160;
   await expect(output.frames([1, 2], false, 'source')).rejects.toThrow('frame-budget');
@@ -407,4 +442,115 @@ it('samples the sheet on the same main timeline as a fragment without bookend fa
     output.close();
     await session.dispose();
   }
+});
+
+it('withholds raw samples under crop, local filters, linked masks and graphic covers', async () => {
+  const source = { duration: 10, width: 640, height: 360 };
+  const advancedContent: Record<string, unknown> = { zoom: { enabled: true, regions: [] } };
+  const state = {
+    snapshot: { workspace: { source, sourceAssetId: 'original' } },
+    document: { edits: [] as object[], advancedContent },
+  };
+  const output = createAgentOutput(
+    () =>
+      ({
+        resource: { session: { getSnapshot: () => state } },
+        exporter: { index: { frameRate: 30 } },
+      }) as unknown as OutputContext
+  );
+  const encode = vi.fn(() => 'data:image/png;base64,abc');
+  const ctx = { fillText: vi.fn(), fillRect: vi.fn() };
+  vi.stubGlobal('document', {
+    createElement: () => ({ getContext: () => ctx, toDataURL: encode }),
+  });
+  io.decode.mockImplementation((_file, time: number) => ({ frameTime: time, frameDuration: 0.5 }));
+  const read = (times = [2], sheet = false) => output.frames(times, sheet, 'source');
+  advancedContent['canvas'] = { crop: { x: 0.5, y: 0, width: 0.5, height: 1 } };
+  await expect(read()).rejects.toThrow('protected-source:crop:ms:2000');
+  delete advancedContent['canvas'];
+  const filters = { version: 1, filters: [createSourceImageFilter('pixelate', 'filter')] };
+  advancedContent['sourceFilters'] = filters;
+  await expect(read()).rejects.toThrow('protected-source:filter:ms:2000');
+  delete advancedContent['sourceFilters'];
+  const span = { start: 2.4, end: 3 };
+  const style = (start: number, end: number) => ({
+    id: 'local',
+    start,
+    end,
+    visualAnchor: [{ start, end, offset: 0, rate: 1 }],
+    background: {
+      enabled: true,
+      type: 'solid',
+      color: '#111111ff',
+      layout: { padding: 32, cornerRadius: 16 },
+    },
+    sourceFilters: filters,
+  });
+  advancedContent['sourceStyles'] = [style(span.start, span.end)];
+  await expect(read()).rejects.toThrow('protected-source:filter:ms:2000');
+  advancedContent['sourceStyles'] = [style(3, 5)];
+  state.document.edits.push(
+    {
+      kind: 'freeze',
+      id: 'held',
+      start: 4,
+      end: 4,
+      requestedStart: 4,
+      requestedEnd: 4,
+      duration: 2,
+      frameTime: 4,
+      frameDuration: 0.5,
+    },
+    { kind: 'cut', id: 'removed', start: 4, end: 6, requestedStart: 4, requestedEnd: 6 }
+  );
+  await expect(read([4])).rejects.toThrow('protected-source:filter:ms:4000');
+  state.document.edits.length = 0;
+  delete advancedContent['sourceStyles'];
+  const mask = (id: string, at: number) => ({
+    ...createQuickEditZoomRegion({ id, at, duration: 1 }),
+    spotlight: createQuickEditSpotlight(),
+  });
+  advancedContent['zoom'] = {
+    enabled: true,
+    regions: [{ ...mask('a', 0), linkTo: 'b' }, mask('b', 3)],
+  };
+  await expect(read()).rejects.toThrow('protected-source:mask:ms:2000');
+  state.document.edits.push({
+    kind: 'cut',
+    id: 'cut',
+    start: 0,
+    end: 2,
+    requestedStart: 0,
+    requestedEnd: 2,
+  });
+  advancedContent['zoom'] = {
+    enabled: true,
+    regions: [{ ...mask('c', 4), visualAnchor: [{ start: 4, end: 5, rate: 1, offset: 0 }] }],
+  };
+  await expect(read([4.5])).rejects.toThrow('protected-source:mask:ms:4500');
+  state.document.edits.pop();
+  advancedContent['zoom'] = { enabled: true, regions: [] };
+  const cover = { enabled: true, ...span };
+  advancedContent['annotationEffects'] = { enabled: true, instances: [], shapeClips: [cover] };
+  await expect(read([1, 2], true)).rejects.toThrow('protected-source:overlay:ms:2000');
+  expect(encode).not.toHaveBeenCalled();
+  expect(output.busy()).toBe(false);
+  expect((await read([1, 3], true)).frames).toHaveLength(1);
+  cover.enabled = false;
+  expect((await read()).frames).toHaveLength(1);
+  cover.enabled = true;
+  cover.start = 4.5;
+  cover.end = 5;
+  state.document.edits.push({
+    kind: 'freeze',
+    id: 'hold',
+    start: 4,
+    end: 4,
+    requestedStart: 4,
+    requestedEnd: 4,
+    duration: 2,
+    frameTime: 3.98,
+    frameDuration: 0.04,
+  });
+  await expect(read([3.9])).rejects.toThrow('protected-source:overlay:ms:3900');
 });
