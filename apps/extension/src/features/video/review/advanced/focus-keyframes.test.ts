@@ -391,7 +391,7 @@ describe('family evaluators and exact two-sided boundaries', () => {
       (u: number) => evaluateQuickEditBorderKeyAtPhase(framed, u).area.x,
       (u: number) => spotX(spotlight, u),
       (u: number) => spotX(lens, u),
-      (u: number) => evaluateQuickEditSpatialKeyAtPhase(spatial, u).perspective!.rotateX,
+      (u: number) => evaluateQuickEditSpatialKeyAtPhase(spatial, u).perspective!.rotateX!,
     ];
     for (const read of readers) {
       const key = 0.35,
@@ -491,11 +491,11 @@ describe('family evaluators and exact two-sided boundaries', () => {
     const near = read(0.4 - 1e-5),
       at = read(0.4),
       after = read(0.4 + 1e-5);
-    expect(at.perspective!.rotateZ).toBe(-175);
-    expect(near.perspective!.rotateZ).toBeLessThan(-175);
-    expect(after.perspective!.rotateZ).toBeGreaterThan(-175);
-    const first = (at.perspective!.rotateZ - near.perspective!.rotateZ) / 1e-5;
-    const second = (after.perspective!.rotateZ - at.perspective!.rotateZ) / 1e-5;
+    expect(at.perspective!.rotateZ!).toBe(-175);
+    expect(near.perspective!.rotateZ!).toBeLessThan(-175);
+    expect(after.perspective!.rotateZ!).toBeGreaterThan(-175);
+    const first = (at.perspective!.rotateZ! - near.perspective!.rotateZ!) / 1e-5;
+    const second = (after.perspective!.rotateZ! - at.perspective!.rotateZ!) / 1e-5;
     expect(first).toBeGreaterThan(1);
     expect(second).toBeCloseTo(first, 2);
     expect(near.depthOfField!.x).toBeLessThan(at.depthOfField!.x);
@@ -724,7 +724,7 @@ describe('family evaluators and exact two-sided boundaries', () => {
       expect(evaluated.strength).toBeCloseTo(legacyPose.strength, 10);
     }
     // Short-arc roll crosses +/-180 through 180 rather than spinning through 0.
-    expect(Math.abs(evaluateQuickEditSpatialKeyAtPhase(keyframed, 0.5).perspective!.rotateZ)).toBe(
+    expect(Math.abs(evaluateQuickEditSpatialKeyAtPhase(keyframed, 0.5).perspective!.rotateZ!)).toBe(
       180
     );
   });

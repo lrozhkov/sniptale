@@ -1,4 +1,4 @@
-import { perspectiveFields, depthFields, depthModes } from './spatial.ts';
+import { cameraFields, perspectiveFields, depthFields, depthModes } from './spatial.ts';
 import { backgroundFields, backgroundTransitions, isBackgroundChannel } from './background.ts';
 import {
   graphicKinds,
@@ -372,6 +372,24 @@ const operation = z.discriminatedUnion('type', [
       ref,
       ...interval,
       connect,
+      camera: z
+        .strictObject({
+          x: numberField(cameraFields.x),
+          y: numberField(cameraFields.y),
+          z: numberField(cameraFields.z),
+          targetX: numberField(cameraFields.targetX),
+          targetY: numberField(cameraFields.targetY),
+          fov: numberField(cameraFields.fov),
+          focusDistance: numberField(cameraFields.focusDistance),
+          focusRange: numberField(cameraFields.focusRange),
+          blur: numberField(cameraFields.blur),
+        })
+        .partial()
+        .optional()
+        .describe(
+          'Use without perspective or depthOfField. XY and targetXY are window fractions. ' +
+            'Z, focusDistance and focusRange use window diagonals. FOV is diagonal in degrees.'
+        ),
       perspective: z
         .strictObject({
           rotateX: numberField(perspectiveFields.rotateX),

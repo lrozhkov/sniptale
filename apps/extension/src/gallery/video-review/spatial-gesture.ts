@@ -115,7 +115,7 @@ function updatePatch(transaction: Transaction, patch: Patch) {
 
 function tiltBy(transaction: Transaction, degrees: Point) {
   const perspective = transaction.patch.perspective;
-  if (!perspective) return;
+  if (!perspective || perspective.camera) return;
   const rotateX = clamp(perspective.rotateX + (transaction.axis === 'y' ? 0 : degrees.x), -60, 60);
   const rotateY = clamp(perspective.rotateY + (transaction.axis === 'x' ? 0 : degrees.y), -60, 60);
   if (rotateX === perspective.rotateX && rotateY === perspective.rotateY) return;
@@ -124,7 +124,7 @@ function tiltBy(transaction: Transaction, degrees: Point) {
 
 function rotateBy(transaction: Transaction, degrees: number) {
   const perspective = transaction.patch.perspective;
-  if (!perspective || degrees === 0) return;
+  if (!perspective || perspective.camera || degrees === 0) return;
   updatePatch(transaction, {
     perspective: { ...perspective, enabled: true, rotateZ: wrap(perspective.rotateZ + degrees) },
   });
@@ -214,7 +214,7 @@ function changedPose(transaction: Transaction) {
   }
   const before = transaction.initial.perspective;
   const after = transaction.patch.perspective;
-  if (!before || !after) return false;
+  if (!before || !after || before.camera || after.camera) return false;
   // Full turns and the two ±180 representations are the same authored pose.
   // Ignore only arithmetic roundoff; keep the untouched authored fields exact.
   return Math.abs(wrap(after.rotateZ - before.rotateZ)) > 1e-9;
@@ -235,7 +235,7 @@ function captureTransaction(
   point: Point,
   pointer: Transaction['pointer']
 ): Transaction | null {
-  if (!admitted(value, handle)) return null;
+  if (value.region.perspective?.camera || !admitted(value, handle)) return null;
   const rect = captureBounds(value);
   if (!rect) return null;
   const initial: Patch =

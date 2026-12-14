@@ -29,6 +29,7 @@ import {
   TRACK_MIX_PROJECT_VERSION,
   GAIN_POINTS_PROJECT_VERSION,
   BEAT_MARKERS_PROJECT_VERSION,
+  VIRTUAL_CAMERA_PROJECT_VERSION,
   GRAPHIC_KEYS_PROJECT_VERSION,
   TRACK_PROCESSING_PROJECT_VERSION,
   FOCUS_KEYS_PROJECT_VERSION,
@@ -221,6 +222,8 @@ function minimumClipSchemaVersion(value: unknown): number {
 /** Minimum schema for motion fields. Shape admission remains with the motion parser. */
 function minimumMotionSchemaVersion(value: unknown): number {
   if (!isRecord(value)) return 2;
+  if (isRecord(value['perspective']) && value['perspective']['camera'] !== undefined)
+    return VIRTUAL_CAMERA_PROJECT_VERSION;
   if (
     value['overlapPolicy'] !== undefined ||
     value['keys'] !== undefined ||
@@ -290,7 +293,7 @@ function isProjectSchemaCompatible(
   }
   return (
     hasOrigins &&
-    isBoundedNumber(version, 2, GRAPHIC_KEYS_PROJECT_VERSION) &&
+    isBoundedNumber(version, 2, VIRTUAL_CAMERA_PROJECT_VERSION) &&
     Number.isInteger(version) &&
     (version >= DISABLED_TIMELINE_EDITS_PROJECT_VERSION ||
       !Array.isArray(clips) ||
@@ -598,7 +601,7 @@ function isHydratableProjectShape(value: unknown, effectMode: 'native' | 'metada
       (isBoundedNumber(
         value['version'],
         DISABLED_TIMELINE_EDITS_PROJECT_VERSION,
-        GRAPHIC_KEYS_PROJECT_VERSION
+        VIRTUAL_CAMERA_PROJECT_VERSION
       ) &&
         isBoundedArray(value['inactiveTransitions'], isTransition) &&
         hasValidInactiveTransitions(value as unknown as VideoProject))) &&

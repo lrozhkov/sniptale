@@ -2,7 +2,7 @@ import type { RenderResources, RenderCanvasLease } from './render-resources';
 import {
   quickEditPlaneProjection,
   invertQuickEditProjection,
-  quickEditRotationMatrix,
+  spatialDepthPlane,
   type QuickEditHomography,
 } from '../motion/spatial-geometry';
 import type { CameraSpatialFrame as QuickEditSpatialFrame } from '../../project/motion/spatial';
@@ -232,14 +232,14 @@ function setSpatialFrameUniforms(
   if (args.baseOnly) return;
   matrix('inversePlane', args.planeInverse ?? [1, 0, 0, 0, 1, 0, 0, 0, 1]);
   gl.uniform4f(uniform('windowRect'), base.x, base.y, base.width, base.height);
-  const rotation = quickEditRotationMatrix(frame.rotation);
-  gl.uniform2f(uniform('depthAxis'), rotation[6]!, rotation[7]!);
+  const axis = spatialDepthPlane(frame, base);
+  gl.uniform2f(uniform('depthAxis'), axis.x, axis.y);
   const focuses = sharp ? [] : frame.focus;
   for (const [index, name] of ['focusA', 'focusB'].entries()) {
     const focus = focuses[index];
     gl.uniform4f(
       uniform(name),
-      focus?.settings.x ?? 0.5,
+      axis.offset ?? focus?.settings.x ?? 0.5,
       focus?.settings.y ?? 0.5,
       focus?.settings.width ?? 1,
       focus ? focus.settings.strength * focus.weight : 0
@@ -254,7 +254,7 @@ function setSpatialFrameUniforms(
   );
   gl.uniform2f(
     uniform('modes'),
-    focuses[0]?.settings.mode === 'depth' ? 1 : 0,
+    axis.offset !== undefined ? 2 : focuses[0]?.settings.mode === 'depth' ? 1 : 0,
     focuses[1]?.settings.mode === 'depth' ? 1 : 0
   );
 }

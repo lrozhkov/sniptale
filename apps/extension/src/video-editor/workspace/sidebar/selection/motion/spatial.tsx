@@ -4,6 +4,7 @@ import {
   depthLabels,
   perspectiveLabels,
 } from '../../../../../ui/focus-appearance/spatial';
+import { CameraFields } from '../../../../../ui/focus-appearance/camera-fields';
 import { useEffect } from 'react';
 import {
   DEFAULT_CAMERA_DEPTH,
@@ -88,8 +89,20 @@ export function MotionPerspectiveFields(props: SpatialFieldProps) {
   const editing = useMotionSpatialEditing(props);
   const accepted = editing.accepted.perspective ?? DEFAULT_CAMERA_PERSPECTIVE;
   const displayed = editing.presented.perspective ?? DEFAULT_CAMERA_PERSPECTIVE;
+  const cameraFields =
+    props.motionRegion.effect === '3d' ? (
+      <CameraFields
+        value={accepted}
+        preview={displayed}
+        keyed={!!props.motionRegion.keys?.length}
+        onChange={(pose) => editing.commit({ kind: 'perspective', ...pose })}
+        onPreview={(pose) => editing.preview(pose ? { kind: 'perspective', ...pose } : null)}
+      />
+    ) : null;
+  if (accepted.camera) return cameraFields;
   return (
     <div className="sniptale-parameter-stack" data-ui="video-editor.motion.perspective">
+      {cameraFields}
       <ToggleField
         label={translate('gallery.videoReview.spatialEnabled')}
         value={accepted.enabled}

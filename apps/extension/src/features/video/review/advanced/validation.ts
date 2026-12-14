@@ -35,6 +35,7 @@ import { parseQuickEditWatermark } from '../../project/scene/watermark';
 import { parseReviewKeyAnimations } from '../../project/action-feedback/key-animation';
 import {
   parseCursorCompositionSettings,
+  validCameraMode,
   parseCameraPerspective as parseQuickEditPerspective,
   parseCameraDepth as parseQuickEditDepth,
 } from '../../project/motion/spatial';
@@ -332,7 +333,7 @@ export function parseZoomRegion(value: unknown): QuickEditZoomRegion | null {
   if (spatialMotion === null || (spatialMotion && value['effect'] !== '3d')) return null;
   const perspective = parseQuickEditPerspective(value['perspective']);
   const depthOfField = parseQuickEditDepth(value['depthOfField']);
-  if (perspective === null || depthOfField === null) return null;
+  if (!validCameraMode(value) || perspective === null || depthOfField === null) return null;
   const motionBlur = parseMotionBlurPhases(value['motionBlur']);
   if (motionBlur === null) return null;
   const spotlight =
@@ -898,6 +899,11 @@ function parseAdvancedContentFields(raw: Record<string, unknown>): QuickEditAdva
   if (raw['webcam'] !== undefined && !supportsAdvancedSchema(raw['schemaVersion'], 3)) return null;
   const zoom = parseZoomState(raw['zoom'], supportsAdvancedSchema(raw['schemaVersion'], 3));
   if (
+    zoom?.regions.some((r) => r.perspective?.camera) &&
+    !supportsAdvancedSchema(raw['schemaVersion'], 58)
+  )
+    return null;
+  if (
     zoom?.regions.some((r) => r.keys !== undefined) &&
     !supportsAdvancedSchema(raw['schemaVersion'], 38)
   )
@@ -1121,7 +1127,7 @@ export function supportsAdvancedSchema(version: unknown, firstHistorical: number
     [
       2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
       27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49,
-      50, 51, 52, 53, 54, 55, 56,
+      50, 51, 52, 53, 54, 55, 56, 57,
     ].some((known) => known >= firstHistorical && version === known)
   );
 }

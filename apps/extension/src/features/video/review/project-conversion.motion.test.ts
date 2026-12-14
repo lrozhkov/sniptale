@@ -1010,3 +1010,45 @@ it.each(['window', 'content'] as const)(
     }
   }
 );
+
+it('retains a virtual camera across linked targets, seeking and full editor transfer', () => {
+  const input = fixture();
+  input.ui.tracks.zoom = true;
+  const pose = { type: 'spatial.create' as const, timeDomain: 'result' as const, start: 1, end: 3 };
+  input.document.advancedContent = planReviewBatch(input.document, 8, [
+    { ...pose, ref: 'left', camera: { x: 0.2, targetX: 0.35, fov: 36, blur: 0.2 } },
+    {
+      ...pose,
+      start: 4,
+      end: 6,
+      connect: { from: '$left' },
+      camera: { x: 0.8, targetX: 0.65, fov: 48, blur: 0.6 },
+    },
+  ]).after;
+  const plan = planReviewProjectConversion(input);
+  if (plan.status !== 'prepared') throw Error(JSON.stringify(plan));
+  const project = hydrateVideoProject(JSON.parse(JSON.stringify(plan.project)));
+  expect(project.version).toBe(69);
+  expect(isHydratableVideoProject({ ...project, version: 68 })).toBe(false);
+  expect(isExportReadyVideoProject(project)).toBe(true);
+  const regions = projectReviewFocus(
+    input.document.advancedContent.zoom.regions,
+    buildReviewTimeMap(8, input.document.edits)
+  );
+  for (const time of [1.25, 2.4, 3.2, 3.5, 4.7, 5.75, 3.75, 3.5]) {
+    const gallery = evaluateQuickEditCameraAtTime(regions, time);
+    const native = resolveVideoCompositionCamera({
+      project,
+      currentTime: time,
+      actions: [],
+      cursorSample: null,
+    });
+    expect(gallery.spatial?.camera).toBeDefined();
+    if (time === 3.5) {
+      expect(gallery.spatial?.camera?.fov).toBeCloseTo(42, 6);
+      expect(gallery.spatial?.camera?.targetX).toBeCloseTo(0.5, 6);
+    }
+    expect(native.spatial?.camera).toEqual(gallery.spatial?.camera);
+    expect(native.spatial?.focus).toEqual(gallery.spatial?.focus);
+  }
+});

@@ -273,6 +273,8 @@ function formatFocusKeySummary(key: QuickEditFocusKey, locale: AppLocale): strin
   if (key.family === 'border') {
     return `${formatNumber(key.border.width, { maximumFractionDigits: 0 }, locale)}px`;
   }
+  if (key.perspective.camera)
+    return `${formatNumber(key.perspective.camera.fov, { maximumFractionDigits: 1 }, locale)}°`;
   return `${formatNumber(key.perspective.rotateX, { maximumFractionDigits: 0 }, locale)}° / ${formatNumber(
     key.perspective.rotateY,
     { maximumFractionDigits: 0 },

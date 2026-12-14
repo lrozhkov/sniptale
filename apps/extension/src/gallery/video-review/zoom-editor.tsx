@@ -100,6 +100,7 @@ export function withReviewFocusType(
       ...camera,
       ...(region.spatialMotion ? { spatialMotion: region.spatialMotion } : {}),
     });
+  if (camera.perspective?.camera) delete camera.perspective;
   const area = spotlight ?? border;
   return type === 'zoom'
     ? { ...camera, cursorComposition: { ...camera.cursorComposition!, mode: 'off' } }

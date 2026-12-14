@@ -1,3 +1,4 @@
+import type { VirtualCamera } from '../../project/motion/virtual-camera';
 import type {
   CameraSpatialFrame as QuickEditSpatialFrame,
   SpatialQuaternion as SpatialQuaternion,
@@ -61,12 +62,76 @@ export function quickEditRotationMatrix([x, y, z, w]: SpatialQuaternion) {
   ];
 }
 
+/** A right-handed screen basis uses X right, Y down and positive view depth toward the recording. */
+function viewDirection(camera: VirtualCamera, base: QuickEditRect) {
+  const diagonal = Math.hypot(base.width, base.height);
+  const x = ((camera.targetX - camera.x) * base.width) / diagonal;
+  const y = ((camera.targetY - camera.y) * base.height) / diagonal;
+  const distance = Math.hypot(x, y, camera.z);
+  return { x, y, diagonal, distance };
+}
+
+/** The optical axis meets the recording at the authored target. The nearest corner stays in front:
+ * the dot product along the view is at least (z² − 1/4) / distance for XY inside the window. */
+function cameraProjection(
+  base: QuickEditRect,
+  target: QuickEditRect,
+  camera: VirtualCamera
+): QuickEditHomography {
+  const { x, y, distance, diagonal } = viewDirection(camera, base);
+  const horizontal = Math.hypot(x, camera.z);
+  const focal =
+    Math.hypot(target.width, target.height) / (2 * Math.tan((camera.fov * Math.PI) / 360));
+  const scale = focal / (distance * diagonal);
+  const cx = base.x + camera.targetX * base.width;
+  const cy = base.y + camera.targetY * base.height;
+  const tx = target.x + target.width / 2;
+  const ty = target.y + target.height / 2;
+  const g = x / (distance * distance * diagonal);
+  const h = y / (distance * distance * diagonal);
+  const i = 1 - g * cx - h * cy;
+  const right = (scale * camera.z) / horizontal;
+  const downX = (-scale * x * y) / (horizontal * distance);
+  const downY = (scale * horizontal) / distance;
+  return [
+    right + tx * g,
+    tx * h,
+    tx * i - right * cx,
+    downX + ty * g,
+    downY + ty * h,
+    ty * i - downX * cx - downY * cy,
+    g,
+    h,
+    i,
+  ];
+}
+
+/** Shared by WebGL and WebGPU. A signed offset preserves defocus even for a front view. */
+export function spatialDepthPlane(frame: QuickEditSpatialFrame, window: QuickEditRect) {
+  const camera = frame.camera;
+  if (!camera) {
+    const rotation = quickEditRotationMatrix(frame.rotation);
+    return { x: rotation[6]!, y: rotation[7]!, offset: undefined };
+  }
+  const { x, y, distance, diagonal } = viewDirection(camera, window);
+  return {
+    x: x / distance,
+    y: y / distance,
+    offset:
+      distance -
+      camera.focusDistance -
+      (camera.targetX * window.width * x + camera.targetY * window.height * y) /
+        (diagonal * distance),
+  };
+}
+
 /** Base window to zoomed, rotated window. Bounded inverse focal length keeps every corner in front. */
 export function quickEditPlaneProjection(
   base: QuickEditRect,
   target: QuickEditRect,
   spatial: QuickEditSpatialFrame
 ): QuickEditHomography {
+  if (spatial.camera) return cameraProjection(base, target, spatial.camera);
   const r = quickEditRotationMatrix(spatial.rotation);
   const scale = target.width / base.width;
   const cx = base.x + base.width / 2,

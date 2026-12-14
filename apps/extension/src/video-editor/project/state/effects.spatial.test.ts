@@ -179,6 +179,7 @@ it('retains spatial settings through source split rate and duplicate without cou
     spatialReference: authored.spatialReference,
   });
   expect(motionBlurSampleBounds(split, 2.001, 1).start).toBeLessThan(2);
+  if (childRegion.perspective?.camera) throw new Error('Expected the original tilt after split');
   for (const changed of [
     { perspective: { ...childRegion.perspective!, rotateY: -25 } },
     { depthOfField: { ...childRegion.depthOfField!, strength: 0.2 } },

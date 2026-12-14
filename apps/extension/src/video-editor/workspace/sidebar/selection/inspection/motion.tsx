@@ -164,7 +164,9 @@ export function InspectMotionPanel(props: WorkspaceSidebarSelectionPanelProps) {
                         motionRegion={motionRegion}
                         panel={props}
                       />
-                      <MotionCursorCompositionFields motionRegion={motionRegion} panel={props} />
+                      {!motionRegion.perspective?.camera ? (
+                        <MotionCursorCompositionFields motionRegion={motionRegion} panel={props} />
+                      ) : null}
                       {manualCamera && !keys.length ? (
                         <MotionSpatialMotionFields motionRegion={motionRegion} panel={props} />
                       ) : null}
@@ -191,7 +193,7 @@ export function InspectMotionPanel(props: WorkspaceSidebarSelectionPanelProps) {
           },
           {
             id: 'depth',
-            visible: manualCamera,
+            visible: manualCamera && !motionRegion.perspective?.camera,
             semantic: 'depth' as const,
             label: translate('gallery.videoReview.depthOfField'),
             content: (

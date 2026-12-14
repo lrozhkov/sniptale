@@ -14,6 +14,7 @@ import {
   TRACK_MIX_PROJECT_VERSION,
   GAIN_POINTS_PROJECT_VERSION,
   BEAT_MARKERS_PROJECT_VERSION,
+  VIRTUAL_CAMERA_PROJECT_VERSION,
   GRAPHIC_KEYS_PROJECT_VERSION,
   TRACK_PROCESSING_PROJECT_VERSION,
   FOCUS_KEYS_PROJECT_VERSION,
@@ -77,6 +78,7 @@ function getMutationSchemaVersion(
 }
 
 function motionSchemaRequirement(regions: VideoProject['motionRegions']): VideoProject['version'] {
+  if (regions?.some((region) => region.perspective?.camera)) return VIRTUAL_CAMERA_PROJECT_VERSION;
   if (
     regions?.some(
       (region) =>

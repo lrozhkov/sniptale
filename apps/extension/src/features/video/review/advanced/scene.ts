@@ -109,6 +109,8 @@ function cameraPerspectiveValues(
   fixedPhase?: number
 ) {
   const { region: resolved } = resolveQuickEditSpatialPose(region, time, fixedPhase);
+  if (resolved.perspective?.camera)
+    return ['camera', ...Object.values(resolved.perspective.camera)];
   return hasQuickEditPerspective(resolved.perspective)
     ? [
         resolved.perspective!.rotateX,

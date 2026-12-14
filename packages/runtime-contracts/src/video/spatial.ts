@@ -19,3 +19,28 @@ export const depthFields = {
   strength: fraction(0.5),
 };
 export const depthModes = ['depth', 'area'] as const;
+
+function distance(initial: number) {
+  return { min: 0.65, max: 4, step: 0.01, unit: 'diagonal', initial };
+}
+
+/** XY fractions refer to the decorated recording. Optical distances use its diagonal. */
+export const cameraFields = {
+  x: fraction(0.5),
+  y: fraction(0.5),
+  z: distance(1),
+  targetX: fraction(0.5),
+  targetY: fraction(0.5),
+  fov: {
+    min: 24,
+    max: 90,
+    step: 0.1,
+    unit: 'degrees',
+    initial: (2 * Math.atan(0.5) * 180) / Math.PI,
+  },
+  focusDistance: { ...distance(1), min: 0.1, max: 5 },
+  focusRange: { ...fraction(0.15), unit: 'diagonal' },
+  blur: fraction(0),
+};
+
+export type VirtualCamera = { [K in keyof typeof cameraFields]: number };

@@ -1,3 +1,5 @@
+import { defaultVirtualCamera } from '../../project/motion/virtual-camera';
+import { interpolateCameraSpatial } from '../../project/motion/spatial';
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
 import { createReviewSpatialTextures } from './spatial-textures';
@@ -849,4 +851,24 @@ it('reports only owned texture level geometry through upload, replacement and di
   textures.dispose();
   expect(textures.allocations).toEqual([]);
   resources.dispose();
+});
+
+it('passes the signed focal distance and blur to the virtual lens in WebGL', () => {
+  const { gl, context } = graphics();
+  const renderer = createReviewSpatialRenderer(vi.fn(), resourceSession());
+  const source = renderer.surface('plane', 320, 180).canvas;
+  const camera = { ...defaultVirtualCamera(), focusDistance: 1.25, blur: 0.5 };
+  const pose = interpolateCameraSpatial(null, { perspective: { enabled: true, camera } }, 1);
+  renderer.draw(context, {
+    source,
+    sourceRect: { x: 0, y: 0, width: 320, height: 180 },
+    output: { width: 320, height: 180 },
+    base: rect,
+    target: rect,
+    frame: pose,
+    sharp: false,
+  });
+  expect(gl.uniform4f).toHaveBeenCalledWith('focusA', -0.25, 0.5, 0.15, 0.5);
+  expect(gl.uniform2f).toHaveBeenCalledWith('modes', 2, 0);
+  renderer.dispose();
 });

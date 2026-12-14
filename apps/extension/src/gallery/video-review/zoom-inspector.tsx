@@ -5,6 +5,7 @@ import {
   resolveCameraFollowPolicy,
   type CameraFollowSettings,
 } from '../../features/video/project/camera/cursor-policy';
+import { CameraFields } from '../../ui/focus-appearance/camera-fields';
 import { ReviewSpatialInspector } from './spatial-inspector';
 import {
   CameraCompositionControls,
@@ -772,7 +773,14 @@ function ReviewFocusParameters(props: FocusParameterProps) {
       region.cursorComposition.mode !== 'off';
     return (
       <>
-        {!props.hasKeys ? props.cursorComposition : null}
+        <CameraFields
+          value={region.perspective}
+          preview={props.previewRegion?.perspective}
+          keyed={!!props.hasKeys}
+          onChange={(perspective) => onChange({ perspective })}
+          onPreview={(perspective) => props.onPreview?.(perspective ? { perspective } : null)}
+        />
+        {!props.hasKeys && !region.perspective?.camera ? props.cursorComposition : null}
         {!followingComposition || props.hasKeys ? (
           <>
             <ReviewSpatialInspector

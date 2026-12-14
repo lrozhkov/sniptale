@@ -1,3 +1,4 @@
+import { defaultVirtualCamera } from './virtual-camera';
 import { createQuickEditBorder, createQuickEditSpotlight } from '../scene/focus-appearance';
 import { DEFAULT_CAMERA_DEPTH } from './spatial';
 import { expect, it } from 'vitest';
@@ -222,4 +223,19 @@ it('preserves the depth trajectory across three spatial keys and fades a single 
     [key(0, 0), b],
   ])
     expect(sampleSpatialFocusKeys(pair, 0.5, 4)?.depthOfField?.strength).toBeCloseTo(0.3);
+});
+
+it('keeps a continuous camera trajectory across the middle key and refuses mixed optics', () => {
+  const keys = [0, 0.5, 1].map((at) => ({
+    ...key(at, 0),
+    perspective: { enabled: true as const, camera: { ...defaultVirtualCamera(), x: at } },
+  }));
+  expect(parseQuickEditFocusKeys(keys, '3d')).toEqual(keys);
+  expect(parseQuickEditFocusKeys([keys[0], key(1, 1)], '3d')).toBeNull();
+  const read = (time: number) => sampleSpatialFocusKeys(keys, time, 4)!.perspective.camera!.x;
+  expect(read(0.5)).toBe(0.5);
+  const before = (read(0.5) - read(0.499)) / 0.001;
+  expect(before).toBeGreaterThan(0.2);
+  expect((read(0.501) - read(0.5)) / 0.001).toBeCloseTo(before, 4);
+  expect(read(0.25)).toBeLessThan(0.5);
 });

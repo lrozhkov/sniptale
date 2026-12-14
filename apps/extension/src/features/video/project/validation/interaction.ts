@@ -1,5 +1,5 @@
 import { parseQuickEditFocusKeys, motionFocusFamily } from '../motion/focus-keyframes';
-import { parseCameraSpatialMotion } from '../motion/spatial';
+import { validCameraMode, parseCameraSpatialMotion } from '../motion/spatial';
 import { isMotionFocusArea } from '../motion/focus-area';
 import { isCursorTrajectoryDescriptor } from '../cursor-trajectory/records';
 import { parseQuickEditBorder, parseQuickEditSpotlight } from '../scene/focus-appearance';
@@ -326,6 +326,7 @@ export function isMotionRegion(value: unknown): boolean {
             value['spotlightTarget'] === 'source-scene') &&
             value['sourceBinding'] !== undefined))) &&
     parseCursorCompositionSettings(value['cursorComposition']) !== null &&
+    validCameraMode(value) &&
     parseCameraPerspective(value['perspective']) !== null &&
     parseCameraDepth(value['depthOfField']) !== null &&
     parseMotionSpatialReference(value['spatialReference']) !== null &&

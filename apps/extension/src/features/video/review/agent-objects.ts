@@ -1,5 +1,6 @@
 import { audioMixModes } from '../project/types/layout';
 import {
+  cameraFields,
   perspectiveFields,
   depthFields,
   depthModes,
@@ -149,6 +150,15 @@ export function constraints(path: string[], key: string, value: unknown) {
   }
   if (path[0] === 'zoom') {
     const [group, field, ...tail] = key.split('.');
+    const [axis] = tail;
+    if (
+      group === 'perspective' &&
+      field === 'camera' &&
+      tail.length === 1 &&
+      axis &&
+      Object.hasOwn(cameraFields, axis)
+    )
+      return cameraFields[axis as keyof typeof cameraFields];
     if (field && !tail.length) {
       if (group === 'perspective' && Object.hasOwn(perspectiveFields, field))
         return perspectiveFields[field as keyof typeof perspectiveFields];

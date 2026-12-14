@@ -219,6 +219,21 @@ Use a small tilt to show a product from two angles. Keep dense text flat. Use `t
 
 The zoom holds while the tilt and focus move together from 3 to 4 seconds. Keep other 3D effects clear of this interval and both targets. Link a tilt only to another tilt. The default angles in degrees are X −12, Y 18 and Z 0. For a flat view with selective focus, set X and Y to zero. Area coordinates are fractions of the video window. Strength ranges from 0 to 1. Check both ends and the midpoint with `frames.render`. Reduce the tilt if it clips an edge. Omit `depthOfField` if blur hides important details.
 
+## Move between two targets
+
+Use one camera move to connect related details. Keep a screen title in a fixed position. Use a short hold at each end. Use `camera` without `perspective` or `depthOfField` in the same operation.
+
+```json
+{"operations":[
+  {"type":"spatial.create","ref":"left","timeDomain":"result","start":1,"end":3,
+   "camera":{"x":0.44,"targetX":0.36,"z":0.95,"fov":39}},
+  {"type":"spatial.create","connect":{"from":"$left"},"timeDomain":"result","start":4,"end":6,
+   "camera":{"x":0.56,"targetX":0.64,"z":0.95,"fov":39}}
+]}
+```
+
+The camera points at the target. The target moves to the center of the frame. Use window fractions for `x`, `y`, `targetX` and `targetY`. The top left corner is (0, 0). A smaller diagonal angle `fov` in degrees gives a closer view. The window diagonal is the unit for distance `z`, focus distance `focusDistance` and sharp width `focusRange`. Start with zero `blur`. Check the corners and the smallest text before you add blur. To adjust a saved pose, use `object.edit` with a path such as `["perspective","camera","targetX"]`.
+
 ## Style tracks
 
 - Use `background.style` for the main video. Padding reduces the area for video. Measure padding and corner radius in pixels. Use similar brightness at both ends of a gradient. For `solid`, specify one color.

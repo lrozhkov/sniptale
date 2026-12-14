@@ -8,6 +8,7 @@ import { fitCameraTransitionDurations } from '../../project/motion/transitions';
 import {
   DEFAULT_CURSOR_COMPOSITION,
   parseCursorCompositionSettings,
+  validCameraMode,
   parseCameraPerspective as parseQuickEditPerspective,
   parseCameraDepth as parseQuickEditDepth,
 } from '../../project/motion/spatial';
@@ -237,6 +238,16 @@ export function updateQuickEditZoomRegion(
       exit: patch.exit ?? timing.exit,
       ...(patch.linkEasing === undefined ? {} : { linkEasing: patch.linkEasing }),
     };
+    if (patch.perspective?.camera && !region.perspective?.camera) {
+      delete updated.spatialMotion;
+      delete updated.depthOfField;
+      updated.cursorComposition = { ...DEFAULT_CURSOR_COMPOSITION, mode: 'off' };
+      updated.followCursor = false;
+    }
+    if (!validCameraMode(updated)) {
+      rejected = true;
+      return region;
+    }
     return changesTiming ? fitZoomTimingPatch(updated, patch) : updated;
   });
   if (rejected) return [...regions];

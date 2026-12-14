@@ -857,3 +857,43 @@ it('resolves a muted audio guide once and keeps the addressed key editable', () 
   });
   expect(move).toThrow('no-beat-target');
 });
+
+it('exposes camera limits and edits the target in a single batch', () => {
+  const doc: ReviewDocument = {
+    edits: [],
+    annotations: [],
+    canvasComments: [],
+    advancedContent: createQuickEditAdvancedContent(),
+  };
+  const plan = planReviewBatch(doc, 8, [
+    {
+      type: 'spatial.create',
+      start: 1,
+      end: 3,
+      timeDomain: 'result',
+      ref: 'shot',
+      camera: {},
+    },
+    {
+      type: 'object.edit',
+      action: 'update',
+      id: '$shot',
+      changes: [{ action: 'set', path: ['perspective', 'camera', 'targetX'], value: 0.3 }],
+    },
+  ]);
+  const id = plan.after.zoom.regions[0]!.id;
+  expect(
+    inspectReviewObjects({ ...doc, advancedContent: plan.after }, 'zoom/regions/@' + id)
+  ).toMatchObject({
+    properties: expect.arrayContaining([
+      expect.objectContaining({
+        path: ['perspective', 'camera', 'targetX'],
+        current: 0.3,
+        animation: 'focus-key',
+        min: 0,
+        max: 1,
+        unit: 'fraction',
+      }),
+    ]),
+  });
+});

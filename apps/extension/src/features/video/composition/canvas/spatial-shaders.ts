@@ -58,6 +58,7 @@ float blurAmount(vec4 focus, float softness, float mode) {
   vec2 point = (local.xy / local.z - windowRect.xy) / windowRect.zw;
   vec2 delta = (point - focus.xy) * windowRect.zw / length(windowRect.zw);
   float distance = mode < 0.5 ? length(delta) : abs(dot(delta, depthAxis));
+  if (mode > 1.5) distance = abs(dot(point * windowRect.zw / length(windowRect.zw), depthAxis) + focus.x);
   return smoothstep(focus.z * 0.5, focus.z * 0.5 + max(0.005, softness), distance) * focus.w;
 }
 // LINEAR edge texels blend with transparent neighbors instead of extending CLAMP_TO_EDGE.

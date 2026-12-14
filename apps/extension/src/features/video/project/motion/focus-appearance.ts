@@ -59,7 +59,7 @@ export function editMotionFocus(
             ...DEFAULT_CAMERA_PERSPECTIVE,
             rotateX: -12,
             rotateY: 18,
-            ...region.perspective,
+            ...(region.perspective?.camera ? {} : region.perspective),
             enabled: true,
           },
           ...(region.depthOfField ? { depthOfField: region.depthOfField } : {}),

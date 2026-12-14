@@ -17,6 +17,7 @@ export function SpatialMotionFields(props: {
   onPreview?(value: CameraSpatialMotion | null): void;
 }) {
   const base = props.perspective ?? DEFAULT_CAMERA_PERSPECTIVE;
+  if (base.camera) return null;
   const value = props.value ?? {
     enabled: false,
     end: { ...base, rotateY: -base.rotateY },

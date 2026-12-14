@@ -98,7 +98,7 @@ function resolvePreviewInteraction(
     baseInteractive && props.spatialEdit?.enabled !== false && !props.spatialEdit?.region.dormant;
   return {
     positionInteractive: baseInteractive && !automatic3d,
-    spatialInteractive: spatialAdmitted && !automatic3d,
+    spatialInteractive: spatialAdmitted && !automatic3d && !props.region.perspective?.camera,
     spatialToolsInteractive: spatialAdmitted && (!automatic3d || Boolean(props.selectedKeyId)),
   };
 }
@@ -166,7 +166,7 @@ export function ReviewZoomPreview(props: ZoomPreviewProps) {
       aria-label={translate('gallery.videoReview.zoomPreview')}
       className="space-y-2"
     >
-      {prepared.value || !prepared.failed ? (
+      {!activeProps.region.perspective?.camera && (prepared.value || !prepared.failed) ? (
         <ZoomPreviewNavigation
           region={activeProps.region}
           selectedKeyId={activeProps.selectedKeyId}
@@ -726,7 +726,7 @@ function resetPreviewTool(
   if (tool === 'position') {
     const { transform } = createQuickEditZoomRegion({ id: edit.region.id, at: edit.region.start });
     edit.onCommit(edit.revision, transform);
-  } else if (tool === 'tilt' && perspective)
+  } else if (tool === 'tilt' && perspective && !perspective.camera)
     edit.onCommit(edit.revision, {
       perspective: {
         ...perspective,
@@ -735,7 +735,7 @@ function resetPreviewTool(
         strength: DEFAULT_QUICK_EDIT_PERSPECTIVE.strength,
       },
     });
-  else if (tool === 'rotation' && perspective)
+  else if (tool === 'rotation' && perspective && !perspective.camera)
     edit.onCommit(edit.revision, { perspective: { ...perspective, rotateZ: 0 } });
   else if (tool === 'focus' && edit.region.depthOfField)
     edit.onCommit(edit.revision, { depthOfField: { ...DEFAULT_QUICK_EDIT_DEPTH } });

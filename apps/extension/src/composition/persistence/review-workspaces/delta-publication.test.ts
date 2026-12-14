@@ -4166,7 +4166,7 @@ it('compacts schema 49 on the first overflow without losing retained history', a
   expect(reopened?.workspace.history.at(-1)?.id).toBe('extra-0');
 });
 
-it.each([49, 50, 51, 52, 53, 54, 55, 56])(
+it.each([49, 50, 51, 52, 53, 54, 55, 56, 57])(
   'admits schema %i without rewriting evidence and reopens after undo and redo',
   async (version) => {
     const advanced = createQuickEditAdvancedState();
@@ -4187,7 +4187,7 @@ it.each([49, 50, 51, 52, 53, 54, 55, 56])(
     head['currentDocumentDigest'] = '0'.repeat(64);
     await expect(readVideoWorkspace(id)).rejects.toMatchObject({ code: 'invalid' });
     head['currentDocumentDigest'] = digest;
-    head['baselineSchemaVersion'] = 57;
+    head['baselineSchemaVersion'] = 58;
     await expect(readVideoWorkspace(id)).rejects.toMatchObject({ code: 'invalid' });
     head['baselineSchemaVersion'] = version;
     const evidence = structuredClone(rows);
@@ -4220,3 +4220,49 @@ it.each([49, 50, 51, 52, 53, 54, 55, 56])(
     }
   }
 );
+
+it('reopens a schema 57 arrow over an older baseline without changing its digest', async () => {
+  const before = reviewAdvancedContentBaseline(createQuickEditAdvancedState());
+  const after = {
+    ...before,
+    annotationEffects: {
+      enabled: true,
+      instances: [],
+      shapeClips: [
+        {
+          id: 'pointer',
+          kind: 'arrow' as const,
+          strokeWidth: 4,
+          start: 1,
+          end: 3,
+          order: 0,
+          enabled: true,
+          fullFrame: false,
+          x: 0.25,
+          y: 0.375,
+          width: 0.5,
+          height: 0.25,
+          rotation: 0,
+          radius: 0,
+          opacity: 1,
+          fill: '#17191fff',
+        },
+      ],
+    },
+  };
+  seedFormat6Workspace({
+    history: [{ target: 'advancedContent', id: 'legacy', at: 1, before, after }],
+  });
+  const head = usePreviousRows(57);
+  const baseline = rows.get('video_workspace_history')!.get(JSON.stringify([id, 0]));
+  Object.assign(
+    baseline!,
+    JSON.parse(
+      JSON.stringify(baseline, (key, value: unknown) => (key === 'schemaVersion' ? 49 : value))
+    )
+  );
+  head['baselineSchemaVersion'] = 49;
+  const evidence = structuredClone(rows);
+  expect((await readVideoWorkspace(id))?.workspace.cursor).toBe(1);
+  expect(rows).toEqual(evidence);
+});

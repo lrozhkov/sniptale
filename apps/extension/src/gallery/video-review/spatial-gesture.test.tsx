@@ -244,6 +244,7 @@ it.each(['x', 'y'] as const)(
   'constrains tilt to %s and preserves strength and roll',
   async (axis) => {
     props.axis = axis;
+    if (props.region.perspective?.camera) throw new Error('expected tilt');
     props.region.perspective = { ...props.region.perspective!, rotateZ: 17, strength: 0.73 };
     await render();
     pointer('pointerdown', 110, 70);
@@ -303,6 +304,7 @@ it.each([
     props.enabled = false;
     await render();
   } else if (reason === 'effect-disabled') {
+    if (props.region.perspective?.camera) throw new Error('expected tilt');
     props.region = {
       ...props.region,
       perspective: { ...props.region.perspective!, enabled: false },

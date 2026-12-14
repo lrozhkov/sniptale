@@ -727,3 +727,50 @@ it.each([2, 5])(
     );
   }
 );
+
+it('links virtual camera targets and rejects conflicting optics', () => {
+  const left = {
+    type: 'spatial.create' as const,
+    timeDomain: 'source' as const,
+    start: 4,
+    end: 8,
+    ref: 'left',
+    camera: { x: 0.25, blur: 0.4 },
+  };
+  const right = {
+    ...left,
+    start: 9,
+    end: 11,
+    ref: 'right',
+    connect: { from: '$left' },
+    camera: { targetX: 0.75 },
+  };
+  const [a, b] = planReviewBatch(document, 12, [left, right]).after.zoom.regions;
+  expect(a).toMatchObject({ linkTo: b!.id, perspective: { camera: { x: 0.25, z: 1, blur: 0.4 } } });
+  expect(b).toMatchObject({ perspective: { camera: { targetX: 0.75 } } });
+  expect(() => planReviewBatch(document, 12, [{ ...left, perspective: { rotateX: 1 } }])).toThrow(
+    'invalid-spatial'
+  );
+  expect(() => planReviewBatch(document, 12, [{ ...left, camera: { z: 0 } }])).toThrow(
+    'invalid-spatial'
+  );
+});
+
+it('rejects zero-strength orbit on a virtual camera before committing a track patch', () => {
+  const shot = planReviewBatch(document, 12, [
+    { type: 'spatial.create', timeDomain: 'result', start: 1, end: 3, camera: {} },
+  ]);
+  const doc = { ...document, advancedContent: shot.after };
+  const patch = {
+    type: 'track.patch' as const,
+    changes: [
+      {
+        action: 'set' as const,
+        path: ['zoom', 'regions', 0, 'cursorComposition'],
+        value: { mode: 'orbit', amount: 0, smoothness: 0.6 },
+      },
+    ],
+  };
+  expect(() => planReviewBatch(doc, 12, [patch])).toThrow('invalid-track');
+  expect(doc.advancedContent.zoom.regions[0]?.cursorComposition?.mode).toBe('off');
+});
