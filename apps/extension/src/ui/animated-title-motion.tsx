@@ -1,5 +1,8 @@
 import { useState, type ComponentType } from 'react';
 import {
+  textLoopFields,
+  textTransitionFields,
+  textMotionActive,
   REVIEW_TEXT_DIRECTIONS,
   REVIEW_TEXT_LOOPS,
   REVIEW_TEXT_TRANSITIONS,
@@ -126,10 +129,6 @@ function ReviewTextTransitionFields({
   const current = clip[phase];
   const update = (patch: Partial<typeof current>) =>
     change((item) => ({ ...item, [phase]: { ...item[phase], ...patch } }));
-  const hasDistance = ['slide', 'bounce', 'tracking', 'blur', 'cascade', 'rise'].includes(
-    current.preset
-  );
-  const hasStagger = ['words', 'letters', 'cascade'].includes(current.preset);
   return (
     <>
       {Preview ? (
@@ -163,22 +162,22 @@ function ReviewTextTransitionFields({
           onChange={(preset) => update({ preset })}
         />
       )}
-      {current.preset !== 'none' && (
+      {textMotionActive(textTransitionFields.duration, current.preset) && (
         <div className={dependentClassName}>
           <NumericRow
             appearance="plain"
             label={translate('gallery.videoReview.annotationTextPhaseTime')}
             disabled={disabled}
             value={current.duration}
-            min={0}
-            max={30}
-            step={0.05}
+            min={textTransitionFields.duration.min}
+            max={textTransitionFields.duration.max}
+            step={textTransitionFields.duration.step}
             precision={2}
             unit="s"
             onPreviewValue={() => undefined}
             onCommitValue={(duration) => update({ duration })}
           />
-          {current.preset === 'slide' && (
+          {textMotionActive(textTransitionFields.direction, current.preset) && (
             <SelectField
               className={selectClassName}
               label={translate('gallery.videoReview.annotationTextDirection')}
@@ -191,29 +190,29 @@ function ReviewTextTransitionFields({
               onChange={(direction) => update({ direction })}
             />
           )}
-          {hasDistance && (
+          {textMotionActive(textTransitionFields.distance, current.preset) && (
             <NumericRow
               appearance="plain"
               label={translate('gallery.videoReview.annotationTextDistance')}
               disabled={disabled}
               value={current.distance * 100}
-              min={0}
-              max={100}
-              step={1}
+              min={textTransitionFields.distance.min * 100}
+              max={textTransitionFields.distance.max * 100}
+              step={textTransitionFields.distance.step * 100}
               unit="%"
               onPreviewValue={() => undefined}
               onCommitValue={(value) => update({ distance: value / 100 })}
             />
           )}
-          {hasStagger && (
+          {textMotionActive(textTransitionFields.stagger, current.preset) && (
             <NumericRow
               appearance="plain"
               label={translate('gallery.videoReview.annotationTextStagger')}
               disabled={disabled}
               value={current.stagger * 100}
-              min={0}
-              max={100}
-              step={1}
+              min={textTransitionFields.stagger.min * 100}
+              max={textTransitionFields.stagger.max * 100}
+              step={textTransitionFields.stagger.step * 100}
               unit="%"
               onPreviewValue={() => undefined}
               onCommitValue={(value) => update({ stagger: value / 100 })}
@@ -267,16 +266,16 @@ function ReviewTextLoopFields({
           onChange={(preset) => update({ preset })}
         />
       )}
-      {clip.loop.preset !== 'none' && (
+      {textMotionActive(textLoopFields.period, clip.loop.preset) && (
         <div className={dependentClassName}>
           <NumericRow
             appearance="plain"
             label={translate('gallery.videoReview.annotationTextPeriod')}
             disabled={disabled}
             value={clip.loop.period}
-            min={0.1}
-            max={30}
-            step={0.05}
+            min={textLoopFields.period.min}
+            max={textLoopFields.period.max}
+            step={textLoopFields.period.step}
             precision={2}
             unit="s"
             onPreviewValue={() => undefined}
@@ -287,9 +286,9 @@ function ReviewTextLoopFields({
             label={translate('gallery.videoReview.annotationTextAmount')}
             disabled={disabled}
             value={clip.loop.amount * 100}
-            min={0}
-            max={100}
-            step={1}
+            min={textLoopFields.amount.min * 100}
+            max={textLoopFields.amount.max * 100}
+            step={textLoopFields.amount.step * 100}
             unit="%"
             onPreviewValue={() => undefined}
             onCommitValue={(value) => update({ amount: value / 100 })}

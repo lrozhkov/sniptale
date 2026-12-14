@@ -18,6 +18,8 @@ import { EFFECT_BUNDLE_LIMITS } from '../../project/effect-bundle/limits';
 import {
   REVIEW_ANNOTATION_PHASE_TEMPO_MAX,
   REVIEW_ANNOTATION_PHASE_TEMPO_MIN,
+  textLoopFields,
+  textTransitionFields,
   REVIEW_TEXT_DIRECTIONS,
   REVIEW_TEXT_LOOPS,
   REVIEW_TEXT_TRANSITIONS,
@@ -45,9 +47,6 @@ export const annotationLimits = {
   extent: [0.000001, 16],
   rotation: [-Math.PI * 2, Math.PI * 2],
   fontSize: [0.005, 0.5],
-  duration: [0, 30],
-  period: [0.1, 30],
-  fraction: [0, 1],
 } as const;
 const MAX_INSTANCES = 512;
 const MAX_RETAINED_BYTES = 512 * 1024 * 1024;
@@ -190,9 +189,17 @@ export function parseTextTransition(raw: unknown): ReviewTextTransition | null {
   if (
     !preset ||
     !direction ||
-    !finite(raw['duration'], ...annotationLimits.duration) ||
-    !finite(raw['distance'], ...annotationLimits.fraction) ||
-    !finite(raw['stagger'], ...annotationLimits.fraction)
+    !finite(
+      raw['duration'],
+      textTransitionFields.duration.min,
+      textTransitionFields.duration.max
+    ) ||
+    !finite(
+      raw['distance'],
+      textTransitionFields.distance.min,
+      textTransitionFields.distance.max
+    ) ||
+    !finite(raw['stagger'], textTransitionFields.stagger.min, textTransitionFields.stagger.max)
   )
     return null;
   return {
@@ -210,8 +217,8 @@ export function parseTextLoop(raw: unknown): ReviewTextLoop | null {
   const preset = REVIEW_TEXT_LOOPS.find((item) => item === raw['preset']);
   if (
     !preset ||
-    !finite(raw['period'], ...annotationLimits.period) ||
-    !finite(raw['amount'], ...annotationLimits.fraction)
+    !finite(raw['period'], textLoopFields.period.min, textLoopFields.period.max) ||
+    !finite(raw['amount'], textLoopFields.amount.min, textLoopFields.amount.max)
   )
     return null;
   return { preset, period: raw['period'], amount: raw['amount'] };

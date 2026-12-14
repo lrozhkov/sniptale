@@ -196,6 +196,12 @@ See the editing guide for `background.style`, `watermark.style`, title placement
 {"type":"timeline.edit","version":"VERSION","dryRun":true,"edit":{"kind":"object","id":"TITLE_ADDRESS","action":"duplicate","changes":[{"path":["text"],"action":"set","value":"Details"},{"path":["entrance","duration"],"action":"set","value":0.3}]}}
 ```
 
+For title motion, check `active` and `activeFor` in the property list. An inactive field retains its value. For example, set the slide preset and direction together. Use the title address from the creation result.
+
+```json
+{"type":"object.edit","id":"TITLE_ADDRESS","action":"update","changes":[{"action":"merge","path":["entrance"],"value":{"preset":"slide","direction":"up","distance":0.12}}]}
+```
+
 Creation arguments can differ from stored properties. Copy the path from the property list. For example, `highlight.create` accepts `area`. The stored path for a border is `["border","area"]`. For a spotlight, use `["spotlight","area"]`. A freeze accepts `at` on creation. Update `duration` to change the hold length. To sample a different frame, create a new freeze at the required source time.
 
 Use the new address from the write response for subsequent changes. A singleton such as the background supports updates only.

@@ -311,3 +311,126 @@ it('reports spatial angles and depth settings with their editable ranges', () =>
     ]),
   });
 });
+
+it('describes the active title controls and retains inactive settings across a preset change', () => {
+  const doc: ReviewDocument = {
+    edits: [],
+    annotations: [],
+    canvasComments: [],
+    advancedContent: createQuickEditAdvancedContent(),
+  };
+  const { after } = planReviewBatch(doc, 10, [
+    { type: 'title.create', text: 'Start', timeDomain: 'result', start: 0, end: 3 },
+  ]);
+  doc.advancedContent = after;
+  const id = 'annotationEffects/textClips/@' + after.annotationEffects!.textClips![0]!.id;
+  const issues: NonNullable<Parameters<typeof planReviewBatch>[3]> = [];
+  const path = ['annotationEffects', 'textClips', 0, 'entrance', 'distance'];
+  const rejected = planReviewBatch(
+    doc,
+    10,
+    [{ type: 'track.patch', changes: [{ action: 'set', path, value: 1.1 }] }],
+    issues
+  );
+  expect(issues).toMatchObject([{ path, code: 'invalid-track', expected: '0..1' }]);
+  expect(rejected.after).toEqual(after);
+  function change(preset: string) {
+    doc.advancedContent = planReviewBatch(doc, 10, [
+      {
+        type: 'object.edit',
+        id,
+        action: 'update',
+        changes: [
+          {
+            action: 'merge',
+            path: ['entrance'],
+            value: { preset, ...(preset === 'fade' ? { direction: 'left', distance: 0.3 } : {}) },
+          },
+          { action: 'set', path: ['loop', 'preset'], value: 'none' },
+          { action: 'set', path: ['exit', 'preset'], value: 'cascade' },
+        ],
+      },
+    ]).after;
+    const result = inspectReviewObjects(doc, id);
+    if (Array.isArray(result)) throw new Error('Expected title');
+    return result.properties;
+  }
+  expect(change('fade')).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        path: ['entrance', 'direction'],
+        initial: 'up',
+        current: 'left',
+        activeFor: ['slide'],
+        reason: 'inactive-preset',
+      }),
+      expect.objectContaining({
+        path: ['entrance', 'duration'],
+        initial: 0.35,
+        unit: 'seconds',
+        step: 0.05,
+        min: 0,
+        max: 30,
+        active: true,
+      }),
+      expect.objectContaining({
+        path: ['loop', 'amount'],
+        initial: 0.35,
+        step: 0.01,
+        unit: 'fraction',
+        active: false,
+      }),
+      expect.objectContaining({ path: ['exit', 'stagger'], active: true, initial: 0.6 }),
+    ])
+  );
+  expect(change('slide')).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ path: ['entrance', 'direction'], current: 'left', active: true }),
+      expect.objectContaining({ path: ['entrance', 'distance'], current: 0.3, active: true }),
+      expect.objectContaining({ path: ['entrance', 'stagger'], active: false }),
+    ])
+  );
+});
+
+it('separates title phases from background keyframes in the same opening card catalog', () => {
+  const doc: ReviewDocument = {
+    edits: [],
+    annotations: [],
+    canvasComments: [],
+    advancedContent: createQuickEditAdvancedContent(),
+  };
+  doc.advancedContent = planReviewBatch(doc, 10, [
+    { type: 'title.create', text: 'Start', timeDomain: 'result', start: 0, end: 3 },
+    {
+      type: 'background.style',
+      mode: 'gradient',
+      color: '#000000',
+      endColor: '#ffffff',
+      keys: [{ at: 1, property: 'angle', value: 30 }],
+    },
+  ]).after;
+  const catalog = inspectReviewObjects(doc);
+  if (!Array.isArray(catalog)) throw new Error('Missing catalog');
+  const title = catalog.find((item) => item.path[1] === 'textClips' && item.path.length === 3)!;
+  const key = catalog.find((item) => item.path[3] === 'angle')!;
+  expect(inspectReviewObjects(doc, title.id)).toMatchObject({
+    properties: expect.arrayContaining([
+      expect.objectContaining({ path: ['exit', 'preset'], animation: 'phase', active: true }),
+    ]),
+  });
+  expect(inspectReviewObjects(doc, 'background', 1, 10)).toMatchObject({
+    properties: expect.arrayContaining([
+      expect.objectContaining({
+        path: ['motion', 'keys', 'angle'],
+        animation: 'keys',
+        computed: 30,
+        unit: 'degrees',
+      }),
+    ]),
+  });
+  expect(inspectReviewObjects(doc, key.id)).toMatchObject({
+    properties: expect.arrayContaining([
+      expect.objectContaining({ path: ['at'], current: 1, unit: 'seconds' }),
+    ]),
+  });
+});

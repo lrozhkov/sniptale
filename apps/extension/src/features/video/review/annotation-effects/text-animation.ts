@@ -1,5 +1,6 @@
 import type { ReviewTimeSegment } from '../time-segment';
 import { resolveReviewAnnotationTextTime } from './timing';
+import { textTransitionFields, textLoopFields } from './types';
 import type { ReviewAnnotationTextClip, ReviewTextLoop, ReviewTextTransition } from './types';
 
 const ease = (progress: number) => 1 - (1 - progress) ** 3;
@@ -14,11 +15,11 @@ export function createReviewAnnotationTextClip(
   order: number
 ): ReviewAnnotationTextClip {
   const transition: ReviewTextTransition = {
-    preset: 'none',
-    duration: 0.35,
-    direction: 'up',
-    distance: 0.15,
-    stagger: 0.6,
+    preset: textTransitionFields.preset.initial,
+    duration: textTransitionFields.duration.initial,
+    direction: textTransitionFields.direction.initial,
+    distance: textTransitionFields.distance.initial,
+    stagger: textTransitionFields.stagger.initial,
   };
   return {
     id,
@@ -31,7 +32,11 @@ export function createReviewAnnotationTextClip(
     color: '#ffffff',
     fontSize: 0.075,
     entrance: { ...transition },
-    loop: { preset: 'none', period: 1.6, amount: 0.35 },
+    loop: {
+      preset: textLoopFields.preset.initial,
+      period: textLoopFields.period.initial,
+      amount: textLoopFields.amount.initial,
+    },
     exit: { ...transition },
   };
 }

@@ -69,6 +69,35 @@ export const REVIEW_TEXT_LOOPS = [
 
 export const REVIEW_TEXT_DIRECTIONS = ['left', 'right', 'up', 'down'] as const;
 
+const fraction = { min: 0, max: 1, step: 0.01, unit: 'fraction' } as const;
+const seconds = { min: 0, max: 30, step: 0.05, unit: 'seconds' } as const;
+
+/** A stored field can be inactive for the current preset and become active again later. */
+export const textTransitionFields = {
+  preset: { initial: 'none', values: REVIEW_TEXT_TRANSITIONS },
+  duration: { ...seconds, initial: 0.35 },
+  direction: { initial: 'up', values: REVIEW_TEXT_DIRECTIONS, activeFor: ['slide'] },
+  distance: {
+    ...fraction,
+    initial: 0.15,
+    activeFor: ['slide', 'bounce', 'tracking', 'blur', 'cascade', 'rise'],
+  },
+  stagger: { ...fraction, initial: 0.6, activeFor: ['words', 'letters', 'cascade'] },
+} as const;
+
+export const textLoopFields = {
+  preset: { initial: 'none', values: REVIEW_TEXT_LOOPS },
+  period: { ...seconds, min: 0.1, initial: 1.6 },
+  amount: { ...fraction, initial: 0.35 },
+} as const;
+
+export function textMotionActive(
+  field: { readonly initial: string | number; readonly activeFor?: readonly string[] },
+  preset: string
+) {
+  return field.activeFor ? field.activeFor.includes(preset) : preset !== 'none';
+}
+
 type ReviewTextTransitionPreset = (typeof REVIEW_TEXT_TRANSITIONS)[number];
 type ReviewTextLoopPreset = (typeof REVIEW_TEXT_LOOPS)[number];
 type ReviewTextDirection = (typeof REVIEW_TEXT_DIRECTIONS)[number];

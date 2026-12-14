@@ -863,7 +863,9 @@ export const editingTools = [
               id: z.string().min(1).max(8192).optional(),
             })
             .describe(
-              'List stable object addresses. Pass one address for values, supported actions and property constraints.'
+              'List stable object addresses. Pass one address for values, supported ' +
+                'actions and property constraints. Title motion fields include initial values and active status ' +
+                'for the current preset.'
             ),
           z.strictObject({ kind: z.literal('animation'), packId: id, documentId: id }),
         ])

@@ -43,9 +43,9 @@ import {
 import { annotationLimits } from './annotation-effects/validation';
 import {
   prepareReviewAnnotationAppend,
-  REVIEW_TEXT_LOOPS,
-  REVIEW_TEXT_TRANSITIONS,
-  REVIEW_TEXT_DIRECTIONS,
+  textLoopFields,
+  textTransitionFields,
+  textMotionActive,
 } from './annotation-effects/types';
 import { equalAdvancedContentValue } from './document';
 import { REVIEW_SPEED_RATES } from './speed';
@@ -105,6 +105,15 @@ function isBackgroundKey(path: string[]) {
   return path.at(-5) === 'background' && path.at(-4) === 'motion' && path.at(-3) === 'keys';
 }
 
+function titleMotionField(key: string) {
+  const [phase, field, ...rest] = key.split('.');
+  if (!field || rest.length) return;
+  if (phase === 'loop' && Object.hasOwn(textLoopFields, field))
+    return textLoopFields[field as keyof typeof textLoopFields];
+  if ((phase === 'entrance' || phase === 'exit') && Object.hasOwn(textTransitionFields, field))
+    return textTransitionFields[field as keyof typeof textTransitionFields];
+}
+
 export function constraints(path: string[], key: string, value: unknown) {
   const range = ([min, max]: readonly [number, number], unit?: string) => ({
     min,
@@ -123,13 +132,10 @@ export function constraints(path: string[], key: string, value: unknown) {
       return range(annotationLimits.extent, 'fraction');
     if (key === 'transform.rotation') return range(annotationLimits.rotation, 'radians');
     if (key === 'fontSize') return range(annotationLimits.fontSize, 'fraction-of-height');
-    if (key === 'loop.period') return range(annotationLimits.period, 'seconds');
-    if (key === 'loop.preset') return { values: REVIEW_TEXT_LOOPS };
-    if (key === 'loop.amount') return range(annotationLimits.fraction);
-    if (/^(entrance|exit)\.preset$/.test(key)) return { values: REVIEW_TEXT_TRANSITIONS };
-    if (/^(entrance|exit)\.direction$/.test(key)) return { values: REVIEW_TEXT_DIRECTIONS };
-    if (/^(entrance|exit)\.duration$/.test(key)) return range(annotationLimits.duration, 'seconds');
-    if (/^(entrance|exit)\.(distance|stagger)$/.test(key)) return range(annotationLimits.fraction);
+    if (path[1] === 'textClips') {
+      const field = titleMotionField(key);
+      if (field) return field;
+    }
   }
   if (path[0] === 'zoom') {
     const [group, field, ...tail] = key.split('.');
@@ -283,6 +289,24 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
       }
       const locked = fields.some((field) => protectedFields.has(field));
       const animated = keyContains(fields);
+      const motion =
+        path[1] === 'textClips' && path.length === 3
+          ? titleMotionField(fields.join('.'))
+          : undefined;
+      if (motion && typeof data['preset'] === 'string') {
+        const active = name === 'preset' || textMotionActive(motion, data['preset']);
+        result.push({
+          path: fields,
+          current,
+          type: typeof current,
+          ...motion,
+          animation: 'phase',
+          write: 'validate-with-dry-run',
+          active,
+          ...(active ? {} : { reason: 'inactive-preset' }),
+        });
+        continue;
+      }
       if (shape && path.length === 3 && !parents.length && isRectangleProperty(name)) {
         const pinned =
           shape.fullFrame && !isLiveField(name) && name !== 'fill' && name !== 'opacity';
