@@ -198,6 +198,7 @@ export function ReviewSceneProperties(props: {
               icon: Palette,
               content: (
                 <ReviewSourceStyleInspector
+                  time={props.focus?.time}
                   background={props.background}
                   windowHeader={props.windowHeader}
                   headerIdentity={props.headerIdentity}

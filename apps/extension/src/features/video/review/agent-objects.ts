@@ -1,3 +1,4 @@
+import { backgroundValues, backgroundChannels } from '../project/scene/background-keys';
 import { isPlainRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import type { EditingRequest } from '@sniptale/runtime-contracts/video/editing';
 import { rectangleFields, rectangleTransitions } from '@sniptale/runtime-contracts/video/rectangle';
@@ -31,7 +32,12 @@ import {
 } from './annotation-effects/types';
 import { equalAdvancedContentValue } from './document';
 import { REVIEW_SPEED_RATES } from './speed';
-import { patchTrackContent, patchTrackValue, trackMemberKey } from './track-editing';
+import {
+  patchTrackContent,
+  patchTrackValue,
+  trackMemberKey,
+  readTrackValue,
+} from './track-editing';
 import type { ReviewDocument } from './types';
 import { parseReviewOperation } from './validation';
 
@@ -78,6 +84,10 @@ function objects(document: ReviewDocument) {
   return result;
 }
 
+function isBackgroundKey(path: string[]) {
+  return path.at(-5) === 'background' && path.at(-4) === 'motion' && path.at(-3) === 'keys';
+}
+
 export function constraints(path: string[], key: string, value: unknown) {
   const range = ([min, max]: readonly [number, number], unit?: string) => ({
     min,
@@ -120,6 +130,14 @@ export function constraints(path: string[], key: string, value: unknown) {
   if (path[0] === 'background' && key === 'layout.blur')
     return { min: 0, max: MAX_BACKGROUND_BLUR, unit: 'px' };
   if (path[0] === 'edits' && key === 'rate') return { values: REVIEW_SPEED_RATES };
+  if (isBackgroundKey(path)) {
+    if (key === 'at') return { min: 0, max: 86400, unit: 'seconds' };
+    if (key === 'transition') return { values: rectangleTransitions };
+    if (key === 'value')
+      return path.at(-2) === 'angle'
+        ? { unit: 'degrees', min: 0, max: 360 }
+        : { format: '#RRGGBBAA' };
+  }
   if (key === 'at' && path.includes('keys')) return { min: 0, max: 1, unit: 'phase' };
   if (['start', 'end', 'duration', 'timelineStart'].includes(key)) return { unit: 'seconds' };
   return typeof value === 'number' ? { range: 'validate-with-dry-run' } : {};
@@ -194,9 +212,41 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
     });
   }
   const result: object[] = [];
+  const background =
+    path[0] === 'background' && path.length === 1
+      ? document.advancedContent.background
+      : path[0] === 'sourceStyles' && path.length === 2
+        ? document.advancedContent.sourceStyles?.find((style) => '@' + style.id === path[1])
+            ?.background
+        : undefined;
+  if (background?.enabled) {
+    const base = backgroundValues(background);
+    const frame = at === undefined ? undefined : backgroundValues(background, at);
+    for (const channel of backgroundChannels(background)) {
+      result.push({
+        path: [...(path[0] === 'background' ? [] : ['background']), 'motion', 'keys', channel],
+        current: structuredClone(background.motion?.keys?.[channel] ?? []),
+        base: base[channel],
+        type: 'array',
+        animation: 'keys',
+        interpolation: rectangleTransitions,
+        write: path[0] === 'background' ? 'background.style' : 'validate-with-dry-run',
+        clock: 'result',
+        ...(channel === 'angle' ? { unit: 'degrees', min: 0, max: 360 } : { format: '#RRGGBBAA' }),
+        ...(frame ? { computed: frame[channel] } : {}),
+      });
+    }
+  }
   function walk(data: Record<string, unknown>, parents: string[]) {
     for (const [name, current] of Object.entries(data)) {
       const fields = [...parents, name];
+      if (
+        background?.enabled &&
+        parents.at(-1) === 'keys' &&
+        parents.at(-2) === 'motion' &&
+        backgroundChannels(background).some((channel) => channel === name)
+      )
+        continue;
       if (isPlainRecord(current)) {
         walk(current, fields);
         continue;
@@ -350,6 +400,28 @@ export function planObjectEdit(
     );
     const after = patchTrackContent(content, [
       { action: 'set', path: path.slice(0, 3), value: clip },
+    ]);
+    return {
+      id,
+      operation: { ...metadata, target: 'advancedContent' as const, before: content, after },
+    };
+  }
+  if (isBackgroundKey(path)) {
+    const curve = readTrackValue(content, parent);
+    const channels = readTrackValue(content, parent.slice(0, -1));
+    if (!Array.isArray(curve) || !isPlainRecord(channels)) throw new Error('missing-item');
+    const changed: Record<string, unknown>[] = curve
+      .filter(isPlainRecord)
+      .filter((key) => duplicate || key['id'] !== value['id']);
+    if (!remove) changed.push(next);
+    changed.sort((a, b) => Number(a['at']) - Number(b['at']));
+    const after = patchTrackContent(content, [
+      changed.length
+        ? { action: 'set', path: parent, value: changed }
+        : {
+            action: 'remove',
+            path: Object.keys(channels).length === 1 ? parent.slice(0, -1) : parent,
+          },
     ]);
     return {
       id,

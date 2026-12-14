@@ -163,7 +163,7 @@ function ZoomPreviewBackground({
     <div
       className="pointer-events-none absolute inset-0"
       style={{
-        background: previewBackgroundPaint(background),
+        background: previewBackgroundPaint(background, currentTime),
         transformOrigin: '0 0',
         transform:
           view === 'result' ? `translate(${offsetX}%, ${offsetY}%) scale(${scale})` : undefined,

@@ -165,6 +165,8 @@ This inventory is projected from the live source tree. It is navigation data, no
 - `apps/extension/src/ui/animated-title-motion.tsx`
 - `apps/extension/src/ui/annotation-template-query`
 - `apps/extension/src/ui/audio`
+- `apps/extension/src/ui/background-keys.test.tsx`
+- `apps/extension/src/ui/background-keys.tsx`
 - `apps/extension/src/ui/background-thumbnails`
 - `apps/extension/src/ui/callout-background-settings`
 - `apps/extension/src/ui/camera-composition-controls.test.tsx`

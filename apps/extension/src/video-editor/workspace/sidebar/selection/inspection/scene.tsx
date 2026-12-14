@@ -63,6 +63,7 @@ function createSceneGroups(
       label: translate('videoEditor.sidebar.inspectorGroupBackground'),
       content: (
         <SceneBackgroundFields
+          currentTime={props.currentTime}
           imageAssets={imageAssets}
           onPreviewSceneBackground={props.onPreviewSceneBackground}
           onRememberRecentColor={props.onRememberRecentColor}

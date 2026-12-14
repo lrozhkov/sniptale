@@ -3261,7 +3261,13 @@
       "backgroundMotionWaves": "Волны",
       "backgroundMotionSpeed": "Скорость",
       "backgroundMotionIntensity": "Интенсивность",
-      "backgroundMotionSolidHint": "Выберите градиент или изображение для анимации фона."
+      "paintKeys": "Ключи заливки",
+      "paintChannel": "Свойство",
+      "firstColor": "Первый цвет",
+      "lastColor": "Последний цвет",
+      "paintAngle": "Угол",
+      "paintPlayhead": "К позиции воспроизведения",
+      "backgroundMotionSolidHint": "Для пресетов движения выберите градиент или изображение."
     },
     "canvas": {
       "emptyEyebrow": "Image Editor",

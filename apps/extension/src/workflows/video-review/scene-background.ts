@@ -1,3 +1,4 @@
+import { sampleBackgroundPaint } from '../../features/video/project/scene/background-keys';
 import type {
   RenderCanvasLease,
   RenderResources,
@@ -28,12 +29,18 @@ const rasters = new WeakMap<
   }
 >();
 
+function sampled(args: BackgroundPaint): BackgroundPaint {
+  if (!args.background.motion?.keys) return args;
+  return { ...args, background: sampleBackgroundPaint(args.background, args.currentTime ?? 0) };
+}
+
 /** Static paint only: edge-safe filtering is cached per render target, before camera transforms. */
 export function drawReviewBackgroundPaint(
   context: CanvasRenderingContext2D,
   args: BackgroundPaint,
   cacheOwner = context
 ) {
+  args = sampled(args);
   const { background, image, width, height } = args;
   if (paintMotion(context, args, cacheOwner)) return;
   releaseSceneBackgroundMotionRaster(cacheOwner);
@@ -86,6 +93,7 @@ export function createReviewBackgroundPainter(resources: RenderResources) {
     },
     draw(context: CanvasRenderingContext2D, args: BackgroundPaint) {
       if (disposed) throw new Error('Background painter is disposed.');
+      args = sampled(args);
       if (paintMotion(context, args, motionOwner, resources)) {
         clear();
         return;

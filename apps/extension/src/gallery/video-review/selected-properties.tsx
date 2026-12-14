@@ -439,6 +439,7 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
           </>
         ) : selectedSourceStyle ? (
           <SelectedSourceStyle
+            time={props.focusTime}
             key={selectedSourceStyle.style.id}
             style={selectedSourceStyle.style}
             advanced={advanced}
@@ -608,6 +609,7 @@ function SelectedOriginalAudio(
 }
 
 function SelectedSourceStyle(props: {
+  time?: number | undefined;
   style: NonNullable<ReviewSourceStyleEditor['selected']>;
   advanced: QuickEditAdvancedState;
   sourceStyles: ReviewSourceStyleEditor;
@@ -632,6 +634,7 @@ function SelectedSourceStyle(props: {
     <div className="space-y-3" data-ui="gallery.videoReview.selectedSourceStyle">
       <ReviewInterval start={style.start} end={style.end} />
       <ReviewSourceStyleInspector
+        time={props.time}
         background={background}
         windowHeader={windowHeader}
         headerIdentity={headerIdentity}

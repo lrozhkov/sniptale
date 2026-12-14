@@ -239,3 +239,29 @@ it('checks shape timing after a proposed cut and reports both clock and curve er
   expect(await agent.inspect()).toEqual(before);
   agent.close();
 });
+
+it('returns the sampled paint through the strict MCP point schema', async () => {
+  const agent = open();
+  agent.session.setAutosaveEnabled(false);
+  const { version } = await agent.inspect();
+  await agent.execute({
+    type: 'edit.batch',
+    version,
+    requestId: crypto.randomUUID(),
+    operations: [
+      {
+        type: 'background.style',
+        mode: 'solid',
+        color: '#101010',
+        keys: [
+          { at: 0, property: 'solidColor', value: '#000000' },
+          { at: 2, property: 'solidColor', value: '#ffffff' },
+        ],
+      },
+    ],
+  });
+  const result = await agent.execute({ type: 'project.inspect', at: 1 });
+  expect(
+    editingTools.find((tool) => tool.name === 'project.inspect')!.output.parse(result)
+  ).toMatchObject({ scene: { background: { solidColor: '#808080ff' } } });
+});

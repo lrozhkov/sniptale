@@ -399,3 +399,35 @@ it('restores the background camera context after paint failure and leaves disabl
   expect(scale).not.toHaveBeenCalled();
   expect(context.fillRect).not.toHaveBeenCalled();
 });
+
+it('samples keyed Native solid paint after camera recursion and on reverse seeks', () => {
+  const context = createContext();
+  const fills: string[] = [];
+  Object.defineProperty(context, 'fillStyle', { set: (color: string) => fills.push(color) });
+  context.scale = vi.fn();
+  context.translate = vi.fn();
+  for (const currentTime of [2, 3, 1])
+    drawSceneBackground({
+      context,
+      width: 100,
+      height: 100,
+      currentTime,
+      camera: { viewportX: 1, viewportY: 1, scale: 1.2 },
+      sceneBackground: {
+        kind: 'solid',
+        color: '#112233ff',
+        motion: {
+          mode: 'none',
+          speed: 0,
+          intensity: 0,
+          keys: {
+            solidColor: [
+              { at: 1, id: 'a', value: '#000000ff', transition: 'linear' },
+              { at: 3, id: 'b', value: '#ffffffff', transition: 'linear' },
+            ],
+          },
+        },
+      },
+    });
+  expect(fills).toEqual(['#808080ff', '#ffffffff', '#000000ff']);
+});

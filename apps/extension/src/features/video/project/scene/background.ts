@@ -1,5 +1,6 @@
 import { acquireVideoCompositionBuffer } from '../../composition/canvas/buffer-pool';
 import { drawEdgePaddedBlur } from '../../composition/canvas/edge-padded-blur';
+import { sampleBackgroundPaint } from './background-keys';
 import { hasSceneBackgroundMotion } from './background-motion';
 import {
   drawSceneBackgroundMotion,
@@ -85,11 +86,12 @@ export function resolveSceneBackgroundFrame(params: {
 }) {
   if (params.sceneBackground.enabled === false)
     return { kind: VideoSceneBackgroundKind.SOLID, color: '#00000000' };
-  if (params.sceneBackground.kind !== VideoSceneBackgroundKind.GRADIENT) {
-    return params.sceneBackground;
+  const sampled = sampleBackgroundPaint(params.sceneBackground, params.time ?? 0);
+  if (sampled.kind !== VideoSceneBackgroundKind.GRADIENT) {
+    return sampled;
   }
 
-  return resolveGradientSceneBackgroundFrame(params.sceneBackground, {
+  return resolveGradientSceneBackgroundFrame(sampled, {
     ...(params.audioEnvelope === undefined ? {} : { audioEnvelope: params.audioEnvelope }),
     ...(params.time === undefined ? {} : { time: params.time }),
   });
@@ -276,6 +278,11 @@ export function drawSceneBackground(params: SceneBackgroundDraw) {
     }
     return;
   }
+  if (params.sceneBackground.motion?.keys)
+    params = {
+      ...params,
+      sceneBackground: sampleBackgroundPaint(params.sceneBackground, params.currentTime ?? 0),
+    };
   const radius = (params.sceneBackground.blur ?? 0) * (params.projectScale ?? 1);
   const image =
     params.sceneBackground.kind === 'image'

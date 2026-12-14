@@ -120,14 +120,14 @@ export function ReviewStageBackground({
     background?.enabled && background.type !== 'solid' && (background.layout.blur ?? 0) > 0;
   const animated =
     background?.enabled &&
-    background.type !== 'solid' &&
+    (background.type !== 'solid' || !!background.motion?.keys?.solidColor) &&
     hasSceneBackgroundMotion(background.motion);
   return (
     <div
       data-ui="gallery.videoReview.backgroundPlane"
       className="pointer-events-none absolute inset-0"
       style={{
-        background: paint ?? undefined,
+        background: animated && background.motion?.keys ? undefined : (paint ?? undefined),
         transformOrigin: '0 0',
         transform: `translate3d(${motion.x}px, ${motion.y}px, 0) scale(${motion.backgroundScale})`,
       }}

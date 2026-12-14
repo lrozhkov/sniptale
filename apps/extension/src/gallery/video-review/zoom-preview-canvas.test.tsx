@@ -404,3 +404,58 @@ it('updates a held paused inspector source when only the seeded grain clock chan
     vi.unstubAllGlobals();
   }
 });
+
+it('samples the solid frame in legacy Result even when the paused source stays unchanged', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div'),
+    root = createRoot(host);
+  const output = { width: 64, height: 32 };
+  const image = document.createElement('canvas');
+  const camera = { scale: 1, centerX: 0.5, centerY: 0.5 };
+  const background: ComponentProps<typeof ZoomPreviewCanvas>['background'] = {
+    enabled: true,
+    type: 'solid',
+    color: '#000000ff',
+    layout: { padding: 4, cornerRadius: 0 },
+    motion: {
+      mode: 'none',
+      speed: 0,
+      intensity: 0,
+      keys: {
+        solidColor: [
+          { at: 0, id: 'a', value: '#ff0000ff', transition: 'hold' },
+          { at: 1, id: 'b', value: '#0000ffff', transition: 'linear' },
+        ],
+      },
+    },
+  };
+  const layout = computeQuickEditSceneLayout({ output, source: output, background, camera });
+  const render = (time: number) =>
+    act(async () =>
+      root.render(
+        <ReviewPreviewRendererContext.Provider value="legacy">
+          <ZoomPreviewCanvas
+            background={background}
+            currentTime={time}
+            frame={{ image, ...output }}
+            imageUrl={null}
+            output={output}
+            layout={layout}
+            camera={camera}
+            view="result"
+            cornerRadius={0}
+            onCenter={vi.fn()}
+          />
+        </ReviewPreviewRendererContext.Provider>
+      )
+    );
+  try {
+    await render(0.5);
+    expect(host.querySelector('div')!.style.background).toBe('rgb(255, 0, 0)');
+    await render(1.5);
+    expect(host.querySelector('div')!.style.background).toBe('rgb(0, 0, 255)');
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

@@ -100,7 +100,10 @@ export function ReviewSpotlightPreview(props: {
         <div
           className="pointer-events-none absolute inset-0"
           style={{
-            background: previewBackgroundPaint(props.background ?? { enabled: false }),
+            background: previewBackgroundPaint(
+              accepted?.background ?? props.background ?? { enabled: false },
+              accepted?.currentTime ?? args.time
+            ),
             transformOrigin: '0 0',
             transform: `translate(${motion.x}px, ${motion.y}px) scale(${motion.backgroundScale})`,
           }}

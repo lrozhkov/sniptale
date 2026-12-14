@@ -1,3 +1,4 @@
+import { inspectReviewObjects } from './agent-objects';
 import { expect, it } from 'vitest';
 import { createQuickEditAdvancedState } from './advanced/defaults';
 import { reviewAdvancedContentBaseline } from './document';
@@ -226,4 +227,175 @@ it('accepts a final decimal key at a nonzero offset without extending the clip',
   expect(() =>
     planReviewBatch(document, 12, [{ ...shape, keys: [{ ...key, at: 1.60001 }] }])
   ).toThrow('invalid-shape');
+});
+
+it('edits paint keys without replacing gradient stops or other channels', () => {
+  const { after } = planReviewBatch(document, 10, [
+    {
+      type: 'background.style',
+      mode: 'gradient',
+      padding: 50,
+      color: '#000000',
+      endColor: '#ffffff',
+      keys: [{ at: 0, property: 'angle', value: 20 }],
+    },
+    {
+      type: 'background.style',
+      mode: 'current',
+      keys: [
+        { at: 2, property: 'angle', value: 160 },
+        { at: 1, property: 'firstColor', value: '#112233' },
+      ],
+    },
+    {
+      type: 'background.style',
+      mode: 'current',
+      cornerRadius: 18,
+      keys: [{ at: 0, property: 'angle', value: null }],
+    },
+  ]);
+  expect(after.background).toMatchObject({
+    layout: { padding: 50, cornerRadius: 18 },
+    motion: {
+      keys: { angle: [{ at: 2, value: 160 }], firstColor: [{ at: 1, value: '#112233ff' }] },
+    },
+  });
+  expect(() =>
+    planReviewBatch(document, 10, [
+      { type: 'background.style', mode: 'current', keys: [{ at: 0, property: 'angle', value: 1 }] },
+    ])
+  ).toThrow();
+});
+
+it('resorts background keys by time and deletes the final curve by identity', () => {
+  const source = planReviewBatch(document, 10, [
+    {
+      type: 'background.style',
+      mode: 'solid',
+      color: '#ffffff',
+      keys: [{ at: 4, property: 'solidColor', value: '#225599' }],
+    },
+  ]).after;
+  const key = source.background.motion!.keys!.solidColor![0]!;
+  const id = 'background/motion/keys/solidColor/@' + key.id;
+  const copy = planReviewBatch({ ...document, advancedContent: source }, 10, [
+    {
+      type: 'object.edit',
+      action: 'duplicate',
+      id,
+      changes: [{ action: 'set', path: ['at'], value: 1 }],
+    },
+  ]).after;
+  const curve = copy.background.motion!.keys!.solidColor!;
+  expect(curve.map((k) => k.at)).toEqual([1, 4]);
+  expect(curve[0]!.id).not.toBe(key.id);
+  const deleted = planReviewBatch({ ...document, advancedContent: source }, 10, [
+    { type: 'object.edit', action: 'delete', id },
+  ]).after;
+  expect(deleted.background.motion).not.toHaveProperty('keys');
+});
+
+it('describes animated paint and exposes seconds instead of camera phase on each key', () => {
+  const source = planReviewBatch(document, 10, [
+    {
+      type: 'background.style',
+      mode: 'gradient',
+      color: '#101020',
+      endColor: '#304080',
+      keys: [
+        { at: 0, property: 'angle', value: 15 },
+        { at: 2, property: 'angle', value: 75 },
+      ],
+    },
+    { type: 'background.style', mode: 'current', padding: 72, blur: 4, zoomBehavior: 'content' },
+  ]);
+  const doc = { ...document, advancedContent: source.after };
+  const props = inspectReviewObjects(doc, 'background', 1, 10);
+  expect(props).toMatchObject({
+    properties: expect.arrayContaining([
+      expect.objectContaining({ computed: 45, clock: 'result', unit: 'degrees' }),
+    ]),
+  });
+  const angle = doc.advancedContent.background.motion!.keys!.angle!;
+  const entry = inspectReviewObjects(doc, 'background/motion/keys/angle/@' + angle[0]!.id);
+  expect(entry).toMatchObject({
+    properties: expect.arrayContaining([
+      expect.objectContaining({ path: ['at'], unit: 'seconds' }),
+      expect.objectContaining({ path: ['value'], max: 360 }),
+      expect.objectContaining({ path: ['transition'], values: expect.arrayContaining(['hold']) }),
+    ]),
+  });
+  const off = planReviewBatch(doc, 10, [{ type: 'background.style', mode: 'none' }]).after;
+  expect(off.background).toMatchObject({
+    enabled: false,
+    rememberedLayout: { padding: 72, blur: 4 },
+    motion: { keys: { angle } },
+  });
+});
+it('reports per-operation background failures without applying damaged changes to the draft', () => {
+  const issues: NonNullable<Parameters<typeof planReviewBatch>[3]> = [];
+  const { after } = planReviewBatch(
+    document,
+    10,
+    [
+      { type: 'background.style', mode: 'solid', color: '#101020' },
+      {
+        type: 'track.patch',
+        changes: [{ action: 'set', path: ['background', 'layout', 'blur'], value: 4 }],
+      },
+      {
+        type: 'track.patch',
+        changes: [
+          {
+            action: 'set',
+            path: ['background', 'layout'],
+            value: { padding: 20, cornerRadius: 5, blur: 90 },
+          },
+        ],
+      },
+      {
+        type: 'track.patch',
+        changes: [{ action: 'remove', path: ['background', 'layout', 'bad', 'key'] }],
+      },
+      {
+        type: 'track.patch',
+        changes: [{ action: 'set', path: ['background', 'type'], value: 'missing' }],
+      },
+      { type: 'background.style', mode: 'none', keys: [{ at: 0, property: 'angle', value: 25 }] },
+      { type: 'background.style', mode: 'solid', color: '#ff0000', angle: 23 },
+      { type: 'title.create', timeDomain: 'result', start: 16, end: 17, text: 'Beyond' },
+      { type: 'title.create', timeDomain: 'source', start: 1, end: 20, text: 'Beyond' },
+    ],
+    issues
+  );
+  expect(after.background).toMatchObject({ color: '#101020ff', layout: { blur: 4 } });
+  expect(issues).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ index: 2, expected: '0..25' }),
+      expect.objectContaining({ index: 5, code: 'expected-active-background' }),
+      expect.objectContaining({ index: 6, code: 'invalid-fill' }),
+    ])
+  );
+});
+it('combines a keyed gradient with stable highlights, a split and title styling', () => {
+  const area = { x: 0.1, y: 0.3, width: 0.2, height: 0.4 };
+  const interval = { start: 1, end: 3, timeDomain: 'result' as const };
+  const { after } = planReviewBatch(document, 10, [
+    {
+      type: 'background.style',
+      mode: 'gradient',
+      angle: 50,
+      color: '#333333',
+      endColor: '#abcdef',
+      keys: [{ at: 2, property: 'lastColor', value: '#111122' }],
+    },
+    { type: 'highlight.create', kind: 'border', area, ...interval },
+    { type: 'highlight.create', kind: 'dim', area, ...interval },
+    { type: 'title.create', ...interval, text: 'Card' },
+    { type: 'titles.style', color: '#abcdef' },
+    { type: 'shape.create', ...interval, ref: 'plate' },
+    { type: 'object.split', id: '$plate', at: 2 },
+  ]);
+  expect(after.annotationEffects!.shapeClips).toHaveLength(2);
+  expect(after.zoom.regions).toHaveLength(2);
 });

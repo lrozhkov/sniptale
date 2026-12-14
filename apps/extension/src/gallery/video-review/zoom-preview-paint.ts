@@ -9,6 +9,7 @@ import {
   drawReviewSceneShadow,
   reviewSpatialSourceRect,
 } from '../../workflows/video-review/scene-shadow';
+import { sampleBackgroundPaint } from '../../features/video/project/scene/background-keys';
 import { serializePaintToCss } from '@sniptale/foundation/paint';
 import {
   computeQuickEditSceneCamera,
@@ -163,7 +164,11 @@ export function paintZoomPreview(
 }
 
 /** CSS background paint shared by the source preview and its camera canvas. */
-export function previewBackgroundPaint(background: QuickEditBackgroundSettings): string {
+export function previewBackgroundPaint(
+  authored: QuickEditBackgroundSettings,
+  currentTime = 0
+): string {
+  const background = sampleBackgroundPaint(authored, currentTime);
   if (!background.enabled || background.type === 'image') return '#000000';
   if (background.type === 'solid') return background.color;
   return serializePaintToCss({ kind: 'gradient', gradient: background.gradient });

@@ -7,6 +7,7 @@ import {
 } from '@sniptale/foundation/paint';
 import { useGradientPresetCatalog } from '../../../../../composition/gradient-preset-resources/use-gradient-preset-catalog';
 import { translate } from '../../../../../platform/i18n';
+import { BackgroundKeys } from '../../../../../ui/background-keys';
 import { CompactPaintSelector } from '../../../../../ui/paint-selector';
 import {
   VideoSceneBackgroundKind,
@@ -77,6 +78,14 @@ export function SceneBackgroundColorEditor(props: SceneBackgroundFieldProps) {
         onPreviewChange={(paint) => props.onPreviewSceneBackground(toBackground(paint))}
         onPreviewReset={props.onResetSceneBackgroundPreview}
       />
+      {props.currentTime !== undefined && (
+        <BackgroundKeys
+          paint={value}
+          time={props.currentTime}
+          motion={background.motion}
+          onChange={(motion) => props.onSetSceneBackground({ ...background, motion })}
+        />
+      )}
       {background.kind === VideoSceneBackgroundKind.GRADIENT && (
         <GradientAnimationControls background={background} {...props} />
       )}

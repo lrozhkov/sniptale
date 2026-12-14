@@ -14,6 +14,7 @@ import {
   parseQuickEditBorder,
   parseQuickEditSpotlight,
 } from '../project/scene/focus-appearance';
+import { editBackgroundKeys } from '../project/scene/background-keys';
 import { updateQuickEditBackground } from './advanced/background';
 import {
   parseQuickEditWatermark,
@@ -159,6 +160,21 @@ function planBackground(
   current: QuickEditAdvancedContent['background'],
   input: Extract<EditingOperation, { type: 'background.style' }>
 ) {
+  if (input.mode === 'current') {
+    if (!current.enabled || input.color || input.endColor || input.angle !== undefined)
+      throw new Error('expected-active-background');
+    const next = updateQuickEditBackground(current, {
+      ...(input.zoomBehavior ? { zoomBehavior: input.zoomBehavior } : {}),
+      layout: {
+        ...current.layout,
+        padding: input.padding ?? current.layout.padding,
+        cornerRadius: input.cornerRadius ?? current.layout.cornerRadius,
+        ...(input.blur !== undefined ? { blur: input.blur } : {}),
+      },
+    });
+    return input.keys ? { ...next, motion: editBackgroundKeys(next, input.keys) } : next;
+  }
+  if (input.mode === 'none' && input.keys) throw new Error('expected-active-background');
   if (input.mode === 'none') return updateQuickEditBackground(current, { enabled: false });
   const fill = normalizePaintColor(input.color ?? '#000000ff')!;
   if (input.mode === 'gradient' && (!input.color || !input.endColor))
@@ -166,7 +182,7 @@ function planBackground(
   if (input.mode === 'solid' && (!input.color || input.endColor || input.angle !== undefined))
     throw new Error('invalid-fill');
   const layout = current.enabled ? current.layout : current.rememberedLayout;
-  return updateQuickEditBackground(current, {
+  const next = updateQuickEditBackground(current, {
     enabled: true,
     type: input.mode,
     color: fill,
@@ -194,6 +210,7 @@ function planBackground(
       ...(input.blur !== undefined ? { blur: input.blur } : {}),
     },
   });
+  return input.keys ? { ...next, motion: editBackgroundKeys(next, input.keys) } : next;
 }
 function planWatermark(
   current: QuickEditAdvancedContent['watermark'],

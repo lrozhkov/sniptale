@@ -3,7 +3,7 @@ import { createSourceImageFilter } from '../../features/image-filters/contract';
 import { expect, it, vi } from 'vitest';
 import { computeQuickEditSceneLayout } from '../../features/video/review/advanced/scene';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
-import { paintZoomPreview } from './zoom-preview-paint';
+import { previewBackgroundPaint, paintZoomPreview } from './zoom-preview-paint';
 
 it('projects the visible crop back through the actual off-center camera transform', () => {
   const background = createQuickEditAdvancedState().background;
@@ -286,3 +286,24 @@ it.each(['area', 'result'] as const)(
     expect(layout.videoRect).toEqual({ x: 0, y: 0, ...size });
   }
 );
+
+it('samples gradient key time for the focus CSS fallback', async () => {
+  const { createSceneGradientBackground } =
+    await import('../../features/video/project/scene/background-gradient');
+  const { editBackgroundKeys } = await import('../../features/video/project/scene/background-keys');
+  const paint = createSceneGradientBackground();
+  const motion = editBackgroundKeys(paint, [
+    { at: 0, property: 'angle', value: 0 },
+    { at: 2, property: 'angle', value: 180 },
+    { at: 0, property: 'firstColor', value: '#ff3377' },
+  ]);
+  const bg = {
+    enabled: true as const,
+    type: 'gradient' as const,
+    gradient: paint.gradient,
+    motion,
+    layout: { padding: 40, cornerRadius: 4 },
+  };
+  expect(previewBackgroundPaint(bg, 1)).toContain('linear-gradient(90deg, #ff3377ff');
+  expect(previewBackgroundPaint({ enabled: false })).toBe('#000000');
+});

@@ -53,7 +53,14 @@ function styledFixture() {
 it('transfers enabled or disabled background motion through Native hydration', () => {
   for (const enabled of [true, false]) {
     const input = styledFixture();
-    const motion = { mode: 'waves' as const, speed: 35, intensity: 80 };
+    const motion = {
+      mode: 'waves' as const,
+      speed: 35,
+      intensity: 80,
+      keys: {
+        solidColor: [{ id: 'k', at: 0.25, value: '#abcd1234', transition: 'linear' as const }],
+      },
+    };
     input.document.advancedContent.background = {
       ...input.document.advancedContent.background,
       motion,

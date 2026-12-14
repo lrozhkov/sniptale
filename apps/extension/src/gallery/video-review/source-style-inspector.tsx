@@ -43,6 +43,7 @@ const sourceFilterGroups = {
 export type ReviewSourceStyleTab = 'background' | 'header' | 'filter' | 'transitions';
 
 type ReviewSourceStyleInspectorProps = {
+  time?: number | undefined;
   /** Controlled active tab; omit to keep tab selection local to this mounted instance. */
   tab?: ReviewSourceStyleTab | undefined;
   defaultTab?: ReviewSourceStyleTab | undefined;
@@ -140,6 +141,7 @@ export function ReviewSourceStyleInspector(props: ReviewSourceStyleInspectorProp
       ) : null}
       <fieldset disabled={disabled || inheritBackground} className="m-0 min-w-0 border-0 p-0">
         <ReviewBackgroundInspector
+          time={props.time}
           background={props.background}
           pending={Boolean(props.pending)}
           onImportImage={(file, originMediaId) => {

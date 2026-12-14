@@ -3261,7 +3261,13 @@
       "backgroundMotionWaves": "Waves",
       "backgroundMotionSpeed": "Speed",
       "backgroundMotionIntensity": "Intensity",
-      "backgroundMotionSolidHint": "Choose a gradient or image to animate the background."
+      "paintKeys": "Paint keyframes",
+      "paintChannel": "Channel",
+      "firstColor": "First color",
+      "lastColor": "Last color",
+      "paintAngle": "Angle",
+      "paintPlayhead": "Return to playhead",
+      "backgroundMotionSolidHint": "Choose a gradient or image to use a motion preset."
     },
     "canvas": {
       "emptyEyebrow": "Image Editor",

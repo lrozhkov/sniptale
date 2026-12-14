@@ -216,6 +216,7 @@ function StyleFields(props: Props & { style: VideoSourceStyle; update: Update })
         {background && (
           <>
             <SceneBackgroundFields
+              currentTime={props.currentTime}
               imageAssets={project.assets.filter((asset) => asset.type === 'IMAGE')}
               sceneBackground={background.fill}
               recentColors={props.recentColors ?? []}

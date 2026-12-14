@@ -271,6 +271,7 @@ function backgroundLayer(
     sceneBackground.enabled !== false &&
     sceneBackground.kind !== 'solid' &&
     sceneBackground.motion?.mode === 'drift' &&
+    !sceneBackground.motion.keys &&
     hasSceneBackgroundMotion(sceneBackground.motion) &&
     (sceneBackground.blur ?? 0) === 0 &&
     (sceneBackground.kind !== 'gradient' ||

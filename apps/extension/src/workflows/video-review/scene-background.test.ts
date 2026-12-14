@@ -224,3 +224,67 @@ it('retains a moving background across rotating output canvases', () => {
   painter.dispose();
   expect(leases.every(({ release }) => release.mock.calls.length === 1)).toBe(true);
 });
+
+it('samples solid paint for both immediate and retained frames on consecutive draws', () => {
+  const context = document.createElement('canvas').getContext('2d')!;
+  const painter = createReviewBackgroundPainter({} as RenderResources);
+  const bg: QuickEditBackgroundSettings = {
+    enabled: true,
+    type: 'solid',
+    layout: { padding: 0, cornerRadius: 0 },
+    color: '#123456ff',
+    motion: {
+      mode: 'none',
+      speed: 0,
+      intensity: 0,
+      keys: {
+        solidColor: [
+          { id: 'one', at: 1, value: '#000000ff', transition: 'linear' },
+          { id: 'two', at: 3, value: '#ffffffff', transition: 'linear' },
+        ],
+      },
+    },
+  };
+  const args = { background: bg, image: null, width: 120, height: 60 };
+  drawReviewBackgroundPaint(context, { ...args, currentTime: 1 });
+  expect(context.fillStyle).toBe('#000000ff');
+  painter.draw(context, { ...args, currentTime: 2 });
+  expect(context.fillStyle).toBe('#808080ff');
+  painter.draw(context, { ...args, currentTime: 3 });
+  expect(context.fillStyle).toBe('#ffffffff');
+  painter.dispose();
+});
+
+it('replaces the retained drift paint only when the evaluated gradient changes', async () => {
+  const { drawSceneGradient } =
+    await import('../../features/video/project/scene/background-gradient-canvas');
+  const { createSceneGradientBackground } =
+    await import('../../features/video/project/scene/background-gradient');
+  const { painter, leases } = managedBackground();
+  const bg: QuickEditBackgroundSettings = {
+    enabled: true,
+    type: 'gradient',
+    gradient: createSceneGradientBackground().gradient,
+    layout: { padding: 0, cornerRadius: 0 },
+    motion: {
+      mode: 'drift',
+      speed: 50,
+      intensity: 50,
+      keys: {
+        angle: [
+          { at: 0, id: 'a', value: 10, transition: 'linear' },
+          { at: 2, id: 'b', value: 160, transition: 'hold' },
+        ],
+      },
+    },
+  };
+  for (const currentTime of [0, 1, 2, 3, 1])
+    painter.draw(context(), { background: bg, image: null, width: 400, height: 200, currentTime });
+  expect(
+    vi
+      .mocked(drawSceneGradient)
+      .mock.calls.map(([, gradient]) => gradient.type === 'linear' && gradient.angle)
+  ).toEqual([10, 85, 160, 85]);
+  painter.dispose();
+  expect(leases.every(({ release }) => release.mock.calls.length === 1)).toBe(true);
+});

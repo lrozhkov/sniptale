@@ -7,6 +7,7 @@ import { translate } from '../../platform/i18n';
 import type { QuickEditBackgroundSettings } from '../../features/video/review/advanced/types';
 import type { QuickEditBackgroundPatch } from '../../features/video/review/advanced/background';
 import { createSolidPaint, type Paint } from '@sniptale/foundation/paint';
+import { BackgroundKeys } from '../../ui/background-keys';
 import { ReviewBackgroundPaints } from './background-paints';
 import { DEFAULT_BACKGROUND_MOTION } from '../../features/video/project/scene/background-motion';
 
@@ -25,6 +26,7 @@ function backgroundPaint(background: QuickEditBackgroundSettings): Paint {
 
 /** Canvas background owner: kind, paint, and layout belong to the whole frame. */
 export function ReviewBackgroundInspector(props: {
+  time?: number | undefined;
   pending?: boolean;
   onImportImage?: ((file: File, originMediaId?: string) => void) | undefined;
   background: QuickEditBackgroundSettings;
@@ -106,6 +108,17 @@ export function ReviewBackgroundInspector(props: {
             }
           />
         ) : null}
+        {background.enabled &&
+          background.type !== 'image' &&
+          !imageRequested &&
+          props.time !== undefined && (
+            <BackgroundKeys
+              time={props.time}
+              motion={background.motion}
+              paint={paint}
+              onChange={(motion) => onChange({ motion })}
+            />
+          )}
       </div>
       {background.enabled ? (
         <ReviewBackgroundLayoutControls

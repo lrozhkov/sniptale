@@ -80,7 +80,21 @@ const id = z.string().min(1).max(256);
 const paintColor = z.string().regex(/^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/i);
 const background = z.strictObject({
   type: z.literal('background.style'),
-  mode: z.enum(['none', 'solid', 'gradient']),
+  mode: z.enum(['none', 'solid', 'gradient', 'current']),
+  keys: z
+    .array(
+      z.strictObject({
+        property: z.enum(['solidColor', 'firstColor', 'lastColor', 'angle']),
+        at: z.number().min(0).max(86400).describe('Result seconds. Same time updates the key.'),
+        value: z
+          .union([paintColor, z.number().min(0).max(360), z.null()])
+          .describe('Hex color or degrees. Null removes this key.'),
+        transition: z.enum(['linear', 'ease-in-out', 'hold']).optional(),
+      })
+    )
+    .min(1)
+    .max(256)
+    .optional(),
   color: paintColor.optional(),
   endColor: paintColor.optional(),
   angle: z.number().min(0).max(360).optional(),
@@ -402,6 +416,14 @@ const pointInspection = receipt.extend({
     width: z.number(),
     height: z.number(),
     styleId: z.string().optional(),
+    background: z
+      .strictObject({
+        solidColor: paintColor.optional(),
+        firstColor: paintColor.optional(),
+        lastColor: paintColor.optional(),
+        angle: z.number().optional(),
+      })
+      .optional(),
     camera: z.strictObject({
       centerX: z.number(),
       centerY: z.number(),

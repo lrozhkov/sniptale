@@ -186,7 +186,12 @@ export function ReviewZoomPreview(props: ZoomPreviewProps) {
         )}
         className="relative mx-2 overflow-hidden rounded-[var(--sniptale-radius-sm)]"
         style={{
-          background: controls.overlay ? previewBackgroundPaint(activeProps.background) : '#000000',
+          background: controls.overlay
+            ? previewBackgroundPaint(
+                activeProps.background,
+                activeProps.focus?.time ?? (activeProps.region.start + activeProps.region.end) / 2
+              )
+            : '#000000',
           ...(prepared.value ? undefined : { aspectRatio: `${output.width} / ${output.height}` }),
         }}
       >

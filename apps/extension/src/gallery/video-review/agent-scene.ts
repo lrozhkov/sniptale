@@ -1,3 +1,4 @@
+import { backgroundValues } from '../../features/video/project/scene/background-keys';
 import { reviewShapeAt } from '../../features/video/review/annotation-effects/shape';
 import { reviewExportTimeline } from '../../workflows/video-review/export-lifecycle';
 import {
@@ -180,6 +181,10 @@ function sceneReader(state: State, version: string, context?: OutputContext) {
     if (!segment) throw new Error('invalid-time');
     const style = resolveQuickEditSourceStyleSliceAtTime(styles, at);
     const { background, windowHeader } = style?.appearance ?? effective;
+    const sampled =
+      background.enabled && background.motion?.keys && background.type !== 'image'
+        ? backgroundValues(background, at)
+        : undefined;
     const base = { source, canvas: effective.canvas, background, windowHeader };
     const output = computeQuickEditSceneSize(base);
     const camera = evaluateQuickEditCameraAtTime(effective.zoomRegions, at, { ...base, output });
@@ -197,6 +202,7 @@ function sceneReader(state: State, version: string, context?: OutputContext) {
         at,
         sourceTime: reviewSegmentSourceTime(segment, at),
         segment: segment.kind,
+        ...(sampled ? { background: sampled } : {}),
         width: output.width,
         height: output.height,
         ...(style ? { styleId: style.styleId } : {}),

@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ReviewBackgroundBlurPreview } from './background-blur-preview';
+import { ReviewStageBackground, ReviewBackgroundBlurPreview } from './background-blur-preview';
 import { drawReviewBackgroundPaint } from '../../workflows/video-review/scene-background';
 vi.mock('../../workflows/video-review/scene-background', () => ({
   drawReviewBackgroundPaint: vi.fn(),
@@ -112,5 +112,51 @@ it('retains the decoded image during blur edits and cancels old URL loads', asyn
   );
   show(undefined, 0);
   expect(images[1]!.onload).toBeNull();
+  await act(async () => root.unmount());
+});
+
+it('switches the solid stage from CSS to one animated paint without a stale color beneath it', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+    {} as CanvasRenderingContext2D
+  );
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const base = {
+    enabled: true as const,
+    type: 'solid' as const,
+    color: '#110011ff',
+    layout: { padding: 0, cornerRadius: 0 },
+  };
+  const preset = { mode: 'none' as const, speed: 30, intensity: 30 };
+  const props = {
+    motion: { x: 0, y: 0, backgroundScale: 1 },
+    imageUrl: undefined,
+    sceneSize: { width: 200, height: 100 },
+  };
+  for (const motion of [
+    undefined,
+    preset,
+    {
+      ...preset,
+      keys: { solidColor: [{ at: 0, id: 'id', transition: 'hold' as const, value: '#112233ff' }] },
+    },
+  ]) {
+    await act(async () =>
+      root.render(
+        <ReviewStageBackground
+          {...props}
+          background={{ ...base, ...(motion ? { motion } : {}) }}
+          paint="red"
+        />
+      )
+    );
+    expect(!!host.querySelector('canvas')).toBe('keys' in (motion ?? {}));
+    expect(host.querySelector('div')!.style.background).toBe('keys' in (motion ?? {}) ? '' : 'red');
+  }
+  await act(async () =>
+    root.render(<ReviewStageBackground {...props} background={undefined} paint={null} />)
+  );
+  expect(host.querySelector('canvas')).toBeNull();
   await act(async () => root.unmount());
 });

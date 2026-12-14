@@ -887,6 +887,11 @@ function parseAdvancedContentFields(raw: Record<string, unknown>): QuickEditAdva
     return null;
   const background = parseBackgroundSettings(raw['background']);
   if (
+    !supportsAdvancedSchema(raw['schemaVersion'], 50) &&
+    (background?.motion?.keys || sourceStyles?.some((style) => style.background?.motion?.keys))
+  )
+    return null;
+  if (
     !supportsAdvancedSchema(raw['schemaVersion'], 28) &&
     (background?.motion !== undefined ||
       zoom?.regions.some((region) => region.cursorComposition !== undefined))
