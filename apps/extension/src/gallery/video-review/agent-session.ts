@@ -635,6 +635,7 @@ export function createGalleryAgentSession(
       preparing = true;
       try {
         const proposal = await trackRegion({
+          source: workspace.source,
           file: context().resource.file,
           segments: buildReviewTimeMap(workspace.source.duration, document.edits),
           content: plan.after,

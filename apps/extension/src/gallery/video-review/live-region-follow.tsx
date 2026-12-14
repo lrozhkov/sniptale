@@ -1,11 +1,32 @@
-import { useState, useRef, useEffect } from 'react';
-import { trackRegion } from '../../workflows/video-review/track-region';
+import { useMemo, useState, useRef, useEffect } from 'react';
+import { formatPreciseTime } from '../../composition/library-preview/time-format';
+import {
+  reviewSegmentAtResult,
+  reviewSegmentSourceTime,
+} from '../../features/video/review/timeline';
+import { trackRegion, trackingRestriction } from '../../workflows/video-review/track-region';
 import { translate } from '../../platform/i18n';
 import type { LoadedReview } from './use-session';
 import type { ReviewShapeClip } from '../../features/video/review/annotation-effects/types';
 import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
 import type { useReviewAnnotationEffects } from './annotation-effects-editor';
 import { ReviewButton, reviewTextButtonClassName } from './controls';
+
+function reason(message: string) {
+  if (message.startsWith('protected-source:crop:'))
+    return translate('gallery.videoReview.liveCrop');
+  if (message.startsWith('protected-source:filter:'))
+    return translate('gallery.videoReview.followFilter');
+  if (message.startsWith('protected-source:mask:'))
+    return translate('gallery.videoReview.followMask');
+  if (message.startsWith('protected-source:overlay:'))
+    return translate('gallery.videoReview.followProtected');
+  if (message === 'tracking-freeze') return translate('gallery.videoReview.followFreeze');
+  if (message === 'tracking-key') return translate('gallery.videoReview.followKey');
+  if (message === 'tracking-end') return translate('gallery.videoReview.followEnd');
+  if (message === 'tracking-boundary') return translate('gallery.videoReview.followBoundary');
+  return translate('gallery.videoReview.followFailed');
+}
 
 export function FollowRegion({
   clip,
@@ -28,7 +49,16 @@ export function FollowRegion({
   const [progress, setProgress] = useState<number | null>(null);
   const [status, setStatus] = useState<{ label: string; manualAt?: number }>({ label: '' });
   const { session, file } = resource;
-  const cropped = !!session.getSnapshot().document.advancedContent.canvas?.crop;
+  const view = session.getSnapshot();
+  const content = view.document.advancedContent;
+  const source = view.snapshot.workspace.source;
+  const restriction = useMemo(
+    () =>
+      busy || !clip.enabled
+        ? null
+        : trackingRestriction({ source, content, segments, id: clip.id, at: time }),
+    [busy, clip.enabled, source, content, segments, clip.id, time]
+  );
   useEffect(() => {
     setProgress(null);
     setStatus({ label: '' });
@@ -37,6 +67,11 @@ export function FollowRegion({
       active.current = null;
     };
   }, [file, session, time, busy, clip.id]);
+  function sourceClock(at: number) {
+    const segment = reviewSegmentAtResult(segments, at);
+    const value = segment ? reviewSegmentSourceTime(segment, at) : at;
+    return formatPreciseTime(Math.round(value * 10) / 10).slice(0, -2);
+  }
   async function follow() {
     if (active.current) {
       active.current.abort();
@@ -62,6 +97,7 @@ export function FollowRegion({
     try {
       const proposal = await trackRegion({
         file,
+        source: before.snapshot.workspace.source,
         segments,
         content: before.document.advancedContent,
         id: clip.id,
@@ -80,15 +116,12 @@ export function FollowRegion({
       setStatus(
         manualAt !== undefined
           ? { label: translate('gallery.videoReview.followManual'), manualAt }
-          : { label: translate('gallery.videoReview.followThrough') + ' ' + through.toFixed(1) }
+          : { label: translate('gallery.videoReview.followThrough') + ' ' + sourceClock(through) }
       );
     } catch (error) {
       if (!signal.aborted)
         setStatus({
-          label:
-            error instanceof Error && error.message.startsWith('protected-source')
-              ? translate('gallery.videoReview.followProtected')
-              : translate('gallery.videoReview.followFailed'),
+          label: reason(error instanceof Error ? error.message : ''),
         });
     } finally {
       if (active.current === controller) {
@@ -101,7 +134,7 @@ export function FollowRegion({
     <>
       <ReviewButton
         className={reviewTextButtonClassName}
-        disabled={busy || !clip.enabled || cropped}
+        disabled={busy || !clip.enabled || (!!restriction && progress === null)}
         label={
           progress === null
             ? translate('gallery.videoReview.followRegion')
@@ -109,7 +142,9 @@ export function FollowRegion({
         }
         onClick={() => void follow()}
       />
-      {cropped && <div className="text-xs">{translate('gallery.videoReview.liveCrop')}</div>}
+      {restriction && progress === null && status.label !== reason(restriction) && (
+        <div className="text-xs">{reason(restriction)}</div>
+      )}
       {status.label && (
         <div role="status" className="text-xs">
           {status.manualAt === undefined ? (
@@ -117,7 +152,7 @@ export function FollowRegion({
           ) : (
             <ReviewButton
               className={reviewTextButtonClassName}
-              label={status.label + ' · ' + status.manualAt.toFixed(1)}
+              label={status.label + ' · ' + sourceClock(status.manualAt)}
               onClick={() => seek(status.manualAt!)}
             />
           )}

@@ -106,6 +106,10 @@ For a distinct moving feature, try this batch with the current version. Use resu
 {"operations":[{"type":"shape.create","ref":"row","timeDomain":"result","start":1,"end":8,"source":{"x":0.055,"y":0.396,"width":0.585,"height":0.115},"values":{"x":0.08,"y":0.70,"width":0.84,"height":0.165,"radius":14}}],"follow":{"id":"$row","at":1}}
 ```
 
+You can track a detail inside a crop. Use coordinates from the original recording. Keep the selection inside the visible area with space for movement. If you change the crop in the same batch, keep the detail inside both crops. Check the rendered result. A crop blocks access to full source frames.
+
+Start again after a speed change. Select a moving frame outside a freeze. If a mask, filter or overlay blocks tracking, choose a different time or place keys manually. Keep all privacy protections.
+
 The tracker adds editable position keys for up to ten seconds. It stops before the next source key or cut. If `follow.keys` is zero, the entire batch stays unapplied. For a stationary detail, send the creation batch again without `follow`. Check the last match at `follow.through`. If similar rows make the match uncertain, place a manual key at `follow.manualAt`. To continue, send `operations: []` with the saved object address and the new start time in `follow`. Send timeline changes separately.
 
 Each key uses seconds from the start of the rectangle. The transition applies to the next interval. The first and last values extend to the clip edges. Use `hold` for an abrupt change. To adjust one key, send its property and time again in `object.edit` with `action: "update"` and `keys`. Check the first readable title frame and the return to the product. Keep the action visible.

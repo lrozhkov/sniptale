@@ -45,7 +45,8 @@ export function checkSourceAccess(
   const refuse = (reason: string) => {
     throw new Error('protected-source:' + reason + ':ms:' + Math.round(requested * 1000));
   };
-  if (content.canvas?.crop) refuse('crop');
+  // A raw frame never has a tracking target. The tracker intersects both crops before drawing.
+  if (content.canvas?.crop && !trackingId) refuse('crop');
   if (obscures(content.sourceFilters)) refuse('filter');
   const intersects = (span: Span) =>
     slices.some((s) => earlier(s.start, span.end) && earlier(span.start, s.end));

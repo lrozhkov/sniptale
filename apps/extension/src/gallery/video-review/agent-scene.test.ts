@@ -343,7 +343,10 @@ it('resolves a live ref in a dry run and refuses a late write after session clos
   } as const;
   const spy = vi
     .spyOn(tracking, 'trackRegion')
-    .mockImplementation(async ({ content, id, signal }) => {
+    .mockImplementation(async ({ content, id, signal, source, original }) => {
+      const snapshot = agent.session.getSnapshot();
+      expect(source).toEqual(snapshot.snapshot.workspace.source);
+      expect(original).toBe(snapshot.document.advancedContent);
       const clip = content.annotationEffects!.shapeClips![0]!;
       expect(id).toBe(clip.id);
       if (spy.mock.calls.length === 3) {

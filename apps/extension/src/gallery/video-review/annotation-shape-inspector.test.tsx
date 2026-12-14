@@ -129,7 +129,9 @@ it('seeks to an uncertain sample and cancels outstanding tracking when playback 
   };
   const snapshot = {
     document: { advancedContent: content },
-    snapshot: { workspace: { advanced: { ui: { tracks: {} } } } },
+    snapshot: {
+      workspace: { source: { width: 1280, height: 720 }, advanced: { ui: { tracks: {} } } },
+    },
   };
   type Props = ComponentProps<typeof ReviewShapeInspector>;
   const resource = {
@@ -151,7 +153,16 @@ it('seeks to an uncertain sample and cancels outstanding tracking when playback 
           <ReviewShapeInspector
             {...{ clip, resource, editor, seek, busy }}
             time={1}
-            segments={[]}
+            segments={[
+              {
+                kind: 'speed',
+                rate: 0.5,
+                sourceStart: 0,
+                sourceEnd: 4,
+                resultStart: 0,
+                resultEnd: 8,
+              },
+            ]}
           />
         </InspectorLayout>
       )
@@ -163,7 +174,26 @@ it('seeks to an uncertain sample and cancels outstanding tracking when playback 
         .click();
     });
   try {
+    content.canvas = {
+      width: 1280,
+      height: 720,
+      crop: { x: 0.4, y: 0.4, width: 0.2, height: 0.2 },
+    };
     render(false);
+    const button = () =>
+      [...host.querySelectorAll('button')].find(
+        (b) => b.getAttribute('aria-label') === translate('gallery.videoReview.followRegion')
+      )!;
+    expect(button().disabled).toBe(true);
+    expect(host.textContent).toContain(translate('gallery.videoReview.liveCrop'));
+    expect(spy).not.toHaveBeenCalled();
+    content.canvas = {
+      width: 1280,
+      height: 720,
+      crop: { x: 0.05, y: 0.05, width: 0.9, height: 0.9 },
+    };
+    render(false);
+    expect(button().disabled).toBe(false);
     expect(show).toHaveBeenCalledWith(
       expect.objectContaining({ selectedId: clip.keys!.sourceY![0]!.id })
     );
@@ -173,6 +203,15 @@ it('seeks to an uncertain sample and cancels outstanding tracking when playback 
     ).toBe(false);
     expect(host.querySelector('[role=switch]')).toBeNull();
     await click(translate('gallery.videoReview.followRegion'));
+    expect(host.textContent).toContain('0:00.7');
+    const keyed = editRectangleKeys(clip, [{ property: 'sourceY', value: 0.21, at: 0.1 }]);
+    content.annotationEffects.shapeClips = [keyed];
+    render(false);
+    expect(button().disabled).toBe(true);
+    expect(host.textContent).toContain(translate('gallery.videoReview.followKey'));
+    expect(host.textContent).toContain('0:00.7');
+    content.annotationEffects.shapeClips = [clip];
+    render(false);
     await click(translate('gallery.videoReview.followManual'));
     expect(seek).toHaveBeenCalledWith(1.3);
     await click(translate('gallery.videoReview.followRegion'));
