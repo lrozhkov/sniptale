@@ -1,3 +1,4 @@
+import type { ReviewMusicRole } from '../../features/video/review/advanced/types';
 import { updateQuickEditAudioClip } from '../../features/video/review/advanced/audio';
 import { createReviewMusicAttachment } from '../../workflows/video-review/music-library';
 import { commitMusicClip } from './music-import';
@@ -13,6 +14,7 @@ export async function attachProjectAudio(
     typeof import('../../workflows/video-review/session').createVideoReviewSession
   >,
   input: Placement & {
+    role?: ReviewMusicRole;
     volume?: number | undefined;
     fadeIn?: number | undefined;
     fadeOut?: number | undefined;
@@ -91,6 +93,7 @@ export async function attachProjectAudio(
             ...importedAudioClip(assetId, length, at, limit),
             id: clipId,
             timeDomain: 'result' as const,
+            ...(input.role ? { role: input.role } : {}),
           },
           { volume: input.volume ?? 1, fadeIn: input.fadeIn ?? 0, fadeOut: input.fadeOut ?? 0 }
         );

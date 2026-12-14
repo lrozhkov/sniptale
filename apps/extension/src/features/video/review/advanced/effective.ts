@@ -279,7 +279,10 @@ export function resolveQuickEditEffectiveState(
         const last = state.audio.voiceoverSegments?.at(-1);
         return !last || clip.timelineStart < last.resultEnd;
       })
-      .map((clip) => ({ ...clip, volume: clip.volume * (state.audio.laneVolumes?.music ?? 1) })),
+      .map((clip) => ({
+        ...clip,
+        volume: clip.volume * (state.audio.laneVolumes?.[clip.role ?? 'music'] ?? 1),
+      })),
   };
 }
 

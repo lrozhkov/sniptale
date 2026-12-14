@@ -1105,3 +1105,43 @@ it('refuses rated cut materialization when result clock or segment count exceeds
   });
   expect(input).toEqual(before);
 });
+
+it('routes mixed roles to editable Native masters without changing IDs, fades or asset ownership', () => {
+  const input = fixture();
+  const take = input.audio.voiceover[0]!;
+  input.audio.music = [
+    { ...take, id: 'fx', role: 'sfx' },
+    { ...take, id: 'song' },
+    { ...take, id: 'room', role: 'ambience' },
+  ];
+  input.audio.laneVolumes = { music: 0.4, voiceover: 1.8, sfx: 0.65, ambience: 0.2 };
+  expect(planReviewProjectAudio(input)).toMatchObject({
+    status: 'blocked',
+    issues: [{ kind: 'audio-track' }],
+  });
+  Object.assign(input.resources.tracks, {
+    sfx: { ...input.resources.tracks.music, id: 'effects', order: 5 },
+    ambience: { ...input.resources.tracks.music, id: 'room', order: 6 },
+  });
+  const result = planReviewProjectAudio(input);
+  if (result.status !== 'prepared') throw Error(JSON.stringify(result.issues));
+  expect(result.assets).toHaveLength(1);
+  expect(result.tracks.map((track) => [track.id, track.audioVolume])).toEqual([
+    ['voice', 1.8],
+    ['music', 0.4],
+    ['effects', 0.65],
+    ['room', 0.2],
+  ]);
+  expect(result.clips).toMatchObject([
+    { trackId: 'voice' },
+    { id: 'conversion-1:music:1', trackId: 'music' },
+    {
+      id: 'conversion-1:music:0',
+      trackId: 'effects',
+      volume: 1.7,
+      fadeInMs: 3000,
+      fadeOutMs: 3000,
+    },
+    { id: 'conversion-1:music:2', trackId: 'room' },
+  ]);
+});

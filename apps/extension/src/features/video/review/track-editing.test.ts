@@ -101,3 +101,29 @@ it('updates and removes a cut transition by identity', () => {
     'missing-item'
   );
 });
+
+it('creates optional role gains from a single field without resetting other channels', () => {
+  const { after } = planReviewBatch(doc, 10, [
+    {
+      type: 'object.edit',
+      action: 'update',
+      id: 'audio',
+      changes: [{ action: 'set', path: ['laneVolumes', 'sfx'], value: 0.5 }],
+    },
+    {
+      type: 'track.patch',
+      changes: [{ action: 'set', path: ['audio', 'laneVolumes', 'ambience'], value: 0.3 }],
+    },
+  ]);
+  expect(after.audio.laneVolumes).toEqual({ music: 1, voiceover: 1, sfx: 0.5, ambience: 0.3 });
+  const first = patchTrackContent(doc.advancedContent, [
+    { action: 'set', path: ['audio', 'laneVolumes', 'sfx'], value: 0.7 },
+  ]);
+  expect(first.audio.laneVolumes).toEqual({ music: 1, voiceover: 1, sfx: 0.7 });
+  expect(doc.advancedContent.audio.laneVolumes).toBeUndefined();
+  expect(() =>
+    patchTrackContent(doc.advancedContent, [
+      { action: 'set', path: ['audio', 'laneVolumes', 'other'], value: 0.7 },
+    ])
+  ).toThrow('invalid-track');
+});

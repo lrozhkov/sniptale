@@ -193,6 +193,7 @@ function mix(effective: Effective, { audioMap, fullMap, effectiveEdits }: Timeli
     audio: entries.map((entry) => ({
       id: entry.clipId,
       lane: entry.lane,
+      role: entry.role ?? entry.lane,
       gain:
         planQuickEditClipPlayback({ entry, outputTime: at, audioNow: 0 })?.envelope[0]?.[1] ?? 0,
     })),

@@ -24,6 +24,7 @@ import {
 import { createQuickEditAdvancedContent } from './advanced/defaults';
 import type {
   QuickEditAudioClip,
+  ReviewAudioRole,
   QuickEditAudioState,
   QuickEditVoiceoverAnchor,
 } from './advanced/types';
@@ -49,7 +50,7 @@ interface ReviewProjectAudioApplication {
 /** The workflow supplies admitted resource identities and neutral, localized track templates. */
 export interface ReviewProjectAudioResources {
   assets: readonly { reviewAssetId: string; asset: VideoProjectAsset }[];
-  tracks: Record<Lane, VideoProjectTrack>;
+  tracks: Record<Lane, VideoProjectTrack> & Partial<Record<'sfx' | 'ambience', VideoProjectTrack>>;
   /** Hashes describe historical transfer provenance, never generation authority. */
   voiceSnapshots?: readonly { lane: Lane; clipId: string; basisHash: string }[];
 }
@@ -142,12 +143,15 @@ export function planReviewProjectAudio(args: {
   );
   if (mutedByTakes.size && !args.originalAudioTarget)
     return blocked({ kind: 'audio-resources', field: 'original-target' });
-  const lanes = (['voiceover', 'music'] as const).filter(
-    (lane) => audio[lane].length || audio.laneVolumes !== undefined
-  );
+  const roles: ReviewAudioRole[] = [];
+  if (audio.voiceover.length || audio.laneVolumes) roles.push('voiceover');
+  if (audio.music.some((clip) => !clip.role || clip.role === 'music') || audio.laneVolumes)
+    roles.push('music');
+  for (const role of ['sfx', 'ambience'] as const)
+    if (audio.music.some((clip) => clip.role === role)) roles.push(role);
   const originalSpeech =
     audio.originalSpeech === undefined ? undefined : structuredClone(audio.originalSpeech);
-  if (!lanes.length && !originalSpeech?.transcript.replacements.length)
+  if (!roles.length && !originalSpeech?.transcript.replacements.length)
     return {
       ...(originalSpeech === undefined ? {} : { originalSpeech }),
       status: 'prepared',
@@ -221,9 +225,11 @@ export function planReviewProjectAudio(args: {
   if (speechIssue) return blocked(speechIssue);
   if (originalSpeech && !parseReviewOriginalSpeech(originalSpeech))
     return blocked({ kind: 'audio-input', field: 'original-speech' });
-  for (const lane of lanes) {
-    const track = resources.tracks[lane];
+  for (const role of roles) {
+    const lane = role === 'voiceover' ? 'voiceover' : 'music';
+    const track = resources.tracks[role];
     if (
+      !track ||
       !isVideoProjectTrack(track) ||
       track.kind !== 'AUDIO' ||
       !track.visible ||
@@ -235,11 +241,13 @@ export function planReviewProjectAudio(args: {
       return blocked({ kind: 'audio-track', lane });
     tracks.push({
       ...structuredClone(track),
-      audioVolume: audio.laneVolumes?.[lane] ?? 1,
+      audioVolume: audio.laneVolumes?.[role] ?? 1,
       visible:
         lane === 'voiceover' ? args.application.voiceoverApplied : args.application.musicApplied,
     });
+    // Keep original lane indexes for stable source identities across role changes.
     for (const [index, clip] of audio[lane].entries()) {
+      if ((clip.role ?? lane) !== role) continue;
       const sourceAnchored = !!clip.sourceAnchor?.length;
       const retainIndependent = playbackClock && cutTouchesTake(clip, args.audioTimeline);
       const whole =
@@ -439,6 +447,8 @@ function convertSourceTake(args: {
     };
   const identity = lane === 'voiceover' ? `${index}` : `${lane}:${index}`;
   const take = structuredClone(clip);
+  // Native carries the mix role on the destination track.
+  delete take.role;
   take.id = `${args.input.operationId}:take:${identity}`;
   take.assetId = asset.id;
   const replacementIssue = rebindReplacementAssets({

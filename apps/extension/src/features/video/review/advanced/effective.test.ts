@@ -2046,3 +2046,48 @@ it('separates live regions from annotation visibility in preview and export', as
   expect(read()).toBeUndefined();
   expect(lane.shapeClips).toEqual([live, plate]);
 });
+
+it('applies independent role gains once and admits only music roles in current workspaces', () => {
+  const state = createQuickEditAdvancedState();
+  state.ui.mode = 'advanced';
+  state.ui.tracks.audio = true;
+  const clip = {
+    id: 'm',
+    assetId: 'asset',
+    sourceOffset: 0,
+    timelineStart: 0,
+    duration: 4,
+    volume: 0.5,
+    muted: false,
+    fadeIn: 0,
+    fadeOut: 1,
+  };
+  state.audio.music = [
+    clip,
+    { ...clip, id: 'fx', role: 'sfx' },
+    { ...clip, id: 'room', role: 'ambience' },
+  ];
+  state.audio.voiceover = [{ ...clip, id: 'voice' }];
+  state.audio.laneVolumes = { music: 0.5, voiceover: 1.5, sfx: 0, ambience: 0.25 };
+  const admitted = loadQuickEditAdvancedState(structuredClone(state));
+  if (!admitted) throw Error('Missing mix');
+  const applied = resolveQuickEditEffectiveState(admitted);
+  expect(buildQuickEditAudioPlan(applied).map((x) => [x.clipId, x.volume])).toEqual([
+    ['voice', 0.75],
+    ['m', 0.25],
+    ['fx', 0],
+    ['room', 0.125],
+  ]);
+  expect(admitted.audio).toEqual(state.audio);
+  expect(loadQuickEditAdvancedState({ ...state, schemaVersion: 51 })).toBeNull();
+  for (const patch of [
+    { music: [{ ...clip, role: 'other' }] },
+    { voiceover: [{ ...clip, role: 'sfx' }] },
+    { laneVolumes: { ...state.audio.laneVolumes, sfx: 2.1 } },
+  ])
+    expect(
+      loadQuickEditAdvancedState({ ...state, audio: { ...state.audio, ...patch } })
+    ).toBeNull();
+  admitted.ui.tracks.music = false;
+  expect(resolveQuickEditEffectiveState(admitted).music).toEqual([]);
+});

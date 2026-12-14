@@ -252,7 +252,7 @@ it('checks each review command response against its published schema', async () 
     await call('voice.attach', { takes: [{ textId: 'text-0', file: 'a.wav' }] });
     await call('audio.import', { target: 'sfx', file: 'a.wav', at: 1, volume: 0.25 });
     expect(session.getSnapshot().document.advancedContent.audio.music).toMatchObject([
-      { timelineStart: 1, volume: 0.25 },
+      { timelineStart: 1, volume: 0.25, role: 'sfx' },
     ]);
     await call('media.import', { target: 'background', file: 'example.png' });
     await call('tracks.switch', { enabled: { music: false, zoom: true } });

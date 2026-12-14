@@ -57,6 +57,7 @@ import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import {
   QUICK_EDIT_ADVANCED_SCHEMA_VERSION,
   QUICK_EDIT_ADVANCED_SCHEMA_V1,
+  reviewMusicRoles,
   type QuickEditAdvancedContent,
   type QuickEditAdvancedState,
   type QuickEditAudioClip,
@@ -637,6 +638,7 @@ function parseSourceStyles(value: unknown, allowV39Fields: boolean): QuickEditSo
 
 function parseAudioClips(
   value: unknown,
+  allowRole: boolean,
   budget: { remaining: number }
 ): QuickEditAudioClip[] | null {
   const clips = parseBoundedArray(value, MAX_QUICK_EDIT_AUDIO_CLIPS, (entry) => {
@@ -644,6 +646,11 @@ function parseAudioClips(
       allowRate: true,
       maxFreezePlacementSpans: budget.remaining,
     });
+    if (clip && isRecord(entry) && entry['role'] !== undefined) {
+      const role = reviewMusicRoles.find((item) => item === entry['role']);
+      if (!allowRole || !role) return null;
+      clip.role = role;
+    }
     budget.remaining -= clip?.freezePlacement?.length ?? 0;
     return clip;
   });
@@ -693,8 +700,8 @@ function parseAudioState(value: unknown, version: unknown): QuickEditAudioState 
   const budget = {
     remaining: supportsAdvancedSchema(version, 48) ? MAX_TOTAL_AUDIO_ANCHOR_SPANS : 0,
   };
-  const voiceover = parseAudioClips(value['voiceover'], budget);
-  const music = parseAudioClips(value['music'], budget);
+  const voiceover = parseAudioClips(value['voiceover'], false, budget);
+  const music = parseAudioClips(value['music'], supportsAdvancedSchema(version, 52), budget);
   if (!original || !voiceover || !music) return null;
   const clips = [...voiceover, ...music];
   const segments =
@@ -718,6 +725,17 @@ function parseAudioState(value: unknown, version: unknown): QuickEditAudioState 
   if (!isRecord(gains)) return null;
   const voiceoverVolume = gains['voiceover'];
   const musicVolume = gains['music'];
+  const extra: Pick<NonNullable<QuickEditAudioState['laneVolumes']>, 'sfx' | 'ambience'> = {};
+  for (const role of ['sfx', 'ambience'] as const) {
+    const gain = gains[role];
+    if (gain === undefined) continue;
+    if (
+      !supportsAdvancedSchema(version, 52) ||
+      !isBoundedNumber(gain, 0, MAX_QUICK_EDIT_CLIP_VOLUME)
+    )
+      return null;
+    extra[role] = gain;
+  }
   if (
     !isBoundedNumber(voiceoverVolume, 0, MAX_QUICK_EDIT_CLIP_VOLUME) ||
     !isBoundedNumber(musicVolume, 0, MAX_QUICK_EDIT_CLIP_VOLUME)
@@ -727,7 +745,7 @@ function parseAudioState(value: unknown, version: unknown): QuickEditAudioState 
     original,
     voiceover,
     music,
-    laneVolumes: { voiceover: voiceoverVolume, music: musicVolume },
+    laneVolumes: { voiceover: voiceoverVolume, music: musicVolume, ...extra },
     ...timing,
   };
 }
@@ -1071,7 +1089,7 @@ export function supportsAdvancedSchema(version: unknown, firstHistorical: number
     [
       2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
       27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49,
-      50,
+      50, 51,
     ].some((known) => known >= firstHistorical && version === known)
   );
 }

@@ -229,6 +229,8 @@ The zoom holds while the tilt and focus move together from 3 to 4 seconds. Keep 
 
 Check the first actual take before further generation. If the take exceeds the available time, revise the cue or its interval first. A volume of 1 preserves the level. With `muteSource`, the original track becomes silent during the take. Check that the original sound returns between takes.
 
+Use `sfx` for short accents and `ambience` for continuous background sound. Adjust the clip for one loud cue. Adjust the role gain if all cues compete with speech.
+
 Compare adjacent 250 ms windows across each sound cue. A high peak with a low RMS can indicate a brief accent. A sudden RMS drop can indicate a gap. Listen at that time before changing the edit. The mono preview cannot rule out clipping in an individual stereo channel.
 
 Inspect frames before, at, and after each join. Include the exact boundary and samples 0.15 seconds on each side. Check the middle of each move. Play the entire sequence to detect camera rebounds and speech gaps. If only still images are available, report that limitation. Still images cannot show motion or audio synchronization.

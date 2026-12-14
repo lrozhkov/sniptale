@@ -52,6 +52,11 @@ it('selects aspect and resolution, returns to native, and edits a lane master se
       fadeOut: 0,
     },
   ];
+  audio.music.push(
+    { ...audio.music[0]!, id: 'fx', role: 'sfx' },
+    { ...audio.music[0]!, id: 'bg', role: 'ambience' }
+  );
+  audio.laneVolumes = { music: 1, voiceover: 1, sfx: 0.3, ambience: 0.4 };
   function Harness() {
     const [canvas, setCanvas] = useState<QuickEditCanvasSize>();
     return (
@@ -66,6 +71,7 @@ it('selects aspect and resolution, returns to native, and edits a lane master se
         />
         <ReviewSceneAudio
           audio={audio}
+          lane="music"
           hasOriginalAudio={false}
           onOriginal={vi.fn()}
           onLaneVolume={volume}
@@ -106,6 +112,14 @@ it('selects aspect and resolution, returns to native, and edits a lane master se
       field.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
     });
     expect(volume).toHaveBeenCalledWith('music', 0.35);
+    for (const [label, expected] of [
+      ['gallery.videoReview.audioSfx', '30'],
+      ['gallery.videoReview.audioAmbience', '40'],
+    ] as const) {
+      expect(
+        host.querySelector<HTMLInputElement>(`input[aria-label="${translate(label)}"]`)?.value
+      ).toBe(expected);
+    }
     expect(audio.music[0]?.volume).toBe(0.8);
   } finally {
     await act(async () => root.unmount());

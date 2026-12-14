@@ -165,11 +165,19 @@ it('binds inspector actions to the selected lane without duplicating its heading
   expect(removeClip).toHaveBeenCalledWith('voiceover', 'a1');
   const musicAudio = { selected: { lane: 'music' as const, clip }, patchClip, removeClip };
   act(() => root.render(<ReviewAudioInspectorSection audio={musicAudio as never} busy={false} />));
-  expect(
-    host.querySelector('[data-ui="gallery.videoReview.audioInspector"]')!.textContent
-  ).not.toContain('gallery.videoReview.audioMusic');
+  const role = editor.querySelector<HTMLButtonElement>(
+    '[aria-label="gallery.videoReview.audioRole"]'
+  )!;
+  expect(role.textContent).toContain('gallery.videoReview.audioMusic');
+  expect(editor.textContent?.split('gallery.videoReview.audioMusic')).toHaveLength(2);
   expect(host.querySelector('[aria-label="gallery.videoReview.audioClipMute"]')).not.toBeNull();
   expect(patchClip).not.toHaveBeenCalled();
+  await act(async () => role.click());
+  const effect = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+    (item) => item.textContent === 'gallery.videoReview.audioSfx'
+  )!;
+  await act(async () => effect.click());
+  expect(patchClip).toHaveBeenCalledWith('music', 'a1', { role: 'sfx' });
   act(() =>
     root.render(<ReviewAudioInspectorSection audio={{ selected: null } as never} busy={false} />)
   );

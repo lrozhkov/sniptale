@@ -456,6 +456,7 @@ export function createGalleryAgentSession(
             {
               kind: 'audio',
               lane: request.target === 'voiceover' ? 'voiceover' : 'music',
+              ...(request.target !== 'voiceover' ? { role: request.target } : {}),
               clipId: id,
               at: request.at,
               end: request.end ?? Number.MAX_SAFE_INTEGER,
@@ -467,7 +468,16 @@ export function createGalleryAgentSession(
             check
           );
           const after = current();
-          return { version: currentVersion, dirty: after.dirty, id };
+          return {
+            version: currentVersion,
+            dirty: after.dirty,
+            id,
+            objectId: address([
+              'audio',
+              request.target === 'voiceover' ? 'voiceover' : 'music',
+              '@' + id,
+            ]),
+          };
         }
         const assetId = await attachAgentImage(session, request, lifetime.signal, check);
         const after = current();

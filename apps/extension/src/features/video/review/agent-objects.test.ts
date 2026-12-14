@@ -434,3 +434,49 @@ it('separates title phases from background keyframes in the same opening card ca
     ]),
   });
 });
+
+it('describes implicit music and independent default role gains before the first mix edit', () => {
+  const doc: ReviewDocument = {
+    annotations: [],
+    canvasComments: [],
+    edits: [],
+    advancedContent: createQuickEditAdvancedContent(),
+  };
+  doc.advancedContent.audio.music = [
+    {
+      id: 'bed',
+      assetId: 'audio',
+      timelineStart: 0,
+      duration: 1,
+      sourceOffset: 0,
+      volume: 0.6,
+      muted: false,
+      fadeIn: 0,
+      fadeOut: 0,
+    },
+  ];
+  expect(inspectReviewObjects(doc, 'audio')).toMatchObject({
+    properties: expect.arrayContaining([
+      expect.objectContaining({ path: ['laneVolumes', 'sfx'], current: 1, min: 0, max: 2 }),
+    ]),
+  });
+  const id = 'audio/music/@bed';
+  expect(inspectReviewObjects(doc, id)).toMatchObject({
+    properties: expect.arrayContaining([
+      expect.objectContaining({
+        path: ['role'],
+        current: 'music',
+        values: ['music', 'sfx', 'ambience'],
+      }),
+    ]),
+  });
+  const { after } = planReviewBatch(doc, 2, [
+    {
+      type: 'object.edit',
+      action: 'update',
+      id,
+      changes: [{ action: 'set', path: ['role'], value: 'ambience' }],
+    },
+  ]);
+  expect(after.audio.music[0]).toMatchObject({ role: 'ambience', volume: 0.6, id: 'bed' });
+});

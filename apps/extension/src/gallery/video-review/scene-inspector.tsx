@@ -13,6 +13,7 @@ import { ReviewSourceCropEditor } from './source-crop-editor';
 import { ReviewButton } from './controls';
 import type {
   QuickEditAudioState,
+  ReviewAudioRole,
   QuickEditCanvasSize,
   QuickEditWindowHeader,
 } from '../../features/video/review/advanced/types';
@@ -164,7 +165,7 @@ export function ReviewSceneAudio(props: {
   audio: QuickEditAudioState;
   hasOriginalAudio: boolean;
   onOriginal(volume: number): void;
-  onLaneVolume(lane: 'voiceover' | 'music', volume: number): void;
+  onLaneVolume(lane: ReviewAudioRole, volume: number): void;
 }) {
   const lanes = [
     ...(props.hasOriginalAudio
@@ -176,22 +177,37 @@ export function ReviewSceneAudio(props: {
           },
         ]
       : []),
-    ...(['voiceover', 'music'] as const)
-      .filter((lane) => props.lane === lane || props.audio[lane].length > 0)
-      .map((lane) => ({
-        key: lane,
-        label:
-          lane === 'voiceover'
-            ? ('gallery.videoReview.audioVoiceover' as const)
-            : ('gallery.videoReview.audioMusic' as const),
-        volume: props.audio.laneVolumes?.[lane] ?? 1,
+    ...(['voiceover', 'music', 'sfx', 'ambience'] as const)
+      .filter((role) => {
+        if (role === 'voiceover') return props.lane === role || props.audio.voiceover.length > 0;
+        return (
+          props.audio.music.some((clip) => (clip.role ?? 'music') === role) ||
+          (role === 'music' && props.lane === 'music' && !props.audio.music.length)
+        );
+      })
+      .map((role) => ({
+        key: role,
+        label: (
+          {
+            voiceover: 'gallery.videoReview.audioVoiceover',
+            music: 'gallery.videoReview.audioMusic',
+            sfx: 'gallery.videoReview.audioSfx',
+            ambience: 'gallery.videoReview.audioAmbience',
+          } as const
+        )[role],
+        volume: props.audio.laneVolumes?.[role] ?? 1,
       })),
   ];
   if (!lanes.length) return null;
   return (
     <section className="review-inspector-columns" data-ui="gallery.videoReview.sceneAudio">
       {lanes
-        .filter((lane) => !props.lane || lane.key === props.lane)
+        .filter(
+          (lane) =>
+            !props.lane ||
+            lane.key === props.lane ||
+            (props.lane === 'music' && (lane.key === 'sfx' || lane.key === 'ambience'))
+        )
         .map((lane) => {
           const change = (value: number) =>
             lane.key === 'original'

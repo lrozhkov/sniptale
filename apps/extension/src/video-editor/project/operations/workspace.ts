@@ -485,6 +485,24 @@ async function prepareReviewResources(
                 project.tracks.length + 2,
                 'AUDIO'
               ),
+              ...(audio.music.some((clip) => clip.role === 'sfx')
+                ? {
+                    sfx: createVideoProjectTrack(
+                      translate('gallery.videoReview.audioSfx'),
+                      project.tracks.length + 3,
+                      'AUDIO'
+                    ),
+                  }
+                : {}),
+              ...(audio.music.some((clip) => clip.role === 'ambience')
+                ? {
+                    ambience: createVideoProjectTrack(
+                      translate('gallery.videoReview.audioAmbience'),
+                      project.tracks.length + 4,
+                      'AUDIO'
+                    ),
+                  }
+                : {}),
             },
           },
         }

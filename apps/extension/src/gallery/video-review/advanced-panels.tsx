@@ -15,6 +15,7 @@ import type { ReactNode } from 'react';
 import { translate } from '../../platform/i18n';
 import type {
   QuickEditAdvancedState,
+  ReviewAudioRole,
   QuickEditZoomRegion,
 } from '../../features/video/review/advanced/types';
 import type { QuickEditZoomRegionPatch } from '../../features/video/review/advanced/zoom';
@@ -164,7 +165,7 @@ export function ReviewSceneProperties(props: {
   hasOriginalAudio: boolean;
   onCanvas(canvas: QuickEditAdvancedState['canvas']): void;
   onOriginalVolume(volume: number): void;
-  onLaneVolume(lane: 'voiceover' | 'music', volume: number): void;
+  onLaneVolume(lane: ReviewAudioRole, volume: number): void;
   busy: boolean;
   pending: boolean;
   failed: boolean;

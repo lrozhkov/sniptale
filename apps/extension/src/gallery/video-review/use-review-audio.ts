@@ -17,6 +17,7 @@ import { useEffect, useState, useMemo } from 'react';
 import type {
   QuickEditAudioClip,
   QuickEditAudioState,
+  ReviewAudioRole,
   QuickEditOriginalAudio,
 } from '../../features/video/review/advanced/types';
 import {
@@ -264,11 +265,12 @@ function createReviewAudioClipActions(
         const muted = !clips.every((clip) => clip.muted);
         return clips.map((clip) => ({ ...clip, muted }));
       }),
-    setLaneVolume: (lane: ReviewAudioLane, volume: number) => {
+    setLaneVolume: (lane: ReviewAudioRole, volume: number) => {
       if (!Number.isFinite(volume)) return;
       args.setAudio((audio) => ({
         ...audio,
         laneVolumes: {
+          ...audio.laneVolumes,
           voiceover: audio.laneVolumes?.voiceover ?? 1,
           music: audio.laneVolumes?.music ?? 1,
           [lane]: Math.max(0, Math.min(2, volume)),

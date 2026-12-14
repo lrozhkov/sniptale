@@ -1,3 +1,4 @@
+import { SelectField } from '../../ui/compact-inspector-controls';
 import { useAudioPresets } from '../../composition/audio-preset-resources/use-audio-presets';
 import { ReviewAudioPresetControls, renderReviewAudioEffectAdd } from './audio-preset-drawer';
 import {
@@ -22,6 +23,7 @@ import { translate } from '../../platform/i18n';
 import type { QuickEditAudioClip } from '../../features/video/review/advanced/types';
 import { Trash2, AudioLines, Waves, VolumeX, SlidersHorizontal } from 'lucide-react';
 import {
+  reviewSelectFieldClassName,
   ReviewInterval,
   ReviewButton,
   reviewDeleteButtonClassName,
@@ -55,6 +57,20 @@ export function ReviewAudioClipEditor(props: {
       content: (
         <>
           <ReviewInspectorColumns>
+            {props.lane === 'music' && (
+              <SelectField
+                className={reviewSelectFieldClassName}
+                label={translate('gallery.videoReview.audioRole')}
+                disabled={props.busy}
+                value={props.clip.role ?? 'music'}
+                options={[
+                  { value: 'music', label: translate('gallery.videoReview.audioMusic') },
+                  { value: 'sfx', label: translate('gallery.videoReview.audioSfx') },
+                  { value: 'ambience', label: translate('gallery.videoReview.audioAmbience') },
+                ]}
+                onChange={(role) => props.onPatch({ role })}
+              />
+            )}
             <AudioTakeLevelFields
               clip={props.clip}
               disabled={props.busy}

@@ -462,10 +462,12 @@ it('keeps lane gains and mute independent of clip samples and enforces the sourc
     });
   try {
     act(() => root.render(<Harness />));
+    run(() => hook.setLaneVolume('sfx', 0.6));
+    run(() => hook.setLaneVolume('ambience', 0.25));
     run(() => hook.setLaneVolume('voiceover', 3));
     run(() => hook.setLaneVolume('music', -0.5));
     run(() => hook.setLaneVolume('music', Number.NaN));
-    expect(audio.laneVolumes).toEqual({ voiceover: 2, music: 0 });
+    expect(audio.laneVolumes).toEqual({ voiceover: 2, music: 0, sfx: 0.6, ambience: 0.25 });
     run(() => hook.toggleLaneMute('voiceover'));
     expect(audio.voiceover[0]).toEqual({ ...clip, muted: true });
     run(() => hook.toggleLaneMute('voiceover'));

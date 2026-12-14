@@ -28,6 +28,7 @@ import {
 } from './annotation-effects/shape';
 import { buildReviewTimeMap } from './timeline';
 import { REVIEW_CLICK_BOUNDS } from '../project/action-feedback/validation';
+import { reviewMusicRoles } from './advanced/types';
 import { moveQuickEditAudioClip } from './advanced/audio';
 import { copyReviewFocus, removeReviewFocusRegions } from './advanced/zoom';
 import { createQuickEditFocusKeyAtPhase } from './advanced/focus-keyframes';
@@ -157,6 +158,10 @@ export function constraints(path: string[], key: string, value: unknown) {
     if (key === 'transform.centerX' || key === 'transform.centerY')
       return { min: 0, max: 1, unit: 'fraction' };
   }
+  if (path[0] === 'audio' && /^laneVolumes\.(voiceover|music|sfx|ambience)$/.test(key))
+    return { min: 0, max: MAX_QUICK_EDIT_CLIP_VOLUME, initial: 1, step: 0.01 };
+  if (path[0] === 'audio' && path[1] === 'music' && key === 'role')
+    return { values: reviewMusicRoles, initial: 'music' };
   if (path[0] === 'audio' && ['volume', 'musicVolume', 'voiceoverVolume'].includes(key))
     return { min: 0, max: MAX_QUICK_EDIT_CLIP_VOLUME };
   if (path[0] === 'background' && ['layout.padding', 'layout.cornerRadius'].includes(key))
@@ -352,6 +357,14 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
       });
     }
   }
+  if (path[0] === 'audio' && path[1] === 'music' && path.length === 3 && !value['role'])
+    walk({ role: 'music' }, []);
+  if (path.length === 1 && path[0] === 'audio') {
+    const gains = document.advancedContent.audio.laneVolumes;
+    for (const role of ['voiceover', ...reviewMusicRoles] as const) {
+      if (gains?.[role] === undefined) walk({ [role]: 1 }, ['laneVolumes']);
+    }
+  }
   walk(value, []);
   return result;
 }
@@ -416,7 +429,7 @@ export function planObjectEdit(
     throw new Error('invalid-request');
   if (duplicate && !canDuplicate(item)) throw new Error('source-bound');
   if (edit.onDependents && (!remove || !isFocus(path))) throw new Error('invalid-request');
-  const next = patchTrackValue(value, edit.changes ?? []);
+  const next = patchTrackValue(value, edit.changes ?? [], edit.id === 'audio');
   if (!isPlainRecord(next)) throw new Error('invalid-item');
   assertProtectedFields(value, next);
   const metadata = { id: crypto.randomUUID(), at: Date.now() };

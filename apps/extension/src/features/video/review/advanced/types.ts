@@ -45,7 +45,7 @@ export type {
   QuickEditFocusKey,
 } from '../../project/motion/focus-keyframes';
 
-export const QUICK_EDIT_ADVANCED_SCHEMA_VERSION = 51;
+export const QUICK_EDIT_ADVANCED_SCHEMA_VERSION = 52;
 
 /** Bumped in v2: v1 placements were stored in source time, v2 stores result time. */
 export const QUICK_EDIT_ADVANCED_SCHEMA_V1 = 1;
@@ -233,9 +233,14 @@ export type QuickEditBackgroundSettings = {
     }
 );
 
-/** One voiceover or music clip; timeline coordinates are seconds like the video domain. */
+export const reviewMusicRoles = ['music', 'sfx', 'ambience'] as const;
+export type ReviewMusicRole = (typeof reviewMusicRoles)[number];
+export type ReviewAudioRole = ReviewMusicRole | 'voiceover';
 
+/** One voiceover or music clip. Timeline coordinates are in seconds. */
 export interface QuickEditAudioClip {
+  /** The music lane shares a clock and visibility. Each role has its own mix gain. */
+  role?: ReviewMusicRole;
   timeDomain?: 'result';
   audioProcessing?: import('@sniptale/runtime-contracts/audio-effects').AudioProcessing;
   /** Immutable text association; deleting or editing text does not delete this audio. */
@@ -299,7 +304,7 @@ export interface QuickEditAudioState {
   /** Current video mapping used only to project anchored voiceover into playback slices. */
   voiceoverSegments?: ReviewTimeSegment[];
   /** Master gains multiply individual clip gains; omitted means unity. */
-  laneVolumes?: { voiceover: number; music: number };
+  laneVolumes?: { voiceover: number; music: number; sfx?: number; ambience?: number };
   original: QuickEditOriginalAudio;
   voiceover: QuickEditAudioClip[];
   music: QuickEditAudioClip[];

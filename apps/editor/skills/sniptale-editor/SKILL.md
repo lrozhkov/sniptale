@@ -290,10 +290,16 @@ Use `timeline.edit` with `edit.kind` set to `lottie`. Use a self-contained Lotti
 
 If speech fails, check `logs --source ai --limit 10` or `diagnostics.logs`. A `provider-http-403` event means that the provider refused access. A `provider-relay-failed` event means the relay could not complete the request. Stop paid work on a refusal. Do not substitute local speech or another provider without approval.
 
-For music, sound effects or independent speech, save first. Use `audio.import` without a text cue. Get the authorized basenames from `editor.guide`. A grant does not guarantee that the file exists or that the user owns the music. Use only appropriate, authorized material. Music and effects use separate clips on the music track. Use `target` values `music`, `sfx`, or `voiceover`. Measure `at` and optional `end` in result seconds. Check the returned clip ID and track levels.
+For music, sound effects or independent speech, save first. Use `audio.import` without a text cue. Get the authorized basenames from `editor.guide`. A grant does not guarantee that the file exists or that the user owns the music. Use only appropriate, authorized material. Use `target` values `music`, `sfx`, `ambience`, or `voiceover`. Music, effects and ambience share the music lane. Each role has a separate gain. The music switch controls all three. Use the returned `objectId` to change the role of a music lane clip. Measure `at` and optional `end` in result seconds. Check the returned clip ID and track levels.
 
 ```json
 {"type":"audio.import","version":"VERSION","target":"music","file":"music.wav","at":0,"volume":0.18,"fadeIn":0.2,"fadeOut":0.8}
+```
+
+To adjust a role without changing individual clips, use this operation in `edit.batch`. A gain of 1 keeps the original level. Check the effective gains with `project.inspect` at a result time.
+
+```json
+{"type":"object.edit","id":"audio","action":"update","changes":[{"action":"set","path":["laneVolumes","sfx"],"value":0.65}]}
 ```
 
 For approved files on a running service, use `call --audio take.wav --file attach.json` or `call --media cover.png --file import.json`. Repeat the file flag for each input. For MCP, set `--audio` or `--media` on the MCP process at startup. Tool arguments accept only the basename. If the tool is unavailable, use an authorized CLI connection.

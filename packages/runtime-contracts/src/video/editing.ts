@@ -557,6 +557,7 @@ const pointInspection = receipt.extend({
         z.strictObject({
           id: z.string(),
           lane: z.enum(['voiceover', 'music']),
+          role: z.enum(['voiceover', 'music', 'sfx', 'ambience']),
           gain: z.number(),
         })
       )
@@ -947,21 +948,21 @@ export const editingTools = [
   tool(
     'audio.import',
     'Import a granted --audio basename without a text cue. Place at result seconds. ' +
-      'Music and SFX use independent music clips. Save first.',
+      'Music, SFX and ambience share the music lane with independent role gains. Save first.',
     {
       ...write,
       file: z
         .string()
         .max(255)
         .regex(/^[^/\\:\p{Cc}]+\.(wav|mp3|ogg|webm|flac|m4a)$/iu),
-      target: z.enum(['music', 'sfx', 'voiceover']),
+      target: z.enum(['music', 'sfx', 'ambience', 'voiceover']),
       at: z.number().nonnegative(),
       end: z.number().positive().optional(),
       volume: z.number().min(0).max(2).optional(),
       fadeIn: z.number().min(0).max(60).optional(),
       fadeOut: z.number().min(0).max(60).optional(),
     },
-    receipt.extend({ id })
+    receipt.extend({ id, objectId: z.string() })
   ),
   tool(
     'media.import',

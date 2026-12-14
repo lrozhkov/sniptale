@@ -31,6 +31,7 @@ export interface QuickEditActionAudioSchedule {
 export interface QuickEditAudioPlanEntry {
   audioProcessing?: import('@sniptale/runtime-contracts/audio-effects').AudioProcessing;
   lane: 'voiceover' | 'music' | 'action' | 'original';
+  role?: NonNullable<QuickEditAudioClip['role']>;
   sourceGainRanges?: readonly AudioGainRange[];
   clipId: string;
   source: QuickEditAudioSource;
@@ -55,6 +56,7 @@ export function buildQuickEditAudioPlan(args: {
   return (['voiceover', 'music'] as const).flatMap((lane) =>
     args[lane].map((clip) => ({
       lane,
+      ...(clip.role ? { role: clip.role } : {}),
       ...(clip.audioProcessing ? { audioProcessing: structuredClone(clip.audioProcessing) } : {}),
       clipId: clip.id,
       source: { kind: 'project' as const, assetId: clip.assetId },

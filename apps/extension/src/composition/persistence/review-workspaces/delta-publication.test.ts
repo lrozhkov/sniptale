@@ -4166,7 +4166,7 @@ it('compacts schema 49 on the first overflow without losing retained history', a
   expect(reopened?.workspace.history.at(-1)?.id).toBe('extra-0');
 });
 
-it.each([49, 50])(
+it.each([49, 50, 51])(
   'admits schema %i without rewriting evidence and reopens after undo and redo',
   async (version) => {
     const advanced = createQuickEditAdvancedState();
@@ -4187,7 +4187,7 @@ it.each([49, 50])(
     head['currentDocumentDigest'] = '0'.repeat(64);
     await expect(readVideoWorkspace(id)).rejects.toMatchObject({ code: 'invalid' });
     head['currentDocumentDigest'] = digest;
-    head['baselineSchemaVersion'] = 51;
+    head['baselineSchemaVersion'] = 52;
     await expect(readVideoWorkspace(id)).rejects.toMatchObject({ code: 'invalid' });
     head['baselineSchemaVersion'] = version;
     const evidence = structuredClone(rows);
