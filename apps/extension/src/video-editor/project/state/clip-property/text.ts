@@ -3,6 +3,11 @@ import {
   validAnimatedTitle,
   validAnimatedTitleWork,
 } from '../../../../features/video/project/text/animated-title';
+import {
+  changeNativeRectangle,
+  MAX_RECTANGLE_KEYS,
+  rectangleKeyCount,
+} from '../../../../features/video/project/motion/rectangle';
 import { applyVideoProjectMutationPatch } from '../../../../features/video/project/mutation';
 import {
   VideoProjectClipType,
@@ -156,11 +161,32 @@ function createTextClipStyleUpdater(
 function createShapeClipStyleUpdater(
   set: VideoEditorStoreSet
 ): VideoEditorProjectState['updateShapeClipStyle'] {
-  return createClipStyleUpdater(set, SHAPE_STYLE_LIMITS, (clip, clipId, normalizedPatch) =>
+  const plain = createClipStyleUpdater(set, SHAPE_STYLE_LIMITS, (clip, clipId, normalizedPatch) =>
     clip.id === clipId && clip.type === VideoProjectClipType.SHAPE
       ? { ...clip, style: { ...clip.style, ...normalizedPatch } }
       : clip
   );
+  return (clipId, patch) => {
+    const edit = patch.rectanglePoint;
+    if (!edit) return plain(clipId, patch);
+    set((state) =>
+      applyProjectUpdate(state, (project) => {
+        const clip = project.clips.find((c) => c.id === clipId);
+        if (clip?.type !== 'SHAPE' || !clip.rectangle || !areClipTracksEditable(project, [clipId]))
+          return project;
+        const updated = changeNativeRectangle(clip, project, edit);
+        if (!updated) return project;
+        const clips = project.clips.map((c) => (c === clip ? updated : c));
+        const total = clips.reduce(
+          (n, c) => n + (c.type === 'SHAPE' && c.rectangle ? rectangleKeyCount(c.rectangle) : 0),
+          0
+        );
+        return total <= MAX_RECTANGLE_KEYS
+          ? applyVideoProjectMutationPatch(project, { clips })
+          : project;
+      })
+    );
+  };
 }
 
 function createClipStyleUpdater(
@@ -171,8 +197,8 @@ function createClipStyleUpdater(
     clipId: string,
     normalizedPatch: Record<string, string | number>
   ) => VideoProjectClip
-): VideoEditorProjectState['updateShapeClipStyle'] {
-  return (clipId, patch) =>
+) {
+  return (clipId: string, patch: Record<string, string | number>) =>
     set((state) => {
       const normalizedPatch = normalizeNumericStylePatch(patch, limits);
       if (Object.keys(normalizedPatch).length === 0) {

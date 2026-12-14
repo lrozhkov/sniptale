@@ -1,5 +1,5 @@
 import { animationElapsed } from '../../../project/effect-instance/timing';
-import { rectangleTransform, sampleRectangle } from '../../../project/motion/rectangle';
+import { rectangleTransform, nativeRectangleValues } from '../../../project/motion/rectangle';
 import type { VideoProjectShapeClip } from '../../../project/types/model';
 import { animatedTitleSample } from '../../../project/text/animated-title';
 import { resolveCameraShadowVector } from '../../../project/camera/shadow-direction';
@@ -303,24 +303,10 @@ function sampleNativeRectangle(
   const elapsed = animationElapsed(clip, time);
   if (elapsed === null) return null;
   if (!motion.keys && !motion.fullFrame) return clip;
-  const { transform, style } = clip;
-  const frame = sampleRectangle(
-    {
-      x: transform.x / plane.width,
-      y: transform.y / plane.height,
-      width: transform.width / plane.width,
-      height: transform.height / plane.height,
-      rotation: transform.rotation,
-      opacity: transform.opacity,
-      fill: style.fillColor,
-      radius: style.borderRadius,
-    },
-    motion,
-    elapsed
-  );
+  const frame = nativeRectangleValues(clip, plane, elapsed);
   return {
     ...clip,
     transform: rectangleTransform(frame, plane),
-    style: { ...style, fillColor: frame.fill, borderRadius: frame.radius },
+    style: { ...clip.style, fillColor: frame.fill, borderRadius: frame.radius },
   };
 }

@@ -170,7 +170,7 @@ export interface WorkspaceSidebarProps {
   ) => void;
   onPreviewMotion?: (preview: VideoEditorMotionPreview | null) => void;
   onUpdateMotionRegion?: (motionRegionId: string, patch: VideoEditorMotionRegionPatch) => void;
-  onUpdateShapeStyle: (clipId: string, patch: Record<string, string | number>) => void;
+  onUpdateShapeStyle: VideoEditorProjectActions['updateShapeClipStyle'];
   onUpdateSubtitleTrackStyle?: (trackId: string, patch: Record<string, string | number>) => void;
   onUpdateTextContent: (clipId: string, text: string) => void;
   onUpdateTextStyle: VideoEditorProjectActions['updateTextClipStyle'];

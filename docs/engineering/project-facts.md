@@ -183,6 +183,7 @@ This inventory is projected from the live source tree. It is navigation data, no
 - `apps/extension/src/ui/cursor-shape-labels.ts`
 - `apps/extension/src/ui/cursor-style-fields.test.tsx`
 - `apps/extension/src/ui/cursor-style-fields.tsx`
+- `apps/extension/src/ui/curve-fields.tsx`
 - `apps/extension/src/ui/document-autosave-labels.ts`
 - `apps/extension/src/ui/drawing-tools`
 - `apps/extension/src/ui/editor-start`

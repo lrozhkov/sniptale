@@ -1,3 +1,4 @@
+import type { VideoProjectShapeClip } from '../types/model';
 import { rectangleFields, rectangleColor } from '@sniptale/runtime-contracts/video/rectangle';
 import { isBoundedNumber, isRecord } from '../validation/primitives';
 import {
@@ -136,4 +137,101 @@ export function rectangleTransform(
 export const MAX_RECTANGLE_KEYS = 16384;
 export function rectangleKeyCount(motion: RectangleMotion) {
   return motion.keys ? Object.values(motion.keys).reduce((sum, curve) => sum + curve.length, 0) : 0;
+}
+
+export function nativeRectangleValues(
+  clip: VideoProjectShapeClip,
+  plane: { width: number; height: number },
+  elapsed: number
+) {
+  const { transform, style } = clip;
+  return sampleRectangle(
+    {
+      x: transform.x / plane.width,
+      y: transform.y / plane.height,
+      width: transform.width / plane.width,
+      height: transform.height / plane.height,
+      rotation: transform.rotation,
+      opacity: transform.opacity,
+      fill: style.fillColor,
+      radius: style.borderRadius,
+    },
+    clip.rectangle ?? { fullFrame: false },
+    elapsed
+  );
+}
+
+export function setRectanglePoint(
+  curve: PropertyKey<string | number>[],
+  at: number,
+  value: number | string,
+  transition?: PropertyKey<number>['transition']
+) {
+  const index = curve.findIndex((key) => key.at === at);
+  const prev = curve[index];
+  curve[index < 0 ? curve.length : index] = {
+    at,
+    value,
+    id: prev?.id ?? crypto.randomUUID(),
+    transition: transition ?? prev?.transition ?? 'linear',
+    ...(prev?.easeWeights && (!transition || transition === prev.transition)
+      ? { easeWeights: prev.easeWeights }
+      : {}),
+  };
+}
+
+export interface RectanglePointEdit {
+  previous: NativeRectangleMotion;
+  property: keyof RectangleValues;
+  at: number;
+  value: number | string | null;
+  transition?: PropertyKey<number>['transition'] | undefined;
+}
+
+export function changeNativeRectangle(
+  clip: VideoProjectShapeClip,
+  plane: { width: number; height: number },
+  edit: RectanglePointEdit
+): VideoProjectShapeClip | null {
+  const motion = clip.rectangle;
+  if (!motion) return null;
+  const { property, at, value, transition } = edit;
+  if (
+    !isRectangleProperty(property) ||
+    motion.dormant ||
+    !motion.enabled ||
+    (motion.fullFrame && property !== 'fill' && property !== 'opacity') ||
+    !isBoundedNumber(at, 0, motion.duration) ||
+    JSON.stringify(motion) !== JSON.stringify(edit.previous)
+  )
+    return null;
+  const { keys: prior, ...base } = motion;
+  const keys = { ...prior };
+  const curve: PropertyKey<number | string>[] = [...(keys[property] ?? [])];
+  if (value === null) {
+    const index = curve.findIndex((k) => k.at === at);
+    if (index < 0) return null;
+    curve.splice(index, 1);
+  } else {
+    setRectanglePoint(curve, at, value, transition);
+    curve.sort((a, b) => a.at - b.at);
+  }
+  delete keys[property];
+  const next = { ...keys, ...(curve.length ? { [property]: curve } : {}) };
+  const parsed = Object.keys(next).length ? parseRectangleKeys(next, motion.duration) : undefined;
+  if (parsed === null) return null;
+  const rectangle = parsed ? { ...base, keys: parsed } : base;
+  if (JSON.stringify(rectangle) === JSON.stringify(motion)) return null;
+  if (curve.length) return { ...clip, rectangle };
+  // Keep the last sampled value on just this channel when it becomes static.
+  const frame = nativeRectangleValues(clip, plane, at);
+  if (property === 'fill')
+    return { ...clip, rectangle, style: { ...clip.style, fillColor: frame.fill } };
+  if (property === 'radius')
+    return { ...clip, rectangle, style: { ...clip.style, borderRadius: frame.radius } };
+  return {
+    ...clip,
+    rectangle,
+    transform: { ...clip.transform, [property]: rectangleTransform(frame, plane)[property] },
+  };
 }

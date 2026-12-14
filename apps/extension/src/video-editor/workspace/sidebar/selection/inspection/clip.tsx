@@ -566,7 +566,8 @@ function renderClipStyleFields(
       runtime.selectedTrackLocked,
       props.onUpdateShapeStyle,
       props.recentColors,
-      props.onRememberRecentColor
+      props.onRememberRecentColor,
+      { plane: props.project, time: props.currentTime ?? clip.startTime }
     )
   );
 }

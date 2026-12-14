@@ -1,3 +1,4 @@
+import { undoVideoEditorProjectHistory, redoVideoEditorProjectHistory } from '../../history';
 import { splitProjectClipsAtTime } from '../clip-timeline/split';
 import { animatedTitleSample } from '../../../../features/video/project/text/animated-title';
 import { reviewBuiltinTextTemplates } from '../../../../features/video/review/annotation-effects/text-templates';
@@ -280,4 +281,92 @@ it('retains the title clock on a preset edit and refuses stale, invalid and lock
     .setProject({ ...project, tracks: project.tracks.map((t) => ({ ...t, locked: true })) });
   apply('clip-text', { animatedTitle: { previous: changed.title, settings } });
   expect(read()).toEqual(changed);
+});
+
+it('edits transferred shape curves without changing the clock, other channels or a newer revision', () => {
+  const store = createContentStore();
+  const project = createProjectWithMediaTrack();
+  store.getState().setProject(project);
+  const id = store
+    .getState()
+    .addShapeOverlay(VideoProjectShapeType.RECTANGLE, project.tracks[1]!.id, 0)!;
+  const base = store.getState().project!;
+  const previous = {
+    id: 'area',
+    duration: 2,
+    enabled: true,
+    fullFrame: false,
+    keys: {
+      x: [{ id: 'p', at: 0.25, value: 0.3, transition: 'linear' as const }],
+      opacity: [{ id: 'o', at: 0.5, value: 0.9, transition: 'hold' as const }],
+    },
+  };
+  store.getState().setProject({
+    ...base,
+    clips: base.clips.map((c) =>
+      c.id === id && c.type === 'SHAPE' ? { ...c, rectangle: previous } : c
+    ),
+  });
+  const current = () => {
+    const shape = store.getState().project!.clips.find((c) => c.id === id);
+    if (shape?.type !== 'SHAPE' || !shape.rectangle) throw Error('Missing rectangle');
+    return shape.rectangle;
+  };
+  const apply = store.getState().updateShapeClipStyle;
+  const edit = {
+    property: 'x' as const,
+    at: 0.25,
+    value: 0.45,
+    transition: 'ease-in-out' as const,
+    previous,
+  };
+  apply(id, { rectanglePoint: edit });
+  const changed = current();
+  expect(changed.keys?.x).toEqual([{ id: 'p', at: 0.25, value: 0.45, transition: 'ease-in-out' }]);
+  expect(changed.keys?.opacity).toEqual(previous.keys.opacity);
+  const undo = undoVideoEditorProjectHistory(
+    store.getState().projectHistory,
+    store.getState().project!
+  );
+  if (undo?.status !== 'applied') throw Error('Missing history');
+  expect(undo.project.clips.find((c) => c.id === id)).toMatchObject({ rectangle: previous });
+  const redo = redoVideoEditorProjectHistory(undo.history, undo.project);
+  if (redo?.status !== 'applied') throw Error('Missing redo');
+  expect(redo.project.clips.find((c) => c.id === id)).toMatchObject({ rectangle: changed });
+  for (const patch of [
+    { value: 0.1 },
+    { previous: changed, value: 7 },
+    { previous: changed, at: 3 },
+  ]) {
+    apply(id, { rectanglePoint: { ...edit, ...patch } });
+    expect(current()).toEqual(changed);
+  }
+  apply(id, { rectanglePoint: { ...edit, at: 1, previous: changed } });
+  expect(current().keys?.x).toHaveLength(2);
+  apply(id, { rectanglePoint: { ...edit, at: 1, value: null, previous: current() } });
+  expect(current()).toEqual(changed);
+  const now = store.getState().project!;
+  apply(id, { rectanglePoint: { ...edit, value: null, previous: changed } });
+  const removed = store.getState().project!;
+  expect(removed.clips.find((c) => c.id === id)).toMatchObject({
+    transform: { x: now.width * 0.45 },
+    rectangle: { keys: { opacity: previous.keys.opacity } },
+  });
+  expect(current().keys?.x).toBeUndefined();
+  const back = undoVideoEditorProjectHistory(store.getState().projectHistory, removed);
+  if (back?.status !== 'applied') throw Error('Missing deletion');
+  expect(back.project.clips.find((c) => c.id === id)).toMatchObject({ rectangle: changed });
+  const again = redoVideoEditorProjectHistory(back.history, back.project);
+  if (again?.status !== 'applied') throw Error('Missing redo');
+  expect(again.project.clips.find((c) => c.id === id)).toEqual(
+    removed.clips.find((c) => c.id === id)
+  );
+  apply(id, { rectanglePoint: { property: 'opacity', at: 0.5, value: null, previous: current() } });
+  expect(store.getState().project!.clips.find((c) => c.id === id)).toMatchObject({
+    transform: { opacity: 0.9, x: now.width * 0.45 },
+  });
+  expect(current().keys).toBeUndefined();
+  store.getState().setProject({ ...now, tracks: now.tracks.map((t) => ({ ...t, locked: true })) });
+  apply(id, { rectanglePoint: { ...edit, value: null, previous: changed } });
+  expect(current()).toEqual(changed);
 });

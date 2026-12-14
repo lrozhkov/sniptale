@@ -8,6 +8,7 @@ import {
   parseRectangleKeys,
   rectangleProperties,
   sampleRectangle,
+  setRectanglePoint,
 } from '../../project/motion/rectangle';
 import {
   isCanonicalReviewVisualAnchor,
@@ -230,15 +231,7 @@ export function editRectangleKeys(clip: ReviewShapeClip, edits: RectangleEdits, 
       throw new Error('invalid-shape-key');
     seen.add(slot);
     const curve = (keys[property] ??= []);
-    const index = curve.findIndex((key) => key.at === at);
-    const prev = curve[index];
-    curve[index < 0 ? curve.length : index] = {
-      at,
-      value,
-      id: prev?.id ?? crypto.randomUUID(),
-      transition: transition ?? prev?.transition ?? 'linear',
-      ...(prev?.easeWeights && !transition ? { easeWeights: prev.easeWeights } : {}),
-    };
+    setRectanglePoint(curve, at, value, transition);
   }
   for (const curve of Object.values(keys)) curve.sort((a, b) => a.at - b.at);
   return checkedShape({ ...clip, ...(Object.keys(keys).length ? { keys } : {}) });

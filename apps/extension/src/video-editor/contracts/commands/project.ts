@@ -1,4 +1,5 @@
 import type { VideoEditorSplitTarget } from '../selection';
+import type { RectanglePointEdit } from '../../../features/video/project/motion/rectangle';
 import type { AnimatedTitleEdit } from '../../../features/video/project/text/animated-title';
 import type { applyProjectSourceVoiceoverEdit } from '../../../features/video/project/source-voiceover';
 import type { VideoProjectBookendPresets } from '../../../features/video/project/scene/bookend-presets-types';
@@ -178,7 +179,12 @@ export interface VideoEditorProjectActions
         }
   ) => void;
   updateSubtitleTrackStyle: (trackId: string, patch: Record<string, string | number>) => void;
-  updateShapeClipStyle: (clipId: string, patch: Record<string, string | number>) => void;
+  updateShapeClipStyle: (
+    clipId: string,
+    patch:
+      | (Record<string, string | number> & { rectanglePoint?: never })
+      | { rectanglePoint: RectanglePointEdit }
+  ) => void;
 }
 
 interface FreezeSample {
