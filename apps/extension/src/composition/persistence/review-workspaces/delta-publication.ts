@@ -115,6 +115,8 @@ import {
 import {
   WORKSPACE_CURRENT_DOCUMENT_ORDINAL,
   computeReviewDocumentDigest,
+  reviewDocumentAtStoredSchema,
+  matchesStoredBaselineSchema,
   computeWorkspaceHistoryBytes,
   isValidBaselineSchemaVersion,
   isValidCurrentDocumentDigest,
@@ -513,7 +515,11 @@ function validateCurrentDocumentRow(
     throw new VideoWorkspaceError('invalid');
   }
   const parsed = parseReviewDocumentBaseline(raw['document'], duration);
-  if (!parsed || computeReviewDocumentDigest(parsed) !== expectedDigest) {
+  if (
+    !parsed ||
+    computeReviewDocumentDigest(reviewDocumentAtStoredSchema(raw['document'], parsed)) !==
+      expectedDigest
+  ) {
     throw new VideoWorkspaceError('invalid');
   }
   return parsed;
@@ -539,15 +545,15 @@ function validateBaselineRow(
     throw new VideoWorkspaceError('invalid');
   }
   const rawBaseline = raw['baseline'];
-  if (
-    !isRecord(rawBaseline) ||
-    !isRecord(rawBaseline['advancedContent']) ||
-    rawBaseline['advancedContent']['schemaVersion'] !== expectedBaselineSchemaVersion
-  ) {
-    throw new VideoWorkspaceError('invalid');
-  }
   const baseline = parseReviewDocumentBaseline(rawBaseline, duration);
-  if (!baseline || baseline.advancedContent.schemaVersion !== expectedBaselineSchemaVersion)
+  if (
+    !baseline ||
+    !matchesStoredBaselineSchema(
+      rawBaseline,
+      expectedBaselineSchemaVersion,
+      baseline.advancedContent.schemaVersion
+    )
+  )
     throw new VideoWorkspaceError('invalid');
   const recoveryV1 = raw['recoveryV1'];
   if (recoveryV1 !== undefined && typeof recoveryV1 !== 'string')

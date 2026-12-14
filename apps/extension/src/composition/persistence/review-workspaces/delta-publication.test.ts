@@ -30,6 +30,7 @@ import {
 import { deleteVideoWorkspaceProject } from './project-commands';
 import {
   WORKSPACE_CURRENT_DOCUMENT_ORDINAL,
+  computeReviewDocumentDigest,
   workspaceStorageHead,
   workspaceStorageRows,
 } from './storage-format';
@@ -4122,4 +4123,97 @@ it('invalidates format 7 head on proxied ordinal -2 mutation and refuses narrow 
     [],
     afterProxyDelete,
   ]);
+});
+
+function useSchema49Rows() {
+  const head = rows.get('video_workspaces')!.get(id);
+  const history = rows.get('video_workspace_history')!;
+  const current = history.get(JSON.stringify([id, -1]));
+  const baseline = history.get(JSON.stringify([id, 0]));
+  const change = history.get(JSON.stringify([id, 1]));
+  if (!isRecord(head) || !isRecord(current) || !isRecord(baseline) || !isRecord(change))
+    throw new Error('Missing fixture');
+  function asLegacy(value: unknown): unknown {
+    return JSON.parse(
+      JSON.stringify(value, (key, entry: unknown) => (key === 'schemaVersion' ? 49 : entry))
+    );
+  }
+  for (const row of [current, baseline, change]) Object.assign(row, asLegacy(row));
+  head['baselineSchemaVersion'] = 49;
+  head['currentDocumentDigest'] = computeReviewDocumentDigest(current['document']);
+  return head;
+}
+
+it('compacts schema 49 on the first overflow without losing retained history', async () => {
+  const seeded = seedFormat6Workspace({
+    history: buildAnnotationHistory(EDITOR_HISTORY_LIMITS.maxActions),
+  });
+  useSchema49Rows();
+  resetCounters();
+  const ack = await publishVideoWorkspaceDelta({
+    aggregateId: id,
+    expectedRevision: seeded.revision,
+    expectedSourceAssetId: assetId,
+    expectedDraftRevision: null,
+    expectedGeneration: seeded.generation,
+    requestToken: 'legacy-overflow',
+    delta: { kind: 'append', operation: buildAnnotationHistory(1, 'extra')[0]! },
+  });
+  expect(ack.historyStart).toBe(1);
+  expect(observed.historyGetAllCalls).toBe(0);
+  const reopened = await readVideoWorkspace(id);
+  expect(reopened?.workspace.baseline?.annotations[0]?.id).toBe('note-op-0');
+  expect(reopened?.workspace.history.at(-1)?.id).toBe('extra-0');
+});
+
+it('admits schema 49 without rewriting evidence and reopens after undo and redo', async () => {
+  const advanced = createQuickEditAdvancedState();
+  const before = reviewAdvancedContentBaseline(advanced);
+  const seeded = seedFormat6Workspace({
+    history: [
+      {
+        target: 'advancedContent',
+        id: 'legacy',
+        at: 1,
+        before,
+        after: { ...before, actionsEnabled: false },
+      },
+    ],
+  });
+  const head = useSchema49Rows();
+  const digest = head['currentDocumentDigest'];
+  head['currentDocumentDigest'] = '0'.repeat(64);
+  await expect(readVideoWorkspace(id)).rejects.toMatchObject({ code: 'invalid' });
+  head['currentDocumentDigest'] = digest;
+  head['baselineSchemaVersion'] = 50;
+  await expect(readVideoWorkspace(id)).rejects.toMatchObject({ code: 'invalid' });
+  head['baselineSchemaVersion'] = 49;
+  const evidence = structuredClone(rows);
+  expect((await readVideoWorkspace(id))?.workspace.cursor).toBe(1);
+  expect(rows).toEqual(evidence);
+  for (const direction of ['undo', 'redo'] as const) {
+    const request = {
+      aggregateId: id,
+      expectedRevision: seeded.revision + (direction === 'undo' ? 0 : 1),
+      expectedSourceAssetId: assetId,
+      expectedDraftRevision: null,
+      expectedGeneration: seeded.generation,
+      requestToken: 'legacy-' + direction,
+      delta: { kind: 'cursor' as const, direction },
+    };
+    resetCounters();
+    const ack = await publishVideoWorkspaceDelta(request);
+    assertZeroFullPathWork();
+    expect((await publishVideoWorkspaceDelta(request)).revision).toBe(ack.revision);
+    const reopened = await readVideoWorkspace(id);
+    expect(reopened?.workspace.cursor).toBe(direction === 'undo' ? 0 : 1);
+    expect(
+      replayReviewHistory(
+        reopened!.workspace.history,
+        reopened!.workspace.cursor,
+        source,
+        reopened!.workspace.baseline
+      ).advancedContent.actionsEnabled
+    ).toBe(direction === 'undo' ? before.actionsEnabled : false);
+  }
 });

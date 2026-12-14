@@ -159,6 +159,32 @@ export function computeReviewDocumentDigest(document: unknown): string {
   return bytesToHex(sha256(new TextEncoder().encode(canonicalReviewJson(document))));
 }
 
+/** Bind the replay to the stored schema before comparing immutable row evidence. */
+export function reviewDocumentAtStoredSchema(raw: unknown, parsed: ReviewDocument): unknown {
+  const content = parsed.advancedContent;
+  return isRecord(raw) &&
+    isRecord(raw['advancedContent']) &&
+    raw['advancedContent']['schemaVersion'] === 49 &&
+    content.schemaVersion === 50 &&
+    !content.annotationEffects?.shapeClips?.length
+    ? { ...parsed, advancedContent: { ...content, schemaVersion: 49 } }
+    : parsed;
+}
+
+/** Keep the head bound to the exact baseline row even after schema admission. */
+export function matchesStoredBaselineSchema(
+  raw: unknown,
+  expected: number,
+  parsed: number | undefined
+): boolean {
+  return (
+    isRecord(raw) &&
+    isRecord(raw['advancedContent']) &&
+    raw['advancedContent']['schemaVersion'] === expected &&
+    (expected === parsed || (expected === 49 && parsed === 50))
+  );
+}
+
 /** Structural guard for Format 6 currentDocumentDigest. */
 export function isValidCurrentDocumentDigest(value: unknown): value is string {
   return typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
@@ -607,14 +633,17 @@ export function materializeAndInspectWorkspaceStorage(
       return { logical: head, inspected: null };
     }
     const inspected = inspectVideoWorkspace(assembled, operationLifetime, alignWith);
+    const storedDocument =
+      inspected.document &&
+      reviewDocumentAtStoredSchema(currentRow['document'], inspected.document);
     if (
       !inspected.workspace ||
       !inspected.document ||
       (isFormat7 &&
         hasEffectSnapshotsRow !== (inspected.workspace.effectSnapshots !== undefined)) ||
-      !sameReviewWorkspaceValue(currentRow['document'], inspected.document) ||
+      !sameReviewWorkspaceValue(currentRow['document'], storedDocument) ||
       headCurrentDigest !== computeReviewDocumentDigest(currentRow['document']) ||
-      headCurrentDigest !== computeReviewDocumentDigest(inspected.document) ||
+      headCurrentDigest !== computeReviewDocumentDigest(storedDocument) ||
       head['historyBytes'] !== computeWorkspaceHistoryBytes(inspected.workspace.history) ||
       !sameReviewWorkspaceValue(
         headOpIds,
@@ -624,7 +653,11 @@ export function materializeAndInspectWorkspaceStorage(
         headEffectSchemas,
         computeWorkspaceEffectSchemas(inspected.workspace.effectSnapshots)
       ) ||
-      headBaselineSchema !== inspected.workspace.baseline?.advancedContent.schemaVersion ||
+      !matchesStoredBaselineSchema(
+        document,
+        headBaselineSchema,
+        inspected.workspace.baseline?.advancedContent.schemaVersion
+      ) ||
       !sameReviewWorkspaceValue(
         head['referenceCounts'],
         computeWorkspaceReferenceCounts(inspected.workspace, isFormat7)
