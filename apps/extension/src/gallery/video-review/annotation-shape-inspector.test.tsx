@@ -20,11 +20,12 @@ it('edits the selected curve, distinguishes a sampled point and removes keys ind
     clip = change(clip);
   };
   const hide = vi.fn();
+  const show = vi.fn(() => hide);
   const splitShape = vi.fn();
   const editor = {
     splitShape,
     changeShape,
-    curveSelection: { show: () => hide },
+    curveSelection: { show },
   } as unknown as Editor;
   const seek = vi.fn();
   function render(time: number) {
@@ -70,6 +71,9 @@ it('edits the selected curve, distinguishes a sampled point and removes keys ind
       (button) => button.textContent?.trim() === translate('gallery.videoReview.focusKeyHold')
     );
     expect(hold).toBeDefined();
+    expect(show).toHaveBeenLastCalledWith(
+      expect.objectContaining({ selectedId: clip.keys!.opacity![1]!.id })
+    );
     click(translate('gallery.videoReview.focusKeyNext'));
     expect(seek).toHaveBeenLastCalledWith(1.3);
     act(() => hold!.click());

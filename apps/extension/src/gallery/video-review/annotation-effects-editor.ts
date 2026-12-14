@@ -257,6 +257,7 @@ function isTimingOnlyPatch(patch: GesturePatch) {
 
 type CurveSelection = {
   id: string;
+  selectedId?: string | undefined;
   name: string;
   points: readonly { id: string; at: number; target: number }[];
   seek(time: number): void;

@@ -112,6 +112,14 @@ it('keeps annotation clearance above the source header instead of inside its sel
       annotations: [{ id: 'note', text: 'Saved note', anchor: { kind: 'point', time: 1 } }],
     });
     const header = host.querySelector<HTMLElement>('[data-review-header-track="source"]')!;
+    const time = host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.timelineViewport"]'
+    )!;
+    const labels = host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.trackListViewport"]'
+    )!;
+    expect(labels.style.scrollPaddingBlockStart).toBe('28px');
+    expect(time.style.scrollPaddingBlockStart).toBe(labels.style.scrollPaddingBlockStart);
     expect(header.parentElement!.style.top).toBe('42px');
     expect(header.parentElement!.style.height).toBe('48px');
     expect(host.querySelector('[data-ui="gallery.videoReview.sourceLane"]')).not.toBeNull();

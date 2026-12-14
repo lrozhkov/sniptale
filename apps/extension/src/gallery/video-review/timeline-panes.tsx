@@ -279,11 +279,10 @@ function observeReviewPaneLayout(
     setInlineStyleIfChanged(fixed.style, 'height', `${rulerHeight}px`);
     setInlineStyleIfChanged(pinned.style, 'height', `${stack.height}px`);
     setInlineStyleIfChanged(pinned.style, 'top', `${stickyTop}px`);
-    setInlineStyleIfChanged(
-      left.style,
-      'scrollPaddingBlockStart',
-      `${Math.max(rulerHeight, stickyTop + stack.height)}px`
-    );
+    // Keyboard focus must clear the same pinned tracks in both panes.
+    const inset = `${Math.max(rulerHeight, stickyTop + stack.height)}px`;
+    setInlineStyleIfChanged(left.style, 'scrollPaddingBlockStart', inset);
+    setInlineStyleIfChanged(right.style, 'scrollPaddingBlockStart', inset);
     setInlineStyleIfChanged(
       list.style,
       'height',

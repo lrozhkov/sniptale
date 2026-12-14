@@ -841,7 +841,16 @@ it('shows only the active rectangle curve and seeks the mapped time from its mar
   const { createReviewRectangle } =
     await import('../../features/video/review/annotation-effects/shape');
   const seek = vi.fn();
-  const curve = { id: 'first', name: 'Opacity', points: [{ id: 'key', at: 1, target: 3 }], seek };
+  const curve = {
+    id: 'first',
+    name: 'Opacity',
+    selectedId: 'key',
+    points: [
+      { id: 'key', at: 1, target: 3 },
+      { id: 'later', at: 2, target: 4 },
+    ],
+    seek,
+  };
   const shape = { ...createReviewRectangle(2, 5, 0), id: 'first' };
   const props = {
     instances: [],
@@ -853,6 +862,31 @@ it('shows only the active rectangle curve and seeks the mapped time from its mar
   expect(marker.getAttribute('aria-label')).toBe('Opacity · 1.0');
   marker.click();
   expect(seek).toHaveBeenCalledWith(3);
+  expect(marker.getAttribute('aria-pressed')).toBe('true');
+  expect(marker.getAttribute('data-local-space-activation')).toBe('true');
+  const later = host.querySelector<HTMLButtonElement>('[data-property-key="later"]')!;
+  expect(later.getAttribute('aria-pressed')).toBe('false');
+  function press(key: string) {
+    const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+    act(() => {
+      document.activeElement!.dispatchEvent(event);
+    });
+    expect(event.defaultPrevented).toBe(true);
+  }
+  marker.focus();
+  press('ArrowRight');
+  expect(document.activeElement).toBe(later);
+  expect(seek).toHaveBeenCalledTimes(1);
+  press(' ');
+  expect(seek).toHaveBeenLastCalledWith(4);
+  press('ArrowLeft');
+  expect(document.activeElement).toBe(marker);
+  press('Enter');
+  expect(seek).toHaveBeenLastCalledWith(3);
+  render({ ...props, busy: true });
+  expect(marker.disabled).toBe(true);
+  marker.click();
+  expect(seek).toHaveBeenCalledTimes(3);
   render({ ...props, selectedId: null });
   expect(host.querySelector('[data-shape-key-row]')).toBeNull();
 });

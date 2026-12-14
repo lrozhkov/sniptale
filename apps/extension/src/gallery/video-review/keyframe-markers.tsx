@@ -169,6 +169,10 @@ const UNREACHABLE_HIDDEN_MARKER_CLASS = [
   'group-focus-within/pill:opacity-45 group-focus-within/pill:pointer-events-auto',
 ].join(' ');
 
+const ROW_BUTTON =
+  'top-0 flex h-full w-5 items-center justify-center rounded ' +
+  'hover:bg-[var(--sniptale-color-surface-hover)]';
+
 const REACHABLE_HIDDEN_MARKER_CLASS = [
   'opacity-0 pointer-events-none',
   'group-hover/pill:opacity-100 group-hover/pill:pointer-events-auto',
@@ -176,7 +180,7 @@ const REACHABLE_HIDDEN_MARKER_CLASS = [
 ].join(' ');
 
 /**
- * Shared rotated-diamond keyframe markers for Focus and CursorMotion pills.
+ * Shared keyframe markers for Focus, CursorMotion and individual property curves.
  * Revealed on pill selection, hover, or focus-within (`group/pill` on parent pill).
  */
 export function ReviewKeyframeMarkers({
@@ -189,7 +193,7 @@ export function ReviewKeyframeMarkers({
   disabled = false,
 }: {
   pillSelected: boolean;
-  dataAttr: 'focus-key' | 'motion-point';
+  dataAttr: 'focus-key' | 'motion-point' | 'property-key';
   markers: readonly ReviewKeyframeMarkerItem[];
   onSelect(id: string): void;
   suppressClickIdRef?: RefObject<string | null>;
@@ -197,6 +201,7 @@ export function ReviewKeyframeMarkers({
   disabled?: boolean | undefined;
 }) {
   if (!markers.length) return null;
+  const row = dataAttr === 'property-key';
   return (
     <div className="pointer-events-none absolute inset-0 z-20 @container/keyframes">
       {markers.map((marker) => {
@@ -218,11 +223,12 @@ export function ReviewKeyframeMarkers({
             : isBoundary || marker.draggable === false
               ? 'cursor-pointer'
               : 'cursor-ew-resize';
-        const dataProps =
-          dataAttr === 'focus-key'
+        const dataProps = row
+          ? { 'data-property-key': marker.id }
+          : dataAttr === 'focus-key'
             ? { 'data-focus-key': marker.id }
             : { 'data-motion-point': marker.id };
-        const useSeparateGlyph = isBoundary || verticalBand === 'top';
+        const useSeparateGlyph = row || isBoundary || verticalBand === 'top';
         const buttonGeometry = isBoundary
           ? [
               'top-0 z-30 flex h-[5px] w-3 -translate-x-1/2 -translate-y-1/2',
@@ -255,13 +261,17 @@ export function ReviewKeyframeMarkers({
             aria-pressed={marker.selected}
             className={[
               'absolute',
-              buttonGeometry,
+              row ? ROW_BUTTON : buttonGeometry,
               'transition-opacity focus-visible:outline-none focus-visible:ring-1',
               'focus-visible:ring-[var(--sniptale-color-accent)]',
               visibility,
               cursor,
             ].join(' ')}
-            style={{ left: `${clampPercent(marker.positionPercent)}%` }}
+            style={{
+              left: row
+                ? `clamp(0px, ${clampPercent(marker.positionPercent)}% - 10px, 100% - 20px)`
+                : `${clampPercent(marker.positionPercent)}%`,
+            }}
             onPointerDown={(event) => {
               if (!isBoundary && marker.draggable !== false) return;
               event.stopPropagation();
@@ -278,6 +288,17 @@ export function ReviewKeyframeMarkers({
               event.stopPropagation();
             }}
             onKeyDown={(event) => {
+              if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+                if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || disabled)
+                  return;
+                event.preventDefault();
+                event.stopPropagation();
+                const node = event.currentTarget;
+                const neighbor =
+                  event.key === 'ArrowLeft' ? node.previousElementSibling : node.nextElementSibling;
+                if (neighbor instanceof HTMLButtonElement) neighbor.focus();
+                return;
+              }
               if (event.key !== 'Enter' && event.key !== ' ') return;
               event.preventDefault();
               event.stopPropagation();

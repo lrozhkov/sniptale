@@ -1,3 +1,4 @@
+import { ReviewKeyframeMarkers } from './keyframe-markers';
 import {
   anchorReviewVisualDisplay,
   displayReviewVisualAnchor,
@@ -915,32 +916,27 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
             className="absolute inset-x-0 overflow-hidden"
             style={{ top: (curveRow + 1) * height, height }}
           >
-            {curve.points.map((point) => {
-              const left =
-                ((display?.resultToDisplay(point.target) ?? point.target) / props.duration) * 100;
-              const name = curve.name + ' · ' + point.at.toFixed(1);
-              return (
-                <button
-                  key={point.id}
-                  type="button"
-                  aria-label={name}
-                  title={name}
-                  disabled={props.busy}
-                  className={[
-                    'absolute top-0 flex h-full w-5 items-center justify-center rounded',
-                    'hover:bg-[var(--sniptale-color-surface-hover)]',
-                  ].join(' ')}
-                  style={{ left: 'clamp(0px, calc(' + left + '% - 10px), 100% - 20px)' }}
-                  onPointerDown={(event) => event.stopPropagation()}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    curve.seek(point.target);
-                  }}
-                >
-                  <span aria-hidden className="size-2 rotate-45 rounded-[1px] bg-current" />
-                </button>
-              );
-            })}
+            <ReviewKeyframeMarkers
+              pillSelected
+              dataAttr="property-key"
+              disabled={props.busy}
+              markers={curve.points.map((point) => {
+                const target = display?.resultToDisplay(point.target) ?? point.target;
+                const label = curve.name + ' · ' + point.at.toFixed(1);
+                return {
+                  id: point.id,
+                  label,
+                  title: label,
+                  positionPercent: (target / props.duration) * 100,
+                  selected: curve.selectedId === point.id,
+                  draggable: false,
+                };
+              })}
+              onSelect={(id) => {
+                const point = curve.points.find((p) => p.id === id);
+                if (point) curve.seek(point.target);
+              }}
+            />
           </div>
         )}
         <ReviewTrackCuts projection={props.projection} />

@@ -341,8 +341,15 @@ export function ReviewShapeInspector({
   }, [clip, channel, segments]);
   const show = expanded && !locked(active) && points.length > 0;
   useEffect(() => {
-    if (show) return editor.curveSelection.show({ id: clip.id, name: curveLabel, points, seek });
-  }, [show, clip.id, curveLabel, points, seek, editor.curveSelection]);
+    if (show)
+      return editor.curveSelection.show({
+        id: clip.id,
+        name: curveLabel,
+        points,
+        seek,
+        selectedId: selected?.id,
+      });
+  }, [show, clip.id, curveLabel, points, seek, editor.curveSelection, selected?.id]);
   const prev = points.findLast((p) => p.at < (selected?.at ?? at));
   const next = points.find((p) => p.at > (selected?.at ?? at));
   const controls =
