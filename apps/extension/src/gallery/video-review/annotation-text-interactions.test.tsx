@@ -197,20 +197,36 @@ it('applies independent phase options and exposes only the settings each active 
     'gallery.videoReview.annotationTextDirection',
     'gallery.videoReview.annotationTextDirection_left'
   );
+  setValue('gallery.videoReview.annotationTextPhaseTime', '0.6');
+  setValue('gallery.videoReview.annotationTextDistance', '24');
+  const selectPhase = (index: number) => {
+    const buttons = host.querySelectorAll<HTMLButtonElement>(
+      '[data-property-segments]:has(+ .review-text-motion-phase) button'
+    );
+    const before = value;
+    act(() => buttons[index]!.click());
+    expect(buttons[index]!.getAttribute('aria-pressed')).toBe('true');
+    expect(value).toBe(before);
+  };
+  selectPhase(1);
   await choose(
     'gallery.videoReview.annotationTextHold',
     'gallery.videoReview.annotationTextPreset_shine'
   );
+  expect(
+    host.querySelector(
+      `input[aria-label="${labels('gallery.videoReview.annotationTextPhaseTime')}"]`
+    )
+  ).toBeNull();
+  setValue('gallery.videoReview.annotationTextPeriod', '2.5');
+  setValue('gallery.videoReview.annotationTextAmount', '60');
+  selectPhase(2);
   await choose(
     'gallery.videoReview.annotationTextExit',
     'gallery.videoReview.annotationTextPreset_cascade'
   );
-  setValue('gallery.videoReview.annotationTextPhaseTime', '0.6');
-  setValue('gallery.videoReview.annotationTextPhaseTime', '0.9', 1);
-  setValue('gallery.videoReview.annotationTextDistance', '24');
+  setValue('gallery.videoReview.annotationTextPhaseTime', '0.9');
   setValue('gallery.videoReview.annotationTextStagger', '70');
-  setValue('gallery.videoReview.annotationTextPeriod', '2.5');
-  setValue('gallery.videoReview.annotationTextAmount', '60');
   setValue('gallery.videoReview.annotationTextFontSize', '11');
   expect(value).toMatchObject({
     entrance: { preset: 'slide', direction: 'left', duration: 0.6, distance: 0.24 },
@@ -218,11 +234,33 @@ it('applies independent phase options and exposes only the settings each active 
     exit: { preset: 'cascade', duration: 0.9, stagger: 0.7 },
     fontSize: 0.11,
   });
+  selectPhase(0);
+  expect(Number(field('gallery.videoReview.annotationTextDistance').value)).toBe(24);
+  selectPhase(1);
   await choose(
     'gallery.videoReview.annotationTextHold',
     'gallery.videoReview.annotationTextPreset_none'
   );
   expect(value.loop).toEqual({ preset: 'none', period: 2.5, amount: 0.6 });
+});
+
+it('lets a busy inspector show another phase while keeping its edits disabled', () => {
+  const { editor } = fixture();
+  act(() =>
+    root.render(
+      <ReviewInspectorPresentation value="all">
+        <ReviewAnnotationTextInspector clip={title} busy editor={editor} />
+      </ReviewInspectorPresentation>
+    )
+  );
+  const exit = host.querySelectorAll<HTMLButtonElement>(
+    '[data-property-segments]:has(+ .review-text-motion-phase) button'
+  )[2]!;
+  act(() => exit.click());
+  expect(exit.getAttribute('aria-pressed')).toBe('true');
+  expect(host.querySelector<HTMLButtonElement>('.review-text-motion-phase button')?.disabled).toBe(
+    true
+  );
 });
 
 function mountEditableTitle() {
@@ -1319,11 +1357,18 @@ it(
 
     // Dependent fields under Background, Outline, Shadow and motion phases use .review-annotation-dependent.
     const dependents = host.querySelectorAll('.review-annotation-dependent');
-    expect(dependents.length).toBeGreaterThanOrEqual(6);
+    expect(dependents.length).toBeGreaterThanOrEqual(4);
 
-    // Separated Entrance / Hold / Exit phase fieldsets.
+    // Keep the other presets visible without mounting their controls.
     const phases = host.querySelectorAll('fieldset.review-text-motion-phase');
-    expect(phases).toHaveLength(3);
+    expect(phases).toHaveLength(1);
+    const summary = phases[0]!.previousElementSibling!;
+    expect(summary.querySelectorAll('button')).toHaveLength(3);
+    for (const preset of ['slide', 'shine', 'fade'] as const) {
+      expect(summary.textContent).toContain(
+        labels(`gallery.videoReview.annotationTextPreset_${preset}`)
+      );
+    }
 
     // Clean clip collapses Background and Effects by default while keeping Font open.
     act(() =>

@@ -7699,7 +7699,7 @@
       "annotationTextStarter": "Title",
       "annotationTextMotion": "Animation",
       "annotationTextEntrance": "Entrance",
-      "annotationTextHold": "Hold",
+      "annotationTextHold": "Loop",
       "annotationTextExit": "Exit",
       "annotationTextLoop": "Loop",
       "annotationTextPeriod": "Period",

@@ -1,4 +1,4 @@
-import type { ComponentType } from 'react';
+import { useState, type ComponentType } from 'react';
 import {
   REVIEW_TEXT_DIRECTIONS,
   REVIEW_TEXT_LOOPS,
@@ -7,6 +7,7 @@ import {
 } from '../features/video/review/annotation-effects/types';
 import { translate } from '../platform/i18n';
 import { NumericRow, SelectField } from './compact-inspector-controls';
+import { TextWithOverflowHint } from './compact-inspector-controls/overflow-hint';
 import { PresetDrawerField } from './preset-drawer/drawer';
 const textMotionGroups = {
   none: null,
@@ -26,47 +27,73 @@ const textMotionGroups = {
   squeeze: 'Motion',
 } as const;
 
-export function AnimatedTitleMotion({
-  clip,
-  disabled,
-  change,
-  Preview,
-  phaseClassName,
-  dependentClassName,
-  selectClassName,
-}: PhaseFields & { phaseClassName: string }) {
-  const phases = [
-    { id: 'entrance', label: translate('gallery.videoReview.annotationTextEntrance') },
-    { id: 'hold', label: translate('gallery.videoReview.annotationTextHold') },
-    { id: 'exit', label: translate('gallery.videoReview.annotationTextExit') },
-  ] as const;
-  return phases.map((phase) => (
-    <fieldset key={phase.id} aria-label={phase.label} className={phaseClassName}>
-      {phase.id === 'hold' ? (
-        <ReviewTextLoopFields
-          label={phase.label}
-          clip={clip}
-          disabled={disabled}
-          change={change}
-          dependentClassName={dependentClassName}
-          selectClassName={selectClassName}
-          Preview={Preview}
-        />
-      ) : (
-        <ReviewTextTransitionFields
-          phase={phase.id}
-          label={phase.label}
-          clip={clip}
-          disabled={disabled}
-          change={change}
-          dependentClassName={dependentClassName}
-          selectClassName={selectClassName}
-          Preview={Preview}
-        />
-      )}
-    </fieldset>
-  ));
+type MotionProps = PhaseFields & { phaseClassName: string };
+
+export function AnimatedTitleMotion(props: MotionProps) {
+  return <MotionPhases key={props.clip.id} {...props} />;
 }
+
+function MotionPhases({ phaseClassName, ...fields }: MotionProps) {
+  const { clip } = fields;
+  const phases = [
+    {
+      id: 'entrance',
+      label: translate('gallery.videoReview.annotationTextEntrance'),
+      preset: clip.entrance.preset,
+    },
+    {
+      id: 'hold',
+      label: translate('gallery.videoReview.annotationTextHold'),
+      preset: clip.loop.preset,
+    },
+    {
+      id: 'exit',
+      label: translate('gallery.videoReview.annotationTextExit'),
+      preset: clip.exit.preset,
+    },
+  ] as const;
+  const [active, setActive] = useState<(typeof phases)[number]['id']>('entrance');
+  const phase = phases.find((item) => item.id === active)!;
+  return (
+    <div className="grid min-w-0 gap-2">
+      <div
+        role="group"
+        aria-label={translate('gallery.videoReview.annotationTextMotion')}
+        data-property-segments=""
+        className="grid min-w-0 grid-cols-3 rounded-[6px] border border-[var(--sniptale-color-border-soft)]"
+      >
+        {phases.map(({ id, label, preset }) => (
+          <button
+            key={id}
+            type="button"
+            data-segment-face=""
+            aria-pressed={active === id}
+            data-local-space-activation="true"
+            onClick={() => setActive(id)}
+            className="min-w-0 px-1 py-1 text-[13px] leading-[18px] cursor-pointer"
+          >
+            <TextWithOverflowHint
+              className={active === id ? 'block truncate font-semibold' : 'block truncate'}
+              text={label}
+            />
+            <TextWithOverflowHint
+              className="block truncate text-[11px] leading-4 text-[var(--sniptale-color-text-secondary)]"
+              text={translate(`gallery.videoReview.annotationTextPreset_${preset}`)}
+            />
+          </button>
+        ))}
+      </div>
+      <fieldset key={phase.id} aria-label={phase.label} className={phaseClassName}>
+        {phase.id === 'hold' ? (
+          <ReviewTextLoopFields {...fields} label={phase.label} />
+        ) : (
+          <ReviewTextTransitionFields {...fields} phase={phase.id} label={phase.label} />
+        )}
+      </fieldset>
+    </div>
+  );
+}
+
 type PhaseFields = {
   Preview:
     | ComponentType<

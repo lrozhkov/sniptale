@@ -1072,11 +1072,6 @@ button.review-text-template-option[data-command-press] > .sniptale-command-conte
   padding: 0;
   border: 0;
 }
-.review-text-motion-phase + .review-text-motion-phase {
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--sniptale-color-border-soft);
-}
 .review-text-template-label {
   font-size: 11px;
   line-height: 16px;

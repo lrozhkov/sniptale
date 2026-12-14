@@ -849,6 +849,7 @@ for (const locale of ['en', 'ru'] as const) {
           preserveMediaLibrary: true,
           storage: {
             'sniptale-locale-preference': locale,
+            'sniptale-theme-preference': locale === 'ru' ? 'dark' : 'light',
             sniptale_quick_preview_preferences: {
               rasterPreset: locale === 'ru' ? 'current' : '360p',
               frameRate: locale === 'ru' ? 'current' : '30',
@@ -859,11 +860,13 @@ for (const locale of ['en', 'ru'] as const) {
           },
         };
       }, locale);
-      await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}`);
+      const theme = locale === 'ru' ? 'dark' : 'light';
+      await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?theme=${theme}`);
       await page.locator('[data-ui="gallery.page.root"]').waitFor();
       await seedReviewVideo(page, 'review-vp8-opus.webm', { width: 160, height: 90, duration: 12 });
       await page.reload();
       await open();
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
       await button('gallery.videoReview.advancedEditing').click();
       const subtitles = dialog.locator(
         '[data-review-header-track="text"] [data-review-track-select]'
@@ -1015,27 +1018,6 @@ for (const locale of ['en', 'ru'] as const) {
         exact: true,
       });
       if (await animationTab.isVisible()) await animationTab.click();
-      await selectPresetOption(
-        inspector.getByRole('button', {
-          name: label('gallery.videoReview.annotationTextEntrance'),
-          exact: true,
-        }),
-        label('gallery.videoReview.annotationTextPreset_cascade')
-      );
-      await selectPresetOption(
-        inspector.getByRole('button', {
-          name: label('gallery.videoReview.annotationTextHold'),
-          exact: true,
-        }),
-        label('gallery.videoReview.annotationTextPreset_shine')
-      );
-      await selectPresetOption(
-        inspector.getByRole('button', {
-          name: label('gallery.videoReview.annotationTextExit'),
-          exact: true,
-        }),
-        label('gallery.videoReview.annotationTextPreset_blur')
-      );
       const duration = (phase: 'Entrance' | 'Exit') =>
         inspector
           .getByRole('group', {
@@ -1050,7 +1032,31 @@ for (const locale of ['en', 'ru'] as const) {
         await field.fill(en);
         await field.press('Tab');
       };
+      const phases = inspector
+        .getByRole('group', {
+          name: label('gallery.videoReview.annotationTextMotion'),
+          exact: true,
+        })
+        .locator('[data-segment-face]');
+      await expect(phases).toHaveCount(3);
+      await expect(phases.first()).toHaveAttribute('aria-pressed', 'true');
+      await selectPresetOption(
+        inspector.getByRole('button', {
+          name: label('gallery.videoReview.annotationTextEntrance'),
+          exact: true,
+        }),
+        label('gallery.videoReview.annotationTextPreset_cascade')
+      );
       await changeNumber(duration('Entrance'), '0.62');
+      await phases.nth(1).press('Enter');
+      await expect(duration('Entrance')).toHaveCount(0);
+      await selectPresetOption(
+        inspector.getByRole('button', {
+          name: label('gallery.videoReview.annotationTextHold'),
+          exact: true,
+        }),
+        label('gallery.videoReview.annotationTextPreset_shine')
+      );
       await changeNumber(
         inspector.getByRole('textbox', {
           name: label('gallery.videoReview.annotationTextPeriod'),
@@ -1058,9 +1064,22 @@ for (const locale of ['en', 'ru'] as const) {
         }),
         '2.25'
       );
+      await phases.nth(2).click();
+      await selectPresetOption(
+        inspector.getByRole('button', {
+          name: label('gallery.videoReview.annotationTextExit'),
+          exact: true,
+        }),
+        label('gallery.videoReview.annotationTextPreset_blur')
+      );
       await changeNumber(duration('Exit'), '0.48');
-      await expect(inspector.locator('fieldset.review-text-motion-phase')).toHaveCount(3);
-      await expect(inspector.locator('.review-annotation-dependent')).toHaveCount(3);
+      await expect(inspector.locator('fieldset.review-text-motion-phase')).toHaveCount(1);
+      await expect(inspector.locator('.review-annotation-dependent')).toHaveCount(1);
+      for (const [index, preset] of (['cascade', 'shine', 'blur'] as const).entries()) {
+        await expect(phases.nth(index)).toContainText(
+          label(`gallery.videoReview.annotationTextPreset_${preset}`)
+        );
+      }
       if (size.width === 1920) {
         const scrollOwner = dialog.locator('.review-inspector-scroll');
         const initialWidth = await scrollOwner.evaluate((node) =>
@@ -1596,6 +1615,10 @@ test('previews localized text motion and keeps the visual preset after editing a
     await drawer.getByRole('searchbox').press('Escape');
     await expect(drawer).toBeHidden();
 
+    await text
+      .locator('[data-property-segments]:has(+ .review-text-motion-phase) button')
+      .nth(1)
+      .click();
     const hold = text.getByRole('button', {
       name: label('gallery.videoReview.annotationTextHold'),
       exact: true,
@@ -2309,7 +2332,7 @@ test('Native marker title survives Gallery transfer, reload and export without s
         }, expected)
       )
       .toBeLessThan(14);
-    const style = page.getByRole('button', {
+    const style = page.getByRole('tab', {
       name: label('videoEditor.sidebar.inspectorGroupStyle'),
       exact: true,
     });

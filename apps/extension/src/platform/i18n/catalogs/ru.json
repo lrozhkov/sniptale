@@ -7699,7 +7699,7 @@
       "annotationTextStarter": "Заголовок",
       "annotationTextMotion": "Анимация",
       "annotationTextEntrance": "Вход",
-      "annotationTextHold": "Удержание",
+      "annotationTextHold": "Повтор",
       "annotationTextExit": "Выход",
       "annotationTextLoop": "Цикл",
       "annotationTextPeriod": "Период",

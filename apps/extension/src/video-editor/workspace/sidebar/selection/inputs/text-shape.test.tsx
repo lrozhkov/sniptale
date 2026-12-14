@@ -107,6 +107,17 @@ function registerTextFieldTests() {
     expect(panel.textContent).toContain('gallery.videoReview.annotationTextFamily');
     expect(panel.textContent).toContain('gallery.videoReview.annotationTextPreset_cascade');
     expect(panel.textContent).toContain('gallery.videoReview.annotationTextHold');
+    const phase = panel.querySelector('fieldset')!;
+    const switches = phase.previousElementSibling!.querySelectorAll('button');
+    expect(switches).toHaveLength(3);
+    await act(async () => switches[1]!.click());
+    expect(panel.querySelector('fieldset')!.getAttribute('aria-label')).toBe(
+      'gallery.videoReview.annotationTextHold'
+    );
+    await act(async () => switches[2]!.click());
+    expect(panel.querySelector('fieldset')!.getAttribute('aria-label')).toBe(
+      'gallery.videoReview.annotationTextExit'
+    );
     expect(container!.textContent).not.toContain('videoEditor.sidebar.textWeightLabel');
     expect(onUpdateTextStyle).not.toHaveBeenCalled();
   });
