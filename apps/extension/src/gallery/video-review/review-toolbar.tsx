@@ -256,9 +256,7 @@ export function ReviewTimelineToolbar(props: ToolbarProps) {
         {track === 'zoom' && features.zoomTrackVisible && props.focusTool ? (
           <>
             <ReviewFocusToolControl tool={props.focusTool} busy={busy} />
-            {features.annotationEffectsTrackVisible && props.annotationTool && (
-              <LiftRegionTool tool={props.annotationTool} busy={busy} />
-            )}
+            {props.annotationTool && <LiftRegionTool tool={props.annotationTool} busy={busy} />}
           </>
         ) : null}
         {track === 'originalAudio' &&

@@ -76,6 +76,9 @@ export function resolveQuickEditEffectiveFeatures(
   state: QuickEditAdvancedState
 ): QuickEditEffectiveFeatures {
   const advanced = state.ui.mode === 'advanced';
+  const zoomApplied = advanced && state.ui.tracks.zoom && state.zoom.enabled;
+  const lane = state.annotationEffects;
+  const graphics = advanced && state.ui.tracks.annotationEffects !== false && !!lane?.enabled;
   return {
     mode: state.ui.mode,
     actionsTrackVisible: advanced,
@@ -89,12 +92,13 @@ export function resolveQuickEditEffectiveFeatures(
     webcamApplied: advanced && !!state.webcam?.enabled && state.ui.tracks.webcam !== false,
     annotationEffectsTrackVisible: advanced && state.ui.tracks.annotationEffects !== false,
     annotationEffectsApplied:
-      advanced &&
-      state.ui.tracks.annotationEffects !== false &&
-      !!state.annotationEffects?.enabled &&
-      (!!state.annotationEffects.shapeClips?.some((clip) => clip.enabled) ||
-        state.annotationEffects.instances.some((instance) => instance.enabled) ||
-        !!state.annotationEffects.textClips?.some((clip) => clip.enabled && clip.text.trim())),
+      ((graphics || zoomApplied) &&
+        !!lane?.shapeClips?.some(
+          (clip) => clip.enabled && (clip.sourceX === undefined ? graphics : zoomApplied)
+        )) ||
+      (graphics &&
+        (lane.instances.some((instance) => instance.enabled) ||
+          !!lane.textClips?.some((clip) => clip.enabled && clip.text.trim()))),
     watermarkApplied:
       advanced &&
       (state.watermark?.mode === 'text' ||
@@ -110,7 +114,7 @@ export function resolveQuickEditEffectiveFeatures(
       state.actionsEnabled !== false &&
       (reviewTrackEnabled(state.ui, 'keyboard') || reviewTrackEnabled(state.ui, 'mouse')),
     overlaysVisible: advanced && state.ui.overlaysVisible,
-    zoomApplied: advanced && state.ui.tracks.zoom && state.zoom.enabled,
+    zoomApplied,
     backgroundApplied: advanced && state.background.enabled,
     originalAudioApplied: reviewTrackEnabled(state.ui, 'originalAudio'),
     voiceoverApplied: advanced && reviewTrackEnabled(state.ui, 'voiceover'),
@@ -158,6 +162,22 @@ const cursorRegions = new WeakMap<
   CursorRegionCache[]
 >();
 
+// The authored graphics share ordering, but lifted samples follow the Focus switch.
+export function visibleReviewGraphics(
+  lane: QuickEditAdvancedState['annotationEffects'],
+  annotations: boolean,
+  focus: boolean
+): QuickEditAdvancedState['annotationEffects'] {
+  if (!lane) return undefined;
+  const show = annotations && lane.enabled;
+  if (!focus && !show) return undefined;
+  if (show && (focus || !lane.shapeClips?.some((clip) => clip.sourceX !== undefined))) return lane;
+  const shapeClips = lane.shapeClips?.filter((clip) => (clip.sourceX !== undefined) === focus);
+  if (!show) return shapeClips?.length ? { enabled: true, instances: [], shapeClips } : undefined;
+  const { shapeClips: _, ...rest } = lane;
+  return shapeClips?.length ? { ...rest, shapeClips } : rest;
+}
+
 /** Derives the applied configuration without mutating the stored document. */
 export function resolveQuickEditEffectiveState(
   state: QuickEditAdvancedState,
@@ -172,23 +192,30 @@ export function resolveQuickEditEffectiveState(
   const anchoredCamera = webcam && hasReviewWebcamAnchors(webcam);
   const cameraTimeline = state.cameraTimeline ?? (anchoredCamera ? undefined : segments);
   const resultDuration = segments ? (segments.at(-1)?.resultEnd ?? 0) : Infinity;
+  const visible = features.annotationEffectsApplied
+    ? visibleReviewGraphics(
+        state.annotationEffects,
+        features.annotationEffectsTrackVisible,
+        features.zoomApplied
+      )
+    : undefined;
   const annotationEffects =
-    features.annotationEffectsApplied &&
-    (state.annotationEffects?.instances.some(
+    visible &&
+    (visible?.instances.some(
       (instance) =>
         instance.enabled &&
         (!instance.visualAnchor ||
           !segments ||
           projectReviewAnnotationEffect(instance, segments).slices.length)
     ) ||
-      state.annotationEffects?.shapeClips?.some(
+      visible?.shapeClips?.some(
         (clip) =>
           clip.enabled &&
           (clip.visualAnchor
             ? !segments || projectReviewAnnotationTextClip(clip, segments).slices.length > 0
             : clip.start < resultDuration)
       ) ||
-      state.annotationEffects?.textClips?.some(
+      visible?.textClips?.some(
         (clip) =>
           clip.enabled &&
           clip.text.trim() &&
@@ -196,7 +223,7 @@ export function resolveQuickEditEffectiveState(
             ? !segments || projectReviewAnnotationTextClip(clip, segments).slices.length > 0
             : clip.start < resultDuration)
       ))
-      ? state.annotationEffects
+      ? visible
       : undefined;
   const cursorTrackActive =
     advanced && state.cursorMotionEnabled !== false && state.ui.tracks.cursorMotion !== false;

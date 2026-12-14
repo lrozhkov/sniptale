@@ -123,6 +123,7 @@ it('seeks to an uncertain sample and cancels outstanding tracking when playback 
     changeShape = vi.fn();
   const content = {
     ...createQuickEditAdvancedContent(),
+    zoom: { enabled: true, regions: [] },
     annotationEffects: { enabled: true, instances: [], shapeClips: [clip] },
   };
   const snapshot = {

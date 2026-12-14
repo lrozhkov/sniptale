@@ -58,6 +58,7 @@ import type { ReviewStageBinding } from './stage-binding';
 import {
   resolveQuickEditEffectiveEdits,
   resolveQuickEditEffectiveFeatures,
+  visibleReviewGraphics,
 } from '../../features/video/review/advanced/effective';
 import {
   isQuickEditSourceStyleFamilyInherited,
@@ -2445,7 +2446,11 @@ export function useReviewPreviewInputs(
   latest.current = state;
   const segments = state.timeline.timeMap.getSegments();
   const advanced = state.advanced.ui.mode === 'advanced';
-  const captionEnabled = resolveQuickEditEffectiveFeatures(state.advanced).captionsApplied;
+  const {
+    captionsApplied: captionEnabled,
+    annotationEffectsTrackVisible,
+    zoomApplied: focusVisible,
+  } = resolveQuickEditEffectiveFeatures(state.advanced);
   const captions = useMemo(
     () =>
       captionEnabled && state.advanced.captions
@@ -2459,12 +2464,19 @@ export function useReviewPreviewInputs(
   );
   const previewWorkspace = resource.session.getSnapshot().snapshot.workspace;
   const effectSnapshots = previewWorkspace.effectSnapshots;
-  const annotationLane = state.annotationEffects?.previewLane ?? state.features.annotationEffects;
+  const previewLane = state.annotationEffects?.previewLane;
+  const annotationLane = useMemo(
+    () =>
+      previewLane
+        ? visibleReviewGraphics(previewLane, annotationEffectsTrackVisible, focusVisible)
+        : state.features.annotationEffects,
+    [previewLane, annotationEffectsTrackVisible, focusVisible, state.features.annotationEffects]
+  );
   const annotations = useMemo(
     () =>
-      state.features.annotationEffects
+      state.features.annotationEffects && annotationLane
         ? {
-            lane: annotationLane!,
+            lane: annotationLane,
             snapshots: effectSnapshots ?? [],
             segments,
           }
@@ -2866,8 +2878,11 @@ export function useReviewPreviewInputs(
       cursorMotionEnabled:
         state.advanced.ui.tracks.cursorMotion !== false &&
         state.advanced.cursorMotionEnabled !== false,
-      annotationEditingEnabled: advanced && state.advanced.ui.tracks.annotationEffects !== false,
-      annotationEditor: state.annotationEffects,
+      annotationEditingEnabled: annotationEffectsTrackVisible || focusVisible,
+      annotationEditor:
+        state.annotationEffects && previewLane !== annotationLane
+          ? { ...state.annotationEffects, previewLane: annotationLane }
+          : state.annotationEffects,
       annotationSnapshots: effectSnapshots ?? EMPTY_PREVIEW_EFFECT_SNAPSHOTS,
       canvasComments: {
         selectedId: state.canvasComments.selectedId,

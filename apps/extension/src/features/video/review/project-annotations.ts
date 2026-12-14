@@ -91,6 +91,7 @@ export function planReviewProjectAnnotations(args: {
   source: { width: number; height: number; assetId: string; sourceInstanceId: string };
   scene: { width: number; height: number };
   visible: boolean;
+  focusVisible?: boolean;
   tracks: VideoProject['tracks'];
 }): {
   clips: (VideoProjectEffectClip | VideoProjectTextClip | VideoProjectShapeClip)[];
@@ -129,7 +130,10 @@ export function planReviewProjectAnnotations(args: {
         name,
         kind: 'PRIMARY',
         order: firstOrder - index,
-        visible: args.visible && annotations.enabled,
+        visible:
+          'kind' in annotation && annotation.sourceX !== undefined
+            ? !!args.focusVisible
+            : args.visible && annotations.enabled,
         locked: false,
       });
       const placement = {

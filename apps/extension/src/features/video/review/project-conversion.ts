@@ -435,7 +435,8 @@ export function planReviewProjectConversion(args: {
     segments,
     source: { ...args.source, assetId: asset.id, sourceInstanceId: timeline.sourceInstanceId },
     scene: { width: scene.scene.width, height: scene.scene.height },
-    visible: args.ui.mode === 'advanced' && args.ui.tracks.annotationEffects !== false,
+    visible: application.annotationEffectsTrackVisible,
+    focusVisible: application.zoomApplied,
     tracks: [...seedTracks, ...externalAudio.tracks, ...camera.tracks],
   });
   if (!annotations) return blocked({ kind: 'unmapped-content', field: 'annotationEffects' });

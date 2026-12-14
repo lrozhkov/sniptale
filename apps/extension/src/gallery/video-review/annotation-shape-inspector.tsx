@@ -122,7 +122,8 @@ function FollowRegion({
       return (
         !signal.aborted &&
         state.document === before.document &&
-        state.snapshot.workspace.advanced.ui.tracks.annotationEffects !== false
+        state.snapshot.workspace.advanced.ui.tracks.zoom !== false &&
+        state.document.advancedContent.zoom.enabled
       );
     };
     setStatus({ label: '' });

@@ -2017,3 +2017,32 @@ it('does not block Simple-mode Cut when authored keyboard/mouse presses are pres
     })
   ).toBeNull();
 });
+
+it('separates live regions from annotation visibility in preview and export', async () => {
+  const { createReviewRectangle } = await import('../annotation-effects/shape');
+  const state = createQuickEditAdvancedState();
+  state.ui.mode = 'advanced';
+  state.zoom.enabled = true;
+  const live = createReviewRectangle(0, 3, 0, true),
+    plate = createReviewRectangle(1, 3, 1);
+  const lane = { enabled: true, instances: [], shapeClips: [live, plate] };
+  state.annotationEffects = lane;
+  const read = () => resolveQuickEditEffectiveState(state).annotationEffects;
+  state.ui.tracks.zoom = true;
+  expect(read()).toBe(lane);
+  state.ui.tracks.annotationEffects = false;
+  expect(read()?.shapeClips).toEqual([live]);
+  lane.enabled = false;
+  expect(read()).toMatchObject({ enabled: true, shapeClips: [live] });
+  state.ui.tracks.zoom = false;
+  expect(read()).toBeUndefined();
+  lane.enabled = true;
+  state.ui.tracks.annotationEffects = true;
+  expect(read()?.shapeClips).toEqual([plate]);
+  state.ui.tracks.zoom = true;
+  state.zoom.enabled = false;
+  expect(read()?.shapeClips).toEqual([plate]);
+  state.ui.mode = 'basic';
+  expect(read()).toBeUndefined();
+  expect(lane.shapeClips).toEqual([live, plate]);
+});

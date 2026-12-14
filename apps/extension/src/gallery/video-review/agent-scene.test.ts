@@ -288,6 +288,14 @@ it('validates source coordinates in the public result and reports protected inte
         },
       ],
     });
+    const switchTracks = async (zoom: boolean, annotationEffects: boolean) =>
+      agent.execute({
+        type: 'tracks.switch',
+        version: (await agent.inspect()).version,
+        requestId: crypto.randomUUID(),
+        enabled: { zoom, annotationEffects },
+      });
+    await switchTracks(true, true);
     const contract = editingTools.find((tool) => tool.name === 'project.inspect')!;
     const at = async (time: number) =>
       contract.output.parse(await agent.execute({ type: 'project.inspect', at: time }));
@@ -296,6 +304,11 @@ it('validates source coordinates in the public result and reports protected inte
       scene: { layers: [{ source, unavailable: 'protected' }, { kind: 'rectangle' }] },
     });
     expect(await at(4)).not.toHaveProperty('scene.layers.0.unavailable');
+    await switchTracks(false, true);
+    expect(await at(3)).toMatchObject({ scene: { layers: [{ kind: 'rectangle' }] } });
+    await switchTracks(true, false);
+    expect(await at(3)).toMatchObject({ scene: { layers: [{ source }] } });
+    expect(await at(3)).not.toHaveProperty('scene.layers.0.unavailable');
   } finally {
     agent.close();
   }
@@ -304,6 +317,12 @@ it('validates source coordinates in the public result and reports protected inte
 it('resolves a live ref in a dry run and refuses a late write after session close', async () => {
   const agent = open();
   agent.session.setAutosaveEnabled(false);
+  await agent.execute({
+    type: 'tracks.switch',
+    version: (await agent.inspect()).version,
+    requestId: crypto.randomUUID(),
+    enabled: { zoom: true, annotationEffects: false },
+  });
   const before = await agent.inspect();
   const request = {
     type: 'edit.batch',

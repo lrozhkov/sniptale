@@ -318,12 +318,20 @@ function planStep(document: ReviewDocument, duration: number, input: EditingOper
         input.keys ?? []
       );
       const annotationEffects = parseReviewAnnotationEffects(
-        { ...lane, enabled: true, shapeClips: [...(lane.shapeClips ?? []), clip] },
+        {
+          ...lane,
+          enabled: area ? lane.enabled : true,
+          shapeClips: [...(lane.shapeClips ?? []), clip],
+        },
         segments
       );
       if (!annotationEffects) throw new Error('invalid-shape');
       return {
-        after: { ...content, annotationEffects },
+        after: {
+          ...content,
+          ...(area ? { zoom: { ...content.zoom, enabled: true } } : {}),
+          annotationEffects,
+        },
         result: { id: 'annotationEffects/shapeClips/@' + clip.id, ...range },
       };
     }

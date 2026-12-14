@@ -344,6 +344,8 @@ it('partitions a held frame on the freeze clock without reusing its source time'
 
 it('binds a lifted rectangle to the transferred instance without new audio or a new video', () => {
   const { input, shape } = scene();
+  input.ui.tracks.zoom = true;
+  input.document.advancedContent.zoom.enabled = true;
   const before = planReviewProjectConversion(input);
   Object.assign(shape, {
     sourceX: 0.2,
@@ -357,6 +359,14 @@ it('binds a lifted rectangle to the transferred instance without new audio or a 
     { id: 'sample2', at: 4, value: 0.22, transition: 'linear' },
   ];
   expect(reviewShapeAt(shape, 2)?.sourceY).toBeCloseTo(0.32);
+  input.ui.tracks.zoom = false;
+  const muted = planReviewProjectConversion(input);
+  if (muted.status !== 'prepared') throw Error('conversion');
+  const hidden = muted.project.clips.find((c) => c.type === 'SHAPE')!;
+  expect(muted.project.tracks.find((track) => track.id === hidden.trackId)?.visible).toBe(false);
+  input.ui.tracks.zoom = true;
+  input.ui.tracks.annotationEffects = false;
+  input.document.advancedContent.annotationEffects!.enabled = false;
   const plan = planReviewProjectConversion(input);
   if (plan.status !== 'prepared' || before.status !== 'prepared') throw Error('conversion');
   const raw = JSON.parse(JSON.stringify(plan.project));

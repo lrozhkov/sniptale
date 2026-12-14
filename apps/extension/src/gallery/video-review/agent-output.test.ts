@@ -538,6 +538,17 @@ it('withholds raw samples under crop, local filters, linked masks and graphic co
   expect((await read([1, 3], true)).frames).toHaveLength(1);
   cover.enabled = false;
   expect((await read()).frames).toHaveLength(1);
+  const live = { ...span, kind: 'rectangle', enabled: true, sourceX: 0.25 };
+  const lane = { enabled: false, instances: [], shapeClips: [live] };
+  advancedContent['annotationEffects'] = lane;
+  encode.mockClear();
+  await expect(read()).rejects.toThrow('protected-source:overlay:ms:2000');
+  await expect(read([1, 2], true)).rejects.toThrow('protected-source:overlay:ms:2000');
+  expect(encode).not.toHaveBeenCalled();
+  lane.enabled = true;
+  advancedContent['zoom'] = { enabled: false, regions: [] };
+  expect((await read()).frames).toHaveLength(1);
+  advancedContent['annotationEffects'] = { enabled: true, instances: [], shapeClips: [cover] };
   cover.enabled = true;
   cover.start = 4.5;
   cover.end = 5;

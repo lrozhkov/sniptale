@@ -616,7 +616,12 @@ export function createGalleryAgentSession(
       return { version: currentVersion, dirty, applied: false, results: [], issues: plan.issues };
     let follow;
     if (request.type === 'edit.batch' && request.follow && 'results' in plan.result) {
-      if (!context || !advancedReady || workspace.advanced.ui.tracks.annotationEffects === false)
+      if (
+        !context ||
+        !advancedReady ||
+        !workspace.advanced.ui.tracks.zoom ||
+        !plan.after.zoom.enabled
+      )
         throw Error('tracking-unavailable');
       const { id, at, end } = request.follow;
       const target = id.startsWith('$')

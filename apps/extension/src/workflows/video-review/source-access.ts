@@ -3,6 +3,7 @@ import {
   projectReviewAnnotationTextClip,
 } from '../../features/video/review/annotation-effects/timing';
 import type { QuickEditAdvancedContent } from '../../features/video/review/advanced/types';
+import { visibleReviewGraphics } from '../../features/video/review/advanced/effective';
 import { projectQuickEditSourceStyles } from '../../features/video/review/advanced/source-style';
 import { projectReviewFocus } from '../../features/video/review/focus-edits';
 import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
@@ -52,8 +53,8 @@ export function checkSourceAccess(
   if (styles.some((slice) => obscures(slice.appearance.sourceFilters) && intersects(slice)))
     refuse('filter');
   if (masks.some(intersects)) refuse('mask');
-  const lane = content.annotationEffects;
-  if (!lane?.enabled) return;
+  const lane = visibleReviewGraphics(content.annotationEffects, true, content.zoom.enabled);
+  if (!lane) return;
   for (const clip of lane.instances) {
     if (clip.enabled && projectReviewAnnotationEffect(clip, segments).slices.some(intersects))
       refuse('overlay');

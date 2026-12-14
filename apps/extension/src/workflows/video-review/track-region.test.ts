@@ -64,6 +64,7 @@ function setup() {
   };
   const content = {
     ...createQuickEditAdvancedContent(),
+    zoom: { enabled: true, regions: [] },
     annotationEffects: { enabled: true, instances: [], shapeClips: [clip] },
   };
   const controller = new AbortController();
@@ -173,4 +174,32 @@ it('pins the stationary axis during vertical motion without moving the next manu
   expect(result.report.through).toBeCloseTo(0.9);
   expect(reviewShapeAt(result.clip, 0.9, request.segments)?.sourceX).toBe(0.25);
   expect(result.clip.keys?.sourceX?.at(-1)).toEqual(keyed.keys?.sourceX?.at(-1));
+});
+
+it('uses Focus visibility without enabling inactive annotations during tracking', async () => {
+  const { request } = setup();
+  request.content.annotationEffects.enabled = false;
+  const { content, report } = await trackRegion(request);
+  expect(report.keys).toBe(3);
+  expect(content.annotationEffects.enabled).toBe(false);
+  request.content.zoom.enabled = false;
+  await expect(trackRegion(request)).rejects.toThrow('invalid-live-region');
+  expect(open).toHaveBeenCalledOnce();
+});
+
+it('refuses another visible lift even when the annotation switch is off', async () => {
+  const { request, clip } = setup();
+  const original = {
+    ...request.content,
+    annotationEffects: {
+      enabled: false,
+      instances: [],
+      shapeClips: [clip, { ...clip, id: 'other' }],
+    },
+  };
+  await expect(trackRegion({ ...request, original })).rejects.toThrow('protected-source:overlay');
+  await expect(trackRegion({ ...request, content: original })).rejects.toThrow(
+    'protected-source:overlay'
+  );
+  expect(open).not.toHaveBeenCalled();
 });
