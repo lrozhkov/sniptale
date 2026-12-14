@@ -1,3 +1,4 @@
+import { createLiveTool, startLiveArea, type LiveLayout } from './live-region-edit';
 import {
   createReviewRectangle,
   movedRectangle,
@@ -380,6 +381,7 @@ export function useReviewAnnotationEffects(
     };
   }, [args.session]);
   const { geometry, setGeometry } = geometryOwner;
+  const [liveTool] = useState(createLiveTool);
   const [curveSelection] = useState(createCurveSelection);
   const [gesture, setGesture] = useState<Gesture | null>(null);
   const [pending, setPending] = useState(false);
@@ -821,15 +823,15 @@ export function useReviewAnnotationEffects(
     range: { start: number; end: number },
     text: string | null,
     context: ReviewCommandContext,
-    live = false
+    live?: LiveLayout
   ) => {
     if (draft.current) return Promise.resolve(false);
     return execute(
       async (owner, controller) => {
         const { lane, order } = prepareReviewAnnotationAppend(currentLane());
-        const clip =
+        const created =
           text === null
-            ? createReviewRectangle(range.start, range.end, order, live)
+            ? createReviewRectangle(range.start, range.end, order, !!live)
             : applyReviewTextTemplate(
                 createReviewAnnotationTextClip(
                   crypto.randomUUID(),
@@ -840,6 +842,11 @@ export function useReviewAnnotationEffects(
                 ),
                 reviewBuiltinTextTemplates.clean
               );
+        const clip = live && 'kind' in created ? startLiveArea(created, live) : created;
+        if (!clip) {
+          setFailure('invalid');
+          return false;
+        }
         const id = clip.id;
         const next =
           'kind' in clip
@@ -872,6 +879,7 @@ export function useReviewAnnotationEffects(
   }, [args.lane, activeBefore, activeAfter]);
   return {
     geometry,
+    liveTool,
     curveSelection,
     bodyMeasurements,
     refreshBodyGeometry: () => updateBodyGeometry((value) => value + 1),

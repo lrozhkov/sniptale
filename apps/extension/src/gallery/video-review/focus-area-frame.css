@@ -6,6 +6,9 @@
   border-style: solid;
   border-color: transparent;
 }
+[data-live-source='true'] .review-focus-frame {
+  border-style: dashed;
+}
 .review-focus-frame[data-controls-visible='true'],
 .review-focus-frame[data-pointer-interaction='false']:focus-visible,
 [data-review-camera-area]:focus-visible

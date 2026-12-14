@@ -1,3 +1,4 @@
+import { liveLayout } from './live-region-edit';
 import { ReviewShapeInspector } from './annotation-shape-inspector';
 import { backupConnection, downloadArchive } from '../library/actions/connected-backup';
 import { type ReviewOriginal } from '../../workflows/video-review/original-source';
@@ -1285,6 +1286,7 @@ function ReviewSelectionBinding({
       return (
         <ReviewShapeInspector
           key={shape.id}
+          layout={liveLayout(resource.source, state.model.scene.canvas)}
           resource={resource}
           clip={shape}
           editor={state.editors.annotationEffects}

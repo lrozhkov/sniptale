@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { createLiveTool } from './live-region-edit';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { parseAnimationTemplateSource } from '@sniptale/runtime-contracts/animation-template';
@@ -769,6 +770,7 @@ it('uses effective preview controls and retains geometry while overlays are hidd
     changeShape: vi.fn(),
     splitShape: vi.fn(),
     orderShape: vi.fn(),
+    liveTool: createLiveTool(),
     curveSelection: { read: () => null, subscribe: () => () => {}, show: () => () => {} },
     changeText: vi.fn(),
     change: vi.fn(),

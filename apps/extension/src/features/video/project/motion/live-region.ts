@@ -51,13 +51,25 @@ export function liveSourceRect(
   });
   if (!area || !(source.width > 0 && source.height > 0)) return null;
   if (!crop) return area;
-  const inside = (at: number, extent: number, low: number, size: number, pixels: number) => {
-    const min = low > 0 ? (Math.ceil(low * pixels) + 1) / pixels : 0;
-    const max = low + size < 1 ? (Math.floor((low + size) * pixels) - 1) / pixels : 1;
-    return at >= min && at + extent <= max;
-  };
-  return inside(area.x, area.width, crop.x, crop.width, source.width) &&
-    inside(area.y, area.height, crop.y, crop.height, source.height)
+  const limits = liveSourceLimits(source, crop);
+  return area.x >= limits.left &&
+    area.x + area.width <= limits.right &&
+    area.y >= limits.top &&
+    area.y + area.height <= limits.bottom
     ? area
     : null;
+}
+
+/** Keep the sampling kernel inside the visible source in both the picker and the renderer. */
+export function liveSourceLimits(source: { width: number; height: number }, crop: MediaSourceCrop) {
+  const min = (low: number, pixels: number) =>
+    low > 0 ? (Math.ceil(low * pixels) + 1) / pixels : 0;
+  const max = (high: number, pixels: number) =>
+    high < 1 ? (Math.floor(high * pixels) - 1) / pixels : 1;
+  return {
+    left: min(crop.x, source.width),
+    right: max(crop.x + crop.width, source.width),
+    top: min(crop.y, source.height),
+    bottom: max(crop.y + crop.height, source.height),
+  };
 }

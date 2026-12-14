@@ -33,10 +33,6 @@ it('moves the sample on its curve independently of the destination and releases 
       liveView: {
         source,
         blocked: false,
-        select: (value: boolean) => {
-          source = value;
-          render(time);
-        },
       },
       selectedId: clip.id,
       segments: [],
@@ -59,7 +55,8 @@ it('moves the sample on its curve independently of the destination and releases 
     expect(clip.keys?.sourceX?.[1]?.at).toBe(1);
     expect(clip.x).toBe(0.1);
     render(2);
-    act(() => host.querySelectorAll('button')[1]!.click());
+    source = false;
+    render(2);
     move();
     expect(clip.x).toBeGreaterThan(0.1);
     expect(clip.sourceX).toBe(0.15);
@@ -68,7 +65,8 @@ it('moves the sample on its curve independently of the destination and releases 
     move();
     expect(clip.width).toBe(1.2);
     expect(clip.x).toBeCloseTo(-0.09);
-    act(() => host.querySelectorAll('button')[0]!.click());
+    source = true;
+    render(2);
     move();
     expect(clip.sourceHeight).toBe(0.005);
     render(4);
@@ -83,6 +81,9 @@ it('resizes a rotated copy in its local axes and keeps the opposite corner fixed
   const box = { x: 0.25, y: 0.25, width: 0.5, height: 0.5 };
   const plane = { width: 640, height: 360 };
   const after = resizeLiveArea(box, 'se', 36 / 640, 0, plane, 90, false);
+  const scaled = resizeLiveArea(box, 'se', 0.15, 0.03, plane, 0, false, 1);
+  expect(scaled.width).toBeGreaterThan(box.width);
+  expect(scaled.width / scaled.height).toBeCloseTo(1, 9);
   expect(after.width).toBeCloseTo(0.5);
   expect(after.height).toBeCloseTo(0.4);
   expect(after.x).toBeCloseTo(0.25 + 18 / 640);
@@ -93,4 +94,15 @@ it('resizes a rotated copy in its local axes and keeps the opposite corner fixed
     width: 0.75,
     height: 0.75,
   });
+});
+
+it('stops the dragged corner at the crop inset without moving the opposite one', () => {
+  const box = { x: 0.25, y: 0.25, width: 0.25, height: 0.25 };
+  const after = resizeLiveArea(box, 'nw', -1, -1, { width: 640, height: 360 }, 0, true, undefined, {
+    left: 0.125,
+    top: 0.125,
+    right: 0.75,
+    bottom: 0.75,
+  });
+  expect(after).toEqual({ x: 0.125, y: 0.125, width: 0.375, height: 0.375 });
 });

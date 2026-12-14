@@ -1,3 +1,4 @@
+import { liveLayout, useLiveTool } from './live-region-edit';
 import {
   reviewGraphicsAt,
   reviewRegionMasked,
@@ -9,7 +10,7 @@ import { projectReviewFocus } from '../../features/video/review/focus-edits';
 import type { ReviewTimeSegment } from '../../features/video/review/timeline';
 import type { ReviewCutPreviewBinding } from './cut-transition-preview';
 import type { RefObject, ReactNode } from 'react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   createReviewPreviewPresentation,
   createReviewPresentationPaintClock,
@@ -318,33 +319,46 @@ function useReviewStageCamera(
 
 /** Use the existing paused presentation and its source clock for picking pixels. */
 function useLiveAreaView(input: ReviewStageBindingProps): ReviewStageBindingProps {
-  const [placement, setPlacement] = useState<string | null>(null);
   const binding = input.annotationEditing;
   const lane = binding?.editor.previewLane;
   const id = binding?.selectedId;
   const clip = id && lane?.enabled ? lane.shapeClips?.find((c) => c.id === id) : undefined;
-  if (
-    !binding ||
-    !lane ||
-    !clip?.enabled ||
-    clip.sourceX === undefined ||
-    input.preview?.playing ||
-    input.preview?.preparingPlayback ||
-    !resolveReviewAnnotationTextTime(clip, binding.time, binding.segments)
-  )
-    return input;
-
-  const blocked = reviewRegionMasked(
-    reviewGraphicsAt(lane, binding.time, binding.segments),
-    input.zoomRegions,
-    binding.time,
-    lane,
-    binding.segments
+  const tool = binding?.editor.liveTool;
+  const mode = useLiveTool(tool, clip?.id);
+  const picking = !!(
+    binding &&
+    lane &&
+    clip?.enabled &&
+    clip.sourceX !== undefined &&
+    !input.preview?.playing &&
+    !input.preview?.preparingPlayback &&
+    resolveReviewAnnotationTextTime(clip, binding.time, binding.segments)
   );
-  const source = !blocked && (placement !== clip.id || !!clip.fullFrame);
+  const blocked = !!(
+    picking &&
+    binding &&
+    lane &&
+    reviewRegionMasked(
+      reviewGraphicsAt(lane, binding.time, binding.segments),
+      input.zoomRegions,
+      binding.time,
+      lane,
+      binding.segments
+    )
+  );
+  useLayoutEffect(() => {
+    if (clip && picking && mode.blocked !== blocked) tool?.update(clip.id, { blocked });
+  }, [tool, clip, picking, mode.blocked, blocked]);
+  if (!picking || !binding || !clip) return input;
+  const source = !blocked && !mode.place;
   const annotationEditing = {
     ...binding,
-    liveView: { source, blocked, select: (pick: boolean) => setPlacement(pick ? null : clip.id) },
+    liveView: {
+      source,
+      blocked,
+      locked: !mode.free,
+      layout: liveLayout(input.source, input.canvas),
+    },
   };
   if (!source) return { ...input, annotationEditing };
 

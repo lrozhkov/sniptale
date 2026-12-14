@@ -4,7 +4,7 @@ import {
   editablePropertyKey,
   MAX_PROPERTY_KEYS,
 } from '../../features/video/project/motion/property-keys';
-import { trackRegion } from '../../workflows/video-review/track-region';
+import { FollowRegion } from './live-region-follow';
 import type { LoadedReview } from './use-session';
 import { useEffect, useLayoutEffect, useMemo, useState, useRef } from 'react';
 import {
@@ -38,7 +38,18 @@ import {
 } from '../../features/video/project/motion/rectangle';
 import { translate } from '../../platform/i18n';
 import { FocusKeyCurve } from '../../ui/focus-appearance/spatial';
-import { ColorField, ToggleField } from '../../ui/compact-inspector-controls';
+import {
+  applyLiveArea,
+  liveAxes,
+  constrainSample,
+  fitLiveBox,
+  liveAxis,
+  liveLayout,
+  liveSample,
+  useLiveTool,
+  type LiveLayout,
+} from './live-region-edit';
+import { ColorField, ToggleField, SegmentedRow } from '../../ui/compact-inspector-controls';
 import type { useReviewAnnotationEffects } from './annotation-effects-editor';
 import { AnnotationNumeric } from './annotation-effects-numeric';
 import {
@@ -53,6 +64,7 @@ import { ReviewInspectorSections, reviewInspectorActions } from './inspector-sec
 
 type Field = keyof RectangleValues;
 type Props = {
+  layout?: LiveLayout;
   resource?: Pick<LoadedReview, 'file' | 'session'>;
   clip: ReviewShapeClip;
   editor: ReturnType<typeof useReviewAnnotationEffects>;
@@ -85,116 +97,6 @@ function clearCurve(clip: ReviewShapeClip, name: Field, value: number | string) 
   return { ...base, [name]: value, ...(Object.keys(keys).length ? { keys } : {}) };
 }
 
-function FollowRegion({
-  clip,
-  editor,
-  busy,
-  time,
-  segments,
-  seek,
-  resource,
-}: Props & { resource: NonNullable<Props['resource']> }) {
-  const active = useRef<AbortController | null>(null);
-  const [progress, setProgress] = useState<number | null>(null);
-  const [status, setStatus] = useState<{ label: string; manualAt?: number }>({ label: '' });
-  const { session, file } = resource;
-  useEffect(() => {
-    setProgress(null);
-    setStatus({ label: '' });
-    return () => {
-      active.current?.abort();
-      active.current = null;
-    };
-  }, [file, session, time, busy, clip.id]);
-  async function follow() {
-    if (active.current) {
-      active.current.abort();
-      active.current = null;
-      setProgress(null);
-      return;
-    }
-    const controller = new AbortController();
-    active.current = controller;
-    const { signal } = controller;
-    const before = session.getSnapshot();
-    const current = () => {
-      const state = session.getSnapshot();
-      return (
-        !signal.aborted &&
-        state.document === before.document &&
-        state.snapshot.workspace.advanced.ui.tracks.zoom !== false &&
-        state.document.advancedContent.zoom.enabled
-      );
-    };
-    setStatus({ label: '' });
-    setProgress(0);
-    try {
-      const proposal = await trackRegion({
-        file,
-        segments,
-        content: before.document.advancedContent,
-        id: clip.id,
-        at: time,
-        signal,
-        progress: (value) => {
-          if (!signal.aborted) setProgress(Math.round(value * 100));
-        },
-      });
-      if (!current()) throw Error('stale');
-      const { keys, manualAt, through } = proposal.report;
-      if (keys)
-        editor.changeShape(clip.id, (item) =>
-          current() && JSON.stringify(item) === JSON.stringify(clip) ? proposal.clip : item
-        );
-      setStatus(
-        manualAt !== undefined
-          ? { label: translate('gallery.videoReview.followManual'), manualAt }
-          : { label: translate('gallery.videoReview.followThrough') + ' ' + through.toFixed(1) }
-      );
-    } catch (error) {
-      if (!signal.aborted)
-        setStatus({
-          label:
-            error instanceof Error && error.message.startsWith('protected-source')
-              ? translate('gallery.videoReview.followProtected')
-              : translate('gallery.videoReview.followFailed'),
-        });
-    } finally {
-      if (active.current === controller) {
-        active.current = null;
-        setProgress(null);
-      }
-    }
-  }
-  return (
-    <>
-      <ReviewButton
-        className={reviewTextButtonClassName}
-        disabled={busy || !clip.enabled}
-        label={
-          progress === null
-            ? translate('gallery.videoReview.followRegion')
-            : translate('gallery.videoReview.followCancel') + ' · ' + progress + '%'
-        }
-        onClick={() => void follow()}
-      />
-      {status.label && (
-        <div role="status" className="text-xs">
-          {status.manualAt === undefined ? (
-            status.label
-          ) : (
-            <ReviewButton
-              className={reviewTextButtonClassName}
-              label={status.label + ' · ' + status.manualAt.toFixed(1)}
-              onClick={() => seek(status.manualAt!)}
-            />
-          )}
-        </div>
-      )}
-    </>
-  );
-}
-
 export function ReviewShapeInspector({
   clip,
   editor,
@@ -203,12 +105,24 @@ export function ReviewShapeInspector({
   segments,
   seek,
   resource,
+  layout = liveLayout({}),
 }: Props) {
-  const [active, setActive] = useState<Field>(
+  const [chosen, setActive] = useState<Field>(
     () => Object.keys(clip.keys ?? {}).find(isRectangleProperty) ?? 'opacity'
   );
   const visible = editor.previewLane?.shapeClips?.find((c) => c.id === clip.id) ?? clip;
   const labels = names();
+  const live = visible.sourceX !== undefined;
+  const modeGroup = useRef<HTMLDivElement>(null);
+  const ratioGroup = useRef<HTMLDivElement>(null);
+  const mode = useLiveTool(editor.liveTool, clip.id);
+  const picking = !mode.blocked && !mode.place;
+  const active =
+    live && chosen.startsWith('source') !== picking
+      ? (Object.keys(clip.keys ?? {})
+          .filter(isRectangleProperty)
+          .find((key) => key.startsWith('source') === picking) ?? (picking ? 'sourceX' : 'opacity'))
+      : chosen;
   const disabled = busy || editor.pending || editor.placementGestureActive;
   const clock = resolveReviewAnnotationTextTime(clip, time, segments);
   const duration = clip.end - clip.start;
@@ -225,6 +139,19 @@ export function ReviewShapeInspector({
     value: number | string,
     force = false
   ) {
+    const axis = live && liveAxis(property);
+    if (axis && !force && typeof value === 'number') {
+      if (!clock) return current;
+      const source = axis !== property;
+      const area = source
+        ? liveSample(frame)
+        : { x: frame.x, y: frame.y, width: frame.width, height: frame.height };
+      const next =
+        !source && !mode.free && (axis === 'width' || axis === 'height')
+          ? fitLiveBox(area, ratio, axis === 'width' ? value : value * ratio)
+          : { ...area, [axis]: value };
+      return applyLiveArea(current, at, next, source, layout, !mode.free);
+    }
     if (!current.keys?.[property] && !force) return { ...current, [property]: value };
     if (!clock) return current;
     const key = keyAt(property);
@@ -234,7 +161,8 @@ export function ReviewShapeInspector({
   function field(name: Field) {
     const key = keyAt(name);
     const curve = visible.keys?.[name];
-    const blocked = disabled || locked(name) || (!!curve && !clock);
+    const blocked =
+      disabled || (live && !!liveAxis(name) && !clock) || locked(name) || (!!curve && !clock);
     const label = labels[name];
     const rule = rectangleProperties[name];
     const unit =
@@ -451,61 +379,199 @@ export function ReviewShapeInspector({
     );
     setActive('opacity');
   };
+  const full = (
+    <ToggleField
+      presentation="segments"
+      allowSwitchFallback={false}
+      label={translate('gallery.videoReview.shapeFull')}
+      disabled={disabled}
+      value={visible.fullFrame}
+      onChange={(fullFrame) => change((current) => ({ ...current, fullFrame }))}
+    />
+  );
+  const fadeButton = !visible.keys?.opacity && (
+    <ReviewButton
+      className={reviewTextButtonClassName}
+      label={translate('gallery.videoReview.shapeFade')}
+      disabled={disabled}
+      onClick={fade}
+    />
+  );
+  const sample = live ? liveSample(frame) : null;
+  const fitted = sample && constrainSample(sample, layout);
+  const ratio = sample ? (layout.aspect * sample.width) / sample.height : 1;
   const content = (
     <>
-      <ToggleField
-        label={translate('gallery.videoReview.shapeFull')}
-        disabled={disabled}
-        value={visible.fullFrame}
-        onChange={(fullFrame) => change((current) => ({ ...current, fullFrame }))}
-      />
-      {visible.sourceX === undefined ? (
-        field('fill')
+      {sample ? (
+        <>
+          <div
+            ref={modeGroup}
+            role="group"
+            tabIndex={-1}
+            aria-label={translate('gallery.videoReview.liftRegion')}
+          >
+            <SegmentedRow<'pick' | 'place'>
+              columns={2}
+              ariaLabel={translate('gallery.videoReview.liftRegion')}
+              value={picking ? 'pick' : 'place'}
+              options={[
+                {
+                  value: 'pick',
+                  label: translate('gallery.videoReview.sourceRegion'),
+                  disabled: disabled || mode.blocked,
+                },
+                { value: 'place', label: translate('gallery.videoReview.regionBox'), disabled },
+              ]}
+              onChange={(value) => editor.liveTool.update(clip.id, { place: value === 'place' })}
+            />
+          </div>
+          {mode.blocked && (
+            <div role="status" className="text-xs">
+              {translate('gallery.videoReview.followProtected')}
+            </div>
+          )}
+          {picking ? (
+            <>
+              {fitted && liveAxes.some((axis) => fitted[axis] !== sample[axis]) && (
+                <ReviewButton
+                  label={translate('gallery.videoReview.liveFit')}
+                  disabled={disabled || !clock}
+                  className={reviewTextButtonClassName}
+                  onClick={() => {
+                    modeGroup.current?.focus({ preventScroll: true });
+                    change((current) =>
+                      applyLiveArea(current, at, fitted, true, layout, !mode.free)
+                    );
+                  }}
+                />
+              )}
+              {resource && (
+                <FollowRegion
+                  {...{ clip, editor, time, segments, seek, resource }}
+                  busy={busy || !clock || editor.placementGestureActive}
+                />
+              )}
+            </>
+          ) : (
+            <>
+              {full}
+              {!visible.fullFrame && (
+                <>
+                  <AnnotationNumeric
+                    editor={editor}
+                    id={clip.id}
+                    label={translate('gallery.videoReview.liveSize')}
+                    disabled={disabled || !clock}
+                    value={frame.width * 100}
+                    unit="%"
+                    min={rectangleProperties.width.min * 100}
+                    max={rectangleProperties.width.max * 100}
+                    step={1}
+                    patch={(value) => setValue(clip, 'width', value / 100)}
+                  />
+                  <div
+                    ref={ratioGroup}
+                    role="group"
+                    tabIndex={-1}
+                    aria-label={translate('gallery.videoReview.liveRatio')}
+                  >
+                    <ToggleField
+                      presentation="segments"
+                      allowSwitchFallback={false}
+                      label={translate('gallery.videoReview.liveRatio')}
+                      disabled={disabled || !clock}
+                      value={!mode.free}
+                      onChange={(locked) => editor.liveTool.update(clip.id, { free: !locked })}
+                    />
+                  </div>
+                  {(mode.free || Math.abs(frame.height - frame.width / ratio) > 1e-6) && (
+                    <ReviewButton
+                      className={reviewTextButtonClassName}
+                      label={translate('gallery.videoReview.liveReset')}
+                      disabled={disabled || !clock}
+                      onClick={() => {
+                        // Reset disappears on success. Keep shortcuts inside the editor.
+                        ratioGroup.current?.focus({ preventScroll: true });
+                        editor.liveTool.update(clip.id, { free: false });
+                        change((current) =>
+                          applyLiveArea(current, at, fitLiveBox(frame, ratio), false, layout, true)
+                        );
+                      }}
+                    />
+                  )}
+                </>
+              )}
+              <ReviewDetails
+                preferenceId="annotation.live.style"
+                label={translate('gallery.videoReview.liveStyle')}
+              >
+                {field('opacity')}
+                {!visible.fullFrame && (
+                  <>
+                    {field('radius')}
+                    {field('shadow')}
+                  </>
+                )}
+                {fadeButton}
+              </ReviewDetails>
+            </>
+          )}
+          {(picking || !visible.fullFrame) && (
+            <ReviewDetails
+              key={String(picking)}
+              preferenceId={picking ? 'annotation.live.source' : 'annotation.live.output'}
+              label={translate('gallery.videoReview.liveAdjust')}
+            >
+              {controls}
+              {picking ? (
+                <>
+                  {field('sourceX')}
+                  {field('sourceY')}
+                  {field('sourceWidth')}
+                  {field('sourceHeight')}
+                </>
+              ) : (
+                <>
+                  {field('x')}
+                  {field('y')}
+                  {field('width')}
+                  {field('height')}
+                  {field('rotation')}
+                </>
+              )}
+            </ReviewDetails>
+          )}
+          {visible.fullFrame && !picking && controls}
+        </>
       ) : (
         <>
-          <div className="text-xs font-medium">{translate('gallery.videoReview.sourceRegion')}</div>
-          {resource && (
-            <FollowRegion
-              {...{ clip, editor, time, segments, seek, resource }}
-              busy={busy || !clock || editor.placementGestureActive}
-            />
+          {full}
+          {field('fill')}
+          {field('opacity')}
+          {!visible.fullFrame && (
+            <>
+              {field('width')}
+              {field('height')}
+            </>
           )}
-          {field('sourceX')}
-          {field('sourceY')}
-          {field('sourceWidth')}
-          {field('sourceHeight')}
-          <div className="text-xs font-medium">{translate('gallery.videoReview.regionBox')}</div>
-          {field('shadow')}
+          {controls}
+          {fadeButton}
+          {!visible.fullFrame && (
+            <ReviewDetails
+              preferenceId="annotation.shape.placement"
+              label={translate('gallery.videoReview.annotationPlacement')}
+            >
+              {field('x')}
+              {field('y')}
+              {field('rotation')}
+              {field('radius')}
+            </ReviewDetails>
+          )}
         </>
-      )}
-      {field('opacity')}
-      {!visible.fullFrame && (
-        <>
-          {field('width')}
-          {field('height')}
-        </>
-      )}
-      {controls}
-      {!visible.keys?.opacity && (
-        <ReviewButton
-          className={reviewTextButtonClassName}
-          label={translate('gallery.videoReview.shapeFade')}
-          disabled={disabled}
-          onClick={fade}
-        />
-      )}
-      {!visible.fullFrame && (
-        <ReviewDetails
-          preferenceId="annotation.shape.placement"
-          label={translate('gallery.videoReview.annotationPlacement')}
-        >
-          {field('x')}
-          {field('y')}
-          {field('rotation')}
-          {field('radius')}
-        </ReviewDetails>
       )}
       <ToggleField
+        presentation="segments"
+        allowSwitchFallback={false}
         label={translate('gallery.videoReview.shapeVisible')}
         value={clip.enabled}
         disabled={disabled}

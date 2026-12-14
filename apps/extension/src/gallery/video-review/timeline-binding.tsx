@@ -1,3 +1,4 @@
+import { liveLayout } from './live-region-edit';
 import { reviewCommandInsertion, type ReviewCommandPort } from './command-context';
 import { reviewTrackEnabled } from '../../features/video/review/advanced/track-controls';
 import { ReviewInteractionAdd } from './interaction-editor';
@@ -971,7 +972,8 @@ function useAnnotationPlacement(props: TimelineBindingProps) {
       });
       if (!range) return;
       clear();
-      if (shape === 'live') void editor.addText(range, null, captured, true);
+      if (shape === 'live')
+        void editor.addText(range, null, captured, liveLayout(props.source, props.advanced.canvas));
       else
         void editor.addText(
           range,

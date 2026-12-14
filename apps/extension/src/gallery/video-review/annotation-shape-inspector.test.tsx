@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { createLiveTool } from './live-region-edit';
 import * as tracking from '../../workflows/video-review/track-region';
 import { createQuickEditAdvancedContent } from '../../features/video/review/advanced/defaults';
 import { act, type ComponentProps } from 'react';
@@ -166,6 +167,11 @@ it('seeks to an uncertain sample and cancels outstanding tracking when playback 
     expect(show).toHaveBeenCalledWith(
       expect.objectContaining({ selectedId: clip.keys!.sourceY![0]!.id })
     );
+    const sourceLabel = translate('gallery.videoReview.sourceWidth');
+    expect(
+      host.querySelector('[aria-label$="· ' + sourceLabel + '"]')?.closest('details')?.open
+    ).toBe(false);
+    expect(host.querySelector('[role=switch]')).toBeNull();
     await click(translate('gallery.videoReview.followRegion'));
     await click(translate('gallery.videoReview.followManual'));
     expect(seek).toHaveBeenCalledWith(1.3);
@@ -176,6 +182,54 @@ it('seeks to an uncertain sample and cancels outstanding tracking when playback 
   } finally {
     act(() => root.unmount());
     spy.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each(['fit', 'reset'])('keeps focus in the editor for Undo when %s disappears', (action) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const liveTool = createLiveTool();
+  let clip = createReviewRectangle(0, 4, 0, true);
+  liveTool.update(clip.id, { place: action === 'reset', free: true });
+  const editor = { liveTool, changeShape: vi.fn() } as unknown as ComponentProps<
+    typeof ReviewShapeInspector
+  >['editor'];
+  const layout = { aspect: 1, limits: { top: 0, bottom: 1, left: 0.4, right: 1 } };
+  const render = () =>
+    root.render(
+      <InspectorLayout>
+        <ReviewShapeInspector
+          {...{ clip, editor, layout }}
+          time={1}
+          segments={[]}
+          busy={false}
+          seek={vi.fn()}
+        />
+      </InspectorLayout>
+    );
+  try {
+    act(render);
+    const reset = host.querySelector<HTMLButtonElement>(
+      '[aria-label="' +
+        translate(
+          action === 'fit' ? 'gallery.videoReview.liveFit' : 'gallery.videoReview.liveReset'
+        ) +
+        '"]'
+    )!;
+    act(() => {
+      reset.focus();
+      reset.click();
+      clip = vi.mocked(editor.changeShape).mock.calls[0]![1](clip);
+      render();
+    });
+    expect(reset.isConnected).toBe(false);
+    expect(host.contains(document.activeElement)).toBe(true);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
     vi.unstubAllGlobals();
   }
 });

@@ -1,3 +1,4 @@
+import { createLiveTool } from './live-region-edit';
 // @vitest-environment jsdom
 import type { QuickEditCanvasSize } from '../../features/video/review/advanced/types';
 import {
@@ -792,7 +793,7 @@ it('shows the original frame for a live sample and restores the result for place
   const canvas = { width: 640, height: 360, crop: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 } };
   type Props = Parameters<typeof ReviewStageBinding>[0];
   const editing = {
-    editor: { previewLane: lane },
+    editor: { previewLane: lane, liveTool: createLiveTool() },
     selectedId: clip.id,
     segments: [],
     time: 2,
@@ -842,11 +843,11 @@ it('shows the original frame for a live sample and restores the result for place
     host.hidden = false;
     expect(scene?.canvas).toEqual(canvas);
     expect(scene?.focus?.regions).toEqual([]);
-    act(() => stageEditing!.liveView!.select(false));
+    act(() => editing!.editor.liveTool.update(clip.id, { place: true }));
     expect(scene?.camera.scale).toBeGreaterThan(1);
     expect(hover.current).toBe(host);
     host.hidden = true;
-    act(() => stageEditing!.liveView!.select(true));
+    act(() => editing!.editor.liveTool.update(clip.id, { place: false }));
     expect(hover.current).toBe(host);
     expect(scene?.camera.scale).toBe(1);
     render({ annotationEditing: undefined });

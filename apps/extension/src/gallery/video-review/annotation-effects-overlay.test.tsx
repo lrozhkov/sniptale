@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { createLiveTool } from './live-region-edit';
 import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -84,6 +85,7 @@ function fixture(name = 'callout', attachment: ReviewAnnotationEffect['attachmen
       changeShape: vi.fn(),
       splitShape: vi.fn(),
       orderShape: vi.fn(),
+      liveTool: createLiveTool(),
       curveSelection: { read: () => null, subscribe: () => () => {}, show: () => () => {} },
       changeText: vi.fn(),
       change: vi.fn(),

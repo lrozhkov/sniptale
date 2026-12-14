@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { createLiveTool } from './live-region-edit';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
@@ -78,6 +79,7 @@ function fixture() {
     changeShape: vi.fn(),
     splitShape: vi.fn(),
     orderShape: vi.fn(),
+    liveTool: createLiveTool(),
     curveSelection: { read: () => null, subscribe: () => () => {}, show: () => () => {} },
     change: vi.fn(),
     changeText: vi.fn<ReviewAnnotationEditing['editor']['changeText']>(),
