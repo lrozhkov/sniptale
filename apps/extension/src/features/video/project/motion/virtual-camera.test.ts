@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import {
+  cameraPresetKeys,
   defaultVirtualCamera,
   focalLengthMm,
   interpolateVirtualCamera,
@@ -35,3 +36,33 @@ it('links position, aim, angle and the focal plane in one pose', () => {
     blur: 0.5,
   });
 });
+
+it('builds reversible detail and return moves with distinct editable identities', () => {
+  const camera = { ...defaultVirtualCamera(), targetY: 0.42, focusDistance: 1.2, blur: 0.1 };
+  const detail = cameraPresetKeys(camera, 'detail');
+  const back = cameraPresetKeys(camera, 'return');
+  expect(detail.map((k) => k.at)).toEqual([0.2, 0.8]);
+  expect(detail.map((k) => k.perspective.camera)).toEqual([
+    defaultVirtualCamera(),
+    { ...camera, fov: 39 },
+  ]);
+  expect(back.map((k) => k.perspective.camera)).toEqual(
+    detail.map((k) => k.perspective.camera).reverse()
+  );
+  expect(new Set([...detail, ...back].map((k) => k.id)).size).toBe(4);
+  expect(camera.fov).toBeGreaterThan(39);
+});
+
+it.each([0, 0.5, 1])(
+  'moves the target at %s without changing focus or leaving the plane',
+  (targetX) => {
+    const camera = { ...defaultVirtualCamera(), x: 1 - targetX, targetX, fov: 26, blur: 0.4 };
+    const keys = cameraPresetKeys(camera, 'shift');
+    const end = keys[1]!.perspective.camera;
+    expect(Math.abs(end.targetX - targetX)).toBeCloseTo(0.12);
+    expect(parseVirtualCamera(end)).toEqual(end);
+    expect(end.fov).toBe(26);
+    expect(end.blur).toBe(0.4);
+    expect(keys[0]!.perspective.camera).toEqual(camera);
+  }
+);

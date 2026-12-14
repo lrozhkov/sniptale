@@ -1,5 +1,9 @@
 // @vitest-environment jsdom
 import {
+  cameraPresetKeys,
+  defaultVirtualCamera,
+} from '../../features/video/project/motion/virtual-camera';
+import {
   createQuickEditBorder,
   createQuickEditSpotlight,
 } from '../../features/video/project/scene/focus-appearance';
@@ -1348,4 +1352,27 @@ it('opens a link from an authored boundary without writing a dormant transition'
   await act(async () => link.click());
   expect(open).toHaveBeenCalledOnce();
   expect(onChange).not.toHaveBeenCalled();
+});
+
+it('keeps cursor composition out of the virtual camera trajectory', async () => {
+  const camera = defaultVirtualCamera();
+  await act(async () =>
+    root.render(
+      <ReviewZoomInspector
+        region={{
+          ...region,
+          effect: '3d',
+          perspective: { enabled: true, camera },
+          keys: cameraPresetKeys(camera, 'detail'),
+        }}
+        onSelectKey={vi.fn()}
+        onChange={vi.fn()}
+        onReset={vi.fn()}
+        onDelete={vi.fn()}
+      />
+    )
+  );
+  expect(host.querySelectorAll('[data-focus-key-row]')).toHaveLength(2);
+  expect(host.querySelector('[data-ui="camera.composition"]')).toBeNull();
+  expect(host.querySelector('[data-ui="camera.cursorStatus"]')).toBeNull();
 });

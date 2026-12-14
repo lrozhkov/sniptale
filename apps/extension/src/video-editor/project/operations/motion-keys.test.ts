@@ -1,3 +1,4 @@
+import { defaultVirtualCamera } from '../../../features/video/project/motion/virtual-camera';
 import { expect, it } from 'vitest';
 import {
   createProject,
@@ -129,4 +130,29 @@ it('only enables Move between the neighbours of the picked key', () => {
   expect(canMoveMotionKey(project, part, 'one', 2.5)).toBe(true);
   expect(canMoveMotionKey(project, part, 'one', 3)).toBe(false);
   expect(canMoveMotionKey(project, part, 'two', 0.5)).toBe(false);
+});
+
+it('applies the same camera keys to linked slices without replacing prior work', () => {
+  const project = slices();
+  const command = { kind: 'camera-preset' as const, preset: 'return' as const };
+  expect(editMotionKeys(project, project.motionRegions![0]!, command)).toBeNull();
+  project.version = 69;
+  project.motionRegions = project.motionRegions!.map((r) => ({
+    ...r,
+    perspective: { enabled: true, camera: defaultVirtualCamera() },
+  }));
+  const first = project.motionRegions[0]!;
+  expect(
+    editMotionKeys(
+      { ...project, tracks: project.tracks.map((t) => ({ ...t, locked: true })) },
+      first,
+      command
+    )
+  ).toBeNull();
+  const motionRegions = editMotionKeys(project, first, command)!;
+  expect(motionRegions[0]!.keys).toHaveLength(2);
+  expect(motionRegions[1]!.keys).toEqual(motionRegions[0]!.keys);
+  expect(isHydratableVideoProject({ ...project, motionRegions })).toBe(true);
+  expect(editMotionKeys({ ...project, motionRegions }, motionRegions[1]!, command)).toBeNull();
+  expect(first.keys).toBeUndefined();
 });

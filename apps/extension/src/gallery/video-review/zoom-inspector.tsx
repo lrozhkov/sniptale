@@ -5,6 +5,7 @@ import {
   resolveCameraFollowPolicy,
   type CameraFollowSettings,
 } from '../../features/video/project/camera/cursor-policy';
+import { cameraPresetKeys } from '../../features/video/project/motion/virtual-camera';
 import { CameraFields } from '../../ui/focus-appearance/camera-fields';
 import { ReviewSpatialInspector } from './spatial-inspector';
 import {
@@ -350,7 +351,7 @@ export function ReviewZoomInspector(props: {
         onChange={(followCursor) => onChange({ followCursor })}
       />
     </div>
-  ) : region.effect === '3d' ? (
+  ) : region.effect === '3d' && !region.perspective?.camera ? (
     cursorCompositionControls
   ) : null;
   const fittedRegion = fitQuickEditZoomTransitions(region);
@@ -777,6 +778,10 @@ function ReviewFocusParameters(props: FocusParameterProps) {
           value={region.perspective}
           preview={props.previewRegion?.perspective}
           keyed={!!props.hasKeys}
+          onPreset={(preset) => {
+            if (region.perspective?.camera && !props.hasKeys)
+              onGlobalChange({ keys: cameraPresetKeys(region.perspective.camera, preset) });
+          }}
           onChange={(perspective) => onChange({ perspective })}
           onPreview={(perspective) => props.onPreview?.(perspective ? { perspective } : null)}
         />

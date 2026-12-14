@@ -774,3 +774,25 @@ it('rejects zero-strength orbit on a virtual camera before committing a track pa
   expect(() => planReviewBatch(doc, 12, [patch])).toThrow('invalid-track');
   expect(doc.advancedContent.zoom.regions[0]?.cursorComposition?.mode).toBe('off');
 });
+
+it('applies a camera preset as ordinary focus keys without storing the preset', () => {
+  const move = {
+    type: 'spatial.create' as const,
+    timeDomain: 'result' as const,
+    start: 1,
+    end: 4,
+    preset: 'detail' as const,
+  };
+  const region = planReviewBatch(document, 12, [move]).after.zoom.regions[0]!;
+  expect(region.keys).toMatchObject([
+    { family: '3d', at: 0.2, transition: 'ease-in-out' },
+    { family: '3d', at: 0.8, perspective: { camera: { fov: 39 } } },
+  ]);
+  expect(region).not.toHaveProperty('preset');
+  expect(() => planReviewBatch(document, 12, [{ ...move, perspective: { rotateX: 2 } }])).toThrow(
+    'invalid-spatial'
+  );
+  expect(() => planReviewBatch(document, 12, [{ ...move, depthOfField: {} }])).toThrow(
+    'invalid-spatial'
+  );
+});

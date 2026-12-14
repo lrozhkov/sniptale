@@ -281,3 +281,17 @@ it('limits beat analysis to an object address and an optional file position', ()
   ])
     expect(() => read({ ...catalog, ...extra })).toThrow();
 });
+
+it('describes camera moves on spatial.create and rejects unknown names', () => {
+  const pose = { type: 'spatial.create', start: 1, end: 3, timeDomain: 'result', preset: 'shift' };
+  const batch = {
+    type: 'edit.batch',
+    version: crypto.randomUUID(),
+    requestId: crypto.randomUUID(),
+    operations: [pose],
+  };
+  expect(parseEditingRequest(batch)).toEqual(batch);
+  expect(() =>
+    parseEditingRequest({ ...batch, operations: [{ ...pose, preset: 'spin' }] })
+  ).toThrow('operation:0:invalid-request');
+});

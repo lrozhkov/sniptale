@@ -20,6 +20,19 @@
   padding-inline: 0;
 }
 
+/* Key controls and the active group share one scroll area on short surfaces. */
+[data-ui='video-editor.inspector.body'] > section:has(> [data-ui='video-editor.motion.keys']) {
+  overflow-y: auto;
+}
+[data-ui='video-editor.motion.keys'] ~ [data-ui='video-editor.inspector.sections'],
+[data-ui='video-editor.motion.keys']
+  ~ [data-ui='video-editor.inspector.sections']
+  [data-ui='video-editor.inspector.categories']
+  > [role='tabpanel']:not([hidden]) {
+  flex: none;
+  overflow: visible;
+}
+
 .video-editor-inspector-select-menu .truncate {
   overflow: visible;
   white-space: normal;

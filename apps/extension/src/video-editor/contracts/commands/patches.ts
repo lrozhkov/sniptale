@@ -54,6 +54,10 @@ export type VideoEditorActionEventPatch = {
 };
 
 export type MotionKeyEdit =
+  | {
+      kind: 'camera-preset';
+      preset: import('@sniptale/runtime-contracts/video/spatial').CameraPreset;
+    }
   | { kind: 'add'; time: number; id: string }
   | { kind: 'detach' }
   | { kind: 'delete'; id: string }

@@ -6,6 +6,7 @@ import {
   motionKeyPhase,
   motionKeyProjectTime,
 } from '../../../features/video/project/motion/timing';
+import { cameraPresetKeys } from '../../../features/video/project/motion/virtual-camera';
 import { editMotionSpatialSettings } from '../../../features/video/project/motion/spatial';
 import {
   motionFocusFamily,
@@ -168,6 +169,16 @@ function editKeys(
   command: Exclude<MotionKeyEdit, { kind: 'detach' }>
 ) {
   const region = authoredPose(project, target);
+  if (command.kind === 'camera-preset') {
+    const camera = region.perspective?.camera;
+    if (
+      region.effect !== '3d' ||
+      !camera ||
+      parts.some((part) => part.keys?.length || !part.perspective?.camera)
+    )
+      return null;
+    return cameraPresetKeys(camera, command.preset);
+  }
   if (command.kind === 'add') {
     const phase = phaseAt(project, parts, command.time);
     if (

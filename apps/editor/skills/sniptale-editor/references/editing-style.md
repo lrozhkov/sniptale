@@ -219,6 +219,20 @@ Use a small tilt to show a product from two angles. Keep dense text flat. Use `t
 
 The zoom holds while the tilt and focus move together from 3 to 4 seconds. Keep other 3D effects clear of this interval and both targets. Link a tilt only to another tilt. The default angles in degrees are X −12, Y 18 and Z 0. For a flat view with selective focus, set X and Y to zero. Area coordinates are fractions of the video window. Strength ranges from 0 to 1. Check both ends and the midpoint with `frames.render`. Reduce the tilt if it clips an edge. Omit `depthOfField` if blur hides important details.
 
+## Create a camera move with two keys
+
+Use one `spatial.create` operation for a short move inside a shot. The operation adds editable keys at 20% and 80% of the interval. Use `tracks.read` to get their IDs. Use `object.edit` to adjust the keys. Omit `perspective` and `depthOfField` when you use a preset.
+
+```json
+{"type":"spatial.create","timeDomain":"result","start":1,"end":5,"preset":"detail","camera":{"targetX":0.44,"x":0.44}}
+```
+
+- `detail` moves from the full view to the specified target. The close view uses the smaller of 39 degrees and the supplied field of view.
+- `shift` starts at the target. It moves the target 12% of the window width to the right from the left half, including the center. From the right half it moves to the left.
+- `return` reverses the detail move.
+
+Check the frame edges and labels at both keys. Use linked targets for longer holds or a precise destination. Avoid a series of separate detail moves on the same subject.
+
 ## Move between two targets
 
 Use one camera move to connect related details. Keep a screen title in a fixed position. Use a short hold at each end. Use `camera` without `perspective` or `depthOfField` in the same operation.

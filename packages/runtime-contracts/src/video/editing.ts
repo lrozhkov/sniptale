@@ -1,4 +1,10 @@
-import { cameraFields, perspectiveFields, depthFields, depthModes } from './spatial.ts';
+import {
+  cameraPresets,
+  cameraFields,
+  perspectiveFields,
+  depthFields,
+  depthModes,
+} from './spatial.ts';
 import { backgroundFields, backgroundTransitions, isBackgroundChannel } from './background.ts';
 import {
   graphicKinds,
@@ -369,6 +375,10 @@ const operation = z.discriminatedUnion('type', [
   z
     .strictObject({
       type: z.literal('spatial.create'),
+      preset: z
+        .enum(cameraPresets)
+        .optional()
+        .describe('Create two editable camera keys at 20% and 80% of the interval.'),
       ref,
       ...interval,
       connect,

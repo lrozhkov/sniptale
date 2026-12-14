@@ -95,6 +95,12 @@ export function MotionPerspectiveFields(props: SpatialFieldProps) {
         value={accepted}
         preview={displayed}
         keyed={!!props.motionRegion.keys?.length}
+        onPreset={(preset) => {
+          props.panel.onPreviewMotion?.(null);
+          props.panel.onUpdateMotionRegion(props.motionRegion.id, {
+            keyEdit: { kind: 'camera-preset', preset },
+          });
+        }}
         onChange={(pose) => editing.commit({ kind: 'perspective', ...pose })}
         onPreview={(pose) => editing.preview(pose ? { kind: 'perspective', ...pose } : null)}
       />

@@ -1,4 +1,4 @@
-import { defaultVirtualCamera } from '../project/motion/virtual-camera';
+import { cameraPresetKeys, defaultVirtualCamera } from '../project/motion/virtual-camera';
 import { normalizePaintColor } from '@sniptale/foundation/paint';
 import {
   checkedShape,
@@ -409,10 +409,10 @@ function planStep(
       const range = reviewInsertionInterval(input, duration, segments);
       if (range.end - range.start < 0.001) throw new Error('invalid-range');
       const base = spatialFocus(createResultFocus(id, range.start, range.end));
-      if (input.camera && (input.perspective || input.depthOfField))
+      if ((input.camera || input.preset) && (input.perspective || input.depthOfField))
         throw new Error('invalid-spatial');
       const perspective = parseCameraPerspective(
-        input.camera
+        input.camera || input.preset
           ? { enabled: true, camera: { ...defaultVirtualCamera(), ...input.camera } }
           : { ...base.perspective, ...input.perspective }
       );
@@ -425,6 +425,9 @@ function planStep(
       const region = fitQuickEditZoomTransitions({
         ...base,
         perspective,
+        ...(input.preset && perspective.camera
+          ? { keys: cameraPresetKeys(perspective.camera, input.preset) }
+          : {}),
         ...(depthOfField ? { depthOfField } : {}),
       });
       const regions = insertSpatialTarget(content.zoom.regions, region, segments);

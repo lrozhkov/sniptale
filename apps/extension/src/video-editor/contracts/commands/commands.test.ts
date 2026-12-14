@@ -25,3 +25,12 @@ it('composes leaf command contracts without a Zustand state dependency', () => {
   expectTypeOf<VideoEditorSessionActions['setError']>().parameters.toEqualTypeOf<[string | null]>();
   expectTypeOf<VideoEditorExportActions['cancelExport']>().returns.toEqualTypeOf<void>();
 });
+
+it('accepts the shared camera presets only as key edits', () => {
+  type Patch = Parameters<VideoEditorProjectActions['updateMotionRegion']>[1];
+  type Command = Extract<Patch['keyEdit'], { kind: 'camera-preset' }>;
+  expectTypeOf<Command>().toEqualTypeOf<{
+    kind: 'camera-preset';
+    preset: import('@sniptale/runtime-contracts/video/spatial').CameraPreset;
+  }>();
+});

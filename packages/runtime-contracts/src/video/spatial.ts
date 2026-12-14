@@ -43,4 +43,7 @@ export const cameraFields = {
   blur: fraction(0),
 };
 
+export const cameraPresets = ['detail', 'shift', 'return'] as const;
+export type CameraPreset = (typeof cameraPresets)[number];
+
 export type VirtualCamera = { [K in keyof typeof cameraFields]: number };

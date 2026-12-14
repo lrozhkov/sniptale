@@ -1,5 +1,9 @@
 import { useState } from 'react';
-import { cameraFields } from '@sniptale/runtime-contracts/video/spatial';
+import {
+  cameraFields,
+  cameraPresets,
+  type CameraPreset,
+} from '@sniptale/runtime-contracts/video/spatial';
 import {
   defaultVirtualCamera,
   focalLengthMm,
@@ -9,7 +13,7 @@ import {
   type CameraPerspective,
 } from '../../features/video/project/motion/spatial';
 import { translate } from '../../platform/i18n';
-import { SegmentedRow } from '../compact-inspector-controls';
+import { SelectField, SegmentedRow } from '../compact-inspector-controls';
 import { PreviewNumericRow } from '../compact-inspector-controls/numeric-preview';
 
 const groups = {
@@ -22,6 +26,7 @@ export function CameraFields(props: {
   value: CameraPerspective | undefined;
   preview: CameraPerspective | undefined;
   keyed: boolean;
+  onPreset(preset: CameraPreset): void;
   onChange(pose: CameraPerspective): void;
   onPreview(pose: CameraPerspective | null): void;
 }) {
@@ -54,6 +59,18 @@ export function CameraFields(props: {
       ) : null}
       {camera ? (
         <div className="sniptale-parameter-stack" data-ui="focus.camera">
+          {!props.keyed ? (
+            <SelectField<CameraPreset>
+              label={translate('gallery.videoReview.cameraMove')}
+              placeholder={translate('gallery.videoReview.cameraAddKeys')}
+              value=""
+              options={cameraPresets.map((value) => ({
+                value,
+                label: translate(`gallery.videoReview.cameraPreset_${value}`),
+              }))}
+              onChange={props.onPreset}
+            />
+          ) : null}
           <SegmentedRow<keyof typeof groups>
             ariaLabel={groupLabel}
             label={groupLabel}

@@ -30,6 +30,7 @@ it('switches the view before keying and keeps only the selected camera group vis
           value={value}
           preview={undefined}
           keyed={keyed}
+          onPreset={vi.fn()}
           onChange={onChange}
           onPreview={vi.fn()}
         />
@@ -54,4 +55,33 @@ it('switches the view before keying and keeps only the selected camera group vis
   click('gallery.videoReview.cameraFocus');
   expect(host.textContent).toContain(translate('gallery.videoReview.camera_blur'));
   expect(onChange).toHaveBeenCalledTimes(1);
+});
+
+it('offers a camera move only before keyframes exist', async () => {
+  const onPreset = vi.fn();
+  const render = (keyed: boolean) =>
+    act(() =>
+      root.render(
+        <CameraFields
+          value={{ enabled: true, camera: defaultVirtualCamera() }}
+          preview={undefined}
+          keyed={keyed}
+          onPreset={onPreset}
+          onChange={vi.fn()}
+          onPreview={vi.fn()}
+        />
+      )
+    );
+  render(false);
+  const trigger = () => host.querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]');
+  act(() => trigger()!.click());
+  const choices = document.body.querySelectorAll<HTMLButtonElement>('[role="option"]');
+  expect(choices).toHaveLength(3);
+  await act(async () => {
+    choices[1]!.click();
+    await Promise.resolve();
+  });
+  expect(onPreset).toHaveBeenCalledWith('shift');
+  render(true);
+  expect(trigger()).toBeNull();
 });
