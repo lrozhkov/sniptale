@@ -12,6 +12,7 @@ import {
   resolveReviewVisualAnchorTime,
 } from '../../review/visual-anchor';
 import {
+  editablePropertyKey,
   duplicatePropertyKeys,
   interpolateNumber,
   interpolatePoint,
@@ -162,4 +163,13 @@ it('normalizes even a subnormal retained smooth interval', () => {
     0.0625,
     9
   );
+});
+
+it('selects the nearest editing key within one microsecond and prefers exact positions', () => {
+  const keys = [{ at: 0.1 }, { at: 0.1000004 }];
+  expect(editablePropertyKey(keys, 0.1000004)).toBe(keys[1]);
+  expect(editablePropertyKey(keys, 0.1000003)).toBe(keys[1]);
+  expect(editablePropertyKey(keys, 0.0999992)).toBe(keys[0]);
+  expect(editablePropertyKey(keys, 0.100002)).toBeUndefined();
+  expect(editablePropertyKey(undefined, 0)).toBeUndefined();
 });

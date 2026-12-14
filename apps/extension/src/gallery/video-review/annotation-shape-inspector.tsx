@@ -1,6 +1,9 @@
 import { isLiveField } from '@sniptale/runtime-contracts/video/rectangle';
 import { normalizePaintColor } from '@sniptale/foundation/paint';
-import { MAX_PROPERTY_KEYS } from '../../features/video/project/motion/property-keys';
+import {
+  editablePropertyKey,
+  MAX_PROPERTY_KEYS,
+} from '../../features/video/project/motion/property-keys';
 import { trackRegion } from '../../workflows/video-review/track-region';
 import type { LoadedReview } from './use-session';
 import { useEffect, useMemo, useState, useRef } from 'react';
@@ -33,7 +36,8 @@ import {
   type RectangleValues,
 } from '../../features/video/project/motion/rectangle';
 import { translate } from '../../platform/i18n';
-import { ColorField, SelectField, ToggleField } from '../../ui/compact-inspector-controls';
+import { FocusKeyCurve } from '../../ui/focus-appearance/spatial';
+import { ColorField, ToggleField } from '../../ui/compact-inspector-controls';
 import type { useReviewAnnotationEffects } from './annotation-effects-editor';
 import { AnnotationNumeric } from './annotation-effects-numeric';
 import {
@@ -210,7 +214,7 @@ export function ReviewShapeInspector({
     editor.changeShape(clip.id, edit);
   const locked = (name: Field) =>
     visible.fullFrame && !isLiveField(name) && name !== 'fill' && name !== 'opacity';
-  const keyAt = (name: Field) => visible.keys?.[name]?.find((k) => Math.abs(k.at - at) < 1e-7);
+  const keyAt = (name: Field) => editablePropertyKey(visible.keys?.[name], at);
   function setValue(
     current: ReviewShapeClip,
     property: Field,
@@ -339,8 +343,8 @@ export function ReviewShapeInspector({
   useEffect(() => {
     if (show) return editor.curveSelection.show({ id: clip.id, name: curveLabel, points, seek });
   }, [show, clip.id, curveLabel, points, seek, editor.curveSelection]);
-  const prev = points.findLast((p) => p.at < at - 1e-7);
-  const next = points.find((p) => p.at > at + 1e-7);
+  const prev = points.findLast((p) => p.at < (selected?.at ?? at));
+  const next = points.find((p) => p.at > (selected?.at ?? at));
   const controls =
     curve && !locked(active) ? (
       <>
@@ -374,22 +378,16 @@ export function ReviewShapeInspector({
           </ReviewButton>
         </div>
         {selected && next && (
-          <SelectField
-            className={reviewSelectFieldClassName}
-            label={translate('gallery.videoReview.focusKeyTransition')}
-            disabled={disabled}
-            value={selected.transition}
-            options={[
-              { value: 'hold', label: translate('gallery.videoReview.focusKeyHold') },
-              { value: 'linear', label: translate('gallery.videoReview.shapeLinear') },
-              { value: 'ease-in-out', label: translate('gallery.videoReview.shapeSmooth') },
-            ]}
-            onChange={(transition) =>
-              change((current) =>
-                changeRectangleKey(current, active, selected.id, { ...selected, transition })
-              )
-            }
-          />
+          <fieldset disabled={disabled} className="min-w-0">
+            <FocusKeyCurve
+              value={selected.transition}
+              onChange={(transition) =>
+                change((current) =>
+                  changeRectangleKey(current, active, selected.id, { ...selected, transition })
+                )
+              }
+            />
+          </fieldset>
         )}
         <ReviewButton
           label={translate('gallery.videoReview.shapeClear')}

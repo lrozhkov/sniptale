@@ -330,6 +330,7 @@ it('offers five direct focus types, retains the choice, and preserves admission 
   advanced.ui.mode = 'advanced';
   advanced.ui.tracks.zoom = true;
   let admitted = true;
+  const addRegion = vi.fn();
   let type: 'zoom' | 'spotlight' | 'lens' | 'border' | '3d' = 'zoom';
   const onToggle = vi.fn((next: typeof type) => {
     type = next;
@@ -352,6 +353,21 @@ it('offers five direct focus types, retains the choice, and preserves admission 
           telemetryAvailable
           selection={{ kind: 'point', time: 0 }}
           edits={[]}
+          annotationTool={{
+            active: false,
+            available: true,
+            value: '',
+            options: [],
+            phase: 'ready',
+            pending: false,
+            failure: null,
+            retryable: false,
+            onToggle: vi.fn(),
+            onChoose: vi.fn(),
+            onReload: vi.fn(),
+            onRetry: vi.fn(),
+            addRegion,
+          }}
           focusTool={{
             active,
             type,
@@ -391,6 +407,25 @@ it('offers five direct focus types, retains the choice, and preserves admission 
     expect(
       host.querySelector(`[aria-label="${translate('gallery.videoReview.focusType')}"]`)
     ).toBeNull();
+    const lift = () =>
+      host.querySelector<HTMLButtonElement>(
+        `[aria-label="${translate('gallery.videoReview.liftRegion')}"]`
+      )!;
+    const timeline = document.createElement('div');
+    timeline.dataset['ui'] = 'gallery.videoReview.timeline';
+    const plane = document.createElement('div');
+    plane.dataset['ui'] = 'gallery.videoReview.timePlane';
+    plane.tabIndex = 0;
+    timeline.append(host, plane);
+    document.body.append(timeline);
+    lift().focus();
+    await act(async () => lift().click());
+    expect(document.activeElement).toBe(plane);
+    timeline.remove();
+    expect(addRegion).toHaveBeenCalledOnce();
+    await render(false, true);
+    expect(lift().disabled).toBe(true);
+    await render();
     for (const [index, key] of options.entries()) {
       await act(async () => button(key).click());
       expect(onToggle).toHaveBeenLastCalledWith(

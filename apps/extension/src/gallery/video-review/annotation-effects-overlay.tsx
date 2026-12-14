@@ -35,7 +35,7 @@ import {
   reviewAnnotationPlanePoint,
   type ReviewAnnotationGeometry,
 } from './annotation-effects-geometry';
-import { LiveRegionArea } from './live-region-area';
+import { LiveRegionArea, type LiveAreaView } from './live-region-area';
 import type { useReviewAnnotationEffects } from './annotation-effects-editor';
 
 import {
@@ -49,6 +49,7 @@ type Editor = ReturnType<typeof useReviewAnnotationEffects>;
 type Point = { x: number; y: number };
 export type ReviewAnnotationEditing = {
   editor: Editor;
+  liveView?: LiveAreaView;
   selectedId: string | null;
   snapshots: readonly ReviewAnnotationEffectSnapshot[];
   segments: readonly ReviewTimeSegment[];

@@ -280,7 +280,9 @@ export function reviewTrackItems(args: {
           label:
             'text' in clip
               ? clip.text.trim() || translate('gallery.videoReview.annotationText')
-              : translate('gallery.videoReview.shapeName'),
+              : clip.sourceX !== undefined
+                ? translate('gallery.videoReview.liftRegion')
+                : translate('gallery.videoReview.shapeName'),
           detail: '',
           selection: { kind: 'annotation-effect' as const, id: clip.id },
           timelineKey: `annotation:${clip.id}`,

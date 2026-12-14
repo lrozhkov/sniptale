@@ -1,3 +1,8 @@
+import {
+  reviewGraphicsAt,
+  reviewRegionMasked,
+} from '../../features/video/composition/draw/annotation-graphics';
+import { resolveReviewAnnotationTextTime } from '../../features/video/review/annotation-effects/timing';
 import { prepareReviewCameraPlans } from '../../features/video/review/advanced/camera-plan-preparation';
 import { resolveQuickEditFocusKeyPresentedTime } from '../../features/video/review/advanced/focus-keyframes';
 import { projectReviewFocus } from '../../features/video/review/focus-edits';
@@ -311,7 +316,71 @@ function useReviewStageCamera(
   };
 }
 
-export function ReviewStageBinding(props: ReviewStageBindingProps) {
+/** Use the existing paused presentation and its source clock for picking pixels. */
+function useLiveAreaView(input: ReviewStageBindingProps): ReviewStageBindingProps {
+  const [placement, setPlacement] = useState<string | null>(null);
+  const binding = input.annotationEditing;
+  const lane = binding?.editor.previewLane;
+  const id = binding?.selectedId;
+  const clip = id && lane?.enabled ? lane.shapeClips?.find((c) => c.id === id) : undefined;
+  if (
+    !binding ||
+    !lane ||
+    !clip?.enabled ||
+    clip.sourceX === undefined ||
+    input.preview?.playing ||
+    input.preview?.preparingPlayback ||
+    !resolveReviewAnnotationTextTime(clip, binding.time, binding.segments)
+  )
+    return input;
+
+  const blocked = reviewRegionMasked(
+    reviewGraphicsAt(lane, binding.time, binding.segments),
+    input.zoomRegions,
+    binding.time,
+    lane,
+    binding.segments
+  );
+  const source = !blocked && (placement !== clip.id || !!clip.fullFrame);
+  const annotationEditing = {
+    ...binding,
+    liveView: { source, blocked, select: (pick: boolean) => setPlacement(pick ? null : clip.id) },
+  };
+  if (!source) return { ...input, annotationEditing };
+
+  const active = input.sourceStyles?.length
+    ? resolveQuickEditSourceStyleSliceAtTime(input.sourceStyles, input.outputTime)
+    : null;
+  return {
+    ...input,
+    annotationEditing,
+    zoomRegions: [],
+    zoomOverlay: undefined,
+    background: { enabled: false },
+    backgroundPending: false,
+    sourceFilters: active ? active.appearance.sourceFilters : input.sourceFilters,
+    sourceStyles: undefined,
+    windowHeader: undefined,
+    captions: undefined,
+    annotationEffects: undefined,
+    webcam: undefined,
+    watermark: undefined,
+    outerFadePlan: undefined,
+    cursorAppearance: undefined,
+    cursorMotions: undefined,
+    recordedCursor: undefined,
+    cursorPath: undefined,
+    keyCues: undefined,
+    clickCues: undefined,
+    comments: [],
+    annotations: [],
+    region: undefined,
+    cutPreview: undefined,
+  };
+}
+
+export function ReviewStageBinding(input: ReviewStageBindingProps) {
+  const props = useLiveAreaView(input);
   const { camera, regions, projectedRegionIds, sceneInput, verifyBackgroundRaster } =
     useReviewStageCamera(props);
   const image = useReviewBackgroundImage(sceneInput.background, props.backgroundPending, {

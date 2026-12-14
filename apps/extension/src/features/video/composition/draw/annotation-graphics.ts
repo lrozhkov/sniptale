@@ -121,6 +121,17 @@ export function reviewRegionBlocked(
   segments?: readonly ReviewTimeSegment[]
 ) {
   if (!graphics.some((c) => 'kind' in c && c.frame.sourceX !== undefined)) return false;
+  return reviewRegionMasked(graphics, regions, at, lane, segments);
+}
+
+/** The picker must respect masks even when the lifted layer itself is transparent. */
+export function reviewRegionMasked(
+  graphics: readonly ReviewGraphic[],
+  regions: readonly QuickEditZoomRegion[],
+  at: number,
+  lane?: ReviewAnnotationEffects,
+  segments?: readonly ReviewTimeSegment[]
+) {
   if (
     graphics.some((c) =>
       'kind' in c

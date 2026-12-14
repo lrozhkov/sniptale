@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ChevronLeft, ChevronRight, DiamondPlus, DiamondMinus } from 'lucide-react';
 import { translate } from '../platform/i18n';
 import {
+  editablePropertyKey,
   MAX_PROPERTY_KEYS,
   type PropertyKey,
 } from '../features/video/project/motion/property-keys';
@@ -40,9 +41,7 @@ export function CurveFields<K extends string>({
   const [picked, pick] = useState<{ clock: number; id: string }>();
   const keys = curves?.[property] ?? [];
   const active = picked?.clock === time ? keys.find((k) => k.id === picked.id) : undefined;
-  // A paused video can round its clock down to microseconds after an edit.
-  const current =
-    active ?? keys.find((k) => k.at === time) ?? keys.find((k) => Math.abs(k.at - time) < 1e-6);
+  const current = active ?? editablePropertyKey(keys, time);
   const at = current?.at ?? time;
   const tenths = Math.round(at * 10);
   const prev = keys.findLast((k) => k.at < at);

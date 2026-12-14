@@ -9,6 +9,7 @@ import { createNewWorkspacePresentationSettings } from '../../features/video/rev
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
+import { createReviewRectangle } from '../../features/video/review/annotation-effects/shape';
 import { ReviewStageBinding } from './stage-binding';
 import { evaluateQuickEditCameraAtTime } from '../../features/video/review/advanced/scene';
 import { evaluateQuickEditSpotlightsAtTime } from '../../features/video/review/advanced/focus';
@@ -44,17 +45,19 @@ vi.mock('./use-review-background', () => ({
   },
 }));
 
+let stageEditing: Parameters<typeof ReviewStage>[0]['annotationEditing'];
 let outerFadePlan: Parameters<typeof ReviewStage>[0]['outerFadePlan'];
 let watermark: Parameters<typeof ReviewStage>[0]['watermark'];
 let scene: Parameters<typeof ReviewStage>[0]['scene'];
 let zoom: Parameters<typeof ReviewStage>[0]['zoom'];
 vi.mock('./stage', () => ({
   ReviewStage: (props: Parameters<typeof ReviewStage>[0]) => {
+    stageEditing = props.annotationEditing;
     outerFadePlan = props.outerFadePlan;
     scene = props.scene;
     watermark = props.watermark;
     zoom = props.zoom;
-    return null;
+    return props.previewOverlay ?? null;
   },
 }));
 
@@ -773,6 +776,89 @@ it('uses base image loading for inheritance and verifies custom Style background
     const outsideSharedCustom = renderAt(0.5, sharedCustomSlices);
     expect(outsideSharedCustom.background).toEqual(baseImageBackground);
     expect(outsideSharedCustom.options).toEqual({ verifyRaster: true });
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it('shows the original frame for a live sample and restores the result for placement and playback', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const root = createRoot(document.createElement('div'));
+  const zoom = createQuickEditZoomRegion({ id: 'zoom', at: 0, duration: 5 });
+  zoom.transform = { scale: 2, centerX: 0.75, centerY: 0.5 };
+  const clip = createReviewRectangle(1, 4, 0, true);
+  const lane = { enabled: true, instances: [], shapeClips: [clip] };
+  const canvas = { width: 640, height: 360, crop: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 } };
+  type Props = Parameters<typeof ReviewStageBinding>[0];
+  const editing = {
+    editor: { previewLane: lane },
+    selectedId: clip.id,
+    segments: [],
+    time: 2,
+  } as unknown as Props['annotationEditing'];
+  const hover = { current: null as HTMLDivElement | null };
+  const render = (overrides: Partial<Props> = {}) =>
+    act(() =>
+      root.render(
+        <ReviewStageBinding
+          url="blob:test"
+          source={{ width: 640, height: 360, duration: 10, mimeType: 'video/webm', size: 100 }}
+          video={{ current: null }}
+          drawing={false}
+          region={undefined}
+          zoomRegions={[zoom]}
+          zoomOverlay={undefined}
+          background={{ enabled: false }}
+          canvas={canvas}
+          outputTime={2}
+          time={2}
+          comments={[]}
+          annotations={[]}
+          canvasComments={{
+            selectedId: null,
+            onSelect: vi.fn(),
+            onPatch: vi.fn(),
+            setGeometry: vi.fn(),
+          }}
+          overlaysVisible
+          busy={false}
+          onRegion={vi.fn()}
+          onReady={vi.fn()}
+          onTime={vi.fn()}
+          onPlaying={vi.fn()}
+          onError={vi.fn()}
+          previewOverlay={<div ref={hover} hidden />}
+          annotationEditing={editing}
+          {...overrides}
+        />
+      )
+    );
+  try {
+    render();
+    expect(scene?.camera.scale).toBe(1);
+    const host = hover.current!;
+    expect(host).toBeInstanceOf(HTMLDivElement);
+    host.hidden = false;
+    expect(scene?.canvas).toEqual(canvas);
+    expect(scene?.focus?.regions).toEqual([]);
+    act(() => stageEditing!.liveView!.select(false));
+    expect(scene?.camera.scale).toBeGreaterThan(1);
+    expect(hover.current).toBe(host);
+    host.hidden = true;
+    act(() => stageEditing!.liveView!.select(true));
+    expect(hover.current).toBe(host);
+    expect(scene?.camera.scale).toBe(1);
+    render({ annotationEditing: undefined });
+    expect(scene?.camera.scale).toBeGreaterThan(1);
+    render({ annotationEditing: { ...editing!, time: 4 } });
+    expect(scene?.camera.scale).toBeGreaterThan(1);
+    const mask = { ...zoom, id: 'mask', spotlight: createQuickEditSpotlight() };
+    render({ zoomRegions: [zoom, mask] });
+    expect(scene?.camera.scale).toBeGreaterThan(1);
+    expect(stageEditing?.liveView?.blocked).toBe(true);
+    render();
+    expect(scene?.camera.scale).toBe(1);
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();

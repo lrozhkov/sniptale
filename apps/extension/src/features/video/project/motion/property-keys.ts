@@ -22,6 +22,25 @@ export interface PropertyKey<T> {
   easeWeights?: EaseWeights;
 }
 
+/** Editing only. A paused media clock can lose a fraction of a microsecond on seek. */
+export function editablePropertyKey<T extends readonly { at: number }[]>(
+  keys: T | undefined,
+  time: number
+): T[number] | undefined {
+  let closest: T[number] | undefined;
+  let distance = 1e-6;
+  if (!keys) return undefined;
+  for (const key of keys) {
+    const delta = Math.abs(key.at - time);
+    if (delta === 0) return key;
+    if (delta < distance) {
+      closest = key;
+      distance = delta;
+    }
+  }
+  return closest;
+}
+
 type PropertyRule<T> = {
   accepts: (value: unknown) => value is T;
   interpolate?: (left: T, right: T, progress: number) => T;

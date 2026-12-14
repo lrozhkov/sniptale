@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import {
   quickEditProjectionCss,
   multiplyQuickEditProjections,
@@ -13,7 +12,10 @@ import {
   rectangleProperties,
   sampleRectangle,
 } from '../../features/video/project/motion/rectangle';
-import { MAX_PROPERTY_KEYS } from '../../features/video/project/motion/property-keys';
+import {
+  editablePropertyKey,
+  MAX_PROPERTY_KEYS,
+} from '../../features/video/project/motion/property-keys';
 import { translate } from '../../platform/i18n';
 import type { useReviewAnnotationEffects } from './annotation-effects-editor';
 import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
@@ -21,6 +23,7 @@ import type { ReviewAnnotationGeometry } from './annotation-effects-geometry';
 import type { FocusCorner } from './focus-area-frame';
 import { ReviewFocusArea } from './focus-area';
 
+export type LiveAreaView = { source: boolean; blocked: boolean; select(source: boolean): void };
 type Area = { x: number; y: number; width: number; height: number };
 type Size = Pick<Area, 'width' | 'height'>;
 function scale(a: Size, b: Size): QuickEditHomography {
@@ -100,6 +103,7 @@ export function LiveRegionArea({
       ReturnType<typeof useReviewAnnotationEffects>,
       'changeShape' | 'pending' | 'previewLane'
     >;
+    liveView?: LiveAreaView;
     selectedId: string | null;
     segments: readonly ReviewTimeSegment[];
     time: number;
@@ -108,7 +112,9 @@ export function LiveRegionArea({
   geometry: ReviewAnnotationGeometry;
   size: Size;
 }) {
-  const [source, setSource] = useState(true);
+  const view = binding.liveView;
+  if (!view) return null;
+  const { source } = view;
   const lane = binding.editor.previewLane;
   const clip = lane?.shapeClips?.find((c) => c.id === binding.selectedId);
   if (!lane?.enabled || !clip?.enabled || clip.sourceX === undefined) return null;
@@ -139,7 +145,7 @@ export function LiveRegionArea({
         const property = source ? sourceFields[axis] : axis;
         const curve = current.keys?.[property];
         if (curve) {
-          const key = curve.find((k) => Math.abs(k.at - at) < 1e-7);
+          const key = editablePropertyKey(curve, at);
           if (!key && curve.length >= MAX_PROPERTY_KEYS) return current;
           edits.push({ property, at: key?.at ?? at, value: area[axis] });
         } else next = { ...next, [property]: area[axis] };
@@ -159,8 +165,8 @@ export function LiveRegionArea({
               className="rounded-md px-2 py-1 aria-pressed:bg-white/20"
               key={String(isSource)}
               aria-pressed={source === isSource}
-              disabled={!isSource && clip.fullFrame}
-              onClick={() => setSource(isSource)}
+              disabled={isSource ? view.blocked : clip.fullFrame}
+              onClick={() => view.select(isSource)}
             >
               {label(isSource)}
             </button>

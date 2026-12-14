@@ -1,5 +1,11 @@
 import { drawCompositionVisualLayer } from './visual';
-import { drawReviewGraphic, reviewRegionBlocked } from './annotation-graphics';
+import { createReviewAnnotationTextClip } from '../../review/annotation-effects/text-animation';
+import {
+  drawReviewGraphic,
+  reviewRegionBlocked,
+  reviewRegionMasked,
+  reviewGraphicsAt,
+} from './annotation-graphics';
 import { createReviewRectangle } from '../../review/annotation-effects/shape';
 import { it, expect, vi } from 'vitest';
 import { drawLiveRegion, liveRegionLayers, regionRotation } from './live-region';
@@ -226,4 +232,36 @@ it('disposes the unpooled crop surface on failure without publishing the full so
   expect(context.drawImage).not.toHaveBeenCalled();
   expect(scratch).toMatchObject({ width: 0, height: 0 });
   expect(context.restore).toHaveBeenCalledOnce();
+});
+
+it('keeps masked pixels out of the picker even while a live copy fades to zero', () => {
+  const area = createReviewRectangle(0, 6, 0, true);
+  const lane = {
+    enabled: true,
+    instances: [
+      {
+        id: 'effect',
+        snapshotId: 's',
+        enabled: true,
+        start: 3,
+        end: 4,
+        timeDomain: 'result' as const,
+        attachment: 'content' as const,
+        transform: { x: 0, y: 0, width: 0.5, height: 0.5, rotation: 0 },
+        controls: {},
+        order: 3,
+      },
+    ],
+    textClips: [createReviewAnnotationTextClip('t', 'Cover', 1, 2, 1)],
+    shapeClips: [area, createReviewRectangle(2, 3, 2)],
+  };
+  for (const opacity of [0, 1]) {
+    const current = { ...lane, shapeClips: [{ ...area, opacity }, lane.shapeClips[1]!] };
+    for (const time of [4, 3, 2, 1, 0]) {
+      const graphics = reviewGraphicsAt(current, time);
+      const masked = time >= 1 && time < 4;
+      expect(reviewRegionMasked(graphics, [], time, current)).toBe(masked);
+      expect(reviewRegionBlocked(graphics, [], time, current)).toBe(opacity > 0 && masked);
+    }
+  }
 });

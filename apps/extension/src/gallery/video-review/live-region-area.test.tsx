@@ -26,9 +26,18 @@ it('moves the sample on its curve independently of the destination and releases 
   const changeShape: ReviewAnnotationEditing['editor']['changeShape'] = (_, edit) => {
     clip = edit(structuredClone(clip));
   };
+  let source = true;
   const render = (time: number) => {
     const binding = {
       editor: { previewLane: { enabled: true, shapeClips: [clip] }, changeShape },
+      liveView: {
+        source,
+        blocked: false,
+        select: (value: boolean) => {
+          source = value;
+          render(time);
+        },
+      },
       selectedId: clip.id,
       segments: [],
       time,

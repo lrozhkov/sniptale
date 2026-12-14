@@ -62,8 +62,18 @@ it('edits the selected curve, distinguishes a sampled point and removes keys ind
     click(translate('gallery.videoReview.focusKeyNext'));
     expect(seek).toHaveBeenLastCalledWith(1.3);
     const opacity = ' · ' + translate('gallery.videoReview.shapeOpacity');
+    render(1.150000785);
     click(translate('gallery.videoReview.focusAddKey') + opacity);
     expect(clip.keys!.opacity![1]!.value).toBeCloseTo(0.5);
+    render(1.15);
+    const hold = [...host.querySelectorAll('button')].find(
+      (button) => button.textContent?.trim() === translate('gallery.videoReview.focusKeyHold')
+    );
+    expect(hold).toBeDefined();
+    click(translate('gallery.videoReview.focusKeyNext'));
+    expect(seek).toHaveBeenLastCalledWith(1.3);
+    act(() => hold!.click());
+    expect(clip.keys?.opacity?.[1]?.transition).toBe('hold');
     render(1.15);
     click(translate('gallery.videoReview.focusDeleteKey') + opacity);
     expect(clip.keys!.opacity).toHaveLength(4);

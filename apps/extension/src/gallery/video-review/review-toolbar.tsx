@@ -43,7 +43,7 @@ import type {
   EffectBundleCatalogEntry,
 } from '../../features/video/project/effect-bundle/catalog';
 import { ReviewPresetField } from './preset-drawer';
-import { reviewTrackToolButtons } from './keyboard-context';
+import { reviewTrackToolButtons, reviewTimelineShortcutTarget } from './keyboard-context';
 import {
   ReviewTrackControlsAddMenu,
   ReviewTrackControlsMenu,
@@ -254,7 +254,12 @@ export function ReviewTimelineToolbar(props: ToolbarProps) {
           <ReviewAnnotationToolControl tool={props.annotationTool} busy={busy} admit={admit} />
         ) : null}
         {track === 'zoom' && features.zoomTrackVisible && props.focusTool ? (
-          <ReviewFocusToolControl tool={props.focusTool} busy={busy} />
+          <>
+            <ReviewFocusToolControl tool={props.focusTool} busy={busy} />
+            {features.annotationEffectsTrackVisible && props.annotationTool && (
+              <LiftRegionTool tool={props.annotationTool} busy={busy} />
+            )}
+          </>
         ) : null}
         {track === 'originalAudio' &&
         props.originalAudioEditor &&
@@ -648,6 +653,30 @@ const ReviewFocusToolPresentation = memo(function ReviewFocusToolPresentation(pr
   );
 });
 
+function LiftRegionTool({ tool, busy }: { tool: ReviewAnnotationTool; busy: boolean }) {
+  if (!tool.addRegion) return null;
+  const label = translate('gallery.videoReview.liftRegion');
+  return (
+    <ReviewButton
+      trackTool
+      label={label}
+      title={label}
+      toolbarLabel={label}
+      className={plain}
+      disabled={busy || tool.pending || tool.textAvailable === false}
+      onClick={(event) => {
+        // The toolbar button is disabled during the write. Keep shortcuts on the timeline.
+        reviewTimelineShortcutTarget(event.currentTarget)
+          ?.querySelector<HTMLElement>('[data-ui="gallery.videoReview.timePlane"]')
+          ?.focus({ preventScroll: true });
+        tool.addRegion?.();
+      }}
+    >
+      <Scan size={16} aria-hidden />
+    </ReviewButton>
+  );
+}
+
 function ReviewAnnotationToolControl(props: {
   tool: ReviewAnnotationTool;
   busy: boolean;
@@ -703,18 +732,7 @@ function ReviewAnnotationToolControl(props: {
           <span>{translate('gallery.videoReview.shapeName')}</span>
         </ReviewButton>
       )}
-      {tool.addRegion && (
-        <ReviewButton
-          trackTool
-          label={translate('gallery.videoReview.liftRegion')}
-          className={reviewTextButtonClassName}
-          disabled={busy || tool.pending || tool.textAvailable === false}
-          onClick={tool.addRegion}
-        >
-          <Scan size={14} aria-hidden />
-          <span>{translate('gallery.videoReview.liftRegion')}</span>
-        </ReviewButton>
-      )}
+      <LiftRegionTool tool={tool} busy={busy} />
       {tool.addText && (
         <ReviewButton
           trackTool
