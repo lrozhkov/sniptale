@@ -626,6 +626,29 @@ const previewResource = z.strictObject({
       z.strictObject({
         peak: z.number(),
         rms: z.number(),
+        levels: z
+          .strictObject({
+            step: z
+              .number()
+              .positive()
+              .describe('Window length in seconds. The last window can be shorter.'),
+            peakAt: z
+              .number()
+              .nonnegative()
+              .nullable()
+              .describe('First maximum on the result clock, or null for silence.'),
+            windows: z
+              .array(
+                z.strictObject({
+                  peak: z.number().min(0).max(1),
+                  rms: z.number().min(0).max(1),
+                })
+              )
+              .min(1)
+              .max(40)
+              .describe('Consecutive linear levels from preview.start.'),
+          })
+          .optional(),
       }),
     ])
     .describe('Linear levels of the decoded 16 kHz mono preview. A sheet has no sound.'),
@@ -1060,6 +1083,12 @@ export const editingTools = [
         .number()
         .positive()
         .describe('Exclusive result time in seconds. Use 3 seconds for a first check.'),
+      levels: z
+        .boolean()
+        .optional()
+        .describe(
+          'Include peak time and 250 ms peak and RMS windows for decoded audio or video in preview.mix.levels.'
+        ),
       mode: z
         .enum(['video', 'audio', 'sheet'])
         .describe('Video with mix up to 720p at 30 fps, mono WAV, or a PNG contact sheet.'),

@@ -315,9 +315,11 @@ For an autonomous edit, complete verification inside Sniptale. Do not start a pl
 Save the project before a motion or sound check. Use `preview.range` in advanced mode. Select up to 10 seconds on the result clock. Replace VERSION and JOB with the returned IDs.
 
 ```bash
-sniptale-editor call '{"type":"preview.range","version":"VERSION","start":0,"end":3,"mode":"video"}'
+sniptale-editor call '{"type":"preview.range","version":"VERSION","start":0,"end":3,"mode":"video","levels":true}'
 sniptale-editor call '{"type":"export.status","jobId":"JOB","waitMs":30000}'
 ```
+
+For a sound check, set `levels` to `true`. Read `preview.mix.levels` in the completed job. Each window gives the peak and RMS on a linear scale. The first window starts at `preview.start`. Use `peakAt` to locate the first maximum on the result clock. A null time indicates silence in the decoded mono signal.
 
 If the job is running, repeat only the status call. Check `preview.mimeType` for MP4 or WebM. To save the file, repeat the status call with `--out` and a new path. In MCP, read `preview.uri` within five minutes and before another preview or edit. Use `audio` for mono WAV or `sheet` for labeled PNG frames. If the client cannot play media, check the sheet and the video job’s mix levels. Report which checks you could perform. A peak above zero does not prove that the words are clear.
 

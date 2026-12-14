@@ -1,3 +1,8 @@
+import { editingTools } from '@sniptale/runtime-contracts/video/editing';
+import {
+  encodeReviewSpeechWav,
+  extractReviewSpeechWav,
+} from '../../workflows/video-review/speech-audio';
 import { createTextTakeBatchFixture } from '../../workflows/video-review/text-take-batch.test-support';
 import { createGalleryAgentSession } from './agent-session';
 import { createAgentOutput, type OutputContext } from './agent-output';
@@ -7,6 +12,10 @@ const io = vi.hoisted(() => ({ probe: vi.fn(), encode: vi.fn() }));
 vi.mock('../../workflows/video-review/freeze-frame', () => ({ probeReviewVideo: io.probe }));
 vi.mock('../../workflows/video-review/export-lifecycle', () => ({
   exportReviewedVideo: io.encode,
+}));
+vi.mock(import('../../workflows/video-review/speech-audio'), async (load) => ({
+  ...(await load()),
+  extractReviewSpeechWav: vi.fn(),
 }));
 afterEach(() => vi.resetAllMocks());
 
@@ -130,6 +139,67 @@ it('allows a manual change to invalidate a running preview before publication', 
   } finally {
     gate.resolve({ file: new Blob(), release });
     agent.close();
+    await session.dispose();
+  }
+});
+
+it('measures a requested mix on the result clock with a partial last window and no extra decode', async () => {
+  const { session } = createTextTakeBatchFixture();
+  const context = {
+    resource: { session },
+    exporter: { index: { duration: 40 } },
+  } as unknown as OutputContext;
+  const output = createAgentOutput(() => context);
+  const version = crypto.randomUUID();
+  const release = vi.fn();
+  io.encode.mockResolvedValue({ file: new Blob(['video']), release });
+  io.probe.mockResolvedValue({ duration: 0.6, audio: true, samples: [0] });
+  const samples = new Float32Array(9600);
+  samples.fill(-0.5, 4000, 8000);
+  samples.fill(-1, 8000);
+  const decode = vi.mocked(extractReviewSpeechWav);
+  const preview = async (levels: boolean, mode: 'audio' | 'video' = 'audio', duration = 0.6) => {
+    const job = output.preview.start({
+      type: 'preview.range',
+      start: 5,
+      end: 5 + duration,
+      mode,
+      version,
+      levels,
+      requestId: crypto.randomUUID(),
+    });
+    await vi.waitFor(() => expect(output.busy()).toBe(false));
+    const status = output.preview.status(job.jobId, false)!;
+    return editingTools.find((tool) => tool.name === 'export.status')!.output.parse(status);
+  };
+  try {
+    decode.mockResolvedValue(encodeReviewSpeechWav(samples));
+    const summary = { peak: 1, rms: Math.sqrt(2600 / 9600) };
+    expect((await preview(false)).preview?.mix).toEqual(summary);
+    expect((await preview(true)).preview?.mix).toEqual({
+      ...summary,
+      levels: {
+        step: 0.25,
+        peakAt: 5.5,
+        windows: [
+          { peak: 0, rms: 0 },
+          { peak: 0.5, rms: 0.5 },
+          { peak: 1, rms: 1 },
+        ],
+      },
+    });
+    expect(decode).toHaveBeenCalledTimes(2);
+    decode.mockResolvedValue(encodeReviewSpeechWav(new Float32Array(160000)));
+    const quiet = (await preview(true, 'video', 10)).preview?.mix;
+    expect(quiet).toMatchObject({ peak: 0, rms: 0, levels: { peakAt: null } });
+    if (!quiet || typeof quiet === 'string') throw Error('Missing mix');
+    expect(quiet.levels?.windows).toHaveLength(40);
+    decode.mockRejectedValue(Error('decode'));
+    expect((await preview(true, 'video')).preview?.mix).toBe('unavailable');
+    expect(await preview(true)).toMatchObject({ state: 'failed', error: 'audio-decode' });
+    expect(release).toHaveBeenCalledTimes(5);
+  } finally {
+    output.close();
     await session.dispose();
   }
 });

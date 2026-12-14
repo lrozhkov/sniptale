@@ -34,16 +34,44 @@ type PreviewJob = {
   error?: string;
 };
 
-async function measure(wav: Blob) {
-  const pcm = new Int16Array(await wav.arrayBuffer(), 44);
-  let peak = 0,
-    sum = 0;
-  for (const sample of pcm) {
-    const value = sample / 32768;
-    peak = Math.max(peak, Math.abs(value));
-    sum += value * value;
+// extractReviewSpeechWav owns this fixed mono PCM layout. Read its rate from the WAV header.
+async function measure(wav: Blob, { levels, start }: Request) {
+  const bytes = await wav.arrayBuffer();
+  const pcm = new Int16Array(bytes, 44);
+  const rate = new DataView(bytes).getUint32(24, true);
+  if (!pcm.length || !rate) throw Error('audio-decode');
+  const step = 0.25;
+  const size = levels ? Math.max(1, Math.round(step * rate)) : pcm.length;
+  const windows: { peak: number; rms: number }[] = [];
+  let peak = 0;
+  let peakAt = null;
+  let sum = 0;
+  for (let first = 0; first < pcm.length; first += size) {
+    const end = Math.min(first + size, pcm.length);
+    let localPeak = 0;
+    let energy = 0;
+    for (let i = first; i < end; i++) {
+      const amplitude = Math.abs(pcm[i]! / 32768);
+      energy += amplitude * amplitude;
+      if (amplitude <= localPeak) continue;
+      localPeak = amplitude;
+      if (amplitude > peak) {
+        peak = amplitude;
+        peakAt = start + i / rate;
+      }
+    }
+    sum += energy;
+    if (levels)
+      windows.push({
+        peak: Number(localPeak.toPrecision(5)),
+        rms: Number(Math.sqrt(energy / (end - first)).toPrecision(5)),
+      });
   }
-  return { peak, rms: Math.sqrt(sum / pcm.length) };
+  return {
+    peak,
+    rms: Math.sqrt(sum / pcm.length),
+    ...(levels ? { levels: { step, peakAt, windows } } : {}),
+  };
 }
 
 async function render(
@@ -118,7 +146,7 @@ async function render(
     signal.throwIfAborted();
     if (mode === 'audio' && !wav)
       throw Error(verification.audio ? 'audio-decode' : 'missing-audio');
-    const mix = wav ? await measure(wav) : verification.audio ? 'unavailable' : 'absent';
+    const mix = wav ? await measure(wav, request) : verification.audio ? 'unavailable' : 'absent';
     return {
       blob: mode === 'audio' ? wav! : result.file,
       mimeType: mode === 'audio' ? 'audio/wav' : format === 'webm' ? 'video/webm' : 'video/mp4',
