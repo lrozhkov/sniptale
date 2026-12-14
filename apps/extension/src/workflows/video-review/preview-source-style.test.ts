@@ -686,3 +686,29 @@ it('distinguishes filter inheritance modes with the same effective appearance', 
     )
   ).toBe(true);
 });
+
+it('samples window keys without changing the header cache or local style', async () => {
+  const scene = styledScene();
+  const { editBackgroundKeys } = await import('../../features/video/project/scene/background-keys');
+  if (!scene.background.enabled) throw new Error('image expected');
+  scene.background.motion = editBackgroundKeys(scene.background, [
+    { property: 'padding', at: 0, value: 100 },
+    { property: 'cornerRadius', at: 0, value: 20 },
+    { property: 'cornerRadius', at: 2, value: 40 },
+  ]);
+  const first = resolveReviewPreviewSceneAtTime(scene, 1);
+  expect(first.background).toMatchObject({ layout: { cornerRadius: 30 } });
+  expect(resolveReviewPreviewSceneAtTime(scene, 1)).toBe(first);
+  expect(resolveReviewPreviewSceneAtTime(scene, 3).background).toMatchObject({
+    assetId: 'asset:style',
+    layout: { cornerRadius: 24 },
+  });
+  expect(resolveReviewPreviewSceneAtTime(scene, 6).background).toMatchObject({
+    layout: { cornerRadius: 40 },
+  });
+  expect(resolveReviewPreviewSceneForSlice(scene, null, 1).background).toEqual(first.background);
+  expect(reviewPreviewHeaderKeyForAppearance(scene, first, dimensions)).toBe(
+    reviewPreviewHeaderKeyForAppearance(scene, scene, dimensions)
+  );
+  expect(scene.background.layout.cornerRadius).toBe(12);
+});

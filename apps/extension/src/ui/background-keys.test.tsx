@@ -15,7 +15,7 @@ it('authors and removes a precise solid key at the playhead', async () => {
     const [motion, set] = useState<VideoSceneBackgroundMotion>();
     return (
       <BackgroundKeys
-        paint={{ kind: 'solid', color: '#113355ff' }}
+        paint={{ color: '#113355ff' }}
         time={motion ? 2.4559995 : 2.456}
         motion={motion}
         onChange={(v) => {

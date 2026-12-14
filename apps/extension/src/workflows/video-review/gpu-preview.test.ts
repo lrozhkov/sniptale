@@ -8140,3 +8140,143 @@ it('reports an initiating GPU initialization failure before falling back', async
     f.owner.dispose();
   }
 });
+
+it('binds position and radius on a retained window across forward and reverse seeks', async () => {
+  const { editBackgroundKeys } = await import('../../features/video/project/scene/background-keys');
+  const { resolveReviewPreviewSceneAtTime } = await import('./preview-source-style');
+  const f = directFixture(1, true);
+  const layout = { padding: 20, cornerRadius: 4 };
+  const motion = editBackgroundKeys({ layout }, [
+    { property: 'offsetX', at: 1, value: 0 },
+    { property: 'offsetX', at: 3, value: 10 },
+    { property: 'cornerRadius', at: 1, value: 8 },
+    { property: 'cornerRadius', at: 3, value: 36 },
+  ]);
+  const authored: PreviewScene = {
+    ...scene,
+    background: { enabled: true, type: 'solid', color: '#101020ff', layout, motion },
+  };
+  const nodes: GpuPreviewLayer[] = [];
+  const samples: number[][] = [];
+  f.present.mockImplementation(async ({ layers }) => {
+    const root = layers[0]!.source;
+    if (!('kind' in root) || root.kind !== 'group') throw new Error('Expected composed scene');
+    const video = root.layers.find((l) => l.clip?.radius);
+    if (!video) throw new Error('No rounded video');
+    nodes.push(video);
+    samples.push([video.rect.x, video.clip!.radius]);
+  });
+  try {
+    for (const time of [1, 3, 2]) {
+      const completed = await f.owner.renderPresentation({
+        ...f.input,
+        scene: authored,
+        geometry: reviewPresentedGeometry(
+          resolveReviewPreviewSceneAtTime(authored, time),
+          dimensions,
+          time
+        ),
+        sourceTime: time,
+        playback: true,
+      });
+      if (!completed) throw new Error('No frame');
+      completed.release();
+    }
+    expect(new Set(nodes).size).toBe(1);
+    expect(samples.map((s) => s[1])).toEqual([8, 36, 22]);
+    expect(samples[1]![0]! - samples[0]![0]!).toBeCloseTo(64);
+    expect(samples[2]![0]! - samples[0]![0]!).toBeCloseTo(32);
+  } finally {
+    f.owner.dispose();
+  }
+});
+
+it('uses current window corners for clicks and dim masks on a retained program', async () => {
+  const { editBackgroundKeys } = await import('../../features/video/project/scene/background-keys');
+  const { resolveReviewPreviewSceneAtTime } = await import('./preview-source-style');
+  const f = directFixture(1, true);
+  const layout = { padding: 20, cornerRadius: 4 };
+  const motion = editBackgroundKeys({ layout }, [
+    { property: 'cornerRadius', at: 1, value: 100 },
+    { property: 'cornerRadius', at: 3, value: 0 },
+  ]);
+  const authored: PreviewScene = {
+    ...scene,
+    background: { enabled: true, type: 'solid', color: '#101020ff', layout, motion },
+    clicks: [
+      { settings: REVIEW_CLICK_DEFAULT, point: { x: 0.01, y: 0.01 }, start: 0, end: 4, anchor: 2 },
+    ],
+    zoomRegions: [
+      {
+        ...createQuickEditZoomRegion({ id: 'dim', at: 0, duration: 4 }),
+        spotlight: { ...createQuickEditSpotlight(), effect: 'dim' },
+      },
+    ],
+  };
+  const dim = vi.spyOn(gpuLayers, 'reviewGpuDimSpotlightLayers').mockReturnValue([]);
+  const clicks = vi.spyOn(gpuLayers, 'reviewGpuContentLayers');
+  try {
+    for (const time of [1, 3, 2]) {
+      const completed = await f.owner.renderPresentation({
+        ...f.input,
+        scene: authored,
+        geometry: reviewPresentedGeometry(
+          resolveReviewPreviewSceneAtTime(authored, time),
+          dimensions,
+          time
+        ),
+        sourceTime: time,
+        playback: true,
+      });
+      if (!completed) throw new Error('No frame');
+      completed.release();
+    }
+    for (const calls of [dim.mock.calls, clicks.mock.calls]) {
+      expect(
+        calls.map(([{ scene }]) => scene.background.enabled && scene.background.layout.cornerRadius)
+      ).toEqual([100, 0, 50]);
+    }
+  } finally {
+    dim.mockRestore();
+    clicks.mockRestore();
+    f.owner.dispose();
+  }
+});
+
+it('bounds shadow storage to the canvas for a moving 400% window', async () => {
+  const { editBackgroundKeys } = await import('../../features/video/project/scene/background-keys');
+  const { resolveReviewPreviewSceneAtTime } = await import('./preview-source-style');
+  const layout = { padding: 0, cornerRadius: 4 };
+  const motion = editBackgroundKeys({ layout }, [
+    { property: 'windowScale', at: 1, value: 400 },
+    { property: 'shadowIntensity', at: 1, value: 85 },
+    { property: 'offsetX', at: 1, value: 100 },
+  ]);
+  const authored: PreviewScene = {
+    ...scene,
+    background: { enabled: true, type: 'solid', color: '#101020ff', layout, motion },
+  };
+  for (const prepared of [true, false]) {
+    const f = directFixture(1, prepared);
+    try {
+      const completed = await f.owner.renderPresentation({
+        ...f.input,
+        scene: authored,
+        geometry: reviewPresentedGeometry(
+          resolveReviewPreviewSceneAtTime(authored, 1),
+          dimensions,
+          1
+        ),
+        sourceTime: 1,
+        playback: true,
+      });
+      if (!completed) throw new Error('No frame');
+      completed.release();
+      const shadow = f.allocate.mock.calls.find(([role]) => role === 'preview-gpu-decoration')!;
+      expect(shadow[1].width).toBeLessThanOrEqual(dimensions.canonical.width);
+      expect(shadow[1].height).toBeLessThanOrEqual(dimensions.canonical.height);
+    } finally {
+      f.owner.dispose();
+    }
+  }
+});

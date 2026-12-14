@@ -1,3 +1,4 @@
+import { backgroundFields, backgroundTransitions, isBackgroundChannel } from './background.ts';
 import { rectangleFields, rectangleColor, rectangleTransitions } from './rectangle.ts';
 import { VideoQuality } from './types/quality.ts';
 import { VideoResolutionPreset } from './types/output-profile.ts';
@@ -83,14 +84,30 @@ const background = z.strictObject({
   mode: z.enum(['none', 'solid', 'gradient', 'current']),
   keys: z
     .array(
-      z.strictObject({
-        property: z.enum(['solidColor', 'firstColor', 'lastColor', 'angle']),
-        at: z.number().min(0).max(86400).describe('Result seconds. Same time updates the key.'),
-        value: z
-          .union([paintColor, z.number().min(0).max(360), z.null()])
-          .describe('Hex color or degrees. Null removes this key.'),
-        transition: z.enum(['linear', 'ease-in-out', 'hold']).optional(),
-      })
+      z
+        .strictObject({
+          property: z.enum(Object.keys(backgroundFields).filter(isBackgroundChannel)),
+          at: z.number().min(0).max(86400).describe('Result seconds. Same time updates the key.'),
+          value: z.union([paintColor, z.number(), z.null()]).describe(
+            'Null removes this key. ' +
+              Object.entries(backgroundFields)
+                .map(
+                  ([name, spec]) =>
+                    name +
+                    ' ' +
+                    ('min' in spec ? spec.min + '..' + spec.max + spec.unit : spec.format)
+                )
+                .join(', ')
+          ),
+          transition: z.enum(backgroundTransitions).optional(),
+        })
+        .refine(({ property, value }) => {
+          if (value === null) return true;
+          const field = backgroundFields[property];
+          return 'min' in field
+            ? typeof value === 'number' && value >= field.min && value <= field.max
+            : typeof value === 'string';
+        })
     )
     .min(1)
     .max(256)
@@ -422,6 +439,13 @@ const pointInspection = receipt.extend({
         firstColor: paintColor.optional(),
         lastColor: paintColor.optional(),
         angle: z.number().optional(),
+        offsetX: z.number().optional(),
+        offsetY: z.number().optional(),
+        windowScale: z.number().optional(),
+        padding: z.number().optional(),
+        cornerRadius: z.number().optional(),
+        shadowIntensity: z.number().optional(),
+        shadowColor: paintColor.optional(),
       })
       .optional(),
     camera: z.strictObject({

@@ -78,6 +78,7 @@ import type { QuickEditHomography } from '../../features/video/composition/motio
 import { computeQuickEditSceneLayout } from '../../features/video/review/advanced/scene';
 import type { QuickEditCameraTransform } from '../../features/video/review/advanced/types';
 import { hasSceneBackgroundMotion } from '../../features/video/project/scene/background-motion';
+import { hasWindowKeys } from '../../features/video/project/scene/window-motion';
 import { resolveQuickEditShadow } from '../../features/video/review/advanced/shadow';
 import { drawReviewSceneShadow } from './scene-shadow';
 import type { PreviewScene, PreviewSceneDimensions } from './preview-scene';
@@ -85,6 +86,7 @@ import {
   hasReviewPreviewSourceFilters,
   resolveReviewPreviewBackgroundImage,
   resolveReviewPreviewHeaderImage,
+  reviewWindowOwner,
   resolveReviewPreviewSceneAtTime,
   resolveReviewPreviewSceneForSlice,
   resolveReviewPreviewStyleTransitionAtTime,
@@ -237,22 +239,32 @@ const decorationRole = 'preview-gpu-decoration';
 type Captions = Awaited<ReturnType<typeof prepareReviewCaptions>>;
 type Dimensions = PreviewSceneDimensions;
 
-function describeShadowArtwork({
-  background,
-  base,
-  scale,
-  decor,
-}: ReturnType<typeof reviewGpuArtworkGeometry>) {
+function describeShadowArtwork(
+  { background, base, scale, decor }: ReturnType<typeof reviewGpuArtworkGeometry>,
+  limit: Dimensions['canonical']
+) {
   if (!background.enabled) return null;
   const shadow = resolveQuickEditShadow(background, scale);
   if (!shadow) return null;
   const radius = background.layout.cornerRadius;
+  // Keep the entire logical penumbra for spatial moves, within the admitted canvas budget.
+  const density = hasWindowKeys(background.motion?.keys)
+    ? Math.min(1, limit.width / decor.width, limit.height / decor.height)
+    : 1;
+  const size =
+    density === 1
+      ? decor
+      : {
+          width: Math.max(1, Math.floor(decor.width * density)),
+          height: Math.max(1, Math.floor(decor.height * density)),
+        };
   return {
-    size: decor,
-    key: JSON.stringify([shadow, base.windowRect, radius, decor]),
+    size,
+    key: JSON.stringify([shadow, base.windowRect, radius, decor, size.width, size.height]),
     paint(context: CanvasRenderingContext2D) {
+      if (density !== 1) context.scale(size.width / decor.width, size.height / decor.height);
       context.translate(-decor.x, -decor.y);
-      drawReviewSceneShadow(context, background, base.windowRect, radius, scale);
+      drawReviewSceneShadow(context, background, base.windowRect, radius, scale, density);
     },
   };
 }
@@ -609,6 +621,7 @@ export function createReviewGpuPreview(args: {
     key: string;
     backgroundRevision: number;
     uniformBackground: boolean;
+    windowOwner?: PreviewScene;
     image: ImageBitmap | null;
     captionKey: string;
     captionOwner: Captions | null;
@@ -1094,7 +1107,7 @@ export function createReviewGpuPreview(args: {
       artwork: ReturnType<typeof reviewGpuArtworkGeometry>,
       transientRole?: string
     ) => {
-      const shadow = describeShadowArtwork(artwork);
+      const shadow = describeShadowArtwork(artwork, dimensions.canonical);
       if (!shadow) return null;
       if (transientRole)
         return {
@@ -1146,7 +1159,8 @@ export function createReviewGpuPreview(args: {
         styleTransition?.transition.type === 'fade-black'
           ? resolveReviewPreviewSceneForSlice(
               scene,
-              styleTransition.beforeMidpoint ? styleTransition.fromSlice : styleTransition.toSlice
+              styleTransition.beforeMidpoint ? styleTransition.fromSlice : styleTransition.toSlice,
+              geometry.resultTime
             )
           : resolveReviewPreviewSceneAtTime(scene, geometry.resultTime);
       const currentImage = resolveReviewPreviewBackgroundImage(
@@ -1189,34 +1203,44 @@ export function createReviewGpuPreview(args: {
             width: Math.max(1, Math.round(dimensions.backing.width * paintDensity)),
             height: Math.max(1, Math.round(dimensions.backing.height * paintDensity)),
           };
-      const key = JSON.stringify([
-        dimensions,
-        background,
-        uniformBackground,
-        shareArtwork,
-        Boolean(wave),
-        base.videoRect,
-        base.windowRect,
-        decorRect,
-      ]);
-      if (!slot.artwork || slot.artwork.key !== key) {
+      const owner = reviewWindowOwner(currentScene);
+      const windowOwner = shareArtwork && owner !== currentScene ? owner : undefined;
+      const key = windowOwner
+        ? JSON.stringify([
+            dimensions,
+            uniformBackground,
+            Boolean(wave),
+            !!resolveQuickEditShadow(background, scale),
+          ])
+        : JSON.stringify([
+            dimensions,
+            background,
+            uniformBackground,
+            shareArtwork,
+            Boolean(wave),
+            base.videoRect,
+            base.windowRect,
+            decorRect,
+          ]);
+      if (!slot.artwork || slot.artwork.key !== key || slot.artwork.windowOwner !== windowOwner) {
         clearSlot(slot);
         const retained: RenderCanvasLease[] = [];
         try {
           const bg = args.resources.canvas('preview-gpu-background', paintSize);
           retained.push(bg);
-          const decoration =
-            !shareArtwork && resolveQuickEditShadow(background, scale)
-              ? args.resources.canvas(decorationRole, decorRect)
-              : null;
-          if (decoration) {
+          const shadow = shareArtwork
+            ? null
+            : describeShadowArtwork(
+                { background, base, scale, decor: decorRect },
+                dimensions.canonical
+              );
+          const decoration = shadow ? args.resources.canvas(decorationRole, shadow.size) : null;
+          if (decoration && shadow) {
             retained.push(decoration);
-            const ctx = decoration.context;
-            ctx.translate(-decorRect.x, -decorRect.y);
-            const radius = background.enabled ? background.layout.cornerRadius : 0;
-            drawReviewSceneShadow(ctx, background, base.windowRect, radius, scale);
+            shadow.paint(decoration.context);
           }
           slot.artwork = {
+            ...(windowOwner ? { windowOwner } : {}),
             painter: createReviewBackgroundPainter(args.resources),
             background: bg,
             decoration,
@@ -1428,7 +1452,7 @@ export function createReviewGpuPreview(args: {
         artwork: {
           background: art.background.canvas,
           decoration: sharedShadow?.source ?? art.decoration?.canvas ?? null,
-          rect: art.rect,
+          rect: windowOwner ? decorRect : art.rect,
           backgroundRevision: art.backgroundRevision,
           uniformBackground: art.uniformBackground,
           retainedDrift: drift !== null,
@@ -1470,14 +1494,15 @@ export function createReviewGpuPreview(args: {
         const current = sceneInput.scene;
         if (role && args.preparedScene && output.kind === 'presentation' && !input.exportEnhancer) {
           const windows = (art.windows ??= {});
+          const programOwner = reviewWindowOwner(current);
           let window = windows[role];
           if (
-            window?.scene !== current ||
+            window?.scene !== programOwner ||
             window.dimensions !== sceneInput.dimensions ||
             window.header !== sceneInput.header
           ) {
             window = windows[role] = {
-              scene: current,
+              scene: programOwner,
               dimensions: sceneInput.dimensions,
               header: sceneInput.header,
               program: prepareReviewGpuScene(sceneInput),
@@ -2566,7 +2591,10 @@ export function createReviewGpuPreview(args: {
       const signal = AbortSignal.any([input.signal, lifetime.signal, sceneLifetime.signal]);
       signal.throwIfAborted();
       const scene = resolveReviewPreviewSceneAtTime(input.scene, input.resultTime);
-      const shadow = describeShadowArtwork(reviewGpuArtworkGeometry(scene, input.dimensions));
+      const shadow = describeShadowArtwork(
+        reviewGpuArtworkGeometry(scene, input.dimensions),
+        input.dimensions.canonical
+      );
       if (!shadow) return false;
       const lease = acquireMaterial(decorationRole, shadow.key, shadow.size, shadow.paint);
       try {

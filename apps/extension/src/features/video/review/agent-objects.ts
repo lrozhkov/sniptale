@@ -1,3 +1,8 @@
+import {
+  backgroundFields,
+  isBackgroundChannel,
+  backgroundTransitions,
+} from '@sniptale/runtime-contracts/video/background';
 import { backgroundValues, backgroundChannels } from '../project/scene/background-keys';
 import { isPlainRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import type { EditingRequest } from '@sniptale/runtime-contracts/video/editing';
@@ -132,11 +137,10 @@ export function constraints(path: string[], key: string, value: unknown) {
   if (path[0] === 'edits' && key === 'rate') return { values: REVIEW_SPEED_RATES };
   if (isBackgroundKey(path)) {
     if (key === 'at') return { min: 0, max: 86400, unit: 'seconds' };
-    if (key === 'transition') return { values: rectangleTransitions };
-    if (key === 'value')
-      return path.at(-2) === 'angle'
-        ? { unit: 'degrees', min: 0, max: 360 }
-        : { format: '#RRGGBBAA' };
+    if (key === 'transition') return { values: backgroundTransitions };
+    const channel = path.at(-2);
+    if (key === 'value' && channel && isBackgroundChannel(channel))
+      return backgroundFields[channel];
   }
   if (key === 'at' && path.includes('keys')) return { min: 0, max: 1, unit: 'phase' };
   if (['start', 'end', 'duration', 'timelineStart'].includes(key)) return { unit: 'seconds' };
@@ -229,10 +233,11 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
         base: base[channel],
         type: 'array',
         animation: 'keys',
-        interpolation: rectangleTransitions,
+        interpolation: backgroundTransitions,
         write: path[0] === 'background' ? 'background.style' : 'validate-with-dry-run',
         clock: 'result',
-        ...(channel === 'angle' ? { unit: 'degrees', min: 0, max: 360 } : { format: '#RRGGBBAA' }),
+        ...backgroundFields[channel],
+        ...(channel === 'angle' ? { unit: 'degrees' } : {}),
         ...(frame ? { computed: frame[channel] } : {}),
       });
     }

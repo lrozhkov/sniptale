@@ -109,13 +109,13 @@ export function ReviewBackgroundInspector(props: {
           />
         ) : null}
         {background.enabled &&
-          background.type !== 'image' &&
-          !imageRequested &&
+          (!imageRequested || background.type === 'image') &&
           props.time !== undefined && (
             <BackgroundKeys
               time={props.time}
               motion={background.motion}
-              paint={paint}
+              layout={background.layout}
+              paint={background.type === 'image' ? undefined : paint}
               onChange={(motion) => onChange({ motion })}
             />
           )}

@@ -295,6 +295,56 @@ it('resorts background keys by time and deletes the final curve by identity', ()
   expect(deleted.background.motion).not.toHaveProperty('keys');
 });
 
+it('describes window geometry and edits a key by ID without replacing its siblings', () => {
+  const { after } = planReviewBatch(document, 10, [
+    {
+      type: 'background.style',
+      mode: 'solid',
+      color: '#101020',
+      keys: [
+        { at: 1, property: 'offsetX', value: -8 },
+        { at: 5, property: 'offsetX', value: 8 },
+        { at: 2, property: 'windowScale', value: 75 },
+      ],
+    },
+  ]);
+  const doc = { ...document, advancedContent: after };
+  const id = 'background/motion/keys/offsetX/@' + after.background.motion!.keys!.offsetX![0]!.id;
+  expect(inspectReviewObjects(doc, id)).toMatchObject({
+    properties: expect.arrayContaining([
+      expect.objectContaining({ path: ['value'], min: -100, max: 100, step: 0.1, unit: '%' }),
+      expect.objectContaining({ path: ['transition'], values: ['linear', 'ease-in-out', 'hold'] }),
+    ]),
+  });
+  expect(inspectReviewObjects(doc, 'background', 3, 10)).toMatchObject({
+    properties: expect.arrayContaining([
+      expect.objectContaining({
+        path: ['motion', 'keys', 'offsetX'],
+        computed: 0,
+        clock: 'result',
+      }),
+      expect.objectContaining({ path: ['motion', 'keys', 'windowScale'], computed: 75, base: 100 }),
+      expect.objectContaining({
+        path: ['motion', 'keys', 'shadowColor'],
+        format: '#RRGGBBAA',
+        current: [],
+      }),
+    ]),
+  });
+  const changed = planReviewBatch(doc, 10, [
+    {
+      type: 'object.edit',
+      action: 'update',
+      id,
+      changes: [{ action: 'set', path: ['value'], value: -10 }],
+    },
+  ]);
+  expect(changed.after.background.motion!.keys).toMatchObject({
+    offsetX: [{ value: -10 }, { value: 8 }],
+    windowScale: [{ value: 75 }],
+  });
+});
+
 it('describes animated paint and exposes seconds instead of camera phase on each key', () => {
   const source = planReviewBatch(document, 10, [
     {

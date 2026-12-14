@@ -23,6 +23,9 @@ import {
 import { roundedWindowRadius } from '../../../features/video/project/window-geometry';
 import {
   createNativeGpuVideoLayerBuilder,
+  nativeWindowRaster,
+  windowMaterial,
+  NATIVE_WINDOW_PADDING as PADDING,
   type NativeGpuSourceMaterial,
 } from './gpu-preview-video';
 import type {
@@ -93,7 +96,6 @@ import { resolvePreviewCompositionFrameSize } from './canvas';
 type Passes = ReturnType<typeof resolveVideoCompositionRenderPasses>;
 type Layer = VideoCompositionVisualLayer;
 const IDENTITY: QuickEditHomography = [1, 0, 0, 0, 1, 0, 0, 0, 1];
-const PADDING = 128;
 
 function integerArtworkBounds(bounds: GpuPreviewLayer['rect'] | null) {
   if (
@@ -286,8 +288,9 @@ export async function buildNativeGpuPreviewLayers(args: {
   ): GpuPreviewLayer => {
     const bounds = artworkBounds ?? (padded ? plane : { x: 0, y: 0, ...logical });
     const canvas = input.canvas.ownerDocument.createElement('canvas');
-    canvas.width = Math.ceil(bounds.width);
-    canvas.height = Math.ceil(bounds.height);
+    const size = nativeWindowRaster(input.project, bounds);
+    canvas.width = size.width;
+    canvas.height = size.height;
     retained.push({
       release() {
         canvas.width = canvas.height = 0;
@@ -295,6 +298,8 @@ export async function buildNativeGpuPreviewLayers(args: {
     });
     const context = canvas.getContext('2d');
     if (!context) throw new Error('Preview artwork is unavailable.');
+    if (size.width < bounds.width || size.height < bounds.height)
+      context.scale(size.width / bounds.width, size.height / bounds.height);
     context.translate(-bounds.x, -bounds.y);
     paint(context);
     return { source: canvas, rect: bounds, inverse: IDENTITY };
@@ -318,10 +323,7 @@ export async function buildNativeGpuPreviewLayers(args: {
     const translate: QuickEditHomography = [1, 0, bounds.x, 0, 1, bounds.y, 0, 0, 1];
     return {
       kind: 'group',
-      output:
-        padded || artworkBounds
-          ? { width: Math.ceil(bounds.width), height: Math.ceil(bounds.height) }
-          : output,
+      output: padded || artworkBounds ? nativeWindowRaster(input.project, bounds) : output,
       logical: { width: bounds.width, height: bounds.height },
       layers:
         padded || artworkBounds
@@ -504,10 +506,13 @@ export async function buildNativeGpuPreviewLayers(args: {
     ownerDocument: input.canvas.ownerDocument,
     plane,
     retain: (lease) => retained.push(lease),
-    ...(args.sourceMask ? { sourceMask: args.sourceMask } : {}),
-    ...(args.sourceDecoration ? { sourceDecoration: args.sourceDecoration } : {}),
+    ...(args.sourceMask ? { sourceMask: windowMaterial(input.project, args.sourceMask) } : {}),
+    ...(args.sourceDecoration
+      ? { sourceDecoration: windowMaterial(input.project, args.sourceDecoration) }
+      : {}),
     ...(args.sourceHeader ? { sourceHeader: args.sourceHeader } : {}),
   });
+  const annotationMask = args.annotationMask && windowMaterial(input.project, args.annotationMask);
   const paintLayers = (
     layers: readonly Layer[],
     frames:
@@ -549,13 +554,9 @@ export async function buildNativeGpuPreviewLayers(args: {
               frame,
               fullFrame: selected.fullFrame,
               plane,
+              planeRaster: nativeWindowRaster(input.project, plane),
               mask(key, paint) {
-                const coverage = args.annotationMask?.(
-                  input.canvas.ownerDocument,
-                  plane,
-                  key,
-                  paint
-                );
+                const coverage = annotationMask?.(input.canvas.ownerDocument, plane, key, paint);
                 if (coverage) retained.push(coverage);
                 return coverage?.layer ?? raster(paint, true);
               },
@@ -1037,6 +1038,7 @@ export function buildNativeGpuEffectLayer(args: {
   frame: EffectRuntimeRenderedFrame | EffectRuntimeGpuPreparedFrame;
   fullFrame: boolean;
   plane: GpuPreviewLayer['rect'];
+  planeRaster?: GpuPreviewGroup['output'];
   mask(key: string, paint: (context: CanvasRenderingContext2D) => void): GpuPreviewLayer;
 }): GpuPreviewLayer {
   const { layer, frame, plane } = args;
@@ -1078,14 +1080,14 @@ export function buildNativeGpuEffectLayer(args: {
     }
     const mask = args.mask(coverage.key, coverage.paint);
     body = {
-      ...nativeEffectPaddedLayer([posed, { ...mask, blend: 'mask' }], plane),
+      ...nativeEffectPaddedLayer([posed, { ...mask, blend: 'mask' }], plane, args.planeRaster),
       inverse: coverage.ownerInverse,
       opacity: coverage.opacity,
     };
   }
   return layer.renderState.blurAmount > 0
     ? {
-        ...nativeEffectPaddedLayer([body], plane),
+        ...nativeEffectPaddedLayer([body], plane, args.planeRaster),
         cssFilter: { blur: layer.renderState.blurAmount, brightness: 1, saturate: 1 },
       }
     : body;
@@ -1093,13 +1095,17 @@ export function buildNativeGpuEffectLayer(args: {
 
 function nativeEffectPaddedLayer(
   layers: readonly GpuPreviewLayer[],
-  plane: GpuPreviewLayer['rect']
+  plane: GpuPreviewLayer['rect'],
+  output: GpuPreviewGroup['output'] = {
+    width: Math.ceil(plane.width),
+    height: Math.ceil(plane.height),
+  }
 ): GpuPreviewLayer {
   const translate: QuickEditHomography = [1, 0, plane.x, 0, 1, plane.y, 0, 0, 1];
   return {
     source: {
       kind: 'group',
-      output: { width: Math.ceil(plane.width), height: Math.ceil(plane.height) },
+      output,
       logical: { width: plane.width, height: plane.height },
       layers: layers.map((item) => ({
         ...item,

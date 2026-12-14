@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ChevronLeft, ChevronRight, Diamond, DiamondPlus, DiamondMinus } from 'lucide-react';
-import type { Paint } from '@sniptale/foundation/paint';
+import { backgroundFields } from '@sniptale/runtime-contracts/video/background';
+import type { WindowLayout } from '../features/video/project/scene/window-motion';
 import { translate } from '../platform/i18n';
 import {
   backgroundChannels,
@@ -15,7 +16,8 @@ import { ColorField, SelectField } from './compact-inspector-controls';
 import { DraftNumericRow } from './compact-inspector-controls/numeric-preview';
 
 type Props = {
-  paint: Paint;
+  paint: Pick<Parameters<typeof backgroundChannels>[0], 'color' | 'gradient'> | undefined;
+  layout?: WindowLayout | undefined;
   motion: VideoSceneBackgroundMotion | undefined;
   time: number;
   onChange: (motion: VideoSceneBackgroundMotion) => void;
@@ -23,7 +25,11 @@ type Props = {
 
 export function BackgroundKeys(props: Props) {
   const [open, setOpen] = useState(false);
-  const channels = backgroundChannels(props.paint);
+  const channels = backgroundChannels({
+    ...props.paint,
+    ...(props.layout ? { layout: props.layout } : {}),
+  });
+  if (!channels.length) return null;
   const count = channels.reduce(
     (n, property) => n + (props.motion?.keys?.[property]?.length ?? 0),
     0
@@ -46,12 +52,20 @@ export function BackgroundKeys(props: Props) {
 
 function KeyFields({
   paint,
+  layout,
   motion,
   time,
   onChange,
   channels,
 }: Props & { channels: BackgroundChannel[] }) {
   const labels = {
+    offsetX: translate('editor.scene.windowOffsetX'),
+    offsetY: translate('editor.scene.windowOffsetY'),
+    windowScale: translate('editor.scene.windowScale'),
+    padding: translate('gallery.videoReview.backgroundPadding'),
+    cornerRadius: translate('gallery.videoReview.backgroundCornerRadius'),
+    shadowIntensity: translate('gallery.videoReview.backgroundShadow'),
+    shadowColor: translate('gallery.videoReview.backgroundShadowColor'),
     firstColor: translate('editor.scene.firstColor'),
     lastColor: translate('editor.scene.lastColor'),
     angle: translate('editor.scene.paintAngle'),
@@ -72,7 +86,8 @@ function KeyFields({
   const tenths = Math.round(at * 10);
   const prev = keys.findLast((k) => k.at < at);
   const next = keys.find((k) => k.at > at);
-  const surface = motion ? { ...paint, motion } : paint;
+  const surface = { ...paint, ...(motion ? { motion } : {}), ...(layout ? { layout } : {}) };
+  const spec = backgroundFields[property];
   const value = backgroundValues(surface, at)[property]!;
   const disabled = !current && keys.length >= MAX_PROPERTY_KEYS;
   const change = (value: string | number | null, transition = current?.transition) =>
@@ -137,14 +152,15 @@ function KeyFields({
           <ChevronRight size={14} />
         </button>
       </div>
-      {typeof value === 'number' ? (
+      {typeof value === 'number' && 'min' in spec ? (
         <DraftNumericRow
           label={label}
-          unit="deg"
+          unit={spec.unit}
+          precision={spec.step < 1 ? 1 : 0}
           value={value}
-          min={0}
-          max={360}
-          step={1}
+          min={spec.min}
+          max={spec.max}
+          step={spec.step}
           disabled={disabled}
           onChange={(v) => change(v)}
         />
@@ -154,7 +170,7 @@ function KeyFields({
           label={label}
           title={label}
           disabled={disabled}
-          value={value}
+          value={String(value)}
           onChange={(v) => change(v)}
         />
       )}

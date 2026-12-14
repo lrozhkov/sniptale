@@ -621,3 +621,66 @@ it.each(['advanced', 'basic'] as const)(
     }
   }
 );
+
+it('matches a cropped animated window and its header before and after transfer on a fixed canvas', async () => {
+  const { sampleQuickEditWindow } = await import('./advanced/scene');
+  const { editBackgroundKeys } = await import('../project/scene/background-keys');
+  const input = styledFixture();
+  const content = input.document.advancedContent;
+  const background = content.background;
+  if (!background.enabled) throw new Error('background');
+  background.motion = editBackgroundKeys(background, [
+    { property: 'padding', at: 1, value: 20 },
+    { property: 'padding', at: 3, value: 48 },
+    { property: 'offsetX', at: 1, value: -5 },
+    { property: 'offsetX', at: 3, value: 5 },
+    { property: 'offsetY', at: 1, value: 4 },
+    { property: 'windowScale', at: 1, value: 80 },
+    { property: 'cornerRadius', at: 1, value: 25 },
+    { property: 'shadowIntensity', at: 2, value: 75 },
+    { property: 'shadowColor', at: 2, value: '#102030' },
+  ]);
+  const result = planReviewProjectConversion(input);
+  if (result.status !== 'prepared') throw new Error(JSON.stringify(result));
+  const project = hydrateVideoProject(JSON.parse(JSON.stringify(result.project)));
+  const before = structuredClone(project);
+  const output = { width: project.width, height: project.height };
+  for (const time of [0.25, 1, 2, 3, 3.8, 1.5]) {
+    const scene = {
+      source: input.source,
+      canvas: content.canvas,
+      windowHeader: content.windowHeader,
+      background: sampleQuickEditWindow(background, time),
+    };
+    expect(computeQuickEditSceneSize(scene)).toMatchObject(output);
+    const layout = computeQuickEditSceneLayout({
+      ...scene,
+      output,
+      camera: { scale: 1, centerX: 0.5, centerY: 0.5 },
+    });
+    const view = resolveVideoSourceStyleFrame(project, time).project;
+    const layer = resolveVideoCompositionFrame(view, time).visualLayers.find(
+      (l) => l.kind === 'video'
+    );
+    if (!layer || layer.kind !== 'video') throw new Error('video');
+    const clip = layer.clip;
+    expect(clip).toMatchObject({
+      shadowColor: '#102030ff',
+      windowCornerRadius: 25,
+      shadowIntensity: 75,
+    });
+    const mapping = {
+      sourceWidth: input.source.width,
+      sourceHeight: input.source.height,
+      frame: clip.transform,
+      sourceCrop: clip.sourceCrop!,
+      windowHeader: clip.windowHeader!,
+      fitMode: clip.fitMode,
+    };
+    for (const axis of ['x', 'y', 'width', 'height'] as const) {
+      expect(getFittedMediaWindowFrame(mapping)[axis]).toBeCloseTo(layout.windowRect[axis], 7);
+      expect(getFittedMediaContentFrame(mapping)[axis]).toBeCloseTo(layout.videoRect[axis], 7);
+    }
+  }
+  expect(project).toEqual(before);
+});

@@ -1,3 +1,9 @@
+import {
+  hasWindowKeys,
+  windowValues,
+  placeSourceWindow,
+  type WindowValues,
+} from '../../project/scene/window-motion';
 import { resolveQuickEditActiveFocusRegions } from './focus-layout';
 import {
   cameraTranslation,
@@ -6,7 +12,7 @@ import {
   interpolateZoomCamera,
 } from './focus-keyframes';
 import { cameraTransitionProgress } from '../../project/motion/transitions';
-import { insetMediaCanvas } from '../../project/window-geometry';
+import { resolveDecoratedMediaFrame, insetMediaCanvas } from '../../project/window-geometry';
 import { uncropMediaSourceRect } from '../../project/media-crop';
 import {
   evaluateReviewFollowCursor,
@@ -482,6 +488,31 @@ export function computeQuickEditSceneSize(input: Omit<SceneInput, 'output' | 'ca
   return { width: base.width, height: base.height + headerHeight, headerHeight };
 }
 
+// The symbol lives only on sampled render inputs. Neither saved settings nor header cache keys include it.
+const placement = Symbol('window-placement');
+type WindowBackground = QuickEditBackgroundSettings & { [placement]?: WindowValues };
+
+export function sampleQuickEditWindow(
+  background: QuickEditBackgroundSettings,
+  time: number
+): WindowBackground {
+  if (!background.enabled || !hasWindowKeys(background.motion?.keys)) return background;
+  const pose = windowValues(background.layout, background.motion?.keys, time);
+  return {
+    ...background,
+    [placement]: pose,
+    layout: {
+      ...background.layout,
+      cornerRadius: pose.cornerRadius,
+      ...(background.layout.shadow ||
+      background.motion?.keys?.shadowIntensity ||
+      background.motion?.keys?.shadowColor
+        ? { shadow: { intensity: pose.shadowIntensity, color: pose.shadowColor } }
+        : {}),
+    },
+  };
+}
+
 /** Source coordinates belong to videoRect; decoration and corner clipping belong to windowRect. */
 export function computeQuickEditSceneLayout(input: SceneInput) {
   const base = input.canvas ?? input.source;
@@ -509,12 +540,42 @@ export function computeQuickEditSceneLayout(input: SceneInput) {
     width: fitted.width,
     height: fitted.height,
   };
-  const videoRect = crop ? uncropMediaSourceRect(visibleVideoRect, crop) : visibleVideoRect;
-  const windowRect = {
+  let windowRect = {
     ...visibleVideoRect,
     y: visibleVideoRect.y - headerHeight,
     height: visibleVideoRect.height + headerHeight,
   };
+  const rendered: WindowBackground = input.background;
+  const pose = rendered[placement];
+  if (pose) {
+    windowRect = placeSourceWindow(
+      windowRect,
+      input.output,
+      pose,
+      !!background.motion?.keys?.padding,
+      scale
+    );
+    let top = 0;
+    if (input.windowHeader) {
+      const { headerHeight: rows, ...frame } = resolveDecoratedMediaFrame({
+        frame: windowRect,
+        fit: 'contain',
+        displayScale: scale,
+        windowHeader: input.windowHeader,
+        sourceWidth: input.source.width,
+        sourceHeight: input.source.height,
+        contentWidth: input.source.width * (crop?.width ?? 1),
+        contentHeight: input.source.height * (crop?.height ?? 1),
+      });
+      top = rows;
+      windowRect = frame;
+    }
+    visibleVideoRect.x = windowRect.x;
+    visibleVideoRect.y = windowRect.y + top;
+    visibleVideoRect.width = windowRect.width;
+    visibleVideoRect.height = windowRect.height - top;
+  }
+  const videoRect = crop ? uncropMediaSourceRect(visibleVideoRect, crop) : visibleVideoRect;
   return {
     ...(input.camera.spatial ? { spatial: input.camera.spatial } : {}),
     contentRect: {

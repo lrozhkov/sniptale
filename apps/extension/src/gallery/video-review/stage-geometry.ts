@@ -14,6 +14,7 @@ import { quickEditPlaneProjection } from '../../features/video/composition/motio
 import { evaluateQuickEditBordersAtTime } from '../../features/video/review/advanced/border';
 import { evaluateQuickEditSpotlightsAtTime } from '../../features/video/review/advanced/focus';
 import {
+  sampleQuickEditWindow,
   computeQuickEditSceneLayout,
   quickEditCropCamera,
   computeQuickEditSpatialWindow,
@@ -147,7 +148,7 @@ export function resolveReviewStageGeometry(
     : props.scene
       ? computeQuickEditSceneSize({ ...props.scene, source: props.source })
       : props.source;
-  const resolvedScene =
+  const appearanceScene =
     props.scene && !presented && props.scene.sourceStyles?.length
       ? (() => {
           const appearance = resolveQuickEditSourceAppearanceAtTime(
@@ -167,6 +168,14 @@ export function resolveReviewStageGeometry(
           };
         })()
       : props.scene;
+  const sampled =
+    appearanceScene && !presented
+      ? sampleQuickEditWindow(appearanceScene.background, appearanceScene.focus?.time ?? 0)
+      : undefined;
+  const resolvedScene =
+    appearanceScene && sampled && sampled !== appearanceScene.background
+      ? { ...appearanceScene, background: sampled }
+      : appearanceScene;
   const resolvedProps: ReviewStageGeometryInput =
     resolvedScene && resolvedScene !== props.scene ? { ...props, scene: resolvedScene } : props;
   const fitted = fitVideoRect(viewport, sceneSize);

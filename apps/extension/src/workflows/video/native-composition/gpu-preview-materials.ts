@@ -9,6 +9,8 @@ import { resolveVideoMediaShadowParams } from '../../../features/video/compositi
 import { buildNativeGpuPreviewLayers } from './gpu-preview-layers';
 import {
   nativeGpuWindowHeader,
+  nativeWindowRaster,
+  NATIVE_WINDOW_PADDING,
   nativeGpuWindowHeaderKey,
   paintNativeGpuDecoration,
 } from './gpu-preview-video';
@@ -28,6 +30,7 @@ import {
 } from '../../../features/video/project/scene/background';
 import {
   evaluateSceneBackgroundMotion,
+  hasBackgroundPaintKeys,
   hasSceneBackgroundMotion,
   sceneBackgroundDriftRect,
 } from '../../../features/video/project/scene/background-motion';
@@ -39,7 +42,7 @@ import type { PreviewSceneRenderInput as Input } from './types';
 type Passes = ReturnType<typeof resolveVideoCompositionRenderPasses>;
 type VideoLayer = Extract<VideoCompositionVisualLayer, { kind: 'video' }>;
 const IDENTITY: QuickEditHomography = [1, 0, 0, 0, 1, 0, 0, 0, 1];
-const DECORATION_PADDING = 128;
+
 type NativeGpuPlan = Awaited<ReturnType<typeof buildNativeGpuPreviewLayers>>;
 interface RetainedDepthPlan {
   key: string;
@@ -271,7 +274,7 @@ function backgroundLayer(
     sceneBackground.enabled !== false &&
     sceneBackground.kind !== 'solid' &&
     sceneBackground.motion?.mode === 'drift' &&
-    !sceneBackground.motion.keys &&
+    !hasBackgroundPaintKeys(sceneBackground.motion) &&
     hasSceneBackgroundMotion(sceneBackground.motion) &&
     (sceneBackground.blur ?? 0) === 0 &&
     (sceneBackground.kind !== 'gradient' ||
@@ -362,7 +365,7 @@ function decorationLayer(
     layer.clip.shadowMode
   );
   const padding = Math.max(
-    DECORATION_PADDING,
+    NATIVE_WINDOW_PADDING,
     Math.ceil(
       (shadow?.blur ?? 0) * 3 + Math.abs(shadow?.offsetX ?? 0) + Math.abs(shadow?.offsetY ?? 0) + 8
     )
@@ -373,9 +376,11 @@ function decorationLayer(
     width: Math.ceil(layer.x + layer.width + padding) - Math.floor(layer.x - padding),
     height: Math.ceil(layer.y + layer.height + padding) - Math.floor(layer.y - padding),
   };
+  const size = nativeWindowRaster(input.project, bounds);
   const key = JSON.stringify([
     input.project.width,
     input.project.height,
+    size,
     layer.x,
     layer.y,
     layer.width,
@@ -392,8 +397,9 @@ function decorationLayer(
     source.displayHeight,
   ]);
   if (raster.key !== key || raster.image !== image) {
-    raster.canvas.width = bounds.width;
-    raster.canvas.height = bounds.height;
+    raster.canvas.width = size.width;
+    raster.canvas.height = size.height;
+    raster.context.scale(size.width / bounds.width, size.height / bounds.height);
     raster.context.translate(-bounds.x, -bounds.y);
     paintNativeGpuDecoration(raster.context, {
       ...resolveVideoWindowMedia(

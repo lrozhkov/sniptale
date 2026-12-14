@@ -54,6 +54,7 @@
     "./validation/string-literals": "./src/validation/string-literals.ts",
     "./validation/text": "./src/validation/text.ts",
     "./voice-input": "./src/voice-input/index.ts",
+    "./video/background": "./src/video/background.ts",
     "./video/editing": "./src/video/editing.ts",
     "./video/rectangle": "./src/video/rectangle.ts",
     "./video/messages": "./src/video/messages/index.ts",

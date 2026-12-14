@@ -156,6 +156,7 @@ export function prepareReviewGpuScene({ scene, dimensions, artwork, header, radi
     annotationNodes: GpuPreviewLayer[] = [];
   return {
     async bind(frame: Frame) {
+      const { radius, scene } = frame;
       const { layout } = frame.geometry;
       if (layout.spatial || needsCanonical(frame.geometry.resultTime)) return null;
       const plane = reviewGpuSourcePlane(layout, scene.background);

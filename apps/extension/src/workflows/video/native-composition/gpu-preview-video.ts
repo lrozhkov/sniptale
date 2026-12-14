@@ -1,3 +1,5 @@
+import { hasWindowKeys } from '../../../features/video/project/scene/window-motion';
+import type { VideoProject } from '../../../features/video/project/types';
 import { sourceImageFilterPlaneSize } from '../../../features/image-filters/contract';
 import { preparedSourceGpuLayers } from '../../../features/video/composition/export-enhancement/prepared-source';
 import { sourceClickSamplingDemandId } from '../../../features/video/composition/draw/effects/actions';
@@ -117,8 +119,79 @@ export function nativeGpuWindowHeader(media: WindowMedia, raster: Raster, invers
   } satisfies GpuPreviewLayer;
 }
 
+type RasterSize = { width: number; height: number };
+export const NATIVE_WINDOW_PADDING = 128;
+
+/** Preserve logical offscreen coverage. Only the pixel grid of an enlarged window is bounded. */
+export function nativeWindowRaster(project: VideoProject, bounds: RasterSize) {
+  const size = { width: Math.ceil(bounds.width), height: Math.ceil(bounds.height) };
+  if (
+    !hasWindowKeys(project.sceneBackground?.motion?.keys) ||
+    project.sceneBackground?.enabled === false
+  )
+    return size;
+  // A downsampled shadow still needs two physical bleed pixels plus two rounding pixels per edge.
+  const available = (extent: number, pixels: number) => {
+    const limit = extent + 2 * NATIVE_WINDOW_PADDING;
+    return pixels <= limit ? 1 : (limit - 8) / pixels;
+  };
+  const scale = Math.min(
+    available(project.width, size.width),
+    available(project.height, size.height)
+  );
+  return scale === 1
+    ? size
+    : {
+        width: Math.max(1, Math.floor(size.width * scale)),
+        height: Math.max(1, Math.floor(size.height * scale)),
+      };
+}
+
+export function windowMaterial(
+  project: VideoProject,
+  owner: NativeGpuSourceMaterial
+): NativeGpuSourceMaterial {
+  return (doc, bounds, key, paint, identity) => {
+    const size = nativeWindowRaster(project, bounds);
+    if (size.width === bounds.width && size.height === bounds.height)
+      return owner(doc, bounds, key, paint, identity);
+    const borrowed = owner(
+      doc,
+      { x: 0, y: 0, ...size },
+      JSON.stringify([bounds, key]),
+      (context) => {
+        context.scale(size.width / bounds.width, size.height / bounds.height);
+        context.translate(-bounds.x, -bounds.y);
+        paint(context);
+      },
+      identity
+    );
+    return { ...borrowed, layer: { ...borrowed.layer, rect: bounds } };
+  };
+}
+
 /** Decorations retain canonical shadow geometry without rasterizing an internal header edge. */
 export function paintNativeGpuDecoration(context: CanvasRenderingContext2D, media: WindowMedia) {
+  // Canvas shadows use physical pixels and can allocate an intermediate mask of their own.
+  const scale = context.getTransform().a;
+  if (scale > 0 && scale < 1) {
+    const { x, y, width, height } = media.frame;
+    context.save();
+    try {
+      context.scale(1 / scale, 1 / scale);
+      drawFittedMediaLayer({
+        ...media,
+        frame: { x: x * scale, y: y * scale, width: width * scale, height: height * scale },
+        displayScale: media.displayScale * scale,
+        context,
+        hideWindowHeader: true,
+        render() {},
+      });
+    } finally {
+      context.restore();
+    }
+    return;
+  }
   drawFittedMediaLayer({ ...media, context, hideWindowHeader: true, render() {} });
 }
 

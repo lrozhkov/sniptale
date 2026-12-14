@@ -75,6 +75,7 @@ import {
   resolveReviewPreviewBackgroundImage,
   resolveReviewPreviewHeaderImage,
   resolveReviewPreviewSceneAtTime,
+  reviewWindowFrame,
   resolveReviewPreviewSceneForAppearance,
   resolveReviewPreviewSceneForSlice,
   resolveReviewPreviewStyleTransitionAtTime,
@@ -749,7 +750,10 @@ function sceneRequest(
   const { scene, dimensions } = prepared;
   const appearance = overrideAppearance ?? resolveReviewPreviewAppearance(scene, frame.resultTime);
   const resolvedScene = overrideAppearance
-    ? resolveReviewPreviewSceneForAppearance(scene, overrideAppearance)
+    ? reviewWindowFrame(
+        resolveReviewPreviewSceneForAppearance(scene, overrideAppearance),
+        frame.resultTime
+      )
     : resolveReviewPreviewSceneAtTime(scene, frame.resultTime);
   const camera =
     frame.cameraTransform ??
@@ -1127,7 +1131,8 @@ async function drawPreparedFrame(
               scene,
               gpuStyleTransition.beforeMidpoint
                 ? gpuStyleTransition.fromSlice
-                : gpuStyleTransition.toSlice
+                : gpuStyleTransition.toSlice,
+              frame.resultTime
             )
           : resolveReviewPreviewSceneAtTime(scene, frame.resultTime);
       const geometry = reviewPresentedGeometry(
@@ -1251,7 +1256,8 @@ async function drawPreparedFrame(
                           style?.transition.type === 'fade-black'
                             ? resolveReviewPreviewSceneForSlice(
                                 scene,
-                                style.beforeMidpoint ? style.fromSlice : style.toSlice
+                                style.beforeMidpoint ? style.fromSlice : style.toSlice,
+                                boundary.resultTime
                               )
                             : resolveReviewPreviewSceneAtTime(scene, boundary.resultTime);
                         const future = reviewPresentedGeometry(
@@ -2427,7 +2433,11 @@ function admitRender(
       ? [styleTransition.fromSlice, styleTransition.toSlice]
       : [styleTransition.beforeMidpoint ? styleTransition.fromSlice : styleTransition.toSlice];
     for (const sideSlice of sideSlices) {
-      const sideScene = resolveReviewPreviewSceneForSlice(prepared.scene, sideSlice);
+      const sideScene = resolveReviewPreviewSceneForSlice(
+        prepared.scene,
+        sideSlice,
+        frame.resultTime
+      );
       addTransitionCandidate(frame, sideScene, frame.resultTime, frame.sourceTime, isTwoSide);
     }
   }

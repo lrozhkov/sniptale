@@ -1,3 +1,4 @@
+import { hasWindowKeys, windowValues, placeSourceWindow } from './window-motion';
 import { resolveQuickEditSourceStyleTransitionAtTime } from '../../review/advanced/source-style-transitions';
 import { getSourceTimedClipProjectOffset } from '../timeline/rate';
 import { resolveClipLogicalLaneId } from '../timeline/logical-lanes';
@@ -99,6 +100,98 @@ function applyAppearance(
   return next;
 }
 
+type WindowSlice = { index: number; start: number; end: number; through: number };
+const windowIndex = new WeakMap<VideoProject['clips'], WindowSlice[]>();
+
+function windowSlices(clips: VideoProject['clips']) {
+  const prior = windowIndex.get(clips);
+  if (prior) return prior;
+  const entries: WindowSlice[] = [];
+  clips.forEach((clip, index) => {
+    if (clip.type === 'VIDEO')
+      entries.push({
+        index,
+        start: clip.startTime,
+        end: clip.startTime + clip.duration,
+        through: 0,
+      });
+  });
+  entries.sort((a, b) => a.start - b.start);
+  let end = 0;
+  for (const entry of entries) entry.through = end = Math.max(end, entry.end);
+  windowIndex.set(clips, entries);
+  return entries;
+}
+
+function windowLayout(clip: VideoProjectVideoClip, padding: number) {
+  return {
+    padding,
+    cornerRadius: clip.windowCornerRadius ?? 0,
+    shadow: { intensity: clip.shadowIntensity ?? 0, color: clip.shadowColor ?? '#475569ff' },
+  };
+}
+
+export function sourceWindowLayoutAt(project: VideoProject, time: number) {
+  const track = project.tracks.find(
+    (track) => track.kind === 'PRIMARY' && track.isRoot && track.role !== 'CAMERA'
+  );
+  if (!track) return undefined;
+  const clip = project.clips.find(
+    (c) =>
+      c.type === 'VIDEO' &&
+      c.trackId === track.id &&
+      c.startTime <= time &&
+      time < c.startTime + c.duration
+  );
+  if (clip?.type === 'VIDEO')
+    return windowLayout(clip, Math.min(4096, mediaWindowPadding(project, clip.transform)));
+  return undefined;
+}
+
+/** Only the original source window follows scene geometry. Independent video layers keep their own transforms. */
+function windowAt(base: VideoProject, time: number, view = base) {
+  const fill = view.sceneBackground;
+  const keys = fill?.motion?.keys;
+  if (!fill || fill.enabled === false || !keys || !hasWindowKeys(keys)) return view;
+  const track = view.tracks.find(
+    (track) => track.kind === 'PRIMARY' && track.isRoot && track.role !== 'CAMERA'
+  );
+  if (!track?.visible) return view;
+  const slices = windowSlices(base.clips);
+  let low = 0,
+    high = slices.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (slices[mid]!.start <= time) low = mid + 1;
+    else high = mid;
+  }
+  let clips: VideoProject['clips'] | undefined;
+  for (let i = low - 1; i >= 0 && slices[i]!.through > time; i--) {
+    const slice = slices[i]!;
+    if (slice.end <= time) continue;
+    const clip = view.clips[slice.index];
+    if (clip?.type !== 'VIDEO' || clip.trackId !== track.id) continue;
+    const values = windowValues(windowLayout(clip, 0), keys, time);
+    clips ??= view.clips.slice();
+    clips[slice.index] = {
+      ...clip,
+      transform: {
+        ...clip.transform,
+        ...placeSourceWindow(clip.transform, view, values, !!keys.padding),
+      },
+      ...(keys.cornerRadius ? { windowCornerRadius: values.cornerRadius } : {}),
+      ...(keys.shadowIntensity || keys.shadowColor
+        ? {
+            shadowIntensity: values.shadowIntensity,
+            shadowColor: values.shadowColor,
+            shadowMode: clip.shadowMode ?? 'BACKDROP',
+          }
+        : {}),
+    };
+  }
+  return clips ? { ...view, clips } : view;
+}
+
 type StyleEdge = NonNullable<
   ReturnType<typeof resolveQuickEditSourceStyleTransitionAtTime<StyleSlice>>
 >;
@@ -133,7 +226,7 @@ function sceneWithStyles(
 /** Resolve on the leaf's composition clock, before computing camera geometry or filter demands. */
 export function resolveVideoSourceStyleFrame(project: VideoProject, time: number) {
   const groups = styleGroups(project.clips);
-  if (!groups.length) return { project };
+  if (!groups.length) return { project: windowAt(project, time) };
   const active: ActiveStyle[] = [];
   for (const group of groups) {
     const slice = group.find((item) => item.start <= time && time < item.end);
@@ -147,11 +240,12 @@ export function resolveVideoSourceStyleFrame(project: VideoProject, time: number
       edge: resolveQuickEditSourceStyleTransitionAtTime(group, time),
     });
   }
-  if (!active.length) return { project };
+  if (!active.length) return { project: windowAt(project, time) };
   active.sort((a, b) => b.order - a.order);
   const edge = active.findLast((item) => item.edge)?.edge;
-  if (!edge) return { project: sceneWithStyles(project, active, 'toSlice') };
-  const from = sceneWithStyles(project, active, 'fromSlice');
-  const to = sceneWithStyles(project, active, 'toSlice');
+  if (!edge)
+    return { project: windowAt(project, time, sceneWithStyles(project, active, 'toSlice')) };
+  const from = windowAt(project, time, sceneWithStyles(project, active, 'fromSlice'));
+  const to = windowAt(project, time, sceneWithStyles(project, active, 'toSlice'));
   return { project: edge.beforeMidpoint ? from : to, edge, from, to };
 }

@@ -1,7 +1,8 @@
 import { expect, it } from 'vitest';
 import { createSourceImageFilter } from '../../../image-filters/contract';
 import { createVideoProjectFromRecording } from '../factories/creation';
-import { resolveVideoSourceStyleFrame } from './source-style-frame';
+import { editBackgroundKeys } from './background-keys';
+import { sourceWindowLayoutAt, resolveVideoSourceStyleFrame } from './source-style-frame';
 import type { VideoSourceStyle } from './source-styles';
 
 function fixture() {
@@ -106,4 +107,38 @@ it('retains the disabled background layout without applying its inset, corners o
   });
   expect(frame.project.clips[0]).not.toHaveProperty('shadowIntensity');
   expect(clip.sourceStyles[0]!.background.layout.padding).toBe(30);
+});
+
+it('samples root window keys on the result clock on both sides of local style edges', () => {
+  const { project, base } = fixture();
+  const motion = editBackgroundKeys({ layout: { padding: 0, cornerRadius: 0 } }, [
+    { property: 'offsetX', at: 0, value: 0 },
+    { property: 'offsetX', at: 5, value: 10 },
+  ]);
+  project.sceneBackground = { kind: 'solid', color: '#abcdef', motion };
+  project.clips.push({ ...base, trackId: 'secondary', id: 'other', sourceStyles: [] });
+  const before = structuredClone(project);
+  for (const [time, index] of [
+    [2.25, 1],
+    [1.5, 0],
+    [2.75, 2],
+  ] as const) {
+    const { from, to } = resolveVideoSourceStyleFrame(project, time);
+    expect(from!.clips[index]!.transform.x).toBeCloseTo(
+      base.transform.x + project.width * time * 0.02
+    );
+    expect(to!.clips[index]!.transform.x).toBeCloseTo(
+      (project.width - to!.clips[index]!.transform.width) / 2
+    );
+    expect(from!.clips.at(-1)).toBe(project.clips.at(-1));
+  }
+  expect(sourceWindowLayoutAt(project, 2.25)?.padding).toBe(0);
+  expect(sourceWindowLayoutAt(project, 6)).toBeUndefined();
+  expect(resolveVideoSourceStyleFrame(project, 6).project).toBe(project);
+  expect(project).toEqual(before);
+  project.sceneBackground.enabled = false;
+  expect(resolveVideoSourceStyleFrame(project, 0.5).project).toBe(project);
+  delete project.sceneBackground.enabled;
+  project.tracks = project.tracks.map((t) => ({ ...t, visible: false }));
+  expect(resolveVideoSourceStyleFrame(project, 0.5).project).toBe(project);
 });

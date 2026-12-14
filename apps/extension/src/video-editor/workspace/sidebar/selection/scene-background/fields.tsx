@@ -1,3 +1,4 @@
+import { BackgroundKeys } from '../../../../../ui/background-keys';
 import { NumericRow, SegmentedRow } from '../../../../../ui/compact-inspector-controls';
 import { DEFAULT_BACKGROUND_MOTION } from '../../../../../features/video/project/scene/background-motion';
 import { useEffect, useState } from 'react';
@@ -91,6 +92,24 @@ export function SceneBackgroundFields(props: SceneBackgroundFieldProps) {
             onCancelValue={props.onResetSceneBackgroundPreview}
             onCommitValue={(value) => {
               props.onSetSceneBackground({ blur: value });
+              props.onResetSceneBackgroundPreview();
+            }}
+          />
+        )}
+      {props.sceneBackground.enabled !== false &&
+        props.currentTime !== undefined &&
+        (!imageRequested || props.sceneBackground.kind === VideoSceneBackgroundKind.IMAGE) && (
+          <BackgroundKeys
+            layout={props.windowLayout}
+            paint={
+              props.sceneBackground.kind === VideoSceneBackgroundKind.IMAGE
+                ? undefined
+                : props.sceneBackground
+            }
+            time={props.currentTime}
+            motion={props.sceneBackground.motion}
+            onChange={(motion) => {
+              props.onSetSceneBackground({ ...props.sceneBackground, motion });
               props.onResetSceneBackgroundPreview();
             }}
           />

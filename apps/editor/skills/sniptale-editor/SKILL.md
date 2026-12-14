@@ -173,6 +173,8 @@ Each command attaches the file and returns its `assetId`. Inspect the track befo
 
 Use `background.style` with `mode: "current"` to keep the existing paint and layout. For example, set `keys: [{"property":"angle","at":0,"value":105},{"property":"angle","at":8,"value":130}]` on a linear gradient. Use result seconds and hex colors for `firstColor`, `lastColor`, or `solidColor`. Use the same time to update a key, or set its value to `null` to remove it. The first and last values hold outside the keyed interval. Motion presets apply after the keys.
 
+Use `offsetX` and `offsetY` as percentages of the canvas. Set `padding` in pixels to fit the window before you apply `windowScale` in percent. The canvas keeps its size. Use `cornerRadius`, `shadowIntensity`, and `shadowColor` for the window edges. Check the first, middle, and last frames for clipped controls.
+
 See the editing guide for `background.style`, `watermark.style`, title placement, and camera keyframes.
 
 ## Address an existing object

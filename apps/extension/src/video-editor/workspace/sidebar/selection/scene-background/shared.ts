@@ -8,6 +8,9 @@ type RememberRecentColor = WorkspaceSidebarSelectionPanelProps['onRememberRecent
 type SetSceneBackground = WorkspaceSidebarSelectionPanelProps['onSetSceneBackground'];
 
 export interface SceneBackgroundFieldProps {
+  windowLayout?:
+    | import('../../../../../features/video/project/scene/window-motion').WindowLayout
+    | undefined;
   currentTime?: number | undefined;
   onImportImage?: WorkspaceSidebarSelectionPanelProps['onImportImage'];
   imageAssets: WorkspaceSidebarSelectionPanelProps['project']['assets'];

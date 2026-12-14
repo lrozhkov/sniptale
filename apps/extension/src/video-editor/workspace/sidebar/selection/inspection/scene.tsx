@@ -1,3 +1,4 @@
+import { sourceWindowLayoutAt } from '../../../../../features/video/project/scene/source-style-frame';
 import { CircleDot, Waypoints } from 'lucide-react';
 import { listProjectOriginalAudioTargets } from '../../../../../features/video/project/timeline/original-audio';
 import { ProjectSourceAudioEditor } from '../inputs/source-audio';
@@ -64,6 +65,11 @@ function createSceneGroups(
       content: (
         <SceneBackgroundFields
           currentTime={props.currentTime}
+          windowLayout={
+            props.currentTime === undefined
+              ? undefined
+              : sourceWindowLayoutAt(props.project, props.currentTime)
+          }
           imageAssets={imageAssets}
           onPreviewSceneBackground={props.onPreviewSceneBackground}
           onRememberRecentColor={props.onRememberRecentColor}

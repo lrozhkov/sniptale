@@ -93,6 +93,7 @@ import {
   Palette,
   Type,
 } from 'lucide-react';
+import { sampleQuickEditWindow } from '../../features/video/review/advanced/scene';
 import { ReviewSourceStyleInspector } from './source-style-inspector';
 import type { ReviewSourceStyleEditor } from './use-source-styles';
 import {
@@ -517,7 +518,7 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
                     ),
                     time: sampleTime,
                   }}
-                  background={appearance.background}
+                  background={sampleQuickEditWindow(appearance.background, sampleTime)}
                   sourceFilters={appearance.sourceFilters}
                   source={resource.source}
                   canvas={advanced.canvas}

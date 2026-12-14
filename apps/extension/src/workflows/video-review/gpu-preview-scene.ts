@@ -20,6 +20,7 @@ import type { QuickEditCameraTransform } from '../../features/video/review/advan
 import { quickEditMotionBlurCameras } from '../../features/video/review/advanced/motion-blur';
 import {
   evaluateSceneBackgroundMotion,
+  hasBackgroundPaintKeys,
   hasSceneBackgroundMotion,
   sceneBackgroundDriftRect,
 } from '../../features/video/project/scene/background-motion';
@@ -58,7 +59,7 @@ export function reviewGpuStaticBackgroundDrift(background: PreviewScene['backgro
     background.type !== 'solid' &&
     (background.layout.blur ?? 0) === 0 &&
     background.motion?.mode === 'drift' &&
-    !background.motion.keys &&
+    !hasBackgroundPaintKeys(background.motion) &&
     hasSceneBackgroundMotion(background.motion)
     ? background.motion
     : null;
@@ -69,7 +70,7 @@ export function reviewGpuStaticBackgroundWave(background: PreviewScene['backgrou
   return background.enabled &&
     background.type !== 'solid' &&
     background.motion?.mode === 'waves' &&
-    !background.motion.keys &&
+    !hasBackgroundPaintKeys(background.motion) &&
     hasSceneBackgroundMotion(background.motion)
     ? background.motion
     : null;

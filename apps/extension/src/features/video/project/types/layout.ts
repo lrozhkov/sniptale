@@ -1,3 +1,7 @@
+import type {
+  BackgroundChannel,
+  backgroundFields,
+} from '@sniptale/runtime-contracts/video/background';
 import type { PropertyKey } from '../motion/property-keys';
 import type { CameraBackgroundZoomBehavior } from '../motion/spatial';
 import type { Gradient } from '@sniptale/foundation/paint';
@@ -188,10 +192,9 @@ export interface VideoProjectBackgroundVariants {
 /** Programme-time motion of the scene paint, independent of legacy gradient animation. */
 export interface VideoSceneBackgroundMotion {
   keys?: {
-    solidColor?: PropertyKey<string>[];
-    firstColor?: PropertyKey<string>[];
-    lastColor?: PropertyKey<string>[];
-    angle?: PropertyKey<number>[];
+    [K in BackgroundChannel]?: PropertyKey<
+      (typeof backgroundFields)[K] extends { format: string } ? string : number
+    >[];
   };
   mode: 'none' | 'drift' | 'glow' | 'waves';
   speed: number;

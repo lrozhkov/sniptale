@@ -1,3 +1,10 @@
+import {
+  backgroundFields,
+  isBackgroundChannel,
+  windowChannels,
+  type BackgroundChannel,
+} from '@sniptale/runtime-contracts/video/background';
+import { windowValues, type WindowLayout } from './window-motion';
 import { normalizePaintColor, type Gradient } from '@sniptale/foundation/paint';
 import type { VideoSceneBackgroundMotion } from '../types/layout';
 import { isBoundedNumber, isRecord } from '../validation/primitives';
@@ -10,12 +17,20 @@ import {
 } from '../motion/property-keys';
 
 type Keys = NonNullable<VideoSceneBackgroundMotion['keys']>;
-export type BackgroundChannel = keyof Keys;
-type Surface = { color?: string; gradient?: Gradient; motion?: VideoSceneBackgroundMotion };
-const angleRule = {
-  accepts: (v: unknown): v is number => isBoundedNumber(v, 0, 360),
-  interpolate: interpolateNumber,
+export type { BackgroundChannel };
+type Surface = {
+  layout?: WindowLayout;
+  color?: string;
+  gradient?: Gradient;
+  motion?: VideoSceneBackgroundMotion;
 };
+function scalarRule({ min, max }: { min: number; max: number }) {
+  return {
+    accepts: (v: unknown): v is number => isBoundedNumber(v, min, max),
+    interpolate: interpolateNumber,
+  };
+}
+const angleRule = scalarRule(backgroundFields.angle);
 const colorRule = {
   accepts: (v: unknown): v is string => typeof v === 'string' && /^#[a-f0-9]{8}$/i.test(v),
   interpolate: lerpHexRgba,
@@ -26,15 +41,21 @@ export function parseBackgroundKeys(raw: unknown): Keys | null {
   const keys: Keys = {};
   const ids = new Set<string>();
   for (const [field, entries] of Object.entries(raw)) {
-    if (field === 'angle') {
-      const parsed = parsePropertyKeys(entries, 86400, angleRule);
-      if (!parsed) return null;
-      keys.angle = parsed;
-    } else if (field === 'firstColor' || field === 'lastColor' || field === 'solidColor') {
+    if (!isBackgroundChannel(field)) return null;
+    if (
+      field === 'firstColor' ||
+      field === 'lastColor' ||
+      field === 'solidColor' ||
+      field === 'shadowColor'
+    ) {
       const parsed = parsePropertyKeys(entries, 86400, colorRule);
       if (!parsed) return null;
       keys[field] = parsed;
-    } else return null;
+    } else {
+      const parsed = parsePropertyKeys(entries, 86400, scalarRule(backgroundFields[field]));
+      if (!parsed) return null;
+      keys[field] = parsed;
+    }
     for (const key of keys[field]!) {
       if (ids.has(key.id)) return null;
       ids.add(key.id);
@@ -44,6 +65,11 @@ export function parseBackgroundKeys(raw: unknown): Keys | null {
 }
 
 export function backgroundChannels(paint: Surface): BackgroundChannel[] {
+  const channels = paintChannels(paint);
+  return paint.layout ? [...channels, ...windowChannels] : channels;
+}
+
+function paintChannels(paint: Surface): BackgroundChannel[] {
   if (paint.gradient)
     return paint.gradient.type === 'radial'
       ? ['firstColor', 'lastColor']
@@ -95,6 +121,11 @@ export function backgroundValues(paint: Surface, time?: number) {
     if (gradient.type === 'linear') values.angle = gradient.angle;
     if (gradient.type === 'conic') values.angle = gradient.startAngle;
   }
+  if (paint.layout)
+    Object.assign(
+      values,
+      windowValues(paint.layout, time === undefined ? undefined : paint.motion?.keys, time)
+    );
   return values;
 }
 

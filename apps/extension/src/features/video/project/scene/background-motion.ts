@@ -23,11 +23,17 @@ export function parseSceneBackgroundMotion(value: unknown): VideoSceneBackground
   return { mode, speed: value['speed'], intensity: value['intensity'], ...(keys ? { keys } : {}) };
 }
 
-/** A zero amount or speed preserves the original paint exactly. */
+/** Geometry keys do not invalidate a static background texture. */
+export function hasBackgroundPaintKeys(motion: VideoSceneBackgroundMotion | undefined) {
+  const keys = motion?.keys;
+  return !!(keys?.angle || keys?.solidColor || keys?.firstColor || keys?.lastColor);
+}
+
 export function hasSceneBackgroundMotion(motion: VideoSceneBackgroundMotion | undefined) {
   return (
     !!motion &&
-    (!!motion.keys || (motion.mode !== 'none' && motion.speed > 0 && motion.intensity > 0))
+    (hasBackgroundPaintKeys(motion) ||
+      (motion.mode !== 'none' && motion.speed > 0 && motion.intensity > 0))
   );
 }
 

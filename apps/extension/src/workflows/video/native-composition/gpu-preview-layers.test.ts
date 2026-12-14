@@ -2861,3 +2861,67 @@ it('projects simultaneous video textures with distinct GPU inverses', async () =
   expect(plan.layers[1]?.inverse).toEqual([0.5, 0, 3, 0, 0.5, 4, 0, 0, 1]);
   expect(plan.layers[2]?.inverse).toEqual([0.25, 0, 1, 0, 0.25, 4, 0, 0, 1]);
 });
+
+it.each([false, true])(
+  'bounds Native window rasters at 400 percent with crop=%s',
+  async (cropped) => {
+    const { editBackgroundKeys } =
+      await import('../../../features/video/project/scene/background-keys');
+    const f = fixture();
+    const project = f.input.project;
+    project.width = 2560;
+    project.height = 1440;
+    const motion = editBackgroundKeys({ layout: { padding: 0, cornerRadius: 0 } }, [
+      { at: 0, property: 'windowScale', value: 400 },
+    ]);
+    project.sceneBackground = { kind: 'solid', color: '#101020ff', motion };
+    const layer = f.passes.overlayFrame.visualLayers[0]!;
+    if (layer.kind !== 'video') throw new Error('Expected video');
+    Object.assign(layer, { x: -3840, y: -2160, width: 10240, height: 5760 });
+    layer.clip.shadowIntensity = 20;
+    if (cropped) layer.clip.sourceCrop = { x: 0.1, y: 0.1, width: 0.8, height: 0.8 };
+    const materials = createNativeGpuPreviewMaterials();
+    const limit = { width: 2816, height: 1696 };
+    const width = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, 'width')!.set!;
+    const guard = vi
+      .spyOn(HTMLCanvasElement.prototype, 'width', 'set')
+      .mockImplementation(function (this: HTMLCanvasElement, pixels: number) {
+        if (pixels > limit.width) throw new Error('Oversized canvas: ' + pixels);
+        width.call(this, pixels);
+      });
+    try {
+      const plan = cropped
+        ? await buildNativeGpuPreviewLayers({
+            ...f,
+            sourceMask: materials.sourceMask,
+            sourceDecoration: materials.sourceDecoration,
+          })
+        : materials.decoration(f.input, layer, f.source, [1, 0, 0, 0, 1, 0, 0, 0, 1]);
+      try {
+        const nodes = flatten(plan.layers);
+        const shadow = nodes.find(
+          (l) => l.cache?.key === (cropped ? 'native-source-decoration' : 'native-decoration')
+        );
+        expect(shadow?.rect.width).toBeGreaterThanOrEqual(10240);
+        if (cropped) expect(nodes.some((l) => l.cache?.key === 'native-source-mask')).toBe(true);
+        for (const node of nodes) {
+          const source = node.source;
+          const size =
+            source instanceof HTMLCanvasElement
+              ? source
+              : 'kind' in source && source.kind === 'group'
+                ? source.output
+                : null;
+          if (!size) continue;
+          expect(size.width).toBeLessThanOrEqual(limit.width);
+          expect(size.height).toBeLessThanOrEqual(limit.height);
+        }
+      } finally {
+        plan.release();
+      }
+    } finally {
+      guard.mockRestore();
+      materials.dispose();
+    }
+  }
+);
