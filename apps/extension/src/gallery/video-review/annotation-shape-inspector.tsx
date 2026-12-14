@@ -1,7 +1,9 @@
 import { isLiveField } from '@sniptale/runtime-contracts/video/rectangle';
 import { normalizePaintColor } from '@sniptale/foundation/paint';
 import { MAX_PROPERTY_KEYS } from '../../features/video/project/motion/property-keys';
-import { useEffect, useMemo, useState } from 'react';
+import { trackRegion } from '../../workflows/video-review/track-region';
+import type { LoadedReview } from './use-session';
+import { useEffect, useMemo, useState, useRef } from 'react';
 import {
   Square,
   Diamond,
@@ -46,6 +48,7 @@ import { ReviewInspectorSections, reviewInspectorActions } from './inspector-sec
 
 type Field = keyof RectangleValues;
 type Props = {
+  resource?: Pick<LoadedReview, 'file' | 'session'>;
   clip: ReviewShapeClip;
   editor: ReturnType<typeof useReviewAnnotationEffects>;
   busy: boolean;
@@ -77,7 +80,124 @@ function clearCurve(clip: ReviewShapeClip, name: Field, value: number | string) 
   return { ...base, [name]: value, ...(Object.keys(keys).length ? { keys } : {}) };
 }
 
-export function ReviewShapeInspector({ clip, editor, busy, time, segments, seek }: Props) {
+function FollowRegion({
+  clip,
+  editor,
+  busy,
+  time,
+  segments,
+  seek,
+  resource,
+}: Props & { resource: NonNullable<Props['resource']> }) {
+  const active = useRef<AbortController | null>(null);
+  const [progress, setProgress] = useState<number | null>(null);
+  const [status, setStatus] = useState<{ label: string; manualAt?: number }>({ label: '' });
+  const { session, file } = resource;
+  useEffect(() => {
+    setProgress(null);
+    setStatus({ label: '' });
+    return () => {
+      active.current?.abort();
+      active.current = null;
+    };
+  }, [file, session, time, busy, clip.id]);
+  async function follow() {
+    if (active.current) {
+      active.current.abort();
+      active.current = null;
+      setProgress(null);
+      return;
+    }
+    const controller = new AbortController();
+    active.current = controller;
+    const { signal } = controller;
+    const before = session.getSnapshot();
+    const current = () => {
+      const state = session.getSnapshot();
+      return (
+        !signal.aborted &&
+        state.document === before.document &&
+        state.snapshot.workspace.advanced.ui.tracks.annotationEffects !== false
+      );
+    };
+    setStatus({ label: '' });
+    setProgress(0);
+    try {
+      const proposal = await trackRegion({
+        file,
+        segments,
+        content: before.document.advancedContent,
+        id: clip.id,
+        at: time,
+        signal,
+        progress: (value) => {
+          if (!signal.aborted) setProgress(Math.round(value * 100));
+        },
+      });
+      if (!current()) throw Error('stale');
+      const { keys, manualAt, through } = proposal.report;
+      if (keys)
+        editor.changeShape(clip.id, (item) =>
+          current() && JSON.stringify(item) === JSON.stringify(clip) ? proposal.clip : item
+        );
+      setStatus(
+        manualAt !== undefined
+          ? { label: translate('gallery.videoReview.followManual'), manualAt }
+          : { label: translate('gallery.videoReview.followThrough') + ' ' + through.toFixed(1) }
+      );
+    } catch (error) {
+      if (!signal.aborted)
+        setStatus({
+          label:
+            error instanceof Error && error.message.startsWith('protected-source')
+              ? translate('gallery.videoReview.followProtected')
+              : translate('gallery.videoReview.followFailed'),
+        });
+    } finally {
+      if (active.current === controller) {
+        active.current = null;
+        setProgress(null);
+      }
+    }
+  }
+  return (
+    <>
+      <ReviewButton
+        className={reviewTextButtonClassName}
+        disabled={busy || !clip.enabled}
+        label={
+          progress === null
+            ? translate('gallery.videoReview.followRegion')
+            : translate('gallery.videoReview.followCancel') + ' · ' + progress + '%'
+        }
+        onClick={() => void follow()}
+      />
+      {status.label && (
+        <div role="status" className="text-xs">
+          {status.manualAt === undefined ? (
+            status.label
+          ) : (
+            <ReviewButton
+              className={reviewTextButtonClassName}
+              label={status.label + ' · ' + status.manualAt.toFixed(1)}
+              onClick={() => seek(status.manualAt!)}
+            />
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+export function ReviewShapeInspector({
+  clip,
+  editor,
+  busy,
+  time,
+  segments,
+  seek,
+  resource,
+}: Props) {
   const [active, setActive] = useState<Field>('opacity');
   const visible = editor.previewLane?.shapeClips?.find((c) => c.id === clip.id) ?? clip;
   const labels = names();
@@ -307,6 +427,12 @@ export function ReviewShapeInspector({ clip, editor, busy, time, segments, seek 
       ) : (
         <>
           <div className="text-xs font-medium">{translate('gallery.videoReview.sourceRegion')}</div>
+          {resource && (
+            <FollowRegion
+              {...{ clip, editor, time, segments, seek, resource }}
+              busy={busy || !clock || editor.placementGestureActive}
+            />
+          )}
           {field('sourceX')}
           {field('sourceY')}
           {field('sourceWidth')}

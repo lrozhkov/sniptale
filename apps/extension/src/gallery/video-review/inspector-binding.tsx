@@ -1285,6 +1285,7 @@ function ReviewSelectionBinding({
       return (
         <ReviewShapeInspector
           key={shape.id}
+          resource={resource}
           clip={shape}
           editor={state.editors.annotationEffects}
           busy={state.model.busy || state.output.phase !== 'idle' || state.model.playing}

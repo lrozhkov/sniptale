@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import * as tracking from '../../workflows/video-review/track-region';
+import { createQuickEditAdvancedContent } from '../../features/video/review/advanced/defaults';
 import { act, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
@@ -76,6 +78,68 @@ it('edits the selected curve, distinguishes a sampled point and removes keys ind
   } finally {
     act(() => root.unmount());
     host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('seeks to an uncertain sample and cancels outstanding tracking when playback starts', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const clip = createReviewRectangle(1, 4, 0, true);
+  const seek = vi.fn(),
+    changeShape = vi.fn();
+  const content = {
+    ...createQuickEditAdvancedContent(),
+    annotationEffects: { enabled: true, instances: [], shapeClips: [clip] },
+  };
+  const snapshot = {
+    document: { advancedContent: content },
+    snapshot: { workspace: { advanced: { ui: { tracks: {} } } } },
+  };
+  type Props = ComponentProps<typeof ReviewShapeInspector>;
+  const resource = {
+    session: { getSnapshot: () => snapshot },
+    file: new Blob(),
+  } as unknown as NonNullable<Props['resource']>;
+  const editor = { changeShape } as unknown as Props['editor'];
+  const spy = vi
+    .spyOn(tracking, 'trackRegion')
+    .mockResolvedValueOnce({ clip, content, report: { keys: 0, through: 1.2, manualAt: 1.3 } })
+    .mockImplementation(
+      ({ signal }) =>
+        new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)))
+    );
+  const render = (busy: boolean) =>
+    act(() =>
+      root.render(
+        <InspectorLayout>
+          <ReviewShapeInspector
+            {...{ clip, resource, editor, seek, busy }}
+            time={1}
+            segments={[]}
+          />
+        </InspectorLayout>
+      )
+    );
+  const click = async (label: string) =>
+    act(async () => {
+      [...host.querySelectorAll('button')]
+        .find((b) => b.getAttribute('aria-label')?.startsWith(label))!
+        .click();
+    });
+  try {
+    render(false);
+    await click(translate('gallery.videoReview.followRegion'));
+    await click(translate('gallery.videoReview.followManual'));
+    expect(seek).toHaveBeenCalledWith(1.3);
+    await click(translate('gallery.videoReview.followRegion'));
+    render(true);
+    expect(spy.mock.calls[1]![0].signal.aborted).toBe(true);
+    expect(changeShape).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    spy.mockRestore();
     vi.unstubAllGlobals();
   }
 });

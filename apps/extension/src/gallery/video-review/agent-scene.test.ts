@@ -1,6 +1,7 @@
 import { createReviewCaptionSettings } from '../../features/video/review/text-document';
 import { editingTools } from '@sniptale/runtime-contracts/video/editing';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import * as tracking from '../../workflows/video-review/track-region';
 import { createTextTakeBatchFixture } from '../../workflows/video-review/text-take-batch.test-support';
 import { createGalleryAgentSession } from './agent-session';
 import type { OutputContext } from './agent-output';
@@ -296,6 +297,70 @@ it('validates source coordinates in the public result and reports protected inte
     });
     expect(await at(4)).not.toHaveProperty('scene.layers.0.unavailable');
   } finally {
+    agent.close();
+  }
+});
+
+it('resolves a live ref in a dry run and refuses a late write after session close', async () => {
+  const agent = open();
+  agent.session.setAutosaveEnabled(false);
+  const before = await agent.inspect();
+  const request = {
+    type: 'edit.batch',
+    dryRun: true,
+    version: before.version,
+    requestId: crypto.randomUUID(),
+    operations: [
+      {
+        type: 'shape.create',
+        timeDomain: 'result',
+        ref: 'row',
+        start: 1,
+        end: 8,
+        source: { x: 0.055, y: 0.396, width: 0.585, height: 0.115 },
+      },
+    ],
+    follow: { id: '$row', at: 1 },
+  } as const;
+  const spy = vi
+    .spyOn(tracking, 'trackRegion')
+    .mockImplementation(async ({ content, id, signal }) => {
+      const clip = content.annotationEffects!.shapeClips![0]!;
+      expect(id).toBe(clip.id);
+      if (spy.mock.calls.length === 3) {
+        agent.close();
+        signal.throwIfAborted();
+      }
+      return {
+        clip,
+        content: { ...content, annotationEffects: content.annotationEffects! },
+        report: { keys: 0, through: 1, manualAt: 1 },
+      };
+    });
+  try {
+    const result = await agent.execute({ ...request, operations: [...request.operations] });
+    expect(editingTools.find((t) => t.name === 'edit.batch')!.output.parse(result)).toMatchObject({
+      applied: false,
+      follow: { manualAt: 1 },
+    });
+    expect(await agent.inspect()).toEqual(before);
+    expect(
+      await agent.execute({ ...request, operations: [...request.operations], dryRun: false })
+    ).toMatchObject({
+      applied: false,
+      results: [],
+      version: before.version,
+      follow: { keys: 0, manualAt: 1 },
+    });
+    expect(await agent.inspect()).toEqual(before);
+    await expect(
+      agent.execute({ ...request, operations: [...request.operations], dryRun: false })
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(
+      agent.session.getSnapshot().document.advancedContent.annotationEffects?.shapeClips
+    ).toBeUndefined();
+  } finally {
+    spy.mockRestore();
     agent.close();
   }
 });

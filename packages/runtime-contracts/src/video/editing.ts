@@ -1088,10 +1088,36 @@ export const editingTools = [
           'Insert source cuts, speeds, holds and transitions first. Result times ' +
             'in operations refer to the new timeline. One undo for the complete batch.'
         ),
-      operations: z.array(operation).min(1).max(512),
+      operations: z.array(operation).max(512).describe('Required. May be empty only with follow.'),
+      follow: z
+        .strictObject({
+          id: z
+            .string()
+            .min(1)
+            .max(8192)
+            .describe('A live rectangle address or $ref in this batch.'),
+          at: z.number().nonnegative().describe('Result seconds at the manual starting position.'),
+          end: z.number().positive().optional(),
+        })
+        .optional()
+        .describe(
+          'Track the region locally for up to 10 seconds after the edits. ' +
+            'Stops at the next source key or cut. Zero keys leaves the whole batch unapplied. ' +
+            'Use a separate batch for timeline edits.'
+        ),
     },
     receipt.extend({
       applied: z.boolean(),
+      follow: z
+        .strictObject({
+          keys: z.number().int().nonnegative(),
+          through: z.number(),
+          manualAt: z.number().optional(),
+        })
+        .optional()
+        .describe(
+          'Count of source keys and last matched result time. Place a manual point at manualAt if present.'
+        ),
       issues: z.array(batchIssue).optional(),
       rhythm: rhythm.optional(),
       checks: z
@@ -1155,6 +1181,11 @@ export function parseEditingRequest(raw: unknown): EditingRequest {
     const parsed = definition?.request.safeParse(raw);
     if (parsed?.success) {
       const request = parsed.data;
+      if (
+        request.type === 'edit.batch' &&
+        ((!request.operations.length && !request.follow) || (request.follow && request.timeline))
+      )
+        throw Error('invalid-request');
       if (request.type === 'edit.batch' && request.inspectAt && !request.dryRun)
         throw Error('dry-run-required');
       if (

@@ -195,3 +195,18 @@ it('accepts named creation and explicit camera unlink only in supported fields',
     parseEditingRequest({ ...batch, operations: [{ ...remove, onDependents: 'cascade' }] })
   ).toThrow();
 });
+
+it('requires a target for standalone tracking and separate timeline edits', () => {
+  const batch = {
+    type: 'edit.batch',
+    version: crypto.randomUUID(),
+    requestId: crypto.randomUUID(),
+    operations: [],
+  };
+  expect(() => parseEditingRequest(batch)).toThrow('invalid-request');
+  const follow = { id: 'annotationEffects/shapeClips/@row', at: 2 };
+  expect(parseEditingRequest({ ...batch, follow })).toMatchObject({ follow });
+  expect(() =>
+    parseEditingRequest({ ...batch, follow, timeline: [{ kind: 'cut', start: 1, end: 2 }] })
+  ).toThrow();
+});

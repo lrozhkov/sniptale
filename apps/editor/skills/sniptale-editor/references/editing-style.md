@@ -100,6 +100,14 @@ Use a live sample for a counter, a row or a progress bar. Keep the surrounding p
 
 The example follows a row that moves up during a scroll. Sample the start, middle and end to check the digits against the original. Adjust `sourceX`, `sourceY`, `sourceWidth` and `sourceHeight` to follow the content. Use `x` and `y` to move the copy. Match the two aspect ratios to avoid distortion. A crop or a protective overlay can hide the copy. Check `project.inspect` for the cause. Never remove a privacy mask to make the copy visible.
 
+For a distinct moving feature, try this batch with the current version. Use result seconds for `follow.at` and the optional `follow.end`.
+
+```json
+{"operations":[{"type":"shape.create","ref":"row","timeDomain":"result","start":1,"end":8,"source":{"x":0.055,"y":0.396,"width":0.585,"height":0.115},"values":{"x":0.08,"y":0.70,"width":0.84,"height":0.165,"radius":14}}],"follow":{"id":"$row","at":1}}
+```
+
+The tracker adds editable position keys for up to ten seconds. It stops before the next source key or cut. If `follow.keys` is zero, the entire batch stays unapplied. For a stationary detail, send the creation batch again without `follow`. Check the last match at `follow.through`. If similar rows make the match uncertain, place a manual key at `follow.manualAt`. To continue, send `operations: []` with the saved object address and the new start time in `follow`. Send timeline changes separately.
+
 Each key uses seconds from the start of the rectangle. The transition applies to the next interval. The first and last values extend to the clip edges. Use `hold` for an abrupt change. To adjust one key, send its property and time again in `object.edit` with `action: "update"` and `keys`. Check the first readable title frame and the return to the product. Keep the action visible.
 
 ### Custom motion cues

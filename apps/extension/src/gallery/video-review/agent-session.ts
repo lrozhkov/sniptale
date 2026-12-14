@@ -14,7 +14,8 @@ import {
   applyReviewOperation,
   CANONICAL_REVIEW_EDIT_FLAGS,
 } from '../../features/video/review/document';
-import { planObjectEdit } from '../../features/video/review/agent-objects';
+import { trackRegion } from '../../workflows/video-review/track-region';
+import { address, planObjectEdit } from '../../features/video/review/agent-objects';
 import { planExistingEdit } from '../../features/video/review/track-editing';
 import { createReviewAgent } from './review-agent';
 import { projectReviewTextFragment } from '../../features/video/review/text-projection';
@@ -286,7 +287,8 @@ export function createGalleryAgentSession(
         (request.type === 'timeline.edit' &&
           ['overlay', 'animation', 'lottie', 'object'].includes(request.edit.kind)) ||
         (request.type === 'edit.batch' &&
-          (request.timeline ||
+          (request.follow ||
+            request.timeline ||
             request.operations.some(
               (op) =>
                 op.type === 'track.patch' || op.type === 'object.edit' || op.type === 'object.split'
@@ -304,7 +306,7 @@ export function createGalleryAgentSession(
       !assignment &&
       (request.type === 'focus.create' ||
         request.type === 'text.create' ||
-        (request.type === 'edit.batch' && !request.timeline && !request.dryRun))
+        (request.type === 'edit.batch' && !request.follow && !request.timeline && !request.dryRun))
         ? bases.get(request.version)
         : undefined;
     const apply = (
@@ -602,6 +604,42 @@ export function createGalleryAgentSession(
     const plan = planContent(request, contentBase?.document ?? document, workspace.source.duration);
     if ('issues' in plan && plan.issues)
       return { version: currentVersion, dirty, applied: false, results: [], issues: plan.issues };
+    let follow;
+    if (request.type === 'edit.batch' && request.follow && 'results' in plan.result) {
+      if (!context || !advancedReady || workspace.advanced.ui.tracks.annotationEffects === false)
+        throw Error('tracking-unavailable');
+      const { id, at, end } = request.follow;
+      const target = id.startsWith('$')
+        ? plan.result.results.find((r) => 'ref' in r && r.ref === id.slice(1))
+        : undefined;
+      const path = target && 'objectId' in target ? target.objectId : id;
+      const clip = plan.after.annotationEffects?.shapeClips?.find(
+        (c) => address(['annotationEffects', 'shapeClips', '@' + c.id]) === path
+      );
+      if (!clip) throw Error('invalid-live-region');
+      preparing = true;
+      try {
+        const proposal = await trackRegion({
+          file: context().resource.file,
+          segments: buildReviewTimeMap(workspace.source.duration, document.edits),
+          content: plan.after,
+          original: document.advancedContent,
+          id: clip.id,
+          at,
+          end,
+          signal: lifetime.signal,
+        });
+        if (current().document !== document || currentVersion !== request.version)
+          throw Error('stale');
+        guard();
+        follow = proposal.report;
+        if (!follow.keys)
+          return { version: currentVersion, dirty, applied: false, results: [], follow };
+        plan.after = proposal.content;
+      } finally {
+        preparing = false;
+      }
+    }
     await apply(
       {
         id: crypto.randomUUID(),
@@ -617,6 +655,7 @@ export function createGalleryAgentSession(
       version: currentVersion,
       dirty: after.dirty,
       ...plan.result,
+      ...(follow ? { follow } : {}),
       ...(request.type === 'edit.batch' && plan.dryRun
         ? checkCandidate(
             { ...after, document: { ...document, advancedContent: plan.after } },
