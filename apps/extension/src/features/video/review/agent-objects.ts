@@ -134,6 +134,7 @@ function canDuplicate(item: Item) {
 }
 
 const protectedFields = new Set([
+  'easeWeights',
   'id',
   'ref',
   'clipId',

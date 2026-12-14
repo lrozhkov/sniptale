@@ -5,7 +5,12 @@ import { isExportReadyVideoProject, parseHydratableVideoProject } from '../proje
 import { applyVideoProjectClipsPatch } from '../project/mutation';
 import { fixture } from './project-conversion.test-support';
 import { planReviewProjectConversion } from './project-conversion';
-import { createReviewRectangle, parseReviewShape, reviewShapeAt } from './annotation-effects/shape';
+import {
+  movedRectangle,
+  createReviewRectangle,
+  parseReviewShape,
+  reviewShapeAt,
+} from './annotation-effects/shape';
 import { parseReviewAnnotationEffects } from './annotation-effects/validation';
 import { createReviewAnnotationTextClip } from './annotation-effects/text-animation';
 import { prepareReviewAnnotationAppend } from './annotation-effects/types';
@@ -145,4 +150,58 @@ it('enforces schema, lane identities and order, preserving the original on refus
   ]);
   expect(removed.annotationEffects?.shapeClips).toBeUndefined();
   expect(lane.shapeClips).toEqual([shape]);
+});
+
+it('keeps a trimmed smooth curve editable through Native conversion and hydration', () => {
+  const { input, shape } = scene();
+  const next = movedRectangle(shape, { ...shape, start: 4.5, end: 6.25 });
+  expect(next.keys?.x?.map((k) => k.id)).toEqual(['middle', 'right']);
+  input.document.advancedContent.annotationEffects!.shapeClips = [next];
+  const plan = planReviewProjectConversion(input);
+  if (plan.status !== 'prepared') throw Error(JSON.stringify(plan.issues));
+  const project = hydrateVideoProject(JSON.parse(JSON.stringify(plan.project)));
+  expect(isExportReadyVideoProject(project)).toBe(true);
+  for (const time of [4.5, 4.55, 5, 5.75, 6.249]) {
+    const x = reviewShapeAt(shape, time)!.x;
+    expect(reviewShapeAt(next, time)!.x).toBeCloseTo(x, 9);
+    const layer = resolveVideoCompositionFrame(project, time).visualLayers.find(
+      (l) => l.kind === 'shape'
+    )!;
+    expect(layer.x / project.width).toBeCloseTo(x, 9);
+  }
+});
+
+it('keeps decimal hold boundaries on the same result frame and avoids duplicate edge keys', () => {
+  const shape = createReviewRectangle(0.1, 2, 0);
+  shape.keys = {
+    opacity: [
+      { at: 0, id: 'a', value: 0, transition: 'hold' },
+      { at: 0.4, id: 'b', value: 1, transition: 'hold' },
+    ],
+  };
+  const next = movedRectangle(shape, { ...shape, start: 0.2 });
+  expect(reviewShapeAt(next, 0.5)?.opacity).toBe(1);
+  expect(reviewShapeAt(next, 0.499999)?.opacity).toBe(0);
+  shape.keys.opacity![1]!.at = 0.7;
+  shape.keys.opacity!.push({ at: 1, id: 'c', value: 0, transition: 'linear' });
+  const sliced = movedRectangle(shape, { ...shape, start: 0.3, end: 0.8 });
+  expect(parseReviewShape(sliced)?.keys?.opacity?.map((k) => [k.id, k.at])).toEqual([
+    ['a', 0],
+    ['b', 0.5],
+  ]);
+});
+
+it('preserves a hold change on frame 51 at 30 fps when shifting the left edge', () => {
+  const shape = createReviewRectangle(0.6, 2, 0);
+  shape.keys = {
+    opacity: [
+      { at: 0, id: 'a', value: 0, transition: 'hold' },
+      { at: 1.1, id: 'b', value: 1, transition: 'hold' },
+    ],
+  };
+  const next = movedRectangle(shape, { ...shape, start: 0.7 });
+  for (const frame of [50, 51, 52])
+    expect(reviewShapeAt(next, frame / 30)?.opacity).toBe(
+      reviewShapeAt(shape, frame / 30)?.opacity
+    );
 });

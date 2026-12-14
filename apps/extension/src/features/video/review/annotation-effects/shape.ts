@@ -2,7 +2,7 @@ import type { EditingOperation } from '@sniptale/runtime-contracts/video/editing
 import type { PropertyKey } from '../../project/motion/property-keys';
 import type { ReviewShapeClip } from './types';
 import { isRecord, isBoundedNumber } from '../../project/validation/primitives';
-import { isPropertyKeyId } from '../../project/motion/property-keys';
+import { isPropertyKeyId, slicePropertyKeys } from '../../project/motion/property-keys';
 import {
   isRectangleProperty,
   parseRectangleKeys,
@@ -139,8 +139,33 @@ function localKeyTime(clip: ReviewShapeClip, at: number) {
   return Math.abs(at - duration) <= Number.EPSILON * Math.max(1, clip.end) * 2 ? duration : at;
 }
 
-// Only adjust a key on the former endpoint when translating an unchanged interval.
-// Preserve interiors and let normal admission reject a trim through authored keys.
+function trimmedKeys(clip: ReviewShapeClip, start: number, end: number) {
+  const keys: NonNullable<ReviewShapeClip['keys']> = {};
+  for (const name of Object.keys(clip.keys ?? {})) {
+    if (!isRectangleProperty(name)) continue;
+    const curve = clip.keys?.[name];
+    if (!curve) continue;
+    if (name === 'fill')
+      keys.fill = slicePropertyKeys(
+        clip.keys!.fill!,
+        start,
+        end,
+        rectangleProperties.fill,
+        clip.start
+      );
+    else
+      keys[name] = slicePropertyKeys(
+        clip.keys![name]!,
+        start,
+        end,
+        rectangleProperties[name],
+        clip.start
+      );
+  }
+  return keys;
+}
+
+// A move preserves authored keys. An inward trim retains the section of each curve.
 export function movedRectangle<T>(before: unknown, after: T): T {
   if (!isRecord(before) || !isRecord(after) || !isRecord(after['keys'])) return after;
   const start = after['start'],
@@ -151,13 +176,25 @@ export function movedRectangle<T>(before: unknown, after: T): T {
     typeof start !== 'number' ||
     typeof end !== 'number' ||
     typeof oldStart !== 'number' ||
-    typeof oldEnd !== 'number' ||
-    start === oldStart
+    typeof oldEnd !== 'number'
   )
     return after;
   const duration = end - start,
     original = oldEnd - oldStart;
   if (
+    start >= oldStart &&
+    end <= oldEnd &&
+    duration > 0 &&
+    duration < original &&
+    !before['visualAnchor'] &&
+    !after['visualAnchor'] &&
+    JSON.stringify(before['keys']) === JSON.stringify(after['keys'])
+  ) {
+    const clip = parseReviewShape(before);
+    if (clip?.keys) return { ...after, keys: trimmedKeys(clip, start, end) };
+  }
+  if (
+    start === oldStart ||
     duration === original ||
     Math.abs(duration - original) > 2 * Number.EPSILON * Math.max(1, oldEnd, end)
   )
@@ -196,6 +233,7 @@ export function editRectangleKeys(clip: ReviewShapeClip, edits: RectangleEdits, 
       value,
       id: prev?.id ?? crypto.randomUUID(),
       transition: transition ?? prev?.transition ?? 'linear',
+      ...(prev?.easeWeights && !transition ? { easeWeights: prev.easeWeights } : {}),
     };
   }
   for (const curve of Object.values(keys)) curve.sort((a, b) => a.at - b.at);
@@ -233,7 +271,12 @@ export function changeRectangleKey(
   const next: unknown[] = [...remaining];
   if (change !== null) {
     if (!isRecord(change) || typeof change['at'] !== 'number') throw new Error('invalid-shape-key');
-    next.push({ ...change, at: localKeyTime(clip, change['at']) });
+    const { easeWeights, ...fields } = change;
+    next.push({
+      ...fields,
+      ...(easeWeights && change['transition'] === key.transition ? { easeWeights } : {}),
+      at: localKeyTime(clip, change['at']),
+    });
   }
   next.sort((a, b) => Number(isRecord(a) && a['at']) - Number(isRecord(b) && b['at']));
   return checkedShape({ ...clip, keys: { ...keys, [name]: next } });

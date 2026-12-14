@@ -20,6 +20,7 @@ import {
   propertyKeyAtOrBefore,
   removePropertyKey,
   sampleProperty,
+  slicePropertyKeys,
   type PropertyKey,
 } from './property-keys';
 
@@ -114,4 +115,51 @@ it('samples the same authored phase through speed, cut, a restored Native clock 
       9
     );
   }
+});
+
+it('retains the original phases across two trims, split edges and held gaps', () => {
+  const sample = (curve: PropertyKey<number>[], t: number) => sampleProperty(0, curve, t, scalar);
+  for (const [start, end] of [
+    [0, 0.5],
+    [1, 3],
+    [3, 7],
+    [1.25, 4.5],
+    [3.5, 6.5],
+    [5, 6],
+    [6.5, 7],
+    [8, 9],
+  ] as const) {
+    const first = slicePropertyKeys(keys, start, end, scalar);
+    expect(parsePropertyKeys(first, end - start, scalar)).toEqual(first);
+    const second = slicePropertyKeys(first, 0.1, end - start - 0.1, scalar);
+    for (let i = 0; i <= 32; i++) {
+      const t = ((end - start) * i) / 32;
+      expect(sample(first, t)).toBeCloseTo(sample(keys, start + t), 9);
+      if (t >= 0.1 && t <= end - start - 0.1)
+        expect(sample(second, t - 0.1)).toBeCloseTo(sample(keys, start + t), 9);
+    }
+  }
+  expect(() => slicePropertyKeys(keys, 1, 1, scalar)).toThrow('invalid-key-range');
+  for (const easeWeights of [[-1, 1], [0.2, 0.2], [1, 0.5], [0, Infinity], [0, 1, 2], null])
+    expect(parsePropertyKeys([{ ...keys[0], easeWeights }], 7, scalar)).toBeNull();
+  expect(parsePropertyKeys([{ ...keys[1], easeWeights: [0, 1] }], 7, scalar)).toBeNull();
+});
+
+it('normalizes even a subnormal retained smooth interval', () => {
+  expect(
+    parsePropertyKeys([{ ...keys[0], easeWeights: [0, Number.MIN_VALUE, 0] }], 5, scalar)
+  ).toBeNull();
+  expect(
+    parsePropertyKeys([{ ...keys[0], easeWindow: [0, Number.MIN_VALUE] }], 5, scalar)
+  ).toBeNull();
+  const parsed = parsePropertyKeys(
+    [{ ...keys[0], easeWeights: [0, 1, Number.MIN_VALUE] }, keys[1]],
+    5,
+    scalar
+  )!;
+  expect(sampleProperty(0, parsed, 3, scalar)).toBeCloseTo(0.25, 9);
+  expect(sampleProperty(0, slicePropertyKeys(parsed, 1, 3, scalar), 1, scalar)).toBeCloseTo(
+    0.0625,
+    9
+  );
 });

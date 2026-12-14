@@ -137,7 +137,7 @@ it('preserves shape and key identities across updates and bakes the last deleted
   ).toBeUndefined();
 });
 
-it('moves the last decimal key with a shape and rejects a real trim without changing the source', () => {
+it('moves a decimal endpoint and rejects an ambiguous move plus trim', () => {
   const doc: ReviewDocument = {
     edits: [],
     annotations: [],
@@ -171,4 +171,61 @@ it('moves the last decimal key with a shape and rejects a real trim without chan
     { id: shape.id, keys: { x: [{ ...shape.keys!.x![0], at: 4.6 - 3 }] } },
   ]);
   expect(shape.keys!.x![0]!.at).toBe(1.6);
+});
+
+it('trims both edges in a batch and exposes the sampled color and protected smooth interval', () => {
+  const doc: ReviewDocument = {
+    edits: [],
+    annotations: [],
+    canvasComments: [],
+    advancedContent: createQuickEditAdvancedContent(),
+  };
+  const ops = planReviewBatch(doc, 10, [
+    {
+      type: 'shape.create',
+      ref: 'card',
+      start: 1,
+      end: 5,
+      timeDomain: 'result',
+      keys: [
+        { property: 'fill', at: 0, value: '#000000ff', transition: 'ease-in-out' },
+        { property: 'fill', at: 4, value: '#ffffffff' },
+      ],
+    },
+    {
+      type: 'object.edit',
+      id: '$card',
+      action: 'update',
+      changes: [
+        { path: ['start'], action: 'set', value: 2 },
+        { path: ['end'], action: 'set', value: 4 },
+      ],
+    },
+  ]);
+  doc.advancedContent = ops.after;
+  const clip = ops.after.annotationEffects!.shapeClips![0]!;
+  const id = 'annotationEffects/shapeClips/@' + clip.id;
+  const key = clip.keys!.fill![0]!;
+  expect(key).toMatchObject({ at: 0, value: '#282828ff', easeWeights: [0.75, 0.75, 1] });
+  expect(inspectReviewObjects(doc, id, 2.5, 10)).toMatchObject({
+    properties: expect.arrayContaining([
+      expect.objectContaining({ path: ['fill'], computed: '#515151ff' }),
+    ]),
+  });
+  const update = {
+    type: 'object.edit' as const,
+    id: id + '/keys/fill/@' + key.id,
+    action: 'update' as const,
+  };
+  expect(() =>
+    planReviewBatch(doc, 10, [
+      { ...update, changes: [{ action: 'set', path: ['easeWeights'], value: [0, 1, 0] }] },
+    ])
+  ).toThrow();
+  const next = planReviewBatch(doc, 10, [
+    { ...update, changes: [{ action: 'set', path: ['transition'], value: 'linear' }] },
+  ]);
+  expect(next.after.annotationEffects!.shapeClips![0]!.keys!.fill![0]).not.toHaveProperty(
+    'easeWeights'
+  );
 });

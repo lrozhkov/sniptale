@@ -1989,7 +1989,7 @@ it('stages rectangle edits, cancels drags and clones independent curves without 
   expect(editor.lane!.shapeClips).toMatchObject([{ id: shape.id, keys: { x: [{ id: 'left' }] } }]);
 });
 
-it('releases a refused rectangle trim before a decimal move and flush', async () => {
+it('releases a refused rectangle range before a decimal move and a phase-preserving trim', async () => {
   const { commands } = setup(false, true);
   await act(async () => {
     expect(await editor.addText({ start: 0, end: 1.6 }, null, commands!.capture()!)).toBe(true);
@@ -2008,7 +2008,7 @@ it('releases a refused rectangle trim before a decimal move and flush', async ()
     });
     return accepted;
   };
-  expect(await drag(0, 1.59)).toBe(false);
+  expect(await drag(0, 0)).toBe(false);
   expect(editor.lane!.shapeClips![0]).toMatchObject({
     id,
     start: 0,
@@ -2025,4 +2025,7 @@ it('releases a refused rectangle trim before a decimal move and flush', async ()
     end: 4.6,
     keys: { opacity: [{ ...final, at: 4.6 - 3 }] },
   });
+  expect(await drag(3, 4.59)).toBe(true);
+  await act(async () => editor.flush());
+  expect(editor.lane!.shapeClips![0]!.keys?.opacity).toEqual([{ ...final, at: 4.59 - 3 }]);
 });
