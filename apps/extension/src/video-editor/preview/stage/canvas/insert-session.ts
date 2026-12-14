@@ -23,7 +23,6 @@ export type PreviewStageInsertSessionParams = Pick<
   | 'activeInsertKind'
   | 'camera'
   | 'cameraAccess'
-  | 'onAddShapeOverlay'
   | 'onAddTextOverlay'
   | 'onClearActiveInsertKind'
   | 'onSelectClip'
@@ -139,7 +138,6 @@ function finishPreviewStageInsertPointer(
 ) {
   finishPreviewStageCanvasInsertPointer(event, {
     insertSessionRef: args.insertSessionRef,
-    onAddShapeOverlay: args.params.onAddShapeOverlay,
     onAddTextOverlay: args.params.onAddTextOverlay,
     onClearActiveInsertKind: args.params.onClearActiveInsertKind,
     onPreviewFrameChange: args.setInsertPreviewFrame,

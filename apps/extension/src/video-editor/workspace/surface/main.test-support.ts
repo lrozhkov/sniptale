@@ -89,7 +89,6 @@ function createPreviewEditingController() {
     onAddActionEvent: vi.fn(),
     onAddAnnotationOverlay: vi.fn(),
     onAddMotionRegion: vi.fn(),
-    onAddShapeOverlay: vi.fn(),
     onAddSubtitleOverlay: vi.fn(),
     onAddTextOverlay: vi.fn(),
     onAddTrack: vi.fn(),

@@ -15,7 +15,6 @@ function createInsertionActions(): VideoEditorTimelineController['actions']['ins
     onAddActionEvent: noop(),
     onAddAnnotationOverlay: noop(),
     onAddMotionRegion: noop(),
-    onAddShapeOverlay: noop(),
     onAddTextOverlay: vi.fn(() => null),
     onAddTrack: noop(),
     onEnableCursorTrack: noop(),

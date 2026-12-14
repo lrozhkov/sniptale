@@ -62,7 +62,6 @@ type VideoEditorProjectActionKeys =
   | 'addVideoBlock'
   | 'addTextOverlay'
   | 'addSubtitleOverlay'
-  | 'addShapeOverlay'
   | 'swapClip'
   | 'moveClip'
   | 'closeTrackGap'

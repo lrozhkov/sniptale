@@ -4,7 +4,6 @@ import { VideoBlockKind, VideoOverlayTemplateKind } from '../../../../features/v
 const mocks = vi.hoisted(() => ({
   addAnnotationOverlayMock: vi.fn(),
   addAssetClipMock: vi.fn(),
-  addShapeOverlayMock: vi.fn(),
   addSubtitleOverlayMock: vi.fn(),
   addTextOverlayMock: vi.fn(),
   addVideoBlockMock: vi.fn(),
@@ -17,7 +16,6 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../asset-actions', () => ({
   addAnnotationOverlayToProject: mocks.addAnnotationOverlayMock,
   addAssetClipToProject: mocks.addAssetClipMock,
-  addShapeOverlayToProject: mocks.addShapeOverlayMock,
   addSubtitleOverlayToProject: mocks.addSubtitleOverlayMock,
   addTextOverlayToProject: mocks.addTextOverlayMock,
   addVideoBlockToProject: mocks.addVideoBlockMock,
@@ -31,7 +29,6 @@ vi.mock('../helpers', async (importOriginal) => ({
 import {
   createAnnotationInsertionAction,
   createAssetInsertionAction,
-  createShapeInsertionAction,
   createSubtitleInsertionAction,
   createTextInsertionAction,
   createVideoBlockInsertionAction,
@@ -58,7 +55,6 @@ function prepareInsertionMocks(result: ReturnType<typeof createInsertionResult>)
   mocks.addAnnotationOverlayMock.mockReturnValue(result);
   mocks.addTextOverlayMock.mockReturnValue(result);
   mocks.addSubtitleOverlayMock.mockReturnValue(result);
-  mocks.addShapeOverlayMock.mockReturnValue(result);
   mocks.addVideoBlockMock.mockReturnValue(result);
 }
 
@@ -85,12 +81,6 @@ function expectDefaultInsertionCalls(): void {
     'track-1',
     12
   );
-  expect(mocks.addShapeOverlayMock).toHaveBeenCalledWith(
-    expect.objectContaining({ id: 'project' }),
-    'track-1',
-    12,
-    'rectangle'
-  );
   expect(mocks.addVideoBlockMock).toHaveBeenCalledWith(
     expect.objectContaining({ id: 'project' }),
     VideoBlockKind.STEP_EXPLAINER,
@@ -109,13 +99,9 @@ describe('project insertion helpers', () => {
     expect(createVideoBlockInsertionAction(set, get)(VideoBlockKind.STEP_EXPLAINER)).toBeNull();
     expect(createTextInsertionAction(set, get)()).toBeNull();
     expect(createSubtitleInsertionAction(set, get)()).toBeNull();
-    expect(createShapeInsertionAction(set, get)('rectangle' as never)).toBeNull();
   });
 
-  it(
-    'applies insertion results for asset, annotation, text, and shape overlays',
-    verifyInsertionResults
-  );
+  it('applies insertion results for asset, annotation and text overlays', verifyInsertionResults);
   it(
     'prefers explicit track and time arguments over selection defaults',
     verifyExplicitInsertionTargets
@@ -147,16 +133,14 @@ function verifyInsertionResults() {
   const addTextOverlay = createTextInsertionAction(set, get);
   const addSubtitleOverlay = createSubtitleInsertionAction(set, get);
   const addVideoBlock = createVideoBlockInsertionAction(set, get);
-  const addShapeOverlay = createShapeInsertionAction(set, get);
 
   expect(addAssetClip({ id: 'asset' } as never, null, undefined)).toBe('clip-1');
   expect(addAnnotationOverlay()).toBe('clip-1');
   expect(addTextOverlay()).toBe('clip-1');
   expect(addSubtitleOverlay()).toBe('clip-1');
   expect(addVideoBlock(VideoBlockKind.STEP_EXPLAINER)).toBe('clip-1');
-  expect(addShapeOverlay('rectangle' as never)).toBe('clip-1');
   expectDefaultInsertionCalls();
-  expect(set).toHaveBeenCalledTimes(12);
+  expect(set).toHaveBeenCalledTimes(10);
   expect(set).toHaveBeenLastCalledWith({
     selectedTrackId: 'track-2',
     selection: { kind: 'clip', clipId: 'clip-1' },
@@ -173,7 +157,6 @@ function verifyExplicitInsertionTargets() {
   createVideoBlockInsertionAction(set, get)(VideoBlockKind.CTA_WRAP_UP, 'track-explicit', 6);
   createTextInsertionAction(set, get)('track-explicit', 6);
   createSubtitleInsertionAction(set, get)('track-explicit', 6);
-  createShapeInsertionAction(set, get)('rectangle' as never, 'track-explicit', 6);
 
   expect(mocks.addAssetClipMock).toHaveBeenLastCalledWith(
     expect.objectContaining({ id: 'project' }),
@@ -202,12 +185,6 @@ function verifyExplicitInsertionTargets() {
     expect.objectContaining({ id: 'project' }),
     'track-explicit',
     6
-  );
-  expect(mocks.addShapeOverlayMock).toHaveBeenLastCalledWith(
-    expect.objectContaining({ id: 'project' }),
-    'track-explicit',
-    6,
-    'rectangle'
   );
 }
 

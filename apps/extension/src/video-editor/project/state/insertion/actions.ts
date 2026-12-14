@@ -6,7 +6,6 @@ import type {
 import {
   createAnnotationInsertionAction,
   createAssetInsertionAction,
-  createShapeInsertionAction,
   createSubtitleInsertionAction,
   createTextInsertionAction,
   createVideoBlockInsertionAction,
@@ -35,7 +34,6 @@ export function createVideoEditorProjectInsertionActions(
   | 'addVideoBlock'
   | 'addTextOverlay'
   | 'addSubtitleOverlay'
-  | 'addShapeOverlay'
 > {
   return {
     placeMaterial: (assetId, target, telemetry) =>
@@ -51,6 +49,5 @@ export function createVideoEditorProjectInsertionActions(
     addVideoBlock: createVideoBlockInsertionAction(set, get),
     addTextOverlay: createTextInsertionAction(set, get),
     addSubtitleOverlay: createSubtitleInsertionAction(set, get),
-    addShapeOverlay: createShapeInsertionAction(set, get),
   };
 }

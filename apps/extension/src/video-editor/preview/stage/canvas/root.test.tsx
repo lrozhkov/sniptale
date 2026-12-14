@@ -181,7 +181,7 @@ function rootProps(
 
   return {
     activeClips: [],
-    activeInsertKind: 'shape',
+    activeInsertKind: 'text',
     assetUrls: {},
     audioBankClips: [],
     audioRefs: { current: {} },
@@ -192,7 +192,6 @@ function rootProps(
     effectRuntimeFeedback: createPreviewEffectRuntimeFeedbackTestStub(),
     mode: 'editor',
     isPlaying: false,
-    onAddShapeOverlay: vi.fn(() => 'shape-clip'),
     onAddTextOverlay: vi.fn(() => 'text-clip'),
     onClearActiveInsertKind: vi.fn(),
     onClearPlacementMode: vi.fn(),

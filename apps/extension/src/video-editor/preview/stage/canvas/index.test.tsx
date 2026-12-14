@@ -124,7 +124,6 @@ function fixture(): PreviewStageCanvasProps {
     onSelectClip: vi.fn(),
     onUpdateActionEventDetails: vi.fn(),
     onUpdateMotionRegion: vi.fn(),
-    onAddShapeOverlay: () => null,
     onAddTextOverlay: () => null,
     onUpdateClipTransform: vi.fn(),
     onUpdateAnnotationClipTemplate: vi.fn(),

@@ -6,7 +6,6 @@ import type {
 import {
   addAnnotationOverlayToProject,
   addAssetClipToProject,
-  addShapeOverlayToProject,
   addSubtitleOverlayToProject,
   addTextOverlayToProject,
   addVideoBlockToProject,
@@ -128,26 +127,6 @@ export function createVideoBlockInsertionAction(
       blockKind,
       trackId ?? selectedTrackId,
       startTime ?? currentTime
-    );
-    return applyInsertionResult(set, result);
-  };
-}
-
-export function createShapeInsertionAction(
-  set: VideoEditorStoreSet,
-  get: VideoEditorStoreGet
-): VideoEditorProjectState['addShapeOverlay'] {
-  return (shapeType, trackId = null, startTime) => {
-    const { project, selectedTrackId, currentTime } = get();
-    if (!project) {
-      return null;
-    }
-
-    const result = addShapeOverlayToProject(
-      project,
-      trackId ?? selectedTrackId,
-      startTime ?? currentTime,
-      shapeType
     );
     return applyInsertionResult(set, result);
   };

@@ -1,3 +1,4 @@
+import { createShapeClip } from '../../../../features/video/project/factories/overlay-clip';
 import { undoVideoEditorProjectHistory, redoVideoEditorProjectHistory } from '../../history';
 import { splitProjectClipsAtTime } from '../clip-timeline/split';
 import { animatedTitleSample } from '../../../../features/video/project/text/animated-title';
@@ -85,10 +86,15 @@ it('updates fit mode and clamps fit scale percent for media clips', () => {
 it('updates textual content and style through the split text style owner', () => {
   const store = createContentStore();
   const project = createProjectWithMediaTrack();
-  store.getState().setProject(project);
-  const shapeClipId = store
-    .getState()
-    .addShapeOverlay(VideoProjectShapeType.RECTANGLE, project.tracks[1]!.id, 0);
+  const initialShape = createShapeClip(
+    project.tracks[1]!.id,
+    project.width,
+    project.height,
+    0,
+    VideoProjectShapeType.RECTANGLE
+  );
+  store.getState().setProject({ ...project, clips: [...project.clips, initialShape] });
+  const shapeClipId = initialShape.id;
 
   store.getState().updateTextClipContent('clip-text', 'Updated text');
   store.getState().updateTextClipStyle('clip-text', {
@@ -286,10 +292,15 @@ it('retains the title clock on a preset edit and refuses stale, invalid and lock
 it('edits transferred shape curves without changing the clock, other channels or a newer revision', () => {
   const store = createContentStore();
   const project = createProjectWithMediaTrack();
-  store.getState().setProject(project);
-  const id = store
-    .getState()
-    .addShapeOverlay(VideoProjectShapeType.RECTANGLE, project.tracks[1]!.id, 0)!;
+  const initialShape = createShapeClip(
+    project.tracks[1]!.id,
+    project.width,
+    project.height,
+    0,
+    VideoProjectShapeType.RECTANGLE
+  );
+  store.getState().setProject({ ...project, clips: [...project.clips, initialShape] });
+  const id = initialShape.id;
   const base = store.getState().project!;
   const previous = {
     id: 'area',

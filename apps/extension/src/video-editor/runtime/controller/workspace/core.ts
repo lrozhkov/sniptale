@@ -224,7 +224,6 @@ export function createWorkspacePreviewController(
       onAddActionEvent: projectUpdaters.addActionEvent,
       onAddAnnotationOverlay: args.store.addAnnotationOverlay,
       onAddMotionRegion: projectUpdaters.addMotionRegion,
-      onAddShapeOverlay: args.store.addShapeOverlay,
       onAddSubtitleOverlay: () => args.store.addSubtitleOverlay(),
       onAddTextOverlay: () => args.store.addTextOverlay(),
       onAddTrack: args.store.addTrack,

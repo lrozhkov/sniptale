@@ -1,12 +1,9 @@
 import { undoVideoEditorProjectHistory, redoVideoEditorProjectHistory } from '../history';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createEmptyVideoProject } from '../../../features/video/project/factories/creation';
+import { VideoBlockKind, VideoTrackKind } from '../../../features/video/project/types';
 import {
-  VideoBlockKind,
-  VideoProjectShapeType,
-  VideoTrackKind,
-} from '../../../features/video/project/types';
-import {
+  seedExistingRectangle,
   applyClipPropertyMutations,
   verifyClipPropertyMutationResults,
 } from './actions.test-support';
@@ -263,7 +260,7 @@ function verifyClipPropertyMutations(): void {
   const videoClipId = store.getState().addAssetClip(groupedVideoAsset, primaryTrack!.id, 1);
   const annotationClipId = store.getState().addAnnotationOverlay(null, 1.5);
   const textClipId = store.getState().addTextOverlay(null, 2);
-  const shapeClipId = store.getState().addShapeOverlay(VideoProjectShapeType.RECTANGLE, null, 3);
+  const shapeClipId = seedExistingRectangle(store, 3);
 
   expect(videoClipId).toBeTruthy();
   expect(annotationClipId).toBeTruthy();
@@ -290,7 +287,7 @@ function verifyNumericGuardPaths(): void {
     .getState()
     .addAssetClip(createVideoAsset('clip-guard', true), primaryTrack!.id, 1);
   const textClipId = store.getState().addTextOverlay(null, 2);
-  const shapeClipId = store.getState().addShapeOverlay(VideoProjectShapeType.RECTANGLE, null, 3);
+  const shapeClipId = seedExistingRectangle(store, 3);
 
   store.getState().updateClipTransform(videoClipId!, { x: Number.NaN, width: Number.NaN });
   store.getState().updateClipVolume(videoClipId!, Number.NaN);

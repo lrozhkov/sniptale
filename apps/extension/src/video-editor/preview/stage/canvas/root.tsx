@@ -90,7 +90,6 @@ function createPreviewStageInsertSessionParams(
     camera: params.camera,
     ...(params.cameraAccess ? { cameraAccess: params.cameraAccess } : {}),
     fallbackPointerParams: createPreviewStageInsertFallbackPointerParams(params),
-    onAddShapeOverlay: params.onAddShapeOverlay,
     onAddTextOverlay: params.onAddTextOverlay,
     onClearActiveInsertKind: params.onClearActiveInsertKind,
     onSelectClip: params.onSelectClip,

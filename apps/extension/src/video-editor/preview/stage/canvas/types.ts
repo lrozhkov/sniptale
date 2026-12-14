@@ -42,7 +42,6 @@ export type PreviewStageRootSurfaceProps = Pick<
   | 'guides'
   | 'mode'
   | 'isPlaying'
-  | 'onAddShapeOverlay'
   | 'onAddTextOverlay'
   | 'onClearActiveInsertKind'
   | 'onClearPlacementMode'

@@ -9,10 +9,7 @@ import {
   type CanvasFrame,
   type CanvasToolLifecycleSession,
 } from '@sniptale/runtime-contracts/canvas-interactions';
-import {
-  type VideoProjectClip,
-  VideoProjectShapeType,
-} from '../../../../features/video/project/types/index';
+import { type VideoProjectClip } from '../../../../features/video/project/types/index';
 import { mapClientPointToCompositionPoint } from './geometry';
 import {
   createVideoPreviewClickInsertTransform,
@@ -23,27 +20,11 @@ import type { PreviewStageCanvasProps, VideoPreviewCanvasInsertKind } from '../t
 
 const MIN_INSERT_DRAG_SIZE = CANVAS_TOOL_MIN_DRAW_SIZE;
 const shouldCommitVideoInsertDrag = createCanvasToolDragPredicate<VideoPreviewCanvasInsertKind>({
-  connectorKinds: ['arrow', 'line'],
+  connectorKinds: [],
 });
 
 export type VideoPreviewCanvasInsertSession =
   CanvasToolLifecycleSession<VideoPreviewCanvasInsertKind>;
-
-function insertVideoPreviewClip(
-  kind: VideoPreviewCanvasInsertKind,
-  params: Pick<PreviewStageCanvasProps, 'onAddShapeOverlay' | 'onAddTextOverlay'>
-) {
-  switch (kind) {
-    case 'arrow':
-      return params.onAddShapeOverlay(VideoProjectShapeType.ARROW);
-    case 'line':
-      return params.onAddShapeOverlay(VideoProjectShapeType.LINE);
-    case 'shape':
-      return params.onAddShapeOverlay(VideoProjectShapeType.RECTANGLE);
-    case 'text':
-      return params.onAddTextOverlay();
-  }
-}
 
 export function beginPreviewStageCanvasInsertPointer(
   event: React.PointerEvent<HTMLDivElement>,
@@ -97,7 +78,6 @@ export function updatePreviewStageCanvasInsertPointer(
     normalizeFrame: (frame) =>
       normalizeVideoPreviewInsertFrame({
         frame,
-        kind: params.insertSessionRef.current?.kind ?? null,
         project: params.project,
       }),
     onPreviewFrameChange: params.onPreviewFrameChange,
@@ -109,7 +89,6 @@ export function finishPreviewStageCanvasInsertPointer(
   event: React.PointerEvent<HTMLDivElement>,
   params: Pick<
     PreviewStageCanvasProps,
-    | 'onAddShapeOverlay'
     | 'onAddTextOverlay'
     | 'onClearActiveInsertKind'
     | 'onSelectClip'
@@ -123,22 +102,19 @@ export function finishPreviewStageCanvasInsertPointer(
   return finishCanvasToolLifecycle({
     event,
     minDragSize: MIN_INSERT_DRAG_SIZE,
-    onCommitClick: (kind, point) => {
+    onCommitClick: (_kind, point) => {
       insertVideoPreviewClipAtFrame({
-        frame: createVideoPreviewClickInsertTransform({ kind, point, project: params.project }),
-        kind,
+        frame: createVideoPreviewClickInsertTransform({ point, project: params.project }),
         params,
       });
     },
-    onCommitDrag: (kind, origin, current) => {
+    onCommitDrag: (_kind, origin, current) => {
       insertVideoPreviewClipAtFrame({
         frame: createVideoPreviewDragInsertTransform({
           current,
-          kind,
           origin,
           project: params.project,
         }),
-        kind,
         params,
       });
     },
@@ -169,17 +145,12 @@ export function clearPreviewStageCanvasInsertPointer(params: {
 
 function insertVideoPreviewClipAtFrame(args: {
   frame: Partial<VideoProjectClip['transform']>;
-  kind: VideoPreviewCanvasInsertKind;
   params: Pick<
     PreviewStageCanvasProps,
-    | 'onAddShapeOverlay'
-    | 'onAddTextOverlay'
-    | 'onClearActiveInsertKind'
-    | 'onSelectClip'
-    | 'onUpdateClipTransform'
+    'onAddTextOverlay' | 'onClearActiveInsertKind' | 'onSelectClip' | 'onUpdateClipTransform'
   >;
 }) {
-  const clipId = insertVideoPreviewClip(args.kind, args.params);
+  const clipId = args.params.onAddTextOverlay();
   if (!clipId) {
     args.params.onClearActiveInsertKind();
     return;

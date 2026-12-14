@@ -80,7 +80,7 @@ export function createVideoEditorCommandPaletteController(args: {
       | 'deleteSourceVoiceover'
       | 'duplicateSourceVoiceover'
     > &
-    Pick<AnnotationEditingPort, 'addShapeOverlay' | 'addTextOverlay'> &
+    Pick<AnnotationEditingPort, 'addTextOverlay'> &
     Pick<ExportPort, 'openExportDialog'>;
   workspace: Pick<VideoEditorWorkspaceState, 'leftSidebarCollapsed' | 'toggleSidebarCollapsed'>;
 }): VideoEditorCommandPaletteController {
@@ -89,7 +89,6 @@ export function createVideoEditorCommandPaletteController(args: {
   return {
     isPlaying: args.store.isPlaying,
     leftSidebarCollapsed: args.workspace.leftSidebarCollapsed,
-    onAddShapeOverlay: args.store.addShapeOverlay,
     onAddTextOverlay: () => args.store.addTextOverlay(),
     onDeleteSelectedClip: selectedClipActions.deleteSelectedClip,
     onDuplicateSelectedClip: selectedClipActions.duplicateSelectedClip,

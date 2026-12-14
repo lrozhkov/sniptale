@@ -77,7 +77,6 @@ export function createTimelineTestProps(): ComponentProps<typeof ProjectTimeline
     insertion: {
       onAddActionEvent: idle,
       onAddMotionRegion: idle,
-      onAddShapeOverlay: idle,
       onAddTextOverlay: idle,
       onAddTrack: idle,
       onEnableCursorTrack: idle,

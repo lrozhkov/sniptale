@@ -8,7 +8,6 @@ import type {
   VideoProject,
   VideoProjectActionPreset,
   VideoProjectMotionRegion,
-  VideoProjectShapeType,
   VideoTrackKind,
 } from '../../../../features/video/project/types';
 import type { VideoEditorObjectTrackActions } from '../../../contracts/commands/object-tracks';
@@ -82,7 +81,6 @@ export interface PreviewStageProps {
   onAddTrack: (kind?: VideoTrackKind) => void;
   onAddSubtitleOverlay?: (() => void) | undefined;
   onAddTextOverlay: () => string | null;
-  onAddShapeOverlay: (shapeType: VideoProjectShapeType) => string | null;
   onEnableCursorTrack: () => void;
   onImport: PreviewStageImportHandlers;
   registerPreviewRuntime: (runtime: PlaybackPreviewRuntime | null) => void;

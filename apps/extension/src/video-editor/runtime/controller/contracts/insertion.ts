@@ -11,7 +11,6 @@ export interface VideoEditorInsertionActions {
     targetClipId?: string,
     selection?: import('../../../interaction/playback/range').VideoEditorPlaybackRange | null
   ) => void;
-  onAddShapeOverlay: VideoEditorProjectActions['addShapeOverlay'];
   onAddSubtitleOverlay?: () => void;
   onAddTextOverlay: () => string | null;
   onAddTrack: VideoEditorProjectActions['addTrack'];

@@ -1,12 +1,10 @@
+import { seedExistingRectangle } from './actions.test-support';
 import { describe, expect, it, vi } from 'vitest';
 import {
   createEmptyVideoProject,
   createVideoProjectAsset,
 } from '../../../features/video/project/factories/creation';
-import {
-  VideoProjectAssetType,
-  VideoProjectShapeType,
-} from '../../../features/video/project/types';
+import { VideoProjectAssetType } from '../../../features/video/project/types';
 import { createVideoEditorProjectTestStore } from './test-store.test-support';
 
 function createVideoEditorTestStore() {
@@ -45,7 +43,7 @@ describe('video editor store project action guards', () => {
     const videoClipId = store
       .getState()
       .addAssetClip(createVideoAsset('clip-guard-shared', true), primaryTrack!.id, 1);
-    const textClipId = store.getState().addShapeOverlay(VideoProjectShapeType.RECTANGLE, null, 2);
+    const textClipId = seedExistingRectangle(store, 2);
 
     store.getState().updateShapeClipStyle(textClipId!, {
       borderRadius: Number.NaN,

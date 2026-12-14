@@ -23,7 +23,6 @@ describe('VideoEditorCommandPalette', () => {
         controller={{
           isPlaying: false,
           leftSidebarCollapsed: false,
-          onAddShapeOverlay: vi.fn(),
           onAddTextOverlay: vi.fn(),
           onDeleteSelectedClip: vi.fn(),
           onDuplicateSelectedClip: vi.fn(),

@@ -1,6 +1,5 @@
 import type { VideoEditorRuntimeController } from '../../session';
 import type { VideoEditorExportActions } from '../../../contracts/commands/export';
-import type { VideoEditorProjectActions } from '../../../contracts/commands/project';
 import type { VideoEditorExportRuntimeState } from '../../../contracts/export-state';
 import type { VideoEditorActionHandlers } from '../../commands';
 import type { VideoEditorWorkspaceState } from '../workspace-state';
@@ -40,7 +39,6 @@ export interface VideoEditorOverlaysController {
 export interface VideoEditorCommandPaletteController {
   isPlaying: boolean;
   leftSidebarCollapsed: boolean;
-  onAddShapeOverlay: VideoEditorProjectActions['addShapeOverlay'];
   onAddTextOverlay: () => void;
   onDeleteSelectedClip: () => void;
   onDuplicateSelectedClip: () => void;

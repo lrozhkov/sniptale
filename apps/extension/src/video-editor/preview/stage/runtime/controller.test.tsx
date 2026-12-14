@@ -103,7 +103,6 @@ function props(): PreviewStageProps {
     onUpdateMotionRegion: noop,
     onAddTrack: noop,
     onAddTextOverlay: () => null,
-    onAddShapeOverlay: () => null,
     onEnableCursorTrack: noop,
     onImport: { audio: noop, image: noop, video: noop },
     registerPreviewRuntime: noop,

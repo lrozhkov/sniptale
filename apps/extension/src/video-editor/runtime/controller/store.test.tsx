@@ -29,7 +29,6 @@ const expectedKeys = {
     'addCommentDocument',
     'editCommentDocument',
     'addAnnotationOverlay',
-    'addShapeOverlay',
     'addSubtitleOverlay',
     'addTextOverlay',
     'convertTextClipToAnnotation',

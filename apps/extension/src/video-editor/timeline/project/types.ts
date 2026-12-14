@@ -8,7 +8,6 @@ import type {
   VideoProject,
   VideoProjectActionPreset,
   VideoProjectClip,
-  VideoProjectShapeType,
 } from '../../../features/video/project/types';
 import type { VideoProjectUtilityLaneKind } from '../../../features/video/project/utility-lanes';
 import type { VideoEditorPlaybackRange } from '../../interaction/playback/range';
@@ -31,7 +30,6 @@ export interface ProjectTimelineInsertionActions {
   onAddActionEvent: (preset: VideoProjectActionPreset) => void;
   onAddMotionRegion: (startTime?: number, effect?: '3d') => void;
   onAddVideoBlock?: (blockKind: VideoBlockKind) => void;
-  onAddShapeOverlay: (shapeType: VideoProjectShapeType) => void;
   onAddSubtitleOverlay?: () => void;
   onAddTextOverlay: () => void;
   onAddTrack: VideoEditorProjectActions['addTrack'];

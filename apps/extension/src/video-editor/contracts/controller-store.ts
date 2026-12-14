@@ -127,7 +127,6 @@ export type EffectEditingPort = VideoEditorEffectInstanceActions;
 type AnnotationPresentationAction =
   | 'addTextOverlay'
   | 'addSubtitleOverlay'
-  | 'addShapeOverlay'
   | 'updateTextClipContent'
   | 'updateTextClipStyle'
   | 'updateSubtitleTrackStyle'

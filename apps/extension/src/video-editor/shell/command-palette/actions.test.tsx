@@ -8,7 +8,6 @@ function createPaletteController(): VideoEditorCommandPaletteController {
   return {
     isPlaying: false,
     leftSidebarCollapsed: false,
-    onAddShapeOverlay: vi.fn(),
     onAddTextOverlay: vi.fn(),
     onDeleteSelectedClip: vi.fn(),
     onDuplicateSelectedClip: vi.fn(),
@@ -60,7 +59,6 @@ it('routes project and playback actions without retired annotation tools', () =>
   expect(actions.some((action) => action.id === 'video-editor-add-rectangle')).toBe(false);
   expect(actions.some((action) => action.id === 'video-editor-add-ellipse')).toBe(false);
   expect(controller.onAddTextOverlay).not.toHaveBeenCalled();
-  expect(controller.onAddShapeOverlay).not.toHaveBeenCalled();
 });
 
 it('routes timeline actions through narrow controller callbacks', () => {

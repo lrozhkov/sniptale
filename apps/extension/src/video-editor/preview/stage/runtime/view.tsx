@@ -81,7 +81,6 @@ function buildPreviewStageSurfaceActionProps(
   return {
     onAddActionEvent: props.onAddActionEvent,
     onAddMotionRegion: props.onAddMotionRegion,
-    onAddShapeOverlay: props.onAddShapeOverlay,
     onAddSubtitleOverlay: props.onAddSubtitleOverlay,
     onAddTextOverlay: props.onAddTextOverlay,
     onAddTrack: props.onAddTrack,

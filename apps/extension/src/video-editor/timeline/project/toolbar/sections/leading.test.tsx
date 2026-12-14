@@ -98,7 +98,6 @@ function renderLeadingControls(options?: {
           insertion={{
             onAddActionEvent: handlers.onAddActionEvent,
             onAddMotionRegion: handlers.onAddMotionRegion,
-            onAddShapeOverlay: vi.fn(),
             onAddTextOverlay: vi.fn(),
             onAddTrack: handlers.onAddTrack,
             onEnableCursorTrack: vi.fn(),

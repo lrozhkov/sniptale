@@ -5,7 +5,6 @@ import {
 } from '../../../features/video/project/factories/clip';
 import {
   createAnnotationClip,
-  createShapeClip,
   createSubtitleClip,
   createTextClip,
 } from '../../../features/video/project/factories/overlay-clip';
@@ -21,7 +20,6 @@ import type {
 } from '../../../features/video/project/types/index';
 import type { VideoAnnotationTemplateInput } from '../../../features/video/project/annotation/template';
 import { VideoProjectAssetType, VideoTrackKind } from '../../../features/video/project/types/index';
-import type { VideoEditorProjectState } from './contracts';
 import {
   assignClipTimelineLane,
   buildInsertedClipResult,
@@ -179,14 +177,4 @@ export function addVideoBlockToProject(
     selectedClipId: clips[0]?.id ?? null,
     selectedTrackId: blockTrack.trackId,
   });
-}
-
-export function addShapeOverlayToProject(
-  project: VideoProject,
-  preferredTrackId: string | null,
-  insertionTime: number,
-  shapeType: Parameters<VideoEditorProjectState['addShapeOverlay']>[0]
-): AddAssetClipResult {
-  const clip = createShapeClip('', project.width, project.height, insertionTime, shapeType);
-  return buildVisualOverlayResult(project, [clip], preferredTrackId);
 }

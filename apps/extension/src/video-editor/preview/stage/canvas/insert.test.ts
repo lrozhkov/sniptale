@@ -2,7 +2,6 @@
 
 import { expect, it, vi } from 'vitest';
 import { createEmptyVideoProject } from '../../../../features/video/project/factories/creation';
-import { VideoProjectShapeType } from '../../../../features/video/project/types';
 import {
   beginPreviewStageCanvasInsertPointer,
   cancelPreviewStageCanvasInsertPointer,
@@ -13,7 +12,7 @@ import {
 } from './insert';
 import { createStageRectSpy } from '../runtime/interactions.test-support';
 
-function createParams(kind: 'arrow' | 'line' | 'shape' | 'text') {
+function createParams(kind: 'text') {
   const project = createEmptyVideoProject('Insert');
   project.width = 200;
   project.height = 100;
@@ -32,7 +31,6 @@ function createParams(kind: 'arrow' | 'line' | 'shape' | 'text') {
       viewportX: 0,
       viewportY: 0,
     },
-    onAddShapeOverlay: vi.fn(() => 'shape-clip'),
     onAddTextOverlay: vi.fn(() => 'text-clip'),
     onClearActiveInsertKind: vi.fn(),
     onSelectClip: vi.fn(),
@@ -78,7 +76,6 @@ it('inserts text overlays at the clicked preview canvas point', () => {
   ).toBe(true);
 
   expect(params.onAddTextOverlay).toHaveBeenCalledTimes(1);
-  expect(params.onAddShapeOverlay).not.toHaveBeenCalled();
   expect(params.onUpdateClipTransform).toHaveBeenCalledWith('text-clip', {
     height: 20,
     width: 96,
@@ -89,8 +86,8 @@ it('inserts text overlays at the clicked preview canvas point', () => {
   expect(params.onClearActiveInsertKind).toHaveBeenCalledTimes(1);
 });
 
-it('inserts rectangle overlays from dragged preview canvas geometry', () => {
-  const params = createParams('shape');
+it('inserts text overlays from dragged preview canvas geometry', () => {
+  const params = createParams('text');
   const insertSessionRef = createInsertSessionRef();
   const onPreviewFrameChange = vi.fn();
   const startEvent = pointerEvent(20, 10);
@@ -118,9 +115,8 @@ it('inserts rectangle overlays from dragged preview canvas geometry', () => {
     })
   ).toBe(true);
 
-  expect(params.onAddShapeOverlay).toHaveBeenCalledWith(VideoProjectShapeType.RECTANGLE);
-  expect(params.onAddTextOverlay).not.toHaveBeenCalled();
-  expect(params.onUpdateClipTransform).toHaveBeenCalledWith('shape-clip', {
+  expect(params.onAddTextOverlay).toHaveBeenCalledOnce();
+  expect(params.onUpdateClipTransform).toHaveBeenCalledWith('text-clip', {
     height: 50,
     width: 100,
     x: 10,
@@ -131,7 +127,7 @@ it('inserts rectangle overlays from dragged preview canvas geometry', () => {
 });
 
 it('treats single-axis video canvas movement as click placement for box tools', () => {
-  const params = createParams('shape');
+  const params = createParams('text');
   const insertSessionRef = createInsertSessionRef();
   const onPreviewFrameChange = vi.fn();
   const startEvent = pointerEvent(20, 10);
@@ -153,47 +149,12 @@ it('treats single-axis video canvas movement as click placement for box tools', 
     onPreviewFrameChange,
   });
 
-  expect(params.onAddShapeOverlay).toHaveBeenCalledWith(VideoProjectShapeType.RECTANGLE);
-  expect(params.onUpdateClipTransform).toHaveBeenCalledWith('shape-clip', {
-    height: 22,
-    width: 56,
+  expect(params.onUpdateClipTransform).toHaveBeenCalledWith('text-clip', {
+    height: 20,
+    width: 96,
     x: 0,
     y: 0,
   });
-});
-
-it('inserts connector overlays from single-axis canvas drags', () => {
-  const params = createParams('arrow');
-  const insertSessionRef = createInsertSessionRef();
-  const onPreviewFrameChange = vi.fn();
-  const startEvent = pointerEvent(20, 10);
-  const moveEvent = pointerEvent(220, 10);
-
-  beginPreviewStageCanvasInsertPointer(startEvent, {
-    ...params,
-    insertSessionRef,
-    onPreviewFrameChange,
-  });
-  updatePreviewStageCanvasInsertPointer(moveEvent, {
-    ...params,
-    insertSessionRef,
-    onPreviewFrameChange,
-  });
-  finishPreviewStageCanvasInsertPointer(moveEvent, {
-    ...params,
-    insertSessionRef,
-    onPreviewFrameChange,
-  });
-
-  expect(params.onAddShapeOverlay).toHaveBeenCalledWith(VideoProjectShapeType.ARROW);
-  expect(params.onUpdateClipTransform).toHaveBeenCalledWith('shape-clip', {
-    height: 3,
-    rotation: 0,
-    width: 100,
-    x: 10,
-    y: 4,
-  });
-  expect(onPreviewFrameChange).toHaveBeenCalledWith({ height: 2, width: 100, x: 10, y: 4 });
 });
 
 it('cancels active video insert sessions through shared lifecycle cleanup', () => {

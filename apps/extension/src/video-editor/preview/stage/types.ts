@@ -14,7 +14,6 @@ import type {
   VideoProjectAudioClip,
   VideoProjectClip,
   VideoProjectMotionRegion,
-  VideoProjectShapeType,
   VideoProjectVideoClip,
   VideoTrackKind,
 } from '../../../features/video/project/types/index';
@@ -40,7 +39,7 @@ export interface NativePreviewSourceRuntime extends NativePreviewSourceReader {
 }
 
 export type PreviewStageInteractionMode = 'rotate' | 'move' | 'nw' | 'ne' | 'sw' | 'se';
-export type VideoPreviewCanvasInsertKind = 'arrow' | 'line' | 'shape' | 'text';
+export type VideoPreviewCanvasInsertKind = 'text';
 export type PreviewStageAudioBankClip = VideoProjectAudioClip | VideoProjectVideoClip;
 export interface PreviewStageGuide {
   axis: 'x' | 'y';
@@ -133,7 +132,6 @@ export interface PreviewStageCanvasProps extends PreviewStagePlaybackCallbacks {
   onUpsertObjectTrackCorrectionAnchor?:
     | VideoEditorObjectTrackActions['upsertObjectTrackCorrectionAnchor']
     | undefined;
-  onAddShapeOverlay: (shapeType: VideoProjectShapeType) => string | null;
   onAddTextOverlay: () => string | null;
   onPreviewEffectControls?:
     | ((instanceId: string, controls: Record<string, number> | null) => void)
@@ -186,7 +184,6 @@ export interface PreviewStageSurfaceProps extends PreviewStageCanvasProps {
   onAddActionEvent: (preset: VideoProjectActionPreset) => void;
   onAddMotionRegion: () => void;
   onAddTrack: (kind?: VideoTrackKind) => void;
-  onAddShapeOverlay: (shapeType: VideoProjectShapeType) => string | null;
   onAddSubtitleOverlay?: (() => void) | undefined;
   onAddTextOverlay: () => string | null;
   onEnableCursorTrack: () => void;

@@ -1,6 +1,13 @@
+import type { createVideoEditorProjectTestStore } from './test-store.test-support';
+import { resolveVideoOverlayTrack } from '../../../features/video/project/factories/creation';
+import { createShapeClip } from '../../../features/video/project/factories/overlay-clip';
 import { expect } from 'vitest';
 import type { VideoEditorProjectState } from './contracts';
-import { VideoClipTransitionKind, VideoMediaFitMode } from '../../../features/video/project/types';
+import {
+  VideoClipTransitionKind,
+  VideoMediaFitMode,
+  VideoProjectShapeType,
+} from '../../../features/video/project/types';
 
 export function applyClipPropertyMutations(
   store: { getState: () => VideoEditorProjectState },
@@ -111,4 +118,25 @@ function expectShapeMutation(
     throw new Error('Expected shape clip mutation result');
   }
   expect(shapeClip.style.fillColor).toBe('#ffffff');
+}
+
+export function seedExistingRectangle(
+  store: ReturnType<typeof createVideoEditorProjectTestStore>,
+  start: number
+) {
+  const current = store.getState().project!;
+  const shape = createShapeClip(
+    '',
+    current.width,
+    current.height,
+    start,
+    VideoProjectShapeType.RECTANGLE
+  );
+  const track = resolveVideoOverlayTrack(current, start, shape.duration);
+  store.getState().setProject({
+    ...current,
+    tracks: current.tracks.includes(track) ? current.tracks : [...current.tracks, track],
+    clips: [...current.clips, { ...shape, trackId: track.id }],
+  });
+  return shape.id;
 }

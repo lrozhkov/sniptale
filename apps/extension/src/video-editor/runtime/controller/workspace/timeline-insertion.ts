@@ -9,7 +9,10 @@ import type {
 import { translate } from '../../../../platform/i18n';
 
 export function createWorkspaceTimelineInsertionActions(
-  store: AnnotationEditingPort &
+  store: Pick<
+    AnnotationEditingPort,
+    'addTextOverlay' | 'addSubtitleOverlay' | 'addAnnotationOverlay'
+  > &
     Pick<TimelineEditingPort, 'addTrack' | 'addVideoBlock'> &
     Pick<ProjectLifecyclePort, 'setError'>,
   actions: Pick<
@@ -27,7 +30,6 @@ export function createWorkspaceTimelineInsertionActions(
     onAddAnnotationOverlay: store.addAnnotationOverlay,
     onAddMotionRegion: projectUpdaters.addMotionRegion,
     onAddVideoBlock: (blockKind: VideoBlockKind) => store.addVideoBlock(blockKind),
-    onAddShapeOverlay: store.addShapeOverlay,
     onAddSubtitleOverlay: () => store.addSubtitleOverlay(),
     onAddTextOverlay: () => store.addTextOverlay(),
     onAddTrack: store.addTrack,

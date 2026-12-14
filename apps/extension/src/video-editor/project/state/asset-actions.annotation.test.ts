@@ -9,13 +9,11 @@ import {
   VideoBlockKind,
   VideoProjectAssetType,
   VideoProjectClipType,
-  VideoProjectShapeType,
   VideoTrackKind,
 } from '../../../features/video/project/types';
 import {
   addAssetClipToProject,
   addAnnotationOverlayToProject,
-  addShapeOverlayToProject,
   addSubtitleOverlayToProject,
   addTextOverlayToProject,
   addVideoBlockToProject,
@@ -107,9 +105,6 @@ function registerOverlayInsertionBranchTests() {
     expect(addSubtitleOverlayToProject(project, null, 1).project.clips[0]).toEqual(
       expect.objectContaining({ type: VideoProjectClipType.SUBTITLE })
     );
-    expect(
-      addShapeOverlayToProject(project, null, 1, VideoProjectShapeType.RECTANGLE).project.clips[0]
-    ).toEqual(expect.objectContaining({ type: VideoProjectClipType.SHAPE }));
     expect(
       addVideoBlockToProject(project, VideoBlockKind.STEP_EXPLAINER, null, 1).project.clips.length
     ).toBeGreaterThan(0);

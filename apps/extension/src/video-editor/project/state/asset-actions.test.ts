@@ -8,13 +8,11 @@ import {
   VideoOverlayTemplateKind,
   VideoProjectAssetType,
   VideoProjectClipType,
-  VideoProjectShapeType,
   VideoTrackKind,
 } from '../../../features/video/project/types';
 import {
   addAssetClipToProject,
   addAnnotationOverlayToProject,
-  addShapeOverlayToProject,
   addSubtitleOverlayToProject,
   addTextOverlayToProject,
   addVideoBlockToProject,
@@ -50,10 +48,7 @@ describe('video editor project asset actions', () => {
     'moves inserted clips to the end of occupied tracks instead of forcing overlap at the playhead',
     verifyOccupiedTrackInsertionFallback
   );
-  it(
-    'creates text, subtitle, and shape overlays on their canonical tracks',
-    verifyOverlayInsertion
-  );
+  it('creates text and subtitle overlays on their canonical tracks', verifyOverlayInsertion);
   it('expands video blocks into normal project clips on canonical tracks', verifyBlockInsertion);
   it('creates annotation overlays on their canonical track', verifyAnnotationInsertion);
   it(
@@ -123,19 +118,11 @@ function verifyOverlayInsertion(): void {
 
   const textResult = addTextOverlayToProject(project, null, 2);
   const subtitleResult = addSubtitleOverlayToProject(project, null, 2.5);
-  const shapeResult = addShapeOverlayToProject(project, null, 3, VideoProjectShapeType.ELLIPSE);
 
   expect(textResult.project.clips[0]).toEqual(
     expect.objectContaining({
       trackId: textResult.selectedTrackId,
       type: VideoProjectClipType.TEXT,
-    })
-  );
-  expect(shapeResult.project.clips[0]).toEqual(
-    expect.objectContaining({
-      shapeType: VideoProjectShapeType.ELLIPSE,
-      trackId: shapeResult.selectedTrackId,
-      type: VideoProjectClipType.SHAPE,
     })
   );
   expect(subtitleResult.project.clips[0]).toEqual(
@@ -233,19 +220,14 @@ function verifyOccupiedTrackInsertionFallback(): void {
   const insertedGroupedStartTimes = new Set(secondGroupedClips.map((clip) => clip.startTime));
 
   const textResult = addTextOverlayToProject(project, null, 2);
-  const shapeResult = addShapeOverlayToProject(
-    textResult.project,
-    textResult.selectedTrackId,
-    2,
-    VideoProjectShapeType.RECTANGLE
+  const secondText = addTextOverlayToProject(textResult.project, textResult.selectedTrackId, 2);
+  const insertedText = secondText.project.clips.find(
+    (clip) => clip.id === secondText.selectedClipId
   );
-  const insertedShapeClip = shapeResult.project.clips.find(
-    (clip) => clip.type === VideoProjectClipType.SHAPE
-  );
-  expect(insertedShapeClip?.trackId).not.toBe(textResult.selectedTrackId);
+  expect(insertedText?.trackId).not.toBe(textResult.selectedTrackId);
 
   expect(insertedGroupedStartTimes).toEqual(new Set([7]));
-  expect(insertedShapeClip?.startTime).toBe(2);
+  expect(insertedText?.startTime).toBe(2);
 }
 
 function verifyAssetDedup(): void {

@@ -17,7 +17,6 @@ import type {
   VideoProject,
   VideoProjectAsset,
   VideoProjectClip,
-  VideoProjectShapeType,
   VideoProjectUtilityLanes,
   VideoTrackKind,
   VideoProjectTrackRole,
@@ -130,11 +129,6 @@ export interface VideoEditorProjectActions
     startTime?: number
   ) => string | null;
   addSubtitleOverlay: (trackId?: string | null, startTime?: number) => string | null;
-  addShapeOverlay: (
-    shapeType: VideoProjectShapeType,
-    trackId?: string | null,
-    startTime?: number
-  ) => string | null;
   moveClip: VideoEditorMoveClipAction;
   swapClip: (clipId: string, direction: 'left' | 'right') => void;
   trimClipStart: VideoEditorTrimClipAction;

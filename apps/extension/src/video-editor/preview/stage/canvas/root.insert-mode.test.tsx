@@ -4,10 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createEmptyVideoProject } from '../../../../features/video/project/factories/creation';
-import {
-  VideoProjectShapeType,
-  type VideoProjectClip,
-} from '../../../../features/video/project/types';
+import { type VideoProjectClip } from '../../../../features/video/project/types';
 import type { PreviewStageRootSurfaceProps } from './types';
 import { PreviewStageRootSurface } from './root';
 import { createPreviewStageCameraReceiptOwner } from '../runtime/presentation';
@@ -45,7 +42,7 @@ function createProps(
 
   return {
     activeClips: [],
-    activeInsertKind: 'shape',
+    activeInsertKind: 'text',
     assetUrls: {},
     audioBankClips: [],
     audioRefs: { current: {} },
@@ -56,7 +53,6 @@ function createProps(
     effectRuntimeFeedback: createPreviewEffectRuntimeFeedbackTestStub(),
     mode: 'editor',
     isPlaying: false,
-    onAddShapeOverlay: vi.fn(() => 'shape-clip'),
     onAddTextOverlay: vi.fn(() => 'text-clip'),
     onClearActiveInsertKind: vi.fn(),
     onClearPlacementMode: vi.fn(),
@@ -142,7 +138,7 @@ it('prioritizes active insert tools over existing preview overlays', () => {
   });
 
   expect(beginInteraction).not.toHaveBeenCalled();
-  expect(props.onAddShapeOverlay).toHaveBeenCalledWith(VideoProjectShapeType.RECTANGLE);
+  expect(props.onAddTextOverlay).toHaveBeenCalledOnce();
 });
 
 it('shows insertion intent on the canvas only while an annotation tool is armed', () => {
@@ -174,7 +170,7 @@ it('drops pending video insert sessions when active insert is cleared externally
   act(() => {
     stage.dispatchEvent(pointerEvent('pointerup', 220, 110));
   });
-  expect(props.onAddShapeOverlay).not.toHaveBeenCalled();
+  expect(props.onAddTextOverlay).not.toHaveBeenCalled();
   expect(props.onUpdateClipTransform).not.toHaveBeenCalled();
 });
 
@@ -210,7 +206,7 @@ it('cancels pending video insert sessions when Escape is pressed', () => {
   act(() => {
     stage.dispatchEvent(pointerEvent('pointerup', 220, 110));
   });
-  expect(props.onAddShapeOverlay).not.toHaveBeenCalled();
+  expect(props.onAddTextOverlay).not.toHaveBeenCalled();
   expect(props.onUpdateClipTransform).not.toHaveBeenCalled();
 });
 
@@ -230,7 +226,7 @@ it('keeps the media canvas mounted but blocks editing until the paused camera is
     stage.dispatchEvent(pointerEvent('pointermove', 220, 110));
     stage.dispatchEvent(pointerEvent('pointerup', 220, 110));
   });
-  expect(props.onAddShapeOverlay).not.toHaveBeenCalled();
+  expect(props.onAddTextOverlay).not.toHaveBeenCalled();
   expect(props.beginInteraction).not.toHaveBeenCalled();
   expect(props.onClearActiveInsertKind).not.toHaveBeenCalled();
   renderRoot({ ...props, cameraInteractionEnabled: true });
@@ -239,7 +235,7 @@ it('keeps the media canvas mounted but blocks editing until the paused camera is
     stage.dispatchEvent(pointerEvent('pointermove', 220, 110));
     stage.dispatchEvent(pointerEvent('pointerup', 220, 110));
   });
-  expect(props.onAddShapeOverlay).toHaveBeenCalledOnce();
+  expect(props.onAddTextOverlay).toHaveBeenCalledOnce();
 });
 
 it('preserves an active insertion when its own editor snapshot changes', () => {
@@ -251,7 +247,7 @@ it('preserves an active insertion when its own editor snapshot changes', () => {
     stage.dispatchEvent(pointerEvent('pointermove', 220, 110));
     stage.dispatchEvent(pointerEvent('pointerup', 220, 110));
   });
-  expect(props.onAddShapeOverlay).toHaveBeenCalledOnce();
+  expect(props.onAddTextOverlay).toHaveBeenCalledOnce();
   expect(props.onUpdateClipTransform).toHaveBeenCalledOnce();
 });
 

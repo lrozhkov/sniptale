@@ -180,8 +180,7 @@ export function useVideoEditorCommandPaletteController() {
       duplicateSourceVoiceover,
     })
   );
-  const annotation = useVideoEditorAnnotationEditingPort(({ addShapeOverlay, addTextOverlay }) => ({
-    addShapeOverlay,
+  const annotation = useVideoEditorAnnotationEditingPort(({ addTextOverlay }) => ({
     addTextOverlay,
   }));
   const openExportDialog = useVideoEditorExportPort((port) => port.openExportDialog);

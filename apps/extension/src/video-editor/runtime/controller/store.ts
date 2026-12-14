@@ -173,7 +173,6 @@ function selectAnnotationEditingPort(state: VideoEditorState): AnnotationEditing
     addCommentDocument: state.addCommentDocument,
     editCommentDocument: state.editCommentDocument,
     addAnnotationOverlay: state.addAnnotationOverlay,
-    addShapeOverlay: state.addShapeOverlay,
     addSubtitleOverlay: state.addSubtitleOverlay,
     addTextOverlay: state.addTextOverlay,
     convertTextClipToAnnotation: state.convertTextClipToAnnotation,

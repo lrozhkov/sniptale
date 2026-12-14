@@ -27,7 +27,6 @@ it('routes palette editing, playback and panel actions without a diagnostics cap
     deleteClip: vi.fn(),
     duplicateClip: vi.fn(),
     splitClipAt: vi.fn(),
-    addShapeOverlay: vi.fn(),
     addTextOverlay: vi.fn(),
     openExportDialog: vi.fn(),
   };

@@ -245,7 +245,6 @@ function createTimelineInsertionActions() {
   return {
     onAddActionEvent: vi.fn(),
     onAddMotionRegion: vi.fn(),
-    onAddShapeOverlay: vi.fn(),
     onAddTextOverlay: vi.fn(),
     onAddTrack: vi.fn(),
     onEnableCursorTrack: vi.fn(),
