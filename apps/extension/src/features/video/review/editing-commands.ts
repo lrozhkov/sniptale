@@ -34,10 +34,10 @@ import {
 } from './annotation-effects/types';
 import { parseReviewAnnotationEffects } from './annotation-effects/validation';
 import type { EditingOperation } from '@sniptale/runtime-contracts/video/editing';
-import { quickEditFocusConflicts } from './advanced/focus-layout';
+import { quickEditFocusConflicts, resolveQuickEditFocusLink } from './advanced/focus-layout';
 import type { QuickEditZoomRegion, QuickEditAdvancedContent } from './advanced/types';
 import { createQuickEditZoomRegion } from './advanced/zoom';
-import { projectReviewFocus } from './focus-edits';
+import { projectReviewFocus, projectReviewFocusGroups } from './focus-edits';
 import {
   addReviewTextFragment,
   createReviewTextDocument,
@@ -525,6 +525,36 @@ function patchIssues(
   return hints;
 }
 
+function connectCamera(
+  content: QuickEditAdvancedContent,
+  target: string,
+  from: string,
+  easing: 'linear' | 'ease-in-out',
+  segments: ReturnType<typeof buildReviewTimeMap>
+) {
+  const zoom = content.zoom;
+  const source = zoom.regions.find(
+    (region) => address(['zoom', 'regions', '@' + region.id]) === from
+  );
+  if (!source) throw new Error('missing-focus');
+  if (source.linkTo) throw new Error('focus-already-linked');
+  const regions = zoom.regions.map((r) =>
+    r === source ? { ...r, linkTo: target, linkEasing: easing } : r
+  );
+  const groups = projectReviewFocusGroups(regions, segments);
+  const last = groups.find((g) => g.region.id === source.id)?.slices.at(-1);
+  if (
+    !last ||
+    !resolveQuickEditFocusLink(regions, source.id, { sourceTime: true }) ||
+    resolveQuickEditFocusLink(
+      groups.flatMap((g) => g.slices),
+      last.id
+    )?.target.id !== target
+  )
+    throw new Error('invalid-focus-gap');
+  return { ...content, zoom: { ...zoom, regions } };
+}
+
 export function planReviewBatch(
   document: ReviewDocument,
   duration: number,
@@ -547,7 +577,18 @@ export function planReviewBatch(
         input = { ...input, id: target };
       }
       const step = planStep({ ...document, advancedContent: after }, duration, input);
-      after = step.after;
+      if (input.type === 'focus.create' && input.connect && 'id' in step.result && step.result.id) {
+        const { from, easing } = input.connect;
+        const previous = from.startsWith('$') ? refs.get(from.slice(1)) : from;
+        if (!previous) throw new Error('missing-ref');
+        after = connectCamera(
+          step.after,
+          step.result.id,
+          previous,
+          easing ?? 'ease-in-out',
+          buildReviewTimeMap(duration, document.edits)
+        );
+      } else after = step.after;
       if (!('id' in step.result) || !step.result.id) return step.result;
       const objectId = batchObjectAddress(input.type, step.result.id);
       if (ref) refs.set(ref, objectId);
@@ -565,6 +606,19 @@ export function planReviewBatch(
             error instanceof TrackChangeError ? error.change : undefined
           )
         );
+      else if (
+        input.type === 'focus.create' &&
+        input.connect &&
+        ['missing-ref', 'missing-focus', 'focus-already-linked', 'invalid-focus-gap'].includes(code)
+      )
+        issues.push({
+          section: 'operations',
+          index,
+          code,
+          path: ['connect', 'from'],
+          expected:
+            'Use the preceding unlinked zoom address or $ref. Leave a positive gap without another zoom.',
+        });
       else if (code === 'invalid-range' && 'start' in input && 'end' in input) {
         const limit =
           input.timeDomain === 'source'

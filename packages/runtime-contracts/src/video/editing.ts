@@ -331,7 +331,20 @@ const operation = z.discriminatedUnion('type', [
   }),
   z.strictObject({ type: z.literal('text.delete'), id }),
   z.strictObject({ type: z.literal('captions.style'), enabled: z.boolean(), style: captionStyle }),
-  z.strictObject({ type: z.literal('focus.create'), ref, ...focus }),
+  z.strictObject({
+    type: z.literal('focus.create'),
+    ref,
+    ...focus,
+    connect: z
+      .strictObject({
+        from: objectEdit.id.describe('Previous zoom object address or $ref in this batch.'),
+        easing: z.enum(['linear', 'ease-in-out']).optional(),
+      })
+      .optional()
+      .describe(
+        'Move from the previous zoom across a positive gap. Keep the camera in close. Default ease-in-out.'
+      ),
+  }),
   z.strictObject({
     type: z.literal('focus.update'),
     id,

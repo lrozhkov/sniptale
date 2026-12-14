@@ -364,3 +364,57 @@ it('resolves a live ref in a dry run and refuses a late write after session clos
     agent.close();
   }
 });
+
+it('moves between targets without a camera reset and undoes both as one edit', async () => {
+  const agent = open();
+  agent.session.setAutosaveEnabled(false);
+  try {
+    const before = await agent.execute({
+      type: 'tracks.switch',
+      version: (await agent.inspect()).version,
+      requestId: crypto.randomUUID(),
+      enabled: { zoom: true },
+    });
+    const target = {
+      type: 'focus.create' as const,
+      timeDomain: 'result' as const,
+      scale: 1.5,
+      centerX: 0.4,
+      centerY: 0.5,
+      start: 1,
+      end: 3,
+    };
+    const request = {
+      type: 'edit.batch' as const,
+      version: before.version,
+      requestId: crypto.randomUUID(),
+      operations: [
+        { ...target, ref: 'first' },
+        { ...target, start: 4, end: 6, centerX: 0.6, connect: { from: '$first' } },
+      ],
+    };
+    const result = await agent.execute(request);
+    for (const at of [3.5, 3.98, 3.02, 3, 4]) {
+      const output = await agent.execute({ type: 'project.inspect', at });
+      expect(output).toMatchObject({
+        scene: {
+          camera: {
+            scale: expect.closeTo(1.5, 6),
+            ...(at === 3.5 ? { centerX: expect.closeTo(0.5, 6) } : {}),
+          },
+        },
+      });
+    }
+    await expect(agent.execute({ ...request, requestId: crypto.randomUUID() })).rejects.toThrow(
+      'stale'
+    );
+    await agent.execute({
+      type: 'history.undo',
+      version: result.version,
+      requestId: crypto.randomUUID(),
+    });
+    expect(await agent.inspect()).toMatchObject({ focus: [] });
+  } finally {
+    agent.close();
+  }
+});

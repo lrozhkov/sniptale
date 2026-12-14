@@ -277,6 +277,9 @@ export function createGalleryAgentSession(
       if (!output) throw new Error('unavailable');
       return output.status(request.jobId, request.type === 'export.cancel');
     }
+    const connectsCamera =
+      request.type === 'edit.batch' &&
+      request.operations.some((op) => op.type === 'focus.create' && op.connect);
     const assignment = 'review' in request ? request.review : undefined;
     const guard = () =>
       owner && !assignment ? review.guardDirect(owner) : review.guard(assignment);
@@ -287,7 +290,8 @@ export function createGalleryAgentSession(
         (request.type === 'timeline.edit' &&
           ['overlay', 'animation', 'lottie', 'object'].includes(request.edit.kind)) ||
         (request.type === 'edit.batch' &&
-          (request.follow ||
+          (connectsCamera ||
+            request.follow ||
             request.timeline ||
             request.operations.some(
               (op) =>
@@ -306,7 +310,11 @@ export function createGalleryAgentSession(
       !assignment &&
       (request.type === 'focus.create' ||
         request.type === 'text.create' ||
-        (request.type === 'edit.batch' && !request.follow && !request.timeline && !request.dryRun))
+        (request.type === 'edit.batch' &&
+          !connectsCamera &&
+          !request.follow &&
+          !request.timeline &&
+          !request.dryRun))
         ? bases.get(request.version)
         : undefined;
     const apply = (

@@ -605,3 +605,44 @@ it('inserts a live crop and screen motion as one editable shape', () => {
     ])
   ).toThrow('invalid-shape');
 });
+
+it('links three zooms by ref or address without mutating the document', () => {
+  const first = planReviewBatch(document, 12, [
+    { ...focus, ref: 'one' },
+    { ...focus, start: 5, end: 6, ref: 'two', connect: { from: '$one' } },
+  ]);
+  const [one, two] = first.after.zoom.regions;
+  expect(one).toMatchObject({ linkTo: two!.id, linkEasing: 'ease-in-out' });
+  const second = planReviewBatch({ ...document, advancedContent: first.after }, 12, [
+    { ...focus, start: 7, end: 8, connect: { from: 'zoom/regions/@' + two!.id, easing: 'linear' } },
+  ]);
+  expect(second.after.zoom.regions[1]).toMatchObject({
+    linkTo: second.after.zoom.regions[2]!.id,
+    linkEasing: 'linear',
+  });
+  expect(two).not.toHaveProperty('linkTo');
+  expect(document.advancedContent.zoom.regions).toHaveLength(0);
+});
+it('does not admit adjacency without a gap, reverse time, missing names or a jump over another focus', () => {
+  const first = { ...focus, ref: 'one' };
+  const next = { ...focus, start: 6, end: 7, connect: { from: '$one' } };
+  for (const target of [
+    { ...next, start: 4 },
+    { ...next, start: 0, end: 1 },
+  ]) {
+    expect(() => planReviewBatch(document, 12, [first, target])).toThrow('invalid-focus-gap');
+  }
+  expect(() => planReviewBatch(document, 12, [next])).toThrow('missing-ref');
+  expect(() =>
+    planReviewBatch(document, 12, [first, { ...focus, start: 4.5, end: 5.5 }, next])
+  ).toThrow('invalid-focus-gap');
+  expect(() =>
+    planReviewBatch(document, 12, [first, next, { ...next, start: 7.5, end: 8 }])
+  ).toThrow('focus-already-linked');
+  const issues: Parameters<typeof planReviewBatch>[3] = [];
+  const preview = planReviewBatch(document, 12, [first, { ...next, start: 4 }], issues);
+  expect(issues).toMatchObject([
+    { index: 1, path: ['connect', 'from'], code: 'invalid-focus-gap' },
+  ]);
+  expect(preview.after.zoom.regions).toHaveLength(1);
+});

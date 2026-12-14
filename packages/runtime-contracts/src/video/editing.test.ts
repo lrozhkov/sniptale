@@ -210,3 +210,31 @@ it('requires a target for standalone tracking and separate timeline edits', () =
     parseEditingRequest({ ...batch, follow, timeline: [{ kind: 'cut', start: 1, end: 2 }] })
   ).toThrow();
 });
+
+it('advertises a link only in a batch and rejects unknown easing', () => {
+  const zoom = {
+    type: 'focus.create',
+    timeDomain: 'result',
+    start: 4,
+    end: 6,
+    scale: 1.5,
+    centerX: 0.6,
+    centerY: 0.5,
+  };
+  const batch = {
+    type: 'edit.batch',
+    version: crypto.randomUUID(),
+    requestId: crypto.randomUUID(),
+  };
+  const linked = { ...zoom, connect: { from: '$first', easing: 'linear' } };
+  expect(parseEditingRequest({ ...batch, operations: [linked] })).toMatchObject({
+    operations: [linked],
+  });
+  expect(() => parseEditingRequest({ ...batch, ...linked })).toThrow();
+  expect(() =>
+    parseEditingRequest({
+      ...batch,
+      operations: [{ ...zoom, connect: { from: '$first', easing: 'bounce' } }],
+    })
+  ).toThrow();
+});

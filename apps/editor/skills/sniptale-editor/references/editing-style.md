@@ -173,6 +173,17 @@ Start near 1.15× to 1.35×. At 1.25×, about 80% of each dimension remains visi
 
 Increase `at` strictly from 0 to 1. It measures a fraction of the interval. Equal positions give viewers time to read. Larger distances between positions and shorter time intervals increase camera speed. Replace the full keyframe array on update. Use `keyframes: null` for a static target. Entry and exit each take about 0.3 seconds. Short intervals compress these transitions. A half-second zoom leaves little reading time.
 
+For separate targets on the timeline, use two linked zooms in one batch. If the zoom track is off, use `tracks.switch` with `{"enabled":{"zoom":true}}` before the batch. Use the returned version.
+
+```json
+{"operations":[
+  {"type":"focus.create","ref":"first","timeDomain":"result","start":1,"end":3,"scale":1.5,"centerX":0.4,"centerY":0.5},
+  {"type":"focus.create","connect":{"from":"$first"},"timeDomain":"result","start":4,"end":6,"scale":1.5,"centerX":0.6,"centerY":0.5}
+]}
+```
+
+Choose centers from the footage. Keep each label inside the visible area for its entire reading time. The gap from 3 to 4 seconds sets the travel time. The camera stays at 1.5×. The default motion starts and ends slowly. Use `"easing":"linear"` in `connect` for steady travel. For an existing target, use its object address in `from`. Choose the preceding zoom with no outgoing link. Check the center and scale at 3, 3.5 and 4 seconds with `project.inspect`.
+
 ## Style tracks
 
 - Use `background.style` for the main video. Padding reduces the area for video. Measure padding and corner radius in pixels. Use similar brightness at both ends of a gradient. For `solid`, specify one color.
