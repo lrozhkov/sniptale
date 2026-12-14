@@ -84,6 +84,14 @@ Open a reduced result sheet after applying the treatment. Include the opening, a
 
 ### Make an editable title card
 
+Use Focus for a border, its entrance or exit animation, a pulse, a spotlight or a magnifier. Use screen shapes for a different purpose. A filled ellipse can balance a title card. A line can separate two labels. An arrow can connect a label to a detail during a camera hold. End the arrow before the camera moves away.
+
+```json
+{"type":"shape.create","kind":"arrow","strokeWidth":5,"timeDomain":"result","start":1,"end":3,"values":{"x":0.2,"y":0.36,"width":0.24,"height":0.08,"rotation":0,"fill":"#7dd4ffff"}}
+```
+
+The line runs through the vertical center of the box. At zero rotation the tip is at the right edge. Rotation turns the shape clockwise about its center. Use 180 degrees for a left arrow. Set the thickness with `strokeWidth`. To change a shape, set its `kind` with `object.edit`. The shape keeps its position and keys. Only rectangles show corner rounding.
+
 Use a rectangle to separate a title from a busy picture. Add the title after the rectangle. Keep the text editable. For a chapter break, `fullFrame` fits the rectangle to the output. For a small label, omit that flag. Set `x` and `y` from the top left. Use fractions of the frame for position and size. Use pixels for the corner radius and degrees for rotation.
 
 ```json
@@ -102,7 +110,7 @@ The example follows a row that moves up during a scroll. Sample the start, middl
 
 | Warning | Action |
 | --- | --- |
-| `hidden` | Check the object and track switches. A live copy uses Focus. A title or a plain rectangle uses Annotations. |
+| `hidden` | Check the object and track switches. A live copy uses Focus. A title or a screen shape uses Annotations. |
 | `protected` | Select a different interval. Never remove a privacy mask to make the copy visible. |
 | `outside-crop` | Move the source box inside the crop. Leave a small margin at each cut edge. |
 | `transparent` | Check the opacity keys and the fill color. A fade can start or end at zero opacity. |
@@ -119,7 +127,7 @@ Start again after a speed change. Select a moving frame outside a freeze. If a m
 
 The tracker adds editable position keys for up to ten seconds. It stops before the next source key or cut. If `follow.keys` is zero, the entire batch stays unapplied. For a stationary detail, send the creation batch again without `follow`. Check the last match at `follow.through`. If similar rows make the match uncertain, place a manual key at `follow.manualAt`. To continue, send `operations: []` with the saved object address and the new start time in `follow`. Send timeline changes separately.
 
-Each key uses seconds from the start of the rectangle. The transition applies to the next interval. The first and last values extend to the clip edges. Use `hold` for an abrupt change. To adjust one key, send its property and time again in `object.edit` with `action: "update"` and `keys`. Check the first readable title frame and the return to the product. Keep the action visible.
+Each key uses seconds from the start of the shape. The transition applies to the next interval. The first and last values extend to the clip edges. Use `hold` for an abrupt change. To adjust one key, send its property and time again in `object.edit` with `action: "update"` and `keys`. Check the first readable title frame and the return to the product. Keep the action visible.
 
 ### Custom motion cues
 

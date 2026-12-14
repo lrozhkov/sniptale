@@ -403,11 +403,11 @@ export function ReviewInspectorBinding({
               state.model.activeSelection.kind === 'annotation-effect' &&
               item.id === state.model.activeSelection.id
           ),
-          isShape: !!state.editors.annotationEffects.lane?.shapeClips?.some(
+          shapeKind: state.editors.annotationEffects.lane?.shapeClips?.find(
             (item) =>
               state.model.activeSelection.kind === 'annotation-effect' &&
               item.id === state.model.activeSelection.id
-          ),
+          )?.kind,
           isTextClip: Boolean(selectedAnnotationClip),
           documentLabel: selectedAnnotationDocument?.label,
           locale,

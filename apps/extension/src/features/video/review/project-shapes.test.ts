@@ -40,65 +40,84 @@ function scene() {
   return { input, shape };
 }
 
-it('restores a rectangle as an editable Native shape through speed and cut', () => {
-  const { input, shape } = scene();
-  const before = structuredClone(input.document);
-  const edit = {
-    target: 'edit',
-    before: null,
-    at: 1,
-    id: 'speed-op',
-    after: {
-      kind: 'speed',
-      start: 1,
-      end: 3,
-      requestedStart: 1,
-      requestedEnd: 3,
-      rate: 2,
-      audio: 'speed',
-      id: 'speed',
-    },
-  } as const;
-  const cut = {
-    ...edit,
-    id: 'cut-op',
-    after: { kind: 'cut', start: 3, end: 4, requestedStart: 3, requestedEnd: 4, id: 'cut' },
-  } as const;
-  const history = [edit, cut];
-  const edited = replayReviewHistory(history, 2, input.source, input.document);
-  expect(replayReviewHistory(history, 0, input.source, input.document)).toEqual(before);
-  expect(replayReviewHistory(history, 1, input.source, input.document)).toEqual(
-    applyReviewOperation(before, edit, input.source)
-  );
-  const plan = planReviewProjectConversion({ ...input, document: edited });
-  if (plan.status !== 'prepared') throw Error(JSON.stringify(plan.issues));
-  const saved = JSON.parse(JSON.stringify(plan.project));
-  expect(saved.version).toBe(62);
-  expect(parseHydratableVideoProject({ ...saved, version: 61 })).toBeNull();
-  const project = hydrateVideoProject(saved);
-  expect(isExportReadyVideoProject(project)).toBe(true);
-  const native = project.clips.find((clip) => clip.type === 'SHAPE')!;
-  expect(native.rectangle?.keys).toEqual(shape.keys);
-  const recolored = applyVideoProjectClipsPatch(
-    project,
-    project.clips.map((clip) =>
-      clip === native ? { ...native, style: { ...native.style, fillColor: '#abcdef88' } } : clip
-    )
-  );
-  const map = buildReviewTimeMap(input.source.duration, edited.edits);
-  const authored = edited.advancedContent.annotationEffects!.shapeClips![0]!;
-  for (const at of [0, 1.5, 1.999, 2, 2.001, 4.99]) {
-    const expected = reviewShapeAt(authored, at, map)!;
-    const layer = resolveVideoCompositionFrame(recolored, at).visualLayers.find(
-      (item) => item.kind === 'shape'
-    )!;
-    expect(layer.x).toBeCloseTo(expected.x * project.width, 7);
-    expect(layer.clip.style.fillColor).toBe('#abcdef88');
+it.each(['rectangle', 'ellipse', 'line', 'arrow'] as const)(
+  'restores an editable Native %s through speed and cut',
+  (kind) => {
+    const { input, shape } = scene();
+    shape.kind = kind;
+    const connector = kind === 'line' || kind === 'arrow';
+    if (connector) shape.strokeWidth = 6;
+    if (kind !== 'rectangle')
+      expect(
+        loadQuickEditAdvancedContentState({ ...input.document.advancedContent, schemaVersion: 56 })
+      ).toBeNull();
+    const before = structuredClone(input.document);
+    const edit = {
+      target: 'edit',
+      before: null,
+      at: 1,
+      id: 'speed-op',
+      after: {
+        kind: 'speed',
+        start: 1,
+        end: 3,
+        requestedStart: 1,
+        requestedEnd: 3,
+        rate: 2,
+        audio: 'speed',
+        id: 'speed',
+      },
+    } as const;
+    const cut = {
+      ...edit,
+      id: 'cut-op',
+      after: { kind: 'cut', start: 3, end: 4, requestedStart: 3, requestedEnd: 4, id: 'cut' },
+    } as const;
+    const history = [edit, cut];
+    const edited = replayReviewHistory(history, 2, input.source, input.document);
+    expect(replayReviewHistory(history, 0, input.source, input.document)).toEqual(before);
+    expect(replayReviewHistory(history, 1, input.source, input.document)).toEqual(
+      applyReviewOperation(before, edit, input.source)
+    );
+    const plan = planReviewProjectConversion({ ...input, document: edited });
+    if (plan.status !== 'prepared') throw Error(JSON.stringify(plan.issues));
+    const saved = JSON.parse(JSON.stringify(plan.project));
+    expect(saved.version).toBe(kind === 'rectangle' ? 62 : 68);
+    if (kind !== 'rectangle')
+      expect(parseHydratableVideoProject({ ...saved, version: 67 })).toBeNull();
+    expect(parseHydratableVideoProject({ ...saved, version: 61 })).toBeNull();
+    const project = hydrateVideoProject(saved);
+    expect(isExportReadyVideoProject(project)).toBe(true);
+    const native = project.clips.find((clip) => clip.type === 'SHAPE')!;
+    expect(native.rectangle?.keys).toEqual(shape.keys);
+    expect(native.shapeType).toBe(kind.toUpperCase());
+    if (connector) expect(native.style.strokeWidth).toBe(6);
+    const recolored = applyVideoProjectClipsPatch(
+      project,
+      project.clips.map((clip) =>
+        clip === native
+          ? {
+              ...native,
+              style: { ...native.style, [connector ? 'strokeColor' : 'fillColor']: '#abcdef88' },
+            }
+          : clip
+      )
+    );
+    const map = buildReviewTimeMap(input.source.duration, edited.edits);
+    const authored = edited.advancedContent.annotationEffects!.shapeClips![0]!;
+    for (const at of [0, 1.5, 1.999, 2, 2.001, 4.99]) {
+      const expected = reviewShapeAt(authored, at, map)!;
+      const layer = resolveVideoCompositionFrame(recolored, at).visualLayers.find(
+        (item) => item.kind === 'shape'
+      )!;
+      expect(layer.x).toBeCloseTo(expected.x * project.width, 7);
+      expect(layer.clip.style[connector ? 'strokeColor' : 'fillColor']).toBe('#abcdef88');
+    }
+    expect(reviewShapeAt(authored, 2, map)?.x).toBe(0.5);
+    expect(reviewShapeAt(authored, 5, map)).toBeNull();
+    expect(input.document).toEqual(before);
   }
-  expect(reviewShapeAt(authored, 2, map)?.x).toBe(0.5);
-  expect(reviewShapeAt(authored, 5, map)).toBeNull();
-  expect(input.document).toEqual(before);
-});
+);
 
 it('enforces schema, lane identities and order, preserving the original on refusal', () => {
   const { input, shape } = scene();
@@ -118,6 +137,11 @@ it('enforces schema, lane identities and order, preserving the original on refus
   for (const patch of [
     { id: '__proto__' },
     { kind: 'alien' },
+    { kind: 'ellipse', fullFrame: true },
+    { kind: 'arrow', strokeWidth: 0 },
+    { kind: 'line', strokeWidth: 33 },
+    { kind: 'ellipse', strokeWidth: 4 },
+    { ...createReviewRectangle(0, 7, 0, true), kind: 'ellipse' },
     { start: -1 },
     { end: 0 },
     { fullFrame: 1 },

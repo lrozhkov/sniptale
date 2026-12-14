@@ -38,6 +38,7 @@ vi.mock('../../platform/i18n', async (importOriginal) => {
 
 const integration = vi.hoisted(() => ({
   load: vi.fn(),
+  audioAttached: vi.fn<() => void>(),
   index: vi.fn(),
   draft: vi.fn(),
   commit: vi.fn(),
@@ -165,6 +166,7 @@ vi.mock('../../workflows/video-review/audio-import', () => ({
       args.signal.throwIfAborted();
       args.assertCurrentTarget();
       await args.attach('project-asset:drop', 2);
+      integration.audioAttached();
     }
   ),
   importedAudioClip: (assetId: string, duration: number, atTime: number) => ({
@@ -486,10 +488,14 @@ it('deletes the unified selection: cut stays when audio is selected, undo restor
     await dragRange(host);
     expect(cutCount()).toBe(1);
     const music = host.querySelector('[data-audio-lane="music"]')!;
+    const attached = new Promise<void>((resolve) =>
+      integration.audioAttached.mockImplementationOnce(resolve)
+    );
     await act(async () => {
       music.dispatchEvent(dragEvent('dragenter'));
       music.dispatchEvent(dragEvent('drop'));
-      await vi.waitFor(() => expect(musicCount()).toBe(1));
+      await attached;
+      expect(musicCount()).toBe(1);
     });
     expect(musicCount()).toBe(1);
     const clip = host.querySelector<HTMLElement>('[aria-label^="gallery.videoReview.audioMusic"]')!;
@@ -4298,6 +4304,51 @@ it('avoids root, preview, and lane rerenders on pending/saving transitions with 
     await drainPromise?.catch(() => undefined);
     await flushPromise?.catch(() => undefined);
     await undoPromise?.catch(() => undefined);
+    await fixture.cleanup();
+  }
+});
+
+it('renames one shape in the mounted lane after changing its kind in the inspector', async () => {
+  const { createReviewRectangle } =
+    await import('../../features/video/review/annotation-effects/shape');
+  const { createQuickEditAdvancedContent } =
+    await import('../../features/video/review/advanced/defaults');
+  const after = createQuickEditAdvancedContent();
+  after.annotationEffects = {
+    enabled: true,
+    instances: [],
+    shapeClips: [createReviewRectangle(0, 3, 0)],
+  };
+  const fixture = createEditorFixture(integration, {
+    history: [
+      {
+        id: 'graphic',
+        at: 1,
+        target: 'advancedContent',
+        before: createQuickEditAdvancedContent(),
+        after,
+      },
+    ],
+  });
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    await fixture.click('advancedEditing');
+    await fixture.flush();
+    const pill = () => fixture.host.querySelector<HTMLElement>('[data-annotation-effect-id]');
+    expect(pill()?.getAttribute('aria-label')).toContain('gallery.videoReview.shapeName');
+    await act(async () => {
+      pill()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    const ellipse = fixture.host.querySelector<HTMLButtonElement>(
+      '[aria-label="gallery.videoReview.shapeEllipse"]'
+    );
+    expect(ellipse).toBeTruthy();
+    await act(async () => ellipse!.click());
+    await fixture.flush();
+    expect(pill()?.getAttribute('aria-label')).toContain('gallery.videoReview.shapeEllipse');
+  } finally {
     await fixture.cleanup();
   }
 });

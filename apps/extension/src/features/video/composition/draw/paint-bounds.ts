@@ -1,3 +1,4 @@
+import { arrowHeadSize } from './shape';
 import { getCanvasPointsBounds } from '@sniptale/runtime-contracts/canvas-interactions';
 import { unionQuickEditRects } from '../motion/spatial-geometry';
 import { cameraShadowLocalOffset } from '../../project/camera/shadow-direction';
@@ -224,7 +225,7 @@ function shapeLayerBounds(
   const clip = layer.clip;
   let bounds = pad(frame, Math.max(1, clip.style.strokeWidth) / 2);
   if (clip.shapeType === 'ARROW') {
-    const size = Math.max(10, Math.max(1, clip.style.strokeWidth) * 3);
+    const size = arrowHeadSize(Math.max(1, clip.style.strokeWidth));
     bounds = union(bounds, {
       x: frame.x + frame.width - size,
       y: frame.y + frame.height / 2 - size / 2,

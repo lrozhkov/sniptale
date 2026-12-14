@@ -1,3 +1,4 @@
+import { graphicName } from './graphic-kind';
 import { ReviewKeyframeMarkers } from './keyframe-markers';
 import {
   anchorReviewVisualDisplay,
@@ -218,7 +219,7 @@ export function ReviewAnnotationEffectsTrack(incoming: TrackProps) {
                     ? clip.text
                     : clip.sourceX !== undefined
                       ? translate('gallery.videoReview.liftRegion')
-                      : translate('gallery.videoReview.shapeName'),
+                      : graphicName(clip.kind),
                 isText: true,
                 visualAnchor: clip.visualAnchor,
                 authoredDuration: clip.end - clip.start,
@@ -241,7 +242,7 @@ export function ReviewAnnotationEffectsTrack(incoming: TrackProps) {
                   ? clip.text
                   : clip.sourceX !== undefined
                     ? translate('gallery.videoReview.liftRegion')
-                    : translate('gallery.videoReview.shapeName'),
+                    : graphicName(clip.kind),
               isText: true,
               ...(display ? { result: { start: clip.start, end: clip.end } } : {}),
               start: display?.resultToDisplay(clip.start) ?? clip.start,

@@ -14,6 +14,7 @@ import {
   parseQuickEditBorder,
   parseQuickEditSpotlight,
 } from '../project/scene/focus-appearance';
+import { isConnector, connectorWidth } from '@sniptale/runtime-contracts/video/rectangle';
 import { editBackgroundKeys } from '../project/scene/background-keys';
 import { updateQuickEditBackground } from './advanced/background';
 import {
@@ -304,9 +305,15 @@ function planStep(
       )
         throw Error('invalid-live-region');
       const area = input.source;
+      const kind = input.kind ?? 'rectangle';
+      if (!isConnector(kind) && input.strokeWidth !== undefined) throw Error('invalid-shape');
       const clip = editRectangleKeys(
         checkedShape({
           ...createReviewRectangle(range.start, range.end, order),
+          kind,
+          ...(isConnector(kind)
+            ? { strokeWidth: input.strokeWidth ?? connectorWidth.initial }
+            : {}),
           ...(area
             ? {
                 ...area,

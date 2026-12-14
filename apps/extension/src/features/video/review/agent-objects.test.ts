@@ -76,6 +76,54 @@ it('resolves edits independently of position and validates copies before admissi
   expect(inspectReviewObjects(doc, 'audio/original')).toMatchObject({ actions: ['update'] });
 });
 
+it('changes viewport shape kind without changing keys or exposing protected kinds', () => {
+  const doc: ReviewDocument = {
+    edits: [],
+    annotations: [],
+    canvasComments: [],
+    advancedContent: createQuickEditAdvancedContent(),
+  };
+  const make = { type: 'shape.create', timeDomain: 'result', start: 0, end: 4 } as const;
+  const created = planReviewBatch(doc, 5, [
+    { ...make, kind: 'ellipse', keys: [{ at: 2, property: 'x', value: 0.3 }] },
+  ]);
+  doc.advancedContent = created.after;
+  const shape = created.after.annotationEffects!.shapeClips![0]!;
+  const id = 'annotationEffects/shapeClips/@' + shape.id;
+  const select = (kind: string) =>
+    planObjectEdit(doc, 5, {
+      kind: 'object',
+      id,
+      action: 'update',
+      changes: [{ action: 'set', path: ['kind'], value: kind }],
+    });
+  expect(inspectReviewObjects(doc, id)).toMatchObject({
+    properties: expect.arrayContaining([
+      expect.objectContaining({
+        path: ['kind'],
+        values: ['rectangle', 'ellipse', 'line', 'arrow'],
+      }),
+    ]),
+  });
+  const result = select('arrow').operation;
+  if (result.target !== 'advancedContent') throw Error();
+  expect(result.after.annotationEffects!.shapeClips![0]).toEqual({
+    ...shape,
+    kind: 'arrow',
+    strokeWidth: 4,
+  });
+  doc.advancedContent = result.after;
+  const back = select('ellipse').operation;
+  if (back.target !== 'advancedContent') throw Error();
+  expect(back.after.annotationEffects!.shapeClips![0]).toEqual(shape);
+  expect(() => select('alien')).toThrow('protected-field');
+  expect(() =>
+    planReviewBatch(doc, 5, [
+      { ...make, kind: 'ellipse', source: { x: 0, y: 0, width: 1, height: 1 } },
+    ])
+  ).toThrow();
+});
+
 it('preserves shape and key identities across updates and bakes the last deleted key', () => {
   const doc: ReviewDocument = {
     edits: [],

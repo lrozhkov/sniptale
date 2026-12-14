@@ -1,3 +1,4 @@
+import { graphicName } from './graphic-kind';
 import { TransitionScopeField } from '../../ui/presentation-join-fields';
 import { REVIEW_TRANSITION_MIN_SIDE } from '../../features/video/review/transition-edit';
 import {
@@ -968,7 +969,7 @@ function CutTransitionFields(props: {
 
 type ReviewAnnotationSelectionMeta = {
   isLive?: boolean;
-  isShape?: boolean;
+  shapeKind?: import('@sniptale/runtime-contracts/video/rectangle').GraphicKind | undefined;
   isTextClip?: boolean | undefined;
   documentLabel?: Parameters<typeof resolveEffectLocaleText>[0] | undefined;
   locale?: string | undefined;
@@ -1048,7 +1049,7 @@ export function reviewSelectionLabel(
     return translate('videoEditor.sidebar.cursorFocusPathTitle');
   if (selection.kind === 'annotation-effect') {
     if (state.annotation?.isLive) return translate('gallery.videoReview.liftRegion');
-    if (state.annotation?.isShape) return translate('gallery.videoReview.shapeName');
+    if (state.annotation?.shapeKind) return graphicName(state.annotation.shapeKind);
     if (state.annotation?.isTextClip) return translate('gallery.videoReview.annotationText');
     const localized = state.annotation?.documentLabel
       ? resolveEffectLocaleText(

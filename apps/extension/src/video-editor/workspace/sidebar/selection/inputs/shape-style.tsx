@@ -39,6 +39,12 @@ export function renderShapeStyleFields(
 ) {
   if (!selectedClip || !isShapeClip(selectedClip)) return null;
   const connector = isConnectorShapeType(selectedClip.shapeType);
+  const keyedColor = !!(
+    clock &&
+    selectedClip.rectangle?.enabled &&
+    !selectedClip.rectangle.dormant &&
+    selectedClip.rectangle.keys?.fill?.length
+  );
   return (
     <div className="sniptale-parameter-stack space-y-3">
       {clock && selectedClip.rectangle?.enabled && !selectedClip.rectangle.dormant && (
@@ -53,7 +59,7 @@ export function renderShapeStyleFields(
       )}
       {!selectedClip.rectangle?.live && (
         <>
-          {connector ? null : (
+          {connector || keyedColor ? null : (
             <ColorField
               label={translate('videoEditor.sidebar.fillLabel')}
               disabled={selectedTrackLocked}
@@ -63,14 +69,16 @@ export function renderShapeStyleFields(
               onChange={(value) => onUpdateShapeStyle(selectedClip.id, { fillColor: value })}
             />
           )}
-          <ColorField
-            label={translate('videoEditor.sidebar.strokeLabel')}
-            disabled={selectedTrackLocked}
-            recentColors={recentColors}
-            onRememberRecentColor={onRememberRecentColor}
-            value={selectedClip.style.strokeColor}
-            onChange={(value) => onUpdateShapeStyle(selectedClip.id, { strokeColor: value })}
-          />
+          {(!connector || !keyedColor) && (
+            <ColorField
+              label={translate('videoEditor.sidebar.strokeLabel')}
+              disabled={selectedTrackLocked}
+              recentColors={recentColors}
+              onRememberRecentColor={onRememberRecentColor}
+              value={selectedClip.style.strokeColor}
+              onChange={(value) => onUpdateShapeStyle(selectedClip.id, { strokeColor: value })}
+            />
+          )}
           <ShapeStyleStrokeWidthField
             clipId={selectedClip.id}
             disabled={selectedTrackLocked}
@@ -79,7 +87,7 @@ export function renderShapeStyleFields(
           />
         </>
       )}{' '}
-      {connector ? null : (
+      {selectedClip.shapeType !== VideoProjectShapeType.RECTANGLE ? null : (
         <NumberInput
           label={translate('videoEditor.sidebar.radiusLabel')}
           disabled={selectedTrackLocked}
@@ -158,6 +166,7 @@ function RectangleKeys({
   const elapsed = animationElapsed(clip, time);
   const channels = Object.keys(rectangleProperties)
     .filter(isRectangleProperty)
+    .filter((k) => k !== 'radius' || clip.shapeType === VideoProjectShapeType.RECTANGLE)
     .filter((k) =>
       isLiveField(k)
         ? !!motion.live
@@ -205,7 +214,11 @@ function RectangleKeys({
         >
           <CurveFields
             channels={channels}
-            labels={names()}
+            labels={
+              isConnectorShapeType(clip.shapeType)
+                ? { ...names(), fill: translate('gallery.videoReview.shapeInk') }
+                : names()
+            }
             fields={rectangleProperties}
             curves={motion.keys}
             time={Math.min(motion.duration, Math.max(0, elapsed ?? 0))}

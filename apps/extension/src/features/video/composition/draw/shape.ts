@@ -10,9 +10,23 @@ export function drawShapeCompositionLayer(
   height: number,
   loadedImages: Record<string, HTMLImageElement> = {}
 ): void {
+  drawShapeBody(context, clip, x, y, width, height, true);
+  drawShapeEmbeddedAsset(context, clip, x, y, width, height, loadedImages);
+}
+
+type ShapeBody = Pick<VideoProjectShapeClip, 'shapeType' | 'style'>;
+
+export function drawShapeBody(
+  context: CanvasRenderingContext2D,
+  clip: ShapeBody,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  outline: boolean
+) {
   if (clip.shapeType === 'LINE' || clip.shapeType === 'ARROW') {
     drawConnectorShapeCompositionLayer(context, clip, x, y, width, height);
-    drawShapeEmbeddedAsset(context, clip, x, y, width, height, loadedImages);
     return;
   }
 
@@ -25,10 +39,11 @@ export function drawShapeCompositionLayer(
 
   context.fillStyle = clip.style.fillColor;
   context.fill();
-  context.lineWidth = clip.style.strokeWidth;
-  context.strokeStyle = clip.style.strokeColor;
-  context.stroke();
-  drawShapeEmbeddedAsset(context, clip, x, y, width, height, loadedImages);
+  if (outline) {
+    context.lineWidth = clip.style.strokeWidth;
+    context.strokeStyle = clip.style.strokeColor;
+    context.stroke();
+  }
 }
 
 function drawShapeEmbeddedAsset(
@@ -62,9 +77,13 @@ function drawShapeEmbeddedAsset(
   context.restore();
 }
 
+export function arrowHeadSize(strokeWidth: number) {
+  return Math.max(10, strokeWidth * 3);
+}
+
 function drawConnectorShapeCompositionLayer(
   context: CanvasRenderingContext2D,
-  clip: VideoProjectShapeClip,
+  clip: ShapeBody,
   x: number,
   y: number,
   width: number,
@@ -72,7 +91,7 @@ function drawConnectorShapeCompositionLayer(
 ): void {
   const strokeWidth = Math.max(1, clip.style.strokeWidth);
   const centerY = y + height / 2;
-  const arrowSize = Math.max(10, strokeWidth * 3);
+  const arrowSize = arrowHeadSize(strokeWidth);
   const lineEndX =
     clip.shapeType === 'ARROW' ? Math.max(x, x + width - arrowSize * 0.65) : x + width;
 

@@ -84,6 +84,13 @@ it('edits the selected curve, distinguishes a sampled point and removes keys ind
     expect(splitShape).not.toHaveBeenCalled();
     click(translate('gallery.videoReview.shapeFade'));
     expect(clip.keys?.opacity?.map((k) => k.value)).toEqual([0, 1, 1, 0]);
+    const original = clip;
+    render(1);
+    click(translate('gallery.videoReview.shapeArrow'));
+    expect(clip).toEqual({ ...original, kind: 'arrow', strokeWidth: 4 });
+    render(1);
+    click(translate('gallery.videoReview.shapeName'));
+    expect(clip).toEqual(original);
     render(1.15);
     click(translate('gallery.videoReview.focusKeyNext'));
     expect(seek).toHaveBeenLastCalledWith(1.3);

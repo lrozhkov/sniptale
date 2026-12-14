@@ -158,7 +158,8 @@ export function rectangleKeyCount(motion: RectangleMotion) {
 
 interface RectangleTarget {
   transform: ReturnType<typeof rectangleTransform>;
-  style: { fillColor: string; borderRadius: number };
+  shapeType?: string;
+  style: { fillColor: string; borderRadius: number; strokeColor?: string };
   rectangle?: NativeRectangleMotion;
 }
 export function nativeRectangleValues(
@@ -175,7 +176,10 @@ export function nativeRectangleValues(
       height: transform.height / plane.height,
       rotation: transform.rotation,
       opacity: transform.opacity,
-      fill: style.fillColor,
+      fill:
+        clip.shapeType === 'LINE' || clip.shapeType === 'ARROW'
+          ? (style.strokeColor ?? style.fillColor)
+          : style.fillColor,
       radius: style.borderRadius,
       ...(clip.rectangle?.live ?? {}),
     },
@@ -260,7 +264,16 @@ export function changeNativeRectangle<T extends RectangleTarget>(
     return validNativeLive(live) ? { ...clip, rectangle: { ...rectangle, live } } : null;
   }
   if (property === 'fill')
-    return { ...clip, rectangle, style: { ...clip.style, fillColor: frame.fill } };
+    return {
+      ...clip,
+      rectangle,
+      style: {
+        ...clip.style,
+        ...(clip.shapeType === 'LINE' || clip.shapeType === 'ARROW'
+          ? { strokeColor: frame.fill }
+          : { fillColor: frame.fill }),
+      },
+    };
   if (property === 'radius')
     return { ...clip, rectangle, style: { ...clip.style, borderRadius: frame.radius } };
   return {

@@ -154,6 +154,9 @@ it('accepts a plate and a linked change but rejects unsupported curves and value
   };
   expect(parseEditingRequest(batch)).toEqual(batch);
   for (const patch of [
+    { kind: 'spiral' },
+    { kind: 'line', strokeWidth: 33 },
+    { kind: 'arrow', strokeWidth: 0 },
     { values: { opacity: 2 } },
     { values: { fill: 'red' } },
     { keys: [{ at: 0, property: 'id', value: 1 }] },

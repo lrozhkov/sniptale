@@ -727,7 +727,7 @@ function ReviewAnnotationToolControl(props: {
           onClick={tool.addShape}
         >
           <Square size={14} aria-hidden />
-          <span>{translate('gallery.videoReview.shapeName')}</span>
+          <span>{translate('gallery.videoReview.shapeType')}</span>
         </ReviewButton>
       )}
       {tool.addText && (

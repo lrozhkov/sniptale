@@ -1,3 +1,4 @@
+import type { GraphicKind } from '@sniptale/runtime-contracts/video/rectangle';
 import type { RectangleValues, RectangleMotion } from '../../project/motion/rectangle';
 import type { ReviewTextAppearance } from './text-appearance';
 import type { ReviewVisualPlacement } from '../visual-anchor';
@@ -140,7 +141,8 @@ export interface ReviewAnnotationTextClip extends ReviewVisualPlacement {
 export interface ReviewShapeClip extends ReviewVisualPlacement, RectangleValues, RectangleMotion {
   id: string;
   enabled: boolean;
-  kind: 'rectangle';
+  kind: GraphicKind;
+  strokeWidth?: number;
   order: number;
 }
 
@@ -200,7 +202,8 @@ export function prepareReviewAnnotationAppend(
 }
 
 type RectangleFrame = {
-  kind: 'rectangle';
+  kind: GraphicKind;
+  strokeWidth?: number;
   attachment: 'viewport';
   id: string;
   order: number;

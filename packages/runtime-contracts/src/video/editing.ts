@@ -1,6 +1,13 @@
 import { perspectiveFields, depthFields, depthModes } from './spatial.ts';
 import { backgroundFields, backgroundTransitions, isBackgroundChannel } from './background.ts';
-import { liveFields, rectangleFields, rectangleColor, rectangleTransitions } from './rectangle.ts';
+import {
+  graphicKinds,
+  connectorWidth,
+  liveFields,
+  rectangleFields,
+  rectangleColor,
+  rectangleTransitions,
+} from './rectangle.ts';
 import { VideoQuality } from './types/quality.ts';
 import { VideoResolutionPreset } from './types/output-profile.ts';
 import { z } from 'zod';
@@ -295,6 +302,13 @@ const operation = z.discriminatedUnion('type', [
   z
     .strictObject({
       type: z.literal('shape.create'),
+      kind: z
+        .enum(graphicKinds)
+        .optional()
+        .describe('Default rectangle. Only rectangles support source or fullFrame.'),
+      strokeWidth: numberField(connectorWidth)
+        .optional()
+        .describe('Line or arrow thickness in canvas pixels. Use values.fill for the ink.'),
       ...interval,
       ref,
       source: titleBox
@@ -310,7 +324,8 @@ const operation = z.discriminatedUnion('type', [
       keys: shapeKeys.optional(),
     })
     .describe(
-      'Add a rectangle or a live source region. Use values for the output box. ' +
+      'Add a shape or a live source region. Use values for the output box. ' +
+        'Lines run left to right through its center before rotation. ' +
         'Animate sourceX, sourceY, sourceWidth and sourceHeight separately. ' +
         'Coordinates start at the upper left.'
     ),
@@ -322,7 +337,7 @@ const operation = z.discriminatedUnion('type', [
       at: z.number().positive(),
     })
     .describe(
-      'Split a rectangle at a result time in seconds. The returned id and ref address the right piece.'
+      'Split a shape at a result time in seconds. The returned id and ref address the right piece.'
     ),
   z
     .strictObject({
@@ -332,7 +347,7 @@ const operation = z.discriminatedUnion('type', [
       keys: shapeKeys.optional(),
     })
     .describe(
-      'Edit an advanced track object by address or $name. Upsert rectangle keys by property and local time.'
+      'Edit an advanced track object by address or $name. Upsert shape keys by property and local time.'
     ),
   background,
   watermark,
@@ -536,7 +551,8 @@ const pointInspection = receipt.extend({
       .array(
         z.strictObject({
           id: z.string(),
-          kind: z.enum(['title', 'annotation', 'rectangle']),
+          kind: z.enum(['title', 'annotation', ...graphicKinds]),
+          strokeWidth: z.number().optional(),
           source: fractions.optional(),
           shadow: z.number().optional(),
           unavailable: z.enum(['protected', 'outside-crop']).optional(),
@@ -912,7 +928,7 @@ export const editingTools = [
                 .number()
                 .nonnegative()
                 .optional()
-                .describe('Read evaluated rectangle properties at this result time.'),
+                .describe('Read evaluated shape properties at this result time.'),
               id: z.string().min(1).max(8192).optional(),
             })
             .describe(

@@ -1,3 +1,4 @@
+import { graphicName } from './graphic-kind';
 import { removeReviewFocusRegions } from '../../features/video/review/advanced/zoom';
 import { reviewCursorMotionShapeTitleKeys } from '../../ui/cursor-shape-labels';
 import type {
@@ -286,7 +287,7 @@ export function reviewTrackItems(args: {
               ? clip.text.trim() || translate('gallery.videoReview.annotationText')
               : clip.sourceX !== undefined
                 ? translate('gallery.videoReview.liftRegion')
-                : translate('gallery.videoReview.shapeName'),
+                : graphicName(clip.kind),
           detail: '',
           selection: { kind: 'annotation-effect' as const, id: clip.id },
           timelineKey: `annotation:${clip.id}`,

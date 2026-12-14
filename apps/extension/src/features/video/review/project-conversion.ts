@@ -19,6 +19,7 @@ import {
   TRACK_MIX_PROJECT_VERSION,
   GAIN_POINTS_PROJECT_VERSION,
   BEAT_MARKERS_PROJECT_VERSION,
+  GRAPHIC_KEYS_PROJECT_VERSION,
   TRACK_PROCESSING_PROJECT_VERSION,
   SOURCE_VOICEOVER_CLOCK_PROJECT_VERSION,
 } from '../project/types/model';
@@ -131,6 +132,7 @@ export function planReviewProjectConversion(args: {
   imageAssets?: readonly ReviewProjectSceneImageResource[];
   bookendAssets?: readonly ReviewProjectBookendResource[];
   annotationSnapshots?: readonly VideoProjectEffectSnapshot[];
+  shapeNames?: Parameters<typeof planReviewProjectAnnotations>[0]['shapeNames'];
   ui: QuickEditUiState;
 }): ReviewProjectConversionPlan {
   const blocked = (...issues: ReviewProjectConversionIssue[]): ReviewProjectConversionPlan => ({
@@ -434,6 +436,7 @@ export function planReviewProjectConversion(args: {
   const annotations = planReviewProjectAnnotations({
     operationId: args.seed.id,
     annotations: document.advancedContent.annotationEffects,
+    shapeNames: args.shapeNames,
     snapshots: args.annotationSnapshots ?? [],
     disabledFreezes: timeline.videoClips.flatMap((clip) => clip.disabledFreezes ?? []),
     segments,
@@ -597,9 +600,12 @@ export function planReviewProjectConversion(args: {
     compositionVersionWithPlaybackClock < 43
       ? 43
       : compositionVersionWithPlaybackClock;
-  const requiredVersion =
-    externalAudio.clips.some((c) => c.beatMarkers !== undefined) ||
-    externalAudio.sourceVoiceoverDocuments.some((d) => d.take.beatMarkers !== undefined)
+  const requiredVersion = annotations.clips.some(
+    (c) => c.type === 'SHAPE' && c.shapeType !== 'RECTANGLE'
+  )
+    ? GRAPHIC_KEYS_PROJECT_VERSION
+    : externalAudio.clips.some((c) => c.beatMarkers !== undefined) ||
+        externalAudio.sourceVoiceoverDocuments.some((d) => d.take.beatMarkers !== undefined)
       ? BEAT_MARKERS_PROJECT_VERSION
       : externalAudio.clips.some((c) => c.gainPoints !== undefined) ||
           externalAudio.sourceVoiceoverDocuments.some((d) => d.take.gainPoints !== undefined)

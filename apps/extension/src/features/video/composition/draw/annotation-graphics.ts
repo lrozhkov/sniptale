@@ -15,7 +15,8 @@ import type {
 import { reviewShapeAt } from '../../review/annotation-effects/shape';
 import { findReviewTimeSegmentAtResultTime } from '../../review/visual-anchor';
 import type { ReviewTimeSegment } from '../../review/time-segment';
-import { drawRoundedRectPath } from './shared';
+import { drawShapeBody } from './shape';
+import { graphicTypes } from '@sniptale/runtime-contracts/video/rectangle';
 
 type Interval = { start: number; end: number; limit: number; clip: ReviewShapeClip };
 
@@ -103,7 +104,8 @@ export function reviewGraphicsAt(
     const frame = reviewShapeAt(clip, time, segments);
     if (frame && frame.opacity > 0)
       graphics.push({
-        kind: 'rectangle',
+        kind: clip.kind,
+        ...(clip.strokeWidth === undefined ? {} : { strokeWidth: clip.strokeWidth }),
         attachment: 'viewport',
         frame,
         id: clip.id,
@@ -157,11 +159,12 @@ export function reviewRegionMasked(
 type Size = { width: number; height: number };
 function drawReviewRectangle(
   context: CanvasRenderingContext2D,
-  frame: RectangleValues,
+  clip: Extract<ReviewGraphic, { frame: RectangleValues }>,
   plane: Size,
   output: Size & { x?: number; y?: number; opacity?: number },
   live?: CanvasRegionSource
 ) {
+  const { frame } = clip;
   const box = rectangleTransform(frame, plane);
   context.save();
   try {
@@ -181,16 +184,23 @@ function drawReviewRectangle(
         );
       return;
     }
-    context.fillStyle = frame.fill;
-    drawRoundedRectPath(
+    drawShapeBody(
       context,
+      {
+        shapeType: graphicTypes[clip.kind],
+        style: {
+          fillColor: frame.fill,
+          strokeColor: frame.fill,
+          strokeWidth: clip.strokeWidth ?? 0,
+          borderRadius: frame.radius,
+        },
+      },
       -box.width / 2,
       -box.height / 2,
       box.width,
       box.height,
-      frame.radius
+      false
     );
-    context.fill();
   } finally {
     context.restore();
   }
@@ -205,6 +215,6 @@ export function drawReviewGraphic(
   segments?: readonly ReviewTimeSegment[],
   live?: CanvasRegionSource
 ) {
-  if ('kind' in clip) drawReviewRectangle(context, clip.frame, plane, output, live);
+  if ('kind' in clip) drawReviewRectangle(context, clip, plane, output, live);
   else drawReviewAnnotationText(context, clip, time, plane, output, segments);
 }

@@ -1132,6 +1132,36 @@ it('admits canonical webcam codec MIME metadata without changing immutable bytes
   expect(saveVideoProject).toHaveBeenCalledOnce();
 });
 
+it('names independent screen graphics once on their own tracks with editable keys', async () => {
+  const { translate } = await import('../../../platform/i18n');
+  const { createReviewRectangle } =
+    await import('../../../features/video/review/annotation-effects/shape');
+  const snapshot = await transferFixture();
+  const shape = createReviewRectangle(0, 3, 0);
+  snapshot.workspace.advanced.annotationEffects = {
+    enabled: true,
+    instances: [],
+    shapeClips: [
+      {
+        ...shape,
+        kind: 'arrow',
+        strokeWidth: 5,
+        keys: { opacity: [{ at: 0.5, id: 'point', value: 0.5, transition: 'linear' }] },
+      },
+    ],
+  };
+  const { project } = await loadInitialProjectFromLocation();
+  const shapes = project!.clips.filter((c) => c.type === 'SHAPE');
+  const name = translate('shared.videoProject.defaultArrowClipName');
+  expect(shapes).toHaveLength(1);
+  expect(shapes[0]).toMatchObject({
+    name,
+    shapeType: 'ARROW',
+    rectangle: { keys: { opacity: [{ id: 'point' }] } },
+  });
+  expect(project!.tracks.find((t) => t.id === shapes[0]!.trackId)?.name).toBe(name);
+});
+
 async function annotationTransferFixture() {
   vi.stubGlobal('Blob', NodeBlob);
   vi.stubGlobal('File', NodeFile);

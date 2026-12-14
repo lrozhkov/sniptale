@@ -1,3 +1,4 @@
+import { arrowHeadSize } from '../../features/video/composition/draw/shape';
 import type { GpuPreviewLayer } from '../../features/video/composition/canvas/gpu-preview';
 import { legacyReviewTextAppearance } from '../../features/video/review/annotation-effects/text-appearance';
 import {
@@ -190,10 +191,19 @@ export function preparedReviewTextBatchBounds(args: {
       const angle = (rotation * Math.PI) / 180;
       const c = Math.abs(Math.cos(angle)),
         s = Math.abs(Math.sin(angle));
+      // Round caps and short arrows can extend past the authored box.
+      const cap = (clip.strokeWidth ?? 0) / 2;
+      const head = clip.kind === 'arrow' ? arrowHeadSize(clip.strokeWidth ?? 1) : 0;
+      const padX = Math.max(cap, head * (c + s / 2));
+      const padY = Math.max(cap, head * (s + c / 2));
       const halfWidth =
-        ((c * width * plane.width + s * height * plane.height) * density.width) / 2 + 1;
+        ((c * width * plane.width + s * height * plane.height) * density.width) / 2 +
+        1 +
+        padX * density.width;
       const halfHeight =
-        ((s * width * plane.width + c * height * plane.height) * density.height) / 2 + 1;
+        ((s * width * plane.width + c * height * plane.height) * density.height) / 2 +
+        1 +
+        padY * density.height;
       const cx = (x + width / 2) * target.width,
         cy = (y + height / 2) * target.height;
       left = Math.min(left, cx - halfWidth);

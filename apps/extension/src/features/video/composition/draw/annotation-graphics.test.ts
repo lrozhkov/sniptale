@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest';
 import { createReviewRectangle } from '../../review/annotation-effects/shape';
 import { createReviewAnnotationTextClip } from '../../review/annotation-effects/text-animation';
 import { buildReviewTimeMap } from '../../review/timeline';
-import { drawReviewGraphic, reviewGraphicsAt } from './annotation-graphics';
+import { drawReviewGraphic, reviewGraphicsAt, reviewRegionBlocked } from './annotation-graphics';
 import { reviewAnnotationLayers } from './annotation-text';
 
 it('mixes native graphics and packages in plane order without drawing a shape twice', () => {
@@ -76,6 +76,47 @@ it('indexes holds and source spans with canonical half-open boundaries on revers
   expect(reviewGraphicsAt(lane, 2)).toMatchObject([{ frame: { x: 0.5 } }]);
 });
 
+it.each(['ellipse', 'line', 'arrow'] as const)(
+  'draws %s once on the rotated screen plane',
+  (kind) => {
+    const shape = {
+      ...createReviewRectangle(1, 2, 1),
+      kind,
+      rotation: 90,
+      ...(kind === 'ellipse' ? {} : { strokeWidth: 5 }),
+    };
+    const graphics = reviewGraphicsAt({ enabled: true, instances: [], shapeClips: [shape] }, 1);
+    const context = {
+      ellipse: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      stroke: vi.fn(),
+      closePath: vi.fn(),
+      fill: vi.fn(),
+      save: vi.fn(),
+      restore: vi.fn(),
+      translate: vi.fn(),
+      scale: vi.fn(),
+      rotate: vi.fn(),
+    };
+    const plane = { width: 640, height: 360 };
+    expect(graphics).toHaveLength(1);
+    drawReviewGraphic(
+      context as unknown as CanvasRenderingContext2D,
+      graphics[0]!,
+      1,
+      plane,
+      plane
+    );
+    expect(context.rotate).toHaveBeenCalledWith(Math.PI / 2);
+    expect(context.ellipse).toHaveBeenCalledTimes(kind === 'ellipse' ? 1 : 0);
+    expect(context.stroke).toHaveBeenCalledTimes(kind === 'ellipse' ? 0 : 1);
+    expect(context.fill).toHaveBeenCalledTimes(kind === 'line' ? 0 : 1);
+    if (kind === 'arrow') expect(context.moveTo).toHaveBeenLastCalledWith(160, 0);
+  }
+);
+
 it('uses the output origin, opacity and angle, restoring canvas state on failure', () => {
   const shape = { ...createReviewRectangle(0, 1, 1), rotation: 90, opacity: 0.4 };
   const [graphic] = reviewGraphicsAt({ enabled: true, instances: [], shapeClips: [shape] }, 0);
@@ -114,4 +155,16 @@ it('uses the output origin, opacity and angle, restoring canvas state on failure
   });
   expect(paint).toThrow('draw-failed');
   expect(methods.restore).toHaveBeenCalledTimes(2);
+});
+
+it('blocks live sampling under visible screen graphics and releases at their cut', () => {
+  const live = createReviewRectangle(0, 4, 0, true);
+  const arrow = { ...createReviewRectangle(1, 2, 1), kind: 'arrow' as const, strokeWidth: 4 };
+  const title = createReviewAnnotationTextClip('title', 'Caption', 2, 3, 3);
+  const lane = { enabled: true, instances: [], shapeClips: [live, arrow], textClips: [title] };
+  const blocked = (at: number) => reviewRegionBlocked(reviewGraphicsAt(lane, at), [], at, lane);
+  expect([0, 1, 2, 3, 4].map(blocked)).toEqual([false, true, true, false, false]);
+  expect(reviewRegionBlocked(reviewGraphicsAt({ ...lane, shapeClips: [arrow] }, 1), [], 1)).toBe(
+    false
+  );
 });

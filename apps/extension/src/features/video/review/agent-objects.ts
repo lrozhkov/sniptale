@@ -13,6 +13,9 @@ import { backgroundValues, backgroundChannels } from '../project/scene/backgroun
 import { isPlainRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import type { EditingRequest } from '@sniptale/runtime-contracts/video/editing';
 import {
+  graphicKinds,
+  isGraphicKind,
+  connectorWidth,
   liveFields,
   isLiveField,
   rectangleFields as paintFields,
@@ -23,6 +26,7 @@ import {
   movedRectangle,
   editRectangleKeys,
   checkedShape,
+  switchReviewShape,
   rectangleBeat,
   changeRectangleKey,
   reviewShapeAt,
@@ -331,6 +335,31 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
         walk(current, fields);
         continue;
       }
+      if (shape && path.length === 3 && !parents.length) {
+        if (name === 'kind' && shape.sourceX === undefined && !shape.fullFrame) {
+          result.push({
+            path: fields,
+            current,
+            type: 'string',
+            values: graphicKinds,
+            write: 'validate-with-dry-run',
+            animation: 'none',
+          });
+          continue;
+        }
+        if (name === 'strokeWidth') {
+          result.push({
+            path: fields,
+            current,
+            type: 'number',
+            ...connectorWidth,
+            write: 'validate-with-dry-run',
+            animation: 'none',
+          });
+          continue;
+        }
+        if (name === 'radius' && shape.kind !== 'rectangle') continue;
+      }
       const locked = fields.some((field) => protectedFields.has(field));
       const animated = keyContains(fields);
       const motion =
@@ -550,7 +579,17 @@ export function planObjectEdit(
     if (!points.length) throw Error('no-voice-overlap');
     return { ...change, value: points };
   });
-  const next = patchTrackValue(value, changes, edit.id === 'audio', (change) => {
+  let base = value;
+  if (shape) {
+    const select = changes.find(
+      (c) => c.action === 'set' && c.path.length === 1 && c.path[0] === 'kind'
+    );
+    if (select && isGraphicKind(select.value)) {
+      const changed = switchReviewShape(checkedShape(value), select.value);
+      base = { ...changed };
+    }
+  }
+  const next = patchTrackValue(base, changes, edit.id === 'audio', (change) => {
     if (path[0] !== 'audio') return;
     const field = change.path;
     if (
@@ -560,9 +599,7 @@ export function planObjectEdit(
       generated.push(change);
   });
   if (!isPlainRecord(next)) throw new Error('invalid-item');
-  const expected = generated.length
-    ? patchTrackValue(value, generated, edit.id === 'audio')
-    : value;
+  const expected = generated.length ? patchTrackValue(value, generated, edit.id === 'audio') : base;
   assertProtectedFields(expected, next);
   const metadata = { id: crypto.randomUUID(), at: Date.now() };
   const parent = path.slice(0, -1);

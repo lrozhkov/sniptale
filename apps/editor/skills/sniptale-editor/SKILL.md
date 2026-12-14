@@ -145,9 +145,11 @@ Give a new focus, highlight, chapter, title, narration cue, or shape a unique `r
 
 Read the focus object before deletion. If it has incoming links, check `dependents`. Set `onDependents` to `"unlink"` to remove those links and keep the other shots. A single copy gets new key IDs and no outgoing link. Overlapping copies of a zoom stay inactive until you move them to a free interval.
 
-Use `object.split` to split a rectangle at a result time in seconds. For example, use `{"type":"object.split","id":"$card","at":2.5,"ref":"right"}` in `edit.batch` after you create `card`. The original address selects the left part. Use `$right` to change the right part in the same batch. Both parts keep the motion and layer order. To trim a rectangle on the result timeline, move its start or end inward with `object.edit`.
+Use `object.split` to split a shape at a result time in seconds. For example, use `{"type":"object.split","id":"$card","at":2.5,"ref":"right"}` in `edit.batch` after you create `card`. The original address selects the left part. Use `$right` to change the right part in the same batch. Both parts keep the motion and layer order. To trim a shape on the result timeline, move its start or end inward with `object.edit`.
 
-Use `shape.create` for a rectangle. Give it a local name with `ref`. In the same batch, refer to it as `$name` in `object.edit`. After the write, use the returned object address. Read `tracks.read` with `catalog: {"kind":"objects","id":"ADDRESS","at":1.5}` for limits and computed values at a result time. Use `object.edit` for advanced content. For cuts and other timeline edits, use `timeline.edit`.
+Use `shape.create` for screen graphics. Set `kind` to `rectangle` (default), `ellipse`, `line` or `arrow`. These shapes stay on the screen when the camera moves. Use `highlight.create` for a border around a control in the recording. Only rectangles accept `source` or `fullFrame`. For lines and arrows, set `strokeWidth` to 1–32 canvas pixels and `values.fill` to the line color. See the [editing guide](references/editing-style.md) for placement.
+
+Create a shape. Give it a local name with `ref`. In the same batch, refer to it as `$name` in `object.edit`. After the write, use the returned object address. Read `tracks.read` with `catalog: {"kind":"objects","id":"ADDRESS","at":1.5}` for limits and computed values at a result time. Use `object.edit` for advanced content. For cuts and other timeline edits, use `timeline.edit`.
 
 To lift a live detail, give `shape.create` a `source` box. Set the destination in `values`. Use fractions of the original video for the source and fractions of the screen for the destination. Inspect the layer at the target time. If the layer reports `unavailable`, respect the crop and privacy limits. To follow motion, add `"follow":{"id":"$row","at":1}` to the batch for a shape with `ref: "row"`. See the [editing guide](references/editing-style.md) for a moving example.
 
@@ -326,7 +328,7 @@ To mark beats on an imported audio clip, read its object first. Keep any existin
 
 Use up to 2048 strictly increasing times from 0 to 86400 seconds in the audio file. The array replaces all marks. Use `[]` to clear them. For a clip at 1×, subtract the file trim from each mark. Add the clip start to get the result time. For example, a clip starts at 5 s with a 2 s trim. Its 2.75 s mark appears at 5.75 s. A trim hides marks outside the clip. The marks do not change playback.
 
-To align a rectangle or lifted region with an accent, use the address of an interior key. Set only `at` in this update.
+To align a shape or lifted region with an accent, use the address of an interior key. Set only `at` in this update.
 
 ```json
 {"type":"object.edit","id":"KEY_ADDRESS","action":"update","changes":[{"action":"set","path":["at"],"value":{"snap":"beat"}}]}

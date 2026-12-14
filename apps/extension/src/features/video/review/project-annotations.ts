@@ -1,4 +1,5 @@
 import { liveValues } from '../project/motion/live-region';
+import { graphicTypes } from '@sniptale/runtime-contracts/video/rectangle';
 import { rectangleTransform } from '../project/motion/rectangle';
 import type { VideoProjectShapeClip } from '../project/types';
 import { localAnimationClock } from '../project/effect-instance/timing';
@@ -85,6 +86,7 @@ function planIntrinsicAnnotationPlacement(args: {
 export function planReviewProjectAnnotations(args: {
   operationId: string;
   annotations: ReviewAnnotationEffects | undefined;
+  shapeNames?: Record<keyof typeof graphicTypes, string> | undefined;
   snapshots: readonly VideoProjectEffectSnapshot[];
   disabledFreezes?: readonly VideoProjectDisabledFreeze[];
   segments: readonly ReviewTimeSegment[];
@@ -124,7 +126,10 @@ export function planReviewProjectAnnotations(args: {
           ? `${args.operationId}:title:${index}`
           : `${args.operationId}:shape:${index}`;
       const name =
-        'text' in annotation ? annotation.text.slice(0, 64) || annotation.id : 'Rectangle';
+        'text' in annotation
+          ? annotation.text.slice(0, 64) || annotation.id
+          : (args.shapeNames?.[annotation.kind] ??
+            annotation.kind[0]!.toUpperCase() + annotation.kind.slice(1));
       result.tracks.push({
         id: trackId,
         name,
@@ -163,7 +168,7 @@ export function planReviewProjectAnnotations(args: {
         result.clips.push({
           ...placement,
           type: 'SHAPE',
-          shapeType: 'RECTANGLE',
+          shapeType: graphicTypes[annotation.kind],
           rectangle: {
             ...(live
               ? {
@@ -184,8 +189,8 @@ export function planReviewProjectAnnotations(args: {
           style: {
             fillColor: fill,
             borderRadius: radius,
-            strokeWidth: 0,
-            strokeColor: '#00000000',
+            strokeWidth: annotation.strokeWidth ?? 0,
+            strokeColor: annotation.strokeWidth === undefined ? '#00000000' : fill,
           },
           transform: rectangleTransform(annotation, args.scene),
         });

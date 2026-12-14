@@ -45,7 +45,7 @@ export type {
   QuickEditFocusKey,
 } from '../../project/motion/focus-keyframes';
 
-export const QUICK_EDIT_ADVANCED_SCHEMA_VERSION = 56;
+export const QUICK_EDIT_ADVANCED_SCHEMA_VERSION = 57;
 
 /** Bumped in v2: v1 placements were stored in source time, v2 stores result time. */
 export const QUICK_EDIT_ADVANCED_SCHEMA_V1 = 1;

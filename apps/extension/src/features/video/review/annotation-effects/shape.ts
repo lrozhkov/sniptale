@@ -1,3 +1,8 @@
+import {
+  isGraphicKind,
+  isConnector,
+  connectorWidth,
+} from '@sniptale/runtime-contracts/video/rectangle';
 import { nearestBeat, canSnapKey } from '../../audio/rhythm';
 import { liveValues, acceptsLiveMotion } from '../../project/motion/live-region';
 import type { EditingOperation } from '@sniptale/runtime-contracts/video/editing';
@@ -69,8 +74,22 @@ const placement = new Set([
   'order',
   'visualAnchor',
   'fullFrame',
+  'strokeWidth',
   'keys',
 ]);
+
+export function switchReviewShape(
+  clip: ReviewShapeClip,
+  kind: ReviewShapeClip['kind']
+): ReviewShapeClip {
+  if (clip.kind === kind || clip.fullFrame || clip.sourceX !== undefined) return clip;
+  const { strokeWidth, ...base } = clip;
+  return {
+    ...base,
+    kind,
+    ...(isConnector(kind) ? { strokeWidth: strokeWidth ?? connectorWidth.initial } : {}),
+  };
+}
 
 export function parseReviewShape(raw: unknown): ReviewShapeClip | null {
   if (
@@ -85,6 +104,8 @@ export function parseReviewShape(raw: unknown): ReviewShapeClip | null {
     order,
     enabled,
     fullFrame,
+    kind,
+    strokeWidth,
     x,
     y,
     width,
@@ -95,7 +116,7 @@ export function parseReviewShape(raw: unknown): ReviewShapeClip | null {
     fill,
   } = raw;
   if (
-    raw['kind'] !== 'rectangle' ||
+    !isGraphicKind(kind) ||
     !isPropertyKeyId(id) ||
     ['__proto__', 'prototype', 'constructor'].includes(id) ||
     !isBoundedNumber(start, 0, 86400) ||
@@ -109,6 +130,13 @@ export function parseReviewShape(raw: unknown): ReviewShapeClip | null {
     return null;
   const live = liveValues(raw);
   if (live === null || !acceptsLiveMotion(!!live, raw['keys'])) return null;
+  if (kind !== 'rectangle' && (live || fullFrame)) return null;
+  if (
+    isConnector(kind)
+      ? !isBoundedNumber(strokeWidth, connectorWidth.min, connectorWidth.max)
+      : strokeWidth !== undefined
+  )
+    return null;
   const rules = rectangleProperties;
   if (
     !rules.x.accepts(x) ||
@@ -127,7 +155,8 @@ export function parseReviewShape(raw: unknown): ReviewShapeClip | null {
   const keys = raw['keys'] === undefined ? undefined : parseRectangleKeys(raw['keys'], end - start);
   if (keys === null) return null;
   return {
-    kind: 'rectangle',
+    kind,
+    ...(typeof strokeWidth === 'number' ? { strokeWidth } : {}),
     id,
     start,
     end,

@@ -297,6 +297,8 @@ function sameTimelineAnnotationEffects(
     if (previous.shapeClips?.length !== next.shapeClips?.length) return false;
     for (const [index, a] of (previous.shapeClips ?? []).entries()) {
       const b = next.shapeClips![index]!;
+      if (a.kind !== b.kind || (a.sourceX === undefined) !== (b.sourceX === undefined))
+        return false;
       if (
         a !== b &&
         (a.id !== b.id ||

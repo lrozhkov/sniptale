@@ -351,6 +351,12 @@ function sampleNativeRectangle(
         }
       : {}),
     transform: rectangleTransform(frame, plane),
-    style: { ...clip.style, fillColor: frame.fill, borderRadius: frame.radius },
+    style: {
+      ...clip.style,
+      ...(clip.shapeType === 'LINE' || clip.shapeType === 'ARROW'
+        ? { strokeColor: frame.fill }
+        : { fillColor: frame.fill }),
+      borderRadius: frame.radius,
+    },
   };
 }

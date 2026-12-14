@@ -1,4 +1,10 @@
-import { isLiveField } from '@sniptale/runtime-contracts/video/rectangle';
+import { graphicName } from './graphic-kind';
+import {
+  isLiveField,
+  isConnector,
+  graphicKinds,
+  connectorWidth,
+} from '@sniptale/runtime-contracts/video/rectangle';
 import { normalizePaintColor } from '@sniptale/foundation/paint';
 import {
   editablePropertyKey,
@@ -11,6 +17,9 @@ import { reviewBeatGuides } from '../../features/video/review/advanced/effective
 import { useEffect, useLayoutEffect, useMemo, useState, useRef } from 'react';
 import {
   Square,
+  Circle,
+  Minus,
+  ArrowRight,
   Diamond,
   DiamondPlus,
   DiamondMinus,
@@ -25,6 +34,7 @@ import {
 import type { ReviewShapeClip } from '../../features/video/review/annotation-effects/types';
 import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
 import {
+  switchReviewShape,
   rectangleBeat,
   changeRectangleKey,
   editRectangleKeys,
@@ -117,17 +127,22 @@ export function ReviewShapeInspector({
   );
   const visible = editor.previewLane?.shapeClips?.find((c) => c.id === clip.id) ?? clip;
   const labels = names();
+  const connector = isConnector(visible.kind);
+  if (connector) labels.fill = translate('gallery.videoReview.shapeInk');
   const live = visible.sourceX !== undefined;
   const modeGroup = useRef<HTMLDivElement>(null);
   const ratioGroup = useRef<HTMLDivElement>(null);
   const mode = useLiveTool(editor.liveTool, clip.id);
   const picking = !mode.blocked && !mode.place;
   const active =
-    live && chosen.startsWith('source') !== picking
-      ? (Object.keys(clip.keys ?? {})
-          .filter(isRectangleProperty)
-          .find((key) => key.startsWith('source') === picking) ?? (picking ? 'sourceX' : 'opacity'))
-      : chosen;
+    chosen === 'radius' && visible.kind !== 'rectangle'
+      ? 'opacity'
+      : live && chosen.startsWith('source') !== picking
+        ? (Object.keys(clip.keys ?? {})
+            .filter(isRectangleProperty)
+            .find((key) => key.startsWith('source') === picking) ??
+          (picking ? 'sourceX' : 'opacity'))
+        : chosen;
   const disabled = busy || editor.pending || editor.placementGestureActive;
   const clock = resolveReviewAnnotationTextTime(clip, time, segments);
   const duration = clip.end - clip.start;
@@ -570,8 +585,39 @@ export function ReviewShapeInspector({
         </>
       ) : (
         <>
-          {full}
+          <SegmentedRow
+            ariaLabel={translate('gallery.videoReview.shapeType')}
+            columns={4}
+            value={visible.kind}
+            options={graphicKinds.map((kind) => {
+              const Icon = { rectangle: Square, ellipse: Circle, line: Minus, arrow: ArrowRight }[
+                kind
+              ];
+              return {
+                value: kind,
+                icon: <Icon size={16} />,
+                label: graphicName(kind),
+                disabled: disabled || visible.fullFrame,
+              };
+            })}
+            onChange={(kind) => change((current) => switchReviewShape(current, kind))}
+          />
+          {visible.kind === 'rectangle' && full}
           {field('fill')}
+          {connector && (
+            <AnnotationNumeric
+              editor={editor}
+              id={clip.id}
+              label={translate('videoEditor.sidebar.strokeWidthLabel')}
+              value={visible.strokeWidth ?? connectorWidth.initial}
+              min={connectorWidth.min}
+              max={connectorWidth.max}
+              step={1}
+              unit="px"
+              disabled={disabled}
+              patch={(strokeWidth) => ({ ...visible, strokeWidth })}
+            />
+          )}
           {field('opacity')}
           {!visible.fullFrame && (
             <>
@@ -589,7 +635,7 @@ export function ReviewShapeInspector({
               {field('x')}
               {field('y')}
               {field('rotation')}
-              {field('radius')}
+              {visible.kind === 'rectangle' && field('radius')}
             </ReviewDetails>
           )}
         </>
@@ -674,8 +720,8 @@ export function ReviewShapeInspector({
             label:
               clip.sourceX !== undefined
                 ? translate('gallery.videoReview.liftRegion')
-                : translate('gallery.videoReview.shapeName'),
-            icon: Square,
+                : graphicName(clip.kind),
+            icon: { rectangle: Square, ellipse: Circle, line: Minus, arrow: ArrowRight }[clip.kind],
             content,
           },
           actions,

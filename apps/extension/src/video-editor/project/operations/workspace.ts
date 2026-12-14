@@ -617,6 +617,12 @@ async function createProjectFromReview(
     imageAssets: resources.images,
     bookendAssets: resources.bookends,
     annotationSnapshots: resources.annotations,
+    shapeNames: {
+      rectangle: translate('shared.videoProject.defaultRectangleClipName'),
+      ellipse: translate('shared.videoProject.defaultEllipseClipName'),
+      line: translate('shared.videoProject.defaultLineClipName'),
+      arrow: translate('shared.videoProject.defaultArrowClipName'),
+    },
     ...(resources.camera ? { camera: resources.camera } : {}),
   });
   if (result.status !== 'prepared') {

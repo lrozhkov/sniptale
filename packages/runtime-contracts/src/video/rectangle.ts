@@ -13,6 +13,21 @@ export const rectangleFields = {
   opacity: scalar(0, 1, 0.01, 'fraction', 1),
   fill: { initial: '#17191fff', format: '#RRGGBBAA' },
 };
+export const graphicKinds = ['rectangle', 'ellipse', 'line', 'arrow'] as const;
+export type GraphicKind = (typeof graphicKinds)[number];
+export const graphicTypes = {
+  rectangle: 'RECTANGLE',
+  ellipse: 'ELLIPSE',
+  line: 'LINE',
+  arrow: 'ARROW',
+} as const;
+export const connectorWidth = scalar(1, 32, 1, 'px', 4);
+export function isGraphicKind(value: unknown): value is GraphicKind {
+  return graphicKinds.some((kind) => kind === value);
+}
+export function isConnector(kind: GraphicKind) {
+  return kind === 'line' || kind === 'arrow';
+}
 export const rectangleColor = /^#[0-9a-fA-F]{8}$/;
 export const rectangleTransitions = ['linear', 'ease-in-out', 'hold'] as const;
 

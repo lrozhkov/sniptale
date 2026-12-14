@@ -138,7 +138,8 @@ function overlays(
     return [
       {
         id: clip.id,
-        kind: 'rectangle',
+        kind: clip.kind,
+        ...(clip.strokeWidth === undefined ? {} : { strokeWidth: clip.strokeWidth }),
         order: clip.order,
         space: 'viewport' as const,
         box: { x, y, width, height, rotation: (rotation * Math.PI) / 180 },
@@ -327,14 +328,14 @@ function changedGraphics({ advanced, fullMap }: Timeline, touched: ReadonlySet<s
   if (!touched.size) return [];
   const lane = advanced.annotationEffects;
   return (['shapeClips', 'textClips', 'instances'] as const).flatMap((key) => {
-    const kind = key === 'shapeClips' ? 'rectangle' : key === 'textClips' ? 'title' : 'annotation';
+    const fallback = key === 'textClips' ? 'title' : 'annotation';
     return (lane?.[key] ?? []).flatMap((clip) => {
       if (!touched.has(address(['annotationEffects', key, '@' + clip.id]))) return [];
       const { slices } =
         'snapshotId' in clip
           ? projectReviewAnnotationEffect(clip, fullMap)
           : projectReviewAnnotationTextClip(clip, fullMap);
-      return [{ id: clip.id, kind, slices }];
+      return [{ id: clip.id, kind: 'kind' in clip ? clip.kind : fallback, slices }];
     });
   });
 }

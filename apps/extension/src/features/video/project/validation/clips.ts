@@ -233,7 +233,10 @@ function hasBaseClipFields(value: Record<string, unknown>): boolean {
         isEffectSourceRange(value['sourceRange']))) &&
     (value['rectangle'] === undefined ||
       (value['type'] === 'SHAPE' &&
-        value['shapeType'] === 'RECTANGLE' &&
+        (value['shapeType'] === 'RECTANGLE' ||
+          (isRecord(value['rectangle']) &&
+            value['rectangle']['live'] === undefined &&
+            !value['rectangle']['fullFrame'])) &&
         value['embeddedAsset'] === undefined &&
         validNativeRectangle(value['rectangle']))) &&
     (value['animationClock'] === undefined ||
