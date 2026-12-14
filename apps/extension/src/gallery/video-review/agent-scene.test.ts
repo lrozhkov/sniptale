@@ -152,3 +152,90 @@ it('omits hidden and blank captions alongside visible captions', async () => {
   expect(await point(3)).toMatchObject({ scene: { captions: [] } });
   agent.close();
 });
+
+it('reports interpolated rectangle values in layer order and clears them at the exclusive end', async () => {
+  const agent = open();
+  agent.session.setAutosaveEnabled(false);
+  const result = await agent.execute({
+    type: 'edit.batch',
+    version: (await agent.inspect()).version,
+    requestId: crypto.randomUUID(),
+    operations: [
+      {
+        type: 'shape.create',
+        ref: 'back',
+        timeDomain: 'result',
+        start: 1,
+        end: 3,
+        fullFrame: true,
+        values: { fill: '#000000ff' },
+        keys: [
+          { property: 'opacity', at: 0, value: 0 },
+          { property: 'opacity', at: 2, value: 1 },
+        ],
+      },
+      { type: 'title.create', timeDomain: 'result', start: 1, end: 3, text: 'Test' },
+    ],
+  });
+  expect(editingTools.find((t) => t.name === 'edit.batch')!.output.parse(result)).toEqual(result);
+  const point = await agent.execute({ type: 'project.inspect', at: 2 });
+  expect(editingTools.find((t) => t.name === 'project.inspect')!.output.parse(point)).toEqual(
+    point
+  );
+  expect(point).toMatchObject({
+    scene: {
+      layers: [
+        { kind: 'rectangle', opacity: 0.5, fill: '#000000ff', box: { width: 1, height: 1 } },
+        { kind: 'title' },
+      ],
+    },
+  });
+  expect(await agent.execute({ type: 'project.inspect', at: 3 })).toMatchObject({
+    scene: { layers: [] },
+  });
+  agent.close();
+});
+
+it('checks shape timing after a proposed cut and reports both clock and curve errors without writing', async () => {
+  const agent = open();
+  agent.session.setAutosaveEnabled(false);
+  const before = await agent.inspect();
+  const request = { type: 'edit.batch', version: before.version, dryRun: true, inspectAt: [1.5] };
+  const cut = { kind: 'cut', start: 1, end: 2 };
+  const shape = { type: 'shape.create', start: 1, end: 2, timeDomain: 'result', ref: 'back' };
+  const badRate = { kind: 'speed', start: 3, end: 5, rate: 3, audio: 'mute' };
+  const preview = await agent.execute({
+    ...request,
+    requestId: crypto.randomUUID(),
+    timeline: [cut, badRate],
+    operations: [{ ...shape, keys: [{ at: 2, property: 'x', value: 1 }] }],
+  });
+  expect(preview).toMatchObject({
+    applied: false,
+    issues: [
+      { section: 'timeline', index: 1, code: 'unsupported-rate', path: ['rate'] },
+      { section: 'operations', index: 0, code: 'invalid-shape' },
+    ],
+  });
+  await expect(
+    agent.execute({
+      type: 'edit.batch',
+      version: before.version,
+      requestId: crypto.randomUUID(),
+      timeline: [cut, badRate],
+      operations: [shape],
+    })
+  ).rejects.toThrow('timeline:1:unsupported-rate');
+  const fixed = await agent.execute({
+    ...request,
+    requestId: crypto.randomUUID(),
+    timeline: [cut],
+    operations: [shape],
+  });
+  expect(fixed).toMatchObject({
+    applied: false,
+    checks: [{ at: 1.5, sourceTime: 2.5, layers: [{ space: 'viewport' }] }],
+  });
+  expect(await agent.inspect()).toEqual(before);
+  agent.close();
+});

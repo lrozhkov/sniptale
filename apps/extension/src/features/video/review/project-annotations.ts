@@ -1,3 +1,5 @@
+import { rectangleTransform } from '../project/motion/rectangle';
+import type { VideoProjectShapeClip } from '../project/types';
 import { localAnimationClock } from '../project/effect-instance/timing';
 import { DEFAULT_VIDEO_TEXT_STYLE } from '../project/defaults';
 import type { VideoProjectTextClip, VideoProjectDisabledFreeze } from '../project/types';
@@ -90,13 +92,13 @@ export function planReviewProjectAnnotations(args: {
   visible: boolean;
   tracks: VideoProject['tracks'];
 }): {
-  clips: (VideoProjectEffectClip | VideoProjectTextClip)[];
+  clips: (VideoProjectEffectClip | VideoProjectTextClip | VideoProjectShapeClip)[];
   instances: VideoProjectEffectInstance[];
   snapshots: VideoProjectEffectSnapshot[];
   tracks: VideoProjectTrack[];
 } | null {
   const result = {
-    clips: [] as (VideoProjectEffectClip | VideoProjectTextClip)[],
+    clips: [] as (VideoProjectEffectClip | VideoProjectTextClip | VideoProjectShapeClip)[],
     instances: [] as VideoProjectEffectInstance[],
     snapshots: [] as VideoProjectEffectSnapshot[],
     tracks: [] as VideoProjectTrack[],
@@ -104,19 +106,23 @@ export function planReviewProjectAnnotations(args: {
   const annotations = args.annotations;
   if (!annotations) return result;
   const firstOrder = Math.min(0, ...args.tracks.map((track) => track.order)) - 1;
-  const ordered = [...annotations.instances, ...(annotations.textClips ?? [])].sort(
-    (a, b) => a.order - b.order
-  );
+  const ordered = [
+    ...annotations.instances,
+    ...(annotations.textClips ?? []),
+    ...(annotations.shapeClips ?? []),
+  ].sort((a, b) => a.order - b.order);
   for (const [index, annotation] of ordered.entries()) {
-    if ('text' in annotation) {
+    if ('text' in annotation || 'kind' in annotation) {
       const projection = projectReviewAnnotationTextClip(annotation, args.segments);
       const dormant = !projection.slices.length;
       const start = projection.slices[0]?.start ?? args.segments.at(-1)?.resultEnd ?? 0;
       const duration = dormant ? projection.duration : projection.slices.at(-1)!.end - start;
-      const trackId = `${args.operationId}:title:${index}`;
-      const name = annotation.text.slice(0, 64) || annotation.id;
-      const plane = annotation.attachment === 'content' ? args.source : args.scene;
-      const { x, y, width, height, rotation } = annotation.transform;
+      const trackId =
+        'text' in annotation
+          ? `${args.operationId}:title:${index}`
+          : `${args.operationId}:shape:${index}`;
+      const name =
+        'text' in annotation ? annotation.text.slice(0, 64) || annotation.id : 'Rectangle';
       result.tracks.push({
         id: trackId,
         name,
@@ -125,12 +131,57 @@ export function planReviewProjectAnnotations(args: {
         visible: args.visible && annotations.enabled,
         locked: false,
       });
-      const { id, enabled, fontSize, color, appearance, entrance, loop, exit } = annotation;
-      result.clips.push({
+      const placement = {
         id: `${trackId}:0`,
         trackId,
-        type: 'TEXT',
         name,
+        startTime: start,
+        ...(annotation.visualAnchor && !dormant
+          ? { animationClock: localAnimationClock(projection, start) }
+          : {}),
+        duration,
+        playbackWindow: { offset: 0, extent: duration },
+        muted: true,
+        groupId: null,
+        linkMode: 'DETACHED',
+        volume: 1,
+        volumeEnvelopeStart: 1,
+        volumeEnvelopeEnd: 1,
+        fadeInMs: 0,
+        fadeOutMs: 0,
+        transitionIn: 'NONE',
+        transitionOut: 'NONE',
+      } as const;
+      if ('kind' in annotation) {
+        const { id, enabled, fullFrame, keys, fill, radius } = annotation;
+        result.clips.push({
+          ...placement,
+          type: 'SHAPE',
+          shapeType: 'RECTANGLE',
+          rectangle: {
+            id,
+            enabled,
+            fullFrame,
+            duration: projection.duration,
+            ...(keys ? { keys: structuredClone(keys) } : {}),
+            ...(dormant ? { dormant: true } : {}),
+          },
+          style: {
+            fillColor: fill,
+            borderRadius: radius,
+            strokeWidth: 0,
+            strokeColor: '#00000000',
+          },
+          transform: rectangleTransform(annotation, args.scene),
+        });
+        continue;
+      }
+      const plane = annotation.attachment === 'content' ? args.source : args.scene;
+      const { x, y, width, height, rotation } = annotation.transform;
+      const { id, enabled, fontSize, color, appearance, entrance, loop, exit } = annotation;
+      result.clips.push({
+        ...placement,
+        type: 'TEXT',
         text: annotation.text,
         style: { ...DEFAULT_VIDEO_TEXT_STYLE },
         title: structuredClone({
@@ -155,12 +206,6 @@ export function planReviewProjectAnnotations(args: {
                 sourceInstanceId: args.source.sourceInstanceId,
               }
             : { kind: 'viewport' },
-        startTime: start,
-        ...(annotation.visualAnchor && !dormant
-          ? { animationClock: localAnimationClock(projection, start) }
-          : {}),
-        duration,
-        playbackWindow: { offset: 0, extent: duration },
         transform: {
           x: x * plane.width,
           y: y * plane.height,
@@ -169,16 +214,6 @@ export function planReviewProjectAnnotations(args: {
           rotation: (rotation * 180) / Math.PI,
           opacity: 1,
         },
-        muted: true,
-        groupId: null,
-        linkMode: 'DETACHED',
-        volume: 1,
-        volumeEnvelopeStart: 1,
-        volumeEnvelopeEnd: 1,
-        fadeInMs: 0,
-        fadeOutMs: 0,
-        transitionIn: 'NONE',
-        transitionOut: 'NONE',
       });
       continue;
     }

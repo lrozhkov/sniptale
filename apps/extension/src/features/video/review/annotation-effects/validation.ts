@@ -1,3 +1,5 @@
+import { MAX_RECTANGLE_KEYS, rectangleKeyCount } from '../../project/motion/rectangle';
+import { parseReviewShape } from './shape';
 import { isCanonicalReviewVisualAnchor, parseReviewVisualAnchor } from '../visual-anchor';
 import type { ReviewTimeSegment } from '../time-segment';
 import {
@@ -29,6 +31,7 @@ import { parseReviewTextAppearance } from './text-appearance';
 import type {
   ReviewAnnotationEffect,
   ReviewAnnotationPhaseTempo,
+  ReviewShapeClip,
   ReviewAnnotationTextClip,
   ReviewTextLoop,
   ReviewTextTransition,
@@ -670,6 +673,16 @@ export function parseReviewAnnotationEffects(
         raw['instances'].length + raw['textClips'].length > MAX_INSTANCES))
   )
     return null;
+  const shapes = raw['shapeClips'] ?? [];
+  if (
+    raw['shapeClips'] === null ||
+    !Array.isArray(shapes) ||
+    raw['instances'].length +
+      (Array.isArray(raw['textClips']) ? raw['textClips'].length : 0) +
+      shapes.length >
+      MAX_INSTANCES
+  )
+    return null;
   const instances: ReviewAnnotationEffect[] = [];
   const ids = new Set<string>();
   const orders = new Set<number>();
@@ -695,6 +708,18 @@ export function parseReviewAnnotationEffects(
       textClips.push(clip);
     }
   }
+  const shapeClips: ReviewShapeClip[] = [];
+  let remainingKeys = MAX_RECTANGLE_KEYS;
+  for (const rawShape of shapes) {
+    const shape = parseReviewShape(rawShape);
+    if (!shape || ids.has(shape.id) || orders.has(shape.order)) return null;
+    remainingKeys -= rectangleKeyCount(shape);
+    totalTextAnchorSpans += shape.visualAnchor?.length ?? 0;
+    if (remainingKeys < 0 || totalTextAnchorSpans > MAX_TOTAL_TEXT_ANCHOR_SPANS) return null;
+    ids.add(shape.id);
+    orders.add(shape.order);
+    shapeClips.push(shape);
+  }
   if (
     segments
       ? !reviewAnnotationTextWorkFitsSegments(textClips, segments)
@@ -704,6 +729,7 @@ export function parseReviewAnnotationEffects(
   return {
     enabled: raw['enabled'],
     instances: instances.sort((a, b) => a.order - b.order),
+    ...(shapeClips.length ? { shapeClips: shapeClips.sort((a, b) => a.order - b.order) } : {}),
     ...(textClips.length ? { textClips: textClips.sort((a, b) => a.order - b.order) } : {}),
   };
 }

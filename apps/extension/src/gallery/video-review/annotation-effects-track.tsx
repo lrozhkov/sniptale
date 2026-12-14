@@ -9,12 +9,23 @@ import { useReviewTimelineSnap } from './timeline-magnets';
 import { ReviewTrackVisibilityButton } from './track-row';
 import { reviewTrackMetrics, ReviewTrackCuts, ReviewTrackRow } from './track-row';
 import { useReviewResizeBoundary } from './timeline-resize-guide';
-import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { useReviewAnnotationEffects } from './annotation-effects-editor';
+import {
+  useSyncExternalStore,
+  memo,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Eye, EyeOff, Sticker } from 'lucide-react';
 import { translate, useAppLocale } from '../../platform/i18n';
 import type {
   ReviewAnnotationEffect,
   ReviewAnnotationEffectSnapshot,
+  ReviewShapeClip,
   ReviewAnnotationTextClip,
 } from '../../features/video/review/annotation-effects/types';
 import { readReviewAnnotationEffectDocument } from '../../features/video/review/annotation-effects/validation';
@@ -55,8 +66,13 @@ type Drag = {
   admission?: ReturnType<typeof deferReviewGesture>;
 };
 
+type CurveStore = ReturnType<typeof useReviewAnnotationEffects>['curveSelection'];
+const emptyCurve = () => null;
+const idleSubscribe = () => () => {};
 type TrackProps = {
+  curveSelection?: CurveStore;
   instances: readonly ReviewAnnotationEffect[];
+  shapeClips?: readonly ReviewShapeClip[] | undefined;
   textClips?: readonly ReviewAnnotationTextClip[] | undefined;
   snapshots: readonly ReviewAnnotationEffectSnapshot[];
   duration: number;
@@ -162,6 +178,10 @@ function proposeAnnotationRange(
 
 /** Source-clock plates; overlap rows are disposable and never change compositing order. */
 export function ReviewAnnotationEffectsTrack(incoming: TrackProps) {
+  const curve = useSyncExternalStore(
+    incoming.curveSelection?.subscribe ?? idleSubscribe,
+    incoming.curveSelection?.read ?? emptyCurve
+  );
   const display = incoming.projection?.display;
   const duration = incoming.projection?.resultDuration ?? incoming.duration;
   const instances = useMemo<readonly TimelineClip[]>(
@@ -183,41 +203,43 @@ export function ReviewAnnotationEffectsTrack(incoming: TrackProps) {
             }
           : item
       ),
-      ...(incoming.textClips ?? []).flatMap<TimelineClip>((clip) => {
-        if (clip.visualAnchor) {
+      ...[...(incoming.textClips ?? []), ...(incoming.shapeClips ?? [])].flatMap<TimelineClip>(
+        (clip) => {
+          if (clip.visualAnchor) {
+            return [
+              {
+                id: clip.id,
+                enabled: clip.enabled,
+                order: clip.order,
+                text: 'text' in clip ? clip.text : translate('gallery.videoReview.shapeName'),
+                isText: true,
+                visualAnchor: clip.visualAnchor,
+                authoredDuration: clip.end - clip.start,
+                start: display ? displayReviewVisualAnchor(clip, display) : clip.start,
+                end: display
+                  ? displayReviewVisualAnchor(clip, display, clip.end - clip.start)
+                  : clip.end,
+              },
+            ];
+          }
+          if (clip.start >= duration) return [];
+          const end = Math.min(duration, clip.end);
           return [
             {
               id: clip.id,
               enabled: clip.enabled,
               order: clip.order,
-              text: clip.text,
+              text: 'text' in clip ? clip.text : translate('gallery.videoReview.shapeName'),
               isText: true,
-              visualAnchor: clip.visualAnchor,
-              authoredDuration: clip.end - clip.start,
-              start: display ? displayReviewVisualAnchor(clip, display) : clip.start,
-              end: display
-                ? displayReviewVisualAnchor(clip, display, clip.end - clip.start)
-                : clip.end,
+              ...(display ? { result: { start: clip.start, end: clip.end } } : {}),
+              start: display?.resultToDisplay(clip.start) ?? clip.start,
+              end: display?.resultToDisplay(end, 'end') ?? end,
             },
           ];
         }
-        if (clip.start >= duration) return [];
-        const end = Math.min(duration, clip.end);
-        return [
-          {
-            id: clip.id,
-            enabled: clip.enabled,
-            order: clip.order,
-            text: clip.text,
-            isText: true,
-            ...(display ? { result: { start: clip.start, end: clip.end } } : {}),
-            start: display?.resultToDisplay(clip.start) ?? clip.start,
-            end: display?.resultToDisplay(end, 'end') ?? end,
-          },
-        ];
-      }),
+      ),
     ],
-    [incoming.instances, incoming.textClips, display, duration]
+    [incoming.instances, incoming.shapeClips, incoming.textClips, display, duration]
   );
   const clock = useContext(ReviewPlaybackPresentationClockContext);
   const eventInputs = {
@@ -299,6 +321,7 @@ export function ReviewAnnotationEffectsTrack(incoming: TrackProps) {
       drawing={incoming.drawing}
       compact={incoming.compact}
       projection={incoming.projection}
+      curve={curve?.id === incoming.selectedId ? curve : null}
       selectedId={incoming.selectedId}
       {...commands}
     />
@@ -325,6 +348,7 @@ type AnnotationTrackVisual = {
   drawing: TrackProps['drawing'];
   compact: TrackProps['compact'];
   projection: TrackProps['projection'];
+  curve: ReturnType<CurveStore['read']>;
   selectedId: TrackProps['selectedId'];
 };
 
@@ -411,6 +435,8 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
       ),
     [props.snapshots, neededSnapshots, locale]
   );
+  const curve = props.curve;
+  const curveRow = curve ? rows.get(curve.id) : undefined;
   const metrics = reviewTrackMetrics(props.compact);
   const height = metrics.step;
   const finish = (cancel: boolean) => {
@@ -486,7 +512,12 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
               ].join(' ')
             : '',
         ].join(' ')}
-        style={{ height: Math.max(1, ...Array.from(rows.values(), (row) => row + 1)) * height }}
+        style={{
+          height:
+            (Math.max(1, ...Array.from(rows.values(), (row) => row + 1)) +
+              (curveRow === undefined ? 0 : 1)) *
+            height,
+        }}
         onKeyDown={(event) => {
           if (
             !props.drawing ||
@@ -657,7 +688,11 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
               style={{
                 left: `${(range.start / props.duration) * 100}%`,
                 width: `${((range.end - range.start) / props.duration) * 100}%`,
-                top: (rows.get(instance.id) ?? 0) * height + metrics.inset,
+                top:
+                  ((rows.get(instance.id) ?? 0) +
+                    (curveRow !== undefined && rows.get(instance.id)! > curveRow ? 1 : 0)) *
+                    height +
+                  metrics.inset,
                 height: metrics.body,
               }}
               onKeyDown={(event) => {
@@ -862,6 +897,42 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
             </div>
           );
         })}
+        {curve && curveRow !== undefined && !preview && (
+          <div
+            role="group"
+            aria-label={curve.name}
+            data-shape-key-row=""
+            className="absolute inset-x-0 overflow-hidden"
+            style={{ top: (curveRow + 1) * height, height }}
+          >
+            {curve.points.map((point) => {
+              const left =
+                ((display?.resultToDisplay(point.target) ?? point.target) / props.duration) * 100;
+              const name = curve.name + ' · ' + point.at.toFixed(1);
+              return (
+                <button
+                  key={point.id}
+                  type="button"
+                  aria-label={name}
+                  title={name}
+                  disabled={props.busy}
+                  className={[
+                    'absolute top-0 flex h-full w-5 items-center justify-center rounded',
+                    'hover:bg-[var(--sniptale-color-surface-hover)]',
+                  ].join(' ')}
+                  style={{ left: 'clamp(0px, calc(' + left + '% - 10px), 100% - 20px)' }}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    curve.seek(point.target);
+                  }}
+                >
+                  <span aria-hidden className="size-2 rotate-45 rounded-[1px] bg-current" />
+                </button>
+              );
+            })}
+          </div>
+        )}
         <ReviewTrackCuts projection={props.projection} />
         {guide !== null ? (
           <div

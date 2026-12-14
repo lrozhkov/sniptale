@@ -1,0 +1,240 @@
+import type { EditingOperation } from '@sniptale/runtime-contracts/video/editing';
+import type { PropertyKey } from '../../project/motion/property-keys';
+import type { ReviewShapeClip } from './types';
+import { isRecord, isBoundedNumber } from '../../project/validation/primitives';
+import { isPropertyKeyId } from '../../project/motion/property-keys';
+import {
+  isRectangleProperty,
+  parseRectangleKeys,
+  rectangleProperties,
+  sampleRectangle,
+} from '../../project/motion/rectangle';
+import { isCanonicalReviewVisualAnchor, parseReviewVisualAnchor } from '../visual-anchor';
+import type { ReviewTimeSegment } from '../time-segment';
+import { resolveReviewAnnotationTextTime } from './timing';
+
+export function createReviewRectangle(start: number, end: number, order: number): ReviewShapeClip {
+  const values = rectangleProperties;
+  return {
+    id: crypto.randomUUID(),
+    enabled: true,
+    kind: 'rectangle',
+    order,
+    start,
+    end,
+    fullFrame: false,
+    x: values.x.initial,
+    y: values.y.initial,
+    width: values.width.initial,
+    height: values.height.initial,
+    fill: values.fill.initial,
+    opacity: values.opacity.initial,
+    radius: values.radius.initial,
+    rotation: values.rotation.initial,
+  };
+}
+
+const placement = new Set([
+  'id',
+  'enabled',
+  'kind',
+  'start',
+  'end',
+  'order',
+  'visualAnchor',
+  'fullFrame',
+  'keys',
+]);
+
+export function parseReviewShape(raw: unknown): ReviewShapeClip | null {
+  if (
+    !isRecord(raw) ||
+    Object.keys(raw).some((key) => !placement.has(key) && !isRectangleProperty(key))
+  )
+    return null;
+  const {
+    id,
+    start,
+    end,
+    order,
+    enabled,
+    fullFrame,
+    x,
+    y,
+    width,
+    height,
+    rotation,
+    radius,
+    opacity,
+    fill,
+  } = raw;
+  if (
+    raw['kind'] !== 'rectangle' ||
+    !isPropertyKeyId(id) ||
+    ['__proto__', 'prototype', 'constructor'].includes(id) ||
+    !isBoundedNumber(start, 0, 86400) ||
+    !isBoundedNumber(end, 0, 86400) ||
+    end <= start ||
+    !isBoundedNumber(order, 0, Number.MAX_SAFE_INTEGER) ||
+    !Number.isSafeInteger(order) ||
+    typeof enabled !== 'boolean' ||
+    typeof fullFrame !== 'boolean'
+  )
+    return null;
+  const rules = rectangleProperties;
+  if (
+    !rules.x.accepts(x) ||
+    !rules.y.accepts(y) ||
+    !rules.width.accepts(width) ||
+    !rules.height.accepts(height) ||
+    !rules.rotation.accepts(rotation) ||
+    !rules.opacity.accepts(opacity) ||
+    !rules.fill.accepts(fill) ||
+    !rules.radius.accepts(radius)
+  )
+    return null;
+  const visualAnchor = parseReviewVisualAnchor(raw['visualAnchor'], end - start);
+  if (visualAnchor === null || (visualAnchor && !isCanonicalReviewVisualAnchor(visualAnchor)))
+    return null;
+  const keys = raw['keys'] === undefined ? undefined : parseRectangleKeys(raw['keys'], end - start);
+  if (keys === null) return null;
+  return {
+    kind: 'rectangle',
+    id,
+    start,
+    end,
+    order,
+    enabled,
+    fullFrame,
+    x,
+    y,
+    width,
+    height,
+    rotation,
+    radius,
+    opacity,
+    fill,
+    ...(visualAnchor ? { visualAnchor } : {}),
+    ...(keys ? { keys } : {}),
+  };
+}
+
+export function reviewShapeAt(
+  clip: ReviewShapeClip,
+  time: number,
+  segments?: readonly ReviewTimeSegment[]
+) {
+  if (!clip.enabled) return null;
+  const clock = resolveReviewAnnotationTextTime(clip, time, segments);
+  return clock ? sampleRectangle(clip, clip, clock.elapsed) : null;
+}
+
+export type RectangleEdits = NonNullable<
+  Extract<EditingOperation, { type: 'shape.create' }>['keys']
+>;
+
+// The same decimal endpoint can round differently after subtracting the clip start.
+function localKeyTime(clip: ReviewShapeClip, at: number) {
+  const duration = clip.end - clip.start;
+  return Math.abs(at - duration) <= Number.EPSILON * Math.max(1, clip.end) * 2 ? duration : at;
+}
+
+// Only adjust a key on the former endpoint when translating an unchanged interval.
+// Preserve interiors and let normal admission reject a trim through authored keys.
+export function movedRectangle<T>(before: unknown, after: T): T {
+  if (!isRecord(before) || !isRecord(after) || !isRecord(after['keys'])) return after;
+  const start = after['start'],
+    end = after['end'],
+    oldStart = before['start'],
+    oldEnd = before['end'];
+  if (
+    typeof start !== 'number' ||
+    typeof end !== 'number' ||
+    typeof oldStart !== 'number' ||
+    typeof oldEnd !== 'number' ||
+    start === oldStart
+  )
+    return after;
+  const duration = end - start,
+    original = oldEnd - oldStart;
+  if (
+    duration === original ||
+    Math.abs(duration - original) > 2 * Number.EPSILON * Math.max(1, oldEnd, end)
+  )
+    return after;
+  const keys = { ...after['keys'] };
+  for (const [name, curve] of Object.entries(keys)) {
+    if (!Array.isArray(curve)) continue;
+    const last: unknown = curve.at(-1);
+    if (isRecord(last) && last['at'] === original)
+      keys[name] = [...(curve as unknown[]).slice(0, -1), { ...last, at: duration }];
+  }
+  return { ...after, keys };
+}
+
+export function editRectangleKeys(clip: ReviewShapeClip, edits: RectangleEdits, duplicate = false) {
+  const keys: Record<string, PropertyKey<string | number>[]> = {};
+  for (const [name, curve] of Object.entries(clip.keys ?? {})) {
+    keys[name] = curve.map((key) => (duplicate ? { ...key, id: crypto.randomUUID() } : key));
+  }
+  const seen = new Set<string>();
+  for (const { property, at: input, value, transition } of edits) {
+    const at = localKeyTime(clip, input);
+    const slot = property + '@' + at;
+    if (
+      seen.has(slot) ||
+      !isRectangleProperty(property) ||
+      !rectangleProperties[property].accepts(value)
+    )
+      throw new Error('invalid-shape-key');
+    seen.add(slot);
+    const curve = (keys[property] ??= []);
+    const index = curve.findIndex((key) => key.at === at);
+    const prev = curve[index];
+    curve[index < 0 ? curve.length : index] = {
+      at,
+      value,
+      id: prev?.id ?? crypto.randomUUID(),
+      transition: transition ?? prev?.transition ?? 'linear',
+    };
+  }
+  for (const curve of Object.values(keys)) curve.sort((a, b) => a.at - b.at);
+  return checkedShape({ ...clip, ...(Object.keys(keys).length ? { keys } : {}) });
+}
+
+export function checkedShape(input: unknown) {
+  const result = parseReviewShape(input);
+  if (!result) throw new Error('invalid-shape');
+  return result;
+}
+
+export function changeRectangleKey(
+  clip: ReviewShapeClip,
+  name: string,
+  id: string,
+  change: unknown,
+  duplicate = false
+) {
+  if (!isRectangleProperty(name)) throw new Error('invalid-shape-key');
+  const curve = clip.keys?.[name];
+  const key = curve?.find((item) => item.id === id);
+  if (!curve || !key) throw new Error('missing-item');
+  const keys = { ...clip.keys };
+  const remaining = curve.filter((item) => duplicate || item.id !== id);
+  if (change === null && !remaining.length) {
+    delete keys[name];
+    const { keys: _, ...base } = clip;
+    return checkedShape({
+      ...base,
+      [name]: key.value,
+      ...(Object.keys(keys).length ? { keys } : {}),
+    });
+  }
+  const next: unknown[] = [...remaining];
+  if (change !== null) {
+    if (!isRecord(change) || typeof change['at'] !== 'number') throw new Error('invalid-shape-key');
+    next.push({ ...change, at: localKeyTime(clip, change['at']) });
+  }
+  next.sort((a, b) => Number(isRecord(a) && a['at']) - Number(isRecord(b) && b['at']));
+  return checkedShape({ ...clip, keys: { ...keys, [name]: next } });
+}

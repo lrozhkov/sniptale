@@ -1,3 +1,4 @@
+import type { RectangleValues, RectangleMotion } from '../../project/motion/rectangle';
 import type { ReviewTextAppearance } from './text-appearance';
 import type { ReviewVisualPlacement } from '../visual-anchor';
 /** Canonical plane fractions; rotation is clockwise radians around the body centre. */
@@ -107,11 +108,19 @@ export interface ReviewAnnotationTextClip extends ReviewVisualPlacement {
   exit: ReviewTextTransition;
 }
 
+export interface ReviewShapeClip extends ReviewVisualPlacement, RectangleValues, RectangleMotion {
+  id: string;
+  enabled: boolean;
+  kind: 'rectangle';
+  order: number;
+}
+
 /** Authored lane; disabled content remains editable and retained by history. */
 export interface ReviewAnnotationEffects {
   enabled: boolean;
   instances: ReviewAnnotationEffect[];
   textClips?: ReviewAnnotationTextClip[];
+  shapeClips?: ReviewShapeClip[];
 }
 
 /** JSON resource descriptor; bytes belong to the existing project-asset authority. */
@@ -140,7 +149,7 @@ export interface ReviewAnnotationEffectSnapshot {
 export function prepareReviewAnnotationAppend(
   lane: ReviewAnnotationEffects = { enabled: true, instances: [] }
 ): { lane: ReviewAnnotationEffects; order: number } {
-  const clips = [...lane.instances, ...(lane.textClips ?? [])];
+  const clips = [...lane.instances, ...(lane.textClips ?? []), ...(lane.shapeClips ?? [])];
   const order = Math.max(-1, ...clips.map((item) => item.order)) + 1;
   if (Number.isSafeInteger(order)) return { lane, order };
 
@@ -154,8 +163,18 @@ export function prepareReviewAnnotationAppend(
     lane: {
       ...lane,
       instances: lane.instances.map(reorder),
+      ...(lane.shapeClips ? { shapeClips: lane.shapeClips.map(reorder) } : {}),
       ...(lane.textClips ? { textClips: lane.textClips.map(reorder) } : {}),
     },
     order: clips.length,
   };
 }
+
+type RectangleFrame = {
+  kind: 'rectangle';
+  attachment: 'viewport';
+  id: string;
+  order: number;
+  frame: RectangleValues;
+};
+export type ReviewGraphic = ReviewAnnotationTextClip | RectangleFrame;

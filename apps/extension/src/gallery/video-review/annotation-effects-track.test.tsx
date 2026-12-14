@@ -836,3 +836,23 @@ it('keeps title and data-review-hint unchanged across drag pointermove while pre
   expect(preview).toHaveBeenLastCalledWith({ start: 5, end: 8 });
   expect(commit).toHaveBeenCalledOnce();
 });
+
+it('shows only the active rectangle curve and seeks the mapped time from its marker', async () => {
+  const { createReviewRectangle } =
+    await import('../../features/video/review/annotation-effects/shape');
+  const seek = vi.fn();
+  const curve = { id: 'first', name: 'Opacity', points: [{ id: 'key', at: 1, target: 3 }], seek };
+  const shape = { ...createReviewRectangle(2, 5, 0), id: 'first' };
+  const props = {
+    instances: [],
+    shapeClips: [shape],
+    curveSelection: { read: () => curve, subscribe: () => () => {}, show: () => () => {} },
+  };
+  render(props);
+  const marker = host.querySelector<HTMLButtonElement>('[data-shape-key-row] button')!;
+  expect(marker.getAttribute('aria-label')).toBe('Opacity · 1.0');
+  marker.click();
+  expect(seek).toHaveBeenCalledWith(3);
+  render({ ...props, selectedId: null });
+  expect(host.querySelector('[data-shape-key-row]')).toBeNull();
+});

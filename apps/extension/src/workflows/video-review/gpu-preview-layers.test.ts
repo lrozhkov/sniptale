@@ -1,3 +1,4 @@
+import { createReviewRectangle } from '../../features/video/review/annotation-effects/shape';
 import { reviewGpuAnnotationLayer } from './gpu-preview-annotations';
 import { expect, it, vi } from 'vitest';
 import {
@@ -35,6 +36,9 @@ function fixture() {
     restore: vi.fn(),
     beginPath: vi.fn(),
     moveTo: vi.fn(),
+    lineTo: vi.fn(),
+    quadraticCurveTo: vi.fn(),
+    closePath: vi.fn(),
     roundRect: vi.fn(),
     translate: vi.fn(),
     rotate: vi.fn(),
@@ -851,3 +855,45 @@ it.each([
     expect(dispose).toHaveBeenCalledOnce();
   }
 );
+
+it('bounds the prepared shape raster and keeps a rotated rectangle inside the lease', async () => {
+  const f = fixture();
+  const shape = { ...createReviewRectangle(1, 3, 0), rotation: 90 };
+  const current = {
+    ...scene,
+    annotationEffects: {
+      lane: { enabled: true, instances: [], shapeClips: [shape] },
+      segments: [],
+      snapshots: [],
+    },
+  };
+  const geometry = reviewPresentedGeometry(current, dimensions, 1.5);
+  try {
+    const result = await reviewGpuContentLayers({
+      scene: current,
+      dimensions,
+      base: geometry.layout,
+      geometry,
+      sourceTime: 1.5,
+      fps: 30,
+      original: f.main,
+      primitives: f.primitives,
+      annotations: null,
+      admit() {},
+      signal: new AbortController().signal,
+      preparedWindow: true,
+    });
+    expect(result.viewportLayers).toHaveLength(1);
+    const rect = result.viewportLayers[0]!.rect;
+    expect(rect.width).toBeLessThan(size.width);
+    expect(rect.width).toBeGreaterThanOrEqual(size.height * shape.height);
+    expect(rect.height).toBeGreaterThanOrEqual(Math.min(size.height, size.width * shape.width));
+    const canvas = vi.mocked(f.resources.canvas).mock;
+    const index = canvas.calls.findIndex(([role]) => role === 'preview-gpu-annotation-text');
+    const { context } = canvas.results[index]!.value;
+    expect(context.fill).toHaveBeenCalledTimes(1);
+    expect(context.fillText).not.toHaveBeenCalled();
+  } finally {
+    f.primitives.dispose();
+  }
+});

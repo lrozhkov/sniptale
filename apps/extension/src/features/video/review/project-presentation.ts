@@ -374,6 +374,7 @@ function fitMainPlacement(
     const end = clip.startTime + clip.duration;
     if (
       (aligned && clip.type !== 'AUDIO') ||
+      (clip.type === 'SHAPE' && clip.rectangle?.dormant) ||
       (clip.type === 'TEXT' && clip.title?.dormant) ||
       (clip.type === 'EFFECT' && clip.sourceRange?.dormant) ||
       end <= boundary ||
@@ -402,6 +403,10 @@ function fitMainPlacement(
         });
         continue;
       }
+      if (clip.type === 'SHAPE' && clip.rectangle) {
+        clips.push({ ...clip, rectangle: { ...clip.rectangle, dormant: true } });
+        continue;
+      }
       if (clip.type === 'TEXT' && clip.title) {
         clips.push({ ...clip, title: { ...clip.title, dormant: true } });
         continue;
@@ -415,11 +420,17 @@ function fitMainPlacement(
       clip.type !== 'VIDEO' &&
       clip.type !== 'AUDIO' &&
       clip.type !== 'EFFECT' &&
+      !(clip.type === 'SHAPE' && clip.rectangle) &&
       !(clip.type === 'TEXT' && clip.title)
     )
       return null;
     const existingWindow = clip.playbackWindow;
-    if (existingWindow && clip.type !== 'EFFECT' && !(clip.type === 'TEXT' && clip.title))
+    if (
+      existingWindow &&
+      clip.type !== 'EFFECT' &&
+      !(clip.type === 'SHAPE' && clip.rectangle) &&
+      !(clip.type === 'TEXT' && clip.title)
+    )
       return null;
     const placementDuration = duration - clip.startTime;
     const offset = existingWindow?.offset ?? 0;

@@ -2364,3 +2364,165 @@ test('Native marker title survives Gallery transfer, reload and export without s
     );
   }
 });
+
+for (const locale of ['ru', 'en'] as const) {
+  test('Gallery animated rectangle goes to Native in ' + locale, async ({ page }, info) => {
+    test.setTimeout(90000);
+    const theme = locale === 'ru' ? 'light' : 'dark';
+    await page.setViewportSize(
+      locale === 'ru' ? { width: 1280, height: 560 } : { width: 1920, height: 900 }
+    );
+    const host = await startHostServer();
+    const label = (key: Parameters<typeof translate>[0]) => translate(key, locale);
+    const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
+    const button = (key: Parameters<typeof translate>[0]) =>
+      dialog.getByRole('button', { name: label(key), exact: true });
+    try {
+      await applyHarnessBootstrap(page, {
+        preserveMediaLibrary: true,
+        storage: { 'sniptale-locale-preference': locale, 'sniptale-theme-preference': theme },
+      });
+      await page.goto(host.origin + GALLERY_HARNESS_PATH + '?theme=' + theme);
+      await page.locator('[data-ui="gallery.page.root"]').waitFor();
+      await seedReviewVideo(page, 'review-vp8-opus.webm', { width: 160, height: 90, duration: 12 });
+      await page.reload();
+      await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+      await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+      await button('gallery.videoReview.advancedEditing').click();
+      await dialog
+        .locator('[data-review-header-track="annotationEffects"] [data-review-track-select]')
+        .click();
+      const video = dialog.locator('[data-ui="gallery.videoReview.stage"] video').first();
+      await video.evaluate((node: HTMLVideoElement) => {
+        node.currentTime = 1;
+      });
+      await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.seeking)).toBe(false);
+      await button('gallery.videoReview.shapeAdd').click();
+      const panel = dialog.locator('[data-ui="gallery.videoReview.shapeInspector"]');
+      await expect(panel).toBeVisible();
+      await expect(button('gallery.videoReview.shapeFade')).toBeEnabled();
+      const front = dialog.locator('canvas[data-preview-front="true"]');
+      const checkFrame = async () =>
+        expect
+          .poll(() =>
+            front.evaluate((canvas: HTMLCanvasElement) => {
+              const read = document.createElement('canvas');
+              read.width = read.height = 10;
+              const ctx = read.getContext('2d')!;
+              ctx.drawImage(canvas, 0, 0, 10, 10);
+              return Array.from(ctx.getImageData(5, 5, 1, 1).data);
+            })
+          )
+          .toEqual([23, 25, 31, 255]);
+      await checkFrame();
+      await page.screenshot({ path: info.outputPath('rectangle.png'), fullPage: false });
+      await button('gallery.videoReview.shapeFade').click();
+      await expect(button('gallery.videoReview.focusKeyNext')).toBeEnabled();
+      const markers = dialog.locator('[data-shape-key-row] button');
+      await expect(markers).toHaveCount(4);
+      await markers.first().scrollIntoViewIfNeeded();
+      await button('gallery.videoReview.focusKeyNext').press('Enter');
+      await expect(button('gallery.videoReview.focusKeyPrev')).toBeEnabled();
+      await checkFrame();
+      await page.screenshot({ path: info.outputPath('keys.png'), fullPage: false });
+      if (locale === 'en') {
+        const scroll = dialog.locator('.review-inspector-scroll');
+        const original = await scroll.evaluate((node) =>
+          Number.parseFloat(getComputedStyle(node).width)
+        );
+        for (const width of [320, 523, 524, 525]) {
+          await resizeInspector(page, dialog, width);
+          await expect
+            .poll(() => scroll.evaluate((node) => node.scrollWidth <= node.clientWidth))
+            .toBe(true);
+        }
+        await resizeInspector(page, dialog, original);
+        const toolbar = dialog.locator('.review-timeline-toolbar');
+        const readWidth = () =>
+          toolbar.evaluate((n) => Number.parseFloat(getComputedStyle(n).width));
+        const inset = 1920 - (await readWidth());
+        for (const width of [1439, 1440, 1441]) {
+          await page.setViewportSize({ width: Math.round(width + inset), height: 900 });
+          await expect.poll(readWidth).toBe(width);
+          await expect(button('gallery.videoReview.shapeAdd')).toBeInViewport();
+        }
+        await page.setViewportSize({ width: 1920, height: 900 });
+      } else {
+        await page.setViewportSize({ width: 1024, height: 560 });
+        const scroll = dialog.locator('[data-ui="gallery.videoReview.workspaceScroll"]');
+        await expect
+          .poll(() => scroll.evaluate((node) => node.scrollWidth > node.clientWidth))
+          .toBe(true);
+        await scroll.evaluate((node) => {
+          node.scrollLeft = node.scrollWidth;
+        });
+        await button('gallery.videoReview.shapeClear').scrollIntoViewIfNeeded();
+        await expect(button('gallery.videoReview.shapeClear')).toBeInViewport();
+        await page.setViewportSize({ width: 1280, height: 560 });
+      }
+      await button('gallery.videoReview.undo').click();
+      await expect(button('gallery.videoReview.shapeFade')).toBeEnabled();
+      await button('gallery.videoReview.redo').click();
+      await expect(button('gallery.videoReview.shapeClear')).toBeEnabled();
+      await dialog.locator('[data-ui="gallery.videoReview.moreActions"]').click();
+      await page
+        .getByRole('menuitem', { name: label('gallery.videoReview.openVideoEditor') })
+        .click();
+      await expect
+        .poll(() => page.evaluate(() => window.__sniptaleHarness?.getCreatedTabs().length))
+        .toBe(1);
+      const tab = await page.evaluate(() => window.__sniptaleHarness!.getCreatedTabs()[0]!);
+      await page.goto(host.origin + VIDEO_EDITOR_HARNESS_PATH + new URL(tab.url!).search);
+      await page.locator('[data-ui="video-editor.timeline.surface"]').waitFor();
+      await page.reload();
+      await page.locator('[data-ui="video-editor.timeline.surface"]').waitFor();
+      const project = (await readNativeVideoProject(page))!;
+      expect(project.clips.find((c) => c.type === 'SHAPE')).toMatchObject({
+        rectangle: { keys: { opacity: [{ value: 0 }, { value: 1 }, { value: 1 }, { value: 0 }] } },
+      });
+      const shape = project.clips.find((c) => c.type === 'SHAPE')!;
+      await page.locator('[data-project-timeline-clip="' + shape.id + '"]').click();
+      await page
+        .getByRole('tab', { name: label('videoEditor.sidebar.inspectorGroupStyle'), exact: true })
+        .click();
+      await page
+        .getByRole('button', { name: label('videoEditor.sidebar.fillLabel'), exact: true })
+        .click();
+      const fill = page.getByRole('textbox', {
+        name: label('videoEditor.sidebar.fillLabel'),
+        exact: true,
+      });
+      await fill.fill('#749ACE', { timeout: 5000 });
+      await fill.press('Enter');
+      await expect
+        .poll(async () =>
+          (await readNativeVideoProject(page))?.clips.find((c) => c.id === shape.id)
+        )
+        .toMatchObject({
+          style: { fillColor: '#749ace' },
+          rectangle: {
+            keys: { opacity: [{ value: 0 }, { value: 1 }, { value: 1 }, { value: 0 }] },
+          },
+        });
+      const ruler = page.locator('[data-ui="video-editor.timeline.ruler"]');
+      const bounds = await ruler.boundingBox();
+      if (!bounds) throw new Error('Missing timeline ruler');
+      await ruler.click({ position: { x: bounds.width / 6, y: bounds.height / 2 } });
+      await expect
+        .poll(() =>
+          page.locator('[data-preview-stage-canvas]').evaluate((node: HTMLCanvasElement) => {
+            const canvas = document.createElement('canvas');
+            const context = canvas.getContext('2d')!;
+            context.drawImage(node, 0, 0, 10, 10);
+            return Array.from(context.getImageData(5, 5, 1, 1).data);
+          })
+        )
+        .toEqual([116, 154, 206, 255]);
+      await page.screenshot({ path: info.outputPath('native-rectangle.png'), fullPage: false });
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        host.server.close((error) => (error ? reject(error) : resolve()))
+      );
+    }
+  });
+}

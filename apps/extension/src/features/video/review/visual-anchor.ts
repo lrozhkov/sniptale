@@ -380,7 +380,7 @@ function buildReviewVisualSlices(
   return slices;
 }
 
-function findReviewTimeSegmentAtResultTime(
+export function findReviewTimeSegmentAtResultTime(
   segments: readonly ReviewTimeSegment[],
   resultTime: number
 ): ReviewTimeSegment | undefined {

@@ -1,3 +1,6 @@
+import { animationElapsed } from '../../../project/effect-instance/timing';
+import { rectangleTransform, sampleRectangle } from '../../../project/motion/rectangle';
+import type { VideoProjectShapeClip } from '../../../project/types/model';
 import { animatedTitleSample } from '../../../project/text/animated-title';
 import { resolveCameraShadowVector } from '../../../project/camera/shadow-direction';
 import { VIDEO_PROJECT_ATTACHMENT_GEOMETRY } from '../../../project/types/export';
@@ -77,6 +80,11 @@ function createVisualLayer(
     return null;
   }
 
+  if (clip.type === 'SHAPE' && clip.rectangle) {
+    const sampled = sampleNativeRectangle(clip, project, currentTime);
+    if (!sampled) return null;
+    clip = sampled;
+  }
   const opacity = getClipCompositeVisualOpacity(project, clip, currentTime);
   if (opacity <= 0 && !options.includeTransparent) {
     return null;
@@ -281,4 +289,38 @@ function collectEffectInputClipIds(plans: readonly EffectRuntimeFramePlan[]): Se
     }
   }
   return clipIds;
+}
+
+/** Keep the ordinary Native style and transform editable even when a curve is present. */
+function sampleNativeRectangle(
+  clip: VideoProjectShapeClip,
+  plane: { width: number; height: number },
+  time: number
+): VideoProjectShapeClip | null {
+  const motion = clip.rectangle;
+  if (!motion) return clip;
+  if (!motion.enabled || motion.dormant) return null;
+  const elapsed = animationElapsed(clip, time);
+  if (elapsed === null) return null;
+  if (!motion.keys && !motion.fullFrame) return clip;
+  const { transform, style } = clip;
+  const frame = sampleRectangle(
+    {
+      x: transform.x / plane.width,
+      y: transform.y / plane.height,
+      width: transform.width / plane.width,
+      height: transform.height / plane.height,
+      rotation: transform.rotation,
+      opacity: transform.opacity,
+      fill: style.fillColor,
+      radius: style.borderRadius,
+    },
+    motion,
+    elapsed
+  );
+  return {
+    ...clip,
+    transform: rectangleTransform(frame, plane),
+    style: { ...style, fillColor: frame.fill, borderRadius: frame.radius },
+  };
 }

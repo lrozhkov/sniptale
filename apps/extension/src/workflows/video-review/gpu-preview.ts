@@ -1,3 +1,7 @@
+import {
+  drawReviewGraphic,
+  reviewGraphicsAt,
+} from '../../features/video/composition/draw/annotation-graphics';
 import type { GpuPreviewRasterProgram } from '../../features/video/composition/canvas/gpu-preview-types';
 import type {
   PreviewPerformanceObserver,
@@ -13,13 +17,12 @@ import type { ExportEnhancer } from '../../features/video/composition/export-enh
 import { prepareReviewExportSourceSampling } from './export-source-sampling';
 import { reviewSplitScreenAt } from './camera-split-screen';
 import {
-  drawReviewAnnotationText,
   reviewActiveAnnotationText,
   reviewAnnotationLayers,
 } from '../../features/video/composition/draw/annotation-text';
 import type {
   ReviewAnnotationEffect,
-  ReviewAnnotationTextClip,
+  ReviewGraphic,
 } from '../../features/video/review/annotation-effects/types';
 import type { VideoCompositionFrameSource } from '../../features/video/composition/draw/media-source';
 import {
@@ -1336,13 +1339,15 @@ export function createReviewGpuPreview(args: {
       const retainCameraArtwork = shareArtwork && output.kind === 'presentation';
       if (retainCameraArtwork && !screen?.clip) retireObjectMaterial(reviewGpuSplitMaskRole);
       const transformMain = input.transition?.blend.plan.type === 'gl' || splitScreen;
+      const graphicTime =
+        preparingEndpoint && input.fixedPreparation
+          ? input.fixedPreparation.resultTime
+          : geometry.resultTime;
       const finalAnnotationText =
         !deferStyleViewportAnnotations && transformMain && lane?.enabled
           ? reviewActiveAnnotationText(
-              lane.textClips ?? [],
-              preparingEndpoint && input.fixedPreparation
-                ? input.fixedPreparation.resultTime
-                : geometry.resultTime,
+              reviewGraphicsAt(lane, graphicTime, annotationSegments),
+              graphicTime,
               'viewport',
               annotationSegments
             )
@@ -1584,10 +1589,14 @@ export function createReviewGpuPreview(args: {
       };
       let dissolveTextLayers: GpuPreviewLayer[] | undefined;
       const currentDissolveText = () => {
-        if (transitionPlan?.type !== 'dissolve' || !lane?.enabled || !lane.textClips?.length)
+        if (
+          transitionPlan?.type !== 'dissolve' ||
+          !lane?.enabled ||
+          (!lane.textClips?.length && !lane.shapeClips?.length)
+        )
           return [];
         dissolveTextLayers ??= reviewGpuViewportAnnotationLayers({
-          clips: lane.textClips,
+          clips: reviewGraphicsAt(lane, geometry.resultTime, annotationSegments),
           primitives,
           dimensions,
           time: geometry.resultTime,
@@ -2235,12 +2244,12 @@ export function createReviewGpuPreview(args: {
       if (deferStyleViewportAnnotations && lane?.enabled) {
         const ordered = reviewAnnotationLayers<(typeof deferredStyleViewportEntries)[number]>(
           deferredStyleViewportEntries,
-          lane.textClips ?? [],
+          reviewGraphicsAt(lane, geometry.resultTime, annotationSegments),
           geometry.resultTime,
           'viewport',
           annotationSegments
         );
-        const textRun: ReviewAnnotationTextClip[] = [];
+        const textRun: ReviewGraphic[] = [];
         const flushText = () => {
           if (!textRun.length) return;
           const raster = primitives.raster(
@@ -2248,7 +2257,7 @@ export function createReviewGpuPreview(args: {
             dimensions.backing,
             (context) => {
               for (const clip of textRun)
-                drawReviewAnnotationText(
+                drawReviewGraphic(
                   context,
                   clip,
                   geometry.resultTime,
@@ -2262,7 +2271,7 @@ export function createReviewGpuPreview(args: {
           textRun.length = 0;
         };
         for (const layer of ordered) {
-          if (layer.kind === 'text') textRun.push(layer.clip);
+          if (layer.kind !== 'package') textRun.push(layer.clip);
           else {
             flushText();
             styleViewportLayers.push(

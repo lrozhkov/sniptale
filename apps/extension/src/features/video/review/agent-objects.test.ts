@@ -1,3 +1,4 @@
+import { planReviewBatch } from './editing-commands';
 import { expect, it } from 'vitest';
 import { createQuickEditAdvancedContent } from './advanced/defaults';
 import { inspectReviewObjects, planObjectEdit } from './agent-objects';
@@ -73,4 +74,101 @@ it('resolves edits independently of position and validates copies before admissi
     'ambiguous-object'
   );
   expect(inspectReviewObjects(doc, 'audio/original')).toMatchObject({ actions: ['update'] });
+});
+
+it('preserves shape and key identities across updates and bakes the last deleted key', () => {
+  const doc: ReviewDocument = {
+    edits: [],
+    annotations: [],
+    canvasComments: [],
+    advancedContent: createQuickEditAdvancedContent(),
+  };
+  const { after } = planReviewBatch(doc, 10, [
+    {
+      type: 'shape.create',
+      start: 2,
+      end: 6,
+      timeDomain: 'result',
+      keys: [
+        { at: 2, property: 'x', value: 1 },
+        { at: 0, property: 'x', value: 0 },
+      ],
+    },
+  ]);
+  doc.advancedContent = after;
+  const clip = after.annotationEffects!.shapeClips![0]!;
+  const id = 'annotationEffects/shapeClips/@' + clip.id;
+  const first = clip.keys!.x![0]!.id;
+  const address = id + '/keys/x/@' + first;
+  expect(inspectReviewObjects(doc, id, 3, 10)).toMatchObject({
+    properties: expect.arrayContaining([
+      expect.objectContaining({ path: ['x'], animation: 'keys', computed: 0.5, min: -4, max: 4 }),
+    ]),
+  });
+  expect(inspectReviewObjects(doc, address)).toMatchObject({
+    properties: expect.arrayContaining([
+      expect.objectContaining({ path: ['at'], max: 4, unit: 'seconds' }),
+    ]),
+  });
+  function apply(...ops: Parameters<typeof planReviewBatch>[2]) {
+    doc.advancedContent = planReviewBatch(doc, 10, ops).after;
+    return doc.advancedContent.annotationEffects?.shapeClips;
+  }
+  const update = { type: 'object.edit' as const, id, action: 'update' as const };
+  expect(
+    apply({ ...update, keys: [{ property: 'x', at: 0, value: 0.1 }] })![0]!.keys!.x![0]
+  ).toMatchObject({ id: first, value: 0.1 });
+  const copy = apply({ ...update, action: 'duplicate' })![1]!;
+  expect(copy.keys!.x![0]!.id).not.toBe(first);
+  expect(
+    apply({ ...update, id: address, changes: [{ path: ['at'], action: 'set', value: 3 }] })![0]!
+      .keys!.x![1]!.id
+  ).toBe(first);
+  const remove = { ...update, action: 'delete' as const };
+  expect(
+    apply(
+      { ...remove, id: address },
+      { ...remove, id: id + '/keys/x/@' + clip.keys!.x![1]!.id }
+    )![0]
+  ).toMatchObject({ x: 1 });
+  expect(doc.advancedContent.annotationEffects!.shapeClips![0]!.keys).toBeUndefined();
+  expect(
+    apply(remove, { ...remove, id: 'annotationEffects/shapeClips/@' + copy.id })
+  ).toBeUndefined();
+});
+
+it('moves the last decimal key with a shape and rejects a real trim without changing the source', () => {
+  const doc: ReviewDocument = {
+    edits: [],
+    annotations: [],
+    canvasComments: [],
+    advancedContent: createQuickEditAdvancedContent(),
+  };
+  doc.advancedContent = planReviewBatch(doc, 10, [
+    {
+      type: 'shape.create',
+      start: 0,
+      end: 1.6,
+      timeDomain: 'result',
+      keys: [{ at: 1.6, property: 'x', value: 1 }],
+    },
+  ]).after;
+  const shape = doc.advancedContent.annotationEffects!.shapeClips![0]!;
+  const move = (end: number) =>
+    planReviewBatch(doc, 10, [
+      {
+        type: 'object.edit',
+        action: 'update',
+        id: 'annotationEffects/shapeClips/@' + shape.id,
+        changes: [
+          { action: 'set', path: ['start'], value: 3 },
+          { action: 'set', path: ['end'], value: end },
+        ],
+      },
+    ]);
+  expect(() => move(4.59)).toThrow();
+  expect(move(4.6).after.annotationEffects?.shapeClips).toMatchObject([
+    { id: shape.id, keys: { x: [{ ...shape.keys!.x![0], at: 4.6 - 3 }] } },
+  ]);
+  expect(shape.keys!.x![0]!.at).toBe(1.6);
 });

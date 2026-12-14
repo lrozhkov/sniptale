@@ -292,6 +292,22 @@ function sameTimelineAnnotationEffects(
     )
       return false;
   }
+  if (previous.shapeClips !== next.shapeClips) {
+    if (previous.shapeClips?.length !== next.shapeClips?.length) return false;
+    for (const [index, a] of (previous.shapeClips ?? []).entries()) {
+      const b = next.shapeClips![index]!;
+      if (
+        a !== b &&
+        (a.id !== b.id ||
+          a.enabled !== b.enabled ||
+          a.order !== b.order ||
+          a.start !== b.start ||
+          a.end !== b.end ||
+          !sameTimelineVisualAnchor(a.visualAnchor, b.visualAnchor))
+      )
+        return false;
+    }
+  }
   const prevText = previous.textClips;
   const nextText = next.textClips;
   if (prevText === nextText) return true;

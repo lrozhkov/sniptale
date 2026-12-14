@@ -1,3 +1,7 @@
+import {
+  drawReviewGraphic,
+  reviewGraphicsAt,
+} from '../../features/video/composition/draw/annotation-graphics';
 import type { ReviewAnnotationEffect } from '../../features/video/review/annotation-effects/types';
 import { hasMagnificationDemand } from '../../features/video/composition/export-enhancement/prepared-source';
 import { hasSourceImageFilters } from '../../features/image-filters/contract';
@@ -138,7 +142,6 @@ import {
 import type { ExportEnhancer } from '../../features/video/composition/export-enhancement/enhancer';
 import { selectReviewCutTransitionSource } from './cut-transition-frames';
 import {
-  drawReviewAnnotationText,
   reviewActiveAnnotationText,
   reviewAnnotationLayers,
 } from '../../features/video/composition/draw/annotation-text';
@@ -1387,11 +1390,14 @@ async function drawPreparedCanvasFrame(
     (splitScreen && (splitScreen.width < 1 || splitScreen.height < 1 || splitScreen.clip));
   const lane = scene.annotationEffects?.lane;
   const annotationSegments = scene.annotationEffects?.segments;
-  const nativeText = lane?.enabled ? lane.textClips : undefined;
+  const nativeGraphics =
+    lane?.enabled && (lane.textClips || lane.shapeClips)
+      ? reviewGraphicsAt(lane, annotationTextTime, annotationSegments)
+      : undefined;
   const finalAnnotationText =
     !deferStyleViewportAnnotations && transformMain
       ? reviewActiveAnnotationText(
-          nativeText ?? [],
+          nativeGraphics ?? [],
           annotationTextTime,
           'viewport',
           annotationSegments
@@ -1460,8 +1466,8 @@ async function drawPreparedCanvasFrame(
     const target = { x: 0, y: 0, width: canvas.width, height: canvas.height };
     for (const layer of layers) {
       signal.throwIfAborted();
-      if (layer.kind === 'text') {
-        drawReviewAnnotationText(
+      if (layer.kind !== 'package') {
+        drawReviewGraphic(
           context,
           layer.clip,
           annotationTextTime,
@@ -1620,7 +1626,7 @@ async function drawPreparedCanvasFrame(
         : allPlans.filter((entry) => entry.instance.attachment === 'viewport');
       const streamViewport =
         !deferStyleViewportAnnotations &&
-        !!nativeText?.some((clip) => (clip.attachment ?? 'viewport') === 'viewport') &&
+        !!nativeGraphics?.some((clip) => (clip.attachment ?? 'viewport') === 'viewport') &&
         viewportPlans.length > 0 &&
         allPlans.length > EFFECT_RUNTIME_RESOURCE_LIMITS.maxLiveCanvases;
       const plans = streamViewport
@@ -1768,10 +1774,10 @@ async function drawPreparedCanvasFrame(
                   }
                 : {}),
               ...(annotations ? { annotationFrames: annotations.entries } : {}),
-              ...(nativeText
+              ...(nativeGraphics
                 ? {
                     annotationText: {
-                      clips: nativeText,
+                      clips: nativeGraphics,
                       viewport: dimensions.canonical,
                       content: scene.source,
                       resultTime: annotationTextTime,
@@ -1798,7 +1804,7 @@ async function drawPreparedCanvasFrame(
           frame,
           renderer: assets.annotations,
           plans: viewportPlans,
-          clips: transformMain ? [] : (nativeText ?? []),
+          clips: transformMain ? [] : (nativeGraphics ?? []),
           density,
           fps,
           annotationScope,
@@ -1935,7 +1941,7 @@ async function drawPreparedCanvasFrame(
           : [];
       const target = { x: 0, y: 0, width: canvas.width, height: canvas.height };
       const streamDeferredViewport =
-        !!nativeText?.some((clip) => (clip.attachment ?? 'viewport') === 'viewport') &&
+        !!nativeGraphics?.some((clip) => (clip.attachment ?? 'viewport') === 'viewport') &&
         viewportPlans.length > EFFECT_RUNTIME_RESOURCE_LIMITS.maxLiveCanvases;
       if (streamDeferredViewport && assets.annotations) {
         const annotationScope =
@@ -1946,7 +1952,7 @@ async function drawPreparedCanvasFrame(
           frame,
           renderer: assets.annotations,
           plans: viewportPlans,
-          clips: nativeText ?? [],
+          clips: nativeGraphics ?? [],
           density: viewportDensity,
           fps,
           annotationScope,
@@ -1968,7 +1974,7 @@ async function drawPreparedCanvasFrame(
           signal.throwIfAborted();
           const layers = reviewAnnotationLayers(
             bitmap.entries,
-            nativeText ?? [],
+            nativeGraphics ?? [],
             annotationTextTime,
             'viewport',
             annotationSegments
@@ -1976,7 +1982,7 @@ async function drawPreparedCanvasFrame(
           for (const layer of layers) {
             if (layer.kind === 'package') drawReviewAnnotationFrame(context, layer.frame, target);
             else
-              drawReviewAnnotationText(
+              drawReviewGraphic(
                 context,
                 layer.clip,
                 annotationTextTime,
@@ -1990,12 +1996,12 @@ async function drawPreparedCanvasFrame(
         }
       } else {
         for (const clip of reviewActiveAnnotationText(
-          nativeText ?? [],
+          nativeGraphics ?? [],
           annotationTextTime,
           'viewport',
           annotationSegments
         ))
-          drawReviewAnnotationText(
+          drawReviewGraphic(
             context,
             clip,
             annotationTextTime,
@@ -2006,7 +2012,7 @@ async function drawPreparedCanvasFrame(
       }
     } else {
       for (const clip of finalAnnotationText)
-        drawReviewAnnotationText(
+        drawReviewGraphic(
           context,
           clip,
           annotationTextTime,

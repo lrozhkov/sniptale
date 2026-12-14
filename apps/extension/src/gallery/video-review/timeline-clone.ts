@@ -1,3 +1,4 @@
+import { editRectangleKeys } from '../../features/video/review/annotation-effects/shape';
 import { createReviewTransition } from '../../features/video/review/transition-edit';
 import { prepareReviewAnnotationAppend } from '../../features/video/review/annotation-effects/types';
 import type { ReviewEdit, ReviewSelection } from '../../features/video/review/types';
@@ -178,7 +179,13 @@ export function cloneReviewTimelineSelection(args: {
         const { lane, order } = prepareReviewAnnotationAppend(next.annotationEffects);
         const text = lane.textClips?.find((item) => item.id === selection.id);
         const source = lane.instances.find((item) => item.id === selection.id);
-        if (!text && !source) return null;
+        const shape = lane.shapeClips?.find((item) => item.id === selection.id);
+        if (shape)
+          lane.shapeClips = [
+            ...(lane.shapeClips ?? []),
+            editRectangleKeys({ ...shape, id: id(), order }, [], true),
+          ];
+        if (!shape && !text && !source) return null;
         next.annotationEffects = lane;
         if (text)
           lane.textClips = [

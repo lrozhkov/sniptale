@@ -74,7 +74,12 @@ export async function inspectTracks(state: ReturnType<Session['getSnapshot']>, r
     ])
   );
   if (request.catalog?.kind === 'objects') {
-    const value = inspectReviewObjects(document, request.catalog.id);
+    const value = inspectReviewObjects(
+      document,
+      request.catalog.id,
+      request.catalog.at,
+      workspace.source.duration
+    );
     return { projectId: workspace.aggregateId, enabled, value };
   }
   const data = request.catalog

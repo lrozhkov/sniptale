@@ -398,6 +398,24 @@ it('claims once, serializes clarification against edits and cancels a wait on di
     if (!('assignment' in updated) || !updated.assignment) throw new Error('read');
     review.revision = updated.assignment.revision;
     expect(updated.assignment.messages[0]?.text).toBe('More');
+    const before = session.getSnapshot().snapshot.workspace.cursor;
+    for (const operation of [
+      { type: 'object.edit', action: 'delete', id: 'annotations/@a' },
+      {
+        type: 'track.patch',
+        changes: [{ action: 'set', path: ['zoom', 'enabled'], value: false }],
+      },
+    ]) {
+      await expect(
+        call('edit.batch', {
+          ...edit,
+          requestId: crypto.randomUUID(),
+          version: updated.version,
+          operations: [...edit.operations, operation],
+        })
+      ).rejects.toThrow('review-unsupported');
+      expect(session.getSnapshot().snapshot.workspace.cursor).toBe(before);
+    }
     await call('edit.batch', { ...edit, version: updated.version });
     const checked = await call('review.read', { connectionId });
     if (!('assignment' in checked) || !checked.assignment) throw new Error('read');

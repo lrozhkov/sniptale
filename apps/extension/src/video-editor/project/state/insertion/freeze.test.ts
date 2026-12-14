@@ -1,3 +1,4 @@
+import { createReviewRectangle } from '../../../../features/video/review/annotation-effects/shape';
 import { resolveVideoCompositionFrame } from '../../../../features/video/composition/timeline/frame';
 import {
   hasCameraMediaAt,
@@ -311,4 +312,62 @@ it.each([
   const before = store.getState();
   expect(before.insertFreeze(owner.id, { ...sample, ...patch }, project).status).toBe('rejected');
   expect(store.getState()).toBe(before);
+});
+
+it('restores an animated rectangle on its original hold clock', () => {
+  const input = cameraFixture();
+  input.ui.mode = 'basic';
+  input.document.edits = [
+    {
+      id: 'pause',
+      kind: 'freeze',
+      start: 4,
+      end: 4,
+      requestedStart: 4,
+      requestedEnd: 4,
+      duration: 2,
+      frameTime: 3.98,
+      frameDuration: 0.04,
+    },
+  ];
+  const rectangle = createReviewRectangle(4.5, 5.5, 0);
+  rectangle.visualAnchor = [
+    { start: 0.5, end: 1.5, offset: 0, rate: 1, sourceTime: 4, freezeId: 'pause' },
+  ];
+  rectangle.keys = {
+    opacity: [
+      { at: 0, id: 'start', value: 0, transition: 'linear' },
+      { at: 1, id: 'end', value: 1, transition: 'hold' },
+    ],
+  };
+  input.document.advancedContent.annotationEffects = {
+    enabled: true,
+    instances: [],
+    shapeClips: [rectangle],
+  };
+  const plan = planReviewProjectConversion(input);
+  if (plan.status !== 'prepared') throw new Error(JSON.stringify(plan.issues));
+  const store = createVideoEditorProjectTestStore();
+  store.getState().setProject(hydrateVideoProject(JSON.parse(JSON.stringify(plan.project))));
+  const initial = store.getState().project!;
+  expect(initial.duration).toBe(8);
+  const hidden = initial.clips.find((clip) => clip.type === 'SHAPE')!;
+  expect(hidden.rectangle?.dormant).toBe(true);
+  const owner = initial.clips.find(
+    (clip) => clip.type === 'VIDEO' && clip.disabledFreezes?.length
+  )!;
+  store.getState().toggleTrackVisibility(hidden.trackId);
+  const before = store.getState().project!;
+  expect(store.getState().restoreFreeze(owner.id, 'pause', initial).status).toBe('rejected');
+  expect(store.getState().project).toBe(before);
+  expect(store.getState().restoreFreeze(owner.id, 'pause', before).status).toBe('updated');
+  const updated = store.getState().project!;
+  expect(store.getState().restoreFreeze(owner.id, 'pause', updated).status).toBe('rejected');
+  const result = hydrateVideoProject(JSON.parse(JSON.stringify(updated)));
+  expect(isExportReadyVideoProject(result)).toBe(true);
+  expect(result.duration).toBe(10);
+  expect(
+    resolveVideoCompositionFrame(result, 5).visualLayers.find((layer) => layer.kind === 'shape')
+      ?.opacity
+  ).toBeCloseTo(0.5);
 });

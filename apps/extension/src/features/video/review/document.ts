@@ -3,6 +3,7 @@ import {
   sameReviewTransitionPlacement,
 } from './transition-edit';
 import {
+  type ReviewVisualPlacement,
   anchorReviewVisual,
   anchorReviewVisualBounded,
   anchorReviewVisualSource,
@@ -552,32 +553,34 @@ function applyReviewEditStep(
   if (advancedContent.annotationEffects) {
     const previous = buildReviewTimeMap(source.duration, document.edits);
     const next = buildReviewTimeMap(source.duration, edits);
-    let textClips = advancedContent.annotationEffects.textClips;
-    if (flags.preserveAnnotationTextAnchors && visualMap && textClips) {
-      let remainingSpans = MAX_TOTAL_TEXT_ANCHOR_SPANS;
-      const anchoredClips: typeof textClips = [];
-      for (const clip of textClips) {
-        const anchored = anchorReviewVisualBounded(
-          clip,
-          visualMap,
-          Math.min(MAX_REVIEW_VISUAL_ANCHOR_SPANS, remainingSpans)
-        );
-        if (!anchored) throw new ReviewHistoryError('text-invalid');
-        const generated = anchored.item.visualAnchor;
-        if (
-          !clip.visualAnchor &&
-          generated &&
-          (!parseReviewVisualAnchor(generated, clip.end - clip.start) ||
-            !isCanonicalReviewVisualAnchor(generated) ||
-            generated.some((span) => span.freezeId === undefined && span.end > source.duration))
-        ) {
-          throw new ReviewHistoryError('text-invalid');
-        }
-        remainingSpans -= anchored.spanCount;
-        anchoredClips.push(anchored.item);
+    let { textClips, shapeClips } = advancedContent.annotationEffects;
+    let remainingSpans = MAX_TOTAL_TEXT_ANCHOR_SPANS;
+    function anchorClip<T extends ReviewVisualPlacement>(clip: T): T {
+      const anchored = anchorReviewVisualBounded(
+        clip,
+        previous,
+        Math.min(MAX_REVIEW_VISUAL_ANCHOR_SPANS, remainingSpans)
+      );
+      if (!anchored) throw new ReviewHistoryError('text-invalid');
+      const generated = anchored.item.visualAnchor;
+      if (
+        !clip.visualAnchor &&
+        generated &&
+        (!parseReviewVisualAnchor(generated, clip.end - clip.start) ||
+          !isCanonicalReviewVisualAnchor(generated) ||
+          generated.some((span) => span.freezeId === undefined && span.end > source.duration))
+      ) {
+        throw new ReviewHistoryError('text-invalid');
       }
-      textClips = anchoredClips;
+      remainingSpans -= anchored.spanCount;
+      return anchored.item;
     }
+    if (flags.preserveAnnotationTextAnchors && visualMap && textClips) {
+      textClips = textClips.map(anchorClip);
+    } else if (shapeClips) {
+      for (const clip of textClips ?? []) remainingSpans -= clip.visualAnchor?.length ?? 0;
+    }
+    if (shapeClips) shapeClips = shapeClips.map(anchorClip);
     if (
       textClips?.some((clip) => clip.visualAnchor) &&
       !reviewAnnotationTextWorkFitsSegments(textClips, next)
@@ -608,6 +611,7 @@ function applyReviewEditStep(
           return range.end > range.start ? [{ ...item, ...range }] : [];
         }),
         ...(textClips ? { textClips } : {}),
+        ...(shapeClips ? { shapeClips } : {}),
       },
     };
   }

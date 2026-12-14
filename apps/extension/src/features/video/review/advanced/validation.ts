@@ -834,6 +834,7 @@ function parseAdvancedContentFields(raw: Record<string, unknown>): QuickEditAdva
     text === null ||
     captions === null ||
     annotationEffects === null ||
+    (annotationEffects?.shapeClips?.length && !supportsAdvancedSchema(raw['schemaVersion'], 50)) ||
     (annotationEffects && !supportsAdvancedSchema(raw['schemaVersion'], 15)) ||
     (annotationEffects?.textClips?.length && !supportsAdvancedSchema(raw['schemaVersion'], 35)) ||
     (annotationEffects?.textClips?.some((clip) => clip.attachment !== undefined) &&
@@ -1062,7 +1063,7 @@ export function supportsAdvancedSchema(version: unknown, firstHistorical: number
     version === QUICK_EDIT_ADVANCED_SCHEMA_VERSION ||
     [
       2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
-      27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48,
+      27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49,
     ].some((known) => known >= firstHistorical && version === known)
   );
 }

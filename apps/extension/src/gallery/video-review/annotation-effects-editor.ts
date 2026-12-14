@@ -1,3 +1,9 @@
+import {
+  createReviewRectangle,
+  movedRectangle,
+  editRectangleKeys,
+} from '../../features/video/review/annotation-effects/shape';
+import type { ReviewShapeClip } from '../../features/video/review/annotation-effects/types';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import { transformReviewAnnotationAnchors } from '../../features/video/review/annotation-effects/layout';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -43,7 +49,7 @@ interface ReviewAnnotationGeometrySource {
 
 type Session = ReturnType<typeof createVideoReviewSession>;
 type Patch = Partial<Omit<ReviewAnnotationEffect, 'id' | 'snapshotId' | 'order'>>;
-type Clip = ReviewAnnotationEffect | ReviewAnnotationTextClip;
+type Clip = ReviewAnnotationEffect | ReviewAnnotationTextClip | ReviewShapeClip;
 type GesturePatch = Patch & Partial<Omit<ReviewAnnotationTextClip, 'id' | 'order'>>;
 type Gesture = {
   session: Session;
@@ -157,6 +163,7 @@ function sameInstance(first: ReviewAnnotationEffect, second: ReviewAnnotationEff
 
 function findClip(lane: ReviewAnnotationEffects | undefined, id: string): Clip | undefined {
   return (
+    lane?.shapeClips?.find((c) => c.id === id) ??
     lane?.textClips?.find((clip) => clip.id === id) ??
     lane?.instances.find((clip) => clip.id === id)
   );
@@ -164,6 +171,7 @@ function findClip(lane: ReviewAnnotationEffects | undefined, id: string): Clip |
 
 function sameClip(first: Clip, second: Clip) {
   if (first === second) return true;
+  if ('kind' in first || 'kind' in second) return JSON.stringify(first) === JSON.stringify(second);
   if ('text' in first || 'text' in second) {
     if (!('text' in first && 'text' in second)) return false;
     return JSON.stringify(first) === JSON.stringify(second);
@@ -182,6 +190,11 @@ function sameLane(
   for (let index = 0; index < first.instances.length; index++) {
     if (!sameInstance(first.instances[index]!, second.instances[index]!)) return false;
   }
+  if (
+    first.shapeClips !== second.shapeClips &&
+    JSON.stringify(first.shapeClips) !== JSON.stringify(second.shapeClips)
+  )
+    return false;
   const firstText = first.textClips;
   const secondText = second.textClips;
   if (firstText === secondText) return true;
@@ -201,6 +214,7 @@ function singleChangedInstance(
   if (
     !previous ||
     typeof next.enabled !== 'boolean' ||
+    previous.shapeClips !== next.shapeClips ||
     previous.textClips !== next.textClips ||
     previous.instances.length !== next.instances.length
   )
@@ -217,6 +231,11 @@ function singleChangedInstance(
 }
 
 function replaceClip(lane: ReviewAnnotationEffects, clip: Clip): ReviewAnnotationEffects {
+  if ('kind' in clip)
+    return {
+      ...lane,
+      shapeClips: (lane.shapeClips ?? []).map((c) => (c.id === clip.id ? clip : c)),
+    };
   return 'text' in clip
     ? {
         ...lane,
@@ -233,6 +252,36 @@ function isTimingOnlyPatch(patch: GesturePatch) {
       (key) => key === 'start' || key === 'end' || key === 'timeDomain' || key === 'visualAnchor'
     )
   );
+}
+
+type CurveSelection = {
+  id: string;
+  name: string;
+  points: readonly { id: string; at: number; target: number }[];
+  seek(time: number): void;
+};
+function createCurveSelection() {
+  let current: CurveSelection | null = null;
+  const listeners = new Set<() => void>();
+  function publish(next: CurveSelection | null) {
+    current = next;
+    for (const listener of listeners) listener();
+  }
+  return {
+    read: () => current,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    show(selection: CurveSelection) {
+      publish(selection);
+      return () => {
+        if (current === selection) publish(null);
+      };
+    },
+  };
 }
 
 /** Disposable gallery commands; content, queue and prepared resources remain owned by the session. */
@@ -324,6 +373,7 @@ export function useReviewAnnotationEffects(
     };
   }, [args.session]);
   const { geometry, setGeometry } = geometryOwner;
+  const [curveSelection] = useState(createCurveSelection);
   const [gesture, setGesture] = useState<Gesture | null>(null);
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
@@ -408,7 +458,10 @@ export function useReviewAnnotationEffects(
         reviewAnnotationEffectMatchesDocument(parsed, document, entry.sha256)
       );
     }
-    const hasAnchoredText = lane.textClips?.some((clip) => clip.visualAnchor) ?? false;
+    const hasAnchoredText = !!(
+      lane.textClips?.some((clip) => clip.visualAnchor) ||
+      lane.shapeClips?.some((c) => c.visualAnchor)
+    );
     const needsSegments =
       hasAnchoredText ||
       lane.instances.some((item) => !item.visualAnchor && item.timeDomain === 'result');
@@ -703,11 +756,22 @@ export function useReviewAnnotationEffects(
         setFailure('stale');
         return false as const;
       }
-      return replaceClip(lane, value.after);
+      return replaceClip(
+        lane,
+        'kind' in value.after ? movedRectangle(value.before, value.after) : value.after
+      );
     };
     const finish = () => {
       if (draft.current === value) cancelGesture();
     };
+    if ('kind' in value.before) {
+      // A refused gesture has no remaining pointer owner to cancel its draft.
+      try {
+        return await stageField(replace, finish);
+      } finally {
+        finish();
+      }
+    }
     if (value.kind === 'field' || 'text' in value.before) return stageField(replace, finish);
     const committed = await mutate((lane) => {
       const next = replace(lane);
@@ -719,6 +783,10 @@ export function useReviewAnnotationEffects(
   };
   const applyGesturePatch = (gesture: Gesture, patch: GesturePatch) => {
     const item = gesture.kind === 'placement' ? gesture.before : gesture.after;
+    if ('kind' in item) {
+      const { timeDomain: _, ...shapePatch } = structuredClone(patch);
+      return { ...item, ...shapePatch };
+    }
     if ('text' in item) {
       const { timeDomain: _timeDomain, ...textPatch } = structuredClone(patch);
       return { ...item, ...textPatch };
@@ -733,7 +801,7 @@ export function useReviewAnnotationEffects(
     const value = draft.current;
     if (!value || value.session !== args.session) return false;
     const patched = applyGesturePatch(value, patch);
-    if ('text' in patched) return false;
+    if ('kind' in patched || 'text' in patched) return false;
     const parsed = parseReviewAnnotationEffects({
       enabled: true,
       instances: [patched],
@@ -742,21 +810,33 @@ export function useReviewAnnotationEffects(
     draft.current = { ...value, after: parsed };
     return true;
   };
-  const addText = (
+  const addGraphic = (
     range: { start: number; end: number },
-    text: string,
+    text: string | null,
     context: ReviewCommandContext
   ) => {
     if (draft.current) return Promise.resolve(false);
     return execute(
       async (owner, controller) => {
         const { lane, order } = prepareReviewAnnotationAppend(currentLane());
-        const id = crypto.randomUUID();
-        const clip = applyReviewTextTemplate(
-          createReviewAnnotationTextClip(id, text, range.start, range.end, order),
-          reviewBuiltinTextTemplates.clean
-        );
-        const next = { ...lane, textClips: [...(lane.textClips ?? []), clip] };
+        const clip =
+          text === null
+            ? createReviewRectangle(range.start, range.end, order)
+            : applyReviewTextTemplate(
+                createReviewAnnotationTextClip(
+                  crypto.randomUUID(),
+                  text,
+                  range.start,
+                  range.end,
+                  order
+                ),
+                reviewBuiltinTextTemplates.clean
+              );
+        const id = clip.id;
+        const next =
+          'kind' in clip
+            ? { ...lane, shapeClips: [...(lane.shapeClips ?? []), clip] }
+            : { ...lane, textClips: [...(lane.textClips ?? []), clip] };
         if (!valid(next)) {
           setFailure('invalid');
           return false;
@@ -784,6 +864,7 @@ export function useReviewAnnotationEffects(
   }, [args.lane, activeBefore, activeAfter]);
   return {
     geometry,
+    curveSelection,
     bodyMeasurements,
     refreshBodyGeometry: () => updateBodyGeometry((value) => value + 1),
     movement,
@@ -797,7 +878,37 @@ export function useReviewAnnotationEffects(
     lane: args.lane,
     previewLane,
     add,
-    addText,
+    addText: addGraphic,
+    orderShape: (id: string, front: boolean) => {
+      if (draft.current) return;
+      void stageField((lane) => {
+        if (!lane?.shapeClips?.some((c) => c.id === id)) return lane;
+        const items = [...lane.shapeClips, ...lane.instances, ...(lane.textClips ?? [])].sort(
+          (a, b) => a.order - b.order
+        );
+        const ids = items.map((c) => c.id).filter((k) => k !== id);
+        if (front) ids.push(id);
+        else ids.unshift(id);
+        const orders = new Map(ids.map((key, index) => [key, index]));
+        const sort = <T extends Clip>(list: T[]) =>
+          list.map((c) => ({ ...c, order: orders.get(c.id)! })).sort((a, b) => a.order - b.order);
+        return {
+          ...lane,
+          shapeClips: sort(lane.shapeClips),
+          instances: sort(lane.instances),
+          ...(lane.textClips ? { textClips: sort(lane.textClips) } : {}),
+        };
+      });
+    },
+    changeShape: (id: string, edit: (clip: ReviewShapeClip) => ReviewShapeClip) => {
+      if (draft.current) return;
+      void stageField((lane) => {
+        const clip = lane?.shapeClips?.find((c) => c.id === id);
+        if (!clip || !lane) return lane;
+        const next = edit(clip);
+        return next === clip ? lane : replaceClip(lane, next);
+      });
+    },
     changeText: (
       id: string,
       edit: (clip: ReviewAnnotationTextClip) => ReviewAnnotationTextClip,
@@ -850,6 +961,9 @@ export function useReviewAnnotationEffects(
           lane && {
             ...lane,
             instances: lane.instances.filter((item) => item.id !== id),
+            ...(lane.shapeClips
+              ? { shapeClips: lane.shapeClips.filter((item) => item.id !== id) }
+              : {}),
             ...(lane.textClips
               ? { textClips: lane.textClips.filter((item) => item.id !== id) }
               : {}),
@@ -868,9 +982,14 @@ export function useReviewAnnotationEffects(
           order,
         };
         const next =
-          'text' in copy
-            ? { ...lane, textClips: [...(lane.textClips ?? []), copy] }
-            : { ...lane, instances: [...lane.instances, copy] };
+          'kind' in copy
+            ? {
+                ...lane,
+                shapeClips: [...(lane.shapeClips ?? []), editRectangleKeys(copy, [], true)],
+              }
+            : 'text' in copy
+              ? { ...lane, textClips: [...(lane.textClips ?? []), copy] }
+              : { ...lane, instances: [...lane.instances, copy] };
         if (!valid(next)) {
           setFailure('invalid');
           return;

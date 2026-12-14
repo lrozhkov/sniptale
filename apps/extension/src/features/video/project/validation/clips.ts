@@ -1,3 +1,4 @@
+import { MAX_RECTANGLE_KEYS, rectangleKeyCount, validNativeRectangle } from '../motion/rectangle';
 import { validAnimationClock } from '../effect-instance/timing';
 import { validAnimatedTitle, validAnimatedTitleWork } from '../text/animated-title';
 import { validVideoSourceStyles } from '../scene/source-styles';
@@ -228,8 +229,15 @@ function hasBaseClipFields(value: Record<string, unknown>): boolean {
       (value['type'] === VideoProjectClipType.EFFECT &&
         value['attachment'] !== undefined &&
         isEffectSourceRange(value['sourceRange']))) &&
+    (value['rectangle'] === undefined ||
+      (value['type'] === 'SHAPE' &&
+        value['shapeType'] === 'RECTANGLE' &&
+        value['embeddedAsset'] === undefined &&
+        validNativeRectangle(value['rectangle']))) &&
     (value['animationClock'] === undefined ||
-      ((value['type'] === 'EFFECT' || (value['type'] === 'TEXT' && value['title'] !== undefined)) &&
+      ((value['type'] === 'EFFECT' ||
+        (value['type'] === 'SHAPE' && value['rectangle'] !== undefined) ||
+        (value['type'] === 'TEXT' && value['title'] !== undefined)) &&
         value['playbackWindow'] !== undefined &&
         validAnimationClock(value['animationClock']))) &&
     (value['title'] === undefined ||
@@ -503,13 +511,25 @@ export function isVideoProjectClipCollection(
   allowSplitFraming = true
 ): value is VideoProjectClip[] {
   const budget = { remaining: MAX_CAMERA_PROJECT_PHASE_UNITS, allowSplitFraming };
+  let remainingKeys = MAX_RECTANGLE_KEYS;
   let remainingSlices = 65536;
   let remainingStyles = MAX_VIDEO_PROJECT_ITEMS;
   let remainingFreezes = MAX_VIDEO_PROJECT_ITEMS;
   const titles: VideoProjectClip[] = [];
   const valid = isBoundedArray(value, (clip) => {
     if (!admitVideoProjectClip(clip, budget)) return false;
-    if ((clip.type === 'TEXT' || clip.type === 'EFFECT') && clip.animationClock) {
+    if (clip.type === 'SHAPE' && clip.rectangle) {
+      remainingKeys -= rectangleKeyCount(clip.rectangle);
+      if (
+        remainingKeys < 0 ||
+        (clip.animationClock && clip.animationClock.duration !== clip.rectangle.duration)
+      )
+        return false;
+    }
+    if (
+      (clip.type === 'TEXT' || clip.type === 'EFFECT' || clip.type === 'SHAPE') &&
+      clip.animationClock
+    ) {
       remainingSlices -= clip.animationClock.slices.length;
       if (remainingSlices < 0) return false;
     }

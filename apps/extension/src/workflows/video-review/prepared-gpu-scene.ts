@@ -270,7 +270,7 @@ export function prepareReviewGpuScene({ scene, dimensions, artwork, header, radi
       const lane = scene.annotationEffects?.lane;
       if (
         frame.annotations ||
-        (lane?.enabled && lane.textClips?.length) ||
+        (lane?.enabled && (lane.textClips?.length || lane.shapeClips?.length)) ||
         scene.clicks.length ||
         scene.comments.length
       ) {

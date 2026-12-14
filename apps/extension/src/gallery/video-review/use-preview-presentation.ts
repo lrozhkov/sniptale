@@ -92,6 +92,7 @@ export function useReviewPreviewPresentation(input: ReviewPreviewPresentationInp
     ) ||
     (!!input.scene.annotationEffects?.lane.enabled &&
       (input.scene.annotationEffects.lane.instances.some((instance) => instance.enabled) ||
+        !!input.scene.annotationEffects.lane.shapeClips?.some((clip) => clip.enabled) ||
         !!input.scene.annotationEffects.lane.textClips?.some(
           (clip) => clip.enabled && clip.text.trim()
         ))) ||

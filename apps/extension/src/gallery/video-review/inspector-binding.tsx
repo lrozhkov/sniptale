@@ -1,3 +1,4 @@
+import { ReviewShapeInspector } from './annotation-shape-inspector';
 import { backupConnection, downloadArchive } from '../library/actions/connected-backup';
 import { type ReviewOriginal } from '../../workflows/video-review/original-source';
 import type { ReviewCommandPort, ReviewCommandContext } from './command-context';
@@ -393,6 +394,11 @@ export function ReviewInspectorBinding({
   const selectedAnnotationMeta =
     state.model.activeSelection.kind === 'annotation-effect'
       ? {
+          isShape: !!state.editors.annotationEffects.lane?.shapeClips?.some(
+            (item) =>
+              state.model.activeSelection.kind === 'annotation-effect' &&
+              item.id === state.model.activeSelection.id
+          ),
           isTextClip: Boolean(selectedAnnotationClip),
           documentLabel: selectedAnnotationDocument?.label,
           locale,
@@ -1266,6 +1272,21 @@ function ReviewSelectionBinding({
     );
   if (state.model.activeSelection.kind === 'annotation-effect') {
     const selection = state.model.activeSelection;
+    const shape = state.editors.annotationEffects.lane?.shapeClips?.find(
+      (item) => item.id === selection.id
+    );
+    if (shape)
+      return (
+        <ReviewShapeInspector
+          key={shape.id}
+          clip={shape}
+          editor={state.editors.annotationEffects}
+          busy={state.model.busy || state.output.phase !== 'idle' || state.model.playing}
+          time={position.resultTime}
+          segments={state.model.segments}
+          seek={state.media.seekResult}
+        />
+      );
     const clip = state.editors.annotationEffects.lane?.textClips?.find(
       (item) => item.id === selection.id
     );

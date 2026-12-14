@@ -1,3 +1,4 @@
+import { drawReviewGraphic } from '../../features/video/composition/draw/annotation-graphics';
 import { projectCursorArtwork } from '../../features/video/project/cursor-motion/paint';
 import {
   resolveReviewCursorFrame,
@@ -30,11 +31,8 @@ import {
   spatialReviewCommentSpace,
 } from './scene-frame';
 import { drawReviewAnnotationFrame } from './annotation-renderer';
-import {
-  drawReviewAnnotationText,
-  reviewAnnotationLayers,
-} from '../../features/video/composition/draw/annotation-text';
-import type { ReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/types';
+import { reviewAnnotationLayers } from '../../features/video/composition/draw/annotation-text';
+import type { ReviewGraphic } from '../../features/video/review/annotation-effects/types';
 import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
 import { drawReviewClicks } from './render-click-animation';
 import { reviewSpatialOverlayBounds } from './spatial-overlay-bounds';
@@ -66,7 +64,7 @@ export function drawReviewSceneOverlays(args: {
   clicks?: readonly ReviewClickCue[] | undefined;
   annotationFrames?: readonly Parameters<typeof drawReviewAnnotationFrame>[1][];
   annotationText?: {
-    clips: readonly ReviewAnnotationTextClip[];
+    clips: readonly ReviewGraphic[];
     viewport: { width: number; height: number };
     content: { width: number; height: number };
     resultTime: number;
@@ -185,7 +183,7 @@ export function drawReviewSceneOverlays(args: {
           height: canvas.height,
         });
       else if (text)
-        drawReviewAnnotationText(
+        drawReviewGraphic(
           context,
           layer.clip,
           text.resultTime,
@@ -315,7 +313,7 @@ export function drawReviewSceneOverlays(args: {
           if (layer.kind === 'package')
             drawReviewAnnotationFrame(overlayContext, layer.frame, overlayLayout.videoTransform);
           else if (text)
-            drawReviewAnnotationText(
+            drawReviewGraphic(
               overlayContext,
               layer.clip,
               text.resultTime,

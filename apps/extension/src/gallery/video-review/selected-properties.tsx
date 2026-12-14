@@ -953,6 +953,7 @@ function CutTransitionFields(props: {
 }
 
 type ReviewAnnotationSelectionMeta = {
+  isShape?: boolean;
   isTextClip?: boolean | undefined;
   documentLabel?: Parameters<typeof resolveEffectLocaleText>[0] | undefined;
   locale?: string | undefined;
@@ -1031,6 +1032,7 @@ export function reviewSelectionLabel(
   if (selection.kind === 'cursor-focus')
     return translate('videoEditor.sidebar.cursorFocusPathTitle');
   if (selection.kind === 'annotation-effect') {
+    if (state.annotation?.isShape) return translate('gallery.videoReview.shapeName');
     if (state.annotation?.isTextClip) return translate('gallery.videoReview.annotationText');
     const localized = state.annotation?.documentLabel
       ? resolveEffectLocaleText(

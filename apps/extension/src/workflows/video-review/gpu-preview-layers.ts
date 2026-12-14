@@ -1,3 +1,7 @@
+import {
+  drawReviewGraphic,
+  reviewGraphicsAt,
+} from '../../features/video/composition/draw/annotation-graphics';
 import { projectInteriorGpuLayer } from '../../features/video/composition/canvas/gpu-preview-bounds';
 import type { SceneSpotlightGpuMaterialSource } from '../../features/video/composition/draw/spotlight-material';
 import { getCanvasPointsBounds } from '@sniptale/runtime-contracts/canvas-interactions';
@@ -57,11 +61,8 @@ import {
   preparedReviewKey,
 } from './prepared-feedback';
 import { type createReviewAnnotationRenderer } from './annotation-renderer';
-import {
-  drawReviewAnnotationText,
-  reviewAnnotationLayers,
-} from '../../features/video/composition/draw/annotation-text';
-import type { ReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/types';
+import { reviewAnnotationLayers } from '../../features/video/composition/draw/annotation-text';
+import type { ReviewGraphic } from '../../features/video/review/annotation-effects/types';
 import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
 import { reviewGpuAnnotationLayer, reviewGpuAnnotationDensity } from './gpu-preview-annotations';
 import { reviewSplitScreenAt, reviewSplitCameraStyle } from './camera-split-screen';
@@ -192,7 +193,7 @@ function gpuAnnotationStack<T extends { instance: { order: number } }>(
   preparedText?: { target: Rect; density: Size }
 ) {
   const stack: GpuPreviewLayer[] = [];
-  const textRun: ReviewAnnotationTextClip[] = [];
+  const textRun: ReviewGraphic[] = [];
   const flushText = () => {
     if (!textRun.length) return;
     const bounds =
@@ -213,8 +214,7 @@ function gpuAnnotationStack<T extends { instance: { order: number } }>(
       'preview-gpu-annotation-text',
       bounds || backing,
       (context) => {
-        for (const clip of textRun)
-          drawReviewAnnotationText(context, clip, time, plane, target, segments);
+        for (const clip of textRun) drawReviewGraphic(context, clip, time, plane, target, segments);
       }
     );
     const sx = logicalTarget.width / Math.ceil(backing.width);
@@ -235,10 +235,11 @@ function gpuAnnotationStack<T extends { instance: { order: number } }>(
     textRun.length = 0;
   };
   for (const layer of layers) {
-    if (layer.kind === 'text') {
+    if (layer.kind !== 'package') {
       const text =
         preparedText &&
         layers.length <= GPU_PREVIEW_LIMITS.layersPerPass - 16 &&
+        !('kind' in layer.clip) &&
         preparedReviewTextLayer({
           ...preparedText,
           clip: layer.clip,
@@ -266,7 +267,7 @@ export function reviewGpuViewportAnnotationLayers(args: {
     instance: { order: number };
     source: GpuPreviewLayer['source'];
   })[];
-  clips: readonly ReviewAnnotationTextClip[];
+  clips: readonly ReviewGraphic[];
   primitives: ReviewGpuPrimitives;
   dimensions: PreviewSceneDimensions;
   time: number;
@@ -510,11 +511,13 @@ export async function reviewGpuContentLayers(args: {
     flushClicks();
     const lane = scene.annotationEffects?.lane;
     const annotationSegments = scene.annotationEffects?.segments;
-    const nativeText = lane?.enabled ? (lane.textClips ?? []) : [];
     const annotationTextTime = args.annotationTextTime ?? geometry.resultTime;
+    const nativeGraphics = lane?.enabled
+      ? reviewGraphicsAt(lane, annotationTextTime, annotationSegments)
+      : [];
     const contentAnnotations = reviewAnnotationLayers(
       content,
-      nativeText,
+      nativeGraphics,
       annotationTextTime,
       'content',
       annotationSegments
@@ -583,7 +586,7 @@ export async function reviewGpuContentLayers(args: {
     }
     const localComments =
       args.preparedWindow &&
-      2 * comments.length + contentAnnotations.length + viewport.length + nativeText.length <
+      2 * comments.length + contentAnnotations.length + viewport.length + nativeGraphics.length <
         GPU_PREVIEW_LIMITS.layersPerPass - 16;
     if (localComments && contentComments.length) {
       contentLayers.push(
@@ -657,7 +660,7 @@ export async function reviewGpuContentLayers(args: {
     viewportLayers.push(
       ...reviewGpuViewportAnnotationLayers({
         packages: viewport,
-        clips: args.includeAnnotationText !== false ? nativeText : [],
+        clips: args.includeAnnotationText !== false ? nativeGraphics : [],
         primitives,
         dimensions,
         time: annotationTextTime,
@@ -824,7 +827,7 @@ export function reviewGpuFinishLayers(args: {
   resultTime: number;
   primitives: ReviewGpuPrimitives;
   caption?: GpuPreviewLayer;
-  finalAnnotationText?: readonly ReviewAnnotationTextClip[];
+  finalAnnotationText?: readonly ReviewGraphic[];
   watermark: WatermarkRenderer | null;
   retainWatermark?: boolean;
   retainCameraArtwork?: boolean;
@@ -888,7 +891,7 @@ export function reviewGpuFinishLayers(args: {
       dimensions.backing,
       (context) => {
         for (const clip of finalText)
-          drawReviewAnnotationText(
+          drawReviewGraphic(
             context,
             clip,
             args.resultTime,

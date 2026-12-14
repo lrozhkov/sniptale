@@ -82,6 +82,16 @@ This example shows the operations for one possible treatment. Choose the colors 
 
 Open a reduced result sheet after applying the treatment. Include the opening, a dense scene, the most precise highlight, and the closing frame. Compare them at the same size. Can the viewer still read the action? Do titles and accents lead to the intended control? If the surround hurts legibility, reduce it or keep the full frame. Retain the chosen typography and accent system. Adjust a misplaced highlight against the original source coordinates. Recheck the affected frames before export.
 
+### Make an editable title card
+
+Use a rectangle to separate a title from a busy picture. Add the title after the rectangle. Keep the text editable. For a chapter break, `fullFrame` fits the rectangle to the output. For a small label, omit that flag. Set `x` and `y` from the top left. Use fractions of the frame for position and size. Use pixels for the corner radius and degrees for rotation.
+
+```json
+{"type":"shape.create","ref":"plate","timeDomain":"result","start":1,"end":3,"fullFrame":true,"values":{"fill":"#182137ff"},"keys":[{"property":"opacity","at":0,"value":0,"transition":"ease-in-out"},{"property":"opacity","at":0.3,"value":1},{"property":"opacity","at":1.7,"value":1},{"property":"opacity","at":2,"value":0}]}
+```
+
+Each key uses seconds from the start of the rectangle. The transition applies to the next interval. The first and last values extend to the clip edges. Use `hold` for an abrupt change. To adjust one key, send its property and time again in `object.edit` with `action: "update"` and `keys`. Check the first readable title frame and the return to the product. Keep the action visible.
+
 ### Custom motion cues
 
 Use a custom Lottie annotation when a native border or pointer cannot convey the action. Match its color to the selected accent. Keep it away from labels. Attach it to the content for camera moves. A viewport annotation stays in the same position while the camera moves. Remove repeated cues if they distract from the task.

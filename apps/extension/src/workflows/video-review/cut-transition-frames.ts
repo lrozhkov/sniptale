@@ -51,6 +51,7 @@ export function supportsPreparedReviewCutSide(
 ): boolean {
   if (plan.scope === 'video' || plan.sourceSplit !== undefined) return false;
   const lane = scene.annotationEffects?.lane;
+  if (lane?.enabled && lane.shapeClips?.some((clip) => clip.enabled)) return false;
   if (plan.type === 'dissolve') {
     const text = lane?.enabled
       ? lane.textClips?.filter((clip) => clip.enabled && clip.text.trim())

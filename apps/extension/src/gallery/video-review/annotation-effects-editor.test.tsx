@@ -1955,3 +1955,74 @@ it('skips a duplicate previewGesture when committing a stepper click with the sa
   expect(mockEditor.previewGesture).toHaveBeenCalledTimes(1);
   expect(mockEditor.commitGesture).toHaveBeenCalledTimes(1);
 });
+
+it('stages rectangle edits, cancels drags and clones independent curves without acquiring media', async () => {
+  const { commands, acquire } = setup(false, true);
+  const context = commands!.capture()!;
+  await act(async () => {
+    expect(await editor.addText({ start: 0.5, end: 3.5 }, null, context)).toBe(true);
+  });
+  const shape = editor.lane!.shapeClips![0]!;
+  expect(shape).toMatchObject({ kind: 'rectangle', order: 1 });
+  expect(acquire).not.toHaveBeenCalled();
+  await settle(() =>
+    editor.changeShape(shape.id, (item) => ({
+      ...item,
+      keys: { x: [{ at: 0, id: 'left', value: 0, transition: 'linear' }] },
+    }))
+  );
+  await settle(() => editor.orderShape(shape.id, false));
+  expect(editor.lane!.shapeClips![0]!.order).toBe(0);
+  await settle(() => editor.orderShape(shape.id, true));
+  expect(editor.lane!.shapeClips![0]!.order).toBe(1);
+  act(() => {
+    expect(editor.beginGesture(shape.id, 'field')).toBe(true);
+    editor.previewGesture({ enabled: false });
+  });
+  expect(editor.previewLane!.shapeClips![0]!.enabled).toBe(false);
+  act(() => editor.cancelGesture());
+  expect(editor.previewLane!.shapeClips![0]!.enabled).toBe(true);
+  await settle(() => editor.duplicate(shape.id));
+  const copy = editor.lane!.shapeClips![1]!;
+  expect(copy.keys!.x![0]!.id).not.toBe('left');
+  await settle(() => editor.remove(copy.id));
+  expect(editor.lane!.shapeClips).toMatchObject([{ id: shape.id, keys: { x: [{ id: 'left' }] } }]);
+});
+
+it('releases a refused rectangle trim before a decimal move and flush', async () => {
+  const { commands } = setup(false, true);
+  await act(async () => {
+    expect(await editor.addText({ start: 0, end: 1.6 }, null, commands!.capture()!)).toBe(true);
+  });
+  const id = editor.lane!.shapeClips![0]!.id;
+  const final = { at: 1.6, id: 'last', value: 0, transition: 'linear' as const };
+  await settle(() => editor.changeShape(id, (item) => ({ ...item, keys: { opacity: [final] } })));
+  const drag = async (start: number, end: number) => {
+    act(() => {
+      expect(editor.beginGesture(id)).toBe(true);
+      editor.previewGesture({ start, end });
+    });
+    let accepted = false;
+    await act(async () => {
+      accepted = await editor.commitGesture();
+    });
+    return accepted;
+  };
+  expect(await drag(0, 1.59)).toBe(false);
+  expect(editor.lane!.shapeClips![0]).toMatchObject({
+    id,
+    start: 0,
+    end: 1.6,
+    keys: { opacity: [final] },
+  });
+  expect(editor.gestureId).toBeNull();
+  await act(async () => editor.flush());
+  expect(await drag(3, 4.6)).toBe(true);
+  await act(async () => editor.flush());
+  expect(editor.lane!.shapeClips![0]).toMatchObject({
+    id,
+    start: 3,
+    end: 4.6,
+    keys: { opacity: [{ ...final, at: 4.6 - 3 }] },
+  });
+});

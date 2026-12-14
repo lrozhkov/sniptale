@@ -13,7 +13,10 @@ import {
   sampleReviewTextReveal,
 } from '../../review/annotation-effects/text-animation';
 import { resolveReviewAnnotationTextTime } from '../../review/annotation-effects/timing';
-import type { ReviewAnnotationTextClip } from '../../review/annotation-effects/types';
+import type {
+  ReviewAnnotationTextClip,
+  ReviewGraphic,
+} from '../../review/annotation-effects/types';
 import type { ReviewTimeSegment } from '../../review/time-segment';
 
 type Size = { width: number; height: number };
@@ -284,7 +287,7 @@ function paintTextBackground(
 /** Both backends composite text and package graphics in authored stacking order per plane. */
 export function reviewAnnotationLayers<T extends { instance: { order: number } }>(
   packages: readonly T[],
-  clips: readonly ReviewAnnotationTextClip[],
+  clips: readonly ReviewGraphic[],
   time: number,
   attachment: NonNullable<ReviewAnnotationTextClip['attachment']> = 'viewport',
   segments?: readonly ReviewTimeSegment[]
@@ -292,7 +295,7 @@ export function reviewAnnotationLayers<T extends { instance: { order: number } }
   return [
     ...packages.map((frame) => ({ kind: 'package' as const, order: frame.instance.order, frame })),
     ...reviewActiveAnnotationText(clips, time, attachment, segments).map((clip) => ({
-      kind: 'text' as const,
+      kind: 'kind' in clip ? clip.kind : ('text' as const),
       order: clip.order,
       clip,
     })),
@@ -300,7 +303,7 @@ export function reviewAnnotationLayers<T extends { instance: { order: number } }
 }
 
 export function reviewActiveAnnotationText(
-  clips: readonly ReviewAnnotationTextClip[],
+  clips: readonly ReviewGraphic[],
   time: number,
   attachment: NonNullable<ReviewAnnotationTextClip['attachment']> = 'viewport',
   segments?: readonly ReviewTimeSegment[]
@@ -309,9 +312,10 @@ export function reviewActiveAnnotationText(
     .filter(
       (clip) =>
         (clip.attachment ?? 'viewport') === attachment &&
-        clip.enabled &&
-        !!clip.text.trim() &&
-        resolveReviewAnnotationTextTime(clip, time, segments) !== null
+        ('kind' in clip ||
+          (clip.enabled &&
+            !!clip.text.trim() &&
+            resolveReviewAnnotationTextTime(clip, time, segments) !== null))
     )
     .sort((a, b) => a.order - b.order);
 }

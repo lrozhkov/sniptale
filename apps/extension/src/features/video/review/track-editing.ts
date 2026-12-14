@@ -135,6 +135,7 @@ export function patchTrackContent(content: QuickEditAdvancedContent, changes: Pa
   const candidate = patchTrackValue(content, changes);
   if (isPlainRecord(candidate) && isPlainRecord(candidate['annotationEffects'])) {
     const lane = candidate['annotationEffects'];
+    if (Array.isArray(lane['shapeClips']) && !lane['shapeClips'].length) delete lane['shapeClips'];
     if (Array.isArray(lane['textClips']) && !lane['textClips'].length) delete lane['textClips'];
   }
   const after = loadQuickEditAdvancedContentState(candidate);

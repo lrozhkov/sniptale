@@ -9,6 +9,7 @@ import { requiresExtendedBorderSchema } from './scene/focus-appearance';
 import { CAMERA_PHASE_PROJECT_SCHEMA_VERSION } from './camera/transition-phase';
 import {
   DISABLED_TIMELINE_EDITS_PROJECT_VERSION,
+  RECTANGLE_PROJECT_VERSION,
   FOCUS_KEYS_PROJECT_VERSION,
   SOURCE_VOICEOVER_CLOCK_PROJECT_VERSION,
 } from './types/model';
@@ -103,6 +104,8 @@ function motionSchemaRequirement(regions: VideoProject['motionRegions']): VideoP
 }
 
 function clipSchemaRequirement(clips: VideoProject['clips']): VideoProject['version'] {
+  if (clips.some((clip) => clip.type === 'SHAPE' && clip.rectangle))
+    return RECTANGLE_PROJECT_VERSION;
   if (
     clips.some(
       (clip) =>

@@ -1,5 +1,6 @@
 import { normalizePaintColor } from '@sniptale/foundation/paint';
-import { constraints } from './agent-objects';
+import { checkedShape, createReviewRectangle, editRectangleKeys } from './annotation-effects/shape';
+import { constraints, planObjectEdit } from './agent-objects';
 import type { EditingBatchIssue } from '@sniptale/runtime-contracts/video/editing';
 import { patchTrackContent, TrackChangeError } from './track-editing';
 import {
@@ -217,6 +218,42 @@ function planStep(document: ReviewDocument, duration: number, input: EditingOper
   const segments = buildReviewTimeMap(duration, document.edits);
   const id = 'id' in input ? input.id : crypto.randomUUID();
   switch (input.type) {
+    case 'shape.create': {
+      const range = reviewInsertionInterval(input, duration, segments);
+      const { lane, order } = prepareReviewAnnotationAppend(content.annotationEffects);
+      const clip = editRectangleKeys(
+        checkedShape({
+          ...createReviewRectangle(range.start, range.end, order),
+          ...input.values,
+          fullFrame: input.fullFrame ?? false,
+        }),
+        input.keys ?? []
+      );
+      const annotationEffects = parseReviewAnnotationEffects(
+        { ...lane, enabled: true, shapeClips: [...(lane.shapeClips ?? []), clip] },
+        segments
+      );
+      if (!annotationEffects) throw new Error('invalid-shape');
+      return {
+        after: { ...content, annotationEffects },
+        result: { id: 'annotationEffects/shapeClips/@' + clip.id, ...range },
+      };
+    }
+    case 'object.edit': {
+      const planned = planObjectEdit(
+        document,
+        duration,
+        {
+          kind: 'object',
+          id: input.id,
+          action: input.action,
+          ...(input.changes ? { changes: input.changes } : {}),
+        },
+        input.keys
+      );
+      if (planned.operation.target !== 'advancedContent') throw new Error('use-timeline-edit');
+      return { after: planned.operation.after, result: { id: planned.id } };
+    }
     case 'track.patch':
       return {
         after: patchTrackContent(content, input.changes),
@@ -403,11 +440,21 @@ export function planReviewBatch(
   issues?: EditingBatchIssue[]
 ) {
   let after = document.advancedContent;
+  const refs = new Map<string, string>();
   const results = operations.map((input, index) => {
     try {
+      const ref = 'ref' in input ? input.ref : undefined;
+      if (ref && (refs.has(ref) || (input.type === 'object.edit' && input.action === 'delete')))
+        throw new Error('invalid-ref');
+      if (input.type === 'object.edit' && input.id.startsWith('$')) {
+        const target = refs.get(input.id.slice(1));
+        if (!target) throw new Error('missing-ref');
+        input = { ...input, id: target };
+      }
       const step = planStep({ ...document, advancedContent: after }, duration, input);
+      if (ref && 'id' in step.result && step.result.id) refs.set(ref, step.result.id);
       after = step.after;
-      return step.result;
+      return ref ? { ...step.result, ref } : step.result;
     } catch (error) {
       const reason = error instanceof Error ? error.message : 'invalid';
       if (!issues) throw new Error('operation:' + index + ':' + reason, { cause: error });

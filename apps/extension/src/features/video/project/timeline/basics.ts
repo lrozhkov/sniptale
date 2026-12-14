@@ -56,6 +56,7 @@ export function calculateProjectDuration(project: VideoProject): number {
     (maxEnd, clip) =>
       (clip.duration === 0 && clip.playbackWindow !== undefined) ||
       (clip.type === VideoProjectClipType.EFFECT && clip.sourceRange?.dormant) ||
+      (clip.type === 'SHAPE' && clip.rectangle?.dormant) ||
       (clip.type === 'TEXT' && clip.title?.dormant) ||
       (clip.type === VideoProjectClipType.AUDIO &&
         clip.durationMode === VideoProjectDurationMode.PROJECT)
@@ -119,9 +120,10 @@ export function isClipActiveAtTime(clip: VideoProjectClip, currentTime: number):
     !(clip.type === VideoProjectClipType.EFFECT && clip.sourceRange?.dormant) &&
     currentTime >= clip.startTime &&
     currentTime < getClipEndTime(clip) &&
+    !(clip.type === 'SHAPE' && clip.rectangle?.dormant) &&
     !(clip.type === 'TEXT' && clip.title?.dormant) &&
     !(
-      (clip.type === 'TEXT' || clip.type === 'EFFECT') &&
+      (clip.type === 'TEXT' || clip.type === 'EFFECT' || clip.type === 'SHAPE') &&
       clip.animationClock &&
       animationElapsed(clip, currentTime) === null
     )

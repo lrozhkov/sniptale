@@ -134,3 +134,32 @@ it('publishes the same result clock for CLI and MCP point inspection', () => {
     expect(tool?.inputSchema).toMatchObject({ properties: { at: { type: 'number', minimum: 0 } } });
   }
 });
+
+it('accepts a plate and a linked change but rejects unsupported curves and values', () => {
+  const shape = { type: 'shape.create', start: 0, end: 2, timeDomain: 'result', ref: 'plate' };
+  const batch = {
+    type: 'edit.batch',
+    version: crypto.randomUUID(),
+    requestId: crypto.randomUUID(),
+    operations: [
+      shape,
+      {
+        type: 'object.edit',
+        id: '$plate',
+        action: 'update',
+        keys: [{ at: 0, property: 'fill', value: '#ffffff00' }],
+      },
+    ],
+  };
+  expect(parseEditingRequest(batch)).toEqual(batch);
+  for (const patch of [
+    { values: { opacity: 2 } },
+    { values: { fill: 'red' } },
+    { keys: [{ at: 0, property: 'id', value: 1 }] },
+    { ref: '$invalid' },
+  ]) {
+    expect(() => parseEditingRequest({ ...batch, operations: [{ ...shape, ...patch }] })).toThrow(
+      'invalid-request'
+    );
+  }
+});

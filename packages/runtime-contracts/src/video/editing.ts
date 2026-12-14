@@ -1,3 +1,4 @@
+import { rectangleFields, rectangleColor, rectangleTransitions } from './rectangle.ts';
 import { VideoQuality } from './types/quality.ts';
 import { VideoResolutionPreset } from './types/output-profile.ts';
 import { z } from 'zod';
@@ -146,6 +147,47 @@ const change = z.strictObject({
   value: z.json().optional(),
 });
 const trackChanges = z.array(change).min(1).max(256);
+
+const objectEdit = {
+  id: z.string().min(1).max(8192),
+  action: z.enum(['update', 'duplicate', 'delete']),
+  changes: trackChanges.optional(),
+};
+const numberField = ({ min, max, unit, initial }: typeof rectangleFields.x) =>
+  z
+    .number()
+    .min(min)
+    .max(max)
+    .describe(unit + ', default ' + initial);
+const rectangleValues = z.strictObject({
+  x: numberField(rectangleFields.x),
+  y: numberField(rectangleFields.y),
+  width: numberField(rectangleFields.width),
+  height: numberField(rectangleFields.height),
+  rotation: numberField(rectangleFields.rotation),
+  radius: numberField(rectangleFields.radius),
+  opacity: numberField(rectangleFields.opacity),
+  fill: z.string().regex(rectangleColor).describe(rectangleFields.fill.format),
+});
+const shapeKeys = z
+  .array(
+    z.strictObject({
+      property: rectangleValues.keyof(),
+      at: z.number().nonnegative().describe('Local seconds from the start of the shape.'),
+      value: z.union([z.number(), rectangleValues.shape.fill]),
+      transition: z
+        .enum(rectangleTransitions)
+        .optional()
+        .describe('Outgoing interpolation. Default linear.'),
+    })
+  )
+  .min(1)
+  .max(256);
+const ref = z
+  .string()
+  .regex(/^[A-Za-z][A-Za-z0-9_-]{0,62}$/)
+  .optional()
+  .describe('Batch-local name. Refer to this object as $name in a later operation.');
 const insertions = [
   z.strictObject({
     kind: z.literal('transition'),
@@ -193,6 +235,28 @@ const operation = z.discriminatedUnion('type', [
     })
     .describe('Highlight a normalized rectangle without moving the camera.'),
 
+  z
+    .strictObject({
+      type: z.literal('shape.create'),
+      ...interval,
+      ref,
+      values: rectangleValues.partial().optional(),
+      fullFrame: z.boolean().optional(),
+      keys: shapeKeys.optional(),
+    })
+    .describe(
+      'Add a rectangle on the viewport. Coordinates start at the upper left. Full frame follows the canvas.'
+    ),
+  z
+    .strictObject({
+      type: z.literal('object.edit'),
+      ...objectEdit,
+      ref,
+      keys: shapeKeys.optional(),
+    })
+    .describe(
+      'Edit an advanced track object by address or $name. Upsert rectangle keys by property and local time.'
+    ),
   background,
   watermark,
   z.strictObject({ type: z.literal('text.create'), ...cue }),
@@ -341,7 +405,10 @@ const pointInspection = receipt.extend({
       .array(
         z.strictObject({
           id: z.string(),
-          kind: z.enum(['title', 'annotation']),
+          kind: z.enum(['title', 'annotation', 'rectangle']),
+          fill: z.string().optional(),
+          radius: z.number().optional(),
+          opacity: z.number().optional(),
           order: z.number(),
           space: z.enum(['content', 'viewport']),
           box: fractions.extend({ rotation: z.number() }),
@@ -658,6 +725,11 @@ export const editingTools = [
           z
             .strictObject({
               kind: z.literal('objects'),
+              at: z
+                .number()
+                .nonnegative()
+                .optional()
+                .describe('Read evaluated rectangle properties at this result time.'),
               id: z.string().min(1).max(8192).optional(),
             })
             .describe(
@@ -812,9 +884,7 @@ export const editingTools = [
         z
           .strictObject({
             kind: z.literal('object'),
-            id: z.string().min(1).max(8192),
-            action: z.enum(['update', 'duplicate', 'delete']),
-            changes: trackChanges.optional(),
+            ...objectEdit,
           })
           .describe(
             'Use an ID from tracks.read catalog objects. Changes use paths ' +
@@ -978,7 +1048,8 @@ export const editingTools = [
         .optional(),
       results: z.array(
         z.strictObject({
-          id: id.optional(),
+          id: z.string().min(1).max(8192).optional(),
+          ref: z.string().optional(),
           start: bounds.start.optional(),
           end: bounds.end.optional(),
           count: z.number().optional(),

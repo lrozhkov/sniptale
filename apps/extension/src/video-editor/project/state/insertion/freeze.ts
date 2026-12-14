@@ -63,6 +63,7 @@ function prepareFreezeClips(
     // Dormant placeholders have no active interval to cut or ripple.
     const dormant =
       (clip.type === 'EFFECT' && clip.sourceRange?.dormant) ||
+      (clip.type === 'SHAPE' && clip.rectangle?.dormant) ||
       (clip.type === 'TEXT' && clip.title?.dormant);
     const fixed =
       dormant ||
@@ -124,7 +125,12 @@ function restoreHoldAnnotations(
       animationClock: clock,
       playbackWindow: { offset, extent },
     };
-    if (host.type === 'TEXT' && host.title) {
+    if (host.type === 'SHAPE' && host.rectangle) {
+      const { dormant, ...rectangle } = host.rectangle;
+      const next = { ...host, ...timing, rectangle };
+      if (dormant) clips[index] = next;
+      else clips.push({ ...next, id: crypto.randomUUID() });
+    } else if (host.type === 'TEXT' && host.title) {
       const { dormant, ...title } = host.title;
       const next = { ...host, ...timing, title };
       if (dormant) clips[index] = next;

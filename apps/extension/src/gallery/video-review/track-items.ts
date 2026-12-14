@@ -265,7 +265,10 @@ export function reviewTrackItems(args: {
       };
     });
     rows.push(
-      ...(content.annotationEffects?.textClips ?? []).map((clip) => {
+      ...[
+        ...(content.annotationEffects?.textClips ?? []),
+        ...(content.annotationEffects?.shapeClips ?? []),
+      ].map((clip) => {
         const range = clip.visualAnchor
           ? reviewVisualAnchorSourceRange(clip.visualAnchor)
           : { start: axis.source(clip.start), end: axis.source(clip.end, 'end') };
@@ -273,7 +276,10 @@ export function reviewTrackItems(args: {
           id: clip.id,
           start: range.start,
           end: range.end,
-          label: clip.text.trim() || translate('gallery.videoReview.annotationText'),
+          label:
+            'text' in clip
+              ? clip.text.trim() || translate('gallery.videoReview.annotationText')
+              : translate('gallery.videoReview.shapeName'),
           detail: '',
           selection: { kind: 'annotation-effect' as const, id: clip.id },
           timelineKey: `annotation:${clip.id}`,
@@ -419,6 +425,9 @@ export function removeReviewTrackItems(
       annotationEffects: {
         ...content.annotationEffects,
         instances: content.annotationEffects.instances.filter((item) => !ids.has(item.id)),
+        ...(content.annotationEffects.shapeClips
+          ? { shapeClips: content.annotationEffects.shapeClips.filter((item) => !ids.has(item.id)) }
+          : {}),
         ...(content.annotationEffects.textClips
           ? { textClips: content.annotationEffects.textClips.filter((item) => !ids.has(item.id)) }
           : {}),

@@ -286,7 +286,10 @@ export function createGalleryAgentSession(
         (request.type === 'timeline.edit' &&
           ['overlay', 'animation', 'lottie', 'object'].includes(request.edit.kind)) ||
         (request.type === 'edit.batch' &&
-          (request.timeline || request.operations.some((op) => op.type === 'track.patch'))) ||
+          (request.timeline ||
+            request.operations.some(
+              (op) => op.type === 'track.patch' || op.type === 'object.edit'
+            ))) ||
         request.type === 'audio.import' ||
         request.type === 'media.import' ||
         request.type === 'voice.attach' ||

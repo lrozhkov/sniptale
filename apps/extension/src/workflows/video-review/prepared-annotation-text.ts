@@ -5,7 +5,10 @@ import {
   sampleReviewAnnotationText,
   sampleReviewTextReveal,
 } from '../../features/video/review/annotation-effects/text-animation';
-import type { ReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/types';
+import type {
+  ReviewGraphic,
+  ReviewAnnotationTextClip,
+} from '../../features/video/review/annotation-effects/types';
 import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
 import {
   prepareReviewAnnotationTextLayout,
@@ -167,7 +170,7 @@ function animatedTextInk(
 
 /** Enclose the existing text painter's output on its original integer pixel grid. */
 export function preparedReviewTextBatchBounds(args: {
-  clips: readonly ReviewAnnotationTextClip[];
+  clips: readonly ReviewGraphic[];
   time: number;
   segments?: readonly ReviewTimeSegment[] | undefined;
   plane: Size;
@@ -182,6 +185,23 @@ export function preparedReviewTextBatchBounds(args: {
     right = -Infinity,
     bottom = -Infinity;
   for (const clip of clips) {
+    if ('kind' in clip) {
+      const { x, y, width, height, rotation } = clip.frame;
+      const angle = (rotation * Math.PI) / 180;
+      const c = Math.abs(Math.cos(angle)),
+        s = Math.abs(Math.sin(angle));
+      const halfWidth =
+        ((c * width * plane.width + s * height * plane.height) * density.width) / 2 + 1;
+      const halfHeight =
+        ((s * width * plane.width + c * height * plane.height) * density.height) / 2 + 1;
+      const cx = (x + width / 2) * target.width,
+        cy = (y + height / 2) * target.height;
+      left = Math.min(left, cx - halfWidth);
+      right = Math.max(right, cx + halfWidth);
+      top = Math.min(top, cy - halfHeight);
+      bottom = Math.max(bottom, cy + halfHeight);
+      continue;
+    }
     const sample = sampleReviewAnnotationText(clip, time, segments);
     if (!sample || sample.motion.tracking) return null;
     const material = measure(clip, plane, density, primitives);

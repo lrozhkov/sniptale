@@ -1,3 +1,4 @@
+import { reviewShapeAt } from '../../features/video/review/annotation-effects/shape';
 import { reviewExportTimeline } from '../../workflows/video-review/export-lifecycle';
 import {
   reviewSegmentAtResult,
@@ -109,7 +110,24 @@ function overlays(
       ? [{ id: clip.id, text: clip.text }]
       : []
   );
-  const layers = [...effects, ...titles]
+  const shapes = (annotations?.shapeClips ?? []).flatMap((clip) => {
+    const frame = reviewShapeAt(clip, at, fullMap);
+    if (!frame) return [];
+    const { x, y, width, height, rotation, opacity, fill, radius } = frame;
+    return [
+      {
+        id: clip.id,
+        kind: 'rectangle',
+        order: clip.order,
+        space: 'viewport' as const,
+        box: { x, y, width, height, rotation: (rotation * Math.PI) / 180 },
+        opacity,
+        fill,
+        radius,
+      },
+    ];
+  });
+  const layers = [...effects, ...titles, ...shapes]
     .sort((a, b) => a.order - b.order)
     .map((layer) => ({
       ...layer,

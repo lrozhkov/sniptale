@@ -1,5 +1,16 @@
 import { isPlainRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import type { EditingRequest } from '@sniptale/runtime-contracts/video/editing';
+import { rectangleFields, rectangleTransitions } from '@sniptale/runtime-contracts/video/rectangle';
+import { isRectangleProperty } from '../project/motion/rectangle';
+import {
+  movedRectangle,
+  editRectangleKeys,
+  checkedShape,
+  changeRectangleKey,
+  reviewShapeAt,
+  type RectangleEdits,
+} from './annotation-effects/shape';
+import { buildReviewTimeMap } from './timeline';
 import { REVIEW_CLICK_BOUNDS } from '../project/action-feedback/validation';
 import { moveQuickEditAudioClip } from './advanced/audio';
 import { createQuickEditFocusKeyAtPhase } from './advanced/focus-keyframes';
@@ -153,8 +164,16 @@ function assertProtectedFields(before: unknown, after: unknown) {
   }
 }
 
-function properties(item: Item, document: ReviewDocument) {
+function properties(item: Item, document: ReviewDocument, at?: number, duration?: number) {
   const { path, value } = item;
+  const shape =
+    path[1] === 'shapeClips'
+      ? document.advancedContent.annotationEffects?.shapeClips?.find((c) => '@' + c.id === path[2])
+      : undefined;
+  const frame =
+    shape && at !== undefined && duration !== undefined
+      ? reviewShapeAt(shape, at, buildReviewTimeMap(duration, document.edits))
+      : null;
   const camera = path.length === 3 && path[0] === 'zoom' && path[1] === 'regions';
   const region = camera
     ? document.advancedContent.zoom.regions.find((entry) => entry.id === value['id'])
@@ -183,6 +202,21 @@ function properties(item: Item, document: ReviewDocument) {
       }
       const locked = fields.some((field) => protectedFields.has(field));
       const animated = keyContains(fields);
+      if (shape && path.length === 3 && !parents.length && isRectangleProperty(name)) {
+        const pinned = shape.fullFrame && name !== 'fill' && name !== 'opacity';
+        result.push({
+          path: fields,
+          current,
+          type: typeof current,
+          ...rectangleFields[name],
+          write: 'validate-with-dry-run',
+          animation: 'keys',
+          interpolation: rectangleTransitions,
+          ...(pinned ? { reason: 'full-frame' } : {}),
+          ...(at === undefined ? {} : { computed: frame?.[name] ?? null }),
+        });
+        continue;
+      }
       result.push({
         path: fields,
         current,
@@ -195,10 +229,19 @@ function properties(item: Item, document: ReviewDocument) {
             ? 'focus-key'
             : path[1] === 'textClips' && ['entrance', 'exit', 'loop'].includes(fields[0]!)
               ? 'phase'
-              : region
+              : region || shape
                 ? 'none'
                 : 'unknown',
         ...constraints(path, fields.join('.'), current),
+        ...(shape && path.length === 6 && isRectangleProperty(path[4]!)
+          ? name === 'at'
+            ? { min: 0, max: shape.end - shape.start, unit: 'seconds' }
+            : name === 'transition'
+              ? { values: rectangleTransitions }
+              : name === 'value'
+                ? rectangleFields[path[4]!]
+                : {}
+          : {}),
       });
     }
   }
@@ -207,7 +250,12 @@ function properties(item: Item, document: ReviewDocument) {
 }
 
 /** Enumerate addresses or read one object and its current constraints. */
-export function inspectReviewObjects(document: ReviewDocument, id?: string) {
+export function inspectReviewObjects(
+  document: ReviewDocument,
+  id?: string,
+  at?: number,
+  duration?: number
+) {
   const items = objects(document);
   const describe = (key: string, item: Item) => ({
     id: key,
@@ -224,19 +272,29 @@ export function inspectReviewObjects(document: ReviewDocument, id?: string) {
   return {
     ...describe(id, item),
     value: structuredClone(item.value),
-    properties: properties(item, document),
+    properties: properties(item, document, at, duration),
   };
 }
 
 /** Resolve only enumerated addresses. Existing document parsers decide admission. */
-export function planObjectEdit(document: ReviewDocument, duration: number, edit: Request) {
+export function planObjectEdit(
+  document: ReviewDocument,
+  duration: number,
+  edit: Request,
+  keys?: RectangleEdits
+) {
   const item = objects(document).get(edit.id);
   if (!item) throw new Error('missing-item');
   const { path, value, member } = item;
   const duplicate = edit.action === 'duplicate';
   const remove = edit.action === 'delete';
   if (!member && (duplicate || remove)) throw new Error('singleton');
-  if ((remove && edit.changes) || (edit.action === 'update' && !edit.changes))
+  const shape = path[1] === 'shapeClips' && path.length === 3;
+  if (
+    (keys && !shape) ||
+    (remove && (edit.changes || keys)) ||
+    (edit.action === 'update' && !edit.changes && !keys)
+  )
     throw new Error('invalid-request');
   if (duplicate && !canDuplicate(item)) throw new Error('source-bound');
   const next = patchTrackValue(value, edit.changes ?? []);
@@ -270,6 +328,32 @@ export function planObjectEdit(document: ReviewDocument, duration: number, edit:
     const { lane, order } = prepareReviewAnnotationAppend(content.annotationEffects);
     content = { ...content, annotationEffects: lane };
     next['order'] = order;
+  }
+  if (shape && !remove) {
+    if (next['start'] !== value['start'] || next['end'] !== value['end']) {
+      delete next['visualAnchor'];
+      Object.assign(next, movedRectangle(value, next));
+    }
+    if (duplicate || keys)
+      Object.assign(next, editRectangleKeys(checkedShape(next), keys ?? [], duplicate));
+  }
+  if (path[1] === 'shapeClips' && path.length === 6 && path[3] === 'keys') {
+    const owner = content.annotationEffects?.shapeClips?.find((c) => '@' + c.id === path[2]);
+    if (!owner) throw new Error('missing-item');
+    const clip = changeRectangleKey(
+      owner,
+      path[4]!,
+      String(value['id']),
+      remove ? null : next,
+      duplicate
+    );
+    const after = patchTrackContent(content, [
+      { action: 'set', path: path.slice(0, 3), value: clip },
+    ]);
+    return {
+      id,
+      operation: { ...metadata, target: 'advancedContent' as const, before: content, after },
+    };
   }
   const linked: Parameters<typeof patchTrackContent>[1] = [];
   if (root === 'audio' && path[1] === 'voiceover' && path.length === 3) {

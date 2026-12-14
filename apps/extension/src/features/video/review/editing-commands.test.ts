@@ -168,3 +168,62 @@ it('styles canvas, watermark and title bounds together without changing source s
     planReviewBatch(document, 10, [{ type: 'background.style', mode: 'gradient' }])
   ).toThrow('gradient-colors-required');
 });
+
+it('resolves local references in order and rejects missing, duplicate and deleted aliases', () => {
+  const shape = {
+    type: 'shape.create' as const,
+    ref: 'plate',
+    start: 1,
+    end: 3,
+    timeDomain: 'result' as const,
+  };
+  const copy = {
+    type: 'object.edit' as const,
+    id: '$plate',
+    action: 'duplicate' as const,
+    ref: 'copy',
+  };
+  const { after, results } = planReviewBatch(document, 12, [
+    shape,
+    copy,
+    {
+      type: 'object.edit',
+      action: 'update',
+      id: '$copy',
+      changes: [{ action: 'set', path: ['x'], value: 0 }],
+    },
+  ]);
+  expect(results).toMatchObject([{ ref: 'plate' }, { ref: 'copy' }, {}]);
+  expect(after.annotationEffects?.shapeClips).toMatchObject([
+    { x: 0.25, order: 0 },
+    { x: 0, order: 1 },
+  ]);
+  expect(() => planReviewBatch(document, 12, [copy])).toThrow('missing-ref');
+  expect(() => planReviewBatch(document, 12, [shape, shape])).toThrow('invalid-ref');
+  expect(() => planReviewBatch(document, 12, [shape, { ...copy, action: 'delete' }])).toThrow(
+    'invalid-ref'
+  );
+  expect(() =>
+    planReviewBatch(document, 12, [{ type: 'object.edit', id: 'edits/@c', action: 'delete' }])
+  ).toThrow('use-timeline-edit');
+  const key = { property: 'opacity' as const, value: 0, at: 0 };
+  for (const keys of [[key, key], [{ ...key, value: 2 }], [{ ...key, at: 3 }]])
+    expect(() => planReviewBatch(document, 12, [{ ...shape, keys }])).toThrow('invalid-shape');
+});
+
+it('accepts a final decimal key at a nonzero offset without extending the clip', () => {
+  const shape = {
+    type: 'shape.create' as const,
+    start: 3,
+    end: 4.6,
+    timeDomain: 'result' as const,
+  };
+  const key = { property: 'opacity' as const, value: 0, at: 1.6 };
+  expect(
+    planReviewBatch(document, 12, [{ ...shape, keys: [key] }]).after.annotationEffects!
+      .shapeClips![0]!.keys!.opacity![0]!.at
+  ).toBe(4.6 - 3);
+  expect(() =>
+    planReviewBatch(document, 12, [{ ...shape, keys: [{ ...key, at: 1.60001 }] }])
+  ).toThrow('invalid-shape');
+});

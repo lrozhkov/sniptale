@@ -45,6 +45,7 @@ export function planReviewExportTime(args: {
   const overlays = [
     ...(args.annotationEffects?.instances ?? []),
     ...(args.annotationEffects?.textClips ?? []),
+    ...(args.annotationEffects?.shapeClips ?? []),
   ].filter((item) => item.enabled);
   const clicks = (args.clickCues ?? []).filter((item) => item.settings.effect !== 'off');
   for (const item of [...overlays, ...clicks])

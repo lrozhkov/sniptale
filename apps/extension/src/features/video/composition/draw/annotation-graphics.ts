@@ -1,0 +1,149 @@
+import { drawReviewAnnotationText } from './annotation-text';
+import { rectangleTransform, type RectangleValues } from '../../project/motion/rectangle';
+import type {
+  ReviewAnnotationEffects,
+  ReviewGraphic,
+  ReviewShapeClip,
+} from '../../review/annotation-effects/types';
+import { reviewShapeAt } from '../../review/annotation-effects/shape';
+import { findReviewTimeSegmentAtResultTime } from '../../review/visual-anchor';
+import type { ReviewTimeSegment } from '../../review/time-segment';
+import { drawRoundedRectPath } from './shared';
+
+type Interval = { start: number; end: number; limit: number; clip: ReviewShapeClip };
+
+function prepareIndex(shapes: readonly ReviewShapeClip[]) {
+  const result: Interval[] = [];
+  const source: Interval[] = [];
+  const freezes = new Map<string, Interval[]>();
+  for (const clip of shapes) {
+    if (!clip.enabled) continue;
+    if (!clip.visualAnchor) {
+      result.push({ start: clip.start, end: clip.end, limit: 0, clip });
+      continue;
+    }
+    for (const { start, end, freezeId } of clip.visualAnchor) {
+      const interval = { start, end, limit: 0, clip };
+      if (!freezeId) source.push(interval);
+      else {
+        const entries = freezes.get(freezeId);
+        if (entries) entries.push(interval);
+        else freezes.set(freezeId, [interval]);
+      }
+    }
+  }
+  for (const list of [result, source, ...freezes.values()]) {
+    list.sort((a, b) => a.start - b.start);
+    let limit = 0;
+    for (const entry of list) entry.limit = limit = Math.max(limit, entry.end);
+  }
+  return { result, source, freezes };
+}
+
+const indices = new WeakMap<readonly ReviewShapeClip[], ReturnType<typeof prepareIndex>>();
+
+function candidates(intervals: Interval[], at: number, found: Set<ReviewShapeClip>) {
+  // Expand only the lookup by one tenth of a microsecond to cover round trips at speed boundaries.
+  // The canonical projection below decides membership on the half-open result interval.
+  const epsilon = 1e-7;
+  let lo = 0,
+    hi = intervals.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (intervals[mid]!.start <= at + epsilon) lo = mid + 1;
+    else hi = mid;
+  }
+  for (let i = lo - 1; i >= 0 && intervals[i]!.limit >= at - epsilon; i--) {
+    const entry = intervals[i]!;
+    if (entry.end >= at - epsilon) found.add(entry.clip);
+  }
+}
+
+/** Index immutable authored spans once, independent of the number of decoded frames. */
+export function reviewGraphicsAt(
+  lane: ReviewAnnotationEffects,
+  time: number,
+  segments?: readonly ReviewTimeSegment[]
+): readonly ReviewGraphic[] {
+  if (!lane.enabled) return [];
+  const clips = lane.textClips ?? [];
+  const shapes = lane.shapeClips;
+  if (!shapes?.length) return clips;
+  let index = indices.get(shapes);
+  if (!index) {
+    index = prepareIndex(shapes);
+    indices.set(shapes, index);
+  }
+  const found = new Set<ReviewShapeClip>();
+  candidates(index.result, time, found);
+  if (segments) {
+    const segment = findReviewTimeSegmentAtResultTime(segments, time);
+    if (segment?.kind === 'freeze') {
+      const entries = segment.freezeId && index.freezes.get(segment.freezeId);
+      if (entries) candidates(entries, time - segment.resultStart, found);
+    } else if (segment)
+      candidates(
+        index.source,
+        segment.sourceStart + (time - segment.resultStart) * segment.rate,
+        found
+      );
+  } else {
+    for (const clip of shapes) if (clip.visualAnchor) found.add(clip);
+  }
+  if (!found.size) return clips;
+  const graphics: ReviewGraphic[] = [...clips];
+  for (const clip of found) {
+    const frame = reviewShapeAt(clip, time, segments);
+    if (frame && frame.opacity > 0)
+      graphics.push({
+        kind: 'rectangle',
+        attachment: 'viewport',
+        frame,
+        id: clip.id,
+        order: clip.order,
+      });
+  }
+  return graphics;
+}
+
+type Size = { width: number; height: number };
+function drawReviewRectangle(
+  context: CanvasRenderingContext2D,
+  frame: RectangleValues,
+  plane: Size,
+  output: Size & { x?: number; y?: number; opacity?: number }
+) {
+  const box = rectangleTransform(frame, plane);
+  context.save();
+  try {
+    context.translate(output.x ?? 0, output.y ?? 0);
+    context.scale(output.width / plane.width, output.height / plane.height);
+    context.translate(box.x + box.width / 2, box.y + box.height / 2);
+    context.rotate((box.rotation * Math.PI) / 180);
+    context.globalAlpha *= box.opacity * (output.opacity ?? 1);
+    context.fillStyle = frame.fill;
+    drawRoundedRectPath(
+      context,
+      -box.width / 2,
+      -box.height / 2,
+      box.width,
+      box.height,
+      frame.radius
+    );
+    context.fill();
+  } finally {
+    context.restore();
+  }
+}
+
+export function drawReviewGraphic(
+  context: CanvasRenderingContext2D,
+  clip: ReviewGraphic,
+  time: number,
+  plane: Size,
+  output: Size & { x?: number; y?: number; opacity?: number; layerBlur?: number },
+  segments?: readonly ReviewTimeSegment[]
+) {
+  if ('kind' in clip) drawReviewRectangle(context, clip.frame, plane, output);
+  else drawReviewAnnotationText(context, clip, time, plane, output, segments);
+}

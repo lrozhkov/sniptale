@@ -92,7 +92,8 @@ export function resolveQuickEditEffectiveFeatures(
       advanced &&
       state.ui.tracks.annotationEffects !== false &&
       !!state.annotationEffects?.enabled &&
-      (state.annotationEffects.instances.some((instance) => instance.enabled) ||
+      (!!state.annotationEffects.shapeClips?.some((clip) => clip.enabled) ||
+        state.annotationEffects.instances.some((instance) => instance.enabled) ||
         !!state.annotationEffects.textClips?.some((clip) => clip.enabled && clip.text.trim())),
     watermarkApplied:
       advanced &&
@@ -180,6 +181,13 @@ export function resolveQuickEditEffectiveState(
           !segments ||
           projectReviewAnnotationEffect(instance, segments).slices.length)
     ) ||
+      state.annotationEffects?.shapeClips?.some(
+        (clip) =>
+          clip.enabled &&
+          (clip.visualAnchor
+            ? !segments || projectReviewAnnotationTextClip(clip, segments).slices.length > 0
+            : clip.start < resultDuration)
+      ) ||
       state.annotationEffects?.textClips?.some(
         (clip) =>
           clip.enabled &&
@@ -675,6 +683,11 @@ function hasRemovedAuthoredResultItems(
       (item) => item.id
     ) ||
     hasRemovedKey(
+      before.annotationEffects?.shapeClips,
+      after.annotationEffects?.shapeClips,
+      (clip) => clip.id
+    ) ||
+    hasRemovedKey(
       before.annotationEffects?.textClips,
       after.annotationEffects?.textClips,
       (clip) => clip.id
@@ -876,6 +889,7 @@ export function hasSuppressedAdvancedFeatures(
     !!state.sourceStyles?.length ||
     !!state.webcam?.enabled ||
     !!state.annotationEffects?.instances.length ||
+    !!state.annotationEffects?.shapeClips?.length ||
     !!state.annotationEffects?.textClips?.length ||
     (!!state.captions?.enabled &&
       !!state.text?.fragments.some((fragment) => fragment.showInVideo && fragment.text.trim())) ||

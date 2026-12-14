@@ -424,7 +424,9 @@ function selectionIntervals(
       return item ? ranges({ start: item.start ?? 0, end: item.end ?? duration }) : [];
     }
     case 'annotation-effect': {
-      const clip = advanced.annotationEffects?.textClips?.find((item) => item.id === selection.id);
+      const clip =
+        advanced.annotationEffects?.shapeClips?.find((item) => item.id === selection.id) ??
+        advanced.annotationEffects?.textClips?.find((item) => item.id === selection.id);
       if (clip) {
         if (clip.visualAnchor) {
           const slices = projectReviewVisualAnchor(clip.visualAnchor, segments);
@@ -645,6 +647,7 @@ export function reviewSelectionExists(
   if (selection.kind === 'annotation-effect')
     return (
       !!advanced.annotationEffects?.instances.some((item) => item.id === selection.id) ||
+      !!advanced.annotationEffects?.shapeClips?.some((item) => item.id === selection.id) ||
       !!advanced.annotationEffects?.textClips?.some((item) => item.id === selection.id)
     );
   if (selection.kind === 'text')
@@ -923,7 +926,9 @@ export function reviewSelectionSourceTime(
       return comment?.visible ? ((comment.start ?? 0) + (comment.end ?? duration)) / 2 : null;
     }
     case 'annotation-effect': {
-      const clip = advanced.annotationEffects?.textClips?.find((item) => item.id === selection.id);
+      const clip =
+        advanced.annotationEffects?.shapeClips?.find((item) => item.id === selection.id) ??
+        advanced.annotationEffects?.textClips?.find((item) => item.id === selection.id);
       if (clip) {
         if (clip.visualAnchor) return midpoint(reviewVisualAnchorSourceRange(clip.visualAnchor));
         const projection = createTrackProjection(duration, effectiveEdits);

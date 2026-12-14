@@ -1,3 +1,4 @@
+import type { NativeRectangleMotion } from '../motion/rectangle';
 import type { ReviewAnnotationTextClip } from '../../review/annotation-effects/types';
 import type { projectReviewAnnotationEffect } from '../../review/annotation-effects/timing';
 import type { QuickEditSourceStyleTransition } from '../../review/advanced/types';
@@ -86,6 +87,7 @@ export const SOURCE_VOICEOVER_CLOCK_PROJECT_VERSION = 60;
 /** A reader must preserve disabled transitions and source frame holds. */
 export const DISABLED_TIMELINE_EDITS_PROJECT_VERSION = 61;
 export const FOCUS_KEYS_PROJECT_VERSION = 61;
+export const RECTANGLE_PROJECT_VERSION = 62;
 
 /** Freeze pauses on the original Gallery scene and its separate audio clock. */
 export interface VideoProjectSourceVoiceoverClock {
@@ -430,6 +432,8 @@ export interface VideoProjectSubtitleClip extends VideoProjectBaseClip {
 
 export interface VideoProjectShapeClip extends VideoProjectBaseClip {
   type: typeof VideoProjectClipType.SHAPE;
+  rectangle?: NativeRectangleMotion;
+  animationClock?: AnimationClock;
   shapeType: VideoProjectShapeType;
   style: VideoProjectShapeStyle;
   embeddedAsset?: {
@@ -511,7 +515,8 @@ export interface VideoProject {
     | 58
     | 59
     | 60
-    | 61;
+    | 61
+    | 62;
   sourceInteractionDocuments?: VideoProjectSourceInteractionDocument[];
   sourceVoiceoverDocuments?: VideoProjectSourceVoiceoverDocument[];
   sourceAudioDocuments?: VideoProjectSourceAudioDocument[];

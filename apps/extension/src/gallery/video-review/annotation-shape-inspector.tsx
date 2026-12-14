@@ -1,0 +1,396 @@
+import { normalizePaintColor } from '@sniptale/foundation/paint';
+import { MAX_PROPERTY_KEYS } from '../../features/video/project/motion/property-keys';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  Square,
+  Diamond,
+  DiamondPlus,
+  DiamondMinus,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Trash2,
+  BringToFront,
+  SendToBack,
+} from 'lucide-react';
+import type { ReviewShapeClip } from '../../features/video/review/annotation-effects/types';
+import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
+import {
+  changeRectangleKey,
+  editRectangleKeys,
+} from '../../features/video/review/annotation-effects/shape';
+import {
+  projectReviewAnnotationTextClip,
+  resolveReviewAnnotationTextTime,
+} from '../../features/video/review/annotation-effects/timing';
+import {
+  sampleRectangle,
+  rectangleProperties,
+  type RectangleValues,
+} from '../../features/video/project/motion/rectangle';
+import { translate } from '../../platform/i18n';
+import { ColorField, SelectField, ToggleField } from '../../ui/compact-inspector-controls';
+import type { useReviewAnnotationEffects } from './annotation-effects-editor';
+import { AnnotationNumeric } from './annotation-effects-numeric';
+import {
+  ReviewButton,
+  ReviewDetails,
+  reviewIconButtonClassName,
+  reviewSelectFieldClassName,
+  reviewTextButtonClassName,
+  reviewDeleteButtonClassName,
+} from './controls';
+import { ReviewInspectorSections, reviewInspectorActions } from './inspector-sections';
+
+type Field = keyof RectangleValues;
+type Props = {
+  clip: ReviewShapeClip;
+  editor: ReturnType<typeof useReviewAnnotationEffects>;
+  busy: boolean;
+  time: number;
+  segments: readonly ReviewTimeSegment[];
+  seek(time: number): void;
+};
+function names() {
+  return {
+    x: translate('gallery.videoReview.annotationX'),
+    y: translate('gallery.videoReview.annotationY'),
+    width: translate('gallery.videoReview.annotationWidth'),
+    height: translate('gallery.videoReview.annotationHeight'),
+    opacity: translate('gallery.videoReview.shapeOpacity'),
+    fill: translate('gallery.videoReview.shapeFill'),
+    rotation: translate('gallery.videoReview.annotationRotation'),
+    radius: translate('gallery.videoReview.key_cornerRadius'),
+  };
+}
+function clearCurve(clip: ReviewShapeClip, name: Field, value: number | string) {
+  const { keys: curves, ...base } = clip;
+  const keys = { ...curves };
+  delete keys[name];
+  return { ...base, [name]: value, ...(Object.keys(keys).length ? { keys } : {}) };
+}
+
+export function ReviewShapeInspector({ clip, editor, busy, time, segments, seek }: Props) {
+  const [active, setActive] = useState<Field>('opacity');
+  const visible = editor.previewLane?.shapeClips?.find((c) => c.id === clip.id) ?? clip;
+  const labels = names();
+  const disabled = busy || editor.pending || editor.placementGestureActive;
+  const clock = resolveReviewAnnotationTextTime(clip, time, segments);
+  const duration = clip.end - clip.start;
+  const at = clock?.elapsed ?? (time < clip.start ? 0 : duration);
+  const frame = sampleRectangle(visible, visible, at);
+  const change = (edit: (shape: ReviewShapeClip) => ReviewShapeClip) =>
+    editor.changeShape(clip.id, edit);
+  const locked = (name: Field) => visible.fullFrame && name !== 'fill' && name !== 'opacity';
+  const keyAt = (name: Field) => visible.keys?.[name]?.find((k) => Math.abs(k.at - at) < 1e-7);
+  function setValue(
+    current: ReviewShapeClip,
+    property: Field,
+    value: number | string,
+    force = false
+  ) {
+    if (!current.keys?.[property] && !force) return { ...current, [property]: value };
+    if (!clock) return current;
+    const key = keyAt(property);
+    if (!key && (current.keys?.[property]?.length ?? 0) >= MAX_PROPERTY_KEYS) return current;
+    return editRectangleKeys(current, [{ property, at: key?.at ?? at, value }]);
+  }
+  function field(name: Field) {
+    const key = keyAt(name);
+    const curve = visible.keys?.[name];
+    const blocked = disabled || locked(name) || (!!curve && !clock);
+    const label = labels[name];
+    const rule = rectangleProperties[name];
+    const unit =
+      rule === rectangleProperties.rotation
+        ? 'deg'
+        : rule === rectangleProperties.radius
+          ? 'px'
+          : '%';
+    const scale = unit === '%' ? 100 : 1;
+    const action = key
+      ? translate('gallery.videoReview.focusDeleteKey')
+      : translate('gallery.videoReview.focusAddKey');
+    const keyButton = (
+      <ReviewButton
+        label={action + ' · ' + label}
+        title={
+          (curve && !key ? translate('gallery.videoReview.shapeBetween') + ' · ' : '') + action
+        }
+        aria-pressed={!!key}
+        className={reviewIconButtonClassName}
+        disabled={
+          disabled || locked(name) || !clock || (!key && (curve?.length ?? 0) >= MAX_PROPERTY_KEYS)
+        }
+        onClick={() =>
+          change((current) =>
+            key
+              ? changeRectangleKey(current, name, key.id, null)
+              : setValue(current, name, frame[name], true)
+          )
+        }
+      >
+        {key ? (
+          <DiamondMinus size={15} />
+        ) : curve ? (
+          <DiamondPlus size={15} />
+        ) : (
+          <Diamond size={15} />
+        )}
+      </ReviewButton>
+    );
+    return (
+      <div
+        key={name}
+        className={[
+          'flex min-h-10 items-start gap-1',
+          '[--sniptale-parameter-label-width:100px] [--sniptale-parameter-value-width:190px]',
+        ].join(' ')}
+        onFocusCapture={() => setActive(name)}
+        onPointerDownCapture={() => setActive(name)}
+      >
+        <div className="min-w-0 flex-1">
+          {name === 'fill' ? (
+            <ColorField
+              labelAccessory={keyButton}
+              className={reviewSelectFieldClassName}
+              label={label}
+              title={label}
+              disabled={blocked}
+              value={frame.fill}
+              onChange={(value) => {
+                const color = normalizePaintColor(value);
+                if (color) change((current) => setValue(current, name, color));
+              }}
+            />
+          ) : (
+            <AnnotationNumeric
+              editor={editor}
+              id={clip.id}
+              label={label}
+              disabled={blocked}
+              value={frame[name] * scale}
+              unit={unit}
+              min={rectangleProperties[name].min * scale}
+              max={rectangleProperties[name].max * scale}
+              step={rectangleProperties[name].step * scale}
+              patch={(value) => setValue(clip, name, value / scale)}
+            />
+          )}
+        </div>
+        {name !== 'fill' && keyButton}
+      </div>
+    );
+  }
+  const curve = visible.keys?.[active];
+  const selected = keyAt(active);
+  const [expanded, setExpanded] = useState(true);
+  const channel = clip.keys?.[active];
+  const curveLabel = labels[active];
+  const points = useMemo(() => {
+    const { slices } = projectReviewAnnotationTextClip(clip, segments);
+    return (
+      channel?.flatMap((key) => {
+        for (const slice of slices) {
+          const rate = 'rate' in slice && typeof slice.rate === 'number' ? slice.rate : 1;
+          const target = slice.start + (key.at - slice.offset) / rate;
+          if (target >= slice.start && target <= slice.end)
+            return [
+              {
+                id: key.id,
+                at: key.at,
+                target: Math.min(target, slice.end - 1e-8 / Math.max(1, rate)),
+              },
+            ];
+        }
+        return [];
+      }) ?? []
+    );
+  }, [clip, channel, segments]);
+  const show = expanded && !locked(active) && points.length > 0;
+  useEffect(() => {
+    if (show) return editor.curveSelection.show({ id: clip.id, name: curveLabel, points, seek });
+  }, [show, clip.id, curveLabel, points, seek, editor.curveSelection]);
+  const prev = points.findLast((p) => p.at < at - 1e-7);
+  const next = points.find((p) => p.at > at + 1e-7);
+  const controls =
+    curve && !locked(active) ? (
+      <>
+        <div className="flex items-center gap-1">
+          <ReviewButton
+            className={reviewTextButtonClassName}
+            label={translate('gallery.videoReview.shapeKeys') + ' · ' + labels[active]}
+            aria-pressed={expanded}
+            onClick={() => setExpanded(!expanded)}
+          >
+            <Diamond size={12} fill={expanded ? 'currentColor' : 'none'} />
+            <span>{labels[active]}</span>
+          </ReviewButton>
+          <span className="flex-1" />
+          <ReviewButton
+            className={reviewIconButtonClassName}
+            label={translate('gallery.videoReview.focusKeyPrev')}
+            disabled={disabled || !prev}
+            onClick={() => prev && seek(prev.target)}
+          >
+            <ChevronLeft size={16} />
+          </ReviewButton>
+          <span>{at.toFixed(1)}</span>
+          <ReviewButton
+            className={reviewIconButtonClassName}
+            label={translate('gallery.videoReview.focusKeyNext')}
+            disabled={disabled || !next}
+            onClick={() => next && seek(next.target)}
+          >
+            <ChevronRight size={16} />
+          </ReviewButton>
+        </div>
+        {selected && next && (
+          <SelectField
+            className={reviewSelectFieldClassName}
+            label={translate('gallery.videoReview.focusKeyTransition')}
+            disabled={disabled}
+            value={selected.transition}
+            options={[
+              { value: 'hold', label: translate('gallery.videoReview.focusKeyHold') },
+              { value: 'linear', label: translate('gallery.videoReview.shapeLinear') },
+              { value: 'ease-in-out', label: translate('gallery.videoReview.shapeSmooth') },
+            ]}
+            onChange={(transition) =>
+              change((current) =>
+                changeRectangleKey(current, active, selected.id, { ...selected, transition })
+              )
+            }
+          />
+        )}
+        <ReviewButton
+          label={translate('gallery.videoReview.shapeClear')}
+          className={reviewTextButtonClassName}
+          disabled={disabled || !clock}
+          onClick={() => change((current) => clearCurve(current, active, frame[active]))}
+        />
+      </>
+    ) : null;
+  const fade = () => {
+    const span = Math.min(0.3, duration / 3);
+    change((current) =>
+      editRectangleKeys(
+        current,
+        [0, span, duration - span, duration].map((at, index) => ({
+          at,
+          property: 'opacity',
+          transition: 'ease-in-out',
+          value: index === 0 || index === 3 ? 0 : current.opacity,
+        }))
+      )
+    );
+    setActive('opacity');
+  };
+  const content = (
+    <>
+      <ToggleField
+        label={translate('gallery.videoReview.shapeFull')}
+        disabled={disabled}
+        value={visible.fullFrame}
+        onChange={(fullFrame) => change((current) => ({ ...current, fullFrame }))}
+      />
+      {field('fill')}
+      {field('opacity')}
+      {!visible.fullFrame && (
+        <>
+          {field('width')}
+          {field('height')}
+        </>
+      )}
+      {controls}
+      {!visible.keys?.opacity && (
+        <ReviewButton
+          className={reviewTextButtonClassName}
+          label={translate('gallery.videoReview.shapeFade')}
+          disabled={disabled}
+          onClick={fade}
+        />
+      )}
+      {!visible.fullFrame && (
+        <ReviewDetails
+          preferenceId="annotation.shape.placement"
+          label={translate('gallery.videoReview.annotationPlacement')}
+        >
+          {field('x')}
+          {field('y')}
+          {field('rotation')}
+          {field('radius')}
+        </ReviewDetails>
+      )}
+      <ToggleField
+        label={translate('gallery.videoReview.shapeVisible')}
+        value={clip.enabled}
+        disabled={disabled}
+        onChange={(enabled) => change((current) => ({ ...current, enabled }))}
+      />
+    </>
+  );
+  const actions = reviewInspectorActions(
+    <>
+      <ReviewButton
+        className={reviewIconButtonClassName}
+        label={translate('gallery.videoReview.shapeFront')}
+        disabled={disabled}
+        onClick={() => editor.orderShape(clip.id, true)}
+      >
+        <BringToFront size={16} />
+      </ReviewButton>
+      <ReviewButton
+        className={reviewIconButtonClassName}
+        label={translate('gallery.videoReview.shapeBack')}
+        disabled={disabled}
+        onClick={() => editor.orderShape(clip.id, false)}
+      >
+        <SendToBack size={16} />
+      </ReviewButton>
+      <ReviewButton
+        selectionAction="duplicate"
+        label={translate('gallery.videoReview.annotationDuplicate')}
+        className={reviewIconButtonClassName}
+        disabled={disabled}
+        onClick={() => editor.duplicate(clip.id)}
+      >
+        <Copy size={16} />
+      </ReviewButton>
+      <ReviewButton
+        selectionAction="delete"
+        label={translate('gallery.videoReview.deleteSelected')}
+        className={reviewDeleteButtonClassName}
+        disabled={disabled}
+        onClick={() => editor.remove(clip.id)}
+      >
+        <Trash2 size={16} />
+      </ReviewButton>
+    </>
+  );
+  return (
+    <div data-ui="gallery.videoReview.shapeInspector">
+      {editor.failure && (
+        <div className="review-inspector-notice" role="alert">
+          {translate('gallery.videoReview.annotationEditFailed')}
+          <ReviewButton
+            label={translate('gallery.videoReview.retry')}
+            disabled={editor.pending}
+            onClick={editor.retry}
+          />
+        </div>
+      )}
+      <ReviewInspectorSections
+        sections={[
+          {
+            id: 'rectangle',
+            label: translate('gallery.videoReview.shapeName'),
+            icon: Square,
+            content,
+          },
+          actions,
+        ]}
+      />
+    </div>
+  );
+}

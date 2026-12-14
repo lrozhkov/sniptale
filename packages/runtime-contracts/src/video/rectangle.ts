@@ -1,0 +1,17 @@
+function scalar(min: number, max: number, step: number, unit: string, initial: number) {
+  return { min, max, step, unit, initial };
+}
+
+/** The upper left of the composition is the origin. Width and height use their own axes. */
+export const rectangleFields = {
+  x: scalar(-4, 4, 0.001, 'fraction', 0.25),
+  y: scalar(-4, 4, 0.001, 'fraction', 0.375),
+  width: scalar(0.000001, 4, 0.001, 'fraction', 0.5),
+  height: scalar(0.000001, 4, 0.001, 'fraction', 0.25),
+  rotation: scalar(-360, 360, 1, 'degrees', 0),
+  radius: scalar(0, 2048, 1, 'px', 0),
+  opacity: scalar(0, 1, 0.01, 'fraction', 1),
+  fill: { initial: '#17191fff', format: '#RRGGBBAA' },
+};
+export const rectangleColor = /^#[0-9a-fA-F]{8}$/;
+export const rectangleTransitions = ['linear', 'ease-in-out', 'hold'] as const;
