@@ -1,6 +1,13 @@
+import {
+  MAX_PROPERTY_KEYS,
+  interpolateNumber as lerp,
+  isPropertyEasing,
+  isPropertyKeyId,
+  lerpHexRgba,
+  propertyKeyAtOrBefore,
+} from './property-keys';
 import type {
   QuickEditCameraTransform,
-  QuickEditFocusKeyEasing,
   QuickEditSpotlightKeyPayload,
   QuickEditLensKeyPayload,
   QuickEditBorderKeyPayload,
@@ -50,7 +57,7 @@ import {
   smoothFocusSpan,
   type FocusTrajectorySpan,
 } from './focus-trajectory';
-export const MAX_QUICK_EDIT_FOCUS_KEYS = 256;
+export const MAX_QUICK_EDIT_FOCUS_KEYS = MAX_PROPERTY_KEYS;
 export const MIN_FOCUS_KEY_GAP = 0.001;
 
 /** The sole discriminator for the retained focus collection. */
@@ -71,11 +78,7 @@ export function motionFocusFamily(region: {
 }
 
 type QuickEditFocusFamily = 'zoom' | 'spotlight' | 'lens' | 'border' | '3d';
-export const isFocusKeyId = (value: unknown): value is string =>
-  typeof value === 'string' && value.length > 0 && value.length <= 256 && value.trim() === value;
-
-const isKeyEasing = (value: unknown): value is QuickEditFocusKeyEasing =>
-  value === 'linear' || value === 'ease-in-out' || value === 'hold';
+export const isFocusKeyId = isPropertyKeyId;
 
 const hasOnlyKeys = (value: Record<string, unknown>, allowed: readonly string[]) =>
   Object.keys(value).every((key) => allowed.includes(key));
@@ -233,7 +236,7 @@ export function parseQuickEditFocusKeys(
       return null;
     const transition = raw['transition'];
     const isTerminal = index === value.length - 1;
-    if (transition !== undefined && (isTerminal || !isKeyEasing(transition))) return null;
+    if (transition !== undefined && (isTerminal || !isPropertyEasing(transition))) return null;
     const base = {
       id: raw['id'],
       at: raw['at'],
@@ -300,7 +303,6 @@ export function parseQuickEditFocusKeys(
 }
 
 const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
-const lerp = (from: number, to: number, t: number) => from + (to - from) * t;
 
 /** Samples the active key span at normalized phase u in [0, 1] without extrapolation. */
 export function sampleQuickEditFocusKeySpan<T extends QuickEditFocusKey>(
@@ -310,16 +312,10 @@ export function sampleQuickEditFocusKeySpan<T extends QuickEditFocusKey>(
   if (!keys.length) return null;
   const u = clamp01(phase);
   const first = keys[0]!;
-  if (keys.length === 1 || u <= first.at) return { from: first, to: first, raw: 0, t: 0 };
+  if (keys.length === 1 || !(u > first.at)) return { from: first, to: first, raw: 0, t: 0 };
   const last = keys[keys.length - 1]!;
   if (u >= last.at) return { from: last, to: last, raw: 0, t: 0 };
-  let low = 0;
-  let high = keys.length - 1;
-  while (low + 1 < high) {
-    const mid = (low + high) >>> 1;
-    if (keys[mid]!.at <= u) low = mid;
-    else high = mid;
-  }
+  const low = propertyKeyAtOrBefore(keys, u);
   const from = keys[low]!;
   const to = keys[low + 1]!;
   if (from.transition === 'hold') return { from, to: from, raw: 0, t: 0 };
@@ -683,19 +679,6 @@ export function sampleSpotlightFocusKeys(
         : {}),
     },
   };
-}
-
-function lerpHexRgba(fromHex: string, toHex: string, t: number): string {
-  if (t <= 0) return fromHex;
-  if (t >= 1) return toHex;
-  let result = '#';
-  for (let offset = 1; offset < 9; offset += 2) {
-    const a = parseInt(fromHex.slice(offset, offset + 2), 16);
-    const b = parseInt(toHex.slice(offset, offset + 2), 16);
-    const channel = Math.max(0, Math.min(255, Math.round(lerp(a, b, t))));
-    result += channel.toString(16).padStart(2, '0');
-  }
-  return result;
 }
 
 /** Evaluates border keyframes at normalized phase u in [0, 1]; discrete style switches at t >= 1. */

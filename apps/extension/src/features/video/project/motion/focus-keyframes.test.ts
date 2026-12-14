@@ -1,6 +1,13 @@
+import { createQuickEditBorder, createQuickEditSpotlight } from '../scene/focus-appearance';
+import { DEFAULT_CAMERA_DEPTH } from './spatial';
 import { expect, it } from 'vitest';
 import {
   parseQuickEditFocusKeys,
+  motionFocusFamily,
+  sampleBorderFocusKeys,
+  sampleSpotlightFocusKeys,
+  sampleZoomFocusKeys,
+  sampleQuickEditFocusKeySpan,
   sampleSpatialFocusKeys,
   sampleZoomFollow,
   type QuickEditSpatialFocusKey,
@@ -49,4 +56,170 @@ it('rescales the admitted follow pan and keeps a unit nominal scale finite', () 
   const pan = { x: 140, y: 30 };
   expect(sampleZoomFollow(3, 1.5, 2, pan)).toEqual({ scale: 1.25, pan: { x: 35, y: 7.5 } });
   expect(sampleZoomFollow(1, 1, 1, pan)).toEqual({ scale: 1, pan });
+});
+
+it('holds the first spatial key through its exact start and outside the authored interval', () => {
+  const first = key(0.25, -10);
+  const last = key(0.75, 15);
+  for (const phase of [-1, 0, 0.25, Number.NaN]) {
+    expect(sampleQuickEditFocusKeySpan([first, last], phase)).toEqual({
+      from: first,
+      to: first,
+      raw: 0,
+      t: 0,
+    });
+  }
+  expect(sampleQuickEditFocusKeySpan([first], 1)?.from).toBe(first);
+  expect(sampleQuickEditFocusKeySpan([first, last], 0.5)?.t).toBe(0.5);
+  expect(sampleQuickEditFocusKeySpan([first, last], 1)?.to).toBe(last);
+});
+
+it('interpolates zoom translation without exposing the edge and preserves motion blur', () => {
+  const zoom = (at: number, scale: number) => ({
+    id: String(at),
+    family: 'zoom',
+    at,
+    transform: { scale, centerX: 0.5, centerY: 0.5 },
+  });
+  const a = { ...zoom(0, 1), motionBlur: { enabled: true, strength: 0.25 } };
+  const b = zoom(1, 3);
+  expect(motionFocusFamily({})).toBe('zoom');
+  const pair = parseQuickEditFocusKeys([a, b], 'zoom')!;
+  expect(pair).toEqual([a, b]);
+  expect(sampleZoomFocusKeys(pair, 0, 4)).toEqual(a.transform);
+  expect(sampleZoomFocusKeys(pair, 0.5, 4)).toEqual(zoom(0.5, 2).transform);
+  const smooth = parseQuickEditFocusKeys([a, zoom(0.5, 2), b], 'zoom')!;
+  for (const phase of [0.25, 0.75]) {
+    const sample = sampleZoomFocusKeys(smooth, phase, 4)!;
+    expect(sample.centerX).toBeCloseTo(0.5);
+    expect(sample.scale).toBeGreaterThan(1);
+    expect(sample.scale).toBeLessThan(3);
+  }
+  expect(sampleZoomFocusKeys([], 0, 1)).toBeNull();
+  for (const invalid of [
+    zoom(0, 0),
+    { ...a, motionBlur: { enabled: true, strength: 2 } },
+    { ...a, motionBlur: { unknown: true } },
+    { ...a, transform: null },
+  ]) {
+    expect(parseQuickEditFocusKeys([invalid, b], 'zoom')).toBeNull();
+  }
+  expect(parseQuickEditFocusKeys([a], 'zoom')).toBeNull();
+});
+
+it('samples all RGBA channels and retains the base border animation', () => {
+  const border = createQuickEditBorder();
+  const { area, style, roundness } = border;
+  const a = {
+    id: 'a',
+    at: 0,
+    family: 'border',
+    border: { area, style, roundness, width: 2, color: '#0000ffff' },
+  };
+  const b = {
+    id: 'b',
+    at: 1,
+    family: 'border',
+    border: { ...a.border, width: 6, color: '#ff000000' },
+  };
+  const keys = parseQuickEditFocusKeys([a, b], 'border')!;
+  expect(keys).toEqual([a, b]);
+  expect(motionFocusFamily({ border })).toBe('border');
+  expect(sampleBorderFocusKeys({ border }, 0, 3)).toBe(border);
+  expect(sampleBorderFocusKeys({ border, keys }, 0.5, 3)).toEqual({
+    ...border,
+    color: '#80008080',
+    width: 4,
+  });
+  expect(sampleBorderFocusKeys({ border, keys }, 1, 3)).toMatchObject(b.border);
+  for (const value of [null, { ...a.border, width: 0 }, { ...a.border, area: { ...area, z: 1 } }])
+    expect(parseQuickEditFocusKeys([{ ...a, border: value }], 'border')).toBeNull();
+});
+
+it('blends different spotlight treatments but interpolates matching dim strengths', () => {
+  const spotlight = createQuickEditSpotlight();
+  const { area, roundness, blur } = spotlight;
+  const a = {
+    id: 'a',
+    at: 0,
+    family: 'spotlight',
+    spotlight: { area, roundness, blur, effect: 'dim', strength: 0.2 },
+  };
+  const b = { id: 'b', at: 1, family: 'spotlight', spotlight: { ...a.spotlight, strength: 0.8 } };
+  const keys = parseQuickEditFocusKeys([a, b], 'spotlight')!;
+  expect(sampleSpotlightFocusKeys({}, 0, 2)).toBeNull();
+  expect(sampleSpotlightFocusKeys({ spotlight }, 0, 2)).toEqual({ kind: 'single', spotlight });
+  expect(sampleSpotlightFocusKeys({ spotlight, keys }, 0.5, 2)).toMatchObject({
+    kind: 'single',
+    spotlight: { strength: 0.5 },
+  });
+  const target = { ...b, spotlight: { ...b.spotlight, effect: 'blur' } };
+  const blend = parseQuickEditFocusKeys([a, target], 'spotlight')!;
+  expect(sampleSpotlightFocusKeys({ spotlight, keys: blend }, 0.5, 2)).toMatchObject({
+    kind: 'blend',
+    t: 0.5,
+    from: { effect: 'dim' },
+    to: { effect: 'blur' },
+  });
+  for (const value of [
+    null,
+    { ...a.spotlight, strength: 2 },
+    { ...a.spotlight, effect: 'magnify' },
+  ])
+    expect(parseQuickEditFocusKeys([{ ...a, spotlight: value }], 'spotlight')).toBeNull();
+});
+
+it('keeps lens optics and shape through a magnification change', () => {
+  const spotlight = createQuickEditSpotlight('lens');
+  const { area, roundness } = spotlight;
+  const lens = {
+    area,
+    roundness,
+    magnification: 2,
+    lensOptics: 'optical',
+    lensShape: 'rounded',
+    lensEdgeWidth: 4,
+  };
+  const a = { id: 'a', at: 0, family: 'lens', spotlight: lens };
+  const b = {
+    id: 'b',
+    at: 1,
+    family: 'lens',
+    spotlight: { ...lens, magnification: 3, lensEdgeWidth: 8 },
+  };
+  const keys = parseQuickEditFocusKeys([a, b], 'lens')!;
+  expect(keys).toEqual([a, b]);
+  expect(sampleSpotlightFocusKeys({ spotlight, keys }, 0, 4)).toMatchObject({ spotlight: lens });
+  expect(sampleSpotlightFocusKeys({ spotlight, keys }, 0.5, 4)).toMatchObject({
+    kind: 'single',
+    spotlight: { ...lens, magnification: 2.5, lensEdgeWidth: 6 },
+  });
+  const basic = { area, roundness };
+  expect(parseQuickEditFocusKeys([{ ...a, spotlight: basic }], 'lens')).toEqual([
+    { ...a, spotlight: basic },
+  ]);
+  for (const value of [null, { ...lens, magnification: 9 }, { ...lens, lensOptics: 'invalid' }])
+    expect(parseQuickEditFocusKeys([{ ...a, spotlight: value }], 'lens')).toBeNull();
+});
+
+it('preserves the depth trajectory across three spatial keys and fades a single endpoint', () => {
+  const spatial = (at: number) => ({
+    ...key(at, at * 20),
+    depthOfField: { ...DEFAULT_CAMERA_DEPTH, enabled: true, x: 0.25 + at * 0.5, strength: 0.6 },
+  });
+  const a = spatial(0),
+    b = spatial(1);
+  const keys = [a, spatial(0.5), b];
+  expect(motionFocusFamily({ effect: '3d' })).toBe('3d');
+  expect(parseQuickEditFocusKeys(keys, '3d')).toEqual(keys);
+  for (const phase of [0.25, 0.75]) {
+    const sample = sampleSpatialFocusKeys(keys, phase, 4)!;
+    expect(sample.depthOfField?.x).toBeGreaterThan(phase < 0.5 ? 0.25 : 0.5);
+    expect(sample.depthOfField?.x).toBeLessThan(phase < 0.5 ? 0.5 : 0.75);
+  }
+  for (const pair of [
+    [a, key(1, 20)],
+    [key(0, 0), b],
+  ])
+    expect(sampleSpatialFocusKeys(pair, 0.5, 4)?.depthOfField?.strength).toBeCloseTo(0.3);
 });
