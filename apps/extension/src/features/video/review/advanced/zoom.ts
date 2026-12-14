@@ -1,3 +1,4 @@
+import { perspectiveFields } from '@sniptale/runtime-contracts/video/spatial';
 import { parseCameraSpatialMotion } from '../../project/motion/spatial';
 import {
   type QuickEditBorder,
@@ -94,6 +95,25 @@ export function createQuickEditZoomRegion(args: {
     enter: { ...DEFAULT_TRANSITION },
     exit: { ...DEFAULT_TRANSITION },
   });
+}
+
+export function spatialFocus(region: QuickEditZoomRegion): QuickEditZoomRegion {
+  return {
+    ...region,
+    effect: '3d',
+    cursorComposition: { ...DEFAULT_CURSOR_COMPOSITION, mode: 'off' },
+    followCursor: false,
+    transform: { scale: 1, centerX: 0.5, centerY: 0.5 },
+    perspective: region.perspective ?? {
+      enabled: true,
+      rotateX: perspectiveFields.rotateX.initial,
+      rotateY: perspectiveFields.rotateY.initial,
+      rotateZ: perspectiveFields.rotateZ.initial,
+      strength: perspectiveFields.strength.initial,
+    },
+    enter: { type: 'ease-in-out', duration: 0.5 },
+    exit: { type: 'ease-in-out', duration: 0.5 },
+  };
 }
 
 export type QuickEditZoomRegionPatch = {

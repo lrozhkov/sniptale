@@ -1,3 +1,4 @@
+import { perspectiveFields, depthFields, depthModes } from './spatial.ts';
 import { backgroundFields, backgroundTransitions, isBackgroundChannel } from './background.ts';
 import { liveFields, rectangleFields, rectangleColor, rectangleTransitions } from './rectangle.ts';
 import { VideoQuality } from './types/quality.ts';
@@ -261,6 +262,15 @@ const insertions = [
     duration: z.number().positive().max(600),
   }),
 ] as const;
+const connect = z
+  .strictObject({
+    from: objectEdit.id.describe(
+      'Previous object address in the same focus family or $ref in this batch.'
+    ),
+    easing: z.enum(['linear', 'ease-in-out']).optional(),
+  })
+  .optional()
+  .describe('Link adjacent targets across a positive gap. Default ease-in-out.');
 const operation = z.discriminatedUnion('type', [
   z
     .strictObject({ type: z.literal('track.patch'), changes: trackChanges })
@@ -335,16 +345,42 @@ const operation = z.discriminatedUnion('type', [
     type: z.literal('focus.create'),
     ref,
     ...focus,
-    connect: z
-      .strictObject({
-        from: objectEdit.id.describe('Previous zoom object address or $ref in this batch.'),
-        easing: z.enum(['linear', 'ease-in-out']).optional(),
-      })
-      .optional()
-      .describe(
-        'Move from the previous zoom across a positive gap. Keep the camera in close. Default ease-in-out.'
-      ),
+    connect,
   }),
+  z
+    .strictObject({
+      type: z.literal('spatial.create'),
+      ref,
+      ...interval,
+      connect,
+      perspective: z
+        .strictObject({
+          rotateX: numberField(perspectiveFields.rotateX),
+          rotateY: numberField(perspectiveFields.rotateY),
+          rotateZ: numberField(perspectiveFields.rotateZ),
+          strength: numberField(perspectiveFields.strength),
+        })
+        .partial()
+        .optional()
+        .describe('Tilt in degrees. Set both X and Y to zero for a front view.'),
+      depthOfField: z
+        .strictObject({
+          mode: z.enum(depthModes),
+          x: numberField(depthFields.x),
+          y: numberField(depthFields.y),
+          width: numberField(depthFields.width),
+          softness: numberField(depthFields.softness),
+          strength: numberField(depthFields.strength),
+        })
+        .partial()
+        .optional()
+        .describe(
+          'Optional focus on the decorated window. Default mode depth. Omit for a sharp image.'
+        ),
+    })
+    .describe(
+      'Independent 3D focus. Can overlap a zoom. Keep other 3D targets and their transitions clear.'
+    ),
   z.strictObject({
     type: z.literal('focus.update'),
     id,

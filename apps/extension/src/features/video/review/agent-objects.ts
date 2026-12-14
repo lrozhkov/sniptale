@@ -1,4 +1,9 @@
 import {
+  perspectiveFields,
+  depthFields,
+  depthModes,
+} from '@sniptale/runtime-contracts/video/spatial';
+import {
   backgroundFields,
   isBackgroundChannel,
   backgroundTransitions,
@@ -125,6 +130,18 @@ export function constraints(path: string[], key: string, value: unknown) {
     if (/^(entrance|exit)\.direction$/.test(key)) return { values: REVIEW_TEXT_DIRECTIONS };
     if (/^(entrance|exit)\.duration$/.test(key)) return range(annotationLimits.duration, 'seconds');
     if (/^(entrance|exit)\.(distance|stagger)$/.test(key)) return range(annotationLimits.fraction);
+  }
+  if (path[0] === 'zoom') {
+    const [group, field, ...tail] = key.split('.');
+    if (field && !tail.length) {
+      if (group === 'perspective' && Object.hasOwn(perspectiveFields, field))
+        return perspectiveFields[field as keyof typeof perspectiveFields];
+      if (group === 'depthOfField') {
+        if (field === 'mode') return { values: depthModes };
+        if (Object.hasOwn(depthFields, field))
+          return depthFields[field as keyof typeof depthFields];
+      }
+    }
   }
   if (path[0] === 'zoom' && ['enter.duration', 'exit.duration'].includes(key))
     return { min: 0, max: MAX_QUICK_EDIT_TRANSITION, unit: 'seconds' };

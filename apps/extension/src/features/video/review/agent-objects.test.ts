@@ -264,3 +264,50 @@ it('splits by address and changes only the right side through a batch reference'
   expect(batch.results[1]).toMatchObject({ id: 'annotationEffects/shapeClips/@' + clips[1]!.id });
   expect(doc.advancedContent.annotationEffects).toBeUndefined();
 });
+
+it('reports spatial angles and depth settings with their editable ranges', () => {
+  const doc: ReviewDocument = {
+    edits: [],
+    annotations: [],
+    canvasComments: [],
+    advancedContent: createQuickEditAdvancedContent(),
+  };
+  const plan = planReviewBatch(doc, 8, [
+    {
+      type: 'spatial.create',
+      start: 1,
+      end: 3,
+      timeDomain: 'result',
+      ref: 'tilt',
+      depthOfField: {},
+    },
+    {
+      type: 'object.edit',
+      action: 'update',
+      id: '$tilt',
+      changes: [{ action: 'set', path: ['perspective', 'rotateZ'], value: 5 }],
+    },
+  ]);
+  const id = plan.after.zoom.regions[0]!.id;
+  expect(
+    inspectReviewObjects({ ...doc, advancedContent: plan.after }, 'zoom/regions/@' + id)
+  ).toMatchObject({
+    properties: expect.arrayContaining([
+      expect.objectContaining({
+        path: ['perspective', 'rotateZ'],
+        current: 5,
+        animation: 'focus-key',
+        min: -180,
+        max: 180,
+        unit: 'degrees',
+      }),
+      expect.objectContaining({
+        path: ['depthOfField', 'softness'],
+        min: 0.01,
+        max: 1,
+        step: 0.001,
+        initial: 0.3,
+      }),
+    ]),
+  });
+});

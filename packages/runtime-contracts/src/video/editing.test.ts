@@ -238,3 +238,30 @@ it('advertises a link only in a batch and rejects unknown easing', () => {
     })
   ).toThrow();
 });
+
+it('validates manual pose and window focus on the same batch schema', () => {
+  const pose = {
+    type: 'spatial.create',
+    timeDomain: 'result',
+    start: 1,
+    end: 4,
+    perspective: { rotateX: -60, rotateZ: 180 },
+    depthOfField: { mode: 'area', softness: 0.01 },
+  };
+  const batch = {
+    type: 'edit.batch',
+    version: crypto.randomUUID(),
+    requestId: crypto.randomUUID(),
+    operations: [pose],
+  };
+  expect(parseEditingRequest(batch)).toEqual(batch);
+  for (const invalid of [
+    { perspective: { rotateX: 61 } },
+    { depthOfField: { softness: 0 } },
+    { depthOfField: { mode: 'random' } },
+  ]) {
+    expect(() => parseEditingRequest({ ...batch, operations: [{ ...pose, ...invalid }] })).toThrow(
+      'operation:0:invalid-request'
+    );
+  }
+});

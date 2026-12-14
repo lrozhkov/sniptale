@@ -34,9 +34,22 @@ import {
 } from './annotation-effects/types';
 import { parseReviewAnnotationEffects } from './annotation-effects/validation';
 import type { EditingOperation } from '@sniptale/runtime-contracts/video/editing';
-import { quickEditFocusConflicts, resolveQuickEditFocusLink } from './advanced/focus-layout';
+import {
+  quickEditFocusConflicts,
+  resolveQuickEditFocusLink,
+  resolveQuickEditActiveFocusRegions,
+} from './advanced/focus-layout';
 import type { QuickEditZoomRegion, QuickEditAdvancedContent } from './advanced/types';
-import { createQuickEditZoomRegion } from './advanced/zoom';
+import {
+  DEFAULT_CAMERA_DEPTH,
+  parseCameraPerspective,
+  parseCameraDepth,
+} from '../project/motion/spatial';
+import {
+  createQuickEditZoomRegion,
+  spatialFocus,
+  fitQuickEditZoomTransitions,
+} from './advanced/zoom';
 import { projectReviewFocus, projectReviewFocusGroups } from './focus-edits';
 import {
   addReviewTextFragment,
@@ -242,6 +255,36 @@ function planWatermark(
   if (!result) throw new Error('invalid-watermark');
   return result;
 }
+// UI targets can reserve source time even when their visible result has moved.
+function insertSpatialTarget(
+  regions: QuickEditZoomRegion[],
+  region: QuickEditZoomRegion,
+  segments: ReturnType<typeof buildReviewTimeMap>
+) {
+  const active = projectReviewFocus(regions, segments);
+  for (const other of active) {
+    if (other.effect !== '3d') continue;
+    const end = resolveQuickEditFocusLink(active, other.id)?.target.start ?? other.end;
+    if (other.start < region.end && region.start < end) throw new Error('spatial-overlap');
+  }
+  const next = [...regions, region].sort((a, b) => a.start - b.start);
+  const before = resolveQuickEditActiveFocusRegions(regions);
+  const after = resolveQuickEditActiveFocusRegions(next);
+  const accepted = new Set(after);
+  if (!accepted.has(region)) throw new Error('spatial-overlap');
+  for (const other of before) {
+    if (other.effect !== '3d') continue;
+    if (
+      !accepted.has(other) ||
+      (other.linkTo &&
+        resolveQuickEditFocusLink(before, other.id, { sourceTime: true }) &&
+        !resolveQuickEditFocusLink(after, other.id, { sourceTime: true }))
+    )
+      throw new Error('spatial-overlap');
+  }
+  return next;
+}
+
 function planStep(document: ReviewDocument, duration: number, input: EditingOperation) {
   const content = document.advancedContent;
   const segments = buildReviewTimeMap(duration, document.edits);
@@ -339,6 +382,28 @@ function planStep(document: ReviewDocument, duration: number, input: EditingOper
           throw new Error('focus-has-links');
       }
       return { after, result: { count: input.changes.length } };
+    }
+    case 'spatial.create': {
+      const range = reviewInsertionInterval(input, duration, segments);
+      if (range.end - range.start < 0.001) throw new Error('invalid-range');
+      const base = spatialFocus(createResultFocus(id, range.start, range.end));
+      const perspective = parseCameraPerspective({ ...base.perspective, ...input.perspective });
+      const depthOfField = parseCameraDepth(
+        input.depthOfField
+          ? { ...DEFAULT_CAMERA_DEPTH, ...input.depthOfField, enabled: true }
+          : undefined
+      );
+      if (!perspective || depthOfField === null) throw new Error('invalid-spatial');
+      const region = fitQuickEditZoomTransitions({
+        ...base,
+        perspective,
+        ...(depthOfField ? { depthOfField } : {}),
+      });
+      const regions = insertSpatialTarget(content.zoom.regions, region, segments);
+      return {
+        after: { ...content, zoom: { ...content.zoom, enabled: true, regions } },
+        result: { id, ...range },
+      };
     }
     case 'highlight.create': {
       const range = reviewInsertionInterval(input, duration, segments);
@@ -577,7 +642,7 @@ export function planReviewBatch(
         input = { ...input, id: target };
       }
       const step = planStep({ ...document, advancedContent: after }, duration, input);
-      if (input.type === 'focus.create' && input.connect && 'id' in step.result && step.result.id) {
+      if ('connect' in input && input.connect && 'id' in step.result && step.result.id) {
         const { from, easing } = input.connect;
         const previous = from.startsWith('$') ? refs.get(from.slice(1)) : from;
         if (!previous) throw new Error('missing-ref');
@@ -607,7 +672,7 @@ export function planReviewBatch(
           )
         );
       else if (
-        input.type === 'focus.create' &&
+        'connect' in input &&
         input.connect &&
         ['missing-ref', 'missing-focus', 'focus-already-linked', 'invalid-focus-gap'].includes(code)
       )
@@ -617,7 +682,7 @@ export function planReviewBatch(
           code,
           path: ['connect', 'from'],
           expected:
-            'Use the preceding unlinked zoom address or $ref. Leave a positive gap without another zoom.',
+            'Use an unlinked address or $ref of the same kind. Leave a gap between adjacent targets.',
         });
       else if (code === 'invalid-range' && 'start' in input && 'end' in input) {
         const limit =
@@ -659,6 +724,7 @@ function batchObjectAddress(type: EditingOperation['type'], id: string) {
   switch (type) {
     case 'focus.create':
     case 'highlight.create':
+    case 'spatial.create':
     case 'focus.update':
       return address(['zoom', 'regions', '@' + id]);
     case 'title.create':

@@ -184,6 +184,22 @@ For separate targets on the timeline, use two linked zooms in one batch. If the 
 
 Choose centers from the footage. Keep each label inside the visible area for its entire reading time. The gap from 3 to 4 seconds sets the travel time. The camera stays at 1.5×. The default motion starts and ends slowly. Use `"easing":"linear"` in `connect` for steady travel. For an existing target, use its object address in `from`. Choose the preceding zoom with no outgoing link. Check the center and scale at 3, 3.5 and 4 seconds with `project.inspect`.
 
+## Tilt the video window
+
+Use a small tilt to show a product from two angles. Keep dense text flat. Use `tracks.switch` with `{"enabled":{"zoom":true}}` if necessary. Supply the returned version to `edit.batch`.
+
+```json
+{"operations":[
+  {"type":"focus.create","timeDomain":"result","start":1,"end":6,"scale":1.15,"centerX":0.5,"centerY":0.5},
+  {"type":"spatial.create","ref":"left","timeDomain":"result","start":1,"end":3,
+   "perspective":{"rotateX":-4,"rotateY":-8},"depthOfField":{"mode":"area","x":0.4,"y":0.5,"width":0.4,"strength":0.15}},
+  {"type":"spatial.create","connect":{"from":"$left"},"timeDomain":"result","start":4,"end":6,
+   "perspective":{"rotateX":-4,"rotateY":8},"depthOfField":{"mode":"area","x":0.6,"y":0.5,"width":0.4,"strength":0.15}}
+]}
+```
+
+The zoom holds while the tilt and focus move together from 3 to 4 seconds. Keep other 3D effects clear of this interval and both targets. Link a tilt only to another tilt. The default angles in degrees are X −12, Y 18 and Z 0. For a flat view with selective focus, set X and Y to zero. Area coordinates are fractions of the video window. Strength ranges from 0 to 1. Check both ends and the midpoint with `frames.render`. Reduce the tilt if it clips an edge. Omit `depthOfField` if blur hides important details.
+
 ## Style tracks
 
 - Use `background.style` for the main video. Padding reduces the area for video. Measure padding and corner radius in pixels. Use similar brightness at both ends of a gradient. For `solid`, specify one color.

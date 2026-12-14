@@ -1,3 +1,4 @@
+import { planReviewBatch } from './editing-commands';
 import { motionBlurSampleBounds } from '../composition/motion/camera-interval';
 import { resolveProjectCameraConflicts } from '../composition/motion/project-follow';
 import { expect, it } from 'vitest';
@@ -956,3 +957,56 @@ it('uses the last and first authored spotlight poses inside a link gap', () => {
   expect(state?.spotlight.strength).toBeCloseTo(0.6);
   expect(state?.progress).toBeCloseTo(0.5);
 });
+
+it.each(['window', 'content'] as const)(
+  'reopens a manual 3D link and zoom with the same pose and focal plane in %s',
+  (zoomBehavior) => {
+    const input = fixture();
+    input.document.advancedContent.background = { enabled: false, zoomBehavior };
+    input.ui.tracks.zoom = true;
+    const pose = {
+      type: 'spatial.create' as const,
+      timeDomain: 'result' as const,
+      start: 1,
+      end: 3,
+      depthOfField: { mode: 'area' as const, strength: 0.3 },
+    };
+    input.document.advancedContent = planReviewBatch(input.document, 8, [
+      { ...pose, ref: 'left', perspective: { rotateY: -12 } },
+      { ...pose, start: 4, end: 6, connect: { from: '$left' }, perspective: { rotateY: 12 } },
+      {
+        type: 'focus.create',
+        start: 1,
+        end: 6,
+        timeDomain: 'result',
+        scale: 1.35,
+        centerX: 0.5,
+        centerY: 0.5,
+      },
+    ]).after;
+    const plan = planReviewProjectConversion(input);
+    if (plan.status !== 'prepared') throw Error(JSON.stringify(plan));
+    const project = hydrateVideoProject(JSON.parse(JSON.stringify(plan.project)));
+    expect(isExportReadyVideoProject(project)).toBe(true);
+    const regions = projectReviewFocus(
+      input.document.advancedContent.zoom.regions,
+      buildReviewTimeMap(8, input.document.edits)
+    );
+    for (const time of [1.25, 2.4, 3.2, 3.5, 4.7, 5.75, 3.75]) {
+      const gallery = evaluateQuickEditCameraAtTime(regions, time);
+      const native = resolveVideoCompositionCamera({
+        project,
+        currentTime: time,
+        actions: [],
+        cursorSample: null,
+      });
+      // On this unrotated full-frame clip the inner plane is a uniform scale plus translation.
+      const inner = native.sourceContentTransform?.[0] ?? 1;
+      if (zoomBehavior === 'window') expect(inner).toBe(1);
+      expect(native.scale * inner).toBeCloseTo(gallery.scale, 7);
+      expect(gallery.spatial?.focus.length).toBeGreaterThan(0);
+      expect(native.spatial?.rotation).toEqual(gallery.spatial?.rotation);
+      expect(native.spatial?.focus).toEqual(gallery.spatial?.focus);
+    }
+  }
+);

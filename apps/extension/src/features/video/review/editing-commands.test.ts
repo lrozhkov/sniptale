@@ -646,3 +646,84 @@ it('does not admit adjacency without a gap, reverse time, missing names or a jum
   ]);
   expect(preview.after.zoom.regions).toHaveLength(1);
 });
+
+it('places a manual 3D focus over a zoom and reserves the connecting gap', () => {
+  const first = {
+    type: 'spatial.create' as const,
+    timeDomain: 'source' as const,
+    start: 4,
+    end: 8,
+    ref: 'left',
+    perspective: { rotateY: -10 },
+    depthOfField: { mode: 'area' as const, x: 0.4 },
+  };
+  const second = {
+    ...first,
+    start: 9,
+    end: 11,
+    ref: 'right',
+    connect: { from: '$left' },
+    perspective: { rotateY: 15 },
+  };
+  const batch = planReviewBatch(document, 12, [focus, first, second]);
+  const pair = batch.after.zoom.regions.filter((r) => r.effect === '3d');
+  expect(pair[0]).toMatchObject({
+    start: 2,
+    end: 4,
+    linkTo: pair[1]!.id,
+    depthOfField: { mode: 'area', enabled: true, x: 0.4 },
+    perspective: { rotateY: -10, enabled: true },
+  });
+  expect(pair[1]).toMatchObject({ start: 5, end: 7 });
+  expect(batch.after.zoom.regions).toHaveLength(3);
+  const doc = { ...document, advancedContent: batch.after };
+  expect(() => planReviewBatch(doc, 12, [{ ...first, start: 8, end: 9 }])).toThrow(
+    'spatial-overlap'
+  );
+  expect(() => planReviewBatch(doc, 12, [{ ...first, start: 1, end: 6 }])).toThrow(
+    'spatial-overlap'
+  );
+  expect(() => planReviewBatch(document, 12, [{ ...focus, ref: 'left' }, second])).toThrow(
+    'invalid-focus-gap'
+  );
+});
+
+it.each([2, 5])(
+  'protects authored 3D targets and their link at half speed from insertion at %s',
+  (start) => {
+    const operation = {
+      type: 'spatial.create' as const,
+      timeDomain: 'result' as const,
+      start,
+      end: start + 1,
+    };
+    const doc = {
+      ...document,
+      edits: [
+        {
+          id: 'slow',
+          kind: 'speed' as const,
+          start: 0,
+          end: 12,
+          requestedStart: 0,
+          requestedEnd: 12,
+          rate: 0.5 as const,
+          audio: 'speed' as const,
+        },
+      ],
+    };
+    const content = planReviewBatch(doc, 12, [
+      { ...operation, start: 4, end: 6 },
+      { ...operation, start: 8, end: 10, ref: 'a' },
+      { ...operation, start: 12, end: 14, connect: { from: '$a' } },
+    ]).after;
+    for (const region of content.zoom.regions) {
+      delete region.timeDomain;
+      region.sourceAnchor = { start: region.start / 2, end: region.end / 2 };
+    }
+    if (start === 5) content.zoom.regions.shift();
+    expect(() => planReviewBatch({ ...doc, advancedContent: content }, 12, [operation])).toThrow(
+      'spatial-overlap'
+    );
+  }
+);

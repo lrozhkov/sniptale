@@ -25,6 +25,7 @@ import type { ReviewCommandContext, ReviewCommandPort } from './command-context'
 import {
   availableQuickEditZoomRange,
   createQuickEditZoomRegion,
+  spatialFocus,
   copyReviewFocus,
   removeReviewFocusRegions,
   fitQuickEditZoomTransitions,
@@ -95,23 +96,10 @@ export function withReviewFocusType(
     return region;
   const { spotlight, border, effect: _effect, spatialMotion: _motion, ...camera } = region;
   if (type === '3d')
-    return {
+    return spatialFocus({
       ...camera,
-      effect: '3d',
-      cursorComposition: { mode: 'off', amount: 0.5, smoothness: 0.6 },
-      followCursor: false,
-      transform: { scale: 1, centerX: 0.5, centerY: 0.5 },
-      perspective: region.perspective ?? {
-        enabled: true,
-        rotateX: -12,
-        rotateY: 18,
-        rotateZ: 0,
-        strength: 0.5,
-      },
       ...(region.spatialMotion ? { spatialMotion: region.spatialMotion } : {}),
-      enter: { type: 'ease-in-out', duration: 0.5 },
-      exit: { type: 'ease-in-out', duration: 0.5 },
-    };
+    });
   const area = spotlight ?? border;
   return type === 'zoom'
     ? { ...camera, cursorComposition: { ...camera.cursorComposition!, mode: 'off' } }

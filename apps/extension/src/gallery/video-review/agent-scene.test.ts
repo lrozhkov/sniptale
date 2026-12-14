@@ -389,11 +389,20 @@ it('moves between targets without a camera reset and undoes both as one edit', a
       version: before.version,
       requestId: crypto.randomUUID(),
       operations: [
+        { type: 'spatial.create' as const, timeDomain: 'result' as const, start: 1, end: 6 },
         { ...target, ref: 'first' },
         { ...target, start: 4, end: 6, centerX: 0.6, connect: { from: '$first' } },
       ],
     };
     const result = await agent.execute(request);
+    expect(await agent.execute({ type: 'project.inspect', at: 2 })).toMatchObject({
+      scene: {
+        focus: expect.arrayContaining([
+          expect.objectContaining({ family: '3d' }),
+          expect.objectContaining({ family: 'zoom' }),
+        ]),
+      },
+    });
     for (const at of [3.5, 3.98, 3.02, 3, 4]) {
       const output = await agent.execute({ type: 'project.inspect', at });
       expect(output).toMatchObject({

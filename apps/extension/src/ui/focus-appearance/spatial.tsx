@@ -1,3 +1,4 @@
+import { perspectiveFields, depthFields } from '@sniptale/runtime-contracts/video/spatial';
 import type { QuickEditFocusKeyEasing } from '../../features/video/project/motion/focus-keyframes';
 import { translate } from '../../platform/i18n';
 import { SegmentedRow, ToggleField } from '../compact-inspector-controls';
@@ -90,10 +91,10 @@ export function SpatialMotionFields(props: {
                     : 'gallery.videoReview.spatialMotionEndZ'
               )}
               value={value.end[key]}
-              min={key === 'rotateZ' ? -180 : -60}
-              max={key === 'rotateZ' ? 180 : 60}
+              min={perspectiveFields[key].min}
+              max={perspectiveFields[key].max}
               unit="deg"
-              step={0.1}
+              step={perspectiveFields[key].step}
               precision={1}
               onPreview={(next) =>
                 props.onPreview?.(
@@ -156,7 +157,10 @@ export function SpatialNumericField(props: {
 }) {
   const { field, kind } = props;
   const angle = kind === 'perspective' && field !== 'strength';
-  const limit = angle ? (field === 'rotateZ' ? 180 : 60) : 100;
+  const limits =
+    kind === 'perspective'
+      ? perspectiveFields[field as keyof typeof perspectiveFields]
+      : depthFields[field as keyof typeof depthFields];
   const factor = angle ? 1 : 100;
   const label =
     kind === 'perspective'
@@ -174,9 +178,9 @@ export function SpatialNumericField(props: {
           : undefined
       }
       unit={angle ? 'deg' : '%'}
-      min={angle ? -limit : field === 'softness' ? 1 : 0}
-      max={limit}
-      step={0.1}
+      min={limits.min * factor}
+      max={limits.max * factor}
+      step={limits.step * factor}
       precision={1}
       disabled={props.disabled ?? false}
       onPreview={(value) => props.onPreview(value === null ? null : value / factor)}

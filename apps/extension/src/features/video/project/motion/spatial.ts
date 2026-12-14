@@ -1,3 +1,4 @@
+import { perspectiveFields, depthFields } from '@sniptale/runtime-contracts/video/spatial';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 
 export type CameraBackgroundZoomBehavior = 'fixed' | 'follow-video' | 'window' | 'content';
@@ -156,11 +157,11 @@ export const DEFAULT_CAMERA_PERSPECTIVE: CameraPerspective = {
 export const DEFAULT_CAMERA_DEPTH: CameraDepthOfField = {
   enabled: false,
   mode: 'depth',
-  x: 0.5,
-  y: 0.5,
-  width: 0.2,
-  softness: 0.3,
-  strength: 0.5,
+  x: depthFields.x.initial,
+  y: depthFields.y.initial,
+  width: depthFields.width.initial,
+  softness: depthFields.softness.initial,
+  strength: depthFields.strength.initial,
 };
 const identityRotation: SpatialQuaternion = [0, 0, 0, 1];
 
@@ -179,10 +180,10 @@ export function parseCameraPerspective(value: unknown): CameraPerspective | null
   if (
     !isRecord(value) ||
     typeof value['enabled'] !== 'boolean' ||
-    !bounded(value['rotateX'], -60, 60) ||
-    !bounded(value['rotateY'], -60, 60) ||
-    !bounded(value['rotateZ'], -180, 180) ||
-    !bounded(value['strength'], 0, 1)
+    !bounded(value['rotateX'], perspectiveFields.rotateX.min, perspectiveFields.rotateX.max) ||
+    !bounded(value['rotateY'], perspectiveFields.rotateY.min, perspectiveFields.rotateY.max) ||
+    !bounded(value['rotateZ'], perspectiveFields.rotateZ.min, perspectiveFields.rotateZ.max) ||
+    !bounded(value['strength'], perspectiveFields.strength.min, perspectiveFields.strength.max)
   )
     return null;
   return {
@@ -201,11 +202,11 @@ export function parseCameraDepth(value: unknown): CameraDepthOfField | null | un
     !isRecord(value) ||
     typeof value['enabled'] !== 'boolean' ||
     (value['mode'] !== 'area' && value['mode'] !== 'depth') ||
-    !bounded(value['x'], 0, 1) ||
-    !bounded(value['y'], 0, 1) ||
-    !bounded(value['width'], 0, 1) ||
-    !bounded(value['softness'], 0.01, 1) ||
-    !bounded(value['strength'], 0, 1)
+    !bounded(value['x'], depthFields.x.min, depthFields.x.max) ||
+    !bounded(value['y'], depthFields.y.min, depthFields.y.max) ||
+    !bounded(value['width'], depthFields.width.min, depthFields.width.max) ||
+    !bounded(value['softness'], depthFields.softness.min, depthFields.softness.max) ||
+    !bounded(value['strength'], depthFields.strength.min, depthFields.strength.max)
   )
     return null;
   return {
