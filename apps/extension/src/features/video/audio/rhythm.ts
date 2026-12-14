@@ -44,6 +44,66 @@ export function visibleBeats(
   return positions;
 }
 
+type MarkedSlice = {
+  sourceOffset: number;
+  timelineStart: number;
+  duration: number;
+  playbackRate?: number;
+  beatMarkers?: readonly number[];
+};
+
+/** Markers are editing guides even when a track is muted. Search two neighbours per slice. */
+export function nearestBeat(slices: readonly MarkedSlice[], target: number) {
+  let nearest: number | undefined;
+  let distance = Infinity;
+  for (const { sourceOffset, timelineStart, duration, playbackRate = 1, beatMarkers } of slices) {
+    if (!beatMarkers?.length || duration <= 0 || playbackRate <= 0) continue;
+    const end = sourceOffset + duration * playbackRate;
+    const file = Math.min(
+      end,
+      Math.max(sourceOffset, sourceOffset + (target - timelineStart) * playbackRate)
+    );
+    let low = 0,
+      high = beatMarkers.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (beatMarkers[mid]! < file) low = mid + 1;
+      else high = mid;
+    }
+    for (const marker of [beatMarkers[low - 1], beatMarkers[low]]) {
+      if (marker === undefined || marker < sourceOffset || marker >= end) continue;
+      const result = timelineStart + (marker - sourceOffset) / playbackRate;
+      const delta = Math.abs(result - target);
+      if (
+        nearest === undefined ||
+        delta < distance - 1e-9 ||
+        (Math.abs(delta - distance) <= 1e-9 && result < nearest)
+      ) {
+        nearest = result;
+        distance = delta;
+      }
+    }
+  }
+  return nearest;
+}
+
+export function canSnapKey(
+  keys: readonly { at: number }[],
+  index: number,
+  duration: number,
+  at: number
+) {
+  const prior = keys[index]?.at;
+  return (
+    prior !== undefined &&
+    prior > 0 &&
+    prior < duration &&
+    Math.abs(at - prior) >= 1e-6 &&
+    at - (keys[index - 1]?.at ?? 0) >= 1e-6 &&
+    (keys[index + 1]?.at ?? duration) - at >= 1e-6
+  );
+}
+
 export function beatTimeAt(
   slices: readonly {
     sourceOffset: number;

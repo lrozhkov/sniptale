@@ -146,3 +146,18 @@ it('retains the last sampled live value and rejects invalid or stale channel edi
     changeNativeRectangle({ ...target, rectangle: invalid }, plane, { ...edit, previous: invalid })
   ).toBeNull();
 });
+
+it('retimes a retained key and refuses replay or crossing its neighbour', () => {
+  const plane = { width: 800, height: 600 };
+  const previous = { duration: 3, enabled: true, fullFrame: false, id: 'm', keys: { x: [a, b] } };
+  const target = {
+    rectangle: previous,
+    transform: rectangleTransform(base, plane),
+    style: { fillColor: base.fill, borderRadius: base.radius },
+  };
+  const edit = { property: 'x', value: 1, at: 2, previous, moveTo: 1.8 } as const;
+  const result = changeNativeRectangle(target, plane, edit);
+  expect(result?.rectangle.keys.x).toEqual([a, { ...b, at: 1.8 }]);
+  expect(changeNativeRectangle(result!, plane, edit)).toBeNull();
+  expect(changeNativeRectangle(target, plane, { ...edit, moveTo: 0 })).toBeNull();
+});

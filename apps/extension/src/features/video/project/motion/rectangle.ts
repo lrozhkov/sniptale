@@ -1,3 +1,4 @@
+import { canSnapKey } from '../../audio/rhythm';
 import { liveFields, isLiveField } from '@sniptale/runtime-contracts/video/rectangle';
 import {
   validNativeLive,
@@ -204,6 +205,7 @@ export function setRectanglePoint(
 
 export interface RectanglePointEdit {
   previous: NativeRectangleMotion;
+  moveTo?: number;
   property: keyof RectangleValues;
   at: number;
   value: number | string | null;
@@ -232,7 +234,11 @@ export function changeNativeRectangle<T extends RectangleTarget>(
   const { keys: prior, ...base } = motion;
   const keys = { ...prior };
   const curve: PropertyKey<number | string>[] = [...(keys[property] ?? [])];
-  if (value === null) {
+  if (edit.moveTo !== undefined) {
+    const index = curve.findIndex((k) => k.at === at);
+    if (!canSnapKey(curve, index, motion.duration, edit.moveTo)) return null;
+    curve[index] = { ...curve[index]!, at: edit.moveTo };
+  } else if (value === null) {
     const index = curve.findIndex((k) => k.at === at);
     if (index < 0) return null;
     curve.splice(index, 1);

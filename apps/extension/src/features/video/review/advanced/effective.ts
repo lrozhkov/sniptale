@@ -104,6 +104,11 @@ function projectedMix(state: QuickEditAdvancedState) {
   return { voiceover, music };
 }
 
+export function reviewBeatGuides(state: QuickEditAdvancedState) {
+  const mix = projectedMix(state);
+  return [...mix.music, ...mix.voiceover].filter((clip) => clip.beatMarkers?.length);
+}
+
 function effectiveFeatures(
   state: QuickEditAdvancedState,
   mix?: ReturnType<typeof projectedMix>

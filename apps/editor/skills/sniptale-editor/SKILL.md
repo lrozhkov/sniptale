@@ -326,6 +326,14 @@ To mark beats on an imported audio clip, read its object first. Keep any existin
 
 Use up to 2048 strictly increasing times from 0 to 86400 seconds in the audio file. The array replaces all marks. Use `[]` to clear them. For a clip at 1×, subtract the file trim from each mark. Add the clip start to get the result time. For example, a clip starts at 5 s with a 2 s trim. Its 2.75 s mark appears at 5.75 s. A trim hides marks outside the clip. The marks do not change playback.
 
+To align a rectangle or lifted region with an accent, use the address of an interior key. Set only `at` in this update.
+
+```json
+{"type":"object.edit","id":"KEY_ADDRESS","action":"update","changes":[{"action":"set","path":["at"],"value":{"snap":"beat"}}]}
+```
+
+The editor finds the nearest audio mark in result time, including marks on muted clips. A tie selects the earlier mark. The edit stores the new local time and keeps the key ID, value and transition. If the key already aligns or the move would cross another key or a clip boundary, skip the edit. Use a dry run before you combine moves.
+
 For effect names, defaults and limits, call `tracks.read` with `{"catalog":{"kind":"audio-effects"}}`. Set `roleProcessing` on `audio` or `audioProcessing` on a clip. Each chain accepts up to eight effects. Use `wet` from 0 to 1. Optional fields include `denoise` (boolean), `pitch` (semitones) and `bypassed` (boolean). A set operation replaces the chain. For one parameter, edit its path in the existing chain. The editor supplies processor IDs. To clear a chain, use `remove` without a value.
 
 ```json

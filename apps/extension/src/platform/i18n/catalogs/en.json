@@ -7694,6 +7694,7 @@
       "shapeFront": "Bring to front",
       "shapeBack": "Send to back",
       "shapeBetween": "Interpolated",
+      "snapBeat": "Snap to nearest beat",
       "shapeKeys": "Show keyframes",
       "shapeVisible": "Visibility",
       "annotationTextStarter": "Title",

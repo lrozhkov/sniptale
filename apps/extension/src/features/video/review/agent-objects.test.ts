@@ -749,3 +749,63 @@ it('discovers and edits ordered beat markers without rewriting gain or accepting
   expect(update([]).audio.music[0]?.beatMarkers).toEqual([]);
   expect(doc.advancedContent.audio.music[0]?.beatMarkers).toEqual(beatMarkers);
 });
+
+it('resolves a muted audio guide once and keeps the addressed key editable', () => {
+  const ui = createQuickEditAdvancedState().ui;
+  ui.mode = 'advanced';
+  ui.tracks.audio = true;
+  const doc: ReviewDocument = {
+    edits: [],
+    annotations: [],
+    canvasComments: [],
+    advancedContent: createQuickEditAdvancedContent(),
+  };
+  doc.advancedContent = planReviewBatch(doc, 10, [
+    {
+      type: 'shape.create',
+      start: 2,
+      end: 6,
+      timeDomain: 'result',
+      keys: [{ at: 1, property: 'x', value: 0.2 }],
+    },
+  ]).after;
+  const shape = doc.advancedContent.annotationEffects!.shapeClips![0]!;
+  const key = shape.keys!.x![0]!;
+  const id = 'annotationEffects/shapeClips/@' + shape.id + '/keys/x/@' + key.id;
+  const move = () =>
+    planObjectEdit(
+      doc,
+      10,
+      {
+        kind: 'object',
+        id,
+        action: 'update',
+        changes: [{ action: 'set', path: ['at'], value: { snap: 'beat' } }],
+      },
+      undefined,
+      ui
+    );
+  expect(move).toThrow('no-beat-target');
+  doc.advancedContent.audio.music = [
+    {
+      id: 'm',
+      assetId: 'music',
+      timelineStart: 1,
+      sourceOffset: 5,
+      duration: 5,
+      muted: true,
+      volume: 1,
+      fadeIn: 0,
+      fadeOut: 0,
+      beatMarkers: [7.25],
+    },
+  ];
+  const { operation } = move();
+  if (operation.target !== 'advancedContent') throw Error();
+  doc.advancedContent = operation.after;
+  expect(doc.advancedContent.annotationEffects!.shapeClips![0]!.keys!.x![0]).toEqual({
+    ...key,
+    at: 1.25,
+  });
+  expect(move).toThrow('no-beat-target');
+});

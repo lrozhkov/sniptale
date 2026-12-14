@@ -567,7 +567,7 @@ function renderClipStyleFields(
       props.onUpdateShapeStyle,
       props.recentColors,
       props.onRememberRecentColor,
-      { plane: props.project, time: props.currentTime ?? clip.startTime }
+      { plane: props.project, project: props.project, time: props.currentTime ?? clip.startTime }
     )
   );
 }

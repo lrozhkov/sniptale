@@ -1,3 +1,4 @@
+import { nearestBeat, canSnapKey } from '../../audio/rhythm';
 import { liveValues, acceptsLiveMotion } from '../../project/motion/live-region';
 import type { EditingOperation } from '@sniptale/runtime-contracts/video/editing';
 import type { PropertyKey } from '../../project/motion/property-keys';
@@ -264,6 +265,32 @@ export function checkedShape(input: unknown) {
   const result = parseReviewShape(input);
   if (!result) throw new Error('invalid-shape');
   return result;
+}
+
+export function rectangleBeat(
+  clip: ReviewShapeClip,
+  name: string,
+  id: string,
+  segments: readonly ReviewTimeSegment[],
+  guides: Parameters<typeof nearestBeat>[0]
+) {
+  if (!isRectangleProperty(name) || !guides.length) return null;
+  const keys = clip.keys?.[name];
+  const index = keys?.findIndex((k) => k.id === id) ?? -1;
+  const key = keys?.[index];
+  if (!keys || !key) return null;
+  for (const slice of projectReviewAnnotationTextClip(clip, segments).slices) {
+    const rate = 'rate' in slice && typeof slice.rate === 'number' ? slice.rate : 1;
+    const time = slice.start + (key.at - slice.offset) / rate;
+    if (time < slice.start || time >= slice.end) continue;
+    const result = nearestBeat(guides, time);
+    if (result === undefined || result >= (segments.at(-1)?.resultEnd ?? Infinity)) return null;
+    const at = resolveReviewAnnotationTextTime(clip, result, segments)?.elapsed;
+    return at !== undefined && canSnapKey(keys, index, clip.end - clip.start, at)
+      ? { result, at }
+      : null;
+  }
+  return null;
 }
 
 export function changeRectangleKey(

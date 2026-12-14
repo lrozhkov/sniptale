@@ -23,13 +23,14 @@ import {
   movedRectangle,
   editRectangleKeys,
   checkedShape,
+  rectangleBeat,
   changeRectangleKey,
   reviewShapeAt,
   type RectangleEdits,
 } from './annotation-effects/shape';
 import { MAX_BEAT_MARKERS, MAX_BEAT_SECONDS } from '../audio/rhythm';
 import { MAX_AUDIO_GAIN_POINTS } from '../audio/source-envelope';
-import { musicGainPoints } from './advanced/effective';
+import { musicGainPoints, reviewBeatGuides } from './advanced/effective';
 import { buildReviewAudioTimeMap, buildReviewTimeMap } from './timeline';
 import { REVIEW_CLICK_BOUNDS } from '../project/action-feedback/validation';
 import { reviewMusicRoles, type QuickEditUiState } from './advanced/types';
@@ -385,7 +386,7 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
         ...constraints(path, fields.join('.'), current),
         ...(shape && path.length === 6 && isRectangleProperty(path[4]!)
           ? name === 'at'
-            ? { min: 0, max: shape.end - shape.start, unit: 'seconds' }
+            ? { min: 0, max: shape.end - shape.start, unit: 'seconds', snap: ['beat'] }
             : name === 'transition'
               ? { values: rectangleTransitions }
               : name === 'value'
@@ -474,6 +475,40 @@ export function planObjectEdit(
   // Never authorize caller-provided IDs, even in a later patch in the same edit.
   const generated: Parameters<typeof patchTrackValue>[1] = [];
   const changes = (edit.changes ?? []).map((change) => {
+    if (
+      change.action === 'set' &&
+      change.path.length === 1 &&
+      change.path[0] === 'at' &&
+      isPlainRecord(change.value) &&
+      change.value['snap'] === 'beat'
+    ) {
+      if (
+        !ui ||
+        edit.action !== 'update' ||
+        edit.changes?.length !== 1 ||
+        Object.keys(change.value).length !== 1 ||
+        path[1] !== 'shapeClips' ||
+        path.length !== 6 ||
+        path[3] !== 'keys'
+      )
+        throw Error('invalid-request');
+      const owner = document.advancedContent.annotationEffects?.shapeClips?.find(
+        (c) => '@' + c.id === path[2]
+      );
+      const scene = buildReviewTimeMap(duration, document.edits);
+      const audioTimeline = buildReviewAudioTimeMap(duration, document.edits, scene) ?? scene;
+      const snap =
+        owner &&
+        rectangleBeat(
+          owner,
+          path[4]!,
+          String(value['id']),
+          scene,
+          reviewBeatGuides({ ...document.advancedContent, ui, audioTimeline })
+        );
+      if (!snap) throw Error('no-beat-target');
+      return { ...change, value: snap.at };
+    }
     if (
       change.action !== 'set' ||
       change.path.length !== 1 ||

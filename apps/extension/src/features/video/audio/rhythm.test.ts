@@ -1,5 +1,12 @@
 import { it, expect } from 'vitest';
-import { applyBeatGrid, estimateBeats, parseBeatMarkers, visibleBeats } from './rhythm';
+import {
+  nearestBeat,
+  canSnapKey,
+  applyBeatGrid,
+  estimateBeats,
+  parseBeatMarkers,
+  visibleBeats,
+} from './rhythm';
 it('requires finite ordered bounded file times and copies accepted input', () => {
   for (const bad of [
     false,
@@ -78,4 +85,23 @@ it('replaces only the chosen grid interval and refuses invalid or excessive mark
 it('retains a downbeat on the left boundary', () => {
   const peaks = Array.from({ length: 2000 }, (_, i) => (i % 100 === 0 ? 1 : 0));
   expect(estimateBeats(peaks, 50, 60)).toMatchObject({ bpm: 120, first: 50 });
+});
+
+it('snaps file marks after trim and speed, excludes the end and breaks ties early', () => {
+  const slice = {
+    timelineStart: 3,
+    sourceOffset: 2,
+    duration: 1,
+    playbackRate: 2,
+    beatMarkers: [1, 2.5, 3.5, 4],
+  };
+  expect(nearestBeat([slice], 3.5)).toBe(3.25);
+  expect(nearestBeat([slice], 4)).toBe(3.75);
+  expect(nearestBeat([slice], 0)).toBe(3.25);
+  expect(nearestBeat([{ ...slice, beatMarkers: [1, 4] }], 3)).toBeUndefined();
+  expect(nearestBeat([slice, { ...slice, timelineStart: 2 }], 3)).toBe(2.75);
+  const keys = [{ at: 0 }, { at: 1 }, { at: 1.2 }, { at: 2 }];
+  expect(canSnapKey(keys, 1, 2, 1.1)).toBe(true);
+  for (const at of [0, 1, 1.2, 1.3, 1.1999999]) expect(canSnapKey(keys, 1, 2, at)).toBe(false);
+  for (const i of [0, 3, -1]) expect(canSnapKey(keys, i, 2, i === 0 ? 0.5 : 1.5)).toBe(false);
 });

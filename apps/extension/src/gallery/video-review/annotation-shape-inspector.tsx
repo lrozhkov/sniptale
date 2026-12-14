@@ -6,6 +6,8 @@ import {
 } from '../../features/video/project/motion/property-keys';
 import { FollowRegion } from './live-region-follow';
 import type { LoadedReview } from './use-session';
+import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
+import { reviewBeatGuides } from '../../features/video/review/advanced/effective';
 import { useEffect, useLayoutEffect, useMemo, useState, useRef } from 'react';
 import {
   Square,
@@ -23,6 +25,7 @@ import {
 import type { ReviewShapeClip } from '../../features/video/review/annotation-effects/types';
 import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
 import {
+  rectangleBeat,
   changeRectangleKey,
   editRectangleKeys,
 } from '../../features/video/review/annotation-effects/shape';
@@ -70,6 +73,7 @@ type Props = {
   editor: ReturnType<typeof useReviewAnnotationEffects>;
   busy: boolean;
   time: number;
+  advanced?: QuickEditAdvancedState;
   segments: readonly ReviewTimeSegment[];
   seek(time: number): void;
 };
@@ -103,6 +107,7 @@ export function ReviewShapeInspector({
   busy,
   time,
   segments,
+  advanced,
   seek,
   resource,
   layout = liveLayout({}),
@@ -312,6 +317,11 @@ export function ReviewShapeInspector({
   }, [show, clip.id, curveLabel, points, seek, editor.curveSelection, selected?.id]);
   const prev = points.findLast((p) => p.at < (selected?.at ?? at));
   const next = points.find((p) => p.at > (selected?.at ?? at));
+  const guides = useMemo(
+    () => (advanced && !busy ? reviewBeatGuides(advanced) : []),
+    [advanced, busy]
+  );
+  const snap = selected && rectangleBeat(clip, active, selected.id, segments, guides);
   const controls =
     curve && !locked(active) ? (
       <>
@@ -344,6 +354,21 @@ export function ReviewShapeInspector({
             <ChevronRight size={16} />
           </ReviewButton>
         </div>
+        {snap && (
+          <ReviewButton
+            className={reviewTextButtonClassName}
+            label={translate('gallery.videoReview.snapBeat')}
+            disabled={disabled}
+            onClick={() =>
+              points
+                .find((p) => p.id === selected.id)
+                ?.project?.(snap.result)
+                ?.commit()
+            }
+          >
+            {translate('gallery.videoReview.snapBeat')} · {snap.result.toFixed(1)}
+          </ReviewButton>
+        )}
         {selected && next && (
           <fieldset disabled={disabled} className="min-w-0">
             <FocusKeyCurve

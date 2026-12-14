@@ -1290,6 +1290,7 @@ function ReviewSelectionBinding({
       return (
         <ReviewShapeInspector
           key={shape.id}
+          advanced={state.model.advanced}
           layout={liveLayout(resource.source, state.model.scene.canvas)}
           resource={resource}
           clip={shape}

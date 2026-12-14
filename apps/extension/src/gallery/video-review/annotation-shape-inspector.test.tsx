@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import { createLiveTool } from './live-region-edit';
 import * as tracking from '../../workflows/video-review/track-region';
-import { createQuickEditAdvancedContent } from '../../features/video/review/advanced/defaults';
+import {
+  createQuickEditAdvancedState,
+  createQuickEditAdvancedContent,
+} from '../../features/video/review/advanced/defaults';
 import { act, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
@@ -32,12 +35,30 @@ it('edits the selected curve, distinguishes a sampled point and removes keys ind
     curveSelection: { show },
   } as unknown as Editor;
   const seek = vi.fn();
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  advanced.ui.tracks.audio = true;
+  advanced.audio.music = [
+    {
+      id: 'm',
+      assetId: 'music',
+      timelineStart: 0,
+      sourceOffset: 0,
+      duration: 4,
+      muted: false,
+      volume: 1,
+      fadeIn: 0,
+      fadeOut: 0,
+      beatMarkers: [1.2],
+    },
+  ];
   function render(time: number) {
     act(() =>
       root.render(
         <InspectorLayout>
           <ReviewShapeInspector
             clip={clip}
+            advanced={advanced}
             editor={editor}
             busy={false}
             segments={[]}
@@ -90,7 +111,11 @@ it('edits the selected curve, distinguishes a sampled point and removes keys ind
     const project = points[1]!.project!;
     expect(project(1.3)).toBeNull();
     expect(project(0.9)).toBeNull();
+    const snapshot = clip;
     project(1.2)!.commit();
+    expect(clip.keys?.opacity?.[1]).toEqual({ ...before, at: 1.2 - 1 });
+    clip = snapshot;
+    click(translate('gallery.videoReview.snapBeat'));
     expect(clip.keys?.opacity?.[1]).toEqual({ ...before, at: 1.2 - 1 });
     project(1.1)!.commit();
     expect(clip.keys?.opacity?.[1]?.at).toBeCloseTo(0.2);

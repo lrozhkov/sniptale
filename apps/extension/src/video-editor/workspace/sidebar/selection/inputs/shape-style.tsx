@@ -1,5 +1,11 @@
 import { isLiveField } from '@sniptale/runtime-contracts/video/rectangle';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { canSnapKey, nearestBeat } from '../../../../../features/video/audio/rhythm';
+import { projectSourceVoiceoverViews } from '../../../../../features/video/project/source-voiceover-views';
+import {
+  getMediaClipSourceTime,
+  normalizeClipPlaybackRate,
+} from '../../../../../features/video/project/timeline/rate';
 import { Diamond } from 'lucide-react';
 import { normalizePaintColor } from '@sniptale/foundation/paint';
 import { CurveFields } from '../../../../../ui/curve-fields';
@@ -25,7 +31,11 @@ export function renderShapeStyleFields(
   onUpdateShapeStyle: WorkspaceSidebarProps['onUpdateShapeStyle'],
   recentColors?: WorkspaceSidebarProps['recentColors'],
   onRememberRecentColor?: WorkspaceSidebarProps['onRememberRecentColor'],
-  clock?: { plane: { width: number; height: number }; time: number }
+  clock?: {
+    project?: WorkspaceSidebarProps['project'];
+    plane: { width: number; height: number };
+    time: number;
+  }
 ) {
   if (!selectedClip || !isShapeClip(selectedClip)) return null;
   const connector = isConnectorShapeType(selectedClip.shapeType);
@@ -131,6 +141,7 @@ function RectangleKeys({
   clip,
   motion,
   plane,
+  project,
   time,
   locked,
   update,
@@ -138,6 +149,7 @@ function RectangleKeys({
   clip: VideoProjectShapeClip;
   motion: NativeRectangleMotion;
   plane: { width: number; height: number };
+  project?: WorkspaceSidebarProps['project'];
   time: number;
   locked: boolean;
   update: WorkspaceSidebarProps['onUpdateShapeStyle'];
@@ -151,6 +163,28 @@ function RectangleKeys({
         ? !!motion.live
         : (!motion.live || k !== 'fill') && (!motion.fullFrame || k === 'fill' || k === 'opacity')
     );
+  const guides = useMemo(() => {
+    if (!open || !project) return [];
+    const retained = (project.sourceVoiceoverDocuments ?? []).flatMap((d) =>
+      d.take.beatMarkers?.length ? projectSourceVoiceoverViews(project, d).map((v) => v.clip) : []
+    );
+    return [
+      ...retained,
+      ...project.clips.flatMap((c) =>
+        c.type === 'AUDIO' && c.beatMarkers?.length
+          ? [
+              {
+                timelineStart: c.startTime,
+                sourceOffset: getMediaClipSourceTime(c, c.startTime),
+                duration: c.duration,
+                playbackRate: normalizeClipPlaybackRate(c.playbackRate ?? 1),
+                beatMarkers: c.beatMarkers,
+              },
+            ]
+          : []
+      ),
+    ];
+  }, [project, open]);
   const count = channels.reduce((n, k) => n + (motion.keys?.[k]?.length ?? 0), 0);
   return (
     <InspectorDisclosureView
@@ -176,6 +210,52 @@ function RectangleKeys({
             curves={motion.keys}
             time={Math.min(motion.duration, Math.max(0, elapsed ?? 0))}
             sample={(property, at) => nativeRectangleValues(clip, plane, at)[property]!}
+            snapTarget={(property, key) => {
+              const curve = motion.keys?.[property];
+              if (!curve || !guides.length || locked || elapsed === null) return null;
+              const offset = clip.playbackWindow?.offset ?? 0;
+              const slices = clip.animationClock?.slices ?? [
+                { start: 0, end: offset + clip.duration, offset: 0, rate: 1 },
+              ];
+              for (const slice of slices) {
+                const local = slice.start + (key.at - slice.offset) / (slice.rate ?? 1);
+                const start = clip.startTime - offset;
+                const end = Math.min(
+                  offset + clip.duration,
+                  clip.playbackWindow?.holdAt ?? Infinity
+                );
+                if (local < Math.max(slice.start, offset) || local >= Math.min(slice.end, end))
+                  continue;
+                const result = nearestBeat(guides, start + local);
+                if (result === undefined || result < clip.startTime || result >= start + end)
+                  return null;
+                const moveTo = animationElapsed(clip, result);
+                if (
+                  moveTo === null ||
+                  !canSnapKey(
+                    curve,
+                    curve.findIndex((k) => k.id === key.id),
+                    motion.duration,
+                    moveTo
+                  )
+                )
+                  return null;
+                return {
+                  result,
+                  move: () =>
+                    update(clip.id, {
+                      rectanglePoint: {
+                        property,
+                        at: key.at,
+                        value: key.value,
+                        previous: motion,
+                        moveTo,
+                      },
+                    }),
+                };
+              }
+              return null;
+            }}
             onChange={(property, at, input, transition) => {
               const value = typeof input === 'string' ? normalizePaintColor(input) : input;
               if (locked || elapsed === null || (input !== null && value == null)) return;

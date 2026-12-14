@@ -18,6 +18,7 @@ export function CurveFields<K extends string>({
   time,
   fields,
   sample,
+  snapTarget,
   onChange,
 }: {
   channels: readonly K[];
@@ -25,6 +26,7 @@ export function CurveFields<K extends string>({
   curves: Partial<Record<K, readonly Point[]>> | undefined;
   time: number;
   fields: Record<K, ChannelSpec>;
+  snapTarget?: (property: K, key: Point) => { result: number; move: () => void } | null;
   sample: (property: K, at: number) => string | number;
   onChange: (
     property: K,
@@ -42,6 +44,7 @@ export function CurveFields<K extends string>({
   const keys = curves?.[property] ?? [];
   const active = picked?.clock === time ? keys.find((k) => k.id === picked.id) : undefined;
   const current = active ?? editablePropertyKey(keys, time);
+  const snap = current && snapTarget?.(property, current);
   const at = current?.at ?? time;
   const tenths = Math.round(at * 10);
   const prev = keys.findLast((k) => k.at < at);
@@ -112,6 +115,18 @@ export function CurveFields<K extends string>({
           <ChevronRight size={14} />
         </button>
       </div>
+      {snap && current && (
+        <button
+          type="button"
+          className="text-xs hover:underline"
+          onClick={() => {
+            pick({ clock: time, id: current.id });
+            snap.move();
+          }}
+        >
+          {translate('gallery.videoReview.snapBeat')} · {snap.result.toFixed(1)}
+        </button>
+      )}
       {typeof value === 'number' && 'min' in spec ? (
         <DraftNumericRow
           label={label}
