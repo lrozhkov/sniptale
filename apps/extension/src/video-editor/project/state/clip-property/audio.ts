@@ -1,3 +1,4 @@
+import { parseBeatMarkers } from '../../../../features/video/audio/rhythm';
 import { parseAudioGainPoints } from '../../../../features/video/audio/source-envelope';
 import { DEFAULT_CAMERA_APPEARANCE } from '../../../../features/video/project/camera/appearance';
 import { updateCameraPositionVisual } from '../../../../features/video/project/camera/animation';
@@ -151,6 +152,24 @@ function updateClipAudioEnvelope(
   clipId: string,
   patch: import('../../../contracts/commands/patches').VideoEditorAudioEnvelopePatch
 ) {
+  if (patch.beatMarkers !== undefined) {
+    const beatMarkers = parseBeatMarkers(patch.beatMarkers);
+    if (
+      !beatMarkers ||
+      patch.gainPoints !== undefined ||
+      patch.volumeEnvelopeStart !== undefined ||
+      patch.volumeEnvelopeEnd !== undefined
+    )
+      return;
+    set((state) =>
+      applyProjectUpdate(state, (project) =>
+        updateClipWithProjectGuard(project, clipId, (item) =>
+          item.type === 'AUDIO' ? { ...item, beatMarkers } : item
+        )
+      )
+    );
+    return;
+  }
   if (patch.gainPoints !== undefined) {
     const gainPoints = parseAudioGainPoints(patch.gainPoints);
     if (

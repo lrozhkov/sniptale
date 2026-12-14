@@ -2011,3 +2011,18 @@ it('draws the volume dip at file positions after a left trim and restores it wit
   expect(plot()).toBe(prior);
   expect(host.querySelector('[data-audio-id="music"] path[data-gain-curve]')).toBeNull();
 });
+
+it('draws only markers within the current audio trim', () => {
+  const saved = { ...clip('music', 1, 4), sourceOffset: 2, beatMarkers: [1, 3, 5, 6] };
+  renderTrack(
+    { original: { volume: 1, muted: false }, music: [saved], voiceover: [] },
+    false,
+    [],
+    true
+  );
+  expect(
+    host
+      .querySelector('[data-audio-id="music"] [data-ui="audio.beat-ticks"] path')
+      ?.getAttribute('d')
+  ).toBe('M25.0000 0V35M75.0000 0V35');
+});

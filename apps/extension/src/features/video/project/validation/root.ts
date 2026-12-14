@@ -28,6 +28,7 @@ import {
   LIVE_REGION_PROJECT_VERSION,
   TRACK_MIX_PROJECT_VERSION,
   GAIN_POINTS_PROJECT_VERSION,
+  BEAT_MARKERS_PROJECT_VERSION,
   TRACK_PROCESSING_PROJECT_VERSION,
   FOCUS_KEYS_PROJECT_VERSION,
   SOURCE_VOICEOVER_CLOCK_PROJECT_VERSION,
@@ -158,6 +159,7 @@ function isTransition(value: unknown): boolean {
 /** Minimum schema for present clip fields, independent of later shape admission. */
 function minimumClipSchemaVersion(value: unknown): number {
   if (!isRecord(value)) return 2;
+  if (value['beatMarkers'] !== undefined) return BEAT_MARKERS_PROJECT_VERSION;
   if (value['gainPoints'] !== undefined) return GAIN_POINTS_PROJECT_VERSION;
   if (isRecord(value['rectangle']) && value['rectangle']['live'] !== undefined)
     return LIVE_REGION_PROJECT_VERSION;
@@ -285,7 +287,7 @@ function isProjectSchemaCompatible(
   }
   return (
     hasOrigins &&
-    isBoundedNumber(version, 2, GAIN_POINTS_PROJECT_VERSION) &&
+    isBoundedNumber(version, 2, BEAT_MARKERS_PROJECT_VERSION) &&
     Number.isInteger(version) &&
     (version >= DISABLED_TIMELINE_EDITS_PROJECT_VERSION ||
       !Array.isArray(clips) ||
@@ -321,6 +323,12 @@ function isProjectSchemaCompatible(
           !isRecord(segment) ||
           !isRecord(segment['binding']) ||
           segment['binding']['kind'] !== 'source'
+      )) &&
+    (version >= BEAT_MARKERS_PROJECT_VERSION ||
+      !Array.isArray(value['sourceVoiceoverDocuments']) ||
+      value['sourceVoiceoverDocuments'].every(
+        (d: unknown) =>
+          !isRecord(d) || !isRecord(d['take']) || d['take']['beatMarkers'] === undefined
       )) &&
     (version >= GAIN_POINTS_PROJECT_VERSION ||
       !Array.isArray(value['sourceVoiceoverDocuments']) ||
@@ -587,7 +595,7 @@ function isHydratableProjectShape(value: unknown, effectMode: 'native' | 'metada
       (isBoundedNumber(
         value['version'],
         DISABLED_TIMELINE_EDITS_PROJECT_VERSION,
-        GAIN_POINTS_PROJECT_VERSION
+        BEAT_MARKERS_PROJECT_VERSION
       ) &&
         isBoundedArray(value['inactiveTransitions'], isTransition) &&
         hasValidInactiveTransitions(value as unknown as VideoProject))) &&

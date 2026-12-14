@@ -1,3 +1,6 @@
+import { BeatFields } from '../../ui/audio/beat-fields';
+import { beatTimeAt } from '../../features/video/audio/rhythm';
+import { projectReviewVoiceover } from '../../features/video/review/voiceover-edits';
 import { SelectField } from '../../ui/compact-inspector-controls';
 import { useAudioPresets } from '../../composition/audio-preset-resources/use-audio-presets';
 import { ReviewAudioPresetControls, renderReviewAudioEffectAdd } from './audio-preset-drawer';
@@ -39,6 +42,7 @@ export function ReviewAudioClipEditor(props: {
   clip: QuickEditAudioClip;
   busy: boolean;
   lane?: 'voiceover' | 'music';
+  resultTime?: number | undefined;
   advanced?: QuickEditAdvancedState | undefined;
   recognition?: ReviewInspectorSection;
   onPatch(patch: Partial<Omit<QuickEditAudioClip, 'id' | 'assetId'>>): void;
@@ -122,6 +126,22 @@ export function ReviewAudioClipEditor(props: {
       icon: Waves,
       content: (
         <ReviewInspectorColumns>
+          <BeatFields
+            key={ownerKey + '-beats'}
+            markers={props.clip.beatMarkers}
+            position={beatTimeAt(
+              projectReviewVoiceover(
+                [props.clip],
+                props.advanced?.audioTimeline ?? props.advanced?.audio.voiceoverSegments ?? map,
+                props.lane === 'music' ? 'fill' : 'continue'
+              ),
+              props.resultTime
+            )}
+            start={sourceOffset}
+            end={sourceOffset + duration}
+            disabled={props.busy}
+            onChange={(beatMarkers) => props.onPatch({ beatMarkers })}
+          />
           <AudioTakeFadeFields clip={props.clip} disabled={props.busy} onPatch={props.onPatch} />
           <div className="min-w-0 space-y-1">
             <AudioGainFields
@@ -227,6 +247,7 @@ export function ReviewAudioClipEditor(props: {
 export function ReviewAudioInspectorSection(props: {
   audio: Pick<ReturnType<typeof useReviewAudio>, 'selected' | 'patchClip' | 'removeClip'>;
   busy: boolean;
+  resultTime?: number | undefined;
   advanced?: QuickEditAdvancedState | undefined;
   recognition?: ReviewInspectorSection;
 }) {
@@ -237,6 +258,7 @@ export function ReviewAudioInspectorSection(props: {
       {...(props.recognition ? { recognition: props.recognition } : {})}
       key={selected.clip.id}
       advanced={props.advanced}
+      resultTime={props.resultTime}
       clip={selected.clip}
       lane={selected.lane}
       busy={props.busy}

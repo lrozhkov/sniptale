@@ -20,6 +20,7 @@ export type VideoEditorSceneBackgroundEdit =
   | { zoomBehavior: NonNullable<VideoProjectSceneBackground['zoomBehavior']> };
 
 export type VideoEditorAudioEnvelopePatch = {
+  beatMarkers?: number[];
   gainPoints?: import('../../../features/video/audio/source-envelope').AudioGainPoint[];
   volumeEnvelopeEnd?: number;
   volumeEnvelopeStart?: number;

@@ -320,6 +320,7 @@ export function planReviewProjectAudio(args: {
             clip.textSnapshot,
             clip.audioProcessing,
             clip.gainPoints,
+            ...(clip.beatMarkers ? [clip.beatMarkers] : []),
           ]).length;
         if (duplicateMetadataCharacters > MAX_DUPLICATE_AUDIO_METADATA_CHARACTERS)
           return blocked({
@@ -661,6 +662,7 @@ function convertResultClip(args: {
   const converted: VideoProjectAudioClip = {
     id,
     sourceInstanceId: originalId,
+    ...(clip.beatMarkers ? { beatMarkers: [...clip.beatMarkers] } : {}),
     ...(clip.gainPoints ? { gainPoints: structuredClone(clip.gainPoints) } : {}),
     ...(clip.audioProcessing ? { audioProcessing: structuredClone(clip.audioProcessing) } : {}),
     type: 'AUDIO',

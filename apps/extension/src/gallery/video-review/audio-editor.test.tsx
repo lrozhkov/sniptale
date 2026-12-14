@@ -612,3 +612,50 @@ it('creates file points from speech, selects the next point and edits its level'
     gainPoints: expect.arrayContaining([{ at: 0.925, gain: expect.closeTo(0.625) }]),
   });
 });
+
+it('adds a beat at the trimmed 2x playhead, refuses duplicates and removes it', () => {
+  const clip = {
+    ...createQuickEditAudioClip({
+      id: 's',
+      assetId: 'song',
+      duration: 4,
+      timelineStart: 1,
+      endMax: 12,
+    }),
+    sourceOffset: 2,
+    tempo: 2,
+  };
+  const show = (resultTime: number, beatMarkers: number[]) =>
+    act(() =>
+      root.render(
+        <ReviewAudioClipEditor
+          lane="voiceover"
+          clip={{ ...clip, beatMarkers }}
+          resultTime={resultTime}
+          busy={false}
+          onPatch={onPatch}
+          onDelete={onDelete}
+        />
+      )
+    );
+  const button = (key: string) =>
+    host.querySelector<HTMLButtonElement>(
+      'button[title="gallery.videoReview.' +
+        key +
+        '"],button[aria-label="gallery.videoReview.' +
+        key +
+        '"]'
+    )!;
+  show(1.75, []);
+  act(() =>
+    host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-animation"]')!.click()
+  );
+  act(() => button('beatAdd').click());
+  expect(onPatch).toHaveBeenLastCalledWith({ beatMarkers: [3.5] });
+  show(1.75, [3.5]);
+  expect(button('beatAdd').disabled).toBe(true);
+  show(3, [3.5]);
+  expect(button('beatAdd').disabled).toBe(true);
+  act(() => button('beatRemove').click());
+  expect(onPatch).toHaveBeenLastCalledWith({ beatMarkers: [] });
+});

@@ -220,3 +220,41 @@ it('edits file gain points only on unlocked audio and preserves endpoint levels'
   patch(gainPoints);
   expect(store.getState().project?.clips[0]).not.toHaveProperty('gainPoints');
 });
+
+it('edits beat markers through Native history and refuses locked or invalid updates', () => {
+  const store = useVideoEditorStore;
+  const initial = store.getState();
+  try {
+    const project = createVideoProjectFromRecording({
+      recordingId: 'recording',
+      filename: 'Source',
+      duration: 4,
+      width: 640,
+      height: 360,
+      mimeType: 'video/webm',
+      size: 100,
+      hasAudio: true,
+    });
+    const audio = project.clips.find((c) => c.type === 'AUDIO')!;
+    const current = () => store.getState().project?.clips.find((c) => c.id === audio.id);
+    store.getState().setProject(project);
+    const patch = (beatMarkers: number[]) =>
+      store.getState().updateClipAudioEnvelope(audio.id, { beatMarkers });
+    patch([1, 2]);
+    expect(store.getState().project?.version).toBe(67);
+    expect(current()).toMatchObject({ beatMarkers: [1, 2] });
+    patch([2, 1]);
+    expect(current()).toMatchObject({ beatMarkers: [1, 2] });
+    store.getState().undoProject();
+    expect(current()).not.toHaveProperty('beatMarkers');
+    store.getState().redoProject();
+    expect(current()).toMatchObject({ beatMarkers: [1, 2] });
+    store
+      .getState()
+      .setProject({ ...project, tracks: project.tracks.map((t) => ({ ...t, locked: true })) });
+    patch([1, 2]);
+    expect(current()).not.toHaveProperty('beatMarkers');
+  } finally {
+    store.setState(initial, true);
+  }
+});

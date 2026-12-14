@@ -91,6 +91,7 @@ export const RECTANGLE_PROJECT_VERSION = 62;
 export const LIVE_REGION_PROJECT_VERSION = 63;
 export const TRACK_MIX_PROJECT_VERSION = 64;
 export const GAIN_POINTS_PROJECT_VERSION = 66;
+export const BEAT_MARKERS_PROJECT_VERSION = 67;
 export const TRACK_PROCESSING_PROJECT_VERSION = 65;
 
 /** Freeze pauses on the original Gallery scene and its separate audio clock. */
@@ -368,6 +369,7 @@ export interface VideoProjectVideoClip extends VideoProjectBaseClip, VideoProjec
 }
 
 export interface VideoProjectAudioClip extends VideoProjectBaseClip {
+  beatMarkers?: number[];
   gainPoints?: import('../../audio/source-envelope').AudioGainPoint[];
   audioProcessing?: import('@sniptale/runtime-contracts/audio-effects').AudioProcessing;
   /** Retain the full take without extending the montage when set to project. */
@@ -525,7 +527,8 @@ export interface VideoProject {
     | 63
     | 64
     | 65
-    | 66;
+    | 66
+    | 67;
   sourceInteractionDocuments?: VideoProjectSourceInteractionDocument[];
   sourceVoiceoverDocuments?: VideoProjectSourceVoiceoverDocument[];
   sourceAudioDocuments?: VideoProjectSourceAudioDocument[];

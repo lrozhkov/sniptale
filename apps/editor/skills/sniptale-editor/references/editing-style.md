@@ -235,6 +235,8 @@ If music competes with speech, lower it just before the first word. Bring it bac
 
 Use clip processing for a single problem. Use role processing for a change that must also apply to new clips. Each clip passes through its own effects and then the role effects. This happens before the final mix. A role limiter cannot prevent overload from overlapping clips. Noise reduction runs once on the source. Compare the same short range with processing on and off.
 
+Mark a few strong accents with `beatMarkers` on the music clip. Listen for a change of phrase or a clear downbeat. Let one reveal land on that beat. Keep enough time to read the result. Leave smaller beats alone. Recheck the alignment after a trim or a change of speed.
+
 Compare adjacent 250 ms windows across each sound cue. A high peak with a low RMS can indicate a brief accent. A sudden RMS drop can indicate a gap. Listen at that time before changing the edit. The mono preview cannot rule out clipping in an individual stereo channel.
 
 Inspect frames before, at, and after each join. Include the exact boundary and samples 0.15 seconds on each side. Check the middle of each move. Play the entire sequence to detect camera rebounds and speech gaps. If only still images are available, report that limitation. Still images cannot show motion or audio synchronization.

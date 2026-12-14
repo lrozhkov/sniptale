@@ -27,6 +27,7 @@ import {
   reviewShapeAt,
   type RectangleEdits,
 } from './annotation-effects/shape';
+import { MAX_BEAT_MARKERS, MAX_BEAT_SECONDS } from '../audio/rhythm';
 import { MAX_AUDIO_GAIN_POINTS } from '../audio/source-envelope';
 import { musicGainPoints } from './advanced/effective';
 import { buildReviewAudioTimeMap, buildReviewTimeMap } from './timeline';
@@ -287,6 +288,19 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
     path[0] === 'audio' && path.length === 3 && (path[1] === 'music' || path[1] === 'voiceover');
   if (externalAudio)
     result.push({
+      path: ['beatMarkers'],
+      current: structuredClone(value['beatMarkers'] ?? []),
+      type: 'array',
+      clock: 'asset',
+      unit: 'seconds',
+      min: 0,
+      max: MAX_BEAT_SECONDS,
+      maxItems: MAX_BEAT_MARKERS,
+      order: 'strictly-increasing',
+      write: 'validate-with-dry-run',
+    });
+  if (externalAudio)
+    result.push({
       path: ['gainPoints'],
       current: structuredClone(value['gainPoints'] ?? []),
       type: 'array',
@@ -302,7 +316,8 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
     });
   function walk(data: Record<string, unknown>, parents: string[]) {
     for (const [name, current] of Object.entries(data)) {
-      if (externalAudio && !parents.length && name === 'gainPoints') continue;
+      if (externalAudio && !parents.length && (name === 'gainPoints' || name === 'beatMarkers'))
+        continue;
       const fields = [...parents, name];
       if (
         background?.enabled &&

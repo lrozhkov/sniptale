@@ -166,20 +166,25 @@ export function reviewDocumentAtStoredSchema(raw: unknown, parsed: ReviewDocumen
   const schemaVersion = raw['advancedContent']['schemaVersion'];
   const shapes = content.annotationEffects?.shapeClips;
   const gains = content.audio.laneVolumes;
-  return content.schemaVersion === 55 &&
-    !content.audio.music.some((c) => c.gainPoints !== undefined) &&
-    !content.audio.voiceover.some((c) => c.gainPoints !== undefined) &&
-    (schemaVersion === 54 ||
-      (!content.audio.roleProcessing &&
-        (schemaVersion === 53 ||
-          (!content.audio.roleModes &&
-            (schemaVersion === 52 ||
-              (gains?.sfx === undefined &&
-                gains?.ambience === undefined &&
-                !content.audio.music.some((clip) => clip.role !== undefined) &&
-                (schemaVersion === 51 ||
-                  (schemaVersion === 49 && !shapes?.length) ||
-                  (schemaVersion === 50 && !shapes?.some((c) => c.sourceX !== undefined)))))))))
+  const previous =
+    schemaVersion === 55 ||
+    (!content.audio.music.some((c) => c.gainPoints !== undefined) &&
+      !content.audio.voiceover.some((c) => c.gainPoints !== undefined) &&
+      (schemaVersion === 54 ||
+        (!content.audio.roleProcessing &&
+          (schemaVersion === 53 ||
+            (!content.audio.roleModes &&
+              (schemaVersion === 52 ||
+                (gains?.sfx === undefined &&
+                  gains?.ambience === undefined &&
+                  !content.audio.music.some((clip) => clip.role !== undefined) &&
+                  (schemaVersion === 51 ||
+                    (schemaVersion === 49 && !shapes?.length) ||
+                    (schemaVersion === 50 && !shapes?.some((c) => c.sourceX !== undefined))))))))));
+  return content.schemaVersion === 56 &&
+    previous &&
+    !content.audio.music.some((c) => c.beatMarkers !== undefined) &&
+    !content.audio.voiceover.some((c) => c.beatMarkers !== undefined)
     ? { ...parsed, advancedContent: { ...content, schemaVersion } }
     : parsed;
 }
@@ -200,8 +205,9 @@ export function matchesStoredBaselineSchema(
         expected === 51 ||
         expected === 52 ||
         expected === 53 ||
-        expected === 54) &&
-        parsed === 55))
+        expected === 54 ||
+        expected === 55) &&
+        parsed === 56))
   );
 }
 

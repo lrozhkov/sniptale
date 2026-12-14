@@ -1,3 +1,4 @@
+import { BeatTicks } from '../../../../ui/audio/beat-fields';
 import { ClipEffectsToggle } from '../effect-lanes/clip-effects';
 import type React from 'react';
 import { Link2 } from 'lucide-react';
@@ -179,6 +180,7 @@ function ProjectTimelineClipContent({
           />
         </div>
       ) : null}
+      <BeatTicks positions={viewModel.beatPositions} />
       <ProjectTimelineClipVisualOverlays viewModel={viewModel} />
       <ProjectTimelineClipLabel clip={clip} project={project} viewModel={viewModel} />
     </>

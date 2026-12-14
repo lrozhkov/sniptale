@@ -1345,6 +1345,7 @@ function ReviewClipWaveform(
   );
   return (
     <ReviewAudioWaveform
+      beatMarkers={clip.beatMarkers}
       gainPoints={clip.gainPoints}
       waveform={props.waveforms?.get(clip.assetId)}
       projection={props.projection}

@@ -1,3 +1,5 @@
+import { BeatTicks } from '../../ui/audio/beat-fields';
+import { visibleBeats } from '../../features/video/audio/rhythm';
 import { audioGainAt, sampleGainContour } from '../../features/video/audio/source-envelope';
 import { getAudioFadeFactor } from '../../features/video/audio/fades';
 import { type ReviewOriginal } from '../../workflows/video-review/original-source';
@@ -85,6 +87,7 @@ export function useReviewWaveforms(
 
 /** Peak envelope uses the actual trimmed source window; no decorative waveform is fabricated. */
 export function ReviewAudioWaveform(props: {
+  beatMarkers?: readonly number[] | undefined;
   gainPoints?: QuickEditAudioClip['gainPoints'];
   gainAt?: ((sourceTime: number) => number) | undefined;
   sampleTime?: ((fraction: number) => number) | undefined;
@@ -151,6 +154,28 @@ export function ReviewAudioWaveform(props: {
       (gainPoints?.length ? audioGainAt(gainPoints, offset + local) : 1),
     [volume, duration, fadeIn, fadeOut, gainPoints, offset]
   );
+  const beats = useMemo(() => {
+    if (!props.beatMarkers?.length) return undefined;
+    const start = viewport.start,
+      end = viewport.end;
+    const from = localAt(start),
+      span = localAt(end) - from;
+    const times = visibleBeats(props.beatMarkers, offset + from, span);
+    if (!sampleTime && !projection) return times.map((f) => start + f * (end - start));
+    const positions: number[] = [];
+    for (const fraction of times) {
+      const target = from + fraction * span;
+      let left = start,
+        right = end;
+      for (let i = 0; i < 24; i++) {
+        const middle = (left + right) / 2;
+        if (localAt(middle) < target) left = middle;
+        else right = middle;
+      }
+      if (localAt(right) - target <= 0.001) positions.push(right);
+    }
+    return positions;
+  }, [props.beatMarkers, offset, localAt, sampleTime, projection, viewport.start, viewport.end]);
   const contour = useMemo(() => {
     if (!gainPoints?.length || viewport.end <= viewport.start) return null;
     const position = (t: number) => viewport.start + t * (viewport.end - viewport.start);
@@ -214,6 +239,7 @@ export function ReviewAudioWaveform(props: {
       style={{ opacity: props.muted ? 0.2 : 'var(--review-waveform-opacity, 0.65)' }}
     >
       <path d={path} fill="none" stroke="currentColor" strokeWidth={100 / viewport.width} />
+      <BeatTicks positions={beats} />
       {contour && (
         <path
           data-gain-curve=""

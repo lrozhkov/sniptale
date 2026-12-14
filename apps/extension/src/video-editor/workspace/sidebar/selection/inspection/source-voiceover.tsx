@@ -21,9 +21,16 @@ import { ToggleField } from '../../../../../ui/compact-inspector-controls';
 import { DraftNumericRow } from '../../../../../ui/compact-inspector-controls/numeric-preview';
 import { useVideoEditorTimelineEditingPort } from '../../../../runtime/controller/store';
 import { InspectorGroupedPanel } from '../grouped-inspector';
+import { BeatFields } from '../../../../../ui/audio/beat-fields';
+import { beatTimeAt } from '../../../../../features/video/audio/rhythm';
+import { projectSourceVoiceoverViews } from '../../../../../features/video/project/source-voiceover-views';
 import { InspectorActionButton } from '../shared/actions';
 
-export function InspectSourceVoiceoverPanel(props: { project: VideoProject; documentId: string }) {
+export function InspectSourceVoiceoverPanel(props: {
+  project: VideoProject;
+  documentId: string;
+  currentTime?: number | undefined;
+}) {
   const actions = useVideoEditorTimelineEditingPort(
     ({ editSourceVoiceover, deleteSourceVoiceover, duplicateSourceVoiceover }) => ({
       editSourceVoiceover,
@@ -112,6 +119,18 @@ export function InspectSourceVoiceoverPanel(props: { project: VideoProject; docu
             content: (
               <>
                 <AudioTakeFadeFields clip={document.take} disabled={disabled} onPatch={patch} />
+                <BeatFields
+                  key={document.id + '-beats'}
+                  markers={document.take.beatMarkers}
+                  start={document.take.sourceOffset}
+                  end={document.take.sourceOffset + document.take.duration}
+                  position={beatTimeAt(
+                    projectSourceVoiceoverViews(props.project, document).map((view) => view.clip),
+                    props.currentTime
+                  )}
+                  disabled={disabled}
+                  onChange={(beatMarkers) => patch({ beatMarkers })}
+                />
                 <AudioGainFields
                   key={document.id}
                   points={document.take.gainPoints}

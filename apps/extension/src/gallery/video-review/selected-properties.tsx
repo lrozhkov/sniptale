@@ -427,6 +427,8 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
                 {...(props.onPreviewFrame ? { onJump: props.onPreviewFrame } : {})}
                 renderSections={(recognition, applying) => (
                   <ReviewAudioInspectorSection
+                    resultTime={props.focusTime}
+                    advanced={advanced}
                     audio={audio}
                     busy={busy || applying}
                     recognition={recognition}
@@ -435,7 +437,12 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
                 {...(props.onSelectText ? { onSelectText: props.onSelectText } : {})}
               />
             ) : (
-              <ReviewAudioInspectorSection advanced={advanced} audio={audio} busy={busy} />
+              <ReviewAudioInspectorSection
+                resultTime={props.focusTime}
+                advanced={advanced}
+                audio={audio}
+                busy={busy}
+              />
             )}
           </>
         ) : selectedSourceStyle ? (

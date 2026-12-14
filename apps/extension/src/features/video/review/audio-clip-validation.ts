@@ -1,3 +1,4 @@
+import { parseBeatMarkers } from '../audio/rhythm';
 import { parseAudioGainPoints } from '../audio/source-envelope';
 import { parseAudioProcessing } from '@sniptale/runtime-contracts/audio-effects';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
@@ -35,6 +36,9 @@ export function parseReviewAudioClip(
     !isBoundedNumber(value['fadeOut'], 0, MAX_AUDIO_FADE_SECONDS)
   )
     return null;
+  const beatMarkers =
+    value['beatMarkers'] === undefined ? undefined : parseBeatMarkers(value['beatMarkers']);
+  if (beatMarkers === null) return null;
   const gainPoints =
     value['gainPoints'] === undefined ? undefined : parseAudioGainPoints(value['gainPoints']);
   if (gainPoints === null) return null;
@@ -80,6 +84,7 @@ export function parseReviewAudioClip(
     return null;
   return {
     ...(value['timeDomain'] === 'result' ? { timeDomain: 'result' as const } : {}),
+    ...(beatMarkers ? { beatMarkers } : {}),
     ...(gainPoints ? { gainPoints } : {}),
     ...(audioProcessing ? { audioProcessing } : {}),
     ...(textSnapshot ? { textSnapshot } : {}),

@@ -209,7 +209,8 @@ it('keeps muted disabled and hidden occurrences selectable and bounds geometry t
 it('retains source voiceover placement, peaks and path across real store clock updates', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const { project, track } = fixture();
-  project.version = 66;
+  project.version = 67;
+  project.sourceVoiceoverDocuments![0]!.take.beatMarkers = [1.37];
   project.sourceVoiceoverDocuments![0]!.take.gainPoints = [
     { at: 0.37, gain: 1 },
     { at: 1.37, gain: 0.25 },
@@ -256,6 +257,9 @@ it('retains source voiceover placement, peaks and path across real store clock u
         .querySelector('[data-source-voiceover-view] path[stroke-linecap="round"]')
         ?.getAttribute('d')
     ).toContain('L 50 78.5');
+    expect(host.querySelector('[data-ui="audio.beat-ticks"] path')?.getAttribute('d')).toBe(
+      'M50.0000 0V35'
+    );
     vi.mocked(projectSourceVoiceoverViews).mockClear();
     vi.mocked(getProjectAudioWaveformPeaks).mockClear();
     vi.mocked(buildAudioClipWaveformPath).mockClear();

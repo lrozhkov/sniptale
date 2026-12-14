@@ -1,3 +1,4 @@
+import { parseBeatMarkers } from '../../audio/rhythm';
 import { parseAudioGainPoints } from '../../audio/source-envelope';
 import { MAX_RECTANGLE_KEYS, rectangleKeyCount, validNativeRectangle } from '../motion/rectangle';
 import { validAnimationClock } from '../effect-instance/timing';
@@ -625,6 +626,11 @@ function admitVideoProjectClip(
   )
     return false;
 
+  if (
+    value['beatMarkers'] !== undefined &&
+    (value['type'] !== VideoProjectClipType.AUDIO || !parseBeatMarkers(value['beatMarkers']))
+  )
+    return false;
   if (
     value['gainPoints'] !== undefined &&
     (value['type'] !== VideoProjectClipType.AUDIO || !parseAudioGainPoints(value['gainPoints']))

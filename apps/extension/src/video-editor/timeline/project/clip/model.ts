@@ -2,6 +2,7 @@ import {
   getMediaClipSourceTime,
   normalizeClipPlaybackRate,
 } from '../../../../features/video/project/timeline/rate';
+import { visibleBeats } from '../../../../features/video/audio/rhythm';
 import { sampleGainContour } from '../../../../features/video/audio/source-envelope';
 import { getClipAudioGain } from '../../../../features/video/project/timeline/presentation.gain';
 import { projectTimelineInterval, projectTimelinePoint } from '../interaction-state/projection';
@@ -146,6 +147,14 @@ export function buildProjectTimelineClipViewModel({
     },
     trimHandleClassName: TRIM_HANDLE_CLASS_NAME,
     waveformPeaks,
+    beatPositions:
+      isAudioClip(clip) && clip.beatMarkers?.length
+        ? visibleBeats(
+            clip.beatMarkers,
+            getMediaClipSourceTime(clip, clip.startTime + offsetSeconds),
+            visibleDuration * normalizeClipPlaybackRate(clip.playbackRate ?? 1)
+          )
+        : undefined,
     gainContour:
       isAudioClip(clip) && clip.gainPoints?.length && visibleDuration > 0
         ? sampleGainContour(width, (t) =>

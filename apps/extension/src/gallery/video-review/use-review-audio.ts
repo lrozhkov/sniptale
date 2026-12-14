@@ -222,7 +222,9 @@ function createReviewAudioClipActions(
           lane,
           id,
           (clip) => updateQuickEditAudioClip(clip, patch),
-          Object.hasOwn(patch, 'audioProcessing') || Object.hasOwn(patch, 'gainPoints')
+          Object.hasOwn(patch, 'audioProcessing') ||
+            Object.hasOwn(patch, 'gainPoints') ||
+            Object.hasOwn(patch, 'beatMarkers')
         );
       args.setAudio(
         (audio) =>

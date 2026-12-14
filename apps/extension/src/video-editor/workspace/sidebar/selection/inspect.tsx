@@ -69,6 +69,7 @@ function SelectionBody(props: WorkspaceSidebarSelectionPanelProps) {
     case VideoEditorSelectionKind.SOURCE_VOICEOVER:
       return (
         <InspectSourceVoiceoverPanel
+          currentTime={props.currentTime}
           project={props.project}
           documentId={props.selection.documentId}
         />

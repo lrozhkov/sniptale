@@ -251,10 +251,19 @@ it('retains normal sliced transcripts and refuses excessive duplicate transfer m
     },
   ];
   input.audio.voiceoverSegments = buildReviewTimeMap(8, speed);
+  const take = input.audio.voiceover[0]!;
+  take.beatMarkers = [0, 1.25, 4];
   const normal = planReviewProjectAudio(input);
   if (normal.status !== 'prepared') throw new Error(JSON.stringify(normal.issues));
   expect(normal.clips).toHaveLength(256);
   expect(normal.clips[255]?.transcript).toEqual(transcript);
+  expect(normal.clips[255]?.beatMarkers).toEqual(take.beatMarkers);
+  take.beatMarkers = Array.from({ length: 2048 }, (_, i) => i / 256);
+  const large = planReviewProjectAudio(input);
+  expect(large.status).toBe('blocked');
+  if (large.status === 'blocked')
+    expect(large.issues).toMatchObject([{ field: 'held-placement-metadata' }]);
+  delete take.beatMarkers;
   phrase.text = 'a'.repeat(16_000);
   phrase.originalText = 'b'.repeat(16_000);
   expect(planReviewProjectAudio(input)).toMatchObject({
@@ -1222,4 +1231,37 @@ it('retains the gain curve on trimmed music and rejects a downgrade or duplicate
   expect(getClipCompositeAudioGain(project, clip, clip.startTime + 1)).toBeCloseTo(
     (1.7 * 0.4 * 0.2) / 3
   );
+});
+
+it('keeps file markers through trimmed music conversion and validates Native admission', () => {
+  const input = fixture();
+  const beatMarkers = [0, 1.25, 3, 5];
+  input.audio.music = [{ ...input.audio.voiceover[0]!, id: 'bed', beatMarkers }];
+  input.audio.voiceover = [];
+  const result = planReviewProjectAudio(input);
+  if (result.status !== 'prepared') throw Error(JSON.stringify(result.issues));
+  const clip = result.clips[0]!;
+  const project: VideoProject = {
+    ...createVideoProjectFromRecording({
+      recordingId: 'recording',
+      filename: 'Original.webm',
+      width: 640,
+      height: 360,
+      duration: 20,
+      mimeType: 'video/webm',
+      size: 100,
+      hasAudio: true,
+    }),
+    version: 67,
+    assets: result.assets,
+    tracks: result.tracks,
+    clips: result.clips,
+  };
+
+  expect(clip.beatMarkers).not.toBe(beatMarkers);
+  expect(parseHydratableVideoProject(project)?.clips[0]).toMatchObject({ beatMarkers });
+  expect(parseHydratableVideoProject({ ...project, version: 66 })).toBeNull();
+  expect(
+    parseHydratableVideoProject({ ...project, clips: [{ ...clip, beatMarkers: [2, 1] }] })
+  ).toBeNull();
 });

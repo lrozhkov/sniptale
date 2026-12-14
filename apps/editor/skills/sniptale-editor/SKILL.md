@@ -314,6 +314,14 @@ Use a multiplier from 0 to less than 1. Attack and release take 0.01 to 10 secon
 
 For manual control on an imported clip, set `gainPoints` to an array such as `[{"at":0,"gain":1},{"at":2,"gain":0.4}]`. Use increasing times in seconds from the start of the audio file. Gain ranges from 0 to 1. The curve holds the first and last levels outside the points. Set an empty array to clear the curve.
 
+To mark beats on an imported audio clip, read its object first. Keep any existing marks that you need. Replace `MUSIC_ADDRESS` with the clip address.
+
+```json
+{"type":"object.edit","id":"MUSIC_ADDRESS","action":"update","changes":[{"action":"set","path":["beatMarkers"],"value":[0.5,1.25,2.75,4.5]}]}
+```
+
+Use up to 2048 strictly increasing times from 0 to 86400 seconds in the audio file. The array replaces all marks. Use `[]` to clear them. For a clip at 1×, subtract the file trim from each mark. Add the clip start to get the result time. For example, a clip starts at 5 s with a 2 s trim. Its 2.75 s mark appears at 5.75 s. A trim hides marks outside the clip. The marks do not change playback.
+
 For effect names, defaults and limits, call `tracks.read` with `{"catalog":{"kind":"audio-effects"}}`. Set `roleProcessing` on `audio` or `audioProcessing` on a clip. Each chain accepts up to eight effects. Use `wet` from 0 to 1. Optional fields include `denoise` (boolean), `pitch` (semitones) and `bypassed` (boolean). A set operation replaces the chain. For one parameter, edit its path in the existing chain. The editor supplies processor IDs. To clear a chain, use `remove` without a value.
 
 ```json

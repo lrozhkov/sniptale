@@ -697,3 +697,55 @@ it('preserves manual points when the voice gain is zero and maps silent plateaus
   expect(generate).toThrow('no-voice-overlap');
   expect(doc.advancedContent.audio.music[0]?.gainPoints).toEqual([{ at: 0, gain: 0.6 }]);
 });
+
+it('discovers and edits ordered beat markers without rewriting gain or accepting duplicate times', () => {
+  const ui = createQuickEditAdvancedState().ui;
+  ui.mode = 'advanced';
+  ui.tracks.audio = true;
+  const doc: ReviewDocument = {
+    edits: [],
+    annotations: [],
+    canvasComments: [],
+    advancedContent: createQuickEditAdvancedContent(),
+  };
+  const clip = {
+    id: 'song',
+    assetId: 'music',
+    timelineStart: 0,
+    sourceOffset: 0,
+    duration: 6,
+    muted: false,
+    volume: 1,
+    fadeIn: 0,
+    fadeOut: 0,
+  };
+  doc.advancedContent.audio.music = [clip];
+  const id = 'audio/music/@song';
+  const update = (value: number[]) =>
+    planReviewBatch(
+      doc,
+      20,
+      [
+        {
+          type: 'object.edit',
+          action: 'update',
+          id,
+          changes: [{ action: 'set', path: ['beatMarkers'], value }],
+        },
+      ],
+      undefined,
+      ui
+    ).after;
+  expect(inspectReviewObjects(doc, id)).toMatchObject({
+    properties: expect.arrayContaining([
+      expect.objectContaining({ path: ['beatMarkers'], clock: 'asset', current: [] }),
+    ]),
+  });
+  const beatMarkers = [0, 0.5, 1.25];
+  doc.advancedContent = update(beatMarkers);
+  expect(doc.advancedContent.audio.music[0]?.beatMarkers).toEqual(beatMarkers);
+  expect(() => update([2, 2])).toThrow();
+  expect(() => update([-1])).toThrow();
+  expect(update([]).audio.music[0]?.beatMarkers).toEqual([]);
+  expect(doc.advancedContent.audio.music[0]?.beatMarkers).toEqual(beatMarkers);
+});

@@ -15,11 +15,14 @@ import {
 import { getClipGainRange } from '../../../../../features/video/project/timeline/basics';
 import type { VideoProjectClip } from '../../../../../features/video/project/types';
 import type { WorkspaceSidebarProps } from '../../contracts/props';
+import { BeatFields } from '../../../../../ui/audio/beat-fields';
+import { getMediaClipSourceTime } from '../../../../../features/video/project/timeline/rate';
 import { AudioGainFields } from '../../../../../ui/audio/take-fields';
 import { AudioEnvelopeFields, AudioVolumeField } from './audio-controls';
 
 function renderSharedAudioFields(params: {
   clip: VideoProjectClip;
+  currentTime: number | undefined;
   disabled: boolean;
   onUpdateClipAudioEnvelope: WorkspaceSidebarProps['onUpdateClipAudioEnvelope'];
   onUpdateClipVolume: WorkspaceSidebarProps['onUpdateClipVolume'];
@@ -38,6 +41,25 @@ function renderSharedAudioFields(params: {
         value={sharedVolumeValue}
         onChange={(value) => params.onUpdateClipVolume(params.clip.id, value)}
       />
+      {params.clip.type === 'AUDIO' && (
+        <BeatFields
+          key={params.clip.id + '-beats'}
+          markers={params.clip.beatMarkers}
+          start={params.clip.sourceStart}
+          end={params.clip.sourceStart + params.clip.sourceDuration}
+          position={
+            params.currentTime !== undefined &&
+            params.currentTime >= params.clip.startTime &&
+            params.currentTime < params.clip.startTime + params.clip.duration
+              ? getMediaClipSourceTime(params.clip, params.currentTime)
+              : undefined
+          }
+          disabled={params.disabled}
+          onChange={(beatMarkers) =>
+            params.onUpdateClipAudioEnvelope(params.clip.id, { beatMarkers })
+          }
+        />
+      )}
       <InspectorDetails
         preferenceId="audio-fields:videoEditor.sidebar.inspectorEnvelope"
         label={translate('videoEditor.sidebar.inspectorEnvelope')}
@@ -70,6 +92,7 @@ export function renderAudioFields(
     WorkspaceSidebarProps,
     | 'project'
     | 'selectedClip'
+    | 'currentTime'
     | 'onUpdateClipMuted'
     | 'onUpdateClipVolume'
     | 'onUpdateClipAudioEnvelope'
@@ -94,6 +117,7 @@ export function renderAudioFields(
     <>
       <ProjectAudioDurationModeField project={props.project} clip={clip} />
       {renderSharedAudioFields({
+        currentTime: props.currentTime,
         clip,
         disabled: !areProjectClipsEditable(props.project, [clip.id]),
         onUpdateClipAudioEnvelope: props.onUpdateClipAudioEnvelope,

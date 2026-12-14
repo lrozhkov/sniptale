@@ -542,6 +542,7 @@ it('draws a trimmed 2x clip gain curve at the audible file positions without fab
     sourceStart: 3,
     sourceDuration: 6,
     playbackRate: 2,
+    beatMarkers: [1, 6, 9],
     gainPoints: [
       { at: 3, gain: 1 },
       { at: 6, gain: 0.25 },
@@ -562,6 +563,9 @@ it('draws a trimmed 2x clip gain curve at the audible file positions without fab
         onBeginClipInteraction={vi.fn()}
       />
     )
+  );
+  expect(container!.querySelector('[data-ui="audio.beat-ticks"] path')?.getAttribute('d')).toBe(
+    'M50.0000 0V35'
   );
   const wave = container!.querySelector('[data-ui="video-editor.timeline.audio-waveform"]');
   expect(wave?.querySelector('path[fill="none"]')?.getAttribute('d')).toContain('L 50 78.5');

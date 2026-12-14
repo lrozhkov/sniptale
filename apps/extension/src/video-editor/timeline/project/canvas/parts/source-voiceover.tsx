@@ -1,3 +1,5 @@
+import { BeatTicks } from '../../../../../ui/audio/beat-fields';
+import { visibleBeats } from '../../../../../features/video/audio/rhythm';
 import { buildQuickEditClipEnvelope } from '../../../../../features/video/review/advanced/audio-plan';
 import { useLayoutEffect, useMemo, useRef } from 'react';
 import { Lock, Mic } from 'lucide-react';
@@ -169,6 +171,7 @@ function VoiceView(
         props.onSelect();
       }}
     >
+      <BeatTicks positions={visibleBeats(clip.beatMarkers, sourceStart, sourceDuration)} />
       <span
         className={`absolute ${gainContour ? 'inset-x-0' : 'inset-x-1'} bottom-1 top-5`}
         aria-hidden="true"

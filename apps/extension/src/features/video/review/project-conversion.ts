@@ -18,6 +18,7 @@ import {
   LIVE_REGION_PROJECT_VERSION,
   TRACK_MIX_PROJECT_VERSION,
   GAIN_POINTS_PROJECT_VERSION,
+  BEAT_MARKERS_PROJECT_VERSION,
   TRACK_PROCESSING_PROJECT_VERSION,
   SOURCE_VOICEOVER_CLOCK_PROJECT_VERSION,
 } from '../project/types/model';
@@ -597,23 +598,26 @@ export function planReviewProjectConversion(args: {
       ? 43
       : compositionVersionWithPlaybackClock;
   const requiredVersion =
-    externalAudio.clips.some((c) => c.gainPoints !== undefined) ||
-    externalAudio.sourceVoiceoverDocuments.some((d) => d.take.gainPoints !== undefined)
-      ? GAIN_POINTS_PROJECT_VERSION
-      : externalAudio.tracks.some((track) => track.audioProcessing !== undefined)
-        ? TRACK_PROCESSING_PROJECT_VERSION
-        : externalAudio.tracks.some((track) => track.audioMode !== undefined)
-          ? TRACK_MIX_PROJECT_VERSION
-          : annotations.clips.some((c) => c.type === 'SHAPE' && c.rectangle?.live)
-            ? LIVE_REGION_PROJECT_VERSION
-            : annotations.clips.some((clip) => clip.type === 'SHAPE')
-              ? RECTANGLE_PROJECT_VERSION
-              : annotations.clips.some((clip) => clip.type === 'TEXT' || clip.animationClock) ||
-                  sourceInteractionDocuments.some(usesExtendedCursor) ||
-                  compositionJoins.some((join) => join.disabled || join.scope || join.point) ||
-                  timeline.videoClips.some((clip) => clip.disabledFreezes || clip.sourceStyles)
-                ? DISABLED_TIMELINE_EDITS_PROJECT_VERSION
-                : minimumVersion;
+    externalAudio.clips.some((c) => c.beatMarkers !== undefined) ||
+    externalAudio.sourceVoiceoverDocuments.some((d) => d.take.beatMarkers !== undefined)
+      ? BEAT_MARKERS_PROJECT_VERSION
+      : externalAudio.clips.some((c) => c.gainPoints !== undefined) ||
+          externalAudio.sourceVoiceoverDocuments.some((d) => d.take.gainPoints !== undefined)
+        ? GAIN_POINTS_PROJECT_VERSION
+        : externalAudio.tracks.some((track) => track.audioProcessing !== undefined)
+          ? TRACK_PROCESSING_PROJECT_VERSION
+          : externalAudio.tracks.some((track) => track.audioMode !== undefined)
+            ? TRACK_MIX_PROJECT_VERSION
+            : annotations.clips.some((c) => c.type === 'SHAPE' && c.rectangle?.live)
+              ? LIVE_REGION_PROJECT_VERSION
+              : annotations.clips.some((clip) => clip.type === 'SHAPE')
+                ? RECTANGLE_PROJECT_VERSION
+                : annotations.clips.some((clip) => clip.type === 'TEXT' || clip.animationClock) ||
+                    sourceInteractionDocuments.some(usesExtendedCursor) ||
+                    compositionJoins.some((join) => join.disabled || join.scope || join.point) ||
+                    timeline.videoClips.some((clip) => clip.disabledFreezes || clip.sourceStyles)
+                  ? DISABLED_TIMELINE_EDITS_PROJECT_VERSION
+                  : minimumVersion;
   let project: VideoProject = {
     ...structuredClone(args.seed),
     version: args.seed.version > requiredVersion ? args.seed.version : requiredVersion,
