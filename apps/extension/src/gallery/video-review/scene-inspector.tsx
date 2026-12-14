@@ -1,3 +1,6 @@
+import { useAudioPresets } from '../../composition/audio-preset-resources/use-audio-presets';
+import { ReviewAudioPresetControls } from './audio-preset-drawer';
+import { AudioProcessingFields } from '../../ui/audio/processing-fields';
 import { type ReviewOriginal } from '../../workflows/video-review/original-source';
 import { WindowHeaderSettings } from '../../workflows/browser-frame/settings';
 import { AudioMixModeRow } from '../../ui/audio/take-fields';
@@ -195,14 +198,7 @@ export function ReviewSceneAudio(props: {
       })
       .map((role) => ({
         key: role,
-        label: (
-          {
-            voiceover: 'gallery.videoReview.audioVoiceover',
-            music: 'gallery.videoReview.audioMusic',
-            sfx: 'gallery.videoReview.audioSfx',
-            ambience: 'gallery.videoReview.audioAmbience',
-          } as const
-        )[role],
+        label: roleLabels[role],
         volume: props.audio.laneVolumes?.[role] ?? 1,
       })),
   ];
@@ -260,5 +256,60 @@ export function ReviewWindowHeaderSettings(props: {
         onChange={(header) => props.onChange?.(header)}
       />
     </section>
+  );
+}
+
+const roleLabels = {
+  voiceover: 'gallery.videoReview.audioVoiceover',
+  music: 'gallery.videoReview.audioMusic',
+  sfx: 'gallery.videoReview.audioSfx',
+  ambience: 'gallery.videoReview.audioAmbience',
+} as const;
+
+export function ReviewRoleProcessing(props: {
+  lane: 'voiceover' | 'music';
+  audio: QuickEditAudioState;
+  disabled: boolean;
+  onChange(
+    role: ReviewAudioRole,
+    value: import('@sniptale/runtime-contracts/audio-effects').AudioProcessing | undefined
+  ): void;
+}) {
+  const [role, setRole] = useState<ReviewAudioRole>(() =>
+    props.lane === 'music' ? (props.audio.music[0]?.role ?? 'music') : 'voiceover'
+  );
+  const chain = props.audio.roleProcessing?.[role];
+  const ownerKey = 'review-role-' + role;
+  const presets = useAudioPresets(ownerKey, chain);
+  return (
+    <div className="sniptale-parameter-stack" data-ui="gallery.videoReview.role-processing">
+      {props.lane === 'music' && (
+        <SelectField
+          className={reviewSelectFieldClassName}
+          label={translate('gallery.videoReview.audioRole')}
+          value={role}
+          disabled={props.disabled}
+          options={(['music', 'sfx', 'ambience'] as const).map((value) => ({
+            value,
+            label: translate(roleLabels[value]),
+          }))}
+          onChange={setRole}
+        />
+      )}
+      <ReviewAudioPresetControls
+        key={ownerKey}
+        {...presets}
+        disabled={props.disabled}
+        hasValue={!!chain}
+        onApply={(value) => props.onChange(role, value)}
+      />
+      <AudioProcessingFields
+        key={ownerKey + '-fields'}
+        value={chain}
+        disabled={props.disabled}
+        createDefaultProcessing={presets.createDefaultProcessing}
+        onChange={(value) => props.onChange(role, value)}
+      />
+    </div>
   );
 }

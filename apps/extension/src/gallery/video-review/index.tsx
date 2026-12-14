@@ -1327,6 +1327,7 @@ function ReviewEditor({
       setOriginal: audio.setOriginal,
       setLaneVolume: audio.setLaneVolume,
       setRoleMode: audio.setRoleMode,
+      setRoleProcessing: audio.setRoleProcessing,
     },
     onBack,
     onClose,

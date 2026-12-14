@@ -462,7 +462,7 @@ async function prepareReviewResources(
     images,
     bookends,
     ...(camera ? { camera } : {}),
-    ...(audioIds.size || audio.laneVolumes !== undefined
+    ...(audioIds.size || audio.laneVolumes !== undefined || audio.roleProcessing !== undefined
       ? {
           audio: {
             assets: audioAssets,
@@ -485,7 +485,7 @@ async function prepareReviewResources(
                 project.tracks.length + 2,
                 'AUDIO'
               ),
-              ...(audio.music.some((clip) => clip.role === 'sfx')
+              ...(audio.roleProcessing?.sfx || audio.music.some((clip) => clip.role === 'sfx')
                 ? {
                     sfx: createVideoProjectTrack(
                       translate('gallery.videoReview.audioSfx'),
@@ -494,7 +494,8 @@ async function prepareReviewResources(
                     ),
                   }
                 : {}),
-              ...(audio.music.some((clip) => clip.role === 'ambience')
+              ...(audio.roleProcessing?.ambience ||
+              audio.music.some((clip) => clip.role === 'ambience')
                 ? {
                     ambience: createVideoProjectTrack(
                       translate('gallery.videoReview.audioAmbience'),

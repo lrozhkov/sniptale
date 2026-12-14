@@ -485,3 +485,64 @@ it('describes implicit music and independent default role gains before the first
   ]);
   expect(after.audio.music[0]).toMatchObject({ role: 'ambience', volume: 0.6, id: 'bed' });
 });
+
+it('allows catalog assignment but rejects forged identities in the same object edit', () => {
+  const doc: ReviewDocument = {
+    annotations: [],
+    canvasComments: [],
+    edits: [],
+    advancedContent: createQuickEditAdvancedContent(),
+  };
+  doc.advancedContent.audio.music = [
+    {
+      id: 'm',
+      assetId: 'asset',
+      timelineStart: 0,
+      volume: 1,
+      muted: false,
+      fadeIn: 0,
+      fadeOut: 0,
+      duration: 1,
+      sourceOffset: 0,
+    },
+  ];
+  const assign = {
+    action: 'set' as const,
+    path: ['roleProcessing', 'music'],
+    value: { effects: [{ kind: 'eq' }] },
+  };
+  const role = {
+    type: 'object.edit' as const,
+    id: 'audio',
+    action: 'update' as const,
+    changes: [assign],
+  };
+  const clip = {
+    ...role,
+    id: 'audio/music/@m',
+    changes: [{ ...assign, path: ['audioProcessing'] }],
+  };
+  const { after } = planReviewBatch(doc, 2, [role, clip]);
+  expect(after.audio.music[0]?.audioProcessing?.effects[0]?.kind).toBe('eq');
+  expect(after.audio.roleProcessing?.music?.effects[0]?.kind).toBe('eq');
+  expect(() =>
+    planReviewBatch(doc, 2, [
+      { ...clip, changes: [...clip.changes, { action: 'set', path: ['id'], value: 'changed' }] },
+    ])
+  ).toThrow('protected-field');
+  expect(() =>
+    planReviewBatch(doc, 2, [
+      {
+        ...role,
+        changes: [
+          assign,
+          { action: 'set', path: [...assign.path, 'effects', 0, 'id'], value: crypto.randomUUID() },
+        ],
+      },
+    ])
+  ).toThrow('protected-field');
+  const clear = planReviewBatch({ ...doc, advancedContent: after }, 2, [
+    { ...role, changes: [{ action: 'remove', path: assign.path }] },
+  ]);
+  expect(clear.after.audio.roleProcessing?.music).toBeUndefined();
+});

@@ -1,12 +1,17 @@
 import { audioRuntimeAssetUrl, readAudioRuntimeAsset } from './browser-assets';
 import {
   AUDIO_WORKLET_SAMPLE_RATE,
-  parseAudioProcessing,
+  parseAudioPlacementProcessing,
   parseAudioWorkletProcessorMessage,
   type AudioProcessing,
   type AudioWorkletHostMessage,
 } from '@sniptale/runtime-contracts/audio-effects';
-import { AUDIO_DSP_ASSETS, getFaustModule, unavailableAudioProcessor } from './catalog';
+import {
+  activeProcessingChains,
+  AUDIO_DSP_ASSETS,
+  getFaustModule,
+  unavailableAudioProcessor,
+} from './catalog';
 import type { CanonicalAudioSource } from './source';
 
 export interface AudioProcessingWorklet {
@@ -68,10 +73,10 @@ export async function createAudioProcessingWorklet(
   signal.throwIfAborted();
   if (context.sampleRate !== AUDIO_WORKLET_SAMPLE_RATE || context.state !== 'running')
     throw new Error('Audio processing requires a running 48 kHz context.');
-  const processing = parseAudioProcessing(options.processing);
+  const processing = parseAudioPlacementProcessing(options.processing);
   if (
     !processing ||
-    unavailableAudioProcessor(processing) ||
+    activeProcessingChains(processing).some((chain) => unavailableAudioProcessor(chain)) ||
     !Number.isSafeInteger(options.generation) ||
     options.generation <= 0 ||
     !Number.isSafeInteger(options.durationFrames) ||
@@ -159,9 +164,9 @@ export async function createAudioProcessingWorklet(
   try {
     check();
     const paths = new Set<string>();
-    if (!processing.bypassed) {
-      if (processing.denoise?.enabled) paths.add('audio-effects/rnnoise.wasm');
-      for (const effect of processing.effects)
+    for (const chain of activeProcessingChains(processing)) {
+      if (chain.denoise?.enabled) paths.add('audio-effects/rnnoise.wasm');
+      for (const effect of chain.effects)
         if (effect.enabled && effect.wet > 0) paths.add(getFaustModule(effect.kind).path);
     }
     const assets: Record<string, Uint8Array<ArrayBuffer>> = {};

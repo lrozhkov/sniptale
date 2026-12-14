@@ -1,3 +1,8 @@
+import {
+  parseAudioProcessing,
+  type AudioProcessing,
+} from '@sniptale/runtime-contracts/audio-effects';
+import { hasAudioProcessing, placementProcessing } from '../../audio/effects/catalog';
 import { applyVideoProjectMutationPatch } from '../mutation';
 import type { VideoProject } from '../types';
 import { projectSourceVoiceoverViews } from '../source-voiceover-views';
@@ -73,6 +78,57 @@ export function updateProjectTrackAudioVolume(
   return applyVideoProjectMutationPatch(project, {
     tracks: project.tracks.map((item) =>
       item === track ? { ...track, audioVolume: volume } : item
+    ),
+  });
+}
+
+const processingByTracks = new WeakMap<VideoProject['tracks'], Map<string, AudioProcessing>>();
+function trackChain(project: VideoProject, trackId: string) {
+  let index = processingByTracks.get(project.tracks);
+  if (!index) {
+    index = new Map();
+    for (const track of project.tracks)
+      if (
+        track.kind === 'AUDIO' &&
+        track.audioProcessing &&
+        hasAudioProcessing(track.audioProcessing)
+      )
+        index.set(track.id, track.audioProcessing);
+    processingByTracks.set(project.tracks, index);
+  }
+  return index.get(trackId);
+}
+
+type Placement = { trackId: string; audioProcessing?: AudioProcessing };
+export function projectClipIsProcessed(project: VideoProject, clip: Placement) {
+  return (
+    hasAudioProcessing(clip.audioProcessing) || trackChain(project, clip.trackId) !== undefined
+  );
+}
+
+export function withTrackProcessing<T extends Placement>(project: VideoProject, clip: T): T {
+  const chain = trackChain(project, clip.trackId);
+  if (!chain) return clip;
+  return { ...clip, audioProcessing: placementProcessing(clip.audioProcessing, chain) };
+}
+
+export function updateProjectTrackProcessing(
+  project: VideoProject,
+  id: string,
+  value: AudioProcessing | undefined
+) {
+  const track = project.tracks.find((item) => item.id === id);
+  if (track?.kind !== 'AUDIO' || track.locked) return project;
+  const audioProcessing = value === undefined ? undefined : parseAudioProcessing(value);
+  if (
+    audioProcessing === null ||
+    JSON.stringify(audioProcessing) === JSON.stringify(track.audioProcessing)
+  )
+    return project;
+  const { audioProcessing: _prior, ...fields } = track;
+  return applyVideoProjectMutationPatch(project, {
+    tracks: project.tracks.map((item) =>
+      item === track ? (audioProcessing ? { ...fields, audioProcessing } : fields) : item
     ),
   });
 }

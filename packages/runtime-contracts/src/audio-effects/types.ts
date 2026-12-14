@@ -49,6 +49,11 @@ export interface AudioProcessing extends AudioProcessingBase {
   effects: AudioEffectInstance[];
 }
 
+/** Runtime only. A placement may have one additional independently owned track chain. */
+export interface AudioPlacementProcessing extends AudioProcessing {
+  afterClip?: AudioProcessing;
+}
+
 /** A portable preset omits all instance identities and source bindings. */
 export interface AudioProcessingPreset {
   format: 'sniptale-audio-preset';

@@ -156,6 +156,7 @@ export interface VideoProjectTrack {
   /** Independent AUDIO track master; omission means unity. */
   audioVolume?: number;
   audioMode?: AudioMixMode;
+  audioProcessing?: import('@sniptale/runtime-contracts/audio-effects').AudioProcessing;
   effectsBypassed?: boolean;
   id: string;
   name: string;

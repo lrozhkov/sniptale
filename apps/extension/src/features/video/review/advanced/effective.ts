@@ -1,3 +1,4 @@
+import { placementProcessing } from '../../audio/effects/catalog';
 import { hasReviewWebcamAnchors } from '../webcam-anchors';
 import {
   projectReviewAnnotationEffect,
@@ -227,11 +228,21 @@ export function resolveQuickEditEffectiveState(
   const segments = state.audio.voiceoverSegments;
   const focusTimeline = state.focusTimeline ?? segments;
   const audioTimeline = state.audioTimeline ?? segments;
-  const master = (role: ReviewAudioRole) => {
+  const applyMix = (clip: QuickEditAudioClip, role: ReviewAudioRole) => {
     const mode = state.audio.roleModes?.[role];
-    return mode === 'mute' || (features.hasAudioSolo && mode !== 'solo')
-      ? 0
-      : (state.audio.laneVolumes?.[role] ?? 1);
+    const master =
+      mode === 'mute' || (features.hasAudioSolo && mode !== 'solo')
+        ? 0
+        : (state.audio.laneVolumes?.[role] ?? 1);
+    const audioProcessing = placementProcessing(
+      clip.audioProcessing,
+      state.audio.roleProcessing?.[role]
+    );
+    return {
+      ...clip,
+      volume: clip.volume * master,
+      ...(audioProcessing ? { audioProcessing } : {}),
+    };
   };
   const webcam = state.webcam;
   const anchoredCamera = webcam && hasReviewWebcamAnchors(webcam);
@@ -305,14 +316,8 @@ export function resolveQuickEditEffectiveState(
       ...resolveOriginalSourceAudio(state.audio, features.voiceoverApplied, audioTimeline),
       ...(!features.originalAudioApplied || features.hasAudioSolo ? { muted: true } : {}),
     },
-    voiceover: mix.voiceover.map((clip) => ({
-      ...clip,
-      volume: clip.volume * master('voiceover'),
-    })),
-    music: mix.music.map((clip) => ({
-      ...clip,
-      volume: clip.volume * master(clip.role ?? 'music'),
-    })),
+    voiceover: mix.voiceover.map((clip) => applyMix(clip, 'voiceover')),
+    music: mix.music.map((clip) => applyMix(clip, clip.role ?? 'music')),
   };
 }
 

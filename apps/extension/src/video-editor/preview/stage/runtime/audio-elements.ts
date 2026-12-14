@@ -1,4 +1,4 @@
-import { hasReviewAudioProcessing } from '../../../../workflows/video-review/audio-clip-processing';
+import { projectClipIsProcessed } from '../../../../features/video/project/timeline/track-audio';
 import { hasCameraMediaAt } from '../../../../features/video/project/camera/animation';
 import { getVideoProjectSceneEdgeAudioGain } from '../../../../features/video/project/scene/edge-fades';
 import { createLogger } from '@sniptale/platform/observability/logger';
@@ -82,7 +82,7 @@ function syncPreviewAudioClip(params: PreviewStageAudioClipSyncParams): void {
     return;
   }
 
-  const processed = hasReviewAudioProcessing(clip.audioProcessing);
+  const processed = projectClipIsProcessed(project, clip);
   setPreviewAudioNodeProcessing(node, processed);
   const gain =
     !params.mutePreviewAudio && isClipActive

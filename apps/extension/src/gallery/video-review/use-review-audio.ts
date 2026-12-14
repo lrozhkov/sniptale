@@ -265,6 +265,18 @@ function createReviewAudioClipActions(
         const muted = !clips.every((clip) => clip.muted);
         return clips.map((clip) => ({ ...clip, muted }));
       }),
+    setRoleProcessing: (
+      role: ReviewAudioRole,
+      value: import('@sniptale/runtime-contracts/audio-effects').AudioProcessing | undefined
+    ) => {
+      args.setAudio((audio) => {
+        const { roleProcessing: prior, ...rest } = audio;
+        const roleProcessing = { ...prior };
+        if (value) roleProcessing[role] = value;
+        else delete roleProcessing[role];
+        return Object.keys(roleProcessing).length ? { ...rest, roleProcessing } : rest;
+      }, true);
+    },
     setRoleMode: (
       role: ReviewAudioRole,
       mode: import('../../features/video/project/types/layout').AudioMixMode

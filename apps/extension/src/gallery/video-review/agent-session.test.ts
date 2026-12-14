@@ -1082,3 +1082,41 @@ it('accepts a direct edit from the attached idle thread and refuses a retired ow
     agent.close();
   }
 });
+
+it('accepts a catalog effect on an empty role and undoes the assignment', async () => {
+  const agent = open();
+  try {
+    const { version } = await agent.inspect();
+    const path = ['audio', 'roleProcessing', 'sfx'];
+    const read = () => agent.execute({ type: 'tracks.read', path: ['audio'] });
+    await expect(
+      agent.execute({ type: 'tracks.read', catalog: { kind: 'audio-effects' } })
+    ).resolves.toMatchObject({
+      value: {
+        roles: expect.arrayContaining(['sfx']),
+        effects: expect.arrayContaining([expect.objectContaining({ kind: 'eq' })]),
+      },
+    });
+    const effect = { kind: 'eq', parameters: { gain: -6 } };
+    await agent.execute({
+      type: 'edit.batch',
+      requestId: crypto.randomUUID(),
+      version,
+      operations: [
+        { type: 'track.patch', changes: [{ action: 'set', path, value: { effects: [effect] } }] },
+      ],
+    });
+    await expect(read()).resolves.toMatchObject({
+      value: { roleProcessing: { sfx: { effects: [effect] } } },
+    });
+    await agent.execute({
+      type: 'history.undo',
+      requestId: crypto.randomUUID(),
+      version: (await agent.inspect()).version,
+    });
+    await expect(read()).resolves.not.toHaveProperty('value.roleProcessing.sfx');
+  } finally {
+    agent.close();
+    await agent.session.dispose();
+  }
+});

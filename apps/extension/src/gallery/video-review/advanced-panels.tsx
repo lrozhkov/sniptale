@@ -8,7 +8,16 @@ import { ReviewButton, ReviewDetails } from './controls';
 import { ReviewPresentationBinding } from './presentation-binding';
 import { WatermarkInspector } from '../../ui/watermark/inspector';
 import type { ComponentProps } from 'react';
-import { Crop, Palette, Stamp, AudioLines, Clapperboard, Captions, Navigation } from 'lucide-react';
+import {
+  SlidersHorizontal,
+  Crop,
+  Palette,
+  Stamp,
+  AudioLines,
+  Clapperboard,
+  Captions,
+  Navigation,
+} from 'lucide-react';
 import { ReviewCaptionSceneControls } from './caption-controls';
 import { ReviewInspectorSections, type ReviewInspectorSection } from './inspector-sections';
 import type { ReactNode } from 'react';
@@ -22,7 +31,7 @@ import type { QuickEditZoomRegionPatch } from '../../features/video/review/advan
 import { updateQuickEditBackground } from '../../features/video/review/advanced/background';
 import { resolveQuickEditZoomLink } from '../../features/video/review/advanced/zoom';
 import { useReviewZoomPreview, type useReviewZoomEditor } from './zoom-editor';
-import { ReviewCanvasSettings, ReviewSceneAudio } from './scene-inspector';
+import { ReviewRoleProcessing, ReviewCanvasSettings, ReviewSceneAudio } from './scene-inspector';
 import { ReviewSourceStyleInspector } from './source-style-inspector';
 import { ReviewZoomInspector, ReviewZoomLinkInspector } from './zoom-inspector';
 
@@ -165,6 +174,7 @@ export function ReviewSceneProperties(props: {
   hasOriginalAudio: boolean;
   onCanvas(canvas: QuickEditAdvancedState['canvas']): void;
   onOriginalVolume(volume: number): void;
+  onRoleProcessing?: ComponentProps<typeof ReviewRoleProcessing>['onChange'];
   onRoleMode?:
     | ((
         role: ReviewAudioRole,
@@ -313,6 +323,24 @@ export function ReviewSceneProperties(props: {
                   },
                 ]
               : []),
+            ...(props.onRoleProcessing && (props.track === 'music' || props.track === 'voiceover')
+              ? [
+                  {
+                    id: 'role-processing',
+                    label: translate('audioProcessing.title'),
+                    icon: SlidersHorizontal,
+                    content: (
+                      <ReviewRoleProcessing
+                        key={props.track}
+                        lane={props.track}
+                        audio={props.audio}
+                        disabled={props.busy}
+                        onChange={props.onRoleProcessing}
+                      />
+                    ),
+                  },
+                ]
+              : []),
             ...(props.cursorAppearance
               ? [
                   {
@@ -345,7 +373,7 @@ export function ReviewSceneProperties(props: {
                     : props.track === 'voiceover' ||
                         props.track === 'music' ||
                         props.track === 'originalAudio'
-                      ? ['audio']
+                      ? ['audio', 'role-processing']
                       : []
               ).includes(section.id)
           )

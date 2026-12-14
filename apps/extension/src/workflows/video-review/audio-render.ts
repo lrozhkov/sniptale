@@ -1,5 +1,5 @@
 import type { AudioProcessing } from '@sniptale/runtime-contracts/audio-effects';
-import { createReviewProcessedClip } from './audio-clip-processing';
+import { createReviewProcessedClip, hasReviewAudioProcessing } from './audio-clip-processing';
 import type { AudioProcessingRenderer } from '../../features/video/audio/effects/prepare';
 import { CANONICAL_AUDIO_RATE } from '../../features/video/audio/effects/source';
 import type { RecordingProjectActionAudioSource } from './recording-action-audio';
@@ -389,12 +389,13 @@ async function scheduleClipWindows(
     if (!buffer) {
       continue;
     }
-    const rate = entry.playbackRate ?? 1;
+    const direct =
+      (entry.playbackRate ?? 1) === 1 && !hasReviewAudioProcessing(entry.audioProcessing);
     const localFrom = Math.max(0, audibleFrom - entry.timelineStart);
     const localTo = Math.max(0, audibleTo - entry.timelineStart);
     let offset = entry.sourceOffset + localFrom;
     let prepared: AudioBuffer;
-    if (rate === 1 && 'read' in buffer) {
+    if (direct && 'read' in buffer) {
       const first = Math.floor((offset - leadSeconds) * buffer.sampleRate);
       const last = Math.ceil((entry.sourceOffset + localTo + leadSeconds) * buffer.sampleRate);
       const window = await buffer.read(first, last, args.signal);
@@ -405,7 +406,7 @@ async function scheduleClipWindows(
       });
       window.planes.forEach((plane, channel) => prepared.getChannelData(channel).set(plane));
       offset -= first / buffer.sampleRate;
-    } else if (rate === 1 && !('read' in buffer)) prepared = buffer;
+    } else if (direct && !('read' in buffer)) prepared = buffer;
     else prepared = await args.clipRenderer.render(entry, buffer, localFrom, localTo, args.signal);
     args.signal.throwIfAborted();
     const source = offline.createBufferSource();
@@ -418,7 +419,7 @@ async function scheduleClipWindows(
     // Envelope automation is clip-local; points beyond the audible window are
     // skipped so gain events stay chronological for the offline context.
     const windowEndAt = leadSeconds + (audibleTo - outStart);
-    if (rate !== 1) {
+    if (!direct) {
       const precedingGain = buildQuickEditClipEnvelope({
         entry,
         duration: entry.duration,
@@ -450,9 +451,9 @@ async function scheduleClipWindows(
     if (first) gain.gain.setValueAtTime(tailGain, windowEndAt);
     else gain.gain.linearRampToValueAtTime(tailGain, windowEndAt);
     source.start(
-      (rate === 1 ? leadSeconds : 0) + (audibleFrom - outStart),
-      rate === 1 ? offset : 0,
-      audibleTo - audibleFrom + (rate === 1 ? 0 : 2 * leadSeconds)
+      (direct ? leadSeconds : 0) + (audibleFrom - outStart),
+      direct ? offset : 0,
+      audibleTo - audibleFrom + (direct ? 0 : 2 * leadSeconds)
     );
   }
 }

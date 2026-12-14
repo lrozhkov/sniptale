@@ -1,3 +1,5 @@
+import { expandAudioProcessing } from '../../audio/effects/catalog';
+import { updateProjectTrackProcessing, withTrackProcessing } from './track-audio';
 import { expect, it } from 'vitest';
 import {
   createEmptyVideoProject,
@@ -146,4 +148,25 @@ it('isolates visible occupied tracks and restores gain without rewriting clips',
   const restored = updateProjectTrackAudioMode(muted, track.id, 'mix');
   expect(getProjectTrackAudioVolume(restored, track.id)).toBe(0.65);
   expect(restored.clips).toBe(project.clips);
+});
+
+it('retains the independent role processor and refuses invalid or stale input', () => {
+  const { project, clip, track, neighbor } = fixture();
+  const processing = expandAudioProcessing({ effects: [{ kind: 'compressor' }] });
+  const active = updateProjectTrackProcessing(project, track.id, processing);
+  expect(active.version).toBe(65);
+  expect(parseHydratableVideoProject(active)).toBeTruthy();
+  expect(parseHydratableVideoProject({ ...active, version: 64 })).toBeNull();
+  expect(withTrackProcessing(active, clip).audioProcessing).toEqual(processing);
+  expect(withTrackProcessing(active, neighbor)).toBe(neighbor);
+  expect(
+    updateProjectTrackProcessing(active, track.id, { ...processing, version: 7 as never })
+  ).toBe(active);
+  expect(updateProjectTrackProcessing(active, 'missing', undefined)).toBe(active);
+  const locked = { ...active, tracks: active.tracks.map((t) => ({ ...t, locked: true })) };
+  expect(updateProjectTrackProcessing(locked, track.id, undefined)).toBe(locked);
+  expect(withTrackProcessing(updateProjectTrackProcessing(active, track.id, undefined), clip)).toBe(
+    clip
+  );
+  expect(project.clips).toBe(active.clips);
 });

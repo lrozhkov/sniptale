@@ -1,5 +1,14 @@
 export const EDITOR_OWNER_MAPPINGS = [
   {
+    owner: 'gallery-agent-tracks',
+    productionFile: 'apps/extension/src/gallery/video-review/agent-tracks.ts',
+    reason: 'Agent sessions read effect catalogs and validate selections before insertion.',
+    testFiles: [
+      'apps/extension/src/gallery/video-review/agent-session.test.ts',
+      'apps/extension/src/gallery/video-review/agent-tracks.test.ts',
+    ],
+  },
+  {
     owner: 'gallery-project-events',
     productionFile: 'apps/extension/src/gallery/video-review/project-events.ts',
     reason: 'Session tests replay history and verify notification and cursor changes.',

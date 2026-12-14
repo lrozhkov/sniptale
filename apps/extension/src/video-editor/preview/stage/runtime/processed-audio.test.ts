@@ -360,3 +360,23 @@ it('does not prepare an upcoming placement outside the selected playback range',
     f.cleanup();
   }
 });
+
+it('processes a track-only placement and releases it on master bypass', async () => {
+  const f = fixture();
+  try {
+    const track = f.project.tracks.find((item) => item.id === f.clip.trackId)!;
+    track.audioProcessing = f.clip.audioProcessing!;
+    delete f.clip.audioProcessing;
+    await f.runtime.prepare(f.input, f.request);
+    expect(f.handles[0]?.options.processing).toEqual(track.audioProcessing);
+    f.sync();
+    expect(f.element.play).not.toHaveBeenCalled();
+    f.project.tracks = f.project.tracks.map((t) =>
+      t === track ? { ...t, audioProcessing: { ...track.audioProcessing!, bypassed: true } } : t
+    );
+    f.sync();
+    expect(f.handles[0]?.value.dispose).toHaveBeenCalledTimes(1);
+  } finally {
+    f.cleanup();
+  }
+});

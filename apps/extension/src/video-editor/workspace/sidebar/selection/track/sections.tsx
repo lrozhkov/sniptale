@@ -1,5 +1,9 @@
+import { useAudioPresets } from '../../../../../composition/audio-preset-resources/use-audio-presets';
+import { AudioPresetControls } from '../../../../../ui/audio/preset-controls';
+import { AudioProcessingFields } from '../../../../../ui/audio/processing-fields';
 import { AudioMixModeRow } from '../../../../../ui/audio/take-fields';
 import {
+  updateProjectTrackProcessing,
   updateProjectTrackAudioMode,
   updateProjectTrackAudioVolume,
 } from '../../../../../features/video/project/timeline/track-audio';
@@ -190,6 +194,40 @@ export function TrackAudioFields(props: {
               : current
           )
         }
+      />
+    </div>
+  );
+}
+
+export function TrackProcessingFields({
+  project,
+  selectedTrack,
+}: {
+  project: VideoProject;
+  selectedTrack: VideoProject['tracks'][number];
+}) {
+  const updateProject = useVideoEditorTimelineEditingPort((port) => port.updateProject);
+  const ownerKey = JSON.stringify([project.id, selectedTrack.id]);
+  const presets = useAudioPresets(ownerKey, selectedTrack.audioProcessing);
+  const apply = (value: typeof selectedTrack.audioProcessing) =>
+    updateProject((current) =>
+      current === project ? updateProjectTrackProcessing(current, selectedTrack.id, value) : current
+    );
+  return (
+    <div className="sniptale-parameter-stack">
+      <AudioPresetControls
+        key={ownerKey}
+        {...presets}
+        disabled={selectedTrack.locked}
+        hasValue={!!selectedTrack.audioProcessing}
+        onApply={apply}
+      />
+      <AudioProcessingFields
+        key={ownerKey + '-fields'}
+        value={selectedTrack.audioProcessing}
+        disabled={selectedTrack.locked}
+        createDefaultProcessing={presets.createDefaultProcessing}
+        onChange={apply}
       />
     </div>
   );

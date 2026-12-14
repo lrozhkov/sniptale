@@ -6,6 +6,7 @@ import type { WorkspaceSidebarSelectionPanelProps } from '../../contracts/select
 import { SelectionEmptyState } from './helpers';
 import { PANEL_SECTION_CLASS_NAME } from '../shared/panel';
 import {
+  TrackProcessingFields,
   TrackAudioFields,
   TrackGeneralFields,
   TrackLayoutFields,
@@ -61,6 +62,15 @@ function TrackInspectorContent(
             label: translate('videoEditor.sidebar.inspectorGroupAudio'),
             content: (
               <TrackAudioFields project={props.project} selectedTrack={props.selectedTrack} />
+            ),
+          },
+          {
+            id: 'audio-effects',
+            semantic: 'effects',
+            visible: props.selectedTrack.kind === 'AUDIO',
+            label: translate('audioProcessing.title'),
+            content: (
+              <TrackProcessingFields project={props.project} selectedTrack={props.selectedTrack} />
             ),
           },
           {

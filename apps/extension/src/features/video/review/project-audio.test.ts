@@ -1,3 +1,4 @@
+import { expandAudioProcessing } from '../audio/effects/catalog';
 import { reviewSpeechTextSignature } from './speech-transcript';
 import { parseVideoProjectSourceVoiceoverDocuments } from '../project/source-voiceover';
 import { buildReviewAudioTimeMap, buildReviewTimeMap } from './timeline';
@@ -1128,6 +1129,7 @@ it('routes mixed roles to editable Native masters without changing IDs, fades or
     { ...take, id: 'song' },
     { ...take, id: 'room', role: 'ambience' },
   ];
+  input.audio.roleProcessing = { sfx: expandAudioProcessing({ effects: [{ kind: 'limiter' }] }) };
   input.audio.roleModes = { voiceover: 'mute', sfx: 'solo' };
   input.audio.laneVolumes = { music: 0.4, voiceover: 1.8, sfx: 0.65, ambience: 0.2 };
   expect(planReviewProjectAudio(input)).toMatchObject({
@@ -1141,6 +1143,8 @@ it('routes mixed roles to editable Native masters without changing IDs, fades or
   const result = planReviewProjectAudio(input);
   if (result.status !== 'prepared') throw Error(JSON.stringify(result.issues));
   expect(result.assets).toHaveLength(1);
+  expect(result.tracks[2]?.audioProcessing).toEqual(input.audio.roleProcessing.sfx);
+  expect(result.tracks[2]?.audioProcessing).not.toBe(input.audio.roleProcessing.sfx);
   expect(result.tracks.map((track) => track.audioMode)).toEqual([
     'mute',
     undefined,

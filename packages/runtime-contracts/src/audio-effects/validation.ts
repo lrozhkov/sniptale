@@ -3,6 +3,7 @@ import {
   AUDIO_PRESET_MAX_BYTES,
   AUDIO_PROCESSING_MAX_EFFECTS,
   type AudioProcessing,
+  type AudioPlacementProcessing,
   type AudioProcessingPreset,
 } from './types.js';
 
@@ -105,6 +106,14 @@ const processing = {
 const project = z
   .strictObject({ ...processing, effects: z.array(instances).max(AUDIO_PROCESSING_MAX_EFFECTS) })
   .refine((value) => new Set(value.effects.map((item) => item.id)).size === value.effects.length);
+const placement = project.safeExtend({ afterClip: project.optional() });
+export function parseAudioPlacementProcessing(value: unknown): AudioPlacementProcessing | null {
+  const result = placement.safeParse(value);
+  if (!result.success) return null;
+  const { afterClip, ...clip } = result.data;
+  return afterClip ? { ...clip, afterClip } : clip;
+}
+
 const preset = z.strictObject({
   format: z.literal('sniptale-audio-preset'),
   version: z.literal(1),

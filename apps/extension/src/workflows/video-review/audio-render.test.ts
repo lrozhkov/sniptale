@@ -1027,3 +1027,61 @@ it('reads independent original PCM at the fragment offset and emits silence for 
     fixture.cleanup();
   }
 });
+
+it.each([true, false])(
+  'routes processed 1x audio through the padded renderer (streamed=%s)',
+  async (streamed) => {
+    const fixture = await audioFixture();
+    const { expandAudioProcessing } = await import('../../features/video/audio/effects/catalog');
+    const input = streamed
+      ? {
+          sampleRate: 48000,
+          numberOfChannels: 1,
+          length: 240000,
+          read: async (start: number, end: number) => ({
+            start,
+            planes: [new Float32Array(end - start)],
+          }),
+          dispose() {},
+        }
+      : new AudioBuffer({ sampleRate: 48000, length: 240000, numberOfChannels: 1 });
+    const processed = new AudioBuffer({ sampleRate: 48000, length: 49920, numberOfChannels: 1 });
+    const render = vi.fn(async () => processed);
+    const source = { kind: 'project' as const, assetId: 'fx' };
+    const entry = {
+      lane: 'music' as const,
+      clipId: 'fx',
+      source,
+      timelineStart: 0,
+      sourceOffset: 2,
+      duration: 3,
+      volume: 1,
+      fadeIn: 0,
+      fadeOut: 0,
+      audioProcessing: expandAudioProcessing({ effects: [{ kind: 'highpass' }] }),
+    };
+    const signal = new AbortController().signal;
+    try {
+      for await (const sample of renderReviewAudio(
+        null,
+        { kind: 'keep', rate: 1, sourceStart: 1, sourceEnd: 2, resultStart: 1, resultEnd: 2 },
+        true,
+        signal,
+        {
+          entries: [entry],
+          buffers: new Map([[quickEditAudioSourceKey(source), input]]),
+          originalMuted: true,
+          originalVolume: 1,
+        },
+        { render }
+      ))
+        sample.close();
+      expect(render).toHaveBeenCalledWith(entry, input, 1, 2, signal);
+      const scheduled = fixture.windows[0]!.sources![0]!;
+      expect(scheduled.buffer).toBe(processed);
+      expect(scheduled.started).toEqual([0, 0, 1.04]);
+    } finally {
+      fixture.cleanup();
+    }
+  }
+);

@@ -3,7 +3,10 @@ import { planProjectSourceVoiceoverPlayback } from '../../../../features/video/p
 import { composeSourceAudioRanges } from '../../../../features/video/audio/source-attenuation';
 import { getProjectSourceAudioRanges } from '../../../../features/video/project/source-audio';
 import { getClipGainRange } from '../../../../features/video/project/timeline/audio';
-import { getProjectTrackAudioVolume } from '../../../../features/video/project/timeline/track-audio';
+import {
+  withTrackProcessing,
+  getProjectTrackAudioVolume,
+} from '../../../../features/video/project/timeline/track-audio';
 import { getProjectOriginalAudioRanges } from '../../../../features/video/project/timeline/original-audio';
 import { buildProjectTransitionSegments } from '../../../../features/video/project/transition/project';
 import { resolveProjectExportRange } from '../../../../features/video/project/export/range';
@@ -30,7 +33,8 @@ export function collectRenderableAudioClips(
       shouldRenderClipAudio(project, clip)
   );
   const segments = buildProjectTransitionSegments(project);
-  const preparedMediaClips = mediaClips.flatMap((clip): OfflineAudioRenderableClip[] => {
+  const preparedMediaClips = mediaClips.flatMap((source): OfflineAudioRenderableClip[] => {
+    const clip = withTrackProcessing(project, source);
     const { playbackWindow: window, ...media } = clip;
     const rate = normalizeClipPlaybackRate(clip.playbackRate ?? 1);
     const sourceOffset = (window?.offset ?? 0) * rate;

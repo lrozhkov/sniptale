@@ -6,6 +6,22 @@ it('reads a stable text address and returns detached values', async () => {
   const { session } = createTextTakeBatchFixture();
   try {
     const state = session.getSnapshot();
+    const catalog = await inspectTracks(state, {
+      type: 'tracks.read',
+      catalog: { kind: 'audio-effects' },
+    });
+    expect(catalog.value).toMatchObject({
+      maxEffects: 8,
+      effects: expect.arrayContaining([
+        expect.objectContaining({
+          kind: 'eq',
+          parameters: expect.arrayContaining([
+            expect.objectContaining({ key: 'gain', min: -24, max: 24 }),
+          ]),
+        }),
+      ]),
+    });
+    expect(JSON.stringify(catalog.value)).not.toContain('sha256');
     const read = (id: string) =>
       inspectTracks(state, { type: 'tracks.read', catalog: { kind: 'objects', id } });
     const id = 'text/fragments/@text-0';

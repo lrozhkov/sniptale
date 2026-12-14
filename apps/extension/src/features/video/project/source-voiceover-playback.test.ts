@@ -1,3 +1,4 @@
+import { expandAudioProcessing } from '../audio/effects/catalog';
 import { hasProjectAudioSolo } from './timeline/track-audio';
 import { expect, it, vi } from 'vitest';
 import { projectSourceVoiceoverViews } from './source-voiceover-views';
@@ -451,4 +452,15 @@ it('requires a visible placement for solo and reuses the result during playback'
   expect(hasProjectAudioSolo(project)).toBe(true);
   expect(reads).toHaveBeenCalledTimes(first);
   reads.mockRestore();
+});
+
+it('applies the role after processing a retained source take', () => {
+  const { project, document, track } = fixture();
+  track.audioProcessing = expandAudioProcessing({ pitch: 1 });
+  document.take.audioProcessing = expandAudioProcessing({ effects: [{ kind: 'eq' }] });
+  expect(planProjectSourceVoiceoverPlayback(project)[0]?.entry.audioProcessing).toEqual({
+    ...document.take.audioProcessing,
+    afterClip: track.audioProcessing,
+  });
+  expect(document.take.audioProcessing).not.toHaveProperty('afterClip');
 });

@@ -1,7 +1,7 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import {
-  parseAudioProcessing,
+  parseAudioPlacementProcessing,
   type AudioEffectInstance,
   type AudioProcessing,
 } from '@sniptale/runtime-contracts/audio-effects';
@@ -9,6 +9,7 @@ import { FaustWasmInstantiator, FaustMonoWebAudioDsp } from 'sniptale:audio-runt
 import createRnnoise from 'sniptale:audio-runtime/rnnoise';
 import createPitch from 'sniptale:audio-runtime/pitch';
 import {
+  activeProcessingChains,
   AUDIO_DSP_ASSETS,
   getAudioEffectDefinition,
   getFaustModule,
@@ -39,9 +40,9 @@ export async function prepareAudioProcessing(
   options: AudioDspPreparation
 ): Promise<PreparedAudioProcessing> {
   options.checkCancelled();
-  const processing = parseAudioProcessing(value);
+  const processing = parseAudioPlacementProcessing(value);
   if (!processing) throw new Error('Invalid audio processing settings.');
-  if (unavailableAudioProcessor(processing))
+  if (activeProcessingChains(processing).some((chain) => unavailableAudioProcessor(chain)))
     throw new Error('Audio processor implementation is unavailable.');
   const modules = new Map<
     AudioEffectInstance['kind'],
@@ -62,10 +63,12 @@ export async function prepareAudioProcessing(
     return module;
   }
   let denoiseModule: WebAssembly.Module | undefined;
-  if (!processing.bypassed) {
+  const chains = activeProcessingChains(processing);
+  if (chains.length) {
     const required = [
       ...new Set(
-        processing.effects
+        chains
+          .flatMap((chain) => chain.effects)
           .filter((effect) => effect.enabled && effect.wet > 0)
           .map((effect) => effect.kind)
       ),
@@ -75,7 +78,7 @@ export async function prepareAudioProcessing(
         const definition = getFaustModule(kind);
         modules.set(kind, { module: await compileAsset(definition.path), json: definition.json });
       }),
-      ...(processing.denoise?.enabled
+      ...(chains.some((chain) => chain.denoise?.enabled)
         ? [
             compileAsset('audio-effects/rnnoise.wasm').then((module) => {
               denoiseModule = module;
@@ -101,41 +104,53 @@ export async function prepareAudioProcessing(
     },
     async createPlacementKernel(channels) {
       options.checkCancelled();
-      const stages: AudioKernelStage[] = [];
+      if (chains.length < 2) return createChain(channels, chains[0]);
+      const first = await createChain(channels, chains[0]);
+      let second: AudioBlockKernel;
       try {
-        if (!processing.bypassed) {
-          if (processing.pitch?.enabled && processing.pitch.semitones !== 0)
-            stages.push({
-              kernel: await pitchKernel(
-                channels,
-                processing.pitch.semitones,
-                options.checkCancelled
-              ),
-              wet: 1,
-            });
-          for (const effect of processing.effects) {
-            if (!effect.enabled || effect.wet === 0) continue;
-            const factory = modules.get(effect.kind);
-            if (!factory) throw new Error('Audio processor was not prepared.');
-            stages.push({ kernel: faustKernel(channels, effect, factory), wet: effect.wet });
-          }
-        }
-        options.checkCancelled();
+        second = await createChain(channels, chains[1]);
       } catch (error) {
-        const errors: unknown[] = [error];
-        for (const stage of stages.reverse())
-          try {
-            stage.kernel.dispose();
-          } catch (releaseError) {
-            errors.push(releaseError);
-          }
-        if (errors.length > 1)
-          throw new AggregateError(errors, 'Audio processor preparation failed.', { cause: error });
+        first.dispose();
         throw error;
       }
-      return composeAudioKernels(channels, stages);
+      return composeAudioKernels(channels, [
+        { kernel: first, wet: 1 },
+        { kernel: second, wet: 1 },
+      ]);
     },
   };
+
+  async function createChain(channels: 1 | 2, processing: AudioProcessing | undefined) {
+    const stages: AudioKernelStage[] = [];
+    try {
+      if (processing) {
+        if (processing.pitch?.enabled && processing.pitch.semitones !== 0)
+          stages.push({
+            kernel: await pitchKernel(channels, processing.pitch.semitones, options.checkCancelled),
+            wet: 1,
+          });
+        for (const effect of processing.effects) {
+          if (!effect.enabled || effect.wet === 0) continue;
+          const factory = modules.get(effect.kind);
+          if (!factory) throw new Error('Audio processor was not prepared.');
+          stages.push({ kernel: faustKernel(channels, effect, factory), wet: effect.wet });
+        }
+      }
+      options.checkCancelled();
+    } catch (error) {
+      const errors: unknown[] = [error];
+      for (const stage of stages.reverse())
+        try {
+          stage.kernel.dispose();
+        } catch (releaseError) {
+          errors.push(releaseError);
+        }
+      if (errors.length > 1)
+        throw new AggregateError(errors, 'Audio processor preparation failed.', { cause: error });
+      throw error;
+    }
+    return composeAudioKernels(channels, stages);
+  }
 }
 
 function faustKernel(

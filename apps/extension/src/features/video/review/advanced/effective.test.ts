@@ -1,3 +1,4 @@
+import { expandAudioProcessing } from '../../audio/effects/catalog';
 import { createSourceImageFilter } from '../../../image-filters/contract';
 import { createQuickEditWatermark } from '../../project/scene/watermark';
 import { loadQuickEditAdvancedState, loadQuickEditAdvancedContentState } from './validation';
@@ -2145,3 +2146,39 @@ it.each(['music', 'voiceover'] as const)(
     expect(resolveQuickEditEffectiveState(state).hasAudioSolo).toBe(true);
   }
 );
+
+it('applies only the selected role after clip processing and preserves authored chains', () => {
+  const state = createQuickEditAdvancedState();
+  state.ui.mode = 'advanced';
+  state.ui.tracks.audio = true;
+  const fx = expandAudioProcessing({ effects: [{ kind: 'eq' }] });
+  const role = expandAudioProcessing({ effects: [{ kind: 'highpass' }] });
+  const clip = {
+    id: 'take',
+    assetId: 'asset',
+    timelineStart: 0,
+    sourceOffset: 0,
+    duration: 3,
+    volume: 1,
+    muted: false,
+    fadeIn: 0,
+    fadeOut: 0,
+  };
+  state.audio.roleProcessing = { music: role };
+  state.audio.music = [
+    { ...clip, audioProcessing: fx },
+    { ...clip, id: 'fx', role: 'sfx' },
+  ];
+  const admitted = loadQuickEditAdvancedState(state)!;
+  const plan = buildQuickEditAudioPlan(resolveQuickEditEffectiveState(admitted));
+  expect(plan[0]?.audioProcessing).toEqual({ ...fx, afterClip: role });
+  expect(plan[1]?.audioProcessing).toBeUndefined();
+  expect(admitted.audio.music[0]?.audioProcessing).toEqual(fx);
+  expect(loadQuickEditAdvancedState({ ...state, schemaVersion: 53 })).toBeNull();
+  for (const roleProcessing of [{ other: role }, { music: { ...role, afterClip: fx } }])
+    expect(
+      loadQuickEditAdvancedState({ ...state, audio: { ...state.audio, roleProcessing } })
+    ).toBeNull();
+  role.bypassed = true;
+  expect(resolveQuickEditEffectiveState(state).music[0]?.audioProcessing).toEqual(fx);
+});

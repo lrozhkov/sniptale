@@ -270,3 +270,32 @@ it('rejects invalid configuration and missing fixed assets before creating a pro
   );
   expect(effect.processor.sha256).toBe(original);
 });
+
+it('runs clip before role with independent ids and one source processor', async () => {
+  const first = createAudioEffectInstance('saturation', id);
+  const second = createAudioEffectInstance('highpass', id);
+  const pair = { ...config([first]), afterClip: config([second]) };
+  const expected = config([first, { ...second, id: '2e82214c-19a2-42fd-8027-2e702d5fe61f' }]);
+  const kernel = async (value: typeof expected) =>
+    (await prepareAudioProcessing(value, options)).createPlacementKernel(1);
+  const a = await kernel(pair),
+    b = await kernel(expected),
+    c = await kernel(config([first]));
+  try {
+    const actual = render(a, 20);
+    expect(actual).toEqual(render(b, 20));
+    expect(actual).not.toEqual(render(c, 20));
+  } finally {
+    a.dispose();
+    b.dispose();
+    c.dispose();
+  }
+  const unavailable = structuredClone(pair);
+  unavailable.afterClip.effects[0]!.processor.version = 'unsupported';
+  await expect(prepareAudioProcessing(unavailable, options)).rejects.toThrow(/unavailable/);
+  const readAsset = vi.fn(options.readAsset);
+  const denoise = { enabled: true, processor: AUDIO_DSP_ASSETS.denoise.processor };
+  const both = { ...config(), denoise, afterClip: { ...config(), denoise } };
+  await prepareAudioProcessing(both, { ...options, readAsset });
+  expect(readAsset).toHaveBeenCalledTimes(1);
+});

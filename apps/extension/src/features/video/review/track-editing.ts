@@ -1,3 +1,4 @@
+import { expandAudioProcessing } from '../audio/effects/catalog';
 import { normalizePaintColor } from '@sniptale/foundation/paint';
 import { isPlainRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import type { EditingOperation, EditingRequest } from '@sniptale/runtime-contracts/video/editing';
@@ -82,7 +83,12 @@ export class TrackChangeError extends Error {
   }
 }
 
-export function patchTrackValue(root: unknown, changes: Patch[], audioRoot = false) {
+export function patchTrackValue(
+  root: unknown,
+  changes: Patch[],
+  audioRoot = false,
+  onChain?: (change: Patch) => void
+) {
   const result: unknown = structuredClone(root);
   for (const [index, change] of structuredClone(changes).entries()) {
     try {
@@ -91,7 +97,7 @@ export function patchTrackValue(root: unknown, changes: Patch[], audioRoot = fal
       const parent = path.at(-2);
       if (
         change.action === 'set' &&
-        (parent === 'laneVolumes' || parent === 'roleModes') &&
+        (parent === 'laneVolumes' || parent === 'roleModes' || parent === 'roleProcessing') &&
         isPlainRecord(result)
       ) {
         const audio =
@@ -101,9 +107,21 @@ export function patchTrackValue(root: unknown, changes: Patch[], audioRoot = fal
               ? result['audio']
               : undefined;
         if (isPlainRecord(audio) && !Object.hasOwn(audio, parent))
-          audio[parent] = parent === 'roleModes' ? {} : { voiceover: 1, music: 1 };
+          audio[parent] = parent === 'laneVolumes' ? { voiceover: 1, music: 1 } : {};
       }
-      changeValue(result, change);
+      if (
+        change.action === 'set' &&
+        (parent === 'roleProcessing' || path.at(-1) === 'audioProcessing') &&
+        isPlainRecord(change.value) &&
+        !Object.hasOwn(change.value, 'version')
+      ) {
+        const resolved = { ...change, value: expandAudioProcessing(change.value) };
+        onChain?.(structuredClone(resolved));
+        changeValue(result, resolved);
+      } else {
+        changeValue(result, change);
+        if (change.action === 'remove') onChain?.(change);
+      }
     } catch (error) {
       if (!(error instanceof Error)) throw error;
       throw new TrackChangeError(index, error);

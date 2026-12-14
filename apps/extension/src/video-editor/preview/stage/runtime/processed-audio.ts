@@ -11,9 +11,10 @@ import {
 import { normalizeClipPlaybackRate } from '../../../../features/video/project/timeline/rate';
 import { hasCameraMediaAt } from '../../../../features/video/project/camera/animation';
 import {
-  hasReviewAudioProcessing,
-  createReviewAudioClipCanonicalSource,
-} from '../../../../workflows/video-review/audio-clip-processing';
+  projectClipIsProcessed,
+  withTrackProcessing,
+} from '../../../../features/video/project/timeline/track-audio';
+import { createReviewAudioClipCanonicalSource } from '../../../../workflows/video-review/audio-clip-processing';
 import { openReviewAudioClipSource } from '../../../../workflows/video-review/audio-clip-source';
 import {
   createAudioProcessingWorklet,
@@ -120,7 +121,7 @@ export function createProjectProcessedAudioRuntime(
         isAudioDrivenPreviewClip(input.project, clip, active) &&
         !clip.muted &&
         input.project.tracks.some((track) => track.id === clip.trackId && track.visible) &&
-        hasReviewAudioProcessing(clip.audioProcessing)
+        projectClipIsProcessed(input.project, clip)
     );
   }
   function upcomingPlacements(input: Input, time: number, end: number) {
@@ -131,7 +132,7 @@ export function createProjectProcessedAudioRuntime(
         clip.startTime > time &&
         clip.startTime <= time + 2 &&
         clip.startTime < end &&
-        hasReviewAudioProcessing(clip.audioProcessing)
+        projectClipIsProcessed(input.project, clip)
       )
         times.add(clip.startTime);
     const result = new Map<string, Placement>();
@@ -238,13 +239,14 @@ export function createProjectProcessedAudioRuntime(
       hasProcessing = input.project.clips.some(
         (clip) =>
           (clip.type === 'AUDIO' || clip.type === 'VIDEO') &&
-          hasReviewAudioProcessing(clip.audioProcessing)
+          projectClipIsProcessed(input.project, clip)
       );
       const clips = upcomingPlacements(input, request.time, playbackRange?.end ?? Infinity),
         ids = new Set(clips.map((clip) => clip.id));
       for (const id of [...jobs.keys()]) if (!ids.has(id)) release(id);
       const pending: Promise<void>[] = [];
-      for (const clip of clips) {
+      for (const source of clips) {
+        const clip = withTrackProcessing(input.project, source);
         const url = input.assetUrls[clip.assetId];
         if (!url) {
           if (clip.startTime > request.time) continue;
@@ -320,7 +322,8 @@ export function createProjectProcessedAudioRuntime(
         if (
           !clip ||
           (clip.type !== 'VIDEO' && clip.type !== 'AUDIO') ||
-          signature(clip, input.assetUrls[clip.assetId]) !== job.signature
+          signature(withTrackProcessing(input.project, clip), input.assetUrls[clip.assetId]) !==
+            job.signature
         ) {
           release(id);
           changed = true;
@@ -336,7 +339,7 @@ export function createProjectProcessedAudioRuntime(
         hasProcessing = input.project.clips.some(
           (clip) =>
             (clip.type === 'AUDIO' || clip.type === 'VIDEO') &&
-            hasReviewAudioProcessing(clip.audioProcessing)
+            projectClipIsProcessed(input.project, clip)
         );
       if (!hasProcessing && jobs.size === 0) return;
       if (!warming && (changed || input.currentTime >= nextWarmTime)) {

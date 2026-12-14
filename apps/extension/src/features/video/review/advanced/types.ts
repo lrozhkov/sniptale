@@ -45,7 +45,7 @@ export type {
   QuickEditFocusKey,
 } from '../../project/motion/focus-keyframes';
 
-export const QUICK_EDIT_ADVANCED_SCHEMA_VERSION = 53;
+export const QUICK_EDIT_ADVANCED_SCHEMA_VERSION = 54;
 
 /** Bumped in v2: v1 placements were stored in source time, v2 stores result time. */
 export const QUICK_EDIT_ADVANCED_SCHEMA_V1 = 1;
@@ -304,6 +304,9 @@ export interface QuickEditAudioState {
   /** Current video mapping used only to project anchored voiceover into playback slices. */
   voiceoverSegments?: ReviewTimeSegment[];
   /** Master gains multiply individual clip gains; omitted means unity. */
+  roleProcessing?: Partial<
+    Record<ReviewAudioRole, import('@sniptale/runtime-contracts/audio-effects').AudioProcessing>
+  >;
   roleModes?: Partial<Record<ReviewAudioRole, AudioMixMode>>;
   laneVolumes?: { voiceover: number; music: number; sfx?: number; ambience?: number };
   original: QuickEditOriginalAudio;

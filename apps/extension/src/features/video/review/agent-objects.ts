@@ -434,9 +434,23 @@ export function planObjectEdit(
     throw new Error('invalid-request');
   if (duplicate && !canDuplicate(item)) throw new Error('source-bound');
   if (edit.onDependents && (!remove || !isFocus(path))) throw new Error('invalid-request');
-  const next = patchTrackValue(value, edit.changes ?? [], edit.id === 'audio');
+  // Compare protected fields against the exact identities allocated by the catalog.
+  // Never authorize caller-provided IDs, even in a later patch in the same edit.
+  const generated: Parameters<typeof patchTrackValue>[1] = [];
+  const next = patchTrackValue(value, edit.changes ?? [], edit.id === 'audio', (change) => {
+    if (path[0] !== 'audio') return;
+    const field = change.path;
+    if (
+      (edit.id === 'audio' && field.length === 2 && field[0] === 'roleProcessing') ||
+      (field.length === 1 && field[0] === 'audioProcessing')
+    )
+      generated.push(change);
+  });
   if (!isPlainRecord(next)) throw new Error('invalid-item');
-  assertProtectedFields(value, next);
+  const expected = generated.length
+    ? patchTrackValue(value, generated, edit.id === 'audio')
+    : value;
+  assertProtectedFields(expected, next);
   const metadata = { id: crypto.randomUUID(), at: Date.now() };
   const parent = path.slice(0, -1);
   const copyId = crypto.randomUUID();

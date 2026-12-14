@@ -102,6 +102,32 @@ it('updates and removes a cut transition by identity', () => {
   );
 });
 
+it('assigns a role chain from compact catalog settings and rejects malformed stages', () => {
+  const path = ['audio', 'roleProcessing', 'music'];
+  const set = (value: unknown) =>
+    patchTrackContent(doc.advancedContent, [{ action: 'set', path, value }]);
+  const after = set({
+    denoise: true,
+    pitch: -2,
+    effects: [{ kind: 'highpass', parameters: { frequency: 80 } }, { kind: 'limiter' }],
+  });
+  expect(after.audio.roleProcessing?.music).toMatchObject({
+    pitch: { semitones: -2 },
+    denoise: { enabled: true },
+    effects: [{ kind: 'highpass', parameters: { frequency: 80 } }, { kind: 'limiter' }],
+  });
+  expect(doc.advancedContent.audio.roleProcessing).toBeUndefined();
+  for (const bad of [
+    { kind: 'script' },
+    { kind: 'eq', processor: {} },
+    { kind: 'eq', parameters: { gain: 88 } },
+    { kind: 'eq', parameters: { unknown: 4 } },
+  ])
+    expect(() => set({ effects: [bad] })).toThrow();
+  expect(() => set({ effects: Array(9).fill({ kind: 'eq' }) })).toThrow();
+  expect(() => set({ afterClip: {} })).toThrow();
+});
+
 it('creates optional role gains from a single field without resetting other channels', () => {
   const { after } = planReviewBatch(doc, 10, [
     {

@@ -144,11 +144,17 @@ export function planReviewProjectAudio(args: {
   if (mutedByTakes.size && !args.originalAudioTarget)
     return blocked({ kind: 'audio-resources', field: 'original-target' });
   const roles: ReviewAudioRole[] = [];
-  if (audio.voiceover.length || audio.laneVolumes) roles.push('voiceover');
-  if (audio.music.some((clip) => !clip.role || clip.role === 'music') || audio.laneVolumes)
+  if (audio.voiceover.length || audio.laneVolumes || audio.roleProcessing?.voiceover)
+    roles.push('voiceover');
+  if (
+    audio.music.some((clip) => !clip.role || clip.role === 'music') ||
+    audio.laneVolumes ||
+    audio.roleProcessing?.music
+  )
     roles.push('music');
   for (const role of ['sfx', 'ambience'] as const)
-    if (audio.music.some((clip) => clip.role === role)) roles.push(role);
+    if (audio.roleProcessing?.[role] || audio.music.some((clip) => clip.role === role))
+      roles.push(role);
   const originalSpeech =
     audio.originalSpeech === undefined ? undefined : structuredClone(audio.originalSpeech);
   if (!roles.length && !originalSpeech?.transcript.replacements.length)
@@ -235,6 +241,7 @@ export function planReviewProjectAudio(args: {
       !track.visible ||
       track.locked ||
       track.isRoot ||
+      track.audioProcessing !== undefined ||
       track.audioMode !== undefined ||
       (track.audioVolume !== undefined && track.audioVolume !== 1) ||
       tracks.some((entry) => entry.id === track.id)
@@ -242,6 +249,9 @@ export function planReviewProjectAudio(args: {
       return blocked({ kind: 'audio-track', lane });
     tracks.push({
       ...structuredClone(track),
+      ...(audio.roleProcessing?.[role]
+        ? { audioProcessing: structuredClone(audio.roleProcessing[role]) }
+        : {}),
       ...(audio.roleModes?.[role] ? { audioMode: audio.roleModes[role] } : {}),
       audioVolume: audio.laneVolumes?.[role] ?? 1,
       visible:

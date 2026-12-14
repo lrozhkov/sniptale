@@ -1,3 +1,8 @@
+import {
+  audioEffectKinds,
+  getAudioEffectDefinition,
+} from '../../features/video/audio/effects/catalog';
+import { AUDIO_PROCESSING_MAX_EFFECTS } from '@sniptale/runtime-contracts/audio-effects';
 import { importAnimationArtifact } from '../../features/video/project/effect-bundle';
 import {
   createTransientAnimationCatalog,
@@ -24,6 +29,19 @@ type Read = Extract<EditingRequest, { type: 'tracks.read' }>;
 type Session = LoadedReview['session'];
 
 async function catalogValue(catalog: Exclude<NonNullable<Read['catalog']>, { kind: 'objects' }>) {
+  if (catalog.kind === 'audio-effects')
+    return {
+      roles: ['voiceover', 'music', 'sfx', 'ambience'],
+      pitch: { min: -12, max: 12, unit: 'semitones' },
+      denoise: 'boolean',
+      maxEffects: AUDIO_PROCESSING_MAX_EFFECTS,
+      effects: audioEffectKinds.map((kind) => ({
+        kind,
+        parameters: getAudioEffectDefinition(kind).parameters.map(
+          ({ address: _, ...parameter }) => parameter
+        ),
+      })),
+    };
   if (catalog.kind === 'transitions') {
     if (!catalog.name) return GL_TRANSITIONS.map((t) => t.name);
     const entry = GL_TRANSITIONS.find((t) => t.name === catalog.name);

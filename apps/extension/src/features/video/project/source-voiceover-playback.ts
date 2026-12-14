@@ -14,7 +14,7 @@ import {
   isSourceVoiceoverOriginalAudioClip,
   type VideoProjectSourceVoiceoverDocument,
 } from './source-voiceover';
-import { getProjectTrackAudioVolume } from './timeline/track-audio';
+import { withTrackProcessing, getProjectTrackAudioVolume } from './timeline/track-audio';
 import type { VideoProject, VideoProjectAudioClip, VideoProjectVideoClip } from './types/model';
 
 type Placement = VideoProjectAudioClip | VideoProjectVideoClip;
@@ -56,7 +56,13 @@ export function planProjectSourceVoiceoverPlayback(
       .filter((view) => view.sourceVisible)
       .map((view) => view.clip);
     const master = getProjectTrackAudioVolume(project, document.trackId);
-    const voiceover = joinContinuousViews(views);
+    const voiceover = joinContinuousViews(views).map((clip) => {
+      const { trackId: _, ...applied } = withTrackProcessing(project, {
+        ...clip,
+        trackId: document.trackId,
+      });
+      return applied;
+    });
     return buildQuickEditAudioPlan({ voiceover, music: [] }).map((entry) => ({
       documentId: document.id,
       trackId: document.trackId,

@@ -1,4 +1,5 @@
 import { isAudioMixMode } from '../types/layout';
+import { parseAudioProcessing } from '@sniptale/runtime-contracts/audio-effects';
 import {
   isBoolean,
   isBoundedNumber,
@@ -24,6 +25,9 @@ export function isVideoProjectTrack(value: unknown): boolean {
     isBoolean(value['visible']) &&
     isBoolean(value['locked']) &&
     isEnumValue(value['kind'], VideoTrackKind) &&
+    (value['audioProcessing'] === undefined ||
+      (value['kind'] === VideoTrackKind.AUDIO &&
+        parseAudioProcessing(value['audioProcessing']) !== null)) &&
     (value['audioMode'] === undefined ||
       (value['kind'] === VideoTrackKind.AUDIO && isAudioMixMode(value['audioMode']))) &&
     (value['audioVolume'] === undefined ||

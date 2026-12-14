@@ -277,7 +277,9 @@ const operation = z.discriminatedUnion('type', [
     .describe(
       'Apply ordered changes to track settings and clips. Use tracks.read first. No new asset references. ' +
         'Set audio.roleModes.<role> to mix, mute or solo. ' +
-        'Solo isolates selected roles from the source and automatic clicks.'
+        'Solo isolates selected roles from the source and automatic clicks. ' +
+        'Set audio.roleProcessing.<role> or clip audioProcessing with effects [{kind, parameters?, wet?}], ' +
+        'denoise (boolean) and pitch (semitones). See tracks.read catalog audio-effects.'
     ),
   z
     .strictObject({
@@ -878,6 +880,11 @@ export const editingTools = [
         .discriminatedUnion('kind', [
           z.strictObject({ kind: z.literal('transitions'), name: id.optional() }),
           z.strictObject({ kind: z.literal('animations') }),
+          z
+            .strictObject({ kind: z.literal('audio-effects') })
+            .describe(
+              'Read audio effect kinds, parameters, defaults and limits for clip and role processing.'
+            ),
           z
             .strictObject({
               kind: z.literal('objects'),

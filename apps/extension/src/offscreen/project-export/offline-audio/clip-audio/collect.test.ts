@@ -1,3 +1,4 @@
+import { expandAudioProcessing } from '../../../../features/video/audio/effects/catalog';
 import { createGlTransitionSelection } from '../../../../features/video/project/transition/gl-catalog';
 import { parseHydratableVideoProject } from '../../../../features/video/project/validation/root';
 import {
@@ -619,4 +620,17 @@ it('exports only bounded audio from a split held placement with its original gai
   expect(project).toEqual(before);
   clip.playbackWindow = { offset: 1.57, holdAt: 1.4 };
   expect(collectRenderableAudioClips(project)).toEqual([]);
+});
+
+it('retains the track processor and processing bounds for an export range', () => {
+  const project = createProject();
+  const audioProcessing = expandAudioProcessing({ effects: [{ kind: 'lowpass' }] });
+  Object.assign(project.tracks[0]!, { kind: 'AUDIO', audioProcessing });
+  getAssetByIdMock.mockReturnValue({ metadata: { hasAudio: true } });
+  expect(
+    collectRenderableAudioClips(project as never, {
+      rangeStartSeconds: 0.25,
+      rangeEndSeconds: 0.75,
+    })[0]
+  ).toMatchObject({ audioProcessing, audioProcessingSource: { start: 0, duration: 1 } });
 });

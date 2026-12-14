@@ -12,6 +12,7 @@ import {
   RECTANGLE_PROJECT_VERSION,
   LIVE_REGION_PROJECT_VERSION,
   TRACK_MIX_PROJECT_VERSION,
+  TRACK_PROCESSING_PROJECT_VERSION,
   FOCUS_KEYS_PROJECT_VERSION,
   SOURCE_VOICEOVER_CLOCK_PROJECT_VERSION,
 } from './types/model';
@@ -46,6 +47,9 @@ function getMutationSchemaVersion(
       : 2,
     (patch.sceneBackground ?? project.sceneBackground)?.motion !== undefined ? 51 : 2,
     project.version,
+    (patch.tracks ?? project.tracks).some((track) => track.audioProcessing !== undefined)
+      ? TRACK_PROCESSING_PROJECT_VERSION
+      : 2,
     (patch.tracks ?? project.tracks).some((track) => track.audioMode !== undefined)
       ? TRACK_MIX_PROJECT_VERSION
       : 2,
