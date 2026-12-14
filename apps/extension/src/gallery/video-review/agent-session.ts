@@ -182,7 +182,8 @@ function checkCandidate(
 function planContent(
   request: Extract<EditingRequest, { type: 'edit.batch' | 'focus.create' | 'text.create' }>,
   document: ReturnType<ReviewSession['getSnapshot']>['document'],
-  duration: number
+  duration: number,
+  ui: import('../../features/video/review/advanced/types').QuickEditUiState
 ) {
   if (request.type === 'edit.batch') {
     const issues: EditingBatchIssue[] = [];
@@ -190,7 +191,8 @@ function planContent(
       document,
       duration,
       request.operations,
-      request.dryRun ? issues : undefined
+      request.dryRun ? issues : undefined,
+      ui
     );
     if (issues.length) return { issues };
     return { after, dryRun: request.dryRun, result: { applied: !request.dryRun, results } };
@@ -516,7 +518,13 @@ export function createGalleryAgentSession(
           return { version: currentVersion, dirty: after.dirty, id };
         }
         if (input.kind === 'object') {
-          const { operation, id } = planObjectEdit(document, workspace.source.duration, input);
+          const { operation, id } = planObjectEdit(
+            document,
+            workspace.source.duration,
+            input,
+            undefined,
+            ui
+          );
           await apply(operation, request.dryRun);
           const after = current();
           return { version: currentVersion, dirty: after.dirty, id };
@@ -607,7 +615,8 @@ export function createGalleryAgentSession(
           projected,
           workspace.source.duration,
           request.operations,
-          request.dryRun ? issues : undefined
+          request.dryRun ? issues : undefined,
+          ui
         );
         if (issues.length)
           return { version: currentVersion, dirty, applied: false, results: [], issues };
@@ -644,7 +653,12 @@ export function createGalleryAgentSession(
         preparing = false;
       }
     }
-    const plan = planContent(request, contentBase?.document ?? document, workspace.source.duration);
+    const plan = planContent(
+      request,
+      contentBase?.document ?? document,
+      workspace.source.duration,
+      ui
+    );
     if ('issues' in plan && plan.issues)
       return { version: currentVersion, dirty, applied: false, results: [], issues: plan.issues };
     let follow;

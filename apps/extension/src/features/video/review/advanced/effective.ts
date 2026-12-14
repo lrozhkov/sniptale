@@ -1,3 +1,8 @@
+import {
+  firstGainPointAfter,
+  MAX_AUDIO_GAIN_POINTS,
+  type AudioGainPoint,
+} from '../../audio/source-envelope';
 import { placementProcessing } from '../../audio/effects/catalog';
 import { hasReviewWebcamAnchors } from '../webcam-anchors';
 import {
@@ -986,4 +991,106 @@ function audioEncoderRequired(
     reasons.some((reason) => reason !== 'presentation') ||
     (reasons.includes('presentation') && presentationAudioPresent === true)
   );
+}
+
+/** One-shot edit. Only the resulting file-time points survive later voice edits. */
+export function musicGainPoints(
+  state: QuickEditAdvancedState,
+  id: string,
+  options: { underVoice: number; attack?: number; release?: number; resultEnd: number }
+): AudioGainPoint[] {
+  const { underVoice, attack = 0.15, release = 0.35 } = options;
+  if (
+    !Number.isFinite(underVoice) ||
+    underVoice < 0 ||
+    underVoice >= 1 ||
+    ![attack, release].every((n) => Number.isFinite(n) && n >= 0.01 && n <= 10)
+  )
+    throw Error('invalid-ducking');
+  const clip = state.audio.music.find((c) => c.id === id);
+  if (!clip || clip.dormant || clip.muted || !clip.volume || (clip.role ?? 'music') !== 'music')
+    return [];
+  const mix = projectedMix(state);
+  const features = effectiveFeatures(state, mix);
+  for (const role of ['music', 'voiceover'] as const) {
+    const mode = state.audio.roleModes?.[role];
+    if (
+      mode === 'mute' ||
+      (features.hasAudioSolo && mode !== 'solo') ||
+      state.audio.laneVolumes?.[role] === 0
+    )
+      return [];
+  }
+  if (!features.musicApplied) return [];
+  const speech: { timelineStart: number; duration: number }[] = [];
+  for (const voice of mix.voiceover
+    .flatMap(audibleVoiceIntervals)
+    .sort((a, b) => a.timelineStart - b.timelineStart)) {
+    const last = speech.at(-1);
+    if (last && voice.timelineStart <= last.timelineStart + last.duration)
+      last.duration = Math.max(
+        last.duration,
+        voice.timelineStart - last.timelineStart + voice.duration
+      );
+    else speech.push({ timelineStart: voice.timelineStart, duration: voice.duration });
+  }
+  const music = projectReviewVoiceover(
+    [clip],
+    state.audioTimeline ?? state.audio.voiceoverSegments,
+    'fill'
+  ).sort((a, b) => a.timelineStart - b.timelineStart);
+  const spans: { start: number; end: number }[] = [];
+  let i = 0;
+  for (const slice of music) {
+    const from = slice.timelineStart,
+      to = Math.min(options.resultEnd, from + slice.duration),
+      rate = slice.playbackRate ?? 1;
+    while (i < speech.length && speech[i]!.timelineStart + speech[i]!.duration <= from) i++;
+    for (let j = i; j < speech.length; j++) {
+      const voice = speech[j]!;
+      if (voice.timelineStart >= to) break;
+      const start = Math.max(from, voice.timelineStart),
+        end = Math.min(to, voice.timelineStart + voice.duration);
+      if (end > start)
+        spans.push({
+          start: slice.sourceOffset + (start - from) * rate,
+          end: slice.sourceOffset + (end - from) * rate,
+        });
+    }
+  }
+  const merged: typeof spans = [];
+  for (const span of spans.sort((a, b) => a.start - b.start)) {
+    const last = merged.at(-1);
+    if (last && span.start - attack <= last.end + release) last.end = Math.max(last.end, span.end);
+    else merged.push({ ...span });
+  }
+  const points: AudioGainPoint[] = [];
+  for (const { start, end } of merged) {
+    if (start > 0) points.push({ at: Math.max(0, start - attack), gain: 1 });
+    points.push({ at: start, gain: underVoice }, { at: end, gain: underVoice });
+    if (end < 86400) points.push({ at: Math.min(86400, end + release), gain: 1 });
+  }
+  if (points.length > MAX_AUDIO_GAIN_POINTS) throw Error('too-many-gain-points');
+  return points;
+}
+
+/** A linear segment is silent throughout only if both endpoints are zero. */
+function audibleVoiceIntervals(
+  voice: QuickEditAudioClip
+): { timelineStart: number; duration: number }[] {
+  if (voice.muted || voice.volume <= 0) return [];
+  const { gainPoints: points, sourceOffset, playbackRate = 1, duration, timelineStart } = voice;
+  if (!points?.length) return [{ timelineStart, duration }];
+  const spans: { timelineStart: number; duration: number }[] = [];
+  let start = 0;
+  for (let i = firstGainPointAfter(points, sourceOffset); i <= points.length; i++) {
+    const left = points[i - 1],
+      right = points[i];
+    const end = right ? Math.min(duration, (right.at - sourceOffset) / playbackRate) : duration;
+    if (end > start && (left?.gain || right?.gain))
+      spans.push({ timelineStart: timelineStart + start, duration: end - start });
+    if (end >= duration) break;
+    start = end;
+  }
+  return spans;
 }

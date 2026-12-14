@@ -12,7 +12,11 @@ import type { VideoProjectSourceVoiceoverDocument } from '../../../../../feature
 import { InspectorDetails } from '../shared/details';
 import type { QuickEditAudioClip } from '../../../../../features/video/review/advanced/types';
 import { translate } from '../../../../../platform/i18n';
-import { AudioTakeLevelFields, AudioTakeFadeFields } from '../../../../../ui/audio/take-fields';
+import {
+  AudioGainFields,
+  AudioTakeLevelFields,
+  AudioTakeFadeFields,
+} from '../../../../../ui/audio/take-fields';
 import { ToggleField } from '../../../../../ui/compact-inspector-controls';
 import { DraftNumericRow } from '../../../../../ui/compact-inspector-controls/numeric-preview';
 import { useVideoEditorTimelineEditingPort } from '../../../../runtime/controller/store';
@@ -106,7 +110,17 @@ export function InspectSourceVoiceoverPanel(props: { project: VideoProject; docu
             semantic: 'animation',
             label: translate('videoEditor.sidebar.inspectorGroupAnimation'),
             content: (
-              <AudioTakeFadeFields clip={document.take} disabled={disabled} onPatch={patch} />
+              <>
+                <AudioTakeFadeFields clip={document.take} disabled={disabled} onPatch={patch} />
+                <AudioGainFields
+                  key={document.id}
+                  points={document.take.gainPoints}
+                  start={document.take.sourceOffset}
+                  end={document.take.sourceOffset + document.take.duration}
+                  disabled={disabled}
+                  onChange={(gainPoints) => patch({ gainPoints })}
+                />
+              </>
             ),
           },
           {

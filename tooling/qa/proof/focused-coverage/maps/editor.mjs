@@ -1,5 +1,18 @@
 export const EDITOR_OWNER_MAPPINGS = [
   {
+    owner: 'gallery-agent-session',
+    productionFile: 'apps/extension/src/gallery/video-review/agent-session.ts',
+    reason:
+      'Mounted sessions dispatch media, scene, preview and export commands with version checks.',
+    testFiles: [
+      'apps/extension/src/gallery/video-review/agent-session.test.ts',
+      'apps/extension/src/gallery/video-review/agent-media.test.ts',
+      'apps/extension/src/gallery/video-review/agent-scene.test.ts',
+      'apps/extension/src/gallery/video-review/agent-preview.test.ts',
+      'apps/extension/src/gallery/video-review/agent-output.test.ts',
+    ],
+  },
+  {
     owner: 'gallery-agent-tracks',
     productionFile: 'apps/extension/src/gallery/video-review/agent-tracks.ts',
     reason: 'Agent sessions read effect catalogs and validate selections before insertion.',

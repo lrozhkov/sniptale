@@ -1,3 +1,4 @@
+import { parseAudioGainPoints } from '../../../../features/video/audio/source-envelope';
 import { DEFAULT_CAMERA_APPEARANCE } from '../../../../features/video/project/camera/appearance';
 import { updateCameraPositionVisual } from '../../../../features/video/project/camera/animation';
 import { resolveEffectClipTransformPatch } from '../../../../features/video/project/effect-instance/layout';
@@ -148,8 +149,25 @@ function updateClipVolume(set: VideoEditorStoreSet, clipId: string, volume: numb
 function updateClipAudioEnvelope(
   set: VideoEditorStoreSet,
   clipId: string,
-  patch: { volumeEnvelopeEnd?: number; volumeEnvelopeStart?: number }
+  patch: import('../../../contracts/commands/patches').VideoEditorAudioEnvelopePatch
 ) {
+  if (patch.gainPoints !== undefined) {
+    const gainPoints = parseAudioGainPoints(patch.gainPoints);
+    if (
+      !gainPoints ||
+      patch.volumeEnvelopeStart !== undefined ||
+      patch.volumeEnvelopeEnd !== undefined
+    )
+      return;
+    set((state) =>
+      applyProjectUpdate(state, (project) =>
+        updateClipWithProjectGuard(project, clipId, (item) =>
+          item.type === 'AUDIO' ? { ...item, gainPoints } : item
+        )
+      )
+    );
+    return;
+  }
   if (
     (patch.volumeEnvelopeStart === undefined && patch.volumeEnvelopeEnd === undefined) ||
     (patch.volumeEnvelopeStart !== undefined && !Number.isFinite(patch.volumeEnvelopeStart)) ||

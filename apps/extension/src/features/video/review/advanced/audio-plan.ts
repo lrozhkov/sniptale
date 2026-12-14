@@ -1,7 +1,7 @@
 import { sourceAudioGainAtTime, type AudioGainRange } from '../../audio/source-attenuation';
 import type { ReviewTimeSegment } from '../time-segment';
 import type { ReviewEdit } from '../types';
-import { buildAudioFadeEnvelope } from '../../audio/fades';
+import { buildAudioLevelEnvelope } from '../../audio/fades';
 import type { QuickEditOriginalAudio, QuickEditAudioClip } from './types';
 import type { ActionSoundSampleId } from '../action-audio-catalog';
 import { iterateReviewActionAudioCues, type ReviewActionAudioPlan } from '../action-audio';
@@ -29,6 +29,7 @@ export interface QuickEditActionAudioSchedule {
 
 /** One scheduled external-audio entry in output time; consumed by preview and export. */
 export interface QuickEditAudioPlanEntry {
+  gainPoints?: QuickEditAudioClip['gainPoints'];
   audioProcessing?: import('@sniptale/runtime-contracts/audio-effects').AudioProcessing;
   lane: 'voiceover' | 'music' | 'action' | 'original';
   role?: NonNullable<QuickEditAudioClip['role']>;
@@ -58,6 +59,7 @@ export function buildQuickEditAudioPlan(args: {
       lane,
       ...(clip.role ? { role: clip.role } : {}),
       ...(clip.audioProcessing ? { audioProcessing: structuredClone(clip.audioProcessing) } : {}),
+      ...(clip.gainPoints ? { gainPoints: clip.gainPoints } : {}),
       clipId: clip.id,
       source: { kind: 'project' as const, assetId: clip.assetId },
       timelineStart: clip.timelineStart,
@@ -168,12 +170,17 @@ type QuickEditAudioEnvelope = readonly (readonly [number, number])[];
 export function buildQuickEditClipEnvelope(args: {
   entry: Pick<
     QuickEditAudioPlanEntry,
-    'volume' | 'fadeIn' | 'fadeOut' | 'playbackRate' | 'fadePhase'
-  >;
+    'volume' | 'fadeIn' | 'fadeOut' | 'playbackRate' | 'fadePhase' | 'gainPoints'
+  > & { sourceOffset?: number };
+  until?: number;
   duration: number;
   elapsed: number;
 }): QuickEditAudioEnvelope {
-  return buildAudioFadeEnvelope({
+  return buildAudioLevelEnvelope({
+    gainPoints: args.entry.gainPoints,
+    sourceStart: args.entry.sourceOffset ?? 0,
+    sourceRate: args.entry.playbackRate,
+    until: args.until,
     duration: args.entry.fadePhase?.duration ?? Math.max(0, args.duration),
     fadeIn: args.entry.fadeIn,
     fadeOut: args.entry.fadeOut,

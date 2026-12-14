@@ -2,6 +2,7 @@ import { SelectField } from '../../ui/compact-inspector-controls';
 import { useAudioPresets } from '../../composition/audio-preset-resources/use-audio-presets';
 import { ReviewAudioPresetControls, renderReviewAudioEffectAdd } from './audio-preset-drawer';
 import {
+  AudioGainFields,
   AudioTakeLevelFields,
   AudioTakeFadeFields,
   AudioTakeProcessingFields,
@@ -12,7 +13,9 @@ import {
   ReviewInspectorColumns,
   type ReviewInspectorSection,
 } from './inspector-sections';
-import { useContext } from 'react';
+import { musicGainPoints } from '../../features/video/review/advanced/effective';
+import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
+import { useContext, useState } from 'react';
 import { ReviewIntervalMap } from './interval-timing';
 import {
   reviewVoiceoverPlaybackDuration,
@@ -36,10 +39,12 @@ export function ReviewAudioClipEditor(props: {
   clip: QuickEditAudioClip;
   busy: boolean;
   lane?: 'voiceover' | 'music';
+  advanced?: QuickEditAdvancedState | undefined;
   recognition?: ReviewInspectorSection;
   onPatch(patch: Partial<Omit<QuickEditAudioClip, 'id' | 'assetId'>>): void;
   onDelete(): void;
 }) {
+  const [notice, setNotice] = useState('');
   const ownerKey = JSON.stringify(['gallery-take', props.clip.id, props.clip.assetId]);
   const presets = useAudioPresets(ownerKey, props.clip.audioProcessing);
   const map = useContext(ReviewIntervalMap);
@@ -113,11 +118,65 @@ export function ReviewAudioClipEditor(props: {
     },
     {
       id: 'animation',
-      label: translate('gallery.videoReview.audioFades'),
+      label: translate('gallery.videoReview.gainFades'),
       icon: Waves,
       content: (
         <ReviewInspectorColumns>
           <AudioTakeFadeFields clip={props.clip} disabled={props.busy} onPatch={props.onPatch} />
+          <div className="min-w-0 space-y-1">
+            <AudioGainFields
+              key={ownerKey}
+              points={props.clip.gainPoints}
+              start={props.clip.sourceOffset}
+              end={props.clip.sourceOffset + props.clip.duration}
+              disabled={props.busy}
+              onChange={(gainPoints) => {
+                setNotice('');
+                props.onPatch({ gainPoints });
+              }}
+            />
+            {props.advanced &&
+              props.lane === 'music' &&
+              (props.clip.role ?? 'music') === 'music' &&
+              !props.clip.gainPoints?.length && (
+                <>
+                  <ReviewButton
+                    className={reviewTextButtonClassName + ' !w-full'}
+                    label={translate('gallery.videoReview.gainDuck')}
+                    disabled={props.busy || props.clip.muted || !props.clip.volume}
+                    onClick={() => {
+                      if (!props.advanced) return;
+                      let gainPoints;
+                      try {
+                        gainPoints = musicGainPoints(props.advanced, props.clip.id, {
+                          underVoice: 0.25,
+                          resultEnd: map
+                            ? (map.at(-1)?.resultEnd ?? 0)
+                            : props.clip.timelineStart + props.clip.duration,
+                        });
+                      } catch (error) {
+                        if (!(error instanceof Error) || error.message !== 'too-many-gain-points')
+                          throw error;
+                        setNotice(translate('gallery.videoReview.gainTooMany'));
+                        return;
+                      }
+                      setNotice(
+                        gainPoints.length ? '' : translate('gallery.videoReview.gainNoVoice')
+                      );
+                      if (gainPoints.length) props.onPatch({ gainPoints });
+                    }}
+                  >
+                    <Waves size={15} />
+                    {translate('gallery.videoReview.gainDuck')}
+                  </ReviewButton>
+                  {notice && (
+                    <p role="status" className="text-xs">
+                      {notice}
+                    </p>
+                  )}
+                </>
+              )}
+          </div>
         </ReviewInspectorColumns>
       ),
     },
@@ -168,6 +227,7 @@ export function ReviewAudioClipEditor(props: {
 export function ReviewAudioInspectorSection(props: {
   audio: Pick<ReturnType<typeof useReviewAudio>, 'selected' | 'patchClip' | 'removeClip'>;
   busy: boolean;
+  advanced?: QuickEditAdvancedState | undefined;
   recognition?: ReviewInspectorSection;
 }) {
   const selected = props.audio.selected;
@@ -175,6 +235,8 @@ export function ReviewAudioInspectorSection(props: {
   return (
     <ReviewAudioClipEditor
       {...(props.recognition ? { recognition: props.recognition } : {})}
+      key={selected.clip.id}
+      advanced={props.advanced}
       clip={selected.clip}
       lane={selected.lane}
       busy={props.busy}

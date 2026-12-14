@@ -315,7 +315,12 @@ export function planReviewProjectAudio(args: {
       if (audible.length > 1) {
         duplicateMetadataCharacters +=
           (audible.length - 1) *
-          JSON.stringify([clip.transcript, clip.textSnapshot, clip.audioProcessing]).length;
+          JSON.stringify([
+            clip.transcript,
+            clip.textSnapshot,
+            clip.audioProcessing,
+            clip.gainPoints,
+          ]).length;
         if (duplicateMetadataCharacters > MAX_DUPLICATE_AUDIO_METADATA_CHARACTERS)
           return blocked({
             kind: 'audio-content',
@@ -656,6 +661,7 @@ function convertResultClip(args: {
   const converted: VideoProjectAudioClip = {
     id,
     sourceInstanceId: originalId,
+    ...(clip.gainPoints ? { gainPoints: structuredClone(clip.gainPoints) } : {}),
     ...(clip.audioProcessing ? { audioProcessing: structuredClone(clip.audioProcessing) } : {}),
     type: 'AUDIO',
     trackId: track.id,

@@ -730,3 +730,47 @@ it.each([1, 1.5])(
     }
   }
 );
+
+it('resumes file automation on a partial export even without fades', async () => {
+  const { collectRenderableAudioClips } = await import('../clip-audio/collect');
+  const { scheduleOfflineAudioClipMix } = await import('./schedule');
+  const project = createEmptyVideoProject('Music');
+  const asset = createVideoProjectAsset(
+    'Song',
+    'AUDIO',
+    { kind: 'project-asset', projectAssetId: 'song' },
+    {
+      width: 0,
+      height: 0,
+      duration: 3,
+      mimeType: 'audio/wav',
+      size: 1,
+      hasAudio: true,
+      audioPeaks: null,
+    }
+  );
+  const clip = createAudioClipFromAsset(project.tracks[0]!.id, asset);
+  Object.assign(clip, {
+    duration: 2,
+    sourceStart: 1,
+    sourceDuration: 2,
+    gainPoints: [
+      { at: 1, gain: 1 },
+      { at: 2, gain: 0 },
+      { at: 3, gain: 1 },
+    ],
+  });
+  project.assets = [asset];
+  project.clips = [clip];
+  project.duration = 2;
+  const prepared = collectRenderableAudioClips(project, {
+    rangeStartSeconds: 0.25,
+    rangeEndSeconds: 1.5,
+  })[0]!;
+  const context = new FakeOfflineAudioContext() as unknown as FakeOfflineAudioContext &
+    OfflineAudioContext;
+  await scheduleOfflineAudioClipMix(context, prepared, createAudioBuffer(1, 48000, 144000));
+  expect(context.gains[1]?.gain.setValueAtTime).toHaveBeenCalledWith(0.75, 0);
+  expect(context.gains[1]?.gain.linearRampToValueAtTime).toHaveBeenCalledWith(0, 0.75);
+  expect(context.gains[1]?.gain.linearRampToValueAtTime).toHaveBeenCalledWith(0.5, 1.25);
+});

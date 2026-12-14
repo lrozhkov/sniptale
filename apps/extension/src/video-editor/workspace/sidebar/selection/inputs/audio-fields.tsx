@@ -15,6 +15,7 @@ import {
 import { getClipGainRange } from '../../../../../features/video/project/timeline/basics';
 import type { VideoProjectClip } from '../../../../../features/video/project/types';
 import type { WorkspaceSidebarProps } from '../../contracts/props';
+import { AudioGainFields } from '../../../../../ui/audio/take-fields';
 import { AudioEnvelopeFields, AudioVolumeField } from './audio-controls';
 
 function renderSharedAudioFields(params: {
@@ -47,6 +48,18 @@ function renderSharedAudioFields(params: {
           startValue={gainRange.start}
           onChange={(patch) => params.onUpdateClipAudioEnvelope(params.clip.id, patch)}
         />
+        {params.clip.type === 'AUDIO' && (
+          <AudioGainFields
+            key={params.clip.id}
+            start={params.clip.sourceStart}
+            end={params.clip.sourceStart + params.clip.sourceDuration}
+            points={params.clip.gainPoints}
+            disabled={params.disabled}
+            onChange={(gainPoints) =>
+              params.onUpdateClipAudioEnvelope(params.clip.id, { gainPoints })
+            }
+          />
+        )}
       </InspectorDetails>
     </>
   );

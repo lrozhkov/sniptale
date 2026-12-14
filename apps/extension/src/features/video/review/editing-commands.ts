@@ -285,7 +285,12 @@ function insertSpatialTarget(
   return next;
 }
 
-function planStep(document: ReviewDocument, duration: number, input: EditingOperation) {
+function planStep(
+  document: ReviewDocument,
+  duration: number,
+  input: EditingOperation,
+  ui?: import('./advanced/types').QuickEditUiState
+) {
   const content = document.advancedContent;
   const segments = buildReviewTimeMap(duration, document.edits);
   const id = 'id' in input ? input.id : crypto.randomUUID();
@@ -360,7 +365,8 @@ function planStep(document: ReviewDocument, duration: number, input: EditingOper
           ...(input.onDependents ? { onDependents: input.onDependents } : {}),
           ...(input.changes ? { changes: input.changes } : {}),
         },
-        input.keys
+        input.keys,
+        ui
       );
       if (planned.operation.target !== 'advancedContent') throw new Error('use-timeline-edit');
       return { after: planned.operation.after, result: { id: planned.id } };
@@ -632,7 +638,8 @@ export function planReviewBatch(
   document: ReviewDocument,
   duration: number,
   operations: EditingOperation[],
-  issues?: EditingBatchIssue[]
+  issues?: EditingBatchIssue[],
+  ui?: import('./advanced/types').QuickEditUiState
 ) {
   let after = document.advancedContent;
   const refs = new Map<string, string>();
@@ -649,7 +656,7 @@ export function planReviewBatch(
         if (!target) throw new Error('missing-ref');
         input = { ...input, id: target };
       }
-      const step = planStep({ ...document, advancedContent: after }, duration, input);
+      const step = planStep({ ...document, advancedContent: after }, duration, input, ui);
       if ('connect' in input && input.connect && 'id' in step.result && step.result.id) {
         const { from, easing } = input.connect;
         const previous = from.startsWith('$') ? refs.get(from.slice(1)) : from;

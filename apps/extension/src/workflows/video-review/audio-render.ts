@@ -424,6 +424,7 @@ async function scheduleClipWindows(
         entry,
         duration: entry.duration,
         elapsed: Math.max(0, localFrom - leadSeconds),
+        until: Math.max(0, localFrom - leadSeconds),
       })[0]![1];
       gain.gain.setValueAtTime(precedingGain, Math.max(0, audibleFrom - outStart));
     }
@@ -432,6 +433,7 @@ async function scheduleClipWindows(
         entry,
         duration: entry.duration,
         elapsed: Math.max(0, localAt(audibleFrom)),
+        until: localTo,
       }),
     ].sort(([left], [right]) => left - right);
     let first = true;
@@ -447,6 +449,7 @@ async function scheduleClipWindows(
       entry,
       duration: entry.duration,
       elapsed: Math.max(0, localAt(audibleTo)),
+      until: localTo,
     })[0]![1];
     if (first) gain.gain.setValueAtTime(tailGain, windowEndAt);
     else gain.gain.linearRampToValueAtTime(tailGain, windowEndAt);

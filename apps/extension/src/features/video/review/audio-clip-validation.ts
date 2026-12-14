@@ -1,3 +1,4 @@
+import { parseAudioGainPoints } from '../audio/source-envelope';
 import { parseAudioProcessing } from '@sniptale/runtime-contracts/audio-effects';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { isBoundedNumber } from '../project/validation/primitives';
@@ -34,6 +35,9 @@ export function parseReviewAudioClip(
     !isBoundedNumber(value['fadeOut'], 0, MAX_AUDIO_FADE_SECONDS)
   )
     return null;
+  const gainPoints =
+    value['gainPoints'] === undefined ? undefined : parseAudioGainPoints(value['gainPoints']);
+  if (gainPoints === null) return null;
   const audioProcessing =
     value['audioProcessing'] === undefined
       ? undefined
@@ -76,6 +80,7 @@ export function parseReviewAudioClip(
     return null;
   return {
     ...(value['timeDomain'] === 'result' ? { timeDomain: 'result' as const } : {}),
+    ...(gainPoints ? { gainPoints } : {}),
     ...(audioProcessing ? { audioProcessing } : {}),
     ...(textSnapshot ? { textSnapshot } : {}),
     ...(sourceAnchor ? { sourceAnchor } : {}),

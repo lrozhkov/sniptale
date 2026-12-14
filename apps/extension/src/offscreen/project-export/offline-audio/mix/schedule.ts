@@ -4,7 +4,7 @@ import {
   createReviewAudioClipRenderer,
   REVIEW_AUDIO_CLIP_PADDING_SECONDS,
 } from '../../../../workflows/video-review/audio-clip-render';
-import { buildAudioFadeEnvelope } from '../../../../features/video/audio/fades';
+import { buildAudioLevelEnvelope } from '../../../../features/video/audio/fades';
 import { renderTempoBuffer } from '../../../../features/video/audio/tempo-buffer';
 import { getTransitionProgress } from '../../../../features/video/project/transition/runtime';
 import { clampClipPlaybackRate } from '../../../../features/video/project/timeline';
@@ -244,11 +244,20 @@ function connectAudioFade(
   input: GainNode,
   clip: OfflineAudioRenderableClip
 ): GainNode {
-  if (clip.fadeInMs <= 0 && clip.fadeOutMs <= 0) return input;
+  const gainPoints =
+    'sourceKind' in clip && clip.sourceKind === 'source-voiceover'
+      ? clip.playbackEntry.gainPoints
+      : 'gainPoints' in clip
+        ? clip.gainPoints
+        : undefined;
+  if (!gainPoints?.length && clip.fadeInMs <= 0 && clip.fadeOutMs <= 0) return input;
   const output = context.createGain();
   input.connect(output);
   const start = Math.max(0, clip.startTime);
-  const points = buildAudioFadeEnvelope({
+  const points = buildAudioLevelEnvelope({
+    gainPoints,
+    sourceStart: clip.sourceStart,
+    sourceRate: clampClipPlaybackRate(clip.playbackRate ?? 1),
     duration: clip.audioFadePhase?.duration ?? clip.duration,
     offset: clip.audioFadePhase?.offset ?? 0,
     fadeIn: clip.fadeInMs / 1000,

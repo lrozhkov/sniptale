@@ -538,3 +538,77 @@ it.each(['voiceover', 'music'] as const)(
     });
   }
 );
+
+it('creates file points from speech, selects the next point and edits its level', async () => {
+  const { createQuickEditAdvancedState } =
+    await import('../../features/video/review/advanced/defaults');
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  advanced.ui.tracks.audio = true;
+  const clip = createQuickEditAudioClip({
+    id: 'm',
+    assetId: 'music',
+    timelineStart: 0,
+    duration: 5,
+    endMax: 10,
+  });
+  advanced.audio.music = [clip];
+  const show = () =>
+    act(() =>
+      root.render(
+        <ReviewAudioClipEditor
+          lane="music"
+          advanced={advanced}
+          clip={clip}
+          busy={false}
+          onPatch={onPatch}
+          onDelete={onDelete}
+        />
+      )
+    );
+  const click = (key: string) =>
+    act(() =>
+      host
+        .querySelector<HTMLButtonElement>(
+          'button[aria-label="gallery.videoReview.' +
+            key +
+            '"],button[title="gallery.videoReview.' +
+            key +
+            '"]'
+        )!
+        .click()
+    );
+  show();
+  act(() =>
+    host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-animation"]')!.click()
+  );
+  click('gainDuck');
+  expect(host.textContent).toContain('gallery.videoReview.gainNoVoice');
+  expect(onPatch).not.toHaveBeenCalled();
+  advanced.audio.voiceover = [{ ...clip, id: 'speech', timelineStart: 1, duration: 2 }];
+  click('gainDuck');
+  const gainPoints = [
+    { at: 0.85, gain: 1 },
+    { at: 1, gain: 0.25 },
+    { at: 3, gain: 0.25 },
+    { at: 3.35, gain: 1 },
+  ];
+  expect(onPatch).toHaveBeenCalledWith({ gainPoints });
+  clip.gainPoints = gainPoints;
+  show();
+  click('gainNext');
+  const field = host.querySelector<HTMLInputElement>(
+    'input[aria-label="gallery.videoReview.gainLevel"]'
+  )!;
+  setValue(field, '40');
+  act(() => field.dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
+  expect(onPatch).toHaveBeenLastCalledWith({
+    gainPoints: [gainPoints[0], { at: 1, gain: 0.4 }, ...gainPoints.slice(2)],
+  });
+  click('gainRemove');
+  expect(onPatch).toHaveBeenLastCalledWith({ gainPoints: [gainPoints[0], ...gainPoints.slice(2)] });
+  click('gainAdd');
+  expect(onPatch).toHaveBeenLastCalledWith({
+    gainPoints: expect.arrayContaining([{ at: 0.925, gain: expect.closeTo(0.625) }]),
+  });
+});

@@ -1,6 +1,6 @@
 import { planReviewBatch } from './editing-commands';
 import { expect, it } from 'vitest';
-import { createQuickEditAdvancedContent } from './advanced/defaults';
+import { createQuickEditAdvancedState, createQuickEditAdvancedContent } from './advanced/defaults';
 import { inspectReviewObjects, planObjectEdit } from './agent-objects';
 import type { ReviewDocument } from './types';
 
@@ -545,4 +545,155 @@ it('allows catalog assignment but rejects forged identities in the same object e
     { ...role, changes: [{ action: 'remove', path: assign.path }] },
   ]);
   expect(clear.after.audio.roleProcessing?.music).toBeUndefined();
+});
+
+it('generates editable gain points in asset seconds and protects manual changes', () => {
+  const ui = createQuickEditAdvancedState().ui;
+  ui.mode = 'advanced';
+  ui.tracks.audio = true;
+  const doc: ReviewDocument = {
+    edits: [],
+    annotations: [],
+    canvasComments: [],
+    advancedContent: createQuickEditAdvancedContent(),
+  };
+  const clip = {
+    id: 'bed',
+    assetId: 'music',
+    timelineStart: 2,
+    sourceOffset: 5,
+    duration: 12,
+    muted: false,
+    volume: 1,
+    fadeIn: 0,
+    fadeOut: 0,
+  };
+  doc.advancedContent.audio.music = [clip];
+  doc.advancedContent.audio.voiceover = [3, 3.5, 4.6, 7, 10].map((timelineStart, i) => ({
+    ...clip,
+    id: 'take' + i,
+    assetId: 'speech',
+    sourceOffset: 0,
+    timelineStart,
+    duration: 1,
+    muted: i === 4,
+  }));
+  const id = 'audio/music/@bed';
+  type Curve =
+    | { at: number; gain: number }[]
+    | { underVoice: number; attack: number; release: number; replace?: boolean; other?: boolean };
+  const set = (value: Curve) => ({
+    type: 'object.edit' as const,
+    id,
+    action: 'update' as const,
+    changes: [{ action: 'set' as const, path: ['gainPoints'], value }],
+  });
+  const generate = { underVoice: 0.25, attack: 0.25, release: 0.5 };
+  expect(inspectReviewObjects(doc, id)).toMatchObject({
+    properties: expect.arrayContaining([
+      expect.objectContaining({ path: ['gainPoints'], clock: 'asset', animation: 'keys' }),
+    ]),
+  });
+  const run = (value: Curve) => planReviewBatch(doc, 20, [set(value)], undefined, ui).after;
+  const points = run(generate).audio.music[0]?.gainPoints;
+  expect(points).toEqual([
+    { at: 5.75, gain: 1 },
+    { at: 6, gain: 0.25 },
+    { at: 8.6, gain: 0.25 },
+    { at: 9.1, gain: 1 },
+    { at: 9.75, gain: 1 },
+    { at: 10, gain: 0.25 },
+    { at: 11, gain: 0.25 },
+    { at: 11.5, gain: 1 },
+  ]);
+  for (const value of [
+    { ...generate, attack: 0 },
+    { ...generate, underVoice: 1 },
+    { ...generate, other: true },
+  ])
+    expect(() => run(value)).toThrow('invalid-ducking');
+  ui.tracks.audio = false;
+  expect(() => run(generate)).toThrow('no-voice-overlap');
+  ui.tracks.audio = true;
+  doc.advancedContent = run([{ at: 7, gain: 0.6 }]);
+  expect(() => run(generate)).toThrow('gain-points-exist');
+  expect(run({ ...generate, replace: true }).audio.music[0]?.gainPoints).toEqual(points);
+  expect(doc.advancedContent.audio.music[0]?.gainPoints).toEqual([{ at: 7, gain: 0.6 }]);
+});
+
+it('preserves manual points when the voice gain is zero and maps silent plateaus at 2x', () => {
+  const ui = createQuickEditAdvancedState().ui;
+  ui.mode = 'advanced';
+  ui.tracks.audio = true;
+  const doc: ReviewDocument = {
+    edits: [],
+    annotations: [],
+    canvasComments: [],
+    advancedContent: createQuickEditAdvancedContent(),
+  };
+  const clip = {
+    id: 'song',
+    assetId: 'music',
+    timelineStart: 0,
+    sourceOffset: 0,
+    duration: 6,
+    muted: false,
+    volume: 1,
+    fadeIn: 0,
+    fadeOut: 0,
+    gainPoints: [{ at: 0, gain: 0.6 }],
+  };
+  const voice = {
+    ...clip,
+    id: 'take',
+    assetId: 'speech',
+    sourceOffset: 2,
+    duration: 12,
+    tempo: 2,
+    gainPoints: [{ at: 0, gain: 0 }],
+  };
+  doc.advancedContent.audio.music = [clip];
+  doc.advancedContent.audio.voiceover = [voice];
+  const generate = () =>
+    planReviewBatch(
+      doc,
+      10,
+      [
+        {
+          type: 'object.edit',
+          action: 'update',
+          id: 'audio/music/@song',
+          changes: [
+            { action: 'set', path: ['gainPoints'], value: { underVoice: 0.25, replace: true } },
+          ],
+        },
+      ],
+      undefined,
+      ui
+    );
+  expect(generate).toThrow('no-voice-overlap');
+  voice.gainPoints = [
+    { at: 2, gain: 1 },
+    { at: 4, gain: 0 },
+    { at: 10, gain: 0 },
+    { at: 12, gain: 1 },
+  ];
+  expect(generate().after.audio.music[0]?.gainPoints).toEqual([
+    { at: 0, gain: 0.25 },
+    { at: 1, gain: 0.25 },
+    { at: 1.35, gain: 1 },
+    { at: 3.85, gain: 1 },
+    { at: 4, gain: 0.25 },
+    { at: 6, gain: 0.25 },
+    { at: 6.35, gain: 1 },
+  ]);
+  clip.timelineStart = 1;
+  clip.duration = 3;
+  expect(generate).toThrow('no-voice-overlap');
+  // The second audible part starts exactly at the result end, after this overlap.
+  clip.duration = 6;
+  clip.timelineStart = 7;
+  voice.timelineStart = 6;
+  expect(generate).toThrow('no-voice-overlap');
+  expect(doc.advancedContent.audio.music[0]?.gainPoints).toEqual([{ at: 0, gain: 0.6 }]);
 });

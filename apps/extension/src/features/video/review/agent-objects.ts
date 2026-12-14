@@ -27,9 +27,11 @@ import {
   reviewShapeAt,
   type RectangleEdits,
 } from './annotation-effects/shape';
-import { buildReviewTimeMap } from './timeline';
+import { MAX_AUDIO_GAIN_POINTS } from '../audio/source-envelope';
+import { musicGainPoints } from './advanced/effective';
+import { buildReviewAudioTimeMap, buildReviewTimeMap } from './timeline';
 import { REVIEW_CLICK_BOUNDS } from '../project/action-feedback/validation';
-import { reviewMusicRoles } from './advanced/types';
+import { reviewMusicRoles, type QuickEditUiState } from './advanced/types';
 import { moveQuickEditAudioClip } from './advanced/audio';
 import { copyReviewFocus, removeReviewFocusRegions } from './advanced/zoom';
 import { createQuickEditFocusKeyAtPhase } from './advanced/focus-keyframes';
@@ -281,8 +283,26 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
       });
     }
   }
+  const externalAudio =
+    path[0] === 'audio' && path.length === 3 && (path[1] === 'music' || path[1] === 'voiceover');
+  if (externalAudio)
+    result.push({
+      path: ['gainPoints'],
+      current: structuredClone(value['gainPoints'] ?? []),
+      type: 'array',
+      animation: 'keys',
+      clock: 'asset',
+      interpolation: ['linear'],
+      maxItems: MAX_AUDIO_GAIN_POINTS,
+      fields: { at: { min: 0, max: 86400, unit: 'seconds' }, gain: { min: 0, max: 1 } },
+      write: 'validate-with-dry-run',
+      ...(path[1] === 'music' && (value['role'] ?? 'music') === 'music'
+        ? { generate: { underVoice: 0.25, attack: 0.15, release: 0.35 } }
+        : {}),
+    });
   function walk(data: Record<string, unknown>, parents: string[]) {
     for (const [name, current] of Object.entries(data)) {
+      if (externalAudio && !parents.length && name === 'gainPoints') continue;
       const fields = [...parents, name];
       if (
         background?.enabled &&
@@ -417,7 +437,8 @@ export function planObjectEdit(
   document: ReviewDocument,
   duration: number,
   edit: Request,
-  keys?: RectangleEdits
+  keys?: RectangleEdits,
+  ui?: QuickEditUiState
 ) {
   const item = objects(document).get(edit.id);
   if (!item) throw new Error('missing-item');
@@ -437,7 +458,49 @@ export function planObjectEdit(
   // Compare protected fields against the exact identities allocated by the catalog.
   // Never authorize caller-provided IDs, even in a later patch in the same edit.
   const generated: Parameters<typeof patchTrackValue>[1] = [];
-  const next = patchTrackValue(value, edit.changes ?? [], edit.id === 'audio', (change) => {
+  const changes = (edit.changes ?? []).map((change) => {
+    if (
+      change.action !== 'set' ||
+      change.path.length !== 1 ||
+      change.path[0] !== 'gainPoints' ||
+      !isPlainRecord(change.value)
+    )
+      return change;
+    const { underVoice, attack, release, replace } = change.value;
+    if (
+      !ui ||
+      path[0] !== 'audio' ||
+      path[1] !== 'music' ||
+      path.length !== 3 ||
+      edit.action !== 'update' ||
+      edit.changes?.length !== 1 ||
+      typeof underVoice !== 'number' ||
+      (attack !== undefined && typeof attack !== 'number') ||
+      (release !== undefined && typeof release !== 'number') ||
+      (replace !== undefined && typeof replace !== 'boolean') ||
+      Object.keys(change.value).some(
+        (k) => !['underVoice', 'attack', 'release', 'replace'].includes(k)
+      )
+    )
+      throw Error('invalid-ducking');
+    if (Array.isArray(value['gainPoints']) && value['gainPoints'].length && !replace)
+      throw Error('gain-points-exist');
+    const scene = buildReviewTimeMap(duration, document.edits);
+    const audioTimeline = buildReviewAudioTimeMap(duration, document.edits, scene) ?? scene;
+    const points = musicGainPoints(
+      { ...document.advancedContent, ui, audioTimeline },
+      String(value['id']),
+      {
+        underVoice,
+        resultEnd: scene.at(-1)?.resultEnd ?? 0,
+        ...(typeof attack === 'number' ? { attack } : {}),
+        ...(typeof release === 'number' ? { release } : {}),
+      }
+    );
+    if (!points.length) throw Error('no-voice-overlap');
+    return { ...change, value: points };
+  });
+  const next = patchTrackValue(value, changes, edit.id === 'audio', (change) => {
     if (path[0] !== 'audio') return;
     const field = change.path;
     if (

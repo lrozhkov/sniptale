@@ -304,6 +304,16 @@ To adjust a role without changing individual clips, use this operation in `edit.
 
 Use the path `["roleModes","sfx"]` to change the mode of the effects. Use `mix`, `mute`, or `solo` for each role. Solo isolates all selected roles and silences the source and automatic clicks. Save the previous modes before a test. Restore them before delivery.
 
+To lower music during speech, finish the voice edits first. Use the music clip address from `audio.import`. Send this operation in `edit.batch` to create editable volume points.
+
+```json
+{"type":"object.edit","id":"MUSIC_ADDRESS","action":"update","changes":[{"action":"set","path":["gainPoints"],"value":{"underVoice":0.25,"attack":0.15,"release":0.35}}]}
+```
+
+Use a multiplier from 0 to less than 1. Attack and release take 0.01 to 10 seconds each. The editor uses voice clip intervals and joins short gaps. If you get `no-voice-overlap`, check the clip times and mute settings. Read the points before a second pass. Use `"replace":true` only to replace the entire curve. Later voice edits keep the points in place.
+
+For manual control on an imported clip, set `gainPoints` to an array such as `[{"at":0,"gain":1},{"at":2,"gain":0.4}]`. Use increasing times in seconds from the start of the audio file. Gain ranges from 0 to 1. The curve holds the first and last levels outside the points. Set an empty array to clear the curve.
+
 For effect names, defaults and limits, call `tracks.read` with `{"catalog":{"kind":"audio-effects"}}`. Set `roleProcessing` on `audio` or `audioProcessing` on a clip. Each chain accepts up to eight effects. Use `wet` from 0 to 1. Optional fields include `denoise` (boolean), `pitch` (semitones) and `bypassed` (boolean). A set operation replaces the chain. For one parameter, edit its path in the existing chain. The editor supplies processor IDs. To clear a chain, use `remove` without a value.
 
 ```json

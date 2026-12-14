@@ -1,5 +1,10 @@
 import { expect, it } from 'vitest';
-import { buildAudioFadeEnvelope, getAudioFadeFactor, getAudioFadeLimitSeconds } from './fades';
+import {
+  buildAudioLevelEnvelope,
+  buildAudioFadeEnvelope,
+  getAudioFadeFactor,
+  getAudioFadeLimitSeconds,
+} from './fades';
 
 it.each([
   [0, 0],
@@ -67,4 +72,38 @@ it('includes the non-integer crossing and retains a no-fade end', () => {
     [2, 1],
     [4, 1],
   ]);
+});
+
+it('composes a bounded source gain curve and overlapping fades with less than 0.001 error', () => {
+  const args = {
+    duration: 4,
+    intervalDuration: 2,
+    elapsed: 0.125,
+    until: 1.75,
+    sourceStart: 10,
+    sourceRate: 2,
+    rate: 2,
+    fadeIn: 3,
+    fadeOut: 3,
+  };
+  expect(buildAudioLevelEnvelope(args)).toEqual(buildAudioFadeEnvelope(args));
+  const curve = buildAudioLevelEnvelope({
+    ...args,
+    gainPoints: [
+      { at: 10, gain: 1 },
+      { at: 12, gain: 0 },
+      { at: 14, gain: 1 },
+    ],
+  });
+  expect(curve[0]![0]).toBe(0.125);
+  expect(curve.at(-1)![0]).toBe(1.75);
+  for (let i = 1; i < curve.length; i++) {
+    const [a, x] = curve[i - 1]!,
+      [b, y] = curve[i]!;
+    const mid = (a + b) / 2;
+    expect(b).toBeGreaterThan(a);
+    expect(
+      Math.abs((x + y) / 2 - Math.abs(1 - mid) * getAudioFadeFactor(args, mid * 2))
+    ).toBeLessThanOrEqual(0.001);
+  }
 });

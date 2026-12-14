@@ -501,3 +501,34 @@ it('never schedules original DSP audio for a held frame', () => {
     [4, 2, 2, 1],
   ]);
 });
+
+it('resumes automation at the trimmed asset position with stretched rate and clipped end', () => {
+  const entry: QuickEditAudioPlanEntry = {
+    lane: 'music',
+    clipId: 'm',
+    source: { kind: 'project', assetId: 'm' },
+    sourceOffset: 10,
+    timelineStart: 1,
+    duration: 3,
+    playbackRate: 2,
+    fadeIn: 0,
+    fadeOut: 0,
+    volume: 0.5,
+    gainPoints: [
+      { at: 10, gain: 1 },
+      { at: 12, gain: 0 },
+      { at: 14, gain: 1 },
+    ],
+  };
+  expect(planQuickEditClipPlayback({ entry, outputTime: 1.5, audioNow: 10 })?.envelope).toEqual([
+    [10, 0.25],
+    [10.5, 0],
+    [11.5, 0.5],
+    [12.5, 0.5],
+  ]);
+  expect(buildQuickEditClipEnvelope({ entry, elapsed: 0.5, until: 1.5, duration: 3 })).toEqual([
+    [0.5, 0.25],
+    [1, 0],
+    [1.5, 0.25],
+  ]);
+});

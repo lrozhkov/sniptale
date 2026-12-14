@@ -1170,3 +1170,56 @@ it('routes mixed roles to editable Native masters without changing IDs, fades or
     { id: 'conversion-1:music:2', trackId: 'room' },
   ]);
 });
+
+it('retains the gain curve on trimmed music and rejects a downgrade or duplicate time', () => {
+  const input = fixture();
+  const gainPoints = [
+    { at: 1, gain: 1 },
+    { at: 3, gain: 0.2 },
+    { at: 4, gain: 0.2 },
+    { at: 5, gain: 1 },
+  ];
+  input.audio.music = [{ ...input.audio.voiceover[0]!, id: 'bed', gainPoints }];
+  input.audio.voiceover = [];
+  const result = planReviewProjectAudio(input);
+  if (result.status !== 'prepared') throw Error(JSON.stringify(result.issues));
+  const clip = result.clips[0]!;
+  const project: VideoProject = {
+    ...createVideoProjectFromRecording({
+      recordingId: 'recording',
+      filename: 'Original.webm',
+      width: 640,
+      height: 360,
+      duration: 20,
+      mimeType: 'video/webm',
+      size: 100,
+      hasAudio: true,
+    }),
+    version: 66,
+    assets: result.assets,
+    tracks: result.tracks,
+    clips: result.clips,
+  };
+  expect(clip.gainPoints).toEqual(gainPoints);
+  expect(clip.gainPoints).not.toBe(gainPoints);
+  expect(parseHydratableVideoProject(project)?.clips[0]).toMatchObject({ gainPoints });
+  expect(parseHydratableVideoProject({ ...project, version: 65 })).toBeNull();
+  expect(
+    parseHydratableVideoProject({
+      ...project,
+      clips: [{ ...clip, gainPoints: [gainPoints[0], gainPoints[0]] }],
+    })
+  ).toBeNull();
+  const entry = buildQuickEditAudioPlan(input.audio)[0]!;
+  for (const elapsed of [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.8]) {
+    const expected =
+      buildQuickEditClipEnvelope({ entry, duration: entry.duration, elapsed })[0]![1] * 0.4;
+    expect(getClipCompositeAudioGain(project, clip, clip.startTime + elapsed)).toBeCloseTo(
+      expected,
+      10
+    );
+  }
+  expect(getClipCompositeAudioGain(project, clip, clip.startTime + 1)).toBeCloseTo(
+    (1.7 * 0.4 * 0.2) / 3
+  );
+});

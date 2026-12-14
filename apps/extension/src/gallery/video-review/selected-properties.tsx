@@ -435,7 +435,7 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
                 {...(props.onSelectText ? { onSelectText: props.onSelectText } : {})}
               />
             ) : (
-              <ReviewAudioInspectorSection audio={audio} busy={busy} />
+              <ReviewAudioInspectorSection advanced={advanced} audio={audio} busy={busy} />
             )}
           </>
         ) : selectedSourceStyle ? (

@@ -2182,3 +2182,34 @@ it('applies only the selected role after clip processing and preserves authored 
   role.bypassed = true;
   expect(resolveQuickEditEffectiveState(state).music[0]?.audioProcessing).toEqual(fx);
 });
+
+it('admits only ordered gain points on current external clips', () => {
+  const state = createQuickEditAdvancedState();
+  state.ui.mode = 'advanced';
+  state.ui.tracks.audio = true;
+  const gainPoints = [
+    { at: 0, gain: 1 },
+    { at: 2, gain: 0.25 },
+  ];
+  state.audio.music = [
+    {
+      id: 'm',
+      assetId: 'asset',
+      timelineStart: 0,
+      sourceOffset: 0,
+      duration: 3,
+      volume: 1,
+      muted: false,
+      fadeIn: 0,
+      fadeOut: 0,
+      gainPoints,
+    },
+  ];
+  const loaded = loadQuickEditAdvancedState(state)!;
+  expect(buildQuickEditAudioPlan(resolveQuickEditEffectiveState(loaded))[0]?.gainPoints).toEqual(
+    gainPoints
+  );
+  expect(loadQuickEditAdvancedState({ ...state, schemaVersion: 54 })).toBeNull();
+  gainPoints.reverse();
+  expect(loadQuickEditAdvancedState(state)).toBeNull();
+});

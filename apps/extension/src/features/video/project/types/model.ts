@@ -90,6 +90,7 @@ export const FOCUS_KEYS_PROJECT_VERSION = 61;
 export const RECTANGLE_PROJECT_VERSION = 62;
 export const LIVE_REGION_PROJECT_VERSION = 63;
 export const TRACK_MIX_PROJECT_VERSION = 64;
+export const GAIN_POINTS_PROJECT_VERSION = 66;
 export const TRACK_PROCESSING_PROJECT_VERSION = 65;
 
 /** Freeze pauses on the original Gallery scene and its separate audio clock. */
@@ -367,6 +368,7 @@ export interface VideoProjectVideoClip extends VideoProjectBaseClip, VideoProjec
 }
 
 export interface VideoProjectAudioClip extends VideoProjectBaseClip {
+  gainPoints?: import('../../audio/source-envelope').AudioGainPoint[];
   audioProcessing?: import('@sniptale/runtime-contracts/audio-effects').AudioProcessing;
   /** Retain the full take without extending the montage when set to project. */
   durationMode?: VideoProjectDurationMode;
@@ -522,7 +524,8 @@ export interface VideoProject {
     | 62
     | 63
     | 64
-    | 65;
+    | 65
+    | 66;
   sourceInteractionDocuments?: VideoProjectSourceInteractionDocument[];
   sourceVoiceoverDocuments?: VideoProjectSourceVoiceoverDocument[];
   sourceAudioDocuments?: VideoProjectSourceAudioDocument[];

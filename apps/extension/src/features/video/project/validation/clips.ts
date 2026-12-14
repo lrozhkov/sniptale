@@ -1,3 +1,4 @@
+import { parseAudioGainPoints } from '../../audio/source-envelope';
 import { MAX_RECTANGLE_KEYS, rectangleKeyCount, validNativeRectangle } from '../motion/rectangle';
 import { validAnimationClock } from '../effect-instance/timing';
 import { validAnimatedTitle, validAnimatedTitleWork } from '../text/animated-title';
@@ -624,6 +625,11 @@ function admitVideoProjectClip(
   )
     return false;
 
+  if (
+    value['gainPoints'] !== undefined &&
+    (value['type'] !== VideoProjectClipType.AUDIO || !parseAudioGainPoints(value['gainPoints']))
+  )
+    return false;
   if (
     value['audioProcessing'] !== undefined &&
     ((value['type'] !== VideoProjectClipType.VIDEO &&

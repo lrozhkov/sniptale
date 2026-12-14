@@ -12,6 +12,7 @@ import {
   RECTANGLE_PROJECT_VERSION,
   LIVE_REGION_PROJECT_VERSION,
   TRACK_MIX_PROJECT_VERSION,
+  GAIN_POINTS_PROJECT_VERSION,
   TRACK_PROCESSING_PROJECT_VERSION,
   FOCUS_KEYS_PROJECT_VERSION,
   SOURCE_VOICEOVER_CLOCK_PROJECT_VERSION,
@@ -47,6 +48,11 @@ function getMutationSchemaVersion(
       : 2,
     (patch.sceneBackground ?? project.sceneBackground)?.motion !== undefined ? 51 : 2,
     project.version,
+    (patch.sourceVoiceoverDocuments ?? project.sourceVoiceoverDocuments)?.some(
+      (d) => d.take.gainPoints !== undefined
+    )
+      ? GAIN_POINTS_PROJECT_VERSION
+      : 2,
     (patch.tracks ?? project.tracks).some((track) => track.audioProcessing !== undefined)
       ? TRACK_PROCESSING_PROJECT_VERSION
       : 2,
@@ -113,6 +119,8 @@ function motionSchemaRequirement(regions: VideoProject['motionRegions']): VideoP
 }
 
 function clipSchemaRequirement(clips: VideoProject['clips']): VideoProject['version'] {
+  if (clips.some((c) => c.type === 'AUDIO' && c.gainPoints !== undefined))
+    return GAIN_POINTS_PROJECT_VERSION;
   if (clips.some((c) => c.type === 'SHAPE' && c.rectangle?.live))
     return LIVE_REGION_PROJECT_VERSION;
   if (clips.some((clip) => clip.type === 'SHAPE' && clip.rectangle))

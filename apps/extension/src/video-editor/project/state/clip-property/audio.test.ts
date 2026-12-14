@@ -195,3 +195,28 @@ it('restores transferred muted AUDIO through one positive-volume history action'
     store.setState(initial, true);
   }
 });
+
+it('edits file gain points only on unlocked audio and preserves endpoint levels', () => {
+  const store = createAudioPropertyStore();
+  const project = createProjectWithEditableClip();
+  Object.assign(project.clips[0]!, { type: VideoProjectClipType.AUDIO });
+  store.getState().setProject(project);
+  const gainPoints = [
+    { at: 0, gain: 0.2 },
+    { at: 1, gain: 0.6 },
+  ];
+  const patch = (points: typeof gainPoints) =>
+    store.getState().updateClipAudioEnvelope('clip-1', { gainPoints: points });
+  patch(gainPoints);
+  expect(store.getState().project).toMatchObject({
+    version: 66,
+    clips: [{ gainPoints, volumeEnvelopeStart: 1, volumeEnvelopeEnd: 1 }],
+  });
+  patch([...gainPoints, ...gainPoints]);
+  expect(store.getState().project?.clips[0]).toMatchObject({ gainPoints });
+  store
+    .getState()
+    .setProject({ ...project, tracks: project.tracks.map((t) => ({ ...t, locked: true })) });
+  patch(gainPoints);
+  expect(store.getState().project?.clips[0]).not.toHaveProperty('gainPoints');
+});

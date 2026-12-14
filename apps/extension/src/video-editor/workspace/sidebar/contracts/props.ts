@@ -129,7 +129,7 @@ export interface WorkspaceSidebarProps {
   ) => void;
   onUpdateClipAudioEnvelope: (
     clipId: string,
-    patch: { volumeEnvelopeEnd?: number; volumeEnvelopeStart?: number }
+    patch: import('../../../contracts/commands/patches').VideoEditorAudioEnvelopePatch
   ) => void;
   onUpdateClipFades: (clipId: string, patch: { fadeInMs?: number; fadeOutMs?: number }) => void;
   onUpdateClipPlaybackRate?: (clipId: string, playbackRate: number) => void;

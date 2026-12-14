@@ -45,7 +45,7 @@ export type {
   QuickEditFocusKey,
 } from '../../project/motion/focus-keyframes';
 
-export const QUICK_EDIT_ADVANCED_SCHEMA_VERSION = 54;
+export const QUICK_EDIT_ADVANCED_SCHEMA_VERSION = 55;
 
 /** Bumped in v2: v1 placements were stored in source time, v2 stores result time. */
 export const QUICK_EDIT_ADVANCED_SCHEMA_V1 = 1;
@@ -239,6 +239,7 @@ export type ReviewAudioRole = ReviewMusicRole | 'voiceover';
 
 /** One voiceover or music clip. Timeline coordinates are in seconds. */
 export interface QuickEditAudioClip {
+  gainPoints?: import('../../audio/source-envelope').AudioGainPoint[];
   /** The music lane shares a clock and visibility. Each role has its own mix gain. */
   role?: ReviewMusicRole;
   timeDomain?: 'result';
