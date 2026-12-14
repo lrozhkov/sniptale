@@ -35,6 +35,7 @@ import {
   reviewAnnotationPlanePoint,
   type ReviewAnnotationGeometry,
 } from './annotation-effects-geometry';
+import { LiveRegionArea } from './live-region-area';
 import type { useReviewAnnotationEffects } from './annotation-effects-editor';
 
 import {
@@ -442,211 +443,229 @@ export function ReviewAnnotationOverlay({
   const rx = (5 * geometry.viewport.width) / Math.max(1, size.width),
     ry = (5 * geometry.viewport.height) / Math.max(1, size.height);
   return (
-    <svg
-      data-ui="gallery.videoReview.annotationOverlay"
-      className="pointer-events-none absolute inset-0 h-full w-full"
-      viewBox={`0 0 ${geometry.viewport.width} ${geometry.viewport.height}`}
-      preserveAspectRatio="none"
-      onPointerMove={(event) => {
-        const current = drag.current;
-        if (!current || current.ended || current.pointerId !== event.pointerId) return;
-        const canonical = reviewAnnotationCanonicalPointer(current.node, current.geometry, event);
-        const point =
-          canonical &&
-          reviewAnnotationPlanePoint(current.geometry, current.instance.attachment, canonical);
-        if (point) {
-          current.point = point;
-          current.bypass = event.altKey;
-          preview(current);
-        }
-      }}
-      onPointerUp={(event) => {
-        if (drag.current?.pointerId === event.pointerId) finish();
-      }}
-      onPointerCancel={cancel}
-      onLostPointerCapture={() => {
-        if (drag.current && !drag.current.ended) cancel();
-      }}
-    >
-      <defs>
-        <clipPath id={clipId}>
-          <polygon points={clip} />
-        </clipPath>
-        {cropClip ? (
-          <clipPath id={`${clipId}-crop`}>
-            <polygon points={cropClip} clipPath={`url(#${clipId})`} />
-          </clipPath>
-        ) : null}
-      </defs>
-      <g
-        data-ui="gallery.videoReview.annotationMagnetGuides"
-        stroke="var(--sniptale-color-accent)"
-        strokeWidth={1}
-        strokeDasharray="4 3"
-      >
-        {guides.map((guide, index) => (
-          <line
-            key={index}
-            x1={guide.start.x}
-            y1={guide.start.y}
-            x2={guide.end.x}
-            y2={guide.end.y}
-            vectorEffect="non-scaling-stroke"
-          />
-        ))}
-      </g>
-      {binding.editor.previewLane?.instances.map((entry) => {
-        const instance = movement?.id === entry.id ? movement : entry;
-        const document = documents.get(instance.snapshotId);
-        if (
-          !document ||
-          !sampleReviewAnnotationEffect(
-            projectReviewAnnotationEffect(instance, binding.segments),
-            animationRuntimeDuration(document),
-            binding.time
-          )
-        )
-          return null;
-        const body = reviewAnnotationBodyGeometry(instance, document, geometry);
-        if (!body) return null;
-        const selected = binding.selectedId === instance.id;
-        const top = body.corners[0],
-          right = body.corners[1];
-        const rotate =
-          top && right ? { x: (top.x + right.x) / 2, y: (top.y + right.y) / 2 - ry * 4 } : null;
-        const label = resolveEffectLocaleText(document.label, locale);
-        const handle = (point: Point, kind: Drag['kind'], name: string, key: string) => {
-          const resizing = kind === 'resize' || (typeof kind === 'object' && 'resize' in kind);
-          const anchor = typeof kind === 'object' && 'anchor' in kind;
-          let display = point;
-          if (resizing) {
-            const center = {
-              x: body.corners.reduce((sum, p) => sum + p.x, 0) / 4,
-              y: body.corners.reduce((sum, p) => sum + p.y, 0) / 4,
-            };
-            const dx = ((point.x - center.x) * size.width) / geometry.viewport.width;
-            const dy = ((point.y - center.y) * size.height) / geometry.viewport.height;
-            const length = Math.hypot(dx, dy);
-            if (length > 0)
-              display = {
-                x: point.x + ((dx / length) * 6 * geometry.viewport.width) / size.width,
-                y: point.y + ((dy / length) * 6 * geometry.viewport.height) / size.height,
-              };
+    <>
+      {' '}
+      <svg
+        data-ui="gallery.videoReview.annotationOverlay"
+        className="pointer-events-none absolute inset-0 h-full w-full"
+        viewBox={`0 0 ${geometry.viewport.width} ${geometry.viewport.height}`}
+        preserveAspectRatio="none"
+        onPointerMove={(event) => {
+          const current = drag.current;
+          if (!current || current.ended || current.pointerId !== event.pointerId) return;
+          const canonical = reviewAnnotationCanonicalPointer(current.node, current.geometry, event);
+          const point =
+            canonical &&
+            reviewAnnotationPlanePoint(current.geometry, current.instance.attachment, canonical);
+          if (point) {
+            current.point = point;
+            current.bypass = event.altKey;
+            preview(current);
           }
-          const Tag = resizing ? 'rect' : 'ellipse';
-          return (
-            <Tag
-              key={key}
-              data-handle={key}
-              role="button"
-              tabIndex={binding.busy ? -1 : 0}
-              aria-label={name}
-              aria-disabled={binding.busy || binding.editor.pending}
-              {...(resizing
-                ? {
-                    x: display.x - rx * 0.8,
-                    y: display.y - ry * 0.8,
-                    width: rx * 1.6,
-                    height: ry * 1.6,
-                  }
-                : { cx: display.x, cy: display.y })}
-              rx={resizing ? rx / 5 : rx}
-              ry={resizing ? ry / 5 : ry}
-              fill={anchor ? 'var(--sniptale-color-accent)' : 'var(--sniptale-color-surface-panel)'}
-              stroke={
-                anchor ? 'var(--sniptale-color-surface-panel)' : 'var(--sniptale-color-accent)'
-              }
+        }}
+        onPointerUp={(event) => {
+          if (drag.current?.pointerId === event.pointerId) finish();
+        }}
+        onPointerCancel={cancel}
+        onLostPointerCapture={() => {
+          if (drag.current && !drag.current.ended) cancel();
+        }}
+      >
+        <defs>
+          <clipPath id={clipId}>
+            <polygon points={clip} />
+          </clipPath>
+          {cropClip ? (
+            <clipPath id={`${clipId}-crop`}>
+              <polygon points={cropClip} clipPath={`url(#${clipId})`} />
+            </clipPath>
+          ) : null}
+        </defs>
+        <g
+          data-ui="gallery.videoReview.annotationMagnetGuides"
+          stroke="var(--sniptale-color-accent)"
+          strokeWidth={1}
+          strokeDasharray="4 3"
+        >
+          {guides.map((guide, index) => (
+            <line
+              key={index}
+              x1={guide.start.x}
+              y1={guide.start.y}
+              x2={guide.end.x}
+              y2={guide.end.y}
               vectorEffect="non-scaling-stroke"
-              className="pointer-events-auto"
-              style={{
-                cursor:
-                  kind === 'rotate'
-                    ? 'grab'
-                    : anchor
-                      ? 'move'
-                      : typeof kind === 'object' && (kind.resize === 1 || kind.resize === 3)
-                        ? 'nesw-resize'
-                        : 'nwse-resize',
-              }}
-              onPointerDown={(event) => begin(event, instance, document, kind)}
-              onKeyDown={(event) => keyboard(event, instance, document, kind, display)}
-            >
-              <title>{name}</title>
-            </Tag>
-          );
-        };
-        return (
-          <g
-            key={instance.id}
-            clipPath={
-              instance.attachment === 'content'
-                ? `url(#${clipId}${cropClip ? '-crop' : ''})`
-                : undefined
-            }
-          >
-            <polygon
-              data-annotation-id={instance.id}
-              role="button"
-              tabIndex={binding.busy ? -1 : 0}
-              aria-label={label}
-              aria-pressed={selected}
-              aria-disabled={binding.busy || binding.editor.pending}
-              points={body.corners.map((point) => `${point.x},${point.y}`).join(' ')}
-              fill="transparent"
-              stroke={selected ? 'var(--sniptale-color-accent)' : 'transparent'}
-              strokeWidth={1.5}
-              vectorEffect="non-scaling-stroke"
-              className="pointer-events-auto cursor-move"
-              onPointerDown={(event) => begin(event, instance, document, 'move')}
-              onKeyDown={(event) => {
-                const point = body.corners[0];
-                if (point) keyboard(event, instance, document, 'move', point);
-              }}
             />
-            {selected &&
-              body.corners.map((point, index) => {
-                if (index === 2)
+          ))}
+        </g>
+        {binding.editor.previewLane?.instances.map((entry) => {
+          const instance = movement?.id === entry.id ? movement : entry;
+          const document = documents.get(instance.snapshotId);
+          if (
+            !document ||
+            !sampleReviewAnnotationEffect(
+              projectReviewAnnotationEffect(instance, binding.segments),
+              animationRuntimeDuration(document),
+              binding.time
+            )
+          )
+            return null;
+          const body = reviewAnnotationBodyGeometry(instance, document, geometry);
+          if (!body) return null;
+          const selected = binding.selectedId === instance.id;
+          const top = body.corners[0],
+            right = body.corners[1];
+          const rotate =
+            top && right ? { x: (top.x + right.x) / 2, y: (top.y + right.y) / 2 - ry * 4 } : null;
+          const label = resolveEffectLocaleText(document.label, locale);
+          const handle = (point: Point, kind: Drag['kind'], name: string, key: string) => {
+            const resizing = kind === 'resize' || (typeof kind === 'object' && 'resize' in kind);
+            const anchor = typeof kind === 'object' && 'anchor' in kind;
+            let display = point;
+            if (resizing) {
+              const center = {
+                x: body.corners.reduce((sum, p) => sum + p.x, 0) / 4,
+                y: body.corners.reduce((sum, p) => sum + p.y, 0) / 4,
+              };
+              const dx = ((point.x - center.x) * size.width) / geometry.viewport.width;
+              const dy = ((point.y - center.y) * size.height) / geometry.viewport.height;
+              const length = Math.hypot(dx, dy);
+              if (length > 0)
+                display = {
+                  x: point.x + ((dx / length) * 6 * geometry.viewport.width) / size.width,
+                  y: point.y + ((dy / length) * 6 * geometry.viewport.height) / size.height,
+                };
+            }
+            const Tag = resizing ? 'rect' : 'ellipse';
+            return (
+              <Tag
+                key={key}
+                data-handle={key}
+                role="button"
+                tabIndex={binding.busy ? -1 : 0}
+                aria-label={name}
+                aria-disabled={binding.busy || binding.editor.pending}
+                {...(resizing
+                  ? {
+                      x: display.x - rx * 0.8,
+                      y: display.y - ry * 0.8,
+                      width: rx * 1.6,
+                      height: ry * 1.6,
+                    }
+                  : { cx: display.x, cy: display.y })}
+                rx={resizing ? rx / 5 : rx}
+                ry={resizing ? ry / 5 : ry}
+                fill={
+                  anchor ? 'var(--sniptale-color-accent)' : 'var(--sniptale-color-surface-panel)'
+                }
+                stroke={
+                  anchor ? 'var(--sniptale-color-surface-panel)' : 'var(--sniptale-color-accent)'
+                }
+                vectorEffect="non-scaling-stroke"
+                className="pointer-events-auto"
+                style={{
+                  cursor:
+                    kind === 'rotate'
+                      ? 'grab'
+                      : anchor
+                        ? 'move'
+                        : typeof kind === 'object' && (kind.resize === 1 || kind.resize === 3)
+                          ? 'nesw-resize'
+                          : 'nwse-resize',
+                }}
+                onPointerDown={(event) => begin(event, instance, document, kind)}
+                onKeyDown={(event) => keyboard(event, instance, document, kind, display)}
+              >
+                <title>{name}</title>
+              </Tag>
+            );
+          };
+          return (
+            <g
+              key={instance.id}
+              clipPath={
+                instance.attachment === 'content'
+                  ? `url(#${clipId}${cropClip ? '-crop' : ''})`
+                  : undefined
+              }
+            >
+              <polygon
+                data-annotation-id={instance.id}
+                role="button"
+                tabIndex={binding.busy ? -1 : 0}
+                aria-label={label}
+                aria-pressed={selected}
+                aria-disabled={binding.busy || binding.editor.pending}
+                points={body.corners.map((point) => `${point.x},${point.y}`).join(' ')}
+                fill="transparent"
+                stroke={selected ? 'var(--sniptale-color-accent)' : 'transparent'}
+                strokeWidth={1.5}
+                vectorEffect="non-scaling-stroke"
+                className="pointer-events-auto cursor-move"
+                onPointerDown={(event) => begin(event, instance, document, 'move')}
+                onKeyDown={(event) => {
+                  const point = body.corners[0];
+                  if (point) keyboard(event, instance, document, 'move', point);
+                }}
+              />
+              {selected &&
+                body.corners.map((point, index) => {
+                  if (index === 2)
+                    return handle(
+                      point,
+                      'resize',
+                      translate('gallery.videoReview.annotationResize'),
+                      'resize'
+                    );
+                  if (index !== 0 && index !== 1 && index !== 3) return null;
                   return handle(
                     point,
-                    'resize',
+                    { resize: index },
                     translate('gallery.videoReview.annotationResize'),
-                    'resize'
+                    `resize-${index}`
                   );
-                if (index !== 0 && index !== 1 && index !== 3) return null;
-                return handle(
-                  point,
-                  { resize: index },
-                  translate('gallery.videoReview.annotationResize'),
-                  `resize-${index}`
-                );
-              })}
-            {selected && rotate && top && right ? (
-              <line
-                x1={(top.x + right.x) / 2}
-                y1={(top.y + right.y) / 2}
-                x2={rotate.x}
-                y2={rotate.y}
-                stroke="var(--sniptale-color-accent)"
-                vectorEffect="non-scaling-stroke"
-              />
-            ) : null}
-            {selected &&
-              rotate &&
-              handle(rotate, 'rotate', translate('gallery.videoReview.annotationRotate'), 'rotate')}
-            {selected &&
-              body.handles.map(
-                (item) =>
-                  item.point &&
-                  handle(
-                    item.point,
-                    { anchor: item.id },
-                    resolveEffectLocaleText(item.label, locale),
-                    item.id
-                  )
-              )}
-          </g>
-        );
-      })}
-    </svg>
+                })}
+              {selected && rotate && top && right ? (
+                <line
+                  x1={(top.x + right.x) / 2}
+                  y1={(top.y + right.y) / 2}
+                  x2={rotate.x}
+                  y2={rotate.y}
+                  stroke="var(--sniptale-color-accent)"
+                  vectorEffect="non-scaling-stroke"
+                />
+              ) : null}
+              {selected &&
+                rotate &&
+                handle(
+                  rotate,
+                  'rotate',
+                  translate('gallery.videoReview.annotationRotate'),
+                  'rotate'
+                )}
+              {selected &&
+                body.handles.map(
+                  (item) =>
+                    item.point &&
+                    handle(
+                      item.point,
+                      { anchor: item.id },
+                      resolveEffectLocaleText(item.label, locale),
+                      item.id
+                    )
+                )}
+            </g>
+          );
+        })}
+      </svg>
+      {binding.selectedId && binding.editor.previewLane?.shapeClips?.length ? (
+        <LiveRegionArea
+          key={binding.selectedId}
+          binding={binding}
+          geometry={geometry}
+          size={size}
+        />
+      ) : null}
+    </>
   );
 }

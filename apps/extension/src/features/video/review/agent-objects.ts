@@ -6,7 +6,12 @@ import {
 import { backgroundValues, backgroundChannels } from '../project/scene/background-keys';
 import { isPlainRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import type { EditingRequest } from '@sniptale/runtime-contracts/video/editing';
-import { rectangleFields, rectangleTransitions } from '@sniptale/runtime-contracts/video/rectangle';
+import {
+  liveFields,
+  isLiveField,
+  rectangleFields as paintFields,
+  rectangleTransitions,
+} from '@sniptale/runtime-contracts/video/rectangle';
 import { isRectangleProperty } from '../project/motion/rectangle';
 import {
   movedRectangle,
@@ -189,6 +194,7 @@ function assertProtectedFields(before: unknown, after: unknown) {
   }
 }
 
+const rectangleFields = { ...paintFields, ...liveFields };
 function properties(item: Item, document: ReviewDocument, at?: number, duration?: number) {
   const { path, value } = item;
   const shape =
@@ -261,7 +267,9 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
       const locked = fields.some((field) => protectedFields.has(field));
       const animated = keyContains(fields);
       if (shape && path.length === 3 && !parents.length && isRectangleProperty(name)) {
-        const pinned = shape.fullFrame && name !== 'fill' && name !== 'opacity';
+        const pinned =
+          shape.fullFrame && !isLiveField(name) && name !== 'fill' && name !== 'opacity';
+        if (name === 'fill' && shape.sourceX !== undefined) continue;
         result.push({
           path: fields,
           current,

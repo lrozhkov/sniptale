@@ -213,6 +213,7 @@ export function resolveVideoCompositionVisualLayers(
   };
   const timelineIndex = options.timelineIndex ?? createVideoCompositionTimelineIndex(project);
   const visualLayers: VideoCompositionVisualLayer[] = [];
+  let hasLive = false;
   let zIndex = 0;
 
   for (const track of timelineIndex.tracksInRenderOrder) {
@@ -227,13 +228,41 @@ export function resolveVideoCompositionVisualLayers(
 
       const layer = createVisualLayer(clip, currentTime, project, zIndex, resolvedOptions);
       if (layer) {
+        if (layer.kind === 'shape' && layer.clip.rectangle?.live) hasLive = true;
         visualLayers.push(layer);
         zIndex += 1;
       }
     }
   }
 
-  return visualLayers;
+  if (!hasLive) return visualLayers;
+  const protectedScene =
+    visualLayers.some((layer) =>
+      layer.kind === 'shape' ? !layer.clip.rectangle?.live : layer.kind !== 'video'
+    ) ||
+    resolveVideoCompositionSpotlights(project, currentTime).scene.some(
+      (s) => s.spotlight.effect !== 'magnify'
+    );
+  return visualLayers.filter((layer) => {
+    if (layer.kind !== 'shape' || !layer.clip.rectangle?.live) return true;
+    if (protectedScene) return false;
+    const live = layer.clip.rectangle.live;
+    const owners = visualLayers.filter(
+      (c) =>
+        c.kind === 'video' &&
+        c.clip.assetId === live.assetId &&
+        (c.clip.sourceInstanceId ?? c.clip.id) === live.sourceInstanceId
+    );
+    const owner = owners[0];
+    if (
+      owners.length !== 1 ||
+      owner?.kind !== 'video' ||
+      owner.spotlights?.some((s) => s.spotlight.effect !== 'magnify')
+    )
+      return false;
+    layer.sampleOwner = owner;
+    return true;
+  });
 }
 
 export function resolveVideoCompositionEffectInputLayers(
@@ -306,6 +335,21 @@ function sampleNativeRectangle(
   const frame = nativeRectangleValues(clip, plane, elapsed);
   return {
     ...clip,
+    ...(motion.live
+      ? {
+          rectangle: {
+            ...motion,
+            live: {
+              ...motion.live,
+              sourceX: frame.sourceX!,
+              sourceY: frame.sourceY!,
+              sourceWidth: frame.sourceWidth!,
+              sourceHeight: frame.sourceHeight!,
+              shadow: frame.shadow!,
+            },
+          },
+        }
+      : {}),
     transform: rectangleTransform(frame, plane),
     style: { ...clip.style, fillColor: frame.fill, borderRadius: frame.radius },
   };

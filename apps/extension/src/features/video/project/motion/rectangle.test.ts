@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import {
+  changeNativeRectangle,
   parseRectangleKeys,
   rectangleTransform,
   sampleRectangle,
@@ -82,4 +83,66 @@ it('refuses foreign, duplicate, malformed and out-of-range keys before use', () 
     { ...rectangle, foreign: true },
   ])
     expect(validNativeRectangle(invalid)).toBe(false);
+});
+
+it('retains the last sampled live value and rejects invalid or stale channel edits', () => {
+  const live = {
+    sourceX: 0.2,
+    sourceY: 0.3,
+    sourceWidth: 0.4,
+    sourceHeight: 0.2,
+    shadow: 0.25,
+    assetId: 'a',
+    sourceInstanceId: 'i',
+  };
+  const plane = { width: 800, height: 600 };
+  const previous = {
+    duration: 3,
+    enabled: true,
+    fullFrame: false,
+    id: 'm',
+    live,
+    keys: { sourceX: [{ ...a, value: 0.35 }] },
+  };
+  const target = {
+    rectangle: previous,
+    transform: rectangleTransform(base, plane),
+    style: { fillColor: base.fill, borderRadius: base.radius },
+  };
+  const edit = { property: 'sourceX', value: null, at: 0, previous } as const;
+  const result = changeNativeRectangle(target, plane, edit);
+  expect(result?.rectangle.live.sourceX).toBe(0.35);
+  expect(result?.rectangle).not.toHaveProperty('keys');
+  expect(changeNativeRectangle(result!, plane, edit)).toBeNull();
+  expect(
+    changeNativeRectangle(target, plane, { ...edit, property: 'fill', value: '#ffaabbff' })
+  ).toBeNull();
+  const { live: _live, keys: _keys, ...plain } = previous;
+  expect(
+    changeNativeRectangle({ ...target, rectangle: plain }, plane, {
+      ...edit,
+      previous: plain,
+      value: 0.1,
+    })
+  ).toBeNull();
+  const pinned = { ...previous, fullFrame: true };
+  expect(
+    changeNativeRectangle({ ...target, rectangle: pinned }, plane, {
+      ...edit,
+      previous: pinned,
+      property: 'x',
+      value: 0,
+    })
+  ).toBeNull();
+  expect(
+    changeNativeRectangle({ ...target, rectangle: pinned }, plane, {
+      ...edit,
+      previous: pinned,
+      value: 0.15,
+    })?.rectangle.keys.sourceX[0]?.value
+  ).toBe(0.15);
+  const invalid = { ...previous, keys: { sourceX: [{ ...a, value: 0.99 }] } };
+  expect(
+    changeNativeRectangle({ ...target, rectangle: invalid }, plane, { ...edit, previous: invalid })
+  ).toBeNull();
 });

@@ -8,6 +8,8 @@ import type { VideoCompositionVisualLayer } from '../types';
 import { drawAnnotationCompositionLayer } from './annotation';
 import { drawFittedMediaLayer } from './fitted-media';
 import { drawTextCompositionLayer } from './overlays';
+import { drawLiveRegion } from './live-region';
+import { isVideoCompositionFrameSource } from './media-source';
 import { drawShapeCompositionLayer } from './shape';
 import { type VideoCompositionMediaSource } from './media-source';
 
@@ -218,6 +220,42 @@ function drawVisualLayerContent(
     case 'effect':
       break;
     case 'shape':
+      if (layer.clip.rectangle?.live) {
+        const owner = layer.sampleOwner;
+        const source = owner && clipMediaElements.get(owner.clipId);
+        if (!owner || !source) return;
+        const drawable = isVideoCompositionFrameSource(source);
+        drawLiveRegion(
+          context,
+          {
+            width: drawable
+              ? source.sourceWidth
+              : source instanceof HTMLVideoElement
+                ? source.videoWidth
+                : 0,
+            height: drawable
+              ? source.sourceHeight
+              : source instanceof HTMLVideoElement
+                ? source.videoHeight
+                : 0,
+            filters: owner.clip.sourceFilters,
+            time: owner.compositionTime ?? owner.clip.startTime,
+            resources: drawable ? source.renderResources : undefined,
+            crop: owner.clip.sourceCrop,
+            sample: drawable
+              ? source
+              : {
+                  draw: (ctx, x, y, w, h) => {
+                    if (source instanceof HTMLVideoElement) ctx.drawImage(source, x, y, w, h);
+                  },
+                },
+          },
+          layer.clip.rectangle.live,
+          frame,
+          layer.clip.style.borderRadius * displayScale
+        );
+        return;
+      }
       drawShapeCompositionLayer(
         context,
         layer.clip,

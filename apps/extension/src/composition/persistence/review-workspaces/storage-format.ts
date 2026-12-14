@@ -162,12 +162,13 @@ export function computeReviewDocumentDigest(document: unknown): string {
 /** Bind the replay to the stored schema before comparing immutable row evidence. */
 export function reviewDocumentAtStoredSchema(raw: unknown, parsed: ReviewDocument): unknown {
   const content = parsed.advancedContent;
-  return isRecord(raw) &&
-    isRecord(raw['advancedContent']) &&
-    raw['advancedContent']['schemaVersion'] === 49 &&
-    content.schemaVersion === 50 &&
-    !content.annotationEffects?.shapeClips?.length
-    ? { ...parsed, advancedContent: { ...content, schemaVersion: 49 } }
+  if (!isRecord(raw) || !isRecord(raw['advancedContent'])) return parsed;
+  const schemaVersion = raw['advancedContent']['schemaVersion'];
+  const shapes = content.annotationEffects?.shapeClips;
+  return content.schemaVersion === 51 &&
+    ((schemaVersion === 49 && !shapes?.length) ||
+      (schemaVersion === 50 && !shapes?.some((c) => c.sourceX !== undefined)))
+    ? { ...parsed, advancedContent: { ...content, schemaVersion } }
     : parsed;
 }
 
@@ -181,7 +182,7 @@ export function matchesStoredBaselineSchema(
     isRecord(raw) &&
     isRecord(raw['advancedContent']) &&
     raw['advancedContent']['schemaVersion'] === expected &&
-    (expected === parsed || (expected === 49 && parsed === 50))
+    (expected === parsed || ((expected === 49 || expected === 50) && parsed === 51))
   );
 }
 

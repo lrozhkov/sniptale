@@ -69,6 +69,9 @@ export function drawReviewSceneOverlays(args: {
     content: { width: number; height: number };
     resultTime: number;
     includeViewport: boolean;
+    live?:
+      | import('../../features/video/composition/draw/live-region').CanvasRegionSource
+      | undefined;
     segments?: readonly ReviewTimeSegment[];
   };
   exportSampling?: ReviewExportSamplingFrame;
@@ -189,7 +192,8 @@ export function drawReviewSceneOverlays(args: {
           text.resultTime,
           text.viewport,
           canvas,
-          text.segments
+          text.segments,
+          text.live
         );
     }
   };

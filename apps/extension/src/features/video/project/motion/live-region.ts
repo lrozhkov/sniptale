@@ -1,0 +1,63 @@
+import { liveFields, isLiveField } from '@sniptale/runtime-contracts/video/rectangle';
+import { isRecord, isBoundedNumber } from '../validation/primitives';
+import { parseMediaSourceCrop, type MediaSourceCrop } from '../media-crop';
+
+export type LiveValues = Record<keyof typeof liveFields, number>;
+export type NativeLiveRegion = LiveValues & { assetId: string; sourceInstanceId: string };
+
+export function liveValues(value: unknown): LiveValues | null | undefined {
+  if (!isRecord(value)) return null;
+  const { sourceX, sourceY, sourceWidth, sourceHeight, shadow } = value;
+  if (!Object.keys(value).some(isLiveField)) return undefined;
+  if (
+    !isBoundedNumber(sourceX, 0, 1) ||
+    !isBoundedNumber(sourceY, 0, 1) ||
+    !isBoundedNumber(sourceWidth, liveFields.sourceWidth.min, 1) ||
+    !isBoundedNumber(sourceHeight, liveFields.sourceHeight.min, 1) ||
+    !isBoundedNumber(shadow, 0, 1) ||
+    sourceX + sourceWidth > 1 ||
+    sourceY + sourceHeight > 1
+  )
+    return null;
+  return { sourceX, sourceY, sourceWidth, sourceHeight, shadow };
+}
+
+export function validNativeLive(value: unknown): value is NativeLiveRegion {
+  if (!isRecord(value) || !liveValues(value)) return false;
+  const identity = (id: unknown) =>
+    typeof id === 'string' && id.trim() === id && id.length > 0 && id.length <= 512;
+  return (
+    identity(value['assetId']) &&
+    identity(value['sourceInstanceId']) &&
+    Object.keys(value).every((k) => isLiveField(k) || k === 'assetId' || k === 'sourceInstanceId')
+  );
+}
+
+export function acceptsLiveMotion(live: boolean, keys: unknown) {
+  return !isRecord(keys) || !Object.keys(keys).some((k) => (live ? k === 'fill' : isLiveField(k)));
+}
+
+/** Fail closed for a moving sample crossing a crop. Reserve the filter footprint at cut edges. */
+export function liveSourceRect(
+  frame: Partial<LiveValues>,
+  source: { width: number; height: number },
+  crop?: MediaSourceCrop
+) {
+  const area = parseMediaSourceCrop({
+    x: frame.sourceX,
+    y: frame.sourceY,
+    width: frame.sourceWidth,
+    height: frame.sourceHeight,
+  });
+  if (!area || !(source.width > 0 && source.height > 0)) return null;
+  if (!crop) return area;
+  const inside = (at: number, extent: number, low: number, size: number, pixels: number) => {
+    const min = low > 0 ? (Math.ceil(low * pixels) + 1) / pixels : 0;
+    const max = low + size < 1 ? (Math.floor((low + size) * pixels) - 1) / pixels : 1;
+    return at >= min && at + extent <= max;
+  };
+  return inside(area.x, area.width, crop.x, crop.width, source.width) &&
+    inside(area.y, area.height, crop.y, crop.height, source.height)
+    ? area
+    : null;
+}

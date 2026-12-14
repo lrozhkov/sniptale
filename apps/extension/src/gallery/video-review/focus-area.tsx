@@ -20,6 +20,7 @@ import {
 import type { QuickEditRect } from '../../features/video/review/advanced/scene';
 
 type FocusAreaProps = {
+  rotation?: number;
   projection?: QuickEditHomography | undefined;
   area: QuickEditSpotlight['area'];
   label?: string;
@@ -35,6 +36,12 @@ type FocusAreaProps = {
   previewOnPointerMove?: boolean;
   /** Apply the editor's authored geometry limits before displaying or committing a gesture. */
   constrainArea?: ((area: QuickEditSpotlight['area']) => QuickEditSpotlight['area']) | undefined;
+  resizeArea?: (
+    area: QuickEditSpotlight['area'],
+    corner: FocusCorner,
+    dx: number,
+    dy: number
+  ) => QuickEditSpotlight['area'];
   onInteract?(): void;
   onPreview?: ((value: QuickEditSpotlight['area'] | null) => void) | undefined;
   onChange(value: QuickEditSpotlight['area']): void;
@@ -42,12 +49,21 @@ type FocusAreaProps = {
 /** Shared window area view; stage and inspector use one Spotlight gesture owner. */
 export function ReviewFocusArea(props: FocusAreaProps) {
   const gesture = useSpotlightAreaGesture(props);
+  const { x, y, width, height } = gesture.area;
   return (
     <div
       ref={gesture.host}
       className="pointer-events-none absolute inset-0 z-10"
       data-ui="gallery.videoReview.focusArea"
-      style={{ touchAction: 'none' }}
+      style={{
+        touchAction: 'none',
+        ...(props.rotation
+          ? {
+              transformOrigin: (x + width / 2) * 100 + '% ' + (y + height / 2) * 100 + '%',
+              transform: 'rotate(' + props.rotation + 'deg)',
+            }
+          : {}),
+      }}
       {...gesture.planeHandlers}
     >
       <ReviewFocusFrame
@@ -106,14 +122,15 @@ function useSpotlightAreaGesture(props: FocusAreaProps) {
       ? (props.aspectRatio * props.video.height) / props.video.width
       : undefined;
     const candidate = active.resize
-      ? resizeSpotlightArea(
+      ? (props.resizeArea?.(active.area, active.resize, dx, dy) ??
+        resizeSpotlightArea(
           active.area,
           active.resize,
           dx,
           dy,
           ratio,
           props.constrainArea && ratio ? 0.01 * Math.min(1, ratio) : undefined
-        )
+        ))
       : { ...active.area, x: active.area.x + dx, y: active.area.y + dy };
     const area = props.constrainArea?.(candidate) ?? clampQuickEditSpotlightArea(candidate);
     active.pending = area;
@@ -143,7 +160,7 @@ function useSpotlightAreaGesture(props: FocusAreaProps) {
     if (!host.current || !bounds || !(bounds.width > 0 && bounds.height > 0)) return;
     event.preventDefault();
     event.stopPropagation();
-    event.currentTarget.focus();
+    event.currentTarget.focus({ preventScroll: true });
     trackPointer(event);
     props.onInteract?.();
     const pointer = captureReviewSpatialPointer(host.current, props.projection, props.output);

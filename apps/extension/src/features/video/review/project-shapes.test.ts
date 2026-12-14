@@ -341,3 +341,50 @@ it('partitions a held frame on the freeze clock without reusing its source time'
     expect(frames[0]?.x).toBeCloseTo(reviewShapeAt(shape, at, segments)!.x, 9);
   }
 });
+
+it('binds a lifted rectangle to the transferred instance without new audio or a new video', () => {
+  const { input, shape } = scene();
+  const before = planReviewProjectConversion(input);
+  Object.assign(shape, {
+    sourceX: 0.2,
+    sourceY: 0.42,
+    sourceWidth: 0.5,
+    sourceHeight: 0.12,
+    shadow: 0.4,
+  });
+  shape.keys!.sourceY = [
+    { id: 'sample1', at: 0, value: 0.42, transition: 'linear' },
+    { id: 'sample2', at: 4, value: 0.22, transition: 'linear' },
+  ];
+  expect(reviewShapeAt(shape, 2)?.sourceY).toBeCloseTo(0.32);
+  const plan = planReviewProjectConversion(input);
+  if (plan.status !== 'prepared' || before.status !== 'prepared') throw Error('conversion');
+  const raw = JSON.parse(JSON.stringify(plan.project));
+  expect(raw.version).toBe(63);
+  expect(parseHydratableVideoProject({ ...raw, version: 62 })).toBeNull();
+  const project = hydrateVideoProject(raw);
+  expect(isExportReadyVideoProject(project)).toBe(true);
+  const clip = project.clips.find((c) => c.type === 'SHAPE')!;
+  const video = project.clips.find((c) => c.type === 'VIDEO')!;
+  expect(clip.rectangle?.live).toMatchObject({
+    assetId: video.assetId,
+    sourceInstanceId: video.sourceInstanceId,
+    sourceY: 0.42,
+  });
+  expect(clip.rectangle?.keys).toEqual(shape.keys);
+  const layers = resolveVideoCompositionFrame(project, 2).visualLayers;
+  const lifted = layers.find((l) => l.kind === 'shape');
+  expect(lifted?.sampleOwner).toBe(layers.find((l) => l.kind === 'video'));
+  expect(lifted?.clip.rectangle?.live?.sourceY).toBeCloseTo(0.32);
+  const replaced = applyVideoProjectClipsPatch(
+    project,
+    project.clips.map((c) => (c === video ? { ...video, sourceInstanceId: 'another-instance' } : c))
+  );
+  expect(
+    resolveVideoCompositionFrame(replaced, 2).visualLayers.some((l) => l.kind === 'shape')
+  ).toBe(false);
+  expect(
+    loadQuickEditAdvancedContentState({ ...input.document.advancedContent, schemaVersion: 50 })
+  ).toBeNull();
+  expect(project.clips.map((c) => c.type)).toEqual(before.project.clips.map((c) => c.type));
+});

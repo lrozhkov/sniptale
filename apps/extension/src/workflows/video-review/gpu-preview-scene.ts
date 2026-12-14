@@ -342,6 +342,7 @@ export async function buildReviewGpuScene(args: {
       clip: { rect: base.windowRect, radius },
     },
   ];
+  const picture = originalLayers.at(-1)!;
   if (cursor)
     originalLayers.push({
       source: cursor.canvas,
@@ -531,6 +532,7 @@ export async function buildReviewGpuScene(args: {
     sourceTime,
     fps: fps ?? 30,
     original,
+    picture,
     originalForLens: (index) => sampled(original, () => `click:${index}`),
     primitives,
     annotations: annotations ?? null,

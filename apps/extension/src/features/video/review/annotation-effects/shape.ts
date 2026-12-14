@@ -1,3 +1,4 @@
+import { liveValues, acceptsLiveMotion } from '../../project/motion/live-region';
 import type { EditingOperation } from '@sniptale/runtime-contracts/video/editing';
 import type { PropertyKey } from '../../project/motion/property-keys';
 import type { ReviewAnnotationEffects, ReviewShapeClip } from './types';
@@ -18,7 +19,12 @@ import {
 import type { ReviewTimeSegment } from '../time-segment';
 import { projectReviewAnnotationTextClip, resolveReviewAnnotationTextTime } from './timing';
 
-export function createReviewRectangle(start: number, end: number, order: number): ReviewShapeClip {
+export function createReviewRectangle(
+  start: number,
+  end: number,
+  order: number,
+  live = false
+): ReviewShapeClip {
   const values = rectangleProperties;
   return {
     id: crypto.randomUUID(),
@@ -36,6 +42,20 @@ export function createReviewRectangle(start: number, end: number, order: number)
     opacity: values.opacity.initial,
     radius: values.radius.initial,
     rotation: values.rotation.initial,
+    ...(live
+      ? {
+          sourceX: values.sourceX.initial,
+          sourceY: values.sourceY.initial,
+          sourceWidth: values.sourceWidth.initial,
+          sourceHeight: values.sourceHeight.initial,
+          shadow: values.shadow.initial,
+          x: 0.1,
+          y: 0.1,
+          width: 0.8,
+          height: (0.8 * 0.2) / 0.7,
+          radius: 8,
+        }
+      : {}),
   };
 }
 
@@ -86,6 +106,8 @@ export function parseReviewShape(raw: unknown): ReviewShapeClip | null {
     typeof fullFrame !== 'boolean'
   )
     return null;
+  const live = liveValues(raw);
+  if (live === null || !acceptsLiveMotion(!!live, raw['keys'])) return null;
   const rules = rectangleProperties;
   if (
     !rules.x.accepts(x) ||
@@ -119,6 +141,7 @@ export function parseReviewShape(raw: unknown): ReviewShapeClip | null {
     radius,
     opacity,
     fill,
+    ...live,
     ...(visualAnchor ? { visualAnchor } : {}),
     ...(keys ? { keys } : {}),
   };

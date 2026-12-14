@@ -15,3 +15,14 @@ export const rectangleFields = {
 };
 export const rectangleColor = /^#[0-9a-fA-F]{8}$/;
 export const rectangleTransitions = ['linear', 'ease-in-out', 'hold'] as const;
+
+/** Normalized sampling region on the primary recording, independent of the output transform. */
+export const liveFields = {
+  sourceX: scalar(0, 1, 0.001, 'fraction', 0.15),
+  sourceY: scalar(0, 1, 0.001, 'fraction', 0.4),
+  sourceWidth: scalar(0.000001, 1, 0.001, 'fraction', 0.7),
+  sourceHeight: scalar(0.000001, 1, 0.001, 'fraction', 0.2),
+  shadow: scalar(0, 1, 0.01, 'fraction', 0.3),
+};
+export const isLiveField = (name: string): name is keyof typeof liveFields =>
+  Object.hasOwn(liveFields, name);

@@ -149,6 +149,8 @@ Use `object.split` to split a rectangle at a result time in seconds. For example
 
 Use `shape.create` for a rectangle. Give it a local name with `ref`. In the same batch, refer to it as `$name` in `object.edit`. After the write, use the returned object address. Read `tracks.read` with `catalog: {"kind":"objects","id":"ADDRESS","at":1.5}` for limits and computed values at a result time. Use `object.edit` for advanced content. For cuts and other timeline edits, use `timeline.edit`.
 
+To lift a live detail, give `shape.create` a `source` box. Set the destination in `values`. Use fractions of the original video for the source and fractions of the screen for the destination. Inspect the layer at the target time. If the layer reports `unavailable`, respect the crop and privacy limits. See the [editing guide](references/editing-style.md) for a moving example.
+
 One `edit.batch` can contain up to 512 operations in one history step. Use `text.create`, `text.update`, or `text.delete` for narration cues. Use `captions.style` for subtitles. Use `focus.create` or `focus.update` for zooms. Specify `start`, `end`, and `timeDomain` for new cues and zooms. Choose `source` or `result`. Use `title.create` for labels. A chapter also creates an editable title. For `titles.style`, specify `ids` to protect existing titles. Without IDs, the style affects all titles.
 
 ```json

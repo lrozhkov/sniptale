@@ -1,5 +1,6 @@
 import {
   drawReviewGraphic,
+  reviewRegionBlocked,
   reviewGraphicsAt,
 } from '../../features/video/composition/draw/annotation-graphics';
 import type { ReviewAnnotationEffect } from '../../features/video/review/annotation-effects/types';
@@ -1400,6 +1401,15 @@ async function drawPreparedCanvasFrame(
     lane?.enabled && (lane.textClips || lane.shapeClips)
       ? reviewGraphicsAt(lane, annotationTextTime, annotationSegments)
       : undefined;
+  const regionAllowed =
+    nativeGraphics?.some((c) => 'kind' in c && c.frame.sourceX !== undefined) &&
+    !reviewRegionBlocked(
+      nativeGraphics,
+      scene.zoomRegions,
+      annotationTextTime,
+      lane,
+      annotationSegments
+    );
   const finalAnnotationText =
     !deferStyleViewportAnnotations && transformMain
       ? reviewActiveAnnotationText(
@@ -1784,6 +1794,17 @@ async function drawPreparedCanvasFrame(
                 ? {
                     annotationText: {
                       clips: nativeGraphics,
+                      live: regionAllowed
+                        ? {
+                            sample,
+                            width: scene.source.width,
+                            height: scene.source.height,
+                            time: frame.resultTime,
+                            resources,
+                            crop: request.layout.sourceCrop,
+                            filters: effectiveSourceFilters,
+                          }
+                        : undefined,
                       viewport: dimensions.canonical,
                       content: scene.source,
                       resultTime: annotationTextTime,

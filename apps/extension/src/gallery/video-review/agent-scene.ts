@@ -1,3 +1,8 @@
+import { liveSourceRect } from '../../features/video/project/motion/live-region';
+import {
+  reviewGraphicsAt,
+  reviewRegionBlocked,
+} from '../../features/video/composition/draw/annotation-graphics';
 import { sampleQuickEditWindow } from '../../features/video/review/advanced/scene';
 import { backgroundValues } from '../../features/video/project/scene/background-keys';
 import { reviewShapeAt } from '../../features/video/review/annotation-effects/shape';
@@ -73,7 +78,8 @@ function overlays(
   effective: Effective,
   { fullMap }: Timeline,
   at: number,
-  geometry: ReviewAnnotationGeometry | null
+  geometry: ReviewAnnotationGeometry | null,
+  layout: ReturnType<typeof computeQuickEditSceneLayout>
 ) {
   const annotations = effective.annotationEffects;
   const titles = (annotations?.textClips ?? []).flatMap((clip) =>
@@ -112,6 +118,15 @@ function overlays(
       ? [{ id: clip.id, text: clip.text }]
       : []
   );
+  const blocked =
+    annotations?.shapeClips?.some((c) => c.sourceX !== undefined) &&
+    reviewRegionBlocked(
+      reviewGraphicsAt(annotations, at, fullMap),
+      effective.zoomRegions,
+      at,
+      annotations,
+      fullMap
+    );
   const shapes = (annotations?.shapeClips ?? []).flatMap((clip) => {
     const frame = reviewShapeAt(clip, at, fullMap);
     if (!frame) return [];
@@ -124,7 +139,22 @@ function overlays(
         space: 'viewport' as const,
         box: { x, y, width, height, rotation: (rotation * Math.PI) / 180 },
         opacity,
-        fill,
+        ...(frame.sourceX === undefined
+          ? { fill }
+          : {
+              source: {
+                x: frame.sourceX,
+                y: frame.sourceY,
+                width: frame.sourceWidth,
+                height: frame.sourceHeight,
+              },
+              shadow: frame.shadow,
+              ...(blocked
+                ? { unavailable: 'protected' }
+                : !geometry || !liveSourceRect(frame, geometry.content, layout.sourceCrop)
+                  ? { unavailable: 'outside-crop' }
+                  : {}),
+            }),
         radius,
       },
     ];
@@ -221,7 +251,8 @@ function sceneReader(state: State, version: string, context?: OutputContext) {
           at,
           effective.annotationEffects
             ? createReviewAnnotationGeometry({ ...base, output, camera })
-            : null
+            : null,
+          layout
         ),
         ...mix(effective, timeline, at),
       },

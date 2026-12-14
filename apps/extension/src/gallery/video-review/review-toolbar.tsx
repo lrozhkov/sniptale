@@ -10,7 +10,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import { Box, ChevronRight, Palette, Square, Shapes, Type } from 'lucide-react';
+import { Box, ChevronRight, Palette, Scan, Square, Shapes, Type } from 'lucide-react';
 import { isComposedEventWithinElement } from '@sniptale/ui/dom-events';
 import { ReviewTrackHeightButton } from './track-row';
 import { reviewOriginalAudioPlacementIssue } from './range-placement';
@@ -94,6 +94,7 @@ export type ReviewAnnotationTool = {
   onChoose(value: string): void;
   onDismiss?(): void;
   cancellation?: RefObject<(() => void) | null> | undefined;
+  addRegion?: (() => void) | undefined;
   addShape?: (() => void) | undefined;
   addText?: (() => void) | undefined;
   textAvailable?: boolean | undefined;
@@ -700,6 +701,18 @@ function ReviewAnnotationToolControl(props: {
         >
           <Square size={14} aria-hidden />
           <span>{translate('gallery.videoReview.shapeName')}</span>
+        </ReviewButton>
+      )}
+      {tool.addRegion && (
+        <ReviewButton
+          trackTool
+          label={translate('gallery.videoReview.liftRegion')}
+          className={reviewTextButtonClassName}
+          disabled={busy || tool.pending || tool.textAvailable === false}
+          onClick={tool.addRegion}
+        >
+          <Scan size={14} aria-hidden />
+          <span>{translate('gallery.videoReview.liftRegion')}</span>
         </ReviewButton>
       )}
       {tool.addText && (

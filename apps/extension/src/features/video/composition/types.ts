@@ -143,7 +143,9 @@ export type VideoCompositionVisualLayer =
       VideoCompositionAttachment)
   | VideoCompositionLayerBase<VideoCompositionResolvedAnnotationClip, 'annotation'>
   | (VideoCompositionLayerBase<VideoProjectEffectClip, 'effect'> & VideoCompositionAttachment)
-  | VideoCompositionLayerBase<VideoProjectShapeClip, 'shape'>;
+  | (VideoCompositionLayerBase<VideoProjectShapeClip, 'shape'> & {
+      sampleOwner?: Extract<VideoCompositionVisualLayer, { kind: 'video' }>;
+    });
 
 export interface VideoCompositionCursorState {
   /** Admitted source-authored artwork; scale converts its 256px raster into composition pixels. */

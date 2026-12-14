@@ -394,6 +394,12 @@ export function ReviewInspectorBinding({
   const selectedAnnotationMeta =
     state.model.activeSelection.kind === 'annotation-effect'
       ? {
+          isLive: !!state.editors.annotationEffects.lane?.shapeClips?.some(
+            (item) =>
+              item.sourceX !== undefined &&
+              state.model.activeSelection.kind === 'annotation-effect' &&
+              item.id === state.model.activeSelection.id
+          ),
           isShape: !!state.editors.annotationEffects.lane?.shapeClips?.some(
             (item) =>
               state.model.activeSelection.kind === 'annotation-effect' &&

@@ -211,7 +211,12 @@ export function ReviewAnnotationEffectsTrack(incoming: TrackProps) {
                 id: clip.id,
                 enabled: clip.enabled,
                 order: clip.order,
-                text: 'text' in clip ? clip.text : translate('gallery.videoReview.shapeName'),
+                text:
+                  'text' in clip
+                    ? clip.text
+                    : clip.sourceX !== undefined
+                      ? translate('gallery.videoReview.liftRegion')
+                      : translate('gallery.videoReview.shapeName'),
                 isText: true,
                 visualAnchor: clip.visualAnchor,
                 authoredDuration: clip.end - clip.start,
@@ -229,7 +234,12 @@ export function ReviewAnnotationEffectsTrack(incoming: TrackProps) {
               id: clip.id,
               enabled: clip.enabled,
               order: clip.order,
-              text: 'text' in clip ? clip.text : translate('gallery.videoReview.shapeName'),
+              text:
+                'text' in clip
+                  ? clip.text
+                  : clip.sourceX !== undefined
+                    ? translate('gallery.videoReview.liftRegion')
+                    : translate('gallery.videoReview.shapeName'),
               isText: true,
               ...(display ? { result: { start: clip.start, end: clip.end } } : {}),
               start: display?.resultToDisplay(clip.start) ?? clip.start,

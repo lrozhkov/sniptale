@@ -580,3 +580,28 @@ it('rejects removal of a linked camera target by track patches but retains pre-e
   ]);
   expect(other.after.zoom.regions[0]?.linkTo).toBe('absent');
 });
+
+it('inserts a live crop and screen motion as one editable shape', () => {
+  const shot = {
+    type: 'shape.create',
+    start: 1,
+    end: 3,
+    timeDomain: 'result',
+    source: { x: 0.1, y: 0.3, width: 0.7, height: 0.12 },
+    values: { y: 0.2 },
+    keys: [{ at: 0, property: 'sourceY', value: 0.32 }],
+  } as const;
+  const { after } = planReviewBatch(document, 10, [{ ...shot, keys: [...shot.keys] }]);
+  expect(after.annotationEffects?.shapeClips?.[0]).toMatchObject({
+    sourceY: 0.3,
+    y: 0.2,
+    width: 0.7,
+    shadow: 0.3,
+    keys: { sourceY: [{ at: 0, value: 0.32 }] },
+  });
+  expect(() =>
+    planReviewBatch(document, 10, [
+      { ...shot, keys: [...shot.keys], source: { ...shot.source, x: 0.4 } },
+    ])
+  ).toThrow('invalid-shape');
+});

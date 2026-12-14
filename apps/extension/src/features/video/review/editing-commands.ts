@@ -250,9 +250,25 @@ function planStep(document: ReviewDocument, duration: number, input: EditingOper
     case 'shape.create': {
       const range = reviewInsertionInterval(input, duration, segments);
       const { lane, order } = prepareReviewAnnotationAppend(content.annotationEffects);
+      if (
+        (!input.source && input.shadow !== undefined) ||
+        (input.source && input.values?.fill !== undefined)
+      )
+        throw Error('invalid-live-region');
+      const area = input.source;
       const clip = editRectangleKeys(
         checkedShape({
           ...createReviewRectangle(range.start, range.end, order),
+          ...(area
+            ? {
+                ...area,
+                sourceX: area.x,
+                sourceY: area.y,
+                sourceWidth: area.width,
+                sourceHeight: area.height,
+                shadow: input.shadow ?? 0.3,
+              }
+            : {}),
           ...input.values,
           fullFrame: input.fullFrame ?? false,
         }),

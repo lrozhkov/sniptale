@@ -1,7 +1,14 @@
 import {
   drawReviewGraphic,
+  reviewRegionBlocked,
   reviewGraphicsAt,
 } from '../../features/video/composition/draw/annotation-graphics';
+import {
+  liveRegionLayers,
+  regionRotation,
+  type GpuRegionSource,
+} from '../../features/video/composition/draw/live-region';
+import { rectangleTransform } from '../../features/video/project/motion/rectangle';
 import { projectInteriorGpuLayer } from '../../features/video/composition/canvas/gpu-preview-bounds';
 import type { SceneSpotlightGpuMaterialSource } from '../../features/video/composition/draw/spotlight-material';
 import { getCanvasPointsBounds } from '@sniptale/runtime-contracts/canvas-interactions';
@@ -190,7 +197,8 @@ function gpuAnnotationStack<T extends { instance: { order: number } }>(
   logicalTarget: Rect,
   packageLayer: (frame: T) => GpuPreviewLayer,
   segments?: readonly ReviewTimeSegment[],
-  preparedText?: { target: Rect; density: Size }
+  preparedText?: { target: Rect; density: Size },
+  live?: GpuRegionSource
 ) {
   const stack: GpuPreviewLayer[] = [];
   const textRun: ReviewGraphic[] = [];
@@ -236,6 +244,36 @@ function gpuAnnotationStack<T extends { instance: { order: number } }>(
   };
   for (const layer of layers) {
     if (layer.kind !== 'package') {
+      if ('kind' in layer.clip && layer.clip.frame.sourceX !== undefined) {
+        if (!live) continue;
+        flushText();
+        const { frame, id } = layer.clip;
+        const box = rectangleTransform(frame, plane);
+        stack.push(
+          ...liveRegionLayers(
+            live,
+            frame,
+            box,
+            frame.radius,
+            regionRotation(box, box.rotation),
+            box.opacity,
+            (size, paint) => {
+              const role = 'preview-gpu-region-shadow:' + id;
+              const material = primitives.material(
+                role,
+                JSON.stringify([box.width, box.height, frame.radius, frame.shadow]),
+                size,
+                paint
+              );
+              return {
+                source: material.source,
+                ...(material.revision ? { cache: { key: role, revision: material.revision } } : {}),
+              };
+            }
+          )
+        );
+        continue;
+      }
       const text =
         preparedText &&
         layers.length <= GPU_PREVIEW_LIMITS.layersPerPass - 16 &&
@@ -273,6 +311,7 @@ export function reviewGpuViewportAnnotationLayers(args: {
   time: number;
   segments?: readonly ReviewTimeSegment[] | undefined;
   preparedDensity?: Size | undefined;
+  live?: GpuRegionSource | undefined;
 }) {
   const { packages = [], clips, primitives, dimensions, time, segments, preparedDensity } = args;
   const full = { x: 0, y: 0, ...dimensions.canonical };
@@ -286,7 +325,8 @@ export function reviewGpuViewportAnnotationLayers(args: {
     full,
     (frame) => reviewGpuAnnotationLayer(frame, full, frame.source),
     segments,
-    preparedDensity ? { target: full, density: preparedDensity } : undefined
+    preparedDensity ? { target: full, density: preparedDensity } : undefined,
+    args.live
   );
 }
 
@@ -304,6 +344,7 @@ export async function reviewGpuContentLayers(args: {
   sourceTime: number;
   fps: number;
   original: GpuPreviewGroup;
+  picture?: GpuPreviewLayer;
   originalForLens?: (index: number) => GpuPreviewGroup;
   primitives: ReviewGpuPrimitives;
   annotations: Awaited<ReturnType<typeof createReviewAnnotationRenderer>> | null;
@@ -660,6 +701,23 @@ export async function reviewGpuContentLayers(args: {
     viewportLayers.push(
       ...reviewGpuViewportAnnotationLayers({
         packages: viewport,
+        live:
+          args.picture &&
+          nativeGraphics.length &&
+          !reviewRegionBlocked(
+            nativeGraphics,
+            scene.zoomRegions,
+            annotationTextTime,
+            lane,
+            annotationSegments
+          )
+            ? {
+                picture: args.picture,
+                width: scene.source.width,
+                height: scene.source.height,
+                crop: base.sourceCrop,
+              }
+            : undefined,
         clips: args.includeAnnotationText !== false ? nativeGraphics : [],
         primitives,
         dimensions,

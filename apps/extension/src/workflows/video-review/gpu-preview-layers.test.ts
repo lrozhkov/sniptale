@@ -3,6 +3,7 @@ import { reviewGpuAnnotationLayer } from './gpu-preview-annotations';
 import { expect, it, vi } from 'vitest';
 import {
   createReviewGpuPrimitives,
+  reviewGpuViewportAnnotationLayers,
   applyReviewGpuSpotlightFrames,
   reviewGpuContentLayers,
   reviewGpuFinishLayers,
@@ -896,4 +897,37 @@ it('bounds the prepared shape raster and keeps a rotated rectangle inside the le
   } finally {
     f.primitives.dispose();
   }
+});
+
+it('reuses shadow material across independent screen and sample moves and releases each lease', () => {
+  const f = fixture(),
+    release = vi.fn(),
+    revision = {};
+  const material = vi.fn(() => ({ value: {} as HTMLCanvasElement, revision, release }));
+  const primitives = createReviewGpuPrimitives(f.resources, material);
+  const frame = createReviewRectangle(0, 3, 0, true);
+  const source = {} as VideoFrame;
+  for (const x of [0.1, 0.2]) {
+    const layers = reviewGpuViewportAnnotationLayers({
+      time: 1,
+      primitives,
+      dimensions,
+      clips: [
+        {
+          kind: 'rectangle',
+          attachment: 'viewport',
+          id: frame.id,
+          order: 0,
+          frame: { ...frame, x, sourceX: x },
+        },
+      ],
+      live: { ...size, picture: { source } },
+    });
+    expect(layers[0]?.cache?.revision).toBe(revision);
+    expect(layers[1]?.source).toBe(source);
+  }
+  const [a, b] = material.mock.calls as unknown as unknown[][];
+  expect(a?.slice(0, 3)).toEqual(b?.slice(0, 3));
+  primitives.dispose();
+  expect(release).toHaveBeenCalledTimes(2);
 });

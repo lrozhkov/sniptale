@@ -814,7 +814,8 @@ export function useReviewAnnotationEffects(
   const addGraphic = (
     range: { start: number; end: number },
     text: string | null,
-    context: ReviewCommandContext
+    context: ReviewCommandContext,
+    live = false
   ) => {
     if (draft.current) return Promise.resolve(false);
     return execute(
@@ -822,7 +823,7 @@ export function useReviewAnnotationEffects(
         const { lane, order } = prepareReviewAnnotationAppend(currentLane());
         const clip =
           text === null
-            ? createReviewRectangle(range.start, range.end, order)
+            ? createReviewRectangle(range.start, range.end, order, live)
             : applyReviewTextTemplate(
                 createReviewAnnotationTextClip(
                   crypto.randomUUID(),

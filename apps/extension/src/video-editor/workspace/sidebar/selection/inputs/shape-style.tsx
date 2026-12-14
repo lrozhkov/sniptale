@@ -1,3 +1,4 @@
+import { isLiveField } from '@sniptale/runtime-contracts/video/rectangle';
 import { useState } from 'react';
 import { Diamond } from 'lucide-react';
 import { normalizePaintColor } from '@sniptale/foundation/paint';
@@ -40,30 +41,34 @@ export function renderShapeStyleFields(
           update={onUpdateShapeStyle}
         />
       )}
-      {connector ? null : (
-        <ColorField
-          label={translate('videoEditor.sidebar.fillLabel')}
-          disabled={selectedTrackLocked}
-          recentColors={recentColors}
-          onRememberRecentColor={onRememberRecentColor}
-          value={selectedClip.style.fillColor}
-          onChange={(value) => onUpdateShapeStyle(selectedClip.id, { fillColor: value })}
-        />
-      )}
-      <ColorField
-        label={translate('videoEditor.sidebar.strokeLabel')}
-        disabled={selectedTrackLocked}
-        recentColors={recentColors}
-        onRememberRecentColor={onRememberRecentColor}
-        value={selectedClip.style.strokeColor}
-        onChange={(value) => onUpdateShapeStyle(selectedClip.id, { strokeColor: value })}
-      />
-      <ShapeStyleStrokeWidthField
-        clipId={selectedClip.id}
-        disabled={selectedTrackLocked}
-        strokeWidth={selectedClip.style.strokeWidth}
-        onUpdateShapeStyle={onUpdateShapeStyle}
-      />
+      {!selectedClip.rectangle?.live && (
+        <>
+          {connector ? null : (
+            <ColorField
+              label={translate('videoEditor.sidebar.fillLabel')}
+              disabled={selectedTrackLocked}
+              recentColors={recentColors}
+              onRememberRecentColor={onRememberRecentColor}
+              value={selectedClip.style.fillColor}
+              onChange={(value) => onUpdateShapeStyle(selectedClip.id, { fillColor: value })}
+            />
+          )}
+          <ColorField
+            label={translate('videoEditor.sidebar.strokeLabel')}
+            disabled={selectedTrackLocked}
+            recentColors={recentColors}
+            onRememberRecentColor={onRememberRecentColor}
+            value={selectedClip.style.strokeColor}
+            onChange={(value) => onUpdateShapeStyle(selectedClip.id, { strokeColor: value })}
+          />
+          <ShapeStyleStrokeWidthField
+            clipId={selectedClip.id}
+            disabled={selectedTrackLocked}
+            strokeWidth={selectedClip.style.strokeWidth}
+            onUpdateShapeStyle={onUpdateShapeStyle}
+          />
+        </>
+      )}{' '}
       {connector ? null : (
         <NumberInput
           label={translate('videoEditor.sidebar.radiusLabel')}
@@ -106,6 +111,11 @@ function isConnectorShapeType(shapeType: VideoProjectShapeType) {
 
 function names() {
   return {
+    sourceX: translate('gallery.videoReview.sourceX'),
+    sourceY: translate('gallery.videoReview.sourceY'),
+    sourceWidth: translate('gallery.videoReview.sourceWidth'),
+    sourceHeight: translate('gallery.videoReview.sourceHeight'),
+    shadow: translate('gallery.videoReview.shadow'),
     x: translate('gallery.videoReview.annotationX'),
     y: translate('gallery.videoReview.annotationY'),
     width: translate('gallery.videoReview.annotationWidth'),
@@ -136,7 +146,11 @@ function RectangleKeys({
   const elapsed = animationElapsed(clip, time);
   const channels = Object.keys(rectangleProperties)
     .filter(isRectangleProperty)
-    .filter((k) => !motion.fullFrame || k === 'fill' || k === 'opacity');
+    .filter((k) =>
+      isLiveField(k)
+        ? !!motion.live
+        : (!motion.live || k !== 'fill') && (!motion.fullFrame || k === 'fill' || k === 'opacity')
+    );
   const count = channels.reduce((n, k) => n + (motion.keys?.[k]?.length ?? 0), 0);
   return (
     <InspectorDisclosureView
@@ -161,7 +175,7 @@ function RectangleKeys({
             fields={rectangleProperties}
             curves={motion.keys}
             time={Math.min(motion.duration, Math.max(0, elapsed ?? 0))}
-            sample={(property, at) => nativeRectangleValues(clip, plane, at)[property]}
+            sample={(property, at) => nativeRectangleValues(clip, plane, at)[property]!}
             onChange={(property, at, input, transition) => {
               const value = typeof input === 'string' ? normalizePaintColor(input) : input;
               if (locked || elapsed === null || (input !== null && value == null)) return;

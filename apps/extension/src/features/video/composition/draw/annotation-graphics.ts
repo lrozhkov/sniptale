@@ -1,3 +1,10 @@
+import { drawLiveRegion, type CanvasRegionSource } from './live-region';
+import type { QuickEditZoomRegion } from '../../review/advanced/types';
+import {
+  projectReviewAnnotationEffect,
+  activeReviewAnnotationSlice,
+  resolveReviewAnnotationTextTime,
+} from '../../review/annotation-effects/timing';
 import { drawReviewAnnotationText } from './annotation-text';
 import { rectangleTransform, type RectangleValues } from '../../project/motion/rectangle';
 import type {
@@ -106,12 +113,43 @@ export function reviewGraphicsAt(
   return graphics;
 }
 
+export function reviewRegionBlocked(
+  graphics: readonly ReviewGraphic[],
+  regions: readonly QuickEditZoomRegion[],
+  at: number,
+  lane?: ReviewAnnotationEffects,
+  segments?: readonly ReviewTimeSegment[]
+) {
+  if (!graphics.some((c) => 'kind' in c && c.frame.sourceX !== undefined)) return false;
+  if (
+    graphics.some((c) =>
+      'kind' in c
+        ? c.frame.sourceX === undefined
+        : c.enabled && !!c.text.trim() && resolveReviewAnnotationTextTime(c, at, segments)
+    )
+  )
+    return true;
+  if (
+    lane?.instances.some(
+      (c) =>
+        c.enabled &&
+        activeReviewAnnotationSlice(projectReviewAnnotationEffect(c, segments ?? []), at)
+    )
+  )
+    return true;
+  return regions.some((r) => {
+    if (!r.spotlight || r.spotlight.effect === 'magnify' || r.dormant || at < r.start) return false;
+    return at < r.end || (!!r.linkTo && regions.some((t) => t.id === r.linkTo && at < t.start));
+  });
+}
+
 type Size = { width: number; height: number };
 function drawReviewRectangle(
   context: CanvasRenderingContext2D,
   frame: RectangleValues,
   plane: Size,
-  output: Size & { x?: number; y?: number; opacity?: number }
+  output: Size & { x?: number; y?: number; opacity?: number },
+  live?: CanvasRegionSource
 ) {
   const box = rectangleTransform(frame, plane);
   context.save();
@@ -121,6 +159,17 @@ function drawReviewRectangle(
     context.translate(box.x + box.width / 2, box.y + box.height / 2);
     context.rotate((box.rotation * Math.PI) / 180);
     context.globalAlpha *= box.opacity * (output.opacity ?? 1);
+    if (frame.sourceX !== undefined) {
+      if (live)
+        drawLiveRegion(
+          context,
+          live,
+          frame,
+          { x: -box.width / 2, y: -box.height / 2, width: box.width, height: box.height },
+          frame.radius
+        );
+      return;
+    }
     context.fillStyle = frame.fill;
     drawRoundedRectPath(
       context,
@@ -142,8 +191,9 @@ export function drawReviewGraphic(
   time: number,
   plane: Size,
   output: Size & { x?: number; y?: number; opacity?: number; layerBlur?: number },
-  segments?: readonly ReviewTimeSegment[]
+  segments?: readonly ReviewTimeSegment[],
+  live?: CanvasRegionSource
 ) {
-  if ('kind' in clip) drawReviewRectangle(context, clip.frame, plane, output);
+  if ('kind' in clip) drawReviewRectangle(context, clip.frame, plane, output, live);
   else drawReviewAnnotationText(context, clip, time, plane, output, segments);
 }

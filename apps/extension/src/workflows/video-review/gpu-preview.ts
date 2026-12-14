@@ -805,6 +805,7 @@ export function createReviewGpuPreview(args: {
     };
     let owner = coverage;
     if (
+      role.startsWith('preview-gpu-region-shadow:') ||
       role.startsWith('preview-gpu-feedback:') ||
       role.startsWith('preview-gpu-border-ink:') ||
       role.startsWith('preview-gpu-annotation-text-material:') ||

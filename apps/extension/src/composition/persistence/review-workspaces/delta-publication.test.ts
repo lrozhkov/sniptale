@@ -4125,7 +4125,7 @@ it('invalidates format 7 head on proxied ordinal -2 mutation and refuses narrow 
   ]);
 });
 
-function useSchema49Rows() {
+function usePreviousRows(version = 49) {
   const head = rows.get('video_workspaces')!.get(id);
   const history = rows.get('video_workspace_history')!;
   const current = history.get(JSON.stringify([id, -1]));
@@ -4135,11 +4135,11 @@ function useSchema49Rows() {
     throw new Error('Missing fixture');
   function asLegacy(value: unknown): unknown {
     return JSON.parse(
-      JSON.stringify(value, (key, entry: unknown) => (key === 'schemaVersion' ? 49 : entry))
+      JSON.stringify(value, (key, entry: unknown) => (key === 'schemaVersion' ? version : entry))
     );
   }
   for (const row of [current, baseline, change]) Object.assign(row, asLegacy(row));
-  head['baselineSchemaVersion'] = 49;
+  head['baselineSchemaVersion'] = version;
   head['currentDocumentDigest'] = computeReviewDocumentDigest(current['document']);
   return head;
 }
@@ -4148,7 +4148,7 @@ it('compacts schema 49 on the first overflow without losing retained history', a
   const seeded = seedFormat6Workspace({
     history: buildAnnotationHistory(EDITOR_HISTORY_LIMITS.maxActions),
   });
-  useSchema49Rows();
+  usePreviousRows();
   resetCounters();
   const ack = await publishVideoWorkspaceDelta({
     aggregateId: id,
@@ -4166,54 +4166,57 @@ it('compacts schema 49 on the first overflow without losing retained history', a
   expect(reopened?.workspace.history.at(-1)?.id).toBe('extra-0');
 });
 
-it('admits schema 49 without rewriting evidence and reopens after undo and redo', async () => {
-  const advanced = createQuickEditAdvancedState();
-  const before = reviewAdvancedContentBaseline(advanced);
-  const seeded = seedFormat6Workspace({
-    history: [
-      {
-        target: 'advancedContent',
-        id: 'legacy',
-        at: 1,
-        before,
-        after: { ...before, actionsEnabled: false },
-      },
-    ],
-  });
-  const head = useSchema49Rows();
-  const digest = head['currentDocumentDigest'];
-  head['currentDocumentDigest'] = '0'.repeat(64);
-  await expect(readVideoWorkspace(id)).rejects.toMatchObject({ code: 'invalid' });
-  head['currentDocumentDigest'] = digest;
-  head['baselineSchemaVersion'] = 50;
-  await expect(readVideoWorkspace(id)).rejects.toMatchObject({ code: 'invalid' });
-  head['baselineSchemaVersion'] = 49;
-  const evidence = structuredClone(rows);
-  expect((await readVideoWorkspace(id))?.workspace.cursor).toBe(1);
-  expect(rows).toEqual(evidence);
-  for (const direction of ['undo', 'redo'] as const) {
-    const request = {
-      aggregateId: id,
-      expectedRevision: seeded.revision + (direction === 'undo' ? 0 : 1),
-      expectedSourceAssetId: assetId,
-      expectedDraftRevision: null,
-      expectedGeneration: seeded.generation,
-      requestToken: 'legacy-' + direction,
-      delta: { kind: 'cursor' as const, direction },
-    };
-    resetCounters();
-    const ack = await publishVideoWorkspaceDelta(request);
-    assertZeroFullPathWork();
-    expect((await publishVideoWorkspaceDelta(request)).revision).toBe(ack.revision);
-    const reopened = await readVideoWorkspace(id);
-    expect(reopened?.workspace.cursor).toBe(direction === 'undo' ? 0 : 1);
-    expect(
-      replayReviewHistory(
-        reopened!.workspace.history,
-        reopened!.workspace.cursor,
-        source,
-        reopened!.workspace.baseline
-      ).advancedContent.actionsEnabled
-    ).toBe(direction === 'undo' ? before.actionsEnabled : false);
+it.each([49, 50])(
+  'admits schema %i without rewriting evidence and reopens after undo and redo',
+  async (version) => {
+    const advanced = createQuickEditAdvancedState();
+    const before = reviewAdvancedContentBaseline(advanced);
+    const seeded = seedFormat6Workspace({
+      history: [
+        {
+          target: 'advancedContent',
+          id: 'legacy',
+          at: 1,
+          before,
+          after: { ...before, actionsEnabled: false },
+        },
+      ],
+    });
+    const head = usePreviousRows(version);
+    const digest = head['currentDocumentDigest'];
+    head['currentDocumentDigest'] = '0'.repeat(64);
+    await expect(readVideoWorkspace(id)).rejects.toMatchObject({ code: 'invalid' });
+    head['currentDocumentDigest'] = digest;
+    head['baselineSchemaVersion'] = 51;
+    await expect(readVideoWorkspace(id)).rejects.toMatchObject({ code: 'invalid' });
+    head['baselineSchemaVersion'] = version;
+    const evidence = structuredClone(rows);
+    expect((await readVideoWorkspace(id))?.workspace.cursor).toBe(1);
+    expect(rows).toEqual(evidence);
+    for (const direction of ['undo', 'redo'] as const) {
+      const request = {
+        aggregateId: id,
+        expectedRevision: seeded.revision + (direction === 'undo' ? 0 : 1),
+        expectedSourceAssetId: assetId,
+        expectedDraftRevision: null,
+        expectedGeneration: seeded.generation,
+        requestToken: 'legacy-' + direction,
+        delta: { kind: 'cursor' as const, direction },
+      };
+      resetCounters();
+      const ack = await publishVideoWorkspaceDelta(request);
+      assertZeroFullPathWork();
+      expect((await publishVideoWorkspaceDelta(request)).revision).toBe(ack.revision);
+      const reopened = await readVideoWorkspace(id);
+      expect(reopened?.workspace.cursor).toBe(direction === 'undo' ? 0 : 1);
+      expect(
+        replayReviewHistory(
+          reopened!.workspace.history,
+          reopened!.workspace.cursor,
+          source,
+          reopened!.workspace.baseline
+        ).advancedContent.actionsEnabled
+      ).toBe(direction === 'undo' ? before.actionsEnabled : false);
+    }
   }
-});
+);

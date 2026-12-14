@@ -289,6 +289,7 @@ export function prepareReviewGpuScene({ scene, dimensions, artwork, header, radi
           preparedWindow: true,
           fps: frame.fps ?? 30,
           original: window,
+          picture: video,
           primitives: frame.primitives,
           annotations: frame.annotations ?? null,
           admit: frame.admit ?? (() => {}),
@@ -303,6 +304,10 @@ export function prepareReviewGpuScene({ scene, dimensions, artwork, header, radi
         // Its placement node belongs to this slot throughout playback.
         for (const batch of [overlays.contentLayers, overlays.viewportLayers]) {
           for (const overlay of batch) {
+            if (overlay.opacity !== undefined || overlay.imageFilters || overlay.orientation) {
+              layers[next++] = overlay;
+              continue;
+            }
             const node = (annotationNodes[index] ??= {
               source: overlay.source,
               rect: full,

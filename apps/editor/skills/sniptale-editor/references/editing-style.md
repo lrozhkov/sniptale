@@ -90,6 +90,16 @@ Use a rectangle to separate a title from a busy picture. Add the title after the
 {"type":"shape.create","ref":"plate","timeDomain":"result","start":1,"end":3,"fullFrame":true,"values":{"fill":"#182137ff"},"keys":[{"property":"opacity","at":0,"value":0,"transition":"ease-in-out"},{"property":"opacity","at":0.3,"value":1},{"property":"opacity","at":1.7,"value":1},{"property":"opacity","at":2,"value":0}]}
 ```
 
+### Lift a detail that changes
+
+Use a live sample for a counter, a row or a progress bar. Keep the surrounding page still. Place the copy in empty space. The sample follows the recording clock, including pauses. It adds no audio. The original stays visible.
+
+```json
+{"type":"shape.create","ref":"detail","timeDomain":"result","start":1,"end":5,"source":{"x":0.1,"y":0.4,"width":0.5,"height":0.1},"values":{"x":0.1,"y":0.08,"width":0.8,"height":0.16,"radius":8},"shadow":0.25,"keys":[{"at":0,"property":"sourceY","value":0.4},{"at":2,"property":"sourceY","value":0.3}]}
+```
+
+The example follows a row that moves up during a scroll. Sample the start, middle and end to check the digits against the original. Adjust `sourceX`, `sourceY`, `sourceWidth` and `sourceHeight` to follow the content. Use `x` and `y` to move the copy. Match the two aspect ratios to avoid distortion. A crop or a protective overlay can hide the copy. Check `project.inspect` for the cause. Never remove a privacy mask to make the copy visible.
+
 Each key uses seconds from the start of the rectangle. The transition applies to the next interval. The first and last values extend to the clip edges. Use `hold` for an abrupt change. To adjust one key, send its property and time again in `object.edit` with `action: "update"` and `keys`. Check the first readable title frame and the return to the product. Keep the action visible.
 
 ### Custom motion cues

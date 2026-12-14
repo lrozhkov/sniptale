@@ -265,3 +265,37 @@ it('returns the sampled paint through the strict MCP point schema', async () => 
     editingTools.find((tool) => tool.name === 'project.inspect')!.output.parse(result)
   ).toMatchObject({ scene: { background: { solidColor: '#808080ff' } } });
 });
+
+it('validates source coordinates in the public result and reports protected intervals', async () => {
+  const agent = open();
+  agent.session.setAutosaveEnabled(false);
+  const source = { x: 0.2, y: 0.4, width: 0.3, height: 0.1 };
+  try {
+    await agent.execute({
+      type: 'edit.batch',
+      version: (await agent.inspect()).version,
+      requestId: crypto.randomUUID(),
+      operations: [
+        { type: 'shape.create', ref: 'live', source, timeDomain: 'result', start: 1, end: 5 },
+        {
+          type: 'shape.create',
+          ref: 'cover',
+          fullFrame: true,
+          timeDomain: 'result',
+          start: 3,
+          end: 4,
+        },
+      ],
+    });
+    const contract = editingTools.find((tool) => tool.name === 'project.inspect')!;
+    const at = async (time: number) =>
+      contract.output.parse(await agent.execute({ type: 'project.inspect', at: time }));
+    expect(await at(2)).toMatchObject({ scene: { layers: [{ source, shadow: 0.3 }] } });
+    expect(await at(3)).toMatchObject({
+      scene: { layers: [{ source, unavailable: 'protected' }, { kind: 'rectangle' }] },
+    });
+    expect(await at(4)).not.toHaveProperty('scene.layers.0.unavailable');
+  } finally {
+    agent.close();
+  }
+});

@@ -1,3 +1,5 @@
+import { liveRegionLayers } from '../../../features/video/composition/draw/live-region';
+import { sourceImageFilterPlaneSize } from '../../../features/image-filters/contract';
 import { sceneOverlayFrames } from '../../../features/video/composition/timeline/frame';
 import { nativeCameraUsesDepth } from './frame-plan';
 import type { SceneSpotlightMaterialSource } from '../../../features/video/composition/draw/spotlight-material';
@@ -562,6 +564,46 @@ export async function buildNativeGpuPreviewLayers(args: {
               },
             }),
           ];
+      } else if (layer.kind === 'shape' && layer.clip.rectangle?.live) {
+        const owner = layer.sampleOwner;
+        if (!owner) continue;
+        const selectedSource = args.sourceForFrame?.(sourceFrame, sourceTime, [owner]) ?? {
+          frames: args.sources,
+          media: args.media,
+        };
+        const source = selectedSource.frames.get(owner.clipId);
+        const original = selectedSource.media.get(owner.clipId);
+        const inverse = invertQuickEditProjection(layerProjection(layer));
+        if (!source || !inverse) continue;
+        const borrowed = isVideoCompositionFrameSource(original) ? original : undefined;
+        const orientation = borrowed?.orientation;
+        const size = {
+          width: borrowed?.sourceWidth ?? source.displayWidth,
+          height: borrowed?.sourceHeight ?? source.displayHeight,
+        };
+        const stack = owner.clip.sourceFilters;
+        const picture = {
+          source,
+          ...(orientation ? { orientation } : {}),
+          ...(stack
+            ? {
+                imageFilters: {
+                  stack,
+                  projectTime: sourceTime,
+                  logical: sourceImageFilterPlaneSize(size, orientation?.rotation),
+                },
+              }
+            : {}),
+        };
+        body = liveRegionLayers(
+          { ...size, picture, crop: owner.clip.sourceCrop },
+          layer.clip.rectangle.live,
+          { x: layer.x, y: layer.y, width: layer.width, height: layer.height },
+          layer.clip.style.borderRadius,
+          inverse,
+          layer.opacity,
+          (size, paint) => ({ source: raster(paint, false, { x: 0, y: 0, ...size }).source })
+        );
       } else
         body =
           layer.kind === 'video'

@@ -1,3 +1,4 @@
+import { isLiveField } from '@sniptale/runtime-contracts/video/rectangle';
 import { normalizePaintColor } from '@sniptale/foundation/paint';
 import { MAX_PROPERTY_KEYS } from '../../features/video/project/motion/property-keys';
 import { useEffect, useMemo, useState } from 'react';
@@ -54,6 +55,11 @@ type Props = {
 };
 function names() {
   return {
+    sourceX: translate('gallery.videoReview.sourceX'),
+    sourceY: translate('gallery.videoReview.sourceY'),
+    sourceWidth: translate('gallery.videoReview.sourceWidth'),
+    sourceHeight: translate('gallery.videoReview.sourceHeight'),
+    shadow: translate('gallery.videoReview.shadow'),
     x: translate('gallery.videoReview.annotationX'),
     y: translate('gallery.videoReview.annotationY'),
     width: translate('gallery.videoReview.annotationWidth'),
@@ -82,7 +88,8 @@ export function ReviewShapeInspector({ clip, editor, busy, time, segments, seek 
   const frame = sampleRectangle(visible, visible, at);
   const change = (edit: (shape: ReviewShapeClip) => ReviewShapeClip) =>
     editor.changeShape(clip.id, edit);
-  const locked = (name: Field) => visible.fullFrame && name !== 'fill' && name !== 'opacity';
+  const locked = (name: Field) =>
+    visible.fullFrame && !isLiveField(name) && name !== 'fill' && name !== 'opacity';
   const keyAt = (name: Field) => visible.keys?.[name]?.find((k) => Math.abs(k.at - at) < 1e-7);
   function setValue(
     current: ReviewShapeClip,
@@ -127,7 +134,7 @@ export function ReviewShapeInspector({ clip, editor, busy, time, segments, seek 
           change((current) =>
             key
               ? changeRectangleKey(current, name, key.id, null)
-              : setValue(current, name, frame[name], true)
+              : setValue(current, name, frame[name]!, true)
           )
         }
       >
@@ -170,7 +177,7 @@ export function ReviewShapeInspector({ clip, editor, busy, time, segments, seek 
               id={clip.id}
               label={label}
               disabled={blocked}
-              value={frame[name] * scale}
+              value={frame[name]! * scale}
               unit={unit}
               min={rectangleProperties[name].min * scale}
               max={rectangleProperties[name].max * scale}
@@ -268,7 +275,7 @@ export function ReviewShapeInspector({ clip, editor, busy, time, segments, seek 
           label={translate('gallery.videoReview.shapeClear')}
           className={reviewTextButtonClassName}
           disabled={disabled || !clock}
-          onClick={() => change((current) => clearCurve(current, active, frame[active]))}
+          onClick={() => change((current) => clearCurve(current, active, frame[active]!))}
         />
       </>
     ) : null;
@@ -295,7 +302,19 @@ export function ReviewShapeInspector({ clip, editor, busy, time, segments, seek 
         value={visible.fullFrame}
         onChange={(fullFrame) => change((current) => ({ ...current, fullFrame }))}
       />
-      {field('fill')}
+      {visible.sourceX === undefined ? (
+        field('fill')
+      ) : (
+        <>
+          <div className="text-xs font-medium">{translate('gallery.videoReview.sourceRegion')}</div>
+          {field('sourceX')}
+          {field('sourceY')}
+          {field('sourceWidth')}
+          {field('sourceHeight')}
+          <div className="text-xs font-medium">{translate('gallery.videoReview.regionBox')}</div>
+          {field('shadow')}
+        </>
+      )}
       {field('opacity')}
       {!visible.fullFrame && (
         <>
@@ -398,7 +417,10 @@ export function ReviewShapeInspector({ clip, editor, busy, time, segments, seek 
         sections={[
           {
             id: 'rectangle',
-            label: translate('gallery.videoReview.shapeName'),
+            label:
+              clip.sourceX !== undefined
+                ? translate('gallery.videoReview.liftRegion')
+                : translate('gallery.videoReview.shapeName'),
             icon: Square,
             content,
           },

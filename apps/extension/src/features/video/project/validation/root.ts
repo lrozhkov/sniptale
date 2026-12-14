@@ -25,6 +25,7 @@ import { hasValidVideoProjectCursorSourceObservations } from '../cursor-source-o
 import {
   DISABLED_TIMELINE_EDITS_PROJECT_VERSION,
   RECTANGLE_PROJECT_VERSION,
+  LIVE_REGION_PROJECT_VERSION,
   FOCUS_KEYS_PROJECT_VERSION,
   SOURCE_VOICEOVER_CLOCK_PROJECT_VERSION,
 } from '../types/model';
@@ -154,6 +155,8 @@ function isTransition(value: unknown): boolean {
 /** Minimum schema for present clip fields, independent of later shape admission. */
 function minimumClipSchemaVersion(value: unknown): number {
   if (!isRecord(value)) return 2;
+  if (isRecord(value['rectangle']) && value['rectangle']['live'] !== undefined)
+    return LIVE_REGION_PROJECT_VERSION;
   if (value['rectangle'] !== undefined) return RECTANGLE_PROJECT_VERSION;
   if (value['title'] !== undefined || value['animationClock'] !== undefined) return 61;
   if (value['sourceStyles'] !== undefined) return DISABLED_TIMELINE_EDITS_PROJECT_VERSION;
@@ -278,7 +281,7 @@ function isProjectSchemaCompatible(
   }
   return (
     hasOrigins &&
-    isBoundedNumber(version, 2, RECTANGLE_PROJECT_VERSION) &&
+    isBoundedNumber(version, 2, LIVE_REGION_PROJECT_VERSION) &&
     Number.isInteger(version) &&
     (version >= DISABLED_TIMELINE_EDITS_PROJECT_VERSION ||
       !Array.isArray(clips) ||
@@ -562,7 +565,7 @@ function isHydratableProjectShape(value: unknown, effectMode: 'native' | 'metada
       (isBoundedNumber(
         value['version'],
         DISABLED_TIMELINE_EDITS_PROJECT_VERSION,
-        RECTANGLE_PROJECT_VERSION
+        LIVE_REGION_PROJECT_VERSION
       ) &&
         isBoundedArray(value['inactiveTransitions'], isTransition) &&
         hasValidInactiveTransitions(value as unknown as VideoProject))) &&

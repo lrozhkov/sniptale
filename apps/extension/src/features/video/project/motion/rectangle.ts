@@ -1,4 +1,11 @@
-import type { VideoProjectShapeClip } from '../types/model';
+import { liveFields, isLiveField } from '@sniptale/runtime-contracts/video/rectangle';
+import {
+  validNativeLive,
+  acceptsLiveMotion,
+  type NativeLiveRegion,
+  type LiveValues,
+} from './live-region';
+
 import { rectangleFields, rectangleColor } from '@sniptale/runtime-contracts/video/rectangle';
 import { isBoundedNumber, isRecord } from '../validation/primitives';
 import {
@@ -18,6 +25,11 @@ function scalar(rule: typeof rectangleFields.x) {
 }
 
 export const rectangleProperties = {
+  sourceX: scalar(liveFields.sourceX),
+  sourceY: scalar(liveFields.sourceY),
+  sourceWidth: scalar(liveFields.sourceWidth),
+  sourceHeight: scalar(liveFields.sourceHeight),
+  shadow: scalar(liveFields.shadow),
   x: scalar(rectangleFields.x),
   y: scalar(rectangleFields.y),
   width: scalar(rectangleFields.width),
@@ -33,11 +45,12 @@ export const rectangleProperties = {
   },
 };
 
-export type RectangleValues = {
+type AllValues = {
   [K in keyof typeof rectangleProperties]: (typeof rectangleProperties)[K]['initial'];
 };
+export type RectangleValues = Omit<AllValues, keyof LiveValues> & Partial<LiveValues>;
 type RectangleKeys = {
-  [K in keyof RectangleValues]?: PropertyKey<RectangleValues[K]>[];
+  [K in keyof AllValues]?: PropertyKey<AllValues[K]>[];
 };
 
 export type RectangleMotion = {
@@ -46,6 +59,7 @@ export type RectangleMotion = {
 };
 
 export type NativeRectangleMotion = RectangleMotion & {
+  live?: NativeLiveRegion;
   id: string;
   duration: number;
   enabled: boolean;
@@ -90,9 +104,11 @@ export function validNativeRectangle(value: unknown): value is NativeRectangleMo
     isBoundedNumber(duration, Number.MIN_VALUE, 86400) &&
     typeof enabled === 'boolean' &&
     typeof fullFrame === 'boolean' &&
+    (value['live'] === undefined || validNativeLive(value['live'])) &&
+    acceptsLiveMotion(value['live'] !== undefined, keys) &&
     (dormant === undefined || dormant === true) &&
     Object.keys(value).every((key) =>
-      ['duration', 'id', 'enabled', 'fullFrame', 'dormant', 'keys'].includes(key)
+      ['duration', 'id', 'enabled', 'fullFrame', 'dormant', 'keys', 'live'].includes(key)
     ) &&
     (keys === undefined || !!parseRectangleKeys(keys, duration))
   );
@@ -111,7 +127,7 @@ export function sampleRectangle(
       if (!isRectangleProperty(name)) continue;
       if (name === 'fill')
         frame.fill = sampleProperty(base.fill, keys.fill, time, rectangleProperties.fill);
-      else frame[name] = sampleProperty(base[name], keys[name], time, rectangleProperties[name]);
+      else frame[name] = sampleProperty(base[name]!, keys[name], time, rectangleProperties[name]);
     }
   }
   if (fullFrame) {
@@ -139,8 +155,13 @@ export function rectangleKeyCount(motion: RectangleMotion) {
   return motion.keys ? Object.values(motion.keys).reduce((sum, curve) => sum + curve.length, 0) : 0;
 }
 
+interface RectangleTarget {
+  transform: ReturnType<typeof rectangleTransform>;
+  style: { fillColor: string; borderRadius: number };
+  rectangle?: NativeRectangleMotion;
+}
 export function nativeRectangleValues(
-  clip: VideoProjectShapeClip,
+  clip: RectangleTarget,
   plane: { width: number; height: number },
   elapsed: number
 ) {
@@ -155,6 +176,7 @@ export function nativeRectangleValues(
       opacity: transform.opacity,
       fill: style.fillColor,
       radius: style.borderRadius,
+      ...(clip.rectangle?.live ?? {}),
     },
     clip.rectangle ?? { fullFrame: false },
     elapsed
@@ -188,11 +210,11 @@ export interface RectanglePointEdit {
   transition?: PropertyKey<number>['transition'] | undefined;
 }
 
-export function changeNativeRectangle(
-  clip: VideoProjectShapeClip,
+export function changeNativeRectangle<T extends RectangleTarget>(
+  clip: T,
   plane: { width: number; height: number },
   edit: RectanglePointEdit
-): VideoProjectShapeClip | null {
+): T | null {
   const motion = clip.rectangle;
   if (!motion) return null;
   const { property, at, value, transition } = edit;
@@ -200,7 +222,9 @@ export function changeNativeRectangle(
     !isRectangleProperty(property) ||
     motion.dormant ||
     !motion.enabled ||
-    (motion.fullFrame && property !== 'fill' && property !== 'opacity') ||
+    (isLiveField(property) && !motion.live) ||
+    (motion.live && property === 'fill') ||
+    (motion.fullFrame && !isLiveField(property) && property !== 'fill' && property !== 'opacity') ||
     !isBoundedNumber(at, 0, motion.duration) ||
     JSON.stringify(motion) !== JSON.stringify(edit.previous)
   )
@@ -225,6 +249,10 @@ export function changeNativeRectangle(
   if (curve.length) return { ...clip, rectangle };
   // Keep the last sampled value on just this channel when it becomes static.
   const frame = nativeRectangleValues(clip, plane, at);
+  if (isLiveField(property)) {
+    const live = { ...motion.live!, [property]: frame[property]! };
+    return validNativeLive(live) ? { ...clip, rectangle: { ...rectangle, live } } : null;
+  }
   if (property === 'fill')
     return { ...clip, rectangle, style: { ...clip.style, fillColor: frame.fill } };
   if (property === 'radius')

@@ -1,5 +1,5 @@
 import { backgroundFields, backgroundTransitions, isBackgroundChannel } from './background.ts';
-import { rectangleFields, rectangleColor, rectangleTransitions } from './rectangle.ts';
+import { liveFields, rectangleFields, rectangleColor, rectangleTransitions } from './rectangle.ts';
 import { VideoQuality } from './types/quality.ts';
 import { VideoResolutionPreset } from './types/output-profile.ts';
 import { z } from 'zod';
@@ -204,10 +204,17 @@ const rectangleValues = z.strictObject({
   opacity: numberField(rectangleFields.opacity),
   fill: z.string().regex(rectangleColor).describe(rectangleFields.fill.format),
 });
+const regionValues = z.strictObject({
+  sourceX: numberField(liveFields.sourceX),
+  sourceY: numberField(liveFields.sourceY),
+  sourceWidth: numberField(liveFields.sourceWidth),
+  sourceHeight: numberField(liveFields.sourceHeight),
+  shadow: numberField(liveFields.shadow),
+});
 const shapeKeys = z
   .array(
     z.strictObject({
-      property: rectangleValues.keyof(),
+      property: rectangleValues.extend(regionValues.shape).keyof(),
       at: z.number().nonnegative().describe('Local seconds from the start of the shape.'),
       value: z.union([z.number(), rectangleValues.shape.fill]),
       transition: z
@@ -276,12 +283,22 @@ const operation = z.discriminatedUnion('type', [
       type: z.literal('shape.create'),
       ...interval,
       ref,
+      source: titleBox
+        .optional()
+        .describe(
+          'Sample this normalized rectangle of the current original video. Follows the source clock. No extra audio.'
+        ),
+      shadow: numberField(liveFields.shadow)
+        .optional()
+        .describe('Shadow opacity for a source region only, 0 to 1.'),
       values: rectangleValues.partial().optional(),
       fullFrame: z.boolean().optional(),
       keys: shapeKeys.optional(),
     })
     .describe(
-      'Add a rectangle on the viewport. Coordinates start at the upper left. Full frame follows the canvas.'
+      'Add a rectangle or a live source region. Use values for the output box. ' +
+        'Animate sourceX, sourceY, sourceWidth and sourceHeight separately. ' +
+        'Coordinates start at the upper left.'
     ),
   z
     .strictObject({
@@ -467,6 +484,9 @@ const pointInspection = receipt.extend({
         z.strictObject({
           id: z.string(),
           kind: z.enum(['title', 'annotation', 'rectangle']),
+          source: fractions.optional(),
+          shadow: z.number().optional(),
+          unavailable: z.enum(['protected', 'outside-crop']).optional(),
           fill: z.string().optional(),
           radius: z.number().optional(),
           opacity: z.number().optional(),

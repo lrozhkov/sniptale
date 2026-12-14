@@ -951,7 +951,7 @@ function useAnnotationPlacement(props: TimelineBindingProps) {
     );
     clear();
   };
-  const addGraphic = (shape: boolean) => {
+  const addGraphic = (shape: boolean | 'live') => {
     const context = props.commands.capture();
     const editor = props.annotationEffects;
     if (!context || !editor) return;
@@ -966,11 +966,13 @@ function useAnnotationPlacement(props: TimelineBindingProps) {
       });
       if (!range) return;
       clear();
-      void editor.addText(
-        range,
-        shape ? null : translate('gallery.videoReview.annotationTextStarter'),
-        captured
-      );
+      if (shape === 'live') void editor.addText(range, null, captured, true);
+      else
+        void editor.addText(
+          range,
+          shape ? null : translate('gallery.videoReview.annotationTextStarter'),
+          captured
+        );
     });
   };
   useEffect(() => {
@@ -999,6 +1001,7 @@ function useAnnotationPlacement(props: TimelineBindingProps) {
       cancellation,
       addText: () => addGraphic(false),
       addShape: () => addGraphic(true),
+      addRegion: () => addGraphic('live'),
       textAvailable: !!reviewInsertionRange({
         time: renderContext.time,
         duration: renderContext.duration,

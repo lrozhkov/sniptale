@@ -1,3 +1,4 @@
+import { liveValues } from '../project/motion/live-region';
 import { rectangleTransform } from '../project/motion/rectangle';
 import type { VideoProjectShapeClip } from '../project/types';
 import { localAnimationClock } from '../project/effect-instance/timing';
@@ -154,11 +155,21 @@ export function planReviewProjectAnnotations(args: {
       } as const;
       if ('kind' in annotation) {
         const { id, enabled, fullFrame, keys, fill, radius } = annotation;
+        const live = liveValues(annotation);
         result.clips.push({
           ...placement,
           type: 'SHAPE',
           shapeType: 'RECTANGLE',
           rectangle: {
+            ...(live
+              ? {
+                  live: {
+                    ...live,
+                    assetId: args.source.assetId,
+                    sourceInstanceId: args.source.sourceInstanceId,
+                  },
+                }
+              : {}),
             id,
             enabled,
             fullFrame,
