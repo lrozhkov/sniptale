@@ -385,3 +385,31 @@ it('clones source styles preserving inheritance, custom Off, and enter/exit tran
   ).toBeNull();
   expect(content).toEqual(before);
 });
+
+it('redirects an internal camera link only to its copied target and assigns fresh key IDs', () => {
+  const content = createQuickEditAdvancedContent();
+  const first = createQuickEditZoomRegion({ id: 'a', at: 1, duration: 1 });
+  first.keys = [{ id: 'inner', family: 'zoom', at: 0.5, transform: first.transform }];
+  first.linkTo = 'b';
+  first.linkEasing = 'linear';
+  const last = createQuickEditZoomRegion({ id: 'b', at: 3, duration: 1 });
+  content.zoom.regions = [first, last];
+  const ids = ['a-copy', 'b-copy', 'key-copy'];
+  const copy = cloneReviewTimelineSelection({
+    content,
+    edits: [],
+    duration: 8,
+    id: () => ids.shift()!,
+    selections: [
+      { kind: 'zoom', id: 'a' },
+      { kind: 'zoom', id: 'b' },
+    ],
+  });
+  expect(copy?.content.zoom.regions.find((r) => r.id === 'a-copy')).toMatchObject({
+    linkTo: 'b-copy',
+    linkEasing: 'linear',
+    keys: [{ id: 'key-copy' }],
+  });
+  expect(first.linkTo).toBe('b');
+  expect(first.keys[0]!.id).toBe('inner');
+});

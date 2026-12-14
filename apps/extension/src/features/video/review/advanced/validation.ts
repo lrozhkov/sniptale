@@ -302,7 +302,7 @@ function parseCameraTransform(value: unknown): QuickEditCameraTransform | null {
   return { scale: value['scale'], centerX: value['centerX'], centerY: value['centerY'] };
 }
 
-function parseZoomRegion(value: unknown): QuickEditZoomRegion | null {
+export function parseZoomRegion(value: unknown): QuickEditZoomRegion | null {
   if (
     !isRecord(value) ||
     !identity(value['id']) ||

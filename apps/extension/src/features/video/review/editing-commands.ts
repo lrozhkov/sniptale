@@ -122,13 +122,20 @@ function applyCamera(
   region.transform = { centerX: input.centerX, centerY: input.centerY, scale: input.scale };
   if (input.keyframes === null) delete region.keys;
   else if (input.keyframes) {
+    const previous = new Map(region.keys?.map((key) => [key.at, key]));
     const keys = parseQuickEditFocusKeys(
-      input.keyframes.map(({ at, ...transform }) => ({
-        at,
-        transform,
-        id: crypto.randomUUID(),
-        family: 'zoom',
-      })),
+      input.keyframes.map(({ at, ...transform }, index, all) => {
+        const prior = previous.get(at);
+        const outgoing = index < all.length - 1 && prior?.family === 'zoom' ? prior : undefined;
+        return {
+          at,
+          transform,
+          id: prior?.id ?? crypto.randomUUID(),
+          family: 'zoom',
+          ...(outgoing?.transition ? { transition: outgoing.transition } : {}),
+          ...(outgoing?.motionBlur ? { motionBlur: outgoing.motionBlur } : {}),
+        };
+      }),
       'zoom'
     );
     if (!keys) throw new Error('invalid-keys');
@@ -283,6 +290,7 @@ function planStep(document: ReviewDocument, duration: number, input: EditingOper
           kind: 'object',
           id: input.id,
           action: input.action,
+          ...(input.onDependents ? { onDependents: input.onDependents } : {}),
           ...(input.changes ? { changes: input.changes } : {}),
         },
         input.keys
@@ -290,11 +298,32 @@ function planStep(document: ReviewDocument, duration: number, input: EditingOper
       if (planned.operation.target !== 'advancedContent') throw new Error('use-timeline-edit');
       return { after: planned.operation.after, result: { id: planned.id } };
     }
-    case 'track.patch':
-      return {
-        after: patchTrackContent(content, input.changes),
-        result: { count: input.changes.length },
-      };
+    case 'track.patch': {
+      const after = patchTrackContent(content, input.changes);
+      if (input.changes.some((change) => change.path[0] === 'zoom')) {
+        const beforeIds = new Set(content.zoom.regions.map((region) => region.id));
+        const retained = new Set(after.zoom.regions.map((region) => region.id));
+        // A whole-track replacement must not silently unlink a surviving camera.
+        if (
+          content.zoom.regions.some(
+            (region) =>
+              region.linkTo &&
+              beforeIds.has(region.linkTo) &&
+              retained.has(region.id) &&
+              !retained.has(region.linkTo)
+          )
+        )
+          throw new Error('focus-has-links');
+        if (
+          after.zoom.regions.some(
+            (region) =>
+              region.linkTo && beforeIds.has(region.linkTo) && !retained.has(region.linkTo)
+          )
+        )
+          throw new Error('focus-has-links');
+      }
+      return { after, result: { count: input.changes.length } };
+    }
     case 'highlight.create': {
       const range = reviewInsertionInterval(input, duration, segments);
       const region = createResultFocus(id, range.start, range.end);
@@ -421,6 +450,17 @@ function patchIssues(
   code: string,
   failed?: number
 ) {
+  if (code === 'focus-has-links')
+    return [
+      {
+        section: 'operations' as const,
+        index,
+        code,
+        path: ['zoom', 'regions'],
+        expected:
+          'Inspect dependents with tracks.read. Use object.edit with onDependents set to unlink.',
+      },
+    ];
   const hints: EditingBatchIssue[] = [];
   for (const [change, patch] of input.changes.entries()) {
     if (change === failed) {
@@ -491,9 +531,11 @@ export function planReviewBatch(
         input = { ...input, id: target };
       }
       const step = planStep({ ...document, advancedContent: after }, duration, input);
-      if (ref && 'id' in step.result && step.result.id) refs.set(ref, step.result.id);
       after = step.after;
-      return ref ? { ...step.result, ref } : step.result;
+      if (!('id' in step.result) || !step.result.id) return step.result;
+      const objectId = batchObjectAddress(input.type, step.result.id);
+      if (ref) refs.set(ref, objectId);
+      return { ...step.result, objectId, ...(ref ? { ref } : {}) };
     } catch (error) {
       const reason = error instanceof Error ? error.message : 'invalid';
       if (!issues) throw new Error('operation:' + index + ':' + reason, { cause: error });
@@ -541,4 +583,29 @@ export function createReviewFreeze(
     duration,
     ...frame,
   };
+}
+
+function batchObjectAddress(type: EditingOperation['type'], id: string) {
+  switch (type) {
+    case 'focus.create':
+    case 'highlight.create':
+    case 'focus.update':
+      return address(['zoom', 'regions', '@' + id]);
+    case 'title.create':
+    case 'chapter.create':
+      return address(['annotationEffects', 'textClips', '@' + id]);
+    case 'text.create':
+    case 'text.update':
+    case 'text.delete':
+      return address(['text', 'fragments', '@' + id]);
+    case 'object.edit':
+    case 'object.split':
+    case 'shape.create':
+    case 'background.style':
+    case 'captions.style':
+    case 'titles.style':
+    case 'track.patch':
+    case 'watermark.style':
+      return id;
+  }
 }

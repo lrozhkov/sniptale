@@ -19,8 +19,10 @@ import {
 import { buildReviewTimeMap } from './timeline';
 import { REVIEW_CLICK_BOUNDS } from '../project/action-feedback/validation';
 import { moveQuickEditAudioClip } from './advanced/audio';
+import { copyReviewFocus, removeReviewFocusRegions } from './advanced/zoom';
 import { createQuickEditFocusKeyAtPhase } from './advanced/focus-keyframes';
 import {
+  parseZoomRegion,
   MAX_QUICK_EDIT_BACKGROUND_SIZE,
   MAX_QUICK_EDIT_CAMERA_SCALE,
   MAX_QUICK_EDIT_TRANSITION,
@@ -305,6 +307,16 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
   return result;
 }
 
+function isFocus(path: readonly string[]) {
+  return path.length === 3 && path[0] === 'zoom' && path[1] === 'regions';
+}
+function incomingLinks(document: ReviewDocument, item: Item) {
+  if (!isFocus(item.path)) return [];
+  return document.advancedContent.zoom.regions
+    .filter((region) => region.linkTo === item.value['id'] && region.id !== region.linkTo)
+    .map((region) => ({ id: address(['zoom', 'regions', '@' + region.id]), relation: 'linkTo' }));
+}
+
 /** Enumerate addresses or read one object and its current constraints. */
 export function inspectReviewObjects(
   document: ReviewDocument,
@@ -327,6 +339,7 @@ export function inspectReviewObjects(
   if (!item) throw new Error('missing-item');
   return {
     ...describe(id, item),
+    ...(isFocus(item.path) ? { dependents: incomingLinks(document, item) } : {}),
     value: structuredClone(item.value),
     properties: properties(item, document, at, duration),
   };
@@ -353,6 +366,7 @@ export function planObjectEdit(
   )
     throw new Error('invalid-request');
   if (duplicate && !canDuplicate(item)) throw new Error('source-bound');
+  if (edit.onDependents && (!remove || !isFocus(path))) throw new Error('invalid-request');
   const next = patchTrackValue(value, edit.changes ?? []);
   if (!isPlainRecord(next)) throw new Error('invalid-item');
   assertProtectedFields(value, next);
@@ -380,6 +394,26 @@ export function planObjectEdit(
     return { id, operation };
   }
   let content = document.advancedContent;
+  if (isFocus(path) && remove) {
+    if (incomingLinks(document, item).length && edit.onDependents !== 'unlink')
+      throw new Error('focus-has-links');
+    const regions = removeReviewFocusRegions(content.zoom.regions, new Set([String(value['id'])]));
+    const after = patchTrackContent(content, [{ action: 'set', path: parent, value: regions }]);
+    return {
+      id,
+      operation: { ...metadata, target: 'advancedContent' as const, before: content, after },
+    };
+  }
+  if (isFocus(path) && duplicate) {
+    const parsed = parseZoomRegion(next);
+    if (!parsed || !equalAdvancedContentValue(parsed, next)) throw new Error('invalid-track');
+    const copy = copyReviewFocus(parsed, copyId, () => crypto.randomUUID());
+    const after = patchTrackContent(content, [{ action: 'insert', path: parent, value: copy }]);
+    return {
+      id,
+      operation: { ...metadata, target: 'advancedContent' as const, before: content, after },
+    };
+  }
   if (duplicate && root === 'annotationEffects' && path.length === 3) {
     const { lane, order } = prepareReviewAnnotationAppend(content.annotationEffects);
     content = { ...content, annotationEffects: lane };

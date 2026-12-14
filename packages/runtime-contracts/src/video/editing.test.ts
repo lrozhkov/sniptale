@@ -164,3 +164,34 @@ it('accepts a plate and a linked change but rejects unsupported curves and value
     );
   }
 });
+
+it('accepts named creation and explicit camera unlink only in supported fields', () => {
+  const range = { start: 1, end: 2, timeDomain: 'result' };
+  const remove = { type: 'object.edit', action: 'delete', id: '$shot', onDependents: 'unlink' };
+  const batch = {
+    type: 'edit.batch',
+    requestId: crypto.randomUUID(),
+    version: crypto.randomUUID(),
+    operations: [
+      { type: 'focus.create', ref: 'shot', ...range, scale: 2, centerX: 0.5, centerY: 0.5 },
+      ...['chapter.create', 'title.create', 'text.create'].map((type, i) => ({
+        type,
+        ...range,
+        text: 'Hello',
+        ref: 'line' + i,
+      })),
+      {
+        type: 'highlight.create',
+        ref: 'mark',
+        ...range,
+        kind: 'border',
+        area: { x: 0, y: 0, width: 0.2, height: 0.3 },
+      },
+      remove,
+    ],
+  };
+  expect(parseEditingRequest(batch)).toEqual(batch);
+  expect(() =>
+    parseEditingRequest({ ...batch, operations: [{ ...remove, onDependents: 'cascade' }] })
+  ).toThrow();
+});

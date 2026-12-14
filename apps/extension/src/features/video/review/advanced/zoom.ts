@@ -16,7 +16,11 @@ import {
   resolveQuickEditActiveFocusRegions,
   resolveQuickEditFocusLink,
 } from './focus-layout';
-import { parseQuickEditFocusKeys, type QuickEditFocusKey } from './focus-keyframes';
+import {
+  cloneQuickEditFocusKeys,
+  parseQuickEditFocusKeys,
+  type QuickEditFocusKey,
+} from './focus-keyframes';
 import type {
   QuickEditZoomLinkEasing,
   QuickEditZoomRegion,
@@ -402,4 +406,38 @@ function activeQuickEditZoomWindow(regions: readonly QuickEditZoomRegion[], id: 
     .toSorted((a, b) => a.start - b.start);
   const index = active.findIndex((region) => region.id === id);
   return { active, index, region: active[index] };
+}
+
+/** Only links with both endpoints in a copied selection survive. */
+export function copyReviewFocus(
+  source: QuickEditZoomRegion,
+  id: string,
+  createKeyId: () => string,
+  target?: string
+) {
+  const { linkTo: _link, linkEasing, borderClock: _clock, keys, ...base } = source;
+  const copy: QuickEditZoomRegion = { ...structuredClone(base), id };
+  if (keys) copy.keys = cloneQuickEditFocusKeys(keys, createKeyId)!;
+  if (!source.border && !source.spotlight) copy.overlapPolicy = 'suppress';
+  if (target) {
+    copy.linkTo = target;
+    if (linkEasing) copy.linkEasing = linkEasing;
+  }
+  return copy;
+}
+
+export function removeReviewFocusRegions(
+  regions: readonly QuickEditZoomRegion[],
+  ids: ReadonlySet<string>
+) {
+  const removed = new Set(
+    regions.filter((region) => ids.has(region.id)).map((region) => region.id)
+  );
+  return regions
+    .filter((region) => !removed.has(region.id))
+    .map((region) => {
+      if (!region.linkTo || !removed.has(region.linkTo)) return region;
+      const { linkTo: _link, linkEasing: _easing, ...unlinked } = region;
+      return unlinked;
+    });
 }

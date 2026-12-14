@@ -25,6 +25,8 @@ import type { ReviewCommandContext, ReviewCommandPort } from './command-context'
 import {
   availableQuickEditZoomRange,
   createQuickEditZoomRegion,
+  copyReviewFocus,
+  removeReviewFocusRegions,
   fitQuickEditZoomTransitions,
   insertQuickEditZoomRegion,
   moveQuickEditZoomRegion,
@@ -35,7 +37,6 @@ import {
 import {
   authorQuickEditFocusKeyAtPhase,
   canAuthorQuickEditFocusKeyAtPhase,
-  cloneQuickEditFocusKeys,
   createQuickEditFocusKeyAtPhase,
   deleteQuickEditFocusKey,
   moveQuickEditFocusKey,
@@ -452,14 +453,7 @@ function addZoomAt(
 function duplicateFocus(args: ZoomEditorArgs, id: string): string | null {
   const original = args.zoom.regions.find((item) => item.id === id);
   if (!original || original.dormant) return null;
-  const { linkTo: _link, linkEasing: _easing, borderClock: _clock, ...values } = original;
-  const clonedKeys = cloneQuickEditFocusKeys(original.keys, () => crypto.randomUUID());
-  const copy: QuickEditZoomRegion = {
-    ...structuredClone(values),
-    id: `zoom-${crypto.randomUUID()}`,
-    ...(clonedKeys ? { keys: clonedKeys } : {}),
-    ...(!original.border && !original.spotlight ? { overlapPolicy: 'suppress' as const } : {}),
-  };
+  const copy = copyReviewFocus(original, `zoom-${crypto.randomUUID()}`, () => crypto.randomUUID());
   args.setZoom((zoom) => ({
     ...zoom,
     regions: insertQuickEditZoomRegion(zoom.regions, copy),
@@ -561,7 +555,7 @@ export function useReviewZoomEditor(args: ZoomEditorArgs) {
   const remove = (id: string) => {
     args.setZoom((zoom) => ({
       ...zoom,
-      regions: zoom.regions.filter((item) => item.id !== id),
+      regions: removeReviewFocusRegions(zoom.regions, new Set([id])),
     }));
     setSelection(selection === id ? null : selection);
   };

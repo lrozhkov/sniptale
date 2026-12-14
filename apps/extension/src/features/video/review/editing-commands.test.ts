@@ -449,3 +449,134 @@ it('combines a keyed gradient with stable highlights, a split and title styling'
   expect(after.annotationEffects!.shapeClips).toHaveLength(2);
   expect(after.zoom.regions).toHaveLength(2);
 });
+
+it('retains authored IDs and easing at unchanged phases when replacing camera transforms', () => {
+  const first = planReviewInsertion(document, 12, focus, 'a');
+  const region = first.after.zoom.regions[0]!;
+  region.keys = [
+    { id: 'p', family: 'zoom', at: 0, transform: region.transform, transition: 'linear' },
+    { id: 'q', family: 'zoom', at: 0.5, transform: region.transform, transition: 'ease-in-out' },
+    { id: 'r', family: 'zoom', at: 1, transform: region.transform },
+  ];
+  const changed = planReviewBatch({ ...document, advancedContent: first.after }, 12, [
+    {
+      type: 'focus.update',
+      id: 'a',
+      ...region.transform,
+      keyframes: [0, 0.25, 0.5].map((at) => ({ ...region.transform, scale: 1.75, at })),
+    },
+  ]);
+  const keys = changed.after.zoom.regions[0]!.keys!;
+  expect(keys[0]).toMatchObject({ id: 'p', transition: 'linear', transform: { scale: 1.75 } });
+  expect(keys[2]).toMatchObject({ id: 'q' });
+  expect(keys[2]).not.toHaveProperty('transition');
+  expect(['p', 'q', 'r']).not.toContain(keys[1]!.id);
+  expect(region.keys[2]!.id).toBe('r');
+});
+
+it('duplicates focus keys independently and removes only selected links with explicit unlink', () => {
+  const first = planReviewInsertion(document, 12, focus, 'a');
+  const doc = { ...document, advancedContent: first.after };
+  const a = first.after.zoom.regions[0]!;
+  a.linkTo = 'b';
+  a.linkEasing = 'linear';
+  a.keys = [{ family: 'zoom', id: 'inner', at: 0.5, transform: a.transform }];
+  const { linkTo: _link, linkEasing: _easing, keys: _keys, ...rest } = a;
+  first.after.zoom.regions.push({ ...rest, id: 'b', start: 5, end: 6 });
+  const src = 'zoom/regions/@a';
+  const target = 'zoom/regions/@b';
+  const cloned = planReviewBatch(doc, 12, [{ type: 'object.edit', action: 'duplicate', id: src }]);
+  const copy = cloned.after.zoom.regions.find((r) => !['a', 'b'].includes(r.id))!;
+  expect(copy.keys![0]!.id).not.toBe('inner');
+  expect(copy).not.toHaveProperty('linkTo');
+  expect(copy).not.toHaveProperty('linkEasing');
+  expect(copy.overlapPolicy).toBe('suppress');
+  expect(inspectReviewObjects(doc, target)).toMatchObject({
+    dependents: [{ id: src, relation: 'linkTo' }],
+  });
+  const remove = { type: 'object.edit' as const, action: 'delete' as const, id: target };
+  expect(() => planReviewBatch(doc, 12, [remove])).toThrow('focus-has-links');
+  const removed = planReviewBatch(doc, 12, [{ ...remove, onDependents: 'unlink' }]);
+  expect(removed.after.zoom.regions).toHaveLength(1);
+  expect(removed.after.zoom.regions[0]).not.toHaveProperty('linkTo');
+  expect(removed.after.zoom.regions[0]).not.toHaveProperty('linkEasing');
+  expect(a.linkTo).toBe('b');
+});
+
+it('resolves batch names and emits inspectable addresses for new timeline objects', () => {
+  const plan = planReviewBatch(document, 12, [
+    { ...focus, ref: 'shot' },
+    { ...text, ref: 'line' },
+    { ...text, type: 'title.create', ref: 'caption' },
+    { ...text, type: 'chapter.create', ref: 'intro' },
+    {
+      type: 'highlight.create',
+      kind: 'dim',
+      area: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 },
+      timeDomain: 'result',
+      start: 1,
+      end: 3,
+      ref: 'area',
+    },
+    {
+      type: 'object.edit',
+      id: '$shot',
+      action: 'update',
+      changes: [{ action: 'set', path: ['transform', 'scale'], value: 1.75 }],
+    },
+    { type: 'object.edit', id: '$area', action: 'duplicate', ref: 'copy' },
+    { type: 'object.edit', id: '$copy', action: 'delete' },
+  ]);
+  const doc = { ...document, advancedContent: plan.after };
+  for (const entry of plan.results.slice(0, 5)) {
+    if (!('objectId' in entry) || typeof entry.objectId !== 'string' || !('id' in entry))
+      throw new Error('address');
+    expect(inspectReviewObjects(doc, entry.objectId)).toMatchObject({ value: { id: entry.id } });
+  }
+  expect(plan.after.zoom.regions.find((r) => !r.spotlight)?.transform.scale).toBe(1.75);
+  const issues: Parameters<typeof planReviewBatch>[3] = [];
+  const preview = planReviewBatch(
+    document,
+    12,
+    [
+      { ...focus, ref: 'camera' },
+      { ...text, ref: 'camera' },
+      { type: 'object.edit', id: '$camera', action: 'duplicate', onDependents: 'unlink' },
+    ],
+    issues
+  );
+  expect(issues.map((issue) => issue.code)).toEqual(['invalid-ref', 'invalid-request']);
+  expect(preview.after.zoom.regions).toHaveLength(1);
+  expect(document.advancedContent.zoom.regions).toHaveLength(0);
+});
+
+it('rejects removal of a linked camera target by track patches but retains pre-existing missing links', () => {
+  const first = planReviewInsertion(document, 12, focus, 'a');
+  const a = first.after.zoom.regions[0]!;
+  const unlinked = { ...a };
+  const b = { ...a, id: 'b', start: 5, end: 6 };
+  first.after.zoom.regions.push(b);
+  a.linkTo = 'b';
+  a.linkEasing = 'linear';
+  const doc = { ...document, advancedContent: first.after };
+  const changes = [
+    { action: 'remove' as const, path: ['zoom', 'regions', '@b'] },
+    { action: 'remove' as const, path: ['zoom', 'regions', 1] },
+    { action: 'set' as const, path: ['zoom', 'regions'], value: [a] },
+    { action: 'set' as const, path: ['zoom', 'regions'], value: [{ ...a, id: 'replacement' }] },
+    { action: 'set' as const, path: ['zoom'], value: { enabled: true, regions: [unlinked] } },
+  ];
+  for (const change of changes) {
+    const op = { type: 'track.patch' as const, changes: [JSON.parse(JSON.stringify(change))] };
+    expect(() => planReviewBatch(doc, 12, [op])).toThrow('focus-has-links');
+    const issues: Parameters<typeof planReviewBatch>[3] = [];
+    const preview = planReviewBatch(doc, 12, [op], issues);
+    expect(issues).toMatchObject([{ index: 0, code: 'focus-has-links' }]);
+    expect(preview.after).toBe(first.after);
+  }
+  a.linkTo = 'absent';
+  const other = planReviewBatch(doc, 12, [
+    { type: 'track.patch', changes: [{ action: 'set', path: ['zoom', 'enabled'], value: false }] },
+  ]);
+  expect(other.after.zoom.regions[0]?.linkTo).toBe('absent');
+});

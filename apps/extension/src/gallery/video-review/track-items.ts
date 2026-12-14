@@ -1,3 +1,4 @@
+import { removeReviewFocusRegions } from '../../features/video/review/advanced/zoom';
 import { reviewCursorMotionShapeTitleKeys } from '../../ui/cursor-shape-labels';
 import type {
   QuickEditAdvancedContent,
@@ -416,7 +417,7 @@ export function removeReviewTrackItems(
       ...content,
       zoom: {
         ...content.zoom,
-        regions: content.zoom.regions.filter((item) => !ids.has(item.id)),
+        regions: removeReviewFocusRegions(content.zoom.regions, ids),
       },
     };
   if (track === 'annotationEffects' && content.annotationEffects)

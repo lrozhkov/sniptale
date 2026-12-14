@@ -183,6 +183,10 @@ const objectEdit = {
   id: z.string().min(1).max(8192),
   action: z.enum(['update', 'duplicate', 'delete']),
   changes: trackChanges.optional(),
+  onDependents: z
+    .literal('unlink')
+    .optional()
+    .describe('For a focus deletion, unlink incoming camera links. Inspect dependents first.'),
 };
 const numberField = ({ min, max, unit, initial }: typeof rectangleFields.x) =>
   z
@@ -259,6 +263,7 @@ const operation = z.discriminatedUnion('type', [
   z
     .strictObject({
       type: z.literal('highlight.create'),
+      ref,
       ...interval,
       kind: z.enum(['border', 'dim', 'blur', 'magnify']),
       area: titleBox,
@@ -300,7 +305,7 @@ const operation = z.discriminatedUnion('type', [
     ),
   background,
   watermark,
-  z.strictObject({ type: z.literal('text.create'), ...cue }),
+  z.strictObject({ type: z.literal('text.create'), ref, ...cue }),
   z.strictObject({
     type: z.literal('text.update'),
     id,
@@ -309,15 +314,15 @@ const operation = z.discriminatedUnion('type', [
   }),
   z.strictObject({ type: z.literal('text.delete'), id }),
   z.strictObject({ type: z.literal('captions.style'), enabled: z.boolean(), style: captionStyle }),
-  z.strictObject({ type: z.literal('focus.create'), ...focus }),
+  z.strictObject({ type: z.literal('focus.create'), ref, ...focus }),
   z.strictObject({
     type: z.literal('focus.update'),
     id,
     ...transform,
     keyframes: keyframes.nullable().optional(),
   }),
-  z.strictObject({ type: z.literal('title.create'), ...cue, ...titleStyle }),
-  z.strictObject({ type: z.literal('chapter.create'), ...cue, ...titleStyle }),
+  z.strictObject({ type: z.literal('title.create'), ref, ...cue, ...titleStyle }),
+  z.strictObject({ type: z.literal('chapter.create'), ref, ...cue, ...titleStyle }),
   z.strictObject({
     type: z.literal('titles.style'),
     ids: z.array(id).min(1).max(512).optional(),
@@ -1106,6 +1111,12 @@ export const editingTools = [
         z.strictObject({
           id: z.string().min(1).max(8192).optional(),
           ref: z.string().optional(),
+          objectId: z
+            .string()
+            .min(1)
+            .max(8192)
+            .optional()
+            .describe('Stable address for tracks.read and object.edit.'),
           start: bounds.start.optional(),
           end: bounds.end.optional(),
           count: z.number().optional(),

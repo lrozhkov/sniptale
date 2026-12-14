@@ -139,6 +139,10 @@ Use `sequence --file plan.json` for ordered steps. Replace `VERSION` with the ac
 
 The CLI checks the plan first. Each step uses the previous response version. Each step has its own effect. The CLI generates UUIDs for timeline edits, batches, and saves. Supply a stable UUID for each approved `voice.generate` step. After a failure, inspect completed steps. Never replay the entire plan without verification.
 
+Give a new focus, highlight, chapter, title, narration cue, or shape a unique `ref` in the batch. Use `$name` in a later `object.edit` operation. After the batch, use `objectId` for `tracks.read` and `object.edit`. Keep the short `id` for commands such as `focus.update`.
+
+Read the focus object before deletion. If it has incoming links, check `dependents`. Set `onDependents` to `"unlink"` to remove those links and keep the other shots. A single copy gets new key IDs and no outgoing link. Overlapping copies of a zoom stay inactive until you move them to a free interval.
+
 Use `object.split` to split a rectangle at a result time in seconds. For example, use `{"type":"object.split","id":"$card","at":2.5,"ref":"right"}` in `edit.batch` after you create `card`. The original address selects the left part. Use `$right` to change the right part in the same batch. Both parts keep the motion and layer order. To trim a rectangle on the result timeline, move its start or end inward with `object.edit`.
 
 Use `shape.create` for a rectangle. Give it a local name with `ref`. In the same batch, refer to it as `$name` in `object.edit`. After the write, use the returned object address. Read `tracks.read` with `catalog: {"kind":"objects","id":"ADDRESS","at":1.5}` for limits and computed values at a result time. Use `object.edit` for advanced content. For cuts and other timeline edits, use `timeline.edit`.

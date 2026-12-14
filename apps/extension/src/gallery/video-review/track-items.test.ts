@@ -144,8 +144,12 @@ it('removes several focus items as one content change while retaining unrelated 
   content.zoom.regions = ['a', 'b', 'keep'].map((id, i) =>
     createQuickEditZoomRegion({ id, at: i * 3, duration: 2 })
   );
+  content.zoom.regions[2]!.linkTo = 'b';
+  content.zoom.regions[2]!.linkEasing = 'linear';
   const after = removeReviewTrackItems(content, 'zoom', new Set(['a', 'b']), 10);
   expect(after.zoom.regions.map((item) => item.id)).toEqual(['keep']);
+  expect(after.zoom.regions[0]).not.toHaveProperty('linkTo');
+  expect(after.zoom.regions[0]).not.toHaveProperty('linkEasing');
   expect(content.zoom.regions).toHaveLength(3);
 });
 
