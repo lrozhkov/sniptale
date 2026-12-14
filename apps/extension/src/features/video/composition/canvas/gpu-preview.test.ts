@@ -5299,8 +5299,8 @@ it('shares decoded copy and source filters across placements of the same direct 
   const beforeMixedImports = g.device.importExternalTexture.mock.calls.length;
   const beforeMixedWrites = g.queue.writeBuffer.mock.calls.length;
   await renderer.render(request([placementA, placementB, unfilteredPlacement]));
-  // 2 external imports: 1 for the shared decoded copy + 1 for the unfiltered external placement.
-  expect(g.device.importExternalTexture.mock.calls.length - beforeMixedImports).toBe(2);
+  // The decoded copy and the unfiltered placement share the external input.
+  expect(g.device.importExternalTexture.mock.calls.length - beforeMixedImports).toBe(1);
   // 1 decoded copy + 1x filter graph + 3 final placement draws.
   expect(g.pass.draw.mock.calls.length - beforeMixedDraws).toBe(1 + singleFilterDraws + 3);
 
@@ -5399,7 +5399,7 @@ it('keeps frame-local filters separate for distinct inputs and descriptors', asy
       },
     ])
   );
-  expect(g.device.importExternalTexture.mock.calls.length - beforeDirectDescriptorImports).toBe(2);
+  expect(g.device.importExternalTexture.mock.calls.length - beforeDirectDescriptorImports).toBe(1);
   expect(g.pass.draw.mock.calls.length - beforeDirectDescriptors).toBe(
     2 + singleFilterDraws * 2 + 2
   );
@@ -6306,4 +6306,27 @@ it('preserves full destinationCoverage for a trailing mask after culling an earl
   // 4 strips for backgroundWave + 1 video + 1 mask = 6 draws; mask keeps full destinationCoverage.
   expect(g.pass.setScissorRect).toHaveBeenCalledTimes(6);
   expect(g.pass.setScissorRect.mock.calls.at(-1)).toEqual([0, 0, size.width, size.height]);
+});
+
+it('imports one external texture per VideoFrame within a submission only', async () => {
+  const g = graphics();
+  const renderer = await owner();
+  const a = new VideoFrame(raster());
+  const b = new VideoFrame(raster());
+  try {
+    const area = { ...layer(a), clip: { rect: { x: 1, y: 1, width: 20, height: 10 }, radius: 2 } };
+    const frame = request([layer(a), area, layer(b), { ...area, opacity: 0.75 }, layer(b)]);
+    for (let pass = 1; pass <= 2; pass++) {
+      const image = await renderer.render(frame);
+      image.close();
+      expect(g.device.importExternalTexture).toHaveBeenCalledTimes(2 * pass);
+      expect(g.device.importExternalTexture.mock.calls.at(-2)?.[0].source).toBe(a);
+      expect(g.device.importExternalTexture.mock.calls.at(-1)?.[0].source).toBe(b);
+      expect(g.pass.draw).toHaveBeenCalledTimes(5 * pass);
+    }
+  } finally {
+    a.close();
+    b.close();
+    renderer.dispose();
+  }
 });

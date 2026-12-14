@@ -676,6 +676,24 @@ export async function createGpuPreviewSlot({
     const groupFilterPaths = new Map<GpuPreviewGroup, string>();
     const contentKey = groupContents();
     const preparedFrames = new Map<VideoFrame, GPUTexture>();
+    // External handles are valid for this encoding only. The common single-video path needs no map.
+    let firstSource: VideoFrame | undefined;
+    let firstTexture: GPUExternalTexture | undefined;
+    let otherTextures: Map<VideoFrame, GPUExternalTexture> | undefined;
+    const externalFor = (source: VideoFrame) => {
+      if (source === firstSource && firstTexture) return firstTexture;
+      const previous = otherTextures?.get(source);
+      if (previous) return previous;
+      const texture = device.importExternalTexture({ source });
+      if (!firstSource) {
+        firstSource = source;
+        firstTexture = texture;
+      } else {
+        otherTextures ??= new Map();
+        otherTextures.set(source, texture);
+      }
+      return texture;
+    };
     const nativeRaster = (frame: VideoFrame) => {
       const size = nativeRasters.get(frame);
       if (!size) throw new Error('GPU preview source raster is unavailable.');
@@ -834,9 +852,7 @@ export async function createGpuPreviewSlot({
               !layer.cssFilter &&
               !imageFilterPlans.has(layer)
             )
-              return device.importExternalTexture({
-                source: layer.source,
-              });
+              return externalFor(layer.source);
             const size = nativeRaster(layer.source);
             source = targetFor(`${path}/decoded`, size);
             renderLayers(
