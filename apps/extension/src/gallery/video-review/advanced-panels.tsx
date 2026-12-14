@@ -1,5 +1,8 @@
 import { type ReviewOriginal } from '../../workflows/video-review/original-source';
-import { resolveQuickEditActiveFocusRegions } from '../../features/video/review/advanced/focus-layout';
+import {
+  resolveQuickEditActiveFocusRegions,
+  resolveQuickEditFocusLink,
+} from '../../features/video/review/advanced/focus-layout';
 import type { CursorFocusPath } from '../../features/video/project/cursor-focus-path/types';
 import { ReviewButton, ReviewDetails } from './controls';
 import { ReviewPresentationBinding } from './presentation-binding';
@@ -56,6 +59,16 @@ export function ReviewAdvancedPanels(input: ReviewAdvancedPanelsProps) {
   const args = { ...input, zoom };
   if (args.advanced.ui.mode !== 'advanced') return null;
   const zoomRegion = args.zoom.selected(args.advanced.zoom);
+  const active = zoomRegion ? resolveQuickEditActiveFocusRegions(args.advanced.zoom.regions) : [];
+  const boundary = (id: string | undefined) => {
+    if (!id) return;
+    const pair = resolveQuickEditFocusLink(active, id);
+    if (!pair) return;
+    return {
+      duration: pair.target.start - pair.source.end,
+      open: () => args.zoom.setLinkSelection(id),
+    };
+  };
   const link =
     args.zoom.linkSelection === null
       ? null
@@ -74,6 +87,15 @@ export function ReviewAdvancedPanels(input: ReviewAdvancedPanelsProps) {
       ) : zoomRegion ? (
         <ReviewZoomInspector
           region={zoomRegion}
+          connections={{
+            enter: boundary(
+              active.find(
+                (item) =>
+                  item.linkTo === zoomRegion.id && resolveQuickEditFocusLink(active, item.id)
+              )?.id
+            ),
+            exit: boundary(zoomRegion.linkTo ? zoomRegion.id : undefined),
+          }}
           selectedKeyId={args.zoom.selectedKeyId}
           busy={args.busy}
           canAddKey={args.zoom.canAddKeyAtResultTime(zoomRegion.id, args.focusTime ?? null)}
@@ -98,10 +120,7 @@ export function ReviewAdvancedPanels(input: ReviewAdvancedPanelsProps) {
           spatialTool={args.zoom.spatialTool}
           onSpatialToolChange={args.zoom.setSpatialTool}
           conflictSuppressed={
-            !zoomRegion.dormant &&
-            !resolveQuickEditActiveFocusRegions(args.advanced.zoom.regions).some(
-              (region) => region.id === zoomRegion.id
-            )
+            !zoomRegion.dormant && !active.some((region) => region.id === zoomRegion.id)
           }
           cameraFollowDefaults={args.advanced.cameraFollowDefaults}
           cursorPath={args.cursorPath}

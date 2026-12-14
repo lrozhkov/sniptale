@@ -1314,3 +1314,38 @@ it('returns keyboard focus to the last selected key row on Back and Escape from 
   expect(drawer()).toBeNull();
   expect(document.activeElement).toBe(row('middle'));
 });
+
+it('opens a link from an authored boundary without writing a dormant transition', async () => {
+  const open = vi.fn(),
+    onChange = vi.fn();
+  const keyed: QuickEditZoomRegion = {
+    ...region,
+    keys: [
+      { id: 'a', at: 0, family: 'zoom', transform: region.transform },
+      { id: 'b', at: 1, family: 'zoom', transform: region.transform },
+    ],
+  };
+  await act(async () =>
+    root.render(
+      <ReviewZoomInspector
+        region={keyed}
+        onChange={onChange}
+        selectedKeyId="b"
+        onSelectKey={vi.fn()}
+        onClearKey={vi.fn()}
+        onReset={vi.fn()}
+        onDelete={vi.fn()}
+        connections={{ exit: { duration: 1.26, open } }}
+      />
+    )
+  );
+  const drawer = host.querySelector('[data-ui="gallery.videoReview.pointDrawer"]')!;
+  const link = drawer.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.openTransition"]'
+  )!;
+  expect(link.textContent).toContain('1.3');
+  expect(drawer.querySelector('fieldset[aria-label$="zoomTransitionOut"]')).toBeNull();
+  await act(async () => link.click());
+  expect(open).toHaveBeenCalledOnce();
+  expect(onChange).not.toHaveBeenCalled();
+});

@@ -45,7 +45,17 @@ import {
   fitQuickEditZoomTransitions,
   type QuickEditZoomRegionPatch,
 } from '../../features/video/review/advanced/zoom';
-import { Trash2, Copy, CornerDownRight, RotateCcw, Scan, Waves, Waypoints } from 'lucide-react';
+import {
+  Link2,
+  ChevronRight,
+  Trash2,
+  Copy,
+  CornerDownRight,
+  RotateCcw,
+  Scan,
+  Waves,
+  Waypoints,
+} from 'lucide-react';
 import { SegmentedRow, ToggleField } from '../../ui/compact-inspector-controls';
 import type { CursorFocusPath } from '../../features/video/project/cursor-focus-path/types';
 import {
@@ -134,6 +144,7 @@ function ZoomTransitionSection(props: {
 
 /** Inspector form for the selected zoom region; edits clamp into the persisted contract. */
 export function ReviewZoomInspector(props: {
+  connections?: PhaseLinks;
   region: QuickEditZoomRegion;
   selectedKeyId?: string | null | undefined;
   busy?: boolean | undefined;
@@ -356,6 +367,7 @@ export function ReviewZoomInspector(props: {
     />
   ) : (
     <ReviewZoomAnimation
+      connections={props.connections}
       region={region}
       previewRegion={props.spatialPreview}
       onPreview={props.onPreview}
@@ -372,6 +384,7 @@ export function ReviewZoomInspector(props: {
     />
   ) : (
     <ReviewZoomAnimation
+      connections={props.connections}
       region={region}
       previewRegion={props.spatialPreview}
       standalone
@@ -399,6 +412,7 @@ export function ReviewZoomInspector(props: {
     />
   ) : overviewZoomPhases.length > 0 ? (
     <ReviewZoomAnimation
+      connections={props.connections}
       region={region}
       previewRegion={props.spatialPreview}
       phases={overviewZoomPhases}
@@ -420,6 +434,7 @@ export function ReviewZoomInspector(props: {
         />
       ) : (
         <ReviewZoomPhaseSection
+          connections={props.connections}
           phase={selectedBoundary === 'start' ? 'enter' : 'exit'}
           region={region}
           previewRegion={props.spatialPreview}
@@ -1012,7 +1027,9 @@ function ReviewFocusActions(props: {
 }
 
 /** One entrance or exit phase with its source-clock duration budget and reveal/blur controls. */
+type PhaseLinks = Partial<Record<'enter' | 'exit', { duration: number; open(): void } | undefined>>;
 function ReviewZoomPhaseSection(props: {
+  connections?: PhaseLinks | undefined;
   phase: 'enter' | 'exit';
   region: QuickEditZoomRegion;
   previewRegion?: QuickEditZoomRegion | undefined;
@@ -1021,6 +1038,28 @@ function ReviewZoomPhaseSection(props: {
   onChange(patch: QuickEditZoomRegionPatch): void;
 }) {
   const { phase, onChange } = props;
+  const connection = props.connections?.[phase];
+  if (connection) {
+    const caption = translate(
+      phase === 'enter' ? 'gallery.videoReview.incomingLink' : 'gallery.videoReview.outgoingLink'
+    );
+    const duration =
+      reviewTimeLabel(connection.duration) +
+      (connection.duration < 60 ? ' ' + translate('common.units.seconds') : '');
+    return (
+      <ReviewButton
+        data-ui="gallery.videoReview.openTransition"
+        label={caption + ' · ' + duration}
+        className={reviewTextButtonClassName + ' !w-full min-w-0 justify-start [&>span]:w-full'}
+        onClick={connection.open}
+      >
+        <Link2 size={15} />
+        <span className="truncate">{caption}</span>
+        <span className="ml-auto tabular-nums">{duration}</span>
+        <ChevronRight size={14} />
+      </ReviewButton>
+    );
+  }
   const region = fitQuickEditZoomTransitions(props.region);
   const preview = fitQuickEditZoomTransitions(props.previewRegion ?? region);
   const interval = region.sourceAnchor ?? region;
@@ -1076,6 +1115,7 @@ function ReviewZoomPhaseSection(props: {
 
 /** Owns the coupled phase controls and their source-clock duration budget. */
 function ReviewZoomAnimation(props: {
+  connections?: PhaseLinks | undefined;
   region: QuickEditZoomRegion;
   previewRegion?: QuickEditZoomRegion | undefined;
   phases?: readonly ('enter' | 'exit')[] | undefined;
@@ -1089,6 +1129,7 @@ function ReviewZoomAnimation(props: {
   const standalone = Boolean(props.standalone && !props.grouped);
   const sections = phases.map((phase) => (
     <ReviewZoomPhaseSection
+      connections={props.connections}
       key={phase}
       phase={phase}
       region={props.region}

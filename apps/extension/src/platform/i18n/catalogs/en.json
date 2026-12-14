@@ -8733,6 +8733,8 @@
       "zoomPreviewLoading": "Loading frame…",
       "zoomPreviewFailed": "Could not load the frame",
       "zoomPreviewUnavailable": "The region has no source frame",
+      "incomingLink": "From previous focus",
+      "outgoingLink": "To next focus",
       "zoomLinkSettings": "Focus transition",
       "zoomLinkEasing": "Motion",
       "zoomLinkDuration": "Duration",

@@ -8733,6 +8733,8 @@
       "zoomPreviewLoading": "Загрузка кадра…",
       "zoomPreviewFailed": "Не удалось загрузить кадр",
       "zoomPreviewUnavailable": "У области нет исходного кадра",
+      "incomingLink": "От предыдущего фокуса",
+      "outgoingLink": "К следующему фокусу",
       "zoomLinkSettings": "Переход фокусировки",
       "zoomLinkEasing": "Движение",
       "zoomLinkDuration": "Длительность",

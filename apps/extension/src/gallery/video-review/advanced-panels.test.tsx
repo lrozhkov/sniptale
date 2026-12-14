@@ -779,3 +779,53 @@ it('renders separate Appearance and Trajectory sections for the Cursor track wit
   act(() => pathTab!.click());
   expect(host.querySelector('[data-testid="cursor-path-slot"]')).not.toBeNull();
 });
+
+it('opens an active camera link from either boundary and restores the exit after unlinking', async () => {
+  const initial = createQuickEditAdvancedState();
+  initial.ui.mode = 'advanced';
+  const left = { ...createQuickEditZoomRegion({ id: 'a', at: 1, duration: 2 }), linkTo: 'b' };
+  const right = createQuickEditZoomRegion({ id: 'b', at: 4, duration: 2 });
+  initial.zoom = { enabled: true, regions: [left, right] };
+  function Pair() {
+    const [advanced, set] = useState(initial);
+    const zoom = useReviewZoomEditor({
+      zoom: advanced.zoom,
+      timelineDuration: 10,
+      setZoom: (update) => set((current) => ({ ...current, zoom: update(current.zoom) })),
+    });
+    return (
+      <>
+        <button onClick={() => zoom.setSelection('a')}>left</button>
+        <button onClick={() => zoom.setSelection('b')}>right</button>
+        <ReviewAdvancedPanels zoom={zoom} advanced={advanced} />
+      </>
+    );
+  }
+  act(() => root.render(<Pair />));
+  const phase = (name: string) =>
+    host.querySelector('fieldset[aria-label="gallery.videoReview.zoomTransition' + name + '"]');
+  const connection = () =>
+    host.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.openTransition"]');
+  act(() => button('right').click());
+  act(() =>
+    host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-animation"]')?.click()
+  );
+  expect(phase('In')).toBeNull();
+  expect(phase('Out')).not.toBeNull();
+  expect(connection()?.textContent).toContain('1.0');
+  act(() => button('left').click());
+  act(() =>
+    host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-animation"]')?.click()
+  );
+  expect(phase('In')).not.toBeNull();
+  expect(phase('Out')).toBeNull();
+  await act(async () => connection()!.click());
+  expect(host.querySelector('[data-ui="gallery.videoReview.zoomLinkInspector"]')).not.toBeNull();
+  await act(async () => button('gallery.videoReview.zoomLinkRemove').click());
+  act(() => button('left').click());
+  act(() =>
+    host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-animation"]')?.click()
+  );
+  expect(phase('Out')).not.toBeNull();
+  expect(connection()).toBeNull();
+});
