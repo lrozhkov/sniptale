@@ -6,6 +6,7 @@ import { projectEvents } from './project-events';
 import { projectView } from './connected-session';
 import { REVIEW_SPEED_RATES } from '../../features/video/review/speed';
 import type { EditingBatchIssue } from '@sniptale/runtime-contracts/video/editing';
+import { inspectScene, checkScenes } from './agent-scene';
 import { measureRhythm } from './agent-rhythm';
 import { quickEditFocusType } from '../../features/video/review/advanced/focus-layout';
 import { inspectTracks, insertAnimation } from './agent-tracks';
@@ -138,6 +139,28 @@ function inspectProject(
   };
 }
 
+function checkCandidate(
+  state: ReturnType<ReviewSession['getSnapshot']>,
+  version: string,
+  requested: number[] | undefined,
+  context?: OutputContext
+) {
+  const { rhythm, titles, resultDuration, focus } = inspectProject(state, version, true);
+  const samples = new Set<number>();
+  for (const [index, items] of [focus, titles].entries()) {
+    for (const item of items) {
+      const first = item.resultSlices[0];
+      if (!first || first.start >= resultDuration) continue;
+      const end = Math.min(resultDuration, item.resultSlices.at(-1)!.end);
+      samples.add((first.start + end) / 2);
+      if (!index && end < resultDuration) samples.add(end);
+      if (samples.size >= (index ? 8 : 4)) break;
+    }
+  }
+  if (!samples.size && resultDuration > 0) samples.add(resultDuration / 2);
+  return { rhythm, checks: checkScenes(state, version, requested ?? [...samples], context) };
+}
+
 function planContent(
   request: Extract<EditingRequest, { type: 'edit.batch' | 'focus.create' | 'text.create' }>,
   document: ReturnType<ReviewSession['getSnapshot']>['document'],
@@ -189,6 +212,7 @@ export function createGalleryAgentSession(
       previous = snapshot.document;
       currentVersion = crypto.randomUUID();
     }
+    output?.preview.validate(currentVersion);
     if (shared) {
       bases.set(currentVersion, snapshot);
       if (bases.size > 8) bases.delete(bases.keys().next().value!);
@@ -234,6 +258,8 @@ export function createGalleryAgentSession(
     if (request.type === 'voice.profile')
       return { version: currentVersion, ...(await readSpeechProfile()) };
     if (request.type === 'project.inspect') {
+      if (request.at !== undefined)
+        return inspectScene(current(), currentVersion, request.at, context?.());
       const codec = request.media ? context?.().exporter.index?.audioCodec : undefined;
       return {
         ...inspectProject(current(), currentVersion, request.rhythm, request.scenes),
@@ -253,7 +279,7 @@ export function createGalleryAgentSession(
     const assignment = 'review' in request ? request.review : undefined;
     const guard = () =>
       owner && !assignment ? review.guardDirect(owner) : review.guard(assignment);
-    if (request.type !== 'frames.render') guard();
+    if (request.type !== 'frames.render' && request.type !== 'preview.range') guard();
     if (
       assignment &&
       (request.type === 'tracks.switch' ||
@@ -307,7 +333,9 @@ export function createGalleryAgentSession(
     if (!retry && !contentBase && request.version !== currentVersion) throw new Error('stale');
     if (
       preparing ||
-      !idle(!!contentBase || request.type === 'frames.render') ||
+      !idle(
+        !!contentBase || request.type === 'frames.render' || request.type === 'preview.range'
+      ) ||
       (pending && !contentBase)
     )
       throw new Error('busy');
@@ -319,6 +347,11 @@ export function createGalleryAgentSession(
     }
     const ui = workspace.advanced.ui;
     const advancedReady = ui.mode === 'advanced' && !ui.modeSelectionPending;
+    if (request.type === 'preview.range') {
+      if (!output || dirty || error) throw new Error('save-required');
+      if (!advancedReady) throw new Error('advanced-required');
+      return output.preview.start(request, current);
+    }
     if (request.type === 'export.start') {
       if (!output || dirty || error) throw new Error('save-required');
       if (request.format === 'archive' && (request.settings || request.container || request.verify))
@@ -535,11 +568,10 @@ export function createGalleryAgentSession(
         );
         if (issues.length)
           return { version: currentVersion, dirty, applied: false, results: [], issues };
-        const preview = inspectProject(
-          { ...current(), document: { ...projected, advancedContent: after } },
-          currentVersion,
-          true
-        );
+        const candidate = { ...current(), document: { ...projected, advancedContent: after } };
+        const preview = request.dryRun
+          ? checkCandidate(candidate, currentVersion, request.inspectAt, context?.())
+          : { rhythm: inspectProject(candidate, currentVersion, true).rhythm };
         await apply(
           {
             ...metadata,
@@ -556,7 +588,7 @@ export function createGalleryAgentSession(
           dirty: state.dirty,
           applied: !request.dryRun,
           results,
-          rhythm: preview.rhythm,
+          ...preview,
           timeline: edits.map(({ id, start, end, kind }) => ({ id, start, end, kind })),
         };
       } finally {
@@ -582,20 +614,27 @@ export function createGalleryAgentSession(
       dirty: after.dirty,
       ...plan.result,
       ...(request.type === 'edit.batch' && plan.dryRun
-        ? {
-            rhythm: inspectProject(
-              { ...after, document: { ...document, advancedContent: plan.after } },
-              currentVersion,
-              true
-            ).rhythm,
-          }
+        ? checkCandidate(
+            { ...after, document: { ...document, advancedContent: plan.after } },
+            currentVersion,
+            request.inspectAt,
+            context?.()
+          )
         : {}),
     };
   }
   return {
     execute,
+    preview(uri: string) {
+      if (!output) throw Error('unavailable');
+      return output.preview.read(uri, current);
+    },
     health: review.health,
-    canEdit: () => open && !preparing && !output?.busy() && !voice.pendingId(),
+    canEdit: (manual = false) =>
+      open &&
+      !preparing &&
+      (!output?.busy() || (manual && output.preview.busy())) &&
+      !voice.pendingId(),
     heartbeat(raw: unknown) {
       current();
       return review.heartbeat(raw, () => currentVersion);
@@ -693,6 +732,7 @@ export function bindGalleryAgentSession(
     configurable: true,
     value: Object.assign(agent.execute, {
       projectId: session.getSnapshot().snapshot.workspace.aggregateId,
+      preview: agent.preview,
       view: () => projectView(context(), events.capture()),
       video,
       voice,
@@ -719,7 +759,7 @@ export function bindGalleryAgentSession(
         events,
         (owner, content) =>
           Reflect.get(window, key) === agent.execute &&
-          agent.canEdit() &&
+          agent.canEdit(true) &&
           !video.busy() &&
           !voice.busy() &&
           (!!content || !editing.blocked(owner)),

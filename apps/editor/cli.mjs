@@ -78,6 +78,8 @@ function dispatcher(editor) {
     ...editor,
     parse: parseEditingRequest,
     validate: (command, value) =>
+      (command.type !== 'project.inspect' ||
+        (command.at === undefined ? !value?.scene : value?.scene?.at === command.at)) &&
       editorTools.find((tool) => tool.name === command.type).output.safeParse(value).success,
   });
 }
@@ -290,6 +292,7 @@ async function main() {
         'sniptale-editor check --file PLAN.json    Preview edit.batch or timeline.edit with a fresh UUID.\n' +
         'sniptale-editor call [JSON | --file REQUEST.json]    Defaults to UTF-8 stdin.\n' +
         'sniptale-editor sequence --file PLAN.json    Run edits, batches, approved speech and saves.\n' +
+        'sniptale-editor call JSON --out FILE    Save a ready preview from export.status. Never overwrite a file.\n' +
         'sniptale-editor frames 1,3.5,7 --out DIRECTORY    Write PNG files from the current project.\n' +
         'sniptale-editor attach-codex VERSION    Use CODEX_THREAD_ID and SNIPTALE_CODEX_BIN.\n' +
         'sniptale-editor logs [--level info|warn|error] [--source SOURCE] [--limit 1..512] | doctor\n' +
@@ -470,6 +473,16 @@ async function main() {
     });
     if (action !== 'mcp') {
       const request = await bindLottieFile(await readRequest(arg, file), lottie);
+      if (action === 'call' && out) {
+        if (request.type !== 'export.status') throw Error('expected-preview-status');
+        const job = await send(request);
+        if (job.preview) {
+          const { blob } = await send.preview(job.preview.uri);
+          await writeFile(out, Buffer.from(blob, 'base64'), { flag: 'wx', mode: 0o600 });
+          job.file = out;
+        }
+        return console.log(JSON.stringify(job));
+      }
       return console.log(
         JSON.stringify(action === 'call' ? await send(request) : await runSequence(send, request))
       );

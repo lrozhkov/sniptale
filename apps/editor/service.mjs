@@ -37,7 +37,8 @@ export function createDispatcher({ execute, active, parse, validate }) {
     const value = await execute(owner ? { ...command, desktopOwner: owner } : command);
     if (!validate(command, value)) throw new Error('unknown-result');
     if (
-      (command.type === 'project.inspect' || (command.type === 'project.list' && !value.active)) &&
+      ((command.type === 'project.inspect' && command.at === undefined) ||
+        (command.type === 'project.list' && !value.active)) &&
       observed === uncertain
     )
       uncertain = undefined;
@@ -275,6 +276,13 @@ export async function listen(
         await present(req.url === '/settings');
         return res.end(JSON.stringify({ value: true }));
       }
+      if (req.method === 'POST' && req.url === '/preview') {
+        const input = await body(req, 128);
+        if (typeof input !== 'string' || !/^sniptale:\/\/preview\/[a-f0-9-]{36}$/.test(input))
+          throw Error('unknown-resource');
+        const value = await dispatch({ [privateCommand]: { type: 'preview.read', input } });
+        return res.end(JSON.stringify({ value }));
+      }
       if (req.method === 'POST' && (req.url === '/ai' || req.url === '/heartbeat')) {
         const input = await readConfiguration(req);
         const type = req.url === '/ai' ? 'ai.settings' : 'review.heartbeat';
@@ -459,7 +467,9 @@ export async function connect(socketPath, { audio = [], media = [], trackTypes, 
   const call = (command) => invoke(command);
   call.heartbeat = (connectionId, delivery) => post('/heartbeat', { connectionId, delivery });
   call.signal = (event) => post('/signal', event);
+  call.preview = (uri) => post('/preview', uri);
   call.mcp = Object.assign((command) => invoke(command, true), {
+    preview: call.preview,
     heartbeat: call.heartbeat,
     signal: call.signal,
   });

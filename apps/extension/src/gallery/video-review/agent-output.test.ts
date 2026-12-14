@@ -35,7 +35,7 @@ vi.mock('./use-size-estimate', () => ({
     _settings: unknown,
     _signal: unknown,
     render: (input: object) => unknown
-  ) => render({}),
+  ) => render({ edits: [] }),
 }));
 
 function setup() {
@@ -269,6 +269,14 @@ it('checks each review command response against its published schema', async () 
       'advanced-required'
     );
     expect(io.encode).not.toHaveBeenCalled();
+    session.getSnapshot().snapshot.workspace.advanced.ui.mode = 'advanced';
+    io.encode.mockRejectedValueOnce(new Error('unsupported-codec'));
+    const range = await call('preview.range', { mode: 'video', start: 0, end: 1 });
+    await vi.waitFor(async () =>
+      expect(await call('export.status', { jobId: 'jobId' in range && range.jobId })).toMatchObject(
+        { state: 'failed', error: 'unsupported-codec' }
+      )
+    );
     const job = await call('export.start', { format: 'archive' });
     const jobId = 'jobId' in job && job.jobId;
     await call('export.status', { jobId });
@@ -356,4 +364,47 @@ it('maps source samples through cuts and speed boundaries, including the last va
   source.height = 2160;
   await expect(output.frames([1, 2], false, 'source')).rejects.toThrow('frame-budget');
   expect(output.busy()).toBe(false);
+});
+
+it('samples the sheet on the same main timeline as a fragment without bookend fades', async () => {
+  const { session } = createTextTakeBatchFixture();
+  const context = {
+    resource: { session },
+    exporter: { index: { duration: 40 } },
+  } as unknown as OutputContext;
+  const output = createAgentOutput(() => context);
+  const canvas = {
+    getContext: () => ({ drawImage: vi.fn(), fillRect: vi.fn(), fillText: vi.fn() }),
+    toDataURL: () => 'data:image/png;base64,YQ==',
+  };
+  vi.stubGlobal('document', { createElement: () => canvas });
+  io.profile.mockReturnValue({ width: 640, height: 360, fps: 30 });
+  io.render.mockImplementation(async ({ frameProbe }) => {
+    for (const timestamp of [0, 1.5, 89 / 30])
+      await frameProbe.add({ timestamp, toVideoFrame: () => ({ close: vi.fn() }) });
+  });
+  try {
+    const job = output.preview.start({
+      type: 'preview.range',
+      mode: 'sheet',
+      start: 1.05,
+      end: 4.05,
+      version: 'v',
+      requestId: crypto.randomUUID(),
+    });
+    await vi.waitFor(() => expect(output.busy()).toBe(false));
+    expect(output.preview.status(job.jobId, false)?.preview).toMatchObject({
+      mimeType: 'image/png',
+      times: [1.05, 2.55, 1.05 + 89 / 30],
+    });
+    expect(io.render.mock.calls[0]?.[0]).toMatchObject({
+      includeBookends: false,
+      fragmentOffset: 1.05,
+      edits: expect.arrayContaining([expect.objectContaining({ kind: 'cut', end: 1.05 })]),
+    });
+    expect(io.encode).not.toHaveBeenCalled();
+  } finally {
+    output.close();
+    await session.dispose();
+  }
 });

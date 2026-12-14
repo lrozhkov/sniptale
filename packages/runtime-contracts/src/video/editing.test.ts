@@ -122,3 +122,15 @@ it('limits audio imports to basenames and keeps paid IDs mandatory', () => {
     'requestId'
   );
 });
+
+it('publishes the same result clock for CLI and MCP point inspection', () => {
+  const request = { type: 'project.inspect', at: 0 };
+  expect(parseEditingRequest(request)).toEqual(request);
+  expect(() => parseEditingRequest({ ...request, rhythm: true })).toThrow('invalid-request');
+  for (const at of [-1, Infinity, '0', null])
+    expect(() => parseEditingRequest({ ...request, at })).toThrow('invalid-request');
+  for (const mcp of [true, false]) {
+    const tool = editingToolSchemas(false, mcp).find((item) => item.name === request.type);
+    expect(tool?.inputSchema).toMatchObject({ properties: { at: { type: 'number', minimum: 0 } } });
+  }
+});

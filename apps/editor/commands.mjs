@@ -30,6 +30,7 @@ export async function executeEditing(request) {
     : globalThis.sniptaleGalleryCommand;
   if (!fn) return { error: 'closed' };
   try {
+    if (request.type === 'preview.read') return { value: await fn.preview(request.input) };
     if (request.type === 'review.heartbeat') return { value: await fn.heartbeat(request.input) };
     const { desktopOwner, ...command } = request;
     return { value: await fn(command, desktopOwner) };

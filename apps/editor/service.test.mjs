@@ -119,6 +119,7 @@ test('requires a fresh inspection before resuming an ambiguous voice commit', as
   await assert.rejects(dispatch(attach), /voice-commit-unknown/);
   gate.resolve(true);
   await old;
+  await dispatch({ ...inspect, at: 0 });
   await assert.rejects(dispatch(attach), /inspect-required/);
   await assert.rejects(dispatch({ ...request, requestId: 'b' }), /inspect-required/);
   await dispatch(inspect);
@@ -980,4 +981,36 @@ test('guide combines startup and client grants without listing temporary imports
     'theme song.wav',
     'take.wav',
   ]);
+});
+
+test('reads only opaque preview resources through the current session', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'editor-'));
+  const socket = join(dir, 'api.sock');
+  const uri = 'sniptale://preview/' + crypto.randomUUID();
+  let active = true;
+  const calls = [];
+  const stop = await listen(
+    socket,
+    setup(
+      (command) => {
+        calls.push(command);
+        return { uri, mimeType: 'audio/wav', blob: 'YQ==' };
+      },
+      () => active
+    )
+  );
+  try {
+    const client = await connect(socket);
+    for (const input of ['file:///private', uri + '/..', { uri }, 'sniptale://preview/name'])
+      await assert.rejects(client.preview(input), /unknown-resource/);
+    assert.deepEqual(calls, []);
+    assert.equal((await client.mcp.preview(uri)).blob, 'YQ==');
+    assert.deepEqual(calls, [{ type: 'preview.read', input: uri }]);
+    active = false;
+    await assert.rejects(client.preview(uri), /closed/);
+    assert.equal(calls.length, 1);
+  } finally {
+    await stop();
+    await rm(dir, { recursive: true, force: true });
+  }
 });

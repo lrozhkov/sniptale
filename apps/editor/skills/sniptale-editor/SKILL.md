@@ -62,6 +62,14 @@ sniptale-editor call '{"type":"project.list"}'
 sniptale-editor call '{"type":"project.inspect"}'
 ```
 
+To inspect one scene, set `at` to a result time in seconds. Use a time below `resultDuration`.
+
+```bash
+sniptale-editor call '{"type":"project.inspect","at":0}'
+```
+
+Read `scene.sourceTime` before you edit the source. Check the camera and active layers against `frames.render`. The boxes use fractions of the named plane. The gain values do not prove that the mix is audible.
+
 In PowerShell, use UTF-8 files or standard input. Inline arguments can lose JSON quotes.
 
 ```powershell
@@ -113,11 +121,11 @@ Start with a static wide shot. Never use consecutive zooms to simulate a crop, o
 2. Use source seconds for `timeline.edit`. Choose `cut`, optional `dissolve`, `speed`, or `freeze`. Place each freeze inside a retained interval.
 3. Check `resultDuration` and `resultSlices` after cuts. Use result seconds for titles and narration on the final timeline.
 4. Run `check --file PLAN.json` for `edit.batch` or `timeline.edit`. Include the document version. The CLI forces a preview and supplies a fresh UUID on each check. You can omit `requestId` for this command. The first operation has index zero.
-5. Check the target and version again. Set `dryRun: false`, then use `call --file PLAN.json`. Check `applied` and `results`.
+5. Remove `inspectAt` if present. Check the target and version again. Set `dryRun: false`, then use `call --file PLAN.json`. Check `applied` and `results`.
 
 Before narration, call `project.inspect` with `scenes`. For example, use `{"scenes":[{"seconds":5,"source":[{"start":1,"end":3}]}]}`. Read `rhythm.budget`. The two seconds of footage leave a gap of three seconds at normal speed. Use a longer source interval if permitted.
 
-Prefer one `edit.batch` for related timeline and styling changes. Put source insertions in `timeline`. The editor computes result times before it applies `operations`. Check the proposed `rhythm` before the write.
+Prefer one `edit.batch` for related timeline and styling changes. Put source insertions in `timeline`. The editor computes result times before it applies `operations`. Check the proposed `rhythm` before the write. To compare drafts, set `"inspectAt":[0.5,2.5]` on both dry runs. Choose up to eight result times. Compare `checks` for camera scale, visible source and layer boxes. A warning can indicate a deliberate overlap. Check the frames before you adjust it. A gain warning indicates a risk. Use the mix preview to check the sound.
 
 ```json
 {"type":"edit.batch","version":"VERSION","dryRun":true,"timeline":[{"kind":"cut","start":1,"end":2},{"kind":"freeze","at":3,"duration":1}],"operations":[{"type":"title.create","timeDomain":"result","start":2,"end":3,"text":"Preview"}]}
@@ -281,6 +289,16 @@ For an autonomous edit, complete verification inside Sniptale. Do not start a pl
 - Send a version and one to eight times to `frames.render`. Never print the base64 data. The CLI command `frames` splits large requests. Check the PNG files at the actual times.
 - For video, use `container: "mp4"` or `container: "webm"` to select a format for one job. If MP4 fails with `audio-encoder`, retry with WebM and a new UUID when the brief permits it. Keep the narration.
 - For video, set `verify: true`. Check `verification` in the final status. It gives the duration, audio track presence, and three decoded frame times. An audio track does not prove that the speech is audible. If verification is unavailable, keep the output and report the gap.
+
+Save the project before a motion or sound check. Use `preview.range` in advanced mode. Select up to 10 seconds on the result clock. Replace VERSION and JOB with the returned IDs.
+
+```bash
+sniptale-editor call '{"type":"preview.range","version":"VERSION","start":0,"end":3,"mode":"video"}'
+sniptale-editor call '{"type":"export.status","jobId":"JOB","waitMs":30000}'
+```
+
+If the job is running, repeat only the status call. Check `preview.mimeType` for MP4 or WebM. To save the file, repeat the status call with `--out` and a new path. In MCP, read `preview.uri` within five minutes and before another preview or edit. Use `audio` for mono WAV or `sheet` for labeled PNG frames. If the client cannot play media, check the sheet and the video job’s mix levels. Report which checks you could perform. A peak above zero does not prove that the words are clear.
+
 - Save before `export.start`. Supply the version and the format `video` or `archive`. For animated video, set `settings` to `{"frameRate":30,"frameRateMode":"constant","quality":"HIGH"}` unless the brief requires another rate. These settings apply to one job.
 - Call `export.status` with the returned `jobId` and `waitMs: 30000`. Repeat only while the state is `running`. Use `export.cancel` with that ID to cancel.
 - After a disconnect, report the job ID and uncertainty. Do not start a duplicate export.

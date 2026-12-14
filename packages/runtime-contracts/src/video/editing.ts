@@ -312,7 +312,63 @@ const project = receipt.extend({
   redo: z.number(),
 });
 
-function tool<Name extends string, Fields extends z.ZodRawShape, Output extends z.ZodObject>(
+const fractions = z.strictObject({
+  x: z.number(),
+  y: z.number(),
+  width: z.number(),
+  height: z.number(),
+});
+const pointInspection = receipt.extend({
+  projectId: z.string(),
+  resultDuration: z.number(),
+  scene: z.strictObject({
+    at: z.number(),
+    sourceTime: z.number(),
+    segment: z.string(),
+    width: z.number(),
+    height: z.number(),
+    styleId: z.string().optional(),
+    camera: z.strictObject({
+      centerX: z.number(),
+      centerY: z.number(),
+      scale: z.number(),
+      spatial: z.record(z.string(), z.json()).optional(),
+    }),
+    window: fractions.describe('Viewport fractions before 3D projection.'),
+    visibleSource: fractions.describe('Source fractions after 2D clipping, before 3D projection.'),
+    focus: z.array(z.strictObject({ id: z.string(), family: z.string() })),
+    layers: z
+      .array(
+        z.strictObject({
+          id: z.string(),
+          kind: z.enum(['title', 'annotation']),
+          order: z.number(),
+          space: z.enum(['content', 'viewport']),
+          box: fractions.extend({ rotation: z.number() }),
+          viewportBox: fractions
+            .nullable()
+            .describe(
+              'Projected box in viewport fractions before masking. Null if the projection is unavailable.'
+            ),
+          text: z.string().optional(),
+        })
+      )
+      .describe('Active overlays in paint order. Boxes use plane fractions and clockwise radians.'),
+    captions: z.array(z.strictObject({ id: z.string(), text: z.string() })),
+    audio: z
+      .array(
+        z.strictObject({
+          id: z.string(),
+          lane: z.enum(['voiceover', 'music']),
+          gain: z.number(),
+        })
+      )
+      .describe('Scheduled gains before audio processing. These values do not measure loudness.'),
+    sourceGain: z.number(),
+  }),
+});
+
+function tool<Name extends string, Fields extends z.ZodRawShape, Output extends z.ZodType<object>>(
   name: Name,
   description: string,
   fields: Fields,
@@ -359,7 +415,27 @@ const batchIssue = z.strictObject({
 });
 export type EditingBatchIssue = z.infer<typeof batchIssue>;
 
+const previewResource = z.strictObject({
+  uri: z.string().startsWith('sniptale://preview/'),
+  mimeType: z.enum(['video/mp4', 'video/webm', 'audio/wav', 'image/png']),
+  expiresAt: z.number().describe('Unix time in milliseconds.'),
+  bytes: z.int().positive(),
+  start: z.number(),
+  end: z.number(),
+  times: z.array(z.number()).describe('Sample times on the result clock.'),
+  mix: z
+    .union([
+      z.enum(['absent', 'unavailable', 'unchecked']),
+      z.strictObject({
+        peak: z.number(),
+        rms: z.number(),
+      }),
+    ])
+    .describe('Linear levels of the decoded 16 kHz mono preview. A sheet has no sound.'),
+});
+export type EditingPreviewResource = z.infer<typeof previewResource>;
 const job = z.strictObject({
+  preview: previewResource.optional(),
   version,
   jobId: z.uuid(),
   progress: z.number(),
@@ -542,8 +618,15 @@ export const editingTools = [
   ),
   tool(
     'project.inspect',
-    'Read the project, history and version. Use resultSlices for playback. Other times are stored values.',
+    'Read the project and version. Use resultSlices for playback. Set at for a compact scene instead.',
     {
+      at: z
+        .number()
+        .nonnegative()
+        .optional()
+        .describe(
+          'Result seconds before resultDuration. Omit media, scenes and rhythm for this query.'
+        ),
       scenes: z
         .array(scene)
         .min(1)
@@ -561,7 +644,7 @@ export const editingTools = [
           'Report authored intervals and pacing warnings, including overlaps. Actual motion requires inspecting frames.'
         ),
     },
-    project
+    project.or(pointInspection).meta({ type: 'object' })
   ),
   tool(
     'tracks.read',
@@ -763,6 +846,24 @@ export const editingTools = [
     renderedFrames
   ),
   tool(
+    'preview.range',
+    'Preview a saved result interval up to 10 seconds. Use export.status with jobId. ' +
+      'Read the resource within five minutes. Use sheet for clients without video support.',
+    {
+      version,
+      requestId: write.requestId,
+      start: z.number().nonnegative(),
+      end: z
+        .number()
+        .positive()
+        .describe('Exclusive result time in seconds. Use 3 seconds for a first check.'),
+      mode: z
+        .enum(['video', 'audio', 'sheet'])
+        .describe('Video with mix up to 720p at 30 fps, mono WAV, or a PNG contact sheet.'),
+    },
+    job
+  ),
+  tool(
     'export.start',
     'Export saved video or a portable archive to the profile directory. Poll export.status for completion.',
     {
@@ -810,7 +911,7 @@ export const editingTools = [
     },
     job
   ),
-  tool('export.cancel', 'Cancel the current export.', { jobId: z.uuid() }, job),
+  tool('export.cancel', 'Cancel the current export or preview.', { jobId: z.uuid() }, job),
   tool(
     'edit.batch',
     'One undo step. On dryRun, fix all issues and preview again before writing. ' +
@@ -818,6 +919,14 @@ export const editingTools = [
     {
       ...write,
       dryRun: z.boolean().optional(),
+      inspectAt: z
+        .array(z.number().nonnegative())
+        .min(1)
+        .max(8)
+        .optional()
+        .describe(
+          'Use only with dryRun. Compare candidates at the same result seconds after the edits.'
+        ),
       timeline: z
         .array(z.discriminatedUnion('kind', insertions))
         .min(1)
@@ -833,6 +942,37 @@ export const editingTools = [
       applied: z.boolean(),
       issues: z.array(batchIssue).optional(),
       rhythm: rhythm.optional(),
+      checks: z
+        .array(
+          z.strictObject({
+            at: z.number(),
+            sourceTime: z.number(),
+            scale: z.number(),
+            visibleSource: fractions,
+            layers: z.array(
+              z.strictObject({
+                id: z.string(),
+                space: z.string(),
+                box: fractions.extend({ rotation: z.number() }),
+                viewportBox: fractions
+                  .nullable()
+                  .describe(
+                    'Projected box in viewport fractions before masking. Null if the projection is unavailable.'
+                  ),
+              })
+            ),
+            warnings: z.array(
+              z.strictObject({
+                code: z.enum(['cropped', 'outside', 'title-overlap', 'abrupt-return', 'gain-risk']),
+                ids: z.array(z.string()),
+              })
+            ),
+          })
+        )
+        .optional()
+        .describe(
+          'Sampled geometry and gain risks only. Warnings do not block edits or prove clipping.'
+        ),
       timeline: z
         .array(z.strictObject({ id, start: z.number(), end: z.number(), kind: z.string() }))
         .optional(),
@@ -854,7 +994,18 @@ export function parseEditingRequest(raw: unknown): EditingRequest {
   if (typeof raw === 'object' && raw !== null && 'type' in raw) {
     const definition = editingTools.find((tool) => tool.name === raw.type);
     const parsed = definition?.request.safeParse(raw);
-    if (parsed?.success) return parsed.data;
+    if (parsed?.success) {
+      const request = parsed.data;
+      if (request.type === 'edit.batch' && request.inspectAt && !request.dryRun)
+        throw Error('dry-run-required');
+      if (
+        request.type === 'project.inspect' &&
+        request.at !== undefined &&
+        (request.scenes || request.rhythm !== undefined || request.media !== undefined)
+      )
+        throw new Error('invalid-request');
+      return request;
+    }
     const path = parsed?.error.issues[0]?.path;
     if (path?.[0] === 'timeline' && typeof path[1] === 'number')
       throw new Error('timeline:' + path[1] + ':invalid-request');

@@ -1,0 +1,154 @@
+import { createReviewCaptionSettings } from '../../features/video/review/text-document';
+import { editingTools } from '@sniptale/runtime-contracts/video/editing';
+import { expect, it } from 'vitest';
+import { createTextTakeBatchFixture } from '../../workflows/video-review/text-take-batch.test-support';
+import { createGalleryAgentSession } from './agent-session';
+import type { OutputContext } from './agent-output';
+
+function open() {
+  const { session } = createTextTakeBatchFixture();
+  session.getSnapshot().snapshot.workspace.advanced.ui.mode = 'advanced';
+  const context = {
+    resource: { session, file: new File(['video'], 'review.webm') },
+    exporter: { index: { boundaries: [0, 40], audioCodec: 'opus' } },
+  } as unknown as OutputContext;
+  const agent = createGalleryAgentSession(
+    session,
+    () => true,
+    () => context
+  );
+  return { ...agent, session, inspect: () => agent.execute({ type: 'project.inspect' }) };
+}
+
+it('inspects one result instant across a cut without returning inactive clips or changing history', async () => {
+  const agent = open();
+  agent.session.setAutosaveEnabled(false);
+  const point = (at: number) => agent.execute({ type: 'project.inspect', at });
+  const { version } = await agent.inspect();
+  await agent.execute({
+    type: 'edit.batch',
+    version,
+    requestId: crypto.randomUUID(),
+    timeline: [{ kind: 'cut', start: 1, end: 2 }],
+    operations: [
+      { type: 'title.create', timeDomain: 'result', start: 0, end: 1, text: 'Before' },
+      { type: 'title.create', timeDomain: 'result', start: 1, end: 2, text: 'After' },
+    ],
+  });
+  const before = await agent.inspect();
+  const result = await point(1);
+  const contract = editingTools.find((tool) => tool.name === 'project.inspect')!;
+  expect(contract.output.parse(result)).toEqual(result);
+  expect(result).toMatchObject({
+    version: before.version,
+    resultDuration: 39,
+    scene: {
+      at: 1,
+      sourceTime: 2,
+      camera: { scale: 1 },
+      layers: [{ kind: 'title', text: 'After', space: 'viewport' }],
+    },
+  });
+  expect(result).not.toHaveProperty('edits');
+  expect(result).not.toHaveProperty('titles');
+  expect(await point(0)).toMatchObject({ scene: { sourceTime: 0, layers: [{ text: 'Before' }] } });
+  expect(await point(2)).toMatchObject({ scene: { layers: [] } });
+  await expect(point(39)).rejects.toThrow('invalid-time');
+  expect(await agent.inspect()).toEqual(before);
+  agent.close();
+});
+
+it('samples the effective camera and omits disabled focus at the same time', async () => {
+  const agent = open();
+  agent.session.setAutosaveEnabled(false);
+  const point = () => agent.execute({ type: 'project.inspect', at: 2 });
+  const focus = await agent.execute({
+    type: 'focus.create',
+    version: (await agent.inspect()).version,
+    requestId: crypto.randomUUID(),
+    start: 1,
+    end: 3,
+    timeDomain: 'source',
+    centerX: 0.5,
+    centerY: 0.5,
+    scale: 2,
+  });
+  const enabled = await agent.execute({
+    type: 'tracks.switch',
+    version: focus.version,
+    requestId: crypto.randomUUID(),
+    enabled: { zoom: true },
+  });
+  const scene = await point();
+  expect(scene).toMatchObject({
+    scene: {
+      camera: { scale: 2 },
+      visibleSource: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 },
+      focus: [{ family: 'zoom' }],
+    },
+  });
+  await agent.execute({
+    type: 'tracks.switch',
+    version: enabled.version,
+    requestId: crypto.randomUUID(),
+    enabled: { zoom: false },
+  });
+  expect(await point()).toMatchObject({ scene: { camera: { scale: 1 }, focus: [] } });
+  agent.close();
+});
+
+it('compares proposed title boxes at the same result times without modifying the project', async () => {
+  const agent = open();
+  const before = await agent.inspect();
+  const proposal = (x: number, inspectAt = [0.5, 2], dryRun = true) =>
+    agent.execute({
+      type: 'edit.batch',
+      version: before.version,
+      requestId: crypto.randomUUID(),
+      dryRun,
+      inspectAt,
+      operations: [0.1, x].map((left, i) => ({
+        type: 'title.create',
+        timeDomain: 'result',
+        start: 0,
+        end: 2,
+        text: 'Title ' + i,
+        box: { x: left, y: 0.2, width: 0.3, height: 0.2 },
+      })),
+    });
+  const result = await proposal(0.2);
+  expect(result).toMatchObject({
+    applied: false,
+    checks: [
+      { at: 0.5, warnings: [{ code: 'title-overlap' }] },
+      { at: 2, layers: [], warnings: [] },
+    ],
+  });
+  const contract = editingTools.find((tool) => tool.name === 'edit.batch')!;
+  expect(contract.output.parse(result)).toEqual(result);
+  expect(await proposal(0.6)).toMatchObject({
+    checks: [
+      { at: 0.5, warnings: [] },
+      { at: 2, warnings: [] },
+    ],
+  });
+  await expect(proposal(0.6, [41])).rejects.toThrow('invalid-time');
+  await expect(proposal(0.6, [1], false)).rejects.toThrow('dry-run-required');
+  expect(await agent.inspect()).toEqual(before);
+  agent.close();
+});
+
+it('omits hidden and blank captions alongside visible captions', async () => {
+  const agent = open();
+  const content = agent.session.getSnapshot().document.advancedContent;
+  content.captions = { ...createReviewCaptionSettings(), enabled: true };
+  const second = content.text!.fragments[1]!;
+  second.showInVideo = false;
+  const point = (at: number) => agent.execute({ type: 'project.inspect', at });
+  expect(await point(0)).toMatchObject({ scene: { captions: [{ id: 'text-0' }] } });
+  expect(await point(3)).toMatchObject({ scene: { captions: [] } });
+  second.showInVideo = true;
+  second.text = '  ';
+  expect(await point(3)).toMatchObject({ scene: { captions: [] } });
+  agent.close();
+});

@@ -46,6 +46,8 @@ export async function connectMcp(tools, version, call, createProject, desktop) {
     resources: resources.map(({ name, uri }) => ({ name, uri, mimeType: 'application/json' })),
   }));
   server.setRequestHandler(ReadResourceRequestSchema, async ({ params }) => {
+    if (params.uri.startsWith('sniptale://preview/'))
+      return { contents: [await call.preview(params.uri)] };
     const item = resources.find((entry) => entry.uri === params.uri);
     if (!item) throw new Error('unknown-resource');
     return {
@@ -77,6 +79,18 @@ export async function connectMcp(tools, version, call, createProject, desktop) {
         : params.name === 'project.new'
           ? await createProject(params.arguments.version)
           : await client.invoke({ ...params.arguments, type: params.name });
+      if (params.name === 'export.status' && value.preview) {
+        const { uri, mimeType, bytes: size } = value.preview;
+        const content = [
+          { type: 'text', text: JSON.stringify(value) },
+          { type: 'resource_link', name: 'Preview', uri, mimeType, size },
+        ];
+        if (mimeType === 'image/png') {
+          const { blob } = await call.preview(uri);
+          content.push({ type: 'image', mimeType, data: blob });
+        }
+        return { structuredContent: value, content };
+      }
       if (params.name === 'frames.render') {
         const metadata = { ...value, frames: value.frames.map(({ png: _png, ...frame }) => frame) };
         return {

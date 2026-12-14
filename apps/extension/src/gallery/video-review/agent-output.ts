@@ -1,3 +1,5 @@
+import { createReviewFragment } from '../../features/video/review/fragment';
+import { createAgentPreview, type PreviewContext } from './agent-preview';
 import { QuickEditExportUnavailable } from '../../workflows/video-review/export-unavailable';
 import { readReviewFreezeFrame, probeReviewVideo } from '../../workflows/video-review/freeze-frame';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
@@ -11,20 +13,16 @@ import { exportReviewedVideo } from '../../workflows/video-review/export-lifecyc
 import { writeReviewFrames } from '../../workflows/video-review/render-export';
 import { resolveReviewOutputProfile } from '../../workflows/video-review/render-settings';
 import { withReviewProbe } from './use-size-estimate';
-import type { LoadedReview } from './use-session';
-import type { useReviewExport } from './use-export';
-
-export type OutputContext = {
+export type OutputContext = PreviewContext & {
   audioAssets?: ReadonlyMap<string, import('./use-review-audio').ReviewAudioAsset>;
-  resource: LoadedReview;
-  exporter: Pick<ReturnType<typeof useReviewExport>, 'index' | 'renderSettings' | 'checkingCodecs'>;
 };
 
 async function renderFrames(
   { resource, exporter }: OutputContext,
   times: number[],
   signal: AbortSignal,
-  sheet: boolean
+  sheet: boolean,
+  range?: { start: number; end: number }
 ) {
   const { index, renderSettings } = exporter;
   if (!index || exporter.checkingCodecs) throw new Error('indexing');
@@ -54,8 +52,25 @@ async function renderFrames(
       context.fillStyle = 'white';
       context.font = '16px monospace';
     }
+    const fragment = range
+      ? createReviewFragment({
+          selection: { kind: 'range', ...range, result: range },
+          duration: index.duration,
+          boundaries: index.boundaries,
+          snapToKeyframes: false,
+          edits: input.edits,
+        })
+      : null;
+    if (range && !fragment) throw new Error('invalid-range');
+    const fragmentOffset = fragment?.result.start ?? 0;
     await writeReviewFrames({
       ...input,
+      edits: fragment?.edits ?? input.edits,
+      fragmentOffset,
+      ...(fragment?.edits.some((edit) => edit.kind === 'transition')
+        ? { transitionFragment: { edits: input.edits, offset: fragmentOffset } }
+        : {}),
+      includeBookends: !fragment,
       writer: {
         writeAt: async () => {
           throw new Error('unexpected-write');
@@ -78,8 +93,9 @@ async function renderFrames(
               const x = (index % columns) * w;
               const y = Math.floor(index / columns) * (h + 26);
               context.drawImage(frame, x, y, w, h);
-              context.fillText(sample.timestamp.toFixed(2) + ' s', x + 8, y + h + 19);
-              samples.set(tick, sample.timestamp);
+              const time = fragmentOffset + sample.timestamp;
+              context.fillText(time.toFixed(2) + ' s', x + 8, y + h + 19);
+              samples.set(tick, time);
               return;
             }
             canvas.width = frame.displayWidth;
@@ -324,11 +340,18 @@ async function transfer(
 }
 
 export function createAgentOutput(context: () => OutputContext) {
+  const preview = createAgentPreview(context, (value, times, signal, range) =>
+    renderFrames(value, times, signal, true, range)
+  );
   let current: Job | undefined;
   let controller: AbortController | undefined;
   return {
-    busy: () => Boolean(controller),
-    close: () => controller?.abort(),
+    preview,
+    busy: () => Boolean(controller) || preview.busy(),
+    close() {
+      controller?.abort();
+      preview.close();
+    },
     async frames(times: number[], sheet = false, timeDomain: 'source' | 'result' = 'result') {
       const owner = new AbortController();
       controller = owner;
@@ -365,6 +388,8 @@ export function createAgentOutput(context: () => OutputContext) {
       return { ...job };
     },
     status(jobId: string, cancel: boolean) {
+      const range = preview.status(jobId, cancel);
+      if (range) return range;
       if (!current || current.jobId !== jobId) throw new Error('unknown-job');
       if (cancel && current.state === 'running') controller?.abort();
       return { ...current };
