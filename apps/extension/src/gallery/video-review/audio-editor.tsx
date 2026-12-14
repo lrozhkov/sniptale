@@ -1,3 +1,5 @@
+import { analyzeBeatWindow } from '../../workflows/video-review/waveform';
+import { resolveReviewAssetBytes } from '../../workflows/video-review/asset-bytes';
 import { BeatFields } from '../../ui/audio/beat-fields';
 import { beatTimeAt } from '../../features/video/audio/rhythm';
 import { projectReviewVoiceover } from '../../features/video/review/voiceover-edits';
@@ -42,6 +44,7 @@ export function ReviewAudioClipEditor(props: {
   clip: QuickEditAudioClip;
   busy: boolean;
   lane?: 'voiceover' | 'music';
+  playing?: boolean | undefined;
   resultTime?: number | undefined;
   advanced?: QuickEditAdvancedState | undefined;
   recognition?: ReviewInspectorSection;
@@ -128,6 +131,15 @@ export function ReviewAudioClipEditor(props: {
         <ReviewInspectorColumns>
           <BeatFields
             key={ownerKey + '-beats'}
+            analyze={
+              props.lane === 'music' && !props.playing && !props.busy
+                ? async (start, end, signal) => {
+                    const file = await resolveReviewAssetBytes(assetId);
+                    if (!file) throw Error('asset-missing');
+                    return analyzeBeatWindow(file, start, end, signal);
+                  }
+                : undefined
+            }
             markers={props.clip.beatMarkers}
             position={beatTimeAt(
               projectReviewVoiceover(
@@ -247,6 +259,7 @@ export function ReviewAudioClipEditor(props: {
 export function ReviewAudioInspectorSection(props: {
   audio: Pick<ReturnType<typeof useReviewAudio>, 'selected' | 'patchClip' | 'removeClip'>;
   busy: boolean;
+  playing?: boolean | undefined;
   resultTime?: number | undefined;
   advanced?: QuickEditAdvancedState | undefined;
   recognition?: ReviewInspectorSection;
@@ -258,6 +271,7 @@ export function ReviewAudioInspectorSection(props: {
       {...(props.recognition ? { recognition: props.recognition } : {})}
       key={selected.clip.id}
       advanced={props.advanced}
+      playing={props.playing}
       resultTime={props.resultTime}
       clip={selected.clip}
       lane={selected.lane}

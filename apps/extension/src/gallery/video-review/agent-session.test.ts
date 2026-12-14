@@ -1120,3 +1120,19 @@ it('accepts a catalog effect on an empty role and undoes the assignment', async 
     await agent.session.dispose();
   }
 });
+
+it('blocks beat analysis during a gesture without blocking ordinary metadata', async () => {
+  const agent = open();
+  try {
+    agent.gesture(true);
+    await expect(
+      agent.execute({ type: 'tracks.read', catalog: { kind: 'beats', id: 'audio/music/@song' } })
+    ).rejects.toThrow('busy');
+    await expect(agent.execute({ type: 'tracks.read', path: ['audio'] })).resolves.toHaveProperty(
+      'version'
+    );
+  } finally {
+    agent.close();
+    await agent.session.dispose();
+  }
+});

@@ -1,5 +1,5 @@
 import { it, expect } from 'vitest';
-import { parseBeatMarkers, visibleBeats } from './rhythm';
+import { applyBeatGrid, estimateBeats, parseBeatMarkers, visibleBeats } from './rhythm';
 it('requires finite ordered bounded file times and copies accepted input', () => {
   for (const bad of [
     false,
@@ -25,4 +25,57 @@ it('shows only audible marks and assigns a shared cut to the right slice', () =>
   expect(visibleBeats(times, 1, 1)).toEqual([0, 0.5]);
   expect(visibleBeats(times, 2, 1)).toEqual([0, 0.25]);
   expect(visibleBeats(times, 2, 0)).toEqual([]);
+});
+
+it.each([60, 72, 89, 110.5, 120, 128, 165, 200])(
+  'estimates %s BPM after a skip in a late window',
+  (bpm) => {
+    const peaks = Array<number>(3200).fill(0.02);
+    for (let i = 0; i < 50; i++) {
+      const index = Math.round((0.145 + (i * 60) / bpm) * 200);
+      if (index >= peaks.length) break;
+      if (i !== 5) peaks[index] = i % 4 ? 0.65 : 1;
+    }
+    const result = estimateBeats(peaks, 7184, 7200);
+    expect(result).not.toBeNull();
+    expect(Math.abs(result!.bpm - bpm)).toBeLessThan(1);
+    expect(Math.abs(result!.first - 7184.145)).toBeLessThan(0.025);
+    expect(result!.confidence).toBeGreaterThan(0.75);
+  }
+);
+it('refuses silence, sustained tones, sparse clicks and inconsistent pulses', () => {
+  const peaks = Array<number>(2000).fill(0);
+  expect(estimateBeats(peaks, 0, 10)).toBeNull();
+  expect(
+    estimateBeats(
+      peaks.map((_, i) => 0.5 + 0.001 * Math.cos(i)),
+      0,
+      10
+    )
+  ).toBeNull();
+  for (const i of [35, 135, 235]) peaks[i] = 1;
+  expect(estimateBeats(peaks, 0, 10)).toBeNull();
+  for (const i of [288, 511, 597, 723, 804, 927, 950, 1276, 1370, 1412, 1601, 1740, 1899])
+    peaks[i] = 1;
+  expect(estimateBeats(peaks, 0, 10)).toBeNull();
+});
+it('replaces only the chosen grid interval and refuses invalid or excessive marks', () => {
+  expect(applyBeatGrid([0, 2, 2.1, 4, 5], 2, 4, 2.25, 120)).toEqual([
+    0, 2.25, 2.75, 3.25, 3.75, 4, 5,
+  ]);
+  expect(applyBeatGrid([], 0, 4, 0, 0)).toBeNull();
+  expect(applyBeatGrid([], 0, 4, 4, 120)).toBeNull();
+  expect(
+    applyBeatGrid(
+      Array.from({ length: 2048 }, (_, i) => 10 + i),
+      0,
+      4,
+      0,
+      120
+    )
+  ).toBeNull();
+});
+it('retains a downbeat on the left boundary', () => {
+  const peaks = Array.from({ length: 2000 }, (_, i) => (i % 100 === 0 ? 1 : 0));
+  expect(estimateBeats(peaks, 50, 60)).toMatchObject({ bpm: 120, first: 50 });
 });

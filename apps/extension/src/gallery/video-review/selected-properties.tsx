@@ -156,6 +156,7 @@ export function createReviewInspectorEditCommands(read: () => EditController) {
 export type ReviewInspectorEditCommands = ReturnType<typeof createReviewInspectorEditCommands>;
 
 type SelectedPropertiesProps = {
+  playing?: boolean | undefined;
   registerSpeechFlush?: (owner: ReviewSpeechFlushRegistration) => () => void;
   beforeSpeechAction?: ReviewBeforeAction;
   flushAdvanced?: () => Promise<void>;
@@ -427,6 +428,7 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
                 {...(props.onPreviewFrame ? { onJump: props.onPreviewFrame } : {})}
                 renderSections={(recognition, applying) => (
                   <ReviewAudioInspectorSection
+                    playing={props.playing}
                     resultTime={props.focusTime}
                     advanced={advanced}
                     audio={audio}
@@ -438,6 +440,7 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
               />
             ) : (
               <ReviewAudioInspectorSection
+                playing={props.playing}
                 resultTime={props.focusTime}
                 advanced={advanced}
                 audio={audio}

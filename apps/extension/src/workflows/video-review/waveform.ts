@@ -1,3 +1,9 @@
+import {
+  BEAT_WINDOW_SECONDS,
+  BEAT_SAMPLE_HZ,
+  estimateBeats,
+  MAX_BEAT_SECONDS,
+} from '../../features/video/audio/rhythm';
 import type { ReviewOriginal } from './original-source';
 import { accumulateAudioPeaks } from '../../features/video/audio/peaks';
 import { bindReviewMediaInput } from './media-input-lifetime';
@@ -91,4 +97,27 @@ export async function loadReviewWaveformWindow(
   } finally {
     releaseInput();
   }
+}
+
+/** Analyze one bounded file interval on demand. No audio or marks are retained. */
+export async function analyzeBeatWindow(
+  blob: Blob,
+  start: number,
+  limit: number,
+  signal: AbortSignal
+) {
+  const end = Math.min(start + BEAT_WINDOW_SECONDS, limit, MAX_BEAT_SECONDS);
+  if (![start, limit].every(Number.isFinite) || start < 0 || end <= start)
+    throw Error('invalid-range');
+  signal.throwIfAborted();
+  const wave = await loadReviewWaveformWindow(
+    blob,
+    start,
+    end,
+    Math.ceil((end - start) * BEAT_SAMPLE_HZ),
+    signal
+  );
+  signal.throwIfAborted();
+  if (!wave) throw Error('audio-decode');
+  return { start, end, estimate: estimateBeats(wave.peaks, start, end) };
 }

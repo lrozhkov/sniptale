@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import * as waveform from '../../../../../workflows/video-review/waveform';
+import * as assets from '../../../../runtime/session/asset-urls';
 import { useVideoEditorStore } from '../../../../state/store';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -279,4 +281,40 @@ it('commits selected-video DSP to linked audio through the real Undo and Redo ow
   expect(
     useVideoEditorStore.getState().project!.clips.find((clip) => clip.id === audio.id)
   ).toHaveProperty('audioProcessing.denoise.enabled', true);
+});
+
+it('bounds beat analysis to the visible retained take even when the playhead is outside', async () => {
+  const { project, audio } = fixture();
+  audio.playbackWindow = { offset: 1, extent: 4 };
+  audio.duration = 2;
+  const read = vi.spyOn(assets, 'loadVideoEditorAssetBlob').mockResolvedValue(new Blob(['audio']));
+  const analyze = vi
+    .spyOn(waveform, 'analyzeBeatWindow')
+    .mockResolvedValue({ start: 1, end: 3, estimate: null });
+  const onUpdateClipAudioEnvelope = vi.fn();
+  try {
+    act(() =>
+      root.render(
+        renderAudioFields({
+          project,
+          selectedClip: audio,
+          currentTime: 8,
+          onUpdateClipMuted: vi.fn(),
+          onUpdateClipVolume: vi.fn(),
+          onUpdateClipAudioEnvelope,
+          onDetachClipGroup: vi.fn(),
+        })
+      )
+    );
+    const detect = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('beatDetect')
+    );
+    expect(detect).toBeDefined();
+    await act(async () => detect!.click());
+    expect(analyze).toHaveBeenCalledWith(expect.anything(), 1, 3, expect.any(AbortSignal));
+    expect(onUpdateClipAudioEnvelope).not.toHaveBeenCalled();
+  } finally {
+    read.mockRestore();
+    analyze.mockRestore();
+  }
 });

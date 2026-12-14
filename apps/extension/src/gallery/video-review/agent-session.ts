@@ -270,10 +270,29 @@ export function createGalleryAgentSession(
       });
     if (request.type === 'tracks.read') {
       const version = currentVersion;
-      const result = await inspectTracks(current(), request);
-      current();
-      if (version !== currentVersion) throw new Error('stale');
-      return { version, ...result };
+      const analyze = request.catalog?.kind === 'beats';
+      if (analyze) {
+        if (!idle() || preparing || pending) throw Error('busy');
+        if (dirty || error) throw Error('save-required');
+        preparing = true;
+      }
+      try {
+        const result = await inspectTracks(
+          current(),
+          request,
+          analyze
+            ? {
+                signal: lifetime.signal,
+                retained: (asset) => session.hasRetainedAssetReference(asset),
+              }
+            : undefined
+        );
+        current();
+        if (version !== currentVersion || (analyze && !idle())) throw Error('stale');
+        return { version, ...result };
+      } finally {
+        if (analyze) preparing = false;
+      }
     }
     if (request.type === 'voice.profile')
       return { version: currentVersion, ...(await readSpeechProfile()) };

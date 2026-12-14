@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import * as waveform from '../../workflows/video-review/waveform';
+import * as bytes from '../../workflows/video-review/asset-bytes';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -658,4 +660,73 @@ it('adds a beat at the trimmed 2x playhead, refuses duplicates and removes it', 
   expect(button('beatAdd').disabled).toBe(true);
   act(() => button('beatRemove').click());
   expect(onPatch).toHaveBeenLastCalledWith({ beatMarkers: [] });
+});
+
+it('cancels a late beat proposal on Play and edits a grid only on explicit acceptance', async () => {
+  const source = vi.spyOn(bytes, 'resolveReviewAssetBytes').mockResolvedValue(new Blob(['wave']));
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof waveform.analyzeBeatWindow>>>();
+  const analyze = vi.spyOn(waveform, 'analyzeBeatWindow').mockReturnValueOnce(pending.promise);
+  const clip = {
+    ...createQuickEditAudioClip({
+      id: 'm',
+      assetId: 'music',
+      timelineStart: 0,
+      duration: 20,
+      endMax: 25,
+    }),
+    beatMarkers: [0.5, 2, 19],
+  };
+  const show = (playing: boolean) =>
+    act(() =>
+      root.render(
+        <ReviewAudioClipEditor
+          lane="music"
+          clip={clip}
+          resultTime={1}
+          playing={playing}
+          busy={false}
+          onPatch={onPatch}
+          onDelete={onDelete}
+        />
+      )
+    );
+  const press = async (key: string) =>
+    act(async () => {
+      const button = Array.from(host.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('gallery.videoReview.' + key)
+      );
+      if (!button) throw Error(key);
+      button.click();
+    });
+  const proposal = { start: 1, end: 17, estimate: { first: 1.25, bpm: 120, confidence: 0.98 } };
+  try {
+    show(false);
+    act(() =>
+      host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-animation"]')!.click()
+    );
+    await press('beatDetect');
+    expect(analyze).toHaveBeenCalledOnce();
+    show(true);
+    expect(analyze.mock.calls[0]![3].aborted).toBe(true);
+    await act(async () => pending.resolve(proposal));
+    expect(host.querySelector('[data-ui="audio.beat-proposal"]')).toBeNull();
+    show(false);
+    analyze.mockResolvedValueOnce({ ...proposal, estimate: null }).mockResolvedValue(proposal);
+    await press('beatDetect');
+    expect(host.textContent).toContain('beatUnsteady');
+    await press('beatDetect');
+    const field = host.querySelector<HTMLInputElement>(
+      'input[aria-label="gallery.videoReview.beatTempo"]'
+    )!;
+    setValue(field, '60');
+    act(() => field.dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
+    expect(onPatch).not.toHaveBeenCalled();
+    await press('beatReplace');
+    expect(onPatch).toHaveBeenCalledWith({
+      beatMarkers: [0.5, ...Array.from({ length: 16 }, (_, i) => 1.25 + i), 19],
+    });
+  } finally {
+    source.mockRestore();
+    analyze.mockRestore();
+  }
 });

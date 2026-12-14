@@ -314,6 +314,10 @@ Use a multiplier from 0 to less than 1. Attack and release take 0.01 to 10 secon
 
 For manual control on an imported clip, set `gainPoints` to an array such as `[{"at":0,"gain":1},{"at":2,"gain":0.4}]`. Use increasing times in seconds from the start of the audio file. Gain ranges from 0 to 1. The curve holds the first and last levels outside the points. Set an empty array to clear the curve.
 
+To estimate the pulse of imported music, save the project. Run `sniptale-editor tracks beats MUSIC_ADDRESS [FILE_SECONDS]`. For MCP, call `tracks.read` with `{"catalog":{"kind":"beats","id":"MUSIC_ADDRESS"}}`. Set `catalog.start` to file seconds for a later window. Use the address from `audio.import`. The default window starts at the left trim and lasts up to 16 seconds.
+
+Read `value.estimate` for `bpm`, `first` in file seconds and `confidence` from 0 to 1. A null estimate means no stable pulse. Try a section with a clear rhythm or mark the accents by ear. This read does not change the edit. Review `value.beatMarkers` before use. To accept the grid, keep existing marks before `value.start` and at or after `value.end`. Merge them with the suggested marks in time order. Write the combined array through `object.edit`.
+
 To mark beats on an imported audio clip, read its object first. Keep any existing marks that you need. Replace `MUSIC_ADDRESS` with the clip address.
 
 ```json

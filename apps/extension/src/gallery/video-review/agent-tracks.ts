@@ -17,7 +17,10 @@ import {
 } from '../../features/video/project/transition/gl-catalog';
 import { applyReviewAnnotationCatalogDocument } from '../../workflows/video-review/annotation-acquisition';
 import { reviewTrackEnabled } from '../../features/video/review/advanced/track-controls';
-import { inspectReviewObjects } from '../../features/video/review/agent-objects';
+import { applyBeatGrid } from '../../features/video/audio/rhythm';
+import { analyzeBeatWindow } from '../../workflows/video-review/waveform';
+import { resolveReviewAssetBytes } from '../../workflows/video-review/asset-bytes';
+import { address, inspectReviewObjects } from '../../features/video/review/agent-objects';
 import { readTrackValue } from '../../features/video/review/track-editing';
 import {
   editorTrackSwitches,
@@ -28,7 +31,9 @@ import type { LoadedReview } from './use-session';
 type Read = Extract<EditingRequest, { type: 'tracks.read' }>;
 type Session = LoadedReview['session'];
 
-async function catalogValue(catalog: Exclude<NonNullable<Read['catalog']>, { kind: 'objects' }>) {
+async function catalogValue(
+  catalog: Exclude<NonNullable<Read['catalog']>, { kind: 'objects' | 'beats' }>
+) {
   if (catalog.kind === 'audio-effects')
     return {
       roles: ['voiceover', 'music', 'sfx', 'ambience'],
@@ -79,7 +84,11 @@ async function catalogValue(catalog: Exclude<NonNullable<Read['catalog']>, { kin
   );
 }
 
-export async function inspectTracks(state: ReturnType<Session['getSnapshot']>, request: Read) {
+export async function inspectTracks(
+  state: ReturnType<Session['getSnapshot']>,
+  request: Read,
+  analysis?: { signal: AbortSignal; retained: (assetId: string) => Promise<boolean> }
+) {
   const {
     document,
     snapshot: { workspace },
@@ -91,6 +100,31 @@ export async function inspectTracks(state: ReturnType<Session['getSnapshot']>, r
       track === 'audio' ? ui.tracks.audio : reviewTrackEnabled(ui, track),
     ])
   );
+  if (request.catalog?.kind === 'beats') {
+    const { id, start } = request.catalog;
+    const music = document.advancedContent.audio.music;
+    const clip = music.find((item) => address(['audio', 'music', '@' + item.id]) === id);
+    if (
+      !analysis ||
+      !clip ||
+      !clip.assetId.startsWith('project-asset:') ||
+      clip.dormant ||
+      !enabled['music'] ||
+      request.path
+    )
+      throw Error('missing-item');
+    const from = start ?? clip.sourceOffset;
+    const end = clip.sourceOffset + clip.duration;
+    if (from < clip.sourceOffset || from >= end) throw Error('invalid-range');
+    if (!(await analysis.retained(clip.assetId))) throw Error('missing-item');
+    analysis.signal.throwIfAborted();
+    const file = await resolveReviewAssetBytes(clip.assetId);
+    if (!file) throw Error('asset-missing');
+    const result = await analyzeBeatWindow(file, from, end, analysis.signal);
+    const beat = result.estimate;
+    const beatMarkers = beat ? applyBeatGrid([], from, result.end, beat.first, beat.bpm) : null;
+    return { projectId: workspace.aggregateId, enabled, value: { ...result, beatMarkers } };
+  }
   if (request.catalog?.kind === 'objects') {
     const value = inspectReviewObjects(
       document,

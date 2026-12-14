@@ -881,6 +881,26 @@ export const editingTools = [
           z.strictObject({ kind: z.literal('transitions'), name: id.optional() }),
           z.strictObject({ kind: z.literal('animations') }),
           z
+            .strictObject({
+              kind: z.literal('beats'),
+              id: z
+                .string()
+                .min(1)
+                .max(8192)
+                .describe('Music clip address from audio.import or tracks objects.'),
+              start: z
+                .number()
+                .min(0)
+                .max(86400)
+                .optional()
+                .describe('File seconds inside the clip. Default is the trim start.'),
+            })
+            .describe(
+              'Read up to 16 seconds of saved music. Returns file start, end, ' +
+                'estimated BPM, first beat, confidence and suggested beatMarkers for this window. ' +
+                'A null estimate means no stable pulse.'
+            ),
+          z
             .strictObject({ kind: z.literal('audio-effects') })
             .describe(
               'Read audio effect kinds, parameters, defaults and limits for clip and role processing.'

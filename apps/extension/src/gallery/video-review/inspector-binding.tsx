@@ -1366,6 +1366,7 @@ function ReviewSelectionBinding({
       : null;
   return (
     <ReviewSelectedProperties
+      playing={state.model.playing || state.output.phase !== 'idle'}
       registerSpeechFlush={state.commands.registerSpeechFlush}
       beforeSpeechAction={state.commands.beforeAction}
       flushAdvanced={() => flushReviewTextVoiceBuffers(inspectorBuffers(state), canvasComments)}

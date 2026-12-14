@@ -1014,3 +1014,13 @@ test('reads only opaque preview resources through the current session', async ()
     await rm(dir, { recursive: true, force: true });
   }
 });
+test('requests music beats at a file offset without accepting file inputs', () => {
+  const id = 'audio/music/@song';
+  assert.deepEqual(trackReadRequest('beats', [id, '1.25']), {
+    type: 'tracks.read',
+    catalog: { kind: 'beats', id, start: 1.25 },
+  });
+  assert.deepEqual(trackReadRequest('beats', [id]).catalog, { kind: 'beats', id });
+  for (const extra of [[], [id, '-1'], [id, 'song.wav'], [id, '1', '2']])
+    assert.throws(() => trackReadRequest('beats', extra));
+});

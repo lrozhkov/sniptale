@@ -15,12 +15,39 @@ import {
 import { getClipGainRange } from '../../../../../features/video/project/timeline/basics';
 import type { VideoProjectClip } from '../../../../../features/video/project/types';
 import type { WorkspaceSidebarProps } from '../../contracts/props';
+import { analyzeBeatWindow } from '../../../../../workflows/video-review/waveform';
+import { loadVideoEditorAssetBlob } from '../../../../runtime/session/asset-urls';
+import { useVideoEditorPlaybackPort } from '../../../../runtime/controller/store';
 import { BeatFields } from '../../../../../ui/audio/beat-fields';
 import { getMediaClipSourceTime } from '../../../../../features/video/project/timeline/rate';
 import { AudioGainFields } from '../../../../../ui/audio/take-fields';
 import { AudioEnvelopeFields, AudioVolumeField } from './audio-controls';
 
+function NativeBeats({
+  asset,
+  ...props
+}: Omit<React.ComponentProps<typeof BeatFields>, 'analyze'> & {
+  asset: WorkspaceSidebarProps['project']['assets'][number] | undefined;
+}) {
+  const playing = useVideoEditorPlaybackPort((port) => port.isPlaying);
+  return (
+    <BeatFields
+      {...props}
+      analyze={
+        asset && !playing && !props.disabled
+          ? async (start, end, signal) => {
+              const file = await loadVideoEditorAssetBlob(asset);
+              if (!file) throw Error('asset-missing');
+              return analyzeBeatWindow(file, start, end, signal);
+            }
+          : undefined
+      }
+    />
+  );
+}
+
 function renderSharedAudioFields(params: {
+  asset: WorkspaceSidebarProps['project']['assets'][number] | undefined;
   clip: VideoProjectClip;
   currentTime: number | undefined;
   disabled: boolean;
@@ -42,11 +69,15 @@ function renderSharedAudioFields(params: {
         onChange={(value) => params.onUpdateClipVolume(params.clip.id, value)}
       />
       {params.clip.type === 'AUDIO' && (
-        <BeatFields
-          key={params.clip.id + '-beats'}
+        <NativeBeats
+          asset={params.asset}
+          key={JSON.stringify([params.clip.id, params.clip.assetId])}
           markers={params.clip.beatMarkers}
-          start={params.clip.sourceStart}
-          end={params.clip.sourceStart + params.clip.sourceDuration}
+          start={getMediaClipSourceTime(params.clip, params.clip.startTime)}
+          end={Math.min(
+            params.clip.sourceStart + params.clip.sourceDuration,
+            getMediaClipSourceTime(params.clip, params.clip.startTime + params.clip.duration)
+          )}
           position={
             params.currentTime !== undefined &&
             params.currentTime >= params.clip.startTime &&
@@ -117,6 +148,7 @@ export function renderAudioFields(
     <>
       <ProjectAudioDurationModeField project={props.project} clip={clip} />
       {renderSharedAudioFields({
+        asset: props.project.assets.find((a) => a.id === clip.assetId),
         currentTime: props.currentTime,
         clip,
         disabled: !areProjectClipsEditable(props.project, [clip.id]),

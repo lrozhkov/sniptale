@@ -1,11 +1,18 @@
-import { useState } from 'react';
+import { WorkspaceInspectorActionButton } from '../workspace-inspector-action';
+import { useState, useRef, useEffect } from 'react';
 import { EditorIconButton } from '@sniptale/ui/editor-chrome';
-import { ChevronLeft, ChevronRight, Plus, Trash2 } from 'lucide-react';
-import { MAX_BEAT_MARKERS, MAX_BEAT_SECONDS } from '../../features/video/audio/rhythm';
+import { AudioLines, ChevronLeft, ChevronRight, Plus, Trash2 } from 'lucide-react';
+import {
+  applyBeatGrid,
+  type BeatEstimate,
+  MAX_BEAT_MARKERS,
+  MAX_BEAT_SECONDS,
+} from '../../features/video/audio/rhythm';
 import { translate } from '../../platform/i18n';
 import { DraftNumericRow } from '../compact-inspector-controls/numeric-preview';
 
 export function BeatFields({
+  analyze,
   markers = [],
   position,
   start,
@@ -13,6 +20,7 @@ export function BeatFields({
   disabled,
   onChange,
 }: {
+  analyze?: Analyzer | undefined;
   markers?: readonly number[] | undefined;
   position: number | undefined;
   start: number;
@@ -104,6 +112,25 @@ export function BeatFields({
           onChange={(time) => onChange(markers.map((m, i) => (i === index ? time : m)))}
         />
       )}
+      {analyze && (
+        <BeatAnalysis
+          key={JSON.stringify([start, end, markers])}
+          disabled={disabled}
+          from={position !== undefined && position >= start && position < end ? position : start}
+          end={end}
+          markers={markers}
+          analyze={analyze}
+          apply={(times, first) => {
+            select(
+              Math.max(
+                0,
+                times.findIndex((t) => t >= first)
+              )
+            );
+            onChange(times);
+          }}
+        />
+      )}
       {position === undefined && (
         <p className="text-xs text-[var(--sniptale-color-text-muted)]">
           {translate('gallery.videoReview.beatOutside')}
@@ -131,5 +158,142 @@ export function BeatTicks({ positions }: { positions: readonly number[] | undefi
         fill="none"
       />
     </svg>
+  );
+}
+
+type Analyzer = (
+  start: number,
+  end: number,
+  signal: AbortSignal
+) => Promise<{ start: number; end: number; estimate: BeatEstimate | null }>;
+type Proposal = { start: number; end: number; estimate: BeatEstimate };
+
+function BeatAnalysis({
+  analyze,
+  from,
+  end,
+  markers,
+  apply,
+  disabled,
+}: {
+  analyze: Analyzer;
+  from: number;
+  end: number;
+  markers: readonly number[];
+  apply: (times: number[], first: number) => void;
+  disabled: boolean;
+}) {
+  const [state, set] = useState<'ready' | 'reading' | 'unsteady' | 'failed' | Proposal>('ready');
+  const pending = useRef<AbortController | null>(null);
+  useEffect(() => () => pending.current?.abort(), []);
+  const cancel = () => {
+    pending.current?.abort();
+    pending.current = null;
+    set('ready');
+  };
+  const read = async () => {
+    if (disabled || pending.current) return;
+    const owner = new AbortController();
+    pending.current = owner;
+    set('reading');
+    try {
+      const result = await analyze(from, end, owner.signal);
+      if (!owner.signal.aborted)
+        set(result.estimate ? { ...result, estimate: result.estimate } : 'unsteady');
+    } catch {
+      if (!owner.signal.aborted) set('failed');
+    } finally {
+      if (pending.current === owner) pending.current = null;
+    }
+  };
+  if (typeof state === 'string')
+    return (
+      <>
+        <WorkspaceInspectorActionButton
+          disabled={disabled}
+          onClick={state === 'reading' ? cancel : read}
+        >
+          <AudioLines size={15} />
+          {translate(
+            state === 'reading'
+              ? 'gallery.videoReview.beatCancel'
+              : 'gallery.videoReview.beatDetect'
+          )}
+        </WorkspaceInspectorActionButton>
+        {(state === 'failed' || state === 'unsteady') && (
+          <p role="status" className="text-xs">
+            {translate(
+              state === 'failed'
+                ? 'gallery.videoReview.beatFailure'
+                : 'gallery.videoReview.beatUnsteady'
+            )}
+          </p>
+        )}
+      </>
+    );
+  const { start, end: limit, estimate } = state;
+  const { first, bpm, confidence } = estimate;
+  const times = applyBeatGrid(markers, start, limit, first, bpm);
+  const replacing = markers.some((t) => t >= start && t < limit);
+  const update = (patch: Partial<BeatEstimate>) =>
+    set({ ...state, estimate: { ...estimate, ...patch } });
+  return (
+    <div data-ui="audio.beat-proposal" className="space-y-1">
+      <div role="status" className="flex items-center justify-between text-xs tabular-nums">
+        <span>
+          {translate('gallery.videoReview.intervalSeconds').replace(
+            '{value}',
+            start.toFixed(1) + '–' + limit.toFixed(1)
+          )}
+        </span>
+        <span>
+          {translate('gallery.videoReview.beatConfidence')} {Math.round(confidence * 100)}%
+        </span>
+      </div>
+      <DraftNumericRow
+        label={translate('gallery.videoReview.beatTempo')}
+        value={bpm}
+        step={1}
+        precision={2}
+        min={30}
+        max={300}
+        disabled={disabled}
+        onChange={(bpm) => update({ bpm })}
+      />
+      <DraftNumericRow
+        label={translate('gallery.videoReview.beatFirst')}
+        value={first}
+        unit="s"
+        step={0.01}
+        precision={3}
+        min={start}
+        max={limit - 0.001}
+        disabled={disabled}
+        onChange={(first) => update({ first })}
+      />
+      {!times && (
+        <p role="alert" className="text-xs">
+          {translate('gallery.videoReview.beatLimit')}
+        </p>
+      )}
+      <div className="flex flex-wrap gap-1">
+        <WorkspaceInspectorActionButton
+          disabled={disabled || !times}
+          onClick={() => {
+            if (times) {
+              apply(times, first);
+              set('ready');
+            }
+          }}
+        >
+          {translate(
+            replacing ? 'gallery.videoReview.beatReplace' : 'gallery.videoReview.beatApply'
+          )}
+        </WorkspaceInspectorActionButton>
+        <WorkspaceInspectorActionButton onClick={cancel}>
+          {translate('gallery.videoReview.beatDismiss')}
+        </WorkspaceInspectorActionButton>
+      </div>
+    </div>
   );
 }

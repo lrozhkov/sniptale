@@ -265,3 +265,16 @@ it('validates manual pose and window focus on the same batch schema', () => {
     );
   }
 });
+it('limits beat analysis to an object address and an optional file position', () => {
+  const catalog = { kind: 'beats', id: 'audio/music/@song', start: 1 };
+  const read = (value: object) => parseEditingRequest({ type: 'tracks.read', catalog: value });
+  expect(read(catalog)).toMatchObject({ catalog });
+  for (const extra of [
+    { assetId: 'other' },
+    { start: -1 },
+    { start: Infinity },
+    { end: 500 },
+    { id: '' },
+  ])
+    expect(() => read({ ...catalog, ...extra })).toThrow();
+});
