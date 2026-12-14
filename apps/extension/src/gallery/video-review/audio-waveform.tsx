@@ -1,3 +1,5 @@
+import { audioGainAt, sampleGainContour } from '../../features/video/audio/source-envelope';
+import { getAudioFadeFactor } from '../../features/video/audio/fades';
 import { type ReviewOriginal } from '../../workflows/video-review/original-source';
 import { useWaveformViewport } from './use-waveform-viewport';
 import type { ReviewWaveformWindow } from '../../workflows/video-review/waveform';
@@ -83,6 +85,7 @@ export function useReviewWaveforms(
 
 /** Peak envelope uses the actual trimmed source window; no decorative waveform is fabricated. */
 export function ReviewAudioWaveform(props: {
+  gainPoints?: QuickEditAudioClip['gainPoints'];
   gainAt?: ((sourceTime: number) => number) | undefined;
   sampleTime?: ((fraction: number) => number) | undefined;
   projection?: ReviewTrackProjection | undefined;
@@ -140,6 +143,23 @@ export function ReviewAudioWaveform(props: {
       controller.abort();
     };
   }, [wave, start, end, buckets]);
+  const { gainPoints, offset = 0, volume, fadeIn = 0, fadeOut = 0 } = props;
+  const levelAt = useCallback(
+    (local: number) =>
+      volume *
+      getAudioFadeFactor({ duration, fadeIn, fadeOut }, local) *
+      (gainPoints?.length ? audioGainAt(gainPoints, offset + local) : 1),
+    [volume, duration, fadeIn, fadeOut, gainPoints, offset]
+  );
+  const contour = useMemo(() => {
+    if (!gainPoints?.length || viewport.end <= viewport.start) return null;
+    const position = (t: number) => viewport.start + t * (viewport.end - viewport.start);
+    return sampleGainContour(buckets, (t) => levelAt(localAt(position(t))))
+      .map(
+        ([t, g], index) => (index ? 'L' : 'M') + position(t) * 100 + ' ' + (88 - 38 * g).toFixed(2)
+      )
+      .join('');
+  }, [gainPoints, buckets, levelAt, localAt, viewport.start, viewport.end]);
   const path = useMemo(() => {
     const wave = props.waveform;
     if (!wave || !wave.peaks.length) return '';
@@ -166,12 +186,7 @@ export function ReviewAudioWaveform(props: {
       );
       let peak = 0;
       for (let sample = from; sample < to; sample++) peak = Math.max(peak, peaks[sample] ?? 0);
-      const envelope = Math.min(
-        1,
-        props.fadeIn ? local / props.fadeIn : 1,
-        props.fadeOut ? (props.duration - local) / props.fadeOut : 1
-      );
-      const amplitude = Math.min(1, peak * props.volume * envelope * (gainAt?.(start) ?? 1)) * 44;
+      const amplitude = Math.min(1, peak * levelAt(local) * (gainAt?.(start) ?? 1)) * 44;
       const x = ((fraction + nextFraction) / 2) * 100;
       result += `M${x.toFixed(2)} ${(50 - amplitude).toFixed(2)}V${(50 + amplitude).toFixed(2)}`;
     }
@@ -184,11 +199,8 @@ export function ReviewAudioWaveform(props: {
     localAt,
     props.waveform,
     props.offset,
-    props.duration,
-    props.volume,
+    levelAt,
     gainAt,
-    props.fadeIn,
-    props.fadeOut,
   ]);
   return (
     <svg
@@ -202,6 +214,16 @@ export function ReviewAudioWaveform(props: {
       style={{ opacity: props.muted ? 0.2 : 'var(--review-waveform-opacity, 0.65)' }}
     >
       <path d={path} fill="none" stroke="currentColor" strokeWidth={100 / viewport.width} />
+      {contour && (
+        <path
+          data-gain-curve=""
+          d={contour}
+          fill="none"
+          stroke="currentColor"
+          vectorEffect="non-scaling-stroke"
+          strokeWidth="1.25"
+        />
+      )}
     </svg>
   );
 }

@@ -8,11 +8,7 @@ function buildEnvelopePath(startValue: number, endValue: number) {
   return `M 0 ${startY} L 100 ${endY}`;
 }
 
-function EmptyAudioClipWaveform({
-  envelopeEnd,
-  envelopeStart,
-  muted,
-}: Pick<AudioClipWaveformProps, 'envelopeEnd' | 'envelopeStart' | 'muted'>) {
+function EmptyAudioClipWaveform({ envelopePath, muted }: { envelopePath: string; muted: boolean }) {
   const mutedClassName = 'absolute inset-x-1 top-1/2 h-px -translate-y-1/2 rounded-full';
   const quietLineClassName =
     'bg-[color:color-mix(in_srgb,var(--sniptale-color-text-primary)_20%,transparent)]';
@@ -35,9 +31,9 @@ function EmptyAudioClipWaveform({
         className="absolute inset-0 h-full w-full"
       >
         <path
-          d={buildEnvelopePath(envelopeStart, envelopeEnd)}
+          d={envelopePath}
           fill="none"
-          stroke="color-mix(in_srgb,var(--sniptale-color-accent)_72%,white)"
+          stroke="var(--sniptale-color-text-primary-strong)"
           vectorEffect="non-scaling-stroke"
           strokeWidth="1"
           strokeLinecap="round"
@@ -83,7 +79,7 @@ function EnvelopeOverlay({ envelopePath, muted }: { envelopePath: string; muted:
       <path
         d={envelopePath}
         fill="none"
-        stroke="color-mix(in_srgb,var(--sniptale-color-accent)_78%,white)"
+        stroke="var(--sniptale-color-text-primary-strong)"
         vectorEffect="non-scaling-stroke"
         strokeWidth="1"
         strokeLinecap="round"
@@ -97,21 +93,30 @@ export function AudioClipWaveform({
   envelopeEnd,
   envelopeStart,
   peaks,
+  gainContour,
   muted,
 }: AudioClipWaveformProps) {
-  const envelopePath = buildEnvelopePath(envelopeStart, envelopeEnd);
+  const envelopePath = useMemo(
+    () =>
+      gainContour?.length
+        ? gainContour
+            .map(
+              ([t, g], i) =>
+                (i ? 'L ' : 'M ') +
+                Number((t * 100).toFixed(2)) +
+                ' ' +
+                Number((88 - g * 38).toFixed(2))
+            )
+            .join(' ')
+        : buildEnvelopePath(envelopeStart, envelopeEnd),
+    [gainContour, envelopeStart, envelopeEnd]
+  );
   const waveformPath = useMemo(
     () => (peaks.length ? buildAudioClipWaveformPath(peaks) : ''),
     [peaks]
   );
   if (peaks.length === 0) {
-    return (
-      <EmptyAudioClipWaveform
-        envelopeEnd={envelopeEnd}
-        envelopeStart={envelopeStart}
-        muted={muted}
-      />
-    );
+    return <EmptyAudioClipWaveform envelopePath={envelopePath} muted={muted} />;
   }
 
   return (

@@ -124,3 +124,18 @@ export function audioGainAt(points: readonly AudioGainPoint[], time: number): nu
   if (!b) return a.gain;
   return a.gain + (b.gain - a.gain) * ((time - a.at) / (b.at - a.at));
 }
+
+/** Sample the visible interval only. Preserve both ends of a flat span. */
+export function sampleGainContour(resolution: number, gainAt: (fraction: number) => number) {
+  const count = Math.max(1, Math.min(4096, Math.ceil(resolution)));
+  const samples: [number, number][] = [];
+  for (let i = 0; i <= count; i++) {
+    const fraction = i / count;
+    const gain = gainAt(fraction);
+    const length = samples.length;
+    if (length >= 2 && samples[length - 1]![1] === gain && samples[length - 2]![1] === gain)
+      samples[length - 1]![0] = fraction;
+    else samples.push([fraction, gain]);
+  }
+  return samples;
+}

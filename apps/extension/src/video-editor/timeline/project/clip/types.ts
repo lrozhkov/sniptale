@@ -49,6 +49,7 @@ export interface ProjectTimelineClipViewModel {
   previewTileWidth: number;
   trimHandleClassName: string;
   visualEmphasis: boolean;
+  gainContour?: import('../types').AudioClipWaveformProps['gainContour'];
   waveformEnvelopeEnd: number;
   waveformEnvelopeStart: number;
   waveformPeaks: number[];

@@ -1,10 +1,14 @@
 import { expect, it } from 'vitest';
-import { createEmptyVideoProject } from '../../../../features/video/project/factories/creation';
+import {
+  createEmptyVideoProject,
+  createVideoProjectAsset,
+} from '../../../../features/video/project/factories/creation';
 import {
   VideoClipLinkMode,
   VideoClipTransitionKind,
   VideoMediaFitMode,
   VideoProjectClipType,
+  VideoProjectAssetType,
   type VideoProjectVideoClip,
 } from '../../../../features/video/project/types';
 import { buildProjectTimelineClipViewModel } from './model';
@@ -394,4 +398,44 @@ it('keeps an empty retained media window selectable without an offscreen scroll 
     if (startTime === 0) expect(model.width).toBeGreaterThanOrEqual(1);
   }
   expect(clip.duration).toBe(0);
+});
+
+it('matches waveform peaks to the retained audio window used by the gain curve', () => {
+  const project = createEmptyVideoProject('Retained music');
+  const asset = createVideoProjectAsset(
+    'Music',
+    VideoProjectAssetType.AUDIO,
+    { kind: 'project-asset', projectAssetId: 'asset-1' },
+    {
+      audioPeaks: [0, 0, 1, 1, 0, 0, 0, 0],
+      duration: 8,
+      hasAudio: true,
+      height: 0,
+      width: 0,
+      mimeType: 'audio/wav',
+      size: 100,
+    }
+  );
+  project.assets = [asset];
+  const clip = {
+    ...createVideoClip(project.tracks[0]!.id),
+    type: VideoProjectClipType.AUDIO as typeof VideoProjectClipType.AUDIO,
+    assetId: asset.id,
+    sourceDuration: 8,
+    duration: 2,
+    playbackWindow: { offset: 2, extent: 8 },
+    gainPoints: [
+      { at: 2, gain: 0.5 },
+      { at: 4, gain: 1 },
+    ],
+  };
+  const model = buildProjectTimelineClipViewModel({
+    clip,
+    project,
+    pixelsPerSecond: 4,
+    isHovered: false,
+    isSelected: false,
+    trackLocked: false,
+  });
+  expect(model.waveformPeaks).toEqual(Array(8).fill(1));
 });

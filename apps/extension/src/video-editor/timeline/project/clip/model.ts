@@ -1,3 +1,9 @@
+import {
+  getMediaClipSourceTime,
+  normalizeClipPlaybackRate,
+} from '../../../../features/video/project/timeline/rate';
+import { sampleGainContour } from '../../../../features/video/audio/source-envelope';
+import { getClipAudioGain } from '../../../../features/video/project/timeline/presentation.gain';
 import { projectTimelineInterval, projectTimelinePoint } from '../interaction-state/projection';
 import type React from 'react';
 import { getClipWaveformPeaks, isAudioClip } from '../../../../features/video/project/timeline';
@@ -140,6 +146,12 @@ export function buildProjectTimelineClipViewModel({
     },
     trimHandleClassName: TRIM_HANDLE_CLASS_NAME,
     waveformPeaks,
+    gainContour:
+      isAudioClip(clip) && clip.gainPoints?.length && visibleDuration > 0
+        ? sampleGainContour(width, (t) =>
+            getClipAudioGain(clip, clip.startTime + offsetSeconds + t * visibleDuration)
+          )
+        : undefined,
     waveformEnvelopeEnd: gainRange.start + (gainRange.end - gainRange.start) * endFraction,
     waveformEnvelopeStart: gainRange.start + (gainRange.end - gainRange.start) * startFraction,
     width,
@@ -263,10 +275,16 @@ function getTimelineClipWaveformPeaks({
     return [];
   }
 
-  const sourceRate = clip.duration > 0 ? clip.sourceDuration / clip.duration : 1;
+  const sourceRate = clip.playbackWindow
+    ? normalizeClipPlaybackRate(clip.playbackRate ?? 1)
+    : clip.duration > 0
+      ? clip.sourceDuration / clip.duration
+      : 1;
   const samplingClip = {
     ...clip,
-    sourceStart: clip.sourceStart + offsetSeconds * sourceRate,
+    sourceStart: clip.playbackWindow
+      ? getMediaClipSourceTime(clip, clip.startTime + offsetSeconds)
+      : clip.sourceStart + offsetSeconds * sourceRate,
     sourceDuration: visibleDuration * sourceRate,
   };
   return getClipWaveformPeaks(project, samplingClip, Math.max(8, Math.min(4096, Math.ceil(width))));

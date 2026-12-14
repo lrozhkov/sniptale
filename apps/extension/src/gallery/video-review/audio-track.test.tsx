@@ -1979,3 +1979,35 @@ it('commits pointer drags across Freeze after Cut adoption with raw admission an
   expect(Number.parseFloat(musicBlockAfter.style.left)).toBeCloseTo((4 / 14) * 100, 2);
   expect(Number.parseFloat(musicBlockAfter.style.width)).toBeCloseTo((6 / 14) * 100, 2);
 });
+
+it('draws the volume dip at file positions after a left trim and restores it without decoding', () => {
+  const waves = new Map([['asset:1', { duration: 8, peaks: new Array(8).fill(1) }]]);
+  const saved = { ...clip('music', 1, 4), sourceOffset: 2, volume: 1, fadeIn: 0, fadeOut: 0 };
+  const audio = { original: { volume: 1, muted: false }, music: [saved], voiceover: [] };
+  const plot = () =>
+    host
+      .querySelector('[data-audio-id="music"] [data-ui="gallery.videoReview.waveform"] path')!
+      .getAttribute('d');
+  renderTrack(audio, false, [], true, undefined, undefined, waves);
+  const prior = plot();
+  const gainPoints = [
+    { at: 2, gain: 1 },
+    { at: 3, gain: 0.25 },
+    { at: 5, gain: 0.25 },
+    { at: 6, gain: 1 },
+  ];
+  renderTrack(
+    { ...audio, music: [{ ...saved, gainPoints }] },
+    false,
+    [],
+    true,
+    undefined,
+    undefined,
+    waves
+  );
+  expect(plot()).toContain('39.00V61.00');
+  expect(host.querySelector('[data-audio-id="music"] path[data-gain-curve]')).not.toBeNull();
+  renderTrack(audio, false, [], true, undefined, undefined, waves);
+  expect(plot()).toBe(prior);
+  expect(host.querySelector('[data-audio-id="music"] path[data-gain-curve]')).toBeNull();
+});

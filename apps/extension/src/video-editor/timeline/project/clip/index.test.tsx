@@ -534,3 +534,36 @@ it('fills the complete hold with one source sample', () => {
   const frame = container?.querySelector<HTMLElement>('[data-timeline-frame-source]');
   expect(frame?.style.width).toBe('300px');
 });
+
+it('draws a trimmed 2x clip gain curve at the audible file positions without fabricating peaks', () => {
+  const project = createEmptyVideoProject('Music');
+  const clip = createAudioClip(project.tracks[0]!.id);
+  Object.assign(clip, {
+    sourceStart: 3,
+    sourceDuration: 6,
+    playbackRate: 2,
+    gainPoints: [
+      { at: 3, gain: 1 },
+      { at: 6, gain: 0.25 },
+      { at: 9, gain: 1 },
+    ],
+  });
+  act(() =>
+    root!.render(
+      <ProjectTimelineClip
+        clip={clip}
+        project={project}
+        pixelsPerSecond={40}
+        isSelected={true}
+        isHovered={false}
+        trackLocked={false}
+        onClipHoverChange={vi.fn()}
+        onSelectClip={vi.fn()}
+        onBeginClipInteraction={vi.fn()}
+      />
+    )
+  );
+  const wave = container!.querySelector('[data-ui="video-editor.timeline.audio-waveform"]');
+  expect(wave?.querySelector('path[fill="none"]')?.getAttribute('d')).toContain('L 50 78.5');
+  expect(wave?.querySelector('path[fill="currentColor"]')).toBeNull();
+});

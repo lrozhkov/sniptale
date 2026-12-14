@@ -69,3 +69,13 @@ it('reuses waveform geometry while mute and envelope styling change, and replace
   expect(buildAudioClipWaveformPath).toHaveBeenCalledTimes(2);
   expect(container?.querySelector('path[fill="currentColor"]')?.getAttribute('d')).not.toBe(path);
 });
+
+it.each([[], [0.5]].map((peaks) => ({ peaks })))(
+  'uses an SVG stroke for the envelope with peaks $peaks',
+  ({ peaks }) => {
+    renderWaveform({ peaks });
+    expect(container?.querySelector('path[stroke-linecap="round"]')?.getAttribute('stroke')).toBe(
+      'var(--sniptale-color-text-primary-strong)'
+    );
+  }
+);

@@ -161,13 +161,17 @@ function ProjectTimelineClipContent({
           offsetSeconds={viewModel.offsetSeconds}
           visibleDuration={viewModel.visibleDuration}
         />
-      ) : viewModel.waveformPeaks.length > 0 ? (
+      ) : viewModel.waveformPeaks.length > 0 || viewModel.gainContour ? (
         <div
           data-ui="video-editor.timeline.audio-waveform"
-          className="pointer-events-none absolute inset-x-2 bottom-0.5 overflow-hidden"
+          className={[
+            'pointer-events-none absolute bottom-0.5 overflow-hidden',
+            viewModel.gainContour ? 'inset-x-0' : 'inset-x-2',
+          ].join(' ')}
           style={{ top: viewModel.labelHeight + 2 }}
         >
           <AudioClipWaveform
+            gainContour={viewModel.gainContour}
             envelopeEnd={viewModel.waveformEnvelopeEnd}
             envelopeStart={viewModel.waveformEnvelopeStart}
             peaks={viewModel.waveformPeaks}

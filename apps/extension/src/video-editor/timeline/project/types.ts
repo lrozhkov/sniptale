@@ -257,6 +257,7 @@ export interface TimelineClipDragGhost extends TimelineClipDragPlacement {
 }
 
 export interface AudioClipWaveformProps {
+  gainContour?: readonly (readonly [number, number])[] | undefined;
   envelopeEnd: number;
   envelopeStart: number;
   peaks: number[];

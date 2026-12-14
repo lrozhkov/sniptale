@@ -1,3 +1,4 @@
+import { buildQuickEditClipEnvelope } from '../../../../../features/video/review/advanced/audio-plan';
 import { useLayoutEffect, useMemo, useRef } from 'react';
 import { Lock, Mic } from 'lucide-react';
 import {
@@ -106,8 +107,10 @@ function VoiceView(
   const { project } = props;
   const { assetId } = clip;
   const rate = clip.playbackRate ?? 1;
-  const sourceStart = clip.sourceOffset + (interval?.offsetSeconds ?? 0) * rate;
-  const sourceDuration = (interval?.durationSeconds ?? 0) * rate;
+  const elapsed = interval?.offsetSeconds ?? 0;
+  const duration = interval?.durationSeconds ?? 0;
+  const sourceStart = clip.sourceOffset + elapsed * rate;
+  const sourceDuration = duration * rate;
   const sampleCount = interval ? Math.ceil(interval.width) : 0;
   const peaks = useMemo(
     () =>
@@ -124,6 +127,15 @@ function VoiceView(
         : [],
     [project, assetId, sourceStart, sourceDuration, sampleCount]
   );
+  const gainContour = useMemo(() => {
+    if (duration <= 0 || !clip.gainPoints?.length) return undefined;
+    return buildQuickEditClipEnvelope({
+      entry: clip,
+      duration: clip.duration,
+      elapsed,
+      until: elapsed + duration,
+    }).map(([at, gain]) => [(at - elapsed) / duration, gain] as const);
+  }, [clip, duration, elapsed]);
   if (!interval) return null;
   const asset = project.assets.find((asset) => asset.id === assetId);
   const name = asset?.name ?? translate('gallery.videoReview.audioVoiceover', props.locale);
@@ -157,8 +169,12 @@ function VoiceView(
         props.onSelect();
       }}
     >
-      <span className="absolute inset-x-1 bottom-1 top-5" aria-hidden="true">
+      <span
+        className={`absolute ${gainContour ? 'inset-x-0' : 'inset-x-1'} bottom-1 top-5`}
+        aria-hidden="true"
+      >
         <AudioClipWaveform
+          gainContour={gainContour}
           peaks={peaks}
           envelopeStart={clip.volume}
           envelopeEnd={clip.volume}

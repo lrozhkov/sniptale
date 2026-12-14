@@ -209,6 +209,12 @@ it('keeps muted disabled and hidden occurrences selectable and bounds geometry t
 it('retains source voiceover placement, peaks and path across real store clock updates', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const { project, track } = fixture();
+  project.version = 66;
+  project.sourceVoiceoverDocuments![0]!.take.gainPoints = [
+    { at: 0.37, gain: 1 },
+    { at: 1.37, gain: 0.25 },
+    { at: 2.37, gain: 1 },
+  ];
   const prior = useVideoEditorStore.getState();
   const host = document.createElement('div');
   document.body.append(host);
@@ -245,6 +251,11 @@ it('retains source voiceover placement, peaks and path across real store clock u
     act(() => useVideoEditorStore.getState().setProject(project));
     act(() => root.render(<Clock />));
     expect(host.querySelector('path[fill="currentColor"]')).not.toBeNull();
+    expect(
+      host
+        .querySelector('[data-source-voiceover-view] path[stroke-linecap="round"]')
+        ?.getAttribute('d')
+    ).toContain('L 50 78.5');
     vi.mocked(projectSourceVoiceoverViews).mockClear();
     vi.mocked(getProjectAudioWaveformPeaks).mockClear();
     vi.mocked(buildAudioClipWaveformPath).mockClear();
