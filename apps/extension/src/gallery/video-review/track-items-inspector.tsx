@@ -77,9 +77,14 @@ export function ReviewTrackItemsInspector(props: {
       locale,
     ]
   );
+  // Camera and lifted region IDs belong to separate namespaces on the same row.
+  const keyOf = useCallback(
+    (row: ReviewTrackItem) => (track === 'zoom' ? row.timelineKey! : row.id),
+    [track]
+  );
   const available = useMemo(
-    () => new Set(rows.filter((row) => row.removable).map((row) => row.id)),
-    [rows]
+    () => new Set(rows.filter((row) => row.removable).map(keyOf)),
+    [rows, keyOf]
   );
   const checked = useMemo(() => selected.filter((id) => available.has(id)), [selected, available]);
   const needle = query.trim().toLocaleLowerCase(locale);
@@ -93,8 +98,8 @@ export function ReviewTrackItemsInspector(props: {
     [rows, needle, locale]
   );
   const matching = useMemo(
-    () => filtered.filter((row) => row.removable).map((row) => row.id),
-    [filtered]
+    () => filtered.filter((row) => row.removable).map(keyOf),
+    [filtered, keyOf]
   );
   const count = matching.filter((id) => checked.includes(id)).length;
   const disabled = props.busy || pending;
@@ -183,7 +188,29 @@ export function ReviewTrackItemsInspector(props: {
                   resolveQuickEditEffectiveEdits(currentDocument.edits, mode)
                 )
               : undefined;
-          const after = removeReviewTrackItems(before, track, ids, duration, audioTimeline);
+          const selectedRows = rows.filter((row) => ids.has(keyOf(row)));
+          const live = new Set(
+            selectedRows
+              .filter((row) => row.selection.kind === 'annotation-effect')
+              .map((row) => row.id)
+          );
+          const cameras = new Set(
+            selectedRows.filter((row) => row.selection.kind === 'zoom').map((row) => row.id)
+          );
+          const base =
+            track === 'zoom' && live.size
+              ? removeReviewTrackItems(before, 'annotationEffects', live, duration)
+              : before;
+          const after =
+            track === 'zoom' && !cameras.size
+              ? base
+              : removeReviewTrackItems(
+                  base,
+                  track,
+                  track === 'zoom' ? cameras : ids,
+                  duration,
+                  audioTimeline
+                );
           if (before !== after) {
             await commands.session.commit({
               id: crypto.randomUUID(),
@@ -227,21 +254,21 @@ export function ReviewTrackItemsInspector(props: {
         );
         return (
           <li
-            key={row.id}
+            key={keyOf(row)}
             className="review-history-row"
             data-static={!actionable || undefined}
             data-active={
               (actionable && JSON.stringify(row.selection) === JSON.stringify(activeSelection)) ||
               undefined
             }
-            data-selected={checked.includes(row.id) || undefined}
+            data-selected={checked.includes(keyOf(row)) || undefined}
             data-track-item={row.id}
           >
             {row.removable ? (
               <HistoryCheckbox
                 label={[selectLabel, row.label, reviewTimeLabel(row.start)].join(' ')}
-                checked={checked.includes(row.id)}
-                onChange={(value) => toggleRow(row.id, value)}
+                checked={checked.includes(keyOf(row))}
+                onChange={(value) => toggleRow(keyOf(row), value)}
               />
             ) : (
               <span className="w-4 shrink-0" aria-hidden="true" />
@@ -261,7 +288,7 @@ export function ReviewTrackItemsInspector(props: {
           </li>
         );
       }),
-    [filtered, limit, checked, activeSelection, selectLabel, openRow, toggleRow]
+    [filtered, limit, checked, activeSelection, selectLabel, openRow, toggleRow, keyOf]
   );
   return (
     <fieldset

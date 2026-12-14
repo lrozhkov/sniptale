@@ -5,7 +5,10 @@ import { act, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { ReviewShapeInspector } from './annotation-shape-inspector';
-import { createReviewRectangle } from '../../features/video/review/annotation-effects/shape';
+import {
+  createReviewRectangle,
+  editRectangleKeys,
+} from '../../features/video/review/annotation-effects/shape';
 import { translate } from '../../platform/i18n';
 import { InspectorLayout } from '../../ui/compact-inspector-controls/layout';
 
@@ -112,7 +115,10 @@ it('seeks to an uncertain sample and cancels outstanding tracking when playback 
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');
   const root = createRoot(host);
-  const clip = createReviewRectangle(1, 4, 0, true);
+  const show = vi.fn();
+  const clip = editRectangleKeys(createReviewRectangle(1, 4, 0, true), [
+    { at: 0, property: 'sourceY', value: 0.2 },
+  ]);
   const seek = vi.fn(),
     changeShape = vi.fn();
   const content = {
@@ -128,7 +134,7 @@ it('seeks to an uncertain sample and cancels outstanding tracking when playback 
     session: { getSnapshot: () => snapshot },
     file: new Blob(),
   } as unknown as NonNullable<Props['resource']>;
-  const editor = { changeShape } as unknown as Props['editor'];
+  const editor = { changeShape, curveSelection: { show } } as unknown as Props['editor'];
   const spy = vi
     .spyOn(tracking, 'trackRegion')
     .mockResolvedValueOnce({ clip, content, report: { keys: 0, through: 1.2, manualAt: 1.3 } })
@@ -156,6 +162,9 @@ it('seeks to an uncertain sample and cancels outstanding tracking when playback 
     });
   try {
     render(false);
+    expect(show).toHaveBeenCalledWith(
+      expect.objectContaining({ selectedId: clip.keys!.sourceY![0]!.id })
+    );
     await click(translate('gallery.videoReview.followRegion'));
     await click(translate('gallery.videoReview.followManual'));
     expect(seek).toHaveBeenCalledWith(1.3);

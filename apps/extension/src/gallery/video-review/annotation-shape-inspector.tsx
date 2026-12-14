@@ -31,6 +31,7 @@ import {
   resolveReviewAnnotationTextTime,
 } from '../../features/video/review/annotation-effects/timing';
 import {
+  isRectangleProperty,
   sampleRectangle,
   rectangleProperties,
   type RectangleValues,
@@ -202,7 +203,9 @@ export function ReviewShapeInspector({
   seek,
   resource,
 }: Props) {
-  const [active, setActive] = useState<Field>('opacity');
+  const [active, setActive] = useState<Field>(
+    () => Object.keys(clip.keys ?? {}).find(isRectangleProperty) ?? 'opacity'
+  );
   const visible = editor.previewLane?.shapeClips?.find((c) => c.id === clip.id) ?? clip;
   const labels = names();
   const disabled = busy || editor.pending || editor.placementGestureActive;

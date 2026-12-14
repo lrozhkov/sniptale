@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest';
 import { ReviewTrackItemsInspector as TrackItemsSurface } from './track-items-inspector';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
+import { createReviewRectangle } from '../../features/video/review/annotation-effects/shape';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
 import type { QuickEditTrack } from '../../features/video/review/advanced/types';
 type FixtureState = ReturnType<typeof import('./use-editor-state').useReviewEditorState>;
@@ -166,6 +167,20 @@ it('navigates source and authored rows, filters, pages and removes through the a
     await click('trackItemsDeleteSelected');
     expect(documentState.advancedContent.zoom.regions).toEqual([]);
     expect(flush).toHaveBeenCalledTimes(2);
+    const live = { ...createReviewRectangle(1, 2, 0, true), id: 'collision' };
+    const camera = createQuickEditZoomRegion({ id: live.id, at: 0, duration: 0.5 });
+    documentState.advancedContent = {
+      ...advanced,
+      zoom: { ...advanced.zoom, regions: [camera] },
+      annotationEffects: { enabled: true, instances: [], shapeClips: [live] },
+    };
+    props.state = { ...props.state, advanced: documentState.advancedContent };
+    render('zoom');
+    expect(host.querySelectorAll('[data-track-item]')).toHaveLength(2);
+    toggle(2);
+    await click('trackItemsDeleteSelected');
+    expect(documentState.advancedContent.zoom.regions).toEqual([camera]);
+    expect(documentState.advancedContent.annotationEffects?.shapeClips).toEqual([]);
     render('source');
     expect(host.querySelectorAll('[data-track-item]')).toHaveLength(2);
     const staticSourceRow = host.querySelector<HTMLLIElement>('[data-track-item="source"]')!;

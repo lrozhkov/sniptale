@@ -1,6 +1,6 @@
 import { ReviewAnnotationEffectsTrack } from './annotation-effects-track';
 import type { useReviewAnnotationEffects } from './annotation-effects-editor';
-import { memo, type ComponentProps } from 'react';
+import { memo, useMemo, type ComponentProps } from 'react';
 import { ReviewZoomTrack } from './zoom-track';
 import { ReviewAudioTrack } from './audio-track';
 import { ReviewTrackRow, reviewTrackMetrics } from './track-row';
@@ -23,6 +23,7 @@ const EMPTY_ANNOTATION_INSTANCES: ComponentProps<typeof ReviewAnnotationEffectsT
 
 /** Zoom lane on the result-time scale with shared snap candidates. */
 export function ReviewZoomLane(props: {
+  liveRegions?: React.ReactNode;
   compact: boolean;
   beforeAction?: ReviewBeforeAction | undefined;
   advanced: QuickEditAdvancedState;
@@ -38,6 +39,7 @@ export function ReviewZoomLane(props: {
 }) {
   return (
     <ReviewZoomTrack
+      liveRegions={props.liveRegions}
       compact={props.compact}
       beforeAction={props.beforeAction}
       projection={props.projection}
@@ -199,15 +201,26 @@ export function ReviewAnnotationLane({
   advanced: QuickEditAdvancedState;
   onSelect: ((id: string) => void) | undefined;
 }) {
+  const live = !!lane.liveOnly;
+  const shapes = advanced.annotationEffects?.shapeClips;
+  const visible = useMemo(
+    () => shapes?.filter((c) => (c.sourceX !== undefined) === live),
+    [shapes, live]
+  );
+  if (live && !visible?.length) return null;
   return (
     <ReviewAnnotationEffectsTrack
       {...lane}
       snapshots={lane.snapshots.length ? lane.snapshots : EMPTY_ANNOTATION_SNAPSHOTS}
       key={JSON.stringify([sourceId, tool])}
-      instances={advanced.annotationEffects?.instances ?? EMPTY_ANNOTATION_INSTANCES}
+      instances={
+        live
+          ? EMPTY_ANNOTATION_INSTANCES
+          : (advanced.annotationEffects?.instances ?? EMPTY_ANNOTATION_INSTANCES)
+      }
       curveSelection={editor.curveSelection}
-      shapeClips={advanced.annotationEffects?.shapeClips}
-      textClips={advanced.annotationEffects?.textClips}
+      shapeClips={visible}
+      textClips={live ? undefined : advanced.annotationEffects?.textClips}
       enabled={advanced.annotationEffects?.enabled !== false}
       onEnabled={editor.enabled}
       onSelect={(id) => onSelect?.(id)}

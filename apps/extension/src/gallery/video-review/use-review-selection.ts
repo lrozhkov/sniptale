@@ -1046,7 +1046,11 @@ function selectionTrackVisible(
     case 'webcam-hidden':
       return features.webcamTrackVisible;
     case 'annotation-effect':
-      return features.annotationEffectsTrackVisible;
+      return advanced.annotationEffects?.shapeClips?.some(
+        (c) => c.id === selection.id && c.sourceX !== undefined
+      )
+        ? features.zoomTrackVisible
+        : features.annotationEffectsTrackVisible;
     case 'zoom':
       return features.zoomTrackVisible;
     case 'zoom-link':

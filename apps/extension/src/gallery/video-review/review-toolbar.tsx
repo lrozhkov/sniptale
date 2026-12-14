@@ -732,7 +732,6 @@ function ReviewAnnotationToolControl(props: {
           <span>{translate('gallery.videoReview.shapeName')}</span>
         </ReviewButton>
       )}
-      <LiftRegionTool tool={tool} busy={busy} />
       {tool.addText && (
         <ReviewButton
           trackTool

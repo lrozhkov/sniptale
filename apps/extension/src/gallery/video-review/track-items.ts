@@ -265,10 +265,14 @@ export function reviewTrackItems(args: {
         inactive: !item.enabled,
       };
     });
+  }
+  if (track === 'zoom' || track === 'annotationEffects') {
     rows.push(
       ...[
-        ...(content.annotationEffects?.textClips ?? []),
-        ...(content.annotationEffects?.shapeClips ?? []),
+        ...(track === 'zoom' ? [] : (content.annotationEffects?.textClips ?? [])),
+        ...(content.annotationEffects?.shapeClips?.filter(
+          (c) => (c.sourceX !== undefined) === (track === 'zoom')
+        ) ?? []),
       ].map((clip) => {
         const range = clip.visualAnchor
           ? reviewVisualAnchorSourceRange(clip.visualAnchor)

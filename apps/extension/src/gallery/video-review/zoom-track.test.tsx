@@ -78,6 +78,7 @@ function renderTrack(
   ) => void,
   time: number | null = 6,
   overrides?: {
+    liveRegions?: React.ReactNode;
     beforeAction?: Parameters<typeof ReviewZoomTrack>[0]['beforeAction'];
     edits?: ReviewEdit[];
     snapTimes?: readonly number[];
@@ -106,6 +107,7 @@ function renderTrack(
         duration={10}
       >
         <ReviewZoomTrack
+          liveRegions={overrides?.liveRegions}
           beforeAction={overrides?.beforeAction}
           duration={overrides?.duration ?? 10}
           compact={overrides?.compact}
@@ -1473,4 +1475,52 @@ it('selects Focus keyframes (including boundaries) on first click under capture 
   expect(onSelectKey).toHaveBeenCalledExactlyOnceWith('a', 'start-k');
   expect(onSelect).not.toHaveBeenCalled();
   expect(setPointerCapture).not.toHaveBeenCalled();
+});
+
+it('mounts a lifted interval and its key inside Focus without a nested annotation track', async () => {
+  const { ReviewAnnotationLane } = await import('./timeline-lane-bindings');
+  const { createReviewRectangle } =
+    await import('../../features/video/review/annotation-effects/shape');
+  const { createQuickEditAdvancedState } =
+    await import('../../features/video/review/advanced/defaults');
+  const advanced = createQuickEditAdvancedState();
+  const live = createReviewRectangle(1, 6, 0, true),
+    shape = createReviewRectangle(2, 5, 1);
+  advanced.annotationEffects = { enabled: true, instances: [], shapeClips: [live, shape] };
+  const curve = {
+    id: live.id,
+    name: 'Y',
+    points: [{ id: 'y1', at: 1, target: 2, project: () => null }],
+    seek: vi.fn(),
+  };
+  const editor = {
+    curveSelection: { read: () => curve, subscribe: () => () => {} },
+  } as unknown as React.ComponentProps<typeof ReviewAnnotationLane>['editor'];
+  const liveRegions = (
+    <ReviewAnnotationLane
+      liveOnly
+      sourceId="recording"
+      tool=""
+      editor={editor}
+      advanced={advanced}
+      onSelect={vi.fn()}
+      snapshots={[]}
+      duration={10}
+      time={2}
+      busy={false}
+      selectedId={live.id}
+      snapTimes={[]}
+    />
+  );
+  renderTrack([zoom('focus', 1, 5)], vi.fn(), 2, { liveRegions });
+  const focus = host.querySelector('[data-review-track="zoom"]')!;
+  expect(focus.querySelectorAll('[data-annotation-effect-id]')).toHaveLength(1);
+  expect(focus.querySelector('[data-review-track="annotationEffects"]')).toBeNull();
+  const key = focus.querySelector<HTMLButtonElement>('[data-property-key]')!;
+  expect(
+    key.closest('[data-annotation-effect-id]')?.getAttribute('data-annotation-effect-id')
+  ).toBe(live.id);
+  expect(key.style.left).toBe('20%');
+  key.click();
+  expect(curve.seek).toHaveBeenCalledWith(2);
 });

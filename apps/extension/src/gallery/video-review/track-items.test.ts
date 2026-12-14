@@ -468,17 +468,20 @@ it('distinguishes a live source area from a rectangle in the track list', () => 
     instances: [],
     shapeClips: [createReviewRectangle(0, 1, 0), createReviewRectangle(1, 2, 1, true)],
   };
-  const rows = reviewTrackItems({
-    track: 'annotationEffects',
-    document: { advancedContent, annotations: [], canvasComments: [], edits: [] },
-    source: { duration: 3, width: 640, height: 360, mimeType: 'video/mp4', size: 1 },
-    filename: 'demo.mp4',
-    assets: new Map(),
-    snapshots: [],
-    locale: 'en',
-  });
-  expect(rows.map((row) => row.label)).toEqual([
+  const rows = (track: 'annotationEffects' | 'zoom') =>
+    reviewTrackItems({
+      track,
+      document: { advancedContent, annotations: [], canvasComments: [], edits: [] },
+      source: { duration: 3, width: 640, height: 360, mimeType: 'video/mp4', size: 1 },
+      filename: 'demo.mp4',
+      assets: new Map(),
+      snapshots: [],
+      locale: 'en',
+    });
+  expect(rows('annotationEffects').map((row) => row.label)).toEqual([
     translate('gallery.videoReview.shapeName'),
+  ]);
+  expect(rows('zoom').map((row) => row.label)).toEqual([
     translate('gallery.videoReview.liftRegion'),
   ]);
 });

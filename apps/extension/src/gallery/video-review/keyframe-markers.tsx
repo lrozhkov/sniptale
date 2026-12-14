@@ -169,10 +169,6 @@ const UNREACHABLE_HIDDEN_MARKER_CLASS = [
   'group-focus-within/pill:opacity-45 group-focus-within/pill:pointer-events-auto',
 ].join(' ');
 
-const ROW_BUTTON =
-  'top-0 flex h-full w-5 items-center justify-center rounded ' +
-  'hover:bg-[var(--sniptale-color-surface-hover)]';
-
 const REACHABLE_HIDDEN_MARKER_CLASS = [
   'opacity-0 pointer-events-none',
   'group-hover/pill:opacity-100 group-hover/pill:pointer-events-auto',
@@ -201,7 +197,7 @@ export function ReviewKeyframeMarkers({
   disabled?: boolean | undefined;
 }) {
   if (!markers.length) return null;
-  const row = dataAttr === 'property-key';
+  const property = dataAttr === 'property-key';
   return (
     <div className="pointer-events-none absolute inset-0 z-20 @container/keyframes">
       {markers.map((marker) => {
@@ -223,12 +219,12 @@ export function ReviewKeyframeMarkers({
             : isBoundary || marker.draggable === false
               ? 'cursor-pointer'
               : 'cursor-ew-resize';
-        const dataProps = row
+        const dataProps = property
           ? { 'data-property-key': marker.id }
           : dataAttr === 'focus-key'
             ? { 'data-focus-key': marker.id }
             : { 'data-motion-point': marker.id };
-        const useSeparateGlyph = row || isBoundary || verticalBand === 'top';
+        const useSeparateGlyph = isBoundary || verticalBand === 'top';
         const buttonGeometry = isBoundary
           ? [
               'top-0 z-30 flex h-[5px] w-3 -translate-x-1/2 -translate-y-1/2',
@@ -261,16 +257,14 @@ export function ReviewKeyframeMarkers({
             aria-pressed={marker.selected}
             className={[
               'absolute',
-              row ? ROW_BUTTON : buttonGeometry,
+              buttonGeometry,
               'transition-opacity focus-visible:outline-none focus-visible:ring-1',
               'focus-visible:ring-[var(--sniptale-color-accent)]',
               visibility,
               cursor,
             ].join(' ')}
             style={{
-              left: row
-                ? `clamp(0px, ${clampPercent(marker.positionPercent)}% - 10px, 100% - 20px)`
-                : `${clampPercent(marker.positionPercent)}%`,
+              left: `${clampPercent(marker.positionPercent)}%`,
             }}
             onPointerDown={(event) => {
               if (!isBoundary && marker.draggable !== false) return;

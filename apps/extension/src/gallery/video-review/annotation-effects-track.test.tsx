@@ -846,7 +846,7 @@ it('shows only the active rectangle curve and seeks the mapped time from its mar
     name: 'Opacity',
     selectedId: 'key',
     points: [
-      { id: 'key', at: 1, target: 3 },
+      { id: 'key', at: 1, target: 3, project: () => null },
       { id: 'later', at: 2, target: 4 },
     ],
     seek,
@@ -859,10 +859,27 @@ it('shows only the active rectangle curve and seeks the mapped time from its mar
   };
   render(props);
   const marker = host.querySelector<HTMLButtonElement>('[data-shape-key-row] button')!;
+  expect(
+    marker.closest('[data-annotation-effect-id]')?.getAttribute('data-annotation-effect-id')
+  ).toBe('first');
+  expect(marker.className).toContain('top-[4px]');
+  expect(marker.style.left).toContain('33.333');
   expect(marker.getAttribute('aria-label')).toBe('Opacity · 1.0');
   marker.click();
   expect(seek).toHaveBeenCalledWith(3);
   expect(marker.getAttribute('aria-pressed')).toBe('true');
+  const shortcut = (node: Element, key: string, mods: KeyboardEventInit) =>
+    act(() => {
+      node.dispatchEvent(new KeyboardEvent('keydown', { key, ...mods, bubbles: true }));
+    });
+  marker.focus();
+  shortcut(marker, 'ArrowLeft', { shiftKey: true });
+  shortcut(marker, 'ArrowRight', { ctrlKey: true });
+  expect(begin).not.toHaveBeenCalled();
+  expect(commit).not.toHaveBeenCalled();
+  shortcut(marker.closest('[data-annotation-effect-id]')!, 'ArrowLeft', { shiftKey: true });
+  expect(begin).toHaveBeenCalledWith('first');
+  expect(commit).toHaveBeenCalledOnce();
   expect(marker.getAttribute('data-local-space-activation')).toBe('true');
   const later = host.querySelector<HTMLButtonElement>('[data-property-key="later"]')!;
   expect(later.getAttribute('aria-pressed')).toBe('false');
@@ -912,7 +929,7 @@ it('moves one property key on release and discards cancelled or superseded gestu
   render(props);
   const marker = host.querySelector<HTMLButtonElement>('[data-property-key]')!;
   const row = marker.closest<HTMLElement>('[data-shape-key-row]')!;
-  vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 20));
+  vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(200, 0, 300, 20));
   Object.assign(marker, {
     setPointerCapture: vi.fn(),
     hasPointerCapture: () => true,

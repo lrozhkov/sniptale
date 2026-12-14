@@ -21,7 +21,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Eye, EyeOff, Sticker } from 'lucide-react';
+import { Eye, EyeOff, Sticker, Scan } from 'lucide-react';
 import { translate, useAppLocale } from '../../platform/i18n';
 import type {
   ReviewAnnotationEffect,
@@ -71,6 +71,7 @@ type CurveStore = ReturnType<typeof useReviewAnnotationEffects>['curveSelection'
 const emptyCurve = () => null;
 const idleSubscribe = () => () => {};
 type TrackProps = {
+  liveOnly?: boolean;
   curveSelection?: CurveStore;
   instances: readonly ReviewAnnotationEffect[];
   shapeClips?: readonly ReviewShapeClip[] | undefined;
@@ -324,6 +325,7 @@ export function ReviewAnnotationEffectsTrack(incoming: TrackProps) {
   );
   return (
     <AnnotationTrackPresentation
+      liveOnly={!!incoming.liveOnly}
       instances={instances}
       snapshots={incoming.snapshots}
       duration={display?.duration ?? incoming.duration}
@@ -351,6 +353,7 @@ type AnnotationTrackCommands = Pick<
 };
 
 type AnnotationTrackVisual = {
+  liveOnly: boolean;
   instances: readonly TimelineClip[];
   snapshots: TrackProps['snapshots'];
   duration: number;
@@ -447,7 +450,7 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
     [props.snapshots, neededSnapshots, locale]
   );
   const curve = props.curve;
-  const curveRow = curve ? rows.get(curve.id) : undefined;
+
   const metrics = reviewTrackMetrics(props.compact);
   const height = metrics.step;
   const finish = (cancel: boolean) => {
@@ -490,25 +493,18 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
     if (!props.drawing && drag.current?.edge === 'draw') latestFinish.current(true);
   }, [props.drawing]);
   return (
-    <ReviewTrackRow
-      track="annotationEffects"
-      muted={!props.enabled}
-      label={translate('gallery.videoReview.annotationEffects')}
-      icon={Sticker}
-      controls={
-        <ReviewTrackVisibilityButton
-          track={'annotationEffects'}
-          label={translate('gallery.videoReview.annotationEffectsEnabled')}
-          enabled={props.enabled}
-          disabled={props.busy}
-          className={`${reviewTrackStatusButtonClassName} !h-7 !min-h-7 !w-7 !px-1`}
-          onToggle={() => props.onEnabled(!props.enabled)}
-          icon={props.enabled ? Eye : EyeOff}
-        />
-      }
+    <AnnotationTrackFrame
+      liveOnly={props.liveOnly}
+      busy={props.busy}
+      enabled={props.enabled}
+      onEnabled={props.onEnabled}
     >
       <div
-        data-ui="gallery.videoReview.annotationEffectsLane"
+        data-ui={
+          props.liveOnly
+            ? 'gallery.videoReview.liveRegions'
+            : 'gallery.videoReview.annotationEffectsLane'
+        }
         data-review-snap-domain="display"
         tabIndex={props.drawing && !props.busy ? 0 : undefined}
         aria-label={
@@ -524,10 +520,7 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
             : '',
         ].join(' ')}
         style={{
-          height:
-            (Math.max(1, ...Array.from(rows.values(), (row) => row + 1)) +
-              (curveRow === undefined ? 0 : 1)) *
-            height,
+          height: Math.max(1, ...Array.from(rows.values(), (row) => row + 1)) * height,
         }}
         onKeyDown={(event) => {
           if (
@@ -690,24 +683,23 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
                 instance.enabled ? undefined : translate('gallery.videoReview.itemDisabled')
               )}
               className={[
-                'absolute touch-none cursor-grab overflow-hidden rounded border px-3 text-[11px]',
+                'group/pill absolute touch-none cursor-grab rounded border px-3 text-[11px]',
                 'focus-visible:outline focus-visible:outline-2',
                 'focus-visible:outline-[var(--sniptale-color-accent)]',
-                reviewTimelineItemTone(props.selectedId === instance.id),
+                reviewTimelineItemTone(
+                  props.selectedId === instance.id,
+                  props.liveOnly ? 'focus' : 'neutral'
+                ),
                 instance.enabled ? '' : 'opacity-60',
               ].join(' ')}
               style={{
                 left: `${(range.start / props.duration) * 100}%`,
                 width: `${((range.end - range.start) / props.duration) * 100}%`,
-                top:
-                  ((rows.get(instance.id) ?? 0) +
-                    (curveRow !== undefined && rows.get(instance.id)! > curveRow ? 1 : 0)) *
-                    height +
-                  metrics.inset,
+                top: (rows.get(instance.id) ?? 0) * height + metrics.inset,
                 height: metrics.body,
               }}
               onKeyDown={(event) => {
-                if (props.busy) return;
+                if (props.busy || event.target !== event.currentTarget) return;
                 if (event.key === 'Enter' || event.key === ' ') {
                   event.preventDefault();
                   event.stopPropagation();
@@ -891,10 +883,26 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
               }}
             >
               <ReviewTimelineLabel
-                icon={<Sticker size={12} aria-hidden />}
+                icon={
+                  props.liveOnly ? (
+                    <Scan size={13} aria-hidden />
+                  ) : (
+                    <Sticker size={12} aria-hidden />
+                  )
+                }
                 name={name}
                 value={value}
               />
+              {curve?.id === instance.id && !preview && range.end > range.start && (
+                <PropertyKeyRow
+                  curve={curve}
+                  start={range.start}
+                  duration={range.end - range.start}
+                  busy={props.busy || !!props.drawing}
+                  projection={props.projection}
+                  beforeAction={props.beforeAction}
+                />
+              )}
               <div
                 data-annotation-effect-edge="start"
                 aria-hidden
@@ -908,17 +916,6 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
             </div>
           );
         })}
-        {curve && curveRow !== undefined && !preview && (
-          <PropertyKeyRow
-            curve={curve}
-            top={(curveRow + 1) * height}
-            height={height}
-            busy={props.busy || !!props.drawing}
-            duration={props.duration}
-            projection={props.projection}
-            beforeAction={props.beforeAction}
-          />
-        )}
         <ReviewTrackCuts projection={props.projection} />
         {guide !== null ? (
           <div
@@ -929,9 +926,38 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
           />
         ) : null}
       </div>
-    </ReviewTrackRow>
+    </AnnotationTrackFrame>
   );
 });
+function AnnotationTrackFrame(
+  props: Pick<AnnotationTrackVisual, 'liveOnly' | 'busy' | 'enabled'> & {
+    children: React.ReactNode;
+    onEnabled: TrackProps['onEnabled'];
+  }
+) {
+  if (props.liveOnly) return props.children;
+  return (
+    <ReviewTrackRow
+      track="annotationEffects"
+      muted={!props.enabled}
+      label={translate('gallery.videoReview.annotationEffects')}
+      icon={Sticker}
+      controls={
+        <ReviewTrackVisibilityButton
+          track={'annotationEffects'}
+          label={translate('gallery.videoReview.annotationEffectsEnabled')}
+          enabled={props.enabled}
+          disabled={props.busy}
+          className={`${reviewTrackStatusButtonClassName} !h-7 !min-h-7 !w-7 !px-1`}
+          onToggle={() => props.onEnabled(!props.enabled)}
+          icon={props.enabled ? Eye : EyeOff}
+        />
+      }
+    >
+      {props.children}
+    </ReviewTrackRow>
+  );
+}
 
 type PropertyCurve = NonNullable<AnnotationTrackVisual['curve']>;
 type KeyDrag = {
@@ -947,8 +973,7 @@ type KeyDrag = {
 function PropertyKeyRow(
   props: Pick<AnnotationTrackVisual, 'busy' | 'duration' | 'projection'> & {
     curve: PropertyCurve;
-    top: number;
-    height: number;
+    start: number;
     beforeAction: AnnotationTrackCommands['beforeAction'];
   }
 ) {
@@ -971,7 +996,7 @@ function PropertyKeyRow(
       window.removeEventListener('blur', cancel);
       cancel();
     };
-  }, [curve.points, display, props.duration, props.busy]);
+  }, [curve.points, display, props.start, props.duration, props.busy]);
   function lost(event: React.PointerEvent) {
     const d = drag.current;
     if (d && !d.ended && event.pointerId === d.pointerId) cancel();
@@ -979,7 +1004,7 @@ function PropertyKeyRow(
   function project(d: KeyDrag, x: number) {
     const start = display?.resultToDisplay(d.point.target) ?? d.point.target;
     const pos = start + ((x - d.x) / d.width) * props.duration;
-    if (pos < 0 || pos > props.duration) return null;
+    if (pos < props.start || pos > props.start + props.duration) return null;
     const target = display?.displayToResult(pos) ?? pos;
     const update = d.point.project?.(target);
     return update ? { ...update, target } : null;
@@ -989,8 +1014,7 @@ function PropertyKeyRow(
       role="group"
       aria-label={curve.name}
       data-shape-key-row=""
-      className="absolute inset-x-0 overflow-hidden"
-      style={{ top: props.top, height: props.height }}
+      className="pointer-events-none absolute inset-0"
       onPointerDown={(event) => {
         event.stopPropagation();
         if (drag.current?.ended) cancel();
@@ -1043,6 +1067,7 @@ function PropertyKeyRow(
       <ReviewKeyframeMarkers
         pillSelected
         dataAttr="property-key"
+        verticalBand="top"
         disabled={props.busy}
         suppressClickIdRef={suppress}
         markers={curve.points.map((item) => {
@@ -1053,9 +1078,10 @@ function PropertyKeyRow(
             id: point.id,
             label,
             title: label,
-            positionPercent: (target / props.duration) * 100,
+            positionPercent: ((target - props.start) / props.duration) * 100,
             selected: curve.selectedId === point.id,
             draggable: !!item.project,
+            boundary: !item.project ? (item.at === 0 ? 'start' : 'end') : undefined,
           };
         })}
         onSelect={(id) => {

@@ -65,6 +65,7 @@ function focusSourceSpan(
 }
 
 type ZoomTrackProps = {
+  liveRegions?: React.ReactNode;
   compact?: boolean | undefined;
   beforeAction?: ReviewBeforeAction | undefined;
   sourceSelection?: ReviewAnchor | undefined;
@@ -505,7 +506,12 @@ const ReviewZoomTrackPresentation = memo(function ReviewZoomTrackPresentation({
       <div
         data-ui="gallery.videoReview.zoomLane"
         className="relative rounded bg-[var(--sniptale-color-surface-hover)]"
-        style={{ height: rowCount * reviewTrackMetrics(props.compact).step }}
+        style={{
+          height:
+            props.liveRegions && !props.regions.length
+              ? 0
+              : rowCount * reviewTrackMetrics(props.compact).step,
+        }}
       >
         {shownRegions
           .filter((region) => activeIds.has(region.id))
@@ -572,6 +578,7 @@ const ReviewZoomTrackPresentation = memo(function ReviewZoomTrackPresentation({
           />
         ) : null}
       </div>
+      {props.liveRegions}
     </ReviewTrackRow>
   );
 });

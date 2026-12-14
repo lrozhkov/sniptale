@@ -449,6 +449,29 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
     onChange: props.onTrackChange,
     activate: trackCommands.activate,
   });
+  const graphics = (liveOnly: boolean) =>
+    features.mode === 'advanced' &&
+    props.annotationEffects &&
+    (!liveOnly ||
+      props.advanced.annotationEffects?.shapeClips?.some((c) => c.sourceX !== undefined)) ? (
+      <ReviewAnnotationLane
+        liveOnly={liveOnly}
+        sourceId={props.annotationSourceId}
+        tool={annotation.tool.value}
+        editor={props.annotationEffects}
+        advanced={props.advanced}
+        snapshots={props.effectSnapshots ?? []}
+        duration={props.source.duration}
+        time={props.time}
+        busy={blocked}
+        compact={compact}
+        projection={projection}
+        selectedId={props.selectedAnnotationEffectId ?? null}
+        snapTimes={annotationSnapTimes}
+        beforeAction={props.beforeAction}
+        onSelect={props.onSelectAnnotationEffect}
+      />
+    ) : null;
   const creationContext = reviewResultInsertionContext({
     time: props.time,
     resultTime: props.outputTime,
@@ -515,26 +538,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
           sourceId={props.annotationSourceId}
           snapTimes={loopSnapTimes}
           annotationTool={annotation.tool.active}
-          annotationEffectsTrack={
-            features.mode === 'advanced' && props.annotationEffects ? (
-              <ReviewAnnotationLane
-                sourceId={props.annotationSourceId}
-                tool={annotation.tool.value}
-                editor={props.annotationEffects}
-                advanced={props.advanced}
-                snapshots={props.effectSnapshots ?? []}
-                duration={props.source.duration}
-                time={props.time}
-                busy={blocked}
-                compact={compact}
-                projection={projection}
-                selectedId={props.selectedAnnotationEffectId ?? null}
-                snapTimes={annotationSnapTimes}
-                beforeAction={props.beforeAction}
-                onSelect={props.onSelectAnnotationEffect}
-              />
-            ) : null
-          }
+          annotationEffectsTrack={graphics(false)}
           textTrack={
             <ReviewTextLane
               compact={compact}
@@ -720,6 +724,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
           zoomTrack={
             features.mode === 'advanced' ? (
               <ReviewZoomLane
+                liveRegions={graphics(true)}
                 compact={compact}
                 beforeAction={props.beforeAction}
                 projection={projection}
