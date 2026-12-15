@@ -262,6 +262,7 @@ export function constraints(path: string[], key: string, value: unknown) {
     if (['volume', 'original.volume', 'musicVolume', 'voiceoverVolume'].includes(key))
       return audioClipFields.volume;
     if (path[1] === 'music' || path[1] === 'voiceover') {
+      if (key === 'binding') return { values: ['timeline', 'recording'], initial: 'recording' };
       if (key === 'fadeIn' || key === 'fadeOut') return audioFadeField;
       if (
         key === 'duration' ||
@@ -893,6 +894,7 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
       });
     }
   }
+  if (externalAudio && value['binding'] === undefined) walk({ binding: 'recording' }, []);
   if (externalAudio && path[1] === 'voiceover' && value['tempo'] === undefined)
     walk({ tempo: audioClipFields.tempo.initial }, []);
   if (path[0] === 'audio' && path[1] === 'music' && path.length === 3 && !value['role'])
@@ -1434,7 +1436,12 @@ export function planObjectEdit(
     const audio = content.audio;
     const source = audio.voiceover.find((clip) => clip.id === value['id']);
     const start = next['timelineStart'];
-    if (source?.sourceAnchor && typeof start === 'number' && start !== source.timelineStart) {
+    if (
+      source?.sourceAnchor &&
+      next['binding'] !== 'timeline' &&
+      typeof start === 'number' &&
+      start !== source.timelineStart
+    ) {
       if (start < 0 || start > duration) throw new Error('invalid-range');
       const moved = moveQuickEditAudioClip(source, start, duration, audio.voiceoverSegments);
       next['sourceAnchor'] = moved.sourceAnchor;
@@ -1467,7 +1474,15 @@ export function planObjectEdit(
     duplicate && (camera || root === 'text' || isExternalAudio(path))
       ? new Map([[copyId, String(value['id'])]])
       : undefined,
-    root === 'audio' ? { duration, edits: document.edits } : undefined
+    root === 'audio'
+      ? {
+          duration,
+          edits: document.edits,
+          ...(isExternalAudio(path)
+            ? { audioStartExplicit: changes.some((c) => c.path[0] === 'timelineStart') }
+            : {}),
+        }
+      : undefined
   );
   if (targetOrder !== undefined) {
     if (!after.annotationEffects || typeof next['id'] !== 'string') throw Error('missing-item');

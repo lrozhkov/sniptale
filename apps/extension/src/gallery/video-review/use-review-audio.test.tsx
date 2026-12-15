@@ -748,3 +748,47 @@ it('preserves lazy result-clock music imports while flagging cut-suppressed anch
     vi.unstubAllGlobals();
   }
 });
+
+it('retains the cut phase when the user selects the current recording binding', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  let audio: QuickEditAudioState = {
+    original: { muted: false, volume: 1 },
+    music: [],
+    voiceoverSegments: buildReviewTimeMap(12, [
+      { id: 'cut', kind: 'cut', start: 2, end: 5, requestedStart: 2, requestedEnd: 5 },
+    ]),
+    voiceover: [
+      {
+        ...createQuickEditAudioClip({
+          id: 'take',
+          assetId: 'asset',
+          timelineStart: 1,
+          duration: 6,
+          endMax: 12,
+        }),
+        sourceAnchor: [{ start: 1, end: 7, offset: 0, duration: 6 }],
+      },
+    ],
+  };
+  const initial = audio;
+  const root = createRoot(document.createElement('div'));
+  let hook!: ReturnType<typeof useReviewAudio>;
+  function Harness() {
+    hook = useReviewAudio({
+      audio,
+      timelineDuration: 9,
+      setAudio: (update) => {
+        audio = update(audio);
+      },
+    });
+    return null;
+  }
+  try {
+    act(() => root.render(<Harness />));
+    act(() => hook.patchClip('voiceover', 'take', { binding: 'recording' }));
+    expect(audio).toBe(initial);
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

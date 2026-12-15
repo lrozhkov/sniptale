@@ -1265,3 +1265,26 @@ it('keeps file markers through trimmed music conversion and validates Native adm
     parseHydratableVideoProject({ ...project, clips: [{ ...clip, beatMarkers: [2, 1] }] })
   ).toBeNull();
 });
+
+it('keeps a timeline take editable in Native across a video cut', () => {
+  const input = fixture();
+  const segments = buildReviewTimeMap(20, [
+    { id: 'cut', kind: 'cut', start: 2, end: 6.85, requestedStart: 2, requestedEnd: 6.85 },
+  ]);
+  input.audio.voiceoverSegments = segments;
+  input.audio.voiceover = [
+    { ...input.audio.voiceover[0]!, timeDomain: 'result', binding: 'timeline', tempo: 1.25 },
+  ];
+  const result = planReviewProjectAudio({ ...input, mainDuration: 15.15 });
+  if (result.status !== 'prepared') throw Error(JSON.stringify(result.issues));
+  expect(result.clips).toMatchObject([
+    {
+      type: 'AUDIO',
+      linkMode: 'DETACHED',
+      startTime: 1,
+      sourceStart: 2,
+      duration: 3.2,
+      playbackRate: 1.25,
+    },
+  ]);
+});

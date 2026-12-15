@@ -763,7 +763,9 @@ function reviewAudioClipGesture(
       const original = retimeReviewVoiceover(stored, props.voiceoverSegments);
       const audioTimeline = props.sourceProjection?.audioTimeline;
       const independent =
-        audioTimeline && reviewAudioClipResultRange(original, audioTimeline, props.lane);
+        original.binding !== 'timeline' &&
+        audioTimeline &&
+        reviewAudioClipResultRange(original, audioTimeline, props.lane);
       if (display && (original.freezePlacement || independent)) {
         const range = independent
           ? {
@@ -914,7 +916,8 @@ function reviewAudioClipGesture(
         return;
       }
       const reference =
-        current.original.timelineStart + (current.edge === 'end' ? current.original.duration : 0);
+        current.original.timelineStart +
+        (current.edge === 'end' ? current.original.duration / (current.original.tempo ?? 1) : 0);
       const delta =
         current.original.timeDomain === 'result' && display
           ? display.displayToResult(
@@ -977,12 +980,16 @@ function reviewAudioClipGesture(
           : undefined;
       const playbackDuration = original.sourceAnchor
         ? reviewVoiceoverPlaybackDuration(original, props.voiceoverSegments, holdPolicy)
-        : original.duration;
+        : original.duration / (original.tempo ?? 1);
+      const resultDuration =
+        original.binding === 'timeline'
+          ? (props.sourceProjection?.resultDuration ?? props.duration)
+          : props.duration;
+      const span = base.duration / (base.tempo ?? 1);
       const movedEnd = mapped
         ? mapped.source(mapped.output(base.timelineStart + delta) + playbackDuration, 'end')
-        : base.timelineStart + base.duration + delta;
-      const requestedEnd =
-        current.edge === 'move' ? movedEnd : base.timelineStart + base.duration + delta;
+        : base.timelineStart + span + delta;
+      const requestedEnd = current.edge === 'move' ? movedEnd : base.timelineStart + span + delta;
       const end = snapTimelineTime(requestedEnd, candidates, threshold);
       const useEnd =
         current.edge === 'end' ||
@@ -997,7 +1004,7 @@ function reviewAudioClipGesture(
               base,
               'start',
               start.time,
-              props.duration,
+              resultDuration,
               assetDuration,
               props.voiceoverSegments
             )
@@ -1006,7 +1013,7 @@ function reviewAudioClipGesture(
                 base,
                 'end',
                 end.time,
-                props.duration,
+                resultDuration,
                 assetDuration,
                 props.voiceoverSegments
               )
@@ -1015,9 +1022,9 @@ function reviewAudioClipGesture(
                 useEnd
                   ? mapped
                     ? mapped.source(mapped.output(end.time) - playbackDuration)
-                    : end.time - base.duration
+                    : end.time - span
                   : start.time,
-                props.duration,
+                resultDuration,
                 props.voiceoverSegments
               );
       const guide =

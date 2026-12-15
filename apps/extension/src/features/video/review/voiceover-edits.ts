@@ -7,7 +7,11 @@ import {
   reviewVoiceoverSampleDelta,
   reviewVoiceoverSourceAtOffset,
 } from './voiceover-timing';
-import { MAX_AUDIO_ANCHOR_SPANS_PER_CLIP } from './voiceover-validation';
+import {
+  MAX_AUDIO_ANCHOR_SPANS_PER_CLIP,
+  MAX_AUDIO_ANCHOR_CONVERSION_STEPS,
+  MAX_TOTAL_AUDIO_ANCHOR_SPANS,
+} from './voiceover-validation';
 import {
   anchorReviewVisualBounded,
   MAX_REVIEW_VISUAL_ANCHOR_SPANS,
@@ -197,7 +201,8 @@ export function anchorReviewAudioClipBounded(
   budget: AudioAnchorConversionBudget,
   preserveHeldPlacement = false
 ): QuickEditAudioClip | null {
-  if (clip.sourceAnchor || clip.freezePlacement || clip.dormant) return clip;
+  if (clip.binding === 'timeline' || clip.sourceAnchor || clip.freezePlacement || clip.dormant)
+    return clip;
   if (clip.timeDomain !== 'result') return anchorReviewVoiceoverBounded(clip, map, budget);
   const tempo = clip.tempo ?? 1;
   const clipStart = clip.timelineStart;
@@ -536,6 +541,22 @@ export function projectReviewVoiceover(
   });
 }
 
+export function timelineAudioFits(
+  audio: { music: readonly QuickEditAudioClip[]; voiceover: readonly QuickEditAudioClip[] },
+  duration: number | (() => number)
+) {
+  let end = typeof duration === 'number' ? duration : undefined;
+  for (const lane of [audio.music, audio.voiceover]) {
+    for (const clip of lane) {
+      if (clip.binding !== 'timeline') continue;
+      end ??= typeof duration === 'number' ? duration : duration();
+      // Absorb accumulated float error well below one sample at 192 kHz.
+      if (clip.timelineStart + clip.duration / (clip.tempo ?? 1) > end + 1e-7) return false;
+    }
+  }
+  return true;
+}
+
 /** Bounds of the visible waveform including any gap between surviving slices. */
 export function reviewAudioClipResultRange(
   clip: QuickEditAudioClip,
@@ -549,6 +570,38 @@ export function reviewAudioClipResultRange(
   return first && last
     ? { start: first.timelineStart, end: last.timelineStart + last.duration }
     : undefined;
+}
+
+export function audioBindingBudget(): AudioAnchorConversionBudget {
+  return {
+    remainingSpans: MAX_TOTAL_AUDIO_ANCHOR_SPANS,
+    remainingSteps: MAX_AUDIO_ANCHOR_CONVERSION_STEPS,
+  };
+}
+
+/**
+ * Switch clocks at the first audible frame. Keep the whole take, including samples
+ * that previously fell inside a cut. A hidden take retains its last placement.
+ */
+export function bindReviewAudioClip(
+  clip: QuickEditAudioClip,
+  binding: NonNullable<QuickEditAudioClip['binding']>,
+  map: readonly ReviewTimeSegment[],
+  lane: 'music' | 'voiceover',
+  start?: number,
+  budget = audioBindingBudget()
+): QuickEditAudioClip {
+  const timelineStart =
+    start ?? reviewAudioClipResultRange(clip, map, lane)?.start ?? clip.timelineStart;
+  const { sourceAnchor: _source, freezePlacement: _held, dormant: _hidden, ...rest } = clip;
+  const result = { ...rest, binding, timeDomain: 'result' as const, timelineStart };
+  if (binding === 'timeline') return result;
+  if (timelineStart + clip.duration / (clip.tempo ?? 1) > (map.at(-1)?.resultEnd ?? 0) + 1e-7)
+    throw Error('audio-outside-timeline');
+  const anchored = anchorReviewAudioClipBounded(result, map, budget, true);
+  if (!anchored || (!anchored.sourceAnchor && !anchored.freezePlacement))
+    throw Error('invalid-track');
+  return anchored;
 }
 
 /** Projects surviving source and Freeze spans without moving the retained asset phase. */

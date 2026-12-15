@@ -42,12 +42,21 @@ import type { ReviewAnnotationEffectSnapshot } from '../../features/video/review
 import { createHistoryRetentionWorkspace } from '../../composition/persistence/review-workspaces/history-retention.test-support';
 import { EDITOR_HISTORY_LIMITS } from '../../features/editor-history/policy';
 
+const fullAdmission = vi.hoisted(() => vi.fn());
+
 vi.mock('../../composition/persistence/review-workspaces/parser', async (original) => {
   const actual =
     await original<typeof import('../../composition/persistence/review-workspaces/parser')>();
   return {
     ...actual,
-    parseVideoWorkspace: vi.fn(actual.parseVideoWorkspace),
+    parseVideoWorkspace(value: unknown) {
+      fullAdmission();
+      return actual.parseVideoWorkspace(value);
+    },
+    inspectVideoWorkspace(...args: Parameters<typeof actual.inspectVideoWorkspace>) {
+      fullAdmission();
+      return actual.inspectVideoWorkspace(...args);
+    },
   };
 });
 
@@ -1137,14 +1146,14 @@ it('avoids reparsing and replaying long history on an ordinary advancedContent f
     after: withFrameRadius(beforeDoc.advancedContent, frameSnapshot.id, nextRadius),
   };
 
-  vi.mocked(parseVideoWorkspace).mockClear();
+  fullAdmission.mockClear();
   vi.mocked(parseReviewOperation).mockClear();
   vi.mocked(applyReviewOperation).mockClear();
   vi.mocked(replayReviewHistory).mockClear();
 
   const updated = commit(opened, radiusOp);
 
-  expect(parseVideoWorkspace).not.toHaveBeenCalled();
+  expect(fullAdmission).not.toHaveBeenCalled();
   expect(vi.mocked(parseReviewOperation).mock.calls.length).toBeLessThanOrEqual(2);
   expect(vi.mocked(applyReviewOperation).mock.calls.length).toBeLessThanOrEqual(2);
   expect(replayReviewHistory).not.toHaveBeenCalled();
@@ -1311,7 +1320,7 @@ it('keeps consecutive ordinary frame-radius local appends on the fast path while
   const afterContent1 = withFrameRadius(beforeDoc.advancedContent, frameSnapshot.id, radius1);
   const afterContent2 = withFrameRadius(afterContent1, frameSnapshot.id, radius2);
 
-  vi.mocked(parseVideoWorkspace).mockClear();
+  fullAdmission.mockClear();
   vi.mocked(parseReviewOperation).mockClear();
   vi.mocked(applyReviewOperation).mockClear();
   vi.mocked(replayReviewHistory).mockClear();
@@ -1331,7 +1340,7 @@ it('keeps consecutive ordinary frame-radius local appends on the fast path while
     after: afterContent2,
   });
 
-  expect(parseVideoWorkspace).not.toHaveBeenCalled();
+  expect(fullAdmission).not.toHaveBeenCalled();
   expect(replayReviewHistory).not.toHaveBeenCalled();
   expect(vi.mocked(parseReviewOperation).mock.calls.length).toBeLessThanOrEqual(4);
   expect(vi.mocked(applyReviewOperation).mock.calls.length).toBeLessThanOrEqual(4);
@@ -1368,9 +1377,9 @@ it('falls back to full workspace parsing for untrusted, mutated, resource-adding
 
   // Untrusted (plain cloned) workspace must fall back to full parse.
   const untrusted = structuredClone(opened);
-  vi.mocked(parseVideoWorkspace).mockClear();
+  fullAdmission.mockClear();
   const untrustedUpdated = commit(untrusted, radiusOp);
-  expect(parseVideoWorkspace).toHaveBeenCalledTimes(1);
+  expect(fullAdmission).toHaveBeenCalledTimes(1);
   expect(parseVideoWorkspace(JSON.parse(JSON.stringify(untrustedUpdated.workspace)))).toEqual(
     untrustedUpdated.workspace
   );
@@ -1378,9 +1387,9 @@ it('falls back to full workspace parsing for untrusted, mutated, resource-adding
   // In-place mutated admitted workspace must fall back to full parse.
   const { opened: mutated } = buildAdmittedLongFrameRadiusSnapshot(10);
   mutated.workspace.updatedAt += 1;
-  vi.mocked(parseVideoWorkspace).mockClear();
+  fullAdmission.mockClear();
   commit(mutated, radiusOp);
-  expect(parseVideoWorkspace).toHaveBeenCalledTimes(1);
+  expect(fullAdmission).toHaveBeenCalledTimes(1);
 
   // Adding a project-asset resource binding must fall back to full parse.
   const { opened: resourceBase } = buildAdmittedLongFrameRadiusSnapshot(10);
@@ -1410,9 +1419,9 @@ it('falls back to full workspace parsing for untrusted, mutated, resource-adding
       },
     },
   };
-  vi.mocked(parseVideoWorkspace).mockClear();
+  fullAdmission.mockClear();
   const resourceUpdated = commit(resourceBase, resourceOp);
-  expect(parseVideoWorkspace).toHaveBeenCalledTimes(1);
+  expect(fullAdmission).toHaveBeenCalledTimes(1);
   expect(document(resourceUpdated).advancedContent.audio.voiceover).toHaveLength(1);
 
   // Admitted workspace with an unreferenced effectSnapshot must fall back so pruning still runs.
@@ -1424,7 +1433,7 @@ it('falls back to full workspace parsing for untrusted, mutated, resource-adding
   expect(unprunedAdmitted).not.toBeNull();
   const unprunedSnapshot: VideoWorkspaceSnapshot = { workspace: unprunedAdmitted!, draft: null };
   const unprunedBefore = document(unprunedSnapshot).advancedContent;
-  vi.mocked(parseVideoWorkspace).mockClear();
+  fullAdmission.mockClear();
   const prunedResult = commit(unprunedSnapshot, {
     id: 'prune-unused-snapshot-op',
     at: 10_003,
@@ -1435,7 +1444,7 @@ it('falls back to full workspace parsing for untrusted, mutated, resource-adding
       zoom: { ...unprunedBefore.zoom, enabled: true },
     },
   });
-  expect(parseVideoWorkspace).toHaveBeenCalledTimes(1);
+  expect(fullAdmission).toHaveBeenCalledTimes(1);
   expect(prunedResult.workspace.effectSnapshots).toEqual([]);
 
   // Fast path strictly rejects no-op and missing effectSnapshot references.
@@ -1563,14 +1572,14 @@ it('keeps Format 6 cold-inspected 520-op workspace on the local fast path for or
     after: withFrameRadius(beforeDoc.advancedContent, frameSnapshot.id, nextRadius),
   };
 
-  vi.mocked(parseVideoWorkspace).mockClear();
+  fullAdmission.mockClear();
   vi.mocked(parseReviewOperation).mockClear();
   vi.mocked(applyReviewOperation).mockClear();
   vi.mocked(replayReviewHistory).mockClear();
 
   const updated = commit(opened, radiusOp);
 
-  expect(parseVideoWorkspace).not.toHaveBeenCalled();
+  expect(fullAdmission).not.toHaveBeenCalled();
   expect(replayReviewHistory).not.toHaveBeenCalled();
   expect(vi.mocked(parseReviewOperation).mock.calls.length).toBeLessThanOrEqual(2);
   expect(vi.mocked(applyReviewOperation).mock.calls.length).toBeLessThanOrEqual(2);
@@ -1630,7 +1639,7 @@ it('re-establishes fast-path provenance after undo-branch, typing, and compactio
   expect(branched.workspace.history).toHaveLength(519);
   const branchedDoc = document(branched);
 
-  vi.mocked(parseVideoWorkspace).mockClear();
+  fullAdmission.mockClear();
   vi.mocked(parseReviewOperation).mockClear();
   vi.mocked(applyReviewOperation).mockClear();
   vi.mocked(replayReviewHistory).mockClear();
@@ -1642,7 +1651,7 @@ it('re-establishes fast-path provenance after undo-branch, typing, and compactio
     before: branchedDoc.advancedContent,
     after: withFrameRadius(branchedDoc.advancedContent, frameSnapshot.id, 34),
   });
-  expect(parseVideoWorkspace).not.toHaveBeenCalled();
+  expect(fullAdmission).not.toHaveBeenCalled();
   expect(replayReviewHistory).not.toHaveBeenCalled();
   expect(vi.mocked(parseReviewOperation).mock.calls.length).toBeLessThanOrEqual(2);
   expect(vi.mocked(applyReviewOperation).mock.calls.length).toBeLessThanOrEqual(2);
@@ -1686,7 +1695,7 @@ it('re-establishes fast-path provenance after undo-branch, typing, and compactio
   });
   const afterTypingClearDoc = document(afterTypingClear);
 
-  vi.mocked(parseVideoWorkspace).mockClear();
+  fullAdmission.mockClear();
   vi.mocked(parseReviewOperation).mockClear();
   vi.mocked(applyReviewOperation).mockClear();
   vi.mocked(replayReviewHistory).mockClear();
@@ -1698,7 +1707,7 @@ it('re-establishes fast-path provenance after undo-branch, typing, and compactio
     before: afterTypingClearDoc.advancedContent,
     after: withFrameRadius(afterTypingClearDoc.advancedContent, frameSnapshot.id, 42),
   });
-  expect(parseVideoWorkspace).not.toHaveBeenCalled();
+  expect(fullAdmission).not.toHaveBeenCalled();
   expect(replayReviewHistory).not.toHaveBeenCalled();
   expect(vi.mocked(parseReviewOperation).mock.calls.length).toBeLessThanOrEqual(2);
   expect(vi.mocked(applyReviewOperation).mock.calls.length).toBeLessThanOrEqual(2);
@@ -1793,7 +1802,7 @@ it('re-establishes fast-path provenance after undo-branch, typing, and compactio
   expect(compactedBranched.workspace.history).toHaveLength(max - 1);
   const compactedBranchedDoc = document(compactedBranched);
 
-  vi.mocked(parseVideoWorkspace).mockClear();
+  fullAdmission.mockClear();
   vi.mocked(parseReviewOperation).mockClear();
   vi.mocked(applyReviewOperation).mockClear();
   vi.mocked(replayReviewHistory).mockClear();
@@ -1805,7 +1814,7 @@ it('re-establishes fast-path provenance after undo-branch, typing, and compactio
     before: compactedBranchedDoc.advancedContent,
     after: withFrameRadius(compactedBranchedDoc.advancedContent, frameSnapshot.id, 36),
   });
-  expect(parseVideoWorkspace).not.toHaveBeenCalled();
+  expect(fullAdmission).not.toHaveBeenCalled();
   expect(replayReviewHistory).not.toHaveBeenCalled();
   expect(vi.mocked(parseReviewOperation).mock.calls.length).toBeLessThanOrEqual(2);
   expect(vi.mocked(applyReviewOperation).mock.calls.length).toBeLessThanOrEqual(2);
@@ -1831,7 +1840,7 @@ it('retains immutable admitted metadata across Format 6 local appends with untru
   const afterContent1 = withFrameRadius(beforeDoc.advancedContent, frameSnapshot.id, radius1);
   const afterContent2 = withFrameRadius(afterContent1, frameSnapshot.id, radius2);
 
-  vi.mocked(parseVideoWorkspace).mockClear();
+  fullAdmission.mockClear();
   vi.mocked(replayReviewHistory).mockClear();
 
   const after1 = commit(opened, {
@@ -1849,7 +1858,7 @@ it('retains immutable admitted metadata across Format 6 local appends with untru
     after: afterContent2,
   });
 
-  expect(parseVideoWorkspace).not.toHaveBeenCalled();
+  expect(fullAdmission).not.toHaveBeenCalled();
   expect(replayReviewHistory).not.toHaveBeenCalled();
 
   // Stable immutable metadata references across consecutive local appends (no repeated structuredClone).
@@ -1912,7 +1921,7 @@ it('retains immutable admitted metadata across Format 6 local appends with untru
   const untrusted = structuredClone(cleanOpened);
   const untrustedBefore = document(untrusted).advancedContent;
   const untrustedNextRadius = untrustedRadius === 24 ? 25 : 24;
-  vi.mocked(parseVideoWorkspace).mockClear();
+  fullAdmission.mockClear();
   const untrustedAfter = commit(untrusted, {
     id: 'cold-f6-untrusted-isolation',
     at: 10_002,
@@ -1920,7 +1929,7 @@ it('retains immutable admitted metadata across Format 6 local appends with untru
     before: untrustedBefore,
     after: withFrameRadius(untrustedBefore, frameSnapshot.id, untrustedNextRadius),
   });
-  expect(parseVideoWorkspace).toHaveBeenCalledTimes(1);
+  expect(fullAdmission).toHaveBeenCalledTimes(1);
   untrusted.workspace.project!.name = 'Tampered untrusted';
   untrusted.workspace.effectSnapshots![0]!.source = 'tampered-untrusted-source';
   untrusted.workspace.baseline!.edits.push({
@@ -2017,12 +2026,12 @@ it('compacts cold Format 6 workspace incrementally at maxActions cap with retain
     cursor: atLimit.workspace.cursor + 1,
   }).workspace;
 
-  vi.mocked(parseVideoWorkspace).mockClear();
+  fullAdmission.mockClear();
   vi.mocked(replayReviewHistory).mockClear();
 
   const compactedMax = commit(atLimit, overflowOp);
 
-  expect(parseVideoWorkspace).not.toHaveBeenCalled();
+  expect(fullAdmission).not.toHaveBeenCalled();
   expect(replayReviewHistory).not.toHaveBeenCalled();
   expect(compactedMax.workspace).toEqual(expectedMax);
   expect(Object.isFrozen(compactedMax.workspace.baseline)).toBe(true);
@@ -2129,12 +2138,12 @@ it('compacts cold Format 6 workspace incrementally at byte cap with retained eff
     cursor: atByteCap.workspace.cursor + 1,
   }).workspace;
 
-  vi.mocked(parseVideoWorkspace).mockClear();
+  fullAdmission.mockClear();
   vi.mocked(replayReviewHistory).mockClear();
 
   const compactedByte = commit(atByteCap, byteOverflowOp);
 
-  expect(parseVideoWorkspace).not.toHaveBeenCalled();
+  expect(fullAdmission).not.toHaveBeenCalled();
   expect(replayReviewHistory).not.toHaveBeenCalled();
   expect(compactedByte.workspace).toEqual(expectedByte);
   expect(compactedByte.workspace.history.length).toBeLessThan(byteHistory.length + 1);
@@ -2179,7 +2188,7 @@ it('falls back and prunes effectSnapshots when cold Format 6 compaction drops la
     before: zoomOn,
     after: zoomOff,
   });
-  vi.mocked(parseVideoWorkspace).mockClear();
+  fullAdmission.mockClear();
   const prunedSnap = commit(dropSnap, {
     id: 'local-drop-over-3',
     at: max + 3,
@@ -2187,7 +2196,7 @@ it('falls back and prunes effectSnapshots when cold Format 6 compaction drops la
     before: zoomOff,
     after: zoomOn,
   });
-  expect(parseVideoWorkspace).toHaveBeenCalled();
+  expect(fullAdmission).toHaveBeenCalled();
   expect(prunedSnap.workspace.effectSnapshots).toEqual([]);
 });
 
@@ -2222,11 +2231,11 @@ it.each([520, EDITOR_HISTORY_LIMITS.maxActions])(
         before,
         after,
       };
-      vi.mocked(parseVideoWorkspace).mockClear();
+      fullAdmission.mockClear();
       vi.mocked(replayReviewHistory).mockClear();
       vi.mocked(applyReviewOperation).mockClear();
       const next = applyLocalReviewChange(current, { kind: 'typing', change });
-      expect(parseVideoWorkspace).not.toHaveBeenCalled();
+      expect(fullAdmission).not.toHaveBeenCalled();
       expect(vi.mocked(replayReviewHistory).mock.calls.every((call) => call[1] === 0)).toBe(true);
       expect(vi.mocked(applyReviewOperation).mock.calls.length).toBeLessThanOrEqual(2 + dropped);
       expect(next.workspace.history).toHaveLength(expectedLength);
@@ -2306,7 +2315,7 @@ it('admits timeline source edits against the current document without replaying 
     [null, cut],
   ];
   for (const [index, [before, after]] of changes.entries()) {
-    vi.mocked(parseVideoWorkspace).mockClear();
+    fullAdmission.mockClear();
     vi.mocked(replayReviewHistory).mockClear();
     vi.mocked(applyReviewOperation).mockClear();
     const next = commit(current, {
@@ -2316,7 +2325,7 @@ it('admits timeline source edits against the current document without replaying 
       before,
       after,
     });
-    expect(parseVideoWorkspace).not.toHaveBeenCalled();
+    expect(fullAdmission).not.toHaveBeenCalled();
     expect(replayReviewHistory).not.toHaveBeenCalled();
     expect(vi.mocked(applyReviewOperation).mock.calls.length).toBeLessThanOrEqual(1);
     expect(next.workspace.history[0]).toBe(opened.workspace.history[0]);
@@ -2343,4 +2352,38 @@ it('admits timeline source edits against the current document without replaying 
       },
     })
   ).toThrow('Invalid review workspace');
+});
+
+it('reports timeline audio overflow before fast and full admission and allows retry', () => {
+  const snapshot = initial();
+  snapshot.workspace.advanced.audio.music = [
+    {
+      id: 'bed',
+      assetId: 'music',
+      timelineStart: 1,
+      sourceOffset: 0,
+      duration: 8.69,
+      volume: 1,
+      muted: false,
+      fadeIn: 0,
+      fadeOut: 0,
+      binding: 'timeline',
+      timeDomain: 'result',
+    },
+  ];
+  const admitted = parseVideoWorkspace(snapshot.workspace);
+  if (!admitted) throw Error('fixture');
+  const op = (end: number): ReviewOperation => ({
+    id: 'trim',
+    at: 1,
+    target: 'edit',
+    before: null,
+    after: { id: 'part', kind: 'cut', start: 2, end, requestedStart: 2, requestedEnd: end },
+  });
+  for (const workspace of [admitted, structuredClone(admitted)]) {
+    const current = { workspace, draft: null };
+    expect(() => commit(current, op(6.85))).toThrow('audio-outside-timeline');
+    expect(workspace.cursor).toBe(0);
+    expect(commit(current, op(3)).workspace.cursor).toBe(1);
+  }
 });

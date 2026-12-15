@@ -15,6 +15,7 @@ export async function attachProjectAudio(
   >,
   input: Placement & {
     role?: ReviewMusicRole;
+    binding?: 'timeline' | 'recording' | undefined;
     volume?: number | undefined;
     fadeIn?: number | undefined;
     fadeOut?: number | undefined;
@@ -93,6 +94,7 @@ export async function attachProjectAudio(
             ...importedAudioClip(assetId, length, at, limit),
             id: clipId,
             timeDomain: 'result' as const,
+            binding: input.binding ?? 'timeline',
             ...(input.role ? { role: input.role } : {}),
           },
           { volume: input.volume ?? 1, fadeIn: input.fadeIn ?? 0, fadeOut: input.fadeOut ?? 0 }

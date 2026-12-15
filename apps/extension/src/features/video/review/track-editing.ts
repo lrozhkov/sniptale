@@ -14,7 +14,8 @@ import {
   editReviewTextFragment,
 } from './text-document';
 import { placeReviewFocus, projectReviewFocus } from './focus-edits';
-import { buildReviewTimeMap, type ReviewTimeSegment } from './timeline';
+import { audioBindingBudget, bindReviewAudioClip } from './voiceover-edits';
+import { buildReviewAudioTimeMap, buildReviewTimeMap, type ReviewTimeSegment } from './timeline';
 import { parseReviewOperation } from './validation';
 
 type Changes = Extract<EditingOperation, { type: 'track.patch' }>['changes'];
@@ -59,8 +60,8 @@ type ExplicitEdges = WeakMap<object, string[]>;
 
 // Remember the resolved object so later list inserts cannot redirect a numeric path.
 function rememberEdge(edges: ExplicitEdges | undefined, target: object, name: string) {
-  if (!edges || (name !== 'start' && name !== 'end')) return;
-  const fields = edges.get(target) ?? ['start', 'end'];
+  if (!edges || (name !== 'start' && name !== 'end' && name !== 'timelineStart')) return;
+  const fields = edges.get(target) ?? ['start', 'end', 'timelineStart'];
   if (!fields.includes(name)) fields.push(name);
   edges.set(target, fields);
 }
@@ -254,9 +255,76 @@ function checkFocusChanges(
   }
 }
 
-type EditClock = { duration: number; edits: ReviewDocument['edits'] };
+type EditClock = { duration: number; edits: ReviewDocument['edits']; audioStartExplicit?: boolean };
 
-/** Refit unchanged hold anchors before validation checks their length against the new tempo. */
+function bindPatchedAudio(
+  content: QuickEditAdvancedContent,
+  candidate: unknown,
+  clock: EditClock,
+  edges: ExplicitEdges,
+  copies?: ReadonlyMap<string, string>
+) {
+  if (!isPlainRecord(candidate) || !isPlainRecord(candidate['audio'])) return;
+  const audio = candidate['audio'];
+  const budget = audioBindingBudget();
+  let map: readonly ReviewTimeSegment[] | undefined;
+  let segments: ReviewTimeSegment[] | undefined;
+  for (const lane of ['music', 'voiceover'] as const) {
+    const clips = audio[lane];
+    if (!Array.isArray(clips)) continue;
+    const originals = new Map(content.audio[lane].map((c) => [c.id, c]));
+    for (const raw of clips) {
+      if (!isPlainRecord(raw) || typeof raw['id'] !== 'string') continue;
+      const previous = originals.get(copies?.get(raw['id']) ?? raw['id']);
+      const binding = raw['binding'];
+      if (
+        !previous ||
+        binding === (previous.binding ?? 'recording') ||
+        (binding !== 'timeline' && binding !== 'recording')
+      )
+        continue;
+      segments ??= buildReviewTimeMap(clock.duration, clock.edits);
+      map ??= buildReviewAudioTimeMap(clock.duration, clock.edits, segments) ?? segments;
+      const start = raw['timelineStart'];
+      if (typeof start !== 'number' || !Number.isFinite(start) || start < 0)
+        throw Error('invalid-track');
+      const duration = raw['duration'];
+      const tempo = raw['tempo'] ?? 1;
+      if (
+        typeof duration !== 'number' ||
+        !Number.isFinite(duration) ||
+        duration <= 0 ||
+        typeof tempo !== 'number' ||
+        !Number.isFinite(tempo) ||
+        tempo < audioClipFields.tempo.min ||
+        tempo > audioClipFields.tempo.max
+      )
+        throw Error('invalid-track');
+      const explicit =
+        clock.audioStartExplicit ?? edges.get(raw)?.includes('timelineStart') ?? true;
+      const changed = bindReviewAudioClip(
+        binding === 'recording' ? { ...previous, duration, tempo } : previous,
+        binding,
+        map,
+        lane,
+        explicit ? start : undefined,
+        budget
+      );
+      for (const field of [
+        'sourceAnchor',
+        'freezePlacement',
+        'dormant',
+        'timeDomain',
+        'timelineStart',
+      ] as const) {
+        if (changed[field] === undefined) delete raw[field];
+        else raw[field] = changed[field];
+      }
+      if (changed.sourceAnchor || changed.freezePlacement) audio['voiceoverSegments'] ??= segments;
+    }
+  }
+}
+
 function refitPatchedVoiceovers(
   content: QuickEditAdvancedContent,
   candidate: unknown,
@@ -274,7 +342,7 @@ function refitPatchedVoiceovers(
   for (const clip of clips) {
     if (!isPlainRecord(clip) || typeof clip['id'] !== 'string') continue;
     const previous = held.get(copies?.get(clip['id']) ?? clip['id']);
-    if (!previous) continue;
+    if (!previous || clip['binding'] === 'timeline') continue;
     const tempo = clip['tempo'] === undefined ? 1 : clip['tempo'];
     if (
       tempo === (previous.tempo ?? 1) ||
@@ -454,18 +522,22 @@ export function patchTrackContent(
   copies?: ReadonlyMap<string, string>,
   clock?: EditClock
 ) {
-  const edges =
-    clock && changes.some((c) => c.path[0] === 'zoom')
-      ? new WeakMap<object, string[]>()
-      : undefined;
+  const focus = clock && changes.some((c) => c.path[0] === 'zoom');
+  const audio = clock && changes.some((c) => c.path[0] === 'audio');
+  const edges = new WeakMap<object, string[]>();
   const draft = structuredClone(content);
   // Only original rows can omit a boundary. A replacement keeps both edges across later patches.
-  if (edges) for (const region of draft.zoom.regions) edges.set(region, []);
+  if (focus) for (const region of draft.zoom.regions) edges.set(region, []);
+  if (audio)
+    for (const lane of [draft.audio.voiceover, draft.audio.music])
+      for (const clip of lane) edges.set(clip, []);
   const candidate = applyTrackChanges(draft, changes, false, undefined, edges);
-  if (clock && edges) placeTrackFocus(content, candidate, clock, edges);
+  if (clock && focus) placeTrackFocus(content, candidate, clock, edges);
   if (changes.some((c) => c.path[0] === 'text')) updatePatchedCues(content, candidate, copies);
-  if (clock && changes.some((c) => c.path[0] === 'audio'))
+  if (clock && audio) {
+    bindPatchedAudio(content, candidate, clock, edges, copies);
     refitPatchedVoiceovers(content, candidate, clock, copies);
+  }
   if (isPlainRecord(candidate) && isPlainRecord(candidate['annotationEffects'])) {
     const lane = candidate['annotationEffects'];
     if (Array.isArray(lane['textClips']) && content.annotationEffects?.shapeClips) {

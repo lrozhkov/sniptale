@@ -26,6 +26,7 @@ import {
 } from '../../features/video/review/document';
 import { parseReviewOperation } from '../../features/video/review/validation';
 import {
+  inspectVideoWorkspace,
   parseVideoWorkspace,
   parseVideoWorkspaceDraft,
   tryAdmitLocalAdvancedContentAppend,
@@ -120,7 +121,7 @@ export function applyLocalReviewChange(
     const parsedTyping = parseVideoWorkspaceTypingChange(change.change);
     if (!parsedTyping) throw new Error('Invalid typing capture.');
     const fast = tryAdmitLocalTypingChange(workspace, parsedTyping);
-    if (fast.status === 'invalid') throw new Error('Invalid review workspace');
+    if (fast.status === 'invalid') throw new Error(fast.reason ?? 'Invalid review workspace');
     if (fast.status === 'admitted') return { workspace: fast.workspace, draft };
     const document = replayReviewHistory(
       workspace.history,
@@ -200,7 +201,7 @@ export function applyLocalReviewChange(
         rawOperation: change.operation,
         operation,
       });
-      if (fast.status === 'invalid') throw new Error('Invalid review workspace');
+      if (fast.status === 'invalid') throw new Error(fast.reason ?? 'Invalid review workspace');
       if (fast.status === 'admitted') return { workspace: fast.workspace, draft };
     }
     if (
@@ -215,7 +216,7 @@ export function applyLocalReviewChange(
       )
         throw new Error('Invalid review workspace');
       const fast = tryAdmitLocalSourceEditAppend(workspace, canonicalEdit);
-      if (fast.status === 'invalid') throw new Error('Invalid review workspace');
+      if (fast.status === 'invalid') throw new Error(fast.reason ?? 'Invalid review workspace');
       if (fast.status === 'admitted') return { workspace: fast.workspace, draft };
     }
     workspace = {
@@ -226,10 +227,13 @@ export function applyLocalReviewChange(
     };
     if (change.consumeDraft) draft = null;
   }
-  const parsed = parseVideoWorkspace(
+  const { workspace: parsed, failure } = inspectVideoWorkspace(
     change.kind === 'history' ? workspace : pruneReviewAnnotationEffectSnapshots(workspace)
   );
-  if (!parsed) throw new Error('Invalid review workspace');
+  if (!parsed)
+    throw new Error(
+      failure.reason === 'audio-outside-timeline' ? failure.reason : 'Invalid review workspace'
+    );
   const compacted = compactVideoWorkspaceHistory(parsed).workspace;
   if (compacted === parsed) return { workspace: parsed, draft };
   const admitted = parseVideoWorkspace(compacted);

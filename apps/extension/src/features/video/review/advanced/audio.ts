@@ -71,7 +71,11 @@ export function clampQuickEditAudioClip(
     0,
     Math.max(0, timelineDuration - MIN_CLIP_SECONDS)
   );
-  const duration = clamp(clip.duration, MIN_CLIP_SECONDS, timelineDuration - timelineStart);
+  const duration = clamp(
+    clip.duration,
+    MIN_CLIP_SECONDS,
+    (timelineDuration - timelineStart) * (clip.tempo ?? 1)
+  );
   return { ...clip, timelineStart, duration };
 }
 
@@ -104,14 +108,15 @@ export function trimQuickEditAudioClip(
       assetDuration,
       voiceoverSegments
     );
+  const tempo = clip.tempo ?? 1;
   if (edge === 'start') {
-    const minStart = Math.max(0, clip.timelineStart - clip.sourceOffset);
+    const minStart = Math.max(0, clip.timelineStart - clip.sourceOffset / tempo);
     const nextStart = clamp(
       timelineTime,
       minStart,
-      clip.timelineStart + clip.duration - MIN_CLIP_SECONDS
+      clip.timelineStart + (clip.duration - MIN_CLIP_SECONDS) / tempo
     );
-    const shift = nextStart - clip.timelineStart;
+    const shift = (nextStart - clip.timelineStart) * tempo;
     return normalizeFades(
       clampQuickEditAudioClip(
         {
@@ -128,8 +133,12 @@ export function trimQuickEditAudioClip(
     assetDuration === undefined
       ? clip.duration
       : Math.max(MIN_CLIP_SECONDS, assetDuration - clip.sourceOffset);
-  const maxDuration = Math.min(assetMax, timelineDuration - clip.timelineStart);
-  const duration = clamp(timelineTime - clip.timelineStart, MIN_CLIP_SECONDS, maxDuration);
+  const maxDuration = Math.min(assetMax, (timelineDuration - clip.timelineStart) * tempo);
+  const duration = clamp(
+    (timelineTime - clip.timelineStart) * tempo,
+    MIN_CLIP_SECONDS,
+    maxDuration
+  );
   return normalizeFades(clampQuickEditAudioClip({ ...clip, duration }, timelineDuration));
 }
 
@@ -144,7 +153,11 @@ export function moveQuickEditAudioClip(
     return moveReviewVoiceover(clip, requestedStart, timelineDuration, voiceoverSegments);
   return {
     ...clip,
-    timelineStart: clamp(requestedStart, 0, Math.max(0, timelineDuration - clip.duration)),
+    timelineStart: clamp(
+      requestedStart,
+      0,
+      Math.max(0, timelineDuration - clip.duration / (clip.tempo ?? 1))
+    ),
   };
 }
 

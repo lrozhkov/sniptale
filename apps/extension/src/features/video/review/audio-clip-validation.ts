@@ -25,6 +25,14 @@ export function parseReviewAudioClip(
   if (
     !isRecord(value) ||
     (value['timeDomain'] !== undefined && value['timeDomain'] !== 'result') ||
+    (value['binding'] !== undefined &&
+      value['binding'] !== 'timeline' &&
+      value['binding'] !== 'recording') ||
+    (value['binding'] === 'timeline' &&
+      (value['timeDomain'] !== 'result' ||
+        value['sourceAnchor'] !== undefined ||
+        value['freezePlacement'] !== undefined ||
+        value['dormant'] === true)) ||
     !identity(value['id']) ||
     !identity(value['assetId']) ||
     (value['tempo'] !== undefined && !inRange(value['tempo'], audioClipFields.tempo)) ||
@@ -84,6 +92,7 @@ export function parseReviewAudioClip(
   )
     return null;
   return {
+    ...(value['binding'] !== undefined ? { binding: value['binding'] } : {}),
     ...(value['timeDomain'] === 'result' ? { timeDomain: 'result' as const } : {}),
     ...(beatMarkers ? { beatMarkers } : {}),
     ...(gainPoints ? { gainPoints } : {}),

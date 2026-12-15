@@ -34,7 +34,7 @@ import { createQuickEditAdvancedContent } from './advanced/defaults';
 import type { QuickEditAdvancedContent } from './advanced/types';
 import { createCanvasComment } from './comments';
 import { parseReviewOperation } from './validation';
-import type { ReviewAnnotation, ReviewOperation, ReviewSource } from './types';
+import type { ReviewAnnotation, ReviewDocument, ReviewOperation, ReviewSource } from './types';
 
 const source: ReviewSource = {
   duration: 12,
@@ -3924,4 +3924,73 @@ it('avoids redundant immutability and equality walks on ordinary non-audio advan
       after: structuredClone(before),
     })
   ).toBeNull();
+});
+
+it('keeps timeline audio intact across cuts, speed, holds and retry after overflow', () => {
+  const baseline = createQuickEditAdvancedContent();
+  const clip = {
+    id: 'song',
+    assetId: 'track',
+    timelineStart: 2,
+    sourceOffset: 0.25,
+    duration: 8.69,
+    volume: 1,
+    muted: false,
+    fadeIn: 0,
+    fadeOut: 0,
+    binding: 'timeline' as const,
+    timeDomain: 'result' as const,
+  };
+  baseline.audio.music = [clip];
+  baseline.audio.voiceover = [{ ...clip, id: 'speech', tempo: 1.25 }];
+  const recording = { ...source, duration: 16 };
+  const operation = (after: ReviewDocument['edits'][number]): ReviewOperation => ({
+    ...CANONICAL_REVIEW_EDIT_FLAGS,
+    id: 'change',
+    at: 1,
+    target: 'edit',
+    before: null,
+    after,
+  });
+  const range = (start: number, end: number) => ({
+    id: 'part',
+    start,
+    end,
+    requestedStart: start,
+    requestedEnd: end,
+  });
+  const before = structuredClone(baseline);
+  const tooLong = operation({ kind: 'cut', ...range(2, 8) });
+  expect(() => replayReviewHistory([tooLong], 1, recording, baseline)).toThrow(
+    'audio-outside-timeline'
+  );
+  expect(baseline).toEqual(before);
+  for (const start of [0.5, 3]) {
+    const interval = range(start, start === 3 ? 7.85 : 1.5);
+    for (const change of [
+      operation({ kind: 'cut', ...interval }),
+      operation({ kind: 'speed', ...interval, rate: 2, audio: 'speed' }),
+      operation({
+        kind: 'freeze',
+        ...range(start, start),
+        duration: 2,
+        frameTime: start - 0.02,
+        frameDuration: 0.04,
+      }),
+    ]) {
+      for (const cursor of [1, 0, 1]) {
+        const { audio } = replayReviewHistory(
+          [change],
+          cursor,
+          recording,
+          baseline
+        ).advancedContent;
+        expect(audio.music).toEqual([clip]);
+        expect(audio.voiceover).toEqual(before.audio.voiceover);
+        expect(projectReviewVoiceover(audio.voiceover, audio.voiceoverSegments)).toMatchObject([
+          { timelineStart: 2, duration: 8.69 / 1.25, playbackRate: 1.25, sourceOffset: 0.25 },
+        ]);
+      }
+    }
+  }
 });

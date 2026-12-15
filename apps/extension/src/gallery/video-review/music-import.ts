@@ -5,7 +5,6 @@ import {
   type ReviewCommandPort,
 } from './command-context';
 import {
-  anchorIndependentAudioClip,
   anchorReviewVoiceover,
   projectReviewVoiceover,
 } from '../../features/video/review/voiceover-edits';
@@ -357,12 +356,12 @@ export async function commitMusicClip<T extends ImportTarget>(args: {
     placement.end < Math.min(target.resultStart + duration, target.resultEnd)
   )
     throw new Error(translate('gallery.videoReview.musicNoSpace'));
-  const imported = {
+  const clip = {
+    binding: 'timeline' as const,
     ...importedAudioClip(assetId, duration, placement.start, placement.end),
     id: clipId,
     timeDomain: 'result' as const,
   };
-  const clip = audioTimeline ? anchorIndependentAudioClip(imported, audioTimeline) : imported;
   try {
     await target.session.commitDurable(
       {

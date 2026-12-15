@@ -2204,3 +2204,67 @@ it('respects explicit track edges equal to stored camera times after a cut', () 
     }
   }
 });
+
+it('switches held speech between timeline and recording via object and track changes', () => {
+  const doc = heldVoiceDocument();
+  const id = 'audio/voiceover/@voice';
+  const after = planReviewBatch(doc, 14, [
+    {
+      type: 'object.edit',
+      action: 'update',
+      id,
+      changes: [{ action: 'set', path: ['binding'], value: 'timeline' }],
+    },
+  ]).after;
+  const clip = after.audio.voiceover[0]!;
+  expect(clip).toMatchObject({
+    binding: 'timeline',
+    timelineStart: 4,
+    duration: 6,
+    sourceOffset: 0.25,
+  });
+  expect(clip.freezePlacement).toBeUndefined();
+  const result = planReviewBatch({ ...doc, advancedContent: after }, 14, [
+    {
+      type: 'track.patch',
+      changes: [
+        { action: 'set', path: ['audio', 'voiceover', '@voice', 'binding'], value: 'recording' },
+      ],
+    },
+  ]).after.audio.voiceover[0]!;
+  expect(result.freezePlacement).toEqual(doc.advancedContent.audio.voiceover[0]!.freezePlacement);
+  expect(result.binding).toBe('recording');
+});
+
+it('distinguishes implicit start, explicit equal start and a recording binding retry after a cut', () => {
+  const doc = heldVoiceDocument();
+  doc.edits = [{ kind: 'cut', id: 'splice', start: 0, end: 2, requestedStart: 0, requestedEnd: 2 }];
+  const audio = doc.advancedContent.audio;
+  audio.voiceoverSegments = buildReviewTimeMap(14, doc.edits);
+  const clip = audio.voiceover[0]!;
+  delete clip.timeDomain;
+  delete clip.freezePlacement;
+  clip.timelineStart = 5;
+  clip.duration = 2;
+  clip.sourceAnchor = [{ start: 5, end: 7, offset: 0, duration: 2 }];
+  const id = 'audio/voiceover/@voice';
+  const update = (binding: string, explicit: boolean, track: boolean) => {
+    const changes = [
+      { action: 'set' as const, path: ['binding'], value: binding },
+      ...(explicit ? [{ action: 'set' as const, path: ['timelineStart'], value: 5 }] : []),
+    ];
+    return planReviewBatch(doc, 14, [
+      track
+        ? {
+            type: 'track.patch',
+            changes: changes.map((c) => ({ ...c, path: [...id.split('/'), ...c.path] })),
+          }
+        : { type: 'object.edit', action: 'update', id, changes },
+    ]).after.audio.voiceover[0]!;
+  };
+  for (const track of [false, true]) {
+    expect(update('timeline', false, track).timelineStart).toBe(3);
+    expect(update('timeline', true, track).timelineStart).toBe(5);
+    expect(update('recording', false, track).sourceAnchor).toEqual(clip.sourceAnchor);
+  }
+});

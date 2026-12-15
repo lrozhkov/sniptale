@@ -33,9 +33,25 @@ vi.mock('../../workflows/video-review/audio-import', async (original) => ({
 }));
 vi.mock('../../workflows/video-review/freeze-frame', () => ({ readReviewFreezeFrame: io.decode }));
 
-function mount() {
+function mount(timelineAudio = false) {
   const advanced = createQuickEditAdvancedState();
   advanced.ui.mode = 'advanced';
+  if (timelineAudio)
+    advanced.audio.music = [
+      {
+        id: 'music',
+        assetId: 'song',
+        timeDomain: 'result',
+        binding: 'timeline',
+        volume: 1,
+        muted: false,
+        fadeIn: 0,
+        fadeOut: 0,
+        duration: 8.69,
+        timelineStart: 1,
+        sourceOffset: 0,
+      },
+    ];
   const session = createVideoReviewSession({
     workspace: {
       aggregateId: 'recording:timeline',
@@ -215,7 +231,10 @@ it.each(['retry-publication', 'voice-commit-unknown'])(
       const slices = [{ resultSlices: [] }, { resultSlices: [{ start: 1, end: 2 }] }];
       expect(await agent.execute({ type: 'project.inspect' })).toMatchObject({
         text: slices,
-        voiceover: slices,
+        voiceover: [
+          { binding: 'timeline', resultSlices: [{ start: 0, end: 1 }] },
+          { binding: 'timeline', resultSlices: [{ start: 3, end: 4 }] },
+        ],
       });
     } finally {
       agent.close();
@@ -579,6 +598,26 @@ it('round trips the implicit scene scope across direct and addressed timeline ed
     expect(await inspect()).toMatchObject({ edits: [{ effect: { scope: 'video' } }] });
     await editor.edit({ kind: 'update', id, changes });
     expect(await inspect()).not.toHaveProperty(['edits', '0', 'effect', 'scope']);
+  } finally {
+    await editor.close();
+  }
+});
+
+it('keeps the timeline audio overflow reason on batch preview and commit', async () => {
+  const editor = mount(true);
+  try {
+    const input = {
+      timeline: [{ kind: 'cut', start: 2, end: 6.85 }],
+      operations: [{ type: 'title.create', timeDomain: 'result', start: 0, end: 1, text: 'A' }],
+    };
+    await expect(editor.send('edit.batch', { ...input, dryRun: true })).resolves.toMatchObject({
+      applied: false,
+      issues: [{ section: 'timeline', index: 0, code: 'audio-outside-timeline' }],
+    });
+    await expect(editor.send('edit.batch', input)).rejects.toThrow(
+      'timeline:0:audio-outside-timeline'
+    );
+    expect(editor.session.getSnapshot().document.edits).toHaveLength(0);
   } finally {
     await editor.close();
   }

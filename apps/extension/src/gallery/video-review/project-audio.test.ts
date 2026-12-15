@@ -72,6 +72,7 @@ it('imports a clip once into the accepted track', async () => {
           {
             id: input.clipId,
             assetId: 'project-asset:one',
+            binding: 'timeline',
             duration: 2,
             timelineStart: 1,
             volume: 0.3,

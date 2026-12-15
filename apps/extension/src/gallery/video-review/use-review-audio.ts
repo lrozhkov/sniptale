@@ -10,6 +10,7 @@ import {
 } from '../../features/video/review/advanced/original-audio-mutes';
 import type { ReviewAnchor, ReviewEdit } from '../../features/video/review/types';
 import {
+  bindReviewAudioClip,
   anchorIndependentAudioClip,
   anchorReviewVoiceover,
   isReviewVoiceoverCut,
@@ -218,6 +219,24 @@ function createReviewAudioClipActions(
       id: string,
       patch: Partial<Omit<QuickEditAudioClip, 'id' | 'assetId'>>
     ) => {
+      const binding = patch.binding;
+      if (binding)
+        return args.setAudio((audio) => {
+          const selected = audio[lane].find((clip) => clip.id === id);
+          if (!selected || (selected.binding ?? 'recording') === binding) return audio;
+          const segments =
+            audio.voiceoverSegments ??
+            buildReviewTimeMap(args.sourceDuration ?? args.timelineDuration, args.edits ?? []);
+          return {
+            ...audio,
+            voiceoverSegments: segments,
+            [lane]: audio[lane].map((clip) =>
+              clip.id === id
+                ? bindReviewAudioClip(clip, binding, args.audioTimeline ?? segments, lane)
+                : clip
+            ),
+          };
+        }, true);
       if (lane !== 'voiceover' || patch.tempo === undefined)
         return updateClip(
           lane,
@@ -534,7 +553,18 @@ export function appendReviewAudioClip(
   lane: ReviewAudioLane,
   args: Pick<ReviewAudioArgs, 'audioTimeline' | 'sourceDuration' | 'timelineDuration' | 'edits'>
 ): QuickEditAudioState {
-  const inserted = args.audioTimeline ? anchorIndependentAudioClip(clip, args.audioTimeline) : clip;
+  const inserted =
+    clip.binding === 'recording'
+      ? bindReviewAudioClip(
+          clip,
+          'recording',
+          args.audioTimeline ??
+            buildReviewTimeMap(args.sourceDuration ?? args.timelineDuration, args.edits ?? []),
+          lane
+        )
+      : args.audioTimeline
+        ? anchorIndependentAudioClip(clip, args.audioTimeline)
+        : clip;
   if (lane !== 'voiceover') {
     const voiceoverSegments =
       (inserted.sourceAnchor || inserted.freezePlacement) && !audio.voiceoverSegments

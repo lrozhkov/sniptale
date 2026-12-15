@@ -69,6 +69,17 @@ export function ReviewAudioClipEditor(props: {
       content: (
         <>
           <ReviewInspectorColumns>
+            <SelectField
+              className={reviewSelectFieldClassName}
+              label={translate('gallery.videoReview.audioBinding')}
+              disabled={props.busy}
+              value={props.clip.binding ?? 'recording'}
+              options={[
+                { value: 'timeline', label: translate('gallery.videoReview.bindTimeline') },
+                { value: 'recording', label: translate('gallery.videoReview.bindRecording') },
+              ]}
+              onChange={(binding) => props.onPatch({ binding })}
+            />
             {props.lane === 'music' && (
               <SelectField
                 className={reviewSelectFieldClassName}

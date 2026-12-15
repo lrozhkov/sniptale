@@ -1,3 +1,4 @@
+import { timelineAudioFits } from '../../features/video/review/voiceover-edits';
 import {
   resolveQuickEditEffectiveFeatures,
   type QuickEditSimpleEditConflict,
@@ -114,6 +115,7 @@ export function useReviewEditorWiring(args: {
   actionsVisible: boolean;
   play(): void;
   timelineSelection: ReviewAnchor;
+  onAudioOverflow?: () => void;
   onEditConflict?: ((conflict: QuickEditSimpleEditConflict) => void) | undefined;
   cuts: Pick<ReturnType<typeof useReviewEdits>, 'cutting' | 'setCutting' | 'remove' | 'toggle'>;
 }) {
@@ -157,7 +159,19 @@ export function useReviewEditorWiring(args: {
   const audio = useReviewAudio({
     audio: args.advanced.audio,
     audioTimeline: args.advanced.audioTimeline,
-    setAudio: args.advancedState.setAudio,
+    setAudio(update, discrete) {
+      try {
+        args.advancedState.setAudio((audio) => {
+          const next = update(audio);
+          if (!timelineAudioFits(next, args.timelineDuration))
+            throw Error('audio-outside-timeline');
+          return next;
+        }, discrete);
+      } catch (error) {
+        if (!(error instanceof Error && error.message === 'audio-outside-timeline')) throw error;
+        args.onAudioOverflow?.();
+      }
+    },
     timelineDuration: args.timelineDuration,
     sourceDuration: args.sourceDuration,
     voiceoverEnabled: resolveQuickEditEffectiveFeatures(args.advanced).voiceoverApplied,

@@ -19,6 +19,7 @@ import {
 } from '../../features/video/review/advanced/focus-layout';
 import { inspectTracks, insertAnimation } from './agent-tracks';
 import {
+  ReviewHistoryError,
   applyReviewOperation,
   equalAdvancedContentValue,
   CANONICAL_REVIEW_EDIT_FLAGS,
@@ -111,6 +112,8 @@ function inspectProject(
     watermark: structuredClone(before.watermark ?? null),
     voiceover: page.take(before.audio.voiceover).map((clip) => ({
       id: clip.id,
+      binding: clip.binding ?? 'recording',
+      tempo: clip.tempo ?? 1,
       resultSlices: clip.dormant
         ? []
         : projectReviewVoiceover([clip], audioMap).map(({ timelineStart, duration }) => ({
@@ -590,6 +593,7 @@ export function createGalleryAgentSession(
               lane: request.target === 'voiceover' ? 'voiceover' : 'music',
               ...(request.target !== 'voiceover' ? { role: request.target } : {}),
               clipId: id,
+              binding: request.binding,
               at: request.at,
               end: request.end ?? Number.MAX_SAFE_INTEGER,
               volume: request.volume,
@@ -737,9 +741,13 @@ export function createGalleryAgentSession(
               workspace.source
             );
           } catch (error) {
+            const code =
+              error instanceof ReviewHistoryError && error.reason === 'audio-outside-timeline'
+                ? error.reason
+                : 'invalid-range';
             if (!request.dryRun)
-              throw new Error('timeline:' + index + ':invalid-range', { cause: error });
-            issues.push({ section: 'timeline', index, code: 'invalid-range' });
+              throw new Error('timeline:' + index + ':' + code, { cause: error });
+            issues.push({ section: 'timeline', index, code });
             continue;
           }
           edits.push(edit);

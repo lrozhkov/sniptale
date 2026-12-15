@@ -498,6 +498,8 @@ const resultSlices = z
   .describe('Visible result intervals in seconds. Empty when hidden.');
 const voiceClip = z.strictObject({
   resultSlices,
+  binding: z.enum(['recording', 'timeline']).optional(),
+  tempo: z.number().optional(),
   id,
   start: z.number(),
   duration: z.number(),
@@ -1141,6 +1143,12 @@ export const editingTools = [
         .max(255)
         .regex(/^[^/\\:\p{Cc}]+\.(wav|mp3|ogg|webm|flac|m4a)$/iu),
       target: z.enum(['music', 'sfx', 'ambience', 'voiceover']),
+      binding: z
+        .enum(['timeline', 'recording'])
+        .optional()
+        .describe(
+          'Timeline keeps the full clip in place by default. Recording follows source frames through cuts.'
+        ),
       at: z.number().nonnegative(),
       end: z.number().positive().optional(),
       volume: z.number().min(0).max(2).optional(),

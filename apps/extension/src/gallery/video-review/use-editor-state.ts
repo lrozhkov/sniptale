@@ -151,6 +151,7 @@ export function useReviewEditorState(resource: LoadedReview, mappedOriginal = fa
     actionsVisible: advanced.ui.tracks.actions,
     play,
     timelineSelection: selection,
+    onAudioOverflow: () => core.setMessage(translate('gallery.videoReview.audioOutsideTimeline')),
     onEditConflict: (conflict) =>
       core.setMessage(translate(simpleEditConflictMessageKey(conflict))),
     cuts,
@@ -1479,9 +1480,11 @@ function useReviewActionStatus(composer: ReturnType<typeof useReviewComposer>) {
     } catch (error) {
       setMessage(
         translate(
-          error instanceof ReviewTrackLocked
-            ? 'gallery.videoReview.trackEditBlocked'
-            : 'gallery.videoReview.saveFailed'
+          error instanceof Error && error.message === 'audio-outside-timeline'
+            ? 'gallery.videoReview.audioOutsideTimeline'
+            : error instanceof ReviewTrackLocked
+              ? 'gallery.videoReview.trackEditBlocked'
+              : 'gallery.videoReview.saveFailed'
         )
       );
       return false;

@@ -92,6 +92,7 @@ it.each(['prepare', 'protect', 'stale'] as const)(
       await apply(fixture);
       expect(fixture.commit).toHaveBeenCalledOnce();
       expect(clips(fixture)).toHaveLength(2);
+      expect(clips(fixture).every((c) => c.binding === 'timeline' && !c.sourceAnchor)).toBe(true);
     }
   }
 );

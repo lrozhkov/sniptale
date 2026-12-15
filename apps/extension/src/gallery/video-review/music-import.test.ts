@@ -225,7 +225,7 @@ it('captures insertion intent and commits one bounded normal music clip durably'
   expect(pause).toHaveBeenCalled();
 });
 
-it('anchors an insertion inside an independently playing Freeze to the audio clock', async () => {
+it('keeps music inserted inside an independently playing Freeze at the chosen result time', async () => {
   const hold = {
     id: 'hold',
     kind: 'freeze' as const,
@@ -249,10 +249,11 @@ it('anchors an insertion inside an independently playing Freeze to the audio clo
   await act(async () => api.drawer!.onSelect('song'));
   expect(content.audio.music[0]).toMatchObject({
     timelineStart: 4.5,
-    sourceAnchor: [{ start: 4.5, end: 5.5, offset: 0, duration: 1 }],
+    binding: 'timeline',
+    timeDomain: 'result',
   });
   const enabled = createReviewTimeMap(10, [{ ...hold, shiftAudio: true }]).getSegments();
-  expect(projectReviewVoiceover(content.audio.music, enabled, 'fill')[0]?.timelineStart).toBe(6.5);
+  expect(projectReviewVoiceover(content.audio.music, enabled, 'fill')[0]?.timelineStart).toBe(4.5);
 });
 
 it('refuses a local temporal edit while the music drawer retains its original intent', async () => {

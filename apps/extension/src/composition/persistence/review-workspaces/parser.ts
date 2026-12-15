@@ -1040,8 +1040,14 @@ export function advanceAdmittedVideoWorkspaceMetadata(
 
 export type LocalAdvancedContentAppendAdmission =
   | { status: 'admitted'; workspace: VideoWorkspace }
-  | { status: 'invalid' }
+  | { status: 'invalid'; reason?: 'audio-outside-timeline' }
   | { status: 'fallback' };
+
+function invalidLocalAppend(error: unknown): LocalAdvancedContentAppendAdmission {
+  return error instanceof ReviewHistoryError && error.reason === 'audio-outside-timeline'
+    ? { status: 'invalid', reason: error.reason }
+    : { status: 'invalid' };
+}
 
 /**
  * Narrow local fast path for a single ordinary `advancedContent` append on an unmodified
@@ -1077,8 +1083,8 @@ export function tryAdmitLocalAdvancedContentAppend(args: {
   let nextDocument: ReviewDocument;
   try {
     nextDocument = applyReviewOperation(currentDocument, operation, admitted.source);
-  } catch {
-    return { status: 'invalid' };
+  } catch (error) {
+    return invalidLocalAppend(error);
   }
   if (
     !validEffectSnapshotClosure(
@@ -1128,8 +1134,8 @@ export function tryAdmitLocalSourceEditAppend(
   try {
     nextDocument = applyReviewOperation(currentDocument, operation, admitted.source);
     buildReviewTimeMap(admitted.source.duration, nextDocument.edits);
-  } catch {
-    return { status: 'invalid' };
+  } catch (error) {
+    return invalidLocalAppend(error);
   }
   if (hasAddedContentResourceBinding(currentDocument.advancedContent, nextDocument.advancedContent))
     return { status: 'fallback' };
@@ -1186,8 +1192,8 @@ export function tryAdmitLocalTypingChange(
       { ...operation, before: change.before },
       admitted.source
     );
-  } catch {
-    return { status: 'invalid' };
+  } catch (error) {
+    return invalidLocalAppend(error);
   }
   const nextHistory = [...prepared.history.slice(0, -1), operation];
   const typing = parseVideoWorkspaceTyping(

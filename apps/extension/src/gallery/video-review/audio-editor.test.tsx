@@ -180,6 +180,16 @@ it('binds inspector actions to the selected lane without duplicating its heading
   )!;
   await act(async () => effect.click());
   expect(patchClip).toHaveBeenCalledWith('music', 'a1', { role: 'sfx' });
+  const binding = editor.querySelector<HTMLButtonElement>(
+    '[aria-label="gallery.videoReview.audioBinding"]'
+  )!;
+  expect(binding.textContent).toContain('gallery.videoReview.bindRecording');
+  await act(async () => binding.click());
+  const timeline = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+    (item) => item.textContent === 'gallery.videoReview.bindTimeline'
+  )!;
+  await act(async () => timeline.click());
+  expect(patchClip).toHaveBeenCalledWith('music', 'a1', { binding: 'timeline' });
   act(() =>
     root.render(<ReviewAudioInspectorSection audio={{ selected: null } as never} busy={false} />)
   );

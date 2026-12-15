@@ -45,7 +45,7 @@ export type {
   QuickEditFocusKey,
 } from '../../project/motion/focus-keyframes';
 
-export const QUICK_EDIT_ADVANCED_SCHEMA_VERSION = 59;
+export const QUICK_EDIT_ADVANCED_SCHEMA_VERSION = 60;
 
 /** Bumped in v2: v1 placements were stored in source time, v2 stores result time. */
 export const QUICK_EDIT_ADVANCED_SCHEMA_V1 = 1;
@@ -267,6 +267,8 @@ export interface QuickEditAudioClip {
   gainPoints?: import('../../audio/source-envelope').AudioGainPoint[];
   /** The music lane shares a clock and visibility. Each role has its own mix gain. */
   role?: ReviewMusicRole;
+  /** Binding controls later video edits. Legacy clips retain their original placement rules. */
+  binding?: 'timeline' | 'recording';
   timeDomain?: 'result';
   audioProcessing?: import('@sniptale/runtime-contracts/audio-effects').AudioProcessing;
   /** Immutable text association; deleting or editing text does not delete this audio. */

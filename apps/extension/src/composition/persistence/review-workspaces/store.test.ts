@@ -2054,6 +2054,32 @@ it('rejects over-cap projected text commits and baselines without durable mutati
   expect(afterSnapshotRefusal?.workspace.history.map((op) => op.id)).toEqual(['op0']);
 });
 
+// Physical 5 has no current-document digest or independent baseline schema in its head.
+async function usePhysicalFive(seeded: Awaited<ReturnType<typeof saveVideoWorkspaceSnapshot>>) {
+  const { WORKSPACE_CURRENT_DOCUMENT_ORDINAL, workspaceStorageHead, workspaceStorageRows } =
+    await import('./storage-format');
+  const {
+    ui: _ui,
+    hasEffectSnapshotsRow: _hasEffectSnapshotsRow,
+    historyBytes: _historyBytes,
+    historyOperationIds: _historyOperationIds,
+    effectSchemas: _effectSchemas,
+    baselineSchemaVersion: _baselineSchemaVersion,
+    currentDocumentDigest: _currentDocumentDigest,
+    referenceCounts: _referenceCounts,
+    lastDelta: _lastDelta,
+    ...legacyHeadBase
+  } = workspaceStorageHead(seeded.workspace, [], 0);
+  const legacyHead = { ...legacyHeadBase, formatVersion: 5 };
+  const legacyRows = structuredClone(workspaceStorageRows(seeded.workspace, 0))
+    .filter((row) => row.ordinal !== WORKSPACE_CURRENT_DOCUMENT_ORDINAL)
+    .map((row) => (row.ordinal === 0 ? { ...row, ui: seeded.workspace.advanced.ui } : row));
+  replaceLegacyWorkspaceFixture(rows, id, legacyHead);
+  for (const row of legacyRows) {
+    rows.get('video_workspace_history')!.set(JSON.stringify([id, row.ordinal]), row);
+  }
+}
+
 it('upgrades raw v42 complete baseline to v43 on first durable Cut commit and refuses stale revision', async () => {
   const opened = await openVideoWorkspace(id, source);
   const base = reviewAdvancedContentBaseline(opened.workspace.advanced);
@@ -2077,6 +2103,7 @@ it('upgrades raw v42 complete baseline to v43 on first durable Cut commit and re
       cursor: 0,
     },
   });
+  await usePhysicalFive(seeded);
   const ordinal0Key = JSON.stringify([id, 0]);
   const readOrdinal0SchemaVersion = () =>
     (
@@ -2159,6 +2186,7 @@ it('publishes v43 baseline on first buffered snapshot update and refuses raw v42
       cursor: 0,
     },
   });
+  await usePhysicalFive(seeded);
   const ordinal0Key = JSON.stringify([id, 0]);
   const readOrdinal0SchemaVersion = () =>
     (
@@ -2311,6 +2339,7 @@ it('upgrades raw v43 baseline to v44 on durable and buffered audio Cut and refus
       cursor: 0,
     },
   });
+  await usePhysicalFive(seeded);
   const ordinal0Key = JSON.stringify([id, 0]);
   const rawOrdinal0 = () =>
     rows.get('video_workspace_history')!.get(ordinal0Key) as {
@@ -2473,6 +2502,7 @@ it('publishes v44 audio Cut on first buffered snapshot update from raw v43 and r
       cursor: 0,
     },
   });
+  await usePhysicalFive(seeded);
   const ordinal0Key = JSON.stringify([id, 0]);
   const readRawOrdinal0 = () =>
     rows.get('video_workspace_history')!.get(ordinal0Key) as {
@@ -2727,6 +2757,7 @@ it('publishes first v45 interaction Cut from raw v44 via durable commit and reje
       cursor: 0,
     },
   });
+  await usePhysicalFive(opened);
   const ordinal0Key = JSON.stringify([id, 0]);
   const readRawOrdinal0 = () =>
     rows.get('video_workspace_history')!.get(ordinal0Key) as {
@@ -2842,6 +2873,7 @@ it('publishes v45 input Cut on first buffered save from raw v44 and refuses bad 
       cursor: 0,
     },
   });
+  await usePhysicalFive(seeded);
   const ordinal0Key = JSON.stringify([id, 0]);
   const readRawOrdinal0 = () =>
     rows.get('video_workspace_history')!.get(ordinal0Key) as {
@@ -3754,8 +3786,7 @@ it(
   'reports legacy physical 5 read marker without writes, upgrades on first full save, ' +
     'and refuses corruption',
   async () => {
-    const { WORKSPACE_CURRENT_DOCUMENT_ORDINAL, workspaceStorageHead, workspaceStorageRows } =
-      await import('./storage-format');
+    const { WORKSPACE_CURRENT_DOCUMENT_ORDINAL } = await import('./storage-format');
     const opened = await openVideoWorkspace(id, source);
     const seeded = await commitVideoWorkspace({
       aggregateId: id,
@@ -3763,27 +3794,7 @@ it(
       expectedSourceAssetId: opened.workspace.sourceAssetId,
       operation,
     });
-    const {
-      ui: _ui,
-      hasEffectSnapshotsRow: _hasEffectSnapshotsRow,
-      historyBytes: _historyBytes,
-      historyOperationIds: _historyOperationIds,
-      effectSchemas: _effectSchemas,
-      baselineSchemaVersion: _baselineSchemaVersion,
-      currentDocumentDigest: _currentDocumentDigest,
-      referenceCounts: _referenceCounts,
-      lastDelta: _lastDelta,
-      ...legacyHeadBase
-    } = workspaceStorageHead(seeded.workspace, [], 0);
-    const legacyHead = { ...legacyHeadBase, formatVersion: 5 };
-    const legacyRows = workspaceStorageRows(seeded.workspace, 0)
-      .filter((row) => row.ordinal !== WORKSPACE_CURRENT_DOCUMENT_ORDINAL)
-      .map((row) => (row.ordinal === 0 ? { ...row, ui: seeded.workspace.advanced.ui } : row));
-    replaceLegacyWorkspaceFixture(rows, id, legacyHead);
-    for (const row of legacyRows) {
-      rows.get('video_workspace_history')!.set(JSON.stringify([id, row.ordinal]), row);
-    }
-
+    await usePhysicalFive(seeded);
     const beforeRead = structuredClone(rows);
     const read5 = await readVideoWorkspace(id);
     expect(read5?.workspace).toEqual(seeded.workspace);

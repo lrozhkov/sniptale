@@ -33,19 +33,16 @@ import {
 import { sameHistoryArray, sameHistoryRecord } from '@sniptale/foundation/history/equal';
 import { loadQuickEditAdvancedContentState } from './advanced/validation';
 import {
+  timelineAudioFits,
   anchorReviewAudioClipBounded,
   anchorReviewAudioTail,
   anchorReviewVoiceover,
   anchorReviewVoiceoverBounded,
   captureReviewAudioCutPhase,
   normalizeReviewVoiceoverTempo,
-  type AudioAnchorConversionBudget,
+  audioBindingBudget,
 } from './voiceover-edits';
-import {
-  heldAudioProjectionFits,
-  MAX_AUDIO_ANCHOR_CONVERSION_STEPS,
-  MAX_TOTAL_AUDIO_ANCHOR_SPANS,
-} from './voiceover-validation';
+import { heldAudioProjectionFits } from './voiceover-validation';
 import {
   buildReviewAudioTimeMap,
   buildReviewCameraTimeMap,
@@ -73,6 +70,7 @@ const historyMessages = {
   'no-change': 'Review operation has no change.',
   'edit-overlap': 'Review edit ranges overlap.',
   'entire-video-cut': 'Review cuts remove the entire video.',
+  'audio-outside-timeline': 'audio-outside-timeline',
   'voiceover-invalid': 'Voiceover placement is invalid.',
   'text-invalid': 'Text placement is invalid.',
   'interaction-invalid': 'Interaction placement is invalid.',
@@ -393,6 +391,30 @@ export const CANONICAL_REVIEW_EDIT_FLAGS = {
 
 /** Applies a validated operation without changing its inputs or the original media. */
 export function applyReviewOperation(
+  document: ReviewDocument,
+  operation: ReviewOperation,
+  source: ReviewSource
+): ReviewDocument {
+  const next = applyOperation(document, operation, source);
+  if (
+    next.edits !== document.edits ||
+    next.advancedContent.audio !== document.advancedContent.audio
+  )
+    checkTimelineAudio(next, source);
+  return next;
+}
+
+function checkTimelineAudio(document: ReviewDocument, source: ReviewSource) {
+  if (
+    !timelineAudioFits(
+      document.advancedContent.audio,
+      () => buildReviewTimeMap(source.duration, document.edits).at(-1)?.resultEnd ?? 0
+    )
+  )
+    throw new ReviewHistoryError('audio-outside-timeline');
+}
+
+function applyOperation(
   document: ReviewDocument,
   operation: ReviewOperation,
   source: ReviewSource
@@ -777,10 +799,7 @@ function applyReviewEditStep(
   const independentAudioClockChanged =
     independentAudio && !sameAdvancedContentValue(previousAudio, nextAudio);
   const previousAudioEnd = previousAudio.at(-1)?.resultEnd ?? 0;
-  const audioBudget: AudioAnchorConversionBudget = {
-    remainingSpans: MAX_TOTAL_AUDIO_ANCHOR_SPANS,
-    remainingSteps: MAX_AUDIO_ANCHOR_CONVERSION_STEPS,
-  };
+  const audioBudget = audioBindingBudget();
   {
     admitWebcamProjection(advancedContent, source, edits);
     const sameFreezeInterval =
@@ -799,6 +818,10 @@ function applyReviewEditStep(
     const retime = (clips: QuickEditAdvancedContent['audio']['music']) => {
       const nextClips: QuickEditAdvancedContent['audio']['music'] = [];
       for (const raw of clips) {
+        if (raw.binding === 'timeline') {
+          nextClips.push(raw);
+          continue;
+        }
         // A result-clock tail has no physical source positions past the independent audio end.
         if (
           independentAudio &&
@@ -962,6 +985,7 @@ export function replayReviewHistory(
           canvasComments: [],
           advancedContent: advancedBaseline ?? createQuickEditAdvancedContent(),
         };
+  checkTimelineAudio(document, source);
   admitAdvancedContentProjection(document.advancedContent, source, document.edits);
   for (const [index, operation] of history.slice(0, cursor).entries()) {
     try {
