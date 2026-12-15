@@ -32,8 +32,10 @@ export function resolveCameraWindowWeight(
 }
 
 /** Explicit cursor composition; omission preserves previously authored camera behavior. */
+export const cursorModes = ['off', 'orbit', 'left', 'right'] as const;
+export const cursorRange = { min: 0, max: 1, step: 0.01, unit: 'fraction' } as const;
 export interface CursorCompositionSettings {
-  mode: 'off' | 'orbit' | 'left' | 'right';
+  mode: (typeof cursorModes)[number];
   amount: number;
   smoothness: number;
 }
@@ -47,22 +49,25 @@ export const DEFAULT_CURSOR_COMPOSITION: CursorCompositionSettings = {
   smoothness: 0.6,
 };
 
+export const manualCursorComposition: CursorCompositionSettings = {
+  ...DEFAULT_CURSOR_COMPOSITION,
+  mode: 'off',
+};
+
 /** Admit complete settings at workspace, history, and import boundaries. */
 export function parseCursorCompositionSettings(
   value: unknown
 ): CursorCompositionSettings | null | undefined {
   if (value === undefined) return undefined;
+  if (!isRecord(value)) return null;
+  const mode = cursorModes.find((option) => option === value['mode']);
   if (
-    !isRecord(value) ||
-    (value['mode'] !== 'off' &&
-      value['mode'] !== 'orbit' &&
-      value['mode'] !== 'left' &&
-      value['mode'] !== 'right') ||
-    !bounded(value['amount'], 0, 1) ||
-    !bounded(value['smoothness'], 0, 1)
+    !mode ||
+    !bounded(value['amount'], cursorRange.min, cursorRange.max) ||
+    !bounded(value['smoothness'], cursorRange.min, cursorRange.max)
   )
     return null;
-  return { mode: value['mode'], amount: value['amount'], smoothness: value['smoothness'] };
+  return { mode, amount: value['amount'], smoothness: value['smoothness'] };
 }
 
 /** Determine disposable spatial admission without changing saved manual angles. */

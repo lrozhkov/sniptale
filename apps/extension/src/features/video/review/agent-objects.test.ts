@@ -1215,3 +1215,138 @@ it('inspects implicit title appearance and edits one field without replacing the
   expect(() => edit('appearance.outline.width', 0.26)).toThrow();
   expect(doc.advancedContent.annotationEffects!.textClips![0]!.appearance?.weight).toBe(600);
 });
+
+it('describes sparse zoom blur by phase and outgoing key and writes only the selected controls', () => {
+  const doc: ReviewDocument = {
+    edits: [],
+    annotations: [],
+    canvasComments: [],
+    advancedContent: createQuickEditAdvancedContent(),
+  };
+  const shot = createQuickEditZoomRegion({ id: 'shot', at: 0, duration: 3 });
+  shot.keys = [
+    {
+      id: 'a',
+      at: 0,
+      family: 'zoom',
+      transition: 'hold',
+      transform: { scale: 1, centerX: 0.5, centerY: 0.5 },
+    },
+    { id: 'b', at: 1, family: 'zoom', transform: { scale: 2, centerX: 0.5, centerY: 0.5 } },
+  ];
+  const second = createQuickEditZoomRegion({ id: 'end', at: 4, duration: 3 });
+  doc.advancedContent.zoom.regions = [shot, second];
+  const base = 'zoom/regions/@shot';
+  function field(id: string, name: string) {
+    const item = inspectReviewObjects(doc, id);
+    if (Array.isArray(item)) throw Error('missing');
+    return item.properties.find((p) => Reflect.get(p, 'path').join('.') === name);
+  }
+  function edit(id: string, path: string, value: boolean | string | number) {
+    doc.advancedContent = planReviewBatch(doc, 10, [
+      {
+        type: 'object.edit',
+        action: 'update',
+        id,
+        changes: [{ action: 'set', path: path.split('.'), value }],
+      },
+    ]).after;
+  }
+  const a = base + '/keys/@a';
+  expect(field(base, 'motionBlur.enter.strength')).toMatchObject({
+    min: 0,
+    max: 1,
+    step: 0.01,
+    current: 0.5,
+    initial: 0.5,
+    reason: 'blur-disabled',
+  });
+  expect(field(base, 'motionBlur.link.enabled')).toMatchObject({
+    active: false,
+    reason: 'no-link',
+  });
+  expect(field(a, 'motionBlur.enabled')).toMatchObject({ active: false, reason: 'hold' });
+  expect(field(base + '/keys/@b', 'motionBlur.enabled')).toBeUndefined();
+  expect(shot.motionBlur).toBeUndefined();
+  doc.advancedContent = planReviewBatch(doc, 10, [
+    {
+      type: 'object.edit',
+      action: 'update',
+      id: base,
+      changes: [
+        { action: 'set', path: ['motionBlur', 'enter', 'enabled'], value: true },
+        { action: 'set', path: ['motionBlur', 'exit', 'strength'], value: 0.8 },
+      ],
+    },
+  ]).after;
+  expect(doc.advancedContent.zoom.regions[0]!.motionBlur).toEqual({
+    enter: { enabled: true, strength: 0.5 },
+    exit: { enabled: false, strength: 0.8 },
+  });
+  edit(a, 'transition', 'linear');
+  edit(a, 'motionBlur.enabled', true);
+  expect(field(a, 'motionBlur.strength')).toMatchObject({
+    current: 0.5,
+    active: true,
+    animation: 'none',
+  });
+  expect(() => edit(a, 'motionBlur.strength', 1.01)).toThrow();
+  expect(field(a, 'motionBlur.strength')).toMatchObject({ current: 0.5 });
+  edit(base, 'linkTo', 'end');
+  expect(field(base, 'motionBlur.link.enabled')).toMatchObject({ active: true });
+  expect(field(base, 'motionBlur.exit.enabled')).toMatchObject({ active: false, reason: 'linked' });
+  expect(field('zoom/regions/@end', 'motionBlur.enter.enabled')).toMatchObject({
+    active: false,
+    reason: 'linked',
+  });
+  edit(base, 'motionBlur.link.enabled', true);
+  expect(field(base, 'motionBlur.link.strength')).toMatchObject({ current: 0.5, active: true });
+});
+
+it('exposes cursor composition for a manual camera without enabling it on read', () => {
+  const doc: ReviewDocument = {
+    edits: [],
+    annotations: [],
+    canvasComments: [],
+    advancedContent: createQuickEditAdvancedContent(),
+  };
+  const shot = createQuickEditZoomRegion({ id: 'camera', at: 0, duration: 3 });
+  shot.effect = '3d';
+  delete shot.cursorComposition;
+  doc.advancedContent.zoom.regions = [shot];
+  const id = 'zoom/regions/@camera';
+  const item = inspectReviewObjects(doc, id);
+  if (Array.isArray(item)) throw Error('missing');
+  expect(item.properties).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        path: ['cursorComposition', 'mode'],
+        values: ['off', 'orbit', 'left', 'right'],
+        current: 'off',
+      }),
+      expect.objectContaining({
+        path: ['cursorComposition', 'amount'],
+        reason: 'composition-off',
+        current: 0.5,
+        min: 0,
+        max: 1,
+        step: 0.01,
+      }),
+    ])
+  );
+  expect(item.properties.some((p) => Reflect.get(p, 'path')[0] === 'motionBlur')).toBe(false);
+  const changed = planReviewBatch(doc, 10, [
+    {
+      type: 'object.edit',
+      id,
+      action: 'update',
+      changes: [{ action: 'set', path: ['cursorComposition', 'mode'], value: 'left' }],
+    },
+  ]).after;
+  expect(shot.cursorComposition).toBeUndefined();
+  expect(changed.zoom.regions[0]!.cursorComposition).toEqual({
+    mode: 'left',
+    amount: 0.5,
+    smoothness: 0.6,
+  });
+});

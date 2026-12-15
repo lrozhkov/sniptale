@@ -13,7 +13,11 @@ import {
   CameraFollowTargetControls,
 } from '../../ui/camera-composition-controls';
 import { DEFAULT_CURSOR_COMPOSITION } from '../../features/video/project/motion/spatial';
-import type { MotionBlurSetting } from '../../features/video/project/motion/blur';
+import {
+  blurStrength,
+  defaultMotionBlur,
+  type MotionBlurSetting,
+} from '../../features/video/project/motion/blur';
 import { useCallback, useContext, useId, useRef, useState } from 'react';
 import { ReviewSpatialToolContext } from './spatial-controls';
 import type { SpatialTool } from './spatial-gesture';
@@ -1236,8 +1240,6 @@ export function ReviewZoomLinkInspector(props: {
   );
 }
 
-const DEFAULT_MOTION_BLUR: MotionBlurSetting = { enabled: false, strength: 0.5 };
-
 /** Blur is independent of easing and keeps its strength when disabled. */
 function ReviewMotionBlurSettings(props: {
   phase: 'enter' | 'exit' | 'link' | 'key';
@@ -1245,7 +1247,7 @@ function ReviewMotionBlurSettings(props: {
   disabled?: boolean | undefined;
   onChange(next: MotionBlurSetting): void;
 }) {
-  const value = props.value ?? DEFAULT_MOTION_BLUR;
+  const value = props.value ?? defaultMotionBlur;
   const disabled = Boolean(props.disabled);
   return (
     <div
@@ -1268,9 +1270,9 @@ function ReviewMotionBlurSettings(props: {
             label={translate('gallery.videoReview.motionBlurStrength')}
             rangePresentation="field"
             unit="%"
-            min={0}
-            max={100}
-            step={1}
+            min={blurStrength.min * 100}
+            max={blurStrength.max * 100}
+            step={blurStrength.step * 100}
             disabled={disabled}
             value={value.strength * 100}
             onChange={(strength) => {

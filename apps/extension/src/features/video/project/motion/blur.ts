@@ -1,11 +1,16 @@
 import { isBoundedNumber, isRecord } from '../validation/primitives';
 
-const MOTION_BLUR_PHASES = ['enter', 'exit', 'link'] as const;
+export const MOTION_BLUR_PHASES = ['enter', 'exit', 'link'] as const;
 export type MotionBlurPhase = (typeof MOTION_BLUR_PHASES)[number];
 export interface MotionBlurSetting {
   enabled: boolean;
   strength: number;
 }
+export const blurStrength = { min: 0, max: 1, step: 0.01, unit: 'fraction', initial: 0.5 } as const;
+export const defaultMotionBlur: MotionBlurSetting = {
+  enabled: false,
+  strength: blurStrength.initial,
+};
 export type MotionBlurPhases = Partial<Record<MotionBlurPhase, MotionBlurSetting>>;
 /** Scalar edits merge inside the current project updater. */
 export interface MotionBlurPhaseEdit {
@@ -20,7 +25,7 @@ export function parseMotionBlurSetting(value: unknown): MotionBlurSetting | unde
   if (
     !isRecord(value) ||
     typeof value['enabled'] !== 'boolean' ||
-    !isBoundedNumber(value['strength'], 0, 1)
+    !isBoundedNumber(value['strength'], blurStrength.min, blurStrength.max)
   )
     return null;
   return { enabled: value['enabled'], strength: value['strength'] };
@@ -49,7 +54,7 @@ export function motionBlurPhaseSetting(
   return (
     phases?.[phase] ?? {
       enabled: phases === undefined && legacy > 0,
-      strength: phases === undefined && legacy > 0 ? legacy : 0.5,
+      strength: phases === undefined && legacy > 0 ? legacy : blurStrength.initial,
     }
   );
 }
@@ -63,7 +68,8 @@ export function editMotionBlurPhase(
   if (
     !MOTION_BLUR_PHASES.some((phase) => phase === edit.phase) ||
     (edit.enabled !== undefined && typeof edit.enabled !== 'boolean') ||
-    (edit.strength !== undefined && !isBoundedNumber(edit.strength, 0, 1)) ||
+    (edit.strength !== undefined &&
+      !isBoundedNumber(edit.strength, blurStrength.min, blurStrength.max)) ||
     (edit.enabled === undefined && edit.strength === undefined)
   )
     return null;

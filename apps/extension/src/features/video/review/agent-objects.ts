@@ -4,9 +4,25 @@ import {
   textAppearanceField,
   parseReviewTextAppearance,
 } from './annotation-effects/text-appearance';
-import { reviewFocusTrack } from './advanced/focus-layout';
+import {
+  reviewFocusTrack,
+  quickEditFocusType,
+  resolveQuickEditFocusLink,
+} from './advanced/focus-layout';
 import { projectReviewFocus } from './focus-edits';
-import { parseCameraPerspective } from '../project/motion/spatial';
+import {
+  MOTION_BLUR_PHASES,
+  blurStrength,
+  defaultMotionBlur,
+  type MotionBlurPhase,
+} from '../project/motion/blur';
+import {
+  cursorRange,
+  cursorModes,
+  manualCursorComposition,
+  DEFAULT_CURSOR_COMPOSITION,
+  parseCameraPerspective,
+} from '../project/motion/spatial';
 import {
   positionCamera,
   positionForPose,
@@ -326,6 +342,65 @@ function paintProperties(document: ReviewDocument, path: string[], at?: number) 
   };
 }
 
+function phaseBlurReason(document: ReviewDocument, id: string, phase: MotionBlurPhase) {
+  const regions = document.advancedContent.zoom.regions;
+  const region = regions.find((r) => r.id === id);
+  if (!region || quickEditFocusType(region) !== 'zoom') return 'requires-zoom';
+  const linked =
+    phase === 'enter'
+      ? regions.some(
+          (r) =>
+            r.linkTo === id &&
+            resolveQuickEditFocusLink(regions, r.id, { sourceTime: true })?.target.id === id
+        )
+      : Boolean(resolveQuickEditFocusLink(regions, id, { sourceTime: true }));
+  if (phase === 'link') return linked ? undefined : 'no-link';
+  if (linked) return 'linked';
+  const transition = region[phase];
+  return transition.type === 'none' || transition.duration <= 0 ? 'no-transition' : undefined;
+}
+
+function focusSettings(item: Item, document: ReviewDocument, changes?: Request['changes']) {
+  const { path, value } = item;
+  const region = isFocus(path);
+  const key =
+    path.length === 5 && path[0] === 'zoom' && path[1] === 'regions' && path[3] === 'keys';
+  if (!region && !key) return value;
+  const owner = document.advancedContent.zoom.regions.find((r) => '@' + r.id === path[2]);
+  if (!owner) return value;
+  const family = quickEditFocusType(owner);
+  const needs = (name: string, phase?: string) =>
+    !changes ||
+    changes.some(
+      (c) =>
+        c.path[0] === name &&
+        (phase === undefined || c.path[1] === phase) &&
+        ((c.action === 'set' && c.path.length > (phase ? 2 : 1)) || c.action === 'merge')
+    );
+  if (key) {
+    if (
+      family !== 'zoom' ||
+      !owner.keys ||
+      owner.keys.at(-1)?.id === value['id'] ||
+      value['motionBlur'] !== undefined ||
+      !needs('motionBlur')
+    )
+      return value;
+    return { ...value, motionBlur: defaultMotionBlur };
+  }
+  if (family !== '3d' && family !== 'zoom') return value;
+  const settings = { ...value };
+  if (!owner.cursorComposition && needs('cursorComposition'))
+    settings['cursorComposition'] = manualCursorComposition;
+  if (family === 'zoom') {
+    const phases = { ...owner.motionBlur };
+    for (const phase of MOTION_BLUR_PHASES)
+      if (!phases[phase] && needs('motionBlur', phase)) phases[phase] = { ...defaultMotionBlur };
+    if (Object.keys(phases).length) settings['motionBlur'] = phases;
+  }
+  return settings;
+}
+
 function properties(item: Item, document: ReviewDocument, at?: number, duration?: number) {
   const { path, value } = item;
   const shape =
@@ -533,6 +608,52 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
         });
         continue;
       }
+      if (path[0] === 'zoom' && parents[0] === 'motionBlur') {
+        const phase = MOTION_BLUR_PHASES.find((p) => p === parents[1]);
+        const inactive =
+          phase && region
+            ? phaseBlurReason(document, region.id, phase)
+            : value['transition'] === 'hold'
+              ? 'hold'
+              : undefined;
+        const reason =
+          inactive ?? (name === 'strength' && !data['enabled'] ? 'blur-disabled' : undefined);
+        result.push({
+          path: fields,
+          current,
+          type: typeof current,
+          animation: 'none',
+          write: 'validate-with-dry-run',
+          ...(name === 'strength' ? blurStrength : { initial: false, values: [false, true] }),
+          active: !reason,
+          ...(reason ? { reason } : {}),
+        });
+        continue;
+      }
+      if (path[0] === 'zoom' && parents[0] === 'cursorComposition') {
+        const family = region && quickEditFocusType(region);
+        const initial = family === 'zoom' ? DEFAULT_CURSOR_COMPOSITION : manualCursorComposition;
+        const reason =
+          family !== '3d' && family !== 'zoom'
+            ? 'requires-camera'
+            : name === 'amount' && data['mode'] === 'off'
+              ? 'composition-off'
+              : undefined;
+        result.push({
+          path: fields,
+          current,
+          type: typeof current,
+          animation: 'none',
+          write: 'validate-with-dry-run',
+          ...(name === 'mode'
+            ? { values: cursorModes, initial: initial.mode }
+            : { ...cursorRange, initial: name === 'amount' ? initial.amount : initial.smoothness }),
+          active: !reason,
+          ...(reason ? { reason } : {}),
+          requires: 'cursor-path',
+        });
+        continue;
+      }
       if (appearance && parents[0] === 'appearance') {
         if (name === 'version') continue;
         result.push({
@@ -645,7 +766,7 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
   if (siblings && siblings.at(-1)?.id !== value['id'] && value['transition'] === undefined)
     walk({ transition: 'ease-in-out' }, []);
   if (pose && !pose.camera) walk({ ...defaultVirtualCamera() }, ['perspective', 'camera']);
-  walk(appearance ? { ...value, appearance } : value, []);
+  walk(appearance ? { ...value, appearance } : focusSettings(item, document), []);
   return result;
 }
 
@@ -870,7 +991,7 @@ export function planObjectEdit(
     if (!points.length) throw Error('no-voice-overlap');
     return { ...change, value: points };
   });
-  let base = value;
+  let base: Record<string, unknown> = focusSettings(item, document, requested);
   if (
     path[1] === 'textClips' &&
     path.length === 3 &&
@@ -881,7 +1002,7 @@ export function planObjectEdit(
   if (camera && changes.some((c) => c.path[0] === 'perspective' && c.path[1] === 'camera')) {
     const pose = parseCameraPerspective(value['perspective']);
     if (pose && !pose.camera)
-      base = { ...value, perspective: { ...pose, camera: defaultVirtualCamera() } };
+      base = { ...base, perspective: { ...pose, camera: defaultVirtualCamera() } };
   }
   if (shape) {
     const select = changes.find(
