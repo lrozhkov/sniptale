@@ -322,3 +322,28 @@ it('accepts shape binding and timed release on the existing title operations', (
       parseEditingRequest({ ...command, operations: [{ ...command.operations[0], parent }] })
     ).toThrow('invalid-request');
 });
+
+it('accepts a group copy with replacement text and rejects invalid placement or extra fields', () => {
+  const operation = {
+    type: 'object.edit',
+    action: 'duplicate',
+    id: '$plate',
+    group: { at: 4, titles: [{ id: '$name', text: 'Next' }] },
+  };
+  const command = {
+    type: 'edit.batch',
+    requestId: crypto.randomUUID(),
+    version: crypto.randomUUID(),
+    operations: [operation],
+  };
+  expect(parseEditingRequest(command)).toEqual(command);
+  for (const group of [
+    { at: -1 },
+    { at: 1, id: 'extra' },
+    { at: 2, titles: [{ id: '$name', text: 'x'.repeat(4097) }] },
+  ]) {
+    expect(() =>
+      parseEditingRequest({ ...command, operations: [{ ...operation, group }] })
+    ).toThrow('invalid-request');
+  }
+});

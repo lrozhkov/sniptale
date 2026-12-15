@@ -400,6 +400,7 @@ function planStep(
           kind: 'object',
           id: input.id,
           action: input.action,
+          ...(input.group ? { group: input.group } : {}),
           ...(input.onDependents ? { onDependents: input.onDependents } : {}),
           ...(input.changes ? { changes: input.changes } : {}),
         },
@@ -710,6 +711,15 @@ export function planReviewBatch(
         if (!target) throw new Error('missing-ref');
         return target;
       };
+      if (input.type === 'object.edit' && input.group?.titles) {
+        input = {
+          ...input,
+          group: {
+            ...input.group,
+            titles: input.group.titles.map((title) => ({ ...title, id: resolve(title.id) })),
+          },
+        };
+      }
       if ('parent' in input && input.parent?.id) {
         input = { ...input, parent: { ...input.parent, id: resolve(input.parent.id) } };
       }

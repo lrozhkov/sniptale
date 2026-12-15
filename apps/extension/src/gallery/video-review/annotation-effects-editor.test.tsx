@@ -2048,3 +2048,48 @@ it('commits both rectangle pieces together and selects the right side', async ()
     id: editor.lane!.shapeClips![1]!.id,
   });
 });
+
+it('copies a group at the playhead with one history entry and refuses partial copies', async () => {
+  const { commands, select } = setup(false, true);
+  await act(async () => {
+    await editor.addText({ start: 0, end: 1.6 }, null, commands!.capture()!);
+  });
+  await act(async () => {
+    await editor.addText({ start: 0.2, end: 1.5 }, 'Label', commands!.capture()!);
+  });
+  const shape = editor.lane!.shapeClips![0]!;
+  const title = editor.lane!.textClips![0]!;
+  await settle(() =>
+    editor.changeText(title.id, (clip) => ({
+      ...clip,
+      parent: { id: shape.id, pose: { x: 0.5, y: 0.5, width: 0.5, height: 0.5, rotation: 0 } },
+    }))
+  );
+  const cursor = session.getSnapshot().snapshot.workspace.cursor;
+  await settle(() => editor.copyGroup(shape.id, 3));
+  expect(session.getSnapshot().snapshot.workspace.cursor).toBe(cursor);
+  expect(editor.failure).toBe('groupRange');
+  await settle(() => editor.copyGroup(shape.id, 2));
+  expect(editor.failure).toBeNull();
+  expect(session.getSnapshot().snapshot.workspace.cursor).toBe(cursor + 1);
+  const copy = editor.lane!.shapeClips![1]!;
+  expect(editor.lane!.textClips![1]).toMatchObject({
+    text: 'Label',
+    start: 2.2,
+    end: 3.5,
+    parent: { id: copy.id },
+  });
+  expect(select).toHaveBeenLastCalledWith({ kind: 'annotation-effect', id: copy.id });
+
+  const held = Promise.withResolvers<void>();
+  holdFlush = () => held.promise;
+  await act(async () => editor.copyGroup(shape.id, 0.5));
+  await act(async () => session.history('undo'));
+  holdFlush = null;
+  await act(async () => {
+    held.resolve();
+    await Promise.resolve();
+  });
+  expect(editor.lane!.shapeClips).toHaveLength(1);
+  expect(editor.failure).toBe('stale');
+});

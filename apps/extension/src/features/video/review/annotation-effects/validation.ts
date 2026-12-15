@@ -17,6 +17,7 @@ import {
 import { isPlainRecord, isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { EFFECT_BUNDLE_LIMITS } from '../../project/effect-bundle/limits';
 import {
+  MAX_TOTAL_TEXT_ANCHOR_SPANS,
   REVIEW_ANNOTATION_PHASE_TEMPO_MAX,
   REVIEW_ANNOTATION_PHASE_TEMPO_MIN,
   textLoopFields,
@@ -54,8 +55,7 @@ const MAX_RETAINED_BYTES = 512 * 1024 * 1024;
 const MAX_TIME = 86_400;
 const MAX_CONCURRENT_TEXT_WORK = 8192;
 const TEXT_CLIP_PAINT_COST = 64;
-/** Aggregate physical-span budget across all text clips in one lane (4x single-clip limit). */
-export const MAX_TOTAL_TEXT_ANCHOR_SPANS = 16_384;
+export { MAX_TOTAL_TEXT_ANCHOR_SPANS };
 const identity = (value: unknown): value is string =>
   typeof value === 'string' &&
   value.length > 0 &&

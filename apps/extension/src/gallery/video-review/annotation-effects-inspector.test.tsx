@@ -98,6 +98,7 @@ function fixture(name: string) {
     addText: vi.fn(),
     changeShape: vi.fn(),
     splitShape: vi.fn(),
+    copyGroup: vi.fn(),
     orderShape: vi.fn(),
     liveTool: createLiveTool(),
     curveSelection: { read: () => null, subscribe: () => () => {}, show: () => () => {} },

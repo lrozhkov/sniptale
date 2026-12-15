@@ -1,3 +1,5 @@
+import { reviewSelectionSeekTarget } from './use-review-selection';
+import { reviewTargets } from '../../features/video/review/jobs';
 import type { projectView } from './connected-session';
 import { applyProjectUpdate, projectEvents } from './project-events';
 import { expect, it, vi } from 'vitest';
@@ -5,7 +7,7 @@ import { createQuickEditAdvancedState } from '../../features/video/review/advanc
 import { createVideoReviewSession } from '../../workflows/video-review/session';
 import { createGalleryAgentSession, bindGalleryAgentSession } from './agent-session';
 
-function open(context?: Parameters<typeof createGalleryAgentSession>[2]) {
+function open(context?: Parameters<typeof createGalleryAgentSession>[2], duration = 4) {
   const advanced = createQuickEditAdvancedState();
   advanced.ui.mode = 'advanced';
   const session = createVideoReviewSession({
@@ -13,7 +15,7 @@ function open(context?: Parameters<typeof createGalleryAgentSession>[2]) {
       aggregateId: 'recording:r',
       sourceAssetId: 'source',
       formatVersion: 1,
-      source: { duration: 4, width: 640, height: 360, mimeType: 'video/webm', size: 5 },
+      source: { duration, width: 640, height: 360, mimeType: 'video/webm', size: 5 },
       revision: 1,
       cursor: 0,
       history: [],
@@ -1134,5 +1136,75 @@ it('blocks beat analysis during a gesture without blocking ordinary metadata', a
   } finally {
     agent.close();
     await agent.session.dispose();
+  }
+});
+
+it('detaches a copied title at its inspected first frame after a speed edit', async () => {
+  const agent = open(
+    () =>
+      ({
+        resource: { session: agent.session, source: { mimeType: 'video/webm' } },
+        exporter: { index: { boundaries: [0, 6, 10, 11, 12], audioCodec: 'opus' } },
+      }) as unknown as import('./agent-output').OutputContext,
+    12
+  );
+  agent.session.setAutosaveEnabled(false);
+  const batch = async (operations: object[], timeline?: object[]) =>
+    agent.execute({
+      type: 'edit.batch',
+      version: (await agent.inspect()).version,
+      requestId: crypto.randomUUID(),
+      operations,
+      timeline,
+    });
+  try {
+    const range = { start: 5, end: 6, timeDomain: 'result' };
+    await batch([
+      { type: 'shape.create', ref: 'row', ...range },
+      { type: 'title.create', ...range, text: 'Row', parent: { id: '$row', at: 5 } },
+    ]);
+    await batch(
+      [{ type: 'titles.style', color: '#abcdef' }],
+      [
+        { kind: 'cut', start: 10, end: 11 },
+        { kind: 'speed', start: 0, end: 6, rate: 1.5, audio: 'speed' },
+      ]
+    );
+    const shape =
+      agent.session.getSnapshot().document.advancedContent.annotationEffects!.shapeClips![0]!;
+    await batch([
+      {
+        type: 'object.edit',
+        id: 'annotationEffects/shapeClips/@' + shape.id,
+        action: 'duplicate',
+        group: { at: 1.4 },
+      },
+    ]);
+    const state = await agent.inspect();
+    if (!('titles' in state)) throw new Error('missing-project');
+    const { id, resultSlices } = state.titles[1]!;
+    const at = resultSlices[0]!.start;
+    const { document, snapshot } = agent.session.getSnapshot();
+    const target = reviewTargets(document, 12);
+    const selection = reviewSelectionSeekTarget(
+      { kind: 'annotation-effect', id },
+      {
+        document,
+        duration: 12,
+        advanced: { ...snapshot.workspace.advanced, ...document.advancedContent },
+        sourceTime: 0,
+        resultTime: 0,
+        markers: [],
+      }
+    );
+    expect(selection).toEqual({ domain: 'result', time: at });
+    const task = target({ kind: 'element', type: 'title', id });
+    await batch([{ type: 'titles.style', ids: [id], parent: { id: null, at } }]);
+    expect(at).toBe(1.4);
+    expect(task.slices[0]?.start).toBe(at);
+    const lane = agent.session.getSnapshot().document.advancedContent.annotationEffects;
+    expect(lane?.textClips?.find((title) => title.id === id)?.parent).toBeUndefined();
+  } finally {
+    agent.close();
   }
 });

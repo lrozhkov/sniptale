@@ -23,7 +23,7 @@ import { projectReviewTextFragment } from '../../features/video/review/text-proj
 import { projectReviewVoiceover } from '../../features/video/review/voiceover-edits';
 import { buildReviewAudioTimeMap, buildReviewTimeMap } from '../../features/video/review/timeline';
 import { projectReviewFocus } from '../../features/video/review/focus-edits';
-import { projectReviewVisualAnchor } from '../../features/video/review/visual-anchor';
+import { projectReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/timing';
 import {
   agentAudioFile,
   attachAgentImage,
@@ -117,10 +117,7 @@ function inspectProject(
     titles:
       before.annotationEffects?.textClips?.map((clip) => ({
         id: clip.id,
-        resultSlices: (clip.visualAnchor
-          ? projectReviewVisualAnchor(clip.visualAnchor, segments)
-          : [clip]
-        ).map(bounds),
+        resultSlices: projectReviewAnnotationTextClip(clip, segments).slices.map(bounds),
         text: clip.text,
         box: {
           x: clip.transform.x,

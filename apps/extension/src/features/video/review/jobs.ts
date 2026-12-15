@@ -1,3 +1,4 @@
+import { projectReviewAnnotationTextClip } from './annotation-effects/timing';
 import { reviewMessageSchema, type ReviewLedger, type ReviewJob } from './ledger';
 export type { ReviewLedger, ReviewJob } from './ledger';
 import type { ReviewAnchor, ReviewAnnotation, ReviewDocument, ReviewNoteContext } from './types';
@@ -37,12 +38,14 @@ function elementSlices(
           ? content.annotationEffects?.textClips?.find((value) => value.id === id)
           : content.annotationEffects?.instances.find((value) => value.id === id);
       if (!item) return;
+      if ('text' in item)
+        return { name: item.text, slices: projectReviewAnnotationTextClip(item, segments).slices };
       const slices = item.visualAnchor
         ? projectReviewVisualAnchor(item.visualAnchor, segments)
-        : 'text' in item || item.timeDomain === 'result'
+        : item.timeDomain === 'result'
           ? [item]
           : source(item);
-      return { name: 'text' in item ? item.text : '', slices };
+      return { name: '', slices };
     }
     case 'zoom': {
       const item = content.zoom.regions.find((value) => value.id === id);

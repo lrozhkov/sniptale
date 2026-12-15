@@ -208,6 +208,24 @@ const objectEdit = {
   id: z.string().min(1).max(8192),
   action: z.enum(['update', 'duplicate', 'delete']),
   changes: trackChanges.optional(),
+  group: z
+    .strictObject({
+      at: z.number().nonnegative(),
+      titles: z
+        .array(
+          z.strictObject({
+            id: z.string().min(1).max(8192),
+            text: z.string().trim().min(1).max(4096),
+          })
+        )
+        .max(512)
+        .optional(),
+    })
+    .optional()
+    .describe(
+      'Duplicate a shape with its attached titles at result seconds. ' +
+        'Optionally replace text by title address or batch reference. Omit changes and keys.'
+    ),
   onDependents: z
     .literal('unlink')
     .optional()

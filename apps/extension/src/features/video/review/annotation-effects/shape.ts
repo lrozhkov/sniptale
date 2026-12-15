@@ -1,3 +1,4 @@
+import { MAX_TOTAL_TEXT_ANCHOR_SPANS, prepareReviewAnnotationAppend } from './types';
 import {
   isGraphicKind,
   isConnector,
@@ -18,12 +19,20 @@ import {
   setRectanglePoint,
 } from '../../project/motion/rectangle';
 import {
+  anchorReviewVisualBounded,
+  VISUAL_EDGE_TOLERANCE,
+  MAX_REVIEW_VISUAL_ANCHOR_SPANS,
+  type ReviewVisualPlacement,
   isCanonicalReviewVisualAnchor,
   parseReviewVisualAnchor,
   splitReviewVisualAnchor,
 } from '../visual-anchor';
 import type { ReviewTimeSegment } from '../time-segment';
-import { projectReviewAnnotationTextClip, resolveReviewAnnotationTextTime } from './timing';
+import {
+  projectAnchoredAnnotationSlices,
+  projectReviewAnnotationTextClip,
+  resolveReviewAnnotationTextTime,
+} from './timing';
 
 export function createReviewRectangle(
   start: number,
@@ -423,6 +432,117 @@ export function splitReviewRectangle(
       instances: lane.instances.map(reorder),
       ...(lane.textClips ? { textClips: lane.textClips.map(reorder) } : {}),
       shapeClips: lane.shapeClips!.flatMap((c) => (c.id === id ? [left, right] : [reorder(c)])),
+    },
+  };
+}
+
+/** Move the visible slices together and keep each slice's original local animation clock. */
+function groupPlacement(
+  clip: ReviewVisualPlacement,
+  origin: number,
+  at: number,
+  segments: readonly ReviewTimeSegment[],
+  budget: number,
+  nextLive: number
+) {
+  const limit = segments.at(-1)?.resultEnd ?? 0;
+  function shift(time: number) {
+    const result = at + (time - origin);
+    // A translated decimal endpoint can miss a touching edge by a rounding unit.
+    if (!Number.isFinite(result)) throw new Error('group-out-of-range');
+    if (Math.abs(result - limit) <= VISUAL_EDGE_TOLERANCE) return limit;
+    if (Math.abs(result - nextLive) <= VISUAL_EDGE_TOLERANCE) return nextLive;
+    if (Math.abs(result) <= VISUAL_EDGE_TOLERANCE) return 0;
+    if (result < 0 || result > limit) throw new Error('group-out-of-range');
+    return result;
+  }
+  if (!clip.visualAnchor) return { start: shift(clip.start), end: shift(clip.end) };
+  const slices = projectAnchoredAnnotationSlices(clip.visualAnchor, clip.start, segments);
+  const first = slices[0];
+  if (!first) throw new Error('inactive-group-member');
+  const start = shift(first.start);
+  const visualAnchor: NonNullable<ReviewVisualPlacement['visualAnchor']> = [];
+  for (const slice of slices) {
+    const range: ReviewVisualPlacement = { start: shift(slice.start), end: shift(slice.end) };
+    const placed = anchorReviewVisualBounded(
+      range,
+      segments,
+      Math.min(budget, MAX_REVIEW_VISUAL_ANCHOR_SPANS) - visualAnchor.length,
+      { firstStart: start, nextStart: nextLive }
+    );
+    if (!placed?.item.visualAnchor) throw new Error('invalid-group-placement');
+    for (const span of placed.item.visualAnchor) {
+      visualAnchor.push({
+        ...span,
+        offset: slice.offset + span.offset * slice.rate,
+        rate: span.rate / slice.rate,
+      });
+    }
+  }
+  return { start, end: start + (clip.end - clip.start), visualAnchor };
+}
+
+export function copyReviewGroup(
+  lane: ReviewAnnotationEffects,
+  id: string,
+  at: number,
+  segments: readonly ReviewTimeSegment[],
+  replacements: ReadonlyMap<string, string> = new Map()
+) {
+  const shape = lane.shapeClips?.find((c) => c.id === id);
+  const titles = lane.textClips?.filter((c) => c.parent?.id === id);
+  if (
+    !shape ||
+    !titles?.length ||
+    [...replacements.keys()].some((key) => !titles.some((c) => c.id === key))
+  )
+    throw new Error('missing-group-member');
+  const members = [shape, ...titles].sort((a, b) => a.order - b.order);
+  const { lane: base, order } = prepareReviewAnnotationAppend(lane, members.length);
+  const copyId = crypto.randomUUID();
+  const first = projectReviewAnnotationTextClip(shape, segments).slices[0];
+  if (!first) throw new Error('inactive-group-member');
+  const origin = first.start;
+  let nextLive = Infinity;
+  if (shape.enabled && shape.sourceX !== undefined) {
+    for (const other of lane.shapeClips ?? []) {
+      if (!other.enabled || other.sourceX === undefined) continue;
+      for (const part of projectReviewAnnotationTextClip(other, segments).slices) {
+        if (part.end > at && part.end - at <= VISUAL_EDGE_TOLERANCE) at = part.end;
+        if (part.end > at) nextLive = Math.min(nextLive, part.start);
+      }
+    }
+  }
+  let budget = MAX_TOTAL_TEXT_ANCHOR_SPANS;
+  for (const item of [...(lane.shapeClips ?? []), ...(lane.textClips ?? [])])
+    budget -= item.visualAnchor?.length ?? 0;
+  function placement(clip: (typeof members)[number]) {
+    const placed = groupPlacement(clip, origin, at, segments, budget, nextLive);
+    budget -= placed.visualAnchor?.length ?? 0;
+    return { ...placed, order: order + members.indexOf(clip) };
+  }
+  const root = { ...structuredClone(shape), ...placement(shape), id: copyId };
+  const copy = editRectangleKeys(movedRectangle(shape, root), [], true);
+  const last = projectReviewAnnotationTextClip(copy, segments).slices.at(-1);
+  if (!last) throw new Error('invalid-group-placement');
+  if (last.end > nextLive) throw new Error('group-live-overlap');
+  const children = titles.map((title) => {
+    const child = structuredClone(title);
+    if (!child.parent) throw new Error('missing-group-member');
+    child.parent.id = copyId;
+    return {
+      ...child,
+      ...placement(title),
+      id: crypto.randomUUID(),
+      text: replacements.get(title.id) ?? title.text,
+    };
+  });
+  return {
+    copyId,
+    lane: {
+      ...base,
+      shapeClips: [...(base.shapeClips ?? []), copy],
+      textClips: [...(base.textClips ?? []), ...children],
     },
   };
 }

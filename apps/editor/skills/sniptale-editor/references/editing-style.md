@@ -120,6 +120,16 @@ Keep a heading on the screen. Attach a short label to a moving shape when the la
 
 Use `titles.style` with `ids` and `parent` to change the link. To release the label in place, set `parent` to `{"id":null,"at":3}`. The link does not change the paint order. The label disappears outside the active interval of its parent.
 
+To reuse the badge, append this operation to the same batch. Allow four seconds after the new start time.
+
+```json
+{"type":"object.edit","id":"$badge","action":"duplicate","ref":"second","group":{"at":6,"titles":[{"id":"$name","text":"READY"}]}}
+```
+
+The copy keeps the motion and all attached labels. Each copy has independent keys. Omit `group.titles` to keep all text. For an existing shape, read its `titles` addresses with `tracks.read`. Use these addresses instead of batch references. Apply further changes to `$second` in a separate operation.
+
+For a live group, choose an interval without another live region. Check the source area again at the new time. If the content moved, update the source keys on the copy.
+
 For a live detail, keep the label clear of the original source area. Check the first, middle and last frames. If the editor cannot check separation, it hides the copy. Keep masks in place.
 
 ### Lift a detail that changes

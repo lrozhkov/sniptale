@@ -1,3 +1,8 @@
+import { anchorReviewVisual, projectReviewVisualAnchor } from './visual-anchor';
+import {
+  projectReviewAnnotationTextClip,
+  resolveReviewAnnotationTextTime,
+} from './annotation-effects/timing';
 import { shapeParent } from '../project/motion/shape-parent';
 import { reviewGraphicsAt } from '../composition/draw/annotation-graphics';
 import { expect, it } from 'vitest';
@@ -9,6 +14,7 @@ import { fixture } from './project-conversion.test-support';
 import { planReviewProjectConversion } from './project-conversion';
 import {
   movedRectangle,
+  copyReviewGroup,
   splitReviewRectangle,
   createReviewRectangle,
   parseReviewShape,
@@ -19,7 +25,8 @@ import { createReviewAnnotationTextClip } from './annotation-effects/text-animat
 import { prepareReviewAnnotationAppend } from './annotation-effects/types';
 import { loadQuickEditAdvancedContentState } from './advanced/validation';
 import { resolveQuickEditEffectiveState } from './advanced/effective';
-import { applyReviewOperation, replayReviewHistory } from './document';
+import { CANONICAL_REVIEW_EDIT_FLAGS, applyReviewOperation, replayReviewHistory } from './document';
+import { REVIEW_SPEED_RATES, type ReviewSpeedRate } from './speed';
 import { buildReviewTimeMap } from './timeline';
 import { patchTrackContent } from './track-editing';
 
@@ -518,3 +525,249 @@ it.each([true, false])(
     }
   }
 );
+
+it.each([true, false])(
+  'copies the visible group after a speed edit with the same phase in Gallery and Native (prior cut %s)',
+  (cut) => {
+    const { input, shape } = scene();
+    shape.end = 2;
+    shape.keys = {
+      x: [
+        { at: 0, id: 'left', value: 0, transition: 'linear' },
+        { at: 2, id: 'right', value: 0.4, transition: 'linear' },
+      ],
+    };
+    const title = createReviewAnnotationTextClip('linked', 'Row', 1.25, 2, 1);
+    title.parent = shapeParent(shape.id, reviewShapeAt(shape, 0)!);
+    input.document.advancedContent.annotationEffects!.textClips = [title];
+    const before = cut
+      ? applyReviewOperation(
+          input.document,
+          {
+            ...CANONICAL_REVIEW_EDIT_FLAGS,
+            target: 'edit',
+            before: null,
+            id: 'cut-op',
+            at: 0,
+            after: { kind: 'cut', start: 7, end: 8, requestedStart: 7, requestedEnd: 8, id: 'cut' },
+          },
+          input.source
+        )
+      : input.document;
+    const edited = applyReviewOperation(
+      before,
+      {
+        ...CANONICAL_REVIEW_EDIT_FLAGS,
+        target: 'edit',
+        before: null,
+        id: 'speed-op',
+        at: 1,
+        after: {
+          kind: 'speed',
+          start: 0,
+          end: 2,
+          requestedStart: 0,
+          requestedEnd: 2,
+          rate: 0.5,
+          audio: 'speed',
+          id: 'slow',
+        },
+      },
+      input.source
+    );
+    const segments = buildReviewTimeMap(input.source.duration, edited.edits);
+    const lane = edited.advancedContent.annotationEffects!;
+    const copy = copyReviewGroup(lane, shape.id, 4, segments);
+    const copied = copy.lane.shapeClips[1]!;
+    const label = copy.lane.textClips[1]!;
+    expect(reviewShapeAt(copied, 7, segments)?.x).toBeCloseTo(0.3);
+    edited.advancedContent.annotationEffects = copy.lane;
+    const plan = planReviewProjectConversion({ ...input, document: edited });
+    if (plan.status !== 'prepared') throw Error(JSON.stringify(plan.issues));
+    const project = hydrateVideoProject(JSON.parse(JSON.stringify(plan.project)));
+    expect(isExportReadyVideoProject(project)).toBe(true);
+    for (const at of [5.1, 5.5, 6.4, 6.6, 7.5, 8]) {
+      const frame = reviewGraphicsAt(copy.lane, at, segments, project).find(
+        (item) =>
+          item.id === label.id &&
+          'text' in item &&
+          resolveReviewAnnotationTextTime(item, at, segments)
+      );
+      const native = resolveVideoCompositionFrame(project, at).visualLayers.find(
+        (item) => item.kind === 'text' && item.clip.titleSample?.document.id === label.id
+      );
+      if (cut ? at < 6.5 || at >= 8 : at < 5.25 || at >= 6) {
+        expect(frame).toBeUndefined();
+        expect(native).toBeUndefined();
+        continue;
+      }
+      if (!frame || 'kind' in frame) throw Error('missing copied title');
+      expect(native?.x).toBeCloseTo(frame.transform.x * project.width, 7);
+    }
+  }
+);
+
+it('copies a decimal end key without changing the source or relaxing the parser', () => {
+  const shape = createReviewRectangle(0, 1.1, 0);
+  shape.keys = { x: [{ id: 'end', at: 1.1, value: 0.25, transition: 'linear' }] };
+  const title = createReviewAnnotationTextClip('linked', 'Row', 0, 1.1, 1);
+  title.parent = shapeParent(shape.id, reviewShapeAt(shape, 0)!);
+  const { lane } = copyReviewGroup(
+    { enabled: true, instances: [], shapeClips: [shape], textClips: [title] },
+    shape.id,
+    4,
+    buildReviewTimeMap(8, [])
+  );
+  expect(lane.shapeClips[1]!.keys!.x![0]!.at).toEqual(5.1 - 4);
+  expect(shape.keys.x![0]!.at).toBe(1.1);
+  expect(parseReviewShape({ ...shape, start: 4, end: 5.1 })).toBeNull();
+});
+
+it.each([12, 14])(
+  'fits a decimal live group up to the exact boundary in a %ss project',
+  (limit) => {
+    const shape = createReviewRectangle(4.6, 8.3, 0, true);
+    const title = createReviewAnnotationTextClip('linked', 'Row', 4.6, 8.3, 1);
+    title.parent = shapeParent(shape.id, reviewShapeAt(shape, 4.6)!);
+    const shapeClips = [shape];
+    if (limit > 12) shapeClips.push(createReviewRectangle(12, 14, 2, true));
+    const lane = { enabled: true, instances: [], shapeClips, textClips: [title] };
+    const duplicate = (at: number) =>
+      copyReviewGroup(lane, shape.id, at, buildReviewTimeMap(limit, []));
+    expect(duplicate(8.3).lane.shapeClips.at(-1)).toMatchObject({ start: 8.3, end: 12 });
+    expect(duplicate(8.3).lane.textClips.at(-1)).toMatchObject({ start: 8.3, end: 12 });
+    expect(() => duplicate(8.300001)).toThrow(
+      limit === 12 ? 'group-out-of-range' : 'group-live-overlap'
+    );
+  }
+);
+
+function groupSpeedMap(base = 0, rate: ReviewSpeedRate = 1.5) {
+  return buildReviewTimeMap(base + 12, [
+    ...(base
+      ? [
+          {
+            kind: 'cut' as const,
+            start: 0,
+            end: base,
+            requestedStart: 0,
+            requestedEnd: base,
+            id: 'trim',
+          },
+        ]
+      : []),
+    {
+      kind: 'speed',
+      start: base,
+      end: base + 6,
+      requestedStart: base,
+      requestedEnd: base + 6,
+      rate,
+      audio: 'speed',
+      id: 'fast',
+    },
+  ]);
+}
+
+it.each([
+  { end: 2.1, at: 1.4, overlap: 1.399999 },
+  { end: 1.5, at: 2.2, overlap: 2.200001 },
+])('fits a live group between neighbours at $at after a rate change', ({ end, at, overlap }) => {
+  const original = buildReviewTimeMap(12, []);
+  const shape = anchorReviewVisual(createReviewRectangle(0, end, 0, true), original);
+  const title = anchorReviewVisual(
+    createReviewAnnotationTextClip('linked', 'Row', 0, end, 1),
+    original
+  );
+  title.parent = shapeParent(shape.id, reviewShapeAt(shape, 0)!);
+  const shapeClips = [shape, createReviewRectangle(3.2, 4, 2, true)];
+  const lane = { enabled: true, instances: [], shapeClips, textClips: [title] };
+  const segments = groupSpeedMap();
+  const duplicate = (time: number) => copyReviewGroup(lane, shape.id, time, segments);
+  const copy = duplicate(at).lane;
+  for (const clip of [copy.shapeClips.at(-1)!, copy.textClips.at(-1)!]) {
+    const slice = projectReviewVisualAnchor(clip.visualAnchor!, segments)[0]!;
+    expect(slice.start).toBeGreaterThanOrEqual(end / 1.5);
+    expect(slice.start).toBeCloseTo(at, 12);
+    expect(slice.end).toBeLessThanOrEqual(3.2);
+    expect(slice.end).toBeCloseTo(at + end / 1.5, 12);
+  }
+  expect(() => duplicate(overlap)).toThrow('group-live-overlap');
+});
+
+it('keeps the frame on an internal speed seam of a copied live group', () => {
+  const original = buildReviewTimeMap(12, []);
+  const shape = anchorReviewVisual(createReviewRectangle(4.5, 7, 0, true), original);
+  const title = anchorReviewVisual(
+    createReviewAnnotationTextClip('linked', 'Row', 4.5, 7, 1),
+    original
+  );
+  title.parent = shapeParent(shape.id, reviewShapeAt(shape, 4.5)!);
+  const lane = { enabled: true, instances: [], shapeClips: [shape], textClips: [title] };
+  const segments = groupSpeedMap();
+  const copy = copyReviewGroup(lane, shape.id, 0.4, segments).lane;
+  for (const frame of [41, 42, 43]) {
+    const time = frame / 30;
+    expect(reviewShapeAt(copy.shapeClips[1]!, time, segments)).not.toBeNull();
+    const clock = resolveReviewAnnotationTextTime(copy.textClips[1]!, time, segments);
+    expect(clock?.elapsed).toBeCloseTo(time < 1.4 ? (time - 0.4) * 1.5 : time + 0.1, 12);
+  }
+});
+
+it.each([
+  { base: 0, rate: 1.5 as const, offset: 4.5 },
+  { base: 0, rate: 1.5 as const, offset: 6 },
+  { base: 10, rate: 1.5 as const, offset: 4.5 },
+  ...[7200, 172780].flatMap((base) =>
+    REVIEW_SPEED_RATES.map((rate) => ({ base, rate, offset: 9 }))
+  ),
+])('switches live groups at frame 42 after trimming $base at $rate × ($offset)', (params) => {
+  const { base, rate, offset } = params;
+  const original = buildReviewTimeMap(base + 12, []);
+  const start = base + offset;
+  const end = start + (offset === 4.5 ? 1.5 : 1);
+  const shape = anchorReviewVisual(createReviewRectangle(start, end, 0, true), original);
+  const title = anchorReviewVisual(
+    createReviewAnnotationTextClip('linked', 'Row', start, end, 1),
+    original
+  );
+  title.parent = shapeParent(shape.id, reviewShapeAt(shape, start)!);
+  const previous = createReviewRectangle(0, 1.4, 2, true);
+  const lane = { enabled: true, instances: [], shapeClips: [shape, previous], textClips: [title] };
+  const segments = groupSpeedMap(base, rate);
+  const copy = copyReviewGroup(lane, shape.id, 1.4, segments).lane;
+  const next = copy.shapeClips[2]!;
+  for (const frame of [41, 42, 43]) {
+    const time = frame / 30;
+    expect(Boolean(reviewShapeAt(previous, time, segments))).toBe(frame < 42);
+    expect(Boolean(reviewShapeAt(next, time, segments))).toBe(frame >= 42);
+    const clock = resolveReviewAnnotationTextTime(copy.textClips[1]!, time, segments);
+    expect(Boolean(clock)).toBe(frame >= 42);
+  }
+  expect(projectReviewAnnotationTextClip(next, segments).slices[0]?.start).toBe(1.4);
+  expect(() => copyReviewGroup(lane, shape.id, 1.399999, segments)).toThrow('group-live-overlap');
+});
+
+it('retains the first frame and title when duplicating the previous live copy', () => {
+  const original = buildReviewTimeMap(12, []);
+  const shape = anchorReviewVisual(createReviewRectangle(6, 7, 0, true), original);
+  const title = anchorReviewVisual(
+    createReviewAnnotationTextClip('linked', 'Row', 6, 7, 1),
+    original
+  );
+  title.parent = shapeParent(shape.id, reviewShapeAt(shape, 6)!);
+  const shapeClips = [shape, createReviewRectangle(0, 1.4, 2, true)];
+  const lane = { enabled: true, instances: [], shapeClips, textClips: [title] };
+  const segments = groupSpeedMap();
+  const first = copyReviewGroup(lane, shape.id, 1.4, segments);
+  const next = copyReviewGroup(first.lane, first.copyId, 2.4, segments);
+  for (const frame of [71, 72, 73]) {
+    const time = frame / 30;
+    const visible = next.lane.shapeClips.filter((clip) => reviewShapeAt(clip, time, segments));
+    expect(visible.map((clip) => clip.id)).toEqual([frame < 72 ? first.copyId : next.copyId]);
+    const titles = next.lane.textClips.filter((clip) =>
+      resolveReviewAnnotationTextTime(clip, time, segments)
+    );
+    expect(titles.map((clip) => clip.parent?.id)).toEqual([visible[0]!.id]);
+  }
+});

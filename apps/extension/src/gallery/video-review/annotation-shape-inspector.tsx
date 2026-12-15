@@ -28,6 +28,7 @@ import {
   ChevronRight,
   ChartSpline,
   Copy,
+  Files,
   Trash2,
   BringToFront,
   SendToBack,
@@ -64,7 +65,12 @@ import {
   useLiveTool,
   type LiveLayout,
 } from './live-region-edit';
-import { ColorField, ToggleField, SegmentedRow } from '../../ui/compact-inspector-controls';
+import {
+  NumericRow,
+  ColorField,
+  ToggleField,
+  SegmentedRow,
+} from '../../ui/compact-inspector-controls';
 import type { useReviewAnnotationEffects } from './annotation-effects-editor';
 import { AnnotationNumeric } from './annotation-effects-numeric';
 import {
@@ -113,6 +119,48 @@ function clearCurve(clip: ReviewShapeClip, name: Field, value: number | string) 
   return { ...base, [name]: value, ...(Object.keys(keys).length ? { keys } : {}) };
 }
 
+function CopyGroup({
+  clip,
+  editor,
+  segments,
+  seek,
+  busy,
+}: Pick<Props, 'clip' | 'editor' | 'segments' | 'seek' | 'busy'>) {
+  const [start, setStart] = useState<number>();
+  const at =
+    start ?? projectReviewAnnotationTextClip(clip, segments).slices.at(-1)?.end ?? clip.end;
+  return (
+    <ReviewDetails
+      preferenceId="annotation.shape.group"
+      label={translate('gallery.videoReview.shapeCopyGroup')}
+      icon={Files}
+    >
+      <NumericRow
+        appearance="plain"
+        rangePresentation="field"
+        label={translate('gallery.videoReview.annotationStart')}
+        unit="s"
+        min={0}
+        max={segments.at(-1)?.resultEnd ?? clip.end}
+        step={0.1}
+        precision={1}
+        enterBehavior="blur"
+        disabled={busy}
+        value={at}
+        onPreviewValue={() => undefined}
+        onCommitValue={setStart}
+      />
+      <ReviewButton
+        className={reviewTextButtonClassName}
+        label={translate('gallery.videoReview.shapeGroupInsert')}
+        disabled={busy}
+        onClick={() => editor.copyGroup(clip.id, at, seek)}
+      >
+        {translate('gallery.videoReview.shapeGroupInsert')}
+      </ReviewButton>
+    </ReviewDetails>
+  );
+}
 export function ReviewShapeInspector({
   clip,
   editor,
@@ -696,6 +744,16 @@ export function ReviewShapeInspector({
           )}
         </>
       )}
+      {editor.previewLane?.textClips?.some((title) => title.parent?.id === clip.id) && (
+        <CopyGroup
+          key={clip.id}
+          clip={clip}
+          editor={editor}
+          segments={segments}
+          seek={seek}
+          busy={disabled}
+        />
+      )}
       <ToggleField
         presentation="segments"
         allowSwitchFallback={false}
@@ -761,12 +819,18 @@ export function ReviewShapeInspector({
     <div data-ui="gallery.videoReview.shapeInspector">
       {editor.failure && (
         <div className="review-inspector-notice" role="alert">
-          {translate('gallery.videoReview.annotationEditFailed')}
-          <ReviewButton
-            label={translate('gallery.videoReview.retry')}
-            disabled={editor.pending}
-            onClick={editor.retry}
-          />
+          {editor.failure === 'groupRange'
+            ? translate('gallery.videoReview.shapeGroupRange')
+            : editor.failure === 'groupOverlap'
+              ? translate('gallery.videoReview.shapeGroupOverlap')
+              : translate('gallery.videoReview.annotationEditFailed')}
+          {editor.failure !== 'groupRange' && editor.failure !== 'groupOverlap' && (
+            <ReviewButton
+              label={translate('gallery.videoReview.retry')}
+              disabled={editor.pending}
+              onClick={editor.retry}
+            />
+          )}
         </div>
       )}
       <ReviewInspectorSections

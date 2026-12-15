@@ -5,6 +5,7 @@ import {
   createReviewRectangle,
   movedRectangle,
   splitReviewRectangle,
+  copyReviewGroup,
   editRectangleKeys,
 } from '../../features/video/review/annotation-effects/shape';
 import type { ReviewShapeClip } from '../../features/video/review/annotation-effects/types';
@@ -61,7 +62,15 @@ type Gesture = {
   before: Clip;
   after: Clip;
 };
-type Failure = 'acquisition' | 'unsupported' | 'save' | 'edit' | 'stale' | 'invalid';
+type Failure =
+  | 'groupOverlap'
+  | 'groupRange'
+  | 'acquisition'
+  | 'unsupported'
+  | 'save'
+  | 'edit'
+  | 'stale'
+  | 'invalid';
 type Choice = {
   catalog: EffectBundleCatalogEntry;
   documentId: string;
@@ -539,8 +548,17 @@ export function useReviewAnnotationEffects(
         }
         const result = await action(owner, controller);
         return active(owner, controller) && result !== false;
-      } catch {
-        if (active(owner, controller)) setFailure((previous) => previous ?? fallback);
+      } catch (error) {
+        if (active(owner, controller))
+          setFailure(
+            (previous) =>
+              previous ??
+              (error instanceof Error && error.message === 'group-out-of-range'
+                ? 'groupRange'
+                : error instanceof Error && error.message === 'group-live-overlap'
+                  ? 'groupOverlap'
+                  : fallback)
+          );
         return false;
       } finally {
         if (operation.current === controller) operation.current = null;
@@ -870,6 +888,53 @@ export function useReviewAnnotationEffects(
       context
     );
   };
+  function editShapeAt(
+    id: string,
+    time: number,
+    action: 'split' | 'group',
+    seek?: (at: number) => void
+  ) {
+    if (draft.current) return;
+    const initial = args.readLane();
+    const before = findClip(initial, id);
+    const context = args.commands?.capture();
+    if (!before || (args.commands && !context)) return;
+    void execute(async (owner, controller) => {
+      const state = owner.session.getSnapshot();
+      const source = state.document.advancedContent.annotationEffects;
+      const current = findClip(source, id);
+      if (
+        !source ||
+        !current ||
+        (action === 'group' && !sameLane(initial, source)) ||
+        !sameClip(before, current) ||
+        (context && !owner.commands?.isCurrent(context, 'temporal'))
+      ) {
+        setFailure('stale');
+        return false;
+      }
+      const segments = buildReviewTimeMap(
+        state.snapshot.workspace.source.duration,
+        state.document.edits
+      );
+      const result =
+        action === 'group'
+          ? copyReviewGroup(source, id, time, segments)
+          : splitReviewRectangle(source, id, time, segments);
+      const { lane } = result;
+      const rightId = 'copyId' in result ? result.copyId : result.rightId;
+      if (!valid(lane)) {
+        setFailure('invalid');
+        return false;
+      }
+      owner.setLane(() => lane, true);
+      await drainLocal(owner);
+      if (active(owner, controller)) {
+        seek?.(time);
+        owner.select({ kind: 'annotation-effect', id: rightId });
+      }
+    });
+  }
   const activeGesture =
     gesture && draft.current?.session === args.session ? draft.current : gesture;
   const activeBefore = activeGesture?.session === args.session ? activeGesture.before : undefined;
@@ -981,41 +1046,9 @@ export function useReviewAnnotationEffects(
       if (draft.current) cancelGesture();
       void mutate((lane) => lane && removeReviewGraphics(lane, new Set([id])));
     },
-    splitShape: (id: string, time: number) => {
-      if (draft.current) return;
-      const before = findClip(args.readLane(), id);
-      const context = args.commands?.capture();
-      if (!before || (args.commands && !context)) return;
-      void execute(async (owner, controller) => {
-        const state = owner.session.getSnapshot();
-        const current = findClip(state.document.advancedContent.annotationEffects, id);
-        if (
-          !current ||
-          !sameClip(before, current) ||
-          (context && !owner.commands?.isCurrent(context, 'temporal'))
-        ) {
-          setFailure('stale');
-          return false;
-        }
-        const segments = buildReviewTimeMap(
-          state.snapshot.workspace.source.duration,
-          state.document.edits
-        );
-        const { lane, rightId } = splitReviewRectangle(
-          state.document.advancedContent.annotationEffects,
-          id,
-          time,
-          segments
-        );
-        if (!valid(lane)) {
-          setFailure('invalid');
-          return false;
-        }
-        owner.setLane(() => lane, true);
-        await drainLocal(owner);
-        if (active(owner, controller)) owner.select({ kind: 'annotation-effect', id: rightId });
-      });
-    },
+    splitShape: (id: string, time: number) => editShapeAt(id, time, 'split'),
+    copyGroup: (id: string, time: number, seek?: (at: number) => void) =>
+      editShapeAt(id, time, 'group', seek),
     duplicate: (id: string) => {
       if (draft.current) return;
       void execute(async (owner, controller) => {

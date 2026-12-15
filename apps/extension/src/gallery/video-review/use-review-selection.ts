@@ -1,3 +1,4 @@
+import { projectReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/timing';
 import { reviewTransitionDisplayRange } from '../../features/video/review/transition-edit';
 import {
   projectReviewVisualAnchor,
@@ -429,7 +430,7 @@ function selectionIntervals(
         advanced.annotationEffects?.textClips?.find((item) => item.id === selection.id);
       if (clip) {
         if (clip.visualAnchor) {
-          const slices = projectReviewVisualAnchor(clip.visualAnchor, segments);
+          const { slices } = projectReviewAnnotationTextClip(clip, segments);
           return slices.length
             ? slices.flatMap((part) => ranges(part, 'result'))
             : ranges(reviewVisualAnchorSourceRange(clip.visualAnchor), 'source');

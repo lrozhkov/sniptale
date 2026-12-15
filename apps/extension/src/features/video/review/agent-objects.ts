@@ -26,6 +26,7 @@ import {
 import { keySpeed } from '../project/motion/property-keys';
 import { isRectangleProperty } from '../project/motion/rectangle';
 import {
+  copyReviewGroup,
   movedRectangle,
   editRectangleKeys,
   checkedShape,
@@ -499,6 +500,14 @@ export function inspectReviewObjects(
   return {
     ...describe(id, item),
     ...(isFocus(item.path) ? { dependents: incomingLinks(document, item) } : {}),
+    ...(item.path[1] === 'shapeClips' && item.path.length === 3
+      ? {
+          titles:
+            document.advancedContent.annotationEffects?.textClips
+              ?.filter((c) => c.parent?.id === item.value['id'])
+              .map((c) => address(['annotationEffects', 'textClips', '@' + c.id])) ?? [],
+        }
+      : {}),
     value: structuredClone(item.value),
     properties: properties(item, document, at, duration),
   };
@@ -527,6 +536,40 @@ export function planObjectEdit(
     throw new Error('invalid-request');
   if (duplicate && !canDuplicate(item)) throw new Error('source-bound');
   if (edit.onDependents && (!remove || !isFocus(path))) throw new Error('invalid-request');
+  if (edit.group) {
+    const before = document.advancedContent;
+    const lane = before.annotationEffects;
+    if (!shape || !duplicate || keys || edit.changes || !lane || typeof value['id'] !== 'string')
+      throw new Error('invalid-request');
+    const replacements = new Map<string, string>();
+    for (const entry of edit.group.titles ?? []) {
+      const title = lane.textClips?.find(
+        (c) => address(['annotationEffects', 'textClips', '@' + c.id]) === entry.id
+      );
+      if (!title || replacements.has(title.id)) throw new Error('invalid-group-title');
+      replacements.set(title.id, entry.text);
+    }
+    const group = copyReviewGroup(
+      lane,
+      value['id'],
+      edit.group.at,
+      buildReviewTimeMap(duration, document.edits),
+      replacements
+    );
+    const after = patchTrackContent(before, [
+      { action: 'set', path: ['annotationEffects'], value: group.lane },
+    ]);
+    return {
+      id: address(['annotationEffects', 'shapeClips', '@' + group.copyId]),
+      operation: {
+        id: crypto.randomUUID(),
+        at: Date.now(),
+        target: 'advancedContent' as const,
+        before,
+        after,
+      },
+    };
+  }
   // Compare protected fields against the exact identities allocated by the catalog.
   // Never authorize caller-provided IDs, even in a later patch in the same edit.
   const generated: Parameters<typeof patchTrackValue>[1] = [];

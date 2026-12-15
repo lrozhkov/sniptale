@@ -847,3 +847,66 @@ it('binds by batch reference, preserves screen pose on reparent and unlinks on d
     planReviewBatch(document, 12, [shape, { ...text, parent: { id: '$row', at: 6 } }])
   ).toThrow('inactive-title');
 });
+
+it('reuses a shape and its attached titles as one independent group across speed boundaries', () => {
+  const shape = {
+    type: 'shape.create' as const,
+    ref: 'plate',
+    start: 0,
+    end: 3,
+    timeDomain: 'result' as const,
+    keys: [
+      { property: 'x' as const, at: 0, value: 0 },
+      { property: 'x' as const, at: 3, value: 0.4 },
+    ],
+  };
+  const label = {
+    type: 'title.create' as const,
+    ref: 'label',
+    text: 'Row',
+    start: 0.5,
+    end: 2.5,
+    timeDomain: 'result' as const,
+    parent: { id: '$plate', at: 1 },
+  };
+  const source = [
+    shape,
+    label,
+    { ...label, ref: 'sub', text: 'Sub' },
+    { ...label, ref: 'free', parent: undefined },
+  ];
+  const copy = {
+    type: 'object.edit' as const,
+    id: '$plate',
+    action: 'duplicate' as const,
+    ref: 'copy',
+    group: { at: 4, titles: [{ id: '$label', text: 'Next' }] },
+  };
+  const { after } = planReviewBatch(document, 12, [...source, copy]);
+  const lane = after.annotationEffects!;
+  const [first, second] = lane.shapeClips!;
+  expect(second).toMatchObject({ start: 4, end: 7 });
+  expect(second!.keys!.x![0]!.id).not.toBe(first!.keys!.x![0]!.id);
+  expect(lane.textClips!.map((c) => c.text)).toEqual(['Row', 'Sub', 'Row', 'Next', 'Sub']);
+  expect(
+    lane
+      .textClips!.slice(3)
+      .every((c) => c.parent?.id === second!.id && c.start === 4.5 && c.end === 6.5)
+  ).toBe(true);
+  expect(new Set(lane.textClips!.map((c) => c.id)).size).toBe(5);
+  for (const group of [
+    { at: 6 },
+    { at: 3, titles: [{ id: '$free', text: 'X' }] },
+    { at: 3, titles: [...copy.group.titles, ...copy.group.titles] },
+  ]) {
+    expect(() => planReviewBatch(document, 12, [...source, { ...copy, group }])).toThrow();
+  }
+
+  const live = { ...shape, source: { x: 0.1, y: 0.3, width: 0.7, height: 0.12 } };
+  expect(() => planReviewBatch(document, 12, [live, label, { ...copy, group: { at: 2 } }])).toThrow(
+    'group-live-overlap'
+  );
+  expect(() =>
+    planReviewBatch(document, 12, [live, label, { ...copy, group: { at: 3 } }])
+  ).not.toThrow();
+});

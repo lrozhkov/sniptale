@@ -5,6 +5,10 @@ import type { ReviewTimeSegment } from './time-segment';
 export const MAX_REVIEW_VISUAL_ANCHOR_SPANS = 4096;
 const MIN_SUPPORTED_PLAYBACK_RATE = Math.min(...REVIEW_SPEED_RATES);
 const MAX_SUPPORTED_PLAYBACK_RATE = Math.max(...REVIEW_SPEED_RATES);
+const MAX_VISUAL_SECONDS = 172800;
+// Four rounding units at the largest source coordinate, projected at the slowest rate.
+export const VISUAL_EDGE_TOLERANCE =
+  (4 * Number.EPSILON * MAX_VISUAL_SECONDS) / MIN_SUPPORTED_PLAYBACK_RATE;
 /** Exact ratio extremes when an authored anchor at one supported speed is retimed to another. */
 export const MIN_COMPOSED_VISUAL_ANCHOR_RATE =
   MIN_SUPPORTED_PLAYBACK_RATE / MAX_SUPPORTED_PLAYBACK_RATE;
@@ -53,7 +57,7 @@ export function parseReviewVisualAnchor(
   const allowFreezeRefs = options?.allowFreezeRefs !== false;
   const result: VisualSpan[] = [];
   const bounded = (time: unknown): time is number =>
-    typeof time === 'number' && Number.isFinite(time) && time >= 0 && time <= 172800;
+    typeof time === 'number' && Number.isFinite(time) && time >= 0 && time <= MAX_VISUAL_SECONDS;
   let previousEnd = 0;
   for (const span of value) {
     if (!isRecord(span)) return null;
@@ -124,7 +128,8 @@ export function isCanonicalReviewVisualAnchor(anchor: readonly VisualSpan[]): bo
 export function anchorReviewVisualBounded<T extends ReviewVisualPlacement>(
   item: T,
   segments: readonly ReviewTimeSegment[],
-  maxSpans: number
+  maxSpans: number,
+  placement?: { firstStart: number; nextStart: number }
 ): { item: T; spanCount: number } | null {
   if (item.visualAnchor) {
     return item.visualAnchor.length <= maxSpans
@@ -149,12 +154,28 @@ export function anchorReviewVisualBounded<T extends ReviewVisualPlacement>(
     if (visualAnchor.length >= maxSpans) return null;
     const rate = segment.kind === 'freeze' ? 1 : segment.rate;
     const base = segment.kind === 'freeze' ? 0 : segment.sourceStart;
+    let sourceStart = base + (start - segment.resultStart) * rate;
+    let sourceEnd =
+      end === segment.resultEnd && segment.kind !== 'freeze'
+        ? segment.sourceEnd
+        : base + (end - segment.resultStart) * rate;
+    // Keep the first frame inside the validated span. Never separate internal slices.
+    if (placement) {
+      if (
+        start === placement.firstStart &&
+        segment.resultStart + (sourceStart - base) / rate > start
+      )
+        sourceStart = Math.max(base, sourceStart - 2 * Number.EPSILON * Math.max(1, sourceStart));
+      if (
+        end <= placement.nextStart &&
+        segment.resultStart + (sourceEnd - base) / rate > placement.nextStart
+      )
+        sourceEnd -= 2 * Number.EPSILON * Math.max(1, sourceEnd);
+      if (sourceStart >= sourceEnd) return null;
+    }
     visualAnchor.push({
-      start: base + (start - segment.resultStart) * rate,
-      end:
-        end === segment.resultEnd && segment.kind !== 'freeze'
-          ? segment.sourceEnd
-          : base + (end - segment.resultStart) * rate,
+      start: sourceStart,
+      end: sourceEnd,
       offset: start - item.start,
       rate,
       ...(segment.freezeId ? { freezeId: segment.freezeId, sourceTime: segment.sourceStart } : {}),

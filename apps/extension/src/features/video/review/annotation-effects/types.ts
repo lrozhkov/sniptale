@@ -149,6 +149,9 @@ export interface ReviewShapeClip extends ReviewVisualPlacement, RectangleValues,
   order: number;
 }
 
+// Shared aggregate limit for projected text and shape spans during editing and parsing.
+export const MAX_TOTAL_TEXT_ANCHOR_SPANS = 16_384;
+
 /** Authored lane; disabled content remains editable and retained by history. */
 export interface ReviewAnnotationEffects {
   enabled: boolean;
@@ -181,11 +184,12 @@ export interface ReviewAnnotationEffectSnapshot {
 
 /** Reserves a shared order, compacting exhausted values without changing the stacking order. */
 export function prepareReviewAnnotationAppend(
-  lane: ReviewAnnotationEffects = { enabled: true, instances: [] }
+  lane: ReviewAnnotationEffects = { enabled: true, instances: [] },
+  count = 1
 ): { lane: ReviewAnnotationEffects; order: number } {
   const clips = [...lane.instances, ...(lane.textClips ?? []), ...(lane.shapeClips ?? [])];
   const order = Math.max(-1, ...clips.map((item) => item.order)) + 1;
-  if (Number.isSafeInteger(order)) return { lane, order };
+  if (Number.isSafeInteger(order + (count - 1))) return { lane, order };
 
   clips.sort((a, b) => a.order - b.order);
   const orders = new Map(clips.map((clip, index) => [clip.id, index]));
