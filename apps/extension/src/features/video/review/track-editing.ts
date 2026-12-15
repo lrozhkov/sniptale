@@ -6,6 +6,8 @@ import { loadQuickEditAdvancedContentState } from './advanced/validation';
 import type { CameraSpatialSettings } from '../project/motion/spatial';
 import { heldVoiceoverDisplay, refitHeldAudioPlacement } from './held-audio-edit';
 import { audioClipFields, type QuickEditAdvancedContent } from './advanced/types';
+import { placeReviewGraphic, movedRectangle } from './annotation-effects/shape';
+import type { ReviewShapeClip, ReviewAnnotationTextClip } from './annotation-effects/types';
 import { equalAdvancedContentValue } from './document';
 import type { ReviewDocument } from './types';
 import {
@@ -499,6 +501,60 @@ export function placePatchedFocus(
   if (equalAdvancedContentValue(current.exit, raw['exit'])) raw['exit'] = moved.exit;
 }
 
+export function placePatchedGraphic(
+  clip: ReviewShapeClip | ReviewAnnotationTextClip,
+  raw: Record<string, unknown>,
+  segments: readonly ReviewTimeSegment[],
+  fields: readonly string[]
+) {
+  const next = placeReviewGraphic(
+    clip,
+    raw['binding'] === undefined ? 'recording' : raw['binding'],
+    segments,
+    {
+      ...(fields.includes('start') || raw['start'] !== clip.start ? { start: raw['start'] } : {}),
+      ...(fields.includes('end') || raw['end'] !== clip.end ? { end: raw['end'] } : {}),
+    }
+  );
+  if (!next) throw Error('invalid-range');
+  delete raw['visualAnchor'];
+  Object.assign(raw, next);
+  if (clip.binding === undefined && raw['binding'] === 'recording' && !fields.includes('binding'))
+    delete raw['binding'];
+  if (!clip.visualAnchor && clip.binding !== 'timeline') delete raw['visualAnchor'];
+  if ('kind' in clip) Object.assign(raw, movedRectangle(clip, raw));
+}
+
+function placeTrackGraphics(
+  content: QuickEditAdvancedContent,
+  lane: Record<string, unknown>,
+  clock: EditClock,
+  edges: ExplicitEdges
+) {
+  let map: ReviewTimeSegment[] | undefined;
+  for (const name of ['shapeClips', 'textClips'] as const) {
+    const rows = lane[name];
+    const previous = content.annotationEffects?.[name];
+    if (!Array.isArray(rows) || !previous) continue;
+    const originals = new Map(previous.map((c) => [c.id, c]));
+    for (const row of rows) {
+      if (!isPlainRecord(row) || typeof row['id'] !== 'string') continue;
+      const clip = originals.get(row['id']);
+      const fields = edges.get(row);
+      if (
+        !clip ||
+        (!fields?.length &&
+          row['binding'] === clip.binding &&
+          row['start'] === clip.start &&
+          row['end'] === clip.end)
+      )
+        continue;
+      map ??= buildReviewTimeMap(clock.duration, clock.edits);
+      placePatchedGraphic(clip, row, map, fields ?? ['start', 'end']);
+    }
+  }
+}
+
 function placeTrackFocus(
   content: QuickEditAdvancedContent,
   candidate: unknown,
@@ -539,6 +595,10 @@ export function patchTrackContent(
   const edges = new WeakMap<object, string[]>();
   const draft = structuredClone(content);
   // Only original rows can omit a boundary. A replacement keeps both edges across later patches.
+  const graphics = clock && changes.some((c) => c.path[0] === 'annotationEffects');
+  if (graphics)
+    for (const rows of [draft.annotationEffects?.shapeClips, draft.annotationEffects?.textClips])
+      for (const row of rows ?? []) edges.set(row, []);
   if (focus) for (const region of draft.zoom.regions) edges.set(region, []);
   if (audio)
     for (const lane of [draft.audio.voiceover, draft.audio.music])
@@ -552,6 +612,7 @@ export function patchTrackContent(
   }
   if (isPlainRecord(candidate) && isPlainRecord(candidate['annotationEffects'])) {
     const lane = candidate['annotationEffects'];
+    if (graphics && clock) placeTrackGraphics(content, lane, clock, edges);
     if (Array.isArray(lane['textClips']) && content.annotationEffects?.shapeClips) {
       const remaining = new Set(
         Array.isArray(lane['shapeClips'])

@@ -4062,3 +4062,51 @@ it.each([false, true])(
     );
   }
 );
+
+it('keeps timeline graphics through cuts, speed, holds and undo and refuses overflow', async () => {
+  const { createReviewAnnotationTextClip } = await import('./annotation-effects/text-animation');
+  const { createReviewRectangle } = await import('./annotation-effects/shape');
+  const baseline = createQuickEditAdvancedContent();
+  baseline.annotationEffects = {
+    enabled: true,
+    instances: [],
+    shapeClips: [{ ...createReviewRectangle(2, 6, 0), binding: 'timeline' }],
+    textClips: [
+      { ...createReviewAnnotationTextClip('fixed', 'Title', 2, 6, 1), binding: 'timeline' },
+    ],
+  };
+  const recording = { ...source, duration: 10 };
+  const operation = (after: ReviewDocument['edits'][number]): ReviewOperation => ({
+    ...CANONICAL_REVIEW_EDIT_FLAGS,
+    id: 'change',
+    at: 1,
+    target: 'edit',
+    before: null,
+    after,
+  });
+  const range = (start: number, end: number) => ({
+    id: 'part',
+    start,
+    end,
+    requestedStart: start,
+    requestedEnd: end,
+  });
+  const apply = (change: ReviewOperation, cursor: number) =>
+    replayReviewHistory([change], cursor, recording, baseline).advancedContent.annotationEffects;
+  const before = structuredClone(baseline.annotationEffects);
+  expect(() => apply(operation({ kind: 'cut', ...range(1, 7) }), 1)).toThrow(
+    expect.objectContaining({ reason: 'text-invalid' })
+  );
+  for (const change of [
+    operation({ kind: 'cut', ...range(0, 1) }),
+    operation({ kind: 'speed', ...range(3, 5), rate: 2, audio: 'speed' }),
+    operation({
+      kind: 'freeze',
+      ...range(3, 3),
+      duration: 2,
+      frameTime: 2.98,
+      frameDuration: 0.04,
+    }),
+  ])
+    for (const cursor of [1, 0, 1]) expect(apply(change, cursor)).toEqual(before);
+});

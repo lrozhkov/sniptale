@@ -410,6 +410,7 @@ export function applyReviewOperation(
   const next = applyOperation(document, operation, source);
   if (
     next.edits !== document.edits ||
+    next.advancedContent.annotationEffects !== document.advancedContent.annotationEffects ||
     next.advancedContent.zoom !== document.advancedContent.zoom ||
     next.advancedContent.audio !== document.advancedContent.audio
   )
@@ -419,6 +420,17 @@ export function applyReviewOperation(
 
 export function checkTimelinePlacement(document: ReviewDocument, source: ReviewSource) {
   const regions = document.advancedContent.zoom.regions;
+  const graphics = document.advancedContent.annotationEffects;
+  if (
+    graphics?.shapeClips?.some((c) => c.binding === 'timeline') ||
+    graphics?.textClips?.some((c) => c.binding === 'timeline')
+  ) {
+    const end = buildReviewTimeMap(source.duration, document.edits).at(-1)?.resultEnd ?? 0;
+    const outside = (c: { binding?: string; end: number }) =>
+      c.binding === 'timeline' && c.end > end + 1e-7;
+    if (graphics.shapeClips?.some(outside) || graphics.textClips?.some(outside))
+      throw new ReviewHistoryError('text-invalid');
+  }
   if (regions.some((r) => r.binding === 'timeline')) {
     const map = buildReviewTimeMap(source.duration, document.edits);
     const limit = map.at(-1)?.resultEnd ?? 0;
@@ -666,7 +678,8 @@ function projectEditChanges(
     const next = buildReviewTimeMap(source.duration, edits);
     let { textClips, shapeClips } = advancedContent.annotationEffects;
     let remainingSpans = MAX_TOTAL_TEXT_ANCHOR_SPANS;
-    function anchorClip<T extends ReviewVisualPlacement>(clip: T): T {
+    function anchorClip<T extends ReviewVisualPlacement & { binding?: string }>(clip: T): T {
+      if (clip.binding === 'timeline') return clip;
       const anchored = anchorReviewVisualBounded(
         clip,
         previous,

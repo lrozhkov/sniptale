@@ -356,6 +356,8 @@ Use `timeline.edit` with `edit.kind` set to `lottie`. Use a self-contained Lotti
 5. For local audio, use `voice.attach` with up to 128 takes. Use the authorized basename in `file`. Measure offsets from the cue start in seconds.
 6. Inspect `voiceover` for each `textId`. Check positive duration and volume, visible slices, and `muted: false`. Check for gaps and overlaps.
 
+For a shape or title, read `resultSlices` after a cut. Use `object.edit` to set `binding` to `timeline` to keep the time on the timeline or `recording` to follow the footage. The switch keeps the authored duration from the first visible frame. Set both edges if the clip is hidden.
+
 After each take, read `project.inspect`. Match `voiceover.textId` to the cue. Compare `duration / tempo` with the sum of its `resultSlices` lengths. Check for gaps and listen to both ends. If a cut removed speech, check the binding before you adjust the pace.
 
 Use the actual seconds plus intended pauses in `scenes[].seconds`. Supply the available source ranges. Check `rhythm.budget.scenes` in order. This compares normal speed with the requested duration. Compare the final placement separately. Try more footage, a slower action or a brief hold. Never change speech speed without approval. Keep the approved take. Do not repeat paid synthesis to fit a scene.

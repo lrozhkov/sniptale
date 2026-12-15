@@ -37,6 +37,7 @@ import {
 import type { ReviewShapeClip } from '../../features/video/review/annotation-effects/types';
 import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
 import {
+  bindReviewGraphic,
   switchReviewShape,
   rectangleBeat,
   changeRectangleKey,
@@ -69,6 +70,7 @@ import {
   NumericRow,
   ColorField,
   ToggleField,
+  SelectField,
   SegmentedRow,
 } from '../../ui/compact-inspector-controls';
 import type { useReviewAnnotationEffects } from './annotation-effects-editor';
@@ -546,6 +548,19 @@ export function ReviewShapeInspector({
   const ratio = sample ? (layout.aspect * sample.width) / sample.height : 1;
   const content = (
     <>
+      <SelectField<'timeline' | 'recording'>
+        className={reviewSelectFieldClassName}
+        label={translate('gallery.videoReview.audioBinding')}
+        disabled={disabled || !segments?.length}
+        value={visible.binding ?? 'recording'}
+        options={[
+          { value: 'timeline', label: translate('gallery.videoReview.bindTimeline') },
+          { value: 'recording', label: translate('gallery.videoReview.bindRecording') },
+        ]}
+        onChange={(binding) =>
+          change((current) => bindReviewGraphic(current, binding, segments ?? []))
+        }
+      />
       {sample ? (
         <>
           <div

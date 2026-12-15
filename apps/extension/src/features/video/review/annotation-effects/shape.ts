@@ -8,7 +8,7 @@ import { nearestBeat, canSnapKey } from '../../audio/rhythm';
 import { liveValues, acceptsLiveMotion } from '../../project/motion/live-region';
 import type { EditingOperation } from '@sniptale/runtime-contracts/video/editing';
 import type { PropertyKey } from '../../project/motion/property-keys';
-import type { ReviewAnnotationEffects, ReviewShapeClip } from './types';
+import type { ReviewAnnotationEffects, ReviewShapeClip, ReviewAnnotationTextClip } from './types';
 import { isRecord, isBoundedNumber } from '../../project/validation/primitives';
 import { isPropertyKeyId, slicePropertyKeys } from '../../project/motion/property-keys';
 import {
@@ -82,6 +82,7 @@ const placement = new Set([
   'end',
   'order',
   'visualAnchor',
+  'binding',
   'fullFrame',
   'strokeWidth',
   'keys',
@@ -158,6 +159,9 @@ export function parseReviewShape(raw: unknown): ReviewShapeClip | null {
     !rules.radius.accepts(radius)
   )
     return null;
+  const binding = raw['binding'];
+  if (binding !== undefined && binding !== 'recording' && binding !== 'timeline') return null;
+  if (binding === 'timeline' && raw['visualAnchor'] !== undefined) return null;
   const visualAnchor = parseReviewVisualAnchor(raw['visualAnchor'], end - start);
   if (visualAnchor === null || (visualAnchor && !isCanonicalReviewVisualAnchor(visualAnchor)))
     return null;
@@ -181,6 +185,7 @@ export function parseReviewShape(raw: unknown): ReviewShapeClip | null {
     opacity,
     fill,
     ...live,
+    ...(binding ? { binding } : {}),
     ...(visualAnchor ? { visualAnchor } : {}),
     ...(keys ? { keys } : {}),
   };
@@ -230,6 +235,51 @@ function trimmedKeys(clip: ReviewShapeClip, start: number, end: number) {
       );
   }
   return keys;
+}
+
+type GraphicRange = Pick<ReviewAnnotationTextClip, 'start' | 'end' | 'binding' | 'visualAnchor'>;
+
+/** Rebind at the displayed start. Preserve authored seconds so a cut cannot discard later keys. */
+export function placeReviewGraphic(
+  clip: GraphicRange,
+  binding: unknown,
+  segments: readonly ReviewTimeSegment[],
+  edges: { start?: unknown; end?: unknown } = {}
+): GraphicRange | null {
+  if (binding !== 'timeline' && binding !== 'recording') return null;
+  const slices = projectReviewAnnotationTextClip(clip, segments).slices;
+  const start = 'start' in edges ? edges.start : slices[0]?.start;
+  if (typeof start !== 'number' || !Number.isFinite(start) || start < 0) return null;
+  const end =
+    'end' in edges
+      ? edges.end
+      : 'start' in edges
+        ? slices.at(-1)?.end
+        : start + (clip.end - clip.start);
+  if (
+    typeof end !== 'number' ||
+    !Number.isFinite(end) ||
+    end <= start ||
+    end > (segments.at(-1)?.resultEnd ?? 0) + VISUAL_EDGE_TOLERANCE
+  )
+    return null;
+  const next: GraphicRange = { start, end, binding };
+  return binding === 'timeline'
+    ? next
+    : (anchorReviewVisualBounded(next, segments, MAX_REVIEW_VISUAL_ANCHOR_SPANS)?.item ?? null);
+}
+
+export function bindReviewGraphic<T extends GraphicRange>(
+  clip: T,
+  binding: 'timeline' | 'recording',
+  segments: readonly ReviewTimeSegment[]
+): T {
+  if (binding === (clip.binding ?? 'recording')) return clip;
+  const placed = placeReviewGraphic(clip, binding, segments);
+  if (!placed) return clip;
+  const next = { ...clip };
+  delete next.visualAnchor;
+  return movedRectangle(clip, Object.assign(next, placed));
 }
 
 // A move preserves authored keys. An inward trim retains the section of each curve.

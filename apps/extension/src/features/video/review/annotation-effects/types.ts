@@ -122,6 +122,7 @@ export interface ReviewTextLoop {
 
 /** Native text on the result clock, optionally anchored to source frames across edits. */
 export interface ReviewAnnotationTextClip extends ReviewVisualPlacement {
+  binding?: 'timeline' | 'recording';
   id: string;
   enabled: boolean;
   text: string;
@@ -142,6 +143,7 @@ export interface ReviewAnnotationTextClip extends ReviewVisualPlacement {
 }
 
 export interface ReviewShapeClip extends ReviewVisualPlacement, RectangleValues, RectangleMotion {
+  binding?: 'timeline' | 'recording';
   id: string;
   enabled: boolean;
   kind: GraphicKind;

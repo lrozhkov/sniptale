@@ -253,6 +253,9 @@ export function parseTextClip(raw: unknown): ReviewAnnotationTextClip | null {
   const attachment = raw['attachment'];
   if (attachment !== undefined && attachment !== 'content' && attachment !== 'viewport')
     return null;
+  const binding = raw['binding'];
+  if (binding !== undefined && binding !== 'recording' && binding !== 'timeline') return null;
+  if (binding === 'timeline' && raw['visualAnchor'] !== undefined) return null;
   const visualAnchor = parseReviewVisualAnchor(raw['visualAnchor'], raw['end'] - raw['start']);
   if (visualAnchor === null) return null;
   if (visualAnchor && !isCanonicalReviewVisualAnchor(visualAnchor)) return null;
@@ -269,6 +272,7 @@ export function parseTextClip(raw: unknown): ReviewAnnotationTextClip | null {
     text: raw['text'],
     start: raw['start'],
     end: raw['end'],
+    ...(binding ? { binding } : {}),
     ...(visualAnchor ? { visualAnchor } : {}),
     ...(attachment ? { attachment } : {}),
     ...(parent ? { parent } : clipped ? { clipToBox: true as const } : {}),

@@ -2,7 +2,10 @@ import { Clapperboard, Copy, Move, Paintbrush, RotateCcw, Trash2, Type } from 'l
 import { useRef, useSyncExternalStore } from 'react';
 import { type ReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/types';
 import { shapeParent } from '../../features/video/project/motion/shape-parent';
-import { reviewShapeAt } from '../../features/video/review/annotation-effects/shape';
+import {
+  bindReviewGraphic,
+  reviewShapeAt,
+} from '../../features/video/review/annotation-effects/shape';
 import { resolveReviewAnnotationTextTime } from '../../features/video/review/annotation-effects/timing';
 import { graphicName } from './graphic-kind';
 import { translate } from '../../platform/i18n';
@@ -120,13 +123,28 @@ export function ReviewAnnotationTextInspector({
       label: translate('gallery.videoReview.annotationPlacement'),
       icon: Move,
       content: (
-        <ReviewAnnotationTextPlacement
-          editor={editor}
-          clip={visible}
-          time={time}
-          segments={segments}
-          disabled={disabled}
-        />
+        <>
+          <SelectField<'timeline' | 'recording'>
+            className={reviewSelectFieldClassName}
+            label={translate('gallery.videoReview.audioBinding')}
+            disabled={disabled || !segments?.length}
+            value={visible.binding ?? 'recording'}
+            options={[
+              { value: 'timeline', label: translate('gallery.videoReview.bindTimeline') },
+              { value: 'recording', label: translate('gallery.videoReview.bindRecording') },
+            ]}
+            onChange={(binding) =>
+              change((current) => bindReviewGraphic(current, binding, segments ?? []))
+            }
+          />
+          <ReviewAnnotationTextPlacement
+            editor={editor}
+            clip={visible}
+            time={time}
+            segments={segments}
+            disabled={disabled}
+          />
+        </>
       ),
     },
     {

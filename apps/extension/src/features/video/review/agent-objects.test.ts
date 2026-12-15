@@ -2317,3 +2317,53 @@ it('distinguishes implicit start, explicit equal start and a recording binding r
     expect(update('recording', false, track).sourceAnchor).toEqual(clip.sourceAnchor);
   }
 });
+
+it.each(['shapeClips', 'textClips'] as const)(
+  'switches %s between visible timeline and source after a cut',
+  (lane) => {
+    const doc: ReviewDocument = {
+      edits: [],
+      annotations: [],
+      canvasComments: [],
+      advancedContent: createQuickEditAdvancedContent(),
+    };
+    const time = { timeDomain: 'result' as const, start: 5, end: 8 };
+    doc.advancedContent = planReviewBatch(doc, 12, [
+      { type: 'shape.create', ...time, keys: [{ property: 'x', at: 1, value: 0.2 }] },
+      { type: 'title.create', ...time, text: 'Heading' },
+    ]).after;
+    const clip = doc.advancedContent.annotationEffects![lane]![0]!;
+    clip.visualAnchor = [{ start: 5, end: 8, rate: 1, offset: 0 }];
+    doc.edits = [{ kind: 'cut', id: 'cut', start: 0, end: 2, requestedStart: 0, requestedEnd: 2 }];
+    const id = 'annotationEffects/' + lane + '/@' + clip.id;
+    expect(inspectReviewObjects(doc, id, 4, 12)).toMatchObject({
+      resultSlices: [{ start: 3, end: 6 }],
+      properties: expect.arrayContaining([
+        expect.objectContaining({ path: ['binding'], current: 'recording' }),
+      ]),
+    });
+    const bind = { action: 'set' as const, path: ['binding'], value: 'timeline' };
+    const edit = { type: 'object.edit' as const, id, action: 'update' as const };
+    const fixed = planReviewBatch(doc, 12, [{ ...edit, changes: [bind] }]).after;
+    const anchored = fixed.annotationEffects![lane]![0]!;
+    expect(anchored).toMatchObject({ binding: 'timeline', start: 3, end: 6 });
+    expect(anchored.visualAnchor).toBeUndefined();
+    if ('keys' in clip) expect(fixed.annotationEffects?.shapeClips?.[0]?.keys).toEqual(clip.keys);
+    const restored = planReviewBatch({ ...doc, advancedContent: fixed }, 12, [
+      { ...edit, changes: [{ ...bind, value: 'recording' }] },
+    ]).after;
+    expect(restored.annotationEffects![lane]![0]!.visualAnchor).toEqual(clip.visualAnchor);
+    const track = {
+      type: 'track.patch' as const,
+      changes: [{ ...bind, path: ['annotationEffects', lane, 0, 'binding'] }],
+    };
+    expect(planReviewBatch(doc, 12, [track]).after.annotationEffects![lane]).toEqual(
+      fixed.annotationEffects![lane]
+    );
+    expect(() =>
+      planReviewBatch(doc, 12, [
+        { ...edit, changes: [bind, { action: 'set', path: ['end'], value: 11 }] },
+      ])
+    ).toThrow();
+  }
+);

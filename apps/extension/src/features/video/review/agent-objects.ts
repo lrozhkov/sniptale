@@ -82,7 +82,6 @@ import { propertyEasings, keySpeed } from '../project/motion/property-keys';
 import { isRectangleProperty } from '../project/motion/rectangle';
 import {
   copyReviewGroup,
-  movedRectangle,
   editRectangleKeys,
   checkedShape,
   switchReviewShape,
@@ -112,6 +111,7 @@ import {
   MAX_BACKGROUND_BLUR,
   MIN_QUICK_EDIT_CAMERA_SCALE,
 } from './advanced/validation';
+import { projectReviewAnnotationTextClip } from './annotation-effects/timing';
 import { annotationLimits } from './annotation-effects/validation';
 import {
   prepareReviewAnnotationAppend,
@@ -126,6 +126,7 @@ import { REVIEW_SPEED_RATES } from './speed';
 import {
   patchTrackContent,
   placePatchedFocus,
+  placePatchedGraphic,
   isCueMetadata,
   patchTrackValue,
   normalizeEditScope,
@@ -247,7 +248,7 @@ export function constraints(path: string[], key: string, value: unknown) {
   }
   if (path[0] === 'zoom' && ['enter.duration', 'exit.duration'].includes(key))
     return { min: 0, max: MAX_QUICK_EDIT_TRANSITION, unit: 'seconds' };
-  if (isFocus(path) && key === 'binding')
+  if ((isGraphic(path) || isFocus(path)) && key === 'binding')
     return { values: ['timeline', 'recording'], initial: 'recording' };
   if (path[0] === 'zoom' && key.startsWith('transform.')) {
     if (key === 'transform.scale')
@@ -912,7 +913,7 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
       });
     }
   }
-  if ((externalAudio || isFocus(path)) && value['binding'] === undefined)
+  if ((externalAudio || isFocus(path) || isGraphic(path)) && value['binding'] === undefined)
     walk({ binding: 'recording' }, []);
   if (externalAudio && path[1] === 'voiceover' && value['tempo'] === undefined)
     walk({ tempo: audioClipFields.tempo.initial }, []);
@@ -931,6 +932,14 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
   if (pose && !pose.camera) walk({ ...defaultVirtualCamera() }, ['perspective', 'camera']);
   walk(appearance ? { ...value, appearance } : focusSettings(item, document), []);
   return result;
+}
+
+function isGraphic(path: readonly string[]) {
+  return (
+    path.length === 3 &&
+    path[0] === 'annotationEffects' &&
+    (path[1] === 'shapeClips' || path[1] === 'textClips')
+  );
 }
 
 function isFocus(path: readonly string[]) {
@@ -1058,12 +1067,26 @@ export function inspectReviewObjects(
   if (!id) return Array.from(items, ([key, item]) => describe(key, item));
   const item = items.get(id);
   if (!item) throw new Error('missing-item');
+  const graphic = isGraphic(item.path)
+    ? (item.path[1] === 'shapeClips'
+        ? document.advancedContent.annotationEffects?.shapeClips
+        : document.advancedContent.annotationEffects?.textClips
+      )?.find((c) => c.id === item.value['id'])
+    : undefined;
   const focus =
     isFocus(item.path) && duration !== undefined
       ? document.advancedContent.zoom.regions.find((r) => r.id === item.value['id'])
       : undefined;
   return {
     ...describe(id, item),
+    ...(graphic && duration !== undefined
+      ? {
+          resultSlices: projectReviewAnnotationTextClip(
+            graphic,
+            buildReviewTimeMap(duration, document.edits)
+          ).slices.map(({ start, end }) => ({ start, end })),
+        }
+      : {}),
     ...(focus && duration !== undefined
       ? {
           resultSlices: projectReviewFocus(
@@ -1406,11 +1429,23 @@ export function planObjectEdit(
     content = { ...content, annotationEffects: lane };
     next['order'] = order;
   }
+  if (
+    isGraphic(path) &&
+    !remove &&
+    changes.some((c) => ['binding', 'start', 'end'].includes(String(c.path[0])))
+  ) {
+    const clip = (
+      shape ? content.annotationEffects?.shapeClips : content.annotationEffects?.textClips
+    )?.find((c) => c.id === value['id']);
+    if (!clip) throw Error('missing-item');
+    placePatchedGraphic(
+      clip,
+      next,
+      buildReviewTimeMap(duration, document.edits),
+      changes.map((c) => String(c.path[0]))
+    );
+  }
   if (shape && !remove) {
-    if (next['start'] !== value['start'] || next['end'] !== value['end']) {
-      delete next['visualAnchor'];
-      Object.assign(next, movedRectangle(value, next));
-    }
     if (duplicate || keys)
       Object.assign(next, editRectangleKeys(checkedShape(next), keys ?? [], duplicate));
   }

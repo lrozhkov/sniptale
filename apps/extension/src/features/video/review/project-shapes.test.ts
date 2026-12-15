@@ -785,3 +785,93 @@ it('retains the first frame and title when duplicating the previous live copy', 
     expect(titles.map((clip) => clip.parent?.id)).toEqual([visible[0]!.id]);
   }
 });
+
+it('transfers timeline graphics with editable keys and a linked title after a cut', () => {
+  const { input, shape } = scene();
+  shape.binding = 'timeline';
+  const lane = input.document.advancedContent.annotationEffects!;
+  const title = createReviewAnnotationTextClip('fixed', 'Title', 1, 5, 1);
+  title.binding = 'timeline';
+  title.parent = shapeParent(shape.id, reviewShapeAt(shape, 1)!);
+  lane.textClips = [title];
+  expect(
+    loadQuickEditAdvancedContentState({ ...input.document.advancedContent, schemaVersion: 62 })
+  ).toBeNull();
+  const invalid = { ...shape, visualAnchor: [{ start: 0, end: 7, offset: 0, rate: 1 }] };
+  expect(parseReviewShape(invalid)).toBeNull();
+  expect(
+    parseReviewAnnotationEffects({
+      ...lane,
+      textClips: [{ ...title, visualAnchor: [{ start: 1, end: 5, offset: 0, rate: 1 }] }],
+    })
+  ).toBeNull();
+  const document = applyReviewOperation(
+    input.document,
+    {
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+      target: 'edit',
+      before: null,
+      at: 1,
+      id: 'cut-op',
+      after: { kind: 'cut', start: 1, end: 2, requestedStart: 1, requestedEnd: 2, id: 'cut' },
+    },
+    input.source
+  );
+  const plan = planReviewProjectConversion({ ...input, document });
+  if (plan.status !== 'prepared') throw Error(JSON.stringify(plan.issues));
+  const project = hydrateVideoProject(JSON.parse(JSON.stringify(plan.project)));
+  expect(isExportReadyVideoProject(project)).toBe(true);
+  const plate = project.clips.find((c) => c.type === 'SHAPE')!;
+  expect(plate).toMatchObject({ startTime: 0, duration: 7, rectangle: { keys: shape.keys } });
+  expect(project.clips.find((c) => c.type === 'TEXT' && c.startTime === 1)).toMatchObject({
+    title: { parent: { id: plate.id } },
+    duration: 4,
+  });
+});
+
+it.each(['inspector', 'track'] as const)(
+  'keeps the fractional terminal key on %s rebind after a freeze',
+  async (path) => {
+    const { bindReviewGraphic } = await import('./annotation-effects/shape');
+    const { input, shape } = scene();
+    shape.start = 2;
+    shape.end = 3.6;
+    shape.keys = { x: [{ at: 1.6, id: 'last', value: 0.25, transition: 'hold' }] };
+    shape.visualAnchor = [{ start: 2, end: 3.6, rate: 1, offset: 0 }];
+    const clock = {
+      duration: 10,
+      edits: [
+        {
+          kind: 'freeze' as const,
+          id: 'hold',
+          start: 1,
+          end: 1,
+          requestedStart: 1,
+          requestedEnd: 1,
+          duration: 3,
+          frameTime: 0.96,
+          frameDuration: 0.04,
+        },
+      ],
+    };
+    const moved =
+      path === 'inspector'
+        ? bindReviewGraphic(shape, 'timeline', buildReviewTimeMap(clock.duration, clock.edits))
+        : patchTrackContent(
+            input.document.advancedContent,
+            [
+              {
+                action: 'set',
+                path: ['annotationEffects', 'shapeClips', 0, 'binding'],
+                value: 'timeline',
+              },
+            ],
+            undefined,
+            clock
+          ).annotationEffects!.shapeClips![0]!;
+    expect(moved.start).toBe(5);
+    expect(moved.keys?.x?.[0]?.at).toBe(moved.end - moved.start);
+    expect(parseReviewShape(moved)).not.toBeNull();
+    expect(shape.keys.x![0]!.at).toBe(1.6);
+  }
+);
