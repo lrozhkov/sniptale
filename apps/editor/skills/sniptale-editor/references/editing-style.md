@@ -295,6 +295,25 @@ The camera centers the target. Measure `targetX` and `targetY` from the top left
 - Use the window diagonal as the unit for offsets, distance, `focusDistance` and `focusRange`. Start with zero `blur`. Check the corners and the smallest text before you add blur. For selective focus with `depthOfField`, keep lens blur at zero.
 - Use `tracks.read` with the object ID and result time to check the pose. Use `object.edit` on a key or a static shot. Set the target with `["perspective","camera","targetX"]`. Set the eye offset with `["perspective","position","x"]`.
 
+## Show an interaction
+
+Show the control, the action and the result. A cursor can explain the route to a small control. A single ripple can identify a tap. Leave the screen still while the result appears. Reserve shapes for independent graphics such as a persistent legend.
+
+1. Use `tools click` or `editor.guide` with `{"action":"click"}`. Check the recording with `tracks captured`. Follow each page in the source window. Use the recorded action ID for a visual style only if `visual` is true. Use the full reference for sound. Do not reconstruct private text.
+2. On an import without events, add a press to `interactionTimeline.presses`. Keep `overrides` for changes to existing events. Give each new press a unique ID. Use that ID in `clickAnimations` or `keyAnimations`. A press alone can lack a visible effect. Use `actionAudio` for a quiet click if the source has none.
+3. For an existing list, use `insert` on its path with one row as the value. For an existing style, change one field at `@ID`. Use `#action:ID` or `#signal:ID` for sound. Initialize a missing parent before you add children. Keep other events intact.
+4. Check `actionsEnabled` and the `mouse` and `keyboard` switches. Check `cursorMotionEnabled` and the `cursorMotion` switch separately. Use `cursorAppearance` for pointer styling. For touch, omit the pointer. To hide an existing pointer, check the effect on the entire track and camera first.
+5. Measure the press on the original frame. Divide x by the source width and y by the source height. Keep the style offsets at zero. Gallery applies the crop, padding and zoom. For a manual pointer path, use `cursorMotions.points`. In a move from 1 to 3 seconds, `at: 0.5` reaches the target at 2 seconds. Align the press and motion clocks.
+6. Check a frame during the ripple and a frame after the response. Check again after cuts or speed changes. Use `tools follow` for camera movement. Check the path before you enable tracking. With no reliable path, use fixed framing.
+
+## Choose a treatment
+
+- Use `tools filter` to change the source picture. A local `sourceStyles` interval can inherit the background and header. Use its entry and exit transitions for gradual changes. Keep intervals separate. Use the example anchor only on an uncut source at normal speed.
+- Use `tools webcam` to place an existing speaker beside the demo. Check the crop, mirror direction, positions and hidden ranges. Check lip sync after a change to `offsetSeconds`.
+- Use `tools comment` for a note. Set `renderToVideo` for a viewer hint. A viewport bubble stays on the screen. A content bubble follows the picture. Use a title template for a headline. Use captions for speech.
+- Use `tools mute` for a local drop in source volume. Listen for speech and click sounds at both edges. Preserve the links between takes and source mutes.
+- Use `tools design` for background motion and intro transitions. Use `tools quality` to compare the same result frame with and without detail enhancement. Check the export on the target host.
+
 ## Style tracks
 
 - Use `background.style` for the main video. Padding reduces the area for video. Measure padding and corner radius in pixels. Use similar brightness at both ends of a gradient. For `solid`, specify one color.

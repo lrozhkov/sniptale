@@ -142,7 +142,8 @@ try {
   run('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'anullsrc', '-t', '0.1', take]);
   const picture = join(cwd, 'test image.png');
   run('ffmpeg', ['-loglevel', 'error', '-i', video, '-frames:v', '1', picture]);
-  await start(video);
+  // Keep the normal editor port available to a running user session. Restarts reuse this origin.
+  await start(video, '--port', String(54000 + (process.pid % 6000)));
   const tools = await client.listTools();
   const expected = JSON.parse(run(bin, ['tools'])).tools;
   const frame = expected.find((t) => t.name === 'frames.render').outputSchema.properties.frames
@@ -177,6 +178,37 @@ try {
   const cli = (...args) => JSON.parse(execFileSync(bin, args, { cwd, env, encoding: 'utf8' }));
   assert.equal(cli('inspect').version, initial.version);
   assert.deepEqual(cli('tools', 'title.create'), cli('tools', 'edit.batch', 'title.create'));
+  // Check routes against the installed package, including fields from the generated document model.
+  const topics = catalogIndex.find((item) => item.name === 'tracks.read').topics;
+  const roots = new Set(Object.keys(cli('fields', '--compact')[0].fields));
+  for (const topic of Object.keys(topics)) {
+    const route = cli('tools', topic, '--compact');
+    assert.deepEqual(
+      JSON.parse((await call('editor.guide', { action: topic })).guide),
+      route,
+      topic
+    );
+    for (const field of Object.values(route.fields).flat()) {
+      const result = await call('editor.guide', { field });
+      assert.ok(JSON.parse(result.guide).length, topic + ' missing field ' + field);
+      roots.delete(field.split('.')[0]);
+    }
+    if (!route.example) continue;
+    const plan = { ...route.example, version: initial.version };
+    const check = cli('check', JSON.stringify(plan));
+    if (topic === 'webcam') {
+      assert.equal(check.issues?.[0]?.code, 'missing-field');
+    } else {
+      assert.ok(!check.issues?.length, topic + ' ' + JSON.stringify(check.issues));
+    }
+    assert.equal(check.version, initial.version);
+  }
+  assert.deepEqual([...roots], [], 'Missing track routes: ' + [...roots].join(', '));
+  assert.deepEqual(cli('tools', 'split', 'screen'), cli('tools', 'webcam'));
+  assert.deepEqual(
+    cli('tools', 'tap'),
+    JSON.parse((await call('editor.guide', { action: 'key' })).guide)
+  );
   const speeds = cli('tools', 'speed');
   assert.equal(speeds.length, 2);
   for (const item of speeds)
@@ -242,7 +274,13 @@ try {
   });
   assert.equal(stale.isError, true);
   const style = await readFile(join(skill, 'references/editing-style.md'), 'utf8');
-  const example = JSON.parse(style.split('```json\n')[1].split('```')[0]);
+  const examples = Array.from(style.matchAll(/```json\n([\s\S]+?)```/g), (match) =>
+    JSON.parse(match[1])
+  );
+  const example = examples.find(
+    (item) => item[0]?.type === 'background.style' && item[1]?.type === 'track.patch'
+  );
+  assert.ok(example, 'Missing background and shadow example');
   const styled = await call('edit.batch', {
     version: (await call('project.inspect')).version,
     requestId: crypto.randomUUID(),
@@ -697,10 +735,28 @@ try {
   });
   assert.equal(proposal.rhythm.holdSeconds, 1);
   assert.equal((await call('project.inspect')).version, fresh.version);
-  const applied = await call('edit.batch', { ...mixed, requestId: crypto.randomUUID() });
+  // Check source mapping without an overlay. A title over the hold protects that source frame.
+  const timing = await call('edit.batch', {
+    ...mixed,
+    operations: [],
+    requestId: crypto.randomUUID(),
+  });
   const mapping = cli('frames', '--source', '1.5,3', '--sheet', '--out', cwd).frames[0].mapping;
   assert.deepEqual(mapping[0].resultSlices, []);
   assert.ok(mapping[1].resultSlices.some((range) => range.end - range.start === 1));
+  const reset = await call('history.undo', {
+    version: timing.version,
+    requestId: crypto.randomUUID(),
+  });
+  const applied = await call('edit.batch', {
+    ...mixed,
+    version: reset.version,
+    requestId: crypto.randomUUID(),
+  });
+  assert.throws(
+    () => offline('frames', '--source', '1.5,3', '--sheet', '--out', cwd),
+    /protected-source:overlay:ms:3000/
+  );
   const savedBatch = await call('project.save', {
     version: applied.version,
     requestId: crypto.randomUUID(),
@@ -735,7 +791,9 @@ try {
     true
   );
   assert.equal((await call('project.inspect')).projectId, granted.projectId);
-  const json = style.split('```json\n')[2].split('```')[0].trim();
+  const lottie = examples.find((item) => item.v && Array.isArray(item.layers));
+  assert.ok(lottie, 'Missing Lottie example');
+  const json = JSON.stringify(lottie);
   const marker = { kind: 'lottie', timeDomain: 'result', start: 1, end: 3, attachment: 'content' };
   const annotation = { version: granted.version, requestId: crypto.randomUUID() };
   const invalid = await client.callTool({

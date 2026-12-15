@@ -135,6 +135,390 @@ const recipes = new Map([
   ],
 ]);
 
+// Tasks are entry points into existing commands. Keep examples out of the default catalog.
+const patchTools = { 'edit.batch': ['track.patch'] };
+function patchExample(settings) {
+  const changes = Object.entries(settings).map(([field, value]) => ({
+    action: 'set',
+    path: field.split('.'),
+    value,
+  }));
+  return { type: 'edit.batch', dryRun: true, operations: [{ type: 'track.patch', changes }] };
+}
+
+function interactionExample() {
+  const presses = [
+    {
+      id: 'tap1',
+      family: 'mouse',
+      label: 'Click',
+      button: 0,
+      x: 0.65,
+      y: 0.35,
+      start: 2,
+      end: 2.16,
+      timeDomain: 'result',
+    },
+    {
+      id: 'save1',
+      family: 'keyboard',
+      label: 'Ctrl+S',
+      keys: ['Ctrl', 'S'],
+      button: 0,
+      x: 0,
+      y: 0,
+      start: 3,
+      end: 3.28,
+      timeDomain: 'result',
+    },
+  ];
+  return patchExample({
+    actionsEnabled: true,
+    clickAnimations: [
+      {
+        id: 'tap1',
+        effect: 'ripple',
+        color: '#ffffffcc',
+        radius: 42,
+        stroke: 4,
+        opacity: 1,
+        before: 0,
+        after: 0.6,
+        offset: 0,
+        x: 0,
+        y: 0,
+        pulses: 1,
+        easing: 'ease-out',
+      },
+    ],
+    keyAnimations: [
+      {
+        id: 'save1',
+        enabled: true,
+        before: 0,
+        after: 1,
+        offset: 0,
+        style: {
+          position: 'bottom-center',
+          fontFamily: 'sans-serif',
+          fontSize: 32,
+          color: '#ffffffff',
+          background: '#222222ff',
+          opacity: 1,
+          cornerRadius: 8,
+          margin: 24,
+          entrance: 'none',
+        },
+      },
+    ],
+    interactionTimeline: { presses, overrides: [] },
+    actionAudio: [
+      {
+        ref: { kind: 'action', id: 'tap1' },
+        enabled: true,
+        presetId: 'mouse-soft-v1',
+        volume: 0.5,
+        offset: 0,
+      },
+    ],
+    cursorMotionEnabled: true,
+    cursorMotions: [
+      {
+        id: 'move1',
+        timeDomain: 'result',
+        start: 1,
+        end: 3,
+        enabled: true,
+        shape: 'pointer',
+        size: 32,
+        color: '#FFFFFF',
+        outline: '#000000',
+        shadow: true,
+        easing: 'smooth',
+        points: [
+          { id: 'p0', at: 0, x: 0.2, y: 0.6 },
+          { id: 'p1', at: 0.5, x: 0.65, y: 0.35 },
+          { id: 'p2', at: 1, x: 0.65, y: 0.35 },
+        ],
+      },
+    ],
+  });
+}
+
+const topics = new Map([
+  [
+    'click',
+    {
+      aliases: ['tap', 'key', 'typing', 'keyboard', 'mouse', 'cursor', 'shortcut', 'clicks'],
+      use: 'Show a click, tap, shortcut or cursor path. Add a click sound.',
+      tools: { ...patchTools, 'tracks.switch': [] },
+      fields: {
+        patch: [
+          'actionsEnabled',
+          'interactionTimeline.presses',
+          'interactionTimeline.overrides',
+          'clickAnimations',
+          'keyAnimations',
+          'actionAudio',
+          'cursorMotionEnabled',
+          'cursorAppearance',
+          'cursorMotions.points',
+        ],
+      },
+      steps: [
+        'Read tracks captured or tracks.read catalog {kind:"captured"} in 16 s source windows. Page with nextCursor.',
+        'Reuse ref.id for visual actions and ref for sound. Never duplicate a press or reveal typing.',
+        'Read mouse, keyboard and cursorMotion switches. Respect locks. Review tasks forbid track.patch.',
+        'Empty import only. Use fresh IDs. Initialize on missing-field. Keep existing overrides.',
+        'For existing lists insert one row per change. Update by @ID or #action:ID for audio. Keep unchanged settings.',
+        'Press x,y use original video fractions. Style x,y are offsets. Motion at is a fraction of its interval.',
+        'Keep the press and matching style together. For a tap omit cursorMotions and cursorMotionEnabled.',
+        'Add version. Use check or dryRun. Resolve issues. Apply without dryRun and read back by ID.',
+      ],
+      example: interactionExample(),
+    },
+  ],
+  [
+    'follow',
+    {
+      aliases: ['follow cursor', 'tracking', 'auto framing'],
+      use: 'Keep a moving pointer in view with a camera.',
+      tools: { 'edit.batch': ['focus.create', 'spatial.create', 'track.patch'] },
+      fields: {
+        patch: [
+          'cameraFollowDefaults',
+          'zoom.regions.cameraFollow',
+          'zoom.regions.followCursor',
+          'zoom.regions.cursorComposition',
+        ],
+        inspect: ['cursorFocusPath'],
+        computed: ['zoom.regions.cursorFocus'],
+      },
+      steps: [
+        'Check the path first. A regular zoom can use followCursor and cameraFollow. A 3D shot uses cursorComposition.',
+        'Use cameraFollowDefaults for shared settings. The renderer builds cursorFocus. Do not write it.',
+        'Without a path, use fixed targets or add a cursor motion with tools click. Check framing in frames.render.',
+      ],
+    },
+  ],
+  [
+    'filter',
+    {
+      aliases: ['filters', 'color', 'header', 'window', 'interval'],
+      use: 'Correct source color or change the window for one interval.',
+      tools: { 'edit.batch': ['track.patch', 'background.style'] },
+      fields: {
+        patch: [
+          'sourceFilters.filters',
+          'windowHeader',
+          'sourceStyles',
+          'sourceStyles.inherit',
+          'sourceStyles.enter',
+          'sourceStyles.exit',
+        ],
+      },
+      steps: [
+        'Use sourceFilters for the picture, background.style for the canvas and windowHeader for chrome.',
+        'For one interval use sourceStyles. Do not overlap styles. Omit a local field when its inherit flag is true.',
+        'Example for a missing stack on an uncut 1x source. On an existing stack edit its filter by @ID.',
+      ],
+      example: patchExample({
+        sourceStyles: [
+          {
+            id: 'local',
+            start: 2,
+            end: 4,
+            inherit: { background: true, windowHeader: true },
+            visualAnchor: [{ start: 2, end: 4, offset: 0, rate: 1 }],
+            sourceFilters: {
+              version: 1,
+              filters: [
+                {
+                  kind: 'color',
+                  enabled: true,
+                  id: 'tone',
+                  intensity: 1,
+                  parameters: {
+                    brightness: 1,
+                    contrast: 1,
+                    saturation: 1,
+                    exposure: 0.25,
+                    tint: 0,
+                    temperature: 0,
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      }),
+    },
+  ],
+  [
+    'webcam',
+    {
+      aliases: ['split screen', 'speaker', 'facecam'],
+      use: 'Place an existing camera video beside the screen.',
+      tools: patchTools,
+      fields: {
+        patch: [
+          'webcam.placement',
+          'webcam.split',
+          'webcam.positions',
+          'webcam.hiddenRanges',
+          'webcam.mirrored',
+          'webcam.offsetSeconds',
+        ],
+      },
+      steps: [
+        'Read webcam first. If absent, keep the screen alone. media.import cannot add a webcam.',
+        'Keep assetId. Set split for the speaker side. Check screenBehavior and splitFraming first.',
+      ],
+      example: patchExample({ 'webcam.mirrored': true }),
+    },
+  ],
+  [
+    'mute',
+    {
+      aliases: ['volume', 'audio', 'mix', 'sound'],
+      use: 'Lower the original sound without muting narration and clicks.',
+      tools: patchTools,
+      fields: {
+        patch: [
+          'audio.original.ranges',
+          'audio.original.mutes',
+          'audio.roleModes',
+          'audio.music.gainPoints',
+          'actionAudio',
+        ],
+      },
+      steps: [
+        'Use source seconds. Insert into existing ranges. Keep take bindings in original.mutes.',
+        'Use gainPoints on individual clips. A solo role can silence automatic clicks. Check actionAudio separately.',
+      ],
+      example: patchExample({
+        'audio.original.ranges': [{ id: 'lower', start: 1, end: 3, volume: 0.25 }],
+      }),
+    },
+  ],
+  [
+    'comment',
+    {
+      aliases: ['note', 'hint', 'callout', 'annotation'],
+      use: 'Leave an editor note or export a viewer hint.',
+      tools: {
+        'timeline.edit': ['overlay', 'object'],
+        'edit.batch': ['title.create', 'captions.style'],
+      },
+      fields: { special: ['canvasComments', 'annotations'] },
+      steps: [
+        'Use overlay for canvasComment. Set renderToVideo true for a viewer hint. Use visible for visibility.',
+        'Use viewport fractions for a fixed bubble or content for an attached point. Inspect annotations by ID.',
+        'Use review for agent tasks. Use title.create for a designed label and captions.style for subtitles.',
+      ],
+      example: {
+        type: 'timeline.edit',
+        edit: {
+          kind: 'overlay',
+          lane: 'canvasComment',
+          value: {
+            text: 'Check',
+            visible: true,
+            renderToVideo: false,
+            start: 2,
+            end: 4,
+            attachment: 'viewport',
+            position: { x: 0.5, y: 0.6 },
+            style: {
+              fillPaint: { kind: 'solid', color: '#ffffffff' },
+              textColor: '#111827',
+              radius: 14,
+            },
+          },
+        },
+      },
+    },
+  ],
+  [
+    'design',
+    {
+      aliases: ['background', 'caption', 'subtitle', 'title', 'graphics', 'intro', 'watermark'],
+      use: 'Style titles, captions, background motion and intro transitions.',
+      tools: {
+        'edit.batch': [
+          'background.style',
+          'watermark.style',
+          'title.create',
+          'captions.style',
+          'text.create',
+          'track.patch',
+        ],
+      },
+      fields: {
+        patch: [
+          'background.motion',
+          'canvas',
+          'presentation.introTransition',
+          'presentation.outroTransition',
+        ],
+        special: ['watermark', 'text', 'captions.style', 'annotationEffects.textClips'],
+      },
+      steps: [
+        'Check title.create templates and captions.style separately. Use tools group for a reusable badge.',
+      ],
+    },
+  ],
+  [
+    'quality',
+    {
+      aliases: ['sharpen', 'export', 'detail'],
+      use: 'Compare rendered frames and export settings.',
+      tools: { 'frames.render': [], 'export.start': [] },
+      fields: {},
+      steps: [
+        'Use the same settings.detailEnhancement on result frames and export. Verify the file and codec on this host.',
+      ],
+    },
+  ],
+  [
+    'timing',
+    {
+      aliases: ['trim', 'retime', 'timeline'],
+      use: 'Change cuts and speed in one batch.',
+      tools: { 'edit.batch': ['cut', 'speed', 'update', 'delete', 'duplicate'] },
+      fields: { special: ['edits'] },
+      steps: [
+        'Inspect the current IDs. Use one timeline array. Check result timing before you place titles.',
+      ],
+    },
+  ],
+]);
+
+function availableTopics(tools, actions) {
+  const available = new Set(tools.map((tool) => tool.name));
+  if (!available.has('tracks.read')) return [];
+  return Array.from(topics).filter(([, topic]) =>
+    Object.entries(topic.tools).every(
+      ([name, keys]) =>
+        available.has(name) &&
+        keys.every((key) => actions.some((a) => a.tool === name && a.action === key))
+    )
+  );
+}
+
+function taskGuide(entries, query) {
+  const word = query.trim().toLowerCase();
+  for (const [name, { aliases, ...detail }] of entries) {
+    const paths = Object.values(detail.fields).flat();
+    if (
+      name === word ||
+      aliases.includes(word) ||
+      paths.some((path) => path.toLowerCase() === word || path.split('.')[0].toLowerCase() === word)
+    )
+      return structuredClone({ topic: name, ...detail });
+  }
+}
+
 // Derive the action list from the same discriminated schemas exported by MCP.
 function actionsOf(tools) {
   return tools.flatMap((tool) => {
@@ -151,6 +535,7 @@ function actionsOf(tools) {
           ([, value]) => value.tool === tool.name && value.actions?.includes(key)
         );
         return {
+          ...(key === 'track.patch' ? { topic: 'click' } : {}),
           ...(recipe ? { recipe: recipe[0] } : {}),
           tool: tool.name,
           field,
@@ -209,9 +594,14 @@ export function actionHelp(tools, name, action) {
   if (!action && recipe && tools.some((tool) => tool.name === recipe.tool))
     return structuredClone(recipe);
   const actions = actionsOf(tools);
+  const entries = availableTopics(tools, actions);
   if (!action && name !== 'index') {
     const matches = actions.filter((item) => item.action === name);
-    if (!matches.length) throw new Error('unknown-tool');
+    if (!matches.length) {
+      const guide = taskGuide(entries, name);
+      if (guide) return guide;
+      throw new Error('unknown-tool');
+    }
     return matches.length === 1 ? matches[0] : matches;
   }
   if (name === 'index')
@@ -221,6 +611,11 @@ export function actionHelp(tools, name, action) {
         .map(([name]) => name);
       return {
         name: tool.name,
+        ...(tool.name === 'tracks.read' && entries.length
+          ? {
+              topics: Object.fromEntries(entries.map(([name, topic]) => [name, topic.use])),
+            }
+          : {}),
         ...(names.length ? { recipes: names } : {}),
         ...(tool.name === 'voice.generate' ? { paid: true } : {}),
         actions: actions.filter((entry) => entry.tool === tool.name).map((entry) => entry.action),

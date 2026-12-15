@@ -61,6 +61,10 @@ If a call returns `closed`, check `doctor`, `logs`, and `list`. Recover the save
 
 ## Use the installed commands
 
+Find an operation by task before you draw a substitute or write a script. Use `sniptale-editor tools tap` or MCP `editor.guide` with `{"action":"tap"}`. Read `tracks.read.topics` in the tools index for other tasks. Try `follow`, `filter`, `split screen`, `mute`, `comment`, `design`, `timing` or `quality`. Use `fields PATH` for types and `tracks PATH` for values. Use the specified command for special fields. Leave computed values alone.
+
+For a click, tap, shortcut or pointer, use the example in `tools click`. First read `tracks captured SOURCE_SECONDS` and `tracks interactionTimeline`. Reuse recorded references. On an empty import, add only the necessary example rows. Preserve existing lists and locks. Set the current version and run `check`. Resolve all issues before you remove `dryRun` and apply the batch. Read back the IDs and inspect the response frame. See [interaction cues](references/editing-style.md#show-an-interaction) for placement and sound.
+
 Use `sniptale-editor` from `@sniptale/editor`. A trusted local installation also supports `node node_modules/@sniptale/editor/editor.mjs`. Use `help` for syntax. Use `tools index` to find unfamiliar actions. Use `tools title.create` or `tools timeline.edit object` for one action. A short name can match multiple tools. Read the allowed rates in `tools timeline.edit speed`. Never search for a valid rate by trial and error. Start with `tools NAME ACTION --compact` for inputs and limits. Use `tools NAME` for the full schema. These commands work offline. Prefer the installed schema when versions differ.
 
 Start `mcp` after the service starts. For MCP, call the tool by name without the `type` field. For the CLI, send one JSON object with `type`. Bash accepts single quotes around JSON.

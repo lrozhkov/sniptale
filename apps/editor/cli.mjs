@@ -294,6 +294,7 @@ async function main() {
         '| mcp [--video FILE] | tools [index | NAME [ACTION]] [--compact]\n' +
         'sniptale-editor inspect [--at SEC] [--limit N] [--cursor TOKEN]' +
         ' | inspect --rhythm | list    Read the active project or the library.\n' +
+        'sniptale-editor tools index    Find tasks. Try tools click, follow, filter, webcam, mute or comment.\n' +
         'sniptale-editor tools return|group|budget    Show a camera, badge or narration example.\n' +
         'sniptale-editor guide [style]    Read the installed skill or its editing guide.\n' +
         'sniptale-editor fields [PATH] [--compact]    List fields, e.g. annotationEffects.textClips.entrance.\n' +
@@ -342,6 +343,8 @@ async function main() {
   if (action === 'tools') {
     const print = values.compact ? compactHelp : JSON.stringify;
     const catalog = await catalogForHost(arg === 'project.new');
+    if (extra.length && !catalog.some((tool) => tool.name === arg) && arg !== 'index')
+      return console.log(print(actionHelp(catalog, [arg, ...extra].join(' '))));
     if ((arg === 'index' && !extra.length) || (extra.length === 1 && arg !== 'index'))
       return console.log(print(actionHelp(catalog, arg, extra[0])));
     const tools = catalog.filter((tool) => !arg || tool.name === arg);

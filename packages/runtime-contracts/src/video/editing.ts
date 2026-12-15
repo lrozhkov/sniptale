@@ -348,6 +348,7 @@ const operation = z.discriminatedUnion('type', [
     .strictObject({ type: z.literal('track.patch'), changes: trackChanges })
     .describe(
       'Apply ordered changes to track settings and clips. Use tracks.read first. No new asset references. ' +
+        'For taps, keys and pointer motion use editor.guide action click or tools click. ' +
         'Set audio.roleModes.<role> to mix, mute or solo. ' +
         'Solo isolates selected roles from the source and automatic clicks. ' +
         'Set audio.roleProcessing.<role> or clip audioProcessing with effects [{kind, parameters?, wet?}], ' +
@@ -1109,7 +1110,8 @@ export const editingTools = [
   ),
   tool(
     'tracks.switch',
-    'Use tracks.read version to enable or lock tracks. Unlock before edits. Source video stays enabled.',
+    'Use tracks.read version to enable or lock tracks. Respect locks. Source video stays enabled. ' +
+      'For mouse, keyboard and cursorMotion examples see editor.guide action click or tools click.',
     {
       ...write,
       enabled: z.partialRecord(z.enum(editorTrackSwitches), z.boolean()).optional(),
@@ -1637,6 +1639,7 @@ export const guideTool = tool(
   'editor.guide',
   'Discover available actions, granted audio basenames and examples. ' +
     'Pass action for one schema or a recipe (return, group, budget). ' +
+    'Find tasks by action such as tap, key, cursor, follow, filter, split screen, mute or comment. ' +
     'Pass field for track properties, e.g. zoom.regions.perspective.',
   { action: z.string().min(1).max(80).optional(), field: z.string().max(200).optional() },
   z.strictObject({ guide: z.string(), audio: z.array(z.string()) })

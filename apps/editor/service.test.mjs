@@ -1269,3 +1269,43 @@ test('reads captured references by source window without changing document paths
   for (const args of [[''], ['-1'], ['a'], ['1', '2']])
     assert.throws(() => trackReadRequest('captured', args), /invalid-input/);
 });
+
+test('routes editing tasks to available commands and checks the interaction example', async () => {
+  const { actionHelp, compactHelp, previewRequest } = await import('./requests.mjs');
+  const { editingToolSchemas } = await import('@sniptale/runtime-contracts/video/editing');
+  const tools = editingToolSchemas();
+  const index = actionHelp(tools, 'index');
+  const topics = index.find((item) => item.name === 'tracks.read').topics;
+  assert.ok(topics?.click);
+  assert.ok(!JSON.stringify(index).includes('tap1'));
+  for (const [topic, words] of Object.entries({
+    click: ['tap', 'key', 'typing', 'cursor', 'clickAnimations'],
+    follow: ['follow cursor'],
+    filter: ['color', 'header'],
+    webcam: ['split screen'],
+    mute: ['volume'],
+    comment: ['note'],
+  })) {
+    const route = actionHelp(tools, topic);
+    assert.deepEqual(JSON.parse(compactHelp(route)), route);
+    for (const word of words) assert.deepEqual(actionHelp(tools, word), route, word);
+  }
+  for (const name of Object.keys(topics)) {
+    const route = actionHelp(tools, name);
+    assert.equal(route.use, topics[name]);
+    for (const [tool, actions] of Object.entries(route.tools)) {
+      const current = index.find((item) => item.name === tool);
+      assert.ok(current, tool);
+      for (const action of actions) assert.ok(current.actions.includes(action), action);
+    }
+    if (route.example) {
+      const request = previewRequest({ ...route.example, version: crypto.randomUUID() });
+      assert.equal(request.dryRun, true);
+    }
+  }
+  const restricted = tools.filter((item) => item.name !== 'edit.batch');
+  assert.throws(() => actionHelp(restricted, 'click'), /unknown-tool/);
+  assert.throws(() => actionHelp(tools, 'constructor'), /unknown-tool/);
+  assert.equal(actionHelp(tools, 'track.patch').topic, 'click');
+  assert.equal(actionHelp(tools, 'title.create').recipe, 'group');
+});
