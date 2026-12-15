@@ -1,6 +1,11 @@
 import { parseGlTransitionSelection, type GlTransitionSelection } from '../transition/gl-catalog';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 
+export const joinSeconds = { max: 60, step: 0.05, initial: 0.2 };
+export function joinPortionBounds(opposite: number, max = joinSeconds.max) {
+  return { min: opposite === 0 ? joinSeconds.step : 0, max: max - opposite };
+}
+
 /** Authored result-time portions around a cut; effective bounds never retime the montage. */
 export type CompositionJoinSettings = { before: number; after: number } & (
   | {
@@ -15,7 +20,7 @@ export type CompositionJoinSettings = { before: number; after: number } & (
 /** Preserves Gallery wire admission; each root owns its unknown-field policy. */
 export function parseCompositionJoinSettings(
   value: unknown,
-  maximumDuration = 60
+  maximumDuration = joinSeconds.max
 ): CompositionJoinSettings | null {
   if (!isRecord(value)) return null;
   const type = value['type'];

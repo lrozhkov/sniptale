@@ -187,6 +187,10 @@ Each command attaches the file and returns its `assetId`. Inspect the track befo
 
 Use `background.style` with `mode: "current"` to keep the existing paint and layout. For example, set `keys: [{"property":"angle","at":0,"value":105},{"property":"angle","at":8,"value":130}]` on a linear gradient. Use result seconds and hex colors for `firstColor`, `lastColor`, or `solidColor`. Use the same time to update a key, or set its value to `null` to remove it. The first and last values hold outside the keyed interval. Motion presets apply after the keys.
 
+Use `tracks objects presentation` for the beginning and the end. Use `object.edit` on `presentation`. Set `introControl.mode` to `fade` and `introControl.plain.duration` in seconds together. Use `outroControl` for the end. Set the mode to `none` to turn the effect off. Use these controls after manual edits too. The old `fadeIn` and `fadeOut` fields can be inactive.
+
+Use `media` only with an attached image or video. Check `intro.mode` or `outro.mode` and the available values first. Use `introControl.media.enabled` for a fade on that media. Set `introTransition.type` and the `before` and `after` durations for its join with the recording. Use `outroTransition` for the end. Check `computed` for the effective duration on short clips.
+
 Run `tracks objects canvas` to see the source defaults and the current frame size. Use `object.edit` on `canvas` to set even pixel dimensions and `cropMode` together. Use `fit` for the whole recording or `crop` to fill the frame. The crop uses fractions of the original recording. Check the computed crop after a size change. Use `action: "delete"` on the canvas override to restore the source format.
 
 Use `offsetX` and `offsetY` as percentages of the canvas. Set `padding` in pixels to fit the window before you apply `windowScale` in percent. The canvas keeps its size. Use `cornerRadius`, `shadowIntensity`, and `shadowColor` for the window edges. Check the first, middle, and last frames for clipped controls.

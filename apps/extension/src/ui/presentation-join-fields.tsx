@@ -6,7 +6,11 @@ import {
 } from './gl-transition-choices';
 import { GlTransitionFields } from './gl-transition-fields';
 import type { ComponentType, ReactNode } from 'react';
-import type { CompositionJoinSettings } from '../features/video/project/scene/composition-join';
+import {
+  joinPortionBounds,
+  joinSeconds,
+  type CompositionJoinSettings,
+} from '../features/video/project/scene/composition-join';
 import { translate, useAppLocale } from '../platform/i18n';
 import { ColorField, SelectField } from './compact-inspector-controls';
 import { PreviewNumericRow } from './compact-inspector-controls/numeric-preview';
@@ -43,11 +47,10 @@ export function PresentationJoinFields(props: {
             : 'gallery.videoReview.presentationJoinAfter'
         )}
         value={timing[edge]}
-        min={value[opposite] === 0 ? 0.05 : 0}
-        max={(props.maximumDuration ?? 60) - value[opposite]}
+        {...joinPortionBounds(value[opposite], props.maximumDuration)}
         scrubEnabled={false}
         stepperPlacement="sides"
-        step={0.05}
+        step={joinSeconds.step}
         precision={2}
         unit="s"
         onChange={(duration) => props.onChange({ ...value, [edge]: duration })}
@@ -75,7 +78,10 @@ export function PresentationJoinFields(props: {
             props.onChange(null);
             return;
           }
-          const timing = { before: value?.before ?? 0.2, after: value?.after ?? 0.2 };
+          const timing = {
+            before: value?.before ?? joinSeconds.initial,
+            after: value?.after ?? joinSeconds.initial,
+          };
           if (type === 'dissolve' || type === 'fade-black') {
             props.onChange({ ...timing, type, ...(value?.color ? { color: value.color } : {}) });
             return;
@@ -120,11 +126,11 @@ export function PresentationJoinFields(props: {
           <PreviewNumericRow
             label={translate('gallery.videoReview.presentationDuration')}
             value={timing.before + timing.after}
-            min={0.05}
-            max={props.maximumDuration ?? 60}
+            min={joinSeconds.step}
+            max={props.maximumDuration ?? joinSeconds.max}
             scrubEnabled={false}
             stepperPlacement="sides"
-            step={0.05}
+            step={joinSeconds.step}
             precision={2}
             unit="s"
             onChange={(total) => props.onChange(resize(total))}

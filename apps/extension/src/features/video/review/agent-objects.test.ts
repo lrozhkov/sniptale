@@ -1,3 +1,9 @@
+import {
+  createGlTransitionSelection,
+  type GlTransitionSelection,
+} from '../project/transition/gl-catalog';
+import { createNeutralPresentationSettings } from './advanced/presentation';
+import { createBookendImagePresentation } from '../project/scene/bookend-media';
 import { anchorReviewVisual, type ReviewVisualPlacement } from './visual-anchor';
 import { buildReviewTimeMap, createReviewDisplayMap } from './timeline';
 import { updateQuickEditVoiceoverTempo } from './advanced/audio';
@@ -1629,3 +1635,194 @@ it.each([false, true])(
     );
   }
 );
+
+it('projects omitted presentation controls, edits a single edge and respects inspector precedence', () => {
+  const doc: ReviewDocument = {
+    edits: [],
+    annotations: [],
+    canvasComments: [],
+    advancedContent: createQuickEditAdvancedContent(),
+  };
+  const read = () => inspectReviewObjects(doc, 'presentation', 0, 2);
+  const update = (fields: Record<string, number | boolean | string | GlTransitionSelection>) =>
+    planReviewBatch(doc, 2, [
+      {
+        type: 'object.edit',
+        action: 'update',
+        id: 'presentation',
+        changes: Object.entries(fields).map(([field, value]) => ({
+          action: 'set',
+          path: field.split('.'),
+          value,
+        })),
+      },
+    ]).after;
+  expect(read()).toMatchObject({
+    properties: expect.arrayContaining([
+      expect.objectContaining({
+        path: ['introControl', 'mode'],
+        current: 'none',
+        values: ['none', 'fade', 'media'],
+      }),
+      expect.objectContaining({
+        path: ['introControl', 'plain', 'duration'],
+        current: 0.4,
+        active: false,
+        min: 0,
+        max: 60,
+        step: 0.1,
+      }),
+      expect.objectContaining({
+        path: ['introTransition', 'type'],
+        current: 'none',
+        active: false,
+      }),
+    ]),
+  });
+  expect(doc.advancedContent.presentation).toBeUndefined();
+  doc.advancedContent = update({
+    'introControl.mode': 'fade',
+    'introControl.plain.duration': 4,
+    'introControl.plain.color': '#114477ff',
+    'introControl.plain.audioFade': true,
+  });
+  expect(doc.advancedContent.presentation?.outroControl).toBeUndefined();
+  expect(read()).toMatchObject({
+    properties: expect.arrayContaining([
+      expect.objectContaining({
+        path: ['introControl', 'plain', 'duration'],
+        current: 4,
+        computed: 2,
+        active: true,
+      }),
+    ]),
+  });
+  expect(() => update({ 'fadeIn.duration': 0.5 })).toThrow(/introControl/);
+  expect(() => update({ 'introControl.plain.duration': 61 })).toThrow();
+  doc.advancedContent = update({ 'introControl.mode': 'none', 'outroControl.mode': 'fade' });
+  expect(doc.advancedContent.presentation?.introControl?.plain).toMatchObject({
+    duration: 4,
+    color: '#114477ff',
+    audioFade: true,
+  });
+  doc.advancedContent = update({ 'introControl.mode': 'fade', 'introControl.plain.duration': 0.7 });
+  expect(doc.advancedContent.presentation?.introControl?.plain).toMatchObject({
+    duration: 0.7,
+    color: '#114477ff',
+    audioFade: true,
+  });
+});
+
+it('exposes and edits a retained image join with bounded timing', () => {
+  const doc: ReviewDocument = {
+    edits: [],
+    annotations: [],
+    canvasComments: [],
+    advancedContent: createQuickEditAdvancedContent(),
+  };
+  const settings = createNeutralPresentationSettings();
+  settings.intro = {
+    mode: 'image',
+    image: {
+      ...createBookendImagePresentation(),
+      duration: 1,
+      width: 800,
+      height: 450,
+      assetId: 'project-asset:card',
+    },
+  };
+  doc.advancedContent.presentation = settings;
+  const update = (fields: Record<string, number | boolean | string | GlTransitionSelection>) =>
+    planReviewBatch(doc, 2, [
+      {
+        type: 'object.edit',
+        id: 'presentation',
+        action: 'update',
+        changes: Object.entries(fields).map(([field, value]) => ({
+          action: 'set',
+          path: field.split('.'),
+          value,
+        })),
+      },
+    ]).after;
+  doc.advancedContent = update({
+    'introTransition.type': 'fade-black',
+    'introTransition.before': 3,
+    'introTransition.after': 0.5,
+    'introControl.media.enabled': true,
+  });
+  expect(inspectReviewObjects(doc, 'presentation', 0, 2)).toMatchObject({
+    properties: expect.arrayContaining([
+      expect.objectContaining({
+        path: ['introTransition', 'before'],
+        current: 3,
+        computed: 1,
+        step: 0.05,
+        editorMax: 59.5,
+      }),
+      expect.objectContaining({
+        path: ['intro', 'image', 'duration'],
+        current: 1,
+        min: 0.1,
+        max: 60,
+      }),
+      expect.objectContaining({
+        path: ['introControl', 'media', 'enabled'],
+        current: true,
+        active: true,
+      }),
+    ]),
+  });
+  expect(() => update({ 'introTransition.after': 58 })).toThrow();
+  expect(() => update({ 'intro.image.assetId': 'project-asset:other' })).toThrow();
+  const selection = createGlTransitionSelection('Accordion')!;
+  doc.advancedContent = update({
+    'introTransition.type': 'gl',
+    'introTransition.selection': selection,
+  });
+  expect(doc.advancedContent.presentation?.introTransition).toMatchObject({
+    type: 'gl',
+    selection,
+    easing: 'LINEAR',
+    before: 3,
+    after: 0.5,
+  });
+  doc.advancedContent = update({ 'introTransition.type': 'dissolve' });
+  expect(doc.advancedContent.presentation?.introTransition).toEqual({
+    type: 'dissolve',
+    before: 3,
+    after: 0.5,
+  });
+  doc.advancedContent = update({ 'introTransition.type': 'none' });
+  expect(doc.advancedContent.presentation?.introTransition).toBeUndefined();
+  expect(() => update({ 'introTransition.color': '#ff0000ff' })).toThrow(/select-transition-type/);
+  expect(() => update({ 'introTransition.before': 0.5 })).toThrow(/select-transition-type/);
+  expect(doc.advancedContent.presentation?.introTransition).toBeUndefined();
+  expect(doc.advancedContent.presentation?.intro.image?.assetId).toBe('project-asset:card');
+});
+
+it('reports effective fades on a short recording before a first edge gesture', () => {
+  const settings = createNeutralPresentationSettings();
+  settings.fadeIn = { enabled: true, duration: 3 };
+  settings.fadeOut = { enabled: true, duration: 1 };
+  const doc: ReviewDocument = {
+    edits: [],
+    annotations: [],
+    canvasComments: [],
+    advancedContent: { ...createQuickEditAdvancedContent(), presentation: settings },
+  };
+  expect(inspectReviewObjects(doc, 'presentation', 0, 2)).toMatchObject({
+    properties: expect.arrayContaining([
+      expect.objectContaining({
+        path: ['introControl', 'plain', 'duration'],
+        current: 3,
+        computed: 1.5,
+      }),
+      expect.objectContaining({
+        path: ['outroControl', 'plain', 'duration'],
+        current: 1,
+        computed: 0.5,
+      }),
+    ]),
+  });
+});

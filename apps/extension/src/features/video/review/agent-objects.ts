@@ -1,3 +1,5 @@
+import { presentationCatalog, patchPresentation } from './agent-presentation';
+import { createNeutralPresentationSettings } from './advanced/presentation';
 import {
   type CanvasSource,
   MAX_CANVAS_EDGE,
@@ -172,6 +174,8 @@ function objects(document: ReviewDocument, source?: CanvasSource) {
     canvasComments: document.canvasComments,
   }))
     visit(value, [name], false);
+  if (!document.advancedContent.presentation)
+    visit(createNeutralPresentationSettings(), ['presentation'], false);
   if (source && !document.advancedContent.canvas)
     visit(nativeQuickEditCanvas(source), ['canvas'], false);
   return result;
@@ -484,6 +488,13 @@ function focusSettings(item: Item, document: ReviewDocument, changes?: Request['
 
 function properties(item: Item, document: ReviewDocument, at?: number, duration?: number) {
   const { path, value } = item;
+  if (path[0] === 'presentation' && path.length === 1)
+    return presentationCatalog(
+      document.advancedContent.presentation,
+      duration === undefined
+        ? 0
+        : (buildReviewTimeMap(duration, document.edits).at(-1)?.resultEnd ?? 0)
+    );
   const shape =
     path[1] === 'shapeClips'
       ? document.advancedContent.annotationEffects?.shapeClips?.find((c) => '@' + c.id === path[2])
@@ -1221,17 +1232,19 @@ export function planObjectEdit(
     }
   }
   const next =
-    edit.id === 'canvas' && source
-      ? canvasChanges(source, base, changes)
-      : patchTrackValue(base, changes, edit.id === 'audio', (change) => {
-          if (path[0] !== 'audio') return;
-          const field = change.path;
-          if (
-            (edit.id === 'audio' && field.length === 2 && field[0] === 'roleProcessing') ||
-            (field.length === 1 && field[0] === 'audioProcessing')
-          )
-            generated.push(change);
-        });
+    edit.id === 'presentation'
+      ? patchPresentation(document.advancedContent.presentation, changes)
+      : edit.id === 'canvas' && source
+        ? canvasChanges(source, base, changes)
+        : patchTrackValue(base, changes, edit.id === 'audio', (change) => {
+            if (path[0] !== 'audio') return;
+            const field = change.path;
+            if (
+              (edit.id === 'audio' && field.length === 2 && field[0] === 'roleProcessing') ||
+              (field.length === 1 && field[0] === 'audioProcessing')
+            )
+              generated.push(change);
+          });
   if (!isPlainRecord(next)) throw new Error('invalid-item');
   const expected = generated.length ? patchTrackValue(value, generated, edit.id === 'audio') : base;
   assertProtectedFields(expected, next);

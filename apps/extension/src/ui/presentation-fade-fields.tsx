@@ -1,5 +1,8 @@
 import type { ReactNode } from 'react';
-import type { PresentationFade } from '../features/video/project/scene/edge-fades';
+import {
+  presentationFadeSeconds,
+  type PresentationFade,
+} from '../features/video/project/scene/edge-fades';
 import { translate, useAppLocale } from '../platform/i18n';
 import { ColorField, ToggleField } from './compact-inspector-controls';
 import { PreviewNumericRow } from './compact-inspector-controls/numeric-preview';
@@ -38,11 +41,11 @@ export function PresentationFadeFields(props: {
           <PreviewNumericRow
             label={translate('gallery.videoReview.presentationDuration')}
             value={props.duration ?? props.value.duration}
-            min={0}
-            max={60}
+            min={presentationFadeSeconds.min}
+            max={presentationFadeSeconds.max}
             scrubEnabled={false}
             stepperPlacement="sides"
-            step={0.1}
+            step={presentationFadeSeconds.step}
             unit="s"
             precision={2}
             onChange={(duration) => props.onChange({ duration })}
