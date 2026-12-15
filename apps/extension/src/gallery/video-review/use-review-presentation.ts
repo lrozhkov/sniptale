@@ -11,6 +11,7 @@ import { ReviewPresentationAdmissionError } from '../../workflows/video-review/p
 import { StaticLogoError } from '../../workflows/background-images/static-logo';
 import { translate } from '../../platform/i18n';
 import {
+  uploadPresentationSelection,
   admitPresentationSelection,
   attachedPresentationSettings,
   type ReviewPresentationPicker as Picker,
@@ -286,7 +287,9 @@ class PresentationController {
     return this.run(
       async (signal) => {
         const upload = this.current().upload;
-        if (upload && 'file' in selection.input && selection.input.file.type.startsWith('image/')) {
+        if (upload) {
+          // Selection starts a server command. The drawer can no longer cancel it.
+          this.update({ picker: null });
           const expected = parseQuickEditPresentationSettings(this.current().settings)!;
           await this.current().flushAdvanced();
           const assertCurrent = () => {
@@ -294,13 +297,7 @@ class PresentationController {
             this.assertAuthored(expected);
           };
           assertCurrent();
-          await upload({
-            kind: 'image',
-            target: selection.picker.slot,
-            file: selection.input.file,
-            signal,
-            assertCurrent,
-          });
+          await uploadPresentationSelection(upload, selection, signal, assertCurrent);
           this.assert(signal);
           this.update({ modes: {} });
           return;

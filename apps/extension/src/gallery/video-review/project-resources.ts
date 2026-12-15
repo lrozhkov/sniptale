@@ -1,6 +1,9 @@
 import { readGlTransitionCatalog } from '../../composition/gl-transition-presets/catalog';
 import { readBackgroundCatalog } from '../../composition/background-resources/catalog';
 import { z } from 'zod';
+import { presentationLibraryEntry } from './presentation-selection';
+import { getLibraryFacetValue } from '../../features/media-hub/library-filters';
+import { blobToDataUrl } from '../../platform/media-utils/data-url';
 import { getEffectBundle, listEffectBundles } from '../../composition/persistence/effect-bundles';
 import { collectReviewAssetReferences } from '../../composition/persistence/review-workspaces/asset-refs';
 import type {
@@ -13,6 +16,8 @@ import type { LoadedReview } from './use-session';
 
 const id = z.string().min(1).max(512);
 const query = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('presentation-library') }),
+  z.strictObject({ kind: z.literal('presentation-thumbnail'), id }),
   z.strictObject({ kind: z.literal('audio-library') }),
   z.strictObject({ kind: z.literal('audio-preview'), id }),
   z.strictObject({ kind: z.literal('audio-assets') }),
@@ -107,11 +112,80 @@ export function projectResources(
       controller.signal.throwIfAborted();
       const request = query.parse(input);
       switch (request.kind) {
+        case 'presentation-thumbnail': {
+          const { getMediaLibraryEntry } =
+            await import('../../composition/persistence/media-library');
+          const entry = await getMediaLibraryEntry(request.id);
+          if (!entry || !presentationLibraryEntry(entry)) return { value: null };
+          const { ensureGalleryItemThumbnail } = await import('../library/items/thumbnails');
+          const { createGalleryMediaItem } = await import('../library/items/types');
+          const item = createGalleryMediaItem({ ...entry, hasThumbnail: false });
+          const blob = (await ensureGalleryItemThumbnail(item, controller.signal, 'read-only'))
+            ?.blob;
+          if (!blob || blob.size > 1024 * 1024 || !/^image\/(png|jpeg|webp)$/.test(blob.type))
+            return { value: null };
+          const url = await blobToDataUrl(blob);
+          const current = await getMediaLibraryEntry(request.id);
+          controller.signal.throwIfAborted();
+          return {
+            value:
+              current &&
+              presentationLibraryEntry(current) &&
+              current.updatedAt === entry.updatedAt &&
+              current.originalSaveId === entry.originalSaveId
+                ? url
+                : null,
+          };
+        }
+        case 'presentation-library':
         case 'audio-library': {
           const { listMediaLibrary } = await import('../../composition/persistence/media-library');
           const { listGallerySavedViews } =
             await import('../../composition/persistence/gallery-saved-views');
           const [items, views] = await Promise.all([listMediaLibrary(), listGallerySavedViews()]);
+          controller.signal.throwIfAborted();
+          if (request.kind === 'presentation-library') {
+            const cards = items.filter(presentationLibraryEntry).map((item) => {
+              const {
+                id,
+                kind,
+                filename,
+                mimeType,
+                size,
+                width,
+                height,
+                duration,
+                createdAt,
+                updatedAt,
+                tags,
+                lifecycle,
+              } = item;
+              const host = getLibraryFacetValue(item, 'source', 0);
+              return {
+                id,
+                kind,
+                filename,
+                mimeType,
+                size,
+                width,
+                height,
+                duration,
+                createdAt,
+                updatedAt,
+                tags,
+                sourceUrl: host ? 'https://' + host : null,
+                ...(lifecycle ? { lifecycle: { storageClass: lifecycle.storageClass } } : {}),
+              };
+            });
+            return {
+              value: [
+                cards,
+                views.filter((view) =>
+                  ['all', 'screenshot', 'recording'].includes(view.folderFilter)
+                ),
+              ],
+            };
+          }
           return {
             value: [
               items.filter(

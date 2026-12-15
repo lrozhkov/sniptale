@@ -35,7 +35,8 @@ async function readAggregateThumbnail(item: GalleryItem): Promise<MediaThumbnail
 
 export async function ensureGalleryItemThumbnail(
   item: GalleryItem,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  mode: 'cache' | 'read-only' = 'cache'
 ): Promise<MediaThumbnailEntry | undefined> {
   const connection = Reflect.get(globalThis, 'sniptaleConnectedGallery') as
     | {
@@ -75,5 +76,5 @@ export async function ensureGalleryItemThumbnail(
     if (presentation || item.type !== 'media' || item.imageContentState !== 'original')
       return presentation;
   }
-  return ensureLegacyGalleryThumbnail(item);
+  return ensureLegacyGalleryThumbnail(item, mode);
 }

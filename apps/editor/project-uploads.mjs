@@ -11,10 +11,10 @@ export function projectUploads(generation, stream) {
     entry.controller.abort();
     if (entry.file) void entry.file.dispose().catch(() => undefined);
   }
-  function issue(opening, size, purpose = 'image') {
+  function issue(opening, size, purpose = 'image', owner) {
     const archive = purpose === 'archive';
     const effect = purpose === 'effect';
-    const media = purpose === 'media' || archive || effect;
+    const media = purpose === 'media' || purpose === 'presentation' || archive || effect;
     if (media && [...pending.values()].some((entry) => entry.purpose !== 'image'))
       throw Error('busy');
     if (
@@ -28,6 +28,7 @@ export function projectUploads(generation, stream) {
     const id = randomUUID();
     pending.set(id, {
       opening,
+      owner,
       size,
       purpose,
       controller: new AbortController(),
@@ -67,6 +68,10 @@ export function projectUploads(generation, stream) {
     issue,
     receive,
     take,
+    discard: release,
+    disconnect(owner) {
+      for (const [id, entry] of pending) if (entry.owner === owner) release(id);
+    },
     close() {
       for (const id of pending.keys()) release(id);
     },

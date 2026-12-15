@@ -16,7 +16,11 @@ import {
 import type { editingImageTargets } from '@sniptale/runtime-contracts/video/editing';
 import { createReviewPresentationAttachment } from '../../workflows/video-review/presentation-attachment';
 import { createNeutralPresentationSettings } from '../../features/video/review/advanced/presentation';
-import { admitPresentationSelection, attachedPresentationSettings } from './presentation-selection';
+import {
+  admitPresentationSelection,
+  attachedPresentationSettings,
+  type ReviewPresentationSelection,
+} from './presentation-selection';
 
 type ImageTarget = {
   target: (typeof editingImageTargets)[number];
@@ -29,6 +33,14 @@ export type ImageAction = ImageTarget & {
   signal: AbortSignal;
   assertCurrent(): void;
 };
+
+export type PresentationAction = {
+  kind: 'presentation';
+  slot: 'intro' | 'outro';
+  muted: boolean;
+  signal: AbortSignal;
+  assertCurrent(): void;
+} & ({ file: File } | { libraryId: string });
 
 export function withBackgroundImage(
   before: QuickEditAdvancedContent,
@@ -59,8 +71,43 @@ export async function attachProjectImage(
   signal: AbortSignal,
   assertCurrent: () => void
 ) {
+  if (request.target === 'intro' || request.target === 'outro') {
+    if (request.styleId || request.originMediaId) throw Error('invalid');
+    return attachProjectVisual(
+      session,
+      {
+        target: 'presentation',
+        selection: {
+          picker: { slot: request.target, kind: 'image', source: 'computer' },
+          input: { file },
+          muted: false,
+        },
+      },
+      signal,
+      assertCurrent
+    );
+  }
+  return attachProjectVisual(
+    session,
+    { ...request, target: request.target, file },
+    signal,
+    assertCurrent
+  );
+}
+
+export async function attachProjectVisual(
+  session: Parameters<typeof attachProjectImage>[0],
+  request:
+    | (ImageTarget & { target: 'background' | 'watermark'; file: File })
+    | { target: 'presentation'; selection: ReviewPresentationSelection },
+  signal: AbortSignal,
+  assertCurrent: () => void
+) {
   assertCurrent();
-  const origin = request.originMediaId ? { originMediaId: request.originMediaId } : {};
+  const origin =
+    request.target !== 'presentation' && request.originMediaId
+      ? { originMediaId: request.originMediaId }
+      : {};
   const {
     document: { advancedContent: before },
     snapshot: { workspace },
@@ -75,13 +122,9 @@ export async function attachProjectImage(
     attached = assetId;
   }
   try {
-    const slot = request.target;
-    if (slot === 'intro' || slot === 'outro') {
-      if (request.styleId || request.originMediaId) throw Error('invalid');
-      const admitted = await admitPresentationSelection(
-        { picker: { slot, kind: 'image', source: 'computer' }, input: { file }, muted: false },
-        signal
-      );
+    if (request.target === 'presentation') {
+      const slot = request.selection.picker.slot;
+      const admitted = await admitPresentationSelection(request.selection, signal);
       assertCurrent();
       await createReviewPresentationAttachment({
         aggregateId: workspace.aggregateId,
@@ -104,13 +147,13 @@ export async function attachProjectImage(
       }).run();
     } else if (request.target === 'background') {
       await importReviewBackgroundImage({
-        file,
+        file: request.file,
         ...origin,
         signal,
         attach: (assetId) => commit(assetId, withBackgroundImage(before, assetId, request.styleId)),
       });
     } else {
-      const logo = await prepareStaticLogo(file, signal);
+      const logo = await prepareStaticLogo(request.file, signal);
       assertCurrent();
       const bitmap = await createImageBitmap(logo);
       const { width, height } = bitmap;

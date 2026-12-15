@@ -257,14 +257,14 @@ function connect(token) {
   connection.libraryFile = (file, action, signal) =>
     connection.request(opening, opening, { kind: 'library-media', file, action, signal });
   connection.request = async (generation, version, change) => {
-    if (change.kind === 'audio' && change.libraryId) {
+    if ((change.kind === 'audio' || change.kind === 'presentation') && change.libraryId) {
       const { assertCurrent, signal, ...fields } = change;
       assertCurrent();
       signal.throwIfAborted();
       change = fields;
     } else if (
       (change.kind === 'voice' && change.file) ||
-      ['audio', 'image', 'library-media', 'effect'].includes(change.kind)
+      ['audio', 'image', 'presentation', 'library-media', 'effect'].includes(change.kind)
     ) {
       const { file, signal, assertCurrent, ...fields } = change;
       assertCurrent?.();
@@ -283,28 +283,39 @@ function connect(token) {
                 ? 'effect'
                 : change.action === 'inspect-archive'
                   ? 'archive'
-                  : change.kind === 'image'
-                    ? 'image'
+                  : change.kind === 'image' || change.kind === 'presentation'
+                    ? change.kind
                     : 'media',
         },
       });
-      const response = await fetch('/upload/' + upload, {
-        method: 'POST',
-        body: file,
-        signal,
-        redirect: 'error',
-        headers: {
-          'x-sniptale-filename': encodeURIComponent(file.name),
-          'x-sniptale-last-modified': String(file.lastModified),
-        },
-      });
-      if (!response.ok) throw Error('upload-failed');
-      signal.throwIfAborted();
-      assertCurrent?.();
-      change =
-        change.kind === 'effect'
-          ? { kind: 'effect', grant: change.grant, input: { action: 'import', upload } }
-          : { ...fields, upload };
+      try {
+        const response = await fetch('/upload/' + upload, {
+          method: 'POST',
+          body: file,
+          signal,
+          redirect: 'error',
+          headers: {
+            'x-sniptale-filename': encodeURIComponent(file.name),
+            'x-sniptale-last-modified': String(file.lastModified),
+          },
+        });
+        if (!response.ok) throw Error('upload-failed');
+        signal.throwIfAborted();
+        assertCurrent?.();
+        change =
+          change.kind === 'effect'
+            ? { kind: 'effect', grant: change.grant, input: { action: 'import', upload } }
+            : { ...fields, upload };
+        return await call({ type: 'edit', generation, version, change });
+      } catch (error) {
+        // A stale local selection may never dispatch an edit. Taken files belong to the command.
+        await fetch('/upload/' + upload, {
+          method: 'DELETE',
+          redirect: 'error',
+          keepalive: true,
+        }).catch(() => undefined);
+        throw error;
+      }
     }
     return call({ type: 'edit', generation, version, change });
   };
@@ -330,7 +341,8 @@ function connect(token) {
             ? 3600000
             : payload.change?.kind === 'configure' ||
                 payload.query?.kind === 'waveform' ||
-                payload.change?.kind === 'library-media'
+                payload.change?.kind === 'library-media' ||
+                payload.change?.kind === 'presentation'
               ? 600000
               : 30000
       );

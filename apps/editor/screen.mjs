@@ -39,10 +39,14 @@ function servePage(req, res, host, script, screen) {
   if (screen && (req.url.startsWith('/upload/') || req.url.startsWith('/download/'))) {
     if (
       req.headers['sec-fetch-site'] !== 'same-origin' ||
-      (req.method === 'POST' && req.headers.origin !== 'http://' + host)
+      (['POST', 'DELETE'].includes(req.method) && req.headers.origin !== 'http://' + host)
     )
       return res.writeHead(403).end();
     if (screen.uploads && req.url.startsWith('/upload/')) {
+      if (req.method === 'DELETE') {
+        screen.uploads.discard(req.url.slice(8));
+        return res.writeHead(204).end();
+      }
       if (req.method !== 'POST') return res.writeHead(403).end();
       return void screen.uploads.receive(req.url.slice(8), req).then(
         () => res.writeHead(204).end(),

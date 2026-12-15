@@ -1,6 +1,11 @@
 import { attachProjectAudio, audioCommand, type AudioAction } from './project-audio';
 import { reviewCommand, type projectReview } from './project-review';
-import { attachProjectImage, type ImageAction } from './project-images';
+import {
+  attachProjectImage,
+  attachProjectVisual,
+  type PresentationAction,
+  type ImageAction,
+} from './project-images';
 import { getEffectBundle } from '../../composition/persistence/effect-bundles';
 import { applyReviewAnnotationCatalogDocument } from '../../workflows/video-review/annotation-acquisition';
 import { z } from 'zod';
@@ -76,6 +81,13 @@ const schema = z.discriminatedUnion('kind', [
   }),
   audioCommand,
   z.strictObject({
+    kind: z.literal('presentation'),
+    slot: z.enum(['intro', 'outro']),
+    muted: z.boolean(),
+    upload: z.uuid().optional(),
+    libraryId: id.optional(),
+  }),
+  z.strictObject({
     kind: z.literal('image'),
     target: z.enum(editingImageTargets),
     upload: z.uuid(),
@@ -108,6 +120,7 @@ export type EditorAction =
   | z.infer<typeof reviewCommand>
   | AudioAction
   | ImageAction
+  | PresentationAction
   | Extract<Command, { kind: 'annotation' }>
   | ReviewEditorChange
   | { kind: 'advanced'; advanced: unknown }
@@ -216,6 +229,37 @@ export function projectCommands(
           if (!available()) throw Error('stale');
         });
         return { ...events.capture(), checkpoint: null, audioDuration };
+      }
+      case 'presentation': {
+        if (
+          Boolean(change.upload) === Boolean(change.libraryId) ||
+          Boolean(file) !== Boolean(change.upload)
+        )
+          throw Error('invalid');
+        const selection =
+          file && file.type.startsWith('video/')
+            ? {
+                picker: { slot: change.slot, kind: 'video' as const, source: 'computer' as const },
+                input: { file },
+                muted: change.muted,
+              }
+            : change.libraryId
+              ? {
+                  picker: { slot: change.slot, kind: 'media' as const, source: 'library' as const },
+                  input: { mediaId: change.libraryId },
+                  muted: change.muted,
+                }
+              : null;
+        if (!selection) throw Error('invalid');
+        await attachProjectVisual(
+          session,
+          { target: 'presentation', selection },
+          new AbortController().signal,
+          () => {
+            if (!available()) throw Error('stale');
+          }
+        );
+        break;
       }
       case 'image': {
         if (!file || (change.styleId && change.target !== 'background')) throw Error('invalid');

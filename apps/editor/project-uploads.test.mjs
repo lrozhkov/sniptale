@@ -96,3 +96,51 @@ test('keeps audio tickets separate from image tickets and checks the audio size 
   assert.equal(uploads.take('first', id, 'audio'), file);
   uploads.close();
 });
+
+test('limits presentation video to a single use in the same project generation', async () => {
+  const { uploads, file, gate } = setup();
+  gate.resolve();
+  assert.throws(() => uploads.issue('first', 512 * 1024 * 1024 + 1, 'presentation'));
+  const size = 512 * 1024 * 1024;
+  const id = uploads.issue('first', size, 'presentation');
+  assert.throws(() => uploads.issue('first', 1, 'presentation'));
+  await uploads.receive(id, { headers: { 'content-length': String(size) } });
+  for (const purpose of ['media', 'image', 'audio'])
+    assert.equal(uploads.take('first', id, purpose), undefined);
+  assert.equal(uploads.take('second', id, 'presentation'), undefined);
+  assert.equal(uploads.take('first', id, 'presentation'), file);
+  assert.equal(uploads.take('first', id, 'presentation'), undefined);
+  uploads.close();
+});
+
+test('abandons an unused ready upload on stale selection and permits immediate retry', async () => {
+  const { uploads, gate, disposed, file } = setup();
+  gate.resolve();
+  const id = uploads.issue('first', 5, 'presentation');
+  await uploads.receive(id, { headers: { 'content-length': '5' } });
+  uploads.discard(id);
+  assert.equal(disposed(), 1);
+  assert.equal(uploads.take('first', id, 'presentation'), undefined);
+  const retry = uploads.issue('first', 5, 'presentation');
+  await uploads.receive(retry, { headers: { 'content-length': '5' } });
+  assert.equal(uploads.take('first', retry, 'presentation'), file);
+  uploads.discard(retry);
+  assert.equal(disposed(), 1);
+  uploads.close();
+});
+
+test('a disconnected presenter releases only its own pending file', async () => {
+  const { uploads, gate, disposed } = setup();
+  const owner = {};
+  const id = uploads.issue('first', 5, 'presentation', owner);
+  const post = uploads.receive(id, { headers: { 'content-length': '5' } });
+  uploads.disconnect({});
+  assert.throws(() => uploads.issue('first', 5, 'presentation'));
+  uploads.disconnect(owner);
+  const retry = uploads.issue('first', 5, 'presentation', {});
+  gate.resolve();
+  await assert.rejects(post, /expired/);
+  assert.equal(disposed(), 1);
+  await uploads.receive(retry, { headers: { 'content-length': '5' } });
+  uploads.close();
+});

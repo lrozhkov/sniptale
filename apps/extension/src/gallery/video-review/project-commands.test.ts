@@ -217,3 +217,25 @@ it('validates resources and uses the selected annotation revision', async () => 
     await close();
   }
 });
+
+it('rejects mixed, missing and stale presentation inputs before admission', async () => {
+  const { session, events, apply, close } = open();
+  try {
+    const version = events.version();
+    const change = { kind: 'presentation', slot: 'intro', muted: false };
+    const upload = crypto.randomUUID();
+    const file = new File(['x'], 'a.png', { type: 'image/png' });
+    for (const input of [{}, { upload }, { libraryId: 'v', upload }]) {
+      await expect(apply(version, { ...change, ...input }, undefined, file)).rejects.toThrow(
+        'invalid'
+      );
+    }
+    await expect(apply(version, { ...change, upload })).rejects.toThrow('invalid');
+    await expect(apply(crypto.randomUUID(), { ...change, libraryId: 'v' })).rejects.toThrow(
+      'stale'
+    );
+    expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(0);
+  } finally {
+    await close();
+  }
+});

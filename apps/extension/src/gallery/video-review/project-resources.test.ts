@@ -100,8 +100,21 @@ it('shares original audio analysis across viewers and cancels it on project reti
   expect(signal?.aborted).toBe(true);
   await session.dispose();
 });
-const library = vi.hoisted(() => ({ items: vi.fn(), catalog: vi.fn(), get: vi.fn() }));
-vi.mock('../../composition/persistence/media-library', () => ({ listMediaLibrary: library.items }));
+vi.mock('../../platform/media-utils/data-url', () => ({
+  blobToDataUrl: async () => 'data:image/png;base64,b2s=',
+}));
+const library = vi.hoisted(() => ({
+  metadata: vi.fn(),
+  thumbnail: vi.fn(),
+  items: vi.fn(),
+  catalog: vi.fn(),
+  get: vi.fn(),
+}));
+vi.mock('../library/items/thumbnails', () => ({ ensureGalleryItemThumbnail: library.thumbnail }));
+vi.mock('../../composition/persistence/media-library', () => ({
+  listMediaLibrary: library.items,
+  getMediaLibraryEntry: library.metadata,
+}));
 vi.mock('../../composition/persistence/gallery-saved-views', () => ({
   listGallerySavedViews: async () => [{ folderFilter: 'audio' }, { folderFilter: 'images' }],
 }));
@@ -180,5 +193,37 @@ it('omits source data from catalog and admits only the chosen revision', async (
   });
   for (const kind of ['backgrounds', 'transitions'])
     expect(await resources.read({ kind })).toEqual({ value: [] });
+  await session.dispose();
+});
+
+it('offers only live presentation entries and refuses hidden or changed thumbnails', async () => {
+  const session = open();
+  const resources = projectResources(session);
+  const live = {
+    kind: 'video',
+    id: 'v',
+    filename: 'movie.mp4',
+    sourceUrl: 'https://demo.test/path?private=1',
+    sourceTitle: 'private',
+    updatedAt: 2,
+  };
+  const hidden = { ...live, savedIndependently: false };
+  library.items.mockResolvedValue([
+    live,
+    hidden,
+    { ...live, lifecycle: { trashedAt: 5 } },
+    { kind: 'audio' },
+  ]);
+  expect(await resources.read({ kind: 'presentation-library' })).toMatchObject({
+    value: [[expect.objectContaining({ id: 'v', sourceUrl: 'https://demo.test' })], []],
+  });
+  const read = () => resources.read({ kind: 'presentation-thumbnail', id: 'v' });
+  library.metadata.mockResolvedValueOnce(hidden);
+  expect(await read()).toEqual({ value: null });
+  expect(library.thumbnail).not.toHaveBeenCalled();
+  library.metadata.mockResolvedValueOnce(live).mockResolvedValueOnce({ ...live, updatedAt: 4 });
+  library.thumbnail.mockResolvedValue({ blob: new Blob(['ok'], { type: 'image/png' }) });
+  expect(await read()).toEqual({ value: null });
+  resources.dispose();
   await session.dispose();
 });

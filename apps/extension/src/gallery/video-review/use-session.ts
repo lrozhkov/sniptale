@@ -38,7 +38,9 @@ export type LoadedReview = Omit<Awaited<ReturnType<typeof loadVideoReviewSource>
   file: ReviewOriginal;
   video?: import('./export-contract').VideoClient;
   review?: import('./project-review').ReviewControls;
-  upload?: (action: import('./project-images').ImageAction) => Promise<void>;
+  upload?: (
+    action: import('./project-images').ImageAction | import('./project-images').PresentationAction
+  ) => Promise<void>;
   acquireAnnotation?: typeof import('../../workflows/video-review/annotation-acquisition').applyReviewAnnotationCatalogDocument;
   editing?: (active: boolean) => void;
   url: string;

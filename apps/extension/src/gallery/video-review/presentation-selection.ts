@@ -15,6 +15,7 @@ import {
 } from '../../workflows/video-review/presentation-admission';
 import { prepareStaticLogo } from '../../workflows/background-images/static-logo';
 import { readLibraryBackground } from '../../composition/background-resources/acquisition';
+import type { MediaLibraryEntry } from '../../composition/persistence/media-library/contracts';
 import { getMediaLibraryEntry } from '../../composition/persistence/media-library';
 import { readLibrarySceneBindingSource } from '../../composition/persistence/projects/library-scene-binding';
 
@@ -40,6 +41,14 @@ type AdmittedPresentationSelection = {
     | { kind: 'video'; source: ReviewSource; muted: boolean; filename?: string };
 };
 
+export function presentationLibraryEntry(entry: MediaLibraryEntry) {
+  return (
+    entry.savedIndependently !== false &&
+    entry.lifecycle?.trashedAt === undefined &&
+    ['image', 'screenshot', 'video'].includes(entry.kind)
+  );
+}
+
 /** Reuses source-specific freeze/binding and decode authorities without publishing assets. */
 export async function admitPresentationSelection(
   selection: ReviewPresentationSelection,
@@ -52,7 +61,7 @@ export async function admitPresentationSelection(
     } else {
       const entry = await getMediaLibraryEntry(selection.input.mediaId);
       signal.throwIfAborted();
-      if (!entry || !['image', 'screenshot', 'video'].includes(entry.kind))
+      if (!entry || !presentationLibraryEntry(entry))
         throw new ReviewPresentationAdmissionError('decode');
       kind = entry.kind === 'video' ? 'video' : 'image';
     }
@@ -161,4 +170,38 @@ export function attachedPresentationSettings(
   });
   if (!parsed) throw new Error('Invalid admitted presentation media.');
   return parsed;
+}
+
+/** The project server owns admission. Only a decoder refusal permits the muted retry. */
+export async function uploadPresentationSelection(
+  upload: NonNullable<import('./use-session').LoadedReview['upload']>,
+  selection: ReviewPresentationSelection,
+  signal: AbortSignal,
+  assertCurrent: () => void
+) {
+  const slot = selection.picker.slot;
+  const { input, muted } = selection;
+  try {
+    if ('file' in input && input.file.type.startsWith('image/'))
+      await upload({
+        kind: 'image',
+        target: slot,
+        file: input.file,
+        signal,
+        assertCurrent,
+      });
+    else
+      await upload({
+        kind: 'presentation',
+        slot,
+        muted,
+        signal,
+        assertCurrent,
+        ...('file' in input ? input : { libraryId: input.mediaId }),
+      });
+  } catch (error) {
+    if (error instanceof Error && error.message === 'presentation-media:audio-decoder')
+      throw new ReviewPresentationAdmissionError('audio-decoder');
+    throw error;
+  }
 }

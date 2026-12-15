@@ -637,3 +637,96 @@ it('retries connected image selection without local persistence', async () => {
   expect(io.attachment).not.toHaveBeenCalled();
   expect(commit).not.toHaveBeenCalled();
 });
+
+it('connected video requires explicit muted retry', async () => {
+  const upload = vi
+    .fn()
+    .mockRejectedValueOnce(Error('presentation-media:audio-decoder'))
+    .mockResolvedValue(undefined);
+  args.upload = upload;
+  await render();
+  const request = select('intro', 'video');
+  const input = file('video/mp4');
+  await act(async () => {
+    expect(await api.selectComputer(request, input)).toBe(false);
+  });
+  expect(api.audioUnsupported).toBe(true);
+  expect(upload).toHaveBeenCalledWith(
+    expect.objectContaining({ kind: 'presentation', slot: 'intro', file: input, muted: false })
+  );
+  await act(async () => {
+    expect(await api.retryMuted()).toBe(true);
+  });
+  expect(upload).toHaveBeenLastCalledWith(expect.objectContaining({ file: input, muted: true }));
+  expect(io.attachment).not.toHaveBeenCalled();
+  expect(commit).not.toHaveBeenCalled();
+});
+
+it('connected library selection sends only an identity and the selected edge', async () => {
+  const upload = vi.fn().mockResolvedValue(undefined);
+  args.upload = upload;
+  await render();
+  const request = select('outro', 'video', 'library');
+  await act(async () => {
+    expect(await api.selectLibrary(request, 'library-card')).toBe(true);
+  });
+  expect(upload).toHaveBeenCalledWith(
+    expect.objectContaining({
+      kind: 'presentation',
+      slot: 'outro',
+      libraryId: 'library-card',
+      muted: false,
+    })
+  );
+  expect(io.binding).not.toHaveBeenCalled();
+  expect(commit).not.toHaveBeenCalled();
+});
+
+it('refuses trashed or project-only media before reading bytes', async () => {
+  await render();
+  for (const entry of [
+    { kind: 'video', lifecycle: { trashedAt: 5 } },
+    { kind: 'image', savedIndependently: false },
+  ]) {
+    io.entry.mockResolvedValueOnce(entry);
+    act(() => api.choose('intro', 'media', 'library'));
+    const request = api.picker!;
+    await act(async () => {
+      expect(await api.selectLibrary(request, 'hidden')).toBe(false);
+    });
+    act(() => api.cancel());
+  }
+  expect(io.binding).not.toHaveBeenCalled();
+  expect(io.attachment).not.toHaveBeenCalled();
+});
+
+it('dismisses the connected picker before admission and keeps muted retry accessible', async () => {
+  const gate = deferred<void>();
+  const upload = vi
+    .fn()
+    .mockImplementationOnce(async () => {
+      await gate.promise;
+      throw Error('presentation-media:audio-decoder');
+    })
+    .mockResolvedValue(undefined);
+  args.upload = upload;
+  await render();
+  const request = select('intro', 'video', 'library');
+  let result!: Promise<boolean>;
+  await act(async () => {
+    result = api.selectLibrary(request, 'card');
+  });
+  expect(api.pending).toBe(true);
+  expect(api.picker).toBeNull();
+  await act(async () => {
+    gate.resolve();
+    expect(await result).toBe(false);
+  });
+  expect(api.audioUnsupported).toBe(true);
+  await act(async () => {
+    expect(await api.retryMuted()).toBe(true);
+  });
+  expect(upload).toHaveBeenLastCalledWith(
+    expect.objectContaining({ libraryId: 'card', muted: true })
+  );
+});

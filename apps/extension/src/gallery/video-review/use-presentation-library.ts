@@ -5,7 +5,21 @@ import {
   listGallerySavedViews,
   type GallerySavedView,
 } from '../../composition/persistence/gallery-saved-views';
-import { matchesLibraryFilters } from '../../features/media-hub/library-filters';
+import { dataUrlToBlob } from '../../platform/media-utils/data-url';
+import {
+  matchesLibraryFilters,
+  type LibraryFilterItem,
+} from '../../features/media-hub/library-filters';
+
+type Card = LibraryFilterItem & Pick<MediaLibraryItem, 'kind' | 'id' | 'lifecycle'>;
+function connectedLibrary() {
+  return Reflect.get(globalThis, 'sniptaleConnectedGallery') as
+    | {
+        read(query: { kind: 'presentation-library' }): Promise<[Card[], GallerySavedView[]]>;
+        read(query: { kind: 'presentation-thumbnail'; id: string }): Promise<string | null>;
+      }
+    | undefined;
+}
 
 /** One cancellable listing attempt owns rows/views; filter choices remain caller-owned. */
 export function usePresentationLibrary(
@@ -13,14 +27,18 @@ export function usePresentationLibrary(
   appliedQuery: string,
   viewId: string
 ) {
-  const [items, setItems] = useState<MediaLibraryItem[]>([]);
+  const [items, setItems] = useState<Card[]>([]);
   const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [attempt, setAttempt] = useState(0);
   const [views, setViews] = useState<GallerySavedView[]>([]);
   useEffect(() => {
     let active = true;
     setStatus('loading');
-    void Promise.all([listMediaLibrary(), listGallerySavedViews()])
+    const connection = connectedLibrary();
+    const listing = connection
+      ? connection.read({ kind: 'presentation-library' })
+      : Promise.all([listMediaLibrary(), listGallerySavedViews()]);
+    void listing
       .then(([rows, savedViews]) => {
         if (!active) return;
         setItems(
@@ -99,8 +117,14 @@ export function usePresentationLibraryThumbnail(mediaId: string) {
       if (!entries.some((item) => item.isIntersecting)) return;
       observer.disconnect();
       void (async () => {
-        const thumbnail = await getMediaThumbnail(mediaId);
-        const blob = thumbnail?.blob;
+        const connection = connectedLibrary();
+        const data = await connection?.read({ kind: 'presentation-thumbnail', id: mediaId });
+        if (!active) return;
+        const blob = connection
+          ? data
+            ? await dataUrlToBlob(data)
+            : undefined
+          : (await getMediaThumbnail(mediaId))?.blob;
         if (!blob || !active) return;
         objectUrl = URL.createObjectURL(blob);
         setUrl(objectUrl);

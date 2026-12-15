@@ -86,7 +86,8 @@ async function render(item: GalleryItem): Promise<Blob | null> {
 }
 
 export async function ensureLegacyGalleryThumbnail(
-  item: GalleryItem
+  item: GalleryItem,
+  mode: 'cache' | 'read-only' = 'cache'
 ): Promise<MediaThumbnailEntry | undefined> {
   const existing = await getMediaThumbnail(item.id);
   const usesVideoRenderer = usesVideoThumbnailRenderer(item);
@@ -96,24 +97,25 @@ export async function ensureLegacyGalleryThumbnail(
   ) {
     return existing;
   }
+  if (mode === 'read-only') return generate();
   const current = pending.get(item.id);
   if (current) return current;
-  const next = render(item)
-    .then(async (blob) => {
-      if (!blob) return undefined;
-      const entry: MediaThumbnailEntry = {
-        assetId: item.id,
-        blob,
-        createdAt: item.createdAt,
-        ...(usesVideoRenderer ? { generatorVersion: VIDEO_THUMBNAIL_GENERATOR_VERSION } : {}),
-        height: HEIGHT,
-        updatedAt: Date.now(),
-        width: WIDTH,
-      };
-      await saveMediaThumbnail(entry);
-      return entry;
-    })
-    .finally(() => pending.delete(item.id));
+  const next = generate().finally(() => pending.delete(item.id));
   pending.set(item.id, next);
   return next;
+  async function generate() {
+    const blob = await render(item);
+    if (!blob) return undefined;
+    const entry: MediaThumbnailEntry = {
+      assetId: item.id,
+      blob,
+      createdAt: item.createdAt,
+      ...(usesVideoRenderer ? { generatorVersion: VIDEO_THUMBNAIL_GENERATOR_VERSION } : {}),
+      height: HEIGHT,
+      updatedAt: Date.now(),
+      width: WIDTH,
+    };
+    if (mode === 'cache') await saveMediaThumbnail(entry);
+    return entry;
+  }
 }

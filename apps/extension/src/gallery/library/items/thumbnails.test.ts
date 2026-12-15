@@ -427,3 +427,15 @@ it('uses only the selected library ID for a connected thumbnail', async () => {
     vi.unstubAllGlobals();
   }
 });
+
+it('renders a missing presentation thumbnail without publishing a cache entry', async () => {
+  getMediaThumbnailMock.mockResolvedValue(undefined);
+  const video = new Blob(['clip'], { type: 'video/mp4' });
+  const poster = new Blob(['preview'], { type: 'image/webp' });
+  getMediaAssetBlobMock.mockResolvedValue(video);
+  createVideoThumbnailBlobMock.mockResolvedValue(poster);
+  const item = createMediaItem({ id: 'asset-1', kind: 'video', mimeType: 'video/mp4' });
+  const result = await ensureGalleryItemThumbnail(item, undefined, 'read-only');
+  expect(result?.blob).toBe(poster);
+  expect(saveMediaThumbnailMock).not.toHaveBeenCalled();
+});

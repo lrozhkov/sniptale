@@ -427,18 +427,24 @@ export async function connectProjects(page, media, uploads, downloads, settings)
       }
       if (query.kind === 'upload') {
         const purpose = z
-          .enum(['media', 'image', 'archive', 'effect', 'audio'])
+          .enum(['media', 'image', 'archive', 'effect', 'audio', 'presentation'])
           .default('image')
           .parse(query.purpose);
         const active = await page.evaluate((purpose) => {
           const library = globalThis.sniptaleLibraryCommand;
           return purpose === 'effect' ||
-            library.inLibrary() === (purpose !== 'image' && purpose !== 'audio')
+            library.inLibrary() === !['image', 'audio', 'presentation'].includes(purpose)
             ? library.session()
             : null;
         }, purpose);
         if (active !== generation) throw Error('stale');
-        return { generation, requestId, accepted: uploads.issue(generation, query.size, purpose) };
+        const owner = purpose === 'presentation' ? socket : undefined;
+        if (owner && owner.readyState !== 1) throw Error('closed');
+        return {
+          generation,
+          requestId,
+          accepted: uploads.issue(generation, query.size, purpose, owner),
+        };
       }
       const result = await page.evaluate(
         async ({ generation, query }) => {
@@ -706,7 +712,7 @@ export async function connectProjects(page, media, uploads, downloads, settings)
         { generation: packet.generation, version: packet.version, change }
       );
     }
-    const file = ['image', 'audio'].includes(packet.change.kind)
+    const file = ['image', 'audio', 'presentation'].includes(packet.change.kind)
       ? uploads.take(packet.generation, packet.change.upload, packet.change.kind)
       : undefined;
     try {
@@ -722,6 +728,7 @@ export async function connectProjects(page, media, uploads, downloads, settings)
               'busy',
               'stale',
               'asset-required',
+              'presentation-media:audio-decoder',
               'review-closed',
               'stale-review',
               'storage',
@@ -792,6 +799,7 @@ export async function connectProjects(page, media, uploads, downloads, settings)
       return submit(packet, claim.owner);
     },
     disconnect(socket) {
+      uploads?.disconnect?.(socket);
       settings?.revoke(socket);
       clients.disconnect(socket);
       const claim = claims.get(socket);

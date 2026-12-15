@@ -317,3 +317,19 @@ it('falls back to all supported media when a saved filter no longer exists, pres
   await act(async () => root.render(<Listing />));
   expect(host.textContent).toBe('section:all:work.png,work.webm');
 });
+
+it('uses the connected presentation catalog instead of opening the local database', async () => {
+  const read = vi.fn().mockResolvedValue([[{ kind: 'video', filename: 'card.mp4' }], []]);
+  vi.stubGlobal('sniptaleConnectedGallery', { read });
+  function Listing() {
+    const { status, visibleItems } = usePresentationLibrary('media', '', 'section:all');
+    return (
+      <>
+        {status}:{visibleItems[0]?.filename}
+      </>
+    );
+  }
+  await act(async () => root.render(<Listing />));
+  expect(read).toHaveBeenCalledWith({ kind: 'presentation-library' });
+  expect(host.textContent).toBe('ready:card.mp4');
+});
