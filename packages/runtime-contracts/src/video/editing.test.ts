@@ -375,8 +375,29 @@ it('admits authorized image names for both presentation edges without accepting 
   };
   for (const target of ['intro', 'outro']) {
     expect(parseEditingRequest({ ...input, target })).toMatchObject({ target });
-    for (const file of ['../card.png', 'private/movie.png', 'movie.mp4'])
+    for (const file of ['../card.png', 'private/movie.png', 'private/movie.mp4'])
       expect(() => parseEditingRequest({ ...input, target, file })).toThrow();
   }
   expect(() => parseEditingRequest({ ...input, target: 'source' })).toThrow();
+});
+
+it('accepts video only at presentation edges and mute only on video', () => {
+  const input = {
+    type: 'media.import',
+    requestId: crypto.randomUUID(),
+    version: crypto.randomUUID(),
+    file: 'intro.MP4',
+    muted: true,
+  };
+  for (const target of ['intro', 'outro']) {
+    for (const file of ['intro.MP4', 'end.mov', 'trailer.webm'])
+      expect(parseEditingRequest({ ...input, target, file })).toMatchObject({
+        target,
+        file,
+        muted: true,
+      });
+    expect(() => parseEditingRequest({ ...input, target, file: 'card.png' })).toThrow();
+  }
+  for (const target of ['background', 'watermark'])
+    expect(() => parseEditingRequest({ ...input, target })).toThrow();
 });

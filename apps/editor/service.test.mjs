@@ -1084,3 +1084,27 @@ test('MCP frame batches retain the requested clock and order and stop on stale o
     /stale/
   );
 });
+
+test('refuses a replaced video grant and admits an explicit retry', async (t) => {
+  const { loadImages } = await import('./service.mjs');
+  const dir = await mkdtemp(join(tmpdir(), 'card-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'a.mp4');
+  const size = 1024 * 1024;
+  await writeFile(path, Buffer.alloc(size + 1, 7));
+  const first = (await loadImages([path])).get('a.mp4');
+  t.after(() => first.close());
+  const part = await first.part('0');
+  assert.equal(part.body.length, size);
+  assert.equal(part.headers['x-sniptale-size'], String(size + 1));
+  assert.equal((await first.part(String(size))).body[0], 7);
+  for (const offset of ['-1', '1', String(size * 2), '', '01'])
+    await assert.rejects(first.part(offset));
+  await writeFile(path, 'changed');
+  await assert.rejects(first.part('0'));
+  const next = (await loadImages([path])).get('a.mp4');
+  t.after(() => next.close());
+  assert.equal((await next.part('0')).body.toString(), 'changed');
+  await next.close();
+  await assert.rejects(next.part('0'));
+});

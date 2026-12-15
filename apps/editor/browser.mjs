@@ -109,6 +109,10 @@ async function assets(context, output, page, audio, images) {
     };
     if (url.pathname.startsWith('/media/') && req.frame() === page.mainFrame()) {
       const file = images?.get(url.pathname.slice(7));
+      if (file?.part) {
+        const part = await file.part(req.headers()['x-sniptale-offset']).catch(() => null);
+        return part ? route.fulfill(part) : route.fulfill({ status: 403 });
+      }
       return file ? route.fulfill({ body: file, headers }) : route.fulfill({ status: 403 });
     }
     if (url.pathname.startsWith('/audio/') && req.frame() === page.mainFrame()) {

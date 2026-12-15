@@ -11,7 +11,6 @@ import { ReviewPresentationAdmissionError } from '../../workflows/video-review/p
 import { StaticLogoError } from '../../workflows/background-images/static-logo';
 import { translate } from '../../platform/i18n';
 import {
-  uploadPresentationSelection,
   admitPresentationSelection,
   attachedPresentationSettings,
   type ReviewPresentationPicker as Picker,
@@ -386,4 +385,38 @@ function failureMessage(failure: unknown) {
   )
     return translate('gallery.videoReview.watermarkImageSize');
   return translate('gallery.videoReview.presentationAcquireFailed');
+}
+
+/** The project server owns admission. Only a decoder refusal permits the muted retry. */
+async function uploadPresentationSelection(
+  upload: NonNullable<Arguments['upload']>,
+  selection: Selection,
+  signal: AbortSignal,
+  assertCurrent: () => void
+) {
+  const slot = selection.picker.slot;
+  const { input, muted } = selection;
+  try {
+    if ('file' in input && input.file.type.startsWith('image/'))
+      await upload({
+        kind: 'image',
+        target: slot,
+        file: input.file,
+        signal,
+        assertCurrent,
+      });
+    else
+      await upload({
+        kind: 'presentation',
+        slot,
+        muted,
+        signal,
+        assertCurrent,
+        ...('file' in input ? input : { libraryId: input.mediaId }),
+      });
+  } catch (error) {
+    if (error instanceof Error && error.message === 'presentation-media:audio-decoder')
+      throw new ReviewPresentationAdmissionError('audio-decoder');
+    throw error;
+  }
 }

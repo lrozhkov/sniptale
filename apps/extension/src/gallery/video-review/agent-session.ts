@@ -34,7 +34,7 @@ import { projectReviewFocus } from '../../features/video/review/focus-edits';
 import { projectReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/timing';
 import {
   agentAudioFile,
-  attachAgentImage,
+  attachAgentMedia,
   readSpeechProfile,
   createVoiceAttachment,
   planTimelineEdit,
@@ -548,7 +548,7 @@ export function createGalleryAgentSession(
             ]),
           };
         }
-        const assetId = await attachAgentImage(session, request, lifetime.signal, check);
+        const assetId = await attachAgentMedia(session, request, lifetime.signal, check);
         const after = current();
         return { version: currentVersion, dirty: after.dirty, assetId };
       } finally {

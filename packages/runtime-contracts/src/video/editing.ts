@@ -30,6 +30,9 @@ const assignment = z.strictObject({
   noteId: z.string().min(1).max(256),
   revision: z.int().positive(),
 });
+export const videoPartBytes = 1024 * 1024;
+export const presentationVideoBytes = 512 * videoPartBytes;
+export const presentationVideoName = /\.(mp4|mov|webm)$/i;
 export const editingImageTargets = ['background', 'watermark', 'intro', 'outro'] as const;
 const write = {
   review: assignment
@@ -1109,15 +1112,18 @@ export const editingTools = [
   ),
   tool(
     'media.import',
-    'Import an authorized PNG, JPEG or WebP into the saved project. Use intro or outro for a presentation card. ' +
+    'Import an authorized PNG, JPEG or WebP (16 MiB). ' +
+      'For intro or outro, also accept MP4, MOV or WebM (512 MiB). ' +
+      'On presentation-media:audio-decoder retry with muted:true and a new requestId if silent video is suitable. ' +
       'Use the basename granted by serve, call or mcp --media. Returns the attached project asset ID.',
     {
       ...write,
       target: z.enum(editingImageTargets),
+      muted: z.boolean().optional(),
       file: z
         .string()
         .max(255)
-        .regex(/^[^/\\:\p{Cc}]+\.(png|jpe?g|webp)$/iu),
+        .regex(/^[^/\\:\p{Cc}]+\.(png|jpe?g|webp|mp4|mov|webm)$/iu),
     },
     receipt.extend({ assetId: id })
   ),
@@ -1409,6 +1415,11 @@ export function parseEditingRequest(raw: unknown): EditingRequest {
     const parsed = definition?.request.safeParse(raw);
     if (parsed?.success) {
       const request = parsed.data;
+      if (request.type === 'media.import') {
+        const video = presentationVideoName.test(request.file);
+        if (video ? !['intro', 'outro'].includes(request.target) : request.muted !== undefined)
+          throw Error('invalid-request');
+      }
       if (request.type === 'frames.render' && request.timeDomain === 'source' && request.settings)
         throw Error('invalid-request');
       if (

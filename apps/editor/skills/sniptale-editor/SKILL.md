@@ -174,7 +174,7 @@ One `edit.batch` can contain up to 512 operations in one history step. Use `text
 
 Title `fontSize` is a fraction of canvas height from 0.005 to 0.5. For 54 pixels at 1080p, use 0.05. Caption sizes use 0.015 to 0.15.
 
-## Import a background or logo
+## Import a background, logo, or presentation card
 
 Save first. Use an approved PNG, JPEG, or WebP file up to 16 MiB. Use the latest version for each command.
 
@@ -182,7 +182,10 @@ Save first. Use an approved PNG, JPEG, or WebP file up to 16 MiB. Use the latest
 sniptale-editor media background --file backdrop.png --version VERSION
 sniptale-editor media watermark --file logo.png --version NEXT_VERSION
 sniptale-editor media intro --file opening.png --version LATEST_VERSION
+sniptale-editor media outro --file closing.mp4 --version CURRENT_VERSION
 ```
+
+For `intro` and `outro`, you can also use an MP4, MOV, or WebM video up to 512 MiB. Keep the original audio unless the edit needs a silent clip. If you get `presentation-media:audio-decoder`, use a file with supported audio or add `--muted` for silent video. For MCP, set `muted` to `true` for silent video. Use a new request ID for this change.
 
 Each command attaches the file and returns its `assetId`. Inspect the track before you adjust the layout. For MCP, grant each file with `mcp --media FILE` or `serve --media FILE`. Call `media.import` with `target`, the basename in `file` and a version. Use `background`, `watermark`, `intro`, or `outro` as the target. For a card, read `tracks objects presentation` and set `intro.image.duration` or `outro.image.duration` in seconds. An inspector task cannot grant file access.
 

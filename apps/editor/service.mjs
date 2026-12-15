@@ -2,6 +2,9 @@ import { actionHelp, describeFields } from './requests.mjs';
 import { desktopSession } from './wake.mjs';
 import {
   automaticRequestId,
+  videoPartBytes,
+  presentationVideoBytes,
+  presentationVideoName,
   guideTool,
   desktopTools,
   editorSignal,
@@ -136,23 +139,75 @@ function reserveProfile(path) {
   }
 }
 
+// Pin the granted file descriptor. A later path replacement must not redirect a read.
+function videoGrant(file, initial) {
+  const size = Number(initial.size);
+  async function verify() {
+    const current = await file.stat({ bigint: true });
+    if (
+      current.size !== initial.size ||
+      current.mtimeNs !== initial.mtimeNs ||
+      current.ctimeNs !== initial.ctimeNs
+    )
+      throw Error('changed-video');
+  }
+  return {
+    close: () => file.close(),
+    async part(value) {
+      const offset = Number(value);
+      if (
+        String(offset) !== value ||
+        !Number.isSafeInteger(offset) ||
+        offset < 0 ||
+        offset >= size ||
+        offset % videoPartBytes
+      )
+        throw Error('invalid-offset');
+      await verify();
+      const body = Buffer.alloc(Math.min(videoPartBytes, size - offset));
+      let count = 0;
+      while (count < body.length) {
+        const { bytesRead } = await file.read(body, count, body.length - count, offset + count);
+        if (!bytesRead) throw Error('changed-video');
+        count += bytesRead;
+      }
+      await verify();
+      return { body, headers: { 'x-sniptale-size': String(size), 'cache-control': 'no-store' } };
+    },
+  };
+}
+async function closeMedia(files) {
+  for (const file of files.values()) await file.close?.();
+}
+
 async function grantImage(images, path, temporary = false) {
-  if (typeof path !== 'string' || !isAbsolute(path) || !/\.(png|jpe?g|webp)$/i.test(path))
+  if (
+    typeof path !== 'string' ||
+    !isAbsolute(path) ||
+    (!/\.(png|jpe?g|webp)$/i.test(path) && !presentationVideoName.test(path))
+  )
     throw new Error('invalid-image');
   const file = await open(path, 'r');
+  let pinned = false;
   try {
-    const stat = await file.stat();
+    const stat = await file.stat({ bigint: true });
+    const video = presentationVideoName.test(path);
     const name = temporary ? randomUUID() + extname(path) : basename(path);
     const key = encodeURIComponent(name);
     if (
       !stat.isFile() ||
       !stat.size ||
-      stat.size > 16 * 2 ** 20 ||
+      stat.size > (video ? presentationVideoBytes : 16 * 2 ** 20) ||
       images.size >= 16 ||
       images.has(key)
     )
       throw new Error('invalid-image-grant');
-    const data = Buffer.alloc(stat.size);
+    if (video) {
+      images.set(key, videoGrant(file, stat));
+      pinned = true;
+      return name;
+    }
+    const data = Buffer.alloc(Number(stat.size));
     let offset = 0;
     while (offset < data.length) {
       const { bytesRead } = await file.read(data, offset, data.length - offset, offset);
@@ -163,13 +218,18 @@ async function grantImage(images, path, temporary = false) {
     images.set(key, data);
     return name;
   } finally {
-    await file.close();
+    if (!pinned) await file.close();
   }
 }
 
 export async function loadImages(paths) {
   const images = new Map();
-  for (const path of paths) await grantImage(images, path);
+  try {
+    for (const path of paths) await grantImage(images, path);
+  } catch (error) {
+    await closeMedia(images);
+    throw error;
+  }
   return images;
 }
 
@@ -223,13 +283,17 @@ export async function listen(
       const files = audio
         ? await (await import('./browser.mjs')).loadAudio(paths)
         : await loadImages(paths);
-      for (const key of files.keys()) if (store.has(key)) throw Error('grant-conflict');
-      if (!audio && store.size + files.size > 16) throw Error('invalid-image-grant');
-      for (const [key, data] of files) store.set(key, data);
       try {
-        return await observe(command, via, owner);
+        for (const key of files.keys()) if (store.has(key)) throw Error('grant-conflict');
+        if (!audio && store.size + files.size > 16) throw Error('invalid-image-grant');
+        for (const [key, data] of files) store.set(key, data);
+        try {
+          return await observe(command, via, owner);
+        } finally {
+          for (const key of files.keys()) store.delete(key);
+        }
       } finally {
-        for (const key of files.keys()) store.delete(key);
+        if (!audio) await closeMedia(files);
       }
     } finally {
       granting.delete(store);
@@ -298,17 +362,26 @@ export async function listen(
         return res.end(JSON.stringify({ value }));
       }
       if (req.method === 'POST' && req.url === '/media' && images) {
-        const { target, path, version } = await body(req, 65536);
+        const { target, path, version, muted } = await body(req, 65536);
         const file = await grantImage(images, path, true);
         try {
           const value = await ordinary(
-            { type: 'media.import', target, file, version, requestId: randomUUID() },
+            {
+              type: 'media.import',
+              target,
+              file,
+              version,
+              ...(muted !== undefined ? { muted } : {}),
+              requestId: randomUUID(),
+            },
             'cli',
             desktop.owner(req.headers['x-sniptale-thread'])
           );
           return res.end(JSON.stringify({ value }));
         } finally {
+          const grant = images.get(encodeURIComponent(file));
           images.delete(encodeURIComponent(file));
+          await grant?.close?.();
         }
       }
       if (req.method === 'POST' && req.url === '/import' && importVideo) {
@@ -374,6 +447,7 @@ export async function listen(
     try {
       desktop.close();
       await close();
+      if (images) await closeMedia(images);
       if (windows) await rm(socketPath, { force: true });
     } finally {
       release();

@@ -252,6 +252,7 @@ async function main() {
       source: { type: process.argv[2] === 'frames' ? 'boolean' : 'string' },
       limit: { type: 'string' },
       version: { type: 'string' },
+      muted: { type: 'boolean' },
       media: { type: 'string', multiple: true, default: [] },
       audio: { type: 'string', multiple: true, default: [] },
       profile: { type: 'string', default: 'default' },
@@ -275,8 +276,8 @@ async function main() {
         'sniptale-editor frames 0,1.5,3 --sheet --out DIR    Save contact sheets with timestamps.\n' +
         'sniptale-editor media ' +
         editingImageTargets.join('|') +
-        ' --file IMAGE --version VERSION    PNG/JPEG/WebP.\n' +
-        'sniptale-editor serve|call|sequence|mcp [--media IMAGE] [--audio FILE]    Grant files by basename.\n' +
+        ' --file FILE --version VERSION    PNG/JPEG/WebP, or intro/outro MP4/MOV/WebM [--muted].\n' +
+        'sniptale-editor serve|call|sequence|mcp [--media FILE] [--audio FILE]    Grant files by basename.\n' +
         'sniptale-editor serve --restore BACKUP.zip [--restore OTHER.zip] [--project ID]\n' +
         'sniptale-editor serve --headless    Keep the project active without a browser tab.\n' +
         'sniptale-editor serve --browser-storage    Access legacy browser projects for migration.\n' +
@@ -448,7 +449,9 @@ async function main() {
       throw new Error('expected-target-file-version');
     const send = await connect(socket);
     return console.log(
-      JSON.stringify(await send.media({ target: arg, path: file, version: values.version }))
+      JSON.stringify(
+        await send.media({ target: arg, path: file, version: values.version, muted: values.muted })
+      )
     );
   }
   if (action === 'new' && input) {

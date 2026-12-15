@@ -131,6 +131,10 @@ async function resources(req, res, path, session, audio, inputs, images) {
   if (!session || req.headers['sec-fetch-site'] !== 'same-origin') return fail(res);
   if (req.method === 'GET' && path.startsWith('/media/')) {
     const data = images?.get(path.slice(7));
+    if (data?.part) {
+      const part = await data.part(req.headers['x-sniptale-offset']).catch(() => null);
+      return part ? res.writeHead(200, part.headers).end(part.body) : fail(res);
+    }
     return data ? res.end(data) : fail(res);
   }
   if (req.method === 'GET' && path.startsWith('/audio/')) {

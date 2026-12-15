@@ -529,3 +529,26 @@ it('previews cuts, holds and styling and commits all or none under a single undo
     await editor.close();
   }
 });
+
+it('rejects stale presentation video before requesting the next part', async () => {
+  const editor = mount();
+  const download = Promise.withResolvers<Response>();
+  const fetcher = vi.fn(() => download.promise);
+  vi.stubGlobal('fetch', fetcher);
+  const write = vi.spyOn(editor.session, 'commitDurable');
+  const { version } = await editor.agent.execute({ type: 'project.inspect' });
+  const pending = editor.agent.execute({
+    type: 'media.import',
+    version,
+    requestId: crypto.randomUUID(),
+    target: 'intro',
+    file: 'clip.mp4',
+  });
+  editor.agent.close();
+  download.resolve(
+    new Response(new Uint8Array(1024 * 1024), { headers: { 'x-sniptale-size': '1048577' } })
+  );
+  await expect(pending).rejects.toThrow('closed');
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(write).not.toHaveBeenCalled();
+});

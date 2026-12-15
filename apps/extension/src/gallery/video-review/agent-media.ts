@@ -1,4 +1,4 @@
-import { attachProjectImage } from './project-images';
+import { attachProjectImage, attachProjectVisual } from './project-images';
 import { AUDIO_OUTPUT_MAX_BYTES } from '../../contracts/ai/audio';
 import { probeStoredBackgroundRaster } from '../../workflows/background-images/intake';
 import { requestAIScenarioModelSelection } from '../../workflows/ai-settings/query';
@@ -10,7 +10,12 @@ import {
 import { AudioJobProviderError } from '../../workflows/audio-jobs/failure';
 import { fetchEditorResource } from '../../platform/runtime-messaging/standalone';
 import { resolveGalleryMediaImportMimeType } from '../library/media-import-profile';
-import type { EditingRequest } from '@sniptale/runtime-contracts/video/editing';
+import {
+  type EditingRequest,
+  videoPartBytes,
+  presentationVideoBytes,
+  presentationVideoName,
+} from '@sniptale/runtime-contracts/video/editing';
 import { createReviewCut, createReviewSpeed } from '../../features/video/review/cuts';
 import { createReviewFreeze } from '../../features/video/review/editing-commands';
 import { isReviewSpeedRate } from '../../features/video/review/speed';
@@ -288,12 +293,62 @@ export function createVoiceAttachment() {
   };
 }
 
-export async function attachAgentImage(
+async function readGrantedVideo(name: string, signal: AbortSignal, assertCurrent: () => void) {
+  const type = resolveGalleryMediaImportMimeType(new File([], name));
+  if (!type?.startsWith('video/')) throw Error('invalid-video');
+  const parts: Blob[] = [];
+  let total = 0;
+  let offset = 0;
+  do {
+    const response = await fetchEditorResource('/media/' + encodeURIComponent(name), {
+      signal,
+      cache: 'no-store',
+      headers: { 'x-sniptale-offset': String(offset) },
+    });
+    assertCurrent();
+    const size = Number(response.headers.get('x-sniptale-size'));
+    if (
+      !response.ok ||
+      !Number.isSafeInteger(size) ||
+      size <= 0 ||
+      size > presentationVideoBytes ||
+      (offset > 0 && size !== total)
+    )
+      throw Error('video-unavailable');
+    total = size;
+    const part = await response.blob();
+    assertCurrent();
+    if (part.size !== Math.min(total - offset, videoPartBytes)) throw Error('video-unavailable');
+    parts.push(part);
+    offset += part.size;
+  } while (offset < total);
+  return new File(parts, name, { type });
+}
+
+export async function attachAgentMedia(
   session: OutputContext['resource']['session'],
   request: Extract<EditingRequest, { type: 'media.import' }>,
   signal: AbortSignal,
   assertCurrent: () => void
 ) {
+  if (presentationVideoName.test(request.file)) {
+    const slot = request.target;
+    if (slot !== 'intro' && slot !== 'outro') throw Error('invalid-request');
+    const file = await readGrantedVideo(request.file, signal, assertCurrent);
+    return attachProjectVisual(
+      session,
+      {
+        target: 'presentation',
+        selection: {
+          picker: { slot, kind: 'video', source: 'computer' },
+          input: { file },
+          muted: request.muted ?? false,
+        },
+      },
+      signal,
+      assertCurrent
+    );
+  }
   const response = await fetchEditorResource('/media/' + encodeURIComponent(request.file), {
     signal,
   });
