@@ -1,6 +1,6 @@
 import { ReviewAnnotationEffectsTrack } from './annotation-effects-track';
 import type { useReviewAnnotationEffects } from './annotation-effects-editor';
-import { memo, useMemo, type ComponentProps } from 'react';
+import { memo, type ComponentProps } from 'react';
 import { ReviewZoomTrack } from './zoom-track';
 import { ReviewAudioTrack } from './audio-track';
 import { ReviewTrackRow, reviewTrackMetrics } from './track-row';
@@ -23,7 +23,7 @@ const EMPTY_ANNOTATION_INSTANCES: ComponentProps<typeof ReviewAnnotationEffectsT
 
 /** Zoom lane on the result-time scale with shared snap candidates. */
 export function ReviewZoomLane(props: {
-  liveRegions?: React.ReactNode;
+  graphics?: boolean;
   compact: boolean;
   beforeAction?: ReviewBeforeAction | undefined;
   advanced: QuickEditAdvancedState;
@@ -39,12 +39,16 @@ export function ReviewZoomLane(props: {
 }) {
   return (
     <ReviewZoomTrack
-      liveRegions={props.liveRegions}
+      graphics={props.graphics}
       compact={props.compact}
       beforeAction={props.beforeAction}
       projection={props.projection}
       sourceSelection={props.sourceSelection}
-      enabled={props.advanced.zoom.enabled}
+      enabled={
+        props.graphics
+          ? props.advanced.annotationEffects?.enabled !== false
+          : props.advanced.zoom.enabled
+      }
       onToggleEnabled={() =>
         (props.beforeAction ?? ((action) => action()))(props.zoom.toggleEnabled)
       }
@@ -201,26 +205,15 @@ export function ReviewAnnotationLane({
   advanced: QuickEditAdvancedState;
   onSelect: ((id: string) => void) | undefined;
 }) {
-  const live = !!lane.liveOnly;
-  const shapes = advanced.annotationEffects?.shapeClips;
-  const visible = useMemo(
-    () => shapes?.filter((c) => (c.sourceX !== undefined) === live),
-    [shapes, live]
-  );
-  if (live && !visible?.length) return null;
   return (
     <ReviewAnnotationEffectsTrack
       {...lane}
       snapshots={lane.snapshots.length ? lane.snapshots : EMPTY_ANNOTATION_SNAPSHOTS}
       key={JSON.stringify([sourceId, tool])}
-      instances={
-        live
-          ? EMPTY_ANNOTATION_INSTANCES
-          : (advanced.annotationEffects?.instances ?? EMPTY_ANNOTATION_INSTANCES)
-      }
+      instances={advanced.annotationEffects?.instances ?? EMPTY_ANNOTATION_INSTANCES}
       curveSelection={editor.curveSelection}
-      shapeClips={visible}
-      textClips={live ? undefined : advanced.annotationEffects?.textClips}
+      shapeClips={advanced.annotationEffects?.shapeClips}
+      textClips={advanced.annotationEffects?.textClips}
       enabled={advanced.annotationEffects?.enabled !== false}
       onEnabled={editor.enabled}
       onSelect={(id) => onSelect?.(id)}

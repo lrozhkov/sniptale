@@ -130,3 +130,18 @@ it('does not split music at a decimal Speed endpoint', () => {
   ]);
   expect(projection.slices(0, 5.1)).toHaveLength(2);
 });
+
+it('groups music roles without duplicating clips or leaving gaps for missing roles', () => {
+  const ranges = [
+    { id: 'fx', group: 2, start: 0, end: 1 },
+    { id: 'second', group: 0, start: 3, end: 6 },
+    { id: 'first', group: 0, start: 2, end: 4 },
+    { id: 'later', group: 2, start: 5, end: 6 },
+  ];
+  expect([...reviewAudioClipRows(ranges)]).toEqual([
+    ['first', 0],
+    ['second', 1],
+    ['fx', 2],
+    ['later', 2],
+  ]);
+});

@@ -30,6 +30,56 @@ import type { QuickEditTrack } from '../../features/video/review/advanced/types'
 import { useOverflowTitle } from '../../ui/compact-inspector-controls/overflow-hint';
 import { translate } from '../../platform/i18n';
 
+import { ReviewButton, reviewCompactTrackButtonClassName } from './controls';
+import { ListPlus } from 'lucide-react';
+
+type RevealSlot = { host: HTMLSpanElement; track: QuickEditTrack };
+const RegisterReveal = createContext<((slot: RevealSlot | null) => void) | undefined>(undefined);
+const RevealTarget = createContext<RevealSlot | null>(null);
+
+/** Each mounted editor connects its own inspector heading and timeline. */
+export function ReviewTrackRevealProvider({ children }: { children: ReactNode }) {
+  const [slot, setSlot] = useState<RevealSlot | null>(null);
+  return (
+    <RegisterReveal value={setSlot}>
+      <RevealTarget value={slot}>{children}</RevealTarget>
+    </RegisterReveal>
+  );
+}
+
+export function ReviewTrackRevealSlot({ track }: { track: QuickEditTrack }) {
+  const register = useContext(RegisterReveal);
+  const revealHost = useCallback(
+    (host: HTMLSpanElement | null) => register?.(host ? { host, track } : null),
+    [register, track]
+  );
+  return register ? <span className="contents" ref={revealHost} /> : null;
+}
+
+export function ReviewTrackReveal({
+  layout,
+}: {
+  layout: ReturnType<typeof import('./track-order').useReviewTrackOrder>;
+}) {
+  const slot = useContext(RevealTarget);
+  if (!slot || !layout.order.includes(slot.track) || layout.visible.includes(slot.track))
+    return null;
+  const track = slot.track;
+  return createPortal(
+    <ReviewButton
+      label={translate('gallery.videoReview.showTimelineRow')}
+      className={reviewCompactTrackButtonClassName}
+      onClick={() => {
+        layout.setVisible(track, true);
+        if (!layout.pinned.has(track)) layout.setPinnedOnly(false);
+      }}
+    >
+      <ListPlus size={14} aria-hidden />
+    </ReviewButton>,
+    slot.host
+  );
+}
+
 /** Portal host inside ReviewTrackWorkspaceHeading for the active localized track section. */
 export const ReviewTrackHeaderSectionSlotContext = createContext<HTMLElement | null>(null);
 

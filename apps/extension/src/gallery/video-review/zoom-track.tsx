@@ -5,13 +5,14 @@ import {
 } from '../../features/video/review/visual-anchor';
 import { reviewTimelineHint } from './timeline-hints';
 import { useReviewTimelineSnap, type ReviewTimelineSnap } from './timeline-magnets';
-import { ReviewTrackVisibilityButton } from './track-row';
+import { revealSelectedTrackItem, ReviewTrackVisibilityButton } from './track-row';
 import { reviewTrackMetrics, ReviewTrackRow, ReviewTrackCuts } from './track-row';
 import { useReviewResizeBoundary } from './timeline-resize-guide';
 import {
   packQuickEditFocusRows,
   resolveQuickEditActiveFocusRegions,
   quickEditFocusType,
+  reviewFocusTrack,
   resolveQuickEditFocusLink,
 } from '../../features/video/review/advanced/focus-layout';
 import { deferReviewGesture, type ReviewBeforeAction } from './note-transitions';
@@ -65,7 +66,7 @@ function focusSourceSpan(
 }
 
 type ZoomTrackProps = {
-  liveRegions?: React.ReactNode;
+  graphics?: boolean | undefined;
   compact?: boolean | undefined;
   beforeAction?: ReviewBeforeAction | undefined;
   sourceSelection?: ReviewAnchor | undefined;
@@ -441,6 +442,13 @@ const ReviewZoomTrackPresentation = memo(function ReviewZoomTrackPresentation({
   );
   const shownRange = (region: QuickEditZoomRegion) =>
     preview?.id === region.id ? preview : region;
+  const laneRegions = useMemo(
+    () =>
+      regions.filter(
+        (region) => reviewFocusTrack(region) === (incoming.graphics ? 'annotationEffects' : 'zoom')
+      ),
+    [regions, incoming.graphics]
+  );
   const { shownRegions, activeRegions, activeIds, rows, rowCount } = useMemo(() => {
     const shownRegions = regions.map((region): QuickEditZoomRegion => {
       if (preview?.id !== region.id) return region;
@@ -449,13 +457,20 @@ const ReviewZoomTrackPresentation = memo(function ReviewZoomTrackPresentation({
     });
     const activeRegions = resolveQuickEditActiveFocusRegions(shownRegions);
     // Packing uses the same visible intervals as the blocks, independent of their effect clock.
-    const rows = packQuickEditFocusRows(
-      shownRegions.map(({ sourceAnchor, dormant, linkTo, ...region }) => ({
-        ...region,
-        ...sourceAnchor,
-        ...(!dormant && linkTo ? { linkTo } : {}),
-      }))
-    );
+    const rows = !laneRegions.length
+      ? new Map<string, number>()
+      : packQuickEditFocusRows(
+          shownRegions
+            .filter(
+              (region) =>
+                reviewFocusTrack(region) === (incoming.graphics ? 'annotationEffects' : 'zoom')
+            )
+            .map(({ sourceAnchor, dormant, linkTo, ...region }) => ({
+              ...region,
+              ...sourceAnchor,
+              ...(!dormant && linkTo ? { linkTo } : {}),
+            }))
+        );
     return {
       shownRegions,
       activeRegions,
@@ -463,7 +478,7 @@ const ReviewZoomTrackPresentation = memo(function ReviewZoomTrackPresentation({
       rows,
       rowCount: Math.max(1, ...Array.from(rows.values(), (row) => row + 1)),
     };
-  }, [regions, preview]);
+  }, [regions, incoming.graphics, preview, laneRegions]);
   const { edits, toOutputTime, duration } = props;
   // Static projected edit edges; the gesture reads the current playhead separately.
   const snapEdges = useMemo(() => {
@@ -482,6 +497,88 @@ const ReviewZoomTrackPresentation = memo(function ReviewZoomTrackPresentation({
     boundaries: [0, props.projection?.duration ?? duration, ...(props.snapTimes ?? [])],
     playhead: null,
   });
+  if (props.graphics && !laneRegions.length) return null;
+  const lane = (
+    <div
+      data-ui={
+        props.graphics ? 'gallery.videoReview.graphicMotionLane' : 'gallery.videoReview.zoomLane'
+      }
+      className="relative rounded bg-[var(--sniptale-color-surface-hover)]"
+      style={{
+        height: rowCount * reviewTrackMetrics(props.compact).step,
+      }}
+    >
+      {shownRegions
+        .filter(
+          (region) =>
+            activeIds.has(region.id) &&
+            reviewFocusTrack(region) === (incoming.graphics ? 'annotationEffects' : 'zoom')
+        )
+        .map((region) => (
+          <ReviewZoomGapLink
+            key={`link:${region.id}`}
+            duration={props.duration}
+            enabled={props.enabled}
+            linkSelectedId={props.linkSelectedId}
+            selected={props.selectedId === region.id || props.linkSelectedId === region.id}
+            row={rows.get(region.id) ?? 0}
+            compact={props.compact}
+            next={nextFocusLink(activeRegions, region)}
+            projection={props.projection}
+            region={region}
+            onLink={props.onLink}
+            onSelectLink={props.onSelectLink}
+          />
+        ))}
+      {laneRegions.map((region) => (
+        <ReviewZoomRegionBlock
+          key={region.id}
+          {...props}
+          authoredRegion={incoming.regions.find((item) => item.id === region.id) ?? region}
+          displayMap={display}
+          segments={segments}
+          keyDraft={keyDraft?.regionId === region.id ? keyDraft : null}
+          onKeyDraft={setKeyDraft}
+          snapEdges={snapEdges}
+          sourceSnapEdges={sourceSnapEdges}
+          row={rows.get(region.id) ?? 0}
+          region={region}
+          snap={snap}
+          range={shownRange(region)}
+          selected={props.selectedId === region.id}
+          conflict={!region.dormant && !activeIds.has(region.id)}
+          drag={drag}
+          onPreview={(value) => setPreview(value && { id: region.id, ...value })}
+          onGuide={setGuide}
+        />
+      ))}
+      {props.sourceSelection?.kind === 'range' ? (
+        <div
+          aria-hidden="true"
+          data-ui="gallery.videoReview.focusRangePreview"
+          className="pointer-events-none absolute inset-y-0 z-20 border
+              border-[var(--sniptale-color-accent)] bg-[var(--sniptale-color-accent)]/10"
+          style={{
+            left: `${(props.sourceSelection.start / sourceDuration) * 100}%`,
+            width: `${((props.sourceSelection.end - props.sourceSelection.start) / sourceDuration) * 100}%`,
+          }}
+        />
+      ) : null}
+      <ReviewTrackCuts projection={incoming.projection} />
+      {guide !== null ? (
+        <div
+          aria-hidden="true"
+          data-zoom-guide="true"
+          className="pointer-events-none absolute inset-y-0 z-20 w-px
+              bg-[var(--sniptale-color-accent-emphasis)]"
+          style={{
+            left: `${(guide / sourceDuration) * 100}%`,
+          }}
+        />
+      ) : null}
+    </div>
+  );
+  if (props.graphics) return lane;
   return (
     <ReviewTrackRow
       track="zoom"
@@ -503,82 +600,7 @@ const ReviewZoomTrackPresentation = memo(function ReviewZoomTrackPresentation({
         </>
       }
     >
-      <div
-        data-ui="gallery.videoReview.zoomLane"
-        className="relative rounded bg-[var(--sniptale-color-surface-hover)]"
-        style={{
-          height:
-            props.liveRegions && !props.regions.length
-              ? 0
-              : rowCount * reviewTrackMetrics(props.compact).step,
-        }}
-      >
-        {shownRegions
-          .filter((region) => activeIds.has(region.id))
-          .map((region) => (
-            <ReviewZoomGapLink
-              key={`link:${region.id}`}
-              duration={props.duration}
-              enabled={props.enabled}
-              linkSelectedId={props.linkSelectedId}
-              selected={props.selectedId === region.id || props.linkSelectedId === region.id}
-              row={rows.get(region.id) ?? 0}
-              compact={props.compact}
-              next={nextFocusLink(activeRegions, region)}
-              projection={props.projection}
-              region={region}
-              onLink={props.onLink}
-              onSelectLink={props.onSelectLink}
-            />
-          ))}
-        {props.regions.map((region) => (
-          <ReviewZoomRegionBlock
-            key={region.id}
-            {...props}
-            authoredRegion={incoming.regions.find((item) => item.id === region.id) ?? region}
-            displayMap={display}
-            segments={segments}
-            keyDraft={keyDraft?.regionId === region.id ? keyDraft : null}
-            onKeyDraft={setKeyDraft}
-            snapEdges={snapEdges}
-            sourceSnapEdges={sourceSnapEdges}
-            row={rows.get(region.id) ?? 0}
-            region={region}
-            snap={snap}
-            range={shownRange(region)}
-            selected={props.selectedId === region.id}
-            conflict={!region.dormant && !activeIds.has(region.id)}
-            drag={drag}
-            onPreview={(value) => setPreview(value && { id: region.id, ...value })}
-            onGuide={setGuide}
-          />
-        ))}
-        {props.sourceSelection?.kind === 'range' ? (
-          <div
-            aria-hidden="true"
-            data-ui="gallery.videoReview.focusRangePreview"
-            className="pointer-events-none absolute inset-y-0 z-20 border
-              border-[var(--sniptale-color-accent)] bg-[var(--sniptale-color-accent)]/10"
-            style={{
-              left: `${(props.sourceSelection.start / sourceDuration) * 100}%`,
-              width: `${((props.sourceSelection.end - props.sourceSelection.start) / sourceDuration) * 100}%`,
-            }}
-          />
-        ) : null}
-        <ReviewTrackCuts projection={incoming.projection} />
-        {guide !== null ? (
-          <div
-            aria-hidden="true"
-            data-zoom-guide="true"
-            className="pointer-events-none absolute inset-y-0 z-20 w-px
-              bg-[var(--sniptale-color-accent-emphasis)]"
-            style={{
-              left: `${(guide / sourceDuration) * 100}%`,
-            }}
-          />
-        ) : null}
-      </div>
-      {props.liveRegions}
+      {lane}
     </ReviewTrackRow>
   );
 });
@@ -640,7 +662,10 @@ function ReviewZoomGapLink(props: {
             'absolute z-[6] flex items-center justify-center rounded border',
             'bg-[var(--sniptale-color-surface-panel)] focus-visible:outline-none focus-visible:ring-1',
             'focus-visible:ring-[var(--sniptale-color-accent)]',
-            reviewTimelineItemTone(props.linkSelectedId === region.id, 'focus'),
+            reviewTimelineItemTone(
+              props.linkSelectedId === region.id,
+              reviewFocusTrack(region) === 'zoom' ? 'focus' : 'neutral'
+            ),
             '!text-[var(--sniptale-color-text-secondary)]',
           ].join(' ')}
           style={{
@@ -814,7 +839,10 @@ function ReviewZoomRegionBlock(
   const isKeyedZoom =
     quickEditFocusType(authoredRegion) === 'zoom' && (authoredRegion.keys?.length ?? 0) > 0;
   const scaleLabel = `${formatNumber(region.transform.scale, { maximumFractionDigits: 1 }, locale)}×`;
-  const tone = reviewTimelineItemTone(props.selected, 'focus');
+  const tone = reviewTimelineItemTone(
+    props.selected,
+    reviewFocusTrack(region) === 'zoom' ? 'focus' : 'neutral'
+  );
   const suppressMarkerClickId = useRef<string | null>(null);
   const prevSelected = useRef(props.selected);
   const doubleClickArmed = useRef(false);
@@ -965,6 +993,7 @@ function ReviewZoomRegionBlock(
   return (
     <div
       role="button"
+      ref={props.selected ? revealSelectedTrackItem : undefined}
       data-focus-conflict={props.conflict ? 'true' : undefined}
       data-cut-suppressed={cutOverlap ? 'true' : 'false'}
       data-review-removal-key={`focus:${region.id}`}

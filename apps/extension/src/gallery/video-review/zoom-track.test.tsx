@@ -78,7 +78,7 @@ function renderTrack(
   ) => void,
   time: number | null = 6,
   overrides?: {
-    liveRegions?: React.ReactNode;
+    graphicsLane?: React.ReactNode;
     beforeAction?: Parameters<typeof ReviewZoomTrack>[0]['beforeAction'];
     edits?: ReviewEdit[];
     snapTimes?: readonly number[];
@@ -106,40 +106,50 @@ function renderTrack(
         width={1000}
         duration={10}
       >
-        <ReviewZoomTrack
-          liveRegions={overrides?.liveRegions}
-          beforeAction={overrides?.beforeAction}
-          duration={overrides?.duration ?? 10}
-          compact={overrides?.compact}
-          {...(time === null ? { time: null } : { time })}
-          regions={regions}
-          edits={overrides?.edits ?? edits}
-          snapTimes={overrides?.snapTimes}
-          toOutputTime={overrides?.toOutputTime ?? ((source: number) => source)}
-          projection={overrides?.projection}
-          selectedId={overrides?.selectedId ?? null}
-          {...(overrides?.selectedKeyId !== undefined
-            ? { selectedKeyId: overrides.selectedKeyId }
-            : {})}
-          onSelect={overrides?.onSelect ?? vi.fn()}
-          {...(overrides?.onSelectKey ? { onSelectKey: overrides.onSelectKey } : {})}
-          {...(overrides?.onMoveKey ? { onMoveKey: overrides.onMoveKey } : {})}
-          onDragCommit={onDragCommit}
-          {...(overrides?.enabled === undefined ? {} : { enabled: overrides.enabled })}
-          {...(overrides?.onLink ? { onLink: overrides.onLink } : {})}
-          {...(overrides?.onSelectLink ? { onSelectLink: overrides.onSelectLink } : {})}
-          {...(overrides?.linkSelectedId !== undefined
-            ? { linkSelectedId: overrides.linkSelectedId }
-            : {})}
-        />
+        {overrides?.graphicsLane}
+        {[false, true].map((graphics) => (
+          <ReviewZoomTrack
+            key={String(graphics)}
+            graphics={graphics}
+            beforeAction={overrides?.beforeAction}
+            duration={overrides?.duration ?? 10}
+            compact={overrides?.compact}
+            {...(time === null ? { time: null } : { time })}
+            regions={regions}
+            edits={overrides?.edits ?? edits}
+            snapTimes={overrides?.snapTimes}
+            toOutputTime={overrides?.toOutputTime ?? ((source: number) => source)}
+            projection={overrides?.projection}
+            selectedId={overrides?.selectedId ?? null}
+            {...(overrides?.selectedKeyId !== undefined
+              ? { selectedKeyId: overrides.selectedKeyId }
+              : {})}
+            onSelect={overrides?.onSelect ?? vi.fn()}
+            {...(overrides?.onSelectKey ? { onSelectKey: overrides.onSelectKey } : {})}
+            {...(overrides?.onMoveKey ? { onMoveKey: overrides.onMoveKey } : {})}
+            onDragCommit={onDragCommit}
+            {...(overrides?.enabled === undefined ? {} : { enabled: overrides.enabled })}
+            {...(overrides?.onLink ? { onLink: overrides.onLink } : {})}
+            {...(overrides?.onSelectLink ? { onSelectLink: overrides.onSelectLink } : {})}
+            {...(overrides?.linkSelectedId !== undefined
+              ? { linkSelectedId: overrides.linkSelectedId }
+              : {})}
+          />
+        ))}
       </ReviewTimelineResizeGuide>
     );
   });
-  const lane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.zoomLane"]')!;
-  vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 32));
+  const lanes = [
+    ...host.querySelectorAll<HTMLElement>(
+      '[data-ui="gallery.videoReview.zoomLane"],[data-ui="gallery.videoReview.graphicMotionLane"]'
+    ),
+  ];
+  for (const element of lanes)
+    vi.spyOn(element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 32));
+  const lane = lanes.find((item) => item.querySelector('[role="button"]')) ?? lanes[0]!;
   return {
     lane,
-    blocks: [...lane.querySelectorAll<HTMLElement>('[role="button"]')],
+    blocks: lanes.flatMap((item) => [...item.querySelectorAll<HTMLElement>('[role="button"]')]),
     event: async (target: Element, kind: string, x: number, shift = false) =>
       act(async () => {
         target.dispatchEvent(
@@ -762,7 +772,7 @@ it('offers no Border links or camera link across an intervening camera', async (
   expect(links.some((link) => link.style.left === '20%')).toBe(false);
 });
 
-it('uses one visible row for adjacent Zoom, Spotlight and Border intervals', async () => {
+it('packs adjacent intervals on their own View and Graphics rows', async () => {
   const { createQuickEditBorder } =
     await import('../../features/video/project/scene/focus-appearance');
   const track = renderTrack(
@@ -775,6 +785,10 @@ it('uses one visible row for adjacent Zoom, Spotlight and Border intervals', asy
     vi.fn()
   );
   expect(track.blocks).toHaveLength(4);
+  expect(track.lane.querySelectorAll('[role="button"]')).toHaveLength(2);
+  expect(
+    host.querySelectorAll('[data-ui="gallery.videoReview.graphicMotionLane"] [role="button"]')
+  ).toHaveLength(2);
   expect(new Set(track.blocks.map((block) => block.style.top)).size).toBe(1);
   expect(track.lane.style.height).toBe('36px');
 });
@@ -910,7 +924,7 @@ it('packs automatic 3D and zoom using the same intervals as their visible blocks
 });
 
 it.each([false, true])(
-  'reserves rows for visible dormant Spotlight blocks (projection=%s)',
+  'separates dormant Spotlight and View blocks (projection=%s)',
   (projected) => {
     const projection = projected ? createTrackProjection(10, []) : undefined;
     const spotlight = {
@@ -923,8 +937,9 @@ it.each([false, true])(
       ...(projection ? { projection } : {}),
     });
     expect(track.blocks).toHaveLength(2);
-    expect(track.blocks[0]!.style.top).not.toBe(track.blocks[1]!.style.top);
-    expect(track.lane.style.height).toBe('72px');
+    expect(track.blocks[0]!.parentElement).not.toBe(track.blocks[1]!.parentElement);
+    expect(track.blocks[0]!.style.top).toBe(track.blocks[1]!.style.top);
+    expect(track.lane.style.height).toBe('36px');
   }
 );
 
@@ -1487,7 +1502,7 @@ it('selects Focus keyframes (including boundaries) on first click under capture 
   expect(setPointerCapture).not.toHaveBeenCalled();
 });
 
-it('mounts a lifted interval and its key inside Focus without a nested annotation track', async () => {
+it('mounts a lifted interval and its key alongside other Graphics outside View', async () => {
   const { ReviewAnnotationLane } = await import('./timeline-lane-bindings');
   const { createReviewRectangle } =
     await import('../../features/video/review/annotation-effects/shape');
@@ -1506,9 +1521,8 @@ it('mounts a lifted interval and its key inside Focus without a nested annotatio
   const editor = {
     curveSelection: { read: () => curve, subscribe: () => () => {} },
   } as unknown as React.ComponentProps<typeof ReviewAnnotationLane>['editor'];
-  const liveRegions = (
+  const graphicsLane = (
     <ReviewAnnotationLane
-      liveOnly
       sourceId="recording"
       tool=""
       editor={editor}
@@ -1522,15 +1536,33 @@ it('mounts a lifted interval and its key inside Focus without a nested annotatio
       snapTimes={[]}
     />
   );
-  renderTrack([zoom('focus', 1, 5)], vi.fn(), 2, { liveRegions });
-  const focus = host.querySelector('[data-review-track="zoom"]')!;
-  expect(focus.querySelectorAll('[data-annotation-effect-id]')).toHaveLength(1);
-  expect(focus.querySelector('[data-review-track="annotationEffects"]')).toBeNull();
-  const key = focus.querySelector<HTMLButtonElement>('[data-property-key]')!;
+  renderTrack([zoom('focus', 1, 5)], vi.fn(), 2, { graphicsLane });
+  const graphics = host.querySelector('[data-review-track="annotationEffects"]')!;
+  expect(graphics.querySelectorAll('[data-annotation-effect-id]')).toHaveLength(2);
+  expect(host.querySelector('[data-review-track="zoom"] [data-annotation-effect-id]')).toBeNull();
+  const key = graphics.querySelector<HTMLButtonElement>('[data-property-key]')!;
   expect(
     key.closest('[data-annotation-effect-id]')?.getAttribute('data-annotation-effect-id')
   ).toBe(live.id);
   expect(key.style.left).toBe('20%');
   key.click();
   expect(curve.seek).toHaveBeenCalledWith(2);
+});
+
+it('reveals the selected Graphics subrow below pinned Video without changing the horizontal scroll', async () => {
+  const { createQuickEditBorder } =
+    await import('../../features/video/project/scene/focus-appearance');
+  host.dataset['ui'] = 'gallery.videoReview.timelineViewport';
+  host.style.scrollPaddingBlockStart = '50px';
+  host.scrollLeft = 195;
+  vi.spyOn(host, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 130));
+  const regions = [{ ...zoom('frame', 0, 2), border: createQuickEditBorder() }];
+  const item = renderTrack(regions, vi.fn()).blocks[0]!;
+  vi.spyOn(item, 'getBoundingClientRect').mockReturnValue(new DOMRect(220, 154, 90, 30));
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback));
+  renderTrack(regions, vi.fn(), null, { selectedId: 'frame' });
+  for (const frame of frames.splice(0)) frame(0);
+  expect(host.scrollTop).toBe(58);
+  expect(host.scrollLeft).toBe(195);
 });

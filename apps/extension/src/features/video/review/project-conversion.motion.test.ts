@@ -1052,3 +1052,36 @@ it('retains a virtual camera across linked targets, seeking and full editor tran
     expect(native.spatial?.focus).toEqual(gallery.spatial?.focus);
   }
 });
+
+it.each([false, true])(
+  'transfers borders with Graphics enabled=%s independently of View',
+  (graphics) => {
+    const input = motionFixture();
+    input.ui.tracks.zoom = !graphics;
+    input.ui.tracks.annotationEffects = graphics;
+    const region = input.document.advancedContent.zoom.regions[0]!;
+    region.border = createQuickEditBorder();
+    const plan = planReviewProjectConversion(input);
+    if (plan.status !== 'prepared') throw Error(JSON.stringify(plan));
+    expect(plan.project.utilityLanes?.camera.visible).toBe(graphics);
+  }
+);
+
+it.each([false, true])(
+  'refuses mixed View and Graphics visibility instead of revealing hidden motion (Graphics=%s)',
+  (graphics) => {
+    const input = motionFixture();
+    input.ui.tracks.zoom = !graphics;
+    input.ui.tracks.annotationEffects = graphics;
+    const regions = input.document.advancedContent.zoom.regions;
+    regions.push({
+      ...structuredClone(regions[0]!),
+      id: 'outline',
+      border: createQuickEditBorder(),
+    });
+    expect(planReviewProjectConversion(input)).toMatchObject({
+      status: 'blocked',
+      issues: [{ kind: 'unmapped-content', field: 'zoom' }],
+    });
+  }
+);

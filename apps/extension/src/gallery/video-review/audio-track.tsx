@@ -1,6 +1,7 @@
 import { reviewTimelineHint } from './timeline-hints';
 import { useReviewTimelineSnap, type ReviewTimelineSnap } from './timeline-magnets';
-import { ReviewTrackVisibilityButton } from './track-row';
+import { reviewMusicRoles } from '../../features/video/review/advanced/types';
+import { ReviewTrackVisibilityButton, useReviewMusicSplit } from './track-row';
 import { reviewTrackMetrics, ReviewTrackRow, ReviewTrackCuts } from './track-row';
 import { useReviewGestureCancellation } from './timeline-drag';
 import { useReviewResizeBoundary } from './timeline-resize-guide';
@@ -41,7 +42,7 @@ import {
   type MutableRefObject,
   type ReactNode,
 } from 'react';
-import { Volume2, VolumeX, AudioLines, Music } from 'lucide-react';
+import { Volume2, VolumeX, AudioLines, Music, Trees, Zap } from 'lucide-react';
 import { translate, useAppLocale } from '../../platform/i18n';
 import type {
   QuickEditAudioClip,
@@ -230,10 +231,10 @@ interface AudioDragState {
 
 const LANES: Array<{
   key: ReviewAudioLane;
-  label: 'gallery.videoReview.audioVoiceover' | 'gallery.videoReview.audioMusic';
+  label: 'gallery.videoReview.audioVoiceover' | 'gallery.videoReview.musicTrackName';
 }> = [
   { key: 'voiceover', label: 'gallery.videoReview.audioVoiceover' },
-  { key: 'music', label: 'gallery.videoReview.audioMusic' },
+  { key: 'music', label: 'gallery.videoReview.musicTrackName' },
 ];
 
 type ReviewAudioTimelineProps = {
@@ -448,12 +449,18 @@ function ReviewAudioClipLane(props: ReviewAudioClipLaneProps) {
       else props.onMoveClip(current.lane, current.original.id, range.start);
     });
   };
+  const split = useReviewMusicSplit(props.lane);
   const rows = useMemo(
     () =>
       reviewAudioClipRows(
-        baseClips.map(({ clip, bounds }) => ({ id: clip.id, start: bounds.start, end: bounds.end }))
+        baseClips.map(({ clip, bounds }) => ({
+          id: clip.id,
+          start: bounds.start,
+          end: bounds.end,
+          group: split ? reviewMusicRoles.indexOf(clip.role ?? 'music') : 0,
+        }))
       ),
-    [baseClips]
+    [baseClips, split]
   );
   const rowCount = Math.max(1, ...[...rows.values()].map((row) => row + 1));
   const guidePosition = preview?.guide ?? null;
@@ -559,7 +566,18 @@ function ReviewAudioClipBlock(props: ReviewAudioClipBlockProps) {
   const asset = props.assets?.get(clip.assetId);
   const assetDuration = asset?.duration ?? props.waveforms?.get(clip.assetId)?.duration;
   const filename = asset?.filename || props.label;
-  const accessibleLabel = `${props.label} · ${filename}${
+  const RoleIcon = clip.role === 'sfx' ? Zap : clip.role === 'ambience' ? Trees : Music;
+  const laneLabel =
+    props.lane === 'music'
+      ? translate(
+          clip.role === 'sfx'
+            ? 'gallery.videoReview.audioSfx'
+            : clip.role === 'ambience'
+              ? 'gallery.videoReview.audioAmbience'
+              : 'gallery.videoReview.audioMusic'
+        )
+      : props.label;
+  const accessibleLabel = `${laneLabel} · ${filename}${
     props.cutSuppressed ? ` · ${translate('gallery.videoReview.voiceoverCut')}` : ''
   }`;
   const shownRange = reviewVoiceoverRange(props.shown);
@@ -568,11 +586,12 @@ function ReviewAudioClipBlock(props: ReviewAudioClipBlockProps) {
     <div
       role="button"
       data-audio-id={clip.id}
+      data-audio-role={props.lane === 'music' ? (clip.role ?? 'music') : 'voiceover'}
       data-review-removal-key={`audio:${clip.id}`}
       tabIndex={0}
       aria-label={accessibleLabel}
       data-review-hint={reviewTimelineHint(
-        props.label,
+        laneLabel,
         shownRange.start,
         shownRange.end,
         [filename, props.cutSuppressed ? translate('gallery.videoReview.voiceoverCut') : '']
@@ -637,6 +656,16 @@ function ReviewAudioClipBlock(props: ReviewAudioClipBlockProps) {
             }}
           >
             <ReviewClipWaveform {...props} piece={piece} />
+            {props.lane === 'music' && index === 0 ? (
+              <RoleIcon
+                aria-hidden
+                size={14}
+                className={
+                  'pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 ' +
+                  'rounded-sm bg-[var(--sniptale-color-surface-panel)] p-px'
+                }
+              />
+            ) : null}
             {(['start', 'end'] as const)
               .filter((edge) =>
                 edge === 'start' ? index === 0 : index === props.pieces.length - 1

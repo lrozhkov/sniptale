@@ -1,3 +1,4 @@
+import { reviewFocusTrack } from '../../features/video/review/advanced/focus-layout';
 import { projectReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/timing';
 import { reviewTransitionDisplayRange } from '../../features/video/review/transition-edit';
 import {
@@ -1047,15 +1048,14 @@ function selectionTrackVisible(
     case 'webcam-hidden':
       return features.webcamTrackVisible;
     case 'annotation-effect':
-      return advanced.annotationEffects?.shapeClips?.some(
-        (c) => c.id === selection.id && c.sourceX !== undefined
-      )
-        ? features.zoomTrackVisible
-        : features.annotationEffectsTrackVisible;
+      return features.annotationEffectsTrackVisible;
     case 'zoom':
-      return features.zoomTrackVisible;
-    case 'zoom-link':
-      return features.zoomApplied;
+    case 'zoom-link': {
+      const region = advanced.zoom.regions.find((item) => item.id === selection.id);
+      if (region && reviewFocusTrack(region) === 'annotationEffects')
+        return features.annotationEffectsTrackVisible;
+      return selection.kind === 'zoom' ? features.zoomTrackVisible : features.zoomApplied;
+    }
     case 'audio':
       return features.audioTrackVisible;
     case 'telemetry': {

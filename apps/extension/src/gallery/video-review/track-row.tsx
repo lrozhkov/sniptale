@@ -19,6 +19,10 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   GripVertical,
+  ListMinus,
+  ListPlus,
+  LockKeyhole,
+  LockKeyholeOpen,
   Pin,
   PinOff,
   type LucideIcon,
@@ -43,19 +47,26 @@ type ReviewTrackControlsState = {
   focusItemTrack?(track: QuickEditTrack): void;
   busy: boolean;
   unavailable: Partial<Record<QuickEditTrack, boolean>>;
+  setLocked?(track: QuickEditTrack, locked: boolean): void;
   setEnabled(track: Exclude<QuickEditTrack, 'source'>, enabled: boolean): void;
   order?: ReturnType<typeof useReviewTrackOrder>;
 };
 type LaneControls = Pick<
   ReviewTrackControlsState,
-  'busy' | 'configuring' | 'selectTrack' | 'focusItemTrack' | 'setEnabled'
+  'busy' | 'configuring' | 'selectTrack' | 'focusItemTrack' | 'setEnabled' | 'setLocked'
 > & {
+  locked: boolean;
   enabled: boolean;
   unavailable: boolean;
   selectable: boolean;
   selectedTrack: QuickEditTrack | null;
   pinned: boolean;
-  order?: Pick<ReturnType<typeof useReviewTrackOrder>, 'interaction' | 'togglePin'>;
+  hidden: boolean;
+  splitMusic: boolean;
+  order?: Pick<
+    ReturnType<typeof useReviewTrackOrder>,
+    'interaction' | 'togglePin' | 'setVisible' | 'toggleMusic'
+  >;
 };
 
 /** A mounted timeline publishes lane flags separately from its latest command receivers. */
@@ -65,9 +76,12 @@ function createTrackControlsStore(initial: ReviewTrackControlsState | null) {
   const listeners = new Map<QuickEditTrack, Set<() => void>>();
   const selectTrack = (track: QuickEditTrack) => current?.selectTrack?.(track);
   const focusItemTrack = (track: QuickEditTrack) => current?.focusItemTrack?.(track);
+  const setLocked = (track: QuickEditTrack, locked: boolean) => current?.setLocked?.(track, locked);
   const setEnabled: ReviewTrackControlsState['setEnabled'] = (track, enabled) =>
     current?.setEnabled(track, enabled);
   const order: NonNullable<LaneControls['order']> = {
+    toggleMusic: () => current?.order?.toggleMusic(),
+    setVisible: (track, show) => current?.order?.setVisible(track, show),
     togglePin: (track) => current?.order?.togglePin(track),
     interaction: (track) => ({
       onPointerDown: (event) => current?.order?.interaction(track).onPointerDown(event),
@@ -77,12 +91,16 @@ function createTrackControlsStore(initial: ReviewTrackControlsState | null) {
   const describe = (track: QuickEditTrack): LaneControls | null =>
     current
       ? {
+          locked: track !== 'actions' && current.ui.lockedTracks?.[track] === true,
+          ...(current.setLocked ? { setLocked } : {}),
           enabled: reviewTrackEnabled(current.ui, track),
           unavailable: !!current.unavailable[track],
           selectable: !!current.selectable?.[track],
           selectedTrack: current.selectedTrack === track ? track : null,
           configuring: current.configuring,
           busy: current.busy,
+          splitMusic: track === 'music' && !!current.order?.splitMusic,
+          hidden: current.order?.isHidden(track) ?? false,
           pinned: current.order?.pinned.has(track) ?? false,
           setEnabled,
           ...(current.selectTrack ? { selectTrack } : {}),
@@ -112,6 +130,8 @@ function createTrackControlsStore(initial: ReviewTrackControlsState | null) {
       current = value;
       const changed: QuickEditTrack[] = [];
       const fields = [
+        'locked',
+        'setLocked',
         'enabled',
         'unavailable',
         'selectable',
@@ -119,6 +139,8 @@ function createTrackControlsStore(initial: ReviewTrackControlsState | null) {
         'configuring',
         'busy',
         'pinned',
+        'hidden',
+        'splitMusic',
         'selectTrack',
         'focusItemTrack',
         'order',
@@ -167,6 +189,10 @@ function useTrackControls(track: QuickEditTrack | undefined) {
   return useSyncExternalStore(subscribe, read, read);
 }
 
+export function useReviewMusicSplit(track: 'music' | 'voiceover') {
+  return useTrackControls(track === 'music' ? track : undefined)?.splitMusic ?? false;
+}
+
 type TrackVisibilityProps = {
   track: QuickEditTrack;
   label: string;
@@ -180,7 +206,7 @@ type TrackVisibilityProps = {
 /** Visibility actions cannot bypass an off lane master; commands use committed receivers. */
 export function ReviewTrackVisibilityButton({ track, onToggle, ...props }: TrackVisibilityProps) {
   const controls = useTrackControls(track);
-  const unavailable = controls && (!controls.enabled || controls.unavailable);
+  const unavailable = controls && (!controls.enabled || controls.unavailable || controls.locked);
   const receiver = useRef(onToggle);
   useLayoutEffect(() => {
     receiver.current = onToggle;
@@ -364,6 +390,7 @@ function ReviewTrackHeader({
   return (
     <div
       data-review-header-track={track}
+      data-review-header-hidden={controls?.hidden ? '' : undefined}
       data-review-header-selected={!!track && controls?.selectedTrack === track ? 'true' : 'false'}
       data-review-header-muted={props.muted ? 'true' : 'false'}
       data-ui="gallery.videoReview.trackHeader"
@@ -385,6 +412,25 @@ function ReviewTrackHeader({
             unavailable={unavailable}
           />
           <div data-track-controls className="flex shrink-0 items-center">
+            {track === 'music' && controls?.order && !controls.configuring ? (
+              <ReviewButton
+                label={translate(
+                  controls.splitMusic
+                    ? 'gallery.videoReview.mergeMusicRoles'
+                    : 'gallery.videoReview.splitMusicRoles'
+                )}
+                aria-expanded={controls.splitMusic}
+                disabled={controls.busy}
+                className={reviewCompactTrackButtonClassName}
+                onClick={controls.order.toggleMusic}
+              >
+                {controls.splitMusic ? (
+                  <ChevronsDownUp size={13} aria-hidden />
+                ) : (
+                  <ChevronsUpDown size={13} aria-hidden />
+                )}
+              </ReviewButton>
+            ) : null}
             {props.controls}
           </div>
         </>
@@ -411,7 +457,9 @@ const ReviewTrackHeaderIdentity = memo(function ReviewTrackHeaderIdentity({
   useAppLocale();
   const track = props.track;
   const Icon = props.icon;
-  const icon = Icon ? <Icon size={14} aria-hidden="true" /> : null;
+  const icon = Icon ? <Icon className="shrink-0" size={14} aria-hidden="true" /> : null;
+  const VisibilityIcon = controls?.hidden ? ListPlus : ListMinus;
+  const LockIcon = controls?.locked ? LockKeyhole : LockKeyholeOpen;
   const PinIcon = controls?.pinned ? Pin : PinOff;
   return (
     <>
@@ -425,17 +473,61 @@ const ReviewTrackHeaderIdentity = memo(function ReviewTrackHeaderIdentity({
           <GripVertical size={12} aria-hidden />
         </ReviewButton>
       ) : null}
-      {track && controls?.configuring ? (
+      {track && controls?.configuring && controls.order ? (
+        <ReviewButton
+          label={
+            translate(
+              controls.hidden
+                ? 'gallery.videoReview.showTimelineRow'
+                : 'gallery.videoReview.hideTimelineRow'
+            ) +
+            ' · ' +
+            props.label
+          }
+          disabled={controls.busy}
+          data-review-row-visibility=""
+          aria-pressed={controls.hidden}
+          className={reviewCompactTrackButtonClassName + ' !h-6 !min-h-6 !w-6 !px-1'}
+          onClick={() => controls.order?.setVisible(track, controls.hidden)}
+        >
+          <VisibilityIcon size={16} aria-hidden />
+        </ReviewButton>
+      ) : null}
+      {track &&
+      track !== 'actions' &&
+      controls?.setLocked &&
+      (controls.configuring || controls.locked) ? (
+        <ReviewButton
+          label={
+            translate(
+              controls.locked ? 'gallery.videoReview.trackUnlock' : 'gallery.videoReview.trackLock'
+            ) +
+            ' · ' +
+            props.label
+          }
+          disabled={controls.busy}
+          aria-pressed={controls.locked}
+          data-review-track-locked={controls.locked}
+          className={reviewCompactTrackButtonClassName}
+          onClick={() => controls.setLocked?.(track, !controls.locked)}
+        >
+          <LockIcon size={13} aria-hidden />
+        </ReviewButton>
+      ) : null}
+      {track === 'source' && controls?.configuring ? (
+        <span aria-hidden className="w-7 shrink-0" />
+      ) : null}
+      {track && track !== 'source' && controls?.configuring ? (
         <ProductGlassSwitch
           className="sniptale-compact-switch review-track-switch shrink-0"
           role="switch"
           aria-checked={enabled}
           on={enabled}
-          disabled={track === 'source' || unavailable || controls.busy}
+          disabled={unavailable || controls.busy || controls.locked}
           aria-label={`${translate('gallery.videoReview.trackEnabled')}: ${props.label}`}
           data-review-hint={trackStatusHint(track, unavailable, enabled)}
           onClick={() => {
-            if (track !== 'source') controls.setEnabled(track, !enabled);
+            controls.setEnabled(track, !enabled);
           }}
         />
       ) : null}
@@ -465,7 +557,7 @@ const ReviewTrackHeaderIdentity = memo(function ReviewTrackHeaderIdentity({
           onClick={() => controls.selectTrack?.(track)}
         >
           {icon}
-          <span className="review-track-label-slot min-w-0 text-[11px]">
+          <span className="review-track-label-slot min-w-0 overflow-hidden text-[11px]">
             <span data-track-label className="inline-block whitespace-nowrap">
               {props.label}
             </span>
@@ -529,4 +621,22 @@ export function ReviewTrackHeightButton(props: { compact: boolean; onToggle(): v
       )}
     </ReviewButton>
   );
+}
+
+/** Reveal a newly selected subrow after the panes measure their pinned headers. */
+export function revealSelectedTrackItem(node: HTMLDivElement | null) {
+  const viewport = node?.closest<HTMLElement>('[data-ui="gallery.videoReview.timelineViewport"]');
+  if (!node || !viewport) return;
+  const frame = requestAnimationFrame(() => {
+    if (!node.isConnected) return;
+    const bounds = viewport.getBoundingClientRect();
+    const rect = node.getBoundingClientRect();
+    const inset = node.closest('[data-review-track-pinned]')
+      ? 0
+      : parseFloat(viewport.style.scrollPaddingBlockStart) || 0;
+    const top = bounds.top + inset;
+    if (rect.bottom > bounds.bottom) viewport.scrollTop += rect.bottom - bounds.bottom + 4;
+    else if (rect.top < top) viewport.scrollTop += rect.top - top - 4;
+  });
+  return () => cancelAnimationFrame(frame);
 }

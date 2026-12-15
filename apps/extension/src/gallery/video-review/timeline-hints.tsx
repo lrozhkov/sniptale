@@ -657,7 +657,13 @@ export function ReviewTimelineHints() {
               id={id}
               role="tooltip"
               className="review-timeline-hint"
-              style={{ positionAnchor: anchorName }}
+              style={{
+                positionAnchor: anchorName,
+                // A focused row can move under the settings button after a keyboard reorder.
+                pointerEvents: hint.target.closest('[data-ui="gallery.videoReview.trackHeader"]')
+                  ? 'none'
+                  : undefined,
+              }}
               onPointerEnter={() => clearTimeout(leaveTimer.current)}
               onPointerLeave={(event) => {
                 if (

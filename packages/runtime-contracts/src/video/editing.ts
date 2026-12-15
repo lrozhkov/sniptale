@@ -189,6 +189,10 @@ export const editorTrackSwitches = [
   'voiceover',
   'music',
 ] as const;
+const lockableTrack = z.enum([
+  ...editorTrackSwitches.filter((track) => track !== 'audio' && track !== 'actions'),
+  'source',
+] as const);
 const trackPath = z
   .array(z.union([id, z.number().int().nonnegative()]))
   .max(32)
@@ -535,6 +539,7 @@ const rhythm = z.strictObject({
   warnings: z.array(z.string()),
 });
 const project = receipt.extend({
+  locked: z.record(z.string(), z.boolean()),
   rhythm: rhythm.optional(),
   width: z.number(),
   height: z.number(),
@@ -555,6 +560,7 @@ const project = receipt.extend({
     z.strictObject({
       id: z.string(),
       resultSlices,
+      track: z.enum(['zoom', 'annotationEffects']),
       family: z.enum(['3d', 'border', 'spotlight', 'lens', 'zoom']),
       transform: z.object(transform),
       keyframes: keyframes.optional(),
@@ -1016,13 +1022,18 @@ export const editingTools = [
       version,
       projectId: id,
       enabled: z.record(z.string(), z.boolean()),
+      locked: z.record(z.string(), z.boolean()),
       value: z.json(),
     })
   ),
   tool(
     'tracks.switch',
-    'Change track switches together. Use the current tracks.read version. Source video always stays on.',
-    { ...write, enabled: z.partialRecord(z.enum(editorTrackSwitches), z.boolean()) },
+    'Use tracks.read version to enable or lock tracks. Unlock before edits. Source video stays enabled.',
+    {
+      ...write,
+      enabled: z.partialRecord(z.enum(editorTrackSwitches), z.boolean()).optional(),
+      locked: z.partialRecord(lockableTrack, z.boolean()).optional(),
+    },
     receipt
   ),
   tool(

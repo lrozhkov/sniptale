@@ -1,3 +1,4 @@
+import { reviewFocusTrack } from './focus-layout';
 import {
   firstGainPointAfter,
   MAX_AUDIO_GAIN_POINTS,
@@ -11,7 +12,7 @@ import {
 } from '../annotation-effects/timing';
 import { hasSourceImageFilters } from '../../../image-filters/contract';
 import { withCursorMotionPath } from '../../project/cursor-motion';
-import { reviewTrackEnabled } from './track-controls';
+import { usesPreviousGraphicsSwitch, reviewTrackEnabled } from './track-controls';
 import { resolveCameraFollowPolicy } from '../../project/camera/cursor-policy';
 import { windowHeaderGeometry } from '@sniptale/runtime-contracts/window-header';
 import {
@@ -117,6 +118,7 @@ function effectiveFeatures(
   const zoomApplied = advanced && state.ui.tracks.zoom && state.zoom.enabled;
   const lane = state.annotationEffects;
   const graphics = advanced && state.ui.tracks.annotationEffects !== false && !!lane?.enabled;
+  const liveGraphics = usesPreviousGraphicsSwitch(state) ? zoomApplied : graphics;
   const actionsApplied =
     advanced &&
     state.actionsEnabled !== false &&
@@ -142,10 +144,9 @@ function effectiveFeatures(
     webcamApplied: advanced && !!state.webcam?.enabled && state.ui.tracks.webcam !== false,
     annotationEffectsTrackVisible: advanced && state.ui.tracks.annotationEffects !== false,
     annotationEffectsApplied:
-      ((graphics || zoomApplied) &&
-        !!lane?.shapeClips?.some(
-          (clip) => clip.enabled && (clip.sourceX === undefined ? graphics : zoomApplied)
-        )) ||
+      !!lane?.shapeClips?.some(
+        (clip) => clip.enabled && (clip.sourceX === undefined ? graphics : liveGraphics)
+      ) ||
       (graphics &&
         (lane.instances.some((instance) => instance.enabled) ||
           !!lane.textClips?.some((clip) => clip.enabled && clip.text.trim()))),
@@ -211,20 +212,33 @@ const cursorRegions = new WeakMap<
   CursorRegionCache[]
 >();
 
-// The authored graphics share ordering, but lifted samples follow the Focus switch.
 export function visibleReviewGraphics(
   lane: QuickEditAdvancedState['annotationEffects'],
   annotations: boolean,
-  focus: boolean
+  previousView?: boolean
 ): QuickEditAdvancedState['annotationEffects'] {
   if (!lane) return undefined;
   const show = annotations && lane.enabled;
-  if (!focus && !show) return undefined;
-  if (show && (focus || !lane.shapeClips?.some((clip) => clip.sourceX !== undefined))) return lane;
-  const shapeClips = lane.shapeClips?.filter((clip) => (clip.sourceX !== undefined) === focus);
-  if (!show) return shapeClips?.length ? { enabled: true, instances: [], shapeClips } : undefined;
+  if (previousView === undefined || previousView === show) return show ? lane : undefined;
+  const shapes = lane.shapeClips?.filter((clip) => (clip.sourceX !== undefined) === previousView);
+  if (!show)
+    return shapes?.length ? { enabled: true, instances: [], shapeClips: shapes } : undefined;
   const { shapeClips: _, ...rest } = lane;
-  return shapeClips?.length ? { ...rest, shapeClips } : rest;
+  return shapes?.length ? { ...rest, shapeClips: shapes } : rest;
+}
+
+/** Keep the authored order, including links, when the two rows share the motion renderer. */
+export function appliedReviewMotion(state: QuickEditAdvancedState) {
+  const regions = state.zoom.regions;
+  const view = state.ui.tracks.zoom && state.zoom.enabled;
+  const graphics = usesPreviousGraphicsSwitch(state)
+    ? view
+    : state.ui.tracks.annotationEffects !== false && state.annotationEffects?.enabled !== false;
+  if (state.ui.mode !== 'advanced' || (!view && !graphics)) return [];
+  if (view && graphics) return regions;
+  return regions.filter(
+    (region) => reviewFocusTrack(region) === (view ? 'zoom' : 'annotationEffects')
+  );
 }
 
 /** Derives the applied configuration without mutating the stored document. */
@@ -262,7 +276,7 @@ export function resolveQuickEditEffectiveState(
     ? visibleReviewGraphics(
         state.annotationEffects,
         features.annotationEffectsTrackVisible,
-        features.zoomApplied
+        usesPreviousGraphicsSwitch(state) ? features.zoomApplied : undefined
       )
     : undefined;
   const annotationEffects =
@@ -352,13 +366,12 @@ function resolveCursorRegions(
 ) {
   const advanced = state.ui.mode === 'advanced';
   const focusTimeline = state.focusTimeline ?? state.audio.voiceoverSegments;
-  const needsCursor =
-    features.zoomApplied &&
-    state.zoom.regions.some((region) =>
-      region.effect === '3d'
-        ? (region.cursorComposition?.mode ?? 'off') !== 'off'
-        : (region.followCursor ?? state.cursorFocusPath?.mode === 'follow')
-    );
+  const applied = appliedReviewMotion(state);
+  const needsCursor = applied.some((region) =>
+    region.effect === '3d'
+      ? (region.cursorComposition?.mode ?? 'off') !== 'off'
+      : (region.followCursor ?? state.cursorFocusPath?.mode === 'follow')
+  );
   const manualCursorMotions =
     state.cursorMotionEnabled !== false && state.ui.tracks.cursorMotion !== false
       ? state.cursorMotions?.filter((motion) => !isQuickEditCursorMotionPathInherited(motion))
@@ -414,9 +427,7 @@ function resolveCursorRegions(
     if (cached.length > 4) cached.shift();
     cursorRegions.set(owner, cached);
   }
-  return projectReviewFocus(features.zoomApplied ? state.zoom.regions : [], focusTimeline).map(
-    project
-  );
+  return projectReviewFocus(applied, focusTimeline).map(project);
 }
 
 /** Source-clock observations do not depend on scene geometry, policy or the edit clock. */
@@ -913,7 +924,7 @@ export function resolveQuickEditExportPlan(args: {
   )
     visual.push('cursor-motion');
   if (effective.annotationEffects) visual.push('annotation-effects');
-  if (features.zoomApplied && effective.zoomRegions.length > 0) visual.push('zoom');
+  if (effective.zoomRegions.length > 0) visual.push('zoom');
   if (features.backgroundApplied) visual.push('background');
   if (
     features.overlaysVisible &&

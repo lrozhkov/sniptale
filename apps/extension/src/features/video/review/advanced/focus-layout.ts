@@ -4,6 +4,15 @@ import type { QuickEditZoomRegion } from './types';
 import { motionFocusFamily } from '../../project/motion/focus-keyframes';
 export const quickEditFocusType = motionFocusFamily;
 
+/** The motion clock and its keys are shared by camera and graphic effects. */
+export function reviewFocusTrack(region: QuickEditZoomRegion) {
+  return reviewFocusTypeTrack(quickEditFocusType(region));
+}
+
+export function reviewFocusTypeTrack(family: ReturnType<typeof quickEditFocusType>) {
+  return family === 'border' || family === 'spotlight' ? 'annotationEffects' : 'zoom';
+}
+
 /** Authored intervals continue reserving source frames when a cut hides them. */
 function quickEditFocusInterval(region: QuickEditZoomRegion) {
   if (region.spatialClock || region.phaseClock) return region;

@@ -262,6 +262,7 @@ it('saves advanced state through the revisioned queue and reports failures as co
   const advanced = {
     ...createQuickEditAdvancedState(),
     ui: {
+      independentGraphics: true as const,
       mode: 'advanced' as const,
       tracks: { actions: true, zoom: true, audio: false },
       overlaysVisible: true,
@@ -711,7 +712,7 @@ it('keeps source mute autosave payload independent of unchanged text and preserv
   expect(stored.workspace.history).toHaveLength(1);
 });
 
-it('admits a durable lane edit with legacy locks and preserves them in saved history', async () => {
+it('refuses a durable lane edit with track locks until the owner unlocks it', async () => {
   const snapshot = initial();
   snapshot.workspace.advanced.ui.lockedTracks = { source: true, originalAudio: true };
   const operation: ReviewOperation = {
@@ -735,14 +736,12 @@ it('admits a durable lane edit with legacy locks and preserves them in saved his
     moveVideoWorkspaceHistory: write,
   });
   const admitted = vi.fn();
-  await session.commitDurable(operation, admitted);
-  expect(admitted).toHaveBeenCalledOnce();
-  expect(session.getSnapshot().document.advancedContent.audio.original.muted).toBe(true);
-  expect(session.getSnapshot().snapshot.workspace.advanced.ui.lockedTracks).toEqual({
-    source: true,
-    originalAudio: true,
-  });
-  expect(write).toHaveBeenCalledOnce();
+  await expect(session.commitDurable(operation, admitted)).rejects.toThrow(
+    'track-locked:original-audio'
+  );
+  expect(admitted).not.toHaveBeenCalled();
+  expect(session.getSnapshot().document.advancedContent.audio.original.muted).toBe(false);
+  expect(write).not.toHaveBeenCalled();
 });
 
 it('changes a master atomically while content Undo preserves lane membership', async () => {
@@ -777,7 +776,7 @@ it('changes a master atomically while content Undo preserves lane membership', a
   expect(write).not.toHaveBeenCalled();
 });
 
-it('retains legacy lock flags while admitting ordinary authored lane edits', async () => {
+it('rejects a locked track edit atomically and accepts a retry after unlocking', async () => {
   const snapshot = initial();
   snapshot.workspace.advanced.ui.lockedTracks = { source: true, originalAudio: true };
   const write = vi.fn(async () => snapshot);
@@ -790,17 +789,22 @@ it('retains legacy lock flags while admitting ordinary authored lane edits', asy
     moveVideoWorkspaceHistory: write,
   });
   session.setAutosaveEnabled(false);
-  await session.commit({
-    id: 'legacy-unlocked-gain',
+  const operation: ReviewOperation = {
+    id: 'gain',
     at: 1,
     target: 'sourceAudio',
     before: { muted: false, volume: 1 },
     after: { muted: true, volume: 1 },
-  });
+  };
+  const before = session.getSnapshot();
+  await expect(session.commit(operation)).rejects.toThrow('track-locked:original-audio');
+  expect(session.getSnapshot().document).toBe(before.document);
+  expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(0);
+  await session.setTrackControl('originalAudio', { locked: false });
+  await session.commit(operation);
   expect(session.getSnapshot().document.advancedContent.audio.original.muted).toBe(true);
-  expect(session.getSnapshot().snapshot.workspace.advanced.ui.lockedTracks).toEqual({
+  expect(session.getSnapshot().snapshot.workspace.advanced.ui.lockedTracks).toMatchObject({
     source: true,
-    originalAudio: true,
   });
   expect(write).not.toHaveBeenCalled();
 });
@@ -1187,4 +1191,37 @@ it('reconciles review receipt on retry', async () => {
     session.getSnapshot().snapshot.workspace.history.filter((item) => item.id === id)
   ).toHaveLength(1);
   await session.dispose();
+});
+
+it('protects a locked track from reset and history, then accepts an explicit unlock and retry', async () => {
+  const snapshot = initial();
+  const session = createVideoReviewSession(snapshot);
+  session.setAutosaveEnabled(false);
+  await session.commit({
+    id: 'mute',
+    at: 1,
+    target: 'sourceAudio',
+    before: { muted: false, volume: 1 },
+    after: { muted: true, volume: 1 },
+  });
+  await session.setTrackControl('originalAudio', { locked: true });
+  const saved = session.getSnapshot();
+  await expect(session.history('undo')).rejects.toThrow('track-locked:original-audio');
+  await expect(session.reset()).rejects.toThrow('track-locked:original-audio');
+  expect(session.getSnapshot().document).toBe(saved.document);
+  expect(session.getSnapshot().error).toBeNull();
+  await session.setTrackControl('originalAudio', { locked: false });
+  await session.reset();
+  expect(session.getSnapshot().document.advancedContent.audio.original.muted).toBe(false);
+});
+
+it('keeps graphics ownership when a delayed settings capture predates a switch', async () => {
+  const snapshot = initial();
+  delete snapshot.workspace.advanced.ui.independentGraphics;
+  const advanced = structuredClone(snapshot.workspace.advanced);
+  const session = createVideoReviewSession(snapshot);
+  session.setAutosaveEnabled(false);
+  await session.setTrackControl('annotationEffects', { enabled: true });
+  await session.saveAdvanced(advanced);
+  expect(session.getSnapshot().snapshot.workspace.advanced.ui.independentGraphics).toBe(true);
 });

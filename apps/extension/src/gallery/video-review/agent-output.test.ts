@@ -515,6 +515,10 @@ it('withholds raw samples under crop, local filters, linked masks and graphic co
     regions: [{ ...mask('a', 0), linkTo: 'b' }, mask('b', 3)],
   };
   await expect(read()).rejects.toThrow('protected-source:mask:ms:2000');
+  // A legacy project can still display this mask through View with Graphics disabled.
+  advancedContent['annotationEffects'] = { enabled: false, instances: [] };
+  await expect(read()).rejects.toThrow('protected-source:mask:ms:2000');
+  delete advancedContent['annotationEffects'];
   state.document.edits.push({
     kind: 'cut',
     id: 'cut',
@@ -547,6 +551,8 @@ it('withholds raw samples under crop, local filters, linked masks and graphic co
   expect(encode).not.toHaveBeenCalled();
   lane.enabled = true;
   advancedContent['zoom'] = { enabled: false, regions: [] };
+  await expect(read()).rejects.toThrow('protected-source:overlay:ms:2000');
+  lane.enabled = false;
   expect((await read()).frames).toHaveLength(1);
   advancedContent['annotationEffects'] = { enabled: true, instances: [], shapeClips: [cover] };
   cover.enabled = true;

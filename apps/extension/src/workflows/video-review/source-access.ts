@@ -3,7 +3,6 @@ import {
   projectReviewAnnotationTextClip,
 } from '../../features/video/review/annotation-effects/timing';
 import type { QuickEditAdvancedContent } from '../../features/video/review/advanced/types';
-import { visibleReviewGraphics } from '../../features/video/review/advanced/effective';
 import { projectQuickEditSourceStyles } from '../../features/video/review/advanced/source-style';
 import { projectReviewFocus } from '../../features/video/review/focus-edits';
 import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
@@ -20,11 +19,16 @@ function obscures(stack: QuickEditAdvancedContent['sourceFilters']) {
   );
 }
 
+// A stored mask can still cover the source under either lane ownership rule.
 export function sourceMasks(
   content: QuickEditAdvancedContent,
   segments: readonly ReviewTimeSegment[]
 ) {
-  if (!content.zoom.enabled || !content.zoom.regions.some((region) => region.spotlight)) return [];
+  if (
+    (!content.zoom.enabled && content.annotationEffects?.enabled === false) ||
+    !content.zoom.regions.some((region) => region.spotlight)
+  )
+    return [];
   const regions = projectReviewFocus(content.zoom.regions, segments);
   const byId = new Map(regions.map((r) => [r.id, r]));
   return regions.flatMap((region) => {
@@ -54,9 +58,10 @@ export function checkSourceAccess(
   if (styles.some((slice) => obscures(slice.appearance.sourceFilters) && intersects(slice)))
     refuse('filter');
   if (masks.some(intersects)) refuse('mask');
-  const lane = visibleReviewGraphics(content.annotationEffects, true, content.zoom.enabled);
+  // During a switch, protect a lifted source in either the old or the new visible state.
+  const lane = content.annotationEffects;
   if (!lane) return;
-  for (const clip of lane.instances) {
+  for (const clip of lane.enabled ? lane.instances : []) {
     if (clip.enabled && projectReviewAnnotationEffect(clip, segments).slices.some(intersects))
       refuse('overlay');
   }
@@ -65,6 +70,8 @@ export function checkSourceAccess(
       clips?.some(
         (clip) =>
           !(trackingId && clip.id === trackingId && 'kind' in clip && clip.sourceX !== undefined) &&
+          (lane.enabled ||
+            (content.zoom.enabled && 'kind' in clip && clip.sourceX !== undefined)) &&
           clip.enabled &&
           projectReviewAnnotationTextClip(clip, segments).slices.some(intersects)
       )

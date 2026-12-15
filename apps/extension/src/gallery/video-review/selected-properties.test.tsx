@@ -1323,22 +1323,22 @@ it('wires selected Source Style tabs, identity, lock, busy refusal, and mutation
   renderStyle({ selected: style1, failed: false });
   expect(styleTab('header').getAttribute('aria-selected')).toBe('true');
 
-  // Historical lockedTracks.source data does not disable Style controls or Delete.
+  // A Video lock permits tab navigation but refuses changes and deletion.
   renderStyle({ selected: style1, locked: true });
   expect(
     host.querySelector<HTMLFieldSetElement>('[data-style-tab="header"] fieldset')!.disabled
-  ).toBe(false);
+  ).toBe(true);
   act(() => styleTab('background').click());
   expect(
     host.querySelector<HTMLFieldSetElement>('[data-style-tab="background"] fieldset')!.disabled
-  ).toBe(false);
+  ).toBe(true);
   await act(async () => {
     zoomSelect().value = 'content';
     zoomSelect().dispatchEvent(new Event('change', { bubbles: true }));
   });
-  expect(updateBackground).toHaveBeenCalledTimes(2);
-  expect(updateBackground).toHaveBeenLastCalledWith('style-1', { zoomBehavior: 'content' });
-  expect(deleteButton().disabled).toBe(false);
+  expect(updateBackground).toHaveBeenCalledTimes(1);
+  expect(updateBackground).toHaveBeenLastCalledWith('style-1', { zoomBehavior: 'window' });
+  expect(deleteButton().disabled).toBe(true);
 
   // Actual mutation refusal (busy or active export) disables controls and blocks mutations and Delete.
   renderStyle({ selected: style1, busy: true });
@@ -1349,7 +1349,7 @@ it('wires selected Source Style tabs, identity, lock, busy refusal, and mutation
     zoomSelect().value = 'window';
     zoomSelect().dispatchEvent(new Event('change', { bubbles: true }));
   });
-  expect(updateBackground).toHaveBeenCalledTimes(2);
+  expect(updateBackground).toHaveBeenCalledTimes(1);
   expect(deleteButton().disabled).toBe(true);
   act(() => deleteButton().click());
   expect(remove).not.toHaveBeenCalled();
@@ -1362,7 +1362,7 @@ it('wires selected Source Style tabs, identity, lock, busy refusal, and mutation
     zoomSelect().value = 'content';
     zoomSelect().dispatchEvent(new Event('change', { bubbles: true }));
   });
-  expect(updateBackground).toHaveBeenCalledTimes(2);
+  expect(updateBackground).toHaveBeenCalledTimes(1);
   expect(deleteButton().disabled).toBe(true);
   act(() => deleteButton().click());
   expect(remove).not.toHaveBeenCalled();

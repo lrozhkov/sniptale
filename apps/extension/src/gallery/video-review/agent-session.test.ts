@@ -7,8 +7,11 @@ import { createQuickEditAdvancedState } from '../../features/video/review/advanc
 import { createVideoReviewSession } from '../../workflows/video-review/session';
 import { createGalleryAgentSession, bindGalleryAgentSession } from './agent-session';
 
-function open(context?: Parameters<typeof createGalleryAgentSession>[2], duration = 4) {
-  const advanced = createQuickEditAdvancedState();
+function open(
+  context?: Parameters<typeof createGalleryAgentSession>[2],
+  duration = 4,
+  advanced = createQuickEditAdvancedState()
+) {
   advanced.ui.mode = 'advanced';
   const session = createVideoReviewSession({
     workspace: {
@@ -1204,6 +1207,193 @@ it('detaches a copied title at its inspected first frame after a speed edit', as
     expect(task.slices[0]?.start).toBe(at);
     const lane = agent.session.getSnapshot().document.advancedContent.annotationEffects;
     expect(lane?.textClips?.find((title) => title.id === id)?.parent).toBeUndefined();
+  } finally {
+    agent.close();
+  }
+});
+
+it('publishes track locks and rejects writes and dry runs before changing any field', async () => {
+  const agent = open();
+  const { version } = await agent.inspect();
+  const locked = await agent.execute({
+    type: 'tracks.switch',
+    version,
+    requestId: crypto.randomUUID(),
+    locked: { originalAudio: true },
+  });
+  expect(locked.version).not.toBe(version);
+  const read = () => agent.execute({ type: 'tracks.read', path: ['audio', 'original'] });
+  await expect(read()).resolves.toMatchObject({
+    locked: { originalAudio: true },
+    value: { muted: false },
+  });
+  const change = (version: string, dryRun: boolean) =>
+    agent.execute({
+      type: 'edit.batch',
+      version,
+      requestId: crypto.randomUUID(),
+      dryRun,
+      operations: [
+        {
+          type: 'track.patch',
+          changes: [{ action: 'set', path: ['audio', 'original', 'muted'], value: true }],
+        },
+      ],
+    });
+  for (const dry of [true, false])
+    await expect(change(locked.version, dry)).rejects.toThrow('track-locked:original-audio');
+  await expect(read()).resolves.toMatchObject({ version: locked.version, value: { muted: false } });
+  const unlocked = await agent.execute({
+    type: 'tracks.switch',
+    version: locked.version,
+    requestId: crypto.randomUUID(),
+    locked: { originalAudio: false },
+  });
+  await change(unlocked.version, false);
+  await expect(read()).resolves.toMatchObject({ value: { muted: true } });
+  agent.close();
+});
+
+it('allows a border on locked View and refuses a mixed batch on locked Graphics', async () => {
+  const agent = open();
+  try {
+    const { version } = await agent.inspect();
+    const lock = (version: string, locked: Record<string, boolean>) =>
+      agent.execute({ type: 'tracks.switch', version, requestId: crypto.randomUUID(), locked });
+    const view = await lock(version, { zoom: true });
+    const border = {
+      type: 'highlight.create',
+      kind: 'border',
+      start: 1,
+      end: 3,
+      timeDomain: 'result',
+      area: { x: 0.2, y: 0.4, width: 0.3, height: 0.2 },
+    };
+    const batch = (version: string, operations: unknown[]) =>
+      agent.execute({ type: 'edit.batch', version, requestId: crypto.randomUUID(), operations });
+    const created = await batch(view.version, [border]);
+    const inspected = await agent.inspect();
+    expect(inspected).toMatchObject({
+      locked: { zoom: true },
+      focus: [{ family: 'border', track: 'annotationEffects' }],
+    });
+    const objects = await agent.execute({ type: 'tracks.read', catalog: { kind: 'objects' } });
+    if (!('value' in objects)) throw new Error('Expected the object catalog');
+    expect(objects.value).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          track: 'annotationEffects',
+          path: ['zoom', 'regions', expect.any(String)],
+        }),
+      ])
+    );
+    const graphics = await lock(created.version, { zoom: false, annotationEffects: true });
+    await expect(
+      batch(graphics.version, [
+        {
+          type: 'track.patch',
+          changes: [{ action: 'set', path: ['audio', 'original', 'muted'], value: true }],
+        },
+        { ...border, start: 3, end: 4 },
+      ])
+    ).rejects.toThrow('track-locked:annotation-effects');
+    await expect(
+      agent.execute({ type: 'tracks.read', path: ['audio', 'original'] })
+    ).resolves.toMatchObject({ version: graphics.version, value: { muted: false } });
+  } finally {
+    agent.close();
+  }
+});
+
+it.each([true, false])(
+  'keeps locked legacy Graphics on its prior visibility until an unlocked switch (View %s)',
+  async (view) => {
+    const { createReviewRectangle } =
+      await import('../../features/video/review/annotation-effects/shape');
+    const advanced = createQuickEditAdvancedState();
+    delete advanced.ui.independentGraphics;
+    advanced.ui.tracks.zoom = view;
+    advanced.zoom.enabled = view;
+    advanced.ui.tracks.annotationEffects = !view;
+    advanced.ui.lockedTracks = { annotationEffects: true };
+    advanced.annotationEffects = {
+      enabled: !view,
+      instances: [],
+      shapeClips: [createReviewRectangle(0, 3, 0, true)],
+    };
+    const agent = open(undefined, 4, advanced);
+    const change = (version: string, controls: object) =>
+      agent.execute({
+        type: 'tracks.switch',
+        version,
+        requestId: crypto.randomUUID(),
+        ...controls,
+      });
+    try {
+      const { version } = await agent.inspect();
+      const before = agent.session.getSnapshot().snapshot;
+      const adopt = { enabled: { annotationEffects: !view } };
+      for (const controls of [adopt, { enabled: { zoom: !view } }]) {
+        await expect(change(version, controls)).rejects.toThrow('track-locked:annotation-effects');
+        expect(agent.session.getSnapshot().snapshot).toBe(before);
+        expect((await agent.inspect()).version).toBe(version);
+      }
+      const unlocked = await change(version, { locked: { annotationEffects: false } });
+      const applied = await change(unlocked.version, adopt);
+      expect(applied.version).not.toBe(unlocked.version);
+      expect(agent.session.getSnapshot().snapshot.workspace.advanced.ui.independentGraphics).toBe(
+        true
+      );
+    } finally {
+      agent.close();
+    }
+  }
+);
+
+it('protects legacy Graphics through history, direct content patches and focus creation', async () => {
+  const { createReviewRectangle } =
+    await import('../../features/video/review/annotation-effects/shape');
+  const advanced = createQuickEditAdvancedState();
+  delete advanced.ui.independentGraphics;
+  advanced.ui.tracks.annotationEffects = true;
+  advanced.annotationEffects = {
+    enabled: true,
+    instances: [],
+    shapeClips: [createReviewRectangle(0, 3, 0, true)],
+  };
+  const agent = open(undefined, 8, advanced);
+  const send = async (type: string, args: object = {}) =>
+    agent.execute({
+      type,
+      requestId: crypto.randomUUID(),
+      version: (await agent.inspect()).version,
+      ...args,
+    });
+  const lock = (annotationEffects: boolean) =>
+    send('tracks.switch', { locked: { annotationEffects } });
+  const blocked = async (type: string, args: object = {}) => {
+    const { version } = await agent.inspect();
+    const before = agent.session.getSnapshot().snapshot;
+    await expect(send(type, args)).rejects.toThrow('track-locked:annotation-effects');
+    expect((await agent.inspect()).version).toBe(version);
+    expect(agent.session.getSnapshot().snapshot).toBe(before);
+  };
+  try {
+    await send('tracks.switch', { enabled: { zoom: true } });
+    await lock(true);
+    await blocked('history.undo');
+    await lock(false);
+    await send('history.undo');
+    await lock(true);
+    const operations = [
+      { type: 'track.patch', changes: [{ action: 'set', path: ['zoom', 'enabled'], value: true }] },
+    ];
+    for (const dryRun of [true, false]) await blocked('edit.batch', { dryRun, operations });
+    const focus = { start: 5, end: 7, timeDomain: 'source', centerX: 0.5, centerY: 0.5, scale: 2 };
+    await blocked('focus.create', focus);
+    await lock(false);
+    await send('focus.create', focus);
+    expect(agent.session.getSnapshot().document.advancedContent.zoom.enabled).toBe(true);
   } finally {
     agent.close();
   }

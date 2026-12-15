@@ -1,3 +1,4 @@
+import { lockedReviewChange } from '../../features/video/review/advanced/track-controls';
 import { mergeReviewContent } from '../../workflows/video-review/content-merge';
 import { parseSourceImageFilterStack } from '../../features/image-filters/contract';
 import { parseQuickEditCursorAppearance } from '../../features/video/review/advanced/cursor-appearance';
@@ -296,7 +297,8 @@ function pendingAfterAcknowledgement(
 export function useReviewAdvancedContent(
   session: Session,
   documentContent: QuickEditAdvancedContent,
-  beforeEdit?: () => void
+  beforeEdit?: () => void,
+  onLocked?: () => void
 ) {
   const [, setVersion] = useState(0);
   const [saveFailed, setSaveFailed] = useState(false);
@@ -525,6 +527,10 @@ export function useReviewAdvancedContent(
       const previous = pending.current.at(-1);
       const base = previous?.value ?? session.getSnapshot().document.advancedContent;
       const value = mutate(base);
+      if (lockedReviewChange(session.getSnapshot().snapshot.workspace.advanced.ui, base, value)) {
+        onLocked?.();
+        return readCurrentCapture();
+      }
       if (JSON.stringify(value) === JSON.stringify(base)) return readCurrentCapture();
       if (!target) {
         action.current = null;
@@ -560,7 +566,7 @@ export function useReviewAdvancedContent(
       schedule();
       return capture;
     },
-    [session, schedule, beforeEdit, readCurrentCapture]
+    [session, schedule, beforeEdit, onLocked, readCurrentCapture]
   );
   useRecoveryLifecycle(flushLifecycle, mounted);
   useEffect(

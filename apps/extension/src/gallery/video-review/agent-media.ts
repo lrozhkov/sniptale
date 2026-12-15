@@ -212,12 +212,11 @@ export function createVoiceAttachment() {
           throw new Error('indexing');
         assertReviewTakeCapacity(session, 1, options);
         entries.push(
-          await generate(
-            session,
-            request,
-            signal,
-            () => available() && session.getSnapshot().document === document
-          )
+          await generate(session, request, signal, () => {
+            if (!available() || session.getSnapshot().document !== document) return false;
+            assertReviewTakeCapacity(session, 1, options);
+            return true;
+          })
         );
         generated.add(request.requestId);
       } else if (!pending && request.type === 'voice.attach')

@@ -46,6 +46,7 @@ import {
 import { parseReviewAnnotationEffects } from './annotation-effects/validation';
 import type { EditingOperation } from '@sniptale/runtime-contracts/video/editing';
 import {
+  reviewFocusTrack,
   quickEditFocusConflicts,
   resolveQuickEditFocusLink,
   resolveQuickEditActiveFocusRegions,
@@ -368,7 +369,7 @@ function planStep(
       const annotationEffects = parseReviewAnnotationEffects(
         {
           ...lane,
-          enabled: area ? lane.enabled : true,
+          enabled: true,
           shapeClips: [...(lane.shapeClips ?? []), clip],
         },
         segments
@@ -377,7 +378,6 @@ function planStep(
       return {
         after: {
           ...content,
-          ...(area ? { zoom: { ...content.zoom, enabled: true } } : {}),
           annotationEffects,
         },
         result: { id: 'annotationEffects/shapeClips/@' + clip.id, ...range },
@@ -514,7 +514,14 @@ function planStep(
       }
       const regions = [...content.zoom.regions, region].sort((a, b) => a.start - b.start);
       return {
-        after: { ...content, zoom: { ...content.zoom, enabled: true, regions } },
+        after: {
+          ...content,
+          zoom: {
+            ...content.zoom,
+            enabled: reviewFocusTrack(region) === 'zoom' || content.zoom.enabled,
+            regions,
+          },
+        },
         result: { id, ...range },
       };
     }

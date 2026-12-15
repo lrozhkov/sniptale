@@ -672,6 +672,7 @@ it('toggles the persisted advanced mode and restores it after reopening the edit
     expect(host.querySelector('[data-review-track="zoom"]')).not.toBeNull();
     await fixture.flush();
     expect(fixture.persistedSnapshot.workspace.advanced.ui).toEqual({
+      independentGraphics: true,
       mode: 'advanced',
       annotationMagnetEnabled: true,
       liveSeekEnabled: true,
@@ -920,11 +921,11 @@ it('lists every lane with aligned settings, retains unavailable streams off, and
     ]) {
       expect(row(track), track).not.toBeNull();
     }
-    expect(row('webcam')).toBeNull();
-    const source = row('source')!.querySelector<HTMLButtonElement>('[role="switch"]')!;
-    expect(source.disabled).toBe(true);
-    expect(source.getAttribute('aria-checked')).toBe('true');
-    expect(fixture.host.querySelector('[aria-label^="gallery.videoReview.trackLock:"]')).toBeNull();
+    const webcam = row('webcam')!.querySelector<HTMLButtonElement>('[role="switch"]')!;
+    expect(webcam.disabled).toBe(true);
+    expect(webcam.getAttribute('aria-checked')).toBe('false');
+    expect(row('source')!.querySelector('[role="switch"]')).toBeNull();
+    expect(row('source')!.querySelector('[data-review-track-locked="false"]')).not.toBeNull();
     await fixture.click('trackSettings');
     expect(row('webcam')).toBeNull();
     await fixture.click('addComment');

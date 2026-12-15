@@ -285,6 +285,14 @@ it('requires a separated linked title, a unique sample and a known mapping befor
       video: { ...flat.video, y: -300 },
     })
   ).toBe(true);
+  const motion = [
+    { id: 'a', start: 0, end: 0.25, linkTo: 'b' },
+    { id: 'b', start: 0.5, end: 1 },
+  ] as unknown as Parameters<typeof reviewRegionBlocked>[1];
+  for (const time of [0, 0.25, 0.49, 0.5, 0.99])
+    expect(reviewRegionBlocked(graphics, motion, time, lane, undefined, flat)).toBe(true);
+  expect(reviewRegionBlocked(graphics, motion, 1, lane, undefined, flat)).toBe(false);
+  expect(reviewRegionBlocked(graphics, motion, 1, lane)).toBe(true);
   const wider = reviewGraphicsAt(
     { ...lane, shapeClips: [shape, { ...shape, id: 'second' }] },
     1,

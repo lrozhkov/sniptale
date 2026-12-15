@@ -47,7 +47,7 @@ function schedule({ segments, content, id, at, end }: Plan) {
   const lane = content.annotationEffects;
   const clip = lane?.shapeClips?.find((c) => c.id === id);
   const segment = reviewSegmentAtResult(segments, at);
-  if (!lane || !content.zoom.enabled || !clip?.enabled || clip.sourceX === undefined)
+  if (!lane?.enabled || !clip?.enabled || clip.sourceX === undefined)
     throw Error('invalid-live-region');
   if (segment?.kind === 'freeze') throw Error('tracking-boundary', { cause: 'tracking-freeze' });
   if (!segment || segment.kind === 'cut') throw Error('tracking-boundary');

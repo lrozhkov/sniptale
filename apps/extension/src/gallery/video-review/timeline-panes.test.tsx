@@ -247,3 +247,26 @@ it('skips redundant timeline pane CSS property writes when measured values are u
     scrollWidthSpy.mockRestore();
   }
 });
+
+it('reserves space for row visibility and lock controls only while they are mounted', async () => {
+  const { host } = renderTimeline();
+  await act(async () => {});
+  const panes = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.timelinePanes"]')!;
+  const header = host.querySelector<HTMLElement>('[data-review-header-track="source"]')!;
+  const label = header.querySelector<HTMLElement>('[data-track-label]')!;
+  Object.defineProperty(label, 'scrollWidth', { value: 98 });
+  const controls = ['data-review-row-visibility', 'data-review-track-locked'].map((name) => {
+    const button = document.createElement('button');
+    button.setAttribute(name, 'false');
+    Object.defineProperty(button, 'offsetWidth', { value: 22 });
+    return button;
+  });
+  await act(async () => {
+    header.append(...controls);
+  });
+  expect(panes.style.getPropertyValue('--review-label-width')).toBe('194px');
+  await act(async () => {
+    controls.forEach((button) => button.remove());
+  });
+  expect(panes.style.getPropertyValue('--review-label-width')).toBe('142px');
+});

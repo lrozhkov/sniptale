@@ -630,7 +630,7 @@ function SelectedSourceStyle(props: {
 }) {
   const { style, advanced, sourceStyles, resource, busy } = props;
   const styleId = style.id;
-  const disabled = busy;
+  const disabled = busy || !!advanced.ui.lockedTracks?.source;
   const inheritBackground = isQuickEditSourceStyleFamilyInherited(style, 'background');
   const inheritHeader = isQuickEditSourceStyleFamilyInherited(style, 'windowHeader');
   const inheritFilters = isQuickEditSourceStyleFamilyInherited(style, 'sourceFilters');

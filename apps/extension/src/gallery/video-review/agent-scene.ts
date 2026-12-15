@@ -14,7 +14,10 @@ import {
   reviewSegmentAtResult,
   reviewSegmentSourceTime,
 } from '../../features/video/review/timeline';
-import { resolveQuickEditEffectiveState } from '../../features/video/review/advanced/effective';
+import {
+  appliedReviewMotion,
+  resolveQuickEditEffectiveState,
+} from '../../features/video/review/advanced/effective';
 import {
   projectQuickEditSourceStyles,
   resolveQuickEditSourceStyleSliceAtTime,
@@ -380,7 +383,7 @@ function sampleTimes(
   const lane = effective.annotationEffects;
   if (effective.zoomRegions.length) {
     const groups = projectReviewFocusGroups(
-      advanced.zoom.regions,
+      appliedReviewMotion(advanced),
       advanced.focusTimeline ?? advanced.audio.voiceoverSegments
     );
     for (const { region, slices } of groups) {

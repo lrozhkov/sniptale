@@ -1,5 +1,9 @@
 import { createGlTransitionSelection, GL_TRANSITIONS } from '../../project/transition/gl-catalog';
-import { withReviewTrackEnabled } from './track-controls';
+import {
+  lockedReviewChange,
+  usesPreviousGraphicsSwitch,
+  withReviewTrackEnabled,
+} from './track-controls';
 import { resolveQuickEditEffectiveFeatures } from './effective';
 import { createSourceImageFilter } from '../../../image-filters/contract';
 import { replayReviewHistory } from '../document';
@@ -1252,4 +1256,72 @@ describe('sourceStyles inheritance and Enter/Exit transitions persistence (v39)'
       expect(loadQuickEditAdvancedContentState({ ...base, sourceStyles: [badStyle] })).toBeNull();
     }
   });
+});
+
+it('protects authored changes only on the owning lane, including independent sound roles', async () => {
+  const { createQuickEditWebcam } = await import('./webcam');
+  const { reviewLockableTracks } = await import('./types');
+  const state = createQuickEditAdvancedState();
+  const size = { width: 160, height: 90 };
+  const owners = (patch: Partial<ReturnType<typeof createQuickEditAdvancedContent>>) =>
+    reviewLockableTracks.filter((track) =>
+      lockedReviewChange({ ...state.ui, lockedTracks: { [track]: true } }, state, {
+        ...state,
+        ...patch,
+      })
+    );
+  expect(owners({ webcam: createQuickEditWebcam('project-asset:camera', size, size) })).toEqual([
+    'webcam',
+  ]);
+  expect(owners({ text: { version: 1, fragments: [] } })).toEqual(['text']);
+  expect(owners({ cursorMotionEnabled: false })).toEqual(['cursorMotion']);
+  expect(owners({ audio: { ...state.audio, original: { muted: true, volume: 1 } } })).toEqual([
+    'originalAudio',
+  ]);
+  expect(owners({ audio: { ...state.audio, roleModes: { sfx: 'mute' } } })).toEqual(['music']);
+  const laneVolumes = { voiceover: 0.4, music: 1 };
+  expect(owners({ audio: { ...state.audio, laneVolumes } })).toEqual(['voiceover']);
+  const press = {
+    id: 'key',
+    start: 1,
+    end: 2,
+    family: 'keyboard' as const,
+    label: 'A',
+    button: 0,
+    x: 0,
+    y: 0,
+  };
+  state.interactionTimeline = { presses: [press], overrides: [] };
+  const overrides = [
+    { ref: { kind: 'cursor' as const, id: 'path' }, start: 1, end: 2, enabled: false },
+  ];
+  expect(owners({ interactionTimeline: { presses: [press], overrides } })).toEqual([
+    'cursorMotion',
+  ]);
+  expect(owners({ interactionTimeline: { presses: [], overrides: [] } })).toEqual(['keyboard']);
+  const sound = { enabled: true, presetId: null, volume: 1, offset: 0 };
+  const id = press.id;
+  expect(owners({ actionAudio: [{ ...sound, ref: { kind: 'action', id } }] })).toEqual([
+    'keyboard',
+  ]);
+  expect(owners({ actionAudio: [{ ...sound, ref: { kind: 'signal', id } }] })).toEqual(['mouse']);
+  expect(owners({ actionAudio: [{ ...sound, ref: { kind: 'action', id: 'recorded' } }] })).toEqual([
+    'mouse',
+    'keyboard',
+  ]);
+});
+
+it('retains the old visibility rule for a lone lifted region until Graphics is switched', async () => {
+  const { createReviewRectangle } = await import('../annotation-effects/shape');
+  const state = createQuickEditAdvancedState();
+  delete state.ui.independentGraphics;
+  state.annotationEffects = {
+    enabled: true,
+    instances: [],
+    shapeClips: [createReviewRectangle(0, 3, 0, true)],
+  };
+  expect(usesPreviousGraphicsSwitch(state)).toBe(true);
+  expect(usesPreviousGraphicsSwitch(withReviewTrackEnabled(state, 'annotationEffects', true))).toBe(
+    false
+  );
 });

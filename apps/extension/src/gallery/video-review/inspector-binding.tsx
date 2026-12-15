@@ -12,6 +12,7 @@ import {
   ReviewTrackHeaderSectionSlotContext,
   ReviewTrackWorkspace,
   ReviewTrackWorkspaceHeading,
+  ReviewTrackRevealSlot,
 } from './track-workspace';
 import { ReviewWebcamInspector } from './webcam-inspector';
 import { reviewInteractionFamily } from '../../features/video/review/interaction-timeline';
@@ -596,6 +597,7 @@ export function ReviewInspectorBinding({
       <ReviewTextTemplateIdentityContext value={textTemplateIdentity}>
         <ReviewInspector
           recording={recording}
+          trackReveal={<ReviewTrackRevealSlot track={inspectorTrack} />}
           trackHeader={
             <ReviewTrackWorkspaceHeading
               id={workspaceId}

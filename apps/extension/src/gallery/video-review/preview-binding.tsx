@@ -1,3 +1,4 @@
+import { reviewFocusTrack } from '../../features/video/review/advanced/focus-layout';
 import { type ReviewOriginal } from '../../workflows/video-review/original-source';
 import { resolveGalleryPreviewRollout } from './preview-rollout';
 import type {
@@ -504,7 +505,14 @@ function ReviewPreviewStage(
 }
 
 function focusOverlay({ scene, request, overlays, status, commands }: SurfaceProps) {
-  const region = scene.zoomTrackVisible ? overlays.zoom.selected(overlays.authoredZoom) : null;
+  const region = overlays.zoom.selected(overlays.authoredZoom);
+  if (
+    region &&
+    !(reviewFocusTrack(region) === 'zoom'
+      ? scene.zoomTrackVisible
+      : overlays.annotationEditingEnabled)
+  )
+    return undefined;
   if (!region || status.busy || status.playing || status.exporting) return undefined;
   const selectedKeyId = overlays.selection?.kind === 'zoom' ? overlays.selection.keyId : undefined;
   const segments = request.timeMap.getSegments();
@@ -577,10 +585,12 @@ function fullscreenFocus(
   { scene, request, overlays, commands, sample }: SurfaceProps,
   enabled: boolean
 ) {
-  if (!enabled || !scene.zoomApplied) return undefined;
+  if (!enabled || (!scene.zoomApplied && !overlays.annotationEditingEnabled)) return undefined;
   return {
     regions: reviewStagePickRegions(
-      overlays.authoredZoom.regions,
+      overlays.authoredZoom.regions.filter((region) =>
+        reviewFocusTrack(region) === 'zoom' ? scene.zoomApplied : overlays.annotationEditingEnabled
+      ),
       request.timeMap.getSegments(),
       sample.resultTime
     ),

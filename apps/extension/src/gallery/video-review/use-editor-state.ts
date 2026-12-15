@@ -1,3 +1,4 @@
+import { ReviewTrackLocked } from '../../features/video/review/advanced/track-controls';
 import { reviewPlaybackFailureMessage } from './feedback';
 import type { ReviewTransportFailure } from './transport';
 import { reviewInsertionTarget, reviewResultInsertionContext } from './range-placement';
@@ -775,7 +776,20 @@ function useReviewEditorBase(resource: LoadedReview) {
     };
   };
   const beforeEdit = useCallback(() => stopForEdit.current(), []);
-  const advancedState = useReviewAdvanced(session, beforeEdit);
+  const {
+    actionBusy,
+    isBusy,
+    setBusy,
+    message,
+    setMessage,
+    run: raw,
+    canStart,
+  } = useReviewActionStatus(composer);
+  const reportLocked = useCallback(
+    () => setMessage(translate('gallery.videoReview.trackEditBlocked')),
+    [setMessage]
+  );
+  const advancedState = useReviewAdvanced(session, beforeEdit, reportLocked);
   const advanced = advancedState.advanced;
   const features = useMemo(
     () => resolveQuickEditEffectiveState(advanced, { facts: resource.telemetry, source }),
@@ -844,15 +858,7 @@ function useReviewEditorBase(resource: LoadedReview) {
     setPendingKeyPress(null);
     hoveredStore.set(null);
   }, [session, resource.url, setPendingKeyPress, hoveredStore]);
-  const {
-    actionBusy,
-    isBusy,
-    setBusy,
-    message,
-    setMessage,
-    run: raw,
-    canStart,
-  } = useReviewActionStatus(composer);
+
   const transitions = useReviewNoteTransitions({
     isNew: () => !!composer.getCurrent().annotation && !composer.getCurrent().before,
     hasDraft: () => !!composer.getCurrent().annotation,
@@ -1418,6 +1424,7 @@ function reviewAdvancedControls(
         setActiveSelection({ kind: 'none' });
         advancedState.setMode(mode);
       }),
+    setTrackLocked: advancedState.setTrackLocked,
     setTrackVisibility: advancedState.setTrackVisibility,
     setOverlaysVisible: advancedState.setOverlaysVisible,
     setWorkspaceColor: advancedState.setWorkspaceColor,
@@ -1468,8 +1475,14 @@ function useReviewActionStatus(composer: ReturnType<typeof useReviewComposer>) {
       await action();
       if (success) setMessage(success);
       return true;
-    } catch {
-      setMessage(translate('gallery.videoReview.saveFailed'));
+    } catch (error) {
+      setMessage(
+        translate(
+          error instanceof ReviewTrackLocked
+            ? 'gallery.videoReview.trackEditBlocked'
+            : 'gallery.videoReview.saveFailed'
+        )
+      );
       return false;
     } finally {
       clearTimeout(busyTimer);

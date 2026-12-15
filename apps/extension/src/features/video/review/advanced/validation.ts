@@ -1,3 +1,4 @@
+import { reviewLockableTracks } from './types';
 import { validCameraMode, usesCameraLens } from '../../project/motion/focus-keyframes';
 import { isAudioMixMode } from '../../project/types/layout';
 import { reviewLedgerSchema } from '../ledger';
@@ -230,17 +231,7 @@ function parseLockedTracks(value: unknown): QuickEditUiState['lockedTracks'] | n
   if (value === undefined) return {};
   if (!isRecord(value) || Array.isArray(value)) return null;
   const locks: NonNullable<QuickEditUiState['lockedTracks']> = {};
-  for (const track of [
-    'source',
-    'actions',
-    'zoom',
-    'text',
-    'annotationEffects',
-    'webcam',
-    'originalAudio',
-    'voiceover',
-    'music',
-  ] as const) {
+  for (const track of [...reviewLockableTracks, 'actions'] as const) {
     const locked = value[track];
     if (locked === undefined) continue;
     if (typeof locked !== 'boolean') return null;
@@ -269,6 +260,7 @@ function parseUiState(value: unknown): QuickEditUiState | null {
   return {
     ...(review.data ? { review: review.data } : {}),
     ...(value['workspaceColors'] === undefined ? {} : { workspaceColors }),
+    ...(value['independentGraphics'] === true ? { independentGraphics: true } : {}),
     ...(value['lockedTracks'] === undefined ? {} : { lockedTracks }),
     mode: value['mode'],
     ...(typeof value['liveSeekEnabled'] === 'boolean'

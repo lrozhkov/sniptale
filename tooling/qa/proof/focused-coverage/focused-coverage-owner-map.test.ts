@@ -941,3 +941,16 @@ it('selects source-style retained-byte, retry and future-version admission proof
     ])
   );
 });
+
+it('routes live tracking and source access to the inspector and protected frame tests', async () => {
+  const { resolveMappedCoverageOwnerTests: tests } = await importOwnerMap();
+  const gallery = 'apps/extension/src/gallery/video-review';
+  const workflow = 'apps/extension/src/workflows/video-review';
+  const tracking = `${workflow}/track-region.test.ts`;
+  expect(tests(`${gallery}/live-region-follow.tsx`)).toEqual(
+    expect.arrayContaining([tracking, `${gallery}/annotation-shape-inspector.test.tsx`])
+  );
+  expect(tests(`${workflow}/source-access.ts`)).toEqual(
+    expect.arrayContaining([tracking, `${gallery}/agent-output.test.ts`])
+  );
+});

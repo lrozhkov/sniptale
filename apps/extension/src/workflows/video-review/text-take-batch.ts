@@ -1,3 +1,4 @@
+import { ReviewTrackLocked } from '../../features/video/review/advanced/track-controls';
 import { withVoiceoverAttachmentLock } from '../../composition/persistence/projects/voiceover-publication-lock';
 import type { ReviewOperation } from '../../features/video/review/types';
 import { parseReviewOperation } from '../../features/video/review/validation';
@@ -154,7 +155,11 @@ export function assertReviewTakeCapacity(
   count: number,
   options?: ReviewTextTakeOptions
 ) {
-  const audio = session.getSnapshot().document.advancedContent.audio;
+  const { snapshot, document } = session.getSnapshot();
+  const locks = snapshot.workspace.advanced.ui.lockedTracks;
+  if (locks?.voiceover) throw new ReviewTrackLocked('voiceover');
+  if (options?.muteSource && locks?.originalAudio) throw new ReviewTrackLocked('originalAudio');
+  const audio = document.advancedContent.audio;
   if (
     audio.voiceover.length + count > 512 ||
     (options?.muteSource &&

@@ -480,8 +480,7 @@ it('distinguishes a live source area from a rectangle in the track list', () => 
     });
   expect(rows('annotationEffects').map((row) => row.label)).toEqual([
     translate('gallery.videoReview.shapeName'),
-  ]);
-  expect(rows('zoom').map((row) => row.label)).toEqual([
     translate('gallery.videoReview.liftRegion'),
   ]);
+  expect(rows('zoom')).toEqual([]);
 });

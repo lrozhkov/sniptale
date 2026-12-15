@@ -1,3 +1,4 @@
+import { reviewLockableTracks } from '../../features/video/review/advanced/types';
 import {
   positionForPose,
   defaultVirtualCamera,
@@ -12,7 +13,10 @@ import { REVIEW_SPEED_RATES } from '../../features/video/review/speed';
 import type { EditingBatchIssue } from '@sniptale/runtime-contracts/video/editing';
 import { inspectScene, checkScenes } from './agent-scene';
 import { measureRhythm } from './agent-rhythm';
-import { quickEditFocusType } from '../../features/video/review/advanced/focus-layout';
+import {
+  reviewFocusTrack,
+  quickEditFocusType,
+} from '../../features/video/review/advanced/focus-layout';
 import { inspectTracks, insertAnimation } from './agent-tracks';
 import {
   applyReviewOperation,
@@ -96,6 +100,11 @@ function inspectProject(
     duration: workspace.source.duration,
     mode: workspace.advanced.ui.mode,
     autosave: autosaveEnabled,
+    locked: Object.fromEntries(
+      reviewLockableTracks
+        .filter((track) => workspace.advanced.ui.lockedTracks?.[track])
+        .map((track) => [track, true])
+    ),
     edits: structuredClone(document.edits),
     text:
       before.text?.fragments.map((fragment) => ({
@@ -108,6 +117,7 @@ function inspectProject(
     focus: before.zoom.regions.map((region) => ({
       id: region.id,
       family: quickEditFocusType(region),
+      track: reviewFocusTrack(region),
       resultSlices: projectReviewFocus([region], segments).map(bounds),
       transform: { ...region.transform },
       ...(region.effect === '3d' && region.perspective
@@ -235,7 +245,9 @@ export function createGalleryAgentSession(
   const shared = Reflect.get(globalThis, 'sniptaleProjectHost') === true;
   const bases = new Map<string, ReturnType<ReviewSession['getSnapshot']>>();
   let previous = session.getSnapshot().document;
+  let independent = session.getSnapshot().snapshot.workspace.advanced.ui.independentGraphics;
   let switches = session.getSnapshot().snapshot.workspace.advanced.ui.tracks;
+  let locks = session.getSnapshot().snapshot.workspace.advanced.ui.lockedTracks;
   let currentVersion: string = crypto.randomUUID();
   const current = () => {
     if (!open) throw new Error('closed');
@@ -243,8 +255,14 @@ export function createGalleryAgentSession(
     const tracks = snapshot.snapshot.workspace.advanced.ui.tracks;
     if (
       snapshot.document !== previous ||
+      independent !== snapshot.snapshot.workspace.advanced.ui.independentGraphics ||
+      (locks !== snapshot.snapshot.workspace.advanced.ui.lockedTracks &&
+        JSON.stringify(locks) !==
+          JSON.stringify(snapshot.snapshot.workspace.advanced.ui.lockedTracks)) ||
       (switches !== tracks && JSON.stringify(switches) !== JSON.stringify(tracks))
     ) {
+      locks = snapshot.snapshot.workspace.advanced.ui.lockedTracks;
+      independent = snapshot.snapshot.workspace.advanced.ui.independentGraphics;
       switches = tracks;
       previous = snapshot.document;
       currentVersion = crypto.randomUUID();
@@ -462,10 +480,16 @@ export function createGalleryAgentSession(
       return { version: currentVersion, dirty: after.dirty };
     }
     if (request.type === 'tracks.switch') {
-      const changes = editorTrackSwitches.flatMap((track) => {
-        const enabled = request.enabled[track];
-        return enabled === undefined ? [] : [[track, enabled] as const];
-      });
+      const changes = [
+        ...editorTrackSwitches.flatMap((track) => {
+          const enabled = request.enabled?.[track];
+          return enabled === undefined ? [] : [[track, enabled] as const];
+        }),
+        ...reviewLockableTracks.flatMap((track) => {
+          const locked = request.locked?.[track];
+          return locked === undefined ? [] : [[track, { locked }] as const];
+        }),
+      ];
       if (!changes.length) throw new Error('empty-patch');
       await session.setTrackControls(changes, () => {
         guard();
@@ -706,8 +730,8 @@ export function createGalleryAgentSession(
       if (
         !context ||
         !advancedReady ||
-        !workspace.advanced.ui.tracks.zoom ||
-        !plan.after.zoom.enabled
+        workspace.advanced.ui.tracks.annotationEffects === false ||
+        !plan.after.annotationEffects?.enabled
       )
         throw Error('tracking-unavailable');
       const { id, at, end } = request.follow;

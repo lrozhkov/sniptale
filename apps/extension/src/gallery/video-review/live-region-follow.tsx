@@ -88,8 +88,8 @@ export function FollowRegion({
       return (
         !signal.aborted &&
         state.document === before.document &&
-        state.snapshot.workspace.advanced.ui.tracks.zoom !== false &&
-        state.document.advancedContent.zoom.enabled
+        state.snapshot.workspace.advanced.ui.tracks.annotationEffects !== false &&
+        state.document.advancedContent.annotationEffects?.enabled
       );
     };
     setStatus({ label: '' });

@@ -1,3 +1,4 @@
+import { reviewFocusTrack } from './advanced/focus-layout';
 import { projectReviewFocus } from './focus-edits';
 import { parseCameraPerspective } from '../project/motion/spatial';
 import {
@@ -539,7 +540,18 @@ export function inspectReviewObjects(
   duration?: number
 ) {
   const items = objects(document);
+  const focusTracks = new Map(
+    document.advancedContent.zoom.regions.map((region) => [
+      '@' + region.id,
+      reviewFocusTrack(region),
+    ])
+  );
   const describe = (key: string, item: Item) => ({
+    ...(item.path[0] === 'zoom' && item.path[1] === 'regions' && item.path[2]
+      ? { track: focusTracks.get(item.path[2]) }
+      : item.path[0] === 'annotationEffects'
+        ? { track: 'annotationEffects' }
+        : {}),
     id: key,
     path: item.path,
     actions: canDuplicate(item)

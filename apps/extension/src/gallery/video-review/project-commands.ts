@@ -67,11 +67,11 @@ const schema = z.discriminatedUnion('kind', [
       .array(
         z.tuple([
           z.custom<Track>((value) => typeof value === 'string' && Object.hasOwn(tracks, value)),
-          z.boolean(),
+          z.union([z.boolean(), z.strictObject({ locked: z.boolean() })]),
         ])
       )
       .min(1)
-      .max(Object.keys(tracks).length),
+      .max(Object.keys(tracks).length * 2),
   }),
   audioCommand,
   z.strictObject({

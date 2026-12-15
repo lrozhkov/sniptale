@@ -844,7 +844,8 @@ export function useReviewAnnotationEffects(
     range: { start: number; end: number },
     text: string | null,
     context: ReviewCommandContext,
-    live?: LiveLayout
+    live?: LiveLayout,
+    kind: import('@sniptale/runtime-contracts/video/rectangle').GraphicKind = 'rectangle'
   ) => {
     if (draft.current) return Promise.resolve(false);
     return execute(
@@ -852,7 +853,7 @@ export function useReviewAnnotationEffects(
         const { lane, order } = prepareReviewAnnotationAppend(currentLane());
         const created =
           text === null
-            ? createReviewRectangle(range.start, range.end, order, !!live)
+            ? { ...createReviewRectangle(range.start, range.end, order, !!live), kind }
             : applyReviewTextTemplate(
                 createReviewAnnotationTextClip(
                   crypto.randomUUID(),

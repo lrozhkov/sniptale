@@ -77,11 +77,13 @@ export function ReviewTrackItemsInspector(props: {
       locale,
     ]
   );
-  // Camera and lifted region IDs belong to separate namespaces on the same row.
+  // Motion and annotation IDs belong to separate namespaces on the same row.
   const keyOf = useCallback(
-    (row: ReviewTrackItem) => (track === 'zoom' ? row.timelineKey! : row.id),
+    (row: ReviewTrackItem) =>
+      track === 'zoom' || track === 'annotationEffects' ? row.timelineKey! : row.id,
     [track]
   );
+  const locked = !!advanced.ui.lockedTracks?.[track];
   const available = useMemo(
     () => new Set(rows.filter((row) => row.removable).map(keyOf)),
     [rows, keyOf]
@@ -140,7 +142,7 @@ export function ReviewTrackItemsInspector(props: {
     );
   }, []);
   const remove = async () => {
-    if (disabled || !checked.length || !commands.canStart()) return;
+    if (locked || disabled || !checked.length || !commands.canStart()) return;
     const ids = new Set(checked);
     setPending(true);
     try {
@@ -189,28 +191,23 @@ export function ReviewTrackItemsInspector(props: {
                 )
               : undefined;
           const selectedRows = rows.filter((row) => ids.has(keyOf(row)));
-          const live = new Set(
-            selectedRows
-              .filter((row) => row.selection.kind === 'annotation-effect')
-              .map((row) => row.id)
-          );
-          const cameras = new Set(
-            selectedRows.filter((row) => row.selection.kind === 'zoom').map((row) => row.id)
-          );
-          const base =
-            track === 'zoom' && live.size
-              ? removeReviewTrackItems(before, 'annotationEffects', live, duration)
-              : before;
-          const after =
-            track === 'zoom' && !cameras.size
-              ? base
-              : removeReviewTrackItems(
-                  base,
-                  track,
-                  track === 'zoom' ? cameras : ids,
-                  duration,
-                  audioTimeline
+          let after = before;
+          if (track === 'zoom' || track === 'annotationEffects') {
+            for (const kind of ['annotation-effect', 'zoom'] as const) {
+              const targets = new Set(
+                selectedRows.filter((row) => row.selection.kind === kind).map((row) => row.id)
+              );
+              if (targets.size)
+                after = removeReviewTrackItems(
+                  after,
+                  kind === 'zoom' ? 'zoom' : 'annotationEffects',
+                  targets,
+                  duration
                 );
+            }
+          } else {
+            after = removeReviewTrackItems(before, track, ids, duration, audioTimeline);
+          }
           if (before !== after) {
             await commands.session.commit({
               id: crypto.randomUUID(),
@@ -264,7 +261,7 @@ export function ReviewTrackItemsInspector(props: {
             data-selected={checked.includes(keyOf(row)) || undefined}
             data-track-item={row.id}
           >
-            {row.removable ? (
+            {!locked && row.removable ? (
               <HistoryCheckbox
                 label={[selectLabel, row.label, reviewTimeLabel(row.start)].join(' ')}
                 checked={checked.includes(keyOf(row))}
@@ -288,7 +285,7 @@ export function ReviewTrackItemsInspector(props: {
           </li>
         );
       }),
-    [filtered, limit, checked, activeSelection, selectLabel, openRow, toggleRow, keyOf]
+    [locked, filtered, limit, checked, activeSelection, selectLabel, openRow, toggleRow, keyOf]
   );
   return (
     <fieldset
@@ -311,7 +308,7 @@ export function ReviewTrackItemsInspector(props: {
             label={translate('gallery.videoReview.trackItemsSelectAll')}
             checked={!!matching.length && count === matching.length}
             mixed={count > 0 && count < matching.length}
-            disabled={disabled || !matching.length}
+            disabled={locked || disabled || !matching.length}
             onChange={(value) =>
               setSelected(
                 value
@@ -334,6 +331,7 @@ export function ReviewTrackItemsInspector(props: {
               <ReviewButton
                 label={translate('gallery.videoReview.trackItemsDeleteSelected')}
                 className={reviewDeleteButtonClassName}
+                disabled={locked}
                 onClick={() => void remove()}
               >
                 <Trash2 size={15} aria-hidden="true" />

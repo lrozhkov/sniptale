@@ -1,4 +1,8 @@
 import {
+  ReviewTrackLocked,
+  lockedReviewChange,
+} from '../../features/video/review/advanced/track-controls';
+import {
   buildReviewAudioTimeMap,
   buildReviewCameraTimeMap,
   buildReviewTimeMap,
@@ -23,7 +27,11 @@ import { EDITOR_AUTOSAVE_POLICY } from '../../features/autosave/policy';
 type PendingSave = { revision: number; value: QuickEditAdvancedState };
 
 /** UI chrome autosave remains outside user history; rendered content uses the history owner. */
-export function useReviewAdvanced(session: Session, beforeEdit?: () => void) {
+export function useReviewAdvanced(
+  session: Session,
+  beforeEdit?: () => void,
+  onLocked?: () => void
+) {
   const snapshot = useReviewEditorSnapshot(session);
   const persisted = snapshot.snapshot.workspace.advanced;
   const rawEdits = snapshot.document.edits;
@@ -43,7 +51,8 @@ export function useReviewAdvanced(session: Session, beforeEdit?: () => void) {
   const contentState = useReviewAdvancedContent(
     session,
     snapshot.document.advancedContent,
-    beforeEdit
+    beforeEdit,
+    onLocked
   );
   const { hasPending: hasPendingContent } = contentState;
   const [backgroundGesture, setBackgroundGesture] = useState<{
@@ -82,6 +91,16 @@ export function useReviewAdvanced(session: Session, beforeEdit?: () => void) {
     (update: (current: QuickEditAdvancedState) => QuickEditAdvancedState) => {
       beforeEdit?.();
       const next = update(currentRef.current);
+      if (
+        lockedReviewChange(
+          session.getSnapshot().snapshot.workspace.advanced.ui,
+          currentRef.current,
+          next
+        )
+      ) {
+        onLocked?.();
+        return;
+      }
       currentRef.current = next;
       const entry: PendingSave = {
         revision: ++nextRevision.current,
@@ -114,7 +133,7 @@ export function useReviewAdvanced(session: Session, beforeEdit?: () => void) {
         EDITOR_AUTOSAVE_POLICY
       );
     },
-    [session, beforeEdit]
+    [session, beforeEdit, onLocked]
   );
   const controls = useTrackControlRequests({
     prepare: async () => {
@@ -122,7 +141,13 @@ export function useReviewAdvanced(session: Session, beforeEdit?: () => void) {
       await drainStaged();
     },
     execute: async (...request) => {
-      await session.setTrackControl(...request);
+      try {
+        await session.setTrackControl(...request);
+      } catch (error) {
+        if (!(error instanceof ReviewTrackLocked)) throw error;
+        onLocked?.();
+        return;
+      }
       currentRef.current = session.getSnapshot().snapshot.workspace.advanced;
     },
     mounted,
@@ -227,6 +252,7 @@ export function useReviewAdvanced(session: Session, beforeEdit?: () => void) {
       if (current.error === 'storage' && current.dirty) await session.saveBuffered();
     },
     ...reviewAdvancedUiCommands(stage, () => currentRef.current, contentState.commands),
+    setTrackLocked: (track: QuickEditTrack, locked: boolean) => controls.change(track, { locked }),
     setTrackVisibility: (track: Exclude<QuickEditTrack, 'source'> | 'audio', enabled: boolean) =>
       controls.change(track, { enabled }),
     drainLocal: async () => {

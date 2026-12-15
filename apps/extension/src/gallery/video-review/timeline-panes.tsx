@@ -165,20 +165,17 @@ function readPinnedOffsets(rows: readonly Row[]) {
 
 function measureHeaderWidth(header: HTMLElement, compactWidth: boolean) {
   const actions = header.querySelector<HTMLElement>('[data-track-controls]');
-  if (compactWidth) {
-    return 24 + 4 + (actions?.scrollWidth ?? 0) + 16;
-  }
-  if (header.querySelector('[data-ui="gallery.videoReview.trackListWidth"]')) return 129;
-  const label = header.querySelector<HTMLElement>('[data-track-label]');
+  if (!compactWidth && header.querySelector('[data-ui="gallery.videoReview.trackListWidth"]'))
+    return 129;
   const settings = header.querySelectorAll<HTMLElement>(
-    '[role="switch"], .review-track-reorder, .review-track-pin'
+    '[role=switch], .review-track-reorder, .review-track-pin, [data-review-row-visibility], [data-review-track-locked]'
   );
-  return (
-    (label?.scrollWidth ?? 0) +
-    (actions?.scrollWidth ?? 0) +
-    [...settings].reduce((width, control) => width + control.offsetWidth + 4, 0) +
-    44
+  const controlsWidth = [...settings].reduce(
+    (width, control) => width + control.offsetWidth + 4,
+    0
   );
+  const label = compactWidth ? null : header.querySelector<HTMLElement>('[data-track-label]');
+  return (label?.scrollWidth ?? 0) + (actions?.scrollWidth ?? 0) + controlsWidth + 44;
 }
 
 function syncObservedTargets(
@@ -312,7 +309,9 @@ function observeReviewPaneLayout(
       left.contains(focused)
     )
       focused.focus({ preventScroll: true });
-    if (!compact) normalLabelWidth = labelWidth;
+    // Temporary row controls do not set the normal width after settings close.
+    if (!compact && !left.querySelector('[data-review-row-visibility]'))
+      normalLabelWidth = labelWidth;
     setStylePropertyIfChanged(root, '--review-label-width', `${width}px`);
     const top = Math.max(
       0,

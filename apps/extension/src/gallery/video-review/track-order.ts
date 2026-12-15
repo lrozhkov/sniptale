@@ -1,20 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react';
-import type { QuickEditTrack } from '../../features/video/review/advanced/types';
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
+import {
+  reviewLockableTracks,
+  type QuickEditTrack,
+} from '../../features/video/review/advanced/types';
 
 /** View order has no effect on composition, history, or persisted project content. */
-export const REVIEW_TRACK_ORDER: readonly QuickEditTrack[] = [
-  'source',
-  'keyboard',
-  'mouse',
-  'webcam',
-  'zoom',
-  'cursorMotion',
-  'originalAudio',
-  'annotationEffects',
-  'text',
-  'voiceover',
-  'music',
-];
+export const REVIEW_TRACK_ORDER: readonly QuickEditTrack[] = reviewLockableTracks;
 
 function moveTrack(
   order: readonly QuickEditTrack[],
@@ -66,6 +57,20 @@ function dragSlot(drag: Drag, clientY: number) {
 export function useReviewTrackOrder(active: boolean) {
   const [order, setOrder] = useState(REVIEW_TRACK_ORDER);
   const [pinned, setPinned] = useState<ReadonlySet<QuickEditTrack>>(() => new Set(['source']));
+  const [hidden, setHidden] = useState<ReadonlySet<QuickEditTrack>>(() => new Set());
+  const [folded, setFolded] = useState<ReadonlySet<QuickEditTrack>>(() => new Set());
+  const [actionsCollapsed, setActionsCollapsed] = useState(false);
+  const [pinnedOnly, setPinnedOnly] = useState(false);
+  const [compact, setCompact] = useState(false);
+  const [compactWidth, setCompactWidth] = useState(false);
+  const [splitMusic, setSplitMusic] = useState(false);
+  const visible = useMemo(
+    () =>
+      order.filter(
+        (track) => !hidden.has(track) && (pinned.has(track) || (!pinnedOnly && !folded.has(track)))
+      ),
+    [order, pinned, pinnedOnly, hidden, folded]
+  );
   const current = useRef(order);
   const drag = useRef<Drag | null>(null);
   const update = useCallback((next: readonly QuickEditTrack[]) => {
@@ -115,6 +120,7 @@ export function useReviewTrackOrder(active: boolean) {
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', end);
     window.addEventListener('pointercancel', abort);
+    window.addEventListener('lostpointercapture', abort);
     window.addEventListener('blur', cancel);
     window.addEventListener('keydown', escape, true);
     return () => {
@@ -123,6 +129,7 @@ export function useReviewTrackOrder(active: boolean) {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', end);
       window.removeEventListener('pointercancel', abort);
+      window.removeEventListener('lostpointercapture', abort);
       window.removeEventListener('blur', cancel);
       window.removeEventListener('keydown', escape, true);
     };
@@ -161,6 +168,51 @@ export function useReviewTrackOrder(active: boolean) {
   return {
     order,
     pinned,
+    visible,
+    compact,
+    compactWidth,
+    pinnedOnly,
+    splitMusic,
+    actionsCollapsed,
+    setCompact,
+    setCompactWidth,
+    setPinnedOnly,
+    toggleMusic() {
+      finish(true);
+      setSplitMusic((value) => !value);
+    },
+    toggleActions() {
+      finish(true);
+      setFolded(actionsCollapsed ? new Set() : new Set(['cursorMotion', 'mouse', 'keyboard']));
+      setActionsCollapsed(!actionsCollapsed);
+    },
+    isHidden(track: QuickEditTrack) {
+      return hidden.has(track) || (folded.has(track) && !pinned.has(track));
+    },
+    setVisible(track: QuickEditTrack, show: boolean) {
+      finish(true);
+      const next = new Set(hidden);
+      if (show) next.delete(track);
+      else next.add(track);
+      setHidden(next);
+      if (folded.has(track)) {
+        const remaining = new Set(folded);
+        remaining.delete(track);
+        setFolded(remaining);
+      }
+    },
+    reset() {
+      finish(true);
+      setCompact(false);
+      setCompactWidth(false);
+      setPinnedOnly(false);
+      setSplitMusic(false);
+      setHidden(new Set());
+      setFolded(new Set());
+      setActionsCollapsed(false);
+      setPinned(new Set(['source']));
+      update(REVIEW_TRACK_ORDER);
+    },
     togglePin(track: QuickEditTrack) {
       if (!active) return;
       finish(true);

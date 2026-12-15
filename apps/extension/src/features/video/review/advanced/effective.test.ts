@@ -2019,33 +2019,46 @@ it('does not block Simple-mode Cut when authored keyboard/mouse presses are pres
   ).toBeNull();
 });
 
-it('separates live regions from annotation visibility in preview and export', async () => {
+it.each([
+  [false, false],
+  [false, true],
+  [true, false],
+  [true, true],
+])('applies View=%s and Graphics=%s independently on the same frame', async (view, graphics) => {
   const { createReviewRectangle } = await import('../annotation-effects/shape');
+  const { createQuickEditZoomRegion } = await import('./zoom');
+  const { createQuickEditSpotlight, createQuickEditBorder } =
+    await import('../../project/scene/focus-appearance');
   const state = createQuickEditAdvancedState();
   state.ui.mode = 'advanced';
-  state.zoom.enabled = true;
-  const live = createReviewRectangle(0, 3, 0, true),
-    plate = createReviewRectangle(1, 3, 1);
-  const lane = { enabled: true, instances: [], shapeClips: [live, plate] };
+  state.ui.tracks.zoom = view;
+  state.zoom.enabled = view;
+  state.ui.tracks.annotationEffects = graphics;
+  const region = (id: string) => createQuickEditZoomRegion({ id, at: 0, duration: 3 });
+  state.zoom.regions = [
+    region('zoom'),
+    { ...region('lens'), spotlight: createQuickEditSpotlight('lens') },
+    { ...region('camera'), effect: '3d' },
+    { ...region('border'), border: createQuickEditBorder() },
+    { ...region('highlight'), spotlight: createQuickEditSpotlight() },
+  ];
+  const lane = {
+    enabled: graphics,
+    instances: [],
+    shapeClips: [createReviewRectangle(0, 3, 0, true), createReviewRectangle(0, 3, 1)],
+  };
   state.annotationEffects = lane;
-  const read = () => resolveQuickEditEffectiveState(state).annotationEffects;
-  state.ui.tracks.zoom = true;
-  expect(read()).toBe(lane);
-  state.ui.tracks.annotationEffects = false;
-  expect(read()?.shapeClips).toEqual([live]);
-  lane.enabled = false;
-  expect(read()).toMatchObject({ enabled: true, shapeClips: [live] });
-  state.ui.tracks.zoom = false;
-  expect(read()).toBeUndefined();
-  lane.enabled = true;
-  state.ui.tracks.annotationEffects = true;
-  expect(read()?.shapeClips).toEqual([plate]);
-  state.ui.tracks.zoom = true;
-  state.zoom.enabled = false;
-  expect(read()?.shapeClips).toEqual([plate]);
+  const applied = resolveQuickEditEffectiveState(state);
+  expect(applied.zoomRegions.map((r) => r.id)).toEqual([
+    ...(view ? ['zoom', 'lens', 'camera'] : []),
+    ...(graphics ? ['border', 'highlight'] : []),
+  ]);
+  expect(applied.annotationEffects).toBe(graphics ? lane : undefined);
   state.ui.mode = 'basic';
-  expect(read()).toBeUndefined();
-  expect(lane.shapeClips).toEqual([live, plate]);
+  expect(resolveQuickEditEffectiveState(state).zoomRegions).toEqual([]);
+  expect(resolveQuickEditEffectiveState(state).annotationEffects).toBeUndefined();
+  expect(lane.shapeClips).toHaveLength(2);
+  expect(state.zoom.regions).toHaveLength(5);
 });
 
 it('applies independent role gains once and admits only music roles in current workspaces', () => {
@@ -2213,3 +2226,35 @@ it('admits only ordered gain points on current external clips', () => {
   gainPoints.reverse();
   expect(loadQuickEditAdvancedState(state)).toBeNull();
 });
+
+it.each([false, true])(
+  'keeps moved objects on the previous output until the user switches Graphics (old View=%s)',
+  async (view) => {
+    const { createReviewRectangle } = await import('../annotation-effects/shape');
+    const { createQuickEditZoomRegion } = await import('./zoom');
+    const { createQuickEditBorder } = await import('../../project/scene/focus-appearance');
+    const { withReviewTrackEnabled } = await import('./track-controls');
+    const state = createQuickEditAdvancedState();
+    delete state.ui.independentGraphics;
+    state.ui.mode = 'advanced';
+    state.ui.tracks.zoom = view;
+    state.zoom.enabled = view;
+    state.ui.tracks.annotationEffects = !view;
+    state.zoom.regions = [
+      {
+        ...createQuickEditZoomRegion({ id: 'border', at: 0, duration: 3 }),
+        border: createQuickEditBorder(),
+      },
+    ];
+    const live = createReviewRectangle(0, 3, 0, true);
+    const shape = createReviewRectangle(0, 3, 1);
+    state.annotationEffects = { enabled: !view, instances: [], shapeClips: [live, shape] };
+    const old = resolveQuickEditEffectiveState(state);
+    expect(old.zoomRegions.length).toBe(view ? 1 : 0);
+    expect(old.annotationEffects?.shapeClips).toEqual(view ? [live] : [shape]);
+    const updated = withReviewTrackEnabled(state, 'annotationEffects', !view);
+    const next = resolveQuickEditEffectiveState(updated);
+    expect(next.zoomRegions.length).toBe(view ? 0 : 1);
+    expect(next.annotationEffects?.shapeClips).toEqual(view ? undefined : [live, shape]);
+  }
+);

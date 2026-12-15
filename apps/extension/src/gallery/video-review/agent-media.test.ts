@@ -310,14 +310,17 @@ it('rejects stale image preparation', async () => {
 });
 
 it.each([
+  { audio: true, muteSource: true, lock: 'originalAudio' },
+  { audio: false, muteSource: true, lock: 'originalAudio' },
+  { audio: true, muteSource: false, lock: 'voiceover' },
   { audio: null, muteSource: true },
   { audio: false, muteSource: true },
   { audio: true, muteSource: true },
   { audio: true, muteSource: false, retry: true },
   { audio: false, muteSource: false },
 ])(
-  'checks source audio before generating narration $audio $muteSource',
-  async ({ audio, muteSource, retry }) => {
+  'checks source audio before generating narration $audio $muteSource $lock',
+  async ({ audio, muteSource, retry, lock }) => {
     const batch = await vi.importActual<
       typeof import('../../workflows/video-review/text-take-batch')
     >('../../workflows/video-review/text-take-batch');
@@ -328,6 +331,10 @@ it.each([
     const { session, previews, commit, stored, replaceStored } = createTextTakeBatchFixture(1);
     const initial = stored();
     initial.workspace.advanced.ui.mode = 'advanced';
+    if (lock) {
+      initial.workspace.advanced.ui.lockedTracks = { [lock]: true };
+      session.getSnapshot().snapshot.workspace.advanced.ui.lockedTracks = { [lock]: true };
+    }
     replaceStored(initial);
     session.getSnapshot().snapshot.workspace.advanced.ui.mode = 'advanced';
     const context = {
@@ -369,6 +376,25 @@ it.each([
         },
         muteSource,
       };
+      if (lock && audio) {
+        const code =
+          lock === 'voiceover' ? 'track-locked:voiceover' : 'track-locked:original-audio';
+        await expect(agent.execute(request)).rejects.toThrow(code);
+        expect(io.generate).not.toHaveBeenCalled();
+        expect(commit).not.toHaveBeenCalled();
+        const unlocked = await agent.execute({
+          type: 'tracks.switch',
+          requestId: crypto.randomUUID(),
+          version,
+          locked: { [lock]: false },
+        });
+        const saved = await agent.execute({
+          type: 'project.save',
+          requestId: crypto.randomUUID(),
+          version: unlocked.version,
+        });
+        request.version = saved.version;
+      }
       if (retry) {
         io.audio.mockRejectedValueOnce(new Error('temporary-storage-failure'));
         await expect(agent.execute(request)).rejects.toThrow('retry-attachment');

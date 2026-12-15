@@ -1,3 +1,5 @@
+import { projectMotionSourcePhases } from '../../../project/motion/source-binding';
+import { resolveMotionSourcePlayback } from '../../../project/motion/source-playback';
 import { clearOfLabel } from '../../../project/motion/live-region';
 import { getFittedMediaContentFrame } from '../../draw/fitted-media';
 import { animationElapsed } from '../../../project/effect-instance/timing';
@@ -283,6 +285,22 @@ export function resolveVideoCompositionVisualLayers(
   });
 }
 
+/** A camera or its connecting span changes the mapping used to prove label separation. */
+function hasSampleMotion(project: VideoProjectRenderScope, time: number) {
+  if (!project.motionRegions?.length) return false;
+  const playback = resolveMotionSourcePlayback(project, time);
+  const at = playback?.time ?? time;
+  const regions =
+    projectMotionSourcePhases(playback?.geometryProject ?? project).motionRegions ?? [];
+  return regions.some((region) => {
+    if (at >= region.startTime) return at < region.startTime + region.duration;
+    const link = region.incomingConnection;
+    if (!link) return false;
+    const source = regions.find((candidate) => candidate.id === link.fromRegionId);
+    return !source || at >= source.startTime;
+  });
+}
+
 function clearOfLinkedTitles(
   project: VideoProjectRenderScope,
   layers: VideoCompositionVisualLayer[],
@@ -302,7 +320,7 @@ function clearOfLinkedTitles(
     project.transitions?.length ||
     project.compositionJoins?.length ||
     project.effectInstances?.length ||
-    project.motionRegions?.length ||
+    hasSampleMotion(project, time) ||
     layers.filter((layer) => layer.kind === 'shape').length !== 1
   )
     return false;

@@ -1,3 +1,4 @@
+import { reviewFocusTypeTrack } from '../../features/video/review/advanced/focus-layout';
 import type { ReviewAnchor, ReviewEdit } from '../../features/video/review/types';
 import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
 import {
@@ -39,7 +40,7 @@ type FocusPlacementInput = {
   setSelection(value: ReviewAnchor): void;
   onSeek(time: number): void;
   onSeekResult?(time: number): void;
-  setTrackVisibility(track: 'zoom', visible: boolean): void;
+  setTrackVisibility(track: 'zoom' | 'annotationEffects', visible: boolean): void;
 };
 
 /** Direct insertion keeps source anchors and the existing focus mutation owner. */
@@ -161,7 +162,7 @@ export function useFocusPlacement(props: FocusPlacementInput, projection: Review
           props.zoom.setInsertionType(type);
           props.audio.setOriginalTool(false);
           props.editing.setCutting(false);
-          props.setTrackVisibility('zoom', true);
+          props.setTrackVisibility(reviewFocusTypeTrack(type), true);
           const range = targetFor(type, accepted);
           if (range) commit(range, type, accepted);
         });

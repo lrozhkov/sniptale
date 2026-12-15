@@ -168,14 +168,19 @@ it('navigates source and authored rows, filters, pages and removes through the a
     expect(documentState.advancedContent.zoom.regions).toEqual([]);
     expect(flush).toHaveBeenCalledTimes(2);
     const live = { ...createReviewRectangle(1, 2, 0, true), id: 'collision' };
-    const camera = createQuickEditZoomRegion({ id: live.id, at: 0, duration: 0.5 });
+    const { createQuickEditBorder } =
+      await import('../../features/video/project/scene/focus-appearance');
+    const camera = {
+      ...createQuickEditZoomRegion({ id: live.id, at: 0, duration: 0.5 }),
+      border: createQuickEditBorder(),
+    };
     documentState.advancedContent = {
       ...advanced,
       zoom: { ...advanced.zoom, regions: [camera] },
       annotationEffects: { enabled: true, instances: [], shapeClips: [live] },
     };
     props.state = { ...props.state, advanced: documentState.advancedContent };
-    render('zoom');
+    render('annotationEffects');
     expect(host.querySelectorAll('[data-track-item]')).toHaveLength(2);
     toggle(2);
     await click('trackItemsDeleteSelected');

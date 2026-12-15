@@ -1,5 +1,23 @@
 export const EDITOR_OWNER_MAPPINGS = [
   {
+    owner: 'gallery-live-region-follow',
+    productionFile: 'apps/extension/src/gallery/video-review/live-region-follow.tsx',
+    reason: 'The shape inspector starts tracking and checks the active graphics lane.',
+    testFiles: [
+      'apps/extension/src/gallery/video-review/annotation-shape-inspector.test.tsx',
+      'apps/extension/src/workflows/video-review/track-region.test.ts',
+    ],
+  },
+  {
+    owner: 'review-source-access',
+    productionFile: 'apps/extension/src/workflows/video-review/source-access.ts',
+    reason: 'Tracking and raw frame reads enforce source masks and protected intervals.',
+    testFiles: [
+      'apps/extension/src/gallery/video-review/agent-output.test.ts',
+      'apps/extension/src/workflows/video-review/track-region.test.ts',
+    ],
+  },
+  {
     owner: 'gallery-agent-session',
     productionFile: 'apps/extension/src/gallery/video-review/agent-session.ts',
     reason:

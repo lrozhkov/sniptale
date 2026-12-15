@@ -1,3 +1,6 @@
+import { ReviewTrackReveal } from './track-workspace';
+import { reviewFocusTrack } from '../../features/video/review/advanced/focus-layout';
+import { appliedReviewMotion } from '../../features/video/review/advanced/effective';
 import { KeySpeedGraph } from '../../ui/key-speed';
 import { liveLayout } from './live-region-edit';
 import { reviewCommandInsertion, type ReviewCommandPort } from './command-context';
@@ -165,6 +168,7 @@ type TimelineBindingProps = {
   setSelection(value: ReviewAnchor): void;
   advanced: QuickEditAdvancedState;
   onToggleActions?: (() => void) | undefined;
+  setTrackLocked?(track: QuickEditTrack, locked: boolean): void | Promise<void>;
   setTrackVisibility(
     track: Exclude<QuickEditTrack, 'source'> | 'audio',
     visible: boolean
@@ -394,18 +398,17 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
     [props, effectiveEdits]
   );
   const blocked = props.busy || props.composerBusy || props.editing.exporter.phase !== 'idle';
-  const [compact, setCompact] = useState(false);
-  const [compactWidth, setCompactWidth] = useState(false);
   const [configuring, setConfiguring] = useState(false);
-  const [showPinnedOnly, setShowPinnedOnly] = useState(false);
   const projection = useMemo(
     () => createTrackProjection(props.source.duration, effectiveEdits),
     [props.source.duration, effectiveEdits]
   );
   const features = resolveQuickEditEffectiveFeatures(props.advanced);
-  const collapsed = features.mode === 'advanced' && showPinnedOnly;
+  const configurationVisible = features.mode === 'advanced' && configuring;
+  const trackOrder = useReviewTrackOrder(configurationVisible && !blocked);
+  const { compact, compactWidth, setCompact, setCompactWidth, setPinnedOnly } = trackOrder;
+  const collapsed = features.mode === 'advanced' && trackOrder.pinnedOnly;
   const compactTrackList = features.mode === 'advanced' && compactWidth;
-  const configurationVisible = features.mode === 'advanced' && configuring && !collapsed;
   const playbackStart = props.playbackRange?.start;
   const playbackEnd = props.playbackRange?.end;
   const loopSnapTimes = useMemo<readonly number[]>(
@@ -432,7 +435,6 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
       ? previousAudioSnapTimes.current
       : nextAudioSnapTimes;
   previousAudioSnapTimes.current = audioSnapTimes;
-  const trackOrder = useReviewTrackOrder(configurationVisible && !blocked);
   useOriginalAudioPlacement(effectiveProps);
   const focus = useFocusPlacement(effectiveProps, projection);
   const annotation = useAnnotationPlacement(effectiveProps);
@@ -469,13 +471,32 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
     onChange: props.onTrackChange,
     activate: trackCommands.activate,
   });
-  const graphics = (liveOnly: boolean) =>
-    features.mode === 'advanced' &&
-    props.annotationEffects &&
-    (!liveOnly ||
-      props.advanced.annotationEffects?.shapeClips?.some((c) => c.sourceX !== undefined)) ? (
+  const motionLane = (graphics: boolean) => (
+    <ReviewZoomLane
+      graphics={graphics}
+      compact={compact}
+      beforeAction={props.beforeAction}
+      projection={projection}
+      advanced={props.advanced}
+      resultDuration={props.resultDuration}
+      outputTime={props.outputTime}
+      edits={effectiveEdits}
+      snapTimes={loopSnapTimes}
+      zoom={props.zoom}
+      toOutputTime={props.toOutputTime}
+    />
+  );
+  const hasGraphicMotion = useMemo(
+    () =>
+      props.advanced.zoom.regions.some(
+        (region) => reviewFocusTrack(region) === 'annotationEffects'
+      ),
+    [props.advanced.zoom.regions]
+  );
+  const graphics =
+    features.mode === 'advanced' && props.annotationEffects ? (
       <ReviewAnnotationLane
-        liveOnly={liveOnly}
+        motion={hasGraphicMotion ? motionLane(true) : null}
         sourceId={props.annotationSourceId}
         tool={annotation.tool.value}
         editor={props.annotationEffects}
@@ -513,6 +534,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
   });
   return (
     <ReviewTimelineMagnets sourceTime={projection.display.displayToSource}>
+      {features.mode === 'advanced' ? <ReviewTrackReveal layout={trackOrder} /> : null}
       <ReviewTrackControlsProvider
         value={{
           ui: props.advanced.ui,
@@ -528,6 +550,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
             originalAudio:
               props.editing.exporter.index !== null && !props.editing.exporter.index.audioCodec,
           },
+          ...(props.setTrackLocked ? { setLocked: trackCommands.setLocked } : {}),
           setEnabled: trackCommands.setEnabled,
         }}
       >
@@ -545,9 +568,9 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
           onHistoryRange={props.onHistoryRange}
           cursorArchiveAvailable={props.cursorArchiveAvailable}
           trackOrder={
-            collapsed
-              ? trackOrder.order.filter((track) => trackOrder.pinned.has(track))
-              : trackOrder.order
+            configurationVisible || features.mode !== 'advanced'
+              ? trackOrder.order
+              : trackOrder.visible
           }
           cursorMotionTrack={
             features.mode === 'advanced' && props.cursorMotion ? (
@@ -563,7 +586,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
           sourceId={props.annotationSourceId}
           snapTimes={loopSnapTimes}
           annotationTool={annotation.tool.active}
-          annotationEffectsTrack={graphics(false)}
+          annotationEffectsTrack={graphics}
           textTrack={
             <ReviewTextLane
               compact={compact}
@@ -717,6 +740,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
               }}
               settings={{
                 active: configurationVisible,
+                layout: trackOrder,
                 toggle: () => {
                   setCompactWidth(false);
                   setConfiguring((value) => !value);
@@ -726,7 +750,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
                 collapsed,
                 toggle: () => {
                   setConfiguring(false);
-                  setShowPinnedOnly((value) => !value);
+                  setPinnedOnly((value) => !value);
                 },
               }}
               props={props}
@@ -736,7 +760,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
             />
           }
           webcamTrack={
-            props.webcam && features.webcamTrackVisible ? (
+            props.webcam && (configurationVisible || features.webcamTrackVisible) ? (
               <ReviewWebcamTrack
                 compact={compact}
                 editor={props.webcam}
@@ -746,23 +770,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
             ) : null
           }
 
-          zoomTrack={
-            features.mode === 'advanced' ? (
-              <ReviewZoomLane
-                liveRegions={graphics(true)}
-                compact={compact}
-                beforeAction={props.beforeAction}
-                projection={projection}
-                advanced={props.advanced}
-                resultDuration={props.resultDuration}
-                outputTime={props.outputTime}
-                edits={effectiveEdits}
-                snapTimes={loopSnapTimes}
-                zoom={props.zoom}
-                toOutputTime={props.toOutputTime}
-              />
-            ) : undefined
-          }
+          zoomTrack={features.mode === 'advanced' ? motionLane(false) : undefined}
           {...(props.advanced.ui.mode !== 'advanced' && props.editing.exporter.index
             ? { boundaries: props.editing.exporter.index.boundaries }
             : {})}
@@ -981,7 +989,9 @@ function useAnnotationPlacement(props: TimelineBindingProps) {
     );
     clear();
   };
-  const addGraphic = (shape: boolean | 'live') => {
+  const addGraphic = (
+    shape: false | 'live' | import('@sniptale/runtime-contracts/video/rectangle').GraphicKind
+  ) => {
     const context = props.commands.capture();
     const editor = props.annotationEffects;
     if (!context || !editor) return;
@@ -998,10 +1008,11 @@ function useAnnotationPlacement(props: TimelineBindingProps) {
       clear();
       if (shape === 'live')
         void editor.addText(range, null, captured, liveLayout(props.source, props.advanced.canvas));
+      else if (shape) void editor.addText(range, null, captured, undefined, shape);
       else
         void editor.addText(
           range,
-          shape ? null : translate('gallery.videoReview.annotationTextStarter'),
+          translate('gallery.videoReview.annotationTextStarter'),
           captured
         );
     });
@@ -1031,7 +1042,8 @@ function useAnnotationPlacement(props: TimelineBindingProps) {
       onDismiss: discard,
       cancellation,
       addText: () => addGraphic(false),
-      addShape: () => addGraphic(true),
+      addShape: (kind: import('@sniptale/runtime-contracts/video/rectangle').GraphicKind) =>
+        addGraphic(kind),
       addRegion: () => addGraphic('live'),
       textAvailable: !!reviewInsertionRange({
         time: renderContext.time,
@@ -1108,11 +1120,9 @@ export function reviewAudioSnapTimes(
     ...props.edits
       .flatMap((edit) => [props.toOutputTime(edit.start), props.toOutputTime(edit.end)])
       .filter((time): time is number => time !== null),
-    ...(resolveQuickEditEffectiveFeatures(props.advanced).zoomTrackVisible
-      ? props.advanced.zoom.regions
-          .filter((region) => !region.dormant)
-          .flatMap((region) => [region.start, region.end])
-      : []),
+    ...appliedReviewMotion(props.advanced)
+      .filter((region) => !region.dormant)
+      .flatMap((region) => [region.start, region.end]),
   ];
 }
 
@@ -1177,7 +1187,7 @@ const EXCLUDED_TRACK_PRESENTATION: Record<
   annotationEffects: { label: 'gallery.videoReview.annotationEffects', icon: Sticker },
   text: { label: 'gallery.videoReview.textTrack', icon: Captions },
   voiceover: { label: 'gallery.videoReview.audioVoiceover', icon: AudioLines },
-  music: { label: 'gallery.videoReview.audioMusic', icon: Music },
+  music: { label: 'gallery.videoReview.musicTrackName', icon: Music },
 };
 
 function isExcludedTrackAvailable(
@@ -1218,7 +1228,7 @@ function ReviewTimelineTrackControls({
   trackOrder: readonly QuickEditTrack[];
   webcamVisible: boolean;
   width: { compact: boolean; onToggle(): void };
-  settings: { active: boolean; toggle(): void };
+  settings: { active: boolean; toggle(): void; layout: ReturnType<typeof useReviewTrackOrder> };
   density: { compact: boolean; onToggle(): void };
   disclosure: { collapsed: boolean; toggle(): void };
 }) {
@@ -1389,6 +1399,7 @@ function reviewTrackCommands(
     | 'onOpenTrack'
     | 'beforeAction'
     | 'advanced'
+    | 'setTrackLocked'
     | 'setTrackVisibility'
   >
 ) {
@@ -1401,6 +1412,10 @@ function reviewTrackCommands(
       else if (props.onOpenTrack) props.onOpenTrack(track);
       else if (track === 'webcam') props.webcam?.select({ kind: 'webcam' });
       else props.onOpenProject?.();
+    },
+    setLocked: (track: QuickEditTrack, locked: boolean) => {
+      cancelReviewTimelineGestures();
+      (props.beforeAction ?? ((action) => action()))(() => props.setTrackLocked?.(track, locked));
     },
     setEnabled: (track: Exclude<QuickEditTrack, 'source'>, enabled: boolean) => {
       cancelReviewTimelineGestures();

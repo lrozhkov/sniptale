@@ -1,3 +1,4 @@
+import { createResultFocus } from './editing-commands';
 import { anchorReviewVisual, projectReviewVisualAnchor } from './visual-anchor';
 import {
   projectReviewAnnotationTextClip,
@@ -398,14 +399,16 @@ it('binds a lifted rectangle to the transferred instance without new audio or a 
     { id: 'sample2', at: 4, value: 0.22, transition: 'linear' },
   ];
   expect(reviewShapeAt(shape, 2)?.sourceY).toBeCloseTo(0.32);
-  input.ui.tracks.zoom = false;
+  input.ui.tracks.zoom = true;
+  input.ui.tracks.annotationEffects = false;
+  input.document.advancedContent.annotationEffects!.enabled = false;
   const muted = planReviewProjectConversion(input);
   if (muted.status !== 'prepared') throw Error('conversion');
   const hidden = muted.project.clips.find((c) => c.type === 'SHAPE')!;
   expect(muted.project.tracks.find((track) => track.id === hidden.trackId)?.visible).toBe(false);
-  input.ui.tracks.zoom = true;
-  input.ui.tracks.annotationEffects = false;
-  input.document.advancedContent.annotationEffects!.enabled = false;
+  input.ui.tracks.zoom = false;
+  input.ui.tracks.annotationEffects = true;
+  input.document.advancedContent.annotationEffects!.enabled = true;
   const plan = planReviewProjectConversion(input);
   if (plan.status !== 'prepared' || before.status !== 'prepared') throw Error('conversion');
   const raw = JSON.parse(JSON.stringify(plan.project));
@@ -512,11 +515,22 @@ it.each([true, false])(
     if (attached) label.parent = shapeParent(shape.id, reviewShapeAt(shape, 0)!);
     else label.clipToBox = true;
     input.document.advancedContent.annotationEffects!.textClips = [label];
+    input.document.advancedContent.zoom.regions = [
+      { ...createResultFocus('a', 0, 0.25), linkTo: 'b' },
+      createResultFocus('b', 0.5, 1),
+    ];
     for (const y of [0.06, 0.42]) {
       label.transform = { x: 0.12, y, width: 0.35, height: 0.1, rotation: 0 };
       const plan = planReviewProjectConversion(input);
       if (plan.status !== 'prepared') throw Error('missing transfer');
       const project = hydrateVideoProject(plan.project);
+      for (const at of [0.1, 0.4, 0.7]) {
+        expect(
+          resolveVideoCompositionFrame(project, at).visualLayers.some(
+            (l) => l.kind === 'shape' && l.sampleOwner
+          )
+        ).toBe(false);
+      }
       const layers = resolveVideoCompositionFrame(project, 1).visualLayers;
       expect(layers.some((l) => l.kind === 'text')).toBe(true);
       expect(layers.some((l) => l.kind === 'shape' && l.sampleOwner)).toBe(y === 0.06);

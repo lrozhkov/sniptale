@@ -8,6 +8,7 @@ import {
   quickEditFocusConflicts,
   resolveQuickEditActiveFocusRegions,
   quickEditFocusType,
+  reviewFocusTypeTrack,
 } from '../../features/video/review/advanced/focus-layout';
 
 import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
@@ -432,7 +433,7 @@ function addZoomAt(
   const anchored = { ...authored, start: visible[0]!.start, end: visible.at(-1)!.end };
   args.setZoom((zoom) => ({
     ...zoom,
-    enabled: true,
+    enabled: reviewFocusTypeTrack(type) === 'zoom' || zoom.enabled,
     regions: insertQuickEditZoomRegion(zoom.regions, anchored),
   }));
   return region.id;
@@ -859,13 +860,13 @@ export function useReviewZoomEditor(args: ZoomEditorArgs) {
             return zoom;
           return {
             ...zoom,
-            enabled: true,
+            enabled: reviewFocusTypeTrack(type) === 'zoom' || zoom.enabled,
             regions: [...zoom.regions, created].sort((left, right) => left.start - right.start),
           };
         }
         return {
           ...zoom,
-          enabled: true,
+          enabled: reviewFocusTypeTrack(type) === 'zoom' || zoom.enabled,
           regions: insertQuickEditZoomRegion(zoom.regions, created),
         };
       });

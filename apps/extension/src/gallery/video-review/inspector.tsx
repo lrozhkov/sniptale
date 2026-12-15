@@ -86,6 +86,7 @@ export function ReviewInspector(props: {
   trackItems?: ReactNode;
   trackWorkspace?: ReactNode;
   trackHeader?: ReactNode;
+  trackReveal?: ReactNode;
   trackTitle?: string;
   historyTitle?: string | undefined;
   onProject?: (() => void) | undefined;
@@ -1110,6 +1111,7 @@ function ReviewInspectorHeader(
         )}
       </div>
 
+      {showTrackHeader || props.section === 'selected' ? props.trackReveal : null}
       {props.section === 'selected' && props.hasMultipleSections ? (
         <ContentToolbarButton
           type="button"

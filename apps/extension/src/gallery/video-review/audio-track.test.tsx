@@ -128,7 +128,7 @@ it('shows the three semantic lanes and toggles the original mute', async () => {
   expect(lanes).toHaveLength(3);
   expect(lanes[0]!.closest('.grid')?.textContent).toContain('gallery.videoReview.audioOriginal');
   expect(lanes[1]!.closest('.grid')?.textContent).toContain('gallery.videoReview.audioVoiceover');
-  expect(lanes[2]!.closest('.grid')?.textContent).toContain('gallery.videoReview.audioMusic');
+  expect(lanes[2]!.closest('.grid')?.textContent).toContain('gallery.videoReview.musicTrackName');
   const mute = lanes[0]!
     .closest('.grid')!
     .querySelector<HTMLButtonElement>('[aria-label="gallery.videoReview.muteSourceAudio"]')!;
@@ -794,6 +794,7 @@ it.each(['voiceover', 'music'] as const)(
   async (laneKey) => {
     const advanced = createQuickEditAdvancedState();
     advanced.ui.mode = 'advanced';
+    advanced.zoom.enabled = true;
     advanced.ui.tracks.zoom = true;
     advanced.zoom.regions = [
       {

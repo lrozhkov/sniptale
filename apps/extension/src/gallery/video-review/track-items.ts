@@ -28,6 +28,7 @@ import {
 import {
   resolveQuickEditActiveFocusRegions,
   quickEditFocusType,
+  reviewFocusTrack,
 } from '../../features/video/review/advanced/focus-layout';
 import {
   originalAudioRangeViews,
@@ -61,7 +62,7 @@ export const reviewTrackTitleKeys = {
   annotationEffects: 'gallery.videoReview.annotationEffects',
   text: 'gallery.videoReview.textTrack',
   voiceover: 'gallery.videoReview.audioVoiceover',
-  music: 'gallery.videoReview.audioMusic',
+  music: 'gallery.videoReview.musicTrackName',
   webcam: 'gallery.videoReview.webcam',
 } as const;
 
@@ -215,66 +216,66 @@ export function reviewTrackItems(args: {
         removable: true,
       };
     });
-  if (track === 'zoom') {
+  if (track === 'zoom' || track === 'annotationEffects') {
     const active = new Set(
       resolveQuickEditActiveFocusRegions(content.zoom.regions).map((item) => item.id)
     );
-    rows = content.zoom.regions.map((region) => {
-      const type = quickEditFocusType(region);
-      return {
-        id: region.id,
-        start: region.sourceAnchor?.start ?? axis.source(region.start),
-        end: region.sourceAnchor?.end ?? axis.source(region.end, 'end'),
-        label: translate(
-          type === 'border'
-            ? 'gallery.videoReview.focusBorder'
-            : type === 'lens'
-              ? 'gallery.videoReview.focusLens'
-              : type === '3d'
-                ? 'gallery.videoReview.focus3d'
-                : type === 'spotlight'
-                  ? 'gallery.videoReview.focusSpotlight'
-                  : 'gallery.videoReview.zoomRegionLabel'
-        ),
-        detail: type === 'zoom' ? `${number(region.transform.scale)}×` : '',
-        selection: { kind: 'zoom' as const, id: region.id },
-        timelineKey: `focus:${region.id}`,
-        removable: true,
-        inactive: !active.has(region.id),
-      };
-    });
+    rows = content.zoom.regions
+      .filter((region) => reviewFocusTrack(region) === track)
+      .map((region) => {
+        const type = quickEditFocusType(region);
+        return {
+          id: region.id,
+          start: region.sourceAnchor?.start ?? axis.source(region.start),
+          end: region.sourceAnchor?.end ?? axis.source(region.end, 'end'),
+          label: translate(
+            type === 'border'
+              ? 'gallery.videoReview.focusBorder'
+              : type === 'lens'
+                ? 'gallery.videoReview.focusLens'
+                : type === '3d'
+                  ? 'gallery.videoReview.focus3d'
+                  : type === 'spotlight'
+                    ? 'gallery.videoReview.focusSpotlight'
+                    : 'gallery.videoReview.zoomRegionLabel'
+          ),
+          detail: type === 'zoom' ? `${number(region.transform.scale)}×` : '',
+          selection: { kind: 'zoom' as const, id: region.id },
+          timelineKey: `focus:${region.id}`,
+          removable: true,
+          inactive: !active.has(region.id),
+        };
+      });
   }
   if (track === 'annotationEffects') {
-    rows = (content.annotationEffects?.instances ?? []).map((item) => {
-      const snapshot = args.snapshots.find((snapshot) => snapshot.id === item.snapshotId);
-      const definition = snapshot
-        ? readReviewAnnotationEffectDocument(snapshot.source, snapshot.sha256)
-        : null;
-      const range = item.visualAnchor
-        ? reviewVisualAnchorSourceRange(item.visualAnchor)
-        : item.timeDomain === 'result'
-          ? { start: axis.source(item.start), end: axis.source(item.end, 'end') }
-          : { start: item.start, end: item.end };
-      return {
-        id: item.id,
-        start: range.start,
-        end: range.end,
-        label: definition?.label[args.locale] ?? definition?.label.en ?? title,
-        detail: '',
-        selection: { kind: 'annotation-effect' as const, id: item.id },
-        timelineKey: `annotation:${item.id}`,
-        removable: true,
-        inactive: !item.enabled,
-      };
-    });
-  }
-  if (track === 'zoom' || track === 'annotationEffects') {
+    rows.push(
+      ...(content.annotationEffects?.instances ?? []).map((item) => {
+        const snapshot = args.snapshots.find((snapshot) => snapshot.id === item.snapshotId);
+        const definition = snapshot
+          ? readReviewAnnotationEffectDocument(snapshot.source, snapshot.sha256)
+          : null;
+        const range = item.visualAnchor
+          ? reviewVisualAnchorSourceRange(item.visualAnchor)
+          : item.timeDomain === 'result'
+            ? { start: axis.source(item.start), end: axis.source(item.end, 'end') }
+            : { start: item.start, end: item.end };
+        return {
+          id: item.id,
+          start: range.start,
+          end: range.end,
+          label: definition?.label[args.locale] ?? definition?.label.en ?? title,
+          detail: '',
+          selection: { kind: 'annotation-effect' as const, id: item.id },
+          timelineKey: `annotation:${item.id}`,
+          removable: true,
+          inactive: !item.enabled,
+        };
+      })
+    );
     rows.push(
       ...[
-        ...(track === 'zoom' ? [] : (content.annotationEffects?.textClips ?? [])),
-        ...(content.annotationEffects?.shapeClips?.filter(
-          (c) => (c.sourceX !== undefined) === (track === 'zoom')
-        ) ?? []),
+        ...(content.annotationEffects?.textClips ?? []),
+        ...(content.annotationEffects?.shapeClips ?? []),
       ].map((clip) => {
         const range = clip.visualAnchor
           ? reviewVisualAnchorSourceRange(clip.visualAnchor)

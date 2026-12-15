@@ -8,11 +8,12 @@ import {
 import { reviewTimelineHint } from './timeline-hints';
 import { ReviewPlaybackPresentationClockContext } from './playback-presentation-clock';
 import { useReviewTimelineSnap } from './timeline-magnets';
-import { ReviewTrackVisibilityButton } from './track-row';
+import { revealSelectedTrackItem, ReviewTrackVisibilityButton } from './track-row';
 import { reviewTrackMetrics, ReviewTrackCuts, ReviewTrackRow } from './track-row';
 import { useReviewResizeBoundary } from './timeline-resize-guide';
 import type { useReviewAnnotationEffects } from './annotation-effects-editor';
 import {
+  createContext,
   useSyncExternalStore,
   memo,
   useContext,
@@ -22,7 +23,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Eye, EyeOff, Sticker, Scan } from 'lucide-react';
+import { Eye, EyeOff, Sticker, Scan, Type, Shapes } from 'lucide-react';
 import { translate, useAppLocale } from '../../platform/i18n';
 import type {
   ReviewAnnotationEffect,
@@ -50,6 +51,7 @@ type TimelineClip = TrackRange & {
   id: string;
   enabled: boolean;
   order: number;
+  graphic?: 'live' | 'text' | 'shape';
   snapshotId?: string;
   text?: string;
 };
@@ -72,7 +74,7 @@ type CurveStore = ReturnType<typeof useReviewAnnotationEffects>['curveSelection'
 const emptyCurve = () => null;
 const idleSubscribe = () => () => {};
 type TrackProps = {
-  liveOnly?: boolean;
+  motion?: React.ReactNode;
   curveSelection?: CurveStore;
   instances: readonly ReviewAnnotationEffect[];
   shapeClips?: readonly ReviewShapeClip[] | undefined;
@@ -220,6 +222,7 @@ export function ReviewAnnotationEffectsTrack(incoming: TrackProps) {
                     : clip.sourceX !== undefined
                       ? translate('gallery.videoReview.liftRegion')
                       : graphicName(clip.kind),
+                graphic: 'text' in clip ? 'text' : clip.sourceX !== undefined ? 'live' : 'shape',
                 isText: true,
                 visualAnchor: clip.visualAnchor,
                 authoredDuration: clip.end - clip.start,
@@ -243,6 +246,7 @@ export function ReviewAnnotationEffectsTrack(incoming: TrackProps) {
                   : clip.sourceX !== undefined
                     ? translate('gallery.videoReview.liftRegion')
                     : graphicName(clip.kind),
+              graphic: 'text' in clip ? 'text' : clip.sourceX !== undefined ? 'live' : 'shape',
               isText: true,
               ...(display ? { result: { start: clip.start, end: clip.end } } : {}),
               start: display?.resultToDisplay(clip.start) ?? clip.start,
@@ -325,20 +329,21 @@ export function ReviewAnnotationEffectsTrack(incoming: TrackProps) {
     []
   );
   return (
-    <AnnotationTrackPresentation
-      liveOnly={!!incoming.liveOnly}
-      instances={instances}
-      snapshots={incoming.snapshots}
-      duration={display?.duration ?? incoming.duration}
-      enabled={incoming.enabled}
-      busy={incoming.busy}
-      drawing={incoming.drawing}
-      compact={incoming.compact}
-      projection={incoming.projection}
-      curve={curve?.id === incoming.selectedId ? curve : null}
-      selectedId={incoming.selectedId}
-      {...commands}
-    />
+    <MotionLaneContext.Provider value={incoming.motion}>
+      <AnnotationTrackPresentation
+        instances={instances}
+        snapshots={incoming.snapshots}
+        duration={display?.duration ?? incoming.duration}
+        enabled={incoming.enabled}
+        busy={incoming.busy}
+        drawing={incoming.drawing}
+        compact={incoming.compact}
+        projection={incoming.projection}
+        curve={curve?.id === incoming.selectedId ? curve : null}
+        selectedId={incoming.selectedId}
+        {...commands}
+      />
+    </MotionLaneContext.Provider>
   );
 }
 
@@ -353,8 +358,13 @@ type AnnotationTrackCommands = Pick<
   readSnapTimes(): readonly number[];
 };
 
+// A new motion command receiver must not invalidate the graphics clips or header.
+const MotionLaneContext = createContext<React.ReactNode>(null);
+function GraphicMotionLane() {
+  return useContext(MotionLaneContext);
+}
+
 type AnnotationTrackVisual = {
-  liveOnly: boolean;
   instances: readonly TimelineClip[];
   snapshots: TrackProps['snapshots'];
   duration: number;
@@ -494,18 +504,9 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
     if (!props.drawing && drag.current?.edge === 'draw') latestFinish.current(true);
   }, [props.drawing]);
   return (
-    <AnnotationTrackFrame
-      liveOnly={props.liveOnly}
-      busy={props.busy}
-      enabled={props.enabled}
-      onEnabled={props.onEnabled}
-    >
+    <AnnotationTrackFrame busy={props.busy} enabled={props.enabled} onEnabled={props.onEnabled}>
       <div
-        data-ui={
-          props.liveOnly
-            ? 'gallery.videoReview.liveRegions'
-            : 'gallery.videoReview.annotationEffectsLane'
-        }
+        data-ui="gallery.videoReview.annotationEffectsLane"
         data-review-snap-domain="display"
         tabIndex={props.drawing && !props.busy ? 0 : undefined}
         aria-label={
@@ -665,6 +666,7 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
           return (
             <div
               key={instance.id}
+              ref={props.selectedId === instance.id ? revealSelectedTrackItem : undefined}
               role="button"
               tabIndex={props.busy ? -1 : 0}
               aria-label={`${name} ${interval}`}
@@ -687,10 +689,7 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
                 'group/pill absolute touch-none cursor-grab rounded border px-3 text-[11px]',
                 'focus-visible:outline focus-visible:outline-2',
                 'focus-visible:outline-[var(--sniptale-color-accent)]',
-                reviewTimelineItemTone(
-                  props.selectedId === instance.id,
-                  props.liveOnly ? 'focus' : 'neutral'
-                ),
+                reviewTimelineItemTone(props.selectedId === instance.id, 'neutral'),
                 instance.enabled ? '' : 'opacity-60',
               ].join(' ')}
               style={{
@@ -885,7 +884,11 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
             >
               <ReviewTimelineLabel
                 icon={
-                  props.liveOnly ? (
+                  instance.graphic === 'text' ? (
+                    <Type size={12} aria-hidden />
+                  ) : instance.graphic === 'shape' ? (
+                    <Shapes size={12} aria-hidden />
+                  ) : instance.graphic === 'live' ? (
                     <Scan size={13} aria-hidden />
                   ) : (
                     <Sticker size={12} aria-hidden />
@@ -927,16 +930,16 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
           />
         ) : null}
       </div>
+      <GraphicMotionLane />
     </AnnotationTrackFrame>
   );
 });
 function AnnotationTrackFrame(
-  props: Pick<AnnotationTrackVisual, 'liveOnly' | 'busy' | 'enabled'> & {
+  props: Pick<AnnotationTrackVisual, 'busy' | 'enabled'> & {
     children: React.ReactNode;
     onEnabled: TrackProps['onEnabled'];
   }
 ) {
-  if (props.liveOnly) return props.children;
   return (
     <ReviewTrackRow
       track="annotationEffects"

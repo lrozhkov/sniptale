@@ -980,3 +980,20 @@ it('moves one property key on release and discards cancelled or superseded gestu
   act(() => allow());
   expect(commit).toHaveBeenCalledTimes(1);
 });
+
+it('reveals the selected annotation under pinned Video when Graphics also has motion', () => {
+  host.dataset['ui'] = 'gallery.videoReview.timelineViewport';
+  host.style.scrollPaddingBlockStart = '50px';
+  host.scrollTop = 90;
+  host.scrollLeft = 120;
+  vi.spyOn(host, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 130));
+  render({ selectedId: null });
+  const item = host.querySelector<HTMLElement>('[data-annotation-effect-id="first"]')!;
+  vi.spyOn(item, 'getBoundingClientRect').mockReturnValue(new DOMRect(220, 12, 90, 30));
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback));
+  render({ selectedId: 'first' });
+  for (const frame of frames.splice(0)) frame(0);
+  expect(host.scrollTop).toBe(48);
+  expect(host.scrollLeft).toBe(120);
+});

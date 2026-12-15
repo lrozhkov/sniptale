@@ -1,3 +1,5 @@
+import { ReviewTrackRevealProvider } from './track-workspace';
+import { usesPreviousGraphicsSwitch } from '../../features/video/review/advanced/track-controls';
 import { createReviewAgent } from './review-agent';
 import { ReviewInboxContext } from './review-inbox';
 import { visibleReviewNotes } from '../../features/video/review/jobs';
@@ -1451,6 +1453,8 @@ function ReviewEditor({
           current.setActionsEnabled(current.advanced.actionsEnabled === false)
         );
       },
+      setTrackLocked: (track: QuickEditTrack, locked: boolean) =>
+        latestTimelineHandlers.current.state.setTrackLocked(track, locked),
       setTrackVisibility: (
         track: Parameters<ReviewTimelineBindingProps['setTrackVisibility']>[0],
         visible: boolean
@@ -1715,6 +1719,7 @@ function ReviewEditor({
     toOutputTime: state.timeline.toOutputTime,
     onCutPlacement: timelineCommands.onCutPlacement,
     onToggleActions: advanced.ui.mode === 'advanced' ? timelineCommands.onToggleActions : undefined,
+    setTrackLocked: timelineCommands.setTrackLocked,
     setTrackVisibility: timelineCommands.setTrackVisibility,
     setMode: timelineCommands.setMode,
     telemetryAvailable: state.projected.markers.length > 0,
@@ -1941,7 +1946,13 @@ function ReviewEditor({
                     recovering={state.recovering}
                     preparingPlayback={!!state.preparingPlayback}
                     exporting={editing.exporter.phase !== 'idle'}
-                    message={state.message}
+                    message={
+                      state.message ??
+                      (state.advanced.ui.mode === 'advanced' &&
+                      usesPreviousGraphicsSwitch(state.advanced)
+                        ? translate('gallery.videoReview.previousGraphicsSwitch')
+                        : null)
+                    }
                     originalFeedback={state.audio.originalFeedback}
                     historyFailed={state.history.failed}
                     historyInitialLoading={state.history.initialLoading}
@@ -2239,16 +2250,18 @@ export function VideoReview({
         <ReviewPresetDrawerProvider
           key={`${resource.snapshot.workspace.aggregateId}:${resource.snapshot.workspace.createdAt}`}
         >
-          <ReviewEditor
-            resource={resource}
-            onProjectCreated={(id, originalId) => {
-              if (onNewProject) return onNewProject();
-              setActive({ aggregateId: id, sourceMediaId: originalId });
-            }}
-            onBack={onBack}
-            onClose={onClose}
-            onJoinPreview={onJoinPreview}
-          />
+          <ReviewTrackRevealProvider>
+            <ReviewEditor
+              resource={resource}
+              onProjectCreated={(id, originalId) => {
+                if (onNewProject) return onNewProject();
+                setActive({ aggregateId: id, sourceMediaId: originalId });
+              }}
+              onBack={onBack}
+              onClose={onClose}
+              onJoinPreview={onJoinPreview}
+            />
+          </ReviewTrackRevealProvider>
         </ReviewPresetDrawerProvider>
       ) : (
         <ReviewLoadStatus failure={failed} onBack={onBack} onRetry={retry} />
@@ -2450,11 +2463,8 @@ export function useReviewPreviewInputs(
   latest.current = state;
   const segments = state.timeline.timeMap.getSegments();
   const advanced = state.advanced.ui.mode === 'advanced';
-  const {
-    captionsApplied: captionEnabled,
-    annotationEffectsTrackVisible,
-    zoomApplied: focusVisible,
-  } = resolveQuickEditEffectiveFeatures(state.advanced);
+  const { captionsApplied: captionEnabled, annotationEffectsTrackVisible } =
+    resolveQuickEditEffectiveFeatures(state.advanced);
   const captions = useMemo(
     () =>
       captionEnabled && state.advanced.captions
@@ -2468,13 +2478,16 @@ export function useReviewPreviewInputs(
   );
   const previewWorkspace = resource.session.getSnapshot().snapshot.workspace;
   const effectSnapshots = previewWorkspace.effectSnapshots;
+  const previousView = usesPreviousGraphicsSwitch(state.advanced)
+    ? state.features.zoomApplied
+    : undefined;
   const previewLane = state.annotationEffects?.previewLane;
   const annotationLane = useMemo(
     () =>
       previewLane
-        ? visibleReviewGraphics(previewLane, annotationEffectsTrackVisible, focusVisible)
+        ? visibleReviewGraphics(previewLane, annotationEffectsTrackVisible, previousView)
         : state.features.annotationEffects,
-    [previewLane, annotationEffectsTrackVisible, focusVisible, state.features.annotationEffects]
+    [previewLane, previousView, annotationEffectsTrackVisible, state.features.annotationEffects]
   );
   const annotations = useMemo(
     () =>
@@ -2882,7 +2895,7 @@ export function useReviewPreviewInputs(
       cursorMotionEnabled:
         state.advanced.ui.tracks.cursorMotion !== false &&
         state.advanced.cursorMotionEnabled !== false,
-      annotationEditingEnabled: annotationEffectsTrackVisible || focusVisible,
+      annotationEditingEnabled: annotationEffectsTrackVisible,
       annotationEditor:
         state.annotationEffects && previewLane !== annotationLane
           ? { ...state.annotationEffects, previewLane: annotationLane }

@@ -179,15 +179,24 @@ export function reviewOriginalAudioSourceTime(projection: ReviewTrackProjection,
 
 /** Disposable rows are stable for the authored snapshot, including during gesture previews. */
 export function reviewAudioClipRows(
-  ranges: readonly { id: string; start: number; end: number }[]
+  ranges: readonly { id: string; start: number; end: number; group?: number }[]
 ): Map<string, number> {
   const rows = new Map<string, number>();
   const ends: number[] = [];
-  for (const range of [...ranges].sort((a, b) => a.start - b.start || a.id.localeCompare(b.id))) {
+  let group = 0;
+  let offset = 0;
+  for (const range of [...ranges].sort(
+    (a, b) => (a.group ?? 0) - (b.group ?? 0) || a.start - b.start || a.id.localeCompare(b.id)
+  )) {
+    if ((range.group ?? 0) !== group) {
+      group = range.group ?? 0;
+      offset += ends.length;
+      ends.length = 0;
+    }
     const free = ends.findIndex((end) => end <= range.start);
     const row = free < 0 ? ends.length : free;
     ends[row] = range.end;
-    rows.set(range.id, row);
+    rows.set(range.id, offset + row);
   }
   return rows;
 }

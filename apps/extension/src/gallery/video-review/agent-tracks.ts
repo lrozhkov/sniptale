@@ -1,3 +1,4 @@
+import { reviewLockableTracks } from '../../features/video/review/advanced/types';
 import {
   audioEffectKinds,
   getAudioEffectDefinition,
@@ -94,6 +95,9 @@ export async function inspectTracks(
     snapshot: { workspace },
   } = state;
   const ui = workspace.advanced.ui;
+  const locked = Object.fromEntries(
+    reviewLockableTracks.map((track) => [track, ui.lockedTracks?.[track] === true])
+  );
   const enabled = Object.fromEntries(
     editorTrackSwitches.map((track) => [
       track,
@@ -123,7 +127,7 @@ export async function inspectTracks(
     const result = await analyzeBeatWindow(file, from, end, analysis.signal);
     const beat = result.estimate;
     const beatMarkers = beat ? applyBeatGrid([], from, result.end, beat.first, beat.bpm) : null;
-    return { projectId: workspace.aggregateId, enabled, value: { ...result, beatMarkers } };
+    return { projectId: workspace.aggregateId, enabled, locked, value: { ...result, beatMarkers } };
   }
   if (request.catalog?.kind === 'objects') {
     const value = inspectReviewObjects(
@@ -132,7 +136,7 @@ export async function inspectTracks(
       request.catalog.at,
       workspace.source.duration
     );
-    return { projectId: workspace.aggregateId, enabled, value };
+    return { projectId: workspace.aggregateId, enabled, locked, value };
   }
   const data = request.catalog
     ? await catalogValue(request.catalog)
@@ -149,6 +153,7 @@ export async function inspectTracks(
   return {
     projectId: workspace.aggregateId,
     enabled,
+    locked,
     value: JSON.parse(JSON.stringify(value ?? null)) as unknown,
   };
 }

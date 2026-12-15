@@ -21,12 +21,13 @@ vi.mock('../../platform/i18n/catalog-transport', async (original) => {
   };
 });
 
-it('keeps a checked unavailable source switch in the settings grid and removes lock commands', async () => {
+it('allows unlocking Video without offering a source enable switch', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
   const advanced = createQuickEditAdvancedState();
+  const setLocked = vi.fn();
   advanced.ui.lockedTracks = { source: true };
   try {
     await act(async () =>
@@ -38,6 +39,7 @@ it('keeps a checked unavailable source switch in the settings grid and removes l
             busy: false,
             unavailable: {},
             setEnabled: vi.fn(),
+            setLocked,
           }}
         >
           <ReviewTrackRow track="source" label="Source">
@@ -47,16 +49,11 @@ it('keeps a checked unavailable source switch in the settings grid and removes l
       )
     );
     const toggle = host.querySelector<HTMLButtonElement>('[role="switch"]');
-    expect(toggle).not.toBeNull();
-    expect(toggle?.disabled).toBe(true);
-    expect(toggle?.getAttribute('aria-checked')).toBe('true');
-    expect(toggle?.dataset['reviewHint']).toBe(
-      i18n.translate('gallery.videoReview.sourceTrackAlwaysEnabled')
-    );
-    expect(host.querySelector('[data-review-track-locked="true"]')).toBeNull();
-    expect(
-      host.querySelectorAll('[aria-label*="trackLock"],[aria-label*="trackUnlock"]')
-    ).toHaveLength(0);
+    expect(toggle).toBeNull();
+    const unlock = host.querySelector<HTMLButtonElement>('[data-review-track-locked="true"]');
+    expect(unlock).toBeTruthy();
+    await act(async () => unlock!.click());
+    expect(setLocked).toHaveBeenCalledWith('source', false);
   } finally {
     await act(async () => root.unmount());
     host.remove();

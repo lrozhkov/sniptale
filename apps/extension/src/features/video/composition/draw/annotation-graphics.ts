@@ -161,7 +161,13 @@ export function reviewRegionBlocked(
       lifts.length === 1 &&
       lift &&
       'kind' in lift &&
-      !regions.some((r) => !r.dormant && r.start <= at && (at < r.end || r.linkTo))
+      !regions.some((r) => {
+        if (r.dormant || r.start > at) return false;
+        if (at < r.end) return true;
+        if (!r.linkTo) return false;
+        const target = regions.find((t) => t.id === r.linkTo);
+        return !target || at < target.start;
+      })
     ) {
       graphics = graphics.filter(
         (c) =>

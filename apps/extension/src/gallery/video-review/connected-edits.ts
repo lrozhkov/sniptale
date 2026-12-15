@@ -154,7 +154,10 @@ export function connectedEdits(
       return command({ kind: 'advanced', advanced });
     },
     setTrackControl(track, control) {
-      return command({ kind: 'tracks', changes: [[track, control.enabled]] });
+      return command({
+        kind: 'tracks',
+        changes: [[track, 'locked' in control ? control : control.enabled]],
+      });
     },
     setTrackControls(changes, available) {
       if (available && !available()) return Promise.reject(new Error('stale'));

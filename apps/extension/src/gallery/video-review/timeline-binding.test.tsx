@@ -1198,11 +1198,11 @@ it('gates excluded-track + menu items by availability, preserves order, and re-e
     );
     await act(async () => plus().click());
     expect(menuLabels()).toEqual([
-      translate('gallery.videoReview.historyKeyboard'),
-      translate('gallery.videoReview.historyMouse'),
       translate('gallery.videoReview.zoomTrack'),
+      translate('gallery.videoReview.historyMouse'),
+      translate('gallery.videoReview.historyKeyboard'),
       translate('gallery.videoReview.audioVoiceover'),
-      translate('gallery.videoReview.audioMusic'),
+      translate('gallery.videoReview.musicTrackName'),
     ]);
     // Close before re-render.
     await act(async () => plus().click());
@@ -1222,16 +1222,16 @@ it('gates excluded-track + menu items by availability, preserves order, and re-e
     );
     await act(async () => plus().click());
     expect(menuLabels()).toEqual([
-      translate('gallery.videoReview.historyKeyboard'),
-      translate('gallery.videoReview.historyMouse'),
-      translate('gallery.videoReview.webcam'),
       translate('gallery.videoReview.zoomTrack'),
-      translate('gallery.videoReview.cursorMotionTrack'),
-      translate('gallery.videoReview.audioOriginal'),
       translate('gallery.videoReview.annotationEffects'),
+      translate('gallery.videoReview.webcam'),
+      translate('gallery.videoReview.cursorMotionTrack'),
+      translate('gallery.videoReview.historyMouse'),
+      translate('gallery.videoReview.historyKeyboard'),
       translate('gallery.videoReview.textTrack'),
+      translate('gallery.videoReview.audioOriginal'),
       translate('gallery.videoReview.audioVoiceover'),
-      translate('gallery.videoReview.audioMusic'),
+      translate('gallery.videoReview.musicTrackName'),
     ]);
 
     // Selecting Webcam calls setTrackVisibility('webcam', true) without invoking webcam.toggle().

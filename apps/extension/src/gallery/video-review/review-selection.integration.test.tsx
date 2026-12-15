@@ -4352,3 +4352,56 @@ it('renames one shape in the mounted lane after changing its kind in the inspect
     await fixture.cleanup();
   }
 });
+
+it('opens track settings with no pinned rows, restores the filter and keeps the document intact', async () => {
+  const fixture = createEditorFixture(integration);
+  const { host } = fixture;
+  const click = async (selector: string) => {
+    const node = host.querySelector<HTMLButtonElement>(selector);
+    expect(node, selector).not.toBeNull();
+    expect(node?.disabled, selector).toBe(false);
+    await act(async () => node?.click());
+  };
+  const settings = () => click('[data-ui="gallery.videoReview.trackSettings"]');
+  const headers = () =>
+    [...host.querySelectorAll('[data-review-header-track]')].map((node) =>
+      node.getAttribute('data-review-header-track')
+    );
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    await fixture.click('advancedEditing');
+    await vi.waitFor(() => expect(fixture.snapshot.workspace.history).toHaveLength(1));
+    const before = structuredClone(fixture.snapshot.workspace);
+    expect(headers()).toContain('zoom');
+    await settings();
+    await click('[data-review-header-track="source"] .review-track-pin');
+    await settings();
+    await click('[aria-label="' + translate('gallery.videoReview.collapseTracks') + '"]');
+    expect(headers()).toEqual([]);
+    await settings();
+    expect(headers()).toContain('zoom');
+    await click(
+      '[data-review-header-track="zoom"] [aria-label^="' +
+        translate('gallery.videoReview.hideTimelineRow') +
+        '"]'
+    );
+    await settings();
+    expect(headers()).toEqual([]);
+    await click('[aria-label="' + translate('gallery.videoReview.expandTracks') + '"]');
+    expect(headers()).toContain('source');
+    expect(headers()).not.toContain('zoom');
+    await settings();
+    await click(
+      '[data-review-header-track="zoom"] [aria-label^="' +
+        translate('gallery.videoReview.showTimelineRow') +
+        '"]'
+    );
+    await settings();
+    expect(headers()).toContain('zoom');
+    expect(fixture.snapshot.workspace).toEqual(before);
+  } finally {
+    await fixture.cleanup();
+  }
+});

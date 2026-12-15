@@ -1,8 +1,14 @@
+import { reviewLockableTracks } from '../../features/video/review/advanced/types';
 import { rebaseReviewContent } from './content-merge';
 import type { SyncCheckpointReceipt } from '../../composition/persistence/sync-capture/contracts';
 import { parseSyncCheckpointReceipt } from '../../composition/persistence/sync-capture/guards';
 import { VideoWorkspaceError } from '../../composition/persistence/review-workspaces/store';
-import { withReviewTrackEnabled } from '../../features/video/review/advanced/track-controls';
+import {
+  lockedReviewChange,
+  ReviewTrackLocked,
+  withReviewTrackEnabled,
+  reviewTrackEnabled,
+} from '../../features/video/review/advanced/track-controls';
 import type {
   QuickEditAdvancedState,
   QuickEditTrack,
@@ -1282,6 +1288,18 @@ class VideoReviewSession {
     });
   }
 
+  private checkTrackLocks(candidate: VideoWorkspaceSnapshot) {
+    const ui = this.state.snapshot.workspace.advanced.ui;
+    if (!ui.lockedTracks) return;
+    const after =
+      getAdmittedVideoWorkspaceDocument(candidate.workspace) ?? projectReviewWorkspace(candidate);
+    const before = this.state.document;
+    if (ui.lockedTracks.source && !sameReviewWorkspaceValue(before.edits, after.edits))
+      throw new ReviewTrackLocked('source');
+    const blocked = lockedReviewChange(ui, before.advancedContent, after.advancedContent);
+    if (blocked) throw new ReviewTrackLocked(blocked);
+  }
+
   private async acceptLocalChange(
     local: LocalReviewChange,
     schedulePublication: boolean,
@@ -1293,6 +1311,7 @@ class VideoReviewSession {
     const previous = this.state.snapshot;
     let next = applyLocalReviewChange(previous, local);
     if (next === previous) return next;
+    this.checkTrackLocks(next);
     if (retained) {
       for (const id of collectReviewAssetReferences(next.workspace))
         if (!retained.has(id)) throw new Error('asset-required');
@@ -1383,6 +1402,7 @@ class VideoReviewSession {
       }
       return snapshot;
     } catch (error) {
+      if (error instanceof ReviewTrackLocked) throw error;
       if (error instanceof AnnotationTargetRefusal) throw error.cause;
       this.failedHistory = local?.kind === 'history';
       if (!speechSaveKey || !this.state.error || this.failedSpeechSave === speechSaveKey)
@@ -1559,6 +1579,7 @@ class VideoReviewSession {
           receipt
         );
         if (!operation) return this.state.snapshot;
+        this.checkOperationLocks(operation);
         owned.operation = operation;
         owned.baseRevision = this.state.snapshot.workspace.revision;
         this.failedDurableAttempt = { id: operation.id, baseRevision: owned.baseRevision };
@@ -1698,12 +1719,15 @@ class VideoReviewSession {
   }
 
   /** Callers drain accepted field captures before enqueueing a lane control transition. */
-  private setTrackControl(track: QuickEditTrack | 'audio', control: { enabled: boolean }) {
-    return this.setTrackControls([[track, control.enabled]]);
+  private setTrackControl(
+    track: QuickEditTrack | 'audio',
+    control: { enabled: boolean } | { locked: boolean }
+  ) {
+    return this.setTrackControls([[track, 'locked' in control ? control : control.enabled]]);
   }
 
   private setTrackControls(
-    changes: readonly (readonly [QuickEditTrack | 'audio', boolean])[],
+    changes: readonly (readonly [QuickEditTrack | 'audio', boolean | { locked: boolean }])[],
     available?: () => boolean
   ) {
     return this.enqueueLocal(async () => {
@@ -1718,9 +1742,34 @@ class VideoReviewSession {
         throw new Error('stale');
       let next = this.state.snapshot;
       let advanced = { ...next.workspace.advanced, ...this.state.document.advancedContent };
-      if (changes.every(([track]) => track === 'source')) return next;
-      for (const [track, enabled] of changes) {
-        if (track !== 'source') advanced = withReviewTrackEnabled(advanced, track, enabled);
+      const initialUi = advanced.ui;
+      for (const [track, control] of changes) {
+        if (typeof control === 'boolean') {
+          if (track !== 'source') advanced = withReviewTrackEnabled(advanced, track, control);
+          continue;
+        }
+        if (track === 'audio' || track === 'actions') throw Error('invalid-track');
+        const locks = { ...advanced.ui.lockedTracks };
+        if (control.locked) locks[track] = true;
+        else delete locks[track];
+        advanced = { ...advanced, ui: { ...advanced.ui, lockedTracks: locks } };
+      }
+      if (advanced.ui === initialUi) return next;
+      if (initialUi.lockedTracks) {
+        for (const track of reviewLockableTracks) {
+          if (
+            initialUi.lockedTracks[track] &&
+            reviewTrackEnabled(initialUi, track) !== reviewTrackEnabled(advanced.ui, track)
+          )
+            throw new ReviewTrackLocked(track);
+        }
+        const blocked = lockedReviewChange(
+          initialUi,
+          this.state.document.advancedContent,
+          advanced,
+          advanced.ui
+        );
+        if (blocked) throw new ReviewTrackLocked(blocked);
       }
       const { ui: _ui, recoveryV1: _recovery, ...content } = advanced;
       const operation = createReviewAdvancedContentOperation({
@@ -1767,7 +1816,12 @@ class VideoReviewSession {
     const advanced = loadQuickEditAdvancedState(raw);
     if (!advanced) throw new VideoWorkspaceError('invalid');
     const current = this.state.snapshot.workspace.advanced.ui;
-    const { lockedTracks: _capturedLocks, review: _capturedReview, ...ui } = advanced.ui;
+    const {
+      lockedTracks: _capturedLocks,
+      independentGraphics: _capturedGraphics,
+      review: _capturedReview,
+      ...ui
+    } = advanced.ui;
     const firstEntry =
       current.mode === 'basic' && ui.mode === 'advanced' && !current.advancedTracksInitialized;
     return {
@@ -1775,6 +1829,9 @@ class VideoReviewSession {
       ui: {
         ...ui,
         ...(current.review ? { review: current.review } : {}),
+        ...(current.independentGraphics
+          ? { independentGraphics: current.independentGraphics }
+          : {}),
         ...(current.lockedTracks ? { lockedTracks: current.lockedTracks } : {}),
         tracks: firstEntry ? advanced.ui.tracks : current.tracks,
       },
@@ -1859,6 +1916,7 @@ class VideoReviewSession {
         consumeDraft: false,
         effectSnapshots: [captured.snapshot],
       });
+      this.checkTrackLocks(snapshot);
       this.annotationResources.admit(
         resources,
         new Set(captured.snapshot.assets.map((asset) => asset.assetId))
@@ -1977,11 +2035,23 @@ class VideoReviewSession {
     return recovered;
   }
 
+  private checkOperationLocks(operation: ReviewOperation) {
+    if (this.state.snapshot.workspace.advanced.ui.lockedTracks)
+      this.checkTrackLocks(
+        applyLocalReviewChange(this.state.snapshot, {
+          kind: 'commit',
+          operation,
+          consumeDraft: false,
+        })
+      );
+  }
+
   /** Explicit Save persists buffered edits and this operation even with autosave disabled. */
   private commitDurable(operation: ReviewOperation, onAttempt?: (revision: number) => void) {
     const captured = structuredClone(operation);
     return this.enqueue(async () => {
       const previous = this.firstBufferFor(captured);
+      if (!previous) this.checkOperationLocks(captured);
       if (previous) {
         const saved = await this.persistBuffer();
         if (!previous.tentative || !this.original) return saved;
@@ -2009,14 +2079,15 @@ class VideoReviewSession {
     return this.enqueue(async () => {
       await this.reconcileTentativeBuffer();
       if (!this.state.autosaveEnabled || (this.original && !this.pendingBuffer)) {
-        const accepted = this.acceptLocalSnapshot(
-          applyLocalReviewChange(this.state.snapshot, { kind: 'reset' })
-        );
+        const reset = applyLocalReviewChange(this.state.snapshot, { kind: 'reset' });
+        this.checkTrackLocks(reset);
+        const accepted = this.acceptLocalSnapshot(reset);
         this.markFullSnapshotOnly(this.bufferVersion);
         return accepted;
       }
       if (this.pendingBuffer) await this.settleBufferAttempt(this.pendingBuffer, true);
       const next = applyLocalReviewChange(this.state.snapshot, { kind: 'reset' });
+      this.checkTrackLocks(next);
       const committed = await saveReviewWorkspaceSnapshot(
         this.deps,
         reviewSnapshotSaveRequest(this.durable, next)

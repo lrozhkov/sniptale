@@ -322,7 +322,7 @@ it('keeps track settings quiet while preserving active and focus states', async 
   }
 });
 
-it('offers five direct focus types, retains the choice, and preserves admission and busy guards', async () => {
+it('keeps View and Graphics tool choices and guards busy or unavailable tools', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');
   const root = createRoot(host);
@@ -339,11 +339,11 @@ it('offers five direct focus types, retains the choice, and preserves admission 
   const beforeAction = vi.fn((action: () => void) => {
     if (admitted) action();
   });
-  const render = (active = false, busy = false) =>
+  const render = (active = false, busy = false, graphics = false) =>
     act(async () =>
       root.render(
         <ReviewTimelineToolbar
-          selectedTrack="zoom"
+          selectedTrack={graphics ? 'annotationEffects' : 'zoom'}
           advanced={advanced}
           busy={busy}
           composerBusy={false}
@@ -367,6 +367,8 @@ it('offers five direct focus types, retains the choice, and preserves admission 
             onReload: vi.fn(),
             onRetry: vi.fn(),
             addRegion,
+            addShape: vi.fn(),
+            addText: vi.fn(),
           }}
           focusTool={{
             active,
@@ -402,14 +404,14 @@ it('offers five direct focus types, retains the choice, and preserves admission 
   try {
     await render();
     expect(host.querySelectorAll('[data-ui="gallery.videoReview.focusTools"] button')).toHaveLength(
-      5
+      3
     );
     expect(
       host.querySelector(`[aria-label="${translate('gallery.videoReview.focusType')}"]`)
     ).toBeNull();
     const lift = () =>
       host.querySelector<HTMLButtonElement>(
-        `[aria-label="${translate('gallery.videoReview.liftRegion')}"]`
+        `[aria-label="${translate('gallery.videoReview.fragmentTool')}"]`
       )!;
     const timeline = document.createElement('div');
     timeline.dataset['ui'] = 'gallery.videoReview.timeline';
@@ -418,22 +420,32 @@ it('offers five direct focus types, retains the choice, and preserves admission 
     plane.tabIndex = 0;
     timeline.append(host, plane);
     document.body.append(timeline);
+    expect(lift()).toBeNull();
+    expect(button('focusBorder')).toBeNull();
+    await render(false, false, true);
+    expect(button('focusLens')).toBeNull();
+    expect(
+      host.querySelectorAll('[data-review-track-tool] [data-review-toolbar-label]')
+    ).toHaveLength(6);
     lift().focus();
     await act(async () => lift().click());
     expect(document.activeElement).toBe(plane);
     timeline.remove();
     expect(addRegion).toHaveBeenCalledOnce();
-    await render(false, true);
+    await render(false, true, true);
     expect(lift().disabled).toBe(true);
     await render();
     for (const [index, key] of options.entries()) {
+      const graphic = key === 'focusBorder' || key === 'focusSpotlight';
+      await render(false, false, graphic);
       await act(async () => button(key).click());
       expect(onToggle).toHaveBeenLastCalledWith(
         (['zoom', 'spotlight', 'lens', '3d', 'border'] as const)[index]
       );
-      await render(true);
+      await render(true, false, graphic);
       expect(button(key).getAttribute('aria-pressed')).toBe('true');
     }
+    await render();
     admitted = false;
     await act(async () => button('zoomRegionLabel').click());
     expect(onToggle).toHaveBeenCalledTimes(5);
@@ -565,7 +577,7 @@ it('keeps compact track commands in the dialog and restores focus when settings 
     expect(togglePinned).toHaveBeenCalledOnce();
     act(() => render(true));
     await click(more);
-    expect(items()[2]!.disabled).toBe(true);
+    expect(items()[2]!.disabled).toBe(false);
     await key(items()[0]!, 'Escape');
     expect(menu()).toBeNull();
     expect(document.activeElement).toBe(more);
@@ -585,7 +597,7 @@ it('keeps compact track commands in the dialog and restores focus when settings 
   }
 });
 
-it('retains five unchanged focus buttons and dispatches only the latest committed receiver', async () => {
+it('retains three unchanged focus buttons and dispatches only the latest committed receiver', async () => {
   const { prepareGalleryTranslations } = await import('../test-support/translations.test-support');
   await prepareGalleryTranslations('en');
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -649,10 +661,10 @@ it('retains five unchanged focus buttons and dispatches only the latest committe
   try {
     buttonRenders.count = 0;
     await act(async () => root.render(render(initial)));
-    expect(buttonRenders.count).toBe(5);
+    expect(buttonRenders.count).toBe(3);
     await act(async () => root.render(render(latest)));
-    expect(availableFor).toHaveBeenCalledTimes(10);
-    expect(buttonRenders.count).toBe(5);
+    expect(availableFor).toHaveBeenCalledTimes(6);
+    expect(buttonRenders.count).toBe(3);
     await act(async () => lens().click());
     expect(latest).toHaveBeenCalledExactlyOnceWith('lens');
     expect(initial).not.toHaveBeenCalled();
@@ -663,15 +675,15 @@ it('retains five unchanged focus buttons and dispatches only the latest committe
     await act(async () => root.render(render(latest, false, true, 'Busy hint')));
     expect(lens().disabled).toBe(true);
     expect(lens().title).toBe('Busy hint');
-    expect(buttonRenders.count).toBe(10);
+    expect(buttonRenders.count).toBe(6);
     available = false;
     await act(async () => root.render(render(latest)));
     expect(lens().disabled).toBe(true);
-    expect(buttonRenders.count).toBe(15);
+    expect(buttonRenders.count).toBe(9);
     const englishLabel = lens().getAttribute('aria-label');
     await act(async () => prepareGalleryTranslations('ru'));
     expect(lens().getAttribute('aria-label')).not.toBe(englishLabel);
-    expect(buttonRenders.count).toBe(20);
+    expect(buttonRenders.count).toBe(12);
   } finally {
     await act(async () => root.unmount());
     vi.unstubAllGlobals();
@@ -845,23 +857,22 @@ it('assigns stable 1-based aria-keyshortcuts across disabled slots, track change
         ?.hasAttribute('aria-keyshortcuts')
     ).toBe(false);
 
-    // Zoom track: only the 5 focus modes are numbered; Add Keyframe lives in the inspector.
     await render('zoom');
     expect(numbered()).toEqual([
       [translate('gallery.videoReview.zoomRegionLabel'), '1'],
-      [translate('gallery.videoReview.focusSpotlight'), '2'],
-      [translate('gallery.videoReview.focusLens'), '3'],
-      [translate('gallery.videoReview.focus3d'), '4'],
-      [translate('gallery.videoReview.focusBorder'), '5'],
+      [translate('gallery.videoReview.focusLens'), '2'],
+      [translate('gallery.videoReview.focus3d'), '3'],
     ]);
     expect(host.querySelector('[data-ui="gallery.videoReview.focusAddKey"]')).toBeNull();
     expect(host.querySelector('[aria-keyshortcuts="6"]')).toBeNull();
 
-    // Annotation track: only Add Annotation + Add Text are numbered; Retry recovery is excluded.
+    // Recovery stays outside the numbered tools.
     await render('annotationEffects');
     expect(numbered()).toEqual([
-      [translate('gallery.videoReview.annotationEffectsAdd'), '1'],
-      [translate('gallery.videoReview.annotationTextAdd'), '2'],
+      [translate('gallery.videoReview.annotationTextAdd'), '1'],
+      [translate('gallery.videoReview.focusBorder'), '2'],
+      [translate('gallery.videoReview.focusSpotlight'), '3'],
+      [translate('gallery.videoReview.annotationEffectsAdd'), '4'],
     ]);
     expect(
       host

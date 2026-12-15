@@ -64,6 +64,20 @@ export type QuickEditTrack =
   | 'voiceover'
   | 'music';
 
+export const reviewLockableTracks = [
+  'source',
+  'zoom',
+  'annotationEffects',
+  'webcam',
+  'cursorMotion',
+  'mouse',
+  'keyboard',
+  'text',
+  'originalAudio',
+  'voiceover',
+  'music',
+] as const satisfies readonly QuickEditTrack[];
+
 export interface QuickEditTrackVisibility {
   cursorMotion?: boolean;
   text?: boolean;
@@ -92,7 +106,9 @@ export interface QuickEditUiState {
   /** First entry reveals editing lanes; later mode switches preserve their settings. */
   advancedTracksInitialized?: boolean;
   tracks: QuickEditTrackVisibility;
-  /** Retained legacy data; the editor no longer applies lane locks. */
+  /** Absent in projects where View also controlled live fragments, borders and highlights. */
+  independentGraphics?: true;
+  /** Project edit protection. A lock does not disable rendering or selection. */
   lockedTracks?: Partial<Record<QuickEditTrack, boolean>>;
   /** Editor-only overlay display; the data and the export flag are untouched. */
   overlaysVisible: boolean;

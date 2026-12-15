@@ -307,10 +307,13 @@ it('validates source coordinates in the public result and reports protected inte
     });
     expect(await at(4)).not.toHaveProperty('scene.layers.0.unavailable');
     await switchTracks(false, true);
-    expect(await at(3)).toMatchObject({ scene: { layers: [{ kind: 'rectangle' }] } });
+    expect(await at(3)).toMatchObject({
+      scene: { layers: [{ source, unavailable: 'protected' }, { kind: 'rectangle' }] },
+    });
     await switchTracks(true, false);
-    expect(await at(3)).toMatchObject({ scene: { layers: [{ source }] } });
-    expect(await at(3)).not.toHaveProperty('scene.layers.0.unavailable');
+    expect(await at(3)).toMatchObject({ scene: { layers: [] } });
+    await switchTracks(false, false);
+    expect(await at(3)).toMatchObject({ scene: { layers: [] } });
   } finally {
     agent.close();
   }
@@ -323,7 +326,7 @@ it('resolves a live ref in a dry run and refuses a late write after session clos
     type: 'tracks.switch',
     version: (await agent.inspect()).version,
     requestId: crypto.randomUUID(),
-    enabled: { zoom: true, annotationEffects: false },
+    enabled: { zoom: false, annotationEffects: true },
   });
   const before = await agent.inspect();
   const request = {
@@ -456,6 +459,12 @@ it('checks a short lifted region and reports its actual visibility without commi
   const agent = open();
   agent.session.setAutosaveEnabled(false);
   try {
+    await agent.execute({
+      type: 'tracks.switch',
+      version: (await agent.inspect()).version,
+      requestId: crypto.randomUUID(),
+      enabled: { annotationEffects: false, zoom: true },
+    });
     let before = await agent.inspect();
     const source = { x: 0.1, y: 0.3, width: 0.4, height: 0.2 };
     const live = { type: 'shape.create', timeDomain: 'result', start: 5, end: 6, source };
@@ -564,6 +573,12 @@ it('checks a hidden live clip changed through track.patch by index or address', 
         end: start + 1,
         source,
       })),
+    });
+    await agent.execute({
+      type: 'tracks.switch',
+      version: (await agent.inspect()).version,
+      requestId: crypto.randomUUID(),
+      enabled: { annotationEffects: false, zoom: true },
     });
     const before = await agent.inspect();
     const id =

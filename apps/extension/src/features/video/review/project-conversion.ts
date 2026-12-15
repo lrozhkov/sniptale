@@ -1,3 +1,4 @@
+import { usesPreviousGraphicsSwitch } from './advanced/track-controls';
 import { usesCameraLens } from '../project/motion/focus-keyframes';
 import { planReviewCutTransitions, reviewStandaloneTransitionPlacements } from './cuts';
 import {
@@ -45,6 +46,7 @@ import {
 } from './project-scene';
 import { loadQuickEditAdvancedState } from './advanced/validation';
 import {
+  appliedReviewMotion,
   resolveQuickEditEffectiveEdits,
   resolveQuickEditEffectiveFeatures,
 } from './advanced/effective';
@@ -159,6 +161,8 @@ export function planReviewProjectConversion(args: {
   if (!document) return blocked({ kind: 'invalid-document' });
   const advanced = loadQuickEditAdvancedState({ ...document.advancedContent, ui: args.ui });
   if (!advanced) return blocked({ kind: 'invalid-document', field: 'ui' });
+  if (advanced.ui.mode === 'advanced' && usesPreviousGraphicsSwitch(advanced))
+    return blocked({ kind: 'unmapped-content', field: 'zoom' });
   const application = resolveQuickEditEffectiveFeatures(advanced);
   const edits = resolveQuickEditEffectiveEdits(document.edits, args.ui.mode);
   const pending = pendingContent(document.advancedContent);
@@ -446,7 +450,6 @@ export function planReviewProjectConversion(args: {
     source: { ...args.source, assetId: asset.id, sourceInstanceId: timeline.sourceInstanceId },
     scene: { width: scene.scene.width, height: scene.scene.height },
     visible: application.annotationEffectsTrackVisible,
-    focusVisible: application.zoomApplied,
     tracks: [...seedTracks, ...externalAudio.tracks, ...camera.tracks],
   });
   if (!annotations) return blocked({ kind: 'unmapped-content', field: 'annotationEffects' });
@@ -727,10 +730,14 @@ export function planReviewProjectConversion(args: {
     const { actionsEnabled: _enabled, ...content } = document.advancedContent;
     project = applyRecordingReviewInteractions(project, recordingId, content);
   }
+  // Native has one visibility switch for all motion. Never expose a hidden region.
+  const appliedMotion = appliedReviewMotion(advanced);
+  if (appliedMotion.length && appliedMotion.length !== advanced.zoom.regions.length)
+    return blocked({ kind: 'unmapped-content', field: 'zoom' });
   const motion = planReviewProjectMotion(
     project,
     document.advancedContent,
-    application.zoomApplied,
+    appliedMotion.length > 0,
     segments
   );
   if (!motion) return blocked({ kind: 'unmapped-content', field: 'zoom' });

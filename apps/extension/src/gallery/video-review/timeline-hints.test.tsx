@@ -347,6 +347,7 @@ it('suppresses non-text lane item hints while keeping headers, toolbar, and text
     act(() => headerBtn.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
     act(() => vi.advanceTimersByTime(500));
     expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Hide');
+    expect(host.querySelector<HTMLElement>('[role="tooltip"]')?.style.pointerEvents).toBe('none');
     act(() =>
       headerBtn.dispatchEvent(new MouseEvent('pointerout', { bubbles: true, relatedTarget: null }))
     );
