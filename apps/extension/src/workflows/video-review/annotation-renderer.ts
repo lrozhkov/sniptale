@@ -367,7 +367,8 @@ export async function createReviewAnnotationRenderer(
     dispose();
     throw error;
   }
-  const describe = (
+  const planEntries = (
+    purpose: 'model' | 'raster',
     time: number,
     density: Record<Plane, Size>,
     fps: number,
@@ -394,6 +395,7 @@ export async function createReviewAnnotationRenderer(
         });
         if (!planned) return [];
         if (
+          purpose === 'raster' &&
           definition.coverage &&
           !definition.coverage(
             animationRuntimeFrameIndex(definition.document.animation, planned.plan.time)
@@ -428,6 +430,12 @@ export async function createReviewAnnotationRenderer(
         ];
       });
   };
+  const describe = (
+    time: number,
+    density: Record<Plane, Size>,
+    fps: number,
+    instances?: readonly ReviewAnnotationEffect[]
+  ) => planEntries('raster', time, density, fps, instances);
   const documentsFor = (entries: ReturnType<typeof describe>) =>
     new Map(
       entries.map((entry) => {
@@ -1036,7 +1044,8 @@ export async function createReviewAnnotationRenderer(
     }
     if (!preparation.result) {
       if (preparation.building) return;
-      const entry = describe(time, args.densityAt(time), args.fps, [instance])[0];
+      // The first sample identifies the model even when no layer is visible yet.
+      const entry = planEntries('model', time, args.densityAt(time), args.fps, [instance])[0];
       const definition = definitions.get(instance.snapshotId);
       if (!entry || !definition) return false;
       preparation.building = true;

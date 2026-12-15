@@ -2269,7 +2269,14 @@ it('preserves documents, executor initialization, and warm cancellation on empty
 });
 
 it('prepares an upcoming model on the current GPU executor and renders at the actual play time', async () => {
-  const f = await fixture();
+  await checkModelPreparation(await fixture());
+});
+
+it('prepares the model before a transparent opening without rasterizing the empty frame', async () => {
+  await checkModelPreparation(await sparseShapeFixture(12), true);
+});
+
+async function checkModelPreparation(f: Awaited<ReturnType<typeof fixture>>, emptyStart = false) {
   vi.stubGlobal('ImageBitmap', class {});
   const modelPreparationContext = {};
   const foreground = {
@@ -2342,6 +2349,12 @@ it('prepares an upcoming model on the current GPU executor and renders at the ac
       progress: 0,
       inputFrames: {},
     });
+    if (emptyStart) {
+      const initial = await renderer.prepareGpu(2, density, 30, signal);
+      expect(initial.entries).toHaveLength(0);
+      initial.release();
+      expect(foreground.prepareGpuFrame).not.toHaveBeenCalled();
+    }
     const playTime = 2.5;
     const frame = await renderer.prepareGpu(playTime, density, 30, signal);
     try {
@@ -2358,7 +2371,7 @@ it('prepares an upcoming model on the current GPU executor and renders at the ac
   } finally {
     renderer.dispose();
   }
-});
+}
 
 it('keeps adoption and warm speculation monotonic until the playback clock resets', async () => {
   const f = await fixture(['title', 'frame']);
@@ -3094,7 +3107,7 @@ it('keeps piecewise phase tempo across cuts, speed, and freeze in renderer plann
   }
 });
 
-it('omits empty shape intervals and restores the active layer at both edges after a seek', async () => {
+async function sparseShapeFixture(firstFrame: number) {
   const f = await fixture(['frame']);
   const layer = (ind: number, ip: number, op: number) => ({
     ty: 4,
@@ -3121,7 +3134,7 @@ it('omits empty shape intervals and restores the active layer at both edges afte
       ip: 0,
       op: 240,
       fr: 30,
-      layers: [layer(1, 90, 120), layer(2, 0, 30)],
+      layers: [layer(1, 90, 120), layer(2, firstFrame, 30)],
     },
   });
   const sha256 = createHash('sha256').update(source).digest('hex');
@@ -3137,6 +3150,11 @@ it('omits empty shape intervals and restores the active layer at both edges afte
   instance.snapshotId = id;
   instance.controls = {};
   delete instance.anchors;
+  return f;
+}
+
+it('omits empty shape intervals and restores the active layer at both edges after a seek', async () => {
+  const f = await sparseShapeFixture(0);
   const prepareGpuFrame = vi.fn(async (request: EffectRuntimeRenderCommand) => f.success(request));
   const renderer = await createReviewAnnotationRenderer(f.scene, {
     ...f.deps,
