@@ -199,6 +199,13 @@ export function isValidAIModelOperationConfiguration(value: unknown): value is R
   return false;
 }
 
+export function isAIModelInManagementMode(
+  model: AIModelOperationSubject,
+  management: AIModelManagement | undefined
+): boolean {
+  return model.source !== 'catalog' || management === 'automatic';
+}
+
 /** Intersects configured model capabilities, management mode and the admitted provider adapter. */
 export function supportsAIProviderModelOperation(
   model: AIModelOperationSubject,
@@ -211,7 +218,7 @@ export function supportsAIProviderModelOperation(
 ): boolean {
   if (provider.enabled === false || !getAIProviderDefinition(provider.connectionType).available)
     return false;
-  if (model.source === 'catalog' && provider.management !== 'automatic') return false;
+  if (!isAIModelInManagementMode(model, provider.management)) return false;
   return (
     getAIProviderOperations(provider.connectionType).includes(operation) &&
     supportsAIModelOperation(model, operation)

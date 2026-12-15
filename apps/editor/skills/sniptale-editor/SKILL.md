@@ -322,7 +322,7 @@ Use the CLI only with explicit permission for the destination. A new connection 
 {"operation":"add-provider","name":"Local","connectionType":"openai-compatible","baseUrl":"http://127.0.0.1:8080/v1","management":"manual"}
 ```
 
-2. Check `ai list` again. If the model is absent, use the provider ID and incarnation from that list.
+2. Check `ai list` again. In manual mode, the list excludes automatic catalog entries. If the model is absent, use the provider ID and incarnation from that list.
 
 ```json
 {"operation":"add-model","providerId":"ID","providerIncarnation":"INCARNATION","modelCode":"MODEL","task":"speech","audio":{"speech":{"voiceId":"VOICE","responseFormat":"mp3"}}}

@@ -1,7 +1,10 @@
 import { z } from 'zod';
 import { MessageType } from '@sniptale/runtime-contracts/messaging/message-types';
 import { AI_MODEL_OPERATIONS, AI_PERSISTED_SCENARIOS } from '../../contracts/settings/ai-catalog';
-import { supportsAIScenarioModel } from '../../contracts/settings/model-operation';
+import {
+  isAIModelInManagementMode,
+  supportsAIScenarioModel,
+} from '../../contracts/settings/model-operation';
 import { ProviderFormSchema } from '../../features/ai/schemas/ai-settings';
 import { loadSettings } from '../../composition/persistence/settings';
 import { loadVoiceInputCorrectionSystemPrompt } from '../../composition/persistence/ai-settings';
@@ -83,7 +86,7 @@ function editorConfiguration(
     if (!catalog) throw new Error('unavailable');
     const providers = catalog.providers.filter((p) => p.connectionType !== 'chrome-built-in');
     if (input.operation === 'list') {
-      const ids = new Set(providers.map((p) => p.id));
+      const byId = new Map(providers.map((p) => [p.id, p]));
       return {
         providers: providers.map(
           ({
@@ -107,7 +110,10 @@ function editorConfiguration(
           })
         ),
         models: catalog.models
-          .filter((m) => ids.has(m.providerId))
+          .filter((model) => {
+            const provider = byId.get(model.providerId);
+            return provider && isAIModelInManagementMode(model, provider.management);
+          })
           .map(({ id, providerId, modelCode, displayName, operation, capabilities, enabled }) => ({
             id,
             providerId,

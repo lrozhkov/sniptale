@@ -149,6 +149,51 @@ it('limits CLI writes to new connections and bound models', async () => {
   expect(Reflect.get(window, 'sniptaleConfigureAI')).toBeUndefined();
 });
 
+it('lists only the manual copy of a catalog model until automatic management is active', async () => {
+  startEditorServices();
+  const configure = (
+    window as Window & { sniptaleConfigureAI?: (input: unknown) => Promise<unknown> }
+  ).sniptaleConfigureAI!;
+  const provider = {
+    id: crypto.randomUUID(),
+    management: 'manual',
+    connectionType: 'openai-compatible',
+    destinationBinding: 'sha256:' + '1'.repeat(64),
+  };
+  const manual = {
+    id: crypto.randomUUID(),
+    providerId: provider.id,
+    source: 'manual',
+    operation: 'speech',
+    modelCode: 'demo-tts',
+  };
+  const automatic = { ...manual, id: crypto.randomUUID(), source: 'catalog' };
+  const selection = {
+    operation: 'select',
+    scenario: 'gallery-speech',
+    destinationBinding: provider.destinationBinding,
+    modelId: automatic.id,
+  };
+  deps.query.mockResolvedValue({
+    modelSelection: { providers: [provider], models: [automatic, manual] },
+  });
+  deps.mutate.mockClear();
+  await expect(configure(selection)).rejects.toThrow('unavailable');
+  expect(deps.mutate).not.toHaveBeenCalled();
+  await expect(configure({ operation: 'list' })).resolves.toMatchObject({
+    models: [{ id: manual.id }],
+  });
+  await expect(configure({ ...selection, modelId: manual.id })).resolves.toMatchObject({
+    modelId: manual.id,
+  });
+  provider.management = 'automatic';
+  await expect(configure({ operation: 'list' })).resolves.toMatchObject({
+    models: [{ id: automatic.id }, { id: manual.id }],
+  });
+  await expect(configure(selection)).resolves.toMatchObject({ modelId: automatic.id });
+  window.dispatchEvent(new Event('pagehide'));
+});
+
 it('rejects concurrent and stale dictation and preserves the transcript if correction fails', async () => {
   startEditorServices();
   const owner = vi.mocked(installEditorServices).mock.calls.at(-1)![0];
