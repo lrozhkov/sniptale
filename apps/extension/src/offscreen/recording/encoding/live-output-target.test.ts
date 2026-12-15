@@ -119,7 +119,27 @@ describe('live encoded output batching', () => {
     expect(publish).toHaveBeenCalledTimes(1);
   });
 
-  it('applies durable backpressure while a full encoded block is awaiting acknowledgement', async () => {
+  it('keeps encoding through a delayed first block but waits for durability at publication', async () => {
+    const held = deferred();
+    const chunks: Blob[] = [];
+    const append = vi.fn(async (chunk: Blob) => {
+      await held.promise;
+      chunks.push(chunk);
+    });
+    const { output, source } = createMuxer(createLiveOutputTarget({ append }));
+    await output.start();
+    await addPackets(source, 300);
+    expect(append).toHaveBeenCalledOnce();
+    source.close();
+    const publish = vi.fn();
+    const done = output.finalize().then(publish);
+    expect(publish).not.toHaveBeenCalled();
+    held.resolve();
+    await done;
+    expect(await readPackets(chunks)).toHaveLength(300);
+  });
+
+  it('applies durable backpressure when the encoded backlog fills', async () => {
     const entered = deferred();
     const acknowledged = deferred();
     const chunks: Blob[] = [];
@@ -131,7 +151,7 @@ describe('live encoded output batching', () => {
     const { output, source } = createMuxer(createLiveOutputTarget({ append }));
     await output.start();
     let inputCompleted = false;
-    const input = addPackets(source, 150).then(() => {
+    const input = addPackets(source, 4352).then(() => {
       inputCompleted = true;
     });
     await entered.promise;
@@ -141,7 +161,7 @@ describe('live encoded output batching', () => {
     await input;
     source.close();
     await output.finalize();
-    expect(await readPackets(chunks)).toHaveLength(150);
+    expect(await readPackets(chunks)).toHaveLength(4352);
   });
 
   it('refuses a format that seeks into bytes already acknowledged by staging', async () => {

@@ -9,7 +9,18 @@ export function createObservationDelivery<Packet>(args: {
   let inFlight: Packet | null = null;
   let running: Promise<boolean> | null = null;
 
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  function cancelScheduled() {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+  }
+  // Batch independent browser tasks. Keep new input queued while an earlier send awaits its ACK.
+  function schedule() {
+    timer ??= setTimeout(() => void pump(), 3000);
+  }
+
   function pump(): Promise<boolean> {
+    cancelScheduled();
     if (running) return running;
     const work = (async () => {
       if (args.beforeDrain) await args.beforeDrain();
@@ -26,6 +37,7 @@ export function createObservationDelivery<Packet>(args: {
           if (!inFlight) return true;
           await args.send(structuredClone(inFlight));
           inFlight = null;
+          if (timer !== undefined) return true;
         }
       } catch {
         return false;
@@ -35,11 +47,11 @@ export function createObservationDelivery<Packet>(args: {
       if (running !== completion) return drained;
       running = null;
       // Also drain input accepted after the empty-queue check.
-      return drained && args.hasPending() ? pump() : drained;
+      return drained && timer === undefined && args.hasPending() ? pump() : drained;
     });
     running = completion;
     return completion;
   }
 
-  return { pump, inFlight: () => inFlight };
+  return { pump, schedule, cancelScheduled, inFlight: () => inFlight };
 }

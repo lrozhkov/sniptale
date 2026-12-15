@@ -59,10 +59,72 @@ function setup(send?: (packet: RecordingCursorObservationPacket) => Promise<void
 }
 
 describe('bounded browser cursor source', () => {
-  it('streams more than 4096 observations without a lifetime cap or fixed-rate filter', async () => {
+  it('keeps time-based motion within one pixel and retains every click and reversal', async () => {
+    const { source, packets } = setup();
+    const path = Array.from({ length: 1001 }, (_, i) => ({
+      ...point,
+      x: 500 - Math.abs(500 - i),
+      y: 80 + Math.sin(i / 70) * 50,
+    }));
+    path.forEach((value, i) => source.sample(moment(i), value));
+    const last = path.at(-1)!;
+    source.sample(moment(1001), { ...last, event: 'down', button: 'left' });
+    const up = source.sample(moment(1002), { ...last, event: 'up', button: 'left' });
+    source.sample(moment(1003), {
+      ...last,
+      event: 'click',
+      button: 'left',
+      relatedLocalSequence: up,
+    });
+    await source.flush();
+    const samples = packets.flatMap((p) => p.records).filter((s) => s.kind === 'sample');
+    expect(samples.length).toBeLessThan(100);
+    expect(samples.map((s) => s.localSequence)).toEqual(samples.map((_, i) => i));
+    expect(samples.slice(-3).map((s) => [s.event, s.activeTimeUs])).toEqual([
+      ['down', 1001000],
+      ['up', 1002000],
+      ['click', 1003000],
+    ]);
+    expect(samples.at(-1)?.relatedLocalSequence).toBe(samples.at(-2)?.localSequence);
+    expect(samples.some((s) => s.x === 500)).toBe(true);
+    let cursor = 1;
+    let error = 0;
+    path.forEach(({ x, y }, i) => {
+      while (samples[cursor]!.activeTimeUs < i * 1000) cursor++;
+      const a = samples[cursor - 1]!,
+        b = samples[cursor]!;
+      const t = (i * 1000 - a.activeTimeUs) / (b.activeTimeUs - a.activeTimeUs);
+      error = Math.max(
+        error,
+        Math.hypot(x - a.x! - (b.x! - a.x!) * t, y - a.y! - (b.y! - a.y!) * t)
+      );
+    });
+    expect(error).toBeLessThanOrEqual(1);
+  });
+
+  it('batches independent pointer tasks without exhausting the tab message budget', async () => {
+    vi.useFakeTimers();
+    try {
+      const { source, packets } = setup();
+      for (let frame = 0; frame < 720; frame++) {
+        source.sample(moment(frame * 16), { ...point, x: frame });
+        await vi.advanceTimersByTimeAsync(16);
+      }
+      expect(packets).toHaveLength(3);
+      source.close();
+      expect(await source.flush()).toBe(true);
+      expect(packets.flatMap((packet) => packet.records).at(-1)).toMatchObject({ x: 719 });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('streams more than 4096 distinct turns without a lifetime cap or fixed-rate filter', async () => {
     const { source, packets } = setup();
     for (let chunk = 0; chunk < 100; chunk++) {
-      for (let i = 0; i < 100; i++) source.sample(moment(chunk * 100 + i), point);
+      for (let i = 0; i < 100; i++)
+        source.sample(moment(chunk * 100 + i), { ...point, x: 10 * (i % 2) });
       expect(await source.flush()).toBe(true);
     }
     expect(packets.flatMap((packet) => packet.records)).toHaveLength(10000);
@@ -74,7 +136,7 @@ describe('bounded browser cursor source', () => {
     const gate = deferred();
     const { source, packets } = setup();
     source.waitForCalibration(gate.promise);
-    for (let i = 0; i < 10000; i++) source.sample(moment(i), point);
+    for (let i = 0; i < 10000; i++) source.sample(moment(i), { ...point, x: 10 * (i % 2) });
     source.boundary(moment(10000), 'stop');
     expect(source.pendingCount).toBe(512);
     gate.resolve();
@@ -206,7 +268,7 @@ describe('bounded browser cursor source', () => {
     });
     source.sample(moment(1), point);
     await Promise.resolve();
-    for (let i = 2; i < 100; i++) source.sample(moment(i), point);
+    for (let i = 2; i < 100; i++) source.sample(moment(i), { ...point, x: 10 * (i % 2) });
     source.close();
     source.sample(moment(100), point);
     gate.resolve();

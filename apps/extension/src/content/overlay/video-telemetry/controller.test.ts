@@ -830,6 +830,7 @@ it.each([false, true])(
     });
     controller.enable('closing-packets', 0, null, 'blocks', 'blocks');
     sendTrusted(createPointerLikeEvent(40, 60));
+    await vi.advanceTimersByTimeAsync(3000);
     await Promise.all([eventsEntered.promise, cursorEntered.promise]);
     try {
       if (phaseChange) {
