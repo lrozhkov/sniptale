@@ -147,6 +147,8 @@ Give a new focus, highlight, chapter, title, narration cue, or shape a unique `r
 
 Read the focus object before deletion. If it has incoming links, check `dependents`. Set `onDependents` to `"unlink"` to remove those links and keep the other shots. A single copy gets new key IDs and no outgoing link. Overlapping copies of a zoom stay inactive until you move them to a free interval.
 
+To change the stacking order of a shape, title or animation, read its `order` property with `tracks objects ID`. Use the number in `front` or `back` as the value for `{"action":"set","path":["order"],"value":0}` in `object.edit`. The other layers keep their relative order. Read the new order before you move another layer. Check the frame. The order applies within each plane.
+
 Use `object.split` to split a shape at a result time in seconds. For example, use `{"type":"object.split","id":"$card","at":2.5,"ref":"right"}` in `edit.batch` after you create `card`. The original address selects the left part. Use `$right` to change the right part in the same batch. Both parts keep the motion and layer order. To trim a shape on the result timeline, move its start or end inward with `object.edit`.
 
 Use `shape.create` for screen graphics. Set `kind` to `rectangle` (default), `ellipse`, `line` or `arrow`. These shapes stay on the screen when the camera moves. Use `highlight.create` for a border around a control in the recording. Only rectangles accept `source` or `fullFrame`. For lines and arrows, set `strokeWidth` to 1–32 canvas pixels and `values.fill` to the line color. See the [editing guide](references/editing-style.md) for placement.

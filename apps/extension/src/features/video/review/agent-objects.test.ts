@@ -1836,3 +1836,76 @@ it('reports effective fades on a short recording before a first edge gesture', (
     ]),
   });
 });
+
+it('moves graphics across occupied orders without changing addresses or losing keys', () => {
+  const doc: ReviewDocument = {
+    edits: [],
+    annotations: [],
+    canvasComments: [],
+    advancedContent: createQuickEditAdvancedContent(),
+  };
+  const time = { timeDomain: 'result' as const, start: 0, end: 4 };
+  doc.advancedContent = planReviewBatch(doc, 5, [
+    { type: 'shape.create', ...time, keys: [{ property: 'x', at: 1, value: 0.2 }] },
+    { type: 'title.create', ...time, text: 'Heading' },
+    { type: 'shape.create', ...time },
+  ]).after;
+  const lane = doc.advancedContent.annotationEffects!;
+  const first = lane.shapeClips![0]!;
+  const last = lane.shapeClips![1]!;
+  const id = 'annotationEffects/shapeClips/@' + first.id;
+  const move = (value: number) =>
+    planReviewBatch(doc, 5, [
+      {
+        type: 'object.edit',
+        id,
+        action: 'update',
+        changes: [{ action: 'set', path: ['order'], value }],
+      },
+    ]).after;
+  for (const invalid of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1])
+    expect(() => move(invalid)).toThrow();
+  const after = move(2);
+  expect(after.annotationEffects).toMatchObject({
+    shapeClips: [
+      { ...last, order: 1 },
+      { ...first, order: 2 },
+    ],
+    textClips: [{ ...lane.textClips![0], order: 0 }],
+  });
+  expect(first.order).toBe(0);
+  doc.advancedContent = after;
+  expect(inspectReviewObjects(doc, id)).toMatchObject({
+    properties: expect.arrayContaining([
+      expect.objectContaining({
+        path: ['order'],
+        current: 2,
+        min: 0,
+        step: 1,
+        back: 0,
+        front: 2,
+        animation: 'none',
+      }),
+    ]),
+  });
+  expect(move(0)).toEqual({ ...after, annotationEffects: lane });
+  const copy = planReviewBatch(doc, 5, [
+    {
+      type: 'object.edit',
+      id,
+      action: 'duplicate',
+      changes: [{ action: 'set', path: ['order'], value: 0 }],
+    },
+  ]).after.annotationEffects!;
+  expect(copy.shapeClips?.map((c) => c.order)).toEqual([0, 2, 3]);
+  expect(copy.shapeClips![0]!.id).not.toBe(first.id);
+  expect(copy.shapeClips![2]).toMatchObject({ ...first, order: 3 });
+  doc.advancedContent = move(12);
+  expect(move(1).annotationEffects).toMatchObject({
+    shapeClips: [
+      { ...first, order: 1 },
+      { ...last, order: 12 },
+    ],
+    textClips: [{ order: 0 }],
+  });
+});

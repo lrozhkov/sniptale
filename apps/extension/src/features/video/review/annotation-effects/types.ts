@@ -182,28 +182,70 @@ export interface ReviewAnnotationEffectSnapshot {
   assets: ReviewAnnotationEffectAsset[];
 }
 
+function graphics(lane: ReviewAnnotationEffects) {
+  return [...lane.instances, ...(lane.textClips ?? []), ...(lane.shapeClips ?? [])];
+}
+
+export function annotationOrderBounds(lane: ReviewAnnotationEffects) {
+  const orders = graphics(lane).map((c) => c.order);
+  return {
+    back: orders.length ? Math.min(...orders) : 0,
+    front: orders.length ? Math.max(...orders) : 0,
+  };
+}
+
+/** Move into a shared slot. Rotate occupied slots without renumbering gaps. */
+export function moveAnnotationLayer(
+  lane: ReviewAnnotationEffects,
+  id: string,
+  order: number
+): ReviewAnnotationEffects {
+  if (!Number.isSafeInteger(order) || order < 0) throw Error('invalid-layer-order');
+  const clips = graphics(lane).sort((a, b) => a.order - b.order);
+  const from = clips.findIndex((c) => c.id === id);
+  if (from < 0) throw Error('missing-item');
+  const to = clips.findIndex((c) => c.order === order);
+  if (from === to) return lane;
+  const orders = new Map([[id, order]]);
+  if (to >= 0) {
+    const step = Math.sign(to - from);
+    for (let i = from; i !== to; i += step) orders.set(clips[i + step]!.id, clips[i]!.order);
+  }
+  return orderedLane(lane, orders);
+}
+
+function orderedLane(
+  lane: ReviewAnnotationEffects,
+  orders: ReadonlyMap<string, number>
+): ReviewAnnotationEffects {
+  const sort = <T extends { id: string; order: number }>(items: T[]) =>
+    items
+      .map((c) => {
+        const order = orders.get(c.id);
+        return order === undefined || order === c.order ? c : { ...c, order };
+      })
+      .sort((a, b) => a.order - b.order);
+  return {
+    ...lane,
+    instances: sort(lane.instances),
+    ...(lane.shapeClips ? { shapeClips: sort(lane.shapeClips) } : {}),
+    ...(lane.textClips ? { textClips: sort(lane.textClips) } : {}),
+  };
+}
+
 /** Reserves a shared order, compacting exhausted values without changing the stacking order. */
 export function prepareReviewAnnotationAppend(
   lane: ReviewAnnotationEffects = { enabled: true, instances: [] },
   count = 1
 ): { lane: ReviewAnnotationEffects; order: number } {
-  const clips = [...lane.instances, ...(lane.textClips ?? []), ...(lane.shapeClips ?? [])];
+  const clips = graphics(lane);
   const order = Math.max(-1, ...clips.map((item) => item.order)) + 1;
   if (Number.isSafeInteger(order + (count - 1))) return { lane, order };
 
   clips.sort((a, b) => a.order - b.order);
   const orders = new Map(clips.map((clip, index) => [clip.id, index]));
-  const reorder = <Clip extends { id: string; order: number }>(clip: Clip): Clip => ({
-    ...clip,
-    order: orders.get(clip.id) ?? clip.order,
-  });
   return {
-    lane: {
-      ...lane,
-      instances: lane.instances.map(reorder),
-      ...(lane.shapeClips ? { shapeClips: lane.shapeClips.map(reorder) } : {}),
-      ...(lane.textClips ? { textClips: lane.textClips.map(reorder) } : {}),
-    },
+    lane: orderedLane(lane, orders),
     order: clips.length,
   };
 }

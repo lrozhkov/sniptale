@@ -114,6 +114,8 @@ import {
 import { annotationLimits } from './annotation-effects/validation';
 import {
   prepareReviewAnnotationAppend,
+  annotationOrderBounds,
+  moveAnnotationLayer,
   textLoopFields,
   textTransitionFields,
   textMotionActive,
@@ -668,6 +670,26 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
         continue;
       if (isPlainRecord(current)) {
         walk(current, fields);
+        continue;
+      }
+      if (
+        path[0] === 'annotationEffects' &&
+        path.length === 3 &&
+        !parents.length &&
+        name === 'order' &&
+        document.advancedContent.annotationEffects
+      ) {
+        result.push({
+          path: fields,
+          current,
+          type: 'number',
+          animation: 'none',
+          write: 'validate-with-dry-run',
+          min: 0,
+          max: Number.MAX_SAFE_INTEGER,
+          step: 1,
+          ...annotationOrderBounds(document.advancedContent.annotationEffects),
+        });
         continue;
       }
       if (shape && path.length === 3 && !parents.length) {
@@ -1313,6 +1335,14 @@ export function planObjectEdit(
       operation: { ...metadata, target: 'advancedContent' as const, before: content, after },
     };
   }
+  const moveLayer =
+    root === 'annotationEffects' && path.length === 3 && changes.some((c) => c.path[0] === 'order');
+  let targetOrder: number | undefined;
+  if (moveLayer) {
+    if (typeof next['order'] !== 'number') throw Error('invalid-layer-order');
+    targetOrder = next['order'];
+    next['order'] = value['order'];
+  }
   if (duplicate && root === 'annotationEffects' && path.length === 3) {
     const { lane, order } = prepareReviewAnnotationAppend(content.annotationEffects);
     content = { ...content, annotationEffects: lane };
@@ -1406,6 +1436,10 @@ export function planObjectEdit(
       : undefined,
     { duration, edits: document.edits }
   );
+  if (targetOrder !== undefined) {
+    if (!after.annotationEffects || typeof next['id'] !== 'string') throw Error('missing-item');
+    after.annotationEffects = moveAnnotationLayer(after.annotationEffects, next['id'], targetOrder);
+  }
   return {
     id,
     operation: {

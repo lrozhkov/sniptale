@@ -18,7 +18,11 @@ import {
   reviewBuiltinTextTemplates,
 } from '../../features/video/review/annotation-effects/text-templates';
 import { createReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/text-animation';
-import { prepareReviewAnnotationAppend } from '../../features/video/review/annotation-effects/types';
+import {
+  prepareReviewAnnotationAppend,
+  annotationOrderBounds,
+  moveAnnotationLayer,
+} from '../../features/video/review/annotation-effects/types';
 import type {
   ReviewAnnotationEffect,
   ReviewAnnotationTextClip,
@@ -971,21 +975,8 @@ export function useReviewAnnotationEffects(
       if (draft.current) return;
       void stageField((lane) => {
         if (!lane?.shapeClips?.some((c) => c.id === id)) return lane;
-        const items = [...lane.shapeClips, ...lane.instances, ...(lane.textClips ?? [])].sort(
-          (a, b) => a.order - b.order
-        );
-        const ids = items.map((c) => c.id).filter((k) => k !== id);
-        if (front) ids.push(id);
-        else ids.unshift(id);
-        const orders = new Map(ids.map((key, index) => [key, index]));
-        const sort = <T extends Clip>(list: T[]) =>
-          list.map((c) => ({ ...c, order: orders.get(c.id)! })).sort((a, b) => a.order - b.order);
-        return {
-          ...lane,
-          shapeClips: sort(lane.shapeClips),
-          instances: sort(lane.instances),
-          ...(lane.textClips ? { textClips: sort(lane.textClips) } : {}),
-        };
+        const bounds = annotationOrderBounds(lane);
+        return moveAnnotationLayer(lane, id, front ? bounds.front : bounds.back);
       });
     },
     changeShape: (
