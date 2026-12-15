@@ -614,6 +614,8 @@ test('bounds diagnostics while Gallery is unavailable', async () => {
 
 import {
   trackReadRequest,
+  previewFile,
+  savePreview,
   previewRequest,
   readRequest,
   runSequence,
@@ -1126,4 +1128,90 @@ test('samples the full presentation independently of edit and source time', asyn
   timeline.error = 'indexing';
   await assert.rejects(times(false), /indexing/);
   assert.deepEqual(await times(true), [4, 12]);
+});
+
+test('waits for the exact preview, preserves async calls and cancels only the active job', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'editor-'));
+  const socket = join(dir, 'api.sock');
+  const version = crypto.randomUUID();
+  const calls = [];
+  const abort = new AbortController();
+  const stop = await listen(socket, (command) => {
+    calls.push(command);
+    if (command.type === 'preview.range') {
+      if (command.start === 5) throw Error('busy');
+      if (command.start === 3) abort.abort();
+      return { jobId: command.requestId, state: 'running', version };
+    }
+    return {
+      jobId: command.jobId,
+      state: command.type === 'export.cancel' ? 'cancelled' : 'ready',
+      version,
+    };
+  });
+  t.after(async () => {
+    await stop();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const send = await connect(socket);
+  const request = { type: 'preview.range', version, start: 0, end: 4, mode: 'audio' };
+  assert.equal((await send(request)).state, 'running');
+  assert.equal(calls.length, 1);
+  const ready = await send.mcp({ ...request, waitMs: 2000 });
+  assert.equal(ready.state, 'ready');
+  assert.equal(ready.jobId, calls[1].requestId);
+  assert.equal(calls[2].jobId, ready.jobId);
+  await assert.rejects(send({ ...request, waitMs: 2000, start: 5, end: 6 }), /busy/);
+  assert.equal(calls.length, 4);
+  await assert.rejects(send.mcp({ ...request, waitMs: 2000, start: 3 }, abort.signal), /cancelled/);
+  assert.equal(calls.at(-1).type, 'export.cancel');
+  assert.equal(calls.at(-1).jobId, calls.at(-2).requestId);
+});
+
+test('publishes a complete CLI preview once, without touching files on refusal or cancellation', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'editor-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, 'sound.wav');
+  const version = crypto.randomUUID();
+  const request = { from: '1', to: '2', source: true };
+  const preview = {
+    uri: 'sniptale://preview/' + crypto.randomUUID(),
+    bytes: 1,
+    mimeType: 'audio/wav',
+  };
+  const calls = [];
+  const send = async (input) => {
+    calls.push(input);
+    if (input.type === 'project.inspect') return { version };
+    return { state: 'ready', version, jobId: input.requestId, preview };
+  };
+  send.preview = async (uri) => ({ uri, mimeType: 'audio/wav', blob: 'YQ==' });
+  await assert.rejects(previewFile(send, 'video', file, request), /source-requires-audio/);
+  await assert.rejects(previewFile(send, 'audio', file, { ...request, to: '12' }), /invalid-range/);
+  assert.equal(calls.length, 0);
+  await assert.rejects(
+    savePreview(send, { state: 'running', jobId: 'pending' }, file),
+    /preview-running/
+  );
+  await assert.rejects(savePreview(send, { state: 'failed', error: 'stale' }, file), /stale/);
+  await assert.rejects(
+    savePreview(send, { state: 'ready', preview: { ...preview, bytes: 2 } }, file),
+    /invalid-preview/
+  );
+  await assert.rejects(
+    savePreview(send, { state: 'ready', preview }, file, AbortSignal.abort()),
+    /abort/i
+  );
+  assert.deepEqual(await readdir(dir), []);
+  const result = await previewFile(send, 'audio', file, request);
+  assert.equal(result.file, file);
+  assert.equal(calls[1].version, version);
+  assert.equal(calls[1].timeDomain, 'source');
+  assert.equal(await readFile(file, 'utf8'), 'a');
+  await writeFile(file, 'keep');
+  await assert.rejects(previewFile(send, 'audio', file, { ...request, version }), {
+    code: 'EEXIST',
+  });
+  assert.equal(await readFile(file, 'utf8'), 'keep');
+  assert.deepEqual(await readdir(dir), ['sound.wav']);
 });

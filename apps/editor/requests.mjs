@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { link, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { editorTools, parseEditingRequest } from '@sniptale/runtime-contracts/video/editing';
 
 // Derive the action list from the same discriminated schemas exported by MCP.
@@ -398,4 +398,73 @@ export function trackReadRequest(arg, extra) {
         ?.split('.')
         .map((k) => (/^\d+$/.test(k) ? Number(k) : k)) ?? [],
   };
+}
+
+/** Only the local CLI chooses a path. Never expose a filesystem sink to MCP. */
+export async function savePreview(send, job, out, signal) {
+  if (job.state !== 'ready' || !job.preview)
+    throw Error(
+      job.error ??
+        (job.state === 'running'
+          ? 'preview-running: ' + job.jobId
+          : job.state === 'cancelled'
+            ? 'cancelled'
+            : 'missing-preview')
+    );
+  signal?.throwIfAborted();
+  const { blob, mimeType } = await send.preview(job.preview.uri);
+  signal?.throwIfAborted();
+  const data = Buffer.from(blob, 'base64');
+  if (data.length !== job.preview.bytes || mimeType !== job.preview.mimeType)
+    throw Error('invalid-preview');
+  // Publish a complete file exclusively, including when another writer wins during the render.
+  const folder = await mkdtemp(join(dirname(out), '.sniptale-preview-'));
+  const temp = join(folder, 'media');
+  try {
+    await writeFile(temp, data, { flag: 'wx', mode: 0o600, signal });
+    signal?.throwIfAborted();
+    await link(temp, out);
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+  return { ...job, file: out };
+}
+
+export async function previewFile(send, mode, out, options, signal) {
+  if (
+    !out ||
+    !['audio', 'video', 'sheet'].includes(mode) ||
+    !options.from?.trim() ||
+    !options.to?.trim()
+  )
+    throw Error('expected-preview-mode-from-to-out');
+  const start = Number(options.from),
+    end = Number(options.to);
+  if (
+    !Number.isFinite(start) ||
+    !Number.isFinite(end) ||
+    start < 0 ||
+    end <= start ||
+    end - start > 10
+  )
+    throw Error('invalid-range: select up to 10 seconds');
+  if (options.source && mode !== 'audio') throw Error('source-requires-audio');
+  const version = options.version ?? (await send({ type: 'project.inspect' })).version;
+  const request = parseEditingRequest({
+    type: 'preview.range',
+    version,
+    requestId: randomUUID(),
+    mode,
+    start,
+    end,
+    levels: mode !== 'sheet',
+    timeDomain: options.source ? 'source' : 'result',
+    waitMs: 30000,
+  });
+  const job = await send(request, signal);
+  if (job.state === 'running') {
+    await send({ type: 'export.cancel', jobId: job.jobId });
+    throw Error('preview-timeout: select a shorter interval or use asynchronous preview.range');
+  }
+  return savePreview(send, job, out, signal);
 }

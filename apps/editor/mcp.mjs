@@ -56,7 +56,7 @@ export async function connectMcp(tools, version, call, createProject, desktop) {
   });
   server.onclose = client.close;
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }));
-  server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
+  server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) => {
     try {
       if (
         !tools.some((tool) => tool.name === params.name) ||
@@ -73,7 +73,7 @@ export async function connectMcp(tools, version, call, createProject, desktop) {
         ['timeline.edit', 'edit.batch'].includes(params.name)
       )
         previewRequest({ ...params.arguments, type: params.name });
-      const scoped = desktop?.(params);
+      const scoped = desktop?.(params, signal);
       const request = { ...params.arguments, type: params.name };
       const value = scoped
         ? await scoped
@@ -81,16 +81,25 @@ export async function connectMcp(tools, version, call, createProject, desktop) {
           ? await createProject(params.arguments.version)
           : params.name === 'frames.render'
             ? await collectFrames(client.invoke, request)
-            : await client.invoke(request);
-      if (params.name === 'export.status' && value.preview) {
+            : params.name === 'preview.range'
+              ? await call(request, signal)
+              : await client.invoke(request);
+      if ((params.name === 'export.status' || params.name === 'preview.range') && value.preview) {
         const { uri, mimeType, bytes: size } = value.preview;
         const content = [
           { type: 'text', text: JSON.stringify(value) },
           { type: 'resource_link', name: 'Preview', uri, mimeType, size },
         ];
-        if (mimeType === 'image/png') {
+        if (
+          mimeType === 'image/png' ||
+          (mimeType === 'audio/wav' && params.name === 'preview.range')
+        ) {
           const { blob } = await call.preview(uri);
-          content.push({ type: 'image', mimeType, data: blob });
+          content.push({
+            type: mimeType === 'image/png' ? 'image' : 'audio',
+            mimeType,
+            data: blob,
+          });
         }
         return { structuredContent: value, content };
       }

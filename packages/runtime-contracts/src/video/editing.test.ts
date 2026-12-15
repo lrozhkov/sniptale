@@ -446,3 +446,19 @@ it('accepts addressable recuts with no styling operations and rejects malformed 
     expect(() => parseEditingRequest({ ...batch, timeline })).toThrow();
   }
 });
+
+it('keeps waiting for a preview optional and bounded', () => {
+  const request = {
+    type: 'preview.range',
+    mode: 'audio',
+    timeDomain: 'source',
+    version: crypto.randomUUID(),
+    requestId: crypto.randomUUID(),
+    start: 1,
+    end: 3,
+    waitMs: 30000,
+  };
+  expect(parseEditingRequest(request)).toEqual(request);
+  for (const waitMs of [30001, -1, 1.5])
+    expect(() => parseEditingRequest({ ...request, waitMs })).toThrow();
+});

@@ -771,6 +771,7 @@ const batchIssue = z.strictObject({
 export type EditingBatchIssue = z.infer<typeof batchIssue>;
 
 const previewResource = z.strictObject({
+  timeDomain: z.enum(['source', 'result']).optional(),
   uri: z.string().startsWith('sniptale://preview/'),
   mimeType: z.enum(['video/mp4', 'video/webm', 'audio/wav', 'image/png']),
   expiresAt: z.number().describe('Unix time in milliseconds.'),
@@ -794,7 +795,7 @@ const previewResource = z.strictObject({
               .number()
               .nonnegative()
               .nullable()
-              .describe('First maximum on the result clock, or null for silence.'),
+              .describe('First maximum on the selected clock, or null for silence.'),
             windows: z
               .array(
                 z.strictObject({
@@ -1283,16 +1284,28 @@ export const editingTools = [
   ),
   tool(
     'preview.range',
-    'Preview a saved result interval up to 10 seconds. Use export.status with jobId. ' +
+    'Preview up to 10 seconds. Set waitMs:30000 for ready media. If running, use export.status with jobId. ' +
       'Read the resource within five minutes. Use sheet for clients without video support.',
     {
       version,
       requestId: write.requestId,
+      waitMs: z
+        .int()
+        .min(0)
+        .max(30000)
+        .optional()
+        .describe('Wait for a ready preview. Omit for an asynchronous job.'),
+      timeDomain: z
+        .enum(['source', 'result'])
+        .optional()
+        .describe(
+          'Default result. Use source with audio only for the original recording, including muted audio.'
+        ),
       start: z.number().nonnegative(),
       end: z
         .number()
         .positive()
-        .describe('Exclusive result time in seconds. Use 3 seconds for a first check.'),
+        .describe('Exclusive time in seconds on the selected clock. Maximum interval 10 seconds.'),
       levels: z
         .boolean()
         .optional()

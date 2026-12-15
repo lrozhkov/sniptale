@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { actionHelp, describeFields } from './requests.mjs';
 import { desktopSession } from './wake.mjs';
 import {
@@ -455,6 +456,34 @@ export async function listen(
   };
 }
 
+// Waiting belongs to the requesting client. Never hold the editor command queue while polling.
+async function waitForOutput(command, send, mcp, signal) {
+  const preview = command.type === 'preview.range';
+  const waitMs = command.waitMs ?? (!preview && mcp ? 20000 : 0);
+  if (!Number.isInteger(waitMs) || waitMs < 0 || waitMs > 30000) throw Error('invalid-request');
+  if (signal?.aborted) throw Error('cancelled');
+  const deadline = Date.now() + waitMs;
+  const jobId = preview ? command.requestId : command.jobId;
+  const status = { type: 'export.status', jobId, waitMs: 0 };
+  let job = await send(command);
+  for (;;) {
+    if (job.jobId !== jobId || (preview && job.version !== command.version)) throw Error('stale');
+    if (signal?.aborted) {
+      if (preview && job.state === 'running') await send({ type: 'export.cancel', jobId });
+      throw Error('cancelled');
+    }
+    const remaining = deadline - Date.now();
+    if (job.state !== 'running' || remaining <= 0) return job;
+    try {
+      await delay(Math.min(preview ? 250 : 1000, remaining), undefined, { signal });
+    } catch (error) {
+      if (!signal?.aborted) throw error;
+      continue;
+    }
+    job = await send(status);
+  }
+}
+
 export async function connect(socketPath, { audio = [], media = [], trackTypes, catalog } = {}) {
   const windows = process.platform === 'win32';
   const instance = windows
@@ -486,7 +515,8 @@ export async function connect(socketPath, { audio = [], media = [], trackTypes, 
   const invoke = async (
     command,
     mcp = false,
-    thread = mcp ? undefined : process.env.CODEX_THREAD_ID
+    thread = mcp ? undefined : process.env.CODEX_THREAD_ID,
+    signal
   ) => {
     if (command?.type === guideTool.name && catalog) {
       const parsed = guideTool.request.safeParse(command);
@@ -510,21 +540,16 @@ export async function connect(socketPath, { audio = [], media = [], trackTypes, 
     }
     if (automaticRequestId(command?.type) && !Object.hasOwn(command, 'requestId'))
       command = { ...command, requestId: randomUUID() };
-    if (command?.type === 'export.status') {
-      const deadline =
-        Date.now() +
-        (Number.isInteger(command.waitMs) && command.waitMs >= 0 && command.waitMs <= 30000
-          ? command.waitMs
-          : command.waitMs === undefined && mcp
-            ? 20000
-            : 0);
-      const status = () => post(mcp ? '/mcp' : '/', command);
-      let job = await status();
-      while (job.state === 'running' && Date.now() < deadline) {
-        await new Promise((resolve) => setTimeout(resolve, Math.min(1000, deadline - Date.now())));
-        job = await status();
-      }
-      return job;
+    if (
+      command?.type === 'export.status' ||
+      (command?.type === 'preview.range' && command.waitMs)
+    ) {
+      return waitForOutput(
+        command,
+        (input) => post(mcp ? '/mcp' : '/', input, thread),
+        mcp,
+        signal
+      );
     }
     const voice = command?.type === 'voice.attach' || command?.type === 'audio.import';
     const names =
@@ -538,11 +563,11 @@ export async function connect(socketPath, { audio = [], media = [], trackTypes, 
       ? post(mcp ? '/mcp-grant' : '/grant', { command, paths }, thread)
       : post(mcp ? '/mcp' : '/', command, thread);
   };
-  const call = (command) => invoke(command);
+  const call = (command, signal) => invoke(command, false, undefined, signal);
   call.heartbeat = (connectionId, delivery) => post('/heartbeat', { connectionId, delivery });
   call.signal = (event) => post('/signal', event);
   call.preview = (uri) => post('/preview', uri);
-  call.mcp = Object.assign((command) => invoke(command, true), {
+  call.mcp = Object.assign((command, signal) => invoke(command, true, undefined, signal), {
     preview: call.preview,
     heartbeat: call.heartbeat,
     signal: call.signal,
@@ -553,14 +578,14 @@ export async function connect(socketPath, { audio = [], media = [], trackTypes, 
   call.desktop = (action, tag) =>
     post('/desktop', { action, tag, thread: process.env.CODEX_THREAD_ID });
   // Desktop grants never enter the ordinary JSON command channel.
-  call.desktopMcp = ({ name, arguments: args, _meta }) => {
+  call.desktopMcp = ({ name, arguments: args, _meta }, signal) => {
     const tool = desktopTools.find((entry) => entry.name === name);
     if (!tool) {
       if (
         typeof _meta?.threadId === 'string' &&
         (automaticRequestId(name) || name === 'voice.generate' || name === 'voice.attach')
       )
-        return invoke({ ...args, type: name }, true, _meta.threadId);
+        return invoke({ ...args, type: name }, true, _meta.threadId, signal);
       return;
     }
     const parsed = tool.input.safeParse(args ?? {});

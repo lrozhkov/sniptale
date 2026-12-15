@@ -587,7 +587,7 @@ export function createGalleryAgentSession(
     const advancedReady = ui.mode === 'advanced' && !ui.modeSelectionPending;
     if (request.type === 'preview.range') {
       if (!output || dirty || error) throw new Error('save-required');
-      if (!advancedReady) throw new Error('advanced-required');
+      if (!advancedReady && request.timeDomain !== 'source') throw new Error('advanced-required');
       return output.preview.start(request, current);
     }
     if (request.type === 'export.start') {

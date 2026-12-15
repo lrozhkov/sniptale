@@ -82,6 +82,18 @@ async function render(
   sheet: RenderSheet
 ) {
   const { start, end, mode } = request;
+  if (request.timeDomain === 'source') {
+    const { resource, exporter } = context;
+    if (!exporter.index) throw Error('indexing');
+    if (!exporter.index.audioCodec) throw Error('missing-audio');
+    if ('url' in resource.file) throw Error('source-unavailable');
+    const blob = await extractReviewSpeechWav(resource.file, start, end, signal).catch((error) => {
+      signal.throwIfAborted();
+      throw Error('audio-decode', { cause: error });
+    });
+    signal.throwIfAborted();
+    return { blob, mimeType: 'audio/wav' as const, times: [], mix: await measure(blob, request) };
+  }
   const settings = {
     frameRate: 30,
     frameRateMode: 'constant',
@@ -197,8 +209,11 @@ export function createAgentPreview(context: () => PreviewContext, sheet: RenderS
         document,
         snapshot: { workspace },
       } = current.resource.session.getSnapshot();
-      const duration =
-        buildReviewTimeMap(workspace.source.duration, document.edits).at(-1)?.resultEnd ?? 0;
+      const source = request.timeDomain === 'source';
+      if (source && request.mode !== 'audio') throw Error('invalid-request');
+      const duration = source
+        ? workspace.source.duration
+        : (buildReviewTimeMap(workspace.source.duration, document.edits).at(-1)?.resultEnd ?? 0);
       const { start, end, version, requestId: jobId } = request;
       if (end > duration || end <= start || end - start > 10) throw Error('invalid-range');
       clear();
@@ -213,6 +228,7 @@ export function createAgentPreview(context: () => PreviewContext, sheet: RenderS
           retained = blob;
           next.preview = {
             ...summary,
+            timeDomain: request.timeDomain ?? 'result',
             start,
             end,
             uri: 'sniptale://preview/' + crypto.randomUUID(),

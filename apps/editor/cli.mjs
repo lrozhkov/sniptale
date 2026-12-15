@@ -3,6 +3,8 @@ import {
   actionHelp,
   compactHelp,
   previewRequest,
+  previewFile,
+  savePreview,
   describeRates,
   describeFields,
   trackReadRequest,
@@ -249,7 +251,7 @@ async function main() {
       rhythm: { type: 'boolean' },
       out: { type: 'string' },
       level: { type: 'string' },
-      source: { type: process.argv[2] === 'frames' ? 'boolean' : 'string' },
+      source: { type: ['frames', 'preview'].includes(process.argv[2]) ? 'boolean' : 'string' },
       limit: { type: 'string' },
       cursor: { type: 'string' },
       at: { type: 'string' },
@@ -303,6 +305,8 @@ async function main() {
         'sniptale-editor check --file PLAN.json    Preview edit.batch or timeline.edit with a fresh UUID.\n' +
         'sniptale-editor call [JSON | --file REQUEST.json]    Defaults to UTF-8 stdin.\n' +
         'sniptale-editor sequence --file PLAN.json    Run edits, batches, approved speech and saves.\n' +
+        'sniptale-editor preview audio|video|sheet --from SEC --to SEC --out FILE [--version UUID] [--source] ' +
+        '   Up to 10 seconds. Original audio only with --source.\n' +
         'sniptale-editor call JSON --out FILE    Save a ready preview from export.status. Never overwrite a file.\n' +
         'sniptale-editor frames 1,3.5,7 --out DIRECTORY [--settings JSON]    Use export settings for result frames.\n' +
         'sniptale-editor attach-codex VERSION    Use CODEX_THREAD_ID and SNIPTALE_CODEX_BIN.\n' +
@@ -487,6 +491,21 @@ async function main() {
     if (active) throw new Error('close-project-first');
     return console.log(JSON.stringify(await send.importVideo({ path: input, version })));
   }
+  if (action === 'preview') {
+    const controller = new AbortController();
+    const cancel = () => controller.abort(Error('cancelled'));
+    process.on('SIGINT', cancel);
+    process.on('SIGTERM', cancel);
+    try {
+      const send = await connect(socket);
+      return console.log(
+        JSON.stringify(await previewFile(send, arg, out, values, controller.signal))
+      );
+    } finally {
+      process.off('SIGINT', cancel);
+      process.off('SIGTERM', cancel);
+    }
+  }
   if (action === 'frames')
     return console.log(JSON.stringify(await saveFrames(await connect(socket), arg, out, values)));
   if (action === 'check') {
@@ -505,13 +524,7 @@ async function main() {
       const request = await bindLottieFile(await readRequest(arg, file), lottie);
       if (action === 'call' && out) {
         if (request.type !== 'export.status') throw Error('expected-preview-status');
-        const job = await send(request);
-        if (job.preview) {
-          const { blob } = await send.preview(job.preview.uri);
-          await writeFile(out, Buffer.from(blob, 'base64'), { flag: 'wx', mode: 0o600 });
-          job.file = out;
-        }
-        return console.log(JSON.stringify(job));
+        return console.log(JSON.stringify(await savePreview(send, await send(request), out)));
       }
       return console.log(
         JSON.stringify(action === 'call' ? await send(request) : await runSequence(send, request))

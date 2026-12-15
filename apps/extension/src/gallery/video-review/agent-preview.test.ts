@@ -203,3 +203,99 @@ it('measures a requested mix on the result clock with a partial last window and 
     await session.dispose();
   }
 });
+
+it('reads only a requested original audio window through the last source sample', async () => {
+  const { session } = createTextTakeBatchFixture();
+  const file = new Blob(['original']);
+  const index: { audioCodec: string | null } = { audioCodec: 'aac' };
+  const context = { resource: { session, file }, exporter: { index } } as unknown as OutputContext;
+  const output = createAgentOutput(() => context);
+  const end = session.getSnapshot().snapshot.workspace.source.duration;
+  const input = {
+    type: 'preview.range' as const,
+    start: end - 1,
+    end,
+    timeDomain: 'source' as const,
+    mode: 'audio' as const,
+    version: crypto.randomUUID(),
+    requestId: crypto.randomUUID(),
+  };
+  const decode = vi.mocked(extractReviewSpeechWav);
+  const wav = encodeReviewSpeechWav(new Float32Array(16000).fill(0.5));
+  decode.mockResolvedValueOnce(wav);
+  try {
+    expect(() => output.preview.start({ ...input, end: end + 0.01 })).toThrow('invalid-range');
+    expect(() => output.preview.start({ ...input, mode: 'video' })).toThrow('invalid-request');
+    const job = output.preview.start(input);
+    await vi.waitFor(() => expect(output.busy()).toBe(false));
+    expect(output.status(job.jobId, false)).toMatchObject({
+      state: 'ready',
+      preview: { timeDomain: 'source', mimeType: 'audio/wav', bytes: wav.size, mix: { peak: 0.5 } },
+    });
+    expect(decode).toHaveBeenCalledWith(file, end - 1, end, expect.any(AbortSignal));
+    expect(io.encode).not.toHaveBeenCalled();
+    index.audioCodec = null;
+    const missing = output.preview.start({ ...input, requestId: crypto.randomUUID() });
+    await vi.waitFor(() => expect(output.busy()).toBe(false));
+    expect(output.status(missing.jobId, false)).toMatchObject({
+      state: 'failed',
+      error: 'missing-audio',
+    });
+    expect(decode).toHaveBeenCalledTimes(1);
+  } finally {
+    output.close();
+    await session.dispose();
+  }
+});
+
+it('refuses original sound without a current session and revokes the resource on close', async () => {
+  const { session } = createTextTakeBatchFixture();
+  let available = false;
+  const file = new Blob(['original']);
+  const context = {
+    resource: { session, file },
+    exporter: { index: { audioCodec: 'aac' } },
+  } as unknown as OutputContext;
+  const agent = createGalleryAgentSession(
+    session,
+    () => available,
+    () => context
+  );
+  const decode = vi.mocked(extractReviewSpeechWav);
+  const { version } = await agent.execute({ type: 'project.inspect' });
+  const input = {
+    type: 'preview.range',
+    start: 0,
+    end: 1,
+    mode: 'audio',
+    timeDomain: 'source',
+    version,
+    requestId: crypto.randomUUID(),
+  };
+  try {
+    await expect(agent.execute(input)).rejects.toThrow('busy');
+    available = true;
+    await expect(agent.execute({ ...input, version: crypto.randomUUID() })).rejects.toThrow(
+      'stale'
+    );
+    await expect(agent.execute({ ...input, file: 'private.wav' })).rejects.toThrow(
+      'invalid-request'
+    );
+    expect(decode).not.toHaveBeenCalled();
+    decode.mockResolvedValue(encodeReviewSpeechWav(new Float32Array(16000)));
+    await agent.execute(input);
+    const status = async () =>
+      editingTools
+        .find((t) => t.name === 'export.status')!
+        .output.parse(await agent.execute({ type: 'export.status', jobId: input.requestId }));
+    await vi.waitFor(async () =>
+      expect(await status()).toMatchObject({ state: 'ready', preview: { mix: { peak: 0 } } })
+    );
+    const { preview } = await status();
+    agent.close();
+    await expect(agent.preview(preview!.uri)).rejects.toThrow('closed');
+  } finally {
+    agent.close();
+    await session.dispose();
+  }
+});
