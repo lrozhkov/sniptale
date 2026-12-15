@@ -103,7 +103,8 @@ export function retimeReviewTextDocument(
   previousEdit: ReviewEdit | null,
   nextEdit: ReviewEdit | null,
   preserveResultText = false,
-  preserveHeldResultText = false
+  preserveHeldResultText = false,
+  speeds?: readonly Extract<ReviewEdit, { kind: 'speed' }>[]
 ): ReviewTextDocument {
   return {
     ...document,
@@ -165,7 +166,12 @@ export function retimeReviewTextDocument(
       }
       const fragment = anchorText(original, before);
       if (!fragment.sourceAnchor) return original;
-      const clip = normalizeReviewVoiceoverTempo(textClip(fragment), previousEdit, nextEdit);
+      const clip = normalizeReviewVoiceoverTempo(
+        textClip(fragment),
+        previousEdit,
+        nextEdit,
+        speeds
+      );
       const sourceAnchor = { ...fragment.sourceAnchor, spans: clip.sourceAnchor! };
       const holdPolicy =
         preserveResultText && fragment.origin?.kind === 'voiceover' ? 'continue' : 'source';

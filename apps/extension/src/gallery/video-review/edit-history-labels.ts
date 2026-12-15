@@ -801,7 +801,13 @@ export function reviewEditHistoryTitle(operation: ReviewOperation, locale: AppLo
   if (operation.target === 'timelineInsertBatch') {
     const labels = new Set(
       operation.edits.map((edit) =>
-        actionCaption('Added', translate(editLabels[edit.kind], locale), locale)
+        edit.kind === 'replace'
+          ? actionCaption(
+              edit.after ? 'Updated' : 'Removed',
+              translate(editLabels[edit.before.kind], locale),
+              locale
+            )
+          : actionCaption('Added', translate(editLabels[edit.kind], locale), locale)
       )
     );
     const content = advancedHistoryTitle(operation.before, operation.after, locale);

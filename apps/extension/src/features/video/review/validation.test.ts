@@ -1,4 +1,8 @@
-import { equalAdvancedContentValue, replayReviewHistory } from './document';
+import {
+  CANONICAL_REVIEW_EDIT_FLAGS,
+  equalAdvancedContentValue,
+  replayReviewHistory,
+} from './document';
 import { expect, it, vi } from 'vitest';
 import {
   getAdmittedReviewOperation,
@@ -1098,4 +1102,28 @@ it('admits only retained advancedContent/timelineDeleteBatch roots for zero-desc
   } finally {
     keys.mockRestore();
   }
+});
+
+it('rejects repeated or mismatched identities in a persisted recut', () => {
+  const before = createQuickEditAdvancedContent();
+  const cut = { id: 'a', kind: 'cut', start: 1, end: 2, requestedStart: 1, requestedEnd: 2 };
+  const step = { kind: 'replace', before: cut, after: null };
+  const parse = (...edits: unknown[]) =>
+    parseReviewOperation(
+      {
+        ...CANONICAL_REVIEW_EDIT_FLAGS,
+        target: 'timelineInsertBatch',
+        at: 1,
+        id: 'op',
+        before,
+        after: before,
+        edits,
+      },
+      10
+    );
+  expect(parse(step)).not.toBeNull();
+  expect(parse(step, step)).toBeNull();
+  expect(parse(step, cut)).toBeNull();
+  expect(parse({ ...step, after: { ...cut, id: 'b' } })).toBeNull();
+  expect(parse({ ...step, after: { ...cut, kind: 'speed', rate: 2 } })).toBeNull();
 });

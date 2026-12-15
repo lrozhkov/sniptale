@@ -166,3 +166,30 @@ it('creates optional role gains from a single field without resetting other chan
     ])
   ).toThrow('invalid-track');
 });
+
+it('keeps escaped edit identities and decoded frame facts immutable', () => {
+  const freeze = {
+    kind: 'freeze' as const,
+    id: 'a/b~c',
+    start: 1,
+    end: 1,
+    requestedStart: 1,
+    requestedEnd: 1,
+    duration: 1,
+    frameTime: 1,
+    frameDuration: 0.04,
+  };
+  const source = { ...doc, edits: [freeze] };
+  const patch = (key: string, value: string | number) =>
+    planExistingEdit(source, 10, {
+      kind: 'update',
+      id: 'edits/@a~1b~0c',
+      changes: [{ action: 'set', path: [key], value }],
+    });
+  expect(patch('duration', 2).operation).toMatchObject({ after: { ...freeze, duration: 2 } });
+  expect(() => patch('frameTime', 2)).toThrow('invalid-frame');
+  expect(() => patch('frameDuration', 0.05)).toThrow('invalid-frame');
+  expect(() => patch('duration', 0)).toThrow('invalid-item');
+  expect(() => patch('id', 'forged')).toThrow();
+  expect(freeze.id).toBe('a/b~c');
+});

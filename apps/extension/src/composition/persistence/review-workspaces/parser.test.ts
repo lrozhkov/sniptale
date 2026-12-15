@@ -9,6 +9,9 @@ import {
 } from '../../../features/video/review/advanced/defaults';
 import {
   advanceAdmittedVideoWorkspaceMetadata,
+  reviewOperationSupportsBaselineSchema,
+  alignWorkspaceHistoryOperations,
+  parseAdmittedVideoWorkspace,
   cloneAdmittedVideoWorkspace,
   getAdmittedVideoWorkspaceDocument,
   getAdmittedVideoWorkspaceSnapshot,
@@ -2344,4 +2347,58 @@ it('retains immutable admitted metadata across clone, append, and advance with i
       operation: parsedOp1,
     })
   ).toEqual({ status: 'fallback' });
+});
+
+it('checks both sides of a recut against the baseline and reuses only identical edits', () => {
+  const freeze = {
+    kind: 'freeze' as const,
+    id: 'hold',
+    start: 1,
+    end: 1,
+    requestedStart: 1,
+    requestedEnd: 1,
+    duration: 1,
+    frameTime: 1,
+    frameDuration: 0.04,
+  };
+  const changed = { ...freeze, shiftAudio: false };
+  const content = createQuickEditAdvancedContent();
+  const operation: ReviewOperation = {
+    target: 'timelineInsertBatch',
+    preserveUnderCuts: true,
+    preserveFocusAnchors: true,
+    id: 'recut',
+    at: 1,
+    edits: [{ kind: 'replace', before: freeze, after: changed }],
+    before: content,
+    after: content,
+  };
+  for (const edits of [
+    operation.edits,
+    [changed],
+    [{ kind: 'replace' as const, before: changed, after: null }],
+  ]) {
+    expect(reviewOperationSupportsBaselineSchema({ ...operation, edits }, 48)).toBe(false);
+    expect(reviewOperationSupportsBaselineSchema({ ...operation, edits }, 49)).toBe(true);
+  }
+  const input = {
+    ...workspace(),
+    formatVersion: 4,
+    project: { name: 'Recut', lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 1 } },
+    baseline: { edits: [freeze], annotations: [], canvasComments: [], advancedContent: content },
+    history: [operation],
+    cursor: 1,
+  };
+  const admitted = parseAdmittedVideoWorkspace(input)!;
+  expect(inspectVideoWorkspace(input).failure).toBeNull();
+  expect(admitted).not.toBeNull();
+  const copy = structuredClone(admitted);
+  const aligned = alignWorkspaceHistoryOperations(copy, admitted);
+  expect(aligned?.get(0)).toBe(admitted.history[0]);
+  const stale = structuredClone(admitted);
+  stale.history[0] = {
+    ...operation,
+    edits: [{ kind: 'replace' as const, before: freeze, after: null }],
+  };
+  expect(alignWorkspaceHistoryOperations(stale, admitted)?.size).toBe(0);
 });

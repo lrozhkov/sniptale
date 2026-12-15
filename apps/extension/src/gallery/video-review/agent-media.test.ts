@@ -33,7 +33,7 @@ vi.mock('../../workflows/video-review/audio-import', async (original) => ({
 }));
 vi.mock('../../workflows/video-review/freeze-frame', () => ({ readReviewFreezeFrame: io.decode }));
 
-function mount(timelineAudio = false) {
+function mount(timelineAudio = false, seconds = 8.69) {
   const advanced = createQuickEditAdvancedState();
   advanced.ui.mode = 'advanced';
   if (timelineAudio)
@@ -47,7 +47,7 @@ function mount(timelineAudio = false) {
         muted: false,
         fadeIn: 0,
         fadeOut: 0,
-        duration: 8.69,
+        duration: seconds,
         timelineStart: 1,
         sourceOffset: 0,
       },
@@ -618,6 +618,192 @@ it('keeps the timeline audio overflow reason on batch preview and commit', async
       'timeline:0:audio-outside-timeline'
     );
     expect(editor.session.getSnapshot().document.edits).toHaveLength(0);
+  } finally {
+    await editor.close();
+  }
+});
+
+it('recuts existing intervals by address with one undo, including an intermediate overflow', async () => {
+  const editor = mount(true, 8);
+  const current = () => editor.session.getSnapshot().document;
+  const change = (start: number, end: number) => [
+    { action: 'set', path: ['start'], value: start },
+    { action: 'set', path: ['end'], value: end },
+  ];
+  try {
+    await editor.edit({ kind: 'cut', start: 0, end: 0.5 });
+    await editor.edit({ kind: 'cut', start: 2, end: 2.4 });
+    const original = current();
+    const first = original.edits.find((c) => c.start === 0)!;
+    const second = original.edits.find((c) => c.start === 2)!;
+    const input = {
+      timeline: [
+        { kind: 'update', id: 'edits/@' + first.id, changes: change(2, 2.6) },
+        { kind: 'duplicate', id: second.id, changes: change(4, 4.4) },
+        { kind: 'delete', id: second.id },
+      ],
+      operations: [],
+    };
+    const bad = { ...input, timeline: [...input.timeline, { kind: 'delete', id: 'edits/@gone' }] };
+    await expect(editor.send('edit.batch', { ...bad, dryRun: true })).resolves.toMatchObject({
+      applied: false,
+      issues: [{ section: 'timeline', index: 3, code: 'missing-item', path: ['id'] }],
+    });
+    await expect(editor.send('edit.batch', bad)).rejects.toThrow('timeline:3:missing-item');
+    expect(current()).toBe(original);
+    await expect(editor.send('edit.batch', { ...input, dryRun: true })).resolves.toMatchObject({
+      applied: false,
+      timeline: [
+        { id: first.id, start: 2, end: 2.6 },
+        { start: 4, end: 4.4 },
+        { id: second.id, deleted: true },
+      ],
+      affected: expect.arrayContaining(['edits/@' + first.id, 'edits/@' + second.id]),
+      resultDuration: 9,
+    });
+    expect(current()).toBe(original);
+    await editor.send('edit.batch', input);
+    expect(
+      current()
+        .edits.map((e) => e.start)
+        .sort()
+    ).toEqual([2, 4]);
+    expect(current().advancedContent.audio.music).toEqual(original.advancedContent.audio.music);
+    await editor.send('history.undo', {});
+    expect(current()).toEqual(original);
+    await editor.send('history.redo', {});
+    expect(
+      current()
+        .edits.map((e) => e.start)
+        .sort()
+    ).toEqual([2, 4]);
+  } finally {
+    await editor.close();
+  }
+});
+
+it('rejects a stale recut after a manual edit during frame decoding', async () => {
+  const editor = mount();
+  const started = Promise.withResolvers<void>();
+  const frame = Promise.withResolvers<{ frameTime: number; frameDuration: number }>();
+  try {
+    await editor.edit({ kind: 'cut', start: 0, end: 1 });
+    const { id } = editor.session.getSnapshot().document.edits[0]!;
+    io.decode.mockImplementationOnce(() => {
+      started.resolve();
+      return frame.promise;
+    });
+    const pending = editor.send('edit.batch', {
+      timeline: [
+        { kind: 'delete', id },
+        { kind: 'freeze', at: 4, duration: 1 },
+      ],
+      operations: [],
+    });
+    await started.promise;
+    await editor.session.commit({
+      target: 'annotation',
+      before: null,
+      id: crypto.randomUUID(),
+      at: 1,
+      after: { id: 'manual', text: 'User', anchor: { kind: 'point', time: 1 } },
+    });
+    const manual = editor.session.getSnapshot().document;
+    frame.resolve({ frameTime: 4, frameDuration: 0.04 });
+    await expect(pending).rejects.toThrow('stale');
+    expect(editor.session.getSnapshot().document).toBe(manual);
+    expect(manual.edits).toHaveLength(1);
+  } finally {
+    await editor.close();
+  }
+});
+
+it('removes 37 cuts in a single undo step', async () => {
+  const editor = mount();
+  try {
+    const timeline = Array.from({ length: 37 }, (_, i) => ({
+      kind: 'cut',
+      start: i / 5,
+      end: i / 5 + 0.1,
+    }));
+    await editor.send('edit.batch', { timeline, operations: [] });
+    const original = editor.session.getSnapshot().document;
+    expect(original.edits).toHaveLength(37);
+    await editor.send('edit.batch', {
+      timeline: original.edits.map(({ id }) => ({ kind: 'delete', id })),
+      operations: [],
+    });
+    expect(editor.session.getSnapshot().document.edits).toEqual([]);
+    await editor.send('history.undo', {});
+    expect(editor.session.getSnapshot().document).toEqual(original);
+  } finally {
+    await editor.close();
+  }
+});
+
+it('re-reads a moved freeze and attributes a collision to the changed edge', async () => {
+  const editor = mount();
+  try {
+    io.decode.mockResolvedValueOnce({ frameTime: 4, frameDuration: 0.04 });
+    await editor.edit({ kind: 'freeze', at: 4, duration: 1 });
+    const { id } = editor.session.getSnapshot().document.edits[0]!;
+    const move = { kind: 'update', id, changes: [{ action: 'set', path: ['start'], value: 5 }] };
+    io.decode.mockResolvedValueOnce({ frameTime: 4.99, frameDuration: 0.04 });
+    await editor.send('edit.batch', { timeline: [move], operations: [] });
+    expect(editor.session.getSnapshot().document.edits[0]).toMatchObject({
+      start: 5,
+      frameTime: 4.99,
+    });
+    await editor.edit({ kind: 'cut', start: 0, end: 1 });
+    await editor.edit({ kind: 'cut', start: 2, end: 3 });
+    const first = editor.session.getSnapshot().document.edits.find((e) => e.start === 0)!;
+    const timeline = [
+      { kind: 'update', id: first.id, changes: [{ action: 'set', path: ['end'], value: 2.2 }] },
+      { kind: 'delete', id },
+    ];
+    await expect(
+      editor.send('edit.batch', { timeline, operations: [], dryRun: true })
+    ).resolves.toMatchObject({
+      issues: [{ index: 0, path: ['end'], change: 0, code: 'edit-overlap' }],
+    });
+  } finally {
+    await editor.close();
+  }
+});
+
+it('reports the original batch index for overlapping copies and unchanged revisions', async () => {
+  const editor = mount();
+  try {
+    await editor.edit({ kind: 'cut', start: 0, end: 1 });
+    const original = editor.session.getSnapshot().document;
+    const { id } = original.edits[0]!;
+    const insert = { kind: 'cut', start: 5, end: 6 };
+    const copy = {
+      kind: 'duplicate',
+      id,
+      changes: [
+        { action: 'set', path: ['start'], value: 0.5 },
+        { action: 'set', path: ['end'], value: 1.5 },
+      ],
+    };
+    const unchanged = {
+      kind: 'update',
+      id,
+      changes: [{ action: 'set', path: ['start'], value: 0 }],
+    };
+    for (const [timeline, index, code] of [
+      [[insert, copy], 1, 'edit-overlap'],
+      [[unchanged, insert], 0, 'no-change'],
+    ] as const) {
+      const batch = { timeline, operations: [] };
+      await expect(editor.send('edit.batch', { ...batch, dryRun: true })).resolves.toMatchObject({
+        issues: [{ section: 'timeline', index, code, path: ['start'], change: 0 }],
+      });
+      await expect(editor.send('edit.batch', batch)).rejects.toThrow(
+        'timeline:' + index + ':' + code
+      );
+      expect(editor.session.getSnapshot().document).toBe(original);
+    }
   } finally {
     await editor.close();
   }

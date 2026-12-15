@@ -130,7 +130,11 @@ function usesIndependentFreezeSettings(operation: ReviewOperation): boolean {
     case 'editBatch':
       return operation.operations.some(({ before }) => hasIndependentFreezeSettings(before));
     case 'timelineInsertBatch':
-      return operation.edits.some(hasIndependentFreezeSettings);
+      return operation.edits.some((step) =>
+        step.kind === 'replace'
+          ? hasIndependentFreezeSettings(step.before) || hasIndependentFreezeSettings(step.after)
+          : hasIndependentFreezeSettings(step)
+      );
     case 'timelineDeleteBatch':
       return operation.edits.some(({ before }) => hasIndependentFreezeSettings(before));
     case 'advancedContent':

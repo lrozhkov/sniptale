@@ -421,3 +421,28 @@ it('limits pages to list requests and keeps full rhythm calculations separate', 
   ])
     expect(() => parseEditingRequest(request)).toThrow('invalid-request');
 });
+
+it('accepts addressable recuts with no styling operations and rejects malformed revisions', () => {
+  const id = 'edits/@take~1one';
+  const changes = [{ action: 'set', path: ['start'], value: 2 }];
+  const batch = {
+    type: 'edit.batch',
+    requestId: crypto.randomUUID(),
+    version: crypto.randomUUID(),
+    operations: [],
+    timeline: [
+      { kind: 'duplicate', id, changes },
+      { kind: 'update', id, changes },
+      { kind: 'delete', id: 'other' },
+    ],
+  };
+  expect(parseEditingRequest(batch)).toEqual(batch);
+  for (const timeline of [
+    [],
+    [{ kind: 'delete' }],
+    [{ kind: 'update', id }],
+    [{ kind: 'delete', id, changes }],
+  ]) {
+    expect(() => parseEditingRequest({ ...batch, timeline })).toThrow();
+  }
+});

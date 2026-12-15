@@ -291,6 +291,16 @@ const ref = z
   .regex(/^[A-Za-z][A-Za-z0-9_-]{0,62}$/)
   .optional()
   .describe('Batch-local name. Refer to this object as $name in a later operation.');
+const timelineId = z
+  .string()
+  .min(1)
+  .max(8192)
+  .describe('Raw edit ID or edits/@ID from tracks.read.');
+const revisions = [
+  z.strictObject({ kind: z.literal('update'), id: timelineId, changes: trackChanges }),
+  z.strictObject({ kind: z.literal('delete'), id: timelineId }),
+  z.strictObject({ kind: z.literal('duplicate'), id: timelineId, changes: trackChanges }),
+] as const;
 const insertions = [
   z.strictObject({
     kind: z.literal('transition'),
@@ -1232,7 +1242,7 @@ export const editingTools = [
           presetId: id.optional(),
           attachment: z.enum(['content', 'viewport']).optional(),
         }),
-        z.strictObject({ kind: z.literal('update'), id, changes: trackChanges }),
+        ...revisions,
         z
           .strictObject({
             kind: z.literal('object'),
@@ -1242,7 +1252,6 @@ export const editingTools = [
             'Use an ID from tracks.read catalog objects. Changes use paths ' +
               'relative to that object. Set new timing on duplicate when required.'
           ),
-        z.strictObject({ kind: z.literal('delete'), id }),
         z.strictObject({
           kind: z.literal('overlay'),
           lane: z.literal('canvasComment'),
@@ -1352,15 +1361,15 @@ export const editingTools = [
           'Use only with dryRun. Compare candidates at the same result seconds after the edits.'
         ),
       timeline: z
-        .array(z.discriminatedUnion('kind', insertions))
+        .array(z.discriminatedUnion('kind', [...insertions, ...revisions]))
         .min(1)
         .max(512)
         .optional()
         .describe(
-          'Insert source cuts, speeds, holds and transitions first. Result times ' +
+          'Update, delete or duplicate existing intervals by ID. Insert source intervals. Result times ' +
             'in operations refer to the new timeline. One undo for the complete batch.'
         ),
-      operations: z.array(operation).max(512).describe('Required. May be empty only with follow.'),
+      operations: z.array(operation).max(512).describe('Use [] with timeline or follow only.'),
       follow: z
         .strictObject({
           id: z
@@ -1391,6 +1400,8 @@ export const editingTools = [
           'Count of source keys and last matched result time. Place a manual point at manualAt if present.'
         ),
       issues: z.array(batchIssue).optional(),
+      resultDuration: z.number().optional(),
+      affected: z.array(z.string()).optional(),
       rhythm: rhythm.optional(),
       checks: z
         .array(
@@ -1434,7 +1445,15 @@ export const editingTools = [
           'Sampled visibility, geometry and gain risks. Warnings do not block edits or prove audio clipping.'
         ),
       timeline: z
-        .array(z.strictObject({ id, start: z.number(), end: z.number(), kind: z.string() }))
+        .array(
+          z.strictObject({
+            id,
+            start: z.number(),
+            end: z.number(),
+            kind: z.string(),
+            deleted: z.literal(true).optional(),
+          })
+        )
         .optional(),
       results: z.array(
         z.strictObject({
@@ -1486,7 +1505,8 @@ export function parseEditingRequest(raw: unknown): EditingRequest {
         throw Error('invalid-request');
       if (
         request.type === 'edit.batch' &&
-        ((!request.operations.length && !request.follow) || (request.follow && request.timeline))
+        ((!request.operations.length && !request.follow && !request.timeline) ||
+          (request.follow && request.timeline))
       )
         throw Error('invalid-request');
       if (request.type === 'edit.batch' && request.inspectAt && !request.dryRun)

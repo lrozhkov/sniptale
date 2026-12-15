@@ -56,6 +56,7 @@ import type {
   ReviewDocument,
   ReviewEdit,
   ReviewEditPolicyFlags,
+  ReviewTimelineStep,
   ReviewOperation,
   ReviewSource,
 } from './types';
@@ -84,9 +85,10 @@ export class ReviewHistoryError extends Error {
   constructor(
     public readonly reason: keyof typeof historyMessages,
     public readonly operationIndex?: number,
-    public readonly target?: ReviewOperation['target']
+    public readonly target?: ReviewOperation['target'],
+    options?: ErrorOptions
   ) {
-    super(historyMessages[reason]);
+    super(historyMessages[reason], options);
   }
 }
 
@@ -404,7 +406,7 @@ export function applyReviewOperation(
   return next;
 }
 
-function checkTimelineAudio(document: ReviewDocument, source: ReviewSource) {
+export function checkTimelineAudio(document: ReviewDocument, source: ReviewSource) {
   if (
     !timelineAudioFits(
       document.advancedContent.audio,
@@ -478,9 +480,7 @@ function applyOperation(
   if (operation.target === 'timelineInsertBatch') {
     if (!operation.edits.length || operation.edits.length > 512)
       throw new ReviewHistoryError('identity-invalid');
-    let current = document;
-    for (const edit of operation.edits)
-      current = applyReviewEditStep(current, null, edit, operation, source);
+    const current = projectReviewTimeline(document, operation.edits, source, operation);
     if (!equalAdvancedContentValue(current.advancedContent, operation.before))
       throw new ReviewHistoryError('before-mismatch');
     if (equalAdvancedContentValue(operation.before, operation.after)) return current;
@@ -517,30 +517,98 @@ function applyReviewEditStep(
   flags: ReviewEditPolicyFlags,
   source: ReviewSource
 ): ReviewDocument {
-  const edits = replaceItem(document.edits, before, after);
+  return projectEditChanges(document, [{ before, after }], flags, source);
+}
+
+type EditChange = { before: ReviewEdit | null; after: ReviewEdit | null };
+
+/** Revisions use the original document as their common basis. Keep legacy insert replay ordered. */
+export function projectReviewTimeline(
+  document: ReviewDocument,
+  steps: readonly ReviewTimelineStep[],
+  source: ReviewSource,
+  flags: ReviewEditPolicyFlags = CANONICAL_REVIEW_EDIT_FLAGS
+): ReviewDocument {
+  if (steps.some((step) => step.kind === 'replace')) {
+    const changes = steps.map((step) =>
+      step.kind === 'replace' ? step : { before: null, after: step }
+    );
+    return projectEditChanges(document, changes, flags, source);
+  }
+  let current = document;
+  for (const [index, step] of steps.entries()) {
+    if (step.kind === 'replace') throw new ReviewHistoryError('identity-invalid', index);
+    try {
+      current = applyReviewEditStep(current, null, step, flags, source);
+    } catch (error) {
+      if (!(error instanceof ReviewHistoryError)) throw error;
+      throw new ReviewHistoryError(error.reason, index, error.target, { cause: error });
+    }
+  }
+  return current;
+}
+
+function projectEditChanges(
+  document: ReviewDocument,
+  changes: readonly EditChange[],
+  flags: ReviewEditPolicyFlags,
+  source: ReviewSource
+): ReviewDocument {
+  let edits = document.edits;
+  for (const [index, { before, after }] of changes.entries()) {
+    try {
+      edits = replaceItem(edits, before, after);
+    } catch (error) {
+      if (!(error instanceof ReviewHistoryError)) throw error;
+      throw new ReviewHistoryError(error.reason, index, error.target, { cause: error });
+    }
+  }
   const ordered = [...edits].sort((a, b) => a.start - b.start);
-  const previousEnd = { cut: 0, speed: 0 };
+  const priorByKind: Partial<Record<'cut' | 'speed', ReviewEdit>> = {};
   let removed = 0;
   for (const edit of ordered) {
     if (edit.kind === 'freeze' || edit.kind === 'transition') continue;
-    if (edit.start < previousEnd[edit.kind]) throw new ReviewHistoryError('edit-overlap');
-    previousEnd[edit.kind] = edit.end;
+    const prior = priorByKind[edit.kind];
+    if (prior && edit.start < prior.end) {
+      const index = changes.findLastIndex(
+        ({ after }) => after?.id === edit.id || after?.id === prior.id
+      );
+      throw new ReviewHistoryError('edit-overlap', index);
+    }
+    priorByKind[edit.kind] = edit;
     if (edit.kind === 'cut') removed += edit.end - edit.start;
   }
   if (removed >= source.duration) throw new ReviewHistoryError('entire-video-cut');
-  if (
-    after?.kind === 'transition' &&
-    (before?.kind !== 'transition' || !sameReviewTransitionPlacement(before, after)) &&
-    reviewTransitionPlacementOccupied(after, edits, source.duration)
-  )
-    throw new ReviewHistoryError('edit-overlap');
-  if (
-    (before === null || before.kind === 'transition') &&
-    (after === null || after.kind === 'transition')
-  )
-    return { ...document, edits };
-  const preserveVisuals =
-    flags.preserveVisualAnchors && (before?.kind === 'cut' || after?.kind === 'cut');
+  for (const { before, after } of changes) {
+    if (
+      after?.kind === 'transition' &&
+      (before?.kind !== 'transition' || !sameReviewTransitionPlacement(before, after)) &&
+      reviewTransitionPlacementOccupied(after, edits, source.duration)
+    )
+      throw new ReviewHistoryError(
+        'edit-overlap',
+        changes.findIndex((c) => c.after === after)
+      );
+  }
+  const changed = changes
+    .flatMap(({ before, after }) => [before, after])
+    .filter((e): e is ReviewEdit => !!e);
+  if (changed.every((edit) => edit.kind === 'transition')) return { ...document, edits };
+  const cutChanged = changed.some((edit) => edit.kind === 'cut');
+  const preserveVisuals = flags.preserveVisualAnchors && cutChanged;
+  const speeds = changes.flatMap(({ before, after }) => {
+    if (
+      before?.kind === 'speed' &&
+      after?.kind === 'speed' &&
+      before.start === after.start &&
+      before.end === after.end &&
+      before.rate === after.rate
+    )
+      return [];
+    return [before, after].filter(
+      (edit): edit is Extract<ReviewEdit, { kind: 'speed' }> => edit?.kind === 'speed'
+    );
+  });
   const visualMap = preserveVisuals
     ? buildReviewTimeMap(source.duration, document.edits)
     : undefined;
@@ -565,7 +633,7 @@ function applyReviewEditStep(
             duration: source.duration,
             before: document.edits,
             after: edits,
-            edit: after,
+            edit: changes[0]!.after,
             ...(visualMap ? { preserveVisualAnchors: true as const } : {}),
             ...(flags.preserveUnderCuts ? { preserveUnderCuts: true as const } : {}),
           }),
@@ -665,7 +733,7 @@ function applyReviewEditStep(
     };
   }
   const camera = advancedContent.webcam;
-  const editsFreeze = before?.kind === 'freeze' || after?.kind === 'freeze';
+  const editsFreeze = changed.some((edit) => edit.kind === 'freeze');
   if (camera && flags.preserveWebcamAnchors && (visualMap || editsFreeze)) {
     const cameraMap =
       visualMap ??
@@ -778,18 +846,18 @@ function applyReviewEditStep(
         advancedContent.text,
         buildReviewTimeMap(source.duration, document.edits),
         buildReviewTimeMap(source.duration, edits),
-        before,
-        after,
+        null,
+        null,
         flags.preserveResultText === true,
-        flags.preserveHeldResultText === true
+        flags.preserveHeldResultText === true,
+        speeds
       ),
     };
     const admitted = loadQuickEditAdvancedContentState(advancedContent);
     if (!admitted) throw new ReviewHistoryError('text-invalid');
     advancedContent = admitted;
   }
-  const preserveCutAudio =
-    flags.preserveAudioAnchors === true && (before?.kind === 'cut' || after?.kind === 'cut');
+  const preserveCutAudio = flags.preserveAudioAnchors === true && cutChanged;
   const next = buildReviewTimeMap(source.duration, edits);
   const previous = buildReviewTimeMap(source.duration, document.edits);
   const previousAudio =
@@ -802,18 +870,20 @@ function applyReviewEditStep(
   const audioBudget = audioBindingBudget();
   {
     admitWebcamProjection(advancedContent, source, edits);
-    const sameFreezeInterval =
-      before?.kind === 'freeze' &&
-      after?.kind === 'freeze' &&
-      before.id === after.id &&
-      before.start === after.start &&
-      before.duration === after.duration;
-    const clockChanges = sameFreezeInterval
-      ? []
-      : [before, after].filter(
-          (edit): edit is Extract<ReviewEdit, { kind: 'speed' | 'freeze' }> =>
-            edit?.kind === 'speed' || (edit?.kind === 'freeze' && edit.shiftAudio !== false)
-        );
+    const clockChanges = changes.flatMap(({ before, after }) => {
+      if (
+        before?.kind === 'freeze' &&
+        after?.kind === 'freeze' &&
+        before.id === after.id &&
+        before.start === after.start &&
+        before.duration === after.duration
+      )
+        return [];
+      return [before, after].filter(
+        (edit): edit is Extract<ReviewEdit, { kind: 'speed' | 'freeze' }> =>
+          edit?.kind === 'speed' || (edit?.kind === 'freeze' && edit.shiftAudio !== false)
+      );
+    });
     let display: ReturnType<typeof createReviewDisplayMap> | undefined;
     const retime = (clips: QuickEditAdvancedContent['audio']['music']) => {
       const nextClips: QuickEditAdvancedContent['audio']['music'] = [];
@@ -931,7 +1001,7 @@ function applyReviewEditStep(
         if (!anchored) throw new ReviewHistoryError('voiceover-invalid');
         nextClips.push(
           normalize && flags.normalizeVoiceoverTempo
-            ? normalizeReviewVoiceoverTempo(anchored, before, after)
+            ? normalizeReviewVoiceoverTempo(anchored, null, null, speeds)
             : anchored
         );
       }
@@ -944,11 +1014,7 @@ function applyReviewEditStep(
         voiceoverSegments: next,
         music: anchorLane(
           advancedContent.audio.music,
-          (clip) =>
-            Boolean(clip.sourceAnchor) ||
-            preserveCutAudio ||
-            before?.kind === 'freeze' ||
-            after?.kind === 'freeze',
+          (clip) => Boolean(clip.sourceAnchor) || preserveCutAudio || editsFreeze,
           false
         ),
         voiceover: anchorLane(advancedContent.audio.voiceover, () => true, true),

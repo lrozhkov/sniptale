@@ -30,7 +30,7 @@ it('describes actual advanced changes and ignores identical snapshots of other f
   after.audio.original.volume = 0.7;
   const operation: ReviewOperation = { id: 'op', at: 0, target: 'advancedContent', before, after };
   expect(reviewEditHistoryTitle(operation, 'en')).toBe(
-    'Focus enabled · Background enabled · Source audio updated'
+    'View enabled · Background enabled · Video audio updated'
   );
   expect(reviewEditHistoryTitle(operation, 'ru')).not.toBe(reviewEditHistoryTitle(operation, 'en'));
 });
@@ -121,6 +121,19 @@ it('identifies the action and fragment type on both sides of a deletion', () => 
   expect(reviewEditHistoryTitle({ ...operation, before: cut, after: null }, 'en')).toBe(
     'Cut removed'
   );
+  const before = createQuickEditAdvancedContent();
+  expect(
+    reviewEditHistoryTitle(
+      {
+        ...operation,
+        target: 'timelineInsertBatch',
+        before,
+        after: before,
+        edits: [{ kind: 'replace', before: cut, after: null }],
+      },
+      'en'
+    )
+  ).toBe('Cut removed');
 });
 
 it('names both the camera follow mode and path smoothing values', () => {
@@ -302,10 +315,10 @@ it('states which focus region was added or removed and whether focus was switche
   after.zoom.regions = [createQuickEditZoomRegion({ id: 'focus', at: 4, duration: 2 })];
   const operation = { id: 'op', at: 1, target: 'advancedContent' } as const;
   expect(reviewEditHistoryTitle({ ...operation, before, after }, 'en')).toBe(
-    'Focus enabled · Focus region (0:04.000) added'
+    'View enabled · Focus region (0:04.000) added'
   );
   expect(reviewEditHistoryTitle({ ...operation, before: after, after: before }, 'en')).toBe(
-    'Focus disabled · Focus region (0:04.000) removed'
+    'View disabled · Focus region (0:04.000) removed'
   );
 });
 
@@ -347,7 +360,7 @@ it('labels a compact source gain operation and distinguishes an edit to an exist
       },
       'en'
     )
-  ).toBe('Source audio');
+  ).toBe('Video audio');
   const before = { id: 'note', text: 'Original', anchor: { kind: 'point' as const, time: 1 } };
   expect(
     reviewEditHistoryTitle(

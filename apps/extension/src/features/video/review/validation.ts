@@ -15,6 +15,7 @@ import type {
   ReviewNoteContext,
   ReviewAnnotation,
   ReviewEdit,
+  ReviewTimelineStep,
   ReviewEditBatchDeleteStep,
   ReviewEditPolicyFlags,
   ReviewOperation,
@@ -593,9 +594,24 @@ function parseReviewOperationValue(value: unknown, duration: number): ReviewOper
     const flags = parseReviewEditPolicyFlags(value);
     const raw = value['edits'];
     if (!flags || !Array.isArray(raw) || !raw.length || raw.length > 512) return null;
-    const edits: ReviewEdit[] = [];
+    const edits: ReviewTimelineStep[] = [];
     const ids = new Set<string>();
     for (const input of raw) {
+      if (isRecord(input) && input['kind'] === 'replace') {
+        const before = parseEdit(input['before'], duration);
+        const after = input['after'] === null ? null : parseEdit(input['after'], duration);
+        if (
+          !before ||
+          ids.has(before.id) ||
+          !flags.preserveUnderCuts ||
+          (!after && input['after'] !== null) ||
+          (after && (after.id !== before.id || after.kind !== before.kind))
+        )
+          return null;
+        edits.push({ kind: 'replace', before, after });
+        ids.add(before.id);
+        continue;
+      }
       const edit = parseEdit(input, duration);
       if (!edit || ids.has(edit.id)) return null;
       ids.add(edit.id);

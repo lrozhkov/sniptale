@@ -11,7 +11,7 @@ import { projectReviewVoiceover } from './voiceover-edits';
 import { buildQuickEditAudioPlan } from './advanced/audio-plan';
 import { createQuickEditZoomRegion } from './advanced/zoom';
 import { evaluateQuickEditZoomKeyAtPhase } from './advanced/focus-keyframes';
-import { patchTrackContent } from './track-editing';
+import { planExistingEdit, patchTrackContent } from './track-editing';
 import { planReviewBatch } from './editing-commands';
 import { expect, it } from 'vitest';
 import { createQuickEditAdvancedState, createQuickEditAdvancedContent } from './advanced/defaults';
@@ -68,6 +68,18 @@ it('resolves edits independently of position and validates copies before admissi
       action: 'set' as const,
       value: 6 + (i % 2),
     })),
+  });
+  const direct = planExistingEdit(doc, 10, {
+    kind: 'duplicate',
+    id: edit.id,
+    changes: [
+      { action: 'set', path: ['start'], value: 6 },
+      { action: 'set', path: ['end'], value: 7 },
+    ],
+  });
+  expect(direct.operation).toMatchObject({
+    before: null,
+    after: { ...copy.operation.after, id: direct.id },
   });
   expect(copy.id).not.toEqual(edit.id);
   expect(copy.operation).toMatchObject({

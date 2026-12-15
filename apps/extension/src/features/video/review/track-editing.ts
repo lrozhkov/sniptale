@@ -585,29 +585,57 @@ type Edit = Extract<EditingRequest, { type: 'timeline.edit' }>['edit'];
 export function planExistingEdit(
   document: ReviewDocument,
   duration: number,
-  edit: Extract<Edit, { kind: 'delete' | 'update' | 'overlay' }>
+  edit: Extract<Edit, { kind: 'delete' | 'update' | 'duplicate' | 'overlay' }>
 ) {
   const target = edit.kind === 'overlay' ? edit.lane : 'edit';
   const items = target === 'canvasComment' ? document.canvasComments : document.edits;
-  const before = items.find((item) => item.id === edit.id) ?? null;
+  const key =
+    target === 'edit' && edit.id?.startsWith('edits/@')
+      ? edit.id.slice(7).replaceAll('~1', '/').replaceAll('~0', '~')
+      : edit.id;
+  const before = items.find((item) => item.id === key) ?? null;
   if (edit.id && !before) throw new Error('missing-item');
-  const id = before?.id ?? crypto.randomUUID();
+  const id = edit.kind === 'duplicate' ? crypto.randomUUID() : (before?.id ?? crypto.randomUUID());
   const after =
     edit.kind === 'overlay'
       ? edit.value && { ...edit.value, id }
       : edit.kind === 'delete'
         ? null
         : patchTrackValue(before, edit.changes);
+  if (
+    (edit.kind === 'duplicate' || edit.kind === 'update') &&
+    isPlainRecord(after) &&
+    before &&
+    'kind' in before
+  ) {
+    if (after['id'] !== before.id) throw Error('invalid-item');
+    after['id'] = id;
+    const touched = new Set(edit.changes.map((c) => c.path[0]));
+    if (before.kind === 'freeze' && touched.has('start') && !touched.has('end'))
+      after['end'] = after['start'];
+    for (const [edge, requested] of [
+      ['start', 'requestedStart'],
+      ['end', 'requestedEnd'],
+    ] as const) {
+      if (before[edge] !== after[edge] && !touched.has(requested)) after[requested] = after[edge];
+    }
+  }
   if (target === 'edit') normalizeEditScope(after);
   const operation = parseReviewOperation(
-    { id: crypto.randomUUID(), at: Date.now(), target, before, after },
+    {
+      id: crypto.randomUUID(),
+      at: Date.now(),
+      target,
+      before: edit.kind === 'duplicate' ? null : before,
+      after,
+    },
     duration
   );
   if (!operation || !('after' in operation) || !equalAdvancedContentValue(operation.after, after))
     throw new Error('invalid-item');
   if (operation.target === 'edit' && operation.after) {
     const next = operation.after;
-    const previous = operation.before;
+    const previous = before && 'kind' in before ? before : null;
     if (!previous || next.kind !== previous.kind) throw new Error('invalid-kind');
     if (
       next.kind === 'freeze' &&
@@ -616,7 +644,7 @@ export function planExistingEdit(
     )
       throw new Error('invalid-frame');
   }
-  return { id, operation };
+  return { id, operation, previous: before };
 }
 
 /** The parser stores whole-scene scope by omission. Only canonicalize this explicit alias on a private patch. */

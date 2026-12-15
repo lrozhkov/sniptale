@@ -64,12 +64,13 @@ function firstSegmentAtOrAfterSource(map: readonly ReviewTimeSegment[], source: 
 export function normalizeReviewVoiceoverTempo(
   clip: QuickEditAudioClip,
   before: ReviewEdit | null,
-  after: ReviewEdit | null
+  after: ReviewEdit | null,
+  speeds?: readonly Extract<ReviewEdit, { kind: 'speed' }>[]
 ): QuickEditAudioClip {
   if (!clip.sourceAnchor || clip.dormant) return clip;
   const previous = before?.kind === 'speed' ? before : null;
   const next = after?.kind === 'speed' ? after : null;
-  if (!previous && !next) return clip;
+  if (!previous && !next && !speeds?.length) return clip;
   if (
     previous &&
     next &&
@@ -85,7 +86,9 @@ export function normalizeReviewVoiceoverTempo(
   const overlapsUnrated = anchors.some(
     (span) =>
       span.rate === undefined &&
-      [previous, next].some((edit) => edit && span.start < edit.end && span.end > edit.start)
+      (speeds ?? [previous, next]).some(
+        (edit) => edit && span.start < edit.end && span.end > edit.start
+      )
   );
   if (!hasUnratedCompensation || !overlapsUnrated) return clip;
   let start = anchors[0]!.start;

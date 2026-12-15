@@ -19,6 +19,8 @@ import { createQuickEditAdvancedState } from '../../features/video/review/advanc
 import type { QuickEditAdvancedContent } from '../../features/video/review/advanced/types';
 import {
   applyReviewOperation,
+  CANONICAL_REVIEW_EDIT_FLAGS,
+  projectReviewTimeline,
   createReviewEditDeleteOperation,
   replayReviewHistory,
   reviewAdvancedContentBaseline,
@@ -2386,4 +2388,35 @@ it('reports timeline audio overflow before fast and full admission and allows re
     expect(workspace.cursor).toBe(0);
     expect(commit(current, op(3)).workspace.cursor).toBe(1);
   }
+});
+
+it('reopens a single recut after long history and replays its final map', () => {
+  const { opened } = buildColdFormat6FrameRadiusSnapshot(520, { seedText: true });
+  const cut = {
+    kind: 'cut' as const,
+    id: 'first',
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+  };
+  const seed = commit(opened, { id: 'seed', at: 20000, target: 'edit', before: null, after: cut });
+  const doc = getAdmittedVideoWorkspaceDocument(seed.workspace)!;
+  const edits = [
+    { kind: 'replace' as const, before: doc.edits.find((e) => e.id === cut.id)!, after: null },
+    { ...cut, id: 'next' },
+  ];
+  const projected = projectReviewTimeline(doc, edits, seed.workspace.source);
+  const next = commit(seed, {
+    ...CANONICAL_REVIEW_EDIT_FLAGS,
+    id: 'recut',
+    at: 20001,
+    target: 'timelineInsertBatch',
+    edits,
+    before: projected.advancedContent,
+    after: projected.advancedContent,
+  });
+  expect(next.workspace.cursor).toBe(seed.workspace.cursor + 1);
+  const cold = parseVideoWorkspace(JSON.parse(JSON.stringify(next.workspace)));
+  expect(getAdmittedVideoWorkspaceDocument(cold)).toEqual(projected);
 });

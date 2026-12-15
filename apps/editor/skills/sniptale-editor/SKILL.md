@@ -131,7 +131,7 @@ Start with a static wide shot. Never use consecutive zooms to simulate a crop, o
 
 Before narration, call `project.inspect` with `scenes`. For example, use `{"scenes":[{"seconds":5,"source":[{"start":1,"end":3}]}]}`. Read `rhythm.budget`. The two seconds of footage leave a gap of three seconds at normal speed. Use a longer source interval if permitted.
 
-Prefer one `edit.batch` for related timeline and styling changes. Put source insertions in `timeline`. The editor computes result times before it applies `operations`. Check the proposed `rhythm` before the write. The editor samples up to eight times. A short overlap can occur between samples. To compare drafts, set `"inspectAt":[0.5,2.5]` on both dry runs. Choose up to eight result times. Compare `checks` for camera scale, visible source and layer boxes. A warning can indicate a deliberate overlap. Check the frames before you adjust it. A gain warning indicates a risk. Use the mix preview to check the sound.
+Prefer one `edit.batch` for related timeline and styling changes. Put source insertions and revisions in `timeline`. The editor computes result times before it applies `operations`. Check the proposed `rhythm` before the write. The editor samples up to eight times. A short overlap can occur between samples. To compare drafts, set `"inspectAt":[0.5,2.5]` on both dry runs. Choose up to eight result times. Compare `checks` for camera scale, visible source and layer boxes. A warning can indicate a deliberate overlap. Check the frames before you adjust it. A gain warning indicates a risk. Use the mix preview to check the sound.
 
 ```json
 {"type":"edit.batch","version":"VERSION","dryRun":true,"timeline":[{"kind":"cut","start":1,"end":2},{"kind":"freeze","at":3,"duration":1}],"operations":[{"type":"title.create","timeDomain":"result","start":2,"end":3,"text":"Preview"}]}
@@ -277,11 +277,19 @@ The following operations combine a static crop, a quiet border, and an entrance 
 ]
 ```
 
+For a recut, send one `edit.batch`. Use the source edit ID or its `edits/@ID` address. Each revision reads the original version. Use `update` or `delete` once per original. To move a copy, use `duplicate` with new bounds. Use `operations: []` if you only change the timeline.
+
+```json
+{"type":"edit.batch","version":"VERSION","dryRun":true,"timeline":[{"kind":"update","id":"edits/@A","changes":[{"action":"set","path":["end"],"value":2}]},{"kind":"duplicate","id":"B","changes":[{"action":"set","path":["start"],"value":5},{"action":"set","path":["end"],"value":6}]},{"kind":"delete","id":"B"}],"operations":[]}
+```
+
+Check `issues` first. Check the proposed intervals in `timeline`, the affected addresses in `affected`, and `resultDuration`. Use the IDs from the write for new copies. One undo restores the entire batch.
+
 Use `timeline.edit` for source edits and transitions. Use `kind: "update"` with an edit ID and relative changes. Use `kind: "delete"` with the ID to remove an edit. Use `kind: "overlay"` for canvas comments. Review tasks use the separate review commands.
 
 - For an independent transition, use `{"kind":"transition","start":3,"end":4,"split":3.5,"effect":{"type":"dissolve"}}`.
 - For a cut, supply `transition` with `before` and `after` durations. For GL effects, read `tracks transitions NAME`. Use its full selection with `type: "gl"` and `easing: "EASE_IN_OUT"`. Edit only the control values.
-- Read `tracks objects edits/@ID` before an update. Pass the returned object address to `timeline.edit` with `kind: "object"` and `action: "update"`. Use the raw edit ID with `kind: "update"`. The batch `operations` list cannot update source edits. A cut uses `transition`. A standalone transition uses `effect` and a separate `split` time. Set the whole effect when you change its type. For a cut without a transition, set the whole `transition` to its suggested `initial` object. Use `remove` on that field to keep the cut without the transition.
+- Read `tracks objects edits/@ID` before an update. Pass the returned object address to `timeline.edit` with `kind: "object"` and `action: "update"`. For a batch, put source edits in `timeline`. Use `operations` for other objects. A cut uses `transition`. A standalone transition uses `effect` and a separate `split` time. Set the whole effect when you change its type. For a cut without a transition, set the whole `transition` to its suggested `initial` object. Use `remove` on that field to keep the cut without the transition.
 - Set `scope` to `video` to keep screen graphics steady, or `scene` to include the full frame. For example, use `{"action":"set","path":["transition","scope"],"value":"scene"}` on a cut. Copy each shader control path exactly. Keep `direction.x` as one path element.
 - For an installed animation, read `tracks animation PACK DOCUMENT`. Use `kind: "animation"` with `packId`, `documentId`, `sha256`, `timeDomain`, `start`, and `end`. This operation requires a real insertion. Use `annotationEffects.instances` to adjust the controls and placement later.
 - In an inspector assignment, use dedicated batch operations. Raw patches, overlays, switches, and catalog insertions require a separate editing session.

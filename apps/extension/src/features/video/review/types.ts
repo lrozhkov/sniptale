@@ -101,6 +101,10 @@ export type ReviewEdit =
           }
       ));
 
+export type ReviewTimelineStep =
+  | ReviewEdit
+  | { kind: 'replace'; before: ReviewEdit; after: ReviewEdit | null };
+
 export interface ReviewDocument {
   annotations: ReviewAnnotation[];
   edits: ReviewEdit[];
@@ -198,9 +202,9 @@ export type ReviewOperation = { id: string; at: number } & (
       after: import('./advanced/types').QuickEditAdvancedContent;
     } & ReviewEditPolicyFlags)
   | ({
-      /** Ordered source insertions, then one content replacement on the projected document. */
+      /** Legacy insertions replay in order. A recut projects all replacements together. */
       target: 'timelineInsertBatch';
-      edits: readonly ReviewEdit[];
+      edits: readonly ReviewTimelineStep[];
       before: import('./advanced/types').QuickEditAdvancedContent;
       after: import('./advanced/types').QuickEditAdvancedContent;
     } & ReviewEditPolicyFlags)

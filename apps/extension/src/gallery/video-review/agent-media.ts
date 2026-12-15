@@ -1,3 +1,12 @@
+import { planExistingEdit, TrackChangeError } from '../../features/video/review/track-editing';
+import { projectReviewTimeline, ReviewHistoryError } from '../../features/video/review/document';
+import type {
+  ReviewDocument,
+  ReviewSource,
+  ReviewTimelineStep,
+} from '../../features/video/review/types';
+import { REVIEW_SPEED_RATES } from '../../features/video/review/speed';
+import type { EditingBatchIssue } from '@sniptale/runtime-contracts/video/editing';
 import { attachProjectImage, attachProjectVisual } from './project-images';
 import { AUDIO_OUTPUT_MAX_BYTES } from '../../contracts/ai/audio';
 import { probeStoredBackgroundRaster } from '../../workflows/background-images/intake';
@@ -36,11 +45,174 @@ import {
 } from '../../workflows/video-review/text-voice-local';
 import type { OutputContext } from './agent-output';
 
+type TimelineBatch = NonNullable<Extract<EditingRequest, { type: 'edit.batch' }>['timeline']>;
+type Revision = Extract<TimelineBatch[number], { kind: 'update' | 'delete' | 'duplicate' }>;
+
+function revision(input: TimelineBatch[number]): input is Revision {
+  return input.kind === 'update' || input.kind === 'delete' || input.kind === 'duplicate';
+}
+
+export async function planTimelineRevision(
+  context: OutputContext,
+  document: ReviewDocument,
+  source: ReviewSource,
+  input: Parameters<typeof planExistingEdit>[2],
+  signal: AbortSignal
+) {
+  const { operation, id, previous } = planExistingEdit(document, source.duration, input);
+  if (
+    operation.target === 'edit' &&
+    operation.after?.kind === 'freeze' &&
+    previous?.start !== operation.after.start
+  ) {
+    const after = operation.after;
+    const frame = await readReviewFreezeFrame(
+      context.resource.file,
+      after.start,
+      source.duration,
+      signal
+    );
+    return {
+      id,
+      operation: {
+        ...operation,
+        after: { ...after, frameTime: frame.frameTime, frameDuration: frame.frameDuration },
+      },
+    };
+  }
+  return { id, operation };
+}
+
+const timelineIssues = new Set([
+  'missing-item',
+  'removed-range',
+  'unsupported-rate',
+  'edit-overlap',
+  'entire-video-cut',
+  'no-change',
+  'identity-invalid',
+  'audio-outside-timeline',
+]);
+
+function timelineFailure(
+  index: number,
+  input: TimelineBatch[number],
+  error: unknown,
+  issues?: EditingBatchIssue[]
+) {
+  const code =
+    error instanceof ReviewHistoryError
+      ? error.reason
+      : error instanceof Error && /^[a-z-]+$/.test(error.message)
+        ? error.message
+        : 'invalid-range';
+  if (!issues || !(code.startsWith('invalid-') || timelineIssues.has(code)))
+    throw new Error('timeline:' + index + ':' + code, { cause: error });
+  const edge =
+    'changes' in input && ['edit-overlap', 'removed-range', 'invalid-range'].includes(code)
+      ? input.changes.findIndex((c) => c.path[0] === 'start' || c.path[0] === 'end')
+      : -1;
+  const change =
+    error instanceof TrackChangeError
+      ? error.change
+      : edge >= 0
+        ? edge
+        : code === 'no-change' && 'changes' in input && input.changes.length === 1
+          ? 0
+          : undefined;
+  const path =
+    change !== undefined && 'changes' in input
+      ? input.changes[change]?.path
+      : code === 'unsupported-rate'
+        ? ['rate']
+        : revision(input)
+          ? ['id']
+          : undefined;
+  issues.push({
+    section: 'timeline',
+    index,
+    code,
+    ...(path ? { path } : {}),
+    ...(change !== undefined ? { change } : {}),
+    ...(code === 'unsupported-rate' ? { expected: REVIEW_SPEED_RATES.join(' | ') } : {}),
+  });
+}
+
+/** Resolve all edits against one revision. Only the final map projects retained content. */
+export async function planTimelineBatch(
+  context: OutputContext,
+  document: ReviewDocument,
+  source: ReviewSource,
+  timeline: TimelineBatch,
+  signal: AbortSignal,
+  check: () => void,
+  issues?: EditingBatchIssue[]
+) {
+  const ordered = new Map<number, ReviewTimelineStep>();
+  const revised = new Set<string>();
+  let basis = document;
+  for (const [index, input] of timeline.entries()) {
+    if (!revision(input)) continue;
+    try {
+      const { operation } = await planTimelineRevision(context, document, source, input, signal);
+      check();
+      if (operation.target !== 'edit') throw Error('invalid-kind');
+      const { before, after } = operation;
+      if (before && revised.has(before.id)) throw Error('invalid-duplicate-id');
+      if (before) revised.add(before.id);
+      if (before) ordered.set(index, { kind: 'replace', before, after });
+      else if (after) ordered.set(index, after);
+      basis = {
+        ...basis,
+        edits: [...basis.edits.filter((e) => e.id !== before?.id), ...(after ? [after] : [])],
+      };
+    } catch (error) {
+      check();
+      timelineFailure(index, input, error, issues);
+    }
+  }
+  for (const [index, input] of timeline.entries()) {
+    if (revision(input)) continue;
+    try {
+      const edit = await planTimelineEdit(context, input, signal, basis);
+      check();
+      if (!edit) throw Error('invalid-range');
+      ordered.set(index, edit);
+      basis = { ...basis, edits: [...basis.edits, edit] };
+    } catch (error) {
+      check();
+      timelineFailure(index, input, error, issues);
+    }
+  }
+  for (const [index, step] of ordered) {
+    const next = step.kind === 'replace' ? step.after : step;
+    if (
+      next?.kind === 'freeze' &&
+      revision(timeline[index]!) &&
+      (step.kind !== 'replace' || next.start !== step.before.start) &&
+      basis.edits.some(
+        (item) => item.kind === 'cut' && next.start >= item.start && next.start < item.end
+      )
+    )
+      timelineFailure(index, timeline[index]!, Error('removed-range'), issues);
+  }
+  const entries = [...ordered].sort(([a], [b]) => a - b);
+  const steps = entries.map(([, step]) => step);
+  try {
+    return { steps, projected: projectReviewTimeline(document, steps, source) };
+  } catch (error) {
+    const index =
+      entries.at(error instanceof ReviewHistoryError ? (error.operationIndex ?? -1) : -1)?.[0] ?? 0;
+    timelineFailure(index, timeline[index]!, error, issues);
+    return { steps, projected: document };
+  }
+}
+
 export async function planTimelineEdit(
   { resource, exporter }: OutputContext,
   edit: Exclude<
     Extract<EditingRequest, { type: 'timeline.edit' }>['edit'],
-    { kind: 'object' | 'update' | 'delete' | 'overlay' | 'animation' | 'lottie' }
+    { kind: 'object' | 'update' | 'duplicate' | 'delete' | 'overlay' | 'animation' | 'lottie' }
   >,
   signal: AbortSignal,
   document = resource.session.getSnapshot().document

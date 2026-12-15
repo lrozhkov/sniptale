@@ -9,7 +9,6 @@ import { projectResources } from './project-resources';
 import { editingLease, projectCommands } from './project-commands';
 import { projectEvents } from './project-events';
 import { projectView } from './connected-session';
-import { REVIEW_SPEED_RATES } from '../../features/video/review/speed';
 import type { EditingBatchIssue } from '@sniptale/runtime-contracts/video/editing';
 import { inspectScene, checkScenes } from './agent-scene';
 import { measureRhythm } from './agent-rhythm';
@@ -20,24 +19,28 @@ import {
 import { inspectTracks, insertAnimation } from './agent-tracks';
 import {
   ReviewHistoryError,
-  applyReviewOperation,
+  checkTimelineAudio,
   equalAdvancedContentValue,
   CANONICAL_REVIEW_EDIT_FLAGS,
 } from '../../features/video/review/document';
 import { trackRegion } from '../../workflows/video-review/track-region';
 import { address, planObjectEdit } from '../../features/video/review/agent-objects';
-import { planExistingEdit } from '../../features/video/review/track-editing';
 import { createReviewAgent } from './review-agent';
 import { projectReviewTextFragment } from '../../features/video/review/text-projection';
 import { projectReviewVoiceover } from '../../features/video/review/voiceover-edits';
 import { buildReviewAudioTimeMap, buildReviewTimeMap } from '../../features/video/review/timeline';
 import { projectReviewFocus } from '../../features/video/review/focus-edits';
-import { projectReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/timing';
+import {
+  projectReviewAnnotationEffect,
+  projectReviewAnnotationTextClip,
+} from '../../features/video/review/annotation-effects/timing';
 import {
   agentAudioFile,
   attachAgentMedia,
   readSpeechProfile,
   createVoiceAttachment,
+  planTimelineBatch,
+  planTimelineRevision,
   planTimelineEdit,
 } from './agent-media';
 import { projectVoice } from './project-voice';
@@ -221,6 +224,79 @@ function changedAddresses(before: Content, after: Content) {
   for (const key of ['music', 'voiceover'] as const)
     collect(['audio', key], before.audio[key], after.audio[key]);
   return touched;
+}
+
+type TimelineDocument = ReturnType<ReviewSession['getSnapshot']>['document'];
+
+// A recut can move visible slices without changing the saved anchor.
+function recutAddresses(original: TimelineDocument, planned: TimelineDocument, duration: number) {
+  const before = original.advancedContent;
+  const after = planned.advancedContent;
+  const touched = new Set<string>();
+  const from = buildReviewTimeMap(duration, original.edits);
+  const to = buildReviewTimeMap(duration, planned.edits);
+  const fromAudio = buildReviewAudioTimeMap(duration, original.edits, from) ?? from;
+  const toAudio = buildReviewAudioTimeMap(duration, planned.edits, to) ?? to;
+  function compare<T extends { id: string }>(
+    path: string[],
+    left: readonly T[] = [],
+    right: readonly T[] = [],
+    project?: (item: T, map: typeof from) => unknown
+  ) {
+    const remaining = new Map(left.map((item) => [item.id, item]));
+    for (const item of right) {
+      const prior = remaining.get(item.id);
+      remaining.delete(item.id);
+      if (
+        !prior ||
+        !equalAdvancedContentValue(prior, item) ||
+        (project && !equalAdvancedContentValue(project(prior, from), project(item, to)))
+      )
+        touched.add(address([...path, '@' + item.id]));
+    }
+    for (const id of remaining.keys()) touched.add(address([...path, '@' + id]));
+  }
+  compare(['edits'], original.edits, planned.edits);
+  compare(
+    ['text', 'fragments'],
+    before.text?.fragments,
+    after.text?.fragments,
+    (item, map) => projectReviewTextFragment(item, map).ranges
+  );
+  compare(['zoom', 'regions'], before.zoom.regions, after.zoom.regions, (item, map) =>
+    projectReviewFocus([item], map)
+  );
+  for (const key of ['voiceover', 'music'] as const)
+    compare(['audio', key], before.audio[key], after.audio[key], (item, map) =>
+      item.dormant
+        ? []
+        : projectReviewVoiceover(
+            [item],
+            map === from ? fromAudio : toAudio,
+            key === 'music' ? 'fill' : 'continue'
+          )
+    );
+  const a = before.annotationEffects,
+    b = after.annotationEffects;
+  compare(
+    ['annotationEffects', 'instances'],
+    a?.instances,
+    b?.instances,
+    (item, map) => projectReviewAnnotationEffect(item, map).slices
+  );
+  compare(
+    ['annotationEffects', 'textClips'],
+    a?.textClips,
+    b?.textClips,
+    (item, map) => projectReviewAnnotationTextClip(item, map).slices
+  );
+  compare(
+    ['annotationEffects', 'shapeClips'],
+    a?.shapeClips,
+    b?.shapeClips,
+    (item, map) => projectReviewAnnotationTextClip(item, map).slices
+  );
+  return [...touched];
 }
 
 function checkCandidate(
@@ -664,8 +740,34 @@ export function createGalleryAgentSession(
           const after = current();
           return { version: currentVersion, dirty: after.dirty, id };
         }
-        if (input.kind === 'update' || input.kind === 'delete' || input.kind === 'overlay') {
-          const { operation, id } = planExistingEdit(document, workspace.source.duration, input);
+        if (
+          input.kind === 'update' ||
+          input.kind === 'duplicate' ||
+          input.kind === 'delete' ||
+          input.kind === 'overlay'
+        ) {
+          const { operation, id } = await planTimelineRevision(
+            context(),
+            document,
+            workspace.source,
+            input,
+            lifetime.signal
+          );
+          if (current().document !== document || currentVersion !== request.version)
+            throw Error('stale');
+          if (
+            operation.target === 'edit' &&
+            operation.after?.kind === 'freeze' &&
+            operation.before?.start !== operation.after.start
+          ) {
+            const at = operation.after.start;
+            if (
+              document.edits.some(
+                (item) => item.kind === 'cut' && at >= item.start && at < item.end
+              )
+            )
+              throw Error('removed-range');
+          }
           await apply(operation, request.dryRun);
           const after = current();
           return { version: currentVersion, dirty: after.dirty, id };
@@ -694,64 +796,21 @@ export function createGalleryAgentSession(
       if (!context) throw new Error('unavailable');
       preparing = true;
       try {
-        let projected = document;
-        const edits = [];
-        const metadata = {
-          id: crypto.randomUUID(),
-          at: Date.now(),
-          ...CANONICAL_REVIEW_EDIT_FLAGS,
-        };
         const issues: EditingBatchIssue[] = [];
-        for (const [index, input] of request.timeline.entries()) {
-          const edit = await planTimelineEdit(context(), input, lifetime.signal, projected).catch(
-            (error) => {
-              if (
-                request.dryRun &&
-                error instanceof Error &&
-                /^(invalid-[a-z-]+|removed-range|unsupported-rate)$/.test(error.message)
-              ) {
-                issues.push({
-                  section: 'timeline',
-                  index,
-                  code: error.message,
-                  ...(error.message === 'unsupported-rate'
-                    ? { path: ['rate'], expected: REVIEW_SPEED_RATES.join(' | ') }
-                    : {}),
-                });
-                return null;
-              }
-              throw new Error(
-                'timeline:' + index + ':' + (error instanceof Error ? error.message : 'invalid'),
-                { cause: error }
-              );
-            }
-          );
-          if (current().document !== document || currentVersion !== request.version)
-            throw new Error('stale');
-          if (!edit) {
-            if (!request.dryRun) throw new Error('timeline:' + index + ':invalid-range');
-            if (issues.at(-1)?.index !== index)
-              issues.push({ section: 'timeline', index, code: 'invalid-range' });
-            continue;
-          }
-          try {
-            projected = applyReviewOperation(
-              projected,
-              { ...metadata, target: 'edit', before: null, after: edit },
-              workspace.source
-            );
-          } catch (error) {
-            const code =
-              error instanceof ReviewHistoryError && error.reason === 'audio-outside-timeline'
-                ? error.reason
-                : 'invalid-range';
-            if (!request.dryRun)
-              throw new Error('timeline:' + index + ':' + code, { cause: error });
-            issues.push({ section: 'timeline', index, code });
-            continue;
-          }
-          edits.push(edit);
-        }
+        const { steps: edits, projected } = await planTimelineBatch(
+          context(),
+          document,
+          workspace.source,
+          request.timeline,
+          lifetime.signal,
+          () => {
+            if (current().document !== document || currentVersion !== request.version)
+              throw Error('stale');
+          },
+          request.dryRun ? issues : undefined
+        );
+        if (current().document !== document || currentVersion !== request.version)
+          throw Error('stale');
         const { after, results } = planReviewBatch(
           projected,
           workspace.source.duration,
@@ -764,6 +823,22 @@ export function createGalleryAgentSession(
         if (issues.length)
           return { version: currentVersion, dirty, applied: false, results: [], issues };
         const candidate = { ...current(), document: { ...projected, advancedContent: after } };
+        try {
+          checkTimelineAudio(candidate.document, workspace.source);
+        } catch (error) {
+          if (!(error instanceof ReviewHistoryError) || error.reason !== 'audio-outside-timeline')
+            throw error;
+          const index = request.timeline.length - 1;
+          if (!request.dryRun)
+            throw Error('timeline:' + index + ':' + error.reason, { cause: error });
+          return {
+            version: currentVersion,
+            dirty,
+            applied: false,
+            results: [],
+            issues: [{ section: 'timeline', index, code: error.reason }],
+          };
+        }
         const preview = request.dryRun
           ? checkCandidate(
               candidate,
@@ -773,9 +848,14 @@ export function createGalleryAgentSession(
               context?.()
             )
           : { rhythm: inspectProject(candidate, currentVersion, true).rhythm };
+        const affected = request.dryRun
+          ? recutAddresses(document, candidate.document, workspace.source.duration)
+          : undefined;
         await apply(
           {
-            ...metadata,
+            id: crypto.randomUUID(),
+            at: Date.now(),
+            ...CANONICAL_REVIEW_EDIT_FLAGS,
             target: 'timelineInsertBatch',
             edits,
             before: projected.advancedContent,
@@ -790,7 +870,20 @@ export function createGalleryAgentSession(
           applied: !request.dryRun,
           results,
           ...preview,
-          timeline: edits.map(({ id, start, end, kind }) => ({ id, start, end, kind })),
+          resultDuration:
+            buildReviewTimeMap(workspace.source.duration, projected.edits).at(-1)?.resultEnd ?? 0,
+          ...(affected ? { affected } : {}),
+          timeline: edits.map((step) => {
+            const { id, start, end, kind } =
+              step.kind === 'replace' ? (step.after ?? step.before) : step;
+            return {
+              id,
+              start,
+              end,
+              kind,
+              ...(step.kind === 'replace' && !step.after ? { deleted: true } : {}),
+            };
+          }),
         };
       } finally {
         preparing = false;
