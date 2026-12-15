@@ -1494,3 +1494,52 @@ it('resolves source dimensions for a direct canvas timeline edit', async () => {
     agent.close();
   }
 });
+
+it('pages the project, one scene and addresses with a shared budget and rejects stale cursors', async () => {
+  const agent = open();
+  const cue = { timeDomain: 'result', start: 0, end: 3 };
+  const { version } = await agent.execute({
+    type: 'edit.batch',
+    version: (await agent.inspect()).version,
+    requestId: crypto.randomUUID(),
+    operations: [
+      { type: 'text.create', ...cue, text: 'Cue' },
+      { type: 'title.create', ...cue, text: 'First' },
+      { type: 'title.create', ...cue, text: 'Last' },
+    ],
+  });
+  const project = { type: 'project.inspect', limit: 2 };
+  const first = await agent.execute(project);
+  expect(first).toMatchObject({
+    version,
+    text: [{ text: 'Cue' }],
+    titles: [{ text: 'First' }],
+    nextCursor: expect.any(String),
+  });
+  const cursor = Reflect.get(first, 'nextCursor');
+  const end = await agent.execute({ ...project, cursor });
+  expect(end).toMatchObject({ version, text: [], titles: [{ text: 'Last' }] });
+  expect(end).not.toHaveProperty('nextCursor');
+  await expect(agent.execute({ ...project, cursor, at: 1 })).rejects.toThrow();
+  const point = { ...project, at: 1, limit: 1 };
+  const scene = await agent.execute(point);
+  expect(scene).toMatchObject({ scene: { layers: [{ text: 'First' }] } });
+  const next = Reflect.get(scene, 'nextCursor');
+  await expect(agent.execute({ ...point, cursor: next })).resolves.toMatchObject({
+    scene: { layers: [{ text: 'Last' }] },
+  });
+  await expect(agent.execute({ ...point, cursor: next, at: 2 })).rejects.toThrow();
+  const objects = { type: 'tracks.read', catalog: { kind: 'objects' } };
+  const full = Reflect.get(await agent.execute(objects), 'value');
+  const page = await agent.execute({ ...objects, limit: 1 });
+  expect(page).toMatchObject({ value: full.slice(0, 1) });
+  const more = Reflect.get(page, 'nextCursor');
+  expect(await agent.execute({ ...objects, limit: 2, cursor: more })).toMatchObject({
+    value: full.slice(1, 3),
+  });
+  await expect(agent.execute({ ...objects, cursor })).rejects.toThrow();
+  await agent.execute({ type: 'history.undo', requestId: crypto.randomUUID(), version });
+  await expect(agent.execute({ ...objects, cursor: more })).rejects.toThrow('stale');
+  await expect(agent.execute({ ...project, cursor })).rejects.toThrow('stale');
+  agent.close();
+});

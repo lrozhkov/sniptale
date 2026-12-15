@@ -62,6 +62,8 @@ sniptale-editor call '{"type":"project.list"}'
 sniptale-editor call '{"type":"project.inspect"}'
 ```
 
+For long projects, start with `sniptale-editor inspect --limit 20`, `sniptale-editor inspect --at 2 --limit 20` or `sniptale-editor tracks objects --limit 20`. For MCP, set `limit` on `project.inspect` or on `tracks.read` with `{"catalog":{"kind":"objects"}}`. The limit applies across all lists together. Repeat the same query with `--cursor TOKEN` or `cursor` set to `nextCursor`. Stop when the response has no `nextCursor`. If the version changes, start again. Request rhythm and individual object properties separately.
+
 Check `project.inspect` without `at` for `frameTimeline`. When it is present, use its `duration` for the full video. For `frames.render`, add the `main` segment start to each main edit time. Use the other segments to check the intro and outro. The boundaries use the current export rate. Keep edit times and range previews relative to the main video. Do not add this offset to source times.
 
 To inspect one scene, set `at` to a result time in seconds. Use a time below `resultDuration`.

@@ -251,6 +251,8 @@ async function main() {
       level: { type: 'string' },
       source: { type: process.argv[2] === 'frames' ? 'boolean' : 'string' },
       limit: { type: 'string' },
+      cursor: { type: 'string' },
+      at: { type: 'string' },
       version: { type: 'string' },
       muted: { type: 'boolean' },
       media: { type: 'string', multiple: true, default: [] },
@@ -288,12 +290,14 @@ async function main() {
         'sniptale-editor url    Print a private pairing link. Do not share it.\n' +
         'sniptale-editor show | settings | new VIDEO | import VIDEO ' +
         '| mcp [--video FILE] | tools [index | NAME [ACTION]] [--compact]\n' +
-        'sniptale-editor inspect [--rhythm] | list    Read the active project or the library.\n' +
+        'sniptale-editor inspect [--at SEC] [--limit N] [--cursor TOKEN]' +
+        ' | inspect --rhythm | list    Read the active project or the library.\n' +
         'sniptale-editor guide [style]    Read the installed skill or its editing guide.\n' +
         'sniptale-editor fields [PATH] [--compact]    List fields, e.g. annotationEffects.textClips.entrance.\n' +
         'sniptale-editor tracks [PATH]    Read values, e.g. zoom.regions.0 or audio.original.\n' +
         'sniptale-editor tracks beats MUSIC_ADDRESS [FILE_SECONDS]    Estimate tempo and beats.\n' +
-        'sniptale-editor tracks objects [ID [RESULT_SECONDS]]    Read properties and sampled values.\n' +
+        'sniptale-editor tracks objects [ID [RESULT_SECONDS] | --limit N [--cursor TOKEN]]' +
+        '    Read properties and sampled values.\n' +
         'sniptale-editor tracks transitions [NAME] | animations | animation PACK DOCUMENT\n' +
         'sniptale-editor call --file PLAN.json --lottie FILE.json    Insert a local Lottie annotation.\n' +
         'sniptale-editor check --file PLAN.json    Preview edit.batch or timeline.edit with a fresh UUID.\n' +
@@ -338,8 +342,16 @@ async function main() {
     if (!tools.length || extra.length) throw new Error('unknown-tool');
     return console.log(print({ version: editingProtocolVersion, tools }));
   }
+  const page = {
+    ...(values.limit === undefined ? {} : { limit: Number(values.limit) }),
+    ...(values.cursor === undefined ? {} : { cursor: values.cursor }),
+  };
+  if (values.cursor !== undefined && action !== 'tracks' && action !== 'inspect')
+    throw Error('invalid-input');
+  if (values.at !== undefined && (action !== 'inspect' || !values.at.trim()))
+    throw Error('invalid-input');
   if (action === 'tracks') {
-    const request = trackReadRequest(arg, extra);
+    const request = parseEditingRequest({ ...trackReadRequest(arg, extra), ...page });
     const { socket } = await editorProfile(values.profile, false);
     return console.log(JSON.stringify(await (await connect(socket))(request)));
   }
@@ -369,6 +381,15 @@ async function main() {
   if (action === 'inspect' || action === 'list') {
     if (arg) throw new Error('invalid-input');
     const send = await connect(socket);
+    if (action === 'inspect' && (Object.keys(page).length || values.at !== undefined)) {
+      if (values.rhythm) throw Error('invalid-input');
+      const request = parseEditingRequest({
+        type: 'project.inspect',
+        ...page,
+        ...(values.at === undefined ? { media: true } : { at: Number(values.at) }),
+      });
+      return console.log(JSON.stringify(await send(request)));
+    }
     if (action === 'inspect' && values.rhythm) {
       const { projectId, version, rhythm } = await send({ type: 'project.inspect', rhythm: true });
       return console.log(JSON.stringify({ projectId, version, ...rhythm }));

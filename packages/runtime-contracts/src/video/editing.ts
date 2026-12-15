@@ -542,7 +542,22 @@ const rhythm = z.strictObject({
   ),
   warnings: z.array(z.string()),
 });
+const pageCursor = z.string().min(1).max(128);
+const pageFields = {
+  limit: z
+    .int()
+    .min(1)
+    .max(128)
+    .optional()
+    .describe('Maximum total entries across lists. Omit limit and cursor for the full response.'),
+  cursor: pageCursor
+    .optional()
+    .describe('Pass nextCursor from the same query. Refresh after a version change.'),
+};
+const pageResult = { nextCursor: pageCursor.optional() };
+
 const project = receipt.extend({
+  ...pageResult,
   locked: z.record(z.string(), z.boolean()),
   rhythm: rhythm.optional(),
   width: z.number(),
@@ -613,6 +628,7 @@ const fractions = z.strictObject({
   height: z.number(),
 });
 const pointInspection = receipt.extend({
+  ...pageResult,
   projectId: z.string(),
   resultDuration: z.number(),
   scene: z.strictObject({
@@ -969,8 +985,10 @@ export const editingTools = [
   tool(
     'project.inspect',
     'Read the project and version. Use resultSlices for edits. Set at for a compact scene. ' +
-      'Use frameTimeline for full renders with presentation cards.',
+      'Use frameTimeline for full renders with presentation cards.' +
+      ' Page the project or a scene without rhythm or scenes.',
     {
+      ...pageFields,
       at: z
         .number()
         .nonnegative()
@@ -999,8 +1017,10 @@ export const editingTools = [
   ),
   tool(
     'tracks.read',
-    'Read track data and switches. Omit path for all fields or select a path like ["zoom","regions"].',
+    'Read track data and switches. Omit path for all fields or select a path like ["zoom","regions"].' +
+      ' Page only the objects catalog without id, at or path.',
     {
+      ...pageFields,
       path: trackPath.optional(),
       catalog: z
         .discriminatedUnion('kind', [
@@ -1055,6 +1075,7 @@ export const editingTools = [
         .optional(),
     },
     z.strictObject({
+      ...pageResult,
       version,
       projectId: id,
       enabled: z.record(z.string(), z.boolean()),
@@ -1434,6 +1455,20 @@ export function parseEditingRequest(raw: unknown): EditingRequest {
     const parsed = definition?.request.safeParse(raw);
     if (parsed?.success) {
       const request = parsed.data;
+      if (
+        (request.type === 'project.inspect' || request.type === 'tracks.read') &&
+        (request.limit !== undefined || request.cursor !== undefined)
+      ) {
+        if (
+          request.type === 'project.inspect'
+            ? request.scenes || request.rhythm !== undefined
+            : request.path ||
+              request.catalog?.kind !== 'objects' ||
+              request.catalog.id !== undefined ||
+              request.catalog.at !== undefined
+        )
+          throw Error('invalid-request');
+      }
       if (request.type === 'media.import') {
         const video = presentationVideoName.test(request.file);
         if (video ? !['intro', 'outro'].includes(request.target) : request.muted !== undefined)

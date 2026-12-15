@@ -401,3 +401,23 @@ it('accepts video only at presentation edges and mute only on video', () => {
   for (const target of ['background', 'watermark'])
     expect(() => parseEditingRequest({ ...input, target })).toThrow();
 });
+
+it('limits pages to list requests and keeps full rhythm calculations separate', () => {
+  const project = { type: 'project.inspect', limit: 1 };
+  const tracks = { type: 'tracks.read', limit: 128, catalog: { kind: 'objects' } };
+  for (const request of [project, tracks, { ...project, at: 0 }])
+    expect(parseEditingRequest(request)).toEqual(request);
+  for (const request of [
+    { ...project, limit: 0 },
+    { ...tracks, limit: 129 },
+    { ...tracks, limit: 1.5 },
+    { ...project, cursor: '' },
+    { ...project, rhythm: true },
+    { ...project, scenes: [{ seconds: 1, source: [] }] },
+    { ...tracks, catalog: { kind: 'objects', id: 'audio' } },
+    { ...tracks, catalog: { kind: 'objects', at: 2 } },
+    { ...tracks, path: ['audio'] },
+    { ...tracks, catalog: { kind: 'animations' } },
+  ])
+    expect(() => parseEditingRequest(request)).toThrow('invalid-request');
+});

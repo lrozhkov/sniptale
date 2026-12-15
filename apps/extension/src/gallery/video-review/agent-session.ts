@@ -52,11 +52,40 @@ import type { LoadedReview } from './use-session';
 
 type ReviewSession = LoadedReview['session'];
 
+// Keep one budget across lists. A page is local to this read, never to the session.
+function inspectionPage(
+  version: string,
+  scope: string,
+  request: { limit?: number | undefined; cursor?: string | undefined }
+) {
+  const { limit, cursor } = request;
+  const prefix = version + ':' + scope + ':';
+  if (cursor && !cursor.startsWith(prefix)) throw Error('stale');
+  const start = cursor ? Number(cursor.slice(prefix.length)) : 0;
+  if (cursor && (!Number.isSafeInteger(start) || start < 1 || cursor !== prefix + start))
+    throw Error('invalid-request');
+  const end = start + (limit ?? 32);
+  let total = 0;
+  return {
+    take<T>(items: T[]) {
+      if (!cursor && !limit) return items;
+      const previous = total;
+      total += items.length;
+      return items.slice(Math.max(0, start - previous), Math.max(0, end - previous));
+    },
+    finish() {
+      if (cursor && start >= total) throw Error('invalid-request');
+      return total > end ? { nextCursor: prefix + end } : {};
+    },
+  };
+}
+
 function inspectProject(
   state: ReturnType<ReviewSession['getSnapshot']>,
   version: string,
   rhythm = false,
-  scenes?: Extract<EditingRequest, { type: 'project.inspect' }>['scenes']
+  scenes?: Extract<EditingRequest, { type: 'project.inspect' }>['scenes'],
+  page = inspectionPage(version, 'project', {})
 ) {
   const {
     document,
@@ -80,7 +109,7 @@ function inspectProject(
     resultDuration: segments.at(-1)?.resultEnd ?? 0,
     background: structuredClone(before.background),
     watermark: structuredClone(before.watermark ?? null),
-    voiceover: before.audio.voiceover.map((clip) => ({
+    voiceover: page.take(before.audio.voiceover).map((clip) => ({
       id: clip.id,
       resultSlices: clip.dormant
         ? []
@@ -105,16 +134,15 @@ function inspectProject(
         .filter((track) => workspace.advanced.ui.lockedTracks?.[track])
         .map((track) => [track, true])
     ),
-    edits: structuredClone(document.edits),
-    text:
-      before.text?.fragments.map((fragment) => ({
-        id: fragment.id,
-        ...bounds(fragment),
-        text: fragment.text,
-        timeDomain: fragment.timeDomain ?? 'result',
-        resultSlices: projectReviewTextFragment(fragment, segments).ranges.map(bounds),
-      })) ?? [],
-    focus: before.zoom.regions.map((region) => ({
+    edits: structuredClone(page.take(document.edits)),
+    text: page.take(before.text?.fragments ?? []).map((fragment) => ({
+      id: fragment.id,
+      ...bounds(fragment),
+      text: fragment.text,
+      timeDomain: fragment.timeDomain ?? 'result',
+      resultSlices: projectReviewTextFragment(fragment, segments).ranges.map(bounds),
+    })),
+    focus: page.take(before.zoom.regions).map((region) => ({
       id: region.id,
       family: quickEditFocusType(region),
       track: reviewFocusTrack(region),
@@ -142,26 +170,26 @@ function inspectProject(
           }
         : {}),
     })),
-    titles:
-      before.annotationEffects?.textClips?.map((clip) => ({
-        id: clip.id,
-        resultSlices: projectReviewAnnotationTextClip(clip, segments).slices.map(bounds),
-        text: clip.text,
-        box: {
-          x: clip.transform.x,
-          y: clip.transform.y,
-          width: clip.transform.width,
-          height: clip.transform.height,
-        },
-        color: clip.color,
-        fontSize: clip.fontSize,
-      })) ?? [],
+    titles: page.take(before.annotationEffects?.textClips ?? []).map((clip) => ({
+      id: clip.id,
+      resultSlices: projectReviewAnnotationTextClip(clip, segments).slices.map(bounds),
+      text: clip.text,
+      box: {
+        x: clip.transform.x,
+        y: clip.transform.y,
+        width: clip.transform.width,
+        height: clip.transform.height,
+      },
+      color: clip.color,
+      fontSize: clip.fontSize,
+    })),
     captions: structuredClone(before.captions ?? null),
     undo: workspace.cursor,
     redo: workspace.history.length - workspace.cursor,
   };
   return {
     ...project,
+    ...page.finish(),
     ...(rhythm || scenes ? { rhythm: measureRhythm(project, segments, scenes) } : {}),
   };
 }
@@ -326,6 +354,11 @@ export function createGalleryAgentSession(
         );
         current();
         if (version !== currentVersion || (analyze && !idle())) throw Error('stale');
+        if (request.limit !== undefined || request.cursor !== undefined) {
+          const page = inspectionPage(version, 'objects', request);
+          if (!Array.isArray(result.value)) throw Error('invalid-request');
+          return { version, ...result, value: page.take(result.value), ...page.finish() };
+        }
         return { version, ...result };
       } finally {
         if (analyze) preparing = false;
@@ -334,10 +367,28 @@ export function createGalleryAgentSession(
     if (request.type === 'voice.profile')
       return { version: currentVersion, ...(await readSpeechProfile()) };
     if (request.type === 'project.inspect') {
-      if (request.at !== undefined)
-        return inspectScene(current(), currentVersion, request.at, context?.());
       const state = current();
-      const project = inspectProject(state, currentVersion, request.rhythm, request.scenes);
+      const page = inspectionPage(
+        currentVersion,
+        request.at === undefined ? 'project' : 'at:' + request.at,
+        request
+      );
+      if (request.at !== undefined) {
+        const result = inspectScene(state, currentVersion, request.at, context?.());
+        const { scene } = result;
+        return {
+          ...result,
+          scene: {
+            ...scene,
+            focus: page.take(scene.focus),
+            layers: page.take(scene.layers),
+            captions: page.take(scene.captions),
+            audio: page.take(scene.audio),
+          },
+          ...page.finish(),
+        };
+      }
+      const project = inspectProject(state, currentVersion, request.rhythm, request.scenes, page);
       const content = state.document.advancedContent;
       const exporter = request.media || content.presentation ? context?.().exporter : undefined;
       const codec = exporter?.index?.audioCodec;
