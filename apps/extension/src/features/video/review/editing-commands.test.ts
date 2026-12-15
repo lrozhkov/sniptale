@@ -455,8 +455,22 @@ it('retains authored IDs and easing at unchanged phases when replacing camera tr
   const first = planReviewInsertion(document, 12, focus, 'a');
   const region = first.after.zoom.regions[0]!;
   region.keys = [
-    { id: 'p', family: 'zoom', at: 0, transform: region.transform, transition: 'linear' },
-    { id: 'q', family: 'zoom', at: 0.5, transform: region.transform, transition: 'ease-in-out' },
+    {
+      id: 'p',
+      family: 'zoom',
+      at: 0,
+      transform: region.transform,
+      speed: { start: 1.5, end: 0.5 },
+      transition: 'linear',
+    },
+    {
+      id: 'q',
+      family: 'zoom',
+      at: 0.5,
+      transform: region.transform,
+      speed: { start: 1.5, end: 0.5 },
+      transition: 'ease-in-out',
+    },
     { id: 'r', family: 'zoom', at: 1, transform: region.transform },
   ];
   const changed = planReviewBatch({ ...document, advancedContent: first.after }, 12, [
@@ -471,6 +485,8 @@ it('retains authored IDs and easing at unchanged phases when replacing camera tr
   expect(keys[0]).toMatchObject({ id: 'p', transition: 'linear', transform: { scale: 1.75 } });
   expect(keys[2]).toMatchObject({ id: 'q' });
   expect(keys[2]).not.toHaveProperty('transition');
+  expect(keys[0]!.speed).toEqual({ start: 1.5, end: 0.5 });
+  expect(keys[2]).not.toHaveProperty('speed');
   expect(['p', 'q', 'r']).not.toContain(keys[1]!.id);
   expect(region.keys[2]!.id).toBe('r');
 });

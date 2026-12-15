@@ -1,6 +1,10 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useMemo, useLayoutEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import type { KeySpeed } from '@sniptale/runtime-contracts/video/rectangle';
+import {
+  focusIntervalSpeed,
+  type QuickEditFocusKey,
+} from '../features/video/project/motion/focus-keyframes';
 import { translate } from '../platform/i18n';
 
 type Edge = keyof KeySpeed;
@@ -66,7 +70,6 @@ export function KeySpeedGraph({
         role="slider"
         aria-orientation="vertical"
         aria-label={name}
-        title={name + ' · ' + percentage(value)}
         aria-valuemin={0}
         aria-valuemax={Math.round(max * 100)}
         aria-valuenow={Math.round(value * 100)}
@@ -199,5 +202,62 @@ export function KeySpeedGraph({
         </div>
       )}
     </section>
+  );
+}
+
+/** Gallery presents the graph on the timeline. Native uses the inline editor. */
+export function FocusSpeedControl({
+  keys,
+  index,
+  from,
+  to,
+  onChange,
+  show,
+}: {
+  keys: readonly QuickEditFocusKey[];
+  index: number;
+  from: number | null;
+  to: number | null;
+  onChange(speed: KeySpeed): void;
+  show?: ((interval: SpeedInterval) => () => void) | undefined;
+}) {
+  const [open, setOpen] = useState(false);
+  const commit = useRef(onChange);
+  commit.current = onChange;
+  const label = translate('gallery.videoReview.keySpeedGraph');
+  const key = keys[index];
+  const value = focusIntervalSpeed(keys, index);
+  const start = value?.start,
+    end = value?.end;
+  const interval = useMemo<SpeedInterval | null>(
+    () =>
+      from !== null && to !== null && to > from && start !== undefined && end !== undefined
+        ? {
+            name: label,
+            from,
+            to,
+            speed: { start, end },
+            close: () => setOpen(false),
+            commit: (v) => commit.current(v),
+          }
+        : null,
+    [from, to, start, end, label]
+  );
+  useLayoutEffect(() => {
+    if (open && show && interval) return show(interval);
+  }, [open, show, interval]);
+  if (!interval || !key) return null;
+  return (
+    <>
+      <button
+        type="button"
+        className="w-full rounded py-1 hover:bg-current/10 aria-expanded:bg-[var(--sniptale-color-surface-active)]"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        {label}
+      </button>
+      {open && !show && <KeySpeedGraph interval={interval} />}
+    </>
   );
 }

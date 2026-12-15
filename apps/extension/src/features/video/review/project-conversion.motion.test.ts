@@ -1280,3 +1280,47 @@ it.each([4, 5, 5.5])('interpolates linked timeline zooms over a hold towards %s'
     expect(actual.scale * (actual.sourceContentTransform?.[0] ?? 1)).toBeCloseTo(expected.scale, 7);
   }
 });
+
+it('transfers editable camera speed with Graphics hidden without changing the spatial path', () => {
+  const input = fixture();
+  input.ui.tracks.zoom = true;
+  input.ui.tracks.annotationEffects = false;
+  const first = planReviewBatch(input.document, 8, [
+    { type: 'spatial.create', start: 1, end: 6, timeDomain: 'result', preset: 'return' },
+  ]).after;
+  const shot = first.zoom.regions[0]!;
+  const speed = { start: 2, end: 0 };
+  input.document.advancedContent = planReviewBatch(
+    { ...input.document, advancedContent: first },
+    8,
+    [
+      {
+        type: 'object.edit',
+        action: 'update',
+        id: 'zoom/regions/@' + shot.id + '/keys/@' + shot.keys![0]!.id,
+        changes: [{ action: 'set', path: ['speed'], value: speed }],
+      },
+    ]
+  ).after;
+  const plan = planReviewProjectConversion(input);
+  if (plan.status !== 'prepared') throw Error(JSON.stringify(plan));
+  const project = hydrateVideoProject(JSON.parse(JSON.stringify(plan.project)));
+  expect(project.version).toBe(72);
+  expect(isHydratableVideoProject({ ...project, version: 71 })).toBe(false);
+  expect(isExportReadyVideoProject(project)).toBe(true);
+  expect(project.motionRegions![0]!.keys![0]!.speed).toEqual(speed);
+  for (const time of [1.9, 2, 2.1, 3.5, 4.9, 5, 5.1]) {
+    const expected = evaluateQuickEditCameraAtTime(
+      input.document.advancedContent.zoom.regions,
+      time
+    );
+    const native = resolveVideoCompositionCamera({
+      project,
+      currentTime: time,
+      actions: [],
+      cursorSample: null,
+    });
+    expect(expected.spatial?.camera).toBeDefined();
+    expect(native.spatial?.camera).toEqual(expected.spatial?.camera);
+  }
+});

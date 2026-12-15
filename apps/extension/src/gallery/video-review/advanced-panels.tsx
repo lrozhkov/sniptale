@@ -126,6 +126,10 @@ export function ReviewAdvancedPanels(input: ReviewAdvancedPanelsProps) {
           onRecoverKey={(keyId) => {
             args.zoom.recoverKey(zoomRegion.id, keyId);
           }}
+          speedGraph={args.zoom.speedGraph}
+          onChangeKeySpeed={(keyId, speed) =>
+            args.zoom.updateKeyAnimation(zoomRegion.id, keyId, { speed })
+          }
           onChangeKeyTransition={(keyId, transition) =>
             args.zoom.updateKeyAnimation(zoomRegion.id, keyId, { transition })
           }

@@ -1,3 +1,4 @@
+import { FocusSpeedControl } from '../../../../../ui/key-speed';
 import { ChevronLeft, ChevronRight, DiamondPlus, LocateFixed, Trash2 } from 'lucide-react';
 import type {
   VideoProject,
@@ -167,6 +168,14 @@ export function MotionKeys(props: {
           <FocusKeyCurve
             value={selected.transition}
             onChange={(transition) => onEdit({ kind: 'transition', id: selected.id, transition })}
+          />
+          <FocusSpeedControl
+            key={selected.id}
+            keys={keys}
+            index={index}
+            from={rows[index]?.at ?? null}
+            to={rows[index + 1]?.at ?? null}
+            onChange={(speed) => onEdit({ kind: 'speed', id: selected.id, speed })}
           />
         </fieldset>
       ) : null}

@@ -109,6 +109,9 @@ it('opens a point drawer over the keyed overview while keeping the interval targ
 it('edits entrance on Start, outgoing curves on nonfinal keys, and exit on End', async () => {
   const onChange = vi.fn();
   const onChangeKeyTransition = vi.fn();
+  const onChangeKeySpeed = vi.fn();
+  const hide = vi.fn();
+  const show = vi.fn((_: import('../../ui/key-speed').SpeedInterval) => hide);
   const keyed: QuickEditZoomRegion = {
     ...region,
     keys: [
@@ -127,6 +130,8 @@ it('edits entrance on Start, outgoing curves on nonfinal keys, and exit on End',
         onClearKey={() => selectKey(null)}
         onChange={onChange}
         onChangeKeyTransition={onChangeKeyTransition}
+        onChangeKeySpeed={onChangeKeySpeed}
+        speedGraph={{ show }}
         onReset={vi.fn()}
         onDelete={vi.fn()}
       />
@@ -162,12 +167,22 @@ it('edits entrance on Start, outgoing curves on nonfinal keys, and exit on End',
   await act(async () => row('middle').click());
   expect(drawer().querySelector(entrance)).toBeNull();
   expect(drawer().querySelector(exit)).toBeNull();
+  await act(async () =>
+    [...drawer().querySelectorAll('button')]
+      .find((b) => b.textContent === 'gallery.videoReview.keySpeedGraph')!
+      .click()
+  );
+  const interval = show.mock.calls.at(-1)![0];
+  expect(interval.speed).toEqual({ start: 1, end: 1 });
+  interval.commit({ start: 1.75, end: 0.25 });
+  expect(onChangeKeySpeed).toHaveBeenCalledWith('middle', { start: 1.75, end: 0.25 });
   await act(async () => chooseLinear(drawer().querySelector(outgoingCurve)!));
   expect(onChangeKeyTransition).toHaveBeenLastCalledWith('middle', 'linear');
 
   await act(async () => row('end').click());
   expect(drawer().querySelector(entrance)).toBeNull();
   expect(drawer().querySelector(outgoingCurve)).toBeNull();
+  expect(hide).toHaveBeenCalledOnce();
   const end = drawer().querySelector(exit)!;
   expect(end.querySelector('[data-phase="exit"]')).not.toBeNull();
   await act(async () => chooseLinear(end));

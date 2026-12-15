@@ -242,6 +242,8 @@ See the editing guide for `background.style`, `watermark.style`, title placement
 
 Run `sniptale-editor tracks objects background 1.5` to sample the background at 1.5 seconds of the result. For MCP, use `tracks.read` with `{"catalog":{"kind":"objects","id":"background","at":1.5}}`.
 
+To retime a focus or 3D camera move, inspect the first key of the interval. Use its address in `object.edit`. Set `["speed"]` to `{"start":2,"end":0}` for a fast start and a gentle stop. The values are multiples of average progress. Each value must be nonnegative and their sum must not exceed 2. Remove `speed` to restore the preset. The last key and a hold have no outgoing speed. Check the middle of the move with `frames.render`.
+
 Do not assume that zoom blur applies to a 3D camera move. For zoom blur, set `motionBlur.enter` or `motionBlur.exit` on the zoom. For a link, use `motionBlur.link` on the first zoom. Between keys, set `motionBlur.enabled` and `motionBlur.strength` on the first key of the segment. Use a strength from 0 to 1. Check `active` and `reason` before you edit. A hold has no blur. For automatic 3D framing, check that the recording has a cursor path before you set `cursorComposition.mode`.
 
 For a title, read the `appearance` fields in `properties`. These fields include defaults if the title has no saved style. Use `object.edit` to set one path, such as `["appearance","shadow","enabled"]`. Check the font weight limits for the new family before you change fonts. Use fractions for opacity and em units for shadow offsets.

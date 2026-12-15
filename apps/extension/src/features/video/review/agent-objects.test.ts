@@ -1053,6 +1053,21 @@ it('samples the authored focus curve and describes the outgoing transition only 
       }),
     ]),
   });
+  const id = base + '/keys/@a';
+  const edit = { type: 'object.edit' as const, id, action: 'update' as const };
+  const set = (start: number) => ({
+    ...edit,
+    changes: [{ action: 'set' as const, path: ['speed'], value: { start, end: 0 } }],
+  });
+  expect(() => planReviewBatch(doc, 8, [set(3)])).toThrow();
+  expect(() => planReviewBatch(doc, 8, [{ ...set(1), id: base + '/keys/@b' }])).toThrow();
+  const after = planReviewBatch(doc, 8, [set(2)]).after;
+  expect(region.keys[0]!.speed).toBeUndefined();
+  expect(inspectReviewObjects({ ...doc, advancedContent: after }, id)).toMatchObject({
+    properties: expect.arrayContaining([
+      expect.objectContaining({ path: ['speed'], maxSum: 2, current: { start: 2, end: 0 } }),
+    ]),
+  });
   expect(inspectReviewObjects(doc, base + '/keys/@a')).toMatchObject({
     properties: expect.arrayContaining([
       expect.objectContaining({

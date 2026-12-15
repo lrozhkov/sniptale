@@ -171,12 +171,12 @@ function stripTerminalTransition(keys: readonly QuickEditFocusKey[]): QuickEditF
     if (index < keys.length - 1) return key;
     const hasTransition = key.transition !== undefined;
     const hasMotionBlur = key.family === 'zoom' && key.motionBlur !== undefined;
-    if (!hasTransition && !hasMotionBlur) return key;
+    if (!hasTransition && !hasMotionBlur && !key.speed) return key;
     if (key.family === 'zoom') {
-      const { transition: _transition, motionBlur: _motionBlur, ...terminal } = key;
+      const { speed: _speed, transition: _transition, motionBlur: _motionBlur, ...terminal } = key;
       return terminal;
     }
-    const { transition: _transition, ...terminal } = key;
+    const { speed: _speed, transition: _transition, ...terminal } = key;
     return terminal;
   });
 }
@@ -204,6 +204,7 @@ export function insertQuickEditFocusKey(
 
 export type QuickEditFocusKeyPatch = {
   transition?: QuickEditFocusKeyEasing | null;
+  speed?: import('@sniptale/runtime-contracts/video/rectangle').KeySpeed | null;
   motionBlur?: MotionBlurSetting | null;
   transform?: QuickEditCameraTransform;
   spotlight?: QuickEditSpotlightKeyPayload | QuickEditLensKeyPayload;
@@ -230,12 +231,15 @@ export function updateQuickEditFocusKey(
   if (isTerminal && patch.motionBlur !== undefined && patch.motionBlur !== null) return null;
   const {
     transition: patchTransition,
+    speed: patchSpeed,
     motionBlur: patchMotionBlur,
     depthOfField: patchDepth,
     cursorComposition: patchComposition,
     ...payloadPatch
   } = patch;
   const nextBase: Record<string, unknown> = { ...current, ...payloadPatch };
+  if (patchSpeed === null || patchTransition !== undefined) delete nextBase['speed'];
+  if (patchSpeed) nextBase['speed'] = patchSpeed;
   if (patchTransition === null) {
     delete nextBase['transition'];
   } else if (patchTransition !== undefined) {

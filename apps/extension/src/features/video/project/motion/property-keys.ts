@@ -38,6 +38,15 @@ export function speedWeights(speed: KeySpeed): EaseWeights {
   return [start / scale, end / scale, curvature / scale];
 }
 
+export function speedProgress(raw: number, weights: EaseWeights) {
+  const [left, right, curvature] = weights;
+  const middle = curvature / 6;
+  const fraction =
+    (raw * (left * (1 - raw / 2) + (right * raw) / 2 + middle * raw * (3 - 2 * raw))) /
+    ((left + right) / 2 + middle);
+  return Math.min(1, fraction);
+}
+
 export function keySpeed(
   key: Pick<PropertyKey<unknown>, 'transition' | 'easeWeights'>
 ): KeySpeed | null {
@@ -153,12 +162,7 @@ export function sampleProperty<T>(
   if (from.transition === 'hold' || !rule.interpolate) return from.value;
   const raw = (time - from.at) / (to.at - from.at);
   if (from.transition === 'ease-in-out' && from.easeWeights) {
-    const [left, right, curvature] = from.easeWeights;
-    const middle = curvature / 6;
-    const fraction =
-      (raw * (left * (1 - raw / 2) + (right * raw) / 2 + middle * raw * (3 - 2 * raw))) /
-      ((left + right) / 2 + middle);
-    return rule.interpolate(from.value, to.value, Math.min(1, fraction));
+    return rule.interpolate(from.value, to.value, speedProgress(raw, from.easeWeights));
   }
   return rule.interpolate(from.value, to.value, cameraTransitionProgress(raw, from.transition));
 }

@@ -126,7 +126,8 @@ export function planReviewProjectMotion(
   const utilityLanes = getVideoProjectUtilityLanes(project);
   const camera = { visible: !!applied, locked: utilityLanes.camera.locked };
   if (typeof applied === 'string') {
-    project = { ...project, version: MOTION_VISIBILITY_PROJECT_VERSION };
+    if (project.version < MOTION_VISIBILITY_PROJECT_VERSION)
+      project = { ...project, version: MOTION_VISIBILITY_PROJECT_VERSION };
     utilityLanes.camera = { ...camera, hiddenFamily: applied === 'view' ? 'graphics' : 'view' };
   } else utilityLanes.camera = camera;
   return {

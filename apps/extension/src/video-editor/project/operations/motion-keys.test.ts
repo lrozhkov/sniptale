@@ -154,6 +154,15 @@ it('applies the same camera keys to linked slices without replacing prior work',
   ).toBeNull();
   const motionRegions = editMotionKeys(project, first, command)!;
   expect(motionRegions[0]!.keys).toHaveLength(2);
+  const speed = { start: 2, end: 0 };
+  const changed = editMotionKeys({ ...project, motionRegions }, motionRegions[0]!, {
+    kind: 'speed',
+    id: motionRegions[0]!.keys![0]!.id,
+    speed,
+  })!;
+  expect(changed.map((r) => r.keys![0]!.speed)).toEqual([speed, speed]);
+  expect(isHydratableVideoProject({ ...project, motionRegions: changed })).toBe(false);
+  expect(isHydratableVideoProject({ ...project, version: 72, motionRegions: changed })).toBe(true);
   expect(motionRegions[1]!.keys).toEqual(motionRegions[0]!.keys);
   expect(isHydratableVideoProject({ ...project, motionRegions })).toBe(true);
   expect(editMotionKeys({ ...project, motionRegions }, motionRegions[1]!, command)).toBeNull();

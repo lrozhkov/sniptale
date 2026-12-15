@@ -77,6 +77,7 @@ import {
   rectangleTransitions,
   keySpeedLimits,
 } from '@sniptale/runtime-contracts/video/rectangle';
+import { focusIntervalSpeed } from '../project/motion/focus-keyframes';
 import { propertyEasings, keySpeed } from '../project/motion/property-keys';
 import { isRectangleProperty } from '../project/motion/rectangle';
 import {
@@ -535,7 +536,7 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
     ? document.advancedContent.zoom.regions.find((r) => '@' + r.id === path[2])?.keys
     : undefined;
   function keyContains(fields: string[]) {
-    if (['id', 'at', 'family', 'transition'].includes(fields[0]!)) return false;
+    if (['id', 'at', 'family', 'transition', 'speed'].includes(fields[0]!)) return false;
     return keys.some((key) => {
       let target: unknown = key;
       for (const field of fields) {
@@ -611,6 +612,20 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
         at: point.at,
       });
   }
+  if (siblings) {
+    const index = siblings.findIndex((k) => k.id === value['id']);
+    const current = focusIntervalSpeed(siblings, index);
+    if (current)
+      result.push({
+        path: ['speed'],
+        current,
+        type: 'object',
+        unit: 'relative-to-average',
+        ...keySpeedLimits,
+        animation: 'none',
+        write: 'validate-with-dry-run',
+      });
+  }
   const paint = paintProperties(document, path, at);
   const background = paint?.paint;
   if (background) {
@@ -668,6 +683,7 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
       : undefined;
   function walk(data: Record<string, unknown>, parents: string[]) {
     for (const [name, current] of Object.entries(data)) {
+      if (focusKey && !parents.length && name === 'speed') continue;
       if (externalAudio && !parents.length && (name === 'gainPoints' || name === 'beatMarkers'))
         continue;
       const fields = [...parents, name];

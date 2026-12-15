@@ -478,6 +478,8 @@ interface QuickEditFocusKeyBase {
   at: number;
   /** Outgoing curve to the next key; forbidden/omitted on the terminal key. */
   transition?: QuickEditFocusKeyEasing;
+  /** Outgoing Bézier speed on the authored path. */
+  speed?: import('@sniptale/runtime-contracts/video/rectangle').KeySpeed;
 }
 
 export type QuickEditSpotlightKeyPayload = Pick<

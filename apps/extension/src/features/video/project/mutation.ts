@@ -1,4 +1,4 @@
-import { usesCameraLens } from './motion/focus-keyframes';
+import { usesCameraLens, usesFocusSpeed } from './motion/focus-keyframes';
 import { CAMERA_SPLIT_FRAMING_PROJECT_VERSION, usesCameraSplitFraming } from './camera/split';
 import { MAX_CAMERA_HIDDEN_RANGES } from './camera/visibility';
 import {
@@ -17,6 +17,7 @@ import {
   BEAT_MARKERS_PROJECT_VERSION,
   SHAPE_PARENT_PROJECT_VERSION,
   MOTION_VISIBILITY_PROJECT_VERSION,
+  FOCUS_SPEED_PROJECT_VERSION,
   VIRTUAL_CAMERA_PROJECT_VERSION,
   GRAPHIC_KEYS_PROJECT_VERSION,
   TRACK_PROCESSING_PROJECT_VERSION,
@@ -84,6 +85,7 @@ function getMutationSchemaVersion(
 }
 
 function motionSchemaRequirement(regions: VideoProject['motionRegions']): VideoProject['version'] {
+  if (regions?.some(usesFocusSpeed)) return FOCUS_SPEED_PROJECT_VERSION;
   if (regions?.some(usesCameraLens)) return VIRTUAL_CAMERA_PROJECT_VERSION;
   if (
     regions?.some(

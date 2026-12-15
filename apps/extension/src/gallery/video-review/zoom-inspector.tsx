@@ -1,3 +1,5 @@
+import { FocusSpeedControl, type SpeedInterval } from '../../ui/key-speed';
+import { resolveQuickEditFocusKeyPresentedTime } from '../../features/video/review/advanced/focus-keyframes';
 import { SpatialMotionFields } from '../../ui/focus-appearance/spatial';
 import { BorderAppearanceFields } from '../../ui/focus-appearance/border';
 import { ReviewCameraFollowSettings } from './cursor-path-editor';
@@ -162,6 +164,8 @@ export function ReviewZoomInspector(props: {
   onAddKeyAtPhase?: ((phase: number) => void) | undefined;
   onDeleteKey?(keyId: string): void;
   onRecoverKey?(keyId: string): void;
+  speedGraph?: { show(interval: SpeedInterval): () => void } | undefined;
+  onChangeKeySpeed?(keyId: string, speed: SpeedInterval['speed']): void;
   onChangeKeyTransition?(keyId: string, transition: QuickEditFocusKeyEasing): void;
   onChangeKeyMotionBlur?(keyId: string, motionBlur: MotionBlurSetting): void;
   spatialTool?: SpatialTool | undefined;
@@ -465,6 +469,25 @@ export function ReviewZoomInspector(props: {
           className="review-inspector-phase min-w-0 sniptale-parameter-stack"
         >
           {keyTransitionControl}
+          {hasOutgoingSegment &&
+            region.keys &&
+            props.speedGraph &&
+            props.onChangeKeySpeed &&
+            !props.busy && (
+              <FocusSpeedControl
+                key={selectedKey.id}
+                keys={region.keys}
+                index={target.selectedIndex}
+                from={target.presentedTime}
+                to={resolveQuickEditFocusKeyPresentedTime(
+                  region,
+                  nextFocusKey.at,
+                  map ?? undefined
+                )}
+                show={props.speedGraph.show}
+                onChange={(speed) => props.onChangeKeySpeed?.(selectedKey.id, speed)}
+              />
+            )}
           {keyMotionBlurControl}
         </fieldset>
       </ReviewDetails>

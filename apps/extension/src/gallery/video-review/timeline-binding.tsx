@@ -20,7 +20,7 @@ import { useReviewTrackCreation } from './track-creation-tools';
 import { useReviewTrackSelection } from './timeline-track-selection';
 import { cancelReviewTimelineGestures } from './timeline-drag';
 import { useReviewTrackOrder } from './track-order';
-import { ReviewTrackControlsProvider } from './track-row';
+import { ReviewTrackControlsProvider, revealSelectedTrackItem } from './track-row';
 import type { QuickEditTrack } from '../../features/video/review/advanced/types';
 import {
   ReviewZoomLane,
@@ -369,24 +369,42 @@ function ReviewTimelineToolsBinding(
   );
 }
 
-/** One timeline binding: tools, zoom track, edit lanes, and the selection contract. */
+const idleSpeed = () => () => {};
+const noSpeed = () => null;
 function TimelineSpeedEditor({
   editor,
+  focus,
+  selectedId,
 }: {
+  selectedId: string | null;
   editor: NonNullable<TimelineBindingProps['annotationEffects']>;
+  focus: TimelineBindingProps['zoom']['speedGraph'];
 }) {
+  const camera = useSyncExternalStore(focus?.subscribe ?? idleSpeed, focus?.read ?? noSpeed);
   const selection = useSyncExternalStore(
     editor.curveSelection.subscribe,
     editor.curveSelection.read
   );
-  if (!selection?.speed) return null;
+  const host = useRef<HTMLDivElement>(null);
+  const selected = camera ? selectedId : null;
+  useEffect(() => {
+    if (!selected) return;
+    const timeline = host.current?.closest('[data-ui="gallery.videoReview.timeline"]');
+    const item = timeline?.querySelector<HTMLDivElement>(
+      `[data-review-removal-key="focus:${CSS.escape(selected)}"]`
+    );
+    if (item) return revealSelectedTrackItem(item);
+  }, [selected]);
+  const speed = camera ?? selection?.speed;
+  if (!speed) return null;
   return (
-    <div className="shrink-0 border-b border-[var(--sniptale-color-border-soft)]">
-      <KeySpeedGraph wide key={selection.selectedId} interval={selection.speed} />
+    <div ref={host} className="shrink-0 border-b border-[var(--sniptale-color-border-soft)]">
+      <KeySpeedGraph wide key={camera ? 'camera' : selection?.selectedId} interval={speed} />
     </div>
   );
 }
 
+/** One timeline binding: tools, zoom track, edit lanes, and the selection contract. */
 export function ReviewTimelineBinding(props: TimelineBindingProps) {
   const effectiveEdits = useMemo(
     () => resolveQuickEditEffectiveEdits(props.edits, props.advanced.ui.mode),
@@ -558,7 +576,11 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
         <ReviewTimeline
           speedEditor={
             props.annotationEffects?.curveSelection && !blocked ? (
-              <TimelineSpeedEditor editor={props.annotationEffects} />
+              <TimelineSpeedEditor
+                editor={props.annotationEffects}
+                focus={props.zoom.speedGraph}
+                selectedId={props.zoom.selection}
+              />
             ) : null
           }
           resultTime={props.outputTime}

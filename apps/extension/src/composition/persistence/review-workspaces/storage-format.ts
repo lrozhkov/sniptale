@@ -1,4 +1,7 @@
-import { usesCameraLens } from '../../../features/video/project/motion/focus-keyframes';
+import {
+  usesCameraLens,
+  usesFocusSpeed,
+} from '../../../features/video/project/motion/focus-keyframes';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import {
@@ -182,8 +185,9 @@ export function reviewDocumentAtStoredSchema(raw: unknown, parsed: ReviewDocumen
                   (schemaVersion === 51 ||
                     (schemaVersion === 49 && !shapes?.length) ||
                     (schemaVersion === 50 && !shapes?.some((c) => c.sourceX !== undefined))))))))));
-  if (content.schemaVersion !== 61 || content.zoom.regions.some((r) => r.binding !== undefined))
-    return parsed;
+  if (content.schemaVersion !== 62 || content.zoom.regions.some(usesFocusSpeed)) return parsed;
+  if (schemaVersion === 61) return { ...parsed, advancedContent: { ...content, schemaVersion } };
+  if (content.zoom.regions.some((r) => r.binding !== undefined)) return parsed;
   if (schemaVersion === 60) return { ...parsed, advancedContent: { ...content, schemaVersion } };
   if (
     content.audio.music.some((c) => c.binding !== undefined) ||
@@ -226,8 +230,9 @@ export function matchesStoredBaselineSchema(
         expected === 57 ||
         expected === 58 ||
         expected === 59 ||
-        expected === 60) &&
-        parsed === 61))
+        expected === 60 ||
+        expected === 61) &&
+        parsed === 62))
   );
 }
 

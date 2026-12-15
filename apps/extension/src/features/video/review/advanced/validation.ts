@@ -1,5 +1,9 @@
 import { reviewLockableTracks } from './types';
-import { validCameraMode, usesCameraLens } from '../../project/motion/focus-keyframes';
+import {
+  validCameraMode,
+  usesCameraLens,
+  usesFocusSpeed,
+} from '../../project/motion/focus-keyframes';
 import { isAudioMixMode } from '../../project/types/layout';
 import { reviewLedgerSchema } from '../ledger';
 import { parseReviewVisualAnchor } from '../visual-anchor';
@@ -911,6 +915,8 @@ function parseAdvancedContentFields(raw: Record<string, unknown>): QuickEditAdva
     !supportsAdvancedSchema(raw['schemaVersion'], 61)
   )
     return null;
+  if (zoom?.regions.some(usesFocusSpeed) && !supportsAdvancedSchema(raw['schemaVersion'], 62))
+    return null;
   if (zoom?.regions.some(usesCameraLens) && !supportsAdvancedSchema(raw['schemaVersion'], 58))
     return null;
   if (
@@ -1137,7 +1143,7 @@ export function supportsAdvancedSchema(version: unknown, firstHistorical: number
     [
       2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
       27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49,
-      50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60,
+      50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61,
     ].some((known) => known >= firstHistorical && version === known)
   );
 }

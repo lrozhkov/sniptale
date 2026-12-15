@@ -1,6 +1,9 @@
+import { validKeySpeed, type KeySpeed } from '@sniptale/runtime-contracts/video/rectangle';
 import { defaultVirtualCamera, cameraAxes, travelCamera } from './virtual-camera';
 import {
   MAX_PROPERTY_KEYS,
+  speedProgress,
+  speedWeights,
   interpolateNumber as lerp,
   isPropertyEasing,
   isPropertyKeyId,
@@ -148,12 +151,37 @@ const DEPTH_FIELDS: readonly string[] = [
 ];
 const CURSOR_COMPOSITION_FIELDS: readonly string[] = ['mode', 'amount', 'smoothness'];
 
+export function usesFocusSpeed(region: unknown) {
+  return (
+    isRecord(region) &&
+    Array.isArray(region['keys']) &&
+    region['keys'].some((k: unknown) => isRecord(k) && k['speed'] !== undefined)
+  );
+}
+
+function parseSpeed(value: unknown): KeySpeed | null {
+  if (!isRecord(value) || !hasOnlyKeys(value, ['start', 'end'])) return null;
+  const { start, end } = value;
+  if (typeof start !== 'number' || typeof end !== 'number' || !validKeySpeed({ start, end }))
+    return null;
+  return { start, end };
+}
+
 const KEY_FIELDS: Record<QuickEditFocusFamily, readonly string[]> = {
-  zoom: ['id', 'at', 'family', 'transition', 'transform', 'motionBlur'],
-  spotlight: ['id', 'at', 'family', 'transition', 'spotlight'],
-  lens: ['id', 'at', 'family', 'transition', 'spotlight'],
-  border: ['id', 'at', 'family', 'transition', 'border'],
-  '3d': ['id', 'at', 'family', 'transition', 'perspective', 'depthOfField', 'cursorComposition'],
+  zoom: ['id', 'at', 'family', 'transition', 'speed', 'transform', 'motionBlur'],
+  spotlight: ['id', 'at', 'family', 'transition', 'speed', 'spotlight'],
+  lens: ['id', 'at', 'family', 'transition', 'speed', 'spotlight'],
+  border: ['id', 'at', 'family', 'transition', 'speed', 'border'],
+  '3d': [
+    'id',
+    'at',
+    'family',
+    'transition',
+    'speed',
+    'perspective',
+    'depthOfField',
+    'cursorComposition',
+  ],
 };
 
 function parseZoomKeyTransform(value: unknown): QuickEditCameraTransform | null {
@@ -271,7 +299,10 @@ export function parseQuickEditFocusKeys(
     const transition = raw['transition'];
     const isTerminal = index === value.length - 1;
     if (transition !== undefined && (isTerminal || !isPropertyEasing(transition))) return null;
+    const speed = raw['speed'] === undefined ? undefined : parseSpeed(raw['speed']);
+    if (speed === null || (speed && (isTerminal || transition === 'hold'))) return null;
     const base = {
+      ...(speed ? { speed } : {}),
       id: raw['id'],
       at: raw['at'],
       ...(transition !== undefined ? { transition } : {}),
@@ -338,6 +369,22 @@ export function parseQuickEditFocusKeys(
 
 const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
 
+/** The speed curve controls progress on the outgoing path. Held and final keys have no curve. */
+export function focusIntervalSpeed(
+  keys: readonly QuickEditFocusKey[],
+  index: number
+): KeySpeed | null {
+  const key = keys[index],
+    next = keys[index + 1];
+  if (!key || !next || key.transition === 'hold') return null;
+  if (key.speed) return key.speed;
+  const path =
+    key.transition === 'linear' ||
+    (index > 0 && smoothFocusSpan(keys[index - 1]!)) ||
+    (keys[index + 2] && smoothFocusSpan(next));
+  return path ? { start: 1, end: 1 } : { start: 0, end: 0 };
+}
+
 /** Samples the active key span at normalized phase u in [0, 1] without extrapolation. */
 export function sampleQuickEditFocusKeySpan<T extends QuickEditFocusKey>(
   keys: readonly T[],
@@ -355,11 +402,23 @@ export function sampleQuickEditFocusKeySpan<T extends QuickEditFocusKey>(
   if (from.transition === 'hold') return { from, to: from, raw: 0, t: 0 };
   const span = to.at - from.at;
   const raw = span > 0 ? (u - from.at) / span : 1;
-  const t = cameraTransitionProgress(raw, from.transition ?? 'ease-in-out');
+  const progress = from.speed ? speedProgress(raw, speedWeights(from.speed)) : raw;
   const previous =
     smoothFocusSpan(from) && low > 0 && smoothFocusSpan(keys[low - 1]!) ? keys[low - 1] : undefined;
   const next = smoothFocusSpan(from) && smoothFocusSpan(to) ? keys[low + 2] : undefined;
-  return { from, to, raw, t, ...(previous ? { previous } : {}), ...(next ? { next } : {}) };
+  // Multi-key trajectories use their own ramps. Retiming changes the sample, not the knots.
+  const t =
+    from.speed && !previous && !next
+      ? progress
+      : cameraTransitionProgress(progress, from.transition ?? 'ease-in-out');
+  return {
+    from,
+    to,
+    raw: progress,
+    t,
+    ...(previous ? { previous } : {}),
+    ...(next ? { next } : {}),
+  };
 }
 
 function normalizeRollAngle(angle: number): number {

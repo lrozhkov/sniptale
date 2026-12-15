@@ -1,3 +1,5 @@
+import { createGraphicSelection } from './annotation-effects-editor';
+import type { SpeedInterval } from '../../ui/key-speed';
 import { useReviewRemoval } from './review-removal';
 import { reviewVisualAnchorSourceRange } from '../../features/video/review/visual-anchor';
 import {
@@ -559,6 +561,7 @@ export function useReviewZoomPreview<
 /** One zoom-editing workflow owner: region selection, updates, and the stage focus overlay. */
 export function useReviewZoomEditor(args: ZoomEditorArgs) {
   const [previewChanges] = useState(createFocusPreview);
+  const [speedGraph] = useState(createGraphicSelection<SpeedInterval>);
   const setDraft = previewChanges.write;
   const [insertionType, setInsertionType] = useState<ReviewFocusType>('zoom');
   const [drawing, setDrawing] = useState(false);
@@ -823,9 +826,14 @@ export function useReviewZoomEditor(args: ZoomEditorArgs) {
   const updateKeyAnimation = (
     regionId: string,
     keyId: string,
-    patch: Pick<QuickEditFocusKeyPatch, 'transition' | 'motionBlur'>
+    patch: Pick<QuickEditFocusKeyPatch, 'transition' | 'motionBlur' | 'speed'>
   ): void => {
-    if (patch.transition === undefined && patch.motionBlur === undefined) return;
+    if (
+      patch.transition === undefined &&
+      patch.motionBlur === undefined &&
+      patch.speed === undefined
+    )
+      return;
     args.setZoom((zoom) => {
       const region = zoom.regions.find((item) => item.id === regionId);
       if (!region) return zoom;
@@ -856,6 +864,7 @@ export function useReviewZoomEditor(args: ZoomEditorArgs) {
     return true;
   };
   return {
+    speedGraph,
     insertionType,
     setInsertionType,
     drawing,

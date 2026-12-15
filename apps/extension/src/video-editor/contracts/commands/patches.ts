@@ -59,6 +59,11 @@ export type MotionKeyEdit =
       preset: import('@sniptale/runtime-contracts/video/spatial').CameraPreset;
     }
   | { kind: 'add'; time: number; id: string }
+  | {
+      kind: 'speed';
+      id: string;
+      speed: import('@sniptale/runtime-contracts/video/rectangle').KeySpeed;
+    }
   | { kind: 'detach' }
   | { kind: 'delete'; id: string }
   | { kind: 'move'; id: string; time: number }

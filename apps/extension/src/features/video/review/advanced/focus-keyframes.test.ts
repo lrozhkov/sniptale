@@ -751,6 +751,14 @@ describe('authoring helpers, time mapping, and unreachable key recovery', () => 
     const withSecond = insertQuickEditFocusKey(withFirst, zoomKey('k1', 0.8, 3, 0.8, 0.7))!;
     expect(withSecond.keys?.map((k) => k.id)).toEqual(['k0', 'k1']);
 
+    const speed = { start: 1.5, end: 0.5 };
+    const custom = updateQuickEditFocusKey(withSecond, 'k0', { speed })!;
+    expect(custom.keys?.[0]?.speed).toEqual(speed);
+    expect(updateQuickEditFocusKey(custom, 'k1', { speed })).toBeNull();
+    expect(
+      updateQuickEditFocusKey(custom, 'k0', { transition: 'hold' })?.keys?.[0]?.speed
+    ).toBeUndefined();
+    expect(deleteQuickEditFocusKey(custom, 'k1')?.keys?.[0]?.speed).toBeUndefined();
     // Cannot set outgoing transition on terminal key.
     expect(updateQuickEditFocusKey(withSecond, 'k1', { transition: 'hold' })).toBeNull();
     const withHold = updateQuickEditFocusKey(withSecond, 'k0', { transition: 'hold' })!;

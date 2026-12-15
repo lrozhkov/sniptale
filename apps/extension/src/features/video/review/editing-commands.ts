@@ -158,6 +158,7 @@ function applyCamera(
           id: prior?.id ?? crypto.randomUUID(),
           family: 'zoom',
           ...(outgoing?.transition ? { transition: outgoing.transition } : {}),
+          ...(outgoing?.speed ? { speed: outgoing.speed } : {}),
           ...(outgoing?.motionBlur ? { motionBlur: outgoing.motionBlur } : {}),
         };
       }),

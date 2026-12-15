@@ -213,6 +213,8 @@ function editKeys(
       return null;
     return moveQuickEditFocusKey(region, key.id, phase)?.keys ?? null;
   }
+  if (command.kind === 'speed')
+    return updateQuickEditFocusKey(region, key.id, { speed: command.speed })?.keys ?? null;
   if (command.kind === 'transition')
     return (
       updateQuickEditFocusKey(region, key.id, { transition: command.transition })?.keys ?? null

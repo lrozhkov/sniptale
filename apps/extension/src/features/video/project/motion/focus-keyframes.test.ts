@@ -243,3 +243,32 @@ it('keeps a continuous camera trajectory across the middle key with independentl
   expect((read(0.501) - read(0.5)) / 0.001).toBeCloseTo(before, 4);
   expect(read(0.25)).toBeLessThan(0.5);
 });
+
+it('retimes a camera span without changing the path or its endpoints', () => {
+  const speed = { start: 2, end: 0 };
+  const first = { ...key(0, 0), speed };
+  const last = key(1, 20);
+  expect(parseQuickEditFocusKeys([first, last], '3d')).toEqual([first, last]);
+  expect(sampleSpatialFocusKeys([first, last], 0.5, 4)?.perspective.rotateY).toBeCloseTo(15, 7);
+  const path = [key(0, 0), key(0.5, 10), last];
+  const retimed = [first, ...path.slice(1)];
+  for (const u of [0, 0.25, 0.5, 0.75, 1]) {
+    const expected = sampleSpatialFocusKeys(path, (2 * u - u * u) * 0.5, 4);
+    expect(sampleSpatialFocusKeys(retimed, u * 0.5, 4)?.perspective.rotateY).toBeCloseTo(
+      expected!.perspective.rotateY,
+      7
+    );
+  }
+  for (const invalid of [
+    null,
+    {},
+    { start: -1, end: 1 },
+    { start: 1, end: 1.1 },
+    { start: 0, end: NaN },
+    { ...speed, extra: 1 },
+  ]) {
+    expect(parseQuickEditFocusKeys([{ ...first, speed: invalid }, last], '3d')).toBeNull();
+  }
+  expect(parseQuickEditFocusKeys([{ ...first, transition: 'hold' }, last], '3d')).toBeNull();
+  expect(parseQuickEditFocusKeys([first, { ...last, speed }], '3d')).toBeNull();
+});

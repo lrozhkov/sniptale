@@ -96,6 +96,7 @@ export const GRAPHIC_KEYS_PROJECT_VERSION = 68;
 export const VIRTUAL_CAMERA_PROJECT_VERSION = 69;
 export const SHAPE_PARENT_PROJECT_VERSION = 70;
 export const MOTION_VISIBILITY_PROJECT_VERSION = 71;
+export const FOCUS_SPEED_PROJECT_VERSION = 72;
 export const TRACK_PROCESSING_PROJECT_VERSION = 65;
 
 /** Freeze pauses on the original Gallery scene and its separate audio clock. */
@@ -536,7 +537,8 @@ export interface VideoProject {
     | 68
     | 69
     | 70
-    | 71;
+    | 71
+    | 72;
   sourceInteractionDocuments?: VideoProjectSourceInteractionDocument[];
   sourceVoiceoverDocuments?: VideoProjectSourceVoiceoverDocument[];
   sourceAudioDocuments?: VideoProjectSourceAudioDocument[];
