@@ -106,6 +106,34 @@ async function injectedCatalogClient(mode: string) {
 }
 
 it.each(['production', 'test-e2e', 'release'])(
+  'subscribes to Chrome storage during injected %s locale preparation',
+  async (mode) => {
+    const result = await buildEsbuild({
+      entryPoints: [
+        'apps/extension/src/composition/persistence/infrastructure/browser-storage/index.ts',
+      ],
+      bundle: true,
+      write: false,
+      platform: 'browser',
+      format: 'iife',
+      globalName: 'storageProof',
+      target: CHROME_BUILD_TARGET,
+      minify: mode === 'release',
+      logLevel: 'silent',
+      define: contentRuntimeDefines(mode, 'storage-proof'),
+    });
+    const onChanged = { addListener: vi.fn(), removeListener: vi.fn() };
+    const listener = vi.fn();
+    runInNewContext(
+      `${result.outputFiles[0]!.text}; storageProof.browserStorage.subscribeToChanges(listener)();`,
+      { chrome: { storage: { onChanged } }, listener }
+    );
+    expect(onChanged.addListener).toHaveBeenCalledWith(listener);
+    expect(onChanged.removeListener).toHaveBeenCalledWith(listener);
+  }
+);
+
+it.each(['production', 'test-e2e', 'release'])(
   'loads real content and shim catalogs through the injected %s IIFE',
   async (mode) => {
     const shimDefines = contentRuntimeDefines(mode);

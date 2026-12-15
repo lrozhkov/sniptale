@@ -56,6 +56,7 @@ export function contentRuntimeDefines(mode: string, buildId?: string): Record<st
     'process.env.NODE_ENV': JSON.stringify(mode === 'release' ? 'production' : 'development'),
     // Packaged scripts have no Vite dev-server environment, including diagnostic builds.
     'import.meta.env.DEV': 'false',
+    'import.meta.env.MODE': JSON.stringify(mode),
   };
   if (buildId !== undefined)
     defines.__SNIPTALE_CONTENT_RUNTIME_BUILD_ID__ = JSON.stringify(buildId);
