@@ -6,8 +6,13 @@ import { cameraTransitionProgress } from './transitions';
 export const MAX_PROPERTY_KEYS = 256;
 export const isPropertyKeyId = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= 256 && value.trim() === value;
+export const propertyEasings = Object.freeze([
+  'linear',
+  'ease-in-out',
+  'hold',
+] as const satisfies readonly QuickEditFocusKeyEasing[]);
 export const isPropertyEasing = (value: unknown): value is QuickEditFocusKeyEasing =>
-  value === 'linear' || value === 'ease-in-out' || value === 'hold';
+  propertyEasings.some((easing) => easing === value);
 
 // Two roundings on the 24-hour project clock. This is less than 40 picoseconds.
 const KEY_TIME_EPSILON = 2 * Number.EPSILON * 86400;

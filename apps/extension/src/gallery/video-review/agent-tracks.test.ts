@@ -27,6 +27,11 @@ it('reads a stable text address and returns detached values', async () => {
     const id = 'text/fragments/@text-0';
     const { value } = await read(id);
     expect(value).toMatchObject({ id, value: { text: 'Narration 0' } });
+    expect(value).toMatchObject({
+      properties: expect.arrayContaining([
+        expect.objectContaining({ path: ['text'], animation: 'none' }),
+      ]),
+    });
     if (
       value &&
       typeof value === 'object' &&

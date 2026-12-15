@@ -1016,12 +1016,16 @@ export const editingTools = [
                 .number()
                 .nonnegative()
                 .optional()
-                .describe('Read evaluated shape properties at this result time.'),
+                .describe(
+                  'Sample shape, focus and background properties at this result time in seconds.'
+                ),
               id: z.string().min(1).max(8192).optional(),
             })
             .describe(
               'List stable object addresses. Pass one address for values, supported ' +
-                'actions and property constraints. Title motion fields include initial values and active status ' +
+                'actions and property constraints. Animation modes are none, keys, focus-key and phase. ' +
+                'Use keyPath on keyOwner or the current object to find a background curve. ' +
+                'Title motion fields include initial values and active status ' +
                 'for the current preset.'
             ),
           z.strictObject({ kind: z.literal('animation'), packId: id, documentId: id }),

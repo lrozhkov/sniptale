@@ -12,6 +12,8 @@ import {
   resolveReviewVisualAnchorTime,
 } from '../../review/visual-anchor';
 import {
+  propertyEasings,
+  isPropertyEasing,
   editablePropertyKey,
   duplicatePropertyKeys,
   interpolateNumber,
@@ -200,4 +202,11 @@ it('keeps normalized Bézier speeds and phase through successive cuts', () => {
   expect(keySpeed(keys[1]!)).toBeNull();
   expect(keySpeed(keys[2]!)).toEqual({ start: 1, end: 1 });
   expect(() => speedWeights({ start: 2, end: 1 })).toThrow('invalid-key-speed');
+});
+
+it('publishes the accepted property transitions without coercion', () => {
+  expect(propertyEasings).toEqual(['linear', 'ease-in-out', 'hold']);
+  expect(propertyEasings.every(isPropertyEasing)).toBe(true);
+  for (const candidate of [null, '', 'ease', 'LINEAR', ['linear'], false])
+    expect(isPropertyEasing(candidate)).toBe(false);
 });

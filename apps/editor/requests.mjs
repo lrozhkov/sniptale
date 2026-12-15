@@ -371,11 +371,17 @@ export function trackReadRequest(arg, extra) {
       catalog: { kind: 'beats', id: extra[0], ...(start === undefined ? {} : { start }) },
     };
   }
-  if (arg === 'objects' && extra.length <= 1)
+  if (arg === 'objects') {
+    const [id, seconds] = extra;
+    if (extra.length > 2 || (extra.length && !id?.trim())) throw Error('invalid-input');
+    const at = seconds === undefined ? undefined : Number(seconds);
+    if (at !== undefined && (!seconds.trim() || !Number.isFinite(at) || at < 0))
+      throw Error('invalid-input');
     return {
       type: 'tracks.read',
-      catalog: { kind: 'objects', ...(extra[0] ? { id: extra[0] } : {}) },
+      catalog: { kind: 'objects', ...(id ? { id } : {}), ...(at === undefined ? {} : { at }) },
     };
+  }
   if (arg === 'transitions' && extra.length <= 1)
     return { type: 'tracks.read', catalog: { kind: arg, ...(extra[0] ? { name: extra[0] } : {}) } };
   if (arg === 'animations' && !extra.length) return { type: 'tracks.read', catalog: { kind: arg } };

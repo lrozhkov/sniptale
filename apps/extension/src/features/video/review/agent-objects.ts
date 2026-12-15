@@ -17,6 +17,7 @@ import {
   depthModes,
 } from '@sniptale/runtime-contracts/video/spatial';
 import {
+  type BackgroundChannel,
   backgroundFields,
   isBackgroundChannel,
   backgroundTransitions,
@@ -34,7 +35,7 @@ import {
   rectangleTransitions,
   keySpeedLimits,
 } from '@sniptale/runtime-contracts/video/rectangle';
-import { keySpeed } from '../project/motion/property-keys';
+import { propertyEasings, keySpeed } from '../project/motion/property-keys';
 import { isRectangleProperty } from '../project/motion/rectangle';
 import {
   copyReviewGroup,
@@ -55,7 +56,10 @@ import { REVIEW_CLICK_BOUNDS } from '../project/action-feedback/validation';
 import { reviewMusicRoles, type QuickEditUiState } from './advanced/types';
 import { moveQuickEditAudioClip } from './advanced/audio';
 import { copyReviewFocus, removeReviewFocusRegions } from './advanced/zoom';
-import { createQuickEditFocusKeyAtPhase } from './advanced/focus-keyframes';
+import {
+  createQuickEditFocusKeyAtPhase,
+  resolveQuickEditFocusPhaseAtResultTime,
+} from './advanced/focus-keyframes';
 import {
   parseZoomRegion,
   MAX_QUICK_EDIT_BACKGROUND_SIZE,
@@ -258,6 +262,64 @@ function assertProtectedFields(before: unknown, after: unknown) {
 }
 
 const rectangleFields = { ...paintFields, ...liveFields };
+/** Match persisted paint fields to the curve owner. Stop IDs survive sorting. */
+function paintProperties(document: ReviewDocument, path: string[], at?: number) {
+  const local = path[0] === 'sourceStyles';
+  const root = local ? 2 : 1;
+  const prefix = local ? ['background'] : [];
+  const child = path.slice(root);
+  const stop =
+    child.length === prefix.length + 3 &&
+    (!local || child[0] === 'background') &&
+    child.at(-3) === 'gradient' &&
+    child.at(-2) === 'stops';
+  if (path.length !== root && !stop) return;
+  const paint = local
+    ? document.advancedContent.sourceStyles?.find((style) => '@' + style.id === path[1])?.background
+    : path[0] === 'background'
+      ? document.advancedContent.background
+      : undefined;
+  if (!paint?.enabled) return;
+  const channels = backgroundChannels(paint);
+  const computed = at === undefined ? undefined : backgroundValues(paint, at);
+  const fields = new Map<string, BackgroundChannel>();
+  if (stop && paint.type === 'gradient') {
+    const stops = paint.gradient.stops;
+    if ('@' + stops[0]?.id === path.at(-1)) fields.set('color', 'firstColor');
+    else if ('@' + stops.at(-1)?.id === path.at(-1)) fields.set('color', 'lastColor');
+  } else if (!stop) {
+    fields.set('layout.padding', 'padding');
+    fields.set('layout.cornerRadius', 'cornerRadius');
+    fields.set('layout.shadow.intensity', 'shadowIntensity');
+    fields.set('layout.shadow.color', 'shadowColor');
+    if (paint.type === 'solid') fields.set('color', 'solidColor');
+    if (paint.type === 'gradient')
+      fields.set(
+        paint.gradient.type === 'conic' ? 'gradient.startAngle' : 'gradient.angle',
+        'angle'
+      );
+  }
+  return {
+    paint: stop ? undefined : paint,
+    channels,
+    computed,
+    describe(parts: string[]) {
+      if (local && !stop && parts[0] !== 'background') return;
+      const name = fields.get(parts.slice(local && !stop ? 1 : 0).join('.'));
+      if (!name || !channels.includes(name)) return;
+      return {
+        ...backgroundFields[name],
+        animation: 'keys',
+        clock: 'result',
+        keyPath: [...prefix, 'motion', 'keys', name],
+        ...(stop ? { keyOwner: address(path.slice(0, root)) } : {}),
+        interpolation: backgroundTransitions,
+        ...(computed ? { computed: computed[name] } : {}),
+      };
+    },
+  };
+}
+
 function properties(item: Item, document: ReviewDocument, at?: number, duration?: number) {
   const { path, value } = item;
   const shape =
@@ -275,6 +337,11 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
   const keys = region
     ? [createQuickEditFocusKeyAtPhase(region, 0, 'probe'), ...(region.keys ?? [])]
     : [];
+  const focusKey =
+    path.length === 5 && path[0] === 'zoom' && path[1] === 'regions' && path[3] === 'keys';
+  const siblings = focusKey
+    ? document.advancedContent.zoom.regions.find((r) => '@' + r.id === path[2])?.keys
+    : undefined;
   function keyContains(fields: string[]) {
     if (['id', 'at', 'family', 'transition'].includes(fields[0]!)) return false;
     return keys.some((key) => {
@@ -291,17 +358,35 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
     path[0] === 'zoom' && (value['effect'] === '3d' || value['family'] === '3d')
       ? parseCameraPerspective(value['perspective'])
       : undefined;
+  const segments =
+    region && at !== undefined && duration !== undefined
+      ? buildReviewTimeMap(duration, document.edits)
+      : undefined;
+  const phase =
+    region && at !== undefined
+      ? resolveQuickEditFocusPhaseAtResultTime(region, at, segments)
+      : null;
+  const sampledKey =
+    region && phase !== null ? createQuickEditFocusKeyAtPhase(region, phase, 'sample') : null;
+  // Only cursor composition also needs the visible span. A cut belongs to the later span.
   const slice =
-    region?.effect === '3d' && at !== undefined
-      ? projectReviewFocus(
-          [region],
-          duration === undefined ? undefined : buildReviewTimeMap(duration, document.edits)
-        ).find((part) => part.start <= at && at <= part.end)
+    region?.effect === '3d' && at !== undefined && phase !== null
+      ? projectReviewFocus([region], segments).findLast(
+          (part) => part.start <= at && at <= part.end
+        )
       : undefined;
   const sampled =
-    slice && at !== undefined
-      ? resolveQuickEditSpatialPose(slice, at).region.perspective
+    slice && at !== undefined && phase !== null
+      ? resolveQuickEditSpatialPose(slice, at, phase).region.perspective
       : undefined;
+  function sampleField(fields: string[]) {
+    let point: unknown = sampledKey;
+    for (const field of fields) {
+      if (!isPlainRecord(point) || !Object.hasOwn(point, field)) return;
+      point = point[field];
+    }
+    return point;
+  }
   const sampledLens = sampled && (sampled.camera ?? defaultVirtualCamera());
   if (pose) {
     const current = positionForPose(pose);
@@ -314,6 +399,7 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
         ...(computed ? { computed: computed[axis] } : {}),
         ...cameraPositionFields[axis],
         animation: region ? 'focus-key' : 'none',
+        ...(region ? { clock: 'phase', interpolation: propertyEasings } : {}),
         write: 'validate-with-dry-run',
       });
     }
@@ -325,6 +411,7 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
         path: ['speed'],
         current: keySpeed(point),
         type: 'object',
+        animation: 'none',
         unit: 'relative-to-average',
         ...keySpeedLimits,
         write: 'object.edit.keys',
@@ -332,17 +419,12 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
         at: point.at,
       });
   }
-  const background =
-    path[0] === 'background' && path.length === 1
-      ? document.advancedContent.background
-      : path[0] === 'sourceStyles' && path.length === 2
-        ? document.advancedContent.sourceStyles?.find((style) => '@' + style.id === path[1])
-            ?.background
-        : undefined;
-  if (background?.enabled) {
+  const paint = paintProperties(document, path, at);
+  const background = paint?.paint;
+  if (background) {
     const base = backgroundValues(background);
-    const frame = at === undefined ? undefined : backgroundValues(background, at);
-    for (const channel of backgroundChannels(background)) {
+    const frame = paint.computed;
+    for (const channel of paint.channels) {
       result.push({
         path: [...(path[0] === 'background' ? [] : ['background']), 'motion', 'keys', channel],
         current: structuredClone(background.motion?.keys?.[channel] ?? []),
@@ -363,6 +445,7 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
   if (externalAudio)
     result.push({
       path: ['beatMarkers'],
+      animation: 'none',
       current: structuredClone(value['beatMarkers'] ?? []),
       type: 'array',
       clock: 'asset',
@@ -429,6 +512,17 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
         }
         if (name === 'radius' && shape.kind !== 'rectangle') continue;
       }
+      const curve = paint?.describe(fields);
+      if (curve) {
+        result.push({
+          path: fields,
+          current,
+          type: typeof current,
+          write: 'validate-with-dry-run',
+          ...curve,
+        });
+        continue;
+      }
       const locked = fields.some((field) => protectedFields.has(field));
       const lensField =
         parents[0] === 'perspective' &&
@@ -441,7 +535,9 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
             parents[0] === 'perspective' &&
             Object.hasOwn(perspectiveFields, name)
           ? sampled?.[name as keyof typeof perspectiveFields]
-          : undefined;
+          : animated
+            ? sampleField(fields)
+            : undefined;
       const motion =
         path[1] === 'textClips' && path.length === 3
           ? titleMotionField(fields.join('.'))
@@ -470,10 +566,13 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
           type: typeof current,
           ...rectangleFields[name],
           write: 'validate-with-dry-run',
-          animation: 'keys',
-          interpolation: rectangleTransitions,
-          speed: keySpeedLimits,
-          ...(pinned ? { reason: 'full-frame' } : {}),
+          ...(pinned
+            ? { animation: 'none', reason: 'full-frame' }
+            : {
+                animation: 'keys',
+                interpolation: rectangleTransitions,
+                speed: keySpeedLimits,
+              }),
           ...(at === undefined ? {} : { computed: frame?.[name] ?? null }),
         });
         continue;
@@ -484,15 +583,18 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
         type: Array.isArray(current) ? 'array' : typeof current,
         ...(locked ? { write: 'protected' } : { write: 'validate-with-dry-run' }),
         ...(locked ? { reason: 'identity-or-source' } : {}),
-        animation: locked
-          ? 'none'
-          : animated
-            ? 'focus-key'
-            : path[1] === 'textClips' && ['entrance', 'exit', 'loop'].includes(fields[0]!)
-              ? 'phase'
-              : region || shape
-                ? 'none'
-                : 'unknown',
+        animation: !locked && animated ? 'focus-key' : 'none',
+        ...(!locked && animated
+          ? {
+              clock: 'phase',
+              ...(typeof current === 'number'
+                ? { interpolation: propertyEasings }
+                : { keyTransitions: propertyEasings }),
+            }
+          : {}),
+        ...(focusKey && name === 'transition' && !parents.length
+          ? { values: propertyEasings, initial: 'ease-in-out' }
+          : {}),
         ...(computed === undefined ? {} : { computed }),
         ...constraints(path, fields.join('.'), current),
         ...(shape && path.length === 6 && isRectangleProperty(path[4]!)
@@ -517,6 +619,8 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
       if (gains?.[role] === undefined) walk({ [role]: 1 }, ['laneVolumes']);
     }
   }
+  if (siblings && siblings.at(-1)?.id !== value['id'] && value['transition'] === undefined)
+    walk({ transition: 'ease-in-out' }, []);
   if (pose && !pose.camera) walk({ ...defaultVirtualCamera() }, ['perspective', 'camera']);
   walk(value, []);
   return result;

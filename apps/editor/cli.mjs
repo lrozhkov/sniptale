@@ -289,7 +289,8 @@ async function main() {
         'sniptale-editor fields [PATH] [--compact]    List fields, e.g. annotationEffects.textClips.entrance.\n' +
         'sniptale-editor tracks [PATH]    Read values, e.g. zoom.regions.0 or audio.original.\n' +
         'sniptale-editor tracks beats MUSIC_ADDRESS [FILE_SECONDS]    Estimate tempo and beats.\n' +
-        'sniptale-editor tracks objects [ID] | transitions [NAME] | animations | animation PACK DOCUMENT\n' +
+        'sniptale-editor tracks objects [ID [RESULT_SECONDS]]    Read properties and sampled values.\n' +
+        'sniptale-editor tracks transitions [NAME] | animations | animation PACK DOCUMENT\n' +
         'sniptale-editor call --file PLAN.json --lottie FILE.json    Insert a local Lottie annotation.\n' +
         'sniptale-editor check --file PLAN.json    Preview edit.batch or timeline.edit with a fresh UUID.\n' +
         'sniptale-editor call [JSON | --file REQUEST.json]    Defaults to UTF-8 stdin.\n' +

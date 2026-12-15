@@ -751,6 +751,13 @@ test('check keeps the document version and forces fresh previews without admitti
 });
 
 test('reads member addresses as printed by tracks objects and preserves dotted paths', () => {
+  for (const time of ['0', '1.25'])
+    assert.deepEqual(trackReadRequest('objects', ['background', time]), {
+      type: 'tracks.read',
+      catalog: { kind: 'objects', id: 'background', at: Number(time) },
+    });
+  for (const time of ['', ' ', 'NaN', 'Infinity', '-1'])
+    assert.throws(() => trackReadRequest('objects', ['background', time]));
   for (const id of ['edits/@a.b', 'actionAudio/#signal:1']) {
     assert.deepEqual(trackReadRequest(id, []), trackReadRequest('objects', [id]));
   }

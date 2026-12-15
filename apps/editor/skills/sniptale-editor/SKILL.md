@@ -195,12 +195,18 @@ See the editing guide for `background.style`, `watermark.style`, title placement
 
 1. Use `tracks objects` to list stable addresses. For MCP, use `tracks.read` with `{"catalog":{"kind":"objects"}}`.
 2. Run `tracks objects ID` before an update. For a member address, `tracks ID` also works. Copy the exact address from the list. Never construct an address from a row number.
-3. Read the current `value`, property paths, limits, and animation modes. Check unknown constraints with a dry run.
+3. Read the current `value`, property paths, limits, and animation modes. Use a dry run to check the change.
 4. Send `timeline.edit` with `kind: "object"`. Choose `update`, `duplicate`, or `delete` from the available actions. Set timing on a copy to avoid overlaps.
 
 ```json
 {"type":"timeline.edit","version":"VERSION","dryRun":true,"edit":{"kind":"object","id":"TITLE_ADDRESS","action":"duplicate","changes":[{"path":["text"],"action":"set","value":"Details"},{"path":["entrance","duration"],"action":"set","value":0.3}]}}
 ```
+
+Run `sniptale-editor tracks objects background 1.5` to sample the background at 1.5 seconds of the result. For MCP, use `tracks.read` with `{"catalog":{"kind":"objects","id":"background","at":1.5}}`.
+
+Read `animation` before you change a property. Use `keys` for curves, `focus-key` for focus points and `phase` for title presets. The value `none` means that the field has no direct animation. Check `write` separately. For focus keys, `keyTransitions` controls the segment between poses. It does not interpolate a switch or a mode.
+
+For a background field, follow `keyPath` on `keyOwner` or the current object. Compare the curve's `base` with `computed`. Use the curve's clock for key times.
 
 For title motion, check `active` and `activeFor` in the property list. An inactive field retains its value. For example, set the slide preset and direction together. Use the title address from the creation result.
 

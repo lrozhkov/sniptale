@@ -1,3 +1,5 @@
+import { createQuickEditZoomRegion } from './advanced/zoom';
+import { evaluateQuickEditZoomKeyAtPhase } from './advanced/focus-keyframes';
 import { planReviewBatch } from './editing-commands';
 import { expect, it } from 'vitest';
 import { createQuickEditAdvancedState, createQuickEditAdvancedContent } from './advanced/defaults';
@@ -941,4 +943,185 @@ it('reports cubic speeds by stable key address and changes the outgoing curve wi
     { ...change, keys: [{ at: 0, value: 0, property: 'x', transition: 'ease-in-out' }] },
   ]).after;
   check(0.5);
+});
+
+it('links base paint to the matching result curve and classifies individual points as static', () => {
+  const doc: ReviewDocument = {
+    edits: [],
+    annotations: [],
+    canvasComments: [],
+    advancedContent: createQuickEditAdvancedContent(),
+  };
+  doc.advancedContent = planReviewBatch(doc, 10, [
+    {
+      type: 'background.style',
+      mode: 'gradient',
+      color: '#123456',
+      endColor: '#abcdef',
+      keys: [{ at: 1, property: 'angle', value: 42 }],
+    },
+    { type: 'title.create', timeDomain: 'result', start: 0, end: 3, text: 'Label' },
+  ]).after;
+  const catalog = inspectReviewObjects(doc);
+  if (!Array.isArray(catalog)) throw Error('catalog');
+  const root = inspectReviewObjects(doc, 'background', 1, 10);
+  expect(root).toMatchObject({
+    properties: expect.arrayContaining([
+      expect.objectContaining({
+        path: ['gradient', 'angle'],
+        animation: 'keys',
+        keyPath: ['motion', 'keys', 'angle'],
+        computed: 42,
+      }),
+      expect.objectContaining({
+        path: ['layout', 'padding'],
+        animation: 'keys',
+        keyPath: ['motion', 'keys', 'padding'],
+        unit: 'px',
+        initial: 40,
+      }),
+      expect.objectContaining({ path: ['enabled'], animation: 'none' }),
+    ]),
+  });
+  const stops = catalog.filter((i) => i.path[1] === 'gradient' && i.path[2] === 'stops');
+  expect(stops).toHaveLength(2);
+  for (const [index, stop] of stops.entries()) {
+    expect(inspectReviewObjects(doc, stop.id, 1, 10)).toMatchObject({
+      properties: expect.arrayContaining([
+        expect.objectContaining({
+          path: ['color'],
+          animation: 'keys',
+          keyOwner: 'background',
+          keyPath: ['motion', 'keys', index === 0 ? 'firstColor' : 'lastColor'],
+        }),
+        expect.objectContaining({ path: ['position'], animation: 'none' }),
+      ]),
+    });
+  }
+  for (const item of catalog) {
+    const details = inspectReviewObjects(doc, item.id);
+    if (Array.isArray(details)) throw Error('object');
+    for (const prop of details.properties)
+      expect(['none', 'keys', 'focus-key', 'phase']).toContain(Reflect.get(prop, 'animation'));
+  }
+});
+
+it('samples the authored focus curve and describes the outgoing transition only before the last point', () => {
+  const doc: ReviewDocument = {
+    edits: [],
+    annotations: [],
+    canvasComments: [],
+    advancedContent: createQuickEditAdvancedContent(),
+  };
+  const region = createQuickEditZoomRegion({ id: 'shot', at: 0, duration: 4 });
+  region.keys = [
+    { id: 'a', at: 0, family: 'zoom', transform: { scale: 1, centerX: 0.5, centerY: 0.5 } },
+    { id: 'b', at: 1, family: 'zoom', transform: { scale: 2, centerX: 0.5, centerY: 0.5 } },
+  ];
+  doc.advancedContent.zoom.regions = [region];
+  const base = 'zoom/regions/@shot';
+  expect(inspectReviewObjects(doc, base, 2, 8)).toMatchObject({
+    properties: expect.arrayContaining([
+      expect.objectContaining({
+        path: ['transform', 'scale'],
+        animation: 'focus-key',
+        computed: evaluateQuickEditZoomKeyAtPhase(region, 0.5).scale,
+      }),
+    ]),
+  });
+  expect(inspectReviewObjects(doc, base + '/keys/@a')).toMatchObject({
+    properties: expect.arrayContaining([
+      expect.objectContaining({
+        path: ['transition'],
+        animation: 'none',
+        current: 'ease-in-out',
+        values: ['linear', 'ease-in-out', 'hold'],
+      }),
+      expect.objectContaining({ path: ['transform', 'scale'], animation: 'none' }),
+    ]),
+  });
+  expect(inspectReviewObjects(doc, base + '/keys/@b')).not.toMatchObject({
+    properties: expect.arrayContaining([expect.objectContaining({ path: ['transition'] })]),
+  });
+});
+
+it('samples the surviving side of a cut seam and retains the final focus endpoint', () => {
+  const region = createQuickEditZoomRegion({
+    id: 'cut-shot',
+    at: 0,
+    duration: 10,
+    sourceAnchor: { start: 0, end: 10 },
+  });
+  region.keys = [
+    {
+      id: 'a',
+      at: 0,
+      family: 'zoom',
+      transition: 'linear',
+      transform: { scale: 1, centerX: 0.5, centerY: 0.5 },
+    },
+    { id: 'b', at: 1, family: 'zoom', transform: { scale: 2, centerX: 0.5, centerY: 0.5 } },
+  ];
+  const doc: ReviewDocument = {
+    edits: [{ kind: 'cut', id: 'cut', start: 2, end: 4, requestedStart: 2, requestedEnd: 4 }],
+    annotations: [],
+    canvasComments: [],
+    advancedContent: createQuickEditAdvancedContent(),
+  };
+  doc.advancedContent.zoom.regions = [region];
+  for (const [at, phase] of [
+    [1.9, 0.19],
+    [2, 0.4],
+    [2.1, 0.41],
+    [8, 1],
+  ] as const) {
+    const read = inspectReviewObjects(doc, 'zoom/regions/@cut-shot', at, 10);
+    expect(read).toMatchObject({
+      properties: expect.arrayContaining([
+        expect.objectContaining({
+          path: ['transform', 'scale'],
+          computed: expect.closeTo(evaluateQuickEditZoomKeyAtPhase(region, phase).scale, 9),
+        }),
+      ]),
+    });
+  }
+});
+
+it('keeps paint and opacity animatable while full-frame geometry is pinned', () => {
+  const doc: ReviewDocument = {
+    edits: [],
+    annotations: [],
+    canvasComments: [],
+    advancedContent: createQuickEditAdvancedContent(),
+  };
+  doc.advancedContent = planReviewBatch(doc, 5, [
+    {
+      type: 'shape.create',
+      timeDomain: 'result',
+      start: 0,
+      end: 4,
+      fullFrame: true,
+      keys: [
+        { property: 'x', at: 1, value: 0.2 },
+        { property: 'opacity', at: 1, value: 0.4 },
+      ],
+    },
+  ]).after;
+  const card = doc.advancedContent.annotationEffects!.shapeClips![0]!;
+  const read = inspectReviewObjects(doc, 'annotationEffects/shapeClips/@' + card.id, 1, 5);
+  if (Array.isArray(read)) throw Error('missing shape');
+  for (const name of ['x', 'y', 'width', 'height', 'radius', 'rotation', 'opacity', 'fill']) {
+    const property = read.properties.find((p) => Reflect.get(p, 'path').join('.') === name);
+    if (name === 'fill' || name === 'opacity') {
+      expect(property).toMatchObject({ animation: 'keys', interpolation: expect.any(Array) });
+      continue;
+    }
+    expect(property).toMatchObject({
+      animation: 'none',
+      reason: 'full-frame',
+      computed: name === 'width' || name === 'height' ? 1 : 0,
+    });
+    expect(property).not.toHaveProperty('interpolation');
+    expect(property).not.toHaveProperty('speed');
+  }
 });
