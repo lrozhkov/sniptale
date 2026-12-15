@@ -758,7 +758,7 @@ class ManualPresentationSession {
           this.releasePreparedSource();
           this.reportDecodedSurface(null);
           this.reportClock(false);
-          this.scheduler.invalidate();
+          this.invalidatePlaybackQueue();
           this.status('failed');
         }
       },
@@ -1223,7 +1223,13 @@ class ManualPresentationSession {
       );
     }
     const segmentId = `video:${proposedIndex}`;
-    const changesSource = segmentId !== live.source?.segmentId;
+    // A nearby cut must not prevent the current decoder from advancing past its own hold.
+    const previous = plan.segments[proposedIndex - 1];
+    const leavingHold =
+      previous?.kind === 'freeze' &&
+      live.source?.segmentId === `freeze:${previous.freezeId}` &&
+      plan.spans.get(previous) === plan.spans.get(segment);
+    const changesSource = !leavingHold && segmentId !== live.source?.segmentId;
     if (changesSource && !this.preparedSourceForSegment(segmentId)?.ready) return;
     const position = this.positionForVideoFrame(live, segment, segmentId, proposedTime);
     return this.readyTimelineFrame(position, proposedTime, changesSource ? cut.time : undefined);
@@ -3611,11 +3617,17 @@ class ManualPresentationSession {
     }
   }
 
+  private invalidatePlaybackQueue() {
+    // The last planned deadline belonged to a cancelled frame, even on a same-epoch seek.
+    this.deadlineSample = null;
+    this.scheduler.invalidate();
+  }
+
   readonly ready = () => {
     if (!this.disposed && this.waiting) {
       this.waiting = false;
       this.reportClock(this.playing && !this.contextLost);
-      this.scheduler.invalidate();
+      this.invalidatePlaybackQueue();
     }
   };
 
@@ -3632,7 +3644,7 @@ class ManualPresentationSession {
       !Number.isFinite(nativeTime)
     )
       return false;
-    return plan.segments.some((segment) => {
+    return plan.segments.some((segment, index) => {
       if (segment.kind !== 'freeze') return false;
       const { frameTime, frameDuration, resultStart, resultEnd } = segment;
       if (frameTime === undefined || frameDuration === undefined) return false;
@@ -3643,10 +3655,23 @@ class ManualPresentationSession {
         resultEnd <= resultStart
       )
         return false;
+      if (Math.abs(nativeTime - frameTime) > SOURCE_TIMESTAMP_TOLERANCE || resultTime >= resultEnd)
+        return false;
+      if (resultTime >= resultStart - frameDuration) return true;
+      // The audio output clock can trail the native pause. Keep an already planned hold
+      // only across its continuous incoming edge. Publication still follows the output clock.
+      const queued = this.deadlineSample;
+      const previous = plan.segments[index - 1];
       return (
-        Math.abs(nativeTime - frameTime) <= SOURCE_TIMESTAMP_TOLERANCE &&
-        resultTime >= resultStart - frameDuration &&
-        resultTime < resultEnd
+        previous !== undefined &&
+        position.source?.segmentId === `video:${index - 1}` &&
+        resultTime >= previous.resultStart &&
+        plan.spans.get(previous) === plan.spans.get(segment) &&
+        queued?.epoch === position.epoch &&
+        queued.mapRevision === position.mapRevision &&
+        queued.source?.kind === 'freeze' &&
+        queued.source.segmentId === `freeze:${segment.freezeId}` &&
+        queued.source.mediaTime === frameTime
       );
     });
   }
@@ -3695,7 +3720,7 @@ class ManualPresentationSession {
     this.waiting = true;
     this.reportDecodedSurface(null);
     this.reportClock(false);
-    this.scheduler.invalidate();
+    this.invalidatePlaybackQueue();
     this.status('pending');
   };
 
@@ -3740,7 +3765,7 @@ class ManualPresentationSession {
           this.reportDecodedSurface(null);
           this.cameraState = { phase: 'failed', duration: 0, ready: false };
           this.reportCamera(this.cameraState);
-          this.scheduler.invalidate();
+          this.invalidatePlaybackQueue();
         },
       }
     );
@@ -3793,7 +3818,7 @@ class ManualPresentationSession {
     if (!this.movementBase) return;
     this.movementBase = null;
     this.movementInstance = null;
-    this.scheduler.invalidate();
+    this.invalidatePlaybackQueue();
   }
 
   update(description: Description, generation: number, interacting: boolean, active = true) {
@@ -3990,7 +4015,7 @@ class ManualPresentationSession {
     this.diagnosed = false;
     this.cancelSourceFrameCallback();
     this.waiting = false;
-    this.scheduler.invalidate();
+    this.invalidatePlaybackQueue();
     this.disposeCursorHistory();
     this.renderer.dispose();
     this.resetSource();

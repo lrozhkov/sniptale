@@ -3495,6 +3495,8 @@ it.each([
   'retained window',
   'spatial scene',
   'freeze',
+  'approaching freeze',
+  'leaving freeze before cut',
   'GL cut',
   'hard cut',
   'dissolve',
@@ -3515,12 +3517,29 @@ it.each([
       frameTime: 0.48,
       frameDuration: 1 / 30,
     };
+    if (mode === 'approaching freeze') {
+      Object.assign(hold, {
+        start: 1.03,
+        end: 1.03,
+        requestedStart: 1.03,
+        requestedEnd: 1.03,
+        frameTime: 1.03,
+        frameDuration: 1 / 60,
+      });
+    }
     f.input.cut = {
       file: new File([], 'clip.webm'),
       duration: 10,
-      edits: mode === 'freeze' ? [hold] : [],
+      edits: mode === 'freeze' || mode === 'approaching freeze' ? [hold] : [],
       time: 0,
     };
+    if (mode === 'leaving freeze before cut') {
+      hold.duration = 0.53;
+      f.input.cut.edits = [
+        hold,
+        { id: 'later', kind: 'cut', start: 1.1, end: 3, requestedStart: 1.1, requestedEnd: 3 },
+      ];
+    }
     if (mode === 'speed change') {
       f.input.cut.edits = [
         {
@@ -3574,7 +3593,7 @@ it.each([
       resultTime: time,
       media: null,
       source:
-        mode === 'freeze'
+        mode === 'freeze' || mode === 'leaving freeze before cut'
           ? {
               kind: 'freeze',
               mediaTime: hold.frameTime,
@@ -3613,7 +3632,42 @@ it.each([
     const output = await f.hooks.render(prepared.value, f.captured.value, initial, f.signal);
     f.hooks.publish(output.value, initial);
     output.release();
-    expect(f.hooks.fillPlaybackDeadlines?.()).toBe(mode === 'hard cut' ? 3 : 4);
+    expect(f.hooks.fillPlaybackDeadlines?.()).toBe(
+      mode === 'hard cut' || mode === 'leaving freeze before cut' ? 3 : 4
+    );
+    if (mode === 'leaving freeze before cut') {
+      const queued = request();
+      queued.time = f.hooks.sampleTime(queued);
+      expect(queued.time).toBeCloseTo(1 + 1 / 30, 8);
+      expect(f.hooks.publicationReady?.(queued)).toBe(false);
+      const frame = await f.hooks.capture(prepared.value, queued.time, f.signal, queued);
+      expect(f.acquire.mock.lastCall?.[0][0]?.time).toBeCloseTo(
+        queued.time - hold.duration + 0.0005,
+        8
+      );
+      frame.release();
+      prepared.release();
+      return;
+    }
+    if (mode === 'approaching freeze') {
+      // The audio output position trails the native hold by 29 ms on a 60 Hz recording.
+      const queued = request();
+      queued.time = f.hooks.sampleTime(queued);
+      expect(queued.time).toBeCloseTo(1 + 1 / 30, 8);
+      expect(f.hooks.publicationReady?.(queued)).toBe(false);
+      const invalidate = io.scheduler.mock.results[0]!.value.invalidate;
+      vi.mocked(invalidate).mockClear();
+      Object.defineProperty(f.video, 'paused', { configurable: true, value: true });
+      f.video.currentTime = hold.frameTime;
+      f.video.dispatchEvent(new Event('seeking'));
+      expect(invalidate).not.toHaveBeenCalled();
+      expect(f.hooks.publicationReady?.(queued)).toBe(false);
+      f.video.currentTime -= hold.frameDuration;
+      f.video.dispatchEvent(new Event('seeking'));
+      expect(invalidate).toHaveBeenCalledOnce();
+      prepared.release();
+      return;
+    }
     if (withTransition || mode === 'hard cut') {
       expect(f.hooks.bufferedDisplayClock?.()).toMatchObject({ time, fps: 30 });
       expect(f.hooks.canBufferPlayback?.()).toBe(true);
@@ -3709,6 +3763,26 @@ it.each([
           : null;
       };
       expect(f.hooks.canBufferPlayback?.()).toBeUndefined();
+    }
+    if (mode === 'freeze') {
+      // A seek outside the decoded hold cancels the queue without changing the transport epoch.
+      Object.defineProperty(f.video, 'paused', { configurable: true, value: true });
+      f.video.currentTime = hold.frameTime - hold.frameDuration;
+      const invalidate = io.scheduler.mock.results[0]!.value.invalidate;
+      vi.mocked(invalidate).mockClear();
+      f.video.dispatchEvent(new Event('seeking'));
+      expect(invalidate).toHaveBeenCalledOnce();
+      time = 1.04;
+      const resumed = request();
+      resumed.time = f.hooks.sampleTime(resumed);
+      expect(f.hooks.canCapture?.(resumed)).toBe(true);
+      expect(resumed.time).toBeLessThanOrEqual(time + 1 / 30);
+      f.video.dispatchEvent(new Event('seeked'));
+      expect(invalidate).toHaveBeenCalledTimes(2);
+      const ready = request();
+      ready.time = f.hooks.sampleTime(ready);
+      expect(ready.time).toBe(resumed.time);
+      expect(f.hooks.canCapture?.(ready)).toBe(true);
     }
     prepared.release();
   }
