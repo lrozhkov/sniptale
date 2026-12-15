@@ -1125,3 +1125,93 @@ it('keeps paint and opacity animatable while full-frame geometry is pinned', () 
     expect(property).not.toHaveProperty('speed');
   }
 });
+
+it('inspects implicit title appearance and edits one field without replacing the other defaults', () => {
+  const doc: ReviewDocument = {
+    edits: [],
+    annotations: [],
+    canvasComments: [],
+    advancedContent: createQuickEditAdvancedContent(),
+  };
+  doc.advancedContent = planReviewBatch(doc, 10, [
+    { type: 'title.create', text: 'Start', timeDomain: 'result', start: 0, end: 3 },
+  ]).after;
+  const title = doc.advancedContent.annotationEffects!.textClips![0]!;
+  delete title.appearance;
+  const id = 'annotationEffects/textClips/@' + title.id;
+  function read() {
+    const item = inspectReviewObjects(doc, id);
+    if (Array.isArray(item)) throw Error('Expected title');
+    return item.properties;
+  }
+  expect(read()).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        path: ['appearance', 'weight'],
+        current: 600,
+        min: 400,
+        max: 900,
+        step: 1,
+      }),
+      expect.objectContaining({
+        path: ['appearance', 'shadow', 'x'],
+        current: 0,
+        initial: 0,
+        min: -1,
+        max: 1,
+        unit: 'em',
+        active: false,
+        reason: 'shadow-disabled',
+      }),
+      expect.objectContaining({
+        path: ['appearance', 'background', 'mode'],
+        values: ['none', 'block', 'marker'],
+      }),
+    ])
+  );
+  const edit = (field: string, value: string | number | boolean) =>
+    planReviewBatch(doc, 10, [
+      {
+        type: 'object.edit',
+        action: 'update',
+        id,
+        changes: [{ action: 'set', path: field.split('.'), value }],
+      },
+    ]).after;
+  expect(edit('text', 'Hello').annotationEffects!.textClips![0]!.appearance).toBeUndefined();
+  const copied = planReviewBatch(doc, 10, [
+    {
+      type: 'object.edit',
+      action: 'duplicate',
+      id,
+      changes: [{ action: 'merge', path: ['appearance'], value: { letterSpacing: 0.1 } }],
+    },
+  ]).after.annotationEffects!.textClips!;
+  expect(copied.find((c) => c.id !== title.id)?.appearance).toMatchObject({
+    letterSpacing: 0.1,
+    weight: 600,
+  });
+  expect(copied.find((c) => c.id === title.id)?.appearance).toBeUndefined();
+  doc.advancedContent = edit('appearance.shadow.enabled', true);
+  expect(title.appearance).toBeUndefined();
+  expect(doc.advancedContent.annotationEffects!.textClips![0]!.appearance).toMatchObject({
+    shadow: { enabled: true, opacity: 0.5 },
+    outline: { enabled: true, width: 0.06 },
+  });
+  doc.advancedContent = edit('appearance.family', 'oswald');
+  doc.advancedContent = edit('appearance.background.mode', 'marker');
+  expect(read()).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ path: ['appearance', 'weight'], min: 200, max: 700 }),
+      expect.objectContaining({
+        path: ['appearance', 'background', 'radius'],
+        active: false,
+        reason: 'requires-block',
+      }),
+      expect.objectContaining({ path: ['appearance', 'shadow', 'x'], active: true }),
+    ])
+  );
+  expect(() => edit('appearance.weight', 701)).toThrow();
+  expect(() => edit('appearance.outline.width', 0.26)).toThrow();
+  expect(doc.advancedContent.annotationEffects!.textClips![0]!.appearance?.weight).toBe(600);
+});

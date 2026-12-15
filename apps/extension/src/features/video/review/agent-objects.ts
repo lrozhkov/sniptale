@@ -1,3 +1,9 @@
+import {
+  textFontSize,
+  legacyReviewTextAppearance,
+  textAppearanceField,
+  parseReviewTextAppearance,
+} from './annotation-effects/text-appearance';
 import { reviewFocusTrack } from './advanced/focus-layout';
 import { projectReviewFocus } from './focus-edits';
 import { parseCameraPerspective } from '../project/motion/spatial';
@@ -160,7 +166,7 @@ export function constraints(path: string[], key: string, value: unknown) {
     if (['transform.width', 'transform.height'].includes(key))
       return range(annotationLimits.extent, 'fraction');
     if (key === 'transform.rotation') return range(annotationLimits.rotation, 'radians');
-    if (key === 'fontSize') return range(annotationLimits.fontSize, 'fraction-of-height');
+    if (key === 'fontSize') return textFontSize;
     if (path[1] === 'textClips') {
       const field = titleMotionField(key);
       if (field) return field;
@@ -471,6 +477,10 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
         ? { generate: { underVoice: 0.25, attack: 0.15, release: 0.35 } }
         : {}),
     });
+  const appearance =
+    path[1] === 'textClips' && path.length === 3
+      ? (parseReviewTextAppearance(value['appearance']) ?? legacyReviewTextAppearance)
+      : undefined;
   function walk(data: Record<string, unknown>, parents: string[]) {
     for (const [name, current] of Object.entries(data)) {
       if (externalAudio && !parents.length && (name === 'gainPoints' || name === 'beatMarkers'))
@@ -520,6 +530,19 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
           type: typeof current,
           write: 'validate-with-dry-run',
           ...curve,
+        });
+        continue;
+      }
+      if (appearance && parents[0] === 'appearance') {
+        if (name === 'version') continue;
+        result.push({
+          path: fields,
+          current,
+          type: typeof current,
+          animation: 'none',
+          write: 'validate-with-dry-run',
+          initial: readTrackValue(legacyReviewTextAppearance, fields.slice(1)),
+          ...textAppearanceField(fields.slice(1).join('.'), appearance),
         });
         continue;
       }
@@ -622,7 +645,7 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
   if (siblings && siblings.at(-1)?.id !== value['id'] && value['transition'] === undefined)
     walk({ transition: 'ease-in-out' }, []);
   if (pose && !pose.camera) walk({ ...defaultVirtualCamera() }, ['perspective', 'camera']);
-  walk(value, []);
+  walk(appearance ? { ...value, appearance } : value, []);
   return result;
 }
 
@@ -848,6 +871,13 @@ export function planObjectEdit(
     return { ...change, value: points };
   });
   let base = value;
+  if (
+    path[1] === 'textClips' &&
+    path.length === 3 &&
+    value['appearance'] === undefined &&
+    changes.some((c) => c.path[0] === 'appearance' && (c.path.length > 1 || c.action === 'merge'))
+  )
+    base = { ...value, appearance: legacyReviewTextAppearance };
   if (camera && changes.some((c) => c.path[0] === 'perspective' && c.path[1] === 'camera')) {
     const pose = parseCameraPerspective(value['perspective']);
     if (pose && !pose.camera)

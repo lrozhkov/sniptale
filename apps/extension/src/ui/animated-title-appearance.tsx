@@ -1,4 +1,6 @@
 import {
+  textFontSize,
+  textAppearanceRanges,
   REVIEW_TEXT_FONT_FAMILIES,
   legacyReviewTextAppearance,
   reviewTextTypefaces,
@@ -90,18 +92,16 @@ export function ReviewAnnotationTextAppearance({
   const number = (
     key: Parameters<typeof translate>[0],
     value: number,
-    min: number,
-    max: number,
-    onChange: (value: number) => void,
-    step?: number
+    range: { min: number; max: number; step: number },
+    onChange: (value: number) => void
   ) => (
     <TextNumber
       label={label(key)}
       value={value * 100}
-      min={min}
-      max={max}
+      min={range.min * 100}
+      max={range.max * 100}
       disabled={disabled}
-      {...(step === undefined ? {} : { step })}
+      step={range.step * 100}
       onChange={(value) => onChange(value / 100)}
     />
   );
@@ -158,10 +158,8 @@ export function ReviewAnnotationTextAppearance({
         {number(
           'gallery.videoReview.annotationTextFontSize',
           clip.fontSize,
-          0.5,
-          50,
-          (fontSize) => change((item) => ({ ...item, fontSize })),
-          0.5
+          textFontSize,
+          (fontSize) => change((item) => ({ ...item, fontSize }))
         )}
         <TextColor
           label={label('gallery.videoReview.annotationTextColor')}
@@ -184,15 +182,13 @@ export function ReviewAnnotationTextAppearance({
         {number(
           'gallery.videoReview.annotationTextLineHeight',
           style.lineHeight,
-          80,
-          300,
+          textAppearanceRanges['lineHeight'],
           (lineHeight) => patch({ lineHeight })
         )}
         {number(
           'gallery.videoReview.annotationTextLetterSpacing',
           style.letterSpacing,
-          -5,
-          35,
+          textAppearanceRanges['letterSpacing'],
           (letterSpacing) => patch({ letterSpacing })
         )}
       </Details>
@@ -224,30 +220,26 @@ export function ReviewAnnotationTextAppearance({
             {number(
               'gallery.videoReview.annotationTextOpacity',
               style.background.opacity,
-              0,
-              100,
+              textAppearanceRanges['background.opacity'],
               (opacity) => background({ opacity })
             )}
             {number(
               'gallery.videoReview.annotationTextPaddingX',
               style.background.paddingX,
-              0,
-              200,
+              textAppearanceRanges['background.paddingX'],
               (paddingX) => background({ paddingX })
             )}
             {number(
               'gallery.videoReview.annotationTextPaddingY',
               style.background.paddingY,
-              0,
-              200,
+              textAppearanceRanges['background.paddingY'],
               (paddingY) => background({ paddingY })
             )}
             {style.background.mode === 'block' &&
               number(
                 'gallery.videoReview.annotationTextRadius',
                 style.background.radius,
-                0,
-                200,
+                textAppearanceRanges['background.radius'],
                 (radius) => background({ radius })
               )}
           </div>
@@ -270,8 +262,7 @@ export function ReviewAnnotationTextAppearance({
             {number(
               'gallery.videoReview.annotationTextOutlineWidth',
               style.outline.width,
-              0,
-              25,
+              textAppearanceRanges['outline.width'],
               (width) => outline({ width })
             )}
             <TextColor
@@ -283,8 +274,7 @@ export function ReviewAnnotationTextAppearance({
             {number(
               'gallery.videoReview.annotationTextOutlineOpacity',
               style.outline.opacity,
-              0,
-              100,
+              textAppearanceRanges['outline.opacity'],
               (opacity) => outline({ opacity })
             )}
           </div>
@@ -301,8 +291,7 @@ export function ReviewAnnotationTextAppearance({
             {number(
               'gallery.videoReview.annotationTextShadowOpacity',
               style.shadow.opacity,
-              0,
-              100,
+              textAppearanceRanges['shadow.opacity'],
               (opacity) => shadow({ opacity })
             )}
             <Details
@@ -318,15 +307,20 @@ export function ReviewAnnotationTextAppearance({
               {number(
                 'gallery.videoReview.annotationTextShadowBlur',
                 style.shadow.blur,
-                0,
-                100,
+                textAppearanceRanges['shadow.blur'],
                 (blur) => shadow({ blur })
               )}
-              {number('gallery.videoReview.annotationTextShadowX', style.shadow.x, -100, 100, (x) =>
-                shadow({ x })
+              {number(
+                'gallery.videoReview.annotationTextShadowX',
+                style.shadow.x,
+                textAppearanceRanges['shadow.x'],
+                (x) => shadow({ x })
               )}
-              {number('gallery.videoReview.annotationTextShadowY', style.shadow.y, -100, 100, (y) =>
-                shadow({ y })
+              {number(
+                'gallery.videoReview.annotationTextShadowY',
+                style.shadow.y,
+                textAppearanceRanges['shadow.y'],
+                (y) => shadow({ y })
               )}
             </Details>
           </div>

@@ -31,7 +31,7 @@ import {
   recordVerifiedAnnotationSourceDigest,
   resolveReviewAnnotationEffectPhases,
 } from './timing';
-import { parseReviewTextAppearance } from './text-appearance';
+import { parseReviewTextAppearance, textFontSize } from './text-appearance';
 import type {
   ReviewAnnotationEffect,
   ReviewAnnotationPhaseTempo,
@@ -48,7 +48,7 @@ export const annotationLimits = {
   position: [-16, 16],
   extent: [0.000001, 16],
   rotation: [-Math.PI * 2, Math.PI * 2],
-  fontSize: [0.005, 0.5],
+  fontSize: [textFontSize.min, textFontSize.max],
 } as const;
 const MAX_INSTANCES = 512;
 const MAX_RETAINED_BYTES = 512 * 1024 * 1024;

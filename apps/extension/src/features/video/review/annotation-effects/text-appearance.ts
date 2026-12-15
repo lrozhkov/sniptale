@@ -25,35 +25,62 @@ export const reviewTextTypefaces = {
   }
 >;
 
+export const textFontSize = {
+  min: 0.005,
+  max: 0.5,
+  step: 0.005,
+  unit: 'fraction-of-height',
+} as const;
+
+export const textAppearanceRanges = {
+  lineHeight: { min: 0.8, max: 3, step: 0.01, unit: 'ratio' },
+  letterSpacing: { min: -0.05, max: 0.35, step: 0.01, unit: 'em' },
+  'background.opacity': { min: 0, max: 1, step: 0.01, unit: 'fraction' },
+  'background.paddingX': { min: 0, max: 2, step: 0.01, unit: 'em' },
+  'background.paddingY': { min: 0, max: 2, step: 0.01, unit: 'em' },
+  'background.radius': { min: 0, max: 2, step: 0.01, unit: 'em' },
+  'outline.opacity': { min: 0, max: 1, step: 0.01, unit: 'fraction' },
+  'outline.width': { min: 0, max: 0.25, step: 0.01, unit: 'em' },
+  'shadow.opacity': { min: 0, max: 1, step: 0.01, unit: 'fraction' },
+  'shadow.blur': { min: 0, max: 1, step: 0.01, unit: 'em' },
+  'shadow.x': { min: -1, max: 1, step: 0.01, unit: 'em' },
+  'shadow.y': { min: -1, max: 1, step: 0.01, unit: 'em' },
+} as const;
+
+function numeric(key: keyof typeof textAppearanceRanges) {
+  const { min, max } = textAppearanceRanges[key];
+  return z.number().min(min).max(max);
+}
+
 const appearanceSchema = z
   .strictObject({
     version: z.literal(1),
     family: z.enum(REVIEW_TEXT_FONT_FAMILIES),
     weight: z.number().int().min(100).max(900),
     align: z.enum(['left', 'center', 'right']),
-    lineHeight: z.number().min(0.8).max(3),
-    letterSpacing: z.number().min(-0.05).max(0.35),
+    lineHeight: numeric('lineHeight'),
+    letterSpacing: numeric('letterSpacing'),
     background: z.strictObject({
       mode: z.enum(['none', 'block', 'marker']),
       color,
-      opacity: z.number().min(0).max(1),
-      paddingX: z.number().min(0).max(2),
-      paddingY: z.number().min(0).max(2),
-      radius: z.number().min(0).max(2),
+      opacity: numeric('background.opacity'),
+      paddingX: numeric('background.paddingX'),
+      paddingY: numeric('background.paddingY'),
+      radius: numeric('background.radius'),
     }),
     outline: z.strictObject({
       enabled: z.boolean(),
       color,
-      opacity: z.number().min(0).max(1),
-      width: z.number().min(0).max(0.25),
+      opacity: numeric('outline.opacity'),
+      width: numeric('outline.width'),
     }),
     shadow: z.strictObject({
       enabled: z.boolean(),
       color,
-      opacity: z.number().min(0).max(1),
-      blur: z.number().min(0).max(1),
-      x: z.number().min(-1).max(1),
-      y: z.number().min(-1).max(1),
+      opacity: numeric('shadow.opacity'),
+      blur: numeric('shadow.blur'),
+      x: numeric('shadow.x'),
+      y: numeric('shadow.y'),
     }),
   })
   .refine(({ family, weight }) => {
@@ -92,4 +119,33 @@ export function reviewTextCssColor(hex: string, opacity: number) {
   const green = Number.parseInt(hex.slice(3, 5), 16);
   const blue = Number.parseInt(hex.slice(5, 7), 16);
   return `rgba(${red}, ${green}, ${blue}, ${opacity})`;
+}
+
+export function textAppearanceField(key: string, style: ReviewTextAppearance) {
+  const [group, field] = key.split('.');
+  const reason =
+    group === 'background' && field !== 'mode'
+      ? style.background.mode === 'none'
+        ? 'background-disabled'
+        : field === 'radius' && style.background.mode !== 'block'
+          ? 'requires-block'
+          : undefined
+      : (group === 'shadow' || group === 'outline') && field !== 'enabled' && !style[group].enabled
+        ? group + '-disabled'
+        : undefined;
+  const state = { active: !reason, ...(reason ? { reason } : {}) };
+  if (key === 'family')
+    return { ...state, values: REVIEW_TEXT_FONT_FAMILIES, weights: reviewTextTypefaces };
+  if (key === 'weight') {
+    const { minWeight: min, maxWeight: max } = reviewTextTypefaces[style.family];
+    return { ...state, min, max, step: 1 };
+  }
+  if (key === 'align') return { ...state, values: appearanceSchema.shape.align.options };
+  if (key === 'background.mode')
+    return { ...state, values: appearanceSchema.shape.background.shape.mode.options };
+  if (field === 'enabled') return { ...state, values: [true, false] };
+  if (field === 'color') return { ...state, format: '#RRGGBB' };
+  if (Object.hasOwn(textAppearanceRanges, key))
+    return { ...state, ...textAppearanceRanges[key as keyof typeof textAppearanceRanges] };
+  return state;
 }

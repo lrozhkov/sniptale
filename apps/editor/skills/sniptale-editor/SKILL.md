@@ -204,6 +204,8 @@ See the editing guide for `background.style`, `watermark.style`, title placement
 
 Run `sniptale-editor tracks objects background 1.5` to sample the background at 1.5 seconds of the result. For MCP, use `tracks.read` with `{"catalog":{"kind":"objects","id":"background","at":1.5}}`.
 
+For a title, read the `appearance` fields in `properties`. These fields include defaults if the title has no saved style. Use `object.edit` to set one path, such as `["appearance","shadow","enabled"]`. Check the font weight limits for the new family before you change fonts. Use fractions for opacity and em units for shadow offsets.
+
 Read `animation` before you change a property. Use `keys` for curves, `focus-key` for focus points and `phase` for title presets. The value `none` means that the field has no direct animation. Check `write` separately. For focus keys, `keyTransitions` controls the segment between poses. It does not interpolate a switch or a mode.
 
 For a background field, follow `keyPath` on `keyOwner` or the current object. Compare the curve's `base` with `computed`. Use the curve's clock for key times.
