@@ -1,4 +1,13 @@
 import {
+  gradientFields,
+  gradientTypes,
+  PAINT_INTERPOLATION_SPACES,
+  MAX_GRADIENT_STOPS,
+  MIN_GRADIENT_STOPS,
+  convertPaintType,
+  type Gradient,
+} from '@sniptale/foundation/paint';
+import {
   textFontSize,
   legacyReviewTextAppearance,
   textAppearanceField,
@@ -113,7 +122,7 @@ type Request = Extract<
   Extract<EditingRequest, { type: 'timeline.edit' }>['edit'],
   { kind: 'object' }
 >;
-type Item = { path: string[]; value: Record<string, unknown>; member: boolean };
+type Item = { path: string[]; value: Record<string, unknown>; member: boolean; stopCount?: number };
 
 export function address(path: string[]) {
   return path.map((key) => key.replaceAll('~', '~0').replaceAll('/', '~1')).join('/');
@@ -122,11 +131,17 @@ export function address(path: string[]) {
 // Only persisted identities and named slots are stable through a reorder.
 function objects(document: ReviewDocument) {
   const result = new Map<string, Item>();
-  function visit(value: unknown, path: string[], member: boolean) {
+  function visit(value: unknown, path: string[], member: boolean, stopCount?: number) {
     if (Array.isArray(value)) {
       for (const entry of value) {
         const key = trackMemberKey(entry);
-        if (key) visit(entry, [...path, key], true);
+        if (key)
+          visit(
+            entry,
+            [...path, key],
+            true,
+            path.at(-1) === 'stops' && path.at(-2) === 'gradient' ? value.length : undefined
+          );
       }
       return;
     }
@@ -134,7 +149,7 @@ function objects(document: ReviewDocument) {
     if (member || path.length === 1 || address(path) === 'audio/original') {
       const id = address(path);
       if (result.has(id)) throw new Error('ambiguous-object');
-      result.set(id, { path, value, member });
+      result.set(id, { path, value, member, ...(stopCount ? { stopCount } : {}) });
     }
     if (path.length >= 32) return;
     for (const [name, child] of Object.entries(value)) {
@@ -297,6 +312,44 @@ function assertProtectedFields(before: unknown, after: unknown) {
 }
 
 const rectangleFields = { ...paintFields, ...liveFields };
+function gradientProperty(gradient: Gradient, key: string, stopId: string | undefined) {
+  if (stopId) {
+    if (key === 'position') return gradientFields.position;
+    if (key === 'color') return { format: '#RRGGBBAA' };
+    if (key === 'midpoint') {
+      const last = '@' + gradient.stops.at(-1)?.id === stopId;
+      return {
+        ...gradientFields.midpoint,
+        active: !last,
+        ...(last ? { reason: 'last-stop' } : {}),
+      };
+    }
+    return;
+  }
+  switch (key) {
+    case 'gradient.type':
+      return { values: gradientTypes };
+    case 'gradient.stops':
+      return { minItems: MIN_GRADIENT_STOPS, maxItems: MAX_GRADIENT_STOPS };
+    case 'gradient.interpolation':
+      return { values: PAINT_INTERPOLATION_SPACES, initial: 'srgb' };
+    case 'gradient.repeat.enabled':
+      return { values: [false, true], initial: false };
+    case 'gradient.repeat.span':
+      return {
+        ...gradientFields.span,
+        active: gradient.repeat.enabled,
+        ...(gradient.repeat.enabled ? {} : { reason: 'repeat-disabled' }),
+      };
+    case 'gradient.center.x':
+    case 'gradient.center.y':
+      return gradientFields.center;
+    case 'gradient.radius.x':
+    case 'gradient.radius.y':
+      return gradientFields.radius;
+  }
+}
+
 /** Match persisted paint fields to the curve owner. Stop IDs survive sorting. */
 function paintProperties(document: ReviewDocument, path: string[], at?: number) {
   const local = path[0] === 'sourceStyles';
@@ -340,8 +393,13 @@ function paintProperties(document: ReviewDocument, path: string[], at?: number) 
     computed,
     describe(parts: string[]) {
       if (local && !stop && parts[0] !== 'background') return;
-      const name = fields.get(parts.slice(local && !stop ? 1 : 0).join('.'));
-      if (!name || !channels.includes(name)) return;
+      const key = parts.slice(local && !stop ? 1 : 0).join('.');
+      const name = fields.get(key);
+      if (!name || !channels.includes(name)) {
+        if (paint.type !== 'gradient') return;
+        const field = gradientProperty(paint.gradient, key, stop ? path.at(-1) : undefined);
+        return field ? { ...field, animation: 'none' } : undefined;
+      }
       return {
         ...backgroundFields[name],
         animation: 'keys',
@@ -826,11 +884,13 @@ export function inspectReviewObjects(
         : {}),
     id: key,
     path: item.path,
-    actions: canDuplicate(item)
-      ? ['update', 'duplicate', 'delete']
-      : item.member
-        ? ['update', 'delete']
-        : ['update'],
+    actions: [
+      'update',
+      ...(canDuplicate(item) && (item.stopCount ?? 0) < MAX_GRADIENT_STOPS ? ['duplicate'] : []),
+      ...(item.member && (item.stopCount === undefined || item.stopCount > MIN_GRADIENT_STOPS)
+        ? ['delete']
+        : []),
+    ],
   });
   if (!id) return Array.from(items, ([key, item]) => describe(key, item));
   const item = items.get(id);
@@ -1027,6 +1087,29 @@ export function planObjectEdit(
     const pose = parseCameraPerspective(value['perspective']);
     if (pose && !pose.camera)
       base = { ...base, perspective: { ...pose, camera: defaultVirtualCamera() } };
+  }
+  if (edit.id === 'background' || (path[0] === 'sourceStyles' && path.length === 2)) {
+    const local = path[0] === 'sourceStyles';
+    const target = local ? ['background', 'gradient'] : ['gradient'];
+    const type = changes.find(
+      (c) => c.action === 'set' && equalAdvancedContentValue(c.path, [...target, 'type'])
+    )?.value;
+    if (type === 'linear' || type === 'radial' || type === 'conic') {
+      const paint = local
+        ? document.advancedContent.sourceStyles?.find((s) => s.id === value['id'])?.background
+        : document.advancedContent.background;
+      if (paint?.enabled && paint.type === 'gradient' && type !== paint.gradient.type) {
+        const converted = convertPaintType(
+          { kind: 'gradient', gradient: paint.gradient },
+          type,
+          () => crypto.randomUUID()
+        );
+        if (converted.kind === 'gradient') {
+          const updated = { ...paint, gradient: converted.gradient };
+          base = local ? { ...value, background: updated } : updated;
+        }
+      }
+    }
   }
   if (shape) {
     const select = changes.find(

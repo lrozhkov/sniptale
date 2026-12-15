@@ -189,6 +189,8 @@ Use `background.style` with `mode: "current"` to keep the existing paint and lay
 
 Use `offsetX` and `offsetY` as percentages of the canvas. Set `padding` in pixels to fit the window before you apply `windowScale` in percent. The canvas keeps its size. Use `cornerRadius`, `shadowIntensity`, and `shadowColor` for the window edges. Check the first, middle, and last frames for clipped controls.
 
+To add a gradient stop, duplicate a stop with `object.edit`. Set `position` and `color` in the same operation. Use fractions for position and midpoint. The stop ID stays the same when you move it past another stop. The color keys apply to the first and last stops in the new order. Set `gradient.type` on the background to switch between `linear`, `radial`, and `conic`. Read the new properties before you adjust the geometry.
+
 See the editing guide for `background.style`, `watermark.style`, title placement, and camera keyframes.
 
 ## Address an existing object

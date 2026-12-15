@@ -148,13 +148,33 @@ function resourceIds(content: QuickEditAdvancedContent) {
   return references([audio, background, sourceStyles, webcam, watermark, presentation]);
 }
 
-// Accept only color spelling changes made by the owner parser. Never admit discarded fields.
+// The parser orders stops by position. Keep the raw fields for strict comparison by identity.
+function alignGradientStops(raw: unknown, parsed: unknown) {
+  if (!isPlainRecord(raw) || !isPlainRecord(parsed)) return;
+  const before: unknown = raw['stops'];
+  const after: unknown = parsed['stops'];
+  if (!Array.isArray(before) || !Array.isArray(after) || before.length !== after.length) return;
+  const byId = new Map<unknown, unknown>();
+  for (const stop of before) {
+    if (!isPlainRecord(stop) || typeof stop['id'] !== 'string' || byId.has(stop['id'])) return;
+    byId.set(stop['id'], stop);
+  }
+  const ordered: unknown[] = [];
+  for (const stop of after) {
+    if (!isPlainRecord(stop) || !byId.has(stop['id'])) return;
+    ordered.push(byId.get(stop['id']));
+    byId.delete(stop['id']);
+  }
+  raw['stops'] = ordered;
+}
+
 function canonicalizeColors(raw: unknown, parsed: unknown) {
   if (raw === parsed) return;
   if (Array.isArray(raw) && Array.isArray(parsed)) {
     raw.forEach((value, i) => canonicalizeColors(value, parsed[i]));
   } else if (isPlainRecord(raw) && isPlainRecord(parsed)) {
     for (const [key, value] of Object.entries(raw)) {
+      if (key === 'gradient') alignGradientStops(value, parsed[key]);
       if (
         /color$/i.test(key) &&
         typeof value === 'string' &&

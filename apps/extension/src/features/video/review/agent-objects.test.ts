@@ -1504,3 +1504,128 @@ it('retimes the duplicate only and rejects an invalid speed without partial fade
   expect(failed.after).toEqual(doc.advancedContent);
   expect(first.fadeIn).toBe(0.2);
 });
+
+it.each([false, true])(
+  'keeps stable stop addresses and endpoint animation when crossing stops (local=%s)',
+  (local) => {
+    const doc: ReviewDocument = {
+      edits: [],
+      annotations: [],
+      canvasComments: [],
+      advancedContent: createQuickEditAdvancedContent(),
+    };
+    doc.advancedContent = planReviewBatch(doc, 10, [
+      {
+        type: 'background.style',
+        mode: 'gradient',
+        color: '#112233',
+        endColor: '#334455',
+        keys: [{ at: 1, property: 'firstColor', value: '#ff0000ff' }],
+      },
+    ]).after;
+    if (local)
+      doc.advancedContent.sourceStyles = [
+        {
+          id: 'scene',
+          start: 0,
+          end: 5,
+          visualAnchor: [{ start: 0, end: 5, offset: 0, rate: 1 }],
+          background: structuredClone(doc.advancedContent.background),
+        },
+      ];
+    const root = local ? 'sourceStyles/@scene' : 'background';
+    const prefix = local ? ['background'] : [];
+    const stopRoot = root + (local ? '/background' : '') + '/gradient/stops/';
+    function stops() {
+      const items = inspectReviewObjects(doc);
+      if (!Array.isArray(items)) throw Error('catalog');
+      return items.filter((i) => i.id.startsWith(stopRoot)).map((i) => i.id);
+    }
+    function read(id: string) {
+      const item = inspectReviewObjects(doc, id, 1, 10);
+      if (Array.isArray(item)) throw Error('missing');
+      return item.properties;
+    }
+    const [a, b] = stops();
+    const edit = (
+      id: string,
+      action: 'update' | 'duplicate',
+      path: string[],
+      value: number | string
+    ) => {
+      doc.advancedContent = planReviewBatch(doc, 10, [
+        { type: 'object.edit', action, id, changes: [{ action: 'set', path, value }] },
+      ]).after;
+    };
+    expect(inspectReviewObjects(doc, a!)).toMatchObject({ actions: ['update', 'duplicate'] });
+    edit(a!, 'duplicate', ['position'], 0.5);
+    const middle = stops()[1]!;
+    expect(inspectReviewObjects(doc, middle)).toMatchObject({
+      actions: ['update', 'duplicate', 'delete'],
+    });
+    expect(stops()).toEqual([a, middle, b]);
+    edit(a!, 'update', ['position'], 0.75);
+    expect(stops()).toEqual([middle, a, b]);
+    expect(read(middle)).toContainEqual(
+      expect.objectContaining({
+        path: ['color'],
+        animation: 'keys',
+        computed: '#ff0000ff',
+        keyOwner: root,
+      })
+    );
+    expect(read(a!)).toContainEqual(
+      expect.objectContaining({ path: ['position'], min: 0, max: 1, current: 0.75 })
+    );
+    expect(read(b!)).toContainEqual(
+      expect.objectContaining({
+        path: ['midpoint'],
+        min: 0.01,
+        max: 0.99,
+        active: false,
+        reason: 'last-stop',
+      })
+    );
+    expect(read(root)).toContainEqual(
+      expect.objectContaining({
+        path: [...prefix, 'gradient', 'repeat', 'span'],
+        reason: 'repeat-disabled',
+        min: 0.01,
+        max: 1,
+      })
+    );
+    edit(a!, 'update', ['position'], 0.5);
+    expect(stops()).toEqual([middle, a, b]);
+    expect(() => edit(a!, 'update', ['id'], 'other')).toThrow('protected-field');
+    expect(() => edit(a!, 'update', ['midpoint'], 1.1)).toThrow('invalid-track');
+    expect(() => edit(a!, 'update', ['extra'], 1)).toThrow('invalid-track');
+    doc.advancedContent = planReviewBatch(doc, 10, [
+      { type: 'object.edit', action: 'delete', id: middle },
+    ]).after;
+    expect(stops()).toEqual([a, b]);
+    expect(() =>
+      planReviewBatch(doc, 10, [{ type: 'object.edit', action: 'delete', id: a! }])
+    ).toThrow('invalid-track');
+    expect(read(a!)).toContainEqual(
+      expect.objectContaining({ path: ['color'], animation: 'keys', computed: '#ff0000ff' })
+    );
+    edit(root, 'update', [...prefix, 'gradient', 'type'], 'radial');
+    edit(root, 'update', [...prefix, 'gradient', 'radius', 'x'], 0.61);
+    expect(read(root)).toContainEqual(
+      expect.objectContaining({
+        path: [...prefix, 'gradient', 'radius', 'x'],
+        current: 0.61,
+        min: 0.01,
+        max: 1,
+      })
+    );
+    edit(root, 'update', [...prefix, 'gradient', 'type'], 'conic');
+    expect(read(root)).toContainEqual(
+      expect.objectContaining({ path: [...prefix, 'gradient', 'startAngle'], animation: 'keys' })
+    );
+    expect(stops()).toEqual([a, b]);
+    expect(read(a!)).toContainEqual(
+      expect.objectContaining({ path: ['color'], animation: 'keys', computed: '#ff0000ff' })
+    );
+  }
+);

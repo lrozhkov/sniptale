@@ -1,5 +1,7 @@
 import {
   addGradientStop,
+  gradientFields,
+  MIN_GRADIENT_STOPS,
   MAX_GRADIENT_STOPS,
   distributeGradientStops,
   removeGradientStop,
@@ -192,7 +194,7 @@ function GradientPrimaryControls({
             className={buttonClass}
             aria-label={translate('highlighter.paintPicker.removeStop')}
             title={translate('highlighter.paintPicker.removeStop')}
-            disabled={gradient.stops.length <= 2}
+            disabled={gradient.stops.length <= MIN_GRADIENT_STOPS}
             onClick={removeSelected}
           >
             <Trash2 aria-hidden="true" size={16} strokeWidth={1.75} />
@@ -230,8 +232,8 @@ function GradientPrimaryControls({
           <GradientNumericField
             label={translate('highlighter.paintPicker.position')}
             unit="%"
-            min={0}
-            max={100}
+            min={gradientFields.position.min * 100}
+            max={gradientFields.position.max * 100}
             value={Math.round(selected.position * 100)}
             onChange={(value) =>
               onChange(updateGradientStop(gradient, selected.id, { position: value / 100 }))
@@ -296,8 +298,8 @@ function GradientGeometryControls({ gradient, onChange }: GradientControlsProps)
                     : 'highlighter.paintPicker.centerY'
                 )}
                 unit="%"
-                min={0}
-                max={100}
+                min={gradientFields.center.min * 100}
+                max={gradientFields.center.max * 100}
                 value={Math.round(gradient.center[axis] * 100)}
                 onChange={(value) => onChange(withCenter(gradient, axis, value / 100))}
               />
@@ -318,8 +320,8 @@ function GradientGeometryControls({ gradient, onChange }: GradientControlsProps)
                       : 'highlighter.paintPicker.radiusY'
                   )}
                   unit="%"
-                  min={1}
-                  max={100}
+                  min={gradientFields.radius.min * 100}
+                  max={gradientFields.radius.max * 100}
                   value={Math.round(gradient.radius[axis] * 100)}
                   onChange={(value) => onChange(withRadius(gradient, axis, value / 100))}
                 />
@@ -368,8 +370,8 @@ function GradientAdvancedControls({
           <GradientNumericField
             label={translate('highlighter.paintPicker.midpoint')}
             unit="%"
-            min={1}
-            max={99}
+            min={gradientFields.midpoint.min * 100}
+            max={gradientFields.midpoint.max * 100}
             disabled={selected.id === gradient.stops.at(-1)?.id}
             value={Math.round(selected.midpoint * 100)}
             onChange={(value) =>
@@ -406,8 +408,8 @@ function GradientAdvancedControls({
           <GradientNumericField
             label={translate('highlighter.paintPicker.span')}
             unit="%"
-            min={1}
-            max={100}
+            min={gradientFields.span.min * 100}
+            max={gradientFields.span.max * 100}
             disabled={!gradient.repeat.enabled}
             value={Math.round(gradient.repeat.span * 100)}
             onChange={(value) =>

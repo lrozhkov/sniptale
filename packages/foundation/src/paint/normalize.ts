@@ -1,5 +1,7 @@
 import { parseColor } from '../color/index';
 import {
+  gradientFields,
+  gradientTypes,
   MAX_GRADIENT_STOPS,
   MIN_GRADIENT_STOPS,
   PAINT_INTERPOLATION_SPACES,
@@ -61,8 +63,12 @@ function parseStops(value: unknown): GradientStop[] | null {
     stops.push({
       id: item['id'],
       color,
-      position: clamp(item['position'], 0, 1),
-      midpoint: clamp(item['midpoint'] ?? 0.5, 0.01, 0.99),
+      position: clamp(item['position'], gradientFields.position.min, gradientFields.position.max),
+      midpoint: clamp(
+        item['midpoint'] ?? gradientFields.midpoint.initial,
+        gradientFields.midpoint.min,
+        gradientFields.midpoint.max
+      ),
       sourceIndex,
     });
   }
@@ -79,7 +85,7 @@ function parseGradient(value: unknown): Gradient | null {
   if (
     !record(value) ||
     typeof value['type'] !== 'string' ||
-    !['linear', 'radial', 'conic'].includes(value['type'])
+    !gradientTypes.some((type) => type === value['type'])
   )
     return null;
   const stops = parseStops(value['stops']);
@@ -99,14 +105,20 @@ function parseGradient(value: unknown): Gradient | null {
   const base = {
     stops,
     interpolation,
-    repeat: { enabled: repeat['enabled'], span: clamp(repeat['span'], 0.01, 1) },
+    repeat: {
+      enabled: repeat['enabled'],
+      span: clamp(repeat['span'], gradientFields.span.min, gradientFields.span.max),
+    },
   };
   if (value['type'] === 'linear' && finite(value['angle'])) {
     return { ...base, type: 'linear', angle: normalizeAngle(value['angle']) };
   }
   const center = record(value['center']) ? value['center'] : null;
   if (!center || !finite(center['x']) || !finite(center['y'])) return null;
-  const normalizedCenter = { x: clamp(center['x'], 0, 1), y: clamp(center['y'], 0, 1) };
+  const normalizedCenter = {
+    x: clamp(center['x'], gradientFields.center.min, gradientFields.center.max),
+    y: clamp(center['y'], gradientFields.center.min, gradientFields.center.max),
+  };
   if (value['type'] === 'conic' && finite(value['startAngle'])) {
     return {
       ...base,
@@ -122,7 +134,10 @@ function parseGradient(value: unknown): Gradient | null {
     ...base,
     type: 'radial',
     center: normalizedCenter,
-    radius: { x: clamp(radius['x'], 0.01, 1), y: clamp(radius['y'], 0.01, 1) },
+    radius: {
+      x: clamp(radius['x'], gradientFields.radius.min, gradientFields.radius.max),
+      y: clamp(radius['y'], gradientFields.radius.min, gradientFields.radius.max),
+    },
   };
 }
 
