@@ -365,3 +365,18 @@ it('shares export settings with result frames and refuses them on the original',
   expect(shared).toHaveProperty('frameRate');
   expect(fields('frames.render')).toHaveProperty('settings.properties', shared);
 });
+
+it('admits authorized image names for both presentation edges without accepting paths', () => {
+  const input = {
+    type: 'media.import',
+    requestId: crypto.randomUUID(),
+    version: crypto.randomUUID(),
+    file: 'card.png',
+  };
+  for (const target of ['intro', 'outro']) {
+    expect(parseEditingRequest({ ...input, target })).toMatchObject({ target });
+    for (const file of ['../card.png', 'private/movie.png', 'movie.mp4'])
+      expect(() => parseEditingRequest({ ...input, target, file })).toThrow();
+  }
+  expect(() => parseEditingRequest({ ...input, target: 'source' })).toThrow();
+});

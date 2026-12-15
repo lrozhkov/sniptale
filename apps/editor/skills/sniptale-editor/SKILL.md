@@ -181,9 +181,10 @@ Save first. Use an approved PNG, JPEG, or WebP file up to 16 MiB. Use the latest
 ```bash
 sniptale-editor media background --file backdrop.png --version VERSION
 sniptale-editor media watermark --file logo.png --version NEXT_VERSION
+sniptale-editor media intro --file opening.png --version LATEST_VERSION
 ```
 
-Each command attaches the file and returns its `assetId`. Inspect the track before you adjust the layout. For MCP, grant each file with `mcp --media FILE` or `serve --media FILE`. Call `media.import` with `target`, the basename in `file` and a version. Use `background` or `watermark` as the target. An inspector task cannot grant file access.
+Each command attaches the file and returns its `assetId`. Inspect the track before you adjust the layout. For MCP, grant each file with `mcp --media FILE` or `serve --media FILE`. Call `media.import` with `target`, the basename in `file` and a version. Use `background`, `watermark`, `intro`, or `outro` as the target. For a card, read `tracks objects presentation` and set `intro.image.duration` or `outro.image.duration` in seconds. An inspector task cannot grant file access.
 
 Use `background.style` with `mode: "current"` to keep the existing paint and layout. For example, set `keys: [{"property":"angle","at":0,"value":105},{"property":"angle","at":8,"value":130}]` on a linear gradient. Use result seconds and hex colors for `firstColor`, `lastColor`, or `solidColor`. Use the same time to update a key, or set its value to `null` to remove it. The first and last values hold outside the keyed interval. Motion presets apply after the keys.
 

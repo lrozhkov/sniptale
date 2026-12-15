@@ -28,6 +28,7 @@ type Session = {
   reload(): Promise<unknown>;
 };
 type Arguments = {
+  upload?: import('./use-session').LoadedReview['upload'];
   session: Session;
   settings: Settings | undefined;
   flushAdvanced(): Promise<void>;
@@ -284,6 +285,26 @@ class PresentationController {
   private acquire(selection: Selection) {
     return this.run(
       async (signal) => {
+        const upload = this.current().upload;
+        if (upload && 'file' in selection.input && selection.input.file.type.startsWith('image/')) {
+          const expected = parseQuickEditPresentationSettings(this.current().settings)!;
+          await this.current().flushAdvanced();
+          const assertCurrent = () => {
+            this.assert(signal);
+            this.assertAuthored(expected);
+          };
+          assertCurrent();
+          await upload({
+            kind: 'image',
+            target: selection.picker.slot,
+            file: selection.input.file,
+            signal,
+            assertCurrent,
+          });
+          this.assert(signal);
+          this.update({ modes: {} });
+          return;
+        }
         if (!this.retained) await this.prepare(selection, signal);
         const operation = this.retained!;
         operation.attempt.signal = signal;

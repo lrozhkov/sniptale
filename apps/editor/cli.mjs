@@ -24,6 +24,7 @@ import { serveBrowser } from './http.mjs';
 import { browserPort, editorProfile } from './profile.mjs';
 import { parseArgs } from 'node:util';
 import {
+  editingImageTargets,
   editingToolSchemas,
   editorTools,
   newProjectTool,
@@ -272,7 +273,9 @@ async function main() {
         'sniptale-editor frames [--source] --sample 16 [--from SEC ' +
         '--to SEC] --sheet --out DIR    Sample equal intervals.\n' +
         'sniptale-editor frames 0,1.5,3 --sheet --out DIR    Save contact sheets with timestamps.\n' +
-        'sniptale-editor media background|watermark --file IMAGE --version VERSION    PNG/JPEG/WebP.\n' +
+        'sniptale-editor media ' +
+        editingImageTargets.join('|') +
+        ' --file IMAGE --version VERSION    PNG/JPEG/WebP.\n' +
         'sniptale-editor serve|call|sequence|mcp [--media IMAGE] [--audio FILE]    Grant files by basename.\n' +
         'sniptale-editor serve --restore BACKUP.zip [--restore OTHER.zip] [--project ID]\n' +
         'sniptale-editor serve --headless    Keep the project active without a browser tab.\n' +
@@ -441,7 +444,7 @@ async function main() {
     return;
   }
   if (action === 'media') {
-    if (!file || !['background', 'watermark'].includes(arg) || !values.version)
+    if (!file || !editingImageTargets.includes(arg) || !values.version)
       throw new Error('expected-target-file-version');
     const send = await connect(socket);
     return console.log(

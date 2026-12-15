@@ -616,3 +616,24 @@ it('preserves neutral settings identity across legacy hook rerenders', async () 
   await render();
   expect(api.settings).toBe(initial);
 });
+
+it('retries connected image selection without local persistence', async () => {
+  const upload = vi.fn().mockRejectedValueOnce(Error('busy')).mockResolvedValue(undefined);
+  args.upload = upload;
+  await render();
+  const request = select('outro', 'image');
+  const input = file();
+  await act(async () => {
+    expect(await api.selectComputer(request, input)).toBe(false);
+  });
+  expect(api.canRetry).toBe(true);
+  await act(async () => {
+    expect(await api.retry()).toBe(true);
+  });
+  expect(upload).toHaveBeenCalledTimes(2);
+  expect(upload).toHaveBeenLastCalledWith(
+    expect.objectContaining({ kind: 'image', target: 'outro', file: input })
+  );
+  expect(io.attachment).not.toHaveBeenCalled();
+  expect(commit).not.toHaveBeenCalled();
+});

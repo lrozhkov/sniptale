@@ -13,8 +13,13 @@ import {
   isQuickEditSourceStyleFamilyInherited,
 } from '../../features/video/review/advanced/source-style';
 
+import type { editingImageTargets } from '@sniptale/runtime-contracts/video/editing';
+import { createReviewPresentationAttachment } from '../../workflows/video-review/presentation-attachment';
+import { createNeutralPresentationSettings } from '../../features/video/review/advanced/presentation';
+import { admitPresentationSelection, attachedPresentationSettings } from './presentation-selection';
+
 type ImageTarget = {
-  target: 'background' | 'watermark';
+  target: (typeof editingImageTargets)[number];
   styleId?: string | undefined;
   originMediaId?: string | undefined;
 };
@@ -70,7 +75,34 @@ export async function attachProjectImage(
     attached = assetId;
   }
   try {
-    if (request.target === 'background') {
+    const slot = request.target;
+    if (slot === 'intro' || slot === 'outro') {
+      if (request.styleId || request.originMediaId) throw Error('invalid');
+      const admitted = await admitPresentationSelection(
+        { picker: { slot, kind: 'image', source: 'computer' }, input: { file }, muted: false },
+        signal
+      );
+      assertCurrent();
+      await createReviewPresentationAttachment({
+        aggregateId: workspace.aggregateId,
+        slot,
+        kind: admitted.media.kind,
+        acquisition: admitted.acquisition,
+        signal,
+        assertCurrentTarget: assertCurrent,
+        attach: (assetId) =>
+          commit(assetId, {
+            ...before,
+            schemaVersion: QUICK_EDIT_ADVANCED_SCHEMA_VERSION,
+            presentation: attachedPresentationSettings(
+              before.presentation ?? createNeutralPresentationSettings(),
+              slot,
+              admitted.media,
+              assetId
+            ),
+          }),
+      }).run();
+    } else if (request.target === 'background') {
       await importReviewBackgroundImage({
         file,
         ...origin,

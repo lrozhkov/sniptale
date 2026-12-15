@@ -4,6 +4,7 @@ import { attachProjectImage, type ImageAction } from './project-images';
 import { getEffectBundle } from '../../composition/persistence/effect-bundles';
 import { applyReviewAnnotationCatalogDocument } from '../../workflows/video-review/annotation-acquisition';
 import { z } from 'zod';
+import { editingImageTargets } from '@sniptale/runtime-contracts/video/editing';
 import {
   loadQuickEditAdvancedState,
   loadQuickEditAdvancedContentState,
@@ -76,7 +77,7 @@ const schema = z.discriminatedUnion('kind', [
   audioCommand,
   z.strictObject({
     kind: z.literal('image'),
-    target: z.enum(['background', 'watermark']),
+    target: z.enum(editingImageTargets),
     upload: z.uuid(),
     styleId: id.optional(),
     originMediaId: id.optional(),

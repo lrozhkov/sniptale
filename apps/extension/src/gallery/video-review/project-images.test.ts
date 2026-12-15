@@ -11,8 +11,8 @@ vi.mock('../../workflows/video-review/background-image', () => ({
   },
 }));
 
-it('refuses a stale target before attachment', async () => {
-  const session = createVideoReviewSession({
+function openSession() {
+  return createVideoReviewSession({
     workspace: {
       aggregateId: 'recording:r',
       sourceAssetId: 'source',
@@ -27,6 +27,34 @@ it('refuses a stale target before attachment', async () => {
     },
     draft: null,
   });
+}
+
+it('checks the session again after presentation admission', async () => {
+  const session = openSession();
+  const save = vi.spyOn(session, 'commitDurable');
+  const file = new File(['test'], 'card.png', { type: 'image/png' });
+  let active = true;
+  const close = vi.fn();
+  vi.stubGlobal('createImageBitmap', async () => {
+    active = false;
+    return { width: 50, height: 25, close };
+  });
+  try {
+    await expect(
+      attachProjectImage(session, { target: 'intro' }, file, new AbortController().signal, () => {
+        if (!active) throw Error('stale');
+      })
+    ).rejects.toThrow('stale');
+    expect(close).toHaveBeenCalledOnce();
+    expect(save).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+    await session.dispose();
+  }
+});
+
+it('refuses a stale target before attachment', async () => {
+  const session = openSession();
   const save = vi.spyOn(session, 'commitDurable');
   let current = true;
   beforeAttach.mockImplementationOnce(() => {

@@ -30,6 +30,7 @@ const assignment = z.strictObject({
   noteId: z.string().min(1).max(256),
   revision: z.int().positive(),
 });
+export const editingImageTargets = ['background', 'watermark', 'intro', 'outro'] as const;
 const write = {
   review: assignment
     .optional()
@@ -1108,11 +1109,11 @@ export const editingTools = [
   ),
   tool(
     'media.import',
-    'Import an authorized PNG, JPEG or WebP into the saved project. ' +
+    'Import an authorized PNG, JPEG or WebP into the saved project. Use intro or outro for a presentation card. ' +
       'Use the basename granted by serve, call or mcp --media. Returns the attached project asset ID.',
     {
       ...write,
-      target: z.enum(['background', 'watermark']),
+      target: z.enum(editingImageTargets),
       file: z
         .string()
         .max(255)

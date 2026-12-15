@@ -496,6 +496,7 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
       base.advanced.ui.mode === 'advanced',
   });
   const presentation = useReviewPresentation({
+    upload: resource.upload,
     session: base.session,
     settings: base.advanced.presentation,
     flushAdvanced: base.advancedState.flush,
