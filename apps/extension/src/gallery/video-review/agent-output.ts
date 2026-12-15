@@ -1,3 +1,6 @@
+import { resolvePresentationSettings } from '../../features/video/review/advanced/presentation';
+import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
+import { planReviewPresentationSequence } from '../../features/video/review/presentation-sequence';
 import {
   sourceFrameSlices,
   sourceMasks,
@@ -21,6 +24,39 @@ import { withReviewProbe } from './use-size-estimate';
 export type OutputContext = PreviewContext & {
   audioAssets?: ReadonlyMap<string, import('./use-review-audio').ReviewAudioAsset>;
 };
+
+/** Full frame probes include the bookends. Editing coordinates stay relative to the main video. */
+export function inspectFrameTimeline(
+  advanced: QuickEditAdvancedState,
+  mainDuration: number,
+  exporter?: OutputContext['exporter']
+) {
+  if (!advanced.presentation || advanced.ui.mode !== 'advanced') return;
+  const settings = resolvePresentationSettings(advanced.presentation);
+  if (settings.intro.mode === 'none' && settings.outro.mode === 'none') return;
+  if (!exporter?.index) return { error: 'indexing' };
+  try {
+    const { rate } = resolveReviewOutputProfile(exporter.index, advanced, exporter.renderSettings);
+    const result = planReviewPresentationSequence({
+      settings,
+      mainDuration,
+      fragmentOffset: 0,
+      includeBookends: true,
+      rate,
+    });
+    if (!result.ok) return { error: 'invalid-presentation' };
+    return {
+      duration: result.plan.totalDurationUs / 1e6,
+      segments: result.plan.segments.map(({ name, startUs, endUs }) => ({
+        name,
+        start: startUs / 1e6,
+        end: endUs / 1e6,
+      })),
+    };
+  } catch {
+    return { error: 'invalid-output-profile' };
+  }
+}
 
 async function renderFrames(
   { resource, exporter }: OutputContext,

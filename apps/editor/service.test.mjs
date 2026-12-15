@@ -1108,3 +1108,22 @@ test('refuses a replaced video grant and admits an explicit retry', async (t) =>
   await next.close();
   await assert.rejects(next.part('0'));
 });
+
+test('samples the full presentation independently of edit and source time', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'frames-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const timeline = { duration: 52 };
+  const send = async (request) =>
+    request.type === 'project.inspect'
+      ? { version: 'v', duration: 16, resultDuration: 12, frameTimeline: timeline }
+      : { frames: request.times.map((time) => ({ time, png: 'YQ==' })) };
+  const times = async (source) =>
+    (await saveFrames(send, undefined, dir, { sample: 2, source })).frames.map(
+      (frame) => frame.time
+    );
+  assert.deepEqual(await times(false), [13, 39]);
+  assert.deepEqual(await times(true), [4, 12]);
+  timeline.error = 'indexing';
+  await assert.rejects(times(false), /indexing/);
+  assert.deepEqual(await times(true), [4, 12]);
+});

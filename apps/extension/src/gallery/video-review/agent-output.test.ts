@@ -1,3 +1,5 @@
+import { createNeutralPresentationSettings } from '../../features/video/review/advanced/presentation';
+import { createBookendImagePresentation } from '../../features/video/project/scene/bookend-media';
 import { createSourceImageFilter } from '../../features/image-filters/contract';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
 import { createQuickEditSpotlight } from '../../features/video/project/scene/focus-appearance';
@@ -607,4 +609,62 @@ it('withholds raw samples under crop, local filters, linked masks and graphic co
     frameDuration: 0.04,
   });
   await expect(read([3.9])).rejects.toThrow('protected-source:overlay:ms:3900');
+});
+
+it('reports full frame time separately from the main edit clock', async () => {
+  const { session } = createTextTakeBatchFixture();
+  const state = session.getSnapshot();
+  const ui = state.snapshot.workspace.advanced.ui;
+  ui.mode = 'advanced';
+  const media = {
+    ...createBookendImagePresentation(),
+    width: 300,
+    height: 180,
+    duration: 2,
+    assetId: 'project-asset:image',
+  };
+  state.document.advancedContent.presentation = {
+    ...createNeutralPresentationSettings(),
+    intro: { mode: 'image', image: media },
+    outro: { mode: 'image', image: { ...media, duration: 3 } },
+  };
+  const { context } = setup();
+  io.profile.mockReturnValue({ rate: { numerator: 30, denominator: 1 } });
+  const agent = createGalleryAgentSession(
+    session,
+    () => true,
+    () => context
+  );
+  const inspect = () => agent.execute({ type: 'project.inspect' });
+  try {
+    const result = await inspect();
+    const duration = state.snapshot.workspace.source.duration;
+    expect(result).toMatchObject({
+      resultDuration: duration,
+      frameTimeline: {
+        duration: duration + 5,
+        segments: [
+          { name: 'intro', start: 0, end: 2 },
+          { name: 'main', start: 2, end: duration + 2 },
+          { name: 'outro', start: duration + 2, end: duration + 5 },
+        ],
+      },
+    });
+    editingTools.find((t) => t.name === 'project.inspect')!.output.parse(result);
+    ui.mode = 'basic';
+    expect(await inspect()).not.toHaveProperty('frameTimeline');
+    ui.mode = 'advanced';
+    io.profile.mockReturnValue({ rate: { numerator: 0, denominator: 1 } });
+    expect(await inspect()).toMatchObject({ frameTimeline: { error: 'invalid-presentation' } });
+    io.profile.mockImplementation(() => {
+      throw Error('unavailable');
+    });
+    expect(await inspect()).toMatchObject({ frameTimeline: { error: 'invalid-output-profile' } });
+    context.exporter.index = null;
+    expect(await inspect()).toMatchObject({ frameTimeline: { error: 'indexing' } });
+    state.document.advancedContent.presentation = createNeutralPresentationSettings();
+    expect(await inspect()).not.toHaveProperty('frameTimeline');
+  } finally {
+    agent.close();
+  }
 });

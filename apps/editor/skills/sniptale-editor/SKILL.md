@@ -62,6 +62,8 @@ sniptale-editor call '{"type":"project.list"}'
 sniptale-editor call '{"type":"project.inspect"}'
 ```
 
+Check `project.inspect` without `at` for `frameTimeline`. When it is present, use its `duration` for the full video. For `frames.render`, add the `main` segment start to each main edit time. Use the other segments to check the intro and outro. The boundaries use the current export rate. Keep edit times and range previews relative to the main video. Do not add this offset to source times.
+
 To inspect one scene, set `at` to a result time in seconds. Use a time below `resultDuration`.
 
 ```bash

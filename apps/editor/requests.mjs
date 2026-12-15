@@ -243,8 +243,11 @@ export async function saveFrames(
       throw Error('invalid-frame-settings');
     }
   }
-  const { version, duration, resultDuration } = await send({ type: 'project.inspect' });
-  const limit = source ? duration : resultDuration;
+  const { version, duration, resultDuration, frameTimeline } = await send({
+    type: 'project.inspect',
+  });
+  if (sample !== undefined && !source && frameTimeline?.error) throw Error(frameTimeline.error);
+  const limit = source ? duration : (frameTimeline?.duration ?? resultDuration);
   let sourceId;
   let parts = arg?.split(',');
   if (sample !== undefined) {

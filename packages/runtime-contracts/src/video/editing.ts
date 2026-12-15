@@ -554,7 +554,24 @@ const project = receipt.extend({
   duration: z.number(),
   mode: z.enum(['basic', 'advanced']),
   autosave: z.boolean(),
-  resultDuration: z.number(),
+  resultDuration: z.number().describe('Main edit duration in seconds, without presentation cards.'),
+  frameTimeline: z
+    .union([
+      z.strictObject({
+        duration: z.number().positive(),
+        segments: z
+          .array(z.strictObject({ name: z.enum(['intro', 'main', 'outro']), ...bounds }))
+          .min(1)
+          .max(3),
+      }),
+      z.strictObject({
+        error: z.enum(['indexing', 'invalid-presentation', 'invalid-output-profile']),
+      }),
+    ])
+    .optional()
+    .describe(
+      'Full frame times in seconds at the current export rate when media cards are active.'
+    ),
   background: z.record(z.string(), z.json()),
   watermark: z.record(z.string(), z.json()).nullable(),
   voiceover: z.array(voiceClip),
@@ -951,7 +968,8 @@ export const editingTools = [
   ),
   tool(
     'project.inspect',
-    'Read the project and version. Use resultSlices for playback. Set at for a compact scene instead.',
+    'Read the project and version. Use resultSlices for edits. Set at for a compact scene. ' +
+      'Use frameTimeline for full renders with presentation cards.',
     {
       at: z
         .number()
@@ -1210,7 +1228,8 @@ export const editingTools = [
   ),
   tool(
     'frames.render',
-    'Render up to eight times in seconds. Default result includes edits. Source decodes ' +
+    'Render up to eight times in seconds. Default result includes intro and outro. ' +
+      'Add frameTimeline main start to edit times when present. Source decodes ' +
       'the original, including removed intervals. Use sheet for labeled frames. ' +
       'On protected-source, use result times and omit timeDomain. Keep protective edits in place.',
     {

@@ -41,7 +41,7 @@ import {
 } from './agent-media';
 import { projectVoice } from './project-voice';
 import { projectExport } from './project-export';
-import { createAgentOutput, type OutputContext } from './agent-output';
+import { createAgentOutput, inspectFrameTimeline, type OutputContext } from './agent-output';
 import {
   parseEditingRequest,
   editorTrackSwitches,
@@ -336,9 +336,21 @@ export function createGalleryAgentSession(
     if (request.type === 'project.inspect') {
       if (request.at !== undefined)
         return inspectScene(current(), currentVersion, request.at, context?.());
-      const codec = request.media ? context?.().exporter.index?.audioCodec : undefined;
+      const state = current();
+      const project = inspectProject(state, currentVersion, request.rhythm, request.scenes);
+      const content = state.document.advancedContent;
+      const exporter = request.media || content.presentation ? context?.().exporter : undefined;
+      const codec = exporter?.index?.audioCodec;
+      const frameTimeline = content.presentation
+        ? inspectFrameTimeline(
+            { ...content, ui: workspace.advanced.ui },
+            project.resultDuration,
+            exporter
+          )
+        : undefined;
       return {
-        ...inspectProject(current(), currentVersion, request.rhythm, request.scenes),
+        ...project,
+        ...(frameTimeline ? { frameTimeline } : {}),
         width: workspace.source.width,
         height: workspace.source.height,
         ...(request.media
