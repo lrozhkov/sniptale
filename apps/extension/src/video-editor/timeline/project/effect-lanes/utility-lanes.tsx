@@ -1,3 +1,4 @@
+import { motionRegionFamily } from '../../../../features/video/project/motion/focus-keyframes';
 import { suppressedMotionCopies } from '../../../../features/video/project/motion/connections';
 import { resolveActiveSpatialMotionRegions } from '../../../../features/video/project/motion';
 import type { VideoEditorRecordingActionObservation } from '../../../contracts/recording-events';
@@ -263,10 +264,12 @@ function MotionSegments(
     rows: Map<string, number>;
   }
 ) {
+  const { hiddenFamily, locked } = getVideoProjectUtilityLanes(props.project).camera;
   const copies = suppressedMotionCopies(props.project);
   const activeSpatial = new Set(resolveActiveSpatialMotionRegions(props.project).map((r) => r.id));
   return props.segments.map((segment) => {
     const suppressed =
+      (hiddenFamily !== undefined && motionRegionFamily(segment.region) === hiddenFamily) ||
       copies.has(segment.region.id) ||
       (segment.region.effect === '3d' && !activeSpatial.has(segment.region.id));
     const border = segment.region.border;
@@ -291,7 +294,7 @@ function MotionSegments(
       <ProjectTimelineEffectSegment
         key={segment.id}
         segmentId={segment.id}
-        movable={!getVideoProjectUtilityLanes(props.project).camera.locked}
+        movable={!locked}
         className={`${MOTION_LANE_SEGMENT_CLASS_NAME} ${suppressed ? 'opacity-50' : ''}`}
         hidden={!props.laneVisible || suppressed}
         height={28}

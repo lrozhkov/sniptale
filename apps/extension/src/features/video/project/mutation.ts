@@ -16,6 +16,7 @@ import {
   GAIN_POINTS_PROJECT_VERSION,
   BEAT_MARKERS_PROJECT_VERSION,
   SHAPE_PARENT_PROJECT_VERSION,
+  MOTION_VISIBILITY_PROJECT_VERSION,
   VIRTUAL_CAMERA_PROJECT_VERSION,
   GRAPHIC_KEYS_PROJECT_VERSION,
   TRACK_PROCESSING_PROJECT_VERSION,
@@ -53,6 +54,9 @@ function getMutationSchemaVersion(
       : 2,
     (patch.sceneBackground ?? project.sceneBackground)?.motion !== undefined ? 51 : 2,
     project.version,
+    (patch.utilityLanes ?? project.utilityLanes)?.camera.hiddenFamily
+      ? MOTION_VISIBILITY_PROJECT_VERSION
+      : 2,
     (patch.sourceVoiceoverDocuments ?? project.sourceVoiceoverDocuments)?.some(
       (d) => d.take.beatMarkers !== undefined
     )

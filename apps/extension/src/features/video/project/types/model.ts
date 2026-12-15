@@ -95,6 +95,7 @@ export const BEAT_MARKERS_PROJECT_VERSION = 67;
 export const GRAPHIC_KEYS_PROJECT_VERSION = 68;
 export const VIRTUAL_CAMERA_PROJECT_VERSION = 69;
 export const SHAPE_PARENT_PROJECT_VERSION = 70;
+export const MOTION_VISIBILITY_PROJECT_VERSION = 71;
 export const TRACK_PROCESSING_PROJECT_VERSION = 65;
 
 /** Freeze pauses on the original Gallery scene and its separate audio clock. */
@@ -317,7 +318,7 @@ export interface VideoProjectUtilityLaneState {
 
 export interface VideoProjectUtilityLanes {
   actions: VideoProjectUtilityLaneState;
-  camera: VideoProjectUtilityLaneState;
+  camera: VideoProjectUtilityLaneState & { hiddenFamily?: 'view' | 'graphics' };
 }
 
 export interface VideoProjectDisabledFreeze {
@@ -534,7 +535,8 @@ export interface VideoProject {
     | 67
     | 68
     | 69
-    | 70;
+    | 70
+    | 71;
   sourceInteractionDocuments?: VideoProjectSourceInteractionDocument[];
   sourceVoiceoverDocuments?: VideoProjectSourceVoiceoverDocument[];
   sourceAudioDocuments?: VideoProjectSourceAudioDocument[];

@@ -60,3 +60,41 @@ it('edits lane visibility/lock and keeps creation in the toolbar and gates clear
     vi.unstubAllGlobals();
   }
 });
+
+it('keeps the hidden group available for editing after transfer', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const project = createEmptyVideoProject('Transferred');
+  project.utilityLanes = {
+    actions: { visible: true, locked: false },
+    camera: { visible: true, locked: false, hiddenFamily: 'view' },
+  };
+  const visibility = vi.fn();
+  try {
+    act(() =>
+      root.render(
+        <InspectMotionLanePanel
+          project={project}
+          onAddMotionRegion={vi.fn()}
+          onToggleUtilityLaneVisibility={visibility}
+        />
+      )
+    );
+    const toggles = host.querySelectorAll<HTMLButtonElement>('button[aria-pressed]');
+    expect([...toggles].map((t) => t.getAttribute('aria-pressed'))).toEqual([
+      'false',
+      'true',
+      'false',
+    ]);
+    act(() => toggles[0]!.click());
+    expect(visibility).toHaveBeenCalledWith('camera', 'view');
+    act(() => toggles[1]!.click());
+    expect(visibility).toHaveBeenCalledWith('camera', 'graphics');
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});

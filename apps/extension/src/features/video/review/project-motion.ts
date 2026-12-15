@@ -1,4 +1,7 @@
-import { FOCUS_KEYS_PROJECT_VERSION } from '../project/types/model';
+import {
+  FOCUS_KEYS_PROJECT_VERSION,
+  MOTION_VISIBILITY_PROJECT_VERSION,
+} from '../project/types/model';
 import { parseQuickEditFocusKeys, motionFocusFamily } from '../project/motion/focus-keyframes';
 import { projectReviewFocusGroups } from './focus-edits';
 import type { ReviewTimeSegment } from './timeline';
@@ -20,7 +23,7 @@ import type { QuickEditAdvancedContent, QuickEditZoomRegion } from './advanced/t
 export function planReviewProjectMotion(
   project: VideoProject,
   content: QuickEditAdvancedContent,
-  applied: boolean,
+  applied: boolean | 'view' | 'graphics',
   segments?: readonly ReviewTimeSegment[]
 ): VideoProject | null {
   if (!content.zoom.regions.length) return project;
@@ -118,11 +121,16 @@ export function planReviewProjectMotion(
         ? 39
         : 34;
   const utilityLanes = getVideoProjectUtilityLanes(project);
+  const camera = { visible: !!applied, locked: utilityLanes.camera.locked };
+  if (typeof applied === 'string') {
+    project = { ...project, version: MOTION_VISIBILITY_PROJECT_VERSION };
+    utilityLanes.camera = { ...camera, hiddenFamily: applied === 'view' ? 'graphics' : 'view' };
+  } else utilityLanes.camera = camera;
   return {
     ...project,
     version: project.version > minimumVersion ? project.version : minimumVersion,
     motionRegions: regions,
-    utilityLanes: { ...utilityLanes, camera: { ...utilityLanes.camera, visible: applied } },
+    utilityLanes,
   };
 }
 

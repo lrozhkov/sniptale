@@ -31,6 +31,7 @@ import {
   GAIN_POINTS_PROJECT_VERSION,
   BEAT_MARKERS_PROJECT_VERSION,
   SHAPE_PARENT_PROJECT_VERSION,
+  MOTION_VISIBILITY_PROJECT_VERSION,
   VIRTUAL_CAMERA_PROJECT_VERSION,
   GRAPHIC_KEYS_PROJECT_VERSION,
   TRACK_PROCESSING_PROJECT_VERSION,
@@ -299,7 +300,7 @@ function isProjectSchemaCompatible(
   }
   return (
     hasOrigins &&
-    isBoundedNumber(version, 2, SHAPE_PARENT_PROJECT_VERSION) &&
+    isBoundedNumber(version, 2, MOTION_VISIBILITY_PROJECT_VERSION) &&
     Number.isInteger(version) &&
     (version >= DISABLED_TIMELINE_EDITS_PROJECT_VERSION ||
       !Array.isArray(clips) ||
@@ -607,7 +608,7 @@ function isHydratableProjectShape(value: unknown, effectMode: 'native' | 'metada
       (isBoundedNumber(
         value['version'],
         DISABLED_TIMELINE_EDITS_PROJECT_VERSION,
-        SHAPE_PARENT_PROJECT_VERSION
+        MOTION_VISIBILITY_PROJECT_VERSION
       ) &&
         isBoundedArray(value['inactiveTransitions'], isTransition) &&
         hasValidInactiveTransitions(value as unknown as VideoProject))) &&
@@ -616,7 +617,8 @@ function isHydratableProjectShape(value: unknown, effectMode: 'native' | 'metada
       ? isEffectProjectBranches(value['effectSnapshots'], value['effectInstances'])
       : isEffectProjectMetadataBranches(value['effectSnapshots'], value['effectInstances'])) &&
     (value['objectTracks'] === undefined || isBoundedArray(value['objectTracks'], isObjectTrack)) &&
-    (value['utilityLanes'] === undefined || isUtilityLanes(value['utilityLanes'])) &&
+    (value['utilityLanes'] === undefined ||
+      isUtilityLanes(value['utilityLanes'], value['version'])) &&
     (value['motionRegions'] === undefined || isBoundedArray(value['motionRegions'], isMotionRegion))
   );
 }

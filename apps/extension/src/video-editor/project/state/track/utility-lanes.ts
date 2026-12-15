@@ -4,7 +4,10 @@ import {
   getVideoProjectUtilityLanes,
   type VideoProjectUtilityLaneKind,
 } from '../../../../features/video/project/utility-lanes';
-import type { VideoProject } from '../../../../features/video/project/types/index';
+import type {
+  VideoProject,
+  VideoProjectUtilityLanes,
+} from '../../../../features/video/project/types/index';
 import { createSceneSelection } from '../../selection/model';
 import { VideoEditorSelectionKind } from '../../../contracts/selection';
 import type { VideoEditorProjectState, VideoEditorProjectSliceSet } from '../contracts';
@@ -28,8 +31,22 @@ function updateUtilityLane(
   });
 }
 
+type MotionLane = VideoProjectUtilityLanes['camera'];
+
+function toggleMotionFamily(
+  camera: MotionLane,
+  family: NonNullable<MotionLane['hiddenFamily']>
+): MotionLane {
+  const { hiddenFamily, ...master } = camera;
+  if (!camera.visible)
+    return { ...master, visible: true, hiddenFamily: family === 'view' ? 'graphics' : 'view' };
+  if (hiddenFamily === family) return master;
+  if (hiddenFamily) return { ...master, visible: false };
+  return { ...master, hiddenFamily: family };
+}
+
 export function createUtilityLaneVisibilityToggle(set: VideoEditorStoreSet) {
-  return (lane: VideoProjectUtilityLaneKind) =>
+  return (lane: VideoProjectUtilityLaneKind, family?: MotionLane['hiddenFamily']) =>
     set((state) =>
       applyProjectUpdate(state, (project) => {
         if (lane === 'actions') {
@@ -40,7 +57,15 @@ export function createUtilityLaneVisibilityToggle(set: VideoEditorStoreSet) {
           });
         }
         const utilityLanes = getVideoProjectUtilityLanes(project);
-        return updateUtilityLane(project, lane, { visible: !utilityLanes[lane].visible });
+        if (!family)
+          return updateUtilityLane(project, lane, { visible: !utilityLanes[lane].visible });
+        if (utilityLanes.camera.locked) return project;
+        return applyVideoProjectMutationPatch(project, {
+          utilityLanes: {
+            ...utilityLanes,
+            camera: toggleMotionFamily(utilityLanes.camera, family),
+          },
+        });
       })
     );
 }

@@ -1132,6 +1132,40 @@ it('admits canonical webcam codec MIME metadata without changing immutable bytes
   expect(saveVideoProject).toHaveBeenCalledOnce();
 });
 
+it('opens a mixed motion lane with the lens hidden and highlight editable', async () => {
+  const { createQuickEditZoomRegion } =
+    await import('../../../features/video/review/advanced/zoom');
+  const { createQuickEditSpotlight } =
+    await import('../../../features/video/project/scene/focus-appearance');
+  const snapshot = await transferFixture();
+  const { ui, zoom } = snapshot.workspace.advanced;
+  ui.tracks.zoom = false;
+  ui.tracks.annotationEffects = true;
+  zoom.enabled = true;
+  zoom.regions = [
+    {
+      ...createQuickEditZoomRegion({ id: 'lens', at: 0, duration: 3 }),
+      spotlight: {
+        ...createQuickEditSpotlight(),
+        effect: 'magnify',
+        magnification: 2.5,
+        lensOptics: 'optical',
+      },
+    },
+    {
+      ...createQuickEditZoomRegion({ id: 'dim', at: 0, duration: 3 }),
+      spotlight: createQuickEditSpotlight(),
+    },
+  ];
+  const { project } = await loadInitialProjectFromLocation();
+  expect(project?.utilityLanes?.camera).toMatchObject({ visible: true, hiddenFamily: 'view' });
+  expect(project?.motionRegions?.some((r) => r.spotlight?.effect === 'magnify')).toBe(true);
+  expect(project?.motionRegions?.some((r) => r.spotlight && r.spotlight.effect !== 'magnify')).toBe(
+    true
+  );
+  expect(saveVideoProject).toHaveBeenCalledOnce();
+});
+
 it('names independent screen graphics once on their own tracks with editable keys', async () => {
   const { translate } = await import('../../../platform/i18n');
   const { createReviewRectangle } =

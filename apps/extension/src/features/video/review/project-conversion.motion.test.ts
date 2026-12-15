@@ -1068,7 +1068,7 @@ it.each([false, true])(
 );
 
 it.each([false, true])(
-  'refuses mixed View and Graphics visibility instead of revealing hidden motion (Graphics=%s)',
+  'retains mixed View and Graphics visibility, including hidden editable parts (Graphics=%s)',
   (graphics) => {
     const input = motionFixture();
     input.ui.tracks.zoom = !graphics;
@@ -1079,6 +1079,42 @@ it.each([false, true])(
       id: 'outline',
       border: createQuickEditBorder(),
     });
+    const before = structuredClone(input);
+    const plan = planReviewProjectConversion(input);
+    if (plan.status !== 'prepared') throw Error(JSON.stringify(plan));
+    expect(input).toEqual(before);
+    const project = hydrateVideoProject(JSON.parse(JSON.stringify(plan.project)));
+    expect(isExportReadyVideoProject(project)).toBe(true);
+    expect(project.motionRegions?.some((part) => part.border)).toBe(true);
+    expect(project.motionRegions?.some((part) => !part.border)).toBe(true);
+    const lane = project.utilityLanes!.camera;
+    expect(lane).toMatchObject({ visible: true, hiddenFamily: graphics ? 'view' : 'graphics' });
+    for (const time of [0.5, 1.5, 2.5]) {
+      const frame = resolveVideoCompositionFrame(project, time);
+      expect(frame.camera.scale > 1).toBe(!graphics);
+      expect(frame.visualLayers.some((l) => l.kind === 'video' && !!l.borders?.length)).toBe(
+        graphics
+      );
+    }
+    const restored = resolveVideoCompositionFrame(
+      {
+        ...project,
+        utilityLanes: { ...project.utilityLanes!, camera: { visible: true, locked: false } },
+      },
+      1.5
+    );
+    expect(restored.camera.scale).toBeGreaterThan(1);
+    expect(restored.visualLayers.some((l) => l.kind === 'video' && !!l.borders?.length)).toBe(true);
+    expect(isHydratableVideoProject({ ...project, version: 70 })).toBe(false);
+    for (const hiddenFamily of ['all', true, null]) {
+      expect(
+        isHydratableVideoProject({
+          ...project,
+          utilityLanes: { ...project.utilityLanes, camera: { ...lane, hiddenFamily } },
+        })
+      ).toBe(false);
+    }
+    delete input.ui.independentGraphics;
     expect(planReviewProjectConversion(input)).toMatchObject({
       status: 'blocked',
       issues: [{ kind: 'unmapped-content', field: 'zoom' }],

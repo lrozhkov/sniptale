@@ -1,3 +1,4 @@
+import { MOTION_VISIBILITY_PROJECT_VERSION } from '../types/model';
 import {
   isBoundedArray,
   isFiniteNumber,
@@ -76,14 +77,21 @@ export function isObjectTrack(value: unknown): boolean {
   );
 }
 
-function isUtilityLaneState(value: unknown): boolean {
+function isUtilityLaneState(value: unknown): value is Record<string, unknown> {
   return (
     isRecord(value) && typeof value['visible'] === 'boolean' && typeof value['locked'] === 'boolean'
   );
 }
 
-export function isUtilityLanes(value: unknown): boolean {
+export function isUtilityLanes(value: unknown, version?: unknown): boolean {
+  if (!isRecord(value)) return false;
+  const { actions, camera } = value;
+  if (!isUtilityLaneState(actions) || !isUtilityLaneState(camera)) return false;
+  if ('hiddenFamily' in actions) return false;
   return (
-    isRecord(value) && isUtilityLaneState(value['actions']) && isUtilityLaneState(value['camera'])
+    !('hiddenFamily' in camera) ||
+    (typeof version === 'number' &&
+      version >= MOTION_VISIBILITY_PROJECT_VERSION &&
+      (camera['hiddenFamily'] === 'view' || camera['hiddenFamily'] === 'graphics'))
   );
 }

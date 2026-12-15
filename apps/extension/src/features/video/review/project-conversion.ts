@@ -1,5 +1,5 @@
 import { usesPreviousGraphicsSwitch } from './advanced/track-controls';
-import { usesCameraLens } from '../project/motion/focus-keyframes';
+import { motionRegionFamily, usesCameraLens } from '../project/motion/focus-keyframes';
 import { planReviewCutTransitions, reviewStandaloneTransitionPlacements } from './cuts';
 import {
   CAMERA_SPLIT_FRAMING_PROJECT_VERSION,
@@ -730,14 +730,12 @@ export function planReviewProjectConversion(args: {
     const { actionsEnabled: _enabled, ...content } = document.advancedContent;
     project = applyRecordingReviewInteractions(project, recordingId, content);
   }
-  // Native has one visibility switch for all motion. Never expose a hidden region.
   const appliedMotion = appliedReviewMotion(advanced);
-  if (appliedMotion.length && appliedMotion.length !== advanced.zoom.regions.length)
-    return blocked({ kind: 'unmapped-content', field: 'zoom' });
+  const mixed = appliedMotion.length > 0 && appliedMotion.length !== advanced.zoom.regions.length;
   const motion = planReviewProjectMotion(
     project,
     document.advancedContent,
-    appliedMotion.length > 0,
+    mixed ? motionRegionFamily(appliedMotion[0]!) : appliedMotion.length > 0,
     segments
   );
   if (!motion) return blocked({ kind: 'unmapped-content', field: 'zoom' });

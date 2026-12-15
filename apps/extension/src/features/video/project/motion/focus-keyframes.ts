@@ -101,6 +101,14 @@ export function motionFocusFamily(region: {
           : 'zoom';
 }
 
+export function motionVisibilityFamily(family: ReturnType<typeof motionFocusFamily>) {
+  return family === 'border' || family === 'spotlight' ? 'graphics' : 'view';
+}
+
+export function motionRegionFamily(region: Parameters<typeof motionFocusFamily>[0]) {
+  return motionVisibilityFamily(motionFocusFamily(region));
+}
+
 type QuickEditFocusFamily = 'zoom' | 'spotlight' | 'lens' | 'border' | '3d';
 export const isFocusKeyId = isPropertyKeyId;
 

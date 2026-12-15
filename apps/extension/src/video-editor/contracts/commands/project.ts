@@ -57,7 +57,10 @@ export interface VideoEditorProjectActions
   moveTrack: (trackId: string, direction: 'up' | 'down') => void;
   toggleTrackVisibility: (trackId: string) => void;
   toggleTrackLock: (trackId: string) => void;
-  toggleUtilityLaneVisibility: (lane: keyof VideoProjectUtilityLanes) => void;
+  toggleUtilityLaneVisibility: (
+    lane: keyof VideoProjectUtilityLanes,
+    family?: VideoProjectUtilityLanes['camera']['hiddenFamily']
+  ) => void;
   toggleUtilityLaneLock: (lane: keyof VideoProjectUtilityLanes) => void;
   clearUtilityLane: (lane: keyof VideoProjectUtilityLanes) => void;
   /** Renames the project material without changing its source or existing clip labels. */

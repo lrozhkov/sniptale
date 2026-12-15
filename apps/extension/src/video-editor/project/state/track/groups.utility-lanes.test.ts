@@ -94,3 +94,29 @@ function createUtilityLaneMotionRegion() {
     zoomOutDuration: 0,
   } as never;
 }
+
+it('keeps motion families independently visible and preserves a hidden family across master toggles', () => {
+  const runtime = createMutableState();
+  const toggles = createProjectTrackToggleActions(runtime.set);
+  seedUtilityLaneOwners(runtime);
+  const camera = () => runtime.getState().project!.utilityLanes!.camera;
+  const toggle = (group?: 'graphics' | 'view') =>
+    toggles.toggleUtilityLaneVisibility('camera', group);
+  toggle('graphics');
+  expect(camera()).toMatchObject({ visible: true, hiddenFamily: 'graphics' });
+  expect(runtime.getState().project!.version).toBe(71);
+  toggle();
+  expect(camera()).toMatchObject({ visible: false, hiddenFamily: 'graphics' });
+  toggle();
+  expect(camera()).toMatchObject({ visible: true, hiddenFamily: 'graphics' });
+  toggle('view');
+  expect(camera().visible).toBe(false);
+  toggle('graphics');
+  expect(camera()).toMatchObject({ visible: true, hiddenFamily: 'view' });
+  toggle('view');
+  expect(camera().hiddenFamily).toBeUndefined();
+  toggles.toggleUtilityLaneLock('camera');
+  const before = runtime.getState().project;
+  toggle('graphics');
+  expect(runtime.getState().project).toBe(before);
+});

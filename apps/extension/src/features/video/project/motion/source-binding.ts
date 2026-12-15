@@ -1,3 +1,4 @@
+import { motionRegionFamily } from './focus-keyframes';
 import { suppressedMotionCopies } from './connections';
 import { mapSourceRangeToProjectSpans } from '../timeline/source-time';
 import { normalizeClipPlaybackRate, getClipPlaybackOffset } from '../timeline/rate';
@@ -295,8 +296,13 @@ const phaseSources = new WeakMap<VideoProject, VideoProject>();
 
 /** Derives render-only Gallery phases; source controls remain unchanged in the document. */
 export function projectMotionSourcePhases(project: VideoProject): VideoProject {
+  const hidden = project.utilityLanes?.camera.hiddenFamily;
+  if (!project.motionRegions?.length) return project;
+  const previous = phaseViews.get(project);
+  if (previous) return previous;
   if (
-    !project.motionRegions?.some(
+    !hidden &&
+    !project.motionRegions.some(
       (region) =>
         region.overlapPolicy ||
         region.sourceBinding?.phaseProjection ||
@@ -306,12 +312,13 @@ export function projectMotionSourcePhases(project: VideoProject): VideoProject {
     )
   )
     return project;
-  const previous = phaseViews.get(project);
-  if (previous) return previous;
   const suppressed = suppressedMotionCopies(project);
-  const regions = suppressed.size
-    ? project.motionRegions.filter((part) => !suppressed.has(part.id))
-    : project.motionRegions;
+  const regions =
+    suppressed.size || hidden
+      ? project.motionRegions.filter(
+          (part) => !suppressed.has(part.id) && (!hidden || motionRegionFamily(part) !== hidden)
+        )
+      : project.motionRegions;
   const view = {
     ...project,
     motionRegions: regions.map((region) => {

@@ -1,7 +1,7 @@
 import { reviewVisualAnchorSourceRange } from '../visual-anchor';
 import type { QuickEditZoomRegion } from './types';
 
-import { motionFocusFamily } from '../../project/motion/focus-keyframes';
+import { motionFocusFamily, motionVisibilityFamily } from '../../project/motion/focus-keyframes';
 export const quickEditFocusType = motionFocusFamily;
 
 /** The motion clock and its keys are shared by camera and graphic effects. */
@@ -10,7 +10,7 @@ export function reviewFocusTrack(region: QuickEditZoomRegion) {
 }
 
 export function reviewFocusTypeTrack(family: ReturnType<typeof quickEditFocusType>) {
-  return family === 'border' || family === 'spotlight' ? 'annotationEffects' : 'zoom';
+  return motionVisibilityFamily(family) === 'graphics' ? 'annotationEffects' : 'zoom';
 }
 
 /** Authored intervals continue reserving source frames when a cut hides them. */

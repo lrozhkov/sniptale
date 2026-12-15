@@ -10795,6 +10795,7 @@
       "fitApplyToTrackLabel": "Применить к дорожке",
       "trackNameLabel": "Название дорожки",
       "trackTypeLabel": "Тип дорожки",
+      "motionGraphicsLabel": "Рамки и подсветка",
       "trackVisibilityLabel": "Видимость",
       "trackLockLabel": "Блокировка",
       "fitModeContain": "Вписать",

@@ -10795,6 +10795,7 @@
       "fitApplyToTrackLabel": "Apply to track",
       "trackNameLabel": "Track name",
       "trackTypeLabel": "Track type",
+      "motionGraphicsLabel": "Borders and highlights",
       "trackVisibilityLabel": "Visibility",
       "trackLockLabel": "Lock",
       "fitModeContain": "Contain",
