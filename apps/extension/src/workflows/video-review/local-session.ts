@@ -23,6 +23,7 @@ import {
   createReviewAdvancedContentOperation,
   replayReviewHistory,
   reviewDocumentBaseline,
+  isReviewPlacementFailure,
 } from '../../features/video/review/document';
 import { parseReviewOperation } from '../../features/video/review/validation';
 import {
@@ -232,7 +233,7 @@ export function applyLocalReviewChange(
   );
   if (!parsed)
     throw new Error(
-      failure.reason === 'audio-outside-timeline' ? failure.reason : 'Invalid review workspace'
+      isReviewPlacementFailure(failure.reason) ? failure.reason : 'Invalid review workspace'
     );
   const compacted = compactVideoWorkspaceHistory(parsed).workspace;
   if (compacted === parsed) return { workspace: parsed, draft };

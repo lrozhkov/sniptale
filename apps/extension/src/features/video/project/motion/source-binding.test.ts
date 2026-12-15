@@ -774,3 +774,93 @@ it('normalizes matching parts and rejects control, geometry and continuity misma
   const gap = { ...project, motionRegions: [gapFirst, gapSecond] };
   expect(resolveMotionWindowCameraRegion(gap, gapFirst)).toBe(gapFirst);
 });
+
+it('retains the timeline camera clock when the held clip is split and rebound', () => {
+  const { project, clip, region } = fixture();
+  const part = {
+    ...clip,
+    playbackRate: 1,
+    sourceStart: 3,
+    sourceDuration: 0.04,
+    startTime: 10,
+    duration: 1,
+    playbackWindow: { offset: 1, extent: 2, holdAt: 0 },
+  };
+  const binding = {
+    ...region.sourceBinding!,
+    clipId: clip.id,
+    sourceStart: 3.5,
+    sourceEnd: 4.75,
+    phaseProjection: 'held-result' as const,
+    animation: { start: 0, end: 1.25, duration: 1.25 },
+  };
+  expect(parseMotionSourceBinding(binding)).toEqual(binding);
+  const scene = { ...project, clips: [part] };
+  const active = projectMotionSourceBinding(scene, { ...region, sourceBinding: binding });
+  expect(active).toMatchObject({
+    startTime: 10,
+    duration: 0.75,
+    animation: { start: 0.5, end: 1.25, duration: 1.25 },
+  });
+  const rebound = bindMotionRegionToClip(active, part);
+  expect(projectMotionSourceBinding(scene, rebound)).toMatchObject({
+    startTime: 10,
+    duration: 0.75,
+    animation: active.animation,
+  });
+  expect(
+    projectMotionSourceBinding(
+      {
+        ...project,
+        clips: [{ ...part, playbackWindow: { offset: 0, extent: 2, holdAt: 0 }, duration: 0.25 }],
+      },
+      active
+    ).duration
+  ).toBe(0);
+});
+
+it('uses result time only inside the fixed zoom on a held picture', () => {
+  const { project, clip, region } = fixture();
+  const held = {
+    ...clip,
+    sourceDuration: 0.04,
+    playbackWindow: { offset: 0, extent: 8, holdAt: 0 },
+  };
+  const zoom = {
+    ...region,
+    sourceBinding: {
+      ...region.sourceBinding,
+      coordinateSpace: 'source-window' as const,
+      phaseProjection: 'held-result' as const,
+    },
+  };
+  const scene = { ...project, clips: [held], motionRegions: [zoom] };
+  for (const clipId of [undefined, clip.id]) {
+    expect(resolveMotionSourcePlayback(scene, 3.9, clipId)).not.toBeNull();
+    expect(resolveMotionSourcePlayback(scene, 4, clipId)).toBeNull();
+    expect(resolveMotionSourcePlayback(scene, 7.99, clipId)).toBeNull();
+    expect(resolveMotionSourcePlayback(scene, 8, clipId)).not.toBeNull();
+  }
+  expect(resolveMotionSourcePlayback(scene, 6, 'missing')).toBeNull();
+  const other = { ...held, id: 'other', assetId: 'other-asset' };
+  const otherPlayback = resolveMotionSourcePlayback(
+    { ...scene, clips: [held, other] },
+    6,
+    other.id
+  );
+  expect(otherPlayback).not.toBeNull();
+  expect(resolveMotionSourcePlayback(otherPlayback!.geometryProject, 6)).toBeNull();
+  const { sourceBinding: _binding, ...unbound } = zoom;
+  expect(resolveMotionSourcePlayback({ ...scene, motionRegions: [unbound] }, 6)).toBeNull();
+  expect(resolveMotionSourcePlayback({ ...scene, motionRegions: [] }, 6)).toBeNull();
+  expect(resolveMotionSourcePlayback({ ...scene, clips: [other] }, 6)).toBeNull();
+  expect(
+    resolveMotionSourcePlayback(
+      {
+        ...scene,
+        motionRegions: [{ ...zoom, sourceBinding: { ...zoom.sourceBinding, dormant: true } }],
+      },
+      6
+    )
+  ).toBeNull();
+});

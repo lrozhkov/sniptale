@@ -1,9 +1,15 @@
+import { quickEditFocusConflicts } from './advanced/focus-layout';
 import { createQuickEditSpotlight } from '../project/scene/focus-appearance';
 import { expect, it } from 'vitest';
 import { createQuickEditZoomRegion } from './advanced/zoom';
 
 import { evaluateQuickEditCameraAtTime } from './advanced/scene';
-import { placeReviewFocus, projectReviewFocus, reconcileReviewFocus } from './focus-edits';
+import {
+  hasReviewBindingConflict,
+  placeReviewFocus,
+  projectReviewFocus,
+  reconcileReviewFocus,
+} from './focus-edits';
 import { buildReviewTimeMap } from './timeline';
 import type { ReviewEdit } from './types';
 
@@ -362,4 +368,46 @@ it('distinguishes a display drag into a cut from an ordinary result-clock move',
   ]) {
     expect(placeReviewFocus(current, { start: start!, end: end! }, map)).toBeNull();
   }
+});
+
+it.each([false, true])('keeps adjacent shots visible on different clocks (3D %s)', (spatial) => {
+  const map = buildReviewTimeMap(10, [cut(0, 2)]);
+  const effect = spatial ? { effect: '3d' as const } : {};
+  const left = {
+    ...focus('left', 4, 6),
+    ...effect,
+    timeDomain: 'result' as const,
+    visualAnchor: [{ start: 4, end: 6, offset: 0, rate: 1 }],
+  };
+  const right = {
+    ...focus('right', 4, 6),
+    ...effect,
+    timeDomain: 'result' as const,
+    binding: 'timeline' as const,
+  };
+  expect(quickEditFocusConflicts([left], right)).toBe(false);
+  expect(projectReviewFocus([left, right], map).map((s) => [s.start, s.end])).toEqual([
+    [2, 4],
+    [4, 6],
+  ]);
+});
+
+it('protects the gap between linked fixed shots when a third shot moves inside it', () => {
+  const fixed = {
+    timeDomain: 'result' as const,
+    effect: '3d' as const,
+    binding: 'timeline' as const,
+  };
+  const moving = {
+    ...focus('other', 7.5, 8.5),
+    effect: '3d' as const,
+    visualAnchor: [{ start: 7.5, end: 8.5, offset: 0, rate: 1 }],
+  };
+  const regions = [
+    { ...focus('a', 1, 3), ...fixed, linkTo: 'b' },
+    { ...focus('b', 5, 7), ...fixed },
+    moving,
+  ];
+  expect(hasReviewBindingConflict(regions, buildReviewTimeMap(12, []))).toBe(false);
+  expect(hasReviewBindingConflict(regions, buildReviewTimeMap(12, [cut(0, 4)]))).toBe(true);
 });

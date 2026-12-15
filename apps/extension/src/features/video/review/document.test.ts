@@ -3994,3 +3994,71 @@ it('keeps timeline audio intact across cuts, speed, holds and retry after overfl
     }
   }
 });
+
+it('keeps timeline focus fixed across cuts, speed, holds and retry after overflow', () => {
+  const baseline = createQuickEditAdvancedContent();
+  const camera = {
+    ...createQuickEditZoomRegion({ id: 'camera', at: 2, duration: 4 }),
+    timeDomain: 'result' as const,
+    binding: 'timeline' as const,
+  };
+  baseline.zoom.regions = [camera];
+  const recording = { ...source, duration: 10 };
+  const operation = (after: ReviewDocument['edits'][number]): ReviewOperation => ({
+    ...CANONICAL_REVIEW_EDIT_FLAGS,
+    id: 'change',
+    at: 1,
+    target: 'edit',
+    before: null,
+    after,
+  });
+  const range = (start: number, end: number) => ({
+    id: 'part',
+    start,
+    end,
+    requestedStart: start,
+    requestedEnd: end,
+  });
+  const apply = (change: ReviewOperation, cursor: number) =>
+    replayReviewHistory([change], cursor, recording, baseline).advancedContent.zoom.regions;
+  const before = structuredClone(camera);
+  expect(() => apply(operation({ kind: 'cut', ...range(1, 7) }), 1)).toThrow(
+    'focus-outside-timeline'
+  );
+  for (const change of [
+    operation({ kind: 'cut', ...range(0, 1) }),
+    operation({ kind: 'speed', ...range(3, 5), rate: 2, audio: 'speed' }),
+    operation({
+      kind: 'freeze',
+      ...range(3, 3),
+      duration: 2,
+      frameTime: 2.98,
+      frameDuration: 0.04,
+    }),
+  ])
+    for (const cursor of [1, 0, 1]) expect(apply(change, cursor)).toEqual([before]);
+});
+
+it.each([false, true])(
+  'refuses a recut that moves a recording shot into a fixed shot (3D %s)',
+  (spatial) => {
+    const baseline = createQuickEditAdvancedContent();
+    const region = (id: string, at: number) => ({
+      ...createQuickEditZoomRegion({ id, at, duration: 2 }),
+      timeDomain: 'result' as const,
+      ...(spatial ? { effect: '3d' as const } : {}),
+    });
+    baseline.zoom.regions = [{ ...region('fixed', 2), binding: 'timeline' }, region('moving', 5)];
+    const cut: ReviewOperation = {
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+      id: 'change',
+      at: 1,
+      target: 'edit',
+      before: null,
+      after: { kind: 'cut', id: 'part', start: 0, end: 2, requestedStart: 0, requestedEnd: 2 },
+    };
+    expect(() => replayReviewHistory([cut], 1, { ...source, duration: 10 }, baseline)).toThrow(
+      'focus-binding-conflict'
+    );
+  }
+);

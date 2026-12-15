@@ -182,8 +182,10 @@ export function reviewDocumentAtStoredSchema(raw: unknown, parsed: ReviewDocumen
                   (schemaVersion === 51 ||
                     (schemaVersion === 49 && !shapes?.length) ||
                     (schemaVersion === 50 && !shapes?.some((c) => c.sourceX !== undefined))))))))));
+  if (content.schemaVersion !== 61 || content.zoom.regions.some((r) => r.binding !== undefined))
+    return parsed;
+  if (schemaVersion === 60) return { ...parsed, advancedContent: { ...content, schemaVersion } };
   if (
-    content.schemaVersion !== 60 ||
     content.audio.music.some((c) => c.binding !== undefined) ||
     content.audio.voiceover.some((c) => c.binding !== undefined)
   )
@@ -223,8 +225,9 @@ export function matchesStoredBaselineSchema(
         expected === 56 ||
         expected === 57 ||
         expected === 58 ||
-        expected === 59) &&
-        parsed === 60))
+        expected === 59 ||
+        expected === 60) &&
+        parsed === 61))
   );
 }
 

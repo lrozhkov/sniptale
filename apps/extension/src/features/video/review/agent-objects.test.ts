@@ -2141,6 +2141,28 @@ it('reanchors an addressed camera move to the visible result without changing it
   expect(next.visualAnchor?.[0]?.end).toBeCloseTo(87.29, 8);
   expect(next.keys).toEqual(camera.keys);
   expect(camera.visualAnchor[0]!.start).toBe(86.48);
+  const bind = (value: string) => ({
+    ...move,
+    changes: [{ action: 'set' as const, path: ['binding'], value }],
+  });
+  expect(inspectReviewObjects(doc, id, 34, 100)).toMatchObject({
+    properties: expect.arrayContaining([
+      expect.objectContaining({ path: ['binding'], current: 'recording' }),
+    ]),
+  });
+  const fixed = planReviewBatch(doc, 100, [bind('timeline')]).after;
+  const region = fixed.zoom.regions[0]!;
+  expect(region).toMatchObject({
+    binding: 'timeline',
+    start: expect.closeTo(34.73, 7),
+    end: expect.closeTo(35.54, 7),
+  });
+  expect(region.visualAnchor).toBeUndefined();
+  expect(region.keys).toEqual(camera.keys);
+  const restored = planReviewBatch({ ...doc, advancedContent: fixed }, 100, [
+    bind('recording'),
+  ]).after;
+  expect(restored.zoom.regions[0]?.visualAnchor?.[0]?.start).toBeCloseTo(86.48, 7);
   expect(inspectReviewObjects({ ...doc, advancedContent: moved }, id, 34, 100)).toMatchObject({
     resultSlices: [{ start: expect.closeTo(33.52, 8), end: expect.closeTo(35.54, 8) }],
   });

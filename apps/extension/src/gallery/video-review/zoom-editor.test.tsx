@@ -1546,6 +1546,11 @@ it('reanchors an inspector trim and a result drag after a cut', () => {
   expect(state.regions[0]?.visualAnchor).toEqual([{ start: 7, end: 11, offset: 0, rate: 1 }]);
   act(() => editor.commitDrag('shot', { start: 3, end: 7, timeDomain: 'result' }, 'move'));
   expect(state.regions[0]?.visualAnchor).toEqual([{ start: 9, end: 13, offset: 0, rate: 1 }]);
+  act(() => editor.change('shot', { binding: 'timeline' }));
+  expect(state.regions[0]).toMatchObject({ binding: 'timeline', start: 3, end: 7 });
+  expect(state.regions[0]?.visualAnchor).toBeUndefined();
+  act(() => editor.change('shot', { binding: 'recording' }));
+  expect(state.regions[0]?.visualAnchor).toEqual([{ start: 9, end: 13, offset: 0, rate: 1 }]);
 });
 
 it('checks inspector collisions in result time beside both anchored and new shots', () => {
@@ -1575,4 +1580,33 @@ it('checks inspector collisions in result time beside both anchored and new shot
   expect(state.regions).toBe(regions);
   act(() => editor.change('target', { start: 1, end: 6 }));
   expect(state.regions[0]?.visualAnchor).toEqual([{ start: 7, end: 12, rate: 1, offset: 0 }]);
+});
+
+it('links and trims a fixed shot beside a recording shot after a cut', () => {
+  const left: QuickEditZoomRegion = {
+    ...region('left', 4, 6),
+    timeDomain: 'result',
+    visualAnchor: [{ start: 4, end: 6, offset: 0, rate: 1 }],
+  };
+  const right: QuickEditZoomRegion = {
+    ...region('right', 4, 6),
+    timeDomain: 'result',
+    binding: 'timeline',
+  };
+  const map = buildReviewTimeMap(10, [
+    { id: 'cut', kind: 'cut', start: 0, end: 2, requestedStart: 0, requestedEnd: 2 },
+  ]);
+  let editor!: ReturnType<typeof useReviewZoomEditor>;
+  let state!: QuickEditZoomState;
+  function Harness() {
+    const [zoom, setZoom] = useState({ enabled: true, regions: [left, right] });
+    state = zoom;
+    editor = useReviewZoomEditor({ zoom, setZoom, timelineDuration: 8, timeMap: map });
+    return null;
+  }
+  act(() => root.render(<Harness />));
+  act(() => editor.change('right', { start: 4.5 }));
+  expect.soft(state.regions[1]?.start).toBe(4.5);
+  act(() => editor.change('left', { linkTo: 'right' }));
+  expect(state.regions[0]?.linkTo).toBe('right');
 });

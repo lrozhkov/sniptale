@@ -185,6 +185,35 @@ export function resolveMotionSourcePlayback(project: VideoProject, time: number,
             }) === true)
   );
   if (!selected) return null;
+  // Source-time geometry would collapse the animation or its connection onto one frame.
+  if (
+    selected.playbackWindow?.holdAt !== undefined &&
+    phases.motionRegions?.some((region) => {
+      const binding = region.sourceBinding;
+      if (!binding || region.duration <= 0) return false;
+      const held = binding.clipId === selected.id && binding.phaseProjection === 'held-result';
+      if (time >= region.startTime) return held && time < region.startTime + region.duration;
+      if (!region.incomingConnection) return false;
+      const from = resolveMotionConnectionSource(phases, region);
+      if (!from || time < from.startTime + from.duration) return false;
+      if (held) return true;
+      // A connection can span a separate freeze clip even when neither endpoint is on it.
+      if (
+        selected.playbackWindow?.holdAt !== 0 ||
+        !from.sourceBinding ||
+        from.sourceBinding.clipId === binding.clipId ||
+        selected.sourceInstanceId === undefined
+      )
+        return false;
+      const destination = project.clips.find((clip) => clip.id === binding.clipId);
+      return (
+        destination?.type === 'VIDEO' &&
+        destination.assetId === selected.assetId &&
+        destination.sourceInstanceId === selected.sourceInstanceId
+      );
+    })
+  )
+    return null;
   let view = sourceClockViews.get(project);
   if (view?.clipId !== selected.id) {
     view = createMotionSourceGeometry(project, selected);

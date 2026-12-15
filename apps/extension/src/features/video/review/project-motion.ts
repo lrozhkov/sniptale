@@ -3,7 +3,7 @@ import {
   MOTION_VISIBILITY_PROJECT_VERSION,
 } from '../project/types/model';
 import { parseQuickEditFocusKeys, motionFocusFamily } from '../project/motion/focus-keyframes';
-import { projectReviewFocusGroups } from './focus-edits';
+import { projectReviewFocusGroups, reviewFocusLinkLayout } from './focus-edits';
 import type { ReviewTimeSegment } from './timeline';
 import { requiresExtendedBorderSchema } from '../project/scene/focus-appearance';
 import {
@@ -81,12 +81,13 @@ export function planReviewProjectMotion(
     regions.push(...mapped);
     groups.set(region.id, mapped);
   }
+  const layout = retained ? reviewFocusLinkLayout(active, (r) => retained.get(r.id)) : active;
   for (const region of authored) {
     if (!region.linkTo) continue;
     const retainedTarget = authored.find((target) => target.id === region.linkTo);
     const link =
       resolveQuickEditFocusLink(
-        activeIds.has(region.id) && activeIds.has(region.linkTo) ? active : authored,
+        activeIds.has(region.id) && activeIds.has(region.linkTo) ? layout : authored,
         region.id,
         { sourceTime: true }
       ) ??
@@ -94,8 +95,10 @@ export function planReviewProjectMotion(
         ? { source: region, target: retainedTarget }
         : null);
     if (!link) {
-      for (const source of groups.get(region.id) ?? [])
-        source.sourceBinding = { ...source.sourceBinding!, unresolvedLinkTo: region.linkTo };
+      for (const source of groups.get(region.id) ?? []) {
+        if (!source.sourceBinding) return null;
+        source.sourceBinding = { ...source.sourceBinding, unresolvedLinkTo: region.linkTo };
+      }
       continue;
     }
     const source =
@@ -232,7 +235,11 @@ function mappedRegion(
       ...(region.dormant !== undefined ? { dormant: region.dormant } : {}),
       animationGroupId: `${project.id}:motion:${region.id}`,
       coordinateSpace: 'source-window',
-      ...(anchor ? { phaseProjection: 'retained-result' as const } : {}),
+      ...(anchor
+        ? { phaseProjection: 'retained-result' as const }
+        : region.binding === 'timeline' && clip.playbackWindow?.holdAt !== undefined
+          ? { phaseProjection: 'held-result' as const }
+          : {}),
       sourceStart,
       sourceEnd,
       animation: clock,

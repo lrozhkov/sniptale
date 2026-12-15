@@ -51,7 +51,7 @@ import {
   type ReviewTimeSegment,
 } from './timeline';
 import { independentReviewAudioDisplay, refitHeldAudioPlacement } from './held-audio-edit';
-import { reconcileReviewFocus } from './focus-edits';
+import { hasReviewBindingConflict, reconcileReviewFocus } from './focus-edits';
 import type {
   ReviewDocument,
   ReviewEdit,
@@ -71,6 +71,8 @@ const historyMessages = {
   'no-change': 'Review operation has no change.',
   'edit-overlap': 'Review edit ranges overlap.',
   'entire-video-cut': 'Review cuts remove the entire video.',
+  'focus-binding-conflict': 'focus-binding-conflict',
+  'focus-outside-timeline': 'focus-outside-timeline',
   'audio-outside-timeline': 'audio-outside-timeline',
   'voiceover-invalid': 'Voiceover placement is invalid.',
   'text-invalid': 'Text placement is invalid.',
@@ -79,6 +81,14 @@ const historyMessages = {
   'cursor-invalid': 'Review history cursor is invalid.',
   'unexpected-replay-failure': 'Review history could not be replayed.',
 } as const;
+
+export function isReviewPlacementFailure(reason: unknown) {
+  return (
+    reason === 'audio-outside-timeline' ||
+    reason === 'focus-outside-timeline' ||
+    reason === 'focus-binding-conflict'
+  );
+}
 
 /** Content-free invariant failure, optionally located in retained history. */
 export class ReviewHistoryError extends Error {
@@ -400,13 +410,24 @@ export function applyReviewOperation(
   const next = applyOperation(document, operation, source);
   if (
     next.edits !== document.edits ||
+    next.advancedContent.zoom !== document.advancedContent.zoom ||
     next.advancedContent.audio !== document.advancedContent.audio
   )
-    checkTimelineAudio(next, source);
+    checkTimelinePlacement(next, source);
   return next;
 }
 
-export function checkTimelineAudio(document: ReviewDocument, source: ReviewSource) {
+export function checkTimelinePlacement(document: ReviewDocument, source: ReviewSource) {
+  const regions = document.advancedContent.zoom.regions;
+  if (regions.some((r) => r.binding === 'timeline')) {
+    const map = buildReviewTimeMap(source.duration, document.edits);
+    const limit = map.at(-1)?.resultEnd ?? 0;
+    // Use the same rounding tolerance as persisted visual spans.
+    if (regions.some((r) => r.binding === 'timeline' && r.end > limit + 1e-7))
+      throw new ReviewHistoryError('focus-outside-timeline');
+    if (hasReviewBindingConflict(regions, map))
+      throw new ReviewHistoryError('focus-binding-conflict');
+  }
   if (
     !timelineAudioFits(
       document.advancedContent.audio,
@@ -1051,7 +1072,7 @@ export function replayReviewHistory(
           canvasComments: [],
           advancedContent: advancedBaseline ?? createQuickEditAdvancedContent(),
         };
-  checkTimelineAudio(document, source);
+  checkTimelinePlacement(document, source);
   admitAdvancedContentProjection(document.advancedContent, source, document.edits);
   for (const [index, operation] of history.slice(0, cursor).entries()) {
     try {

@@ -7996,6 +7996,8 @@
       "audioBinding": "Binding",
       "bindTimeline": "Timeline",
       "bindRecording": "Recording",
+      "focusBindingConflict": "This edit would overlap two camera shots. Move one or change its binding.",
+      "focusOutsideTimeline": "A focus effect extends past the video. Move it or shorten it.",
       "audioOutsideTimeline": "An audio clip extends past the video. Move or shorten the clip.",
       "audioRole": "Sound type",
       "audioMixNormal": "Mix",

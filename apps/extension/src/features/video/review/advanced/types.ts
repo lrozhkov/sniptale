@@ -45,7 +45,7 @@ export type {
   QuickEditFocusKey,
 } from '../../project/motion/focus-keyframes';
 
-export const QUICK_EDIT_ADVANCED_SCHEMA_VERSION = 60;
+export const QUICK_EDIT_ADVANCED_SCHEMA_VERSION = 61;
 
 /** Bumped in v2: v1 placements were stored in source time, v2 stores result time. */
 export const QUICK_EDIT_ADVANCED_SCHEMA_V1 = 1;
@@ -141,6 +141,7 @@ export type QuickEditCameraSceneInput = {
  * matching the shared ReviewTimeMap coordinate domain.
  */
 export interface QuickEditZoomRegion extends ReviewVisualPlacement {
+  binding?: 'timeline' | 'recording';
   timeDomain?: 'result';
   /** Independent spatial effect; it never occupies or moves the zoom camera. */
   effect?: '3d';

@@ -92,6 +92,8 @@ const timelineIssues = new Set([
   'no-change',
   'identity-invalid',
   'audio-outside-timeline',
+  'focus-outside-timeline',
+  'focus-binding-conflict',
 ]);
 
 function timelineFailure(

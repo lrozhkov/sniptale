@@ -32,7 +32,10 @@ import {
   createReviewDisplayMap,
   type ReviewTimeSegment,
 } from '../../features/video/review/timeline';
-import { projectReviewFocus } from '../../features/video/review/focus-edits';
+import {
+  projectReviewFocus,
+  reviewFocusLinkPositions,
+} from '../../features/video/review/focus-edits';
 import {
   projectReviewCursorMotions,
   projectReviewWebcam,
@@ -499,7 +502,10 @@ function selectionIntervals(
       return item.sourceAnchor ? ranges(item.sourceAnchor, 'source') : [];
     }
     case 'zoom-link': {
-      const link = resolveQuickEditZoomLink(advanced.zoom.regions, selection.id);
+      const link = resolveQuickEditZoomLink(
+        reviewFocusLinkPositions(advanced.zoom.regions, segments),
+        selection.id
+      );
       if (!link) return [];
       const source = projectReviewFocus([link.source], segments).at(-1);
       const target = projectReviewFocus([link.target], segments)[0];
@@ -656,8 +662,14 @@ export function reviewSelectionExists(
     return !!advanced.text?.fragments.some((item) => item.id === selection.id);
   if (selection.kind === 'zoom')
     return advanced.zoom.regions.some((item) => item.id === selection.id);
-  if (selection.kind === 'zoom-link')
-    return resolveQuickEditZoomLink(advanced.zoom.regions, selection.id) !== null;
+  if (selection.kind === 'zoom-link') {
+    const regions = advanced.zoom.regions;
+    const source = regions.find((r) => r.id === selection.id);
+    const target = regions.find((r) => r.id === source?.linkTo);
+    if (source && target && (source.binding === 'timeline' || target.binding === 'timeline'))
+      return !source.dormant && !target.dormant;
+    return resolveQuickEditZoomLink(regions, selection.id) !== null;
+  }
   if (selection.kind === 'original-audio')
     return originalAudioRangeViews(
       advanced.audio,
@@ -986,7 +998,13 @@ export function reviewSelectionSourceTime(
       return midpoint(focusSourceRange(region, duration, effectiveEdits));
     }
     case 'zoom-link': {
-      const link = resolveQuickEditZoomLink(advanced.zoom.regions, selection.id);
+      const link = resolveQuickEditZoomLink(
+        reviewFocusLinkPositions(
+          advanced.zoom.regions,
+          buildReviewTimeMap(duration, effectiveEdits)
+        ),
+        selection.id
+      );
       return link ? focusLinkSourceTime(link, duration, effectiveEdits) : null;
     }
     case 'original-audio': {

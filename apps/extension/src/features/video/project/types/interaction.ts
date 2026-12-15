@@ -424,8 +424,8 @@ export interface VideoProjectMotionRegion {
     dormant?: boolean;
     /** Unresolved Gallery edge is retained as passive provenance, never a runtime connection. */
     unresolvedLinkTo?: string;
-    /** Recompute Gallery phases from retained clips while preserving authored source clocks. */
-    phaseProjection?: 'retained-result';
+    /** Retained clips follow the source. Held windows can advance on the result clock. */
+    phaseProjection?: 'retained-result' | 'held-result';
     /** Project-sized focus coordinates refer to the original decorated source window. */
     coordinateSpace?: 'source-window';
     clipId: string;

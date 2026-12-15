@@ -62,7 +62,7 @@ import {
   Waves,
   Waypoints,
 } from 'lucide-react';
-import { SegmentedRow, ToggleField } from '../../ui/compact-inspector-controls';
+import { SegmentedRow, ToggleField, SelectField } from '../../ui/compact-inspector-controls';
 import type { CursorFocusPath } from '../../features/video/project/cursor-focus-path/types';
 import {
   recoverUnreachableFocusKey,
@@ -80,6 +80,7 @@ import {
   ReviewInterval,
   ReviewDetails,
   reviewTimeLabel,
+  reviewSelectFieldClassName,
   reviewTextButtonClassName,
   reviewDeleteButtonClassName,
 } from './controls';
@@ -475,6 +476,17 @@ export function ReviewZoomInspector(props: {
           start={sourceRange?.start ?? region.start}
           end={sourceRange?.end ?? region.end}
           timeBasis={sourceRange ? 'source' : 'result'}
+        />
+        <SelectField
+          className={reviewSelectFieldClassName}
+          label={translate('gallery.videoReview.audioBinding')}
+          disabled={props.busy || !!region.dormant}
+          value={region.binding ?? 'recording'}
+          options={[
+            { value: 'timeline', label: translate('gallery.videoReview.bindTimeline') },
+            { value: 'recording', label: translate('gallery.videoReview.bindRecording') },
+          ]}
+          onChange={(binding) => onChange({ binding })}
         />
         {props.conflictSuppressed ? (
           <p

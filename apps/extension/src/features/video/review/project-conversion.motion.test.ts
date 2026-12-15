@@ -1,3 +1,4 @@
+import { motionKeyProjectTime } from '../project/motion/timing';
 import { planReviewBatch } from './editing-commands';
 import { motionBlurSampleBounds } from '../composition/motion/camera-interval';
 import { resolveProjectCameraConflicts } from '../composition/motion/project-follow';
@@ -22,6 +23,7 @@ import { deriveReviewCursorFocusPath } from './advanced/cursor-focus-path';
 import { projectReviewFocus } from './focus-edits';
 import { buildReviewTimeMap } from './timeline';
 import { planReviewProjectConversion } from './project-conversion';
+import { createQuickEditZoomRegion } from './advanced/zoom';
 import { fixture } from './project-conversion.test-support';
 
 function motionFixture(anchored = true, follow = false) {
@@ -1011,47 +1013,96 @@ it.each(['window', 'content'] as const)(
   }
 );
 
-it('retains a virtual camera across linked targets, seeking and full editor transfer', () => {
-  const input = fixture();
-  input.ui.tracks.zoom = true;
-  const pose = { type: 'spatial.create' as const, timeDomain: 'result' as const, start: 1, end: 3 };
-  input.document.advancedContent = planReviewBatch(input.document, 8, [
-    { ...pose, ref: 'left', camera: { x: 0.2, targetX: 0.35, fov: 36, blur: 0.2 } },
-    {
-      ...pose,
-      start: 4,
-      end: 6,
-      connect: { from: '$left' },
-      camera: { x: 0.8, targetX: 0.65, fov: 48, blur: 0.6 },
-    },
-  ]).after;
-  const plan = planReviewProjectConversion(input);
-  if (plan.status !== 'prepared') throw Error(JSON.stringify(plan));
-  const project = hydrateVideoProject(JSON.parse(JSON.stringify(plan.project)));
-  expect(project.version).toBe(69);
-  expect(isHydratableVideoProject({ ...project, version: 68 })).toBe(false);
-  expect(isExportReadyVideoProject(project)).toBe(true);
-  const regions = projectReviewFocus(
-    input.document.advancedContent.zoom.regions,
-    buildReviewTimeMap(8, input.document.edits)
-  );
-  for (const time of [1.25, 2.4, 3.2, 3.5, 4.7, 5.75, 3.75, 3.5]) {
-    const gallery = evaluateQuickEditCameraAtTime(regions, time);
-    const native = resolveVideoCompositionCamera({
-      project,
-      currentTime: time,
-      actions: [],
-      cursorSample: null,
-    });
-    expect(gallery.spatial?.camera).toBeDefined();
-    if (time === 3.5) {
-      expect(gallery.spatial?.camera?.fov).toBeCloseTo(42, 6);
-      expect(gallery.spatial?.camera?.targetX).toBeCloseTo(0.5, 6);
+it.each([false, true, 'mixed', 'hold', 4, 5, 5.5] as const)(
+  'retains a virtual camera across linked targets, seeking and full editor transfer (timeline binding %s)',
+  (fixed) => {
+    const input = fixture();
+    input.ui.tracks.zoom = true;
+    const target = typeof fixed === 'number' ? fixed : 4;
+    const pose = {
+      type: 'spatial.create' as const,
+      timeDomain: 'result' as const,
+      start: 1,
+      end: 3,
+    };
+    input.document.advancedContent = planReviewBatch(input.document, 8, [
+      { ...pose, ref: 'left', camera: { x: 0.2, targetX: 0.35, fov: 36, blur: 0.2 } },
+      {
+        ...pose,
+        start: target,
+        end: Math.min(7, target + 2),
+        connect: { from: '$left' },
+        camera: { x: 0.8, targetX: 0.65, fov: 48, blur: 0.6 },
+      },
+    ]).after;
+    if (fixed) {
+      input.document.advancedContent = planReviewBatch(
+        input.document,
+        8,
+        input.document.advancedContent.zoom.regions.map((region) => ({
+          type: 'object.edit' as const,
+          id: 'zoom/regions/@' + region.id,
+          action: 'update' as const,
+          changes: [{ action: 'set' as const, path: ['binding'], value: 'timeline' }],
+        }))
+      ).after;
+      input.document.edits = [
+        { id: 'cut', kind: 'cut', start: 0, end: 1, requestedStart: 0, requestedEnd: 1 },
+      ];
     }
-    expect(native.spatial?.camera).toEqual(gallery.spatial?.camera);
-    expect(native.spatial?.focus).toEqual(gallery.spatial?.focus);
+    if (typeof fixed === 'number')
+      input.document.advancedContent.zoom.regions.unshift(
+        createQuickEditZoomRegion({ id: 'extra', at: 0.5, duration: 1 })
+      );
+    if (fixed === 'hold' || typeof fixed === 'number')
+      input.document.edits = [
+        {
+          id: 'held',
+          kind: 'freeze',
+          start: 3,
+          end: 3,
+          requestedStart: 3,
+          requestedEnd: 3,
+          duration: 2,
+          frameTime: 2.98,
+          frameDuration: 0.04,
+        },
+      ];
+    if (fixed === 'mixed') {
+      const left = input.document.advancedContent.zoom.regions[0]!;
+      left.binding = 'recording';
+      left.start = 2;
+      left.end = 4;
+      left.visualAnchor = [{ start: 2, end: 4, offset: 0, rate: 1 }];
+    }
+    const plan = planReviewProjectConversion(input);
+    if (plan.status !== 'prepared') throw Error(JSON.stringify(plan));
+    const project = hydrateVideoProject(JSON.parse(JSON.stringify(plan.project)));
+    expect(project.version).toBe(69);
+    expect(isHydratableVideoProject({ ...project, version: 68 })).toBe(false);
+    expect(isExportReadyVideoProject(project)).toBe(true);
+    const regions = projectReviewFocus(
+      input.document.advancedContent.zoom.regions,
+      buildReviewTimeMap(8, input.document.edits)
+    );
+    for (const time of [1.25, 2.4, 3.2, 3.5, 4.7, 5.75, 3.75, 3.5]) {
+      const gallery = evaluateQuickEditCameraAtTime(regions, time);
+      const native = resolveVideoCompositionCamera({
+        project,
+        currentTime: time,
+        actions: [],
+        cursorSample: null,
+      });
+      expect(gallery.spatial?.camera).toBeDefined();
+      if (time === 3.5 && target === 4) {
+        expect(gallery.spatial?.camera?.fov).toBeCloseTo(42, 6);
+        expect(gallery.spatial?.camera?.targetX).toBeCloseTo(0.5, 6);
+      }
+      expect(native.spatial?.camera).toEqual(gallery.spatial?.camera);
+      expect(native.spatial?.focus).toEqual(gallery.spatial?.focus);
+    }
   }
-});
+);
 
 it.each([false, true])(
   'transfers borders with Graphics enabled=%s independently of View',
@@ -1121,3 +1172,111 @@ it.each([false, true])(
     });
   }
 );
+
+it.each([
+  [3.5, 4.5],
+  [1, 6],
+])('keeps a timeline camera moving through a held frame at %s..%s', (start, end) => {
+  const input = fixture();
+  input.ui.tracks.zoom = true;
+  input.document.advancedContent = planReviewBatch(input.document, 8, [
+    {
+      type: 'spatial.create',
+      timeDomain: 'result',
+      start,
+      end,
+      preset: 'return',
+      camera: { x: 0.2, targetX: 0.35, fov: 36 },
+    },
+  ]).after;
+  const shot = input.document.advancedContent.zoom.regions[0]!;
+  shot.binding = 'timeline';
+  input.document.advancedContent.zoom.regions.unshift(
+    createQuickEditZoomRegion({ id: 'other', at: 0.5, duration: 2 })
+  );
+  input.document.edits = [
+    {
+      id: 'held',
+      kind: 'freeze',
+      start: 3,
+      end: 3,
+      requestedStart: 3,
+      requestedEnd: 3,
+      duration: 2,
+      frameTime: 2.98,
+      frameDuration: 0.04,
+    },
+  ];
+  const plan = planReviewProjectConversion(input);
+  if (plan.status !== 'prepared') throw Error(JSON.stringify(plan));
+  const project = hydrateVideoProject(JSON.parse(JSON.stringify(plan.project)));
+  expect(isExportReadyVideoProject(project)).toBe(true);
+  for (const time of [3.6, 4.15, 4.4]) {
+    const expected = evaluateQuickEditCameraAtTime([shot], time);
+    const actual = resolveVideoCompositionCamera({
+      project,
+      currentTime: time,
+      actions: [],
+      cursorSample: null,
+    });
+    expect(expected.spatial?.camera).toBeDefined();
+    const held = project.motionRegions!.find(
+      (r) => r.sourceBinding?.phaseProjection === 'held-result'
+    )!;
+    expect(motionKeyProjectTime(project, held, (time - start) / (end - start))).toBeCloseTo(
+      time,
+      10
+    );
+    expect(actual.spatial?.camera).toEqual(
+      Object.fromEntries(
+        Object.entries(expected.spatial!.camera!).map(([key, v]) => [
+          key,
+          typeof v === 'number' ? expect.closeTo(v, 10) : v,
+        ])
+      )
+    );
+  }
+});
+
+it.each([4, 5, 5.5])('interpolates linked timeline zooms over a hold towards %s', (at) => {
+  const input = fixture();
+  input.ui.tracks.zoom = true;
+  const pose = (id: string, at: number, scale: number) => {
+    const region = createQuickEditZoomRegion({ id, at, duration: 2 });
+    return {
+      ...region,
+      transform: { ...region.transform, scale },
+      binding: 'timeline' as const,
+      timeDomain: 'result' as const,
+    };
+  };
+  const shots = [{ ...pose('left', 1, 1.5), linkTo: 'right' }, pose('right', at, 2.5)];
+  input.document.advancedContent.zoom = { enabled: true, regions: shots };
+  input.document.edits = [
+    {
+      id: 'held',
+      kind: 'freeze',
+      start: 3,
+      end: 3,
+      requestedStart: 3,
+      requestedEnd: 3,
+      duration: 2,
+      frameTime: 2.98,
+      frameDuration: 0.04,
+    },
+  ];
+  const plan = planReviewProjectConversion(input);
+  if (plan.status !== 'prepared') throw Error(JSON.stringify(plan));
+  const project = hydrateVideoProject(JSON.parse(JSON.stringify(plan.project)));
+  expect(isExportReadyVideoProject(project)).toBe(true);
+  for (const time of [3.25, 3.5, 3.75, 4.25]) {
+    const expected = evaluateQuickEditCameraAtTime(shots, time);
+    const actual = resolveVideoCompositionCamera({
+      project,
+      currentTime: time,
+      actions: [],
+      cursorSample: null,
+    });
+    expect(actual.scale * (actual.sourceContentTransform?.[0] ?? 1)).toBeCloseTo(expected.scale, 7);
+  }
+});

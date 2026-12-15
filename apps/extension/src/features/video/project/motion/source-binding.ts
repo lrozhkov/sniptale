@@ -68,9 +68,10 @@ export function bindMotionRegionToClip(
           ? getClipPlaybackOffset(clip, region.startTime + region.duration)
           : region.startTime + region.duration - clip.startTime) *
           rate,
-      animation: region.sourceBinding?.phaseProjection
-        ? { start: 0, end: region.duration * rate, duration: region.duration * rate }
-        : (region.animation ?? { start: 0, end: region.duration, duration: region.duration }),
+      animation:
+        region.sourceBinding?.phaseProjection === 'retained-result'
+          ? { start: 0, end: region.duration * rate, duration: region.duration * rate }
+          : (region.animation ?? { start: 0, end: region.duration, duration: region.duration }),
     },
   };
 }
@@ -199,7 +200,9 @@ export function parseMotionSourceBinding(value: unknown): MotionSourceBinding | 
     ('animationGroupId' in value &&
       (typeof value.animationGroupId !== 'string' || value.animationGroupId.length === 0)) ||
     ('linkedEdits' in value && (value.linkedEdits !== true || !('animationGroupId' in value))) ||
-    ('phaseProjection' in value && value.phaseProjection !== 'retained-result') ||
+    ('phaseProjection' in value &&
+      value.phaseProjection !== 'retained-result' &&
+      value.phaseProjection !== 'held-result') ||
     ('coordinateSpace' in value && value.coordinateSpace !== 'source-window') ||
     ('dormant' in value && typeof value.dormant !== 'boolean') ||
     ('unresolvedLinkTo' in value &&
@@ -226,7 +229,8 @@ export function parseMotionSourceBinding(value: unknown): MotionSourceBinding | 
       ? { animationGroupId: value.animationGroupId }
       : {}),
     ...('linkedEdits' in value && value.linkedEdits === true ? { linkedEdits: true as const } : {}),
-    ...('phaseProjection' in value && value.phaseProjection === 'retained-result'
+    ...('phaseProjection' in value &&
+    (value.phaseProjection === 'retained-result' || value.phaseProjection === 'held-result')
       ? { phaseProjection: value.phaseProjection }
       : {}),
     ...('coordinateSpace' in value && value.coordinateSpace === 'source-window'
@@ -248,6 +252,27 @@ export function projectMotionSourceBinding(
   const clip = project.clips.find((item) => item.id === binding.clipId);
   if (!clip || clip.type !== VideoProjectClipType.VIDEO) return { ...region, duration: 0 };
   if (binding.dormant) return { ...region, startTime: clip.startTime, duration: 0 };
+  // A held picture has only one source frame but its motion spans the playback window.
+  if (binding.phaseProjection === 'held-result' && clip.playbackWindow?.holdAt !== undefined) {
+    const rate = normalizeClipPlaybackRate(clip.playbackRate ?? 1);
+    const origin = clip.sourceStart + clip.playbackWindow.offset * rate;
+    const start = Math.max(binding.sourceStart, origin);
+    const end = Math.min(binding.sourceEnd, origin + clip.duration * rate);
+    if (end <= start) return { ...region, startTime: clip.startTime, duration: 0 };
+    const animation = binding.animation;
+    const phase = (at: number) =>
+      at === binding.sourceEnd
+        ? animation.end
+        : animation.start +
+          (animation.end - animation.start) *
+            ((at - binding.sourceStart) / (binding.sourceEnd - binding.sourceStart));
+    return {
+      ...region,
+      startTime: clip.startTime + (start - origin) / rate,
+      duration: (end - start) / rate,
+      animation: { start: phase(start), end: phase(end), duration: animation.duration },
+    };
+  }
   const span = clip.playbackWindow
     ? mapSourceRangeToProjectSpans([clip], binding.sourceStart, binding.sourceEnd)[0]
     : undefined;
@@ -325,7 +350,7 @@ export function projectMotionSourcePhases(project: VideoProject): VideoProject {
       const binding = region.sourceBinding;
       if (!binding) return region;
       const clip = project.clips.find((item) => item.id === binding.clipId);
-      if (!binding.phaseProjection)
+      if (!binding.phaseProjection || binding.phaseProjection === 'held-result')
         return clip?.playbackWindow ? projectMotionSourceBinding(project, region) : region;
       const projected = projectMotionSourceBinding(project, region);
       const { phaseProjection: _policy, ...renderBinding } = binding;

@@ -20,6 +20,15 @@ function quickEditFocusInterval(region: QuickEditZoomRegion) {
   return region.sourceAnchor ?? region;
 }
 
+// A recording anchor has no result interval until projected through the edit map.
+// Mixed pairs are checked by hasReviewBindingConflict at document admission.
+function differentFocusClocks(a: QuickEditZoomRegion, b: QuickEditZoomRegion) {
+  return (
+    (a.binding === 'timeline' && !!(b.visualAnchor || b.sourceAnchor)) ||
+    (b.binding === 'timeline' && !!(a.visualAnchor || a.sourceAnchor))
+  );
+}
+
 /** Each focus family resolves its own links; independent overlays can share a camera transition. */
 export function resolveQuickEditFocusLink(
   regions: readonly QuickEditZoomRegion[],
@@ -32,6 +41,7 @@ export function resolveQuickEditFocusLink(
   if (!target || quickEditFocusType(source) !== quickEditFocusType(target)) return null;
   const interval = (region: QuickEditZoomRegion) =>
     options.sourceTime ? quickEditFocusInterval(region) : region;
+  if (options.sourceTime && differentFocusClocks(source, target)) return null;
   const a = interval(source);
   const b = interval(target);
   if (b.start <= a.end) return null;
@@ -39,6 +49,7 @@ export function resolveQuickEditFocusLink(
     regions.some(
       (region) =>
         !region.dormant &&
+        (!options.sourceTime || !differentFocusClocks(region, source)) &&
         region.id !== source.id &&
         region.id !== target.id &&
         quickEditFocusType(region) === quickEditFocusType(source) &&
@@ -68,7 +79,12 @@ export function quickEditFocusConflicts(
   const a = interval(candidate);
   const others = regions.filter((region) => region.id !== excludeId && !region.overlapPolicy);
   return others.some((region) => {
-    if (region.dormant || quickEditFocusType(region) !== 'zoom') return false;
+    if (
+      differentFocusClocks(candidate, region) ||
+      region.dormant ||
+      quickEditFocusType(region) !== 'zoom'
+    )
+      return false;
     const b = interval(region);
     const link = resolveQuickEditFocusLink(others, region.id, { sourceTime: !resultClock });
     const end = link ? interval(link.target).start : b.end;
@@ -86,6 +102,7 @@ export function resolveQuickEditActiveFocusRegions(
     const a = quickEditFocusInterval(region);
     if (
       spatial.some((other) => {
+        if (differentFocusClocks(region, other)) return false;
         const b = quickEditFocusInterval(other);
         const link = other.linkTo
           ? resolveQuickEditFocusLink(regions, other.id, { sourceTime: true })

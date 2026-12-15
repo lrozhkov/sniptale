@@ -17,6 +17,8 @@ import type {
   QuickEditZoomRegion,
 } from '../../features/video/review/advanced/types';
 import {
+  bindReviewFocus,
+  reviewFocusLinkPositions,
   projectReviewFocus,
   placeReviewFocus,
   reviewFocusSourceRange,
@@ -147,11 +149,30 @@ function applyZoomChange(
 ): ZoomState {
   const originalRegion = zoom.regions.find((region) => region.id === id);
   if (!originalRegion) return zoom;
+  if (patch.binding && patch.binding !== (originalRegion.binding ?? 'recording')) {
+    const map = timeMap ?? buildReviewTimeMap(timelineDuration, []);
+    const placed = bindReviewFocus(originalRegion, patch.binding, map, patch);
+    if (!placed || placementConflicts(zoom, placed, map)) return zoom;
+    const { binding: _binding, start: _start, end: _end, ...rest } = patch;
+    return {
+      ...zoom,
+      regions: updateQuickEditZoomRegion(
+        zoom.regions.map((r) => (r.id === id ? placed : r)),
+        id,
+        rest
+      ),
+    };
+  }
   // Property edits keep an active source placement; cut-hidden result caches are not neighbors.
   if (!originalRegion.dormant && patch.start === undefined && patch.end === undefined)
-    return { ...zoom, regions: updateQuickEditZoomRegion(zoom.regions, id, patch) };
+    return {
+      ...zoom,
+      regions: updateQuickEditZoomRegion(zoom.regions, id, patch, (regions) =>
+        reviewFocusLinkPositions(regions, timeMap)
+      ),
+    };
   if (
-    originalRegion.visualAnchor &&
+    (originalRegion.visualAnchor || originalRegion.binding === 'timeline') &&
     timeMap &&
     (patch.start !== undefined || patch.end !== undefined)
   ) {
@@ -269,6 +290,7 @@ function resetFocusSettings(zoom: ZoomState, id: string, selectedKeyId?: string 
   }
   const reset = fitQuickEditZoomTransitions({
     ...defaults,
+    ...(selected.binding ? { binding: selected.binding } : {}),
     ...(selected.timeDomain ? { timeDomain: selected.timeDomain } : {}),
     ...(selected.visualAnchor ? { visualAnchor: selected.visualAnchor } : {}),
     ...(selected.overlapPolicy ? { overlapPolicy: selected.overlapPolicy } : {}),
@@ -851,6 +873,7 @@ export function useReviewZoomEditor(args: ZoomEditorArgs) {
     updateKeyAnimation,
     recoverKey,
     linkSelection,
+    linkTimeMap: args.timeMap,
     setLinkSelection,
     add,
     addRegion: (

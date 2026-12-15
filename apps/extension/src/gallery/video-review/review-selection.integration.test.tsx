@@ -263,6 +263,26 @@ it.each(['ordinary playback', 'a freeze boundary'] as const)(
       container: 'webm',
       rotation: 0,
     });
+    // Advance the loading fallback and the media clock together, independent of host load.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    // JSDOM cannot draw an HTMLVideoElement. Supply only the decoded pixels at capture.
+    const owner = await import('./preview-presentation-frame');
+    const capture = owner.captureReviewPreviewFrame;
+    const raster = document.createElement('canvas');
+    raster.width = 320;
+    raster.height = 180;
+    raster.getContext('2d')!.fillRect(0, 0, raster.width, raster.height);
+    const frame = vi.spyOn(owner, 'captureReviewPreviewFrame').mockImplementation((args) =>
+      capture({
+        ...args,
+        video: Object.assign(raster, {
+          videoWidth: args.video.videoWidth,
+          videoHeight: args.video.videoHeight,
+          readyState: args.video.readyState,
+          seeking: args.video.seeking,
+        }) as unknown as HTMLVideoElement,
+      })
+    );
     integration.useSilentMediaFixture = true;
     vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
     let now = 0;
@@ -276,7 +296,9 @@ it.each(['ordinary playback', 'a freeze boundary'] as const)(
     vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id));
     const tick = async (video: HTMLVideoElement, time: number, mediaTime = time) => {
       await act(async () => {
+        const elapsed = time * 1000 - now;
         now = time * 1000;
+        await vi.advanceTimersByTimeAsync(elapsed);
         video.currentTime = mediaTime;
         video.dispatchEvent(new Event('timeupdate'));
         const callbacks = [...frames.values()];
@@ -304,14 +326,19 @@ it.each(['ordinary playback', 'a freeze boundary'] as const)(
       Object.defineProperties(video, {
         duration: { value: 4 },
         readyState: { value: 4 },
+        videoWidth: { value: 320 },
+        videoHeight: { value: 180 },
       });
       await act(async () => {
         video.dispatchEvent(new Event('loadedmetadata'));
         video.dispatchEvent(new Event('canplay'));
       });
+
       expect(fixture.button('play').disabled).toBe(false);
       await fixture.click('play');
       expect(video.play).toHaveBeenCalled();
+      // Let the first captured picture publish on the next animation frame before counting.
+      if (withFreeze) await tick(video, 0.2);
       await tick(video, 0.25);
       expect(video.paused).toBe(false);
       for (const counter of counters) {
@@ -350,6 +377,10 @@ it.each(['ordinary playback', 'a freeze boundary'] as const)(
       expect(
         fixture.host.querySelector('[data-ui="gallery.videoReview.previewWaiting"]')
       ).toBeNull();
+      if (withFreeze) expect(frame.mock.calls.length).toBeGreaterThan(1);
+      expect(
+        fixture.host.querySelector('[data-ui="gallery.videoReview.previewFailure"]')
+      ).toBeNull();
       await fixture.click('pause');
       expect(video.paused).toBe(true);
       const paused = offset();
@@ -358,6 +389,7 @@ it.each(['ordinary playback', 'a freeze boundary'] as const)(
       expect(offset()).toBeLessThan(paused);
     } finally {
       await fixture.cleanup();
+      vi.useRealTimers();
       integration.useSilentMediaFixture = false;
     }
   }

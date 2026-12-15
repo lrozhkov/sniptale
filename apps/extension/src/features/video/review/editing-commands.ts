@@ -715,7 +715,8 @@ function connectCamera(
   const last = groups.find((g) => g.region.id === source.id)?.slices.at(-1);
   if (
     !last ||
-    !resolveQuickEditFocusLink(regions, source.id, { sourceTime: true }) ||
+    (!regions.some((r) => r.binding === 'timeline') &&
+      !resolveQuickEditFocusLink(regions, source.id, { sourceTime: true })) ||
     resolveQuickEditFocusLink(
       groups.flatMap((g) => g.slices),
       last.id

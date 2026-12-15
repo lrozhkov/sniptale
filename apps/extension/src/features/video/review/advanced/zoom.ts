@@ -118,6 +118,7 @@ export function spatialFocus(region: QuickEditZoomRegion): QuickEditZoomRegion {
 }
 
 export type QuickEditZoomRegionPatch = {
+  binding?: 'timeline' | 'recording';
   effect?: '3d' | null;
   spatialMotion?: QuickEditZoomRegion['spatialMotion'] | null;
   cameraFollow?: QuickEditZoomRegion['cameraFollow'] | null;
@@ -144,7 +145,8 @@ export type QuickEditZoomRegionPatch = {
 export function updateQuickEditZoomRegion(
   regions: readonly QuickEditZoomRegion[],
   id: string,
-  patch: QuickEditZoomRegionPatch
+  patch: QuickEditZoomRegionPatch,
+  linkLayout?: (regions: readonly QuickEditZoomRegion[]) => readonly QuickEditZoomRegion[]
 ): QuickEditZoomRegion[] {
   if (
     (patch.spatialMotion !== null && parseCameraSpatialMotion(patch.spatialMotion) === null) ||
@@ -247,7 +249,10 @@ export function updateQuickEditZoomRegion(
   if (rejected) return [...regions];
   const candidate = updated.find((region) => region.id === id);
   if (candidate && quickEditFocusConflicts(updated, candidate)) return [...regions];
-  if (patch.linkTo && !resolveQuickEditFocusLink(updated, id, { sourceTime: true }))
+  if (
+    patch.linkTo &&
+    !resolveQuickEditFocusLink(linkLayout?.(updated) ?? updated, id, { sourceTime: true })
+  )
     return [...regions];
   return updated.map((region) => {
     if (!region.linkTo) return region;

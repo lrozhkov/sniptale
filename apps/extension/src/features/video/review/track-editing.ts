@@ -13,7 +13,7 @@ import {
   createReviewTextDocument,
   editReviewTextFragment,
 } from './text-document';
-import { placeReviewFocus, projectReviewFocus } from './focus-edits';
+import { bindReviewFocus, placeReviewFocus, projectReviewFocus } from './focus-edits';
 import { audioBindingBudget, bindReviewAudioClip } from './voiceover-edits';
 import { buildReviewAudioTimeMap, buildReviewTimeMap, type ReviewTimeSegment } from './timeline';
 import { parseReviewOperation } from './validation';
@@ -473,12 +473,20 @@ export function placePatchedFocus(
 ) {
   const startChanged = raw['start'] !== current.start || explicit?.includes('start');
   const endChanged = raw['end'] !== current.end || explicit?.includes('end');
-  if (!startChanged && !endChanged) return;
+  const binding = raw['binding'] ?? 'recording';
+  const rebind = binding !== (current.binding ?? 'recording');
+  if (binding !== 'timeline' && binding !== 'recording') throw Error('invalid-track');
+  if (!startChanged && !endChanged && !rebind) return;
   const slices = startChanged && endChanged ? [] : projectReviewFocus([current], segments);
   const start = startChanged ? raw['start'] : (slices[0]?.start ?? current.start);
   const end = endChanged ? raw['end'] : (slices.at(-1)?.end ?? current.end);
   if (typeof start !== 'number' || typeof end !== 'number') throw Error('invalid-range');
-  const moved = placeReviewFocus(current, { start, end }, segments);
+  const moved = rebind
+    ? bindReviewFocus(current, binding, segments, {
+        ...(startChanged ? { start } : {}),
+        ...(endChanged ? { end } : {}),
+      })
+    : placeReviewFocus(current, { start, end }, segments);
   if (!moved) throw Error('invalid-range');
   delete raw['sourceAnchor'];
   delete raw['visualAnchor'];
@@ -508,7 +516,10 @@ function placeTrackFocus(
     const fields = edges.get(raw);
     if (
       !current ||
-      (!fields?.length && raw['start'] === current.start && raw['end'] === current.end)
+      (!fields?.length &&
+        raw['binding'] === current.binding &&
+        raw['start'] === current.start &&
+        raw['end'] === current.end)
     )
       continue;
     map ??= buildReviewTimeMap(clock.duration, clock.edits);

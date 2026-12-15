@@ -29,6 +29,7 @@ import type {
 } from '../../features/video/review/advanced/types';
 import type { QuickEditZoomRegionPatch } from '../../features/video/review/advanced/zoom';
 import { updateQuickEditBackground } from '../../features/video/review/advanced/background';
+import { reviewFocusLinkPositions } from '../../features/video/review/focus-edits';
 import { resolveQuickEditZoomLink } from '../../features/video/review/advanced/zoom';
 import { useReviewZoomPreview, type useReviewZoomEditor } from './zoom-editor';
 import { ReviewRoleProcessing, ReviewCanvasSettings, ReviewSceneAudio } from './scene-inspector';
@@ -69,7 +70,11 @@ export function ReviewAdvancedPanels(input: ReviewAdvancedPanelsProps) {
   const args = { ...input, zoom };
   if (args.advanced.ui.mode !== 'advanced') return null;
   const zoomRegion = args.zoom.selected(args.advanced.zoom);
-  const active = zoomRegion ? resolveQuickEditActiveFocusRegions(args.advanced.zoom.regions) : [];
+  const layout =
+    zoomRegion || args.zoom.linkSelection
+      ? reviewFocusLinkPositions(args.advanced.zoom.regions, args.zoom.linkTimeMap)
+      : [];
+  const active = zoomRegion ? resolveQuickEditActiveFocusRegions(layout) : [];
   const boundary = (id: string | undefined) => {
     if (!id) return;
     const pair = resolveQuickEditFocusLink(active, id);
@@ -82,7 +87,7 @@ export function ReviewAdvancedPanels(input: ReviewAdvancedPanelsProps) {
   const link =
     args.zoom.linkSelection === null
       ? null
-      : resolveQuickEditZoomLink(args.advanced.zoom.regions, args.zoom.linkSelection);
+      : resolveQuickEditZoomLink(layout, args.zoom.linkSelection);
   return (
     <>
       {link ? (

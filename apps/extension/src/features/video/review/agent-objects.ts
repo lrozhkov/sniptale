@@ -246,6 +246,8 @@ export function constraints(path: string[], key: string, value: unknown) {
   }
   if (path[0] === 'zoom' && ['enter.duration', 'exit.duration'].includes(key))
     return { min: 0, max: MAX_QUICK_EDIT_TRANSITION, unit: 'seconds' };
+  if (isFocus(path) && key === 'binding')
+    return { values: ['timeline', 'recording'], initial: 'recording' };
   if (path[0] === 'zoom' && key.startsWith('transform.')) {
     if (key === 'transform.scale')
       return { min: MIN_QUICK_EDIT_CAMERA_SCALE, max: MAX_QUICK_EDIT_CAMERA_SCALE };
@@ -894,7 +896,8 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
       });
     }
   }
-  if (externalAudio && value['binding'] === undefined) walk({ binding: 'recording' }, []);
+  if ((externalAudio || isFocus(path)) && value['binding'] === undefined)
+    walk({ binding: 'recording' }, []);
   if (externalAudio && path[1] === 'voiceover' && value['tempo'] === undefined)
     walk({ tempo: audioClipFields.tempo.initial }, []);
   if (path[0] === 'audio' && path[1] === 'music' && path.length === 3 && !value['role'])
@@ -1343,7 +1346,10 @@ export function planObjectEdit(
       operation: { ...metadata, target: 'advancedContent' as const, before: content, after },
     };
   }
-  if (isFocus(path) && changes.some((c) => c.path[0] === 'start' || c.path[0] === 'end')) {
+  if (
+    isFocus(path) &&
+    changes.some((c) => c.path[0] === 'binding' || c.path[0] === 'start' || c.path[0] === 'end')
+  ) {
     const current = content.zoom.regions.find((r) => r.id === value['id']);
     if (!current) throw Error('missing-item');
     placePatchedFocus(

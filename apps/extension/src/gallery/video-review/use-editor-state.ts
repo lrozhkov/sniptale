@@ -1458,6 +1458,21 @@ function reviewAdvancedControls(
 }
 
 /** Reports explicit UI action status separately from field recovery; the session serializes writes. */
+function reviewActionFailure(error: unknown) {
+  if (error instanceof ReviewTrackLocked) return translate('gallery.videoReview.trackEditBlocked');
+  if (error instanceof Error) {
+    switch (error.message) {
+      case 'focus-binding-conflict':
+        return translate('gallery.videoReview.focusBindingConflict');
+      case 'focus-outside-timeline':
+        return translate('gallery.videoReview.focusOutsideTimeline');
+      case 'audio-outside-timeline':
+        return translate('gallery.videoReview.audioOutsideTimeline');
+    }
+  }
+  return translate('gallery.videoReview.saveFailed');
+}
+
 function useReviewActionStatus(composer: ReturnType<typeof useReviewComposer>) {
   const [busy, updateBusy] = useState(false);
   const busyRef = useRef(false);
@@ -1478,15 +1493,7 @@ function useReviewActionStatus(composer: ReturnType<typeof useReviewComposer>) {
       if (success) setMessage(success);
       return true;
     } catch (error) {
-      setMessage(
-        translate(
-          error instanceof Error && error.message === 'audio-outside-timeline'
-            ? 'gallery.videoReview.audioOutsideTimeline'
-            : error instanceof ReviewTrackLocked
-              ? 'gallery.videoReview.trackEditBlocked'
-              : 'gallery.videoReview.saveFailed'
-        )
-      );
+      setMessage(reviewActionFailure(error));
       return false;
     } finally {
       clearTimeout(busyTimer);

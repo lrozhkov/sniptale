@@ -19,7 +19,8 @@ import {
 import { inspectTracks, insertAnimation } from './agent-tracks';
 import {
   ReviewHistoryError,
-  checkTimelineAudio,
+  isReviewPlacementFailure,
+  checkTimelinePlacement,
   equalAdvancedContentValue,
   CANONICAL_REVIEW_EDIT_FLAGS,
 } from '../../features/video/review/document';
@@ -824,9 +825,9 @@ export function createGalleryAgentSession(
           return { version: currentVersion, dirty, applied: false, results: [], issues };
         const candidate = { ...current(), document: { ...projected, advancedContent: after } };
         try {
-          checkTimelineAudio(candidate.document, workspace.source);
+          checkTimelinePlacement(candidate.document, workspace.source);
         } catch (error) {
-          if (!(error instanceof ReviewHistoryError) || error.reason !== 'audio-outside-timeline')
+          if (!(error instanceof ReviewHistoryError) || !isReviewPlacementFailure(error.reason))
             throw error;
           const index = request.timeline.length - 1;
           if (!request.dryRun)

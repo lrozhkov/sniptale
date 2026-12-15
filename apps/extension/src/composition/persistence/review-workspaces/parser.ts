@@ -19,6 +19,7 @@ import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import {
   applyReviewOperation,
   ReviewHistoryError,
+  isReviewPlacementFailure,
   createReviewAdvancedContentOperation,
   reviewAdvancedContentBaseline,
 } from '../../../features/video/review/document';
@@ -1044,11 +1045,14 @@ export function advanceAdmittedVideoWorkspaceMetadata(
 
 export type LocalAdvancedContentAppendAdmission =
   | { status: 'admitted'; workspace: VideoWorkspace }
-  | { status: 'invalid'; reason?: 'audio-outside-timeline' }
+  | {
+      status: 'invalid';
+      reason?: 'audio-outside-timeline' | 'focus-outside-timeline' | 'focus-binding-conflict';
+    }
   | { status: 'fallback' };
 
 function invalidLocalAppend(error: unknown): LocalAdvancedContentAppendAdmission {
-  return error instanceof ReviewHistoryError && error.reason === 'audio-outside-timeline'
+  return error instanceof ReviewHistoryError && isReviewPlacementFailure(error.reason)
     ? { status: 'invalid', reason: error.reason }
     : { status: 'invalid' };
 }

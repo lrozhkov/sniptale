@@ -40,6 +40,7 @@ function sourceAnimationClock(
 ) {
   const binding = region.sourceBinding;
   const clip = project?.clips.find((item) => item.id === binding?.clipId);
+  if (binding?.phaseProjection === 'held-result') return null;
   if (!binding || clip?.type !== 'VIDEO' || !clip.playbackWindow) return null;
   const window = clip.playbackWindow;
   const rate = normalizeClipPlaybackRate(clip.playbackRate ?? 1);
@@ -190,7 +191,8 @@ export function motionKeyPhase(
   region: VideoProjectMotionRegion,
   at: number
 ) {
-  const binding = region.sourceBinding;
+  const binding =
+    region.sourceBinding?.phaseProjection === 'held-result' ? undefined : region.sourceBinding;
   const clip = project.clips.find((item) => item.id === binding?.clipId);
   if (binding && clip?.type === 'VIDEO') {
     const source = getVideoClipSourceTime(clip, at) + (clip.cameraTiming?.offsetSeconds ?? 0);
@@ -213,7 +215,8 @@ export function motionKeyProjectTime(
   phase: number
 ) {
   if (part.duration <= 0) return null;
-  const binding = part.sourceBinding;
+  const binding =
+    part.sourceBinding?.phaseProjection === 'held-result' ? undefined : part.sourceBinding;
   const animation = binding?.animation ??
     part.animation ?? { start: 0, end: part.duration, duration: part.duration };
   const progress =
