@@ -273,6 +273,8 @@ Use `timeline.edit` for source edits and transitions. Use `kind: "update"` with 
 
 - For an independent transition, use `{"kind":"transition","start":3,"end":4,"split":3.5,"effect":{"type":"dissolve"}}`.
 - For a cut, supply `transition` with `before` and `after` durations. For GL effects, read `tracks transitions NAME`. Use its full selection with `type: "gl"` and `easing: "EASE_IN_OUT"`. Edit only the control values.
+- Read `tracks objects edits/@ID` before an update. Pass the returned object address to `timeline.edit` with `kind: "object"` and `action: "update"`. Use the raw edit ID with `kind: "update"`. The batch `operations` list cannot update source edits. A cut uses `transition`. A standalone transition uses `effect` and a separate `split` time. Set the whole effect when you change its type. For a cut without a transition, set the whole `transition` to its suggested `initial` object. Use `remove` on that field to keep the cut without the transition.
+- Set `scope` to `video` to keep screen graphics steady, or `scene` to include the full frame. For example, use `{"action":"set","path":["transition","scope"],"value":"scene"}` on a cut. Copy each shader control path exactly. Keep `direction.x` as one path element.
 - For an installed animation, read `tracks animation PACK DOCUMENT`. Use `kind: "animation"` with `packId`, `documentId`, `sha256`, `timeDomain`, `start`, and `end`. This operation requires a real insertion. Use `annotationEffects.instances` to adjust the controls and placement later.
 - In an inspector assignment, use dedicated batch operations. Raw patches, overlays, switches, and catalog insertions require a separate editing session.
 

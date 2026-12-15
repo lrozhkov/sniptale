@@ -552,3 +552,34 @@ it('rejects stale presentation video before requesting the next part', async () 
   expect(fetcher).toHaveBeenCalledOnce();
   expect(write).not.toHaveBeenCalled();
 });
+
+it('round trips the implicit scene scope across direct and addressed timeline edits', async () => {
+  const editor = mount();
+  try {
+    const inserted = await editor.edit({
+      kind: 'transition',
+      start: 2,
+      end: 4,
+      split: 3,
+      effect: { type: 'dissolve', scope: 'video' },
+    });
+    if (!('id' in inserted)) throw Error('missing-edit');
+    const { id } = inserted;
+    const inspect = () => editor.agent.execute({ type: 'project.inspect' });
+    const changes = [{ action: 'set', path: ['effect', 'scope'], value: 'scene' }];
+    const patch = {
+      edit: { kind: 'object', action: 'update', id: 'edits/@' + id, changes },
+    };
+    const before = await inspect();
+    await editor.send('timeline.edit', { ...patch, dryRun: true });
+    expect(await inspect()).toEqual(before);
+    await editor.send('timeline.edit', patch);
+    expect(await inspect()).not.toHaveProperty(['edits', '0', 'effect', 'scope']);
+    await editor.send('history.undo', {});
+    expect(await inspect()).toMatchObject({ edits: [{ effect: { scope: 'video' } }] });
+    await editor.edit({ kind: 'update', id, changes });
+    expect(await inspect()).not.toHaveProperty(['edits', '0', 'effect', 'scope']);
+  } finally {
+    await editor.close();
+  }
+});

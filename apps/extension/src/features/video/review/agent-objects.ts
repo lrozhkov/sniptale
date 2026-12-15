@@ -1,3 +1,4 @@
+import { editProperties } from './agent-edit-properties';
 import { presentationCatalog, patchPresentation } from './agent-presentation';
 import { createNeutralPresentationSettings } from './advanced/presentation';
 import {
@@ -122,6 +123,7 @@ import { REVIEW_SPEED_RATES } from './speed';
 import {
   patchTrackContent,
   patchTrackValue,
+  normalizeEditScope,
   trackMemberKey,
   readTrackValue,
 } from './track-editing';
@@ -488,6 +490,10 @@ function focusSettings(item: Item, document: ReviewDocument, changes?: Request['
 
 function properties(item: Item, document: ReviewDocument, at?: number, duration?: number) {
   const { path, value } = item;
+  if (path[0] === 'edits' && path.length === 2) {
+    const edit = document.edits.find((entry) => entry.id === value['id']);
+    if (edit) return editProperties(edit, document, duration);
+  }
   if (path[0] === 'presentation' && path.length === 1)
     return presentationCatalog(
       document.advancedContent.presentation,
@@ -1000,6 +1006,7 @@ export function inspectReviewObjects(
   if (!item) throw new Error('missing-item');
   return {
     ...describe(id, item),
+    ...(item.path[0] === 'edits' ? { command: 'timeline.edit', edit: { kind: 'object', id } } : {}),
     ...(isFocus(item.path) ? { dependents: incomingLinks(document, item) } : {}),
     ...(item.path[1] === 'shapeClips' && item.path.length === 3
       ? {
@@ -1265,6 +1272,7 @@ export function planObjectEdit(
     const target =
       root === 'edits' ? 'edit' : root === 'annotations' ? 'annotation' : 'canvasComment';
     const after = remove ? null : next;
+    if (target === 'edit') normalizeEditScope(after);
     const operation = parseReviewOperation(
       { ...metadata, target, before: duplicate ? null : value, after },
       duration

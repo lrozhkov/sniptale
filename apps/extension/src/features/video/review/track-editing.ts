@@ -338,6 +338,7 @@ export function planExistingEdit(
       : edit.kind === 'delete'
         ? null
         : patchTrackValue(before, edit.changes);
+  if (target === 'edit') normalizeEditScope(after);
   const operation = parseReviewOperation(
     { id: crypto.randomUUID(), at: Date.now(), target, before, after },
     duration
@@ -356,4 +357,16 @@ export function planExistingEdit(
       throw new Error('invalid-frame');
   }
   return { id, operation };
+}
+
+/** The parser stores whole-scene scope by omission. Only canonicalize this explicit alias on a private patch. */
+export function normalizeEditScope(edit: unknown) {
+  if (!isPlainRecord(edit)) return;
+  const effect =
+    edit['kind'] === 'cut'
+      ? edit['transition']
+      : edit['kind'] === 'transition'
+        ? edit['effect']
+        : null;
+  if (isPlainRecord(effect) && effect['scope'] === 'scene') delete effect['scope'];
 }

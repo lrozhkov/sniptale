@@ -1,3 +1,4 @@
+import { shaderProperties } from './agent-edit-properties';
 import { imageSeconds } from '../project/scene/bookend-media';
 import { joinPortionBounds, joinSeconds } from '../project/scene/composition-join';
 import {
@@ -144,6 +145,7 @@ export function presentationCatalog(
     }
     if (value?.type === 'gl') {
       add([join, 'selection'], value.selection, { ...state, catalog: 'transitions' });
+      fields.push(...shaderProperties(join, value.selection, state));
       add([join, 'easing'], value.easing, { ...state, values: ['LINEAR', 'EASE_IN_OUT'] });
     } else
       add([join, 'color'], value?.color ?? '#000000ff', {

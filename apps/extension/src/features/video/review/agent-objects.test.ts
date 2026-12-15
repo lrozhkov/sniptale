@@ -1780,6 +1780,16 @@ it('exposes and edits a retained image join with bounded timing', () => {
     'introTransition.type': 'gl',
     'introTransition.selection': selection,
   });
+  expect(inspectReviewObjects(doc, 'presentation', undefined, 10)).toMatchObject({
+    properties: expect.arrayContaining([
+      expect.objectContaining({
+        path: ['introTransition', 'selection', 'values', 'pleats'],
+        current: 4,
+        min: 1,
+        max: 12,
+      }),
+    ]),
+  });
   expect(doc.advancedContent.presentation?.introTransition).toMatchObject({
     type: 'gl',
     selection,

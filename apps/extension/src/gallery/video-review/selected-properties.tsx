@@ -1,6 +1,9 @@
 import { graphicName } from './graphic-kind';
 import { TransitionScopeField } from '../../ui/presentation-join-fields';
-import { REVIEW_TRANSITION_MIN_SIDE } from '../../features/video/review/transition-edit';
+import {
+  REVIEW_TRANSITION_MIN_SIDE,
+  reviewCutPortionSeconds,
+} from '../../features/video/review/transition-edit';
 import {
   ReviewTransitionEffectParameters,
   ReviewTransitionPresetField,
@@ -888,11 +891,11 @@ function CutTransitionFields(props: {
         standalone
           ? Math.max(REVIEW_TRANSITION_MIN_SIDE, total - REVIEW_TRANSITION_MIN_SIDE)
           : field === 'total'
-            ? 60
-            : 60 - current[field === 'before' ? 'after' : 'before']
+            ? reviewCutPortionSeconds.max
+            : reviewCutPortionSeconds.max - current[field === 'before' ? 'after' : 'before']
       }
       unit="s"
-      step={0.05}
+      step={reviewCutPortionSeconds.step}
       precision={3}
       onPreviewValue={(value) => setDraft(change(field, value))}
       onCommitValue={(value) => void commit(change(field, value))}
@@ -917,8 +920,8 @@ function CutTransitionFields(props: {
             return;
           }
           const timing = {
-            before: draft?.before ?? 0.25,
-            after: draft?.after ?? 0.25,
+            before: draft?.before ?? reviewCutPortionSeconds.initial,
+            after: draft?.after ?? reviewCutPortionSeconds.initial,
             ...(draft?.scope ? { scope: draft.scope } : {}),
           };
           void commit({ ...timing, ...choice });
