@@ -1,3 +1,4 @@
+import { useReviewRemovalSource } from './review-removal';
 import { ReviewTrackLocked } from '../../features/video/review/advanced/track-controls';
 import { reviewPlaybackFailureMessage } from './feedback';
 import type { ReviewTransportFailure } from './transport';
@@ -70,6 +71,7 @@ import { buildReviewTimeMap, type ReviewTimeSegment } from '../../features/video
 
 export function useReviewEditorState(resource: LoadedReview, mappedOriginal = false) {
   const core = useReviewEditorCore(resource, mappedOriginal);
+  useReviewRemovalSource(core.advancedState.readCurrentContent);
   const {
     session,
     source,

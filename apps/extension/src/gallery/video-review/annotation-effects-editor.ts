@@ -1,3 +1,4 @@
+import { useReviewRemoval } from './review-removal';
 import type { SpeedInterval } from '../../ui/key-speed';
 import { removeReviewGraphics } from '../../features/video/review/annotation-effects/types';
 import { createLiveTool, startLiveArea, type LiveLayout } from './live-region-edit';
@@ -336,6 +337,7 @@ export function useReviewAnnotationEffects(
   },
   acquire = applyReviewAnnotationCatalogDocument
 ) {
+  const requestRemoval = useReviewRemoval();
   const latest = useRef(args);
   latest.current = args;
   const mounted = useRef(true);
@@ -1037,10 +1039,11 @@ export function useReviewAnnotationEffects(
         setFailure(null);
       });
     },
-    remove: (id: string) => {
-      if (draft.current) cancelGesture();
-      void mutate((lane) => lane && removeReviewGraphics(lane, new Set([id])));
-    },
+    remove: (id: string) =>
+      requestRemoval([{ kind: 'annotation-effect', id }], (valid) => {
+        if (draft.current) cancelGesture();
+        void mutate((lane) => (lane && valid() ? removeReviewGraphics(lane, new Set([id])) : lane));
+      }),
     splitShape: (id: string, time: number) => editShapeAt(id, time, 'split'),
     copyGroup: (id: string, time: number, seek?: (at: number) => void) =>
       editShapeAt(id, time, 'group', seek),

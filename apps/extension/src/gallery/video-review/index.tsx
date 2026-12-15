@@ -1,3 +1,4 @@
+import { ReviewRemovalProvider } from './review-removal';
 import { ReviewTrackRevealProvider } from './track-workspace';
 import { usesPreviousGraphicsSwitch } from '../../features/video/review/advanced/track-controls';
 import { createReviewAgent } from './review-agent';
@@ -2251,16 +2252,18 @@ export function VideoReview({
           key={`${resource.snapshot.workspace.aggregateId}:${resource.snapshot.workspace.createdAt}`}
         >
           <ReviewTrackRevealProvider>
-            <ReviewEditor
-              resource={resource}
-              onProjectCreated={(id, originalId) => {
-                if (onNewProject) return onNewProject();
-                setActive({ aggregateId: id, sourceMediaId: originalId });
-              }}
-              onBack={onBack}
-              onClose={onClose}
-              onJoinPreview={onJoinPreview}
-            />
+            <ReviewRemovalProvider session={resource.session}>
+              <ReviewEditor
+                resource={resource}
+                onProjectCreated={(id, originalId) => {
+                  if (onNewProject) return onNewProject();
+                  setActive({ aggregateId: id, sourceMediaId: originalId });
+                }}
+                onBack={onBack}
+                onClose={onClose}
+                onJoinPreview={onJoinPreview}
+              />
+            </ReviewRemovalProvider>
           </ReviewTrackRevealProvider>
         </ReviewPresetDrawerProvider>
       ) : (

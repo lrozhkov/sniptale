@@ -1,3 +1,4 @@
+import { useReviewRemoval } from './review-removal';
 import { reviewVisualAnchorSourceRange } from '../../features/video/review/visual-anchor';
 import {
   createQuickEditBorder,
@@ -597,13 +598,16 @@ export function useReviewZoomEditor(args: ZoomEditorArgs) {
     const id = addZoomAt(args, at, timelineDuration, insertionType);
     if (id) setSelection(id);
   };
-  const remove = (id: string) => {
-    args.setZoom((zoom) => ({
-      ...zoom,
-      regions: removeReviewFocusRegions(zoom.regions, new Set([id])),
-    }));
-    setSelection(selection === id ? null : selection);
-  };
+  const requestRemoval = useReviewRemoval();
+  const remove = (id: string) =>
+    requestRemoval([{ kind: 'zoom', id }], (valid) => {
+      if (!valid()) return;
+      args.setZoom((zoom) => ({
+        ...zoom,
+        regions: removeReviewFocusRegions(zoom.regions, new Set([id])),
+      }));
+      setSelection(selection === id ? null : selection);
+    });
   const resetPosition = (id: string) => {
     setDraft(null);
     const keyId = selection === id ? selectedKeyId : null;

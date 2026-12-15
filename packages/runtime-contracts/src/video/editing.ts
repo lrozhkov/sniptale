@@ -238,7 +238,9 @@ const objectEdit = {
   onDependents: z
     .literal('unlink')
     .optional()
-    .describe('For a focus deletion, unlink incoming camera links. Inspect dependents first.'),
+    .describe(
+      'Inspect titles or dependents first. Keep linked titles or shots when deleting a shape or focus.'
+    ),
 };
 const numberField = ({ min, max, unit, initial }: typeof rectangleFields.x) =>
   z

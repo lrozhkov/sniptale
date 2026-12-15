@@ -163,7 +163,7 @@ The CLI checks the plan first. Each step uses the previous response version. Eac
 
 Give a new focus, highlight, chapter, title, narration cue, or shape a unique `ref` in the batch. Use `$name` in a later `object.edit` operation. After the batch, use `objectId` for `tracks.read` and `object.edit`. Keep the short `id` for commands such as `focus.update`.
 
-Read the focus object before deletion. If it has incoming links, check `dependents`. Set `onDependents` to `"unlink"` to remove those links and keep the other shots. A single copy gets new key IDs and no outgoing link. Overlapping copies of a zoom stay inactive until you move them to a free interval.
+Before deletion, read `titles` on a shape or `dependents` on a focus. To keep the titles or shots without their links, use `object.edit` with `action: "delete"` and `onDependents: "unlink"`. A single copy gets new key IDs and no outgoing link. Overlapping copies of a zoom stay inactive until you move them to a free interval.
 
 To change the stacking order of a shape, title or animation, read its `order` property with `tracks objects ID`. Use the number in `front` or `back` as the value for `{"action":"set","path":["order"],"value":0}` in `object.edit`. The other layers keep their relative order. Read the new order before you move another layer. Check the frame. The order applies within each plane.
 

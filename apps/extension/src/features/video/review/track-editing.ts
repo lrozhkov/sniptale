@@ -531,7 +531,8 @@ export function patchTrackContent(
   content: QuickEditAdvancedContent,
   changes: Patch[],
   copies?: ReadonlyMap<string, string>,
-  clock?: EditClock
+  clock?: EditClock,
+  unlinkShapeId?: string
 ) {
   const focus = clock && changes.some((c) => c.path[0] === 'zoom');
   const audio = clock && changes.some((c) => c.path[0] === 'audio');
@@ -560,10 +561,18 @@ export function patchTrackContent(
       const removed = new Set(
         content.annotationEffects.shapeClips.filter((c) => !remaining.has(c.id)).map((c) => c.id)
       );
+      const parents = new Map(
+        content.annotationEffects.textClips?.map((clip) => [clip.id, clip.parent?.id])
+      );
       for (const clip of lane['textClips']) {
-        if (!isPlainRecord(clip) || !isPlainRecord(clip['parent'])) continue;
+        if (!isPlainRecord(clip)) continue;
+        const previous = typeof clip['id'] === 'string' ? parents.get(clip['id']) : undefined;
+        if (previous && removed.has(previous) && previous !== unlinkShapeId)
+          throw new Error('shape-has-titles');
+        if (!isPlainRecord(clip['parent'])) continue;
         const id = clip['parent']['id'];
         if (typeof id === 'string' && removed.has(id)) {
+          if (id !== unlinkShapeId) throw new Error('shape-has-titles');
           delete clip['parent'];
           clip['clipToBox'] = true;
         }

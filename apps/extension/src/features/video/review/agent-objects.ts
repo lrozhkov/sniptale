@@ -1101,7 +1101,8 @@ export function planObjectEdit(
   )
     throw new Error('invalid-request');
   if (duplicate && !canDuplicate(item)) throw new Error('source-bound');
-  if (edit.onDependents && (!remove || !isFocus(path))) throw new Error('invalid-request');
+  if (edit.onDependents && (!remove || (!isFocus(path) && !shape)))
+    throw new Error('invalid-request');
   if (edit.group) {
     const before = document.advancedContent;
     const lane = before.annotationEffects;
@@ -1488,6 +1489,9 @@ export function planObjectEdit(
             ? { audioStartExplicit: changes.some((c) => c.path[0] === 'timelineStart') }
             : {}),
         }
+      : undefined,
+    shape && remove && edit.onDependents === 'unlink' && typeof value['id'] === 'string'
+      ? value['id']
       : undefined
   );
   if (targetOrder !== undefined) {

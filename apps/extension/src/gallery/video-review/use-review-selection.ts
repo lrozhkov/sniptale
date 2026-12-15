@@ -708,9 +708,9 @@ export function useReviewSelectionLifecycle(args: {
   run(action: () => Promise<unknown>): Promise<unknown>;
   deleteCanvas(id: string): void;
   deleteText?(id: string): void;
-  deleteAnnotationEffect?(id: string): void;
+  deleteAnnotationEffect?(id: string): void | boolean;
   deleteSourceStyle?(id: string): void;
-  deleteZoom(id: string): void;
+  deleteZoom(id: string): void | boolean;
   deleteZoomKey?(regionId: string, keyId: string): void;
   deleteZoomLink(id: string): void;
   deleteAudio(lane: 'voiceover' | 'music', id: string): void;
@@ -816,12 +816,13 @@ export function useReviewSelectionLifecycle(args: {
     );
     if (historyRemoval) void args.run(() => args.commit(historyRemoval));
     else if (args.selection.kind === 'canvas-comment') args.deleteCanvas(args.selection.id);
-    else if (args.selection.kind === 'annotation-effect')
-      args.deleteAnnotationEffect?.(args.selection.id);
-    else if (args.selection.kind === 'source-style') args.deleteSourceStyle?.(args.selection.id);
+    else if (args.selection.kind === 'annotation-effect') {
+      if (args.deleteAnnotationEffect?.(args.selection.id) === false) return;
+    } else if (args.selection.kind === 'source-style') args.deleteSourceStyle?.(args.selection.id);
     else if (args.selection.kind === 'text') args.deleteText?.(args.selection.id);
-    else if (args.selection.kind === 'zoom') args.deleteZoom(args.selection.id);
-    else if (args.selection.kind === 'zoom-link') args.deleteZoomLink(args.selection.id);
+    else if (args.selection.kind === 'zoom') {
+      if (args.deleteZoom(args.selection.id) === false) return;
+    } else if (args.selection.kind === 'zoom-link') args.deleteZoomLink(args.selection.id);
     else if (args.selection.kind === 'original-audio')
       args.deleteOriginalAudio?.(args.selection.id);
     else if (

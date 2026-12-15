@@ -1,3 +1,4 @@
+import { useReviewRemoval } from './review-removal';
 import { useContext, useLayoutEffect, useState } from 'react';
 import { Copy, Trash2, Volume2, VolumeX, X } from 'lucide-react';
 import { translate } from '../../platform/i18n';
@@ -91,7 +92,13 @@ export function ReviewTimelineBatchInspector({
         )
     );
   const disabled = pending || busy;
-  const apply = async (operation: 'remove' | 'mute' | 'clone') => {
+  const requestRemoval = useReviewRemoval();
+  const apply = (operation: 'remove' | 'mute' | 'clone') => {
+    if (operation === 'remove')
+      requestRemoval(selections, (valid) => void execute(operation, valid));
+    else void execute(operation);
+  };
+  const execute = async (operation: 'remove' | 'mute' | 'clone', valid?: () => boolean) => {
     if (
       disabled ||
       !commands.canStart() ||
@@ -103,6 +110,7 @@ export function ReviewTimelineBatchInspector({
     try {
       await commands.run(async () => {
         await (commands.drainAdvanced ? commands.drainAdvanced() : commands.flushAdvanced());
+        if (valid && !valid()) return;
         if (operation === 'clone') {
           completed = await tryCloneReviewTimelineSelection(
             commands,

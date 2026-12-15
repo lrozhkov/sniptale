@@ -905,10 +905,39 @@ it('binds by batch reference, preserves screen pose on reparent and unlinks on d
   expect(detached.after.annotationEffects?.textClips?.[0]?.transform.x).toBeCloseTo(0.4, 8);
   expect(detached.after.annotationEffects?.textClips?.[0]?.parent).toBeUndefined();
   expect(detached.after.annotationEffects?.textClips?.[0]?.clipToBox).toBe(true);
+  const deletion = { type: 'object.edit' as const, action: 'delete' as const, id: '$row' };
+  expect(() => planReviewBatch(document, 12, [shape, text, deletion])).toThrow('shape-has-titles');
+  const bound = planReviewBatch(document, 12, [shape, text]).after;
+  const doc = { ...document, advancedContent: bound };
+  const lane = bound.annotationEffects!;
+  const row = lane.shapeClips![0]!;
+  const { parent: _parent, ...free } = lane.textClips![0]!;
+  for (const change of [
+    { action: 'remove', path: ['annotationEffects', 'shapeClips', '@' + row.id] },
+    { action: 'set', path: ['annotationEffects', 'shapeClips'], value: [] },
+    {
+      action: 'set',
+      path: ['annotationEffects'],
+      value: { ...lane, shapeClips: [], textClips: [free] },
+    },
+  ]) {
+    const issues: Parameters<typeof planReviewBatch>[3] = [];
+    const preview = planReviewBatch(
+      doc,
+      12,
+      [{ type: 'track.patch', changes: [JSON.parse(JSON.stringify(change))] }],
+      issues
+    );
+    expect(issues).toMatchObject([
+      { index: 0, code: 'shape-has-titles', expected: expect.stringContaining('unlink') },
+    ]);
+    expect(preview.after).toBe(bound);
+  }
+  expect(lane.textClips![0]!.parent?.id).toBe(row.id);
   const removed = planReviewBatch(document, 12, [
     shape,
     text,
-    { type: 'object.edit', action: 'delete', id: '$row' },
+    { ...deletion, onDependents: 'unlink' },
   ]);
   expect(removed.after.annotationEffects?.textClips?.[0]?.parent).toBeUndefined();
   expect(() =>

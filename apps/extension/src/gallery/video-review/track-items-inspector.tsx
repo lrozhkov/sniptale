@@ -1,3 +1,4 @@
+import { useReviewRemoval } from './review-removal';
 import { useCallback, useMemo, useState, useRef, useLayoutEffect } from 'react';
 import { ChevronRight, Trash2, X } from 'lucide-react';
 import { translate, useAppLocale } from '../../platform/i18n';
@@ -141,7 +142,13 @@ export function ReviewTrackItemsInspector(props: {
       value ? [...new Set([...current, id])] : current.filter((key) => key !== id)
     );
   }, []);
-  const remove = async () => {
+  const requestRemoval = useReviewRemoval();
+  const remove = () =>
+    requestRemoval(
+      rows.filter((row) => checked.includes(keyOf(row))).map((row) => row.selection),
+      (valid) => void executeRemoval(valid)
+    );
+  const executeRemoval = async (valid: () => boolean) => {
     if (locked || disabled || !checked.length || !commands.canStart()) return;
     const ids = new Set(checked);
     setPending(true);
@@ -149,6 +156,7 @@ export function ReviewTrackItemsInspector(props: {
       await commands.run(async () => {
         await commands.flushAnnotations();
         await (commands.drainAdvanced ? commands.drainAdvanced() : commands.flushAdvanced());
+        if (!valid()) return;
         if (track === 'source') {
           const snapshot = commands.session.getSnapshot();
           const currentDocument = snapshot.document;

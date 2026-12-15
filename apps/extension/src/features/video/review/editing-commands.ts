@@ -629,17 +629,6 @@ function patchIssues(
   code: string,
   failed?: number
 ) {
-  if (code === 'focus-has-links')
-    return [
-      {
-        section: 'operations' as const,
-        index,
-        code,
-        path: ['zoom', 'regions'],
-        expected:
-          'Inspect dependents with tracks.read. Use object.edit with onDependents set to unlink.',
-      },
-    ];
   const hints: EditingBatchIssue[] = [];
   for (const [change, patch] of input.changes.entries()) {
     if (change === failed) {
@@ -809,7 +798,17 @@ export function planReviewBatch(
       const reason = error instanceof Error ? error.message : 'invalid';
       if (!issues) throw new Error('operation:' + index + ':' + reason, { cause: error });
       const code = /^[a-z0-9:-]{1,100}$/.test(reason) ? reason : 'invalid';
-      if (code === 'conflicting-camera-position' || code === 'conflicting-camera-focus') {
+      if (code === 'focus-has-links' || code === 'shape-has-titles') {
+        issues.push({
+          section: 'operations',
+          index,
+          code,
+          path:
+            code === 'focus-has-links' ? ['zoom', 'regions'] : ['annotationEffects', 'shapeClips'],
+          expected:
+            'Inspect titles or dependents with tracks.read. Use object.edit with onDependents set to unlink.',
+        });
+      } else if (code === 'conflicting-camera-position' || code === 'conflicting-camera-focus') {
         issues.push({
           section: 'operations',
           index,

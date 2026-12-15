@@ -78,6 +78,20 @@ export type ReviewTrackItem = {
   inactive?: boolean;
 };
 
+export function reviewFocusLabel(type: ReturnType<typeof quickEditFocusType>) {
+  return translate(
+    type === 'border'
+      ? 'gallery.videoReview.focusBorder'
+      : type === 'lens'
+        ? 'gallery.videoReview.focusLens'
+        : type === '3d'
+          ? 'gallery.videoReview.focus3d'
+          : type === 'spotlight'
+            ? 'gallery.videoReview.focusSpotlight'
+            : 'gallery.videoReview.zoomRegionLabel'
+  );
+}
+
 /** List times use the same source axis as the timeline; authored content is never projected away. */
 export function reviewTrackItems(args: {
   track: QuickEditTrack;
@@ -228,17 +242,7 @@ export function reviewTrackItems(args: {
           id: region.id,
           start: region.sourceAnchor?.start ?? axis.source(region.start),
           end: region.sourceAnchor?.end ?? axis.source(region.end, 'end'),
-          label: translate(
-            type === 'border'
-              ? 'gallery.videoReview.focusBorder'
-              : type === 'lens'
-                ? 'gallery.videoReview.focusLens'
-                : type === '3d'
-                  ? 'gallery.videoReview.focus3d'
-                  : type === 'spotlight'
-                    ? 'gallery.videoReview.focusSpotlight'
-                    : 'gallery.videoReview.zoomRegionLabel'
-          ),
+          label: reviewFocusLabel(type),
           detail: type === 'zoom' ? `${number(region.transform.scale)}×` : '',
           selection: { kind: 'zoom' as const, id: region.id },
           timelineKey: `focus:${region.id}`,
