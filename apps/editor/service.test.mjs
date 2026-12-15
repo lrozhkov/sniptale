@@ -618,6 +618,7 @@ import {
   readRequest,
   runSequence,
   saveFrames,
+  collectFrames,
 } from './requests.mjs';
 import { Readable } from 'node:stream';
 test('reads UTF-8 BOM from stdin and files without leaking malformed requests', async () => {
@@ -668,10 +669,16 @@ test('splits frame budgets without changing versions or writing provider-supplie
     const send = async (request) => {
       if (request.type === 'project.inspect') return { version: 'v' };
       assert.equal(request.version, 'v');
+      assert.deepEqual(request.settings, { frameRate: 30 });
       if (request.times.length > 1) throw Error('frame-budget');
       return { frames: [{ png: 'YQ==', time: request.times[0] }] };
     };
-    const { frames } = await saveFrames(send, '3,1,3', dir);
+    const { frames } = await saveFrames(send, '3,1,3', dir, { settings: '{"frameRate":30}' });
+    await assert.rejects(saveFrames(send, '1', dir, { settings: 'bad' }), /invalid-frame-settings/);
+    await assert.rejects(
+      saveFrames(send, '1', dir, { source: true, settings: '{}' }),
+      /invalid-request/
+    );
     assert.deepEqual(
       frames.map((f) => f.time),
       [3, 1, 3]
@@ -1023,4 +1030,50 @@ test('requests music beats at a file offset without accepting file inputs', () =
   assert.deepEqual(trackReadRequest('beats', [id]).catalog, { kind: 'beats', id });
   for (const extra of [[], [id, '-1'], [id, 'song.wav'], [id, '1', '2']])
     assert.throws(() => trackReadRequest('beats', extra));
+});
+
+test('MCP frame batches retain the requested clock and order and stop on stale or oversized reads', async () => {
+  const version = crypto.randomUUID();
+  const settings = { frameRate: 30, frameRateMode: 'constant' };
+  const request = { type: 'frames.render', times: [13, 14, 13], version, settings };
+  const send = async (input) => {
+    assert.equal(input.version, version);
+    assert.deepEqual(input.settings, settings);
+    if (input.times.length > 1) throw Error('frame-budget');
+    return { version, fps: 30, frames: [{ time: input.times[0], png: 'YQ==' }] };
+  };
+  const result = await collectFrames(send, request);
+  assert.deepEqual(
+    result.frames.map((f) => f.time),
+    request.times
+  );
+  await assert.rejects(
+    collectFrames(async (input) => {
+      if (input.times[0] === 14) throw Error('stale');
+      return send(input);
+    }, request),
+    /stale/
+  );
+  await assert.rejects(
+    collectFrames(async () => {
+      throw Error('frame-budget');
+    }, request),
+    /frame-budget/
+  );
+  const large = 'A'.repeat(22 * 2 ** 20);
+  await assert.rejects(
+    collectFrames(async (input) => {
+      const response = await send(input);
+      response.frames[0].png = large;
+      return response;
+    }, request),
+    /frame-budget/
+  );
+  await assert.rejects(
+    collectFrames(async (input) => {
+      const response = await send(input);
+      return { ...response, fps: input.times[0] === 14 ? 60 : 30 };
+    }, request),
+    /stale/
+  );
 });

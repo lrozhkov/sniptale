@@ -244,6 +244,7 @@ async function main() {
       from: { type: 'string' },
       to: { type: 'string' },
       sheet: { type: 'boolean' },
+      settings: { type: 'string' },
       rhythm: { type: 'boolean' },
       out: { type: 'string' },
       level: { type: 'string' },
@@ -294,7 +295,7 @@ async function main() {
         'sniptale-editor call [JSON | --file REQUEST.json]    Defaults to UTF-8 stdin.\n' +
         'sniptale-editor sequence --file PLAN.json    Run edits, batches, approved speech and saves.\n' +
         'sniptale-editor call JSON --out FILE    Save a ready preview from export.status. Never overwrite a file.\n' +
-        'sniptale-editor frames 1,3.5,7 --out DIRECTORY    Write PNG files from the current project.\n' +
+        'sniptale-editor frames 1,3.5,7 --out DIRECTORY [--settings JSON]    Use export settings for result frames.\n' +
         'sniptale-editor attach-codex VERSION    Use CODEX_THREAD_ID and SNIPTALE_CODEX_BIN.\n' +
         'sniptale-editor logs [--level info|warn|error] [--source SOURCE] [--limit 1..512] | doctor\n' +
         'sniptale-editor ai list | ai configure    Configure via JSON on stdin only.\n' +

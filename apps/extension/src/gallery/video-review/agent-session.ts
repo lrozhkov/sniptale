@@ -430,7 +430,12 @@ export function createGalleryAgentSession(
       throw new Error('busy');
     if (request.type === 'frames.render') {
       if (!output) throw new Error('unavailable');
-      const images = await output.frames(request.times, request.sheet, request.timeDomain);
+      const images = await output.frames(
+        request.times,
+        request.sheet,
+        request.timeDomain,
+        request.settings
+      );
       if (current().document !== document || !idle(true)) throw new Error('stale');
       return { version: currentVersion, ...images };
     }

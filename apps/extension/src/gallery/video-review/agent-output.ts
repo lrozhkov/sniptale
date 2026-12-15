@@ -27,9 +27,11 @@ async function renderFrames(
   times: number[],
   signal: AbortSignal,
   sheet: boolean,
-  range?: { start: number; end: number }
+  range?: { start: number; end: number },
+  settings?: ExportOptions
 ) {
-  const { index, renderSettings } = exporter;
+  const { index } = exporter;
+  const renderSettings = settings ? outputSettings(exporter, settings) : exporter.renderSettings;
   if (!index || exporter.checkingCodecs) throw new Error('indexing');
   return withReviewProbe(resource, index, renderSettings, signal, async (input) => {
     const { fps, width, height } = resolveReviewOutputProfile(
@@ -230,6 +232,17 @@ type ExportOptions = Extract<
   import('@sniptale/runtime-contracts/video/editing').EditingRequest,
   { type: 'export.start' }
 >['settings'];
+function outputSettings(exporter: OutputContext['exporter'], overrides: ExportOptions) {
+  const settings = { ...exporter.renderSettings };
+  if (overrides?.frameRate !== undefined) settings.frameRate = overrides.frameRate;
+  if (overrides?.frameRateMode !== undefined) settings.frameRateMode = overrides.frameRateMode;
+  if (overrides?.quality !== undefined) settings.quality = overrides.quality;
+  if (overrides?.resolution !== undefined) settings.resolution = overrides.resolution;
+  if (overrides?.detailEnhancement !== undefined)
+    settings.detailEnhancement = overrides.detailEnhancement;
+  return settings;
+}
+
 async function transfer(
   context: OutputContext,
   format: 'video' | 'archive',
@@ -290,7 +303,7 @@ async function transfer(
     } else {
       const { index, renderSettings } = exporter;
       if (!index || exporter.checkingCodecs) throw new Error('indexing');
-      const settings = { ...renderSettings, ...overrides };
+      const settings = outputSettings(exporter, overrides);
       if (container && container !== (settings.format ?? index.container)) {
         settings.format = container;
         delete settings.codec;
@@ -299,8 +312,7 @@ async function transfer(
         diagnostics,
         snapshot,
         index,
-        renderSettings:
-          container || overrides ? (settings as typeof renderSettings) : renderSettings,
+        renderSettings: container || overrides ? settings : renderSettings,
         signal,
         destination: 'download',
         onProgress: (fraction) => {
@@ -343,13 +355,18 @@ export function createAgentOutput(context: () => OutputContext) {
       controller?.abort();
       preview.close();
     },
-    async frames(times: number[], sheet = false, timeDomain: 'source' | 'result' = 'result') {
+    async frames(
+      times: number[],
+      sheet = false,
+      timeDomain: 'source' | 'result' = 'result',
+      settings?: ExportOptions
+    ) {
       const owner = new AbortController();
       controller = owner;
       try {
         if (timeDomain === 'source')
           return await sourceFrames(context(), times, owner.signal, sheet);
-        return await renderFrames(context(), times, owner.signal, sheet);
+        return await renderFrames(context(), times, owner.signal, sheet, undefined, settings);
       } finally {
         controller = undefined;
       }

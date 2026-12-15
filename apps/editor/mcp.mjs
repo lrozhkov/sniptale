@@ -1,5 +1,5 @@
 import { newProjectTool } from '@sniptale/runtime-contracts/video/editing';
-import { actionHelp, previewRequest } from './requests.mjs';
+import { actionHelp, collectFrames, previewRequest } from './requests.mjs';
 import { bindReviewClient } from './wake.mjs';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -74,11 +74,14 @@ export async function connectMcp(tools, version, call, createProject, desktop) {
       )
         previewRequest({ ...params.arguments, type: params.name });
       const scoped = desktop?.(params);
+      const request = { ...params.arguments, type: params.name };
       const value = scoped
         ? await scoped
         : params.name === 'project.new'
           ? await createProject(params.arguments.version)
-          : await client.invoke({ ...params.arguments, type: params.name });
+          : params.name === 'frames.render'
+            ? await collectFrames(client.invoke, request)
+            : await client.invoke(request);
       if (params.name === 'export.status' && value.preview) {
         const { uri, mimeType, bytes: size } = value.preview;
         const content = [

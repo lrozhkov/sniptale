@@ -38,7 +38,7 @@ vi.mock('./use-size-estimate', () => ({
     _settings: unknown,
     _signal: unknown,
     render: (input: object) => unknown
-  ) => render({ edits: [] }),
+  ) => render({ edits: [], renderSettings: _settings }),
 }));
 
 function setup() {
@@ -84,6 +84,43 @@ it('captures only the requested ticks, preserving order and closing every borrow
   io.profile.mockReturnValue({ width: 4096, height: 2160, fps: 30 });
   await expect(output.frames([1, 2])).rejects.toThrow('frame-budget');
   expect(output.busy()).toBe(false);
+});
+
+it('samples the exact export tick at a cut without changing the saved frame rate', async () => {
+  const { output, context } = setup();
+  const original = { frameRate: 0, format: 'mp4' } as const;
+  context.exporter.renderSettings = original;
+  const settings = {
+    frameRate: 30,
+    frameRateMode: 'constant',
+    detailEnhancement: 'bicubic-sharpen',
+  } as const;
+  io.profile.mockImplementation((_index, _advanced, profile) => ({
+    width: 1920,
+    height: 1080,
+    fps: profile.frameRate || 21.205,
+  }));
+  vi.stubGlobal('document', {
+    createElement: () => ({
+      getContext: () => ({ drawImage: vi.fn() }),
+      toDataURL: () => 'data:image/png;base64,abc',
+    }),
+  });
+  io.render.mockImplementation(async ({ frameProbe, renderSettings }) => {
+    expect(renderSettings).toEqual({ ...original, ...settings });
+    expect(frameProbe.windows[0].start).toBeCloseTo(13 - 0.25 / 30, 7);
+    await frameProbe.add({
+      timestamp: 13,
+      toVideoFrame: () => ({
+        displayWidth: 1920,
+        displayHeight: 1080,
+        close: vi.fn(),
+      }),
+    });
+  });
+  const result = await output.frames([13], false, 'result', settings);
+  expect(result).toMatchObject({ fps: 30, frames: [{ time: 13 }] });
+  expect(context.exporter.renderSettings).toEqual({ frameRate: 0, format: 'mp4' });
 });
 
 it('confirms video only after all chunks and releases the staged file on cancellation', async () => {

@@ -347,3 +347,21 @@ it('accepts a group copy with replacement text and rejects invalid placement or 
     ).toThrow('invalid-request');
   }
 });
+
+it('shares export settings with result frames and refuses them on the original', () => {
+  const request = {
+    type: 'frames.render',
+    version: crypto.randomUUID(),
+    times: [13],
+    settings: { frameRate: 30, frameRateMode: 'constant', detailEnhancement: 'bicubic-sharpen' },
+  };
+  expect(parseEditingRequest(request)).toEqual(request);
+  expect(() => parseEditingRequest({ ...request, timeDomain: 'source' })).toThrow();
+  expect(() => parseEditingRequest({ ...request, settings: { frameRate: 31 } })).toThrow();
+  const tools = editingToolSchemas(true, true);
+  const fields = (name: string) => tools.find((tool) => tool.name === name)?.inputSchema.properties;
+  const settings = fields('export.start')?.['settings'];
+  const shared = typeof settings === 'object' ? settings.properties : undefined;
+  expect(shared).toHaveProperty('frameRate');
+  expect(fields('frames.render')).toHaveProperty('settings.properties', shared);
+});

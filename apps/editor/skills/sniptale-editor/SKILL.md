@@ -360,7 +360,10 @@ For an autonomous edit, complete verification inside Sniptale. Do not start a pl
 
 - Use `frames --source` to inspect original frames after cuts. Read `mapping` for actual timestamps and visible intervals. An empty interval list means the frame has no placement.
 - Omit `--source` to inspect the result. For MCP, set `timeDomain` to `source` or `result`.
-- Send a version and one to eight times to `frames.render`. Never print the base64 data. The CLI command `frames` splits large requests. Check the PNG files at the actual times.
+- Send a version and one to eight times to `frames.render`. Never print the base64 data. MCP and the CLI command `frames` split large batches. Check the PNG files at the returned times.
+- To check a cut, copy the `settings` object from `export.start` to `frames.render`. Use result times. The default frame rate can put the sample before the cut.
+- For example, use `sniptale-editor frames 13,14 --settings '{"frameRate":30,"frameRateMode":"constant"}' --out check` for a constant 30 FPS export. Omit settings for source frames.
+- If you get `frame-budget`, request fewer times. For a single oversized frame, use `sheet: true` to check the composition at reduced size.
 - For video, use `container: "mp4"` or `container: "webm"` to select a format for one job. If MP4 fails with `audio-encoder`, retry with WebM and a new UUID when the brief permits it. Keep the narration.
 - For video, set `verify: true`. Check `verification` in the final status. It gives the duration, audio track presence, and three decoded frame times. An audio track does not prove that the speech is audible. If verification is unavailable, keep the output and report the gap.
 

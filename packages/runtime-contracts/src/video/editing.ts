@@ -680,6 +680,16 @@ function tool<Name extends string, Fields extends z.ZodRawShape, Output extends 
   };
 }
 
+const renderOverrides = z
+  .strictObject({
+    frameRate: z.literal([0, 24, 30, 60]).optional(),
+    frameRateMode: z.enum(['constant', 'adaptive']).optional(),
+    quality: z.enum(VideoQuality).optional(),
+    resolution: z.enum(VideoResolutionPreset).optional(),
+    detailEnhancement: z.enum(['off', 'bicubic-sharpen', 'clark-x2']).optional(),
+  })
+  .optional();
+
 const renderedFrames = z.strictObject({
   version,
   fps: z.number(),
@@ -1195,6 +1205,9 @@ export const editingTools = [
     {
       version,
       timeDomain: z.enum(['source', 'result']).optional(),
+      settings: renderOverrides.describe(
+        'Copy settings from export.start for result frames. Check each returned frame time.'
+      ),
       sheet: z.boolean().optional(),
       times: z.array(z.number().nonnegative()).min(1).max(8),
     },
@@ -1230,16 +1243,7 @@ export const editingTools = [
     {
       ...write,
       format: z.enum(['video', 'archive']),
-      settings: z
-        .strictObject({
-          frameRate: z.literal([0, 24, 30, 60]).optional(),
-          frameRateMode: z.enum(['constant', 'adaptive']).optional(),
-          quality: z.enum(VideoQuality).optional(),
-          resolution: z.enum(VideoResolutionPreset).optional(),
-          detailEnhancement: z.enum(['off', 'bicubic-sharpen', 'clark-x2']).optional(),
-        })
-        .optional()
-        .describe('Advanced video only. Overrides apply to one export.'),
+      settings: renderOverrides.describe('Advanced video only. Overrides apply to one export.'),
       container: z
         .enum(['mp4', 'webm'])
         .optional()
@@ -1400,6 +1404,8 @@ export function parseEditingRequest(raw: unknown): EditingRequest {
     const parsed = definition?.request.safeParse(raw);
     if (parsed?.success) {
       const request = parsed.data;
+      if (request.type === 'frames.render' && request.timeDomain === 'source' && request.settings)
+        throw Error('invalid-request');
       if (
         request.type === 'edit.batch' &&
         ((!request.operations.length && !request.follow) || (request.follow && request.timeline))

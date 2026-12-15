@@ -195,7 +195,54 @@ export async function runSequence(send, plan) {
   return { version, results };
 }
 
-export async function saveFrames(send, arg, out, { sheet, sample, from, to, source } = {}) {
+async function* frameBatches(send, request) {
+  try {
+    yield await send(request);
+  } catch (error) {
+    const { times } = request;
+    if (error.message !== 'frame-budget' || request.sheet || times.length === 1) throw error;
+    const mid = Math.ceil(times.length / 2);
+    yield* frameBatches(send, { ...request, times: times.slice(0, mid) });
+    yield* frameBatches(send, { ...request, times: times.slice(mid) });
+  }
+}
+
+// Keep a single MCP reply within the service response budget even after splitting.
+export async function collectFrames(send, request) {
+  let result;
+  let bytes = 0;
+  for await (const response of frameBatches(send, parseEditingRequest(request))) {
+    result ??= { ...response, frames: [] };
+    if (
+      response.version !== request.version ||
+      response.fps !== result.fps ||
+      response.sourceId !== result.sourceId
+    )
+      throw Error('stale');
+    for (const frame of response.frames) {
+      bytes += frame.png.length;
+      if (bytes > 64 * 2 ** 20) throw Error('frame-budget');
+      result.frames.push(frame);
+    }
+  }
+  return result;
+}
+
+export async function saveFrames(
+  send,
+  arg,
+  out,
+  { sheet, sample, from, to, source, settings } = {}
+) {
+  let overrides;
+  if (settings !== undefined) {
+    if (source) throw Error('invalid-request');
+    try {
+      overrides = JSON.parse(settings);
+    } catch {
+      throw Error('invalid-frame-settings');
+    }
+  }
   const { version, duration, resultDuration } = await send({ type: 'project.inspect' });
   const limit = source ? duration : resultDuration;
   let sourceId;
@@ -226,31 +273,24 @@ export async function saveFrames(send, arg, out, { sheet, sample, from, to, sour
   await mkdir(out, { recursive: true });
   const folder = await mkdtemp(join(out, 'frames-'));
   const frames = [];
-  async function render(times) {
-    let response;
-    try {
-      response = await send({
-        type: 'frames.render',
-        version,
-        times,
-        sheet,
-        ...(source ? { timeDomain: 'source' } : {}),
-      });
+  for (let i = 0; i < parts.length; i += 8) {
+    const request = {
+      type: 'frames.render',
+      version,
+      times: parts.slice(i, i + 8).map(Number),
+      sheet,
+      ...(source ? { timeDomain: 'source' } : {}),
+      ...(settings !== undefined ? { settings: overrides } : {}),
+    };
+    for await (const response of frameBatches(send, request)) {
       sourceId = response.sourceId;
-    } catch (error) {
-      if (error.message !== 'frame-budget' || times.length === 1) throw error;
-      const mid = Math.ceil(times.length / 2);
-      await render(times.slice(0, mid));
-      await render(times.slice(mid));
-      return;
-    }
-    for (const { png, ...frame } of response.frames) {
-      const file = join(folder, String(frames.length + 1).padStart(3, '0') + '.png');
-      await writeFile(file, Buffer.from(png, 'base64'), { flag: 'wx' });
-      frames.push({ ...frame, file });
+      for (const { png, ...frame } of response.frames) {
+        const file = join(folder, String(frames.length + 1).padStart(3, '0') + '.png');
+        await writeFile(file, Buffer.from(png, 'base64'), { flag: 'wx' });
+        frames.push({ ...frame, file });
+      }
     }
   }
-  for (let i = 0; i < parts.length; i += 8) await render(parts.slice(i, i + 8).map(Number));
   return { version, frames, sourceId, timeDomain: source ? 'source' : 'result' };
 }
 
