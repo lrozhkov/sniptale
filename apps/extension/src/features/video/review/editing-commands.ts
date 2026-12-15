@@ -416,7 +416,10 @@ function planStep(
       return { after: planned.operation.after, result: { id: planned.id } };
     }
     case 'track.patch': {
-      const after = patchTrackContent(content, input.changes);
+      const after = patchTrackContent(content, input.changes, undefined, {
+        duration,
+        edits: document.edits,
+      });
       if (input.changes.some((change) => change.path[0] === 'zoom')) {
         const beforeIds = new Set(content.zoom.regions.map((region) => region.id));
         const retained = new Set(after.zoom.regions.map((region) => region.id));
@@ -647,7 +650,14 @@ function patchIssues(
         return;
       }
       const root = path[0];
-      const n = root === 'annotationEffects' || root === 'zoom' ? 3 : root === 'audio' ? 2 : 1;
+      const n =
+        root === 'annotationEffects' || root === 'zoom'
+          ? 3
+          : root === 'audio'
+            ? path[1] === 'music' || path[1] === 'voiceover'
+              ? 3
+              : 2
+            : 1;
       const limits = constraints(path.slice(0, n).map(String), path.slice(n).join('.'), value);
       let expected;
       if (

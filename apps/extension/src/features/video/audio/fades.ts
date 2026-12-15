@@ -1,6 +1,14 @@
 import { firstGainPointAfter, audioGainAt, type AudioGainPoint } from './source-envelope';
 /** Shared authoring limit. Rendering preserves the phase of existing longer fades. */
 export const MAX_AUDIO_FADE_SECONDS = 60;
+export const audioFadeField = {
+  min: 0,
+  max: MAX_AUDIO_FADE_SECONDS,
+  step: 0.1,
+  initial: 0,
+  unit: 'seconds',
+  clock: 'asset',
+} as const;
 
 /** The numeric field accepts long fades while the contextual scrub remains compact. */
 export function getAudioFadeLimitSeconds(duration: number): number {

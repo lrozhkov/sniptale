@@ -314,6 +314,8 @@ For music, sound effects or independent speech, save first. Use `audio.import` w
 {"type":"audio.import","version":"VERSION","target":"music","file":"music.wav","at":0,"volume":0.18,"fadeIn":0.2,"fadeOut":0.8}
 ```
 
+For a voice clip, set `tempo` to change the speed. Use 2 for double speed. Keep `duration` in seconds of the audio file. A six-second take at double speed plays for three seconds before cuts. Use file seconds for `sourceOffset`, `fadeIn`, and `fadeOut`. For a new fade, use the `editorMax` from the clip properties. Check the visible slices after a speed change across a freeze.
+
 To adjust a role without changing individual clips, use this operation in `edit.batch`. A gain of 1 keeps the original level. Check the effective gains with `project.inspect` at a result time.
 
 ```json

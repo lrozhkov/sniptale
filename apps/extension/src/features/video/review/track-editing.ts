@@ -4,7 +4,8 @@ import { isPlainRecord } from '@sniptale/runtime-contracts/validation/primitives
 import type { EditingOperation, EditingRequest } from '@sniptale/runtime-contracts/video/editing';
 import { loadQuickEditAdvancedContentState } from './advanced/validation';
 import type { CameraSpatialSettings } from '../project/motion/spatial';
-import type { QuickEditAdvancedContent } from './advanced/types';
+import { heldVoiceoverDisplay, refitHeldAudioPlacement } from './held-audio-edit';
+import { audioClipFields, type QuickEditAdvancedContent } from './advanced/types';
 import { equalAdvancedContentValue } from './document';
 import type { ReviewDocument } from './types';
 import { parseReviewOperation } from './validation';
@@ -201,12 +202,63 @@ function checkFocusChanges(
   }
 }
 
+type AudioClock = { duration: number; edits: ReviewDocument['edits'] };
+
+/** Refit unchanged hold anchors before validation checks their length against the new tempo. */
+function refitPatchedVoiceovers(
+  content: QuickEditAdvancedContent,
+  candidate: unknown,
+  clock: AudioClock,
+  copies?: ReadonlyMap<string, string>
+) {
+  if (!isPlainRecord(candidate) || !isPlainRecord(candidate['audio'])) return;
+  const clips: unknown = candidate['audio']['voiceover'];
+  if (!Array.isArray(clips)) return;
+  const held = new Map(
+    content.audio.voiceover.filter((c) => c.freezePlacement).map((c) => [c.id, c])
+  );
+  if (!held.size) return;
+  let display: ReturnType<typeof heldVoiceoverDisplay> | undefined;
+  for (const clip of clips) {
+    if (!isPlainRecord(clip) || typeof clip['id'] !== 'string') continue;
+    const previous = held.get(copies?.get(clip['id']) ?? clip['id']);
+    if (!previous) continue;
+    const tempo = clip['tempo'] === undefined ? 1 : clip['tempo'];
+    if (
+      tempo === (previous.tempo ?? 1) ||
+      typeof tempo !== 'number' ||
+      !Number.isFinite(tempo) ||
+      tempo < audioClipFields.tempo.min ||
+      tempo > audioClipFields.tempo.max
+    )
+      continue;
+    if (!equalAdvancedContentValue(clip['freezePlacement'], previous.freezePlacement)) continue;
+    const duration = clip['duration'];
+    if (
+      typeof duration !== 'number' ||
+      !Number.isFinite(duration) ||
+      duration < audioClipFields.duration.min ||
+      duration > audioClipFields.duration.max
+    )
+      continue;
+    if (clip['timelineStart'] !== previous.timelineStart) throw Error('conflicting-voice-timing');
+    display ??= heldVoiceoverDisplay(clock.duration, clock.edits);
+    const fitted = refitHeldAudioPlacement({ ...previous, tempo, duration }, display);
+    if (!fitted) throw Error('invalid-track');
+    clip['timelineStart'] = fitted.timelineStart;
+    clip['freezePlacement'] = fitted.freezePlacement;
+  }
+}
+
 export function patchTrackContent(
   content: QuickEditAdvancedContent,
   changes: Patch[],
-  copies?: ReadonlyMap<string, string>
+  copies?: ReadonlyMap<string, string>,
+  clock?: AudioClock
 ) {
   const candidate = patchTrackValue(content, changes);
+  if (clock && changes.some((c) => c.path[0] === 'audio'))
+    refitPatchedVoiceovers(content, candidate, clock, copies);
   if (isPlainRecord(candidate) && isPlainRecord(candidate['annotationEffects'])) {
     const lane = candidate['annotationEffects'];
     if (Array.isArray(lane['textClips']) && content.annotationEffects?.shapeClips) {

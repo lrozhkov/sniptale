@@ -1,4 +1,5 @@
-import { buildReviewTimeMap, createReviewDisplayMap } from '../../features/video/review/timeline';
+import { heldVoiceoverDisplay } from '../../features/video/review/held-audio-edit';
+import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
 import { retimeReviewVoiceover } from '../../features/video/review/voiceover-timing';
 import { canPlaceOriginalAudioRange } from '../../features/video/review/advanced/original-audio';
@@ -233,10 +234,7 @@ function createReviewAudioClipActions(
             id,
             patch,
             display: audio.voiceover.some((clip) => clip.id === id && clip.freezePlacement)
-              ? createReviewDisplayMap(
-                  args.sourceDuration ?? args.timelineDuration,
-                  (args.edits ?? []).filter((edit) => edit.kind !== 'cut')
-                )
+              ? heldVoiceoverDisplay(args.sourceDuration ?? args.timelineDuration, args.edits ?? [])
               : undefined,
             segments:
               audio.voiceoverSegments ??

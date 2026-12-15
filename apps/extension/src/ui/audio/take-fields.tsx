@@ -10,8 +10,11 @@ import {
 import type { ComponentProps, ReactNode } from 'react';
 import type { AudioProcessing } from '@sniptale/runtime-contracts/audio-effects';
 import { AudioProcessingFields } from './processing-fields';
-import type { QuickEditAudioClip } from '../../features/video/review/advanced/types';
-import { getAudioFadeLimitSeconds } from '../../features/video/audio/fades';
+import {
+  audioClipFields,
+  type QuickEditAudioClip,
+} from '../../features/video/review/advanced/types';
+import { audioFadeField, getAudioFadeLimitSeconds } from '../../features/video/audio/fades';
 import { translate } from '../../platform/i18n';
 import type { AudioMixMode } from '../../features/video/project/types/layout';
 import { SegmentedRow, SelectField } from '../compact-inspector-controls';
@@ -69,7 +72,7 @@ const tempoPresets = ['0.5', '0.75', '1', '1.5', '2', '4'].map((value) => ({
 export function AudioTakeLevelFields(
   props: TakeFieldProps & { showTempo?: boolean; tempoChoices?: boolean; showProcessing?: boolean }
 ) {
-  const tempo = props.clip.tempo ?? 1;
+  const tempo = props.clip.tempo ?? audioClipFields.tempo.initial;
   const preset = tempoPresets.find((option) => option.value === String(tempo));
   return (
     <>
@@ -77,9 +80,9 @@ export function AudioTakeLevelFields(
         <DraftNumericRow
           label={translate('gallery.videoReview.voiceoverTempo')}
           unit="x"
-          min={0.25}
-          max={4}
-          step={0.05}
+          min={audioClipFields.tempo.min}
+          max={audioClipFields.tempo.max}
+          step={audioClipFields.tempo.step}
           precision={2}
           value={tempo}
           disabled={props.disabled}
@@ -100,9 +103,9 @@ export function AudioTakeLevelFields(
         label={translate('gallery.videoReview.audioClipVolume')}
         rangePresentation="field"
         unit="%"
-        min={0}
-        max={200}
-        step={1}
+        min={audioClipFields.volume.min * 100}
+        max={audioClipFields.volume.max * 100}
+        step={audioClipFields.volume.step * 100}
         value={props.clip.volume * 100}
         disabled={props.disabled}
         onChange={(value) => props.onPatch({ volume: value / 100 })}
@@ -146,9 +149,9 @@ export function AudioTakeFadeFields(props: TakeFieldProps) {
               : 'gallery.videoReview.audioFadeOut'
           )}
           unit="s"
-          min={0}
+          min={audioFadeField.min}
           max={getAudioFadeLimitSeconds(props.clip.duration)}
-          step={0.1}
+          step={audioFadeField.step}
           precision={2}
           value={props.clip[key]}
           disabled={props.disabled}

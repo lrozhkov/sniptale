@@ -75,7 +75,8 @@ import { MAX_AUDIO_GAIN_POINTS } from '../audio/source-envelope';
 import { musicGainPoints, reviewBeatGuides } from './advanced/effective';
 import { buildReviewAudioTimeMap, buildReviewTimeMap } from './timeline';
 import { REVIEW_CLICK_BOUNDS } from '../project/action-feedback/validation';
-import { reviewMusicRoles, type QuickEditUiState } from './advanced/types';
+import { audioFadeField, getAudioFadeLimitSeconds } from '../audio/fades';
+import { audioClipFields, reviewMusicRoles, type QuickEditUiState } from './advanced/types';
 import { moveQuickEditAudioClip } from './advanced/audio';
 import { copyReviewFocus, removeReviewFocusRegions } from './advanced/zoom';
 import {
@@ -89,7 +90,6 @@ import {
   MAX_QUICK_EDIT_TRANSITION,
   MAX_BACKGROUND_BLUR,
   MIN_QUICK_EDIT_CAMERA_SCALE,
-  MAX_QUICK_EDIT_CLIP_VOLUME,
 } from './advanced/validation';
 import { annotationLimits } from './annotation-effects/validation';
 import {
@@ -220,11 +220,24 @@ export function constraints(path: string[], key: string, value: unknown) {
   if (path[0] === 'audio' && /^roleModes\.(voiceover|music|sfx|ambience)$/.test(key))
     return { values: audioMixModes, initial: 'mix' };
   if (path[0] === 'audio' && /^laneVolumes\.(voiceover|music|sfx|ambience)$/.test(key))
-    return { min: 0, max: MAX_QUICK_EDIT_CLIP_VOLUME, initial: 1, step: 0.01 };
+    return audioClipFields.volume;
   if (path[0] === 'audio' && path[1] === 'music' && key === 'role')
     return { values: reviewMusicRoles, initial: 'music' };
-  if (path[0] === 'audio' && ['volume', 'musicVolume', 'voiceoverVolume'].includes(key))
-    return { min: 0, max: MAX_QUICK_EDIT_CLIP_VOLUME };
+  if (path[0] === 'audio') {
+    if (['volume', 'original.volume', 'musicVolume', 'voiceoverVolume'].includes(key))
+      return audioClipFields.volume;
+    if (path[1] === 'music' || path[1] === 'voiceover') {
+      if (key === 'fadeIn' || key === 'fadeOut') return audioFadeField;
+      if (
+        key === 'duration' ||
+        key === 'sourceOffset' ||
+        key === 'timelineStart' ||
+        (key === 'tempo' && path[1] === 'voiceover')
+      )
+        return audioClipFields[key];
+      if (key === 'muted') return { initial: false, values: [false, true] };
+    }
+  }
   if (path[0] === 'background' && ['layout.padding', 'layout.cornerRadius'].includes(key))
     return { min: 0, max: MAX_QUICK_EDIT_BACKGROUND_SIZE, unit: 'px' };
   if (path[0] === 'background' && key === 'layout.shadow.intensity') return { min: 0, max: 100 };
@@ -741,6 +754,15 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
           : {}),
         ...(computed === undefined ? {} : { computed }),
         ...constraints(path, fields.join('.'), current),
+        ...(externalAudio && !parents.length && name === 'timelineStart'
+          ? { clock: value['sourceAnchor'] ? 'source' : 'result' }
+          : {}),
+        ...(externalAudio &&
+        !parents.length &&
+        (name === 'fadeIn' || name === 'fadeOut') &&
+        typeof value['duration'] === 'number'
+          ? { editorMax: getAudioFadeLimitSeconds(value['duration']) }
+          : {}),
         ...(shape && path.length === 6 && isRectangleProperty(path[4]!)
           ? name === 'at'
             ? { min: 0, max: shape.end - shape.start, unit: 'seconds', snap: ['beat'] }
@@ -753,6 +775,8 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
       });
     }
   }
+  if (externalAudio && path[1] === 'voiceover' && value['tempo'] === undefined)
+    walk({ tempo: audioClipFields.tempo.initial }, []);
   if (path[0] === 'audio' && path[1] === 'music' && path.length === 3 && !value['role'])
     walk({ role: 'music' }, []);
   if (path.length === 1 && path[0] === 'audio') {
@@ -1170,7 +1194,10 @@ export function planObjectEdit(
           ? { path: parent, action: 'insert', value: next }
           : { path, action: 'set', value: next },
     ],
-    duplicate && camera ? new Map([[copyId, String(value['id'])]]) : undefined
+    duplicate && (camera || (root === 'audio' && path[1] === 'voiceover'))
+      ? new Map([[copyId, String(value['id'])]])
+      : undefined,
+    { duration, edits: document.edits }
   );
   return {
     id,

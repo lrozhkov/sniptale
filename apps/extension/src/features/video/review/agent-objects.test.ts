@@ -1,3 +1,8 @@
+import { anchorReviewVisual, type ReviewVisualPlacement } from './visual-anchor';
+import { buildReviewTimeMap, createReviewDisplayMap } from './timeline';
+import { updateQuickEditVoiceoverTempo } from './advanced/audio';
+import { projectReviewVoiceover } from './voiceover-edits';
+import { buildQuickEditAudioPlan } from './advanced/audio-plan';
 import { createQuickEditZoomRegion } from './advanced/zoom';
 import { evaluateQuickEditZoomKeyAtPhase } from './advanced/focus-keyframes';
 import { planReviewBatch } from './editing-commands';
@@ -1349,4 +1354,153 @@ it('exposes cursor composition for a manual camera without enabling it on read',
     amount: 0.5,
     smoothness: 0.6,
   });
+});
+
+function heldVoiceDocument(): ReviewDocument {
+  const freeze = {
+    id: 'hold',
+    kind: 'freeze' as const,
+    start: 6,
+    end: 6,
+    requestedStart: 6,
+    requestedEnd: 6,
+    duration: 2,
+    frameTime: 6,
+    frameDuration: 0.1,
+  };
+  const segments = buildReviewTimeMap(14, [freeze]);
+  const content = createQuickEditAdvancedContent();
+  content.audio.voiceoverSegments = segments;
+  content.audio.voiceover = [
+    {
+      id: 'voice',
+      assetId: 'sound',
+      timeDomain: 'result',
+      timelineStart: 4,
+      sourceOffset: 0.25,
+      duration: 6,
+      volume: 1,
+      muted: false,
+      fadeIn: 0.2,
+      fadeOut: 0.3,
+      freezePlacement: anchorReviewVisual<ReviewVisualPlacement>({ start: 4, end: 10 }, segments)
+        .visualAnchor!,
+    },
+  ];
+  return { edits: [freeze], annotations: [], canvasComments: [], advancedContent: content };
+}
+
+it('reports audio clocks, tempo and fade limits before the first tempo edit', () => {
+  const doc = heldVoiceDocument();
+  const audio = doc.advancedContent.audio;
+  const voice = audio.voiceover[0]!;
+  audio.music = [{ ...voice, id: 'bed' }];
+  const read = (id: string) => {
+    const item = inspectReviewObjects(doc, id);
+    if (Array.isArray(item)) throw Error('missing');
+    return item.properties;
+  };
+  expect(read('audio/voiceover/@voice')).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        path: ['tempo'],
+        current: 1,
+        initial: 1,
+        min: 0.25,
+        max: 4,
+        step: 0.05,
+      }),
+      expect.objectContaining({ path: ['sourceOffset'], clock: 'asset', min: 0, unit: 'seconds' }),
+      expect.objectContaining({ path: ['duration'], clock: 'asset', min: 0.001, unit: 'seconds' }),
+      expect.objectContaining({
+        path: ['fadeOut'],
+        clock: 'asset',
+        max: 60,
+        editorMax: 6,
+        step: 0.1,
+      }),
+      expect.objectContaining({ path: ['timelineStart'], clock: 'result' }),
+    ])
+  );
+  expect(read('audio/music/@bed')).not.toContainEqual(expect.objectContaining({ path: ['tempo'] }));
+  expect(read('audio')).toContainEqual(
+    expect.objectContaining({ path: ['original', 'volume'], min: 0, max: 2, step: 0.01 })
+  );
+  expect(voice.tempo).toBeUndefined();
+});
+
+it.each([0.75, 2])(
+  'matches inspector playback across a freeze when voice tempo changes to %sx',
+  (tempo) => {
+    const doc = heldVoiceDocument();
+    const audio = doc.advancedContent.audio;
+    const segments = audio.voiceoverSegments!;
+    const expected = updateQuickEditVoiceoverTempo({
+      audio,
+      id: 'voice',
+      segments,
+      display: createReviewDisplayMap(14, doc.edits),
+      patch: { tempo },
+    });
+    const plan = (a: typeof audio) =>
+      buildQuickEditAudioPlan({
+        music: [],
+        voiceover: projectReviewVoiceover(a.voiceover, segments),
+      });
+    expect(plan(expected).reduce((sum, s) => sum + s.duration, 0)).toBeCloseTo(6 / tempo, 6);
+    const update = { action: 'set' as const, path: ['tempo'], value: tempo };
+    const id = 'audio/voiceover/@voice';
+    for (const operation of [
+      { type: 'object.edit' as const, action: 'update' as const, id, changes: [update] },
+      {
+        type: 'track.patch' as const,
+        changes: [{ ...update, path: ['audio', 'voiceover', '@voice', 'tempo'] }],
+      },
+    ]) {
+      const result = planReviewBatch(doc, 14, [operation]).after.audio;
+      expect(plan(result)).toEqual(plan(expected));
+      expect(result.voiceover).toEqual(expected.voiceover);
+    }
+    expect(audio.voiceover[0]!.tempo).toBeUndefined();
+  }
+);
+
+it('retimes the duplicate only and rejects an invalid speed without partial fades', () => {
+  const doc = heldVoiceDocument();
+  const id = 'audio/voiceover/@voice';
+  const copy = planReviewBatch(doc, 14, [
+    {
+      type: 'object.edit',
+      action: 'duplicate',
+      id,
+      changes: [
+        { action: 'set', path: ['tempo'], value: 2 },
+        { action: 'set', path: ['fadeIn'], value: 0.7 },
+      ],
+    },
+  ]).after.audio;
+  const first = doc.advancedContent.audio.voiceover[0]!;
+  expect(copy.voiceover.find((c) => c.id === 'voice')).toEqual(first);
+  const duplicate = copy.voiceover.find((c) => c.id !== 'voice')!;
+  expect(projectReviewVoiceover([duplicate], copy.voiceoverSegments)).toMatchObject([
+    { duration: 3, playbackRate: 2, fadeIn: 0.7 },
+  ]);
+  const issues: NonNullable<Parameters<typeof planReviewBatch>[3]> = [];
+  const failed = planReviewBatch(
+    doc,
+    14,
+    [
+      {
+        type: 'track.patch',
+        changes: [
+          { action: 'set', path: ['audio', 'voiceover', '@voice', 'fadeIn'], value: 0.7 },
+          { action: 'set', path: ['audio', 'voiceover', '@voice', 'tempo'], value: 4.1 },
+        ],
+      },
+    ],
+    issues
+  );
+  expect(issues).toContainEqual(expect.objectContaining({ expected: '0.25..4' }));
+  expect(failed.after).toEqual(doc.advancedContent);
+  expect(first.fadeIn).toBe(0.2);
 });

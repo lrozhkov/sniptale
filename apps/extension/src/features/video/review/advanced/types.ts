@@ -249,6 +249,14 @@ export type QuickEditBackgroundSettings = {
     }
 );
 
+export const audioClipFields = {
+  tempo: { min: 0.25, max: 4, initial: 1, step: 0.05, unit: 'ratio' },
+  volume: { min: 0, max: 2, initial: 1, step: 0.01, unit: 'gain' },
+  sourceOffset: { min: 0, max: 86400, initial: 0, unit: 'seconds', clock: 'asset' },
+  duration: { min: 0.001, max: 86400, unit: 'seconds', clock: 'asset' },
+  timelineStart: { min: 0, max: 86400, unit: 'seconds' },
+} as const;
+
 export const reviewMusicRoles = ['music', 'sfx', 'ambience'] as const;
 export type ReviewMusicRole = (typeof reviewMusicRoles)[number];
 export type ReviewAudioRole = ReviewMusicRole | 'voiceover';

@@ -60,6 +60,7 @@ import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import {
   QUICK_EDIT_ADVANCED_SCHEMA_VERSION,
   QUICK_EDIT_ADVANCED_SCHEMA_V1,
+  audioClipFields,
   reviewMusicRoles,
   type QuickEditAdvancedContent,
   type QuickEditAdvancedState,
@@ -158,7 +159,7 @@ const MAX_QUICK_EDIT_TIME = 86_400;
 export const MAX_QUICK_EDIT_TRANSITION = 60;
 export const MAX_BACKGROUND_BLUR = 25;
 export const MAX_QUICK_EDIT_BACKGROUND_SIZE = 4_096;
-export const MAX_QUICK_EDIT_CLIP_VOLUME = 2;
+export const MAX_QUICK_EDIT_CLIP_VOLUME = audioClipFields.volume.max;
 
 const identity = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= 256 && value.trim() === value;
