@@ -187,6 +187,8 @@ Each command attaches the file and returns its `assetId`. Inspect the track befo
 
 Use `background.style` with `mode: "current"` to keep the existing paint and layout. For example, set `keys: [{"property":"angle","at":0,"value":105},{"property":"angle","at":8,"value":130}]` on a linear gradient. Use result seconds and hex colors for `firstColor`, `lastColor`, or `solidColor`. Use the same time to update a key, or set its value to `null` to remove it. The first and last values hold outside the keyed interval. Motion presets apply after the keys.
 
+Run `tracks objects canvas` to see the source defaults and the current frame size. Use `object.edit` on `canvas` to set even pixel dimensions and `cropMode` together. Use `fit` for the whole recording or `crop` to fill the frame. The crop uses fractions of the original recording. Check the computed crop after a size change. Use `action: "delete"` on the canvas override to restore the source format.
+
 Use `offsetX` and `offsetY` as percentages of the canvas. Set `padding` in pixels to fit the window before you apply `windowScale` in percent. The canvas keeps its size. Use `cornerRadius`, `shadowIntensity`, and `shadowColor` for the window edges. Check the first, middle, and last frames for clipped controls.
 
 To add a gradient stop, duplicate a stop with `object.edit`. Set `position` and `color` in the same operation. Use fractions for position and midpoint. The stop ID stays the same when you move it past another stop. The color keys apply to the first and last stops in the new order. Set `gradient.type` on the background to switch between `linear`, `radial`, and `conic`. Read the new properties before you adjust the geometry.

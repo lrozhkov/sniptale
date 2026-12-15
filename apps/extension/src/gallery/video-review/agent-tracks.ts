@@ -134,7 +134,8 @@ export async function inspectTracks(
       document,
       request.catalog.id,
       request.catalog.at,
-      workspace.source.duration
+      workspace.source.duration,
+      workspace.source
     );
     return { projectId: workspace.aggregateId, enabled, locked, value };
   }

@@ -2,6 +2,13 @@ import { parseMediaSourceCrop } from '../../project/media-crop';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import type { QuickEditCanvasSize, QuickEditRect } from './types';
 
+export const MAX_CANVAS_EDGE = 7680;
+export const MAX_CANVAS_PIXELS = 33_177_600;
+export type CanvasSource = Pick<QuickEditCanvasSize, 'width' | 'height'>;
+export function nativeQuickEditCanvas(source: CanvasSource) {
+  return quickEditCanvasPreset(source.width, source.height, Math.min(source.width, source.height));
+}
+
 /** Custom canvases are codec-friendly, bounded to an 8K frame's pixel budget. */
 export function parseQuickEditCanvas(value: unknown): QuickEditCanvasSize | null {
   if (!isRecord(value)) return null;
@@ -14,11 +21,11 @@ export function parseQuickEditCanvas(value: unknown): QuickEditCanvasSize | null
     !Number.isSafeInteger(height) ||
     width < 2 ||
     height < 2 ||
-    width > 7680 ||
-    height > 7680 ||
+    width > MAX_CANVAS_EDGE ||
+    height > MAX_CANVAS_EDGE ||
     width % 2 !== 0 ||
     height % 2 !== 0 ||
-    width * height > 33_177_600
+    width * height > MAX_CANVAS_PIXELS
   )
     return null;
   const crop = value['crop'] === undefined ? undefined : parseMediaSourceCrop(value['crop']);
@@ -59,8 +66,8 @@ export function quickEditCanvasPreset(
 ): QuickEditCanvasSize {
   const unit = Math.min(
     shortEdge / Math.min(x, y),
-    7680 / Math.max(x, y),
-    Math.sqrt(33_177_600 / (x * y))
+    MAX_CANVAS_EDGE / Math.max(x, y),
+    Math.sqrt(MAX_CANVAS_PIXELS / (x * y))
   );
   return {
     width: Math.max(2, Math.round((x * unit) / 2) * 2),

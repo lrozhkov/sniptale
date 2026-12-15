@@ -1,4 +1,12 @@
 import {
+  type CanvasSource,
+  MAX_CANVAS_EDGE,
+  MAX_CANVAS_PIXELS,
+  nativeQuickEditCanvas,
+  fitQuickEditSourceCrop,
+  parseQuickEditCanvas,
+} from './advanced/canvas';
+import {
   gradientFields,
   gradientTypes,
   PAINT_INTERPOLATION_SPACES,
@@ -129,7 +137,7 @@ export function address(path: string[]) {
 }
 
 // Only persisted identities and named slots are stable through a reorder.
-function objects(document: ReviewDocument) {
+function objects(document: ReviewDocument, source?: CanvasSource) {
   const result = new Map<string, Item>();
   function visit(value: unknown, path: string[], member: boolean, stopCount?: number) {
     if (Array.isArray(value)) {
@@ -164,6 +172,8 @@ function objects(document: ReviewDocument) {
     canvasComments: document.canvasComments,
   }))
     visit(value, [name], false);
+  if (source && !document.advancedContent.canvas)
+    visit(nativeQuickEditCanvas(source), ['canvas'], false);
   return result;
 }
 
@@ -862,14 +872,95 @@ function incomingLinks(document: ReviewDocument, item: Item) {
     .map((region) => ({ id: address(['zoom', 'regions', '@' + region.id]), relation: 'linkTo' }));
 }
 
+function canvasProperties(source: CanvasSource, document: ReviewDocument) {
+  const native = nativeQuickEditCanvas(source);
+  const canvas = document.advancedContent.canvas ?? native;
+  const active = !!canvas.crop;
+  const computed = fitQuickEditSourceCrop(source, canvas, canvas.crop);
+  const crop = canvas.crop ?? computed;
+  const common = { animation: 'none', write: 'validate-with-dry-run' };
+  return [
+    ...(['width', 'height'] as const).map((key) => ({
+      ...common,
+      path: [key],
+      current: canvas[key],
+      initial: native[key],
+      type: 'number',
+      unit: 'px',
+      min: 2,
+      max: MAX_CANVAS_EDGE,
+      step: 2,
+      maxPixels: MAX_CANVAS_PIXELS,
+    })),
+    {
+      ...common,
+      path: ['cropMode'],
+      current: active ? 'crop' : 'fit',
+      initial: 'fit',
+      type: 'string',
+      values: ['fit', 'crop'],
+    },
+    ...(['x', 'y', 'width', 'height'] as const).map((key) => ({
+      ...common,
+      path: ['crop', key],
+      type: 'number',
+      unit: 'source-fraction',
+      active,
+      ...(active ? { computed: computed[key] } : { reason: 'fit' }),
+      current: crop[key],
+      min: 0,
+      max: 1,
+      ...(key === 'width' || key === 'height' ? { exclusiveMin: true } : {}),
+      editorMax: 1 - crop[({ x: 'width', y: 'height', width: 'x', height: 'y' } as const)[key]],
+    })),
+  ];
+}
+
+function canvasChanges(
+  source: CanvasSource,
+  value: Record<string, unknown>,
+  changes: Parameters<typeof patchTrackValue>[1]
+) {
+  const modes = changes.filter((c) => c.path[0] === 'cropMode');
+  const mode = modes[0];
+  const crops = changes.filter((c) => c.path[0] === 'crop');
+  if (
+    mode &&
+    (modes.length !== 1 ||
+      mode.path.length !== 1 ||
+      mode.action !== 'set' ||
+      (mode.value !== 'fit' && mode.value !== 'crop') ||
+      (mode.value === 'fit' && crops.length))
+  )
+    throw Error('invalid-request');
+  const size = patchTrackValue(
+    value,
+    changes.filter((c) => c.path[0] !== 'cropMode' && c.path[0] !== 'crop')
+  );
+  const canvas = parseQuickEditCanvas(size);
+  if (!canvas || !isPlainRecord(size)) throw Error('invalid-canvas');
+  if (mode?.action === 'set' && mode.value === 'fit') delete size['crop'];
+  else if (
+    canvas.crop
+      ? canvas.width !== value['width'] || canvas.height !== value['height']
+      : mode || crops.some((c) => c.path.length > 1)
+  )
+    size['crop'] = fitQuickEditSourceCrop(source, canvas, canvas.crop);
+  const result = patchTrackValue(size, crops);
+  if (mode?.action === 'set' && mode.value === 'crop' && !parseQuickEditCanvas(result)?.crop)
+    throw Error('invalid-canvas');
+  return result;
+}
+
 /** Enumerate addresses or read one object and its current constraints. */
 export function inspectReviewObjects(
   document: ReviewDocument,
   id?: string,
   at?: number,
-  duration?: number
+  duration?: number,
+  source?: CanvasSource
 ) {
-  const items = objects(document);
+  const items = objects(document, source);
   const focusTracks = new Map(
     document.advancedContent.zoom.regions.map((region) => [
       '@' + region.id,
@@ -887,7 +978,8 @@ export function inspectReviewObjects(
     actions: [
       'update',
       ...(canDuplicate(item) && (item.stopCount ?? 0) < MAX_GRADIENT_STOPS ? ['duplicate'] : []),
-      ...(item.member && (item.stopCount === undefined || item.stopCount > MIN_GRADIENT_STOPS)
+      ...((key === 'canvas' && document.advancedContent.canvas) ||
+      (item.member && (item.stopCount === undefined || item.stopCount > MIN_GRADIENT_STOPS))
         ? ['delete']
         : []),
     ],
@@ -907,7 +999,10 @@ export function inspectReviewObjects(
         }
       : {}),
     value: structuredClone(item.value),
-    properties: properties(item, document, at, duration),
+    properties:
+      id === 'canvas' && source
+        ? canvasProperties(source, document)
+        : properties(item, document, at, duration),
   };
 }
 
@@ -917,14 +1012,19 @@ export function planObjectEdit(
   duration: number,
   edit: Request,
   keys?: RectangleEdits,
-  ui?: QuickEditUiState
+  ui?: QuickEditUiState,
+  source?: CanvasSource
 ) {
-  const item = objects(document).get(edit.id);
+  const item = objects(document, source).get(edit.id);
   if (!item) throw new Error('missing-item');
   const { path, value, member } = item;
   const duplicate = edit.action === 'duplicate';
   const remove = edit.action === 'delete';
-  if (!member && (duplicate || remove)) throw new Error('singleton');
+  if (
+    !member &&
+    (duplicate || (remove && !(edit.id === 'canvas' && document.advancedContent.canvas)))
+  )
+    throw new Error('singleton');
   const shape = path[1] === 'shapeClips' && path.length === 3;
   if (
     (keys && !shape) ||
@@ -1120,15 +1220,18 @@ export function planObjectEdit(
       base = { ...changed };
     }
   }
-  const next = patchTrackValue(base, changes, edit.id === 'audio', (change) => {
-    if (path[0] !== 'audio') return;
-    const field = change.path;
-    if (
-      (edit.id === 'audio' && field.length === 2 && field[0] === 'roleProcessing') ||
-      (field.length === 1 && field[0] === 'audioProcessing')
-    )
-      generated.push(change);
-  });
+  const next =
+    edit.id === 'canvas' && source
+      ? canvasChanges(source, base, changes)
+      : patchTrackValue(base, changes, edit.id === 'audio', (change) => {
+          if (path[0] !== 'audio') return;
+          const field = change.path;
+          if (
+            (edit.id === 'audio' && field.length === 2 && field[0] === 'roleProcessing') ||
+            (field.length === 1 && field[0] === 'audioProcessing')
+          )
+            generated.push(change);
+        });
   if (!isPlainRecord(next)) throw new Error('invalid-item');
   const expected = generated.length ? patchTrackValue(value, generated, edit.id === 'audio') : base;
   assertProtectedFields(expected, next);

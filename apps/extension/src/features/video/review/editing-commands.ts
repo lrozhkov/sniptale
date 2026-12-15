@@ -304,7 +304,8 @@ function planStep(
   duration: number,
   input: EditingOperation,
   ui?: import('./advanced/types').QuickEditUiState,
-  sceneSizeAt?: SceneSizeAt
+  sceneSizeAt?: SceneSizeAt,
+  source?: ReturnType<SceneSizeAt>
 ) {
   const content = document.advancedContent;
   const segments = buildReviewTimeMap(duration, document.edits);
@@ -410,7 +411,8 @@ function planStep(
           ...(input.changes ? { changes: input.changes } : {}),
         },
         input.keys,
-        ui
+        ui,
+        source
       );
       if (planned.operation.target !== 'advancedContent') throw new Error('use-timeline-edit');
       return { after: planned.operation.after, result: { id: planned.id } };
@@ -729,7 +731,8 @@ export function planReviewBatch(
   operations: EditingOperation[],
   issues?: EditingBatchIssue[],
   ui?: import('./advanced/types').QuickEditUiState,
-  sceneSizeAt?: SceneSizeAt
+  sceneSizeAt?: SceneSizeAt,
+  source?: ReturnType<SceneSizeAt>
 ) {
   let after = document.advancedContent;
   const refs = new Map<string, string>();
@@ -782,7 +785,8 @@ export function planReviewBatch(
         duration,
         input,
         ui,
-        sceneSizeAt
+        sceneSizeAt,
+        source
       );
       if ('connect' in input && input.connect && 'id' in step.result && step.result.id) {
         const { from, easing } = input.connect;

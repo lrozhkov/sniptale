@@ -1398,3 +1398,99 @@ it('protects legacy Graphics through history, direct content patches and focus c
     agent.close();
   }
 });
+
+it('edits implicit canvas from source and restores the override through history', async () => {
+  const agent = open();
+  agent.session.setAutosaveEnabled(false);
+  const send = async (type: string, fields = {}) =>
+    agent.execute({
+      type,
+      requestId: crypto.randomUUID(),
+      version: (await agent.inspect()).version,
+      ...fields,
+    });
+  const read = () =>
+    agent.execute({ type: 'tracks.read', catalog: { kind: 'objects', id: 'canvas' } });
+  const raw = () => agent.execute({ type: 'tracks.read', path: ['canvas'] });
+  const update = (fields: Record<string, unknown>) => ({
+    type: 'object.edit',
+    id: 'canvas',
+    action: 'update',
+    changes: Object.entries(fields).map(([field, value]) => ({
+      action: 'set',
+      path: field.split('.'),
+      value,
+    })),
+  });
+  try {
+    expect(await read()).toMatchObject({
+      value: {
+        value: { width: 640, height: 360 },
+        actions: ['update'],
+        properties: expect.arrayContaining([
+          expect.objectContaining({ path: ['width'], step: 2, max: 7680 }),
+          expect.objectContaining({ path: ['cropMode'], current: 'fit' }),
+          expect.objectContaining({ path: ['crop', 'x'], active: false }),
+        ]),
+      },
+    });
+    const operations = [update({ width: 360, cropMode: 'crop' })];
+    await send('edit.batch', { operations, dryRun: true });
+    expect(await raw()).toMatchObject({ value: null });
+    await send('edit.batch', { operations });
+    const square = {
+      width: 360,
+      height: 360,
+      crop: { x: 0.21875, y: 0, width: 0.5625, height: 1 },
+    };
+    expect(await raw()).toMatchObject({ value: square });
+    await send('history.undo');
+    expect(await raw()).toMatchObject({ value: null });
+    await send('history.redo');
+    for (const fields of [
+      { width: 361 },
+      { width: 7680, height: 7680 },
+      { 'crop.x': 0.9 },
+      { cropMode: 'fit', 'crop.width': 0.4 },
+      { cropMode: 'other' },
+    ]) {
+      await expect(send('edit.batch', { operations: [update(fields)] })).rejects.toThrow();
+    }
+    expect(await raw()).toMatchObject({ value: square });
+    await send('edit.batch', { operations: [update({ 'crop.x': 0 }), update({ width: 180 })] });
+    expect(await raw()).toMatchObject({
+      value: { width: 180, crop: { width: 0.28125, x: 0.140625 } },
+    });
+    await send('edit.batch', {
+      operations: [{ type: 'object.edit', id: 'canvas', action: 'delete' }],
+    });
+    expect(await raw()).toMatchObject({ value: null });
+  } finally {
+    agent.close();
+  }
+});
+
+it('resolves source dimensions for a direct canvas timeline edit', async () => {
+  const agent = open(() => {
+    throw Error('unexpected-media');
+  });
+  agent.session.setAutosaveEnabled(false);
+  try {
+    await agent.execute({
+      type: 'timeline.edit',
+      requestId: crypto.randomUUID(),
+      version: (await agent.inspect()).version,
+      edit: {
+        kind: 'object',
+        id: 'canvas',
+        action: 'update',
+        changes: [{ action: 'set', path: ['width'], value: 180 }],
+      },
+    });
+    expect(await agent.execute({ type: 'tracks.read', path: ['canvas'] })).toMatchObject({
+      value: { width: 180, height: 360 },
+    });
+  } finally {
+    agent.close();
+  }
+});

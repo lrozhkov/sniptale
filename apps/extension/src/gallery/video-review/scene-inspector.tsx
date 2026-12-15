@@ -11,6 +11,7 @@ import { DraftNumericRow as ReviewNumberRow } from '../../ui/compact-inspector-c
 import { reviewSelectFieldClassName } from './controls';
 import {
   quickEditCanvasPreset,
+  nativeQuickEditCanvas,
   fitQuickEditSourceCrop,
 } from '../../features/video/review/advanced/canvas';
 import { ReviewSourceCropEditor } from './source-crop-editor';
@@ -52,11 +53,7 @@ export function ReviewCanvasSettings(props: {
       ?.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.sourceCropEdit"]')
       ?.focus();
   }, [editing]);
-  const native = quickEditCanvasPreset(
-    props.source.width,
-    props.source.height,
-    Math.min(props.source.width, props.source.height)
-  );
+  const native = nativeQuickEditCanvas(props.source);
   const size = props.canvas ?? native;
   const changeSize = (next: QuickEditCanvasSize | undefined) => {
     setEditing(false);
