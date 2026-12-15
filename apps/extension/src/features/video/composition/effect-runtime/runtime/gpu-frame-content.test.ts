@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import type { AnimationTemplate } from '@sniptale/runtime-contracts/animation-template';
 import { expect, it } from 'vitest';
 import { parseRuntimeAnimationDocument } from '../../../../../contracts/effect-runtime/animation';
-import { createEffectRuntimeGpuContentKey } from './gpu-frame-content';
+import { createEffectRuntimeGpuContentKey, shapeFrameCoverage } from './gpu-frame-content';
 
 function fixture(name = 'callout'): AnimationTemplate {
   const document = parseRuntimeAnimationDocument(
@@ -360,5 +360,35 @@ it('does not reuse static-looking text with multiple documents or text animators
             },
           };
     expect(createEffectRuntimeGpuContentKey(document)(30)).toBe(30);
+  }
+});
+
+it('uses the union of simple shape lifetimes and falls back on uncertain timing', () => {
+  const shape = { ty: 4, ip: 6, op: 10, st: 0, sr: 1 };
+  const animation = {
+    w: 100,
+    h: 100,
+    fr: 30,
+    ip: 0,
+    op: 12,
+    layers: [shape, { ...shape, ip: 2, op: 7 }],
+  };
+  const document = { ...fixture(), animation, controls: [], bindings: [], resources: [] };
+  delete document.objectLayout;
+  const covered = shapeFrameCoverage(document);
+  expect([1, 2, 6, 9, 10].map((frame) => covered?.(frame))).toEqual([
+    false,
+    true,
+    true,
+    true,
+    false,
+  ]);
+  for (const edit of [{ ty: 0 }, { st: 1 }, { sr: 2 }, { ip: 1.5 }, { op: 14 }, { tm: {} }]) {
+    expect(
+      shapeFrameCoverage({
+        ...document,
+        animation: { ...animation, layers: [shape, { ...shape, ...edit }] },
+      })
+    ).toBeUndefined();
   }
 });

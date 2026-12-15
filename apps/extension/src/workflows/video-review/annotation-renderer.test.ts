@@ -3093,3 +3093,74 @@ it('keeps piecewise phase tempo across cuts, speed, and freeze in renderer plann
     renderer.dispose();
   }
 });
+
+it('omits empty shape intervals and restores the active layer at both edges after a seek', async () => {
+  const f = await fixture(['frame']);
+  const layer = (ind: number, ip: number, op: number) => ({
+    ty: 4,
+    ind,
+    ip,
+    op,
+    st: 0,
+    sr: 1,
+    ks: { o: { a: 0, k: 100 } },
+    shapes: [],
+  });
+  const source = JSON.stringify({
+    format: 'sniptale-animation',
+    version: 1,
+    id: 'sparse',
+    label: { en: 'Sparse' },
+    controls: [],
+    bindings: [],
+    resources: [],
+    animation: {
+      v: '5.12.2',
+      w: 100,
+      h: 100,
+      ip: 0,
+      op: 240,
+      fr: 30,
+      layers: [layer(1, 90, 120), layer(2, 0, 30)],
+    },
+  });
+  const sha256 = createHash('sha256').update(source).digest('hex');
+  const id = 'effect:' + sha256;
+  Object.assign(f.scene.snapshots[0]!, {
+    id,
+    documentId: 'sparse',
+    source,
+    sha256,
+    retainedByteLength: source.length,
+  });
+  const instance = f.scene.lane.instances[0]!;
+  instance.snapshotId = id;
+  instance.controls = {};
+  delete instance.anchors;
+  const prepareGpuFrame = vi.fn(async (request: EffectRuntimeRenderCommand) => f.success(request));
+  const renderer = await createReviewAnnotationRenderer(f.scene, {
+    ...f.deps,
+    createExecutor: () => ({ ...f.executor, prepareGpuFrame }),
+  });
+  try {
+    for (const [at, n] of [
+      [3, 0],
+      [4, 0],
+      [5, 1],
+      [6, 0],
+      [2.9, 1],
+      [3, 0],
+    ] as const) {
+      const batch = await renderer.render(at, density, 30, f.deps.signal);
+      expect(batch.entries).toHaveLength(n);
+      batch.release();
+      const gpu = await renderer.prepareGpu(at, density, 30, f.deps.signal);
+      expect(gpu.entries).toHaveLength(n);
+      gpu.release();
+    }
+    expect(prepareGpuFrame).toHaveBeenCalledTimes(2);
+    expect(f.executor.renderFrame).toHaveBeenCalledTimes(2);
+  } finally {
+    renderer.dispose();
+  }
+});

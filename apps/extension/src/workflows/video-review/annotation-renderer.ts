@@ -1,7 +1,9 @@
+import { shapeFrameCoverage } from '../../features/video/composition/effect-runtime/runtime/gpu-frame-content';
 import { createEffectRuntimeGpuFrameReuse } from '../../features/video/composition/effect-runtime/runtime/gpu-frame-reuse';
 import type { PreviewPerformanceObserver } from '../video/preview-performance-observation';
 import {
   animationRuntimeDuration,
+  animationRuntimeFrameIndex,
   effectRuntimeFrameIndex,
   resolveRuntimeAnimationSceneScale,
 } from '../../contracts/effect-runtime/animation';
@@ -200,7 +202,10 @@ export async function createReviewAnnotationRenderer(
     segments: scene.segments,
     planes: scene.planes,
   });
-  const definitions = new Map<string, Definition>();
+  const definitions = new Map<
+    string,
+    Definition & { coverage: ReturnType<typeof shapeFrameCoverage> }
+  >();
   const reservations: { release(): void }[] = [];
   const ledger = createEffectRuntimeCompositionResourceLedger();
   const gpuFrameReuse = createEffectRuntimeGpuFrameReuse();
@@ -356,7 +361,7 @@ export async function createReviewAnnotationRenderer(
         deps.signal
       );
       deps.signal.throwIfAborted();
-      definitions.set(id, definition);
+      definitions.set(id, { ...definition, coverage: shapeFrameCoverage(definition.document) });
     }
   } catch (error) {
     dispose();
@@ -388,6 +393,13 @@ export async function createReviewAnnotationRenderer(
           fps,
         });
         if (!planned) return [];
+        if (
+          definition.coverage &&
+          !definition.coverage(
+            animationRuntimeFrameIndex(definition.document.animation, planned.plan.time)
+          )
+        )
+          return [];
         const frozen = geometryPreview?.id === instance.id ? geometryPreview : null;
         const renderDimensions = frozen
           ? {

@@ -309,3 +309,58 @@ export function createEffectRuntimeGpuContentKey(document: AnimationTemplate): C
     return frame;
   };
 }
+
+/** In a plain shape animation, no pixels exist outside the union of layer lifetimes. */
+export function shapeFrameCoverage(document: AnimationTemplate) {
+  const { animation } = document;
+  if (
+    document.controls.length ||
+    document.bindings.length ||
+    document.resources.length ||
+    document.objectLayout ||
+    !keysWithin(animation, rootKeys) ||
+    animation.ip !== 0 ||
+    !Number.isInteger(animation.op) ||
+    animation.op > 2 ** 24 ||
+    (animation['ddd'] !== undefined && animation['ddd'] !== 0) ||
+    (animation['assets'] !== undefined &&
+      (!Array.isArray(animation['assets']) || animation['assets'].length)) ||
+    animation.layers.length === 0 ||
+    animation.layers.length > 128
+  )
+    return;
+  const spans: [number, number][] = [];
+  for (const layer of animation.layers) {
+    if (
+      !record(layer) ||
+      !keysWithin(layer, layerKeys) ||
+      layer['ty'] !== 4 ||
+      layer['st'] !== 0 ||
+      layer['sr'] !== 1 ||
+      (layer['ddd'] !== undefined && layer['ddd'] !== 0)
+    )
+      return;
+    const start = layer['ip'],
+      end = layer['op'];
+    if (
+      !finite(start) ||
+      !finite(end) ||
+      !Number.isInteger(start) ||
+      !Number.isInteger(end) ||
+      start < 0 ||
+      end > animation.op ||
+      end <= start ||
+      (start === 0 && end === animation.op)
+    )
+      return;
+    spans.push([start, end]);
+  }
+  spans.sort(([a], [b]) => a - b);
+  const merged: [number, number][] = [];
+  for (const span of spans) {
+    const last = merged.at(-1);
+    if (last && last[1] >= span[0]) last[1] = Math.max(last[1], span[1]);
+    else merged.push(span);
+  }
+  return (frame: number) => merged.some(([start, end]) => frame >= start && frame < end);
+}
