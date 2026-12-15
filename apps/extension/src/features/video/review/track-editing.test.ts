@@ -1,3 +1,6 @@
+import { createGradientPaint } from '@sniptale/foundation/paint';
+import { REVIEW_CLICK_DEFAULT } from '../project/action-feedback/validation';
+import { REVIEW_KEY_DEFAULT } from '../project/action-feedback/key-animation';
 import { it, expect } from 'vitest';
 import { createQuickEditAdvancedContent } from './advanced/defaults';
 import { planReviewBatch } from './editing-commands';
@@ -192,4 +195,62 @@ it('keeps escaped edit identities and decoded frame facts immutable', () => {
   expect(() => patch('duration', 0)).toThrow('invalid-item');
   expect(() => patch('id', 'forged')).toThrow();
   expect(freeze.id).toBe('a/b~c');
+});
+
+it.each([
+  ['clickAnimations', (id: string) => ({ ...REVIEW_CLICK_DEFAULT, id, effect: 'ripple' })],
+  ['keyAnimations', (id: string) => ({ ...REVIEW_KEY_DEFAULT, id, enabled: true })],
+  [
+    'actionAudio',
+    (id: string) => ({
+      ref: { kind: 'action', id },
+      enabled: true,
+      presetId: 'mouse-soft-v1',
+      volume: 0.5,
+      offset: 0,
+    }),
+  ],
+] as const)(
+  'inserts %s before an existing ID without weakening field validation',
+  (field, setting) => {
+    const path = [field];
+    const first = setting('a'),
+      last = setting('z');
+    const before = patchTrackContent(doc.advancedContent, [{ path, action: 'set', value: [last] }]);
+    const insert = (value: unknown) =>
+      patchTrackContent(before, [{ path, action: 'insert', value }]);
+    expect(insert(first)[field]).toEqual([first, last]);
+    expect(insert(first)[field]).toEqual(
+      patchTrackContent(doc.advancedContent, [{ path, action: 'set', value: [last, first] }])[field]
+    );
+    expect(() => insert(last)).toThrow('invalid-track');
+    expect(() => insert({ ...first, unexpected: true })).toThrow('invalid-track');
+    expect(before[field]).toEqual([last]);
+  }
+);
+
+it('keeps stop order by position when the same patch sorts mouse styles by ID', () => {
+  let index = 0;
+  const paint = createGradientPaint('#123456ff', () => 'stop-' + index++, 'linear');
+  if (paint.kind !== 'gradient') throw new Error('Expected gradient');
+  const stops = paint.gradient.stops;
+  const result = patchTrackContent(doc.advancedContent, [
+    {
+      action: 'set',
+      path: ['background'],
+      value: {
+        enabled: true,
+        type: 'gradient',
+        gradient: { ...paint.gradient, stops: [...stops].reverse() },
+        layout: { padding: 20, cornerRadius: 15 },
+      },
+    },
+    {
+      action: 'set',
+      path: ['clickAnimations'],
+      value: ['z', 'a'].map((id) => ({ ...REVIEW_CLICK_DEFAULT, id, effect: 'ripple' })),
+    },
+  ]);
+  expect(readTrackValue(result, ['background', 'gradient', 'stops'])).toEqual(stops);
+  expect(result.clickAnimations?.map((row) => row.id)).toEqual(['a', 'z']);
 });

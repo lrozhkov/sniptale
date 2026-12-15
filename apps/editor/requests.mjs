@@ -505,6 +505,18 @@ export function describeFields(types, path = '', compact = false) {
 export function trackReadRequest(arg, extra) {
   if (!extra.length && /\/[@#]/.test(arg ?? ''))
     return { type: 'tracks.read', catalog: { kind: 'objects', id: arg } };
+  if (arg === 'captured') {
+    const start = Number(extra[0] ?? 0);
+    if (
+      extra.length > 1 ||
+      (extra.length && !extra[0]?.trim()) ||
+      !Number.isFinite(start) ||
+      start < 0 ||
+      start > 86400
+    )
+      throw Error('invalid-input');
+    return { type: 'tracks.read', catalog: { kind: 'captured', start } };
+  }
   if (arg === 'beats') {
     if (extra.length < 1 || extra.length > 2 || !extra[0]) throw Error('invalid-input');
     const start = extra.length === 2 ? Number(extra[1]) : undefined;

@@ -1543,3 +1543,67 @@ it('pages the project, one scene and addresses with a shared budget and rejects 
   await expect(agent.execute({ ...project, cursor })).rejects.toThrow('stale');
   agent.close();
 });
+
+it('binds captured pages to the window, telemetry generation and document version', async () => {
+  const request = { type: 'tracks.read', catalog: { kind: 'captured' } };
+  const unavailable = open();
+  await expect(unavailable.execute(request)).rejects.toThrow('history-unavailable');
+  unavailable.close();
+  await unavailable.session.dispose();
+  const resource: Pick<import('./use-session').LoadedReview, 'telemetry'> = {
+    telemetry: {
+      recordingId: 'r',
+      createdAt: 1,
+      updatedAt: 1,
+      captureMode: null,
+      viewport: null,
+      cursorTrack: null,
+      signals: [],
+      actionEvents: Array.from({ length: 33 }, (_, i) => ({
+        id: 'click-' + i,
+        kind: 'CLICK' as const,
+        time: i / 10,
+        duration: 0.05,
+        point: { x: 1, y: 2 },
+        recordingPoint: { x: 0.5, y: 0.4 },
+        label: 'Click',
+        preset: 'NONE' as const,
+        data: { button: 0 },
+      })),
+    },
+  };
+  const agent = open(() => ({ resource }) as unknown as import('./agent-output').OutputContext);
+  agent.session.setAutosaveEnabled(false);
+  try {
+    const first = await agent.execute(request);
+    expect(Reflect.get(first, 'value')).toHaveLength(32);
+    const cursor = Reflect.get(first, 'nextCursor');
+    await expect(agent.execute({ ...request, cursor })).resolves.toMatchObject({
+      value: [{ ref: { id: 'click-32' } }],
+    });
+    await expect(
+      agent.execute({ ...request, cursor, catalog: { kind: 'captured', start: 1 } })
+    ).rejects.toThrow('stale');
+    await expect(
+      agent.execute({ ...request, cursor, catalog: { kind: 'objects' } })
+    ).rejects.toThrow('stale');
+    const pending = agent.execute(request);
+    resource.telemetry = structuredClone(resource.telemetry);
+    await expect(pending).rejects.toThrow('stale');
+    await expect(agent.execute({ ...request, cursor })).rejects.toThrow('stale');
+    const current = Reflect.get(await agent.execute(request), 'nextCursor');
+    await agent.execute({
+      type: 'text.create',
+      requestId: crypto.randomUUID(),
+      version: (await agent.inspect()).version,
+      start: 1,
+      end: 2,
+      timeDomain: 'source',
+      text: 'New revision',
+    });
+    await expect(agent.execute({ ...request, cursor: current })).rejects.toThrow('stale');
+  } finally {
+    agent.close();
+    await agent.session.dispose();
+  }
+});

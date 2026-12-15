@@ -298,6 +298,8 @@ async function main() {
         'sniptale-editor guide [style]    Read the installed skill or its editing guide.\n' +
         'sniptale-editor fields [PATH] [--compact]    List fields, e.g. annotationEffects.textClips.entrance.\n' +
         'sniptale-editor tracks [PATH]    Read values, e.g. zoom.regions.0 or audio.original.\n' +
+        'sniptale-editor tracks captured [SOURCE_SECONDS] [--limit N] [--cursor TOKEN]' +
+        '    List recorded event IDs in 16 seconds.\n' +
         'sniptale-editor tracks beats MUSIC_ADDRESS [FILE_SECONDS]    Estimate tempo and beats.\n' +
         'sniptale-editor tracks objects [ID [RESULT_SECONDS] | --limit N [--cursor TOKEN]]' +
         '    Read properties and sampled values.\n' +

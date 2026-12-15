@@ -359,6 +359,8 @@ export function createGalleryAgentSession(
   let switches = session.getSnapshot().snapshot.workspace.advanced.ui.tracks;
   let locks = session.getSnapshot().snapshot.workspace.advanced.ui.lockedTracks;
   let currentVersion: string = crypto.randomUUID();
+  let captureGeneration = 0;
+  let captureSource: LoadedReview['telemetry'] | undefined;
   const current = () => {
     if (!open) throw new Error('closed');
     const snapshot = session.getSnapshot();
@@ -415,6 +417,23 @@ export function createGalleryAgentSession(
       });
     if (request.type === 'tracks.read') {
       const version = currentVersion;
+      const captured = request.catalog?.kind === 'captured' ? request.catalog : undefined;
+      const source = captured ? context?.().resource : undefined;
+      if (captured && !source) throw Error('history-unavailable');
+      if (source && captureSource !== source.telemetry) {
+        captureSource = source.telemetry;
+        captureGeneration++;
+      }
+      const capture = source
+        ? {
+            telemetry: source.telemetry,
+            ...(source.historyProject ? { historyProject: source.historyProject } : {}),
+            signal: lifetime.signal,
+          }
+        : undefined;
+      const scope = captured
+        ? 'captured:' + captureGeneration + ':' + (captured.start ?? 0)
+        : 'objects';
       const analyze = request.catalog?.kind === 'beats';
       if (analyze) {
         if (!idle() || preparing || pending) throw Error('busy');
@@ -430,12 +449,18 @@ export function createGalleryAgentSession(
                 signal: lifetime.signal,
                 retained: (asset) => session.hasRetainedAssetReference(asset),
               }
-            : undefined
+            : undefined,
+          capture
         );
         current();
+        if (capture && capture.telemetry !== context?.().resource.telemetry) throw Error('stale');
         if (version !== currentVersion || (analyze && !idle())) throw Error('stale');
-        if (request.limit !== undefined || request.cursor !== undefined) {
-          const page = inspectionPage(version, 'objects', request);
+        if (captured || request.limit !== undefined || request.cursor !== undefined) {
+          const page = inspectionPage(
+            version,
+            scope,
+            captured ? { ...request, limit: request.limit ?? 32 } : request
+          );
           if (!Array.isArray(result.value)) throw Error('invalid-request');
           return { version, ...result, value: page.take(result.value), ...page.finish() };
         }

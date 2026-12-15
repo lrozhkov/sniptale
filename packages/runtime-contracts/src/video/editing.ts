@@ -1033,7 +1033,7 @@ export const editingTools = [
   tool(
     'tracks.read',
     'Read track data and switches. Omit path for all fields or select a path like ["zoom","regions"].' +
-      ' Page only the objects catalog without id, at or path.',
+      ' Page objects without id or at, or captured event references. Use no path with pages.',
     {
       ...pageFields,
       path: trackPath.optional(),
@@ -1041,6 +1041,15 @@ export const editingTools = [
         .discriminatedUnion('kind', [
           z.strictObject({ kind: z.literal('transitions'), name: id.optional() }),
           z.strictObject({ kind: z.literal('animations') }),
+          z
+            .strictObject({
+              kind: z.literal('captured'),
+              start: z.number().min(0).max(86400).optional(),
+            })
+            .describe(
+              'Read captured click, keyboard and typing references starting in a 16-second source window. ' +
+                'Default start is 0. Pages default to 32. Use interactionTimeline for edits.'
+            ),
           z
             .strictObject({
               kind: z.literal('beats'),
@@ -1506,12 +1515,15 @@ export function parseEditingRequest(raw: unknown): EditingRequest {
           request.type === 'project.inspect'
             ? request.scenes || request.rhythm !== undefined
             : request.path ||
-              request.catalog?.kind !== 'objects' ||
-              request.catalog.id !== undefined ||
-              request.catalog.at !== undefined
+              (request.catalog?.kind !== 'captured' &&
+                (request.catalog?.kind !== 'objects' ||
+                  request.catalog.id !== undefined ||
+                  request.catalog.at !== undefined))
         )
           throw Error('invalid-request');
       }
+      if (request.type === 'tracks.read' && request.catalog?.kind === 'captured' && request.path)
+        throw Error('invalid-request');
       if (request.type === 'media.import') {
         const video = presentationVideoName.test(request.file);
         if (video ? !['intro', 'outro'].includes(request.target) : request.muted !== undefined)

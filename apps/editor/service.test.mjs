@@ -1256,3 +1256,16 @@ test('offers discoverable, contract-valid recipes without adding editing tools',
   assert.equal(actionHelp(tools, 'spatial.create').recipe, 'return');
   assert.equal(actionHelp(tools, 'title.create').recipe, 'group');
 });
+
+test('reads captured references by source window without changing document paths', () => {
+  assert.deepEqual(trackReadRequest('captured', []), {
+    type: 'tracks.read',
+    catalog: { kind: 'captured', start: 0 },
+  });
+  assert.deepEqual(trackReadRequest('captured', ['16.5']), {
+    type: 'tracks.read',
+    catalog: { kind: 'captured', start: 16.5 },
+  });
+  for (const args of [[''], ['-1'], ['a'], ['1', '2']])
+    assert.throws(() => trackReadRequest('captured', args), /invalid-input/);
+});

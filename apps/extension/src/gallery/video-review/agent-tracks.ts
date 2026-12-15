@@ -27,13 +27,18 @@ import {
   editorTrackSwitches,
   type EditingRequest,
 } from '@sniptale/runtime-contracts/video/editing';
+import { createReviewRecordingHistorySource } from '../../workflows/video-review/recording-review';
+import { projectReviewTelemetry } from '../../features/video/review/telemetry';
+import { reviewActionAudioTarget } from '../../features/video/review/action-audio';
+import { isReviewClick } from '../../features/video/review/click-animation';
+import { isReviewKey } from '../../features/video/review/key-animation';
 import type { LoadedReview } from './use-session';
 
 type Read = Extract<EditingRequest, { type: 'tracks.read' }>;
 type Session = LoadedReview['session'];
 
 async function catalogValue(
-  catalog: Exclude<NonNullable<Read['catalog']>, { kind: 'objects' | 'beats' }>
+  catalog: Exclude<NonNullable<Read['catalog']>, { kind: 'objects' | 'beats' | 'captured' }>
 ) {
   if (catalog.kind === 'audio-effects')
     return {
@@ -85,10 +90,58 @@ async function catalogValue(
   );
 }
 
+type CaptureSource = Pick<LoadedReview, 'telemetry' | 'historyProject'> & { signal: AbortSignal };
+
+async function capturedReferences(input: CaptureSource, start: number, duration: number) {
+  input.signal.throwIfAborted();
+  const { telemetry, historyProject } = input;
+  if (!telemetry) return [];
+  const range = { start, end: Math.min(duration, start + 16) };
+  if (start >= duration) return [];
+  if (
+    telemetry.recordingEvents &&
+    (!historyProject ||
+      !telemetry.recordingEvents.finalized ||
+      telemetry.recordingEvents.state !== 'complete')
+  )
+    throw Error('history-unavailable');
+  const reader =
+    telemetry.recordingEvents && historyProject
+      ? createReviewRecordingHistorySource(historyProject, telemetry, undefined, {
+          includeCursor: false,
+        })
+      : undefined;
+  try {
+    const facts = reader
+      ? (await reader.read(start, range, input.signal)).telemetry
+      : { ...telemetry, cursorTrack: null };
+    input.signal.throwIfAborted();
+    const { markers } = projectReviewTelemetry(facts, duration);
+    return markers.flatMap((marker) => {
+      if (marker.start < start || marker.start >= range.end) return [];
+      const target = reviewActionAudioTarget(marker);
+      if (!target) return [];
+      // Only public editing references. Never return event contents, labels or pointer paths.
+      return [
+        {
+          ref: target.ref,
+          family: target.family,
+          start: marker.start,
+          end: marker.end,
+          visual: (isReviewClick(marker) && !!marker.focusPoint) || isReviewKey(marker),
+        },
+      ];
+    });
+  } finally {
+    reader?.dispose();
+  }
+}
+
 export async function inspectTracks(
   state: ReturnType<Session['getSnapshot']>,
   request: Read,
-  analysis?: { signal: AbortSignal; retained: (assetId: string) => Promise<boolean> }
+  analysis?: { signal: AbortSignal; retained: (assetId: string) => Promise<boolean> },
+  capture?: CaptureSource
 ) {
   const {
     document,
@@ -104,6 +157,15 @@ export async function inspectTracks(
       track === 'audio' ? ui.tracks.audio : reviewTrackEnabled(ui, track),
     ])
   );
+  if (request.catalog?.kind === 'captured') {
+    if (request.path || !capture) throw Error('invalid-request');
+    const value = await capturedReferences(
+      capture,
+      request.catalog.start ?? 0,
+      workspace.source.duration
+    );
+    return { projectId: workspace.aggregateId, enabled, locked, value };
+  }
   if (request.catalog?.kind === 'beats') {
     const { id, start } = request.catalog;
     const music = document.advancedContent.audio.music;

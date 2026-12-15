@@ -462,3 +462,13 @@ it('keeps waiting for a preview optional and bounded', () => {
   for (const waitMs of [30001, -1, 1.5])
     expect(() => parseEditingRequest({ ...request, waitMs })).toThrow();
 });
+
+it('accepts a source window of captured references without a document path', () => {
+  const request = { type: 'tracks.read', catalog: { kind: 'captured', start: 16 }, limit: 8 };
+  expect(parseEditingRequest(request)).toEqual(request);
+  expect(() => parseEditingRequest({ ...request, path: ['audio'] })).toThrow('invalid-request');
+  for (const start of [-1, Infinity, '0'])
+    expect(() => parseEditingRequest({ ...request, catalog: { kind: 'captured', start } })).toThrow(
+      'invalid-request'
+    );
+});

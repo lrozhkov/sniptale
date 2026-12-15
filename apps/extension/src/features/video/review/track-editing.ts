@@ -183,24 +183,28 @@ function resourceIds(content: QuickEditAdvancedContent) {
   return references([audio, background, sourceStyles, webcam, watermark, presentation]);
 }
 
-// The parser orders stops by position. Keep the raw fields for strict comparison by identity.
-function alignGradientStops(raw: unknown, parsed: unknown) {
+// The parser already checked row identities. Only permute raw rows so the final
+// comparison still rejects extra fields, missing entries and changed values.
+function alignParsedRows(raw: unknown, parsed: unknown, field: string) {
   if (!isPlainRecord(raw) || !isPlainRecord(parsed)) return;
-  const before: unknown = raw['stops'];
-  const after: unknown = parsed['stops'];
+  const before = raw[field],
+    after = parsed[field];
   if (!Array.isArray(before) || !Array.isArray(after) || before.length !== after.length) return;
-  const byId = new Map<unknown, unknown>();
-  for (const stop of before) {
-    if (!isPlainRecord(stop) || typeof stop['id'] !== 'string' || byId.has(stop['id'])) return;
-    byId.set(stop['id'], stop);
+  function identity(row: unknown) {
+    if (!isPlainRecord(row)) return;
+    const ref = row['ref'];
+    return field === 'actionAudio' && isPlainRecord(ref)
+      ? JSON.stringify([ref['kind'], ref['id']])
+      : row['id'];
   }
+  const positions = new Map(after.map((row, i) => [identity(row), i]));
   const ordered: unknown[] = [];
-  for (const stop of after) {
-    if (!isPlainRecord(stop) || !byId.has(stop['id'])) return;
-    ordered.push(byId.get(stop['id']));
-    byId.delete(stop['id']);
+  for (const row of before) {
+    const index = positions.get(identity(row));
+    if (index === undefined || index in ordered) return;
+    ordered[index] = row;
   }
-  raw['stops'] = ordered;
+  raw[field] = ordered;
 }
 
 function canonicalizeColors(raw: unknown, parsed: unknown) {
@@ -209,7 +213,7 @@ function canonicalizeColors(raw: unknown, parsed: unknown) {
     raw.forEach((value, i) => canonicalizeColors(value, parsed[i]));
   } else if (isPlainRecord(raw) && isPlainRecord(parsed)) {
     for (const [key, value] of Object.entries(raw)) {
-      if (key === 'gradient') alignGradientStops(value, parsed[key]);
+      if (key === 'gradient') alignParsedRows(value, parsed[key], 'stops');
       if (
         /color$/i.test(key) &&
         typeof value === 'string' &&
@@ -643,7 +647,12 @@ export function patchTrackContent(
     if (Array.isArray(lane['textClips']) && !lane['textClips'].length) delete lane['textClips'];
   }
   const after = loadQuickEditAdvancedContentState(candidate);
-  if (after) canonicalizeColors(candidate, after);
+  if (after) {
+    for (const field of ['clickAnimations', 'keyAnimations', 'actionAudio'])
+      if (changes.some((change) => change.path[0] === field))
+        alignParsedRows(candidate, after, field);
+    canonicalizeColors(candidate, after);
+  }
   if (
     !after ||
     after.schemaVersion !== content.schemaVersion ||

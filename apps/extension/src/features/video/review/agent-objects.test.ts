@@ -25,14 +25,23 @@ it('separates recorded action and signal references and protects their identity'
     canvasComments: [],
     advancedContent: createQuickEditAdvancedContent(),
   };
-  doc.advancedContent.actionAudio = (['action', 'signal'] as const).map((kind) => ({
-    ref: { kind, id: 'a/b~c' },
-    volume: 1,
-    offset: 0,
-    enabled: true,
-    presetId: 'mouse-classic-v1',
-  }));
+  doc.advancedContent.actionAudio = [
+    {
+      ref: { kind: 'signal', id: 'a/b~c' },
+      volume: 1,
+      offset: 0,
+      enabled: true,
+      presetId: 'mouse-classic-v1',
+    },
+  ];
   const id = 'actionAudio/#signal:a~1b~0c';
+  const signal = doc.advancedContent.actionAudio[0]!;
+  expect(inspectReviewObjects(doc, id)).toMatchObject({ value: signal });
+  const value = { ...signal, ref: { kind: 'action', id: 'a/b~c' } };
+  doc.advancedContent = planReviewBatch(doc, 10, [
+    { type: 'track.patch', changes: [{ path: ['actionAudio'], action: 'insert', value }] },
+  ]).after;
+  expect(inspectReviewObjects(doc, id)).toMatchObject({ value: signal });
   expect(inspectReviewObjects(doc, id)).toMatchObject({
     actions: ['update', 'delete'],
     value: { ref: { kind: 'signal' } },
