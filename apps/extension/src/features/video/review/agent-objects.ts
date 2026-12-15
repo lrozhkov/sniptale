@@ -124,6 +124,7 @@ import { equalAdvancedContentValue } from './document';
 import { REVIEW_SPEED_RATES } from './speed';
 import {
   patchTrackContent,
+  isCueMetadata,
   patchTrackValue,
   normalizeEditScope,
   trackMemberKey,
@@ -490,6 +491,12 @@ function focusSettings(item: Item, document: ReviewDocument, changes?: Request['
   return settings;
 }
 
+function isExternalAudio(path: readonly string[]) {
+  return (
+    path[0] === 'audio' && path.length === 3 && (path[1] === 'music' || path[1] === 'voiceover')
+  );
+}
+
 function properties(item: Item, document: ReviewDocument, at?: number, duration?: number) {
   const { path, value } = item;
   if (path[0] === 'edits' && path.length === 2) {
@@ -621,8 +628,7 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
       });
     }
   }
-  const externalAudio =
-    path[0] === 'audio' && path.length === 3 && (path[1] === 'music' || path[1] === 'voiceover');
+  const externalAudio = isExternalAudio(path);
   if (externalAudio)
     result.push({
       path: ['beatMarkers'],
@@ -787,7 +793,11 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
         });
         continue;
       }
-      const locked = fields.some((field) => protectedFields.has(field));
+      const derived =
+        (path[0] === 'text' &&
+          (path.length === 1 ? name === 'version' : isCueMetadata(fields[0]!))) ||
+        (externalAudio && fields[0] === 'textSnapshot');
+      const locked = derived || fields.some((field) => protectedFields.has(field));
       const lensField =
         parents[0] === 'perspective' &&
         parents[1] === 'camera' &&
@@ -860,7 +870,7 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
           ? { values: propertyEasings, initial: 'ease-in-out' }
           : {}),
         ...(computed === undefined ? {} : { computed }),
-        ...constraints(path, fields.join('.'), current),
+        ...(derived ? {} : constraints(path, fields.join('.'), current)),
         ...(externalAudio && !parents.length && name === 'timelineStart'
           ? { clock: value['sourceAnchor'] ? 'source' : 'result' }
           : {}),
@@ -1431,7 +1441,7 @@ export function planObjectEdit(
           ? { path: parent, action: 'insert', value: next }
           : { path, action: 'set', value: next },
     ],
-    duplicate && (camera || (root === 'audio' && path[1] === 'voiceover'))
+    duplicate && (camera || root === 'text' || isExternalAudio(path))
       ? new Map([[copyId, String(value['id'])]])
       : undefined,
     { duration, edits: document.edits }

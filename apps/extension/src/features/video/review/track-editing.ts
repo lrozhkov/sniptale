@@ -8,6 +8,11 @@ import { heldVoiceoverDisplay, refitHeldAudioPlacement } from './held-audio-edit
 import { audioClipFields, type QuickEditAdvancedContent } from './advanced/types';
 import { equalAdvancedContentValue } from './document';
 import type { ReviewDocument } from './types';
+import {
+  addReviewTextFragment,
+  createReviewTextDocument,
+  editReviewTextFragment,
+} from './text-document';
 import { parseReviewOperation } from './validation';
 
 type Changes = Extract<EditingOperation, { type: 'track.patch' }>['changes'];
@@ -270,6 +275,100 @@ function refitPatchedVoiceovers(
   }
 }
 
+const cueMetadata = [
+  'revision',
+  'timingRevision',
+  'originalText',
+  'alignment',
+  'words',
+  'sourceAnchor',
+  'origin',
+  'origins',
+  'derivedFrom',
+  'variantId',
+] as const;
+
+export function isCueMetadata(field: string) {
+  return cueMetadata.some((key) => key === field);
+}
+
+// Recompute derived fields before validation. The old word times can fall outside a new range.
+function updatePatchedCues(
+  content: QuickEditAdvancedContent,
+  candidate: unknown,
+  copies?: ReadonlyMap<string, string>
+) {
+  if (!isPlainRecord(candidate) || !isPlainRecord(candidate['text'])) return;
+  const fragments: unknown = candidate['text']['fragments'];
+  if (!Array.isArray(fragments)) return;
+  const originals = new Map(content.text?.fragments.map((c) => [c.id, c]));
+  for (const raw of fragments) {
+    if (!isPlainRecord(raw) || typeof raw['id'] !== 'string') continue;
+    const id = raw['id'];
+    const { text, start, end, timeDomain } = raw;
+    if (
+      typeof text !== 'string' ||
+      typeof start !== 'number' ||
+      typeof end !== 'number' ||
+      (timeDomain !== 'result' && timeDomain !== 'source')
+    )
+      throw Error('invalid-track');
+    let current = originals.get(copies?.get(id) ?? id);
+    if (!current) {
+      const created = addReviewTextFragment(createReviewTextDocument(), {
+        id,
+        text,
+        start,
+        end,
+        timeDomain,
+      });
+      if (!created.ok) throw Error('invalid-track');
+      current = created.document.fragments[0]!;
+    }
+    for (const field of cueMetadata) {
+      if (!equalAdvancedContentValue(current[field], raw[field])) throw Error('protected-field');
+    }
+    if (
+      current.text === text &&
+      current.start === start &&
+      current.end === end &&
+      current.timeDomain === timeDomain
+    )
+      continue;
+    const edit = editReviewTextFragment({ version: 1, fragments: [current] }, current.id, {
+      text,
+      start,
+      end,
+      timeDomain,
+    });
+    if (!edit.ok) throw Error('invalid-track');
+    const updated = edit.document.fragments[0]!;
+    for (const key of cueMetadata) {
+      if (updated[key] === undefined) delete raw[key];
+      else raw[key] = updated[key];
+    }
+  }
+}
+
+function checkTakeSnapshots(
+  before: QuickEditAdvancedContent,
+  after: QuickEditAdvancedContent,
+  copies?: ReadonlyMap<string, string>
+) {
+  for (const lane of ['music', 'voiceover'] as const) {
+    const snapshots = new Map(before.audio[lane].map((clip) => [clip.id, clip.textSnapshot]));
+    for (const clip of after.audio[lane]) {
+      if (
+        !equalAdvancedContentValue(
+          clip.textSnapshot,
+          snapshots.get(copies?.get(clip.id) ?? clip.id)
+        )
+      )
+        throw Error('protected-field');
+    }
+  }
+}
+
 export function patchTrackContent(
   content: QuickEditAdvancedContent,
   changes: Patch[],
@@ -277,6 +376,7 @@ export function patchTrackContent(
   clock?: AudioClock
 ) {
   const candidate = patchTrackValue(content, changes);
+  if (changes.some((c) => c.path[0] === 'text')) updatePatchedCues(content, candidate, copies);
   if (clock && changes.some((c) => c.path[0] === 'audio'))
     refitPatchedVoiceovers(content, candidate, clock, copies);
   if (isPlainRecord(candidate) && isPlainRecord(candidate['annotationEffects'])) {
@@ -312,6 +412,7 @@ export function patchTrackContent(
     throw new Error('invalid-track');
   if (changes.some((change) => change.path[0] === 'zoom'))
     checkFocusChanges(content.zoom, after.zoom, copies);
+  if (changes.some((c) => c.path[0] === 'audio')) checkTakeSnapshots(content, after, copies);
   const allowed = resourceIds(content);
   for (const ref of resourceIds(after)) if (!allowed.has(ref)) throw new Error('asset-required');
   const snapshots = new Set(content.annotationEffects?.instances.map((item) => item.snapshotId));

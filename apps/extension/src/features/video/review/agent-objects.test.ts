@@ -1909,3 +1909,197 @@ it('moves graphics across occupied orders without changing addresses or losing k
     textClips: [{ order: 0 }],
   });
 });
+
+function spokenDocument() {
+  const doc: ReviewDocument = {
+    edits: [],
+    annotations: [],
+    canvasComments: [],
+    advancedContent: createQuickEditAdvancedContent(),
+  };
+  const cue = {
+    id: 'cue',
+    timeDomain: 'result' as const,
+    start: 1,
+    end: 3,
+    text: 'One',
+    revision: 2,
+    timingRevision: 1,
+  };
+  const text = {
+    version: 1,
+    fragments: [
+      {
+        ...cue,
+        showInVideo: true,
+        originalText: 'One',
+        alignment: 'word',
+        words: [{ text: 'One', start: 1, end: 3 }],
+      },
+    ],
+  } satisfies ReviewDocument['advancedContent']['text'];
+  const voiceover = [
+    {
+      id: 'take',
+      assetId: 'speech',
+      timelineStart: 1,
+      sourceOffset: 0,
+      duration: 2,
+      muted: false,
+      volume: 1,
+      fadeIn: 0,
+      fadeOut: 0,
+      textSnapshot: {
+        kind: 'microphone',
+        textId: cue.id,
+        text: cue.text,
+        timeDomain: cue.timeDomain,
+        start: 1,
+        end: 3,
+        revision: 2,
+        timingRevision: 1,
+      },
+    },
+  ] satisfies ReviewDocument['advancedContent']['audio']['voiceover'];
+  return {
+    ...doc,
+    advancedContent: {
+      ...doc.advancedContent,
+      text,
+      audio: { ...doc.advancedContent.audio, voiceover },
+    },
+  };
+}
+
+it('keeps narration revisions and word alignment consistent across edit paths', () => {
+  const doc = spokenDocument();
+  const id = 'text/fragments/@cue';
+  const edit = { type: 'object.edit' as const, id, action: 'update' as const };
+  const set = (name: string, value: string | number | boolean) => ({
+    action: 'set' as const,
+    path: [name],
+    value,
+  });
+  const changes = [set('text', 'Two'), set('start', 2)];
+  const expected = planReviewBatch(doc, 5, [
+    {
+      type: 'text.update',
+      id: 'cue',
+      text: 'Two',
+      range: { timeDomain: 'result', start: 2, end: 3 },
+    },
+  ]).after;
+  const after = planReviewBatch(doc, 5, [{ ...edit, changes }]).after;
+  expect(after).toEqual(expected);
+  expect(after.text?.fragments[0]?.words).toBeUndefined();
+  expect(
+    planReviewBatch(doc, 5, [
+      {
+        type: 'track.patch',
+        changes: changes.map((c) => ({ ...c, path: ['text', 'fragments', 0, ...c.path] })),
+      },
+    ]).after
+  ).toEqual(expected);
+  const visibility = planReviewBatch(doc, 5, [
+    { ...edit, changes: [set('showInVideo', false)] },
+  ]).after;
+  expect(visibility.text?.fragments[0]).toEqual({
+    ...doc.advancedContent.text!.fragments[0],
+    showInVideo: false,
+  });
+  const copy = planReviewBatch(doc, 5, [{ ...edit, action: 'duplicate', changes }]).after;
+  expect(copy.text?.fragments[1]).toEqual({
+    ...expected.text!.fragments[0],
+    id: expect.any(String),
+  });
+  expect(copy.text?.fragments[0]).toEqual(doc.advancedContent.text!.fragments[0]);
+});
+
+it('protects narration provenance and accepted takes through leaf and parent edits', () => {
+  const doc = spokenDocument();
+  const id = 'audio/voiceover/@take';
+  const clip = doc.advancedContent.audio.voiceover[0]!;
+  const forged = { ...clip.textSnapshot, text: 'Other' };
+  const changedId = { ...doc.advancedContent.text!.fragments[0], id: 'other' };
+  expect(() =>
+    planReviewBatch(doc, 5, [
+      {
+        type: 'track.patch',
+        changes: [{ action: 'set', path: ['text', 'fragments'], value: [changedId] }],
+      },
+    ])
+  ).toThrow('protected-field');
+  const edit = { type: 'object.edit' as const, id, action: 'update' as const };
+  for (const [target, path, value] of [
+    [id, ['textSnapshot', 'text'], 'Other'],
+    ['text/fragments/@cue', ['revision'], 4],
+    ['text/fragments/@cue', ['originalText'], 'Other'],
+  ] as const) {
+    expect(() =>
+      planReviewBatch(doc, 5, [
+        { ...edit, id: target, changes: [{ action: 'set', path: [...path], value }] },
+      ])
+    ).toThrow('protected-field');
+  }
+  expect(() =>
+    planReviewBatch(doc, 5, [
+      {
+        type: 'track.patch',
+        changes: [
+          {
+            action: 'set',
+            path: ['audio', 'voiceover'],
+            value: [{ ...clip, textSnapshot: forged }],
+          },
+        ],
+      },
+    ])
+  ).toThrow('protected-field');
+  for (const [target, path] of [
+    [id, ['textSnapshot', 'start']],
+    ['text/fragments/@cue', ['revision']],
+    ['text', ['version']],
+  ] as const) {
+    expect(inspectReviewObjects(doc, target)).toMatchObject({
+      properties: expect.arrayContaining([
+        expect.objectContaining({ path, write: 'protected', animation: 'none' }),
+      ]),
+    });
+  }
+  expect(
+    planReviewBatch(doc, 5, [{ ...edit, action: 'duplicate' }]).after.audio.voiceover[1]
+      ?.textSnapshot
+  ).toEqual(clip.textSnapshot);
+});
+
+it('protects accepted snapshots in the music list and preserves them on duplication', () => {
+  const doc = spokenDocument();
+  const take = doc.advancedContent.audio.voiceover[0]!;
+  const music = { ...take, id: 'song' };
+  const forged = { ...music, textSnapshot: { ...music.textSnapshot, text: 'Other' } };
+  expect(() =>
+    planReviewBatch(doc, 5, [
+      {
+        type: 'track.patch',
+        changes: [{ action: 'insert', path: ['audio', 'music'], value: forged }],
+      },
+    ])
+  ).toThrow('protected-field');
+  const source: ReviewDocument = doc;
+  source.advancedContent.audio.music = [music];
+  const id = 'audio/music/@song';
+  const edit = { type: 'object.edit' as const, id };
+  const path = ['textSnapshot', 'text'];
+  expect(inspectReviewObjects(source, id)).toMatchObject({
+    properties: expect.arrayContaining([expect.objectContaining({ path, write: 'protected' })]),
+  });
+  expect(() =>
+    planReviewBatch(source, 5, [
+      { ...edit, action: 'update', changes: [{ action: 'set', path, value: 'Other' }] },
+    ])
+  ).toThrow('protected-field');
+  expect(
+    planReviewBatch(source, 5, [{ ...edit, action: 'duplicate' }]).after.audio.music[1]
+      ?.textSnapshot
+  ).toEqual(take.textSnapshot);
+});
