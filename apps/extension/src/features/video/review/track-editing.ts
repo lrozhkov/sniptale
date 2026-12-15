@@ -13,6 +13,8 @@ import {
   createReviewTextDocument,
   editReviewTextFragment,
 } from './text-document';
+import { placeReviewFocus, projectReviewFocus } from './focus-edits';
+import { buildReviewTimeMap, type ReviewTimeSegment } from './timeline';
 import { parseReviewOperation } from './validation';
 
 type Changes = Extract<EditingOperation, { type: 'track.patch' }>['changes'];
@@ -53,14 +55,27 @@ export function readTrackValue(root: unknown, path: Path): unknown {
   return item;
 }
 
-function changeValue(root: unknown, { path, action, value }: Patch) {
+type ExplicitEdges = WeakMap<object, string[]>;
+
+// Remember the resolved object so later list inserts cannot redirect a numeric path.
+function rememberEdge(edges: ExplicitEdges | undefined, target: object, name: string) {
+  if (!edges || (name !== 'start' && name !== 'end')) return;
+  const fields = edges.get(target) ?? ['start', 'end'];
+  if (!fields.includes(name)) fields.push(name);
+  edges.set(target, fields);
+}
+
+function changeValue(root: unknown, { path, action, value }: Patch, edges?: ExplicitEdges) {
   if ((action === 'remove') !== (value === undefined)) throw new Error('invalid-value');
   const parent = readTrackValue(root, path.slice(0, -1));
   const key = path.at(-1)!;
   if (action === 'merge') {
     const target = readTrackValue(parent, [key]);
     if (!isPlainRecord(target) || !isPlainRecord(value)) throw new Error('object-required');
-    for (const [name, next] of Object.entries(value)) target[field(name)] = next;
+    for (const [name, next] of Object.entries(value)) {
+      target[field(name)] = next;
+      rememberEdge(edges, target, name);
+    }
   } else if (action === 'insert') {
     if (Array.isArray(parent) && typeof key === 'number' && key <= parent.length)
       parent.splice(key, 0, value);
@@ -78,7 +93,10 @@ function changeValue(root: unknown, { path, action, value }: Patch) {
     if (action === 'remove') {
       if (!Object.hasOwn(parent, name)) throw new Error('missing-field');
       delete parent[name];
-    } else parent[name] = value;
+    } else {
+      parent[name] = value;
+      rememberEdge(edges, parent, name);
+    }
   } else throw new Error('invalid-path');
 }
 
@@ -96,7 +114,16 @@ export function patchTrackValue(
   audioRoot = false,
   onChain?: (change: Patch) => void
 ) {
-  const result: unknown = structuredClone(root);
+  return applyTrackChanges(structuredClone(root), changes, audioRoot, onChain);
+}
+
+function applyTrackChanges(
+  result: unknown,
+  changes: Patch[],
+  audioRoot: boolean,
+  onChain?: (change: Patch) => void,
+  edges?: ExplicitEdges
+) {
   for (const [index, change] of structuredClone(changes).entries()) {
     try {
       // A new document omits unity gains. Materialize only the requested mix parent.
@@ -126,7 +153,7 @@ export function patchTrackValue(
         onChain?.(structuredClone(resolved));
         changeValue(result, resolved);
       } else {
-        changeValue(result, change);
+        changeValue(result, change, edges);
         if (change.action === 'remove') onChain?.(change);
       }
     } catch (error) {
@@ -227,13 +254,13 @@ function checkFocusChanges(
   }
 }
 
-type AudioClock = { duration: number; edits: ReviewDocument['edits'] };
+type EditClock = { duration: number; edits: ReviewDocument['edits'] };
 
 /** Refit unchanged hold anchors before validation checks their length against the new tempo. */
 function refitPatchedVoiceovers(
   content: QuickEditAdvancedContent,
   candidate: unknown,
-  clock: AudioClock,
+  clock: EditClock,
   copies?: ReadonlyMap<string, string>
 ) {
   if (!isPlainRecord(candidate) || !isPlainRecord(candidate['audio'])) return;
@@ -369,13 +396,73 @@ function checkTakeSnapshots(
   }
 }
 
+/** Use projected boundaries when a patch changes just one edge of an anchored region. */
+export function placePatchedFocus(
+  current: QuickEditAdvancedContent['zoom']['regions'][number],
+  raw: Record<string, unknown>,
+  segments: readonly ReviewTimeSegment[],
+  explicit?: readonly string[]
+) {
+  const startChanged = raw['start'] !== current.start || explicit?.includes('start');
+  const endChanged = raw['end'] !== current.end || explicit?.includes('end');
+  if (!startChanged && !endChanged) return;
+  const slices = startChanged && endChanged ? [] : projectReviewFocus([current], segments);
+  const start = startChanged ? raw['start'] : (slices[0]?.start ?? current.start);
+  const end = endChanged ? raw['end'] : (slices.at(-1)?.end ?? current.end);
+  if (typeof start !== 'number' || typeof end !== 'number') throw Error('invalid-range');
+  const moved = placeReviewFocus(current, { start, end }, segments);
+  if (!moved) throw Error('invalid-range');
+  delete raw['sourceAnchor'];
+  delete raw['visualAnchor'];
+  delete raw['dormant'];
+  raw['timeDomain'] = moved.timeDomain;
+  raw['start'] = moved.start;
+  raw['end'] = moved.end;
+  if (moved.visualAnchor) raw['visualAnchor'] = moved.visualAnchor;
+  if (equalAdvancedContentValue(current.enter, raw['enter'])) raw['enter'] = moved.enter;
+  if (equalAdvancedContentValue(current.exit, raw['exit'])) raw['exit'] = moved.exit;
+}
+
+function placeTrackFocus(
+  content: QuickEditAdvancedContent,
+  candidate: unknown,
+  clock: EditClock,
+  edges: ExplicitEdges
+) {
+  if (!isPlainRecord(candidate) || !isPlainRecord(candidate['zoom'])) return;
+  const regions: unknown = candidate['zoom']['regions'];
+  if (!Array.isArray(regions)) return;
+  const originals = new Map(content.zoom.regions.map((item) => [item.id, item]));
+  let map: ReviewTimeSegment[] | undefined;
+  for (const raw of regions) {
+    if (!isPlainRecord(raw) || typeof raw['id'] !== 'string') continue;
+    const current = originals.get(raw['id']);
+    const fields = edges.get(raw);
+    if (
+      !current ||
+      (!fields?.length && raw['start'] === current.start && raw['end'] === current.end)
+    )
+      continue;
+    map ??= buildReviewTimeMap(clock.duration, clock.edits);
+    placePatchedFocus(current, raw, map, fields ?? ['start', 'end']);
+  }
+}
+
 export function patchTrackContent(
   content: QuickEditAdvancedContent,
   changes: Patch[],
   copies?: ReadonlyMap<string, string>,
-  clock?: AudioClock
+  clock?: EditClock
 ) {
-  const candidate = patchTrackValue(content, changes);
+  const edges =
+    clock && changes.some((c) => c.path[0] === 'zoom')
+      ? new WeakMap<object, string[]>()
+      : undefined;
+  const draft = structuredClone(content);
+  // Only original rows can omit a boundary. A replacement keeps both edges across later patches.
+  if (edges) for (const region of draft.zoom.regions) edges.set(region, []);
+  const candidate = applyTrackChanges(draft, changes, false, undefined, edges);
+  if (clock && edges) placeTrackFocus(content, candidate, clock, edges);
   if (changes.some((c) => c.path[0] === 'text')) updatePatchedCues(content, candidate, copies);
   if (clock && changes.some((c) => c.path[0] === 'audio'))
     refitPatchedVoiceovers(content, candidate, clock, copies);

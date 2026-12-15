@@ -11,6 +11,7 @@ import { projectReviewVoiceover } from './voiceover-edits';
 import { buildQuickEditAudioPlan } from './advanced/audio-plan';
 import { createQuickEditZoomRegion } from './advanced/zoom';
 import { evaluateQuickEditZoomKeyAtPhase } from './advanced/focus-keyframes';
+import { patchTrackContent } from './track-editing';
 import { planReviewBatch } from './editing-commands';
 import { expect, it } from 'vitest';
 import { createQuickEditAdvancedState, createQuickEditAdvancedContent } from './advanced/defaults';
@@ -2102,4 +2103,104 @@ it('protects accepted snapshots in the music list and preserves them on duplicat
     planReviewBatch(source, 5, [{ ...edit, action: 'duplicate' }]).after.audio.music[1]
       ?.textSnapshot
   ).toEqual(take.textSnapshot);
+});
+
+it('reanchors an addressed camera move to the visible result without changing its keys', () => {
+  const doc: ReviewDocument = {
+    edits: [],
+    annotations: [],
+    canvasComments: [],
+    advancedContent: createQuickEditAdvancedContent(),
+  };
+  doc.advancedContent = planReviewBatch(doc, 100, [
+    { type: 'spatial.create', start: 34.73, end: 35.54, timeDomain: 'result', preset: 'return' },
+  ]).after;
+  const camera = doc.advancedContent.zoom.regions[0]!;
+  camera.visualAnchor = [{ start: 86.48, end: 87.29, rate: 1, offset: 0 }];
+  doc.edits = [
+    { kind: 'cut', id: 'cut', start: 0, end: 51.75, requestedStart: 0, requestedEnd: 51.75 },
+  ];
+  const id = 'zoom/regions/@' + camera.id;
+  const move = { type: 'object.edit' as const, id, action: 'update' as const };
+  const change = { action: 'set' as const, path: ['start'], value: 33.52 };
+  const moved = planReviewBatch(doc, 100, [{ ...move, changes: [change] }]).after;
+  const next = moved.zoom.regions[0]!;
+  expect(next.visualAnchor?.[0]?.start).toBeCloseTo(85.27, 8);
+  expect(next.visualAnchor?.[0]?.end).toBeCloseTo(87.29, 8);
+  expect(next.keys).toEqual(camera.keys);
+  expect(camera.visualAnchor[0]!.start).toBe(86.48);
+  expect(inspectReviewObjects({ ...doc, advancedContent: moved }, id, 34, 100)).toMatchObject({
+    resultSlices: [{ start: expect.closeTo(33.52, 8), end: expect.closeTo(35.54, 8) }],
+  });
+  const track = planReviewBatch(doc, 100, [
+    { type: 'track.patch', changes: [{ ...change, path: ['zoom', 'regions', 0, 'start'] }] },
+  ]).after;
+  expect(track.zoom).toEqual(moved.zoom);
+  expect(() =>
+    planReviewBatch(doc, 100, [{ ...move, changes: [{ ...change, path: ['end'], value: 49 }] }])
+  ).toThrow('invalid-range');
+  const changed = planReviewBatch(doc, 100, [
+    { ...move, changes: [{ ...change, path: ['perspective', 'rotateZ'], value: 2 }] },
+  ]).after;
+  expect(changed.zoom.regions[0]!.visualAnchor).toEqual(camera.visualAnchor);
+});
+
+it('respects explicit track edges equal to stored camera times after a cut', () => {
+  const doc: ReviewDocument = {
+    edits: [{ kind: 'cut', id: 'cut', start: 0, end: 2, requestedStart: 0, requestedEnd: 2 }],
+    annotations: [],
+    canvasComments: [],
+    advancedContent: createQuickEditAdvancedContent(),
+  };
+  doc.advancedContent = planReviewBatch(doc, 12, [
+    { type: 'spatial.create', start: 6, end: 8, timeDomain: 'result', preset: 'return' },
+  ]).after;
+  const camera = doc.advancedContent.zoom.regions[0]!;
+  camera.visualAnchor = [{ start: 6, end: 8, rate: 1, offset: 0 }];
+  const path = ['zoom', 'regions', 0];
+  const id = 'zoom/regions/@' + camera.id;
+  const replace = (start: number) =>
+    patchTrackContent(
+      doc.advancedContent,
+      [{ action: 'set', path, value: { ...camera, start, followCursor: true } }],
+      undefined,
+      { duration: 12, edits: doc.edits }
+    );
+  expect(replace(6).zoom.regions[0]?.visualAnchor).toEqual(camera.visualAnchor);
+  expect(inspectReviewObjects({ ...doc, advancedContent: replace(5) }, id, 6, 12)).toMatchObject({
+    resultSlices: [{ start: 5, end: 8 }],
+  });
+  for (const [target, value] of [
+    [path, { ...camera, start: 5 }],
+    [['zoom', 'regions'], [{ ...camera, start: 5 }]],
+    [['zoom'], { ...doc.advancedContent.zoom, regions: [{ ...camera, start: 5 }] }],
+  ] as const) {
+    const changed = patchTrackContent(
+      doc.advancedContent,
+      [
+        { action: 'set', path: [...target], value },
+        { action: 'set', path: [...path, 'start'], value: 5.5 },
+      ],
+      undefined,
+      { duration: 12, edits: doc.edits }
+    );
+    expect(inspectReviewObjects({ ...doc, advancedContent: changed }, id, 6, 12)).toMatchObject({
+      resultSlices: [{ start: 5.5, end: 8 }],
+    });
+  }
+  for (const start of [5, 6]) {
+    const operations = [
+      [{ action: 'merge' as const, path, value: { start, end: 8 } }],
+      [
+        { action: 'set' as const, path: [...path, 'start'], value: start },
+        { action: 'set' as const, path: ['zoom', 'regions', '@' + camera.id, 'end'], value: 8 },
+      ],
+    ];
+    for (const changes of operations) {
+      const result = planReviewBatch(doc, 12, [{ type: 'track.patch', changes }]).after;
+      expect(inspectReviewObjects({ ...doc, advancedContent: result }, id, 6, 12)).toMatchObject({
+        resultSlices: [{ start, end: 8 }],
+      });
+    }
+  }
 });

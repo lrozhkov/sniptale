@@ -165,6 +165,8 @@ To keep a label with a moving shape, set `parent` on `title.create`. Use the sha
 
 When you change a narration cue, the editor updates its revisions and clears obsolete word times. The recorded take keeps its original script and timing. Check the take after you change the cue. Do not edit `textSnapshot` or revision fields.
 
+To move a camera or focus region, read `resultSlices` with `tracks objects ID`. Set `start` and `end` in result seconds in one `object.edit`. For example, use `"changes":[{"action":"set","path":["start"],"value":2},{"action":"set","path":["end"],"value":4}]`. The editor recalculates the placement. Do not remove or edit the anchors. Check the new slices and render the boundaries.
+
 One `edit.batch` can contain up to 512 operations in one history step. Use `text.create`, `text.update`, or `text.delete` for narration cues. Use `captions.style` for subtitles. Use `focus.create` or `focus.update` for zooms. Use `spatial.create` for a 3D camera. Combine `perspective` angles with the target and lens in `camera`. Specify either XYZ offsets or tilt and distance. Choose `detail`, `shift` or `return` for two editable keys. See “Move between two targets” in the style guide. A zoom and a 3D camera can overlap. Link targets of the same type only. Check that the zoom track is on. For a move between two targets, name the first zoom with `ref: "first"`. Add `"connect":{"from":"$first"}` to the next zoom in the batch. Leave a gap for the move. Specify `start`, `end`, and `timeDomain` for new cues and zooms. Choose `source` or `result`. Use `title.create` for labels. A chapter also creates an editable title. For `titles.style`, specify `ids` to protect existing titles. Without IDs, the style affects all titles.
 
 ```json

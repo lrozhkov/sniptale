@@ -124,6 +124,7 @@ import { equalAdvancedContentValue } from './document';
 import { REVIEW_SPEED_RATES } from './speed';
 import {
   patchTrackContent,
+  placePatchedFocus,
   isCueMetadata,
   patchTrackValue,
   normalizeEditScope,
@@ -1036,8 +1037,20 @@ export function inspectReviewObjects(
   if (!id) return Array.from(items, ([key, item]) => describe(key, item));
   const item = items.get(id);
   if (!item) throw new Error('missing-item');
+  const focus =
+    isFocus(item.path) && duration !== undefined
+      ? document.advancedContent.zoom.regions.find((r) => r.id === item.value['id'])
+      : undefined;
   return {
     ...describe(id, item),
+    ...(focus && duration !== undefined
+      ? {
+          resultSlices: projectReviewFocus(
+            [focus],
+            buildReviewTimeMap(duration, document.edits)
+          ).map(({ start, end }) => ({ start, end })),
+        }
+      : {}),
     ...(item.path[0] === 'edits' ? { command: 'timeline.edit', edit: { kind: 'object', id } } : {}),
     ...(isFocus(item.path) ? { dependents: incomingLinks(document, item) } : {}),
     ...(item.path[1] === 'shapeClips' && item.path.length === 3
@@ -1328,6 +1341,16 @@ export function planObjectEdit(
       operation: { ...metadata, target: 'advancedContent' as const, before: content, after },
     };
   }
+  if (isFocus(path) && changes.some((c) => c.path[0] === 'start' || c.path[0] === 'end')) {
+    const current = content.zoom.regions.find((r) => r.id === value['id']);
+    if (!current) throw Error('missing-item');
+    placePatchedFocus(
+      current,
+      next,
+      buildReviewTimeMap(duration, document.edits),
+      changes.map((c) => String(c.path[0]))
+    );
+  }
   if (isFocus(path) && duplicate) {
     const parsed = parseZoomRegion(next);
     if (!parsed || !equalAdvancedContentValue(parsed, next)) throw new Error('invalid-track');
@@ -1444,7 +1467,7 @@ export function planObjectEdit(
     duplicate && (camera || root === 'text' || isExternalAudio(path))
       ? new Map([[copyId, String(value['id'])]])
       : undefined,
-    { duration, edits: document.edits }
+    root === 'audio' ? { duration, edits: document.edits } : undefined
   );
   if (targetOrder !== undefined) {
     if (!after.annotationEffects || typeof next['id'] !== 'string') throw Error('missing-item');

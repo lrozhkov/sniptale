@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import { createQuickEditZoomRegion } from './advanced/zoom';
 
 import { evaluateQuickEditCameraAtTime } from './advanced/scene';
-import { projectReviewFocus, reconcileReviewFocus } from './focus-edits';
+import { placeReviewFocus, projectReviewFocus, reconcileReviewFocus } from './focus-edits';
 import { buildReviewTimeMap } from './timeline';
 import type { ReviewEdit } from './types';
 
@@ -312,4 +312,54 @@ it('locks keyed sourceAnchor phaseClock across Cut and Speed without deleting hi
   expect(evaluateQuickEditCameraAtTime(projected, 4).scale).toBeCloseTo(2.6, 8);
   // Authored key at 0.5 (source 5, inside cut [4,6)) is preserved intact on the authored region.
   expect(original.keys.map((key) => key.id)).toEqual(['k0', 'k1', 'k2']);
+});
+
+it('rebuilds the authored phase across a speed change, a hold and a removed source interval', () => {
+  const map = buildReviewTimeMap(16, [
+    { ...cut(0, 4), id: 'speed', kind: 'speed', rate: 2, audio: 'speed' },
+    { ...cut(5, 5), id: 'hold', kind: 'freeze', duration: 2, frameTime: 5, frameDuration: 0.1 },
+    cut(6, 8),
+  ]);
+  const camera = { ...focus('shot', 10, 11), sourceAnchor: { start: 10, end: 11 } };
+  const moved = placeReviewFocus(camera, { start: 1, end: 7 }, map)!;
+  expect(moved.sourceAnchor).toBeUndefined();
+  expect(moved.visualAnchor).toEqual([
+    { start: 2, end: 4, offset: 0, rate: 2 },
+    { start: 4, end: 5, offset: 1, rate: 1 },
+    { start: 0, end: 2, offset: 2, rate: 1, freezeId: 'hold', sourceTime: 5 },
+    { start: 5, end: 6, offset: 4, rate: 1 },
+    { start: 8, end: 9, offset: 5, rate: 1 },
+  ]);
+  const slices = projectReviewFocus([moved], map);
+  expect(slices[0]?.start).toBe(1);
+  expect(slices.at(-1)?.end).toBe(7);
+  const again = placeReviewFocus(moved, { start: 3.5, end: 4.5 }, map)!;
+  expect(again.visualAnchor).toEqual([
+    { start: 0.5, end: 1.5, offset: 0, rate: 1, freezeId: 'hold', sourceTime: 5 },
+  ]);
+  expect(placeReviewFocus(again, { start: 1, end: 15 }, map)).toBeNull();
+});
+
+it('distinguishes a display drag into a cut from an ordinary result-clock move', () => {
+  const map = buildReviewTimeMap(10, [cut(3, 8)]);
+  const current = focus('camera', 0, 2);
+  const hidden = { start: 3, end: 6, visualAnchor: [{ start: 4, end: 7, offset: 0, rate: 1 }] };
+  const placed = placeReviewFocus(current, hidden, map)!;
+  expect(placed.visualAnchor).toEqual(hidden.visualAnchor);
+  expect(projectReviewFocus([placed], map)).toEqual([]);
+  expect(projectReviewFocus([placed], buildReviewTimeMap(10, []))).toMatchObject([
+    { start: 4, end: 7 },
+  ]);
+  const moved = placeReviewFocus(current, { start: 3, end: 5 }, map)!;
+  expect(moved).toMatchObject({ start: 3, end: 5, timeDomain: 'result' });
+  expect(moved.visualAnchor).toBeUndefined();
+  expect(placeReviewFocus(current, { start: 0, end: 1 }, [])).toBeNull();
+  for (const [start, end] of [
+    [-1, 2],
+    [2, 2],
+    [NaN, 2],
+    [0, Infinity],
+  ]) {
+    expect(placeReviewFocus(current, { start: start!, end: end! }, map)).toBeNull();
+  }
 });

@@ -1,5 +1,7 @@
 import {
   anchorReviewVisual,
+  anchorReviewVisualBounded,
+  MAX_REVIEW_VISUAL_ANCHOR_SPANS,
   anchorReviewVisualSource,
   projectReviewVisualAnchor,
   reviewVisualAnchorDuration,
@@ -31,6 +33,30 @@ export function reviewFocusSourceRange(
     start: first.sourceStart + (region.start - first.resultStart) * first.rate,
     end: last.sourceStart + (region.end - last.resultStart) * last.rate,
   };
+}
+
+/** Move on the result clock. An explicit display drag can include hidden source spans. */
+export function placeReviewFocus(
+  region: QuickEditZoomRegion,
+  range: Pick<QuickEditZoomRegion, 'start' | 'end' | 'visualAnchor'>,
+  segments: readonly ReviewTimeSegment[]
+): QuickEditZoomRegion | null {
+  const { start, end } = range;
+  if (
+    !Number.isFinite(start) ||
+    !Number.isFinite(end) ||
+    start < 0 ||
+    end <= start ||
+    (!range.visualAnchor && end > (segments.at(-1)?.resultEnd ?? 0))
+  )
+    return null;
+  const { sourceAnchor, visualAnchor, dormant: _dormant, ...base } = region;
+  const placement = { ...base, start, end, timeDomain: 'result' as const };
+  if (range.visualAnchor)
+    return fitQuickEditZoomTransitions({ ...placement, visualAnchor: range.visualAnchor });
+  if (!sourceAnchor && !visualAnchor) return fitQuickEditZoomTransitions(placement);
+  const anchored = anchorReviewVisualBounded(placement, segments, MAX_REVIEW_VISUAL_ANCHOR_SPANS);
+  return anchored?.spanCount ? fitQuickEditZoomTransitions(anchored.item) : null;
 }
 
 function resultBoundary(time: number, segments: readonly ReviewTimeSegment[], end: boolean) {

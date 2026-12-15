@@ -18,6 +18,7 @@ import type {
 } from '../../features/video/review/advanced/types';
 import {
   projectReviewFocus,
+  placeReviewFocus,
   reviewFocusSourceRange,
 } from '../../features/video/review/focus-edits';
 import type { ReviewTimeSegment } from '../../features/video/review/timeline';
@@ -124,6 +125,19 @@ export function withReviewFocusType(
 }
 
 /** Bounded region changes; a colliding dormant placement keeps its stored values. */
+function placementConflicts(
+  zoom: ZoomState,
+  next: QuickEditZoomRegion,
+  timeMap?: readonly ReviewTimeSegment[]
+) {
+  if (!timeMap) return quickEditFocusConflicts(zoom.regions, next);
+  const others = projectReviewFocus(
+    zoom.regions.filter((item) => item.id !== next.id),
+    timeMap
+  );
+  return projectReviewFocus([next], timeMap).some((part) => quickEditFocusConflicts(others, part));
+}
+
 function applyZoomChange(
   timelineDuration: number,
   zoom: ZoomState,
@@ -136,6 +150,25 @@ function applyZoomChange(
   // Property edits keep an active source placement; cut-hidden result caches are not neighbors.
   if (!originalRegion.dormant && patch.start === undefined && patch.end === undefined)
     return { ...zoom, regions: updateQuickEditZoomRegion(zoom.regions, id, patch) };
+  if (
+    originalRegion.visualAnchor &&
+    timeMap &&
+    (patch.start !== undefined || patch.end !== undefined)
+  ) {
+    const { start, end, ...rest } = patch;
+    const slices = projectReviewFocus([originalRegion], timeMap);
+    const moved = placeReviewFocus(
+      originalRegion,
+      {
+        start: start ?? slices[0]?.start ?? originalRegion.start,
+        end: end ?? slices.at(-1)?.end ?? originalRegion.end,
+      },
+      timeMap
+    );
+    if (!moved || placementConflicts(zoom, moved, timeMap)) return zoom;
+    const replaced = zoom.regions.map((item) => (item.id === id ? moved : item));
+    return { ...zoom, regions: updateQuickEditZoomRegion(replaced, id, rest) };
+  }
   let regions = zoom.regions;
   if (patch.start !== undefined) {
     const start = patch.start;
@@ -602,19 +635,11 @@ export function useReviewZoomEditor(args: ZoomEditorArgs) {
         )
           return zoom;
         const { sourceAnchor: _anchor, ...base } = current;
-        const next = fitQuickEditZoomTransitions({ ...base, ...range });
-        if (args.timeMap) {
-          const others = projectReviewFocus(
-            zoom.regions.filter((item) => item.id !== id),
-            args.timeMap
-          );
-          if (
-            projectReviewFocus([next], args.timeMap).some((part) =>
-              quickEditFocusConflicts(others, part)
-            )
-          )
-            return zoom;
-        } else if (quickEditFocusConflicts(zoom.regions, next)) return zoom;
+        const next = args.timeMap
+          ? placeReviewFocus(current, range, args.timeMap)
+          : fitQuickEditZoomTransitions({ ...base, ...range });
+        if (!next) return zoom;
+        if (placementConflicts(zoom, next, args.timeMap)) return zoom;
         return { ...zoom, regions: zoom.regions.map((item) => (item.id === id ? next : item)) };
       }
       return sourceAnchor && args.timeMap
