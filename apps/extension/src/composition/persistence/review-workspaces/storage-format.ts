@@ -1,3 +1,4 @@
+import { usesCameraLens } from '../../../features/video/project/motion/focus-keyframes';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import {
@@ -187,7 +188,7 @@ export function reviewDocumentAtStoredSchema(raw: unknown, parsed: ReviewDocumen
   )
     return parsed;
   if (schemaVersion === 58) return { ...parsed, advancedContent: { ...content, schemaVersion } };
-  return !content.zoom.regions.some((region) => region.perspective?.camera) &&
+  return !content.zoom.regions.some(usesCameraLens) &&
     (schemaVersion === 57 ||
       (!shapes?.some((c) => c.kind !== 'rectangle') &&
         (schemaVersion === 56 ||

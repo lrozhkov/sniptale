@@ -547,7 +547,8 @@ it('requires Native 56 and bounded layout origins before admitting retained came
   expect(project.version).toBe(56);
   expect(parseHydratableVideoProject({ ...project, version: 55 })).toBeNull();
   expect(parseHydratableVideoProject({ ...project, version: 57 })).not.toBeNull();
-  expect(parseHydratableVideoProject({ ...project, version: 70 })).toBeNull();
+  expect(parseHydratableVideoProject({ ...project, version: 70 })).not.toBeNull();
+  expect(parseHydratableVideoProject({ ...project, version: 71 })).toBeNull();
   for (const patch of [
     { time: Number.NaN },
     { time: -86401 },

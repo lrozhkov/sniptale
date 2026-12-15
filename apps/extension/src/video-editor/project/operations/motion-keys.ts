@@ -170,14 +170,14 @@ function editKeys(
 ) {
   const region = authoredPose(project, target);
   if (command.kind === 'camera-preset') {
-    const camera = region.perspective?.camera;
+    const camera = region.perspective;
     if (
       region.effect !== '3d' ||
       !camera ||
-      parts.some((part) => part.keys?.length || !part.perspective?.camera)
+      parts.some((part) => part.keys?.length || !part.perspective)
     )
       return null;
-    return cameraPresetKeys(camera, command.preset);
+    return cameraPresetKeys(camera, command.preset, region.depthOfField);
   }
   if (command.kind === 'add') {
     const phase = phaseAt(project, parts, command.time);

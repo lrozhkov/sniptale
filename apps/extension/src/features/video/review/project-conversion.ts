@@ -1,3 +1,4 @@
+import { usesCameraLens } from '../project/motion/focus-keyframes';
 import { planReviewCutTransitions, reviewStandaloneTransitionPlacements } from './cuts';
 import {
   CAMERA_SPLIT_FRAMING_PROJECT_VERSION,
@@ -606,7 +607,7 @@ export function planReviewProjectConversion(args: {
     (c) => c.type === 'TEXT' && (c.title?.parent || c.title?.clipToBox)
   )
     ? SHAPE_PARENT_PROJECT_VERSION
-    : authored.zoom.regions.some((region) => region.perspective?.camera)
+    : authored.zoom.regions.some(usesCameraLens)
       ? VIRTUAL_CAMERA_PROJECT_VERSION
       : annotations.clips.some((c) => c.type === 'SHAPE' && c.shapeType !== 'RECTANGLE')
         ? GRAPHIC_KEYS_PROJECT_VERSION

@@ -1,4 +1,9 @@
-import { cameraPresetKeys, defaultVirtualCamera } from '../project/motion/virtual-camera';
+import { perspectiveFields } from '@sniptale/runtime-contracts/video/spatial';
+import {
+  cameraPresetKeys,
+  defaultVirtualCamera,
+  positionCamera,
+} from '../project/motion/virtual-camera';
 import { normalizePaintColor } from '@sniptale/foundation/paint';
 import {
   reviewShapeAt,
@@ -440,13 +445,32 @@ function planStep(
       const range = reviewInsertionInterval(input, duration, segments);
       if (range.end - range.start < 0.001) throw new Error('invalid-range');
       const base = spatialFocus(createResultFocus(id, range.start, range.end));
-      if ((input.camera || input.preset) && (input.perspective || input.depthOfField))
-        throw new Error('invalid-spatial');
-      const perspective = parseCameraPerspective(
-        input.camera || input.preset
-          ? { enabled: true, camera: { ...defaultVirtualCamera(), ...input.camera } }
-          : { ...base.perspective, ...input.perspective }
-      );
+      const { x, y, z, ...lens } = input.camera ?? {};
+      const positioned = x !== undefined || y !== undefined || z !== undefined;
+      if (
+        positioned &&
+        (input.perspective?.rotateX !== undefined ||
+          input.perspective?.rotateY !== undefined ||
+          lens.distance !== undefined)
+      )
+        throw new Error('conflicting-camera-position');
+      if (input.depthOfField && lens.blur) throw new Error('conflicting-camera-focus');
+      const pose = parseCameraPerspective({
+        ...base.perspective,
+        ...(input.camera || input.preset
+          ? { rotateX: 0, rotateY: 0, strength: perspectiveFields.strength.max }
+          : {}),
+        ...input.perspective,
+        camera: { ...defaultVirtualCamera(), ...lens },
+      });
+      const perspective =
+        positioned && pose
+          ? positionCamera(pose, {
+              ...(x === undefined ? {} : { x }),
+              ...(y === undefined ? {} : { y }),
+              ...(z === undefined ? {} : { z }),
+            })
+          : pose;
       const depthOfField = parseCameraDepth(
         input.depthOfField
           ? { ...DEFAULT_CAMERA_DEPTH, ...input.depthOfField, enabled: true }
@@ -456,8 +480,8 @@ function planStep(
       const region = fitQuickEditZoomTransitions({
         ...base,
         perspective,
-        ...(input.preset && perspective.camera
-          ? { keys: cameraPresetKeys(perspective.camera, input.preset) }
+        ...(input.preset
+          ? { keys: cameraPresetKeys(perspective, input.preset, depthOfField ?? undefined) }
           : {}),
         ...(depthOfField ? { depthOfField } : {}),
       });
@@ -763,7 +787,18 @@ export function planReviewBatch(
       const reason = error instanceof Error ? error.message : 'invalid';
       if (!issues) throw new Error('operation:' + index + ':' + reason, { cause: error });
       const code = /^[a-z0-9:-]{1,100}$/.test(reason) ? reason : 'invalid';
-      if (input.type === 'track.patch')
+      if (code === 'conflicting-camera-position' || code === 'conflicting-camera-focus') {
+        issues.push({
+          section: 'operations',
+          index,
+          code,
+          path: input.type === 'spatial.create' ? ['camera'] : ['changes'],
+          expected:
+            code === 'conflicting-camera-position'
+              ? 'Use XYZ or tilt and distance for each pose. Roll and aim work with both.'
+              : 'Use lens blur or depthOfField for a single pose.',
+        });
+      } else if (input.type === 'track.patch')
         issues.push(
           ...patchIssues(
             input,

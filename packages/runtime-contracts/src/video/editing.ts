@@ -1,6 +1,7 @@
 import {
   cameraPresets,
   cameraFields,
+  cameraPositionFields,
   perspectiveFields,
   depthFields,
   depthModes,
@@ -422,9 +423,10 @@ const operation = z.discriminatedUnion('type', [
       connect,
       camera: z
         .strictObject({
-          x: numberField(cameraFields.x),
-          y: numberField(cameraFields.y),
-          z: numberField(cameraFields.z),
+          x: numberField(cameraPositionFields.x),
+          y: numberField(cameraPositionFields.y),
+          z: numberField(cameraPositionFields.z),
+          distance: numberField(cameraFields.distance),
           targetX: numberField(cameraFields.targetX),
           targetY: numberField(cameraFields.targetY),
           fov: numberField(cameraFields.fov),
@@ -435,8 +437,8 @@ const operation = z.discriminatedUnion('type', [
         .partial()
         .optional()
         .describe(
-          'Use without perspective or depthOfField. XY and targetXY are window fractions. ' +
-            'Z, focusDistance and focusRange use window diagonals. FOV is diagonal in degrees.'
+          'Target XY are window fractions. XYZ are offsets from the target in diagonals. ' +
+            'Set XYZ or tilt and distance. Roll, FOV (degrees) and focus can accompany either.'
         ),
       perspective: z
         .strictObject({
@@ -556,6 +558,10 @@ const project = receipt.extend({
       family: z.enum(['3d', 'border', 'spotlight', 'lens', 'zoom']),
       transform: z.object(transform),
       keyframes: keyframes.optional(),
+      pose: z.record(z.string(), z.json()).optional(),
+      poseKeys: z
+        .array(z.strictObject({ id, at: z.number(), transition: z.string().optional() }))
+        .optional(),
     })
   ),
   titles: z.array(

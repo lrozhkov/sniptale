@@ -1,122 +1,158 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   cameraFields,
+  cameraPositionFields,
   cameraPresets,
   type CameraPreset,
 } from '@sniptale/runtime-contracts/video/spatial';
 import {
   defaultVirtualCamera,
   focalLengthMm,
+  positionCamera,
+  positionForPose,
 } from '../../features/video/project/motion/virtual-camera';
 import {
   DEFAULT_CAMERA_PERSPECTIVE,
   type CameraPerspective,
 } from '../../features/video/project/motion/spatial';
 import { translate } from '../../platform/i18n';
-import { SelectField, SegmentedRow } from '../compact-inspector-controls';
+import { SelectField } from '../compact-inspector-controls';
+import { InspectorDisclosureView } from '../compact-inspector-controls/disclosure';
 import { PreviewNumericRow } from '../compact-inspector-controls/numeric-preview';
 
-const groups = {
-  position: ['x', 'y', 'z'],
-  aim: ['targetX', 'targetY', 'fov'],
-  focus: ['blur', 'focusDistance', 'focusRange'],
-} as const;
+function CameraDetails(props: { label: string; children: ReactNode; summary?: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <InspectorDisclosureView
+      label={props.label}
+      {...(props.summary ? { summary: props.summary } : {})}
+      dataUi="focus.camera.details"
+      open={open}
+      onOpenChange={setOpen}
+      variant="structural"
+      summaryLayout="inline"
+      atomicToggle
+      bodyClassName="sniptale-parameter-stack"
+    >
+      {open ? props.children : null}
+    </InspectorDisclosureView>
+  );
+}
 
 export function CameraFields(props: {
   value: CameraPerspective | undefined;
   preview: CameraPerspective | undefined;
   keyed: boolean;
+  manualFocus?: boolean | undefined;
+  children?: ReactNode;
+  cursor?: ReactNode;
   onPreset(preset: CameraPreset): void;
   onChange(pose: CameraPerspective): void;
   onPreview(pose: CameraPerspective | null): void;
 }) {
-  const [group, setGroup] = useState<keyof typeof groups>('position');
-  const camera = props.value?.camera;
+  const [invalid, setInvalid] = useState(false);
+  const pose = props.value ?? DEFAULT_CAMERA_PERSPECTIVE;
+  const camera = pose.camera ?? defaultVirtualCamera();
   const preview = props.preview?.camera;
-  const modeLabel = translate('gallery.videoReview.cameraMode');
-  const groupLabel = translate('gallery.videoReview.cameraSettings');
+  const position = positionForPose(pose);
+  const displayed = props.preview && positionForPose(props.preview);
+  function commit(value: CameraPerspective | null) {
+    setInvalid(!value);
+    if (value) props.onChange(value);
+    else props.onPreview(null);
+  }
+  function lens(field: keyof typeof cameraFields) {
+    const limits = cameraFields[field];
+    const angle = field === 'fov';
+    const zoom = field === 'distance';
+    const factor = angle ? 1 : 100;
+    const show = (value: number) => (zoom ? 100 / value : value * factor);
+    const patch = (value: number) => ({
+      ...pose,
+      enabled: true,
+      camera: { ...camera, [field]: zoom ? 100 / value : value / factor },
+    });
+    return (
+      <PreviewNumericRow
+        key={field}
+        label={translate(`gallery.videoReview.camera_${field}`)}
+        enterBehavior="blur"
+        value={show(camera[field])}
+        previewValue={preview ? show(preview[field]) : undefined}
+        unit={angle ? 'deg' : '%'}
+        min={show(zoom ? limits.max : limits.min)}
+        max={show(zoom ? limits.min : limits.max)}
+        step={zoom ? 1 : limits.step * factor}
+        precision={1}
+        onChange={(value) => commit(patch(value))}
+        onPreview={(value) => props.onPreview(value === null ? null : patch(value))}
+      />
+    );
+  }
   return (
-    <>
+    <div className="sniptale-parameter-stack" data-ui="focus.camera">
+      {lens('targetX')}
+      {lens('targetY')}
+      {lens('distance')}
+      {props.children}
+      <CameraDetails
+        label={translate('gallery.videoReview.cameraPosition')}
+        summary={
+          Math.round(focalLengthMm(preview?.fov ?? camera.fov)) +
+          ' ' +
+          translate('gallery.videoReview.cameraMm')
+        }
+      >
+        {lens('fov')}
+        {(['x', 'y', 'z'] as const).map((field) => {
+          const limits = cameraPositionFields[field];
+          const patch = (value: number) =>
+            positionCamera({ ...pose, enabled: true }, { [field]: value / 100 });
+          return (
+            <PreviewNumericRow
+              key={field}
+              label={translate(`gallery.videoReview.camera_${field}`)}
+              enterBehavior="blur"
+              value={position[field] * 100}
+              previewValue={displayed ? displayed[field] * 100 : undefined}
+              unit="%"
+              min={limits.min * 100}
+              max={limits.max * 100}
+              step={limits.step * 100}
+              precision={2}
+              onChange={(value) => commit(patch(value))}
+              onPreview={(value) => props.onPreview(value === null ? null : patch(value))}
+            />
+          );
+        })}
+        {invalid ? (
+          <p role="alert">{translate('gallery.videoReview.cameraPositionInvalid')}</p>
+        ) : null}
+      </CameraDetails>
+      {!props.manualFocus ? (
+        <CameraDetails label={translate('gallery.videoReview.cameraFocus')}>
+          {lens('blur')}
+          {lens('focusDistance')}
+          {lens('focusRange')}
+        </CameraDetails>
+      ) : null}
+      {props.cursor ? (
+        <CameraDetails label={translate('gallery.videoReview.cameraCursor')}>
+          {props.cursor}
+        </CameraDetails>
+      ) : null}
       {!props.keyed ? (
-        <SegmentedRow<'manual' | 'camera'>
-          label={modeLabel}
-          ariaLabel={modeLabel}
-          columns={2}
-          value={camera ? 'camera' : 'manual'}
-          options={[
-            { value: 'manual', label: translate('gallery.videoReview.cameraManual') },
-            { value: 'camera', label: translate('gallery.videoReview.cameraVirtual') },
-          ]}
-          onChange={(mode) => {
-            if ((mode === 'camera') === !!camera) return;
-            props.onChange(
-              mode === 'camera'
-                ? { enabled: true, camera: defaultVirtualCamera() }
-                : { ...DEFAULT_CAMERA_PERSPECTIVE, enabled: true }
-            );
-          }}
+        <SelectField<CameraPreset>
+          label={translate('gallery.videoReview.cameraMove')}
+          placeholder={translate('gallery.videoReview.cameraAddKeys')}
+          value=""
+          options={cameraPresets.map((value) => ({
+            value,
+            label: translate(`gallery.videoReview.cameraPreset_${value}`),
+          }))}
+          onChange={props.onPreset}
         />
       ) : null}
-      {camera ? (
-        <div className="sniptale-parameter-stack" data-ui="focus.camera">
-          {!props.keyed ? (
-            <SelectField<CameraPreset>
-              label={translate('gallery.videoReview.cameraMove')}
-              placeholder={translate('gallery.videoReview.cameraAddKeys')}
-              value=""
-              options={cameraPresets.map((value) => ({
-                value,
-                label: translate(`gallery.videoReview.cameraPreset_${value}`),
-              }))}
-              onChange={props.onPreset}
-            />
-          ) : null}
-          <SegmentedRow<keyof typeof groups>
-            ariaLabel={groupLabel}
-            label={groupLabel}
-            columns={3}
-            value={group}
-            onChange={setGroup}
-            options={[
-              { value: 'position', label: translate('gallery.videoReview.cameraPosition') },
-              { value: 'aim', label: translate('gallery.videoReview.cameraAim') },
-              { value: 'focus', label: translate('gallery.videoReview.cameraFocus') },
-            ]}
-          />
-          {groups[group].map((field) => {
-            const limits = cameraFields[field];
-            const angle = field === 'fov';
-            const factor = angle ? 1 : 100;
-            const patch = (value: number): CameraPerspective => ({
-              enabled: true,
-              camera: { ...camera, [field]: value / factor },
-            });
-            return (
-              <PreviewNumericRow
-                key={field}
-                label={translate(`gallery.videoReview.camera_${field}`)}
-                enterBehavior="blur"
-                value={camera[field] * factor}
-                previewValue={preview ? preview[field] * factor : undefined}
-                unit={angle ? 'deg' : '%'}
-                min={limits.min * factor}
-                max={limits.max * factor}
-                step={limits.step * factor}
-                precision={1}
-                onChange={(value) => props.onChange(patch(value))}
-                onPreview={(value) => props.onPreview(value === null ? null : patch(value))}
-              />
-            );
-          })}
-          {group === 'aim' ? (
-            <div className="text-xs text-[var(--sniptale-color-text-secondary)]">
-              {translate('gallery.videoReview.cameraLens')}{' '}
-              {Math.round(focalLengthMm(preview?.fov ?? camera.fov))}{' '}
-              {translate('gallery.videoReview.cameraMm')}
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-    </>
+    </div>
   );
 }

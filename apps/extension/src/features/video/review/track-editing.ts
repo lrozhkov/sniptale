@@ -3,6 +3,7 @@ import { normalizePaintColor } from '@sniptale/foundation/paint';
 import { isPlainRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import type { EditingOperation, EditingRequest } from '@sniptale/runtime-contracts/video/editing';
 import { loadQuickEditAdvancedContentState } from './advanced/validation';
+import type { CameraSpatialSettings } from '../project/motion/spatial';
 import type { QuickEditAdvancedContent } from './advanced/types';
 import { equalAdvancedContentValue } from './document';
 import type { ReviewDocument } from './types';
@@ -166,7 +167,45 @@ function canonicalizeColors(raw: unknown, parsed: unknown) {
   }
 }
 
-export function patchTrackContent(content: QuickEditAdvancedContent, changes: Patch[]) {
+function checkFocusPose(previous: CameraSpatialSettings | undefined, next: CameraSpatialSettings) {
+  if (!next.depthOfField?.enabled) return;
+  const prior = previous?.depthOfField?.enabled ? previous : undefined;
+  const blur = next.perspective?.camera?.blur;
+  const endBlur = next.spatialMotion?.enabled && next.spatialMotion.end.camera?.blur;
+  if (
+    (blur && prior?.perspective?.camera?.blur !== blur) ||
+    (endBlur &&
+      (!prior?.spatialMotion?.enabled || prior.spatialMotion.end.camera?.blur !== endBlur))
+  )
+    throw new Error('conflicting-camera-focus');
+}
+
+/** Validate the final poses by identity for all addressing forms, including edits through a parent. */
+function checkFocusChanges(
+  before: QuickEditAdvancedContent['zoom'],
+  after: QuickEditAdvancedContent['zoom'],
+  copies?: ReadonlyMap<string, string>
+) {
+  const regions = new Map(before.regions.map((region) => [region.id, region]));
+  for (const region of after.regions) {
+    if (region.effect !== '3d') continue;
+    const previous = regions.get(copies?.get(region.id) ?? region.id);
+    checkFocusPose(previous, region);
+    if (!region.keys?.length) continue;
+    const keys = new Map(previous?.keys?.map((key) => [key.id, key]));
+    for (const key of region.keys) {
+      if (key.family !== '3d') continue;
+      const prior = keys.get(copies?.get(key.id) ?? key.id);
+      checkFocusPose(prior?.family === '3d' ? prior : undefined, key);
+    }
+  }
+}
+
+export function patchTrackContent(
+  content: QuickEditAdvancedContent,
+  changes: Patch[],
+  copies?: ReadonlyMap<string, string>
+) {
   const candidate = patchTrackValue(content, changes);
   if (isPlainRecord(candidate) && isPlainRecord(candidate['annotationEffects'])) {
     const lane = candidate['annotationEffects'];
@@ -199,6 +238,8 @@ export function patchTrackContent(content: QuickEditAdvancedContent, changes: Pa
     !equalAdvancedContentValue(candidate, after)
   )
     throw new Error('invalid-track');
+  if (changes.some((change) => change.path[0] === 'zoom'))
+    checkFocusChanges(content.zoom, after.zoom, copies);
   const allowed = resourceIds(content);
   for (const ref of resourceIds(after)) if (!allowed.has(ref)) throw new Error('asset-required');
   const snapshots = new Set(content.annotationEffects?.instances.map((item) => item.snapshotId));

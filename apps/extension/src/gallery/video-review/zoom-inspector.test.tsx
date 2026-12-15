@@ -1008,6 +1008,14 @@ it('shows Border animation phases independently in all settings', async () => {
   }
 });
 
+function expandCameraCursor() {
+  act(() =>
+    [...host.querySelectorAll<HTMLElement>('summary')]
+      .find((button) => button.textContent?.includes('gallery.videoReview.cameraCursor'))!
+      .click()
+  );
+}
+
 it('keeps saved 3D composition disabled without a cursor and exposes manual angles', async () => {
   const onChange = vi.fn();
   await act(async () =>
@@ -1025,6 +1033,7 @@ it('keeps saved 3D composition disabled without a cursor and exposes manual angl
       />
     )
   );
+  expandCameraCursor();
   const composition = host.querySelector('[data-ui="camera.composition"]');
   expect(composition?.closest('fieldset')?.disabled).toBe(true);
   expect(composition?.querySelector('[aria-pressed="true"]')?.textContent).toContain(
@@ -1053,6 +1062,7 @@ it('offers cursor rotation only on 3D and has no focus-type chooser', async () =
     )
   );
   expect(host.querySelector('[data-ui="gallery.videoReview.focusType"]')).toBeNull();
+  expandCameraCursor();
   const orbit = host.querySelector<HTMLButtonElement>(
     '[title="editor.scene.cameraCompositionOrbit"]'
   )!;
@@ -1354,16 +1364,23 @@ it('opens a link from an authored boundary without writing a dormant transition'
   expect(onChange).not.toHaveBeenCalled();
 });
 
-it('keeps cursor composition out of the virtual camera trajectory', async () => {
-  const camera = defaultVirtualCamera();
+it('keeps cursor composition global across camera keys', async () => {
+  const pose = {
+    enabled: true,
+    rotateX: 5,
+    rotateY: 10,
+    rotateZ: 0,
+    strength: 0.4,
+    camera: defaultVirtualCamera(),
+  };
   await act(async () =>
     root.render(
       <ReviewZoomInspector
         region={{
           ...region,
           effect: '3d',
-          perspective: { enabled: true, camera },
-          keys: cameraPresetKeys(camera, 'detail'),
+          perspective: pose,
+          keys: cameraPresetKeys(pose, 'detail'),
         }}
         onSelectKey={vi.fn()}
         onChange={vi.fn()}
@@ -1373,6 +1390,6 @@ it('keeps cursor composition out of the virtual camera trajectory', async () => 
     )
   );
   expect(host.querySelectorAll('[data-focus-key-row]')).toHaveLength(2);
-  expect(host.querySelector('[data-ui="camera.composition"]')).toBeNull();
-  expect(host.querySelector('[data-ui="camera.cursorStatus"]')).toBeNull();
+  expect(host.querySelectorAll('[data-ui="camera.composition"]')).toHaveLength(1);
+  expect(host.querySelector('[data-ui="camera.cursorStatus"]')).not.toBeNull();
 });

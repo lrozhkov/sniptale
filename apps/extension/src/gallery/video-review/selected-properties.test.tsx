@@ -686,6 +686,14 @@ it('enables Cursor for a Desktop archive with null cursorTrack and prepares mini
   expect(view.setZoom).toHaveBeenCalledOnce();
 });
 
+function openCursorSettings(host: HTMLElement) {
+  if (host.querySelector('[data-ui="camera.composition"]')) return;
+  const summary = [...host.querySelectorAll<HTMLElement>('summary')].find(
+    (element) => element.textContent === 'gallery.videoReview.cameraCursor'
+  );
+  act(() => summary!.click());
+}
+
 it('only admits 3D cursor observations in retained half-open source spans', async () => {
   archive.override = async (_project, { startTime, duration }) =>
     startTime <= 4 && 4 < startTime + duration;
@@ -695,6 +703,7 @@ it('only admits 3D cursor observations in retained half-open source spans', asyn
       { id: 'cut-middle', kind: 'cut', start: 3, end: 5, requestedStart: 3, requestedEnd: 5 },
     ],
   });
+  openCursorSettings(view.host);
   await vi.waitFor(async () => {
     await act(async () => {});
     expect(view.host.querySelector('[data-ui="camera.cursorStatus"]')).not.toBeNull();
@@ -715,10 +724,11 @@ it('admits 3D from a visible native cursor observation after excluding a Cut', a
       { id: 'cut-middle', kind: 'cut', start: 3, end: 5, requestedStart: 3, requestedEnd: 5 },
     ],
   });
-  const composition = view.host.querySelector('[data-ui="camera.composition"]')!;
+  openCursorSettings(view.host);
   await vi.waitFor(async () => {
     await act(async () => {});
-    expect(composition.closest('fieldset')?.disabled).toBe(false);
+    const composition = view.host.querySelector('[data-ui="camera.composition"]');
+    expect(composition?.closest('fieldset')?.disabled).toBe(false);
     expect(
       archive.mini.mock.lastCall?.[0].focus?.regions.some((region) => region.cursorFocus)
     ).toBe(true);
@@ -759,6 +769,7 @@ it.each([
       ],
     },
   });
+  openCursorSettings(view.host);
   expect(
     view.host.querySelector('[data-ui="camera.composition"]')?.closest('fieldset')?.disabled
   ).toBe(!available);

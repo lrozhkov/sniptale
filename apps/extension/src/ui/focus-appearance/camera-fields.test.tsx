@@ -4,7 +4,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { translate } from '../../platform/i18n';
 import { CameraFields } from './camera-fields';
-import type { CameraPerspective } from '../../features/video/project/motion/spatial';
+import {
+  DEFAULT_CAMERA_PERSPECTIVE,
+  type CameraPerspective,
+} from '../../features/video/project/motion/spatial';
 import { defaultVirtualCamera } from '../../features/video/project/motion/virtual-camera';
 
 let root: Root;
@@ -21,7 +24,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('switches the view before keying and keeps only the selected camera group visible', () => {
+it('exposes aim and zoom immediately and opens precise controls without editing a keyed pose', () => {
   const onChange = vi.fn();
   const render = (value?: CameraPerspective, keyed = false) =>
     act(() =>
@@ -38,23 +41,20 @@ it('switches the view before keying and keeps only the selected camera group vis
     );
   const click = (key: Parameters<typeof translate>[0]) =>
     act(() =>
-      host.querySelectorAll('button').forEach((button) => {
-        if (button.textContent === translate(key)) button.click();
+      host.querySelectorAll<HTMLElement>('summary').forEach((button) => {
+        if (button.textContent?.includes(translate(key))) button.click();
       })
     );
-  render();
-  click('gallery.videoReview.cameraVirtual');
-  const camera = { enabled: true as const, camera: defaultVirtualCamera() };
-  expect(onChange).toHaveBeenCalledWith(camera);
-  render(camera, true);
-  expect(host.textContent).not.toContain(translate('gallery.videoReview.cameraManual'));
-  expect(host.textContent).toContain(translate('gallery.videoReview.camera_x'));
-  click('gallery.videoReview.cameraAim');
-  expect(host.textContent).toContain(translate('gallery.videoReview.camera_fov'));
+  render({ ...DEFAULT_CAMERA_PERSPECTIVE, enabled: true, rotateX: 15 }, true);
+  expect(host.textContent).toContain(translate('gallery.videoReview.camera_targetX'));
+  expect(host.textContent).toContain(translate('gallery.videoReview.camera_distance'));
   expect(host.textContent).not.toContain(translate('gallery.videoReview.camera_x'));
+  click('gallery.videoReview.cameraPosition');
+  expect(host.textContent).toContain(translate('gallery.videoReview.camera_x'));
+  expect(host.textContent).toContain(translate('gallery.videoReview.camera_fov'));
   click('gallery.videoReview.cameraFocus');
   expect(host.textContent).toContain(translate('gallery.videoReview.camera_blur'));
-  expect(onChange).toHaveBeenCalledTimes(1);
+  expect(onChange).not.toHaveBeenCalled();
 });
 
 it('offers a camera move only before keyframes exist', async () => {
@@ -63,7 +63,7 @@ it('offers a camera move only before keyframes exist', async () => {
     act(() =>
       root.render(
         <CameraFields
-          value={{ enabled: true, camera: defaultVirtualCamera() }}
+          value={{ ...DEFAULT_CAMERA_PERSPECTIVE, enabled: true, camera: defaultVirtualCamera() }}
           preview={undefined}
           keyed={keyed}
           onPreset={onPreset}

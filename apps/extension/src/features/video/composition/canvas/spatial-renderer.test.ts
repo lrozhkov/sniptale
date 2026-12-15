@@ -1,5 +1,5 @@
 import { defaultVirtualCamera } from '../../project/motion/virtual-camera';
-import { interpolateCameraSpatial } from '../../project/motion/spatial';
+import { DEFAULT_CAMERA_PERSPECTIVE, interpolateCameraSpatial } from '../../project/motion/spatial';
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
 import { createReviewSpatialTextures } from './spatial-textures';
@@ -858,7 +858,11 @@ it('passes the signed focal distance and blur to the virtual lens in WebGL', () 
   const renderer = createReviewSpatialRenderer(vi.fn(), resourceSession());
   const source = renderer.surface('plane', 320, 180).canvas;
   const camera = { ...defaultVirtualCamera(), focusDistance: 1.25, blur: 0.5 };
-  const pose = interpolateCameraSpatial(null, { perspective: { enabled: true, camera } }, 1);
+  const pose = interpolateCameraSpatial(
+    null,
+    { perspective: { ...DEFAULT_CAMERA_PERSPECTIVE, enabled: true, camera } },
+    1
+  );
   renderer.draw(context, {
     source,
     sourceRect: { x: 0, y: 0, width: 320, height: 180 },

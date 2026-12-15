@@ -20,7 +20,6 @@ type Props = {
 /** Exact fields follow the preview tool; navigation never enables an authored effect. */
 export function ReviewSpatialInspector(props: Props) {
   const perspective = props.region.perspective ?? DEFAULT_QUICK_EDIT_PERSPECTIVE;
-  if (perspective.camera) return null;
   const depth = props.region.depthOfField ?? DEFAULT_QUICK_EDIT_DEPTH;
   const depthField = (key: keyof typeof depthLabels) => (
     <SpatialNumericField
@@ -49,7 +48,7 @@ export function ReviewSpatialInspector(props: Props) {
         <div className="sniptale-parameter-stack">
           {(props.tool === 'rotation'
             ? (['rotateZ'] as const)
-            : (['rotateX', 'rotateY', 'strength'] as const)
+            : (['rotateX', 'rotateY', 'rotateZ', 'strength'] as const)
           ).map((key) => (
             <SpatialNumericField
               compactStrength

@@ -89,26 +89,8 @@ export function MotionPerspectiveFields(props: SpatialFieldProps) {
   const editing = useMotionSpatialEditing(props);
   const accepted = editing.accepted.perspective ?? DEFAULT_CAMERA_PERSPECTIVE;
   const displayed = editing.presented.perspective ?? DEFAULT_CAMERA_PERSPECTIVE;
-  const cameraFields =
-    props.motionRegion.effect === '3d' ? (
-      <CameraFields
-        value={accepted}
-        preview={displayed}
-        keyed={!!props.motionRegion.keys?.length}
-        onPreset={(preset) => {
-          props.panel.onPreviewMotion?.(null);
-          props.panel.onUpdateMotionRegion(props.motionRegion.id, {
-            keyEdit: { kind: 'camera-preset', preset },
-          });
-        }}
-        onChange={(pose) => editing.commit({ kind: 'perspective', ...pose })}
-        onPreview={(pose) => editing.preview(pose ? { kind: 'perspective', ...pose } : null)}
-      />
-    ) : null;
-  if (accepted.camera) return cameraFields;
-  return (
-    <div className="sniptale-parameter-stack" data-ui="video-editor.motion.perspective">
-      {cameraFields}
+  const angles = (
+    <>
       <ToggleField
         label={translate('gallery.videoReview.spatialEnabled')}
         value={accepted.enabled}
@@ -128,6 +110,30 @@ export function MotionPerspectiveFields(props: SpatialFieldProps) {
           }
         />
       ))}
+    </>
+  );
+  const cameraFields =
+    props.motionRegion.effect === '3d' ? (
+      <CameraFields
+        value={accepted}
+        manualFocus={editing.accepted.depthOfField?.enabled}
+        preview={displayed}
+        keyed={!!props.motionRegion.keys?.length}
+        onPreset={(preset) => {
+          props.panel.onPreviewMotion?.(null);
+          props.panel.onUpdateMotionRegion(props.motionRegion.id, {
+            keyEdit: { kind: 'camera-preset', preset },
+          });
+        }}
+        onChange={(pose) => editing.commit({ kind: 'perspective', ...pose })}
+        onPreview={(pose) => editing.preview(pose ? { kind: 'perspective', ...pose } : null)}
+      >
+        {angles}
+      </CameraFields>
+    ) : null;
+  return (
+    <div className="sniptale-parameter-stack" data-ui="video-editor.motion.perspective">
+      {cameraFields ?? angles}
       <InspectorActionButton
         onClick={() => editing.commit({ kind: 'perspective', ...DEFAULT_CAMERA_PERSPECTIVE })}
       >

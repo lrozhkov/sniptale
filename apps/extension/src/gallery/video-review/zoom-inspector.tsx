@@ -351,7 +351,7 @@ export function ReviewZoomInspector(props: {
         onChange={(followCursor) => onChange({ followCursor })}
       />
     </div>
-  ) : region.effect === '3d' && !region.perspective?.camera ? (
+  ) : region.effect === '3d' ? (
     cursorCompositionControls
   ) : null;
   const fittedRegion = fitQuickEditZoomTransitions(region);
@@ -772,37 +772,38 @@ function ReviewFocusParameters(props: FocusParameterProps) {
       Boolean(props.cursorAvailable) &&
       !!region.cursorComposition?.mode &&
       region.cursorComposition.mode !== 'off';
+    if (followingComposition && !props.hasKeys) return <>{props.cursorComposition}</>;
     return (
       <>
         <CameraFields
           value={region.perspective}
           preview={props.previewRegion?.perspective}
           keyed={!!props.hasKeys}
+          manualFocus={region.depthOfField?.enabled}
           onPreset={(preset) => {
-            if (region.perspective?.camera && !props.hasKeys)
-              onGlobalChange({ keys: cameraPresetKeys(region.perspective.camera, preset) });
+            if (region.perspective && !props.hasKeys)
+              onGlobalChange({
+                keys: cameraPresetKeys(region.perspective, preset, region.depthOfField),
+              });
           }}
           onChange={(perspective) => onChange({ perspective })}
           onPreview={(perspective) => props.onPreview?.(perspective ? { perspective } : null)}
-        />
-        {!props.hasKeys && !region.perspective?.camera ? props.cursorComposition : null}
-        {!followingComposition || props.hasKeys ? (
-          <>
-            <ReviewSpatialInspector
-              {...props}
-              tool={props.tool === 'position' ? 'tilt' : props.tool}
-            />
-            {!props.hasKeys && !followingComposition ? (
-              <SpatialMotionFields
-                perspective={region.perspective}
-                value={region.spatialMotion}
-                onChange={(spatialMotion) => onGlobalChange({ spatialMotion })}
-                onPreview={(spatialMotion) =>
-                  onGlobalPreview?.(spatialMotion ? { spatialMotion } : null)
-                }
-              />
-            ) : null}
-          </>
+          cursor={props.hasKeys ? null : props.cursorComposition}
+        >
+          <ReviewSpatialInspector
+            {...props}
+            tool={props.tool === 'position' ? 'tilt' : props.tool}
+          />
+        </CameraFields>
+        {!props.hasKeys ? (
+          <SpatialMotionFields
+            perspective={region.perspective}
+            value={region.spatialMotion}
+            onChange={(spatialMotion) => onGlobalChange({ spatialMotion })}
+            onPreview={(spatialMotion) =>
+              onGlobalPreview?.(spatialMotion ? { spatialMotion } : null)
+            }
+          />
         ) : null}
       </>
     );

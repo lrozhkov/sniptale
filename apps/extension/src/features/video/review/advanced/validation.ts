@@ -1,3 +1,4 @@
+import { validCameraMode, usesCameraLens } from '../../project/motion/focus-keyframes';
 import { isAudioMixMode } from '../../project/types/layout';
 import { reviewLedgerSchema } from '../ledger';
 import { parseReviewVisualAnchor } from '../visual-anchor';
@@ -35,7 +36,6 @@ import { parseQuickEditWatermark } from '../../project/scene/watermark';
 import { parseReviewKeyAnimations } from '../../project/action-feedback/key-animation';
 import {
   parseCursorCompositionSettings,
-  validCameraMode,
   parseCameraPerspective as parseQuickEditPerspective,
   parseCameraDepth as parseQuickEditDepth,
 } from '../../project/motion/spatial';
@@ -900,10 +900,7 @@ function parseAdvancedContentFields(raw: Record<string, unknown>): QuickEditAdva
     return null;
   if (raw['webcam'] !== undefined && !supportsAdvancedSchema(raw['schemaVersion'], 3)) return null;
   const zoom = parseZoomState(raw['zoom'], supportsAdvancedSchema(raw['schemaVersion'], 3));
-  if (
-    zoom?.regions.some((r) => r.perspective?.camera) &&
-    !supportsAdvancedSchema(raw['schemaVersion'], 58)
-  )
+  if (zoom?.regions.some(usesCameraLens) && !supportsAdvancedSchema(raw['schemaVersion'], 58))
     return null;
   if (
     zoom?.regions.some((r) => r.keys !== undefined) &&

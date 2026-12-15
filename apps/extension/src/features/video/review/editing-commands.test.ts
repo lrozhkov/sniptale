@@ -1,3 +1,4 @@
+import { positionForPose } from '../project/motion/virtual-camera';
 import { inspectReviewObjects } from './agent-objects';
 import { expect, it } from 'vitest';
 import { createQuickEditAdvancedState } from './advanced/defaults';
@@ -746,17 +747,19 @@ it('links virtual camera targets and rejects conflicting optics', () => {
     camera: { targetX: 0.75 },
   };
   const [a, b] = planReviewBatch(document, 12, [left, right]).after.zoom.regions;
-  expect(a).toMatchObject({ linkTo: b!.id, perspective: { camera: { x: 0.25, z: 1, blur: 0.4 } } });
+  expect(a).toMatchObject({ linkTo: b!.id, perspective: { camera: { blur: 0.4 } } });
+  expect(positionForPose(a!.perspective!).x).toBeCloseTo(0.25, 12);
+  expect(positionForPose(a!.perspective!).z).toBeCloseTo(1, 12);
   expect(b).toMatchObject({ perspective: { camera: { targetX: 0.75 } } });
   expect(() => planReviewBatch(document, 12, [{ ...left, perspective: { rotateX: 1 } }])).toThrow(
-    'invalid-spatial'
+    'conflicting-camera-position'
   );
   expect(() => planReviewBatch(document, 12, [{ ...left, camera: { z: 0 } }])).toThrow(
     'invalid-spatial'
   );
 });
 
-it('rejects zero-strength orbit on a virtual camera before committing a track patch', () => {
+it('accepts orbit with optics and still validates its range before committing a track patch', () => {
   const shot = planReviewBatch(document, 12, [
     { type: 'spatial.create', timeDomain: 'result', start: 1, end: 3, camera: {} },
   ]);
@@ -771,6 +774,10 @@ it('rejects zero-strength orbit on a virtual camera before committing a track pa
       },
     ],
   };
+  expect(planReviewBatch(doc, 12, [patch]).after.zoom.regions[0]?.cursorComposition?.mode).toBe(
+    'orbit'
+  );
+  patch.changes[0]!.value.amount = 2;
   expect(() => planReviewBatch(doc, 12, [patch])).toThrow('invalid-track');
   expect(doc.advancedContent.zoom.regions[0]?.cursorComposition?.mode).toBe('off');
 });
@@ -789,12 +796,76 @@ it('applies a camera preset as ordinary focus keys without storing the preset', 
     { family: '3d', at: 0.8, perspective: { camera: { fov: 39 } } },
   ]);
   expect(region).not.toHaveProperty('preset');
-  expect(() => planReviewBatch(document, 12, [{ ...move, perspective: { rotateX: 2 } }])).toThrow(
-    'invalid-spatial'
-  );
-  expect(() => planReviewBatch(document, 12, [{ ...move, depthOfField: {} }])).toThrow(
-    'invalid-spatial'
-  );
+  const angled = planReviewBatch(document, 12, [{ ...move, perspective: { rotateX: 2 } }]);
+  expect(angled.after.zoom.regions[0]?.keys).toMatchObject([
+    { perspective: { rotateX: 2 } },
+    { perspective: { rotateX: 2 } },
+  ]);
+  const id = 'zoom/regions/@' + angled.after.zoom.regions[0]!.id;
+  const sampled = inspectReviewObjects({ ...document, advancedContent: angled.after }, id, 3.8, 12);
+  expect(sampled).toMatchObject({
+    properties: expect.arrayContaining([
+      expect.objectContaining({
+        path: ['perspective', 'camera', 'fov'],
+        computed: 39,
+        animation: 'focus-key',
+      }),
+      expect.objectContaining({ path: ['perspective', 'rotateX'], computed: 2, unit: 'degrees' }),
+    ]),
+  });
+  expect(
+    planReviewBatch(document, 12, [{ ...move, depthOfField: {} }]).after.zoom.regions[0]
+      ?.depthOfField?.enabled
+  ).toBe(true);
+});
+
+it('edits one spatial pose through XYZ or angles and refuses conflicting changes before commit', () => {
+  const shot = planReviewBatch(document, 12, [
+    {
+      type: 'spatial.create',
+      timeDomain: 'result',
+      start: 1,
+      end: 3,
+      perspective: { rotateY: 12, rotateZ: 18 },
+      camera: { targetX: 0.3, fov: 48, focusDistance: 1.2 },
+    },
+  ]);
+  const doc = { ...document, advancedContent: shot.after };
+  const id = 'zoom/regions/@' + shot.after.zoom.regions[0]!.id;
+  const position = {
+    type: 'object.edit' as const,
+    action: 'update' as const,
+    id,
+    changes: [{ path: ['perspective', 'position', 'x'], action: 'set' as const, value: 0.2 }],
+  };
+  const issues: import('@sniptale/runtime-contracts/video/editing').EditingBatchIssue[] = [];
+  const invalid = {
+    ...position,
+    changes: [
+      ...position.changes,
+      { path: ['perspective', 'rotateY'], action: 'set' as const, value: 5 },
+    ],
+  };
+  planReviewBatch(doc, 12, [invalid], issues);
+  expect(issues).toMatchObject([{ code: 'conflicting-camera-position', path: ['changes'] }]);
+  expect(() => planReviewBatch(doc, 12, [invalid])).toThrow('conflicting-camera-position');
+  const moved = planReviewBatch(doc, 12, [position]);
+  const pose = moved.after.zoom.regions[0]!.perspective!;
+  expect(positionForPose(pose).x).toBeCloseTo(0.2, 10);
+  expect(pose).toMatchObject({
+    rotateZ: 18,
+    camera: { targetX: 0.3, fov: 48, focusDistance: 1.2 },
+  });
+  expect(doc.advancedContent.zoom.regions[0]?.perspective?.rotateY).toBe(12);
+  expect(inspectReviewObjects({ ...doc, advancedContent: moved.after }, id, 2, 12)).toMatchObject({
+    properties: expect.arrayContaining([
+      expect.objectContaining({
+        path: ['perspective', 'position', 'x'],
+        unit: 'diagonal',
+        computed: expect.closeTo(0.2, 8),
+      }),
+    ]),
+  });
 });
 
 it('binds by batch reference, preserves screen pose on reparent and unlinks on deletion', () => {
@@ -909,4 +980,118 @@ it('reuses a shape and its attached titles as one independent group across speed
   expect(() =>
     planReviewBatch(document, 12, [live, label, { ...copy, group: { at: 3 } }])
   ).not.toThrow();
+});
+
+it('preserves area focus on both preset keys', () => {
+  const shot = planReviewBatch(document, 12, [
+    {
+      type: 'spatial.create',
+      timeDomain: 'result',
+      start: 1,
+      end: 3,
+      preset: 'shift',
+      depthOfField: { mode: 'area', strength: 0.8 },
+    },
+  ]).after.zoom.regions[0]!;
+  expect(shot.keys).toMatchObject([0, 1].map(() => ({ depthOfField: shot.depthOfField })));
+});
+
+it('refuses competing blur controls in one object edit before writing', () => {
+  const shot = planReviewBatch(document, 12, [
+    {
+      type: 'spatial.create',
+      timeDomain: 'result',
+      start: 1,
+      end: 3,
+      depthOfField: { mode: 'area' },
+    },
+  ]);
+  const doc = { ...document, advancedContent: shot.after };
+  const id = 'zoom/regions/@' + shot.after.zoom.regions[0]!.id;
+  const issues: import('@sniptale/runtime-contracts/video/editing').EditingBatchIssue[] = [];
+  planReviewBatch(
+    doc,
+    12,
+    [
+      {
+        type: 'object.edit',
+        action: 'update',
+        id,
+        changes: [
+          { action: 'set', path: ['perspective', 'camera', 'blur'], value: 0.5 },
+          { action: 'set', path: ['depthOfField', 'strength'], value: 0.6 },
+        ],
+      },
+    ],
+    issues
+  );
+  expect(issues).toMatchObject([{ code: 'conflicting-camera-focus', path: ['changes'] }]);
+  expect(doc.advancedContent.zoom.regions[0]?.perspective?.camera?.blur).toBe(0);
+});
+
+it('rejects competing focus edits through a key, its parents and the raw track', () => {
+  const shot = planReviewBatch(document, 12, [
+    {
+      type: 'spatial.create',
+      timeDomain: 'result',
+      start: 1,
+      end: 3,
+      preset: 'shift',
+      depthOfField: { mode: 'area', strength: 0.8 },
+    },
+  ]).after;
+  const region = shot.zoom.regions[0]!;
+  const key = region.keys![0]!;
+  if (key.family !== '3d') throw Error('missing-key');
+  const doc = { ...document, advancedContent: shot };
+  const id = 'zoom/regions/@' + region.id;
+  const changes = (path: (string | number)[]) => [
+    { action: 'set' as const, path: [...path, 'perspective', 'camera', 'blur'], value: 0.5 },
+    { action: 'set' as const, path: [...path, 'depthOfField', 'strength'], value: 0.6 },
+  ];
+  const edit = { type: 'object.edit' as const, action: 'update' as const };
+  for (const op of [
+    { ...edit, id, changes: changes(['keys', 0]) },
+    { ...edit, id: id + '/keys/@' + key.id, changes: changes([]) },
+    { ...edit, id: 'zoom', changes: changes(['regions', '@' + region.id, 'keys', '@' + key.id]) },
+    { type: 'track.patch' as const, changes: changes(['zoom', 'regions', 0, 'keys', 0]) },
+  ]) {
+    const issues: import('@sniptale/runtime-contracts/video/editing').EditingBatchIssue[] = [];
+    planReviewBatch(doc, 12, [op], issues);
+    expect(issues).toMatchObject([{ code: 'conflicting-camera-focus', path: ['changes'] }]);
+  }
+  expect(key.perspective.camera?.blur).toBe(0);
+  key.perspective.camera!.blur = 0.4;
+  const duplicate = { type: 'object.edit' as const, action: 'duplicate' as const, id };
+  const copy = planReviewBatch(doc, 12, [duplicate]).after.zoom.regions[1]!;
+  expect(copy.id).not.toBe(region.id);
+  expect(copy.keys![0]?.id).not.toBe(key.id);
+  expect(copy.keys![0]).toMatchObject({
+    perspective: { camera: { blur: 0.4 } },
+    depthOfField: { enabled: true },
+  });
+  expect(() => planReviewBatch(doc, 12, [{ ...duplicate, changes: changes(['keys', 0]) }])).toThrow(
+    'conflicting-camera-focus'
+  );
+  const cloneKey = {
+    ...duplicate,
+    id: id + '/keys/@' + region.keys![1]!.id,
+    changes: [{ action: 'set' as const, path: ['at'], value: 0.95 }],
+  };
+  const last = region.keys![1]!;
+  if (last.family !== '3d') throw Error('missing-key');
+  last.perspective.camera!.blur = 0.3;
+  const appended = planReviewBatch(doc, 12, [cloneKey]).after.zoom.regions[0]!.keys!;
+  expect(appended[2]).toMatchObject({ at: 0.95, perspective: { camera: { blur: 0.3 } } });
+
+  const changed = planReviewBatch(doc, 12, [
+    {
+      ...edit,
+      id,
+      changes: [{ action: 'set', path: ['keys', 0, 'perspective', 'rotateZ'], value: 10 }],
+    },
+  ]);
+  expect(changed.after.zoom.regions[0]?.keys?.[0]).toMatchObject({
+    perspective: { rotateZ: 10, camera: { blur: 0.4 } },
+  });
 });

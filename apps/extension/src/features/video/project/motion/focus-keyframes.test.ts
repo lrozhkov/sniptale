@@ -225,14 +225,18 @@ it('preserves the depth trajectory across three spatial keys and fades a single 
     expect(sampleSpatialFocusKeys(pair, 0.5, 4)?.depthOfField?.strength).toBeCloseTo(0.3);
 });
 
-it('keeps a continuous camera trajectory across the middle key and refuses mixed optics', () => {
+it('keeps a continuous camera trajectory across the middle key with independently editable tilt and optics', () => {
   const keys = [0, 0.5, 1].map((at) => ({
     ...key(at, 0),
-    perspective: { enabled: true as const, camera: { ...defaultVirtualCamera(), x: at } },
+    perspective: {
+      ...key(at, at * 30).perspective,
+      camera: { ...defaultVirtualCamera(), targetX: at },
+    },
   }));
   expect(parseQuickEditFocusKeys(keys, '3d')).toEqual(keys);
-  expect(parseQuickEditFocusKeys([keys[0], key(1, 1)], '3d')).toBeNull();
-  const read = (time: number) => sampleSpatialFocusKeys(keys, time, 4)!.perspective.camera!.x;
+  expect(parseQuickEditFocusKeys([keys[0], key(1, 1)], '3d')).toHaveLength(2);
+  expect(sampleSpatialFocusKeys(keys, 0.5, 4)?.perspective.rotateY).toBe(15);
+  const read = (time: number) => sampleSpatialFocusKeys(keys, time, 4)!.perspective.camera!.targetX;
   expect(read(0.5)).toBe(0.5);
   const before = (read(0.5) - read(0.499)) / 0.001;
   expect(before).toBeGreaterThan(0.2);

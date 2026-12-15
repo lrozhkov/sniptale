@@ -135,11 +135,14 @@ it('only enables Move between the neighbours of the picked key', () => {
 it('applies the same camera keys to linked slices without replacing prior work', () => {
   const project = slices();
   const command = { kind: 'camera-preset' as const, preset: 'return' as const };
-  expect(editMotionKeys(project, project.motionRegions![0]!, command)).toBeNull();
+  const preset = editMotionKeys(project, project.motionRegions![0]!, command)!;
+  expect(preset[0]?.keys?.[0]).toMatchObject({
+    perspective: { rotateX: 10, rotateY: -20, camera: { fov: 39 } },
+  });
   project.version = 69;
   project.motionRegions = project.motionRegions!.map((r) => ({
     ...r,
-    perspective: { enabled: true, camera: defaultVirtualCamera() },
+    perspective: { ...r.perspective!, enabled: true, camera: defaultVirtualCamera() },
   }));
   const first = project.motionRegions[0]!;
   expect(

@@ -48,7 +48,7 @@ it.each(['tilt', 'rotation', 'focus'] as const)(
       tool === 'tilt'
     );
     expect(!!host.querySelector('input[aria-label="gallery.videoReview.perspectiveZ"]')).toBe(
-      tool === 'rotation'
+      tool === 'rotation' || tool === 'tilt'
     );
     expect(!!host.querySelector('input[aria-label="gallery.videoReview.depthStrength"]')).toBe(
       tool === 'focus'

@@ -1,5 +1,9 @@
-import { parseQuickEditFocusKeys, motionFocusFamily } from '../motion/focus-keyframes';
-import { validCameraMode, parseCameraSpatialMotion } from '../motion/spatial';
+import {
+  validCameraMode,
+  parseQuickEditFocusKeys,
+  motionFocusFamily,
+} from '../motion/focus-keyframes';
+import { parseCameraSpatialMotion } from '../motion/spatial';
 import { isMotionFocusArea } from '../motion/focus-area';
 import { isCursorTrajectoryDescriptor } from '../cursor-trajectory/records';
 import { parseQuickEditBorder, parseQuickEditSpotlight } from '../scene/focus-appearance';

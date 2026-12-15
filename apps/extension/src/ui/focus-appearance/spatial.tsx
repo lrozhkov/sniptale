@@ -1,4 +1,8 @@
-import { perspectiveFields, depthFields } from '@sniptale/runtime-contracts/video/spatial';
+import {
+  perspectiveFields,
+  depthFields,
+  perspectiveScale,
+} from '@sniptale/runtime-contracts/video/spatial';
 import type { QuickEditFocusKeyEasing } from '../../features/video/project/motion/focus-keyframes';
 import { translate } from '../../platform/i18n';
 import { SegmentedRow, ToggleField } from '../compact-inspector-controls';
@@ -17,7 +21,6 @@ export function SpatialMotionFields(props: {
   onPreview?(value: CameraSpatialMotion | null): void;
 }) {
   const base = props.perspective ?? DEFAULT_CAMERA_PERSPECTIVE;
-  if (base.camera) return null;
   const value = props.value ?? {
     enabled: false,
     end: { ...base, rotateY: -base.rotateY },
@@ -162,7 +165,7 @@ export function SpatialNumericField(props: {
     kind === 'perspective'
       ? perspectiveFields[field as keyof typeof perspectiveFields]
       : depthFields[field as keyof typeof depthFields];
-  const factor = angle ? 1 : 100;
+  const factor = angle ? 1 : kind === 'perspective' ? 100 * perspectiveScale : 100;
   const label =
     kind === 'perspective'
       ? perspectiveLabels[field as keyof typeof perspectiveLabels]
@@ -181,7 +184,7 @@ export function SpatialNumericField(props: {
       unit={angle ? 'deg' : '%'}
       min={limits.min * factor}
       max={limits.max * factor}
-      step={limits.step * factor}
+      step={angle ? limits.step : 0.1}
       precision={1}
       disabled={props.disabled ?? false}
       onPreview={(value) => props.onPreview(value === null ? null : value / factor)}

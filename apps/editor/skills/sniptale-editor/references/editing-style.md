@@ -255,10 +255,10 @@ The zoom holds while the tilt and focus move together from 3 to 4 seconds. Keep 
 
 ## Create a camera move with two keys
 
-Use one `spatial.create` operation for a short move inside a shot. The operation adds editable keys at 20% and 80% of the interval. Use `tracks.read` to get their IDs. Use `object.edit` to adjust the keys. Omit `perspective` and `depthOfField` when you use a preset.
+Use one `spatial.create` operation for a short move inside a shot. The operation adds editable keys at 20% and 80% of the interval. Use `tracks.read` to get their IDs. Use `object.edit` to adjust the keys. The preset keeps the tilt and roll at both keys.
 
 ```json
-{"type":"spatial.create","timeDomain":"result","start":1,"end":5,"preset":"detail","camera":{"targetX":0.44,"x":0.44}}
+{"type":"spatial.create","timeDomain":"result","start":1,"end":5,"preset":"detail","perspective":{"rotateY":8},"camera":{"targetX":0.44}}
 ```
 
 - `detail` moves from the full view to the specified target. The close view uses the smaller of 39 degrees and the supplied field of view.
@@ -269,18 +269,24 @@ Check the frame edges and labels at both keys. Use linked targets for longer hol
 
 ## Move between two targets
 
-Use one camera move to connect related details. Keep a screen title in a fixed position. Use a short hold at each end. Use `camera` without `perspective` or `depthOfField` in the same operation.
+Use one camera move to connect related details. Keep a screen title in a fixed position. Use a short hold at each end. Keep the lens angle constant to avoid an extra zoom.
 
 ```json
 {"operations":[
   {"type":"spatial.create","ref":"left","timeDomain":"result","start":1,"end":3,
-   "camera":{"x":0.44,"targetX":0.36,"z":0.95,"fov":39}},
+   "camera":{"x":0.07,"targetX":0.36,"z":0.95,"fov":39}},
   {"type":"spatial.create","connect":{"from":"$left"},"timeDomain":"result","start":4,"end":6,
-   "camera":{"x":0.56,"targetX":0.64,"z":0.95,"fov":39}}
+   "camera":{"x":-0.07,"targetX":0.64,"z":0.95,"fov":39}}
 ]}
 ```
 
-The camera points at the target. The target moves to the center of the frame. Use window fractions for `x`, `y`, `targetX` and `targetY`. The top left corner is (0, 0). A smaller diagonal angle `fov` in degrees gives a closer view. The window diagonal is the unit for distance `z`, focus distance `focusDistance` and sharp width `focusRange`. Start with zero `blur`. Check the corners and the smallest text before you add blur. To adjust a saved pose, use `object.edit` with a path such as `["perspective","camera","targetX"]`.
+The camera centers the target. Measure `targetX` and `targetY` from the top left corner as fractions of the window dimensions. A smaller diagonal angle `fov` in degrees gives a closer view.
+
+- For an orbit, set `perspective.rotateX` and `perspective.rotateY` in degrees. Use `camera.distance` for the distance to the target.
+- For a straight move, set `camera.x`, `camera.y` and `camera.z` relative to the target. Positive X points right. Positive Y points down. Positive Z points toward the viewer. The camera follows the nearest permitted orbit at the travel limits.
+- Use only one position method per operation. Both methods accept `perspective.rotateZ` for roll and `perspective.strength` for perspective. The inspector shows 70% for a strength of 1. Use 0 for parallel projection.
+- Use the window diagonal as the unit for offsets, distance, `focusDistance` and `focusRange`. Start with zero `blur`. Check the corners and the smallest text before you add blur. For selective focus with `depthOfField`, keep lens blur at zero.
+- Use `tracks.read` with the object ID and result time to check the pose. Use `object.edit` on a key or a static shot. Set the target with `["perspective","camera","targetX"]`. Set the eye offset with `["perspective","position","x"]`.
 
 ## Style tracks
 

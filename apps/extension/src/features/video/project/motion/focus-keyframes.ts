@@ -1,4 +1,4 @@
-import { interpolateVirtualCamera, cameraAxes } from './virtual-camera';
+import { defaultVirtualCamera, cameraAxes, travelCamera } from './virtual-camera';
 import {
   MAX_PROPERTY_KEYS,
   interpolateNumber as lerp,
@@ -38,6 +38,7 @@ import { isBoundedNumber, isUnitInterval } from '../validation/primitives';
 import { parseMotionBlurSetting } from './blur';
 
 import {
+  blendLens,
   hasCameraPerspective,
   parseCameraDepth,
   parseCameraPerspective,
@@ -59,6 +60,28 @@ import {
   type FocusTrajectorySpan,
 } from './focus-trajectory';
 export const MAX_QUICK_EDIT_FOCUS_KEYS = MAX_PROPERTY_KEYS;
+function usesLens(value: unknown): boolean {
+  return isRecord(value) && ('camera' in value || 'travel' in value);
+}
+
+/** Use the same feature fence for the document, a linked slice and a restored history entry. */
+export function usesCameraLens(region: unknown): boolean {
+  if (!isRecord(region)) return false;
+  const motion = region['spatialMotion'];
+  const keys = region['keys'];
+  return (
+    usesLens(region['perspective']) ||
+    (isRecord(motion) && usesLens(motion['end'])) ||
+    (Array.isArray(keys) &&
+      keys.length <= MAX_PROPERTY_KEYS &&
+      keys.some((key) => isRecord(key) && usesLens(key['perspective'])))
+  );
+}
+
+export function validCameraMode(region: Record<string, unknown>): boolean {
+  return region['effect'] === '3d' || !usesCameraLens(region);
+}
+
 export const MIN_FOCUS_KEY_GAP = 0.001;
 
 /** The sole discriminator for the retained focus collection. */
@@ -99,6 +122,7 @@ const LENS_FIELDS: readonly string[] = [
 const BORDER_FIELDS: readonly string[] = ['area', 'color', 'width', 'roundness', 'style'];
 const PERSPECTIVE_FIELDS: readonly string[] = [
   'camera',
+  'travel',
   'enabled',
   'rotateX',
   'rotateY',
@@ -289,18 +313,7 @@ export function parseQuickEditFocusKeys(
       const perspective = parseCameraPerspective(rawPerspective);
       const depthOfField = parseCameraDepth(rawDepth);
       const cursorComposition = parseCursorCompositionSettings(rawComposition);
-      if (
-        perspective?.camera &&
-        (depthOfField || (cursorComposition && cursorComposition.mode !== 'off'))
-      )
-        return null;
       if (!perspective || depthOfField === null || cursorComposition === null) return null;
-      const first = keys[0];
-      if (
-        first?.family === '3d' &&
-        Boolean(first.perspective.camera) !== Boolean(perspective.camera)
-      )
-        return null;
       keys.push({
         ...base,
         family: '3d',
@@ -357,10 +370,6 @@ function interpolateSpatialPerspective(
 ): CameraPerspective {
   if (t <= 0) return from;
   if (t >= 1) return to;
-  if (from.camera && to.camera)
-    return { enabled: true, camera: interpolateVirtualCamera(from.camera, to.camera, t) };
-  // Persisted tracks always use a single lens model.
-  if (from.camera || to.camera) return from;
   if (!from.enabled && !to.enabled) {
     return { enabled: false, rotateX: 0, rotateY: 0, rotateZ: 0, strength: 0 };
   }
@@ -368,9 +377,11 @@ function interpolateSpatialPerspective(
     ? from
     : { enabled: false, rotateX: 0, rotateY: 0, rotateZ: 0, strength: 0 };
   const b = to.enabled ? to : { enabled: false, rotateX: 0, rotateY: 0, rotateZ: 0, strength: 0 };
+  if (from.travel || to.travel) return travelCamera(from, to, t);
   const rollDelta = shortestRollDelta(a.rotateZ, b.rotateZ);
   return {
     enabled: true,
+    ...blendLens(from, to, t),
     rotateX: lerp(a.rotateX, b.rotateX, t),
     rotateY: lerp(a.rotateY, b.rotateY, t),
     rotateZ: normalizeRollAngle(a.rotateZ + rollDelta * t),
@@ -389,16 +400,7 @@ function sampleSpatialPerspective(
   );
   if ((!span.previous && !span.next) || span.t <= 0 || span.t >= 1 || !original.enabled)
     return original;
-  if (original.camera) {
-    const values = sampleFocusTrajectory(span, duration, (key) => {
-      const pose = key.perspective.camera;
-      return pose ? cameraAxes.map((axis) => pose[axis]) : null;
-    });
-    if (!values) return original;
-    const camera = { ...original.camera };
-    for (const [i, axis] of cameraAxes.entries()) camera[axis] = values[i]!;
-    return { enabled: true, camera };
-  }
+  if (original.travel) return original;
   const roll = (key: QuickEditSpatialFocusKey) =>
     key.perspective.enabled ? (key.perspective.rotateZ ?? 0) : 0;
   const fromRoll = roll(span.from);
@@ -411,16 +413,23 @@ function sampleSpatialPerspective(
         : key === span.previous
           ? fromRoll - shortestRollDelta(roll(key), fromRoll)
           : fromRoll + shortestRollDelta(fromRoll, roll(key));
+    const lens = original.camera ? (p.camera ?? defaultVirtualCamera()) : undefined;
     return [
-      p.enabled && !p.camera ? p.rotateX : 0,
-      p.enabled && !p.camera ? p.rotateY : 0,
+      p.enabled ? p.rotateX : 0,
+      p.enabled ? p.rotateY : 0,
       angle,
-      p.enabled && !p.camera ? p.strength : 0,
+      p.enabled ? p.strength : 0,
+      ...(lens ? cameraAxes.map((axis) => lens[axis]) : []),
     ];
   })!;
   const [rotateX, rotateY, rotateZ, strength] = values;
+  const camera = original.camera && { ...original.camera };
+  if (camera) {
+    for (const [i, axis] of cameraAxes.entries()) camera[axis] = values[i + 4]!;
+  }
   return {
     enabled: true,
+    ...(camera ? { camera } : {}),
     rotateX: rotateX!,
     rotateY: rotateY!,
     rotateZ: normalizeRollAngle(rotateZ!),

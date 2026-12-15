@@ -1,3 +1,4 @@
+import { usesCameraLens } from './motion/focus-keyframes';
 import { CAMERA_SPLIT_FRAMING_PROJECT_VERSION, usesCameraSplitFraming } from './camera/split';
 import { MAX_CAMERA_HIDDEN_RANGES } from './camera/visibility';
 import {
@@ -79,7 +80,7 @@ function getMutationSchemaVersion(
 }
 
 function motionSchemaRequirement(regions: VideoProject['motionRegions']): VideoProject['version'] {
-  if (regions?.some((region) => region.perspective?.camera)) return VIRTUAL_CAMERA_PROJECT_VERSION;
+  if (regions?.some(usesCameraLens)) return VIRTUAL_CAMERA_PROJECT_VERSION;
   if (
     regions?.some(
       (region) =>

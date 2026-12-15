@@ -1,6 +1,16 @@
+import { projectReviewFocus } from './focus-edits';
+import { parseCameraPerspective } from '../project/motion/spatial';
+import {
+  positionCamera,
+  positionForPose,
+  defaultVirtualCamera,
+  type CameraPosition,
+} from '../project/motion/virtual-camera';
+import { resolveQuickEditSpatialPose } from './advanced/spatial';
 import { audioMixModes } from '../project/types/layout';
 import {
   cameraFields,
+  cameraPositionFields,
   perspectiveFields,
   depthFields,
   depthModes,
@@ -276,6 +286,37 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
     });
   }
   const result: object[] = [];
+  const pose =
+    path[0] === 'zoom' && (value['effect'] === '3d' || value['family'] === '3d')
+      ? parseCameraPerspective(value['perspective'])
+      : undefined;
+  const slice =
+    region?.effect === '3d' && at !== undefined
+      ? projectReviewFocus(
+          [region],
+          duration === undefined ? undefined : buildReviewTimeMap(duration, document.edits)
+        ).find((part) => part.start <= at && at <= part.end)
+      : undefined;
+  const sampled =
+    slice && at !== undefined
+      ? resolveQuickEditSpatialPose(slice, at).region.perspective
+      : undefined;
+  const sampledLens = sampled && (sampled.camera ?? defaultVirtualCamera());
+  if (pose) {
+    const current = positionForPose(pose);
+    const computed = sampled && positionForPose(sampled);
+    for (const axis of ['x', 'y', 'z'] as const) {
+      result.push({
+        path: ['perspective', 'position', axis],
+        type: 'number',
+        current: current[axis],
+        ...(computed ? { computed: computed[axis] } : {}),
+        ...cameraPositionFields[axis],
+        animation: region ? 'focus-key' : 'none',
+        write: 'validate-with-dry-run',
+      });
+    }
+  }
   if (shape && path.length === 6 && path[3] === 'keys' && isRectangleProperty(path[4]!)) {
     const point = shape.keys?.[path[4]!]?.find((k) => k.id === value['id']);
     if (point)
@@ -388,7 +429,18 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
         if (name === 'radius' && shape.kind !== 'rectangle') continue;
       }
       const locked = fields.some((field) => protectedFields.has(field));
-      const animated = keyContains(fields);
+      const lensField =
+        parents[0] === 'perspective' &&
+        parents[1] === 'camera' &&
+        Object.hasOwn(cameraFields, name);
+      const animated = keyContains(fields) || Boolean(region && lensField);
+      const computed = lensField
+        ? sampledLens?.[name as keyof typeof cameraFields]
+        : parents.length === 1 &&
+            parents[0] === 'perspective' &&
+            Object.hasOwn(perspectiveFields, name)
+          ? sampled?.[name as keyof typeof perspectiveFields]
+          : undefined;
       const motion =
         path[1] === 'textClips' && path.length === 3
           ? titleMotionField(fields.join('.'))
@@ -440,6 +492,7 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
               : region || shape
                 ? 'none'
                 : 'unknown',
+        ...(computed === undefined ? {} : { computed }),
         ...constraints(path, fields.join('.'), current),
         ...(shape && path.length === 6 && isRectangleProperty(path[4]!)
           ? name === 'at'
@@ -463,6 +516,7 @@ function properties(item: Item, document: ReviewDocument, at?: number, duration?
       if (gains?.[role] === undefined) walk({ [role]: 1 }, ['laneVolumes']);
     }
   }
+  if (pose && !pose.camera) walk({ ...defaultVirtualCamera() }, ['perspective', 'camera']);
   walk(value, []);
   return result;
 }
@@ -573,7 +627,35 @@ export function planObjectEdit(
   // Compare protected fields against the exact identities allocated by the catalog.
   // Never authorize caller-provided IDs, even in a later patch in the same edit.
   const generated: Parameters<typeof patchTrackValue>[1] = [];
-  const changes = (edit.changes ?? []).map((change) => {
+  const position: Partial<CameraPosition> = {};
+  const camera = path[0] === 'zoom' && (value['effect'] === '3d' || value['family'] === '3d');
+  const requested = (edit.changes ?? []).filter((change) => {
+    const [group, field, axis] = change.path;
+    if (!camera || group !== 'perspective' || field !== 'position') return true;
+    if (
+      change.path.length !== 3 ||
+      change.action !== 'set' ||
+      (axis !== 'x' && axis !== 'y' && axis !== 'z') ||
+      typeof change.value !== 'number'
+    )
+      throw Error('invalid-spatial');
+    position[axis] = change.value;
+    return false;
+  });
+  const positioned = Object.keys(position).length > 0;
+  if (
+    positioned &&
+    requested.some(
+      ({ path: [group, field, axis] }) =>
+        group === 'perspective' &&
+        (!field ||
+          field === 'rotateX' ||
+          field === 'rotateY' ||
+          (field === 'camera' && (!axis || axis === 'distance')))
+    )
+  )
+    throw Error('conflicting-camera-position');
+  const changes = requested.map((change) => {
     if (
       change.action === 'set' &&
       change.path.length === 1 &&
@@ -650,6 +732,11 @@ export function planObjectEdit(
     return { ...change, value: points };
   });
   let base = value;
+  if (camera && changes.some((c) => c.path[0] === 'perspective' && c.path[1] === 'camera')) {
+    const pose = parseCameraPerspective(value['perspective']);
+    if (pose && !pose.camera)
+      base = { ...value, perspective: { ...pose, camera: defaultVirtualCamera() } };
+  }
   if (shape) {
     const select = changes.find(
       (c) => c.action === 'set' && c.path.length === 1 && c.path[0] === 'kind'
@@ -671,6 +758,12 @@ export function planObjectEdit(
   if (!isPlainRecord(next)) throw new Error('invalid-item');
   const expected = generated.length ? patchTrackValue(value, generated, edit.id === 'audio') : base;
   assertProtectedFields(expected, next);
+  if (positioned) {
+    const pose = parseCameraPerspective(next['perspective']);
+    const changed = pose && positionCamera(pose, position);
+    if (!changed) throw Error('invalid-spatial');
+    next['perspective'] = changed;
+  }
   const metadata = { id: crypto.randomUUID(), at: Date.now() };
   const parent = path.slice(0, -1);
   const copyId = crypto.randomUUID();
@@ -709,7 +802,14 @@ export function planObjectEdit(
     const parsed = parseZoomRegion(next);
     if (!parsed || !equalAdvancedContentValue(parsed, next)) throw new Error('invalid-track');
     const copy = copyReviewFocus(parsed, copyId, () => crypto.randomUUID());
-    const after = patchTrackContent(content, [{ action: 'insert', path: parent, value: copy }]);
+    // Only IDs created here can inherit a dormant focus setting from the copied pose.
+    const copies = new Map<string, string>([[copyId, String(value['id'])]]);
+    copy.keys?.forEach((key, index) => copies.set(key.id, parsed.keys![index]!.id));
+    const after = patchTrackContent(
+      content,
+      [{ action: 'insert', path: parent, value: copy }],
+      copies
+    );
     return {
       id,
       operation: { ...metadata, target: 'advancedContent' as const, before: content, after },
@@ -793,14 +893,18 @@ export function planObjectEdit(
       );
     }
   }
-  const after = patchTrackContent(content, [
-    ...linked,
-    remove
-      ? { path, action: 'remove' }
-      : duplicate
-        ? { path: parent, action: 'insert', value: next }
-        : { path, action: 'set', value: next },
-  ]);
+  const after = patchTrackContent(
+    content,
+    [
+      ...linked,
+      remove
+        ? { path, action: 'remove' }
+        : duplicate
+          ? { path: parent, action: 'insert', value: next }
+          : { path, action: 'set', value: next },
+    ],
+    duplicate && camera ? new Map([[copyId, String(value['id'])]]) : undefined
+  );
   return {
     id,
     operation: {

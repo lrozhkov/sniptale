@@ -1,3 +1,7 @@
+import {
+  positionForPose,
+  defaultVirtualCamera,
+} from '../../features/video/project/motion/virtual-camera';
 import { attachProjectAudio } from './project-audio';
 import { projectReview } from './project-review';
 import { projectResources } from './project-resources';
@@ -106,6 +110,20 @@ function inspectProject(
       family: quickEditFocusType(region),
       resultSlices: projectReviewFocus([region], segments).map(bounds),
       transform: { ...region.transform },
+      ...(region.effect === '3d' && region.perspective
+        ? {
+            pose: {
+              ...region.perspective,
+              camera: { ...(region.perspective.camera ?? defaultVirtualCamera()) },
+              position: { ...positionForPose(region.perspective) },
+            },
+            poseKeys: (region.keys ?? []).map(({ id, at, transition }) => ({
+              id,
+              at,
+              ...(transition ? { transition } : {}),
+            })),
+          }
+        : {}),
       ...(region.keys?.[0]?.family === 'zoom'
         ? {
             keyframes: region.keys.flatMap((key) =>

@@ -1,3 +1,4 @@
+import { usesCameraLens } from '../motion/focus-keyframes';
 import { videoSourceStyleImageIds } from '../scene/source-styles';
 import { CAMERA_SPLIT_FRAMING_PROJECT_VERSION } from '../camera/split';
 import { MAX_CAMERA_HIDDEN_RANGES } from '../camera/visibility';
@@ -228,8 +229,7 @@ function minimumClipSchemaVersion(value: unknown): number {
 /** Minimum schema for motion fields. Shape admission remains with the motion parser. */
 function minimumMotionSchemaVersion(value: unknown): number {
   if (!isRecord(value)) return 2;
-  if (isRecord(value['perspective']) && value['perspective']['camera'] !== undefined)
-    return VIRTUAL_CAMERA_PROJECT_VERSION;
+  if (usesCameraLens(value)) return VIRTUAL_CAMERA_PROJECT_VERSION;
   if (
     value['overlapPolicy'] !== undefined ||
     value['keys'] !== undefined ||
