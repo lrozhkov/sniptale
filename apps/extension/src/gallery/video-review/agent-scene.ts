@@ -1,3 +1,7 @@
+import {
+  invertQuickEditProjection,
+  projectQuickEditPoint,
+} from '../../features/video/composition/motion/spatial-geometry';
 import { projectReviewFocusGroups } from '../../features/video/review/focus-edits';
 import { projectReviewVoiceover } from '../../features/video/review/voiceover-edits';
 import { address } from '../../features/video/review/agent-objects';
@@ -218,6 +222,29 @@ function mix(effective: Effective, { audioMap, fullMap, effectiveEdits }: Timeli
   };
 }
 
+type SceneWarning = { code: string; ids: string[] };
+
+// Check the four extreme pixel centers. A projected window is convex before clipping.
+function exposesEdge({ clip, viewport }: ReviewAnnotationGeometry) {
+  const { rect, projection } = clip;
+  const inverse = invertQuickEditProjection(projection);
+  if (!inverse) return true;
+  for (const x of [0.5, viewport.width - 0.5]) {
+    for (const y of [0.5, viewport.height - 0.5]) {
+      const point = projectQuickEditPoint(inverse, { x, y });
+      if (
+        !point ||
+        point.x < rect.x ||
+        point.y < rect.y ||
+        point.x > rect.x + rect.width ||
+        point.y > rect.y + rect.height
+      )
+        return true;
+    }
+  }
+  return false;
+}
+
 /** Build clocks and the effective scene once per request. Never subscribe to playback. */
 function sceneReader(state: State, version: string, context?: OutputContext) {
   const { workspace } = state.snapshot;
@@ -230,7 +257,7 @@ function sceneReader(state: State, version: string, context?: OutputContext) {
     facts: context?.resource.telemetry ?? null,
   });
   const styles = projectQuickEditSourceStyles(effective.sourceStyles, fullMap, effective);
-  const read = (at: number) => {
+  const read = (at: number, warnings?: SceneWarning[]) => {
     const segment = reviewSegmentAtResult(fullMap, at);
     if (!segment) throw new Error('invalid-time');
     const style = resolveQuickEditSourceStyleSliceAtTime(styles, at);
@@ -246,6 +273,17 @@ function sceneReader(state: State, version: string, context?: OutputContext) {
     const focus = resolveQuickEditActiveFocusRegions(effective.zoomRegions)
       .filter((region) => region.start <= at && at < region.end)
       .map((region) => ({ id: region.id, family: quickEditFocusType(region) }));
+    const checkEdges = warnings && camera.spatial && !background.enabled;
+    const geometry =
+      effective.annotationEffects || checkEdges
+        ? createReviewAnnotationGeometry({ ...base, output, camera })
+        : null;
+    if (checkEdges && geometry && exposesEdge(geometry)) {
+      warnings.push({
+        code: 'uncovered-edge',
+        ids: focus.filter((region) => region.family === '3d').map((region) => region.id),
+      });
+    }
     return {
       version,
       projectId: workspace.aggregateId,
@@ -268,15 +306,7 @@ function sceneReader(state: State, version: string, context?: OutputContext) {
         },
         visibleSource: computeQuickEditVisibleSourceRect(layout, background, output),
         focus,
-        ...overlays(
-          effective,
-          timeline,
-          at,
-          effective.annotationEffects
-            ? createReviewAnnotationGeometry({ ...base, output, camera })
-            : null,
-          layout
-        ),
+        ...overlays(effective, timeline, at, geometry, layout),
         ...mix(effective, timeline, at),
       },
     };
@@ -295,7 +325,7 @@ function overlap(a: Box, b: Box) {
 }
 
 function risks(scene: Scene, previous: Scene | undefined, sourceAudio: boolean) {
-  const warnings: { code: string; ids: string[] }[] = [];
+  const warnings: SceneWarning[] = [];
   const titles: Scene['layers'] = [];
   for (const layer of scene.layers) {
     const { viewportBox: box, id, space } = layer;
@@ -438,11 +468,14 @@ export function checkScenes(
   const graphics = changedGraphics(timeline, touched);
   const times = requested ?? sampleTimes(effective, timeline, touched, graphics);
   return times.map((time) => {
-    const scene = at(time).scene;
-    const warnings = risks(
-      scene,
-      time >= 1 / 30 ? at(time - 1 / 30).scene : undefined,
-      !!context?.exporter.index?.audioCodec
+    const warnings: SceneWarning[] = [];
+    const scene = at(time, warnings).scene;
+    warnings.push(
+      ...risks(
+        scene,
+        time >= 1 / 30 ? at(time - 1 / 30).scene : undefined,
+        !!context?.exporter.index?.audioCodec
+      )
     );
     for (const { id, kind, slices } of graphics) {
       if (

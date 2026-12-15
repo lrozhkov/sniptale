@@ -4,6 +4,137 @@ import { link, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { editorTools, parseEditingRequest } from '@sniptale/runtime-contracts/video/editing';
 
+// Examples use the installed operations. Only explicit help requests receive their payloads.
+const recipes = new Map([
+  [
+    'return',
+    {
+      tool: 'edit.batch',
+      actions: ['spatial.create'],
+      use: 'Open on a detail. Pull back once. Disable entry only at the opening or a deliberate cut.',
+      example: {
+        type: 'edit.batch',
+        dryRun: true,
+        operations: [
+          {
+            type: 'spatial.create',
+            ref: 'reveal',
+            timeDomain: 'result',
+            start: 0,
+            end: 4,
+            preset: 'return',
+            camera: {
+              targetX: 0.37,
+              targetY: 0.45,
+              fov: 38,
+              focusDistance: 1,
+              focusRange: 0.12,
+              blur: 0,
+            },
+          },
+          {
+            type: 'object.edit',
+            id: '$reveal',
+            action: 'update',
+            changes: [
+              { action: 'set', path: ['enter', 'type'], value: 'none' },
+              { action: 'set', path: ['enter', 'duration'], value: 0 },
+            ],
+          },
+        ],
+      },
+      check:
+        'Set the target from a frame. Check 0, 0.8, 2, 3.2 and 4 seconds. Keep the edges covered.',
+    },
+  ],
+  [
+    'group',
+    {
+      tool: 'edit.batch',
+      actions: ['shape.create', 'title.create', 'object.edit'],
+      use: 'Move a badge and its label together. Duplicate the badge and change only the text.',
+      example: {
+        type: 'edit.batch',
+        dryRun: true,
+        operations: [
+          {
+            type: 'shape.create',
+            ref: 'badge',
+            timeDomain: 'result',
+            start: 1,
+            end: 3,
+            values: { x: 0.1, y: 0.72, width: 0.3, height: 0.14, fill: '#135466ff', radius: 16 },
+            keys: [
+              { at: 0, property: 'x', value: 0.1, transition: 'ease-in-out' },
+              { at: 0.55, property: 'x', value: 0.155 },
+            ],
+          },
+          {
+            type: 'title.create',
+            ref: 'name',
+            timeDomain: 'result',
+            start: 1,
+            end: 3,
+            text: 'STATUS',
+            box: { x: 0.1, y: 0.72, width: 0.3, height: 0.14 },
+            fontSize: 0.05,
+            parent: { id: '$badge', at: 1 },
+          },
+          {
+            type: 'object.edit',
+            id: '$badge',
+            action: 'duplicate',
+            ref: 'second',
+            group: { at: 6, titles: [{ id: '$name', text: 'READY' }] },
+          },
+        ],
+      },
+      check: 'Allow 8 seconds. Check both labels at the start, middle and end of their motion.',
+    },
+  ],
+  [
+    'budget',
+    {
+      tool: 'project.inspect',
+      use: 'Compare a 5.25 s take with 5 s of footage at 1x. Replace the example times and TAKE_ID.',
+      inspect: {
+        type: 'project.inspect',
+        scenes: [{ seconds: 5.25, source: [{ start: 1, end: 6 }] }],
+      },
+      check:
+        'Read rhythm.budget and voiceover.resultSlices. Try more footage first. Preview alternatives separately.',
+      alternatives: [
+        {
+          type: 'edit.batch',
+          dryRun: true,
+          timeline: [{ kind: 'speed', start: 5, end: 5.75, rate: 0.75, audio: 'speed' }],
+          operations: [],
+        },
+        {
+          type: 'edit.batch',
+          dryRun: true,
+          timeline: [{ kind: 'freeze', at: 5.9, duration: 0.25 }],
+          operations: [],
+        },
+        {
+          type: 'edit.batch',
+          dryRun: true,
+          operations: [
+            {
+              type: 'object.edit',
+              id: 'audio/voiceover/@TAKE_ID',
+              action: 'update',
+              changes: [{ action: 'set', path: ['tempo'], value: 1.05 }],
+            },
+          ],
+        },
+      ],
+      speech:
+        'Do not change speech speed without approval. Never repeat paid synthesis to adjust timing.',
+    },
+  ],
+]);
+
 // Derive the action list from the same discriminated schemas exported by MCP.
 function actionsOf(tools) {
   return tools.flatMap((tool) => {
@@ -16,7 +147,11 @@ function actionsOf(tools) {
     return groups.flatMap(([field, union]) =>
       (union?.oneOf ?? []).map((schema) => {
         const key = schema.properties.type?.const ?? schema.properties.kind?.const;
+        const recipe = Array.from(recipes).find(
+          ([, value]) => value.tool === tool.name && value.actions?.includes(key)
+        );
         return {
+          ...(recipe ? { recipe: recipe[0] } : {}),
           tool: tool.name,
           field,
           action: key,
@@ -70,6 +205,9 @@ export function compactHelp(value) {
   );
 }
 export function actionHelp(tools, name, action) {
+  const recipe = recipes.get(name);
+  if (!action && recipe && tools.some((tool) => tool.name === recipe.tool))
+    return structuredClone(recipe);
   const actions = actionsOf(tools);
   if (!action && name !== 'index') {
     const matches = actions.filter((item) => item.action === name);
@@ -77,11 +215,17 @@ export function actionHelp(tools, name, action) {
     return matches.length === 1 ? matches[0] : matches;
   }
   if (name === 'index')
-    return tools.map((tool) => ({
-      name: tool.name,
-      ...(tool.name === 'voice.generate' ? { paid: true } : {}),
-      actions: actions.filter((entry) => entry.tool === tool.name).map((entry) => entry.action),
-    }));
+    return tools.map((tool) => {
+      const names = Array.from(recipes)
+        .filter(([, recipe]) => recipe.tool === tool.name)
+        .map(([name]) => name);
+      return {
+        name: tool.name,
+        ...(names.length ? { recipes: names } : {}),
+        ...(tool.name === 'voice.generate' ? { paid: true } : {}),
+        actions: actions.filter((entry) => entry.tool === tool.name).map((entry) => entry.action),
+      };
+    });
   const detail = actions.find((item) => item.tool === name && item.action === action);
   if (!detail) throw new Error('unknown-action');
   return detail;

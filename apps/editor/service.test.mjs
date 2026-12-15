@@ -1215,3 +1215,44 @@ test('publishes a complete CLI preview once, without touching files on refusal o
   assert.equal(await readFile(file, 'utf8'), 'keep');
   assert.deepEqual(await readdir(dir), ['sound.wav']);
 });
+
+test('offers discoverable, contract-valid recipes without adding editing tools', async () => {
+  const { actionHelp, compactHelp } = await import('./requests.mjs');
+  const { editingToolSchemas, parseEditingRequest } =
+    await import('@sniptale/runtime-contracts/video/editing');
+  const tools = editingToolSchemas();
+  const index = actionHelp(tools, 'index');
+  assert.deepEqual(
+    index.map((item) => item.name),
+    tools.map((tool) => tool.name)
+  );
+  const version = crypto.randomUUID();
+  const check = (request) =>
+    parseEditingRequest({ ...request, version, requestId: crypto.randomUUID() });
+  for (const name of ['return', 'group', 'budget']) {
+    const recipe = actionHelp(tools, name);
+    assert.ok(index.some((item) => item.recipes?.includes(name)));
+    assert.deepEqual(JSON.parse(compactHelp(recipe)), recipe);
+    if (name === 'budget') {
+      assert.equal(parseEditingRequest(recipe.inspect).type, 'project.inspect');
+      for (const option of recipe.alternatives) assert.equal(check(option).dryRun, true);
+    } else {
+      const { operations } = check(recipe.example);
+      if (name === 'return') {
+        assert.equal(operations[0].preset, 'return');
+        assert.equal(operations[1].id, '$' + operations[0].ref);
+        assert.ok(
+          operations[1].changes.some((c) => c.path.join('.') === 'enter.type' && c.value === 'none')
+        );
+      } else {
+        const [shape, title, copy] = operations;
+        assert.equal(title.parent.id, '$' + shape.ref);
+        assert.equal(copy.id, title.parent.id);
+        assert.equal(copy.group.titles[0].id, '$' + title.ref);
+      }
+    }
+  }
+  assert.throws(() => actionHelp(tools, 'unknown-example'), /unknown-tool/);
+  assert.equal(actionHelp(tools, 'spatial.create').recipe, 'return');
+  assert.equal(actionHelp(tools, 'title.create').recipe, 'group');
+});

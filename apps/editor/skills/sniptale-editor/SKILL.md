@@ -123,6 +123,14 @@ The [legacy helper](scripts/editor.mjs) accepts `tools NAME` and `call PROFILE [
 
 Use the latest `version` for each write. Omit `requestId` when optional. CLI and MCP generate it for you. Supply an explicit UUID for `voice.generate`, `voice.attach`, `review.attach`, or a planned retry. For a retry of the same request, preserve the entire original object. After `stale`, inspect the project again. Reassess the edit. For `busy`, wait for the current gesture or operation. For `unknown-result` or `inspect-required`, check the actual state before another write. Never repeat an uncertain change blindly.
 
+## Choose a recipe
+
+Use `editor.guide` with `action` or run `sniptale-editor tools NAME --compact`. These examples use existing tools. Add the current version to each batch. Adapt times, positions and text before you run the dry run.
+
+- `return` opens on a detail and pulls back once. Use the example at the opening or a deliberate cut. The default entrance can add an unwanted push before the pullback.
+- `group` keeps a moving badge and its label together. Use `parent` to attach the text. Duplicate the shape with `group.titles` to change the words on its copy.
+- `budget` compares a real take with the available footage. Compare the alternatives separately. Never submit the entire help response as a request.
+
 ## Edit the timeline
 
 If you get `protected-source`, check the reason and the source time in milliseconds in the error. Use `frames.render` with result times. For example, add `"times":[1,2],"sheet":true` to the request with the current version. Keep the crop, filters, masks, and overlays in place.
@@ -234,7 +242,7 @@ See the editing guide for `background.style`, `watermark.style`, title placement
 
 Run `sniptale-editor tracks objects background 1.5` to sample the background at 1.5 seconds of the result. For MCP, use `tracks.read` with `{"catalog":{"kind":"objects","id":"background","at":1.5}}`.
 
-For zoom blur, set `motionBlur.enter` or `motionBlur.exit` on the zoom. For a link, use `motionBlur.link` on the first zoom. Between keys, set `motionBlur.enabled` and `motionBlur.strength` on the first key of the segment. Use a strength from 0 to 1. Check `active` and `reason` before you edit. A hold has no blur. For automatic 3D framing, check that the recording has a cursor path before you set `cursorComposition.mode`.
+Do not assume that zoom blur applies to a 3D camera move. For zoom blur, set `motionBlur.enter` or `motionBlur.exit` on the zoom. For a link, use `motionBlur.link` on the first zoom. Between keys, set `motionBlur.enabled` and `motionBlur.strength` on the first key of the segment. Use a strength from 0 to 1. Check `active` and `reason` before you edit. A hold has no blur. For automatic 3D framing, check that the recording has a cursor path before you set `cursorComposition.mode`.
 
 For a title, read the `appearance` fields in `properties`. These fields include defaults if the title has no saved style. Use `object.edit` to set one path, such as `["appearance","shadow","enabled"]`. Check the font weight limits for the new family before you change fonts. Use fractions for opacity and em units for shadow offsets.
 
@@ -345,6 +353,10 @@ Use `timeline.edit` with `edit.kind` set to `lottie`. Use a self-contained Lotti
 4. Check the first take before further requests. Check the audio across cuts and holds. With MCP, use the latest version for each remaining approved take. With the CLI, use a sequence. Keep each UUID in the plan.
 5. For local audio, use `voice.attach` with up to 128 takes. Use the authorized basename in `file`. Measure offsets from the cue start in seconds.
 6. Inspect `voiceover` for each `textId`. Check positive duration and volume, visible slices, and `muted: false`. Check for gaps and overlaps.
+
+After each take, read `project.inspect`. Match `voiceover.textId` to the cue. Compare `duration / tempo` with the sum of its `resultSlices` lengths. Check for gaps and listen to both ends. If a cut removed speech, check the binding before you adjust the pace.
+
+Use the actual seconds plus intended pauses in `scenes[].seconds`. Supply the available source ranges. Check `rhythm.budget.scenes` in order. This compares normal speed with the requested duration. Compare the final placement separately. Try more footage, a slower action or a brief hold. Never change speech speed without approval. Keep the approved take. Do not repeat paid synthesis to fit a scene.
 
 If speech fails, check `logs --source ai --limit 10` or `diagnostics.logs`. A `provider-http-403` event means that the provider refused access. A `provider-relay-failed` event means the relay could not complete the request. Stop paid work on a refusal. Do not substitute local speech or another provider without approval.
 

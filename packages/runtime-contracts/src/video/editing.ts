@@ -1445,6 +1445,7 @@ export const editingTools = [
                   'hidden',
                   'transparent',
                   'title-overlap',
+                  'uncovered-edge',
                   'abrupt-return',
                   'gain-risk',
                 ]),
@@ -1621,7 +1622,8 @@ export const showSessionTool = tool(
 export const guideTool = tool(
   'editor.guide',
   'Discover available actions, granted audio basenames and examples. ' +
-    'Pass action for one schema or field for track properties, e.g. zoom.regions.perspective.',
+    'Pass action for one schema or a recipe (return, group, budget). ' +
+    'Pass field for track properties, e.g. zoom.regions.perspective.',
   { action: z.string().min(1).max(80).optional(), field: z.string().max(200).optional() },
   z.strictObject({ guide: z.string(), audio: z.array(z.string()) })
 );

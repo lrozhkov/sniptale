@@ -6,7 +6,7 @@ Follow the user's creative direction. Treat the numbers below as defaults for a 
 
 Start with the product benefit. Choose a visible problem, a decisive action and a result that proves the benefit. Cut setup time and repeated navigation. Let each shot change what the viewer knows. Hold the final result long enough to read it.
 
-Choose one visual idea from the product. For example, use the geometry of a dashboard to align the first title and the final number. For a spatial reveal, inspect `zoom.regions.perspective`, `depthOfField` and `motionBlur` with `editor.guide`. Test a slight tilt, a consistent shadow and a restrained change of depth. Return to a readable front view for data. Check the middle of the move for clipped corners and blurred text. Avoid a camera reset at every cut.
+Choose one visual idea from the product. For example, use the geometry of a dashboard to align the first title and the final number. For a spatial reveal, inspect `zoom.regions.perspective` and `depthOfField` with `editor.guide`. Test a slight tilt, a consistent shadow and a restrained change of depth. Return to a readable front view for data. Check the middle of the move for clipped corners and blurred text. Avoid a camera reset at every cut.
 
 Plan the sound with the picture. Use a suitable authorized music bed if available. Align a change in the music with the reveal. Reserve a short effect for a meaningful action. Use `audio.import` for independent clips. Leave space for speech and fade the end. Never claim that a silent edit has a soundtrack.
 
@@ -26,6 +26,16 @@ Distinguish required intervals from search landmarks. Compare the available acti
 Check `inspect --rhythm` after assembly. Use `holdSeconds` for deliberate freezes. The source can also contain stationary scenes. Check the pictures before counting other time as movement.
 
 Read the emphasis total across titles and focus effects. Overlapping intervals count once. An outline on every action can distract as much as repeated camera movements. Keep the same composition while attention stays on one target. Try a short pan or a cut for a change of target. Check the return to the wide view.
+
+### Fit the recorded voice to the action
+
+Use the actual take from `project.inspect`. A 5.25 second take over five seconds of action needs another 0.25 seconds at normal speed. Use `tools budget` or `editor.guide` with `action: "budget"`. Set `seconds` from the measured take and the planned pauses. Use source ranges for the picture. The budget counts overlapping ranges once per scene. It excludes playback speed changes and holds.
+
+1. Check the first and last words against the visible response. Check `resultSlices` for missing speech. Do not mistake a truncated line for a perfect fit.
+2. First use adjacent footage or shorten an optional pause. Keep enough time to read the response.
+3. Compare separate dry runs. Playing 0.75 seconds of action at 0.75× adds 0.25 seconds. A 0.25 second freeze after the response adds the same time. Avoid a freeze during a click, cursor move or animation.
+4. Only with approval, compare the voice at `tempo: 1.05`. The uncut 5.25 seconds then play in five seconds. Keep the file duration. Do not regenerate the speech.
+5. Read `issues`, `rhythm.holdSeconds` and `rhythm.narrationSeconds`. The latter covers the whole project. After the write, inspect the take again. Listen across the join with `preview.range`.
 
 ## Keep the demonstration moving
 
@@ -114,17 +124,9 @@ Use a rectangle to separate a title from a busy picture. Add the title after the
 
 Keep a heading on the screen. Attach a short label to a moving shape when the label identifies that shape. Use a frame where both objects are visible. Set `parent.at` in result seconds. Position the label in screen coordinates at that time. The label follows the shape as it moves, turns and changes size. Its box clips the text. Leave room for accents and animation.
 
-```json
-{"operations":[{"type":"shape.create","ref":"badge","timeDomain":"result","start":1,"end":5,"values":{"x":0.1,"y":0.72,"width":0.3,"height":0.14,"fill":"#183451ff"},"keys":[{"at":0,"property":"x","value":0.1,"transition":"ease-in-out"},{"at":3,"property":"x","value":0.55}]},{"type":"title.create","ref":"name","timeDomain":"result","start":1,"end":5,"text":"STATUS","box":{"x":0.1,"y":0.72,"width":0.3,"height":0.14},"fontSize":0.05,"parent":{"id":"$badge","at":1}}]}
-```
+Use `tools group` or `editor.guide` with `action: "group"` for a complete example. Use the returned `example` with the current version. The first badge moves briefly and then holds. The copy starts at six seconds and changes STATUS to READY. Keep a static heading independent. Check the label during motion and at rest on both badges.
 
 Use `titles.style` with `ids` and `parent` to change the link. To release the label in place, set `parent` to `{"id":null,"at":3}`. The link does not change the paint order. The label disappears outside the active interval of its parent.
-
-To reuse the badge, append this operation to the same batch. Allow four seconds after the new start time.
-
-```json
-{"type":"object.edit","id":"$badge","action":"duplicate","ref":"second","group":{"at":6,"titles":[{"id":"$name","text":"READY"}]}}
-```
 
 The copy keeps the motion and all attached labels. Each copy has independent keys. Omit `group.titles` to keep all text. For an existing shape, read its `titles` addresses with `tracks.read`. Use these addresses instead of batch references. Apply further changes to `$second` in a separate operation.
 
@@ -144,6 +146,7 @@ The example follows a row that moves up during a scroll. Sample the start, middl
 
 | Warning | Action |
 | --- | --- |
+| `uncovered-edge` | The 3D window leaves a corner open without a background. Move the target inward or reduce the tilt. Check the corners and the label again. |
 | `hidden` | Check the object and track switches. A live copy uses Focus. A title or a screen shape uses Annotations. |
 | `protected` | Select a different interval. Never remove a privacy mask to make the copy visible. |
 | `outside-crop` | Move the source box inside the crop. Leave a small margin at each cut edge. |
@@ -243,11 +246,11 @@ Use a small tilt to show a product from two angles. Keep dense text flat. Use `t
 
 ```json
 {"operations":[
-  {"type":"focus.create","timeDomain":"result","start":1,"end":6,"scale":1.15,"centerX":0.5,"centerY":0.5},
+  {"type":"focus.create","timeDomain":"result","start":1,"end":6,"scale":1.12,"centerX":0.5,"centerY":0.5},
   {"type":"spatial.create","ref":"left","timeDomain":"result","start":1,"end":3,
-   "perspective":{"rotateX":-4,"rotateY":-8},"depthOfField":{"mode":"area","x":0.4,"y":0.5,"width":0.4,"strength":0.15}},
+   "perspective":{"rotateX":-2,"rotateY":-4},"depthOfField":{"mode":"area","x":0.4,"y":0.5,"width":0.4,"strength":0.15}},
   {"type":"spatial.create","connect":{"from":"$left"},"timeDomain":"result","start":4,"end":6,
-   "perspective":{"rotateX":-4,"rotateY":8},"depthOfField":{"mode":"area","x":0.6,"y":0.5,"width":0.4,"strength":0.15}}
+   "perspective":{"rotateX":-2,"rotateY":4},"depthOfField":{"mode":"area","x":0.6,"y":0.5,"width":0.4,"strength":0.15}}
 ]}
 ```
 
@@ -263,7 +266,11 @@ Use one `spatial.create` operation for a short move inside a shot. The operation
 
 - `detail` moves from the full view to the specified target. The close view uses the smaller of 39 degrees and the supplied field of view.
 - `shift` starts at the target. It moves the target 12% of the window width to the right from the left half, including the center. From the right half it moves to the left.
-- `return` reverses the detail move.
+- `return` reverses the detail move. Use `tools return` or `editor.guide` with `action: "return"` for a complete opening shot.
+
+For an opening reveal, start on the detail. Set the target from an actual frame. The example uses `targetX: 0.37`, `targetY: 0.45` and a 38° field of view. The default entrance moves in from the wide view. The example disables that entrance on the new region. For a four-second move, the first key falls at 0.8 seconds and the second at 3.2 seconds. Check the first frame, both keys, the midpoint and the wide frame. Inside a continuous action, link the previous pose instead of jumping to a close view.
+
+For a focus change, keep the field of view steady. Move attention from one readable area to the next with linked `depthOfField` targets. The two-angle example above shows this change. Keep `camera.blur` at zero with those targets. For lens focus on a tilted surface, start with `focusDistance` equal to `distance`. Adjust `focusRange` before increasing `blur`. Check the smallest text during the move. Zoom motion blur does not establish 3D motion blur support.
 
 Check the frame edges and labels at both keys. Use linked targets for longer holds or a precise destination. Avoid a series of separate detail moves on the same subject.
 

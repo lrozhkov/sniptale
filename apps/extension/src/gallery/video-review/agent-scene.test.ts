@@ -732,3 +732,51 @@ it('checks the final return of a changed camera across a cut after earlier camer
     agent.close();
   }
 });
+
+it('warns when a spatial reveal exposes a full-frame edge but permits a deliberate surround', async () => {
+  const agent = open();
+  agent.session.setAutosaveEnabled(false);
+  await agent.execute({
+    type: 'tracks.switch',
+    version: (await agent.inspect()).version,
+    requestId: crypto.randomUUID(),
+    enabled: { zoom: true },
+  });
+  const before = await agent.inspect();
+  const check = async (targetX: number, surround = false) => {
+    const response = await agent.execute({
+      type: 'edit.batch',
+      version: before.version,
+      dryRun: true,
+      requestId: crypto.randomUUID(),
+      inspectAt: [0.8, 2, 3.2, 4.1],
+      operations: [
+        ...(surround
+          ? [{ type: 'background.style', mode: 'solid', color: '#112233', padding: 30 }]
+          : []),
+        {
+          type: 'spatial.create',
+          start: 0,
+          end: 4,
+          timeDomain: 'result',
+          preset: 'return',
+          camera: { targetX, targetY: 0.45, fov: 38 },
+        },
+      ],
+    });
+    return editingTools
+      .find((t) => t.name === 'edit.batch')!
+      .output.parse(response)
+      .checks?.map((c) => c.warnings.filter((w) => w.code.includes('edge')));
+  };
+  try {
+    const risk = [{ code: 'uncovered-edge', ids: [expect.any(String)] }];
+    expect(await check(0.33)).toEqual([risk, risk, [], []]);
+    expect(await check(0.37)).toEqual([[], [], [], []]);
+    expect(await check(0.33, true)).toEqual([[], [], [], []]);
+    expect(await agent.inspect()).toEqual(before);
+  } finally {
+    agent.close();
+    await agent.session.dispose();
+  }
+});
