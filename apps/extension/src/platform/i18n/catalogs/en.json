@@ -7859,6 +7859,8 @@
       "annotationEffectsAdd": "Catalog",
       "annotationEffectsRequired": "Choose an annotation type before placing it.",
       "annotationEffectsChoose": "Choose an animation",
+      "graphicsAtTime": "Graphics at cursor",
+      "graphicsSolo": "Preview separately",
       "annotationEffectsDraw": "Choose an annotation to add it at the playhead or within the selected interval.",
       "annotationEffectsLoading": "Loading annotations…",
       "annotationEffectsAdding": "Adding annotation…",

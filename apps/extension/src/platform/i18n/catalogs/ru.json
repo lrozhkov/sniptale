@@ -7859,6 +7859,8 @@
       "annotationEffectsAdd": "Каталог",
       "annotationEffectsRequired": "Выберите тип аннотации, чтобы добавить её.",
       "annotationEffectsChoose": "Выберите анимацию",
+      "graphicsAtTime": "Графика под курсором",
+      "graphicsSolo": "Показать отдельно",
       "annotationEffectsDraw": "Выберите аннотацию, чтобы добавить её у бегунка или в выбранном интервале.",
       "annotationEffectsLoading": "Загрузка аннотаций…",
       "annotationEffectsAdding": "Добавление аннотации…",

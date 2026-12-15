@@ -82,6 +82,7 @@ function fixture() {
     copyGroup: vi.fn(),
     orderShape: vi.fn(),
     liveTool: createLiveTool(),
+    solo: { read: () => null, subscribe: () => () => {}, show: () => () => {} },
     curveSelection: { read: () => null, subscribe: () => () => {}, show: () => () => {} },
     change: vi.fn(),
     changeText: vi.fn<ReviewAnnotationEditing['editor']['changeText']>(),

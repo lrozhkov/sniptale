@@ -101,6 +101,7 @@ function fixture(name: string) {
     copyGroup: vi.fn(),
     orderShape: vi.fn(),
     liveTool: createLiveTool(),
+    solo: { read: () => null, subscribe: () => () => {}, show: () => () => {} },
     curveSelection: { read: () => null, subscribe: () => () => {}, show: () => () => {} },
     changeText: vi.fn(),
     change: vi.fn(),

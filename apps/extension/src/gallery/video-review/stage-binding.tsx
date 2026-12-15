@@ -10,7 +10,15 @@ import { projectReviewFocus } from '../../features/video/review/focus-edits';
 import type { ReviewTimeSegment } from '../../features/video/review/timeline';
 import type { ReviewCutPreviewBinding } from './cut-transition-preview';
 import type { RefObject, ReactNode } from 'react';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  useSyncExternalStore,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   createReviewPreviewPresentation,
   createReviewPresentationPaintClock,
@@ -393,8 +401,74 @@ function useLiveAreaView(input: ReviewStageBindingProps): ReviewStageBindingProp
   };
 }
 
+// A constant color keeps the recording behind a removed cover out of the solo view.
+const soloMatte: ReviewStageBindingProps['sourceFilters'] = {
+  version: 1,
+  filters: [
+    {
+      id: 'graphics-solo',
+      kind: 'color',
+      enabled: true,
+      intensity: 1,
+      parameters: {
+        brightness: 0.6,
+        contrast: 0,
+        exposure: 0,
+        saturation: 1,
+        temperature: 0,
+        tint: 0,
+      },
+    },
+  ],
+};
+const idleSolo = () => () => {};
+const noSolo = () => null;
+/** Limit only paused presentation. Source picking and mask admission use the complete scene. */
+function useGraphicsPreview(input: ReviewStageBindingProps) {
+  const binding = input.annotationEditing;
+  const scene = input.annotationEffects;
+  const solo = binding?.editor.solo;
+  const id = useSyncExternalStore(solo?.subscribe ?? idleSolo, solo?.read ?? noSolo)?.id;
+  const paused = !input.preview?.playing && !input.preview?.preparingPlayback;
+  const regions = input.zoomRegions;
+  const at = binding?.time;
+  const styles = input.sourceStyles;
+  const preview = useMemo(() => {
+    if (!scene?.lane.enabled || !id || !paused || at === undefined) return null;
+    const { lane, segments } = scene;
+    const parent = lane.textClips?.find((c) => c.id === id && c.enabled)?.parent?.id ?? id;
+    const shape = lane.shapeClips?.find((c) => c.id === parent && c.enabled);
+    if (
+      shape?.sourceX !== undefined &&
+      reviewRegionMasked(reviewGraphicsAt(lane, at, segments), regions, at, lane, segments)
+    )
+      return null;
+    const instances = lane.instances.filter((c) => c.enabled && c.id === id);
+    const textClips = (lane.textClips ?? []).filter(
+      (c) => c.enabled && (c.id === id || (shape && c.parent?.id === parent))
+    );
+    if (!shape && !instances.length && !textClips.length) return null;
+    return {
+      annotationEffects: {
+        ...scene,
+        lane: { enabled: true, instances, textClips, shapeClips: shape ? [shape] : [] },
+      },
+      ...(shape?.sourceX === undefined
+        ? {
+            sourceFilters: soloMatte,
+            sourceStyles: styles?.map((slice) => ({
+              ...slice,
+              appearance: { ...slice.appearance, sourceFilters: soloMatte },
+            })),
+          }
+        : {}),
+    };
+  }, [scene, id, paused, at, regions, styles]);
+  return preview ? { ...input, ...preview, annotationEditing: undefined } : input;
+}
+
 export function ReviewStageBinding(input: ReviewStageBindingProps) {
-  const props = useLiveAreaView(input);
+  const props = useGraphicsPreview(useLiveAreaView(input));
   const { camera, regions, projectedRegionIds, sceneInput, verifyBackgroundRaster } =
     useReviewStageCamera(props);
   const image = useReviewBackgroundImage(sceneInput.background, props.backgroundPending, {

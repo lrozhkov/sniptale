@@ -10,6 +10,9 @@ import { createNewWorkspacePresentationSettings } from '../../features/video/rev
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
+import { createGraphicSelection } from './annotation-effects-editor';
+import { shapeParent } from '../../features/video/project/motion/shape-parent';
+import { createReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/text-animation';
 import { createReviewRectangle } from '../../features/video/review/annotation-effects/shape';
 import { ReviewStageBinding } from './stage-binding';
 import { evaluateQuickEditCameraAtTime } from '../../features/video/review/advanced/scene';
@@ -46,6 +49,7 @@ vi.mock('./use-review-background', () => ({
   },
 }));
 
+let graphics: Parameters<typeof ReviewStage>[0]['annotationEffects'];
 let stageEditing: Parameters<typeof ReviewStage>[0]['annotationEditing'];
 let outerFadePlan: Parameters<typeof ReviewStage>[0]['outerFadePlan'];
 let watermark: Parameters<typeof ReviewStage>[0]['watermark'];
@@ -53,6 +57,7 @@ let scene: Parameters<typeof ReviewStage>[0]['scene'];
 let zoom: Parameters<typeof ReviewStage>[0]['zoom'];
 vi.mock('./stage', () => ({
   ReviewStage: (props: Parameters<typeof ReviewStage>[0]) => {
+    graphics = props.annotationEffects;
     stageEditing = props.annotationEditing;
     outerFadePlan = props.outerFadePlan;
     scene = props.scene;
@@ -854,6 +859,53 @@ it('shows the original frame for a live sample and restores the result for place
     expect(scene?.camera.scale).toBeGreaterThan(1);
     render({ annotationEditing: { ...editing!, time: 4 } });
     expect(scene?.camera.scale).toBeGreaterThan(1);
+    const card = createReviewRectangle(1, 4, 1);
+    const title = createReviewAnnotationTextClip('title', 'Label', 1, 4, 2);
+    title.parent = shapeParent(card.id, card);
+    const all = {
+      lane: { ...lane, shapeClips: [card, clip], textClips: [title] },
+      segments: [],
+      snapshots: [],
+    };
+    const solo = createGraphicSelection<{ id: string }>();
+    const isolate = () => ({
+      annotationEffects: all,
+      annotationEditing: {
+        ...editing!,
+        selectedId: null,
+        editor: { ...editing!.editor, previewLane: all.lane, solo },
+      },
+    });
+    render(isolate());
+    expect(graphics).toBe(all);
+    let release = () => {};
+    act(() => {
+      release = solo.show({ id: title.id });
+    });
+    expect(scene?.sourceFilters?.filters).toMatchObject([
+      { kind: 'color', parameters: { contrast: 0 } },
+    ]);
+    expect(graphics?.lane.shapeClips).toEqual([card]);
+    expect(graphics?.lane.textClips).toEqual([title]);
+    expect(stageEditing).toBeUndefined();
+    act(() => release());
+    expect(scene?.sourceFilters).toBeUndefined();
+    expect(graphics).toBe(all);
+    act(() => {
+      solo.show({ id: clip.id });
+    });
+    expect(graphics).toBe(all);
+    act(() => {
+      solo.show({ id: 'deleted' });
+    });
+    expect(graphics).toBe(all);
+    act(() => {
+      solo.show({ id: card.id });
+    });
+    render({ ...isolate(), preview: { playing: true } as Props['preview'] });
+    expect(graphics).toBe(all);
+    render({ ...isolate(), annotationEditing: undefined });
+    expect(graphics).toBe(all);
     const mask = { ...zoom, id: 'mask', spotlight: createQuickEditSpotlight() };
     render({ zoomRegions: [zoom, mask] });
     expect(scene?.camera.scale).toBeGreaterThan(1);

@@ -1,3 +1,4 @@
+import { GraphicsPicker, type GraphicsPoint } from './graphics-picker';
 import { graphicName } from './graphic-kind';
 import { ReviewKeyframeMarkers } from './keyframe-markers';
 import {
@@ -75,6 +76,8 @@ const emptyCurve = () => null;
 const idleSubscribe = () => () => {};
 type TrackProps = {
   motion?: React.ReactNode;
+  onSolo?: ((id: string) => () => void) | undefined;
+  onSeekResult?: ((time: number) => void) | undefined;
   curveSelection?: CurveStore;
   instances: readonly ReviewAnnotationEffect[];
   shapeClips?: readonly ReviewShapeClip[] | undefined;
@@ -267,6 +270,8 @@ export function ReviewAnnotationEffectsTrack(incoming: TrackProps) {
     beforeAction: incoming.beforeAction,
     onPlace: incoming.onPlace,
     onEnabled: incoming.onEnabled,
+    onSolo: incoming.onSolo,
+    onSeekResult: incoming.onSeekResult,
     onSelect: incoming.onSelect,
     onBegin: incoming.onBegin,
     onPreview: incoming.onPreview,
@@ -296,6 +301,11 @@ export function ReviewAnnotationEffectsTrack(incoming: TrackProps) {
       beforeAction: (action) => (receiver.current.beforeAction ?? ((next) => next()))(action),
       onEnabled: (enabled) => receiver.current.onEnabled(enabled),
       onSelect: (id) => receiver.current.onSelect(id),
+      onSolo: (id) => receiver.current.onSolo?.(id),
+      seekDisplay: (time) => {
+        const { display, onSeekResult } = receiver.current;
+        onSeekResult?.(display ? display.displayToResult(time) : time);
+      },
       onBegin: (id) => receiver.current.onBegin(id),
       onPreview: (range) => {
         const current = receiver.current;
@@ -354,6 +364,8 @@ type AnnotationTrackCommands = Pick<
   onPlace: NonNullable<TrackProps['onPlace']>;
   beforeAction: NonNullable<TrackProps['beforeAction']>;
   onPreview(range: TrackRange): void;
+  onSolo(id: string): (() => void) | undefined;
+  seekDisplay(time: number): void;
   readTime(): number;
   readSnapTimes(): readonly number[];
 };
@@ -392,6 +404,28 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
     latest.current = props;
   });
   const [preview, setPreview] = useState<(Range & { id: string | null }) | null>(null);
+  const [point, setPoint] = useState<GraphicsPoint | null>(null);
+  useLayoutEffect(() => {
+    if (
+      point &&
+      (props.busy ||
+        !point.anchor.isConnected ||
+        !props.instances.some(
+          (c) =>
+            c.id === point.anchor.dataset['annotationEffectId'] &&
+            c.start <= point.time &&
+            point.time < c.end
+        ))
+    )
+      setPoint(null);
+  }, [point, props.busy, props.instances]);
+  const openPicker = (next: GraphicsPoint) => {
+    props.beforeAction(() => {
+      if (!next.anchor.isConnected) return;
+      props.seekDisplay(next.time);
+      setPoint(next);
+    });
+  };
   const [guide, setGuide] = useState<number | null>(null);
   const boundary = drag.current?.ready && !drag.current.ended ? drag.current : null;
   useReviewResizeBoundary(
@@ -507,6 +541,19 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
     <AnnotationTrackFrame busy={props.busy} enabled={props.enabled} onEnabled={props.onEnabled}>
       <div
         data-ui="gallery.videoReview.annotationEffectsLane"
+        onContextMenu={(event) => {
+          if (props.busy || drag.current) return;
+          const anchor = (event.target as Element).closest<HTMLElement>(
+            '[data-annotation-effect-id]'
+          );
+          if (!anchor) return;
+          const bounds = event.currentTarget.getBoundingClientRect();
+          if (!bounds.width) return;
+          event.preventDefault();
+          event.stopPropagation();
+          const time = ((event.clientX - bounds.left) / bounds.width) * props.duration;
+          openPicker({ anchor, time, x: event.clientX, y: event.clientY });
+        }}
         data-review-snap-domain="display"
         tabIndex={props.drawing && !props.busy ? 0 : undefined}
         aria-label={
@@ -700,6 +747,24 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
               }}
               onKeyDown={(event) => {
                 if (props.busy || event.target !== event.currentTarget) return;
+                if ((event.shiftKey && event.key === 'F10') || event.key === 'ContextMenu') {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  const anchor = event.currentTarget;
+                  const box = anchor.getBoundingClientRect();
+                  const current = props.readTime();
+                  const time =
+                    current >= range.start && current < range.end
+                      ? current
+                      : (range.start + range.end) / 2;
+                  openPicker({
+                    anchor,
+                    time,
+                    x: box.left + box.width / 2,
+                    y: box.top + box.height / 2,
+                  });
+                  return;
+                }
                 if (event.key === 'Enter' || event.key === ' ') {
                   event.preventDefault();
                   event.stopPropagation();
@@ -930,6 +995,26 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
           />
         ) : null}
       </div>
+      {point && !props.busy && (
+        <GraphicsPicker
+          point={point}
+          rows={props.instances
+            .filter((c) => c.start <= point.time && point.time < c.end)
+            .sort((a, b) => Number(b.enabled) - Number(a.enabled) || b.order - a.order)
+            .map((c) => ({
+              id: c.id,
+              start: c.start,
+              end: c.end,
+              enabled: props.enabled && c.enabled,
+              label: c.snapshotId
+                ? (labels.get(c.snapshotId) ?? translate('gallery.videoReview.annotationEffects'))
+                : c.text?.trim() || translate('gallery.videoReview.annotationText'),
+            }))}
+          onClose={() => setPoint(null)}
+          onSelect={props.onSelect}
+          onSolo={props.onSolo}
+        />
+      )}
       <GraphicMotionLane />
     </AnnotationTrackFrame>
   );

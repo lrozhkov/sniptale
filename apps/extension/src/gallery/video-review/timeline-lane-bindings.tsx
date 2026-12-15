@@ -212,6 +212,7 @@ export function ReviewAnnotationLane({
       key={JSON.stringify([sourceId, tool])}
       instances={advanced.annotationEffects?.instances ?? EMPTY_ANNOTATION_INSTANCES}
       curveSelection={editor.curveSelection}
+      onSolo={(id) => editor.solo.show({ id })}
       shapeClips={advanced.annotationEffects?.shapeClips}
       textClips={advanced.annotationEffects?.textClips}
       enabled={advanced.annotationEffects?.enabled !== false}

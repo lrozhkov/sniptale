@@ -511,6 +511,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
         snapTimes={annotationSnapTimes}
         beforeAction={props.beforeAction}
         onSelect={props.onSelectAnnotationEffect}
+        onSeekResult={props.onSeekResult}
       />
     ) : null;
   const creationContext = reviewResultInsertionContext({

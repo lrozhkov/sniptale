@@ -997,3 +997,81 @@ it('reveals the selected annotation under pinned Video when Graphics also has mo
   expect(host.scrollTop).toBe(48);
   expect(host.scrollLeft).toBe(120);
 });
+
+it('lists overlapping graphics at the pointer, restores on Escape and selects by ID from the keyboard', () => {
+  const release = vi.fn();
+  const onSolo = vi.fn(() => release);
+  const onSeekResult = vi.fn();
+  const lane = render({
+    enabled: true,
+    onSolo,
+    onSeekResult,
+    instances: [item('first'), item('second', 2, 3), item('ended', 0, 2)],
+  });
+  const first = lane.querySelector<HTMLElement>('[data-annotation-effect-id="first"]')!;
+  const popup = () =>
+    document.querySelector<HTMLElement>('[data-ui="gallery.videoReview.graphicsPicker"]');
+  act(() => {
+    first.dispatchEvent(
+      new MouseEvent('contextmenu', { bubbles: true, clientX: 200, clientY: 100 })
+    );
+  });
+  expect(onSeekResult).toHaveBeenCalledWith(2);
+  const buttons = popup()!.querySelectorAll('button');
+  expect(buttons).toHaveLength(4);
+  act(() => buttons[1]!.click());
+  expect(onSolo).toHaveBeenLastCalledWith('second');
+  act(() => {
+    buttons[1]!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
+  });
+  expect(popup()).toBeNull();
+  expect(release).toHaveBeenCalledOnce();
+  expect(document.activeElement).toBe(first);
+  act(() => {
+    first.dispatchEvent(
+      new KeyboardEvent('keydown', { bubbles: true, key: 'F10', shiftKey: true })
+    );
+  });
+  expect(onSeekResult).toHaveBeenLastCalledWith(2.5);
+  act(() => popup()!.querySelector('button')!.click());
+  expect(select).toHaveBeenCalledWith('second');
+  expect(begin).not.toHaveBeenCalled();
+  expect(commit).not.toHaveBeenCalled();
+  expect(popup()).toBeNull();
+});
+
+it('repositions the picker and releases solo when its connected clip scrolls out', () => {
+  const release = vi.fn();
+  const lane = render({ enabled: true, onSolo: () => release });
+  host.dataset['ui'] = 'gallery.videoReview.timelineViewport';
+  vi.spyOn(host, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 250));
+  const clip = lane.querySelector<HTMLElement>('[data-annotation-effect-id="first"]')!;
+  const bounds = vi
+    .spyOn(clip, 'getBoundingClientRect')
+    .mockReturnValue(new DOMRect(100, 100, 300, 32));
+  act(() => {
+    clip.dispatchEvent(
+      new MouseEvent('contextmenu', { bubbles: true, clientX: 200, clientY: 120 })
+    );
+  });
+  const popup = () =>
+    document.querySelector<HTMLElement>('[data-ui="gallery.videoReview.graphicsPicker"]');
+  act(() => {
+    popup()!
+      .querySelector('button[aria-pressed]')!
+      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  });
+  bounds.mockReturnValue(new DOMRect(100, 60, 300, 32));
+  act(() => {
+    host.dispatchEvent(new Event('scroll'));
+  });
+  expect(popup()?.parentElement?.style.top).toBe('84px');
+  expect(release).not.toHaveBeenCalled();
+  bounds.mockReturnValue(new DOMRect(100, -32, 300, 32));
+  act(() => {
+    host.dispatchEvent(new Event('scroll'));
+  });
+  expect(clip.isConnected).toBe(true);
+  expect(popup()).toBeNull();
+  expect(release).toHaveBeenCalledOnce();
+});

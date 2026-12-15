@@ -280,10 +280,11 @@ type CurveSelection = {
   }[];
   seek(time: number): void;
 };
-function createCurveSelection() {
-  let current: CurveSelection | null = null;
+/** Temporary inspector and timeline selections are independent of transport updates. */
+export function createGraphicSelection<T>() {
+  let current: T | null = null;
   const listeners = new Set<() => void>();
-  function publish(next: CurveSelection | null) {
+  function publish(next: T | null) {
     current = next;
     for (const listener of listeners) listener();
   }
@@ -295,7 +296,7 @@ function createCurveSelection() {
         listeners.delete(listener);
       };
     },
-    show(selection: CurveSelection) {
+    show(selection: T) {
       publish(selection);
       return () => {
         if (current === selection) publish(null);
@@ -393,8 +394,9 @@ export function useReviewAnnotationEffects(
     };
   }, [args.session]);
   const { geometry, setGeometry } = geometryOwner;
+  const [solo] = useState(createGraphicSelection<{ id: string }>);
   const [liveTool] = useState(createLiveTool);
-  const [curveSelection] = useState(createCurveSelection);
+  const [curveSelection] = useState(createGraphicSelection<CurveSelection>);
   const [gesture, setGesture] = useState<Gesture | null>(null);
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
@@ -949,6 +951,7 @@ export function useReviewAnnotationEffects(
   return {
     geometry,
     liveTool,
+    solo,
     curveSelection,
     bodyMeasurements,
     refreshBodyGeometry: () => updateBodyGeometry((value) => value + 1),
