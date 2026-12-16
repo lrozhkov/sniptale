@@ -94,7 +94,7 @@ Open a reduced result sheet after applying the treatment. Include the opening, a
 
 ### Make an editable title card
 
-Use Focus for a border, its entrance or exit animation, a pulse, a spotlight or a magnifier. Use screen shapes for a different purpose. A filled ellipse can balance a title card. A line can separate two labels. An arrow can connect a label to a detail during a camera hold. End the arrow before the camera moves away.
+Use Graphics for a border, a pulse or a spotlight. Use View for a magnifier. Use screen shapes for a different purpose. A filled ellipse can balance a title card. A line can separate two labels. An arrow can connect a label to a detail during a camera hold. End the arrow before the camera moves away.
 
 ```json
 {"type":"shape.create","kind":"arrow","strokeWidth":5,"timeDomain":"result","start":1,"end":3,"values":{"x":0.2,"y":0.36,"width":0.24,"height":0.08,"rotation":0,"fill":"#7dd4ffff"}}
@@ -119,6 +119,16 @@ Use a rectangle to separate a title from a busy picture. Add the title after the
 ```json
 {"type":"shape.create","ref":"plate","timeDomain":"result","start":1,"end":3,"fullFrame":true,"values":{"fill":"#182137ff"},"keys":[{"property":"opacity","at":0,"value":0,"transition":"ease-in-out"},{"property":"opacity","at":0.3,"value":1},{"property":"opacity","at":1.7,"value":1},{"property":"opacity","at":2,"value":0}]}
 ```
+
+### Lay out independent rows
+
+Use `tools rows` or `editor.guide` with `{"action":"rows"}`. Choose `edit.batch` with either `recipe` or `operations`. The `titleRows` recipe creates ordinary editable objects. Give each row and detail a unique `ref`. Repeat a group with new names and content. Use `tools group` instead for a label that must follow a moving shape.
+
+Use result seconds for `at` and `duration`. A row delay changes only the start. All rows end together. The area and vertical gap use canvas fractions. Each row has an equal box. Text outside the box is invisible. Check long text on a frame. A row can override the group color, font size or template.
+
+Omit `detail` for text alone. For a live copy, measure `source` on the original video and `box` on the canvas. Leave the source clear of all labels. Keep protective masks in place. The copy uses the same recording and clock.
+
+Use `check` or `dryRun` with `inspectAt`. Check warnings and issues. For the write, omit both preview fields. Use the same version and a new request ID. Keep the final `objectId` for each `ref`. After a manual change, read that address again. Use `object.edit` only for the requested fields. Never replay a layout to fix a title.
 
 ### Follow a shape
 
@@ -147,7 +157,7 @@ The example follows a row that moves up during a scroll. Sample the start, middl
 | Warning | Action |
 | --- | --- |
 | `uncovered-edge` | The 3D window leaves a corner open without a background. Move the target inward or reduce the tilt. Check the corners and the label again. |
-| `hidden` | Check the object and track switches. A live copy uses Focus. A title or a screen shape uses Annotations. |
+| `hidden` | Check the object and track switches. Graphics (`annotationEffects`) controls live copies, titles and shapes. |
 | `protected` | Select a different interval. Never remove a privacy mask to make the copy visible. |
 | `outside-crop` | Move the source box inside the crop. Leave a small margin at each cut edge. |
 | `transparent` | Check the opacity keys and the fill color. A fade can start or end at zero opacity. |

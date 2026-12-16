@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { editingToolSchemas, editorTools, parseEditingRequest } from './editing';
+import { layoutIssuePaths, editingToolSchemas, editorTools, parseEditingRequest } from './editing';
 
 it('publishes unique strict object tools and versioned writes', () => {
   const catalog = editingToolSchemas();
@@ -471,4 +471,127 @@ it('accepts a source window of captured references without a document path', () 
     expect(() => parseEditingRequest({ ...request, catalog: { kind: 'captured', start } })).toThrow(
       'invalid-request'
     );
+});
+
+it('expands one layout into ordinary independently addressable result-time rows and a live region', () => {
+  const group = {
+    at: 55.4,
+    duration: 14,
+    area: { x: 0.064, y: 0.332, width: 0.466, height: 0.264 },
+    gap: 0.014,
+    style: { template: 'clean', fontSize: 0.082, color: '#ffffff' },
+    rows: [
+      { ref: 'favorite', text: 'Избранное' },
+      { ref: 'carry', text: 'всегда с собой', delay: 0.28, color: '#60CCFF' },
+    ],
+    detail: {
+      ref: 'live',
+      source: { x: 0, y: 0.8, width: 0.4, height: 0.1 },
+      box: { x: 0.6, y: 0.4, width: 0.4, height: 0.1 },
+      shadow: 0.25,
+    },
+  };
+  const request = {
+    type: 'edit.batch',
+    version: crypto.randomUUID(),
+    requestId: crypto.randomUUID(),
+    recipe: { kind: 'titleRows', groups: [group] },
+  };
+  expect(layoutIssuePaths(request.recipe)).toEqual([
+    ['groups', 0, 'rows', 0],
+    ['groups', 0, 'rows', 1],
+    ['groups', 0, 'detail'],
+  ]);
+  expect(layoutIssuePaths(null)).toEqual([]);
+  const command = parseEditingRequest(request);
+  expect(command).not.toHaveProperty('recipe');
+  expect(command).toMatchObject({
+    operations: [
+      {
+        type: 'title.create',
+        ref: 'favorite',
+        timeDomain: 'result',
+        start: 55.4,
+        end: 69.4,
+        color: '#ffffff',
+        box: { y: 0.332, height: 0.125 },
+        clipToBox: true,
+      },
+      {
+        type: 'title.create',
+        ref: 'carry',
+        timeDomain: 'result',
+        start: 55.68,
+        end: 69.4,
+        color: '#60CCFF',
+        box: { y: expect.closeTo(0.471, 12) },
+        clipToBox: true,
+      },
+      {
+        type: 'shape.create',
+        ref: 'live',
+        timeDomain: 'result',
+        start: 55.4,
+        end: 69.4,
+        source: group.detail.source,
+        values: group.detail.box,
+        shadow: 0.25,
+      },
+    ],
+  });
+  expect(parseEditingRequest(command)).toEqual(command);
+  expect(parseEditingRequest(structuredClone(request))).toEqual(command);
+  expect(() => parseEditingRequest({ ...request, operations: [] })).toThrow();
+  for (const patch of [
+    { duration: Infinity },
+    { at: -1 },
+    { area: { ...group.area, x: 0.8 } },
+    { gap: 0.27 },
+    { rows: [] },
+    { rows: [{ text: 'Missing' }] },
+    { rows: [{ ref: 'late', text: 'Late', delay: 14 }] },
+    { detail: { ...group.detail, ref: 'favorite' } },
+    { rows: [{ ref: 'bad', text: 'Bad', x: 0 }] },
+    { detail: { ...group.detail, source: { ...group.detail.source, y: 0.99 } } },
+    { detail: { ...group.detail, box: { ...group.detail.box, width: 1e-7 } } },
+    { detail: { ...group.detail, box: { ...group.detail.box, height: 1e-7 } } },
+  ])
+    expect(() =>
+      parseEditingRequest({
+        ...request,
+        recipe: { ...request.recipe, groups: [{ ...group, ...patch }] },
+      })
+    ).toThrow();
+  expect(() =>
+    parseEditingRequest({ ...request, recipe: { ...request.recipe, groups: [group, group] } })
+  ).toThrow();
+});
+
+it('refuses oversized layouts and degenerate coordinates before applying a batch', () => {
+  const groups = Array.from({ length: 32 }, (_, i) => ({
+    at: 0,
+    duration: 1,
+    area: { x: 0, y: 0, width: 1, height: 1 },
+    rows: Array.from({ length: 16 }, (_, j) => ({
+      ref: 'r' + i + '_' + j,
+      text: 'x'.repeat(2048),
+    })),
+  }));
+  const layout = (items: unknown[]) =>
+    parseEditingRequest({
+      type: 'edit.batch',
+      requestId: crypto.randomUUID(),
+      version: crypto.randomUUID(),
+      recipe: { kind: 'titleRows', groups: items },
+    });
+  expect(() => layout(groups)).toThrow('invalid-request:recipe.groups');
+  const area = groups[0]!.area;
+  expect(() =>
+    layout(groups.map((g) => ({ ...g, detail: { source: area, box: area, ref: 'extra' } })))
+  ).toThrow('invalid-request:recipe.groups');
+  for (const patch of [
+    { at: Number.MAX_VALUE, duration: Number.MAX_VALUE },
+    { area: { ...area, y: 1, height: Number.MIN_VALUE }, rows: [{ text: 'X', ref: 'x' }] },
+  ])
+    expect(() => layout([{ ...groups[0], ...patch }])).toThrow();
 });

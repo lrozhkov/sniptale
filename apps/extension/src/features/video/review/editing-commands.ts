@@ -184,6 +184,10 @@ function styleTitle(
       throw new Error('invalid-box');
     styled.transform = { ...styled.transform, ...input.box };
   }
+  if (input.type === 'title.create' && input.clipToBox) {
+    if (!input.box || input.parent) throw new Error('invalid-box');
+    styled.clipToBox = true;
+  }
   if (input.color) styled.color = input.color;
   if (input.fontSize) styled.fontSize = input.fontSize;
   return styled;

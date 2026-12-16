@@ -1309,3 +1309,61 @@ test('routes editing tasks to available commands and checks the interaction exam
   assert.equal(actionHelp(tools, 'track.patch').topic, 'click');
   assert.equal(actionHelp(tools, 'title.create').recipe, 'group');
 });
+
+test('checks layout inputs before a sequence and preserves replay identity after expansion', async () => {
+  const { actionHelp } = await import('./requests.mjs');
+  const { editingToolSchemas, parseEditingRequest } =
+    await import('@sniptale/runtime-contracts/video/editing');
+  const { default: Ajv } = await import('ajv/dist/2020.js');
+  const tools = editingToolSchemas();
+  const version = crypto.randomUUID();
+  const { recipe } = actionHelp(tools, 'rows').example;
+  const step = { type: 'edit.batch', recipe };
+  const command = { ...step, version, requestId: crypto.randomUUID() };
+  const bad = structuredClone(step);
+  bad.recipe.groups[0].rows[1].color = '#12xxxx';
+  assert.throws(() => previewRequest({ ...bad, version }), /recipe.groups.0.rows.1.color/);
+  const sent = [];
+  const send = async (request) => {
+    sent.push(request);
+    return { version };
+  };
+  await assert.rejects(
+    runSequence(send, { version, steps: [{ type: 'project.save' }, bad] }),
+    /step:1:invalid-request:recipe.groups.0.rows.1.color/
+  );
+  assert.equal(sent.length, 0);
+  await runSequence(send, { version, steps: [step] });
+  const canonical = parseEditingRequest(command);
+  assert.deepEqual(parseEditingRequest(sent[0]).operations, canonical.operations);
+  assert.deepEqual(parseEditingRequest(previewRequest(command)).operations, canonical.operations);
+  for (const mcp of [true, false]) {
+    const schema = editingToolSchemas(false, mcp).find((t) => t.name === 'edit.batch').inputSchema;
+    const valid = new Ajv({ strict: false, validateFormats: false }).compile(schema);
+    assert.ok(valid({ version, recipe }));
+    assert.ok(valid({ version, operations: canonical.operations }));
+    assert.ok(!valid({ version, recipe, operations: [] }));
+    assert.ok(!valid({ version }));
+    assert.ok(!valid({ version, recipe: bad.recipe }));
+    assert.ok(!valid({ version, operations: [{ ...canonical.operations[0], color: '#xyxyxy' }] }));
+  }
+  let session = 'original';
+  let calls = 0;
+  const dispatch = createDispatcher({
+    execute: async (value) => {
+      calls++;
+      assert.deepEqual(value, canonical);
+      return { version };
+    },
+    active: () => session,
+    parse: parseEditingRequest,
+    validate: () => true,
+  });
+  assert.deepEqual(await dispatch(command), await dispatch(structuredClone(command)));
+  const changed = structuredClone(command);
+  changed.recipe.groups[0].rows[0].text = 'Different';
+  await assert.rejects(dispatch(changed), /request-conflict/);
+  session = 'reopened';
+  await assert.rejects(dispatch(command), /closed/);
+  assert.equal(calls, 1);
+});

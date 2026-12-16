@@ -7,6 +7,48 @@ import { editorTools, parseEditingRequest } from '@sniptale/runtime-contracts/vi
 // Examples use the installed operations. Only explicit help requests receive their payloads.
 const recipes = new Map([
   [
+    'rows',
+    {
+      tool: 'edit.batch',
+      use: 'Lay out independent title rows in result seconds. Add an optional live detail beside them.',
+      example: {
+        type: 'edit.batch',
+        dryRun: true,
+        inspectAt: [1.6, 3.8],
+        recipe: {
+          kind: 'titleRows',
+          groups: [
+            {
+              at: 1,
+              duration: 4,
+              area: { x: 0.064, y: 0.06, width: 0.466, height: 0.264 },
+              gap: 0.014,
+              style: { template: 'clean', fontSize: 0.082, color: '#ffffff' },
+              rows: [
+                { ref: 'heading', text: 'Favourites' },
+                { ref: 'line', text: 'Always with you', delay: 0.28, color: '#60CCFF' },
+              ],
+              detail: {
+                ref: 'detail',
+                source: { x: 0.055, y: 0.396, width: 0.585, height: 0.115 },
+                box: { x: 0.56, y: 0.15, width: 0.416, height: 0.082 },
+                shadow: 0.25,
+              },
+            },
+          ],
+        },
+      },
+      check: [
+        'Use recipe instead of operations. Repeat with new refs, text, colors and at. Omit detail for titles only.',
+        'Measure source on the original. Match the output aspect. Keep labels clear of the sampled area.',
+        'Delay affects only the row start. Rows clip to equal boxes. Check long text on actual frames.',
+        'Inspect warnings and issues. Remove inspectAt and dryRun for the write. Use a fresh requestId.',
+        'Use the returned objectId to edit one field. Do not replay a layout to change an existing item.',
+        'Use tools group for a label that must move with a shape.',
+      ],
+    },
+  ],
+  [
     'return',
     {
       tool: 'edit.batch',
@@ -562,7 +604,8 @@ export function previewRequest(raw) {
   if (!['timeline.edit', 'edit.batch'].includes(raw?.type))
     throw new Error('check-requires-timeline.edit-or-edit.batch');
   const definition = editorTools.find((tool) => tool.name === raw.type);
-  const parsed = definition.request.safeParse({ ...raw, requestId: randomUUID(), dryRun: true });
+  const preview = { ...raw, requestId: randomUUID(), dryRun: true };
+  const parsed = definition.request.safeParse(preview);
   if (!parsed.success) {
     const errors = parsed.error.issues.slice(0, 32).map((issue) => {
       const path = issue.path
@@ -578,7 +621,8 @@ export function previewRequest(raw) {
     });
     throw new Error('invalid-request ' + errors.join(', ') + '; see tools ' + raw.type);
   }
-  return parsed.data;
+  // Preserve the validated input positions until the server can report operation issues.
+  return preview.recipe ? preview : parsed.data;
 }
 
 // Keep required fields, discriminators and bounds for quick lookup.
@@ -695,11 +739,13 @@ export async function runSequence(send, plan) {
     )
       throw new Error('invalid-step:' + i);
     try {
-      return parseEditingRequest({
+      const command = {
         ...step,
         version: plan.version,
         requestId: step.requestId ?? randomUUID(),
-      });
+      };
+      const parsed = parseEditingRequest(command);
+      return command.recipe ? command : parsed;
     } catch (error) {
       const hint = error.message.endsWith('font-size-fraction')
         ? ' Use fontSize as a fraction of canvas height, e.g. 0.05.'

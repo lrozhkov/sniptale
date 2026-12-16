@@ -404,6 +404,15 @@ it('claims once, serializes clarification against edits and cancels a wait on di
     review.revision = updated.assignment.revision;
     expect(updated.assignment.messages[0]?.text).toBe('More');
     const before = session.getSnapshot().snapshot.workspace.cursor;
+    await expect(
+      call('edit.batch', {
+        version: updated.version,
+        requestId: crypto.randomUUID(),
+        review,
+        recipe: rowsRecipe,
+        timeline: [{ kind: 'cut', start: 0, end: 0.2 }],
+      })
+    ).rejects.toThrow('review-unsupported');
     for (const operation of [
       { type: 'object.edit', action: 'delete', id: 'annotations/@a' },
       { type: 'object.split', id: 'annotationEffects/shapeClips/@a', at: 1 },
@@ -1602,6 +1611,86 @@ it('binds captured pages to the window, telemetry generation and document versio
       text: 'New revision',
     });
     await expect(agent.execute({ ...request, cursor: current })).rejects.toThrow('stale');
+  } finally {
+    agent.close();
+    await agent.session.dispose();
+  }
+});
+
+const rowsRecipe = {
+  kind: 'titleRows',
+  groups: [
+    {
+      at: 0.5,
+      duration: 1.5,
+      area: { x: 0.05, y: 0.06, width: 0.46, height: 0.22 },
+      rows: [
+        { ref: 'heading', text: 'Title' },
+        { ref: 'line', text: 'Line', delay: 0.2 },
+      ],
+      detail: {
+        ref: 'detail',
+        source: { x: 0.1, y: 0.6, width: 0.4, height: 0.1 },
+        box: { x: 0.57, y: 0.1, width: 0.4, height: 0.1 },
+        shadow: 0.25,
+      },
+    },
+  ],
+};
+it('keeps layout preview, lock checks, the final failure and undo on one Gallery session', async () => {
+  const agent = open();
+  agent.session.setAutosaveEnabled(false);
+  const call = async (type: string, fields: object = {}) =>
+    agent.execute({
+      type,
+      version: (await agent.inspect()).version,
+      requestId: crypto.randomUUID(),
+      ...fields,
+    });
+  try {
+    const recipe = rowsRecipe;
+    const before = await agent.inspect();
+    const dry = await call('edit.batch', { recipe, dryRun: true, inspectAt: [1] });
+    expect(dry).toMatchObject({
+      applied: false,
+      checks: [{ warnings: [] }],
+      results: [{ ref: 'heading' }, { ref: 'line' }, { ref: 'detail' }],
+    });
+    const last = {
+      ...recipe.groups[0],
+      at: 8,
+      detail: undefined,
+      rows: [{ ref: 'last', text: 'Late' }],
+    };
+    await expect(
+      call('edit.batch', { recipe: { ...recipe, groups: [...recipe.groups, last] } })
+    ).rejects.toThrow('operation:3:');
+    expect(await agent.inspect()).toEqual(before);
+    await call('tracks.switch', { locked: { annotationEffects: true } });
+    await expect(call('edit.batch', { recipe })).rejects.toThrow('track-locked');
+    await call('tracks.switch', { locked: { annotationEffects: false } });
+    const saved = await agent.inspect();
+    const result = await call('edit.batch', { recipe });
+    expect(result).toMatchObject({
+      applied: true,
+      results: [
+        { ref: 'heading', objectId: expect.any(String) },
+        { ref: 'line' },
+        { ref: 'detail' },
+      ],
+    });
+    await expect(
+      agent.execute({
+        type: 'edit.batch',
+        version: saved.version,
+        requestId: crypto.randomUUID(),
+        recipe,
+      })
+    ).rejects.toThrow('stale');
+    await call('history.undo');
+    expect(await agent.inspect()).toMatchObject({ titles: [] });
+    await call('history.redo');
+    expect(await agent.inspect()).toMatchObject({ titles: [{ text: 'Title' }, { text: 'Line' }] });
   } finally {
     agent.close();
     await agent.session.dispose();

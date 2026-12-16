@@ -3,6 +3,7 @@ import { actionHelp, describeFields } from './requests.mjs';
 import { desktopSession } from './wake.mjs';
 import {
   automaticRequestId,
+  layoutIssuePaths,
   videoPartBytes,
   presentationVideoBytes,
   presentationVideoName,
@@ -550,6 +551,19 @@ export async function connect(socketPath, { audio = [], media = [], trackTypes, 
         mcp,
         signal
       );
+    }
+    if (command?.type === 'edit.batch' && command.recipe) {
+      const result = await post(mcp ? '/mcp' : '/', command, thread);
+      if (!result.issues?.length) return result;
+      const paths = layoutIssuePaths(command.recipe);
+      return {
+        ...result,
+        issues: result.issues.map((issue) =>
+          issue.section === 'operations' && paths[issue.index]
+            ? { ...issue, path: ['recipe', ...paths[issue.index], ...(issue.path ?? [])] }
+            : issue
+        ),
+      };
     }
     const voice = command?.type === 'voice.attach' || command?.type === 'audio.import';
     const names =

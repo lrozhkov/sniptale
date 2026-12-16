@@ -295,7 +295,7 @@ async function main() {
         'sniptale-editor inspect [--at SEC] [--limit N] [--cursor TOKEN]' +
         ' | inspect --rhythm | list    Read the active project or the library.\n' +
         'sniptale-editor tools index    Find tasks. Try tools click, follow, filter, webcam, mute or comment.\n' +
-        'sniptale-editor tools return|group|budget    Show a camera, badge or narration example.\n' +
+        'sniptale-editor tools rows|group|return|budget    Show a title, badge, camera or voice example.\n' +
         'sniptale-editor guide [style]    Read the installed skill or its editing guide.\n' +
         'sniptale-editor fields [PATH] [--compact]    List fields, e.g. annotationEffects.textClips.entrance.\n' +
         'sniptale-editor tracks [PATH]    Read values, e.g. zoom.regions.0 or audio.original.\n' +

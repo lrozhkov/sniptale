@@ -90,7 +90,7 @@ const titleStyle = {
   template: template.optional(),
   color: z
     .string()
-    .regex(/^#[0-9a-f]{6}$/i)
+    .regex(/^#[0-9a-fA-F]{6}$/)
     .optional(),
   fontSize: z
     .number()
@@ -108,7 +108,7 @@ const captionStyle = z.strictObject({
   background: z.string(),
 });
 const id = z.string().min(1).max(256);
-const paintColor = z.string().regex(/^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/i);
+const paintColor = z.string().regex(/^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/);
 const background = z.strictObject({
   type: z.literal('background.style'),
   mode: z.enum(['none', 'solid', 'gradient', 'current']),
@@ -495,7 +495,13 @@ const operation = z.discriminatedUnion('type', [
     ...transform,
     keyframes: keyframes.nullable().optional(),
   }),
-  z.strictObject({ type: z.literal('title.create'), ref, ...cue, ...titleStyle }),
+  z.strictObject({
+    type: z.literal('title.create'),
+    ref,
+    ...cue,
+    ...titleStyle,
+    clipToBox: z.literal(true).optional(),
+  }),
   z.strictObject({ type: z.literal('chapter.create'), ref, ...cue, ...titleStyle }),
   z.strictObject({
     type: z.literal('titles.style'),
@@ -504,6 +510,119 @@ const operation = z.discriminatedUnion('type', [
   }),
 ]);
 export type EditingOperation = z.infer<typeof operation>;
+// A layout is a one-time input. Only ordinary operations cross the editing boundary.
+const layoutBox = titleBox.refine((b) => b.x + b.width <= 1 && b.y + b.height <= 1);
+const layoutStyle = {
+  color: titleStyle.color,
+  fontSize: titleStyle.fontSize,
+  template: titleStyle.template,
+};
+const titleRows = z.strictObject({
+  at: bounds.start,
+  duration: bounds.end,
+  area: layoutBox,
+  gap: z.number().min(0).max(1).default(0),
+  style: z.strictObject(layoutStyle).optional(),
+  rows: z
+    .array(
+      z.strictObject({
+        ...layoutStyle,
+        ref: ref.unwrap(),
+        text: text.max(4096),
+        delay: bounds.start.default(0),
+      })
+    )
+    .min(1)
+    .max(16),
+  detail: z
+    .strictObject({
+      ref: ref.unwrap(),
+      source: layoutBox,
+      box: layoutBox.safeExtend({
+        width: titleBox.shape.width.min(rectangleFields.width.min),
+        height: titleBox.shape.height.min(rectangleFields.height.min),
+      }),
+      shadow: numberField(liveFields.shadow).optional(),
+      keys: shapeKeys.optional(),
+    })
+    .optional(),
+});
+const layoutRecipe = z
+  .strictObject({
+    kind: z.literal('titleRows'),
+    groups: z.array(titleRows).min(1).max(32),
+  })
+  .describe(
+    'Independent result-time rows. Each delay moves only the start. Use tools rows for an example.'
+  );
+
+type LayoutPath = (string | number)[];
+function expandLayout(recipe: z.infer<typeof layoutRecipe>, ctx: z.RefinementCtx) {
+  const operations: EditingOperation[] = [];
+  const paths: LayoutPath[] = [];
+  const names = new Set<string>();
+  const fail = (path: LayoutPath, message: string): never => {
+    ctx.addIssue({ code: 'custom', path, message });
+    return z.NEVER;
+  };
+  if (recipe.groups.reduce((n, g) => n + g.rows.length + (g.detail ? 1 : 0), 0) > 512)
+    return fail(['groups'], 'too-many-operations');
+  for (const [index, group] of recipe.groups.entries()) {
+    const root = ['groups', index];
+    const { at, duration, area, gap, rows, detail } = group;
+    const end = at + duration;
+    const height = (area.height - gap * (rows.length - 1)) / rows.length;
+    if (!Number.isFinite(end) || end <= at) return fail([...root, 'duration'], 'invalid-interval');
+    if (height <= 0) return fail([...root, 'gap'], 'invalid-box');
+    for (const [line, { delay, ...row }] of rows.entries()) {
+      const path = [...root, 'rows', line];
+      if (names.has(row.ref)) return fail([...path, 'ref'], 'duplicate-ref');
+      names.add(row.ref);
+      const start = at + delay;
+      if (start >= end) return fail([...path, 'delay'], 'invalid-interval');
+      const y = area.y + line * (height + gap);
+      if (y >= 1 || y + height <= y) return fail([...root, 'area'], 'invalid-box');
+      operations.push({
+        type: 'title.create',
+        timeDomain: 'result',
+        start,
+        end,
+        box: { ...area, y, height: Math.min(height, 1 - y) },
+        clipToBox: true,
+        ...group.style,
+        ...row,
+      });
+      paths.push(path);
+    }
+    if (detail) {
+      const path = [...root, 'detail'];
+      if (names.has(detail.ref)) return fail([...path, 'ref'], 'duplicate-ref');
+      names.add(detail.ref);
+      const { box, ...shape } = detail;
+      operations.push({
+        type: 'shape.create',
+        timeDomain: 'result',
+        start: at,
+        end,
+        values: box,
+        ...shape,
+      });
+      paths.push(path);
+    }
+  }
+  if (new TextEncoder().encode(JSON.stringify(operations)).length > 2 ** 20)
+    return fail(['groups'], 'too-large');
+  return { operations, paths };
+}
+const compiledLayout = layoutRecipe.transform(expandLayout);
+
+/** Resolve output diagnostics against the same ordered expansion used for validation. */
+export function layoutIssuePaths(raw: unknown) {
+  const layout = compiledLayout.safeParse(raw);
+  if (layout.success) return layout.data.paths;
+  return [];
+}
+
 const receipt = z.strictObject({ version, dirty: z.boolean() });
 const inserted = receipt.extend({ id: z.string(), ...bounds });
 const resultSlices = z
@@ -1371,9 +1490,14 @@ export const editingTools = [
     job
   ),
   tool('export.cancel', 'Cancel the current export or preview.', { jobId: z.uuid() }, job),
-  tool(
+  batchTool(),
+] as const;
+
+function batchTool() {
+  const base = tool(
     'edit.batch',
     'One undo step. On dryRun, fix all issues and preview again before writing. ' +
+      'Supply operations or recipe, never both. See editor.guide action rows for title layouts. ' +
       'Operation indexes start at zero. Chapters are editable title cards. Omit ids to style all titles.',
     {
       ...write,
@@ -1498,8 +1622,29 @@ export const editingTools = [
         })
       ),
     })
-  ),
-] as const;
+  );
+  const fields = {
+    ...base.input.shape,
+    operations: base.input.shape.operations.optional(),
+    recipe: layoutRecipe.optional(),
+  };
+  const exactlyOne = (value: { operations?: unknown; recipe?: unknown }) =>
+    (value.operations === undefined) !== (value.recipe === undefined);
+  const input = z
+    .strictObject(fields)
+    .refine(exactlyOne)
+    .meta({
+      oneOf: [{ required: ['operations'] }, { required: ['recipe'] }],
+    });
+  const request = z
+    .strictObject({ ...fields, type: z.literal('edit.batch'), recipe: compiledLayout.optional() })
+    .refine(exactlyOne)
+    .transform(({ recipe, operations, ...rest }) => ({
+      ...rest,
+      operations: recipe?.operations ?? operations ?? [],
+    }));
+  return { ...base, input, request };
+}
 
 export type EditingRequest = z.infer<(typeof editingTools)[number]['request']>;
 
@@ -1550,6 +1695,7 @@ export function parseEditingRequest(raw: unknown): EditingRequest {
       return request;
     }
     const path = parsed?.error.issues[0]?.path;
+    if (path?.[0] === 'recipe') throw Error('invalid-request:' + path.join('.'));
     if (path?.[0] === 'timeline' && typeof path[1] === 'number')
       throw new Error('timeline:' + path[1] + ':invalid-request');
     if (path?.[0] === 'operations' && typeof path[1] === 'number' && path[2] === 'fontSize')
@@ -1638,7 +1784,7 @@ export const showSessionTool = tool(
 export const guideTool = tool(
   'editor.guide',
   'Discover available actions, granted audio basenames and examples. ' +
-    'Pass action for one schema or a recipe (return, group, budget). ' +
+    'Pass action for one schema or a recipe (rows, group, return, budget). ' +
     'Find tasks by action such as tap, key, cursor, follow, filter, split screen, mute or comment. ' +
     'Pass field for track properties, e.g. zoom.regions.perspective.',
   { action: z.string().min(1).max(80).optional(), field: z.string().max(200).optional() },

@@ -132,6 +132,7 @@ Use the latest `version` for each write. Omit `requestId` when optional. CLI and
 Use `editor.guide` with `action` or run `sniptale-editor tools NAME --compact`. These examples use existing tools. Add the current version to each batch. Adapt times, positions and text before you run the dry run.
 
 - `return` opens on a detail and pulls back once. Use the example at the opening or a deliberate cut. The default entrance can add an unwanted push before the pullback.
+- `rows` places independent titles beside an optional live detail. Use `tools rows` or `editor.guide` with `{"action":"rows"}`. See [title rows](references/editing-style.md#lay-out-independent-rows). Keep the final object IDs for later edits.
 - `group` keeps a moving badge and its label together. Use `parent` to attach the text. Duplicate the shape with `group.titles` to change the words on its copy.
 - `budget` compares a real take with the available footage. Compare the alternatives separately. Never submit the entire help response as a request.
 

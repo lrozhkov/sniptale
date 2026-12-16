@@ -1140,3 +1140,25 @@ it('rejects competing focus edits through a key, its parents and the raw track',
     perspective: { rotateZ: 10, camera: { blur: 0.4 } },
   });
 });
+
+it('keeps bounded rows independently editable and refuses ambiguous clip geometry', () => {
+  const title = {
+    type: 'title.create' as const,
+    ref: 'label',
+    text: 'Row',
+    start: 0,
+    end: 1,
+    timeDomain: 'result' as const,
+    clipToBox: true as const,
+  };
+  const box = { x: 0.1, y: 0.2, width: 0.4, height: 0.1 };
+  const { after } = planReviewBatch(document, 10, [{ ...title, box }]);
+  expect(after.annotationEffects?.textClips?.[0]).toMatchObject({
+    clipToBox: true,
+    transform: box,
+  });
+  expect(() => planReviewBatch(document, 10, [title])).toThrow('invalid-box');
+  expect(() =>
+    planReviewBatch(document, 10, [{ ...title, box, parent: { id: null, at: 0.1 } }])
+  ).toThrow('invalid-box');
+});
