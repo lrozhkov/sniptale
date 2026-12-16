@@ -30,6 +30,14 @@ First check whether this client can send the selected file and whether this mode
 2. If the client cannot read the video, inspect original frames and request only the audio you need. Use `sniptale-editor preview audio --source --from 0 --to 3 --out original.wav` for a saved project. For MCP, set `mode: "audio"`, `timeDomain: "source"` and `waitMs: 30000` on `preview.range`. This reads original sound even when you mute the result track. Never substitute the result mix for the original commentary.
 3. Distinguish a missing track, silence in one window, inaccessible audio and denied access. Never infer speech from meters. Stop at an access denial. For precise subtitle timing, prefer existing timed text or authorized Gallery transcription when available. Do not install Whisper, Python or FFmpeg by default.
 
+## Plan a story for a new demo
+
+Identify the viewer, their task and the visible result. Choose the shots that explain how the viewer gets that result. For a requested overview, connect the features through one example. Omit unrelated screens unless the user requires them.
+
+Read the opening and closing lines together. Does the last shot answer the first question? Check each claim against the recording. If the recording only shows settings, explain the choice they control. Do not invent a successful transaction.
+
+For narration, let the voice explain why a choice matters. Let the picture show what changes. Keep titles for a promise, a key distinction or a result. Reserve verbatim speech for captions. Leave some actions clear of titles.
+
 ## Choose and apply a visual direction
 
 For each new creative edit, choose the visual treatment yourself. Use the audience, purpose, and actual frames. If the script omits design instructions, make the decision without asking the user. Respect explicit constraints and keep the existing design for a narrow correction.
@@ -37,7 +45,8 @@ For each new creative edit, choose the visual treatment yourself. Use the audien
 1. Choose a direction from the editing guide. Match the palette, title style, margins, and emphasis to the footage.
 2. Apply the treatment in the project. For a product demo, try a framed screen on a suitable solid color or soft gradient. Set the padding, corners, and shadow together. Keep a full frame if the comparison shows a loss of legibility.
 3. Render a small sheet with the opening, the densest screen, an active highlight, and the ending. Check text size, contrast, balance, and target alignment. Adjust the composition and render the affected frames again.
-4. In the handoff, name the direction and one visible reason for the choice.
+4. Read the important value on the small sheet. If you cannot, enlarge the relevant area or use an editable detail. An outline alone cannot make text larger.
+5. In the handoff, name the direction and one visible reason for the choice.
 
 ## Connect to Gallery
 

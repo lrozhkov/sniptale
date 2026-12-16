@@ -2,6 +2,14 @@
 
 Follow the user's creative direction. Treat the numbers below as defaults for a new edit. Keep the project ID, version, and original track settings available. Check `sniptale-editor tools edit.batch` for supported operations.
 
+## Test the story before styling it
+
+Describe the decision that connects the shots. For example, a dispatcher sees a delay, checks the cause and changes the route. Show the revised arrival time if the footage contains it. A tour of three menus gives the viewer no reason to follow the sequence.
+
+Read the proposed lines without the picture. If you can exchange two lines without changing the meaning, check the connection between those shots. Combine repeated ideas. Replace generic claims with a consequence the viewer can check.
+
+Use the opening to establish the task. Give the important action more room than the navigation. End on evidence that answers the opening. Keep this evidence visible after the last word.
+
 ## Direct a cinematic promo
 
 Start with the product benefit. Choose a visible problem, a decisive action and a result that proves the benefit. Cut setup time and repeated navigation. Let each shot change what the viewer knows. Hold the final result long enough to read it.
@@ -26,6 +34,12 @@ Distinguish required intervals from search landmarks. Compare the available acti
 Check `inspect --rhythm` after assembly. Use `holdSeconds` for deliberate freezes. The source can also contain stationary scenes. Check the pictures before counting other time as movement.
 
 Read the emphasis total across titles and focus effects. Overlapping intervals count once. An outline on every action can distract as much as repeated camera movements. Keep the same composition while attention stays on one target. Try a short pan or a cut for a change of target. Check the return to the wide view.
+
+### Plan speech and music together
+
+Write short spoken phrases around visible actions. Read them aloud at a natural pace. Leave time for the viewer to inspect the result. If the recording is silent, check the result mix after you add sound.
+
+Measure the first take before you commit to the remaining text. Place musical accents around the measured speech. Check the first word, the densest passage and the last phrase with both tracks active. If playback is unavailable, inspect the mix levels and report that limitation.
 
 ### Fit the recorded voice to the action
 
@@ -74,6 +88,14 @@ For a new edit, choose and apply a direction even when the script says nothing a
 | Minimal | Dense data, tables, or code must stay readable. | Keep broad content areas. Test a narrow solid surround or a full frame. Choose restrained typography and a single accent for the decisive action. |
 | Cinematic | A product reveal or brand story has a strong visual subject and little small text. | Use a tonal palette, deliberate negative space, short titles, and measured motion. Let a clean reveal carry the opening. |
 | Tutorial | A learner must find controls and repeat a task. | Keep navigation stable and legible. Use one consistent cue for the next action. Give captions a predictable clear area. |
+
+### Give text a purpose
+
+Compare the opening, an action and the result on one sheet. Make their roles clear through scale, placement and timing. For example, use the open space beside a window for a headline. Put a short value beside its control. Clear the text when the viewer must compare rows.
+
+Check the frame without sound. Can the viewer find the change and read its value? If a label covers the evidence, move or remove the label. If the evidence is small, compare a tighter crop with a live detail. Preserve enough context to identify the control.
+
+Use the color format for the specific operation. For example, use `#ffffff` for a six-digit field. Check the schema before you add alpha.
 
 ### Compose and test the frame
 
