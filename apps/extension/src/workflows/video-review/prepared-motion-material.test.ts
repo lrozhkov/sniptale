@@ -223,3 +223,28 @@ it('shares the small area-focus material at the edge of a mixed camera exposure'
   expect(sampled[3]).not.toHaveProperty('depth');
   expect(sampled[4]!.depth).toBe(subtexel[4]!.depth);
 });
+
+it('shares only the underlying preview plane when the area focus moves across five exposures', () => {
+  const backing = { width: 839, height: 472 };
+  const phases = exposures(0.2, 0.06);
+  for (const [index, layer] of phases.entries()) {
+    if (!('kind' in layer.source) || layer.source.kind !== 'group') throw Error('Expected plane');
+    layer.source = { ...layer.source, output: backing };
+    const focus = layer.depth!.frame.focus[0]!;
+    focus.settings = { ...settings, x: 0.3 + index * 0.02, width: 0.12 + index * 0.01 };
+  }
+  const preview = { ...dimensions, backing };
+  const projected = prepareReviewMotionMaterial(phases, preview);
+  expect(projected).toEqual(phases.map((phase) => ({ ...phase, source: phases[2]!.source })));
+  expect(new Set(phases.map((phase) => phase.source)).size).toBe(5);
+
+  const last = phases[4]!;
+  for (const incompatible of [
+    { ...last, inverse: [0.1, 0, 0, 0, 0.1, 0, 0, 0, 1] as QuickEditHomography },
+    { ...last, source: material },
+    { ...last, depth: { ...last.depth!, window: { ...full, x: 4 } } },
+  ]) {
+    const changed = [...phases.slice(0, 4), incompatible];
+    expect(prepareReviewMotionMaterial(changed, preview)).toBe(changed);
+  }
+});
