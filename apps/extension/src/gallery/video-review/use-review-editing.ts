@@ -23,6 +23,7 @@ import {
   type ReviewCommandContext,
   type ReviewCommandPort,
 } from './command-context';
+import type { ReviewSelectionSeekIntent } from './use-review-selection';
 
 type Session = ReturnType<
   typeof import('../../workflows/video-review/session').createVideoReviewSession
@@ -36,7 +37,11 @@ export function useReviewEditingTools(args: {
   timelineDuration: number;
   timelineSelection: ReviewAnchor;
   activeSelection: ReviewSelection;
-  setActiveSelection(next: SetStateAction<ReviewSelection>, context?: ReviewCommandContext): void;
+  setActiveSelection(
+    next: SetStateAction<ReviewSelection>,
+    context?: ReviewCommandContext,
+    intent?: ReviewSelectionSeekIntent
+  ): void;
   sourceDuration: number;
   sourceTime: number;
   file: ReviewOriginal<Blob>;
@@ -49,7 +54,10 @@ export function useReviewEditingTools(args: {
   onInvalid(): void;
   onConflict?(conflict: QuickEditSimpleEditConflict): void;
   session: Session;
-  run(action: () => Promise<unknown>, deferBusy?: true): Promise<unknown>;
+  run(
+    action: () => Promise<unknown>,
+    options?: { deferBusy?: true; resizeGesture?: true }
+  ): Promise<unknown>;
   busy: boolean;
   canStart(): boolean;
 }) {
@@ -58,19 +66,23 @@ export function useReviewEditingTools(args: {
   const zoom = useReviewZoomEditor({
     commands: args.commands,
     setZoom: args.advancedState.setZoom,
+    readZoom: () => args.advancedState.readCurrentContent().zoom,
+    isTrackLocked: (track) => Boolean(args.advancedState.readCurrent().ui.lockedTracks?.[track]),
+    canStart: args.canStart,
+    seekResult: args.seekResult,
     zoom: args.zoom,
     timelineDuration: args.timelineDuration,
     timeMap: buildReviewTimeMap(args.sourceDuration, effectiveEdits),
     selection: args.activeSelection.kind === 'zoom' ? args.activeSelection.id : null,
-    onSelectionChange: (id, context) =>
-      args.setActiveSelection(id ? { kind: 'zoom', id } : { kind: 'none' }, context),
+    onSelectionChange: (id, context, intent) =>
+      args.setActiveSelection(id ? { kind: 'zoom', id } : { kind: 'none' }, context, intent),
     selectedKeyId:
       args.activeSelection.kind === 'zoom' ? (args.activeSelection.keyId ?? null) : null,
-    onSelectKey: (id, keyId, context) =>
-      args.setActiveSelection({ kind: 'zoom', id, ...(keyId ? { keyId } : {}) }, context),
+    onSelectKey: (id, keyId, context, intent) =>
+      args.setActiveSelection({ kind: 'zoom', id, ...(keyId ? { keyId } : {}) }, context, intent),
     linkSelection: args.activeSelection.kind === 'zoom-link' ? args.activeSelection.id : null,
-    onLinkSelectionChange: (id) =>
-      args.setActiveSelection(id ? { kind: 'zoom-link', id } : { kind: 'none' }),
+    onLinkSelectionChange: (id, intent) =>
+      args.setActiveSelection(id ? { kind: 'zoom-link', id } : { kind: 'none' }, undefined, intent),
   });
   const request = useRef<AbortController | null>(null);
   const [freezing, setFreezing] = useState(false);
@@ -96,50 +108,55 @@ export function useReviewEditingTools(args: {
     setSelection: args.setTimelineSelection,
     selectedEditId: args.activeSelection.kind === 'edit' ? args.activeSelection.id : null,
     selectedObject: args.activeSelection.kind !== 'none',
-    onSelectedEditIdChange: (id, context) =>
-      args.setActiveSelection(id ? { kind: 'edit', id } : { kind: 'none' }, context),
-    commit: (before, after, context) =>
-      commitReviewEdit({
+    onSelectedEditIdChange: (id, context, intent) =>
+      args.setActiveSelection(id ? { kind: 'edit', id } : { kind: 'none' }, context, intent),
+    commit: (before, after, context, resizeGesture) => {
+      const deferBusy =
+        (before?.kind === 'transition' &&
+          after?.kind === 'transition' &&
+          before.split !== after.split) ||
+        (before?.kind === 'cut' &&
+          after?.kind === 'cut' &&
+          before.start === after.start &&
+          before.end === after.end &&
+          before.transition !== after.transition);
+      const runOptions =
+        deferBusy || resizeGesture
+          ? {
+              ...(deferBusy ? { deferBusy: true as const } : {}),
+              ...(resizeGesture ? { resizeGesture: true as const } : {}),
+            }
+          : undefined;
+      return commitReviewEdit({
         session: args.session,
         run: (action) =>
-          args.run(
-            async () => {
-              await (args.advancedState.drainLocal
-                ? args.advancedState.drainLocal()
-                : args.advancedState.flush());
-              if (context && !args.commands.isCurrent(context, 'temporal')) return;
-              const current = args.session.getSnapshot();
-              const conflict = resolveQuickEditSimpleEditConflict({
-                mode: args.advancedState.readCurrent().ui.mode,
-                edits: current.document.edits,
-                before,
-                after,
-                document: current.document,
-                source: current.snapshot.workspace.source,
-              });
-              if (conflict) {
-                args.onConflict?.(conflict);
-                return;
-              }
-              return action();
-            },
-            (before?.kind === 'transition' &&
-              after?.kind === 'transition' &&
-              before.split !== after.split) ||
-              (before?.kind === 'cut' &&
-                after?.kind === 'cut' &&
-                before.start === after.start &&
-                before.end === after.end &&
-                before.transition !== after.transition)
-              ? true
-              : undefined
-          ),
+          args.run(async () => {
+            await (args.advancedState.drainLocal
+              ? args.advancedState.drainLocal()
+              : args.advancedState.flush());
+            if (context && !args.commands.isCurrent(context, 'temporal')) return;
+            const current = args.session.getSnapshot();
+            const conflict = resolveQuickEditSimpleEditConflict({
+              mode: args.advancedState.readCurrent().ui.mode,
+              edits: current.document.edits,
+              before,
+              after,
+              document: current.document,
+              source: current.snapshot.workspace.source,
+            });
+            if (conflict) {
+              args.onConflict?.(conflict);
+              return;
+            }
+            return action();
+          }, runOptions),
         busy: args.busy,
         exporterPhase: args.exporter.phase,
         canStart: args.canStart,
         before,
         after,
-      }),
+      });
+    },
   });
   const activate = <T>(
     action: (context: ReviewCommandContext) => Promise<T>,
@@ -206,12 +223,7 @@ export function useReviewEditingTools(args: {
         after,
       });
       if (committed) {
-        cuts.select(after, context);
-        const segment = buildReviewTimeMap(
-          args.sourceDuration,
-          args.session.getSnapshot().document.edits
-        ).find((part) => part.freezeId === after.id);
-        if (segment) args.seekResult(segment.resultStart);
+        cuts.select(after, context, { kind: 'preserve' });
       }
     } catch {
       if (!controller.signal.aborted) args.onInvalid();
@@ -228,17 +240,30 @@ export function useReviewEditingTools(args: {
         activate((captured) => cuts.toggle(kind, captured), context),
       commitRange: (...values: Parameters<typeof cuts.commitRange>) =>
         activate(
-          (captured) => cuts.commitRange(values[0], values[1], values[2], captured, values[4]),
+          (captured) =>
+            cuts.commitRange(
+              values[0],
+              values[1],
+              values[2],
+              captured,
+              values[4],
+              values[5],
+              values[6]
+            ),
           values[3]
         ).then((result) => result ?? false),
       changeCutTransition: (
         edit: ReviewEdit,
         transition: ReviewTransitionSettings,
-        context?: ReviewCommandContext
+        context?: ReviewCommandContext,
+        onChanged?: () => void,
+        resizeGesture?: true
       ) =>
-        activate((captured) => cuts.changeCutTransition(edit, transition, captured), context).then(
-          (result) => result ?? false
-        ),
+        activate(
+          (captured) =>
+            cuts.changeCutTransition(edit, transition, captured, onChanged, resizeGesture),
+          context
+        ).then((result) => result ?? false),
       addFreeze: () =>
         latest.current.advancedState.advanced.ui.mode !== 'advanced' ||
         request.current ||

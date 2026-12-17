@@ -25,6 +25,7 @@ it('moves the sample on its curve independently of the destination and releases 
     root = createRoot(host);
   const changeShape: ReviewAnnotationEditing['editor']['changeShape'] = (_, edit) => {
     clip = edit(structuredClone(clip));
+    return Promise.resolve(true);
   };
   let source = true;
   const render = (time: number) => {

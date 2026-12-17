@@ -100,9 +100,11 @@ beforeEach(() => {
       editor.crop = crop;
       editor.patch({ appearance: { ...editor.camera!.appearance, ...crop } });
     }),
-    movePosition: vi.fn((id, time) =>
-      editor.patch(moveQuickEditWebcamPosition(editor.camera!, id, time, editor.duration))
-    ),
+    movePosition: vi.fn((id: string, time: number): number | null => {
+      const moved = moveQuickEditWebcamPosition(editor.camera!, id, time, editor.duration);
+      editor.patch(moved);
+      return moved.positions.find((item) => item.id === id)?.time ?? null;
+    }),
     setPositionTransition: vi.fn((id, transition) =>
       editor.patch({
         positions: editor.camera!.positions.map((item) =>
@@ -590,7 +592,7 @@ it('shows separate covered camera points and commits a move in display coordinat
   pointer(first, 'pointerdown', 300);
   pointer(first, 'pointermove', 340);
   expect(first.style.left).toBe(`${(3.4 / 12) * 100}%`);
-  vi.mocked(editor.movePosition).mockImplementation(() => undefined);
+  vi.mocked(editor.movePosition).mockImplementation(() => null);
   pointer(first, 'pointerup', 350);
   expect(editor.movePosition).toHaveBeenCalledExactlyOnceWith('covered-3', 3.5);
 });

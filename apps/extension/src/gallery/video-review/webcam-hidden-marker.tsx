@@ -106,6 +106,7 @@ export function ReviewWebcamHiddenMarker(props: {
     <div
       data-ui="gallery.videoReview.webcamHiddenMarker"
       data-review-removal-key={`webcam-hidden:${id}`}
+      data-review-dragging={preview !== null ? 'true' : undefined}
       data-review-snap-start={visible.start}
       data-review-snap-end={visible.end}
       onPointerDown={(event) => event.stopPropagation()}

@@ -6,6 +6,7 @@ import { parseAnimationTemplateSource } from '@sniptale/runtime-contracts/animat
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   createReviewPresentationMain,
+  type ReviewAdvisorySceneOverride,
   type ReviewPresentationMainInput,
 } from './presentation-main';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
@@ -475,6 +476,200 @@ it('starts the declared independent camera sample while the advisory primary dec
     expect.objectContaining({ camera: expect.objectContaining({ representedMediaTime: 0.75 }) })
   );
   output.release();
+});
+
+it('renders one advisory candidate override without mutating accepted state or reopening decoders', async () => {
+  const args = fixture();
+  args.fragmentOffset = 0;
+  args.advisorySourceUrl = 'blob:recording';
+  args.preparedScene = true;
+  const acceptedWebcam = createQuickEditWebcam(
+    'project-asset:camera',
+    { width: 64, height: 36 },
+    { width: 64, height: 36 }
+  );
+  acceptedWebcam.offsetSeconds = 0.5;
+  acceptedWebcam.positions = [
+    {
+      id: 'cam-1',
+      time: 0.5,
+      placement: { x: 0.1, y: 0.1, width: 0.25, height: 0.25 },
+      transition: { type: 'none', duration: 0 },
+    },
+  ];
+  args.effective.webcam = acceptedWebcam;
+  const historyKeys = [{ key: 'K', start: 0.5, end: 1.5, text: 'K' }] as unknown as NonNullable<
+    ReviewPresentationMainInput['keyCues']
+  >[number][];
+  const acceptedZoomRegions = args.effective.zoomRegions;
+  args.recordingHistory = {
+    read: vi.fn(async (sourceTime: number) => ({
+      telemetry: {} as never,
+      effective: {
+        ...args.effective,
+        zoomRegions: acceptedZoomRegions,
+      },
+      keyCues: sourceTime === 0 ? [] : historyKeys,
+      clickCues: [],
+    })),
+    dispose: vi.fn(),
+  };
+  const sourceReleases: ReturnType<typeof vi.fn>[] = [];
+  io.previewAcquire.mockImplementation(async ([demand]) => {
+    const release = vi.fn();
+    sourceReleases.push(release);
+    return {
+      bindings: new Map([
+        [
+          'source',
+          { timestamp: demand.time, source: { sourceWidth: 64, sourceHeight: 36, draw: vi.fn() } },
+        ],
+      ]),
+      release,
+    };
+  });
+  const owner = await open(args);
+  expect(io.rendererOptions).toHaveBeenCalledOnce();
+  expect(io.inputs).toHaveLength(2);
+
+  const candidateZoomRegions: NonNullable<ReviewAdvisorySceneOverride['zoomRegions']> = [
+    {
+      id: 'zoom-1',
+      start: 0.5,
+      end: 2,
+      transform: { scale: 1.5, centerX: 0.5, centerY: 0.5 },
+      perspective: { enabled: true, rotateX: 0, rotateY: 12, rotateZ: 0, strength: 1 },
+      enter: { type: 'none', duration: 0 },
+      exit: { type: 'none', duration: 0 },
+    },
+  ];
+  const candidateWebcam = structuredClone(acceptedWebcam);
+  candidateWebcam.offsetSeconds = 0.25;
+  candidateWebcam.positions = [
+    {
+      id: 'cam-1',
+      time: 0.5,
+      placement: { x: 0.6, y: 0.2, width: 0.25, height: 0.25 },
+      transition: { type: 'none', duration: 0 },
+    },
+  ];
+  const override: ReviewAdvisorySceneOverride = {
+    zoomRegions: candidateZoomRegions,
+    webcam: candidateWebcam,
+  };
+  const interest = new AbortController().signal;
+  const first = await owner.renderAdvisoryAtTime(1.25, interest, vi.fn(), override);
+  const second = await owner.renderAdvisoryAtTime(1.25, interest, vi.fn());
+
+  const firstScene = io.prepare.mock.calls[0]?.[0];
+  const firstRevision = io.prepare.mock.calls[0]?.[3];
+  const secondScene = io.prepare.mock.calls[1]?.[0];
+  const secondRevision = io.prepare.mock.calls[1]?.[3];
+  expect(firstRevision).toBe(firstScene);
+  expect(secondRevision).toBe(secondScene);
+  expect(firstScene).not.toBe(secondScene);
+  expect(firstScene).toMatchObject({
+    zoomRegions: candidateZoomRegions,
+    webcam: candidateWebcam,
+    keys: historyKeys,
+  });
+  expect(secondScene).toMatchObject({
+    zoomRegions: acceptedZoomRegions,
+    webcam: acceptedWebcam,
+    keys: historyKeys,
+  });
+  expect(io.allocations[0]?.scene.spatial).toMatchObject({
+    output: args.dimensions.backing,
+  });
+  expect(io.allocations[1]?.scene.spatial).toBeNull();
+  expect(io.renderPresentation.mock.calls[0]?.[0]).toMatchObject({
+    camera: {
+      representedMediaTime: 1,
+      placement: { x: 0.6, y: 0.2, width: 0.25, height: 0.25 },
+    },
+  });
+  expect(io.renderPresentation.mock.calls[1]?.[0]).toMatchObject({
+    camera: {
+      representedMediaTime: 0.75,
+      placement: { x: 0.1, y: 0.1, width: 0.25, height: 0.25 },
+    },
+  });
+  expect(io.rendererOptions).toHaveBeenCalledOnce();
+  expect(io.inputs).toHaveLength(2);
+  expect(io.previewDispose).not.toHaveBeenCalled();
+
+  first.release();
+  second.release();
+  owner.dispose();
+  expect(io.previewDispose).toHaveBeenCalledOnce();
+  expect(sourceReleases).toHaveLength(2);
+  expect(sourceReleases.every((release) => release.mock.calls.length === 1)).toBe(true);
+  expect(io.samples.every((sample) => sample.close.mock.calls.length === 1)).toBe(true);
+});
+
+it('cancels a stale advisory override before publication and keeps the accepted scene', async () => {
+  const args = fixture();
+  args.fragmentOffset = 0;
+  args.advisorySourceUrl = 'blob:recording';
+  args.preparedScene = true;
+  const acceptedWebcam = createQuickEditWebcam(
+    'project-asset:camera',
+    { width: 64, height: 36 },
+    { width: 64, height: 36 }
+  );
+  acceptedWebcam.offsetSeconds = 0.5;
+  args.effective.webcam = acceptedWebcam;
+  const owner = await open(args);
+
+  const begun = Promise.withResolvers<void>();
+  const blocked = Promise.withResolvers<unknown>();
+  const staleSourceRelease = vi.fn();
+  const staleScope = { ready: Promise.resolve(), release: vi.fn() };
+  io.prepareFrameInputs.mockReturnValueOnce(staleScope);
+  io.previewAcquire.mockImplementationOnce(() => {
+    begun.resolve();
+    return blocked.promise;
+  });
+
+  const candidateWebcam = structuredClone(acceptedWebcam);
+  candidateWebcam.offsetSeconds = 0.25;
+  const attachStale = vi.fn();
+  const controller = new AbortController();
+  const obsolete = owner.renderAdvisoryAtTime(1, controller.signal, attachStale, {
+    webcam: candidateWebcam,
+  });
+  await begun.promise;
+  controller.abort();
+  blocked.resolve({
+    bindings: new Map([
+      ['source', { timestamp: 1, source: { sourceWidth: 64, sourceHeight: 36, draw: vi.fn() } }],
+    ]),
+    release: staleSourceRelease,
+  });
+
+  await expect(obsolete).rejects.toMatchObject({ name: 'AbortError' });
+  expect(attachStale).not.toHaveBeenCalled();
+  expect(io.renderPresentation).not.toHaveBeenCalled();
+  expect(staleSourceRelease).toHaveBeenCalledOnce();
+  expect(staleScope.release).toHaveBeenCalledOnce();
+  expect(io.preparedReleases[0]).toHaveBeenCalledOnce();
+  expect(io.samples.every((sample) => sample.close.mock.calls.length === 1)).toBe(true);
+
+  const nextSourceRelease = vi.fn();
+  io.previewAcquire.mockResolvedValueOnce({
+    bindings: new Map([
+      ['source', { timestamp: 1, source: { sourceWidth: 64, sourceHeight: 36, draw: vi.fn() } }],
+    ]),
+    release: nextSourceRelease,
+  });
+  const next = await owner.renderAdvisoryAtTime(1, new AbortController().signal, vi.fn());
+  expect(io.prepare.mock.calls[1]?.[0]).toMatchObject({ webcam: acceptedWebcam });
+  expect(io.renderPresentation).toHaveBeenCalledOnce();
+  expect(io.renderPresentation.mock.calls[0]?.[0]).toMatchObject({
+    camera: { representedMediaTime: 0.5 },
+  });
+  expect(nextSourceRelease).toHaveBeenCalledOnce();
+  next.release();
 });
 afterEach(() => {
   for (const owner of owners.splice(0)) owner.dispose();

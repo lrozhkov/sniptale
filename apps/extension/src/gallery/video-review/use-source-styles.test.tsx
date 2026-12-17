@@ -1705,3 +1705,60 @@ it('validates both edge transitions and preserves them across move and resize', 
   expect(mounted.editor.items[0]!.enter).toEqual(glEnter);
   expect(mounted.editor.items[0]!.exit).toEqual(fadeExit);
 });
+
+it('passes preserve intent when creating a source style while keeping explicit select default', async () => {
+  const session = createSession();
+  const selectSpy = vi.fn();
+  let editor!: ReviewSourceStyleEditor;
+  function Probe() {
+    const advancedState = useReviewAdvanced(session);
+    const commands = createReviewCommandFixture(() => ({
+      session,
+      duration: 10,
+      time: 2,
+      document: session.getSnapshot().document,
+      advanced: advancedState.advanced,
+      selection: { kind: 'none' },
+      timelineSelection: { kind: 'point', time: 2 },
+    }));
+    const backgroundImport = useReviewBackgroundImport({
+      advanced: advancedState,
+      session,
+      allowed: () => true,
+      isTargetActive: () => true,
+    });
+    editor = useReviewSourceStyles({
+      commands,
+      session,
+      advanced: advancedState.advanced,
+      advancedState,
+      sourceDuration: 10,
+      edits: [],
+      time: 2,
+      selection: { kind: 'none' },
+      select: selectSpy,
+      backgroundImport,
+      canEdit: () => true,
+    });
+    return null;
+  }
+  await act(async () => root.render(<Probe />));
+  await act(async () => {
+    expect(editor.add()).toBe(true);
+  });
+  const createdId = editor.items[0]!.id;
+  expect(selectSpy).toHaveBeenLastCalledWith(
+    { kind: 'source-style', id: createdId },
+    expect.anything(),
+    { kind: 'preserve' }
+  );
+
+  selectSpy.mockClear();
+  await act(async () => {
+    editor.select(createdId);
+  });
+  expect(selectSpy).toHaveBeenLastCalledWith(
+    { kind: 'source-style', id: createdId },
+    expect.anything()
+  );
+});

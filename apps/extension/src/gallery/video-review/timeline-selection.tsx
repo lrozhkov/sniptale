@@ -82,7 +82,7 @@ type SelectionProps = Omit<ReviewSourceLaneContentProps, 'selection'> & {
   snapTimes?: readonly number[] | undefined;
   snapToKeyframes?: boolean;
   onEdit?(edit: ReviewEdit): void;
-  onChangeEdit?(edit: ReviewEdit, range: ReviewAnchor): void | Promise<void>;
+  onChangeEdit?(edit: ReviewEdit, range: ReviewAnchor): boolean | void | Promise<boolean | void>;
   onSeek(time: number): void;
   onSelect(value: ReviewAnchor): void;
   onComment(annotation: ReviewAnnotation): void;
@@ -322,7 +322,7 @@ function ReviewEditBlock(
     onSnap(null);
   });
   const boundary = drag.current;
-  useReviewResizeBoundary(
+  const commitResize = useReviewResizeBoundary(
     boundary,
     boundary && (boundary.edge === 'start' || boundary.edge === 'end')
       ? boundary.range[boundary.edge]
@@ -354,6 +354,7 @@ function ReviewEditBlock(
       : 0;
   const visibleSplit = edit.kind === 'transition' ? (splitPreview ?? edit.split + moveOffset) : 0;
   const selected = props.selectedEditId === edit.id;
+  const dragging = Boolean(dragEdge && dragEdge !== 'split' && drag.current?.moved);
   const bodyCursor =
     edit.kind === 'freeze' ? 'cursor-default px-0' : 'cursor-grab active:cursor-grabbing px-3';
   const changeSplit = (time: number) =>
@@ -387,6 +388,7 @@ function ReviewEditBlock(
         reviewTimelineItemTone(selected, edit.kind === 'freeze' ? 'neutral' : edit.kind),
       ].join(' ')}
       data-drag-edge={dragEdge ?? (splitPreview !== null ? 'split' : undefined)}
+      data-review-dragging={dragging ? 'true' : undefined}
       style={reviewSourceRangeStyle(range, duration, props.row, dragEdge)}
       onPointerDown={(event) => {
         if (props.rangeEnabled === false || event.button !== 0 || committing.current) return;
@@ -470,9 +472,19 @@ function ReviewEditBlock(
                 await props.onChangeEdit?.(edit, { kind: 'point', time: current.split });
             } else if (
               current.moved &&
-              (current.range.start !== edit.start || current.range.end !== edit.end)
-            )
-              await props.onChangeEdit?.(edit, { kind: 'range', ...current.range });
+              (current.range.start !== edit.start || current.range.end !== edit.end) &&
+              props.onChangeEdit
+            ) {
+              const result =
+                current.edge === 'start' || current.edge === 'end'
+                  ? commitResize(current, () =>
+                      props.onChangeEdit!(edit, { kind: 'range', ...current.range })
+                    )
+                  : props.onChangeEdit(edit, { kind: 'range', ...current.range });
+              await result;
+            }
+          } catch {
+            // Rejection settles resize handoff through commitResize without an unhandled error.
           } finally {
             committing.current = false;
             setPreview(null);
@@ -634,7 +646,7 @@ function ReviewEditEdge(props: {
   duration: number;
   edit: ReviewEdit;
   boundaries: readonly number[] | undefined;
-  onChangeEdit: ((edit: ReviewEdit, range: ReviewAnchor) => void) | undefined;
+  onChangeEdit: SelectionProps['onChangeEdit'];
 }) {
   return (
     <button
@@ -674,7 +686,7 @@ function ReviewEditEdge(props: {
               ? next < props.edit.end
               : next > props.edit.start)
         )
-          props.onChangeEdit?.(props.edit, {
+          void props.onChangeEdit?.(props.edit, {
             kind: 'range',
             start: props.edit.start,
             end: props.edit.end,
@@ -925,7 +937,7 @@ function ReviewCutTransitionHandles(props: {
     ? cutTransitionSideDisplay(edit, display, geometry, 'after', effectiveAfter)
     : edit.end;
   const boundary = drag.current;
-  useReviewResizeBoundary(
+  const commitResize = useReviewResizeBoundary(
     boundary,
     boundary ? (boundary.side === 'before' ? beforeDisplay : afterDisplay) : null,
     boundary ? { start: 0, end: boundary.initial[boundary.side] } : null,
@@ -1096,7 +1108,14 @@ function ReviewCutTransitionHandles(props: {
                 current.admission.commit(async () => {
                   committing.current = true;
                   try {
-                    await props.onChange?.(edit, current.current);
+                    if (props.onChange) {
+                      const result = commitResize(current, () =>
+                        props.onChange!(edit, current.current)
+                      );
+                      await result;
+                    }
+                  } catch {
+                    // Rejection settles resize handoff through commitResize without an unhandled error.
                   } finally {
                     committing.current = false;
                     setDraft(null);

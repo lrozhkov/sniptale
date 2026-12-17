@@ -848,8 +848,14 @@ it('keeps event lanes basic-hidden and controls them independently in advanced s
     await act(async () =>
       fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
     );
-    for (const track of ['keyboard', 'mouse', 'cursorMotion', 'zoom'])
-      expect(fixture.host.querySelector(`[data-review-header-track="${track}"]`)).toBeNull();
+    const row = (track: string) =>
+      fixture.host.querySelector<HTMLElement>(`[data-review-track="${track}"]`);
+    const header = (track: string) =>
+      fixture.host.querySelector<HTMLElement>(`[data-review-header-track="${track}"]`);
+    for (const track of ['keyboard', 'mouse', 'cursorMotion', 'zoom']) {
+      expect(header(track)).toBeNull();
+      expect(row(track)).toBeNull();
+    }
     expect(fixture.host.querySelector('[data-ui="gallery.videoReview.historyTrack"]')).toBeNull();
     expect(
       fixture.host.querySelector('[aria-label="gallery.videoReview.compactTrackHeight"]')
@@ -861,10 +867,17 @@ it('keeps event lanes basic-hidden and controls them independently in advanced s
       )!;
     expect(eye('keyboard').getAttribute('aria-pressed')).toBe('true');
     expect(eye('mouse').getAttribute('aria-pressed')).toBe('true');
+    expect(row('mouse')?.getAttribute('data-review-track-muted')).toBe('false');
+    expect(row('keyboard')?.getAttribute('data-review-track-muted')).toBe('false');
     await act(async () => eye('mouse').click());
-    expect(fixture.host.querySelector('[data-review-track="mouse"]')).toBeNull();
+    expect(row('mouse')?.getAttribute('data-review-track-muted')).toBe('true');
+    expect(header('mouse')?.getAttribute('data-review-header-muted')).toBe('true');
+    expect(eye('mouse').getAttribute('aria-pressed')).toBe('false');
     expect(eye('keyboard').getAttribute('aria-pressed')).toBe('true');
+    expect(row('keyboard')?.getAttribute('data-review-track-muted')).toBe('false');
     await act(async () => eye('keyboard').click());
+    expect(row('keyboard')?.getAttribute('data-review-track-muted')).toBe('true');
+    expect(header('keyboard')?.getAttribute('data-review-header-muted')).toBe('true');
     await fixture.click('trackSettings');
     const master = (track: string) =>
       fixture.host.querySelector<HTMLButtonElement>(
@@ -885,14 +898,21 @@ it('keeps event lanes basic-hidden and controls them independently in advanced s
     });
     await act(async () => master('mouse').click());
     await fixture.click('trackSettings');
-    expect(fixture.host.querySelector('[data-review-track="mouse"]')).not.toBeNull();
-    expect(fixture.host.querySelector('[data-review-track="keyboard"]')).toBeNull();
+    expect(row('mouse')?.getAttribute('data-review-track-muted')).toBe('false');
+    expect(header('mouse')?.getAttribute('data-review-header-muted')).toBe('false');
+    expect(row('keyboard')?.getAttribute('data-review-track-muted')).toBe('true');
+    expect(header('keyboard')?.getAttribute('data-review-header-muted')).toBe('true');
     await act(async () => new Promise((resolve) => setTimeout(resolve, 1100)));
     expect(applied()).toBe(true);
     expect(fixture.snapshot.workspace.advanced.ui.tracks).toMatchObject({
       keyboard: false,
       mouse: true,
     });
+    await fixture.click('advancedEditing');
+    for (const track of ['keyboard', 'mouse']) {
+      expect(header(track)).toBeNull();
+      expect(row(track)).toBeNull();
+    }
   } finally {
     await fixture.cleanup();
   }

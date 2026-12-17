@@ -687,11 +687,34 @@ it('enables Cursor for a Desktop archive with null cursorTrack and prepares mini
 });
 
 function openCursorSettings(host: HTMLElement) {
-  if (host.querySelector('[data-ui="camera.composition"]')) return;
-  const summary = [...host.querySelectorAll<HTMLElement>('summary')].find(
-    (element) => element.textContent === 'gallery.videoReview.cameraCursor'
-  );
+  if (
+    host.querySelector('[data-ui="camera.composition"]') ||
+    host.querySelector('[data-ui="gallery.videoReview.cameraControl"]')
+  )
+    return;
+  const summary =
+    host.querySelector<HTMLElement>('[data-camera-group="motion"] summary') ??
+    [...host.querySelectorAll<HTMLElement>('[data-ui="focus.camera"] summary')].find((element) => {
+      const label =
+        element.querySelector('.sniptale-disclosure-label')?.textContent ?? element.textContent;
+      return (
+        label === 'gallery.videoReview.cameraMotionGroup' ||
+        label === 'gallery.videoReview.cameraCursor'
+      );
+    });
+  expect(summary).toBeDefined();
   act(() => summary!.click());
+}
+
+function cursorControlDisabled(host: HTMLElement): boolean | undefined {
+  const composition = host.querySelector('[data-ui="camera.composition"]');
+  if (composition) return composition.closest('fieldset')?.disabled;
+  const button = [
+    ...host.querySelectorAll<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.cameraControl"] button'
+    ),
+  ].find((element) => element.textContent === 'gallery.videoReview.cameraControlCursor');
+  return button?.disabled;
 }
 
 it('only admits 3D cursor observations in retained half-open source spans', async () => {
@@ -708,9 +731,7 @@ it('only admits 3D cursor observations in retained half-open source spans', asyn
     await act(async () => {});
     expect(view.host.querySelector('[data-ui="camera.cursorStatus"]')).not.toBeNull();
   });
-  expect(
-    view.host.querySelector('[data-ui="camera.composition"]')?.closest('fieldset')?.disabled
-  ).toBe(true);
+  expect(cursorControlDisabled(view.host)).toBe(true);
   expect(archive.calls.map(([, interval]) => interval)).toEqual([
     { startTime: 2, duration: 1 },
     { startTime: 5, duration: 1 },
@@ -770,9 +791,7 @@ it.each([
     },
   });
   openCursorSettings(view.host);
-  expect(
-    view.host.querySelector('[data-ui="camera.composition"]')?.closest('fieldset')?.disabled
-  ).toBe(!available);
+  expect(cursorControlDisabled(view.host)).toBe(!available);
   const regions = archive.mini.mock.lastCall?.[0].focus?.regions ?? [];
   expect(regions.some((region) => region.cursorFocus)).toBe(available);
 });

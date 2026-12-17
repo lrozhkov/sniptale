@@ -323,7 +323,10 @@
 
 .review-preset-check {
   position: absolute;
-  inset: 6px auto auto 6px;
+  inset-block: auto 6px;
+  inset-inline: auto 31px;
+  display: grid;
+  place-items: center;
   padding: 2px;
   border: 1px solid var(--sniptale-color-border-strong);
   border-radius: 3px;
@@ -623,6 +626,11 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.review-preset-drawer:not([data-layout='list'])
+  .review-preset-card[aria-pressed='true']
+  .review-preset-card-label {
+  margin-inline-end: 50px;
+}
 .review-preset-tool {
   background: transparent;
   width: 32px;
@@ -665,7 +673,14 @@
   padding: 0;
 }
 .review-preset-drawer[data-layout='list']:not([data-audio]) .review-preset-check {
-  inset: 7px auto auto 11px;
+  inset-block: 50% auto;
+  inset-inline: auto 31px;
+  transform: translateY(-50%);
+}
+.review-preset-drawer[data-layout='list']:not([data-audio])
+  .review-preset-card[aria-pressed='true']
+  .review-preset-card-label {
+  margin-inline-end: 22px;
 }
 .review-preset-drawer[data-layout='list'] .review-preset-star {
   inset-block-start: 50%;

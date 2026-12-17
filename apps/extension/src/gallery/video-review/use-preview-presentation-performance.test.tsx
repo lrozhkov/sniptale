@@ -540,13 +540,21 @@ it('keeps the Standard follow/orbit receipt and source clock with the completed 
   });
   await render();
   await step(0);
-  expect(report).toHaveBeenLastCalledWith(receipts[0], 1.234567, 'source');
+  expect(report).toHaveBeenLastCalledWith(
+    { ...receipts[0], generation: 1, sceneGeneration: 1 },
+    1.234567,
+    'source'
+  );
   expect(receipts[0]?.scene.zoomRegions[0]?.cursorFocus).toBeDefined();
   expect(receipts[0]?.camera.spatial?.rotation).not.toEqual([0, 0, 0, 1]);
   expect(active.mock.calls).toEqual([['source', true]]);
   props.video.current!.currentTime = 2;
   await step(40);
-  expect(report).toHaveBeenLastCalledWith(receipts.at(-1), 2, 'source');
+  expect(report).toHaveBeenLastCalledWith(
+    { ...receipts.at(-1), generation: 1, sceneGeneration: 1 },
+    2,
+    'source'
+  );
   expect(receipts.at(-1)?.camera.centerX).not.toBe(receipts[0]?.camera.centerX);
   expect(active.mock.calls).toEqual([['source', true]]);
   expect(props.host.current!.querySelectorAll('canvas[data-preview-front="true"]')).toHaveLength(1);

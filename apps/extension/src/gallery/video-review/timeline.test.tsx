@@ -1960,3 +1960,612 @@ it('maps anchored markers onto source coordinates even after the last Speed or F
   });
   expect(onMarker).toHaveBeenCalledWith(markers[0]);
 });
+
+it('captures unmodified primary timeline clicks and skips modifier multi-select or text resize handles', () => {
+  const capture = vi.fn();
+  const clear = vi.fn();
+  const pointer = {
+    capture,
+    move: vi.fn(),
+    release: vi.fn(),
+    clear,
+  };
+  const speed = {
+    id: 'speed',
+    kind: 'speed' as const,
+    start: 1,
+    end: 3,
+    requestedStart: 1,
+    requestedEnd: 3,
+    rate: 2 as const,
+    audio: 'mute' as const,
+  };
+  const host = environment.host!;
+  act(() =>
+    environment.root!.render(
+      <ReviewTimelinePointerCaptureContext.Provider value={pointer}>
+        <ReviewTimeline
+          duration={4}
+          time={0}
+          playing={false}
+          annotations={[]}
+          markers={[]}
+          edits={[speed]}
+          selection={{ kind: 'point', time: 0 }}
+          onPlay={() => {}}
+          onSeek={() => {}}
+          onSelect={() => {}}
+          onComment={() => {}}
+          onMarker={() => {}}
+        />
+      </ReviewTimelinePointerCaptureContext.Provider>
+    )
+  );
+  const timePlane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.timePlane"]')!;
+  const gutter = parseFloat(timePlane.style.getPropertyValue('--review-track-gutter')) || 0;
+  vi.spyOn(timePlane, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(0, 0, gutter + 400, 200)
+  );
+  const editBlock = host.querySelector<HTMLElement>('[data-review-removal-key="edit:speed"]')!;
+  const button = editBlock.querySelector<HTMLButtonElement>('button')!;
+  for (const target of [timePlane, editBlock]) {
+    Object.assign(target, {
+      setPointerCapture: vi.fn(),
+      hasPointerCapture: () => true,
+      releasePointerCapture: vi.fn(),
+    });
+  }
+
+  const dispatchPointerDown = (target: Element, init: MouseEventInit = {}) => {
+    const event = new MouseEvent('pointerdown', {
+      bubbles: true,
+      button: 0,
+      buttons: 1,
+      clientX: gutter + 200,
+      ...init,
+    });
+    Object.defineProperty(event, 'pointerId', { value: 1 });
+    act(() => target.dispatchEvent(event));
+  };
+
+  dispatchPointerDown(button);
+  expect(capture).toHaveBeenCalledExactlyOnceWith(1, gutter + 200, 2);
+
+  capture.mockClear();
+  clear.mockClear();
+  dispatchPointerDown(button, { ctrlKey: true });
+  expect(capture).not.toHaveBeenCalled();
+  expect(clear).toHaveBeenCalledOnce();
+
+  clear.mockClear();
+  dispatchPointerDown(button, { shiftKey: true });
+  expect(capture).not.toHaveBeenCalled();
+  expect(clear).toHaveBeenCalledOnce();
+
+  clear.mockClear();
+  dispatchPointerDown(button, { metaKey: true });
+  expect(capture).not.toHaveBeenCalled();
+  expect(clear).toHaveBeenCalledOnce();
+
+  const textEdge = document.createElement('span');
+  textEdge.setAttribute('data-text-edge', 'start');
+  timePlane.appendChild(textEdge);
+  clear.mockClear();
+  dispatchPointerDown(textEdge);
+  expect(capture).not.toHaveBeenCalled();
+  expect(clear).toHaveBeenCalledOnce();
+});
+
+it('reports resize boundary times without moving playhead and clears on end, cancel, or reset', async () => {
+  const onResizePreviewTime = vi.fn();
+  const onChangeEdit = vi.fn();
+  const speed = {
+    id: 'speed-resize',
+    kind: 'speed' as const,
+    start: 2,
+    end: 4,
+    requestedStart: 2,
+    requestedEnd: 4,
+    rate: 2 as const,
+    audio: 'speed' as const,
+  };
+  const { host, props } = renderTimeline({
+    sourceId: 'source-a',
+    duration: 10,
+    time: 1,
+    edits: [speed],
+    onResizePreviewTime,
+    onChangeEdit,
+  });
+  const lane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.sourceLane"]')!;
+  vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 48));
+  const block = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.editBlock"]')!;
+  const captured = new Set<number>();
+  Object.assign(block, {
+    setPointerCapture: vi.fn((id: number) => captured.add(id)),
+    hasPointerCapture: vi.fn((id: number) => captured.has(id)),
+    releasePointerCapture: vi.fn((id: number) => captured.delete(id)),
+  });
+  const endHandle = block.querySelector<HTMLElement>('[data-edge="end"]')!;
+  const dispatch = async (target: Element, type: string, clientX: number, buttons = 1) => {
+    const event = new MouseEvent(type, {
+      bubbles: true,
+      button: 0,
+      buttons,
+      clientX,
+      altKey: true,
+    });
+    Object.defineProperty(event, 'pointerId', { value: 3 });
+    await act(async () => {
+      target.dispatchEvent(event);
+    });
+  };
+
+  // Drag past duration: accepted edge clamps to 10 (not raw pointer 12) and commits on release.
+  await dispatch(endHandle, 'pointerdown', 400, 1);
+  expect(onResizePreviewTime).toHaveBeenLastCalledWith(4);
+  await dispatch(block, 'pointermove', 1200, 1);
+  expect(onResizePreviewTime).toHaveBeenLastCalledWith(10);
+  await dispatch(block, 'pointerup', 1200, 0);
+  expect(onResizePreviewTime).toHaveBeenLastCalledWith(null);
+  expect(onChangeEdit).toHaveBeenCalledExactlyOnceWith(speed, { kind: 'range', start: 2, end: 10 });
+  expect(props.onSeek).not.toHaveBeenCalled();
+
+  // Escape clears resize preview without seeking.
+  await dispatch(endHandle, 'pointerdown', 400, 1);
+  await dispatch(block, 'pointermove', 500, 1);
+  expect(onResizePreviewTime).toHaveBeenLastCalledWith(5);
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  });
+  expect(onResizePreviewTime).toHaveBeenLastCalledWith(null);
+
+  // pointercancel clears resize preview without seeking.
+  await dispatch(endHandle, 'pointerdown', 400, 1);
+  await dispatch(block, 'pointermove', 550, 1);
+  expect(onResizePreviewTime).toHaveBeenLastCalledWith(5.5);
+  await dispatch(block, 'pointercancel', 550, 0);
+  expect(onResizePreviewTime).toHaveBeenLastCalledWith(null);
+
+  // lostpointercapture clears resize preview without seeking.
+  await dispatch(endHandle, 'pointerdown', 400, 1);
+  await dispatch(block, 'pointermove', 600, 1);
+  expect(onResizePreviewTime).toHaveBeenLastCalledWith(6);
+  await dispatch(block, 'lostpointercapture', 600, 0);
+  expect(onResizePreviewTime).toHaveBeenLastCalledWith(null);
+
+  // Switching sourceId while resizing clears resize preview on guide reset.
+  await dispatch(endHandle, 'pointerdown', 400, 1);
+  await dispatch(block, 'pointermove', 650, 1);
+  expect(onResizePreviewTime).toHaveBeenLastCalledWith(6.5);
+  renderTimeline({
+    sourceId: 'source-b',
+    duration: 10,
+    time: 1,
+    edits: [speed],
+    onSeek: props.onSeek,
+    onResizePreviewTime,
+    onChangeEdit,
+  });
+  expect(onResizePreviewTime).toHaveBeenLastCalledWith(null);
+  expect(props.onSeek).not.toHaveBeenCalled();
+});
+
+it('maps resize preview boundary through Freeze/Hold and Speed display clocks', () => {
+  const onResizePreviewTime = vi.fn();
+  const freeze = {
+    id: 'hold',
+    kind: 'freeze' as const,
+    start: 2,
+    end: 2,
+    requestedStart: 2,
+    requestedEnd: 2,
+    duration: 2,
+    frameTime: 1.98,
+    frameDuration: 0.04,
+  };
+  const speed = {
+    id: 'fast',
+    kind: 'speed' as const,
+    start: 4,
+    end: 6,
+    requestedStart: 4,
+    requestedEnd: 6,
+    rate: 2 as const,
+    audio: 'speed' as const,
+  };
+  const { host, props } = renderTimeline({
+    duration: 10,
+    time: 0,
+    edits: [freeze, speed],
+    onResizePreviewTime,
+  });
+  const lane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.sourceLane"]')!;
+  vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1200, 48));
+  const freezeBlock = host.querySelector<HTMLElement>(
+    '[data-ui="gallery.videoReview.freezeBlock"]'
+  )!;
+  const speedBlock = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.editBlock"]')!;
+  for (const node of [freezeBlock, speedBlock]) {
+    Object.assign(node, {
+      setPointerCapture: vi.fn(),
+      hasPointerCapture: () => true,
+      releasePointerCapture: vi.fn(),
+    });
+  }
+  const dispatch = (target: Element, type: string, clientX: number, buttons = 1) => {
+    const event = new MouseEvent(type, {
+      bubbles: true,
+      button: 0,
+      buttons,
+      clientX,
+      altKey: true,
+    });
+    Object.defineProperty(event, 'pointerId', { value: 4 });
+    act(() => target.dispatchEvent(event));
+  };
+
+  // Display duration is 12: freeze occupies display [2,4] (source 2, result [2,4]).
+  const freezeEnd = freezeBlock.querySelector<HTMLElement>('[data-edge="end"]')!;
+  dispatch(freezeEnd, 'pointerdown', 400, 1);
+  dispatch(freezeBlock, 'pointermove', 300, 1);
+  expect(onResizePreviewTime).toHaveBeenLastCalledWith(2, 3);
+  dispatch(freezeBlock, 'pointerup', 300, 0);
+  expect(onResizePreviewTime).toHaveBeenLastCalledWith(null);
+
+  // Speed [4,6] at 2x occupies display [6,8] (result [6,7]); display 7 -> source 5, result 6.5.
+  const speedEnd = speedBlock.querySelector<HTMLElement>('[data-edge="end"]')!;
+  dispatch(speedEnd, 'pointerdown', 800, 1);
+  dispatch(speedBlock, 'pointermove', 700, 1);
+  expect(onResizePreviewTime).toHaveBeenLastCalledWith(5, 6.5);
+  dispatch(speedBlock, 'pointerup', 700, 0);
+  expect(onResizePreviewTime).toHaveBeenLastCalledWith(null);
+  expect(props.onSeek).not.toHaveBeenCalled();
+});
+
+it('activates resize release handoff only after admitted changed commit across pointer lifecycles', async () => {
+  const events: string[] = [];
+  const onResizePreviewTime = vi.fn((time: number | null) => {
+    events.push(`preview:${time === null ? 'null' : time}`);
+  });
+  const onResizePreviewRelease = vi.fn((time: number) => {
+    events.push(`release:${time}`);
+  });
+  const onChangeSourceStyle =
+    vi.fn<
+      (
+        id: string,
+        range: { start: number; end: number },
+        edge?: 'start' | 'end' | 'move'
+      ) => boolean | void
+    >();
+  const style = {
+    id: 'style-1',
+    start: 2,
+    end: 4,
+    visualAnchor: [{ start: 2, end: 4, offset: 0, rate: 1 }],
+    inherit: {
+      background: true as const,
+      windowHeader: true as const,
+      sourceFilters: true as const,
+    },
+  };
+  let admitAction: ((action: () => void) => void) | undefined;
+  const beforeAction = (action: () => void) => {
+    if (admitAction) admitAction(action);
+    else action();
+  };
+  const { host } = renderTimeline({
+    duration: 10,
+    time: 1,
+    sourceStyles: [style],
+    snapTimes: [4],
+    beforeAction,
+    onChangeSourceStyle,
+    onResizePreviewTime,
+    onResizePreviewRelease,
+  });
+  const plane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.timePlane"]')!;
+  const gutter = Number.parseFloat(plane.style.getPropertyValue('--review-track-gutter')) || 0;
+  vi.spyOn(plane, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(-gutter, 0, gutter + 1000, 120)
+  );
+  const lane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.sourceLane"]')!;
+  vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 48));
+  const block = host.querySelector<HTMLElement>(
+    '[data-ui="gallery.videoReview.sourceStyleBlock"]'
+  )!;
+  const captured = new Set<number>();
+  Object.assign(block, {
+    setPointerCapture: vi.fn((id: number) => captured.add(id)),
+    hasPointerCapture: vi.fn((id: number) => captured.has(id)),
+    releasePointerCapture: vi.fn((id: number) => captured.delete(id)),
+  });
+  const endHandle = block.querySelector<HTMLElement>('[data-edge="end"]')!;
+  const dispatch = async (
+    target: Element,
+    type: string,
+    clientX: number,
+    options: { buttons?: number; altKey?: boolean; pointerId?: number } = {}
+  ) => {
+    const event = new MouseEvent(type, {
+      bubbles: true,
+      button: 0,
+      buttons: options.buttons ?? 1,
+      clientX,
+      clientY: 20,
+      altKey: options.altKey ?? false,
+    });
+    Object.defineProperty(event, 'pointerId', { value: options.pointerId ?? 7 });
+    await act(async () => {
+      target.dispatchEvent(event);
+    });
+  };
+
+  // 1. Source-style snap back to original boundary (moved > 3px, snapped back to 4): no handoff.
+  await dispatch(endHandle, 'pointerdown', 400, { buttons: 1, pointerId: 1 });
+  await dispatch(block, 'pointermove', 405, { buttons: 1, pointerId: 1 });
+  await dispatch(block, 'pointerup', 405, { buttons: 0, pointerId: 1 });
+  expect(onChangeSourceStyle).not.toHaveBeenCalled();
+  expect(onResizePreviewRelease).not.toHaveBeenCalled();
+  expect(onResizePreviewTime).toHaveBeenLastCalledWith(null);
+  expect(host.querySelector('[data-ui="gallery.videoReview.hoverTime"]')).toBeNull();
+
+  // 2. Lane owner refusal (onChange returns false): no handoff and boundary clears.
+  onChangeSourceStyle.mockReturnValueOnce(false);
+  await dispatch(endHandle, 'pointerdown', 400, { buttons: 1, pointerId: 2 });
+  await dispatch(block, 'pointermove', 600, { buttons: 1, altKey: true, pointerId: 2 });
+  await dispatch(block, 'pointerup', 600, { buttons: 0, altKey: true, pointerId: 2 });
+  expect(onChangeSourceStyle).toHaveBeenCalledTimes(1);
+  expect(onResizePreviewRelease).not.toHaveBeenCalled();
+  expect(onResizePreviewTime).toHaveBeenLastCalledWith(null);
+
+  // 3. Admission cancel / uncompleted beforeAction: no handoff and boundary clears.
+  let deferred: (() => void) | null = null;
+  admitAction = (action) => {
+    deferred = action;
+  };
+  await dispatch(endHandle, 'pointerdown', 400, { buttons: 1, pointerId: 3 });
+  await dispatch(block, 'pointermove', 600, { buttons: 1, altKey: true, pointerId: 3 });
+  await dispatch(block, 'pointerup', 600, { buttons: 0, altKey: true, pointerId: 3 });
+  expect(deferred).not.toBeNull();
+  expect(onChangeSourceStyle).toHaveBeenCalledTimes(1);
+  expect(onResizePreviewRelease).not.toHaveBeenCalled();
+  expect(onResizePreviewTime).toHaveBeenLastCalledWith(null);
+  admitAction = undefined;
+
+  // 4. Click without move (!moved) and capture loss do not retain a frame.
+  await dispatch(endHandle, 'pointerdown', 400, { buttons: 1, pointerId: 4 });
+  await dispatch(block, 'pointerup', 400, { buttons: 0, pointerId: 4 });
+  expect(onResizePreviewRelease).not.toHaveBeenCalled();
+  expect(onResizePreviewTime).toHaveBeenLastCalledWith(null);
+
+  await dispatch(endHandle, 'pointerdown', 400, { buttons: 1, pointerId: 5 });
+  await dispatch(block, 'pointermove', 550, { buttons: 1, altKey: true, pointerId: 5 });
+  await dispatch(block, 'lostpointercapture', 550, { buttons: 0, altKey: true, pointerId: 5 });
+  expect(onResizePreviewRelease).not.toHaveBeenCalled();
+  expect(onResizePreviewTime).toHaveBeenLastCalledWith(null);
+
+  // 5. Admitted changed resize activates handoff before boundary reset without flashing back.
+  events.length = 0;
+  onChangeSourceStyle.mockReturnValueOnce(true);
+  await dispatch(endHandle, 'pointerdown', 400, { buttons: 1, pointerId: 6 });
+  await dispatch(block, 'pointermove', 600, { buttons: 1, altKey: true, pointerId: 6 });
+  await dispatch(block, 'pointerup', 600, { buttons: 0, altKey: true, pointerId: 6 });
+  expect(onChangeSourceStyle).toHaveBeenLastCalledWith('style-1', { start: 2, end: 6 }, 'end');
+  expect(onResizePreviewRelease).toHaveBeenCalledExactlyOnceWith(6);
+  expect(events).toEqual(['preview:4', 'preview:6', 'release:6', 'preview:null']);
+
+  // 6. Following pointercancel does not reuse the previous release sample.
+  await dispatch(endHandle, 'pointerdown', 400, { buttons: 1, pointerId: 7 });
+  await dispatch(block, 'pointermove', 700, { buttons: 1, altKey: true, pointerId: 7 });
+  await dispatch(block, 'pointercancel', 700, { buttons: 0, altKey: true, pointerId: 7 });
+  expect(onResizePreviewRelease).toHaveBeenCalledTimes(1);
+  expect(onResizePreviewTime).toHaveBeenLastCalledWith(null);
+});
+
+it('waits for async edit and cut-transition settlement before resize release handoff', async () => {
+  const events: string[] = [];
+  const onResizePreviewTime = vi.fn((time: number | null) => {
+    events.push(`preview:${time === null ? 'null' : time}`);
+  });
+  const onResizePreviewRelease = vi.fn((time: number) => {
+    events.push(`release:${time}`);
+  });
+  const onHoverTime = vi.fn((time: number | null) => {
+    if (time !== null) events.push(`hover:${time}`);
+  });
+  const deferred = () => {
+    let resolve!: (value: boolean) => void;
+    let reject!: (reason: Error) => void;
+    const promise = new Promise<boolean>((yes, no) => {
+      resolve = yes;
+      reject = no;
+    });
+    return { promise, resolve, reject };
+  };
+  let editPending = deferred();
+  let cutPending = deferred();
+  const onChangeCutTransition = vi.fn(() => cutPending.promise);
+  const cutEdit = {
+    id: 'cut-async',
+    kind: 'cut' as const,
+    start: 4,
+    end: 6,
+    requestedStart: 4,
+    requestedEnd: 6,
+    transition: { type: 'dissolve' as const, before: 0.5, after: 0.5 },
+  };
+  const { host } = renderTimeline({
+    duration: 10,
+    time: 1,
+    edits: [cutEdit],
+    selectedEditId: cutEdit.id,
+    onChangeEdit: () => editPending.promise,
+    onChangeCutTransition,
+    onHoverTime,
+    onResizePreviewTime,
+    onResizePreviewRelease,
+  });
+  const plane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.timePlane"]')!;
+  const gutter = Number.parseFloat(plane.style.getPropertyValue('--review-track-gutter')) || 0;
+  vi.spyOn(plane, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(-gutter, 0, gutter + 1000, 120)
+  );
+  const lane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.sourceLane"]')!;
+  vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 48));
+  const block = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.editBlock"]')!;
+  const endHandle = block.querySelector<HTMLElement>('[data-edge="end"]')!;
+  const attachCapture = <T extends HTMLElement>(node: T) => {
+    Object.assign(node, {
+      setPointerCapture: vi.fn(),
+      hasPointerCapture: () => true,
+      releasePointerCapture: vi.fn(),
+    });
+    return node;
+  };
+  attachCapture(block);
+  const queryCutBefore = () =>
+    attachCapture(
+      host.querySelector<HTMLButtonElement>(
+        '[data-ui="gallery.videoReview.cutTransitionHandle"][data-cut-transition-side="before"]'
+      )!
+    );
+  const dispatch = async (
+    target: Element,
+    type: string,
+    clientX: number,
+    options: { buttons?: number; pointerId?: number; relatedTarget?: EventTarget | null } = {}
+  ) => {
+    const event = new MouseEvent(type, {
+      bubbles: true,
+      button: 0,
+      buttons: options.buttons ?? 1,
+      clientX,
+      clientY: 20,
+      altKey: true,
+      ...(options.relatedTarget !== undefined ? { relatedTarget: options.relatedTarget } : {}),
+    });
+    Object.defineProperty(event, 'pointerId', { value: options.pointerId ?? 1 });
+    await act(async () => {
+      target.dispatchEvent(event);
+    });
+  };
+
+  // 1. Controlled pending edit resize holds clear until true settlement, then hands off once.
+  events.length = 0;
+  await dispatch(endHandle, 'pointerdown', 600, { buttons: 1, pointerId: 1 });
+  await dispatch(block, 'pointermove', 700, { buttons: 1, pointerId: 1 });
+  await dispatch(block, 'pointerup', 700, { buttons: 0, pointerId: 1 });
+  expect(onResizePreviewRelease).not.toHaveBeenCalled();
+  expect(events).toEqual(['preview:6', 'preview:7']);
+  await act(async () => {
+    editPending.resolve(true);
+    await editPending.promise;
+  });
+  expect(events).toEqual(['preview:6', 'preview:7', 'release:7', 'preview:null']);
+
+  // 2. False settlement clears without release handoff.
+  editPending = deferred();
+  events.length = 0;
+  await dispatch(endHandle, 'pointerdown', 600, { buttons: 1, pointerId: 2 });
+  await dispatch(block, 'pointermove', 750, { buttons: 1, pointerId: 2 });
+  await dispatch(block, 'pointerup', 750, { buttons: 0, pointerId: 2 });
+  await act(async () => {
+    editPending.resolve(false);
+    await editPending.promise;
+  });
+  expect(onResizePreviewRelease).toHaveBeenCalledTimes(1);
+  expect(events).toEqual(['preview:6', 'preview:7.5', 'preview:null']);
+
+  // 3. Rejected promise clears without release handoff.
+  editPending = deferred();
+  events.length = 0;
+  await dispatch(endHandle, 'pointerdown', 600, { buttons: 1, pointerId: 3 });
+  await dispatch(block, 'pointermove', 800, { buttons: 1, pointerId: 3 });
+  await dispatch(block, 'pointerup', 800, { buttons: 0, pointerId: 3 });
+  await act(async () => {
+    editPending.reject(new Error('commit rejected'));
+    await editPending.promise.catch(() => {});
+  });
+  expect(onResizePreviewRelease).toHaveBeenCalledTimes(1);
+  expect(events).toEqual(['preview:6', 'preview:8', 'preview:null']);
+
+  // 4. Pointer move while pending cancels approval, keeps pointer unblocked, and ignores late true.
+  editPending = deferred();
+  events.length = 0;
+  await dispatch(endHandle, 'pointerdown', 600, { buttons: 1, pointerId: 4 });
+  await dispatch(block, 'pointermove', 850, { buttons: 1, pointerId: 4 });
+  await dispatch(block, 'pointerup', 850, { buttons: 0, pointerId: 4 });
+  await dispatch(plane, 'pointermove', 200, { buttons: 0, pointerId: 4 });
+  expect(events).toEqual(['preview:6', 'preview:8.5', 'preview:null', 'hover:2']);
+  await act(async () => {
+    editPending.resolve(true);
+    await editPending.promise;
+  });
+  expect(onResizePreviewRelease).toHaveBeenCalledTimes(1);
+
+  // 5. Pointer leave while pending clears immediately and ignores late true.
+  editPending = deferred();
+  events.length = 0;
+  await dispatch(endHandle, 'pointerdown', 600, { buttons: 1, pointerId: 5 });
+  await dispatch(block, 'pointermove', 820, { buttons: 1, pointerId: 5 });
+  await dispatch(block, 'pointerup', 820, { buttons: 0, pointerId: 5 });
+  await dispatch(plane, 'pointerout', 820, {
+    buttons: 0,
+    pointerId: 5,
+    relatedTarget: document.body,
+  });
+  expect(events).toEqual(['preview:6', 'preview:8.2', 'preview:null']);
+  await act(async () => {
+    editPending.resolve(true);
+    await editPending.promise;
+  });
+  expect(onResizePreviewRelease).toHaveBeenCalledTimes(1);
+
+  // 6. Async cut transition waits for settlement: false refuses handoff, true approves once.
+  const cutBefore = queryCutBefore();
+  events.length = 0;
+  await dispatch(cutBefore, 'pointerdown', 350, { buttons: 1, pointerId: 6 });
+  await dispatch(cutBefore, 'pointermove', 300, { buttons: 1, pointerId: 6 });
+  expect(cutBefore.style.left).toBe('30%');
+  expect(events).toEqual(['preview:3.5', 'preview:3']);
+  await dispatch(cutBefore, 'pointerup', 300, { buttons: 0, pointerId: 6 });
+  expect(onChangeCutTransition).toHaveBeenCalledTimes(1);
+  expect(onChangeCutTransition).toHaveBeenLastCalledWith(cutEdit, {
+    type: 'dissolve',
+    before: expect.closeTo(1),
+    after: 0.5,
+  });
+  expect(onResizePreviewRelease).toHaveBeenCalledTimes(1);
+  expect(events).toEqual(['preview:3.5', 'preview:3']);
+  await act(async () => {
+    cutPending.resolve(false);
+    await cutPending.promise;
+  });
+  expect(onResizePreviewRelease).toHaveBeenCalledTimes(1);
+  expect(events).toEqual(['preview:3.5', 'preview:3', 'preview:null']);
+
+  cutPending = deferred();
+  events.length = 0;
+  await dispatch(cutBefore, 'pointerdown', 350, { buttons: 1, pointerId: 7 });
+  await dispatch(cutBefore, 'pointermove', 250, { buttons: 1, pointerId: 7 });
+  expect(cutBefore.style.left).toBe('25%');
+  expect(events).toEqual(['preview:3.5', 'preview:2.5']);
+  await dispatch(cutBefore, 'pointerup', 250, { buttons: 0, pointerId: 7 });
+  expect(onChangeCutTransition).toHaveBeenCalledTimes(2);
+  expect(onChangeCutTransition).toHaveBeenLastCalledWith(cutEdit, {
+    type: 'dissolve',
+    before: expect.closeTo(1.5),
+    after: 0.5,
+  });
+  expect(onResizePreviewRelease).toHaveBeenCalledTimes(1);
+  expect(events).toEqual(['preview:3.5', 'preview:2.5']);
+  await act(async () => {
+    cutPending.resolve(true);
+    await cutPending.promise;
+  });
+  expect(onResizePreviewRelease).toHaveBeenCalledTimes(2);
+  expect(onResizePreviewRelease).toHaveBeenLastCalledWith(2.5);
+  expect(events).toEqual(['preview:3.5', 'preview:2.5', 'release:2.5', 'preview:null']);
+});

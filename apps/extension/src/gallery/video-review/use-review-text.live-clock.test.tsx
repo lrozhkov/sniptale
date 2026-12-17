@@ -16,6 +16,8 @@ it('adds text at the live result clock inside a freeze without a root render', (
   let resultTime = 4;
   let text = createReviewTextDocument();
   let editor!: ReturnType<typeof useReviewText>;
+  const select = vi.fn();
+  const seek = vi.fn();
   const edits = [
     {
       id: 'hold',
@@ -52,8 +54,8 @@ it('adds text at the live result clock inside a freeze without a root render', (
       setText: (update: Parameters<Parameters<typeof useReviewText>[0]['setText']>[0]) => {
         text = update(text) ?? createReviewTextDocument();
       },
-      select: vi.fn(),
-      seek: vi.fn(),
+      select,
+      seek,
       pause: vi.fn(),
     };
     editor = useReviewText(input);
@@ -64,6 +66,19 @@ it('adds text at the live result clock inside a freeze without a root render', (
     resultTime = 7;
     act(() => editor.add());
     expect(text.fragments[0]).toMatchObject({ start: 7, end: 10, timeDomain: 'result' });
+    expect(select).toHaveBeenLastCalledWith(
+      { kind: 'text', id: text.fragments[0]!.id },
+      expect.anything(),
+      { kind: 'preserve' }
+    );
+    expect(seek).not.toHaveBeenCalled();
+
+    // Explicit jump keeps default seek/selection behavior.
+    act(() => editor.jump(text.fragments[0]!, true));
+    expect(select).toHaveBeenLastCalledWith(
+      { kind: 'text', id: text.fragments[0]!.id },
+      expect.anything()
+    );
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();

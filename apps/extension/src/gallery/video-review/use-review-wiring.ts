@@ -178,13 +178,13 @@ export function useReviewEditorWiring(args: {
     edits: args.document.edits,
     selectedOriginalId:
       args.activeSelection.kind === 'original-audio' ? args.activeSelection.id : null,
-    onOriginalSelection: (id, context) => {
+    onOriginalSelection: (id, context, intent) => {
       const apply = (captured: ReviewCommandContext) => {
         const time = reviewCommandSourceTime(captured);
-        const accepted = args.setActiveSelection(
-          id ? { kind: 'original-audio', id } : { kind: 'none' },
-          captured
-        );
+        const selection: ReviewSelection = id ? { kind: 'original-audio', id } : { kind: 'none' };
+        const accepted = intent
+          ? args.setActiveSelection(selection, captured, intent)
+          : args.setActiveSelection(selection, captured);
         if (accepted !== false && id && time !== null)
           args.setTimelineSelection({ kind: 'point', time });
       };
@@ -195,8 +195,12 @@ export function useReviewEditorWiring(args: {
       }
     },
     selectedId: args.activeSelection.kind === 'audio' ? args.activeSelection.id : null,
-    onSelectionChange: (value, context) =>
-      args.setActiveSelection(value ? { kind: 'audio', ...value } : { kind: 'none' }, context),
+    onSelectionChange: (value, context, intent) => {
+      const selection: ReviewSelection = value ? { kind: 'audio', ...value } : { kind: 'none' };
+      return intent
+        ? args.setActiveSelection(selection, context, intent)
+        : args.setActiveSelection(selection, context);
+    },
   });
   useOriginalAudioToolLifecycle(args.activeSelection.kind, audio);
   const text = useReviewText({

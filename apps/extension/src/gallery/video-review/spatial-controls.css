@@ -18,6 +18,39 @@
   justify-content: flex-end;
   padding-inline: 8px;
 }
+.review-spatial-context-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 6px;
+  min-width: 0;
+  min-height: 28px;
+  padding-inline: 8px;
+}
+.review-spatial-axis-wrap {
+  flex: 1 1 132px;
+  min-width: 0;
+}
+.review-spatial-axis-wrap .sniptale-parameter-row {
+  padding-inline: 0;
+}
+.review-spatial-gesture-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font: 500 12px / 18px var(--sniptale-font-sans);
+  color: var(--sniptale-color-text-secondary);
+}
+.review-spatial-gesture-badge svg {
+  flex: none;
+  color: var(--sniptale-color-accent);
+}
+.review-spatial-context-reset {
+  flex: none;
+  font-size: 0.75rem;
+}
 .review-spatial-tools .review-spatial-tool {
   flex: 0 1 28px;
   min-width: 28px;

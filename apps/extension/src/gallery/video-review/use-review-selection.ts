@@ -225,13 +225,13 @@ export type ReviewTimelinePointerCapture = {
 export const ReviewTimelinePointerCaptureContext =
   createContext<ReviewTimelinePointerCapture | null>(null);
 
-/** Selection seeks according to origin: inspector midpoint, timeline pointer hit, or preserved playhead. */
+/** Selection seeks according to origin: timeline pointer hit, default fallback, or preserved playhead. */
 export function reviewSelectionSeekTarget(
   selection: ReviewSelection,
   context: SelectionNavigation,
   intent: ReviewSelectionSeekIntent = { kind: 'default' }
 ): ReviewSelectionSeekTarget | null {
-  if (intent.kind === 'preserve') return null;
+  if (intent.kind === 'preserve' || intent.kind === 'inspector-list') return null;
   const heldAudio = reviewHeldAudioSelectionPlacement(selection, context.advanced);
   if (
     heldAudio ||
@@ -263,22 +263,6 @@ export function reviewSelectionSeekTarget(
   const sorted = intervals.toSorted((a, b) => a.start - b.start);
   const first = sorted[0]!;
   const isPoint = sorted.length === 1 && first.start === first.end;
-  if (intent.kind === 'inspector-list') {
-    if (selection.kind === 'webcam-position' || isPoint) {
-      return { domain: first.domain, time: first.start };
-    }
-    const minStart = first.start;
-    const maxEnd = Math.max(...sorted.map((range) => range.end));
-    const mid = (minStart + maxEnd) / 2;
-    if (sorted.some((range) => mid >= range.start && mid < range.end)) {
-      return { domain: first.domain, time: mid };
-    }
-    let longest = first;
-    for (const range of sorted) {
-      if (range.end - range.start > longest.end - longest.start) longest = range;
-    }
-    return { domain: longest.domain, time: (longest.start + longest.end) / 2 };
-  }
   const alreadyWithinSelection = () =>
     sorted.some((range) => {
       const time = range.domain === 'source' ? context.sourceTime : context.resultTime;
@@ -287,14 +271,12 @@ export function reviewSelectionSeekTarget(
         : time >= range.start && time < range.end;
     });
   if (intent.kind === 'timeline-pointer') {
-    if (selection.kind === 'webcam-position') {
+    if (selection.kind === 'webcam-position' || isPoint) {
       const time = first.domain === 'source' ? context.sourceTime : context.resultTime;
       return Math.abs(time - first.start) <= 0.001
         ? null
         : { domain: first.domain, time: first.start };
     }
-    if (alreadyWithinSelection()) return null;
-    if (isPoint) return { domain: first.domain, time: first.start };
     if (Number.isFinite(intent.displayTime)) {
       const effectiveEdits = resolveQuickEditEffectiveEdits(
         context.document.edits,
@@ -315,7 +297,20 @@ export function reviewSelectionSeekTarget(
           best = { domain: range.domain, time: clamped, distance };
         }
       }
-      if (best) return { domain: best.domain, time: best.time };
+      if (best) {
+        if (best.domain === 'source' && best.distance <= 1e-9) {
+          const part = display.parts.find(
+            ({ start, end }) => clampedDisplay >= start && clampedDisplay < end
+          );
+          if (
+            part?.segment.kind === 'freeze' &&
+            part.segment.resultStart < part.segment.resultEnd
+          ) {
+            return { domain: 'result', time: display.displayToResult(clampedDisplay) };
+          }
+        }
+        return { domain: best.domain, time: best.time };
+      }
     }
     return { domain: first.domain, time: first.start };
   }
@@ -340,20 +335,16 @@ function seekAuthoredDisplayRange(
   const playhead = hold
     ? display.resultToDisplay(context.resultTime)
     : display.sourceToDisplay(context.sourceTime);
-  if (intent.kind !== 'inspector-list') {
-    const alreadyThere =
-      point && intent.kind === 'timeline-pointer'
-        ? Math.abs(playhead - range.start) <= 0.001
-        : playhead >= range.start && playhead < range.end;
-    if (alreadyThere) return null;
+  if (intent.kind === 'timeline-pointer') {
+    if (point && Math.abs(playhead - range.start) <= 0.001) return null;
+  } else if (playhead >= range.start && playhead < range.end) {
+    return null;
   }
   const at = point
     ? range.start
-    : intent.kind === 'inspector-list'
-      ? (range.start + range.end) / 2
-      : intent.kind === 'timeline-pointer' && Number.isFinite(intent.displayTime)
-        ? Math.max(range.start, Math.min(range.end, intent.displayTime))
-        : range.start;
+    : intent.kind === 'timeline-pointer' && Number.isFinite(intent.displayTime)
+      ? Math.max(range.start, Math.min(range.end, intent.displayTime))
+      : range.start;
   const part = display.parts.find(({ start, end }) => at >= start && at < end);
   if (part?.segment.kind === 'freeze') {
     if (part.segment.resultStart < part.segment.resultEnd)

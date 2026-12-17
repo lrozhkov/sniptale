@@ -437,7 +437,7 @@ it('trims the right edge through its drag handle', async () => {
     );
   await send('pointerdown', edge, 0);
   await send('pointermove', edge, 100);
-  expect(host.querySelector<HTMLElement>('[data-resizing]')?.style.left).toBe('600px');
+  expect(host.querySelector<HTMLElement>('[data-resizing]')?.style.left).toBe('calc(60% - 0.5px)');
   await send('pointerup', block, 100);
   expect(host.querySelector('[data-resizing]')).toBeNull();
   expect(onTrimClip).toHaveBeenCalledWith('voiceover', 'a1', 'end', 6, undefined);
@@ -2027,3 +2027,59 @@ it('draws only markers within the current audio trim', () => {
       ?.getAttribute('d')
   ).toBe('M25.0000 0V35M75.0000 0V35');
 });
+
+it.each(['voiceover', 'music'] as const)(
+  'keeps %s row, toggle and clip pieces mounted across shared muted off and on transitions',
+  async (lane) => {
+    function Harness() {
+      const [audio, setAudio] = useState<QuickEditAudioState>(() => ({
+        original: { volume: 1, muted: false },
+        voiceover: lane === 'voiceover' ? [clip('clip-1', 1, 3)] : [],
+        music: lane === 'music' ? [{ ...clip('clip-1', 1, 3), role: 'sfx' }] : [],
+      }));
+      return (
+        <ReviewAudioTrack
+          lane={lane}
+          audio={audio}
+          duration={10}
+          selectedId={null}
+          busy={false}
+          onSelect={onSelect}
+          onMoveClip={onMoveClip}
+          onTrimClip={onTrimClip}
+          onOriginal={onOriginal}
+          onImportFile={onImportFile}
+          onMuteLane={(target) =>
+            setAudio((current) => {
+              const allMuted = current[target].every((item) => item.muted);
+              return {
+                ...current,
+                [target]: current[target].map((item) => ({ ...item, muted: !allMuted })),
+              };
+            })
+          }
+        />
+      );
+    }
+    await act(async () => root.render(<Harness />));
+    const row = () => host.querySelector(`[data-review-track="${lane}"]`)!;
+    const header = () => host.querySelector(`[data-review-header-track="${lane}"]`)!;
+    const toggle = () => header().querySelector<HTMLButtonElement>('[data-track-controls] button')!;
+    const piece = () => row().querySelector('[data-audio-id="clip-1"] > .review-timeline-item');
+    expect(row().getAttribute('data-review-track-muted')).toBe('false');
+    expect(header().getAttribute('data-review-header-muted')).toBe('false');
+    expect(piece()).not.toBeNull();
+
+    await act(async () => toggle().click());
+    expect(row().getAttribute('data-review-track-muted')).toBe('true');
+    expect(header().getAttribute('data-review-header-muted')).toBe('true');
+    expect(toggle().getAttribute('aria-pressed')).toBe('false');
+    expect(piece()).not.toBeNull();
+
+    await act(async () => toggle().click());
+    expect(row().getAttribute('data-review-track-muted')).toBe('false');
+    expect(header().getAttribute('data-review-header-muted')).toBe('false');
+    expect(toggle().getAttribute('aria-pressed')).toBe('true');
+    expect(piece()).not.toBeNull();
+  }
+);

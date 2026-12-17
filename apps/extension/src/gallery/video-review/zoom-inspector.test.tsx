@@ -13,11 +13,18 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ReviewZoomInspector, ReviewZoomLinkInspector } from './zoom-inspector';
 import { ReviewInspectorPresentation } from './inspector-sections';
+import { ReviewIntervalMap } from './interval-timing';
+import {
+  ReviewPlaybackPresentationClockContext,
+  type ReviewPlaybackPresentationClock,
+} from './playback-presentation-clock';
 import { ReviewPresetDrawerHost } from './preset-drawer';
 import { OverflowHintScope } from '../../ui/compact-inspector-controls/overflow-hint';
+import { buildReviewTimeMap } from '../../features/video/review/timeline';
 
 import type { QuickEditZoomRegion } from '../../features/video/review/advanced/types';
 import type { QuickEditZoomRegionPatch } from '../../features/video/review/advanced/zoom';
+import type { ReviewEdit } from '../../features/video/review/types';
 
 vi.mock('../../platform/i18n', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../platform/i18n')>()),
@@ -292,7 +299,12 @@ it('shares disposable tool navigation between the preview and exact fields', () 
       />
     )
   );
+  const rotationToggle = () =>
+    host.querySelector<HTMLButtonElement>(
+      '[data-ui="focus.camera.orientationGesture"] button[aria-label="gallery.videoReview.spatialToolRotation"]'
+    )!;
   expect(field('gallery.videoReview.perspectiveX')).not.toBeNull();
+  expect(rotationToggle().getAttribute('aria-pressed')).toBe('false');
   act(() =>
     [...host.querySelectorAll('button')]
       .find((button) => button.textContent === 'Rotate preview')!
@@ -300,7 +312,8 @@ it('shares disposable tool navigation between the preview and exact fields', () 
   );
   expect(field('gallery.videoReview.zoomScale')).toBeNull();
   expect(field('gallery.videoReview.perspectiveZ')).not.toBeNull();
-  expect(field('gallery.videoReview.perspectiveX')).toBeNull();
+  expect(field('gallery.videoReview.perspectiveX')).not.toBeNull();
+  expect(rotationToggle().getAttribute('aria-pressed')).toBe('true');
   const preview = [...host.querySelectorAll('button')].find(
     (button) => button.textContent === 'Rotate preview'
   )!;
@@ -319,7 +332,8 @@ it('shares disposable tool navigation between the preview and exact fields', () 
     [...host.querySelectorAll('button')].find((button) => button.textContent === 'Rotate preview')
   ).toBe(preview);
   expect(field('gallery.videoReview.perspectiveZ')).not.toBeNull();
-  expect(field('gallery.videoReview.perspectiveX')).toBeNull();
+  expect(field('gallery.videoReview.perspectiveX')).not.toBeNull();
+  expect(rotationToggle().getAttribute('aria-pressed')).toBe('true');
   expect(onChange).not.toHaveBeenCalled();
 });
 
@@ -1023,14 +1037,6 @@ it('shows Border animation phases independently in all settings', async () => {
   }
 });
 
-function expandCameraCursor() {
-  act(() =>
-    [...host.querySelectorAll<HTMLElement>('summary')]
-      .find((button) => button.textContent?.includes('gallery.videoReview.cameraCursor'))!
-      .click()
-  );
-}
-
 it('keeps saved 3D composition disabled without a cursor and exposes manual angles', async () => {
   const onChange = vi.fn();
   await act(async () =>
@@ -1048,12 +1054,17 @@ it('keeps saved 3D composition disabled without a cursor and exposes manual angl
       />
     )
   );
-  expandCameraCursor();
-  const composition = host.querySelector('[data-ui="camera.composition"]');
-  expect(composition?.closest('fieldset')?.disabled).toBe(true);
-  expect(composition?.querySelector('[aria-pressed="true"]')?.textContent).toContain(
-    'editor.scene.cameraCompositionOff'
-  );
+  const control = host.querySelector('[data-ui="gallery.videoReview.cameraControl"]')!;
+  expect(control).not.toBeNull();
+  const cursorButton = control.querySelector<HTMLButtonElement>(
+    'button[aria-label="gallery.videoReview.cameraControlCursor"]'
+  )!;
+  expect(cursorButton.disabled).toBe(true);
+  const manualButton = control.querySelector<HTMLButtonElement>(
+    'button[aria-label="gallery.videoReview.cameraControlManual"]'
+  )!;
+  expect(manualButton.getAttribute('aria-pressed')).toBe('true');
+  expect(control.querySelector('[data-ui="camera.cursorStatus"]')).not.toBeNull();
   expect(field('gallery.videoReview.perspectiveY')).not.toBeNull();
   expect(onChange).not.toHaveBeenCalled();
 });
@@ -1077,12 +1088,11 @@ it('offers cursor rotation only on 3D and has no focus-type chooser', async () =
     )
   );
   expect(host.querySelector('[data-ui="gallery.videoReview.focusType"]')).toBeNull();
-  expandCameraCursor();
-  const orbit = host.querySelector<HTMLButtonElement>(
-    '[title="editor.scene.cameraCompositionOrbit"]'
+  const cursorMode = host.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.cameraControl"] button[aria-label="gallery.videoReview.cameraControlCursor"]'
   )!;
-  expect(orbit).not.toBeNull();
-  await act(async () => orbit.click());
+  expect(cursorMode).not.toBeNull();
+  await act(async () => cursorMode.click());
   expect(change).toHaveBeenLastCalledWith({
     cursorComposition: { mode: 'orbit', amount: 0.5, smoothness: 0.6 },
   });
@@ -1100,6 +1110,7 @@ it('offers cursor rotation only on 3D and has no focus-type chooser', async () =
   expect(field('gallery.videoReview.perspectiveX')).toBeNull();
   expect(field('gallery.videoReview.zoomScale')).toBeNull();
   expect(host.querySelector('[data-ui="focus.spatialMotion"]')).toBeNull();
+  expect(host.querySelector('[data-ui="camera.composition"]')).not.toBeNull();
 });
 
 it('groups keyed Focus overview sections across all five families and omits empty groups', async () => {
@@ -1172,7 +1183,7 @@ it('groups keyed Focus overview sections across all five families and omits empt
           },
         })),
       },
-      headings: ['gallery.videoReview.focusTrajectory'],
+      headings: ['gallery.videoReview.properties', 'gallery.videoReview.focusTrajectory'],
       hasAnimation: false,
     },
     {
@@ -1194,6 +1205,7 @@ it('groups keyed Focus overview sections across all five families and omits empt
         })),
       },
       headings: [
+        'gallery.videoReview.properties',
         'gallery.videoReview.focusTrajectory',
         'videoEditor.sidebar.inspectorGroupAnimation',
       ],
@@ -1244,6 +1256,14 @@ it('groups keyed Focus overview sections across all five families and omits empt
       return heading!.textContent;
     });
     expect(headings, item.name).toEqual(item.headings);
+    const binding = host.querySelector<HTMLElement>(
+      '[role="group"][aria-label="gallery.videoReview.audioBinding"]'
+    );
+    expect(binding, `${item.name} binding`).not.toBeNull();
+    expect(
+      binding?.closest('[data-section="points"]'),
+      `${item.name} binding section`
+    ).not.toBeNull();
     const trajectoryHeading = groups
       .find(
         (group) =>
@@ -1407,4 +1427,700 @@ it('keeps cursor composition global across camera keys', async () => {
   expect(host.querySelectorAll('[data-focus-key-row]')).toHaveLength(2);
   expect(host.querySelectorAll('[data-ui="camera.composition"]')).toHaveLength(1);
   expect(host.querySelector('[data-ui="camera.cursorStatus"]')).not.toBeNull();
+});
+
+it('places binding inside the framing section across all unkeyed focus types', async () => {
+  const cases: readonly { name: string; region: QuickEditZoomRegion; cursorAvailable?: boolean }[] =
+    [
+      { name: 'zoom', region },
+      { name: 'spotlight', region: { ...region, spotlight: createQuickEditSpotlight() } },
+      {
+        name: 'lens',
+        region: {
+          ...region,
+          spotlight: { ...createQuickEditSpotlight(), effect: 'magnify', magnification: 2 },
+        },
+      },
+      { name: 'border', region: { ...region, border: createQuickEditBorder() } },
+      { name: '3d', region: { ...region, effect: '3d' } },
+      {
+        name: '3d-cursor',
+        region: {
+          ...region,
+          effect: '3d',
+          cursorComposition: { mode: 'orbit', amount: 0.5, smoothness: 0.6 },
+        },
+        cursorAvailable: true,
+      },
+    ];
+  for (const item of cases) {
+    const onChange = vi.fn();
+    await act(async () =>
+      root.render(
+        <ReviewZoomInspector
+          region={item.region}
+          cursorAvailable={item.cursorAvailable}
+          onChange={onChange}
+          onReset={vi.fn()}
+          onDelete={vi.fn()}
+        />
+      )
+    );
+    const binding = host.querySelector<HTMLElement>(
+      '[role="group"][aria-label="gallery.videoReview.audioBinding"]'
+    );
+    expect(binding, item.name).not.toBeNull();
+    expect(binding?.closest('[data-section="framing"]'), item.name).not.toBeNull();
+    const buttons = [...binding!.querySelectorAll<HTMLButtonElement>('button')];
+    expect(
+      buttons.map((b) => b.getAttribute('aria-label')),
+      item.name
+    ).toEqual(['gallery.videoReview.bindTimeline', 'gallery.videoReview.bindRecording']);
+    expect(
+      buttons.every((b) => !b.disabled),
+      item.name
+    ).toBe(true);
+    expect(buttons[1]?.getAttribute('aria-pressed'), item.name).toBe('true');
+    await act(async () => buttons[0]!.click());
+    expect(onChange, item.name).toHaveBeenCalledExactlyOnceWith({ binding: 'timeline' });
+  }
+});
+
+it('pairs 3D preview with camera groups, active mode params, and auto-composition', async () => {
+  const onChange = vi.fn();
+  const pose = {
+    enabled: true,
+    rotateX: 10,
+    rotateY: 15,
+    rotateZ: 0,
+    strength: 0.5,
+    camera: defaultVirtualCamera(),
+  };
+  const spatial: QuickEditZoomRegion = {
+    ...region,
+    effect: '3d',
+    perspective: pose,
+    cursorComposition: { mode: 'off', amount: 0.5, smoothness: 0.6 },
+  };
+  await act(async () =>
+    root.render(
+      <ReviewZoomInspector
+        region={spatial}
+        cursorAvailable
+        onChange={onChange}
+        onReset={vi.fn()}
+        onDelete={vi.fn()}
+        preview={<div data-test-3d-preview>3D Preview</div>}
+      />
+    )
+  );
+  const framing = host.querySelector('[data-section="framing"]')!;
+  const preview = framing.querySelector('[data-test-3d-preview]')!;
+  const targetX = framing.querySelector('input[aria-label="gallery.videoReview.camera_targetX"]')!;
+  const targetY = framing.querySelector('input[aria-label="gallery.videoReview.camera_targetY"]')!;
+  const distance = framing.querySelector(
+    'input[aria-label="gallery.videoReview.camera_distance"]'
+  )!;
+  const rotateX = framing.querySelector('input[aria-label="gallery.videoReview.perspectiveX"]')!;
+  const rotateY = framing.querySelector('input[aria-label="gallery.videoReview.perspectiveY"]')!;
+  const rotateZ = framing.querySelector('input[aria-label="gallery.videoReview.perspectiveZ"]')!;
+  expect(targetY).not.toBeNull();
+  expect(distance).not.toBeNull();
+  expect(rotateY).not.toBeNull();
+  expect(rotateZ).not.toBeNull();
+  const lensSummary = [...framing.querySelectorAll('summary')].find((node) =>
+    node.textContent?.includes('gallery.videoReview.cameraLensGroup')
+  )!;
+  const motionSummary = [...framing.querySelectorAll('summary')].find((node) =>
+    node.textContent?.includes('gallery.videoReview.cameraMotionGroup')
+  )!;
+  expect(preview.compareDocumentPosition(targetX) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(targetX.compareDocumentPosition(rotateX) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(
+    rotateX.compareDocumentPosition(lensSummary) & Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy();
+  expect(
+    lensSummary.compareDocumentPosition(motionSummary) & Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy();
+
+  // Manual mode is open immediately: shows preset move, hides inactive SpatialMotionFields.
+  expect(framing.querySelector('[data-ui="gallery.videoReview.cameraAnimation"]')).not.toBeNull();
+  expect(framing.querySelector('[data-ui="focus.spatialMotion"]')).toBeNull();
+  const presetTrigger = framing.querySelector<HTMLButtonElement>(
+    'button[aria-label="gallery.videoReview.cameraMove"]'
+  )!;
+  expect(presetTrigger).not.toBeNull();
+  await act(async () => presetTrigger.click());
+  const shiftOption = [
+    ...document.body.querySelectorAll<HTMLButtonElement>('[role="option"]'),
+  ].find((node) => node.textContent?.includes('gallery.videoReview.cameraPreset_shift'))!;
+  await act(async () => shiftOption.click());
+  expect(onChange).toHaveBeenCalledWith({
+    keys: cameraPresetKeys(pose, 'shift').map((key) => ({ ...key, id: expect.any(String) })),
+  });
+
+  // Switching to auto-motion emits enabled spatialMotion and shows SpatialMotionFields when active.
+  const autoMotionBtn = framing.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.cameraControl"] button[aria-label="gallery.videoReview.cameraControlAutoMotion"]'
+  )!;
+  await act(async () => autoMotionBtn.click());
+  expect(onChange).toHaveBeenLastCalledWith({
+    spatialMotion: {
+      enabled: true,
+      end: { ...pose, rotateY: -15 },
+      easing: 'ease-in-out',
+    },
+  });
+  await act(async () =>
+    root.render(
+      <ReviewZoomInspector
+        region={{
+          ...spatial,
+          spatialMotion: { enabled: true, end: { ...pose, rotateY: -15 }, easing: 'ease-in-out' },
+        }}
+        cursorAvailable
+        onChange={onChange}
+        onReset={vi.fn()}
+        onDelete={vi.fn()}
+        preview={<div data-test-3d-preview>3D Preview</div>}
+      />
+    )
+  );
+  expect(host.querySelector('[data-ui="focus.spatialMotion"]')).not.toBeNull();
+
+  openAnimation();
+  const animation = host.querySelector('[data-section="animation"]')!;
+  expect(animation.querySelector('[data-ui="gallery.videoReview.cameraAnimation"]')).toBeNull();
+
+  await act(async () =>
+    root.render(
+      <ReviewZoomInspector
+        region={{
+          ...spatial,
+          cursorComposition: { mode: 'orbit', amount: 0.5, smoothness: 0.6 },
+        }}
+        cursorAvailable
+        onChange={onChange}
+        onReset={vi.fn()}
+        onDelete={vi.fn()}
+        preview={<div data-test-3d-preview>3D Preview</div>}
+      />
+    )
+  );
+  expect(host.querySelector('[data-ui="gallery.videoReview.cameraAnimation"]')).toBeNull();
+  expect(host.querySelector('[data-ui="focus.spatialMotion"]')).toBeNull();
+  const framingTab = host.querySelector<HTMLButtonElement>(
+    '[role="tab"][aria-controls$="-framing"]'
+  );
+  if (framingTab) act(() => framingTab.click());
+  const autoBlock = host.querySelector('[data-ui="gallery.videoReview.cameraAutoComposition"]')!;
+  expect(autoBlock).not.toBeNull();
+  expect(autoBlock.querySelector('[data-test-3d-preview]')).not.toBeNull();
+  expect(autoBlock.querySelector('[data-ui="gallery.videoReview.cameraControl"]')).not.toBeNull();
+  expect(autoBlock.querySelector('[data-ui="camera.composition"]')).not.toBeNull();
+  expect(
+    autoBlock.querySelector('input[aria-label="gallery.videoReview.perspectiveX"]')
+  ).toBeNull();
+});
+
+it('keeps 3D keyframes panel in the Keys section with Whole pose scope, nav, add, and delete', async () => {
+  const onAddKey = vi.fn();
+  const onDeleteKey = vi.fn();
+  const onSelectKey = vi.fn();
+  const pose = {
+    enabled: true,
+    rotateX: 10,
+    rotateY: 15,
+    rotateZ: 0,
+    strength: 0.5,
+    camera: defaultVirtualCamera(),
+  };
+  const spatial: QuickEditZoomRegion = { ...region, effect: '3d', perspective: pose };
+  const render = (props: Partial<Parameters<typeof ReviewZoomInspector>[0]>) =>
+    act(async () =>
+      root.render(
+        <ReviewZoomInspector
+          region={spatial}
+          onAddKey={onAddKey}
+          onDeleteKey={onDeleteKey}
+          onSelectKey={onSelectKey}
+          onChange={vi.fn()}
+          onReset={vi.fn()}
+          onDelete={vi.fn()}
+          {...props}
+        />
+      )
+    );
+  await render({ canAddKey: false });
+  const panel = () => host.querySelector('[data-ui="gallery.videoReview.keyframePanel"]')!;
+  const diamond = () =>
+    host.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.cameraPoseKey"]')!;
+  // Unkeyed 3D keeps the keyframes panel out of camera settings and exposes the Keys tab.
+  expect(panel()).toBeNull();
+  const pointsTab = host.querySelector<HTMLButtonElement>(
+    '[role="tab"][aria-controls$="-points"]'
+  )!;
+  expect(pointsTab).not.toBeNull();
+  await act(async () => pointsTab.click());
+  expect(panel()).not.toBeNull();
+  expect(panel().querySelector('[data-keyframe-scope="whole-pose"]')?.textContent).toContain(
+    'gallery.videoReview.keyframeWholePose'
+  );
+  const toolbarButtons = [
+    ...panel().querySelectorAll<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.keyframeToolbar"] button'
+    ),
+  ];
+  expect(
+    toolbarButtons.map((b) => b.dataset['keyframeNav'] ?? b.dataset['keyframeAction'])
+  ).toEqual(['prev', 'primary', 'next']);
+  expect(diamond().getAttribute('aria-label')).toBe('gallery.videoReview.focusAddKey');
+  expect(diamond().hasAttribute('aria-description')).toBe(false);
+  expect(diamond().disabled).toBe(true);
+
+  await render({ canAddKey: true, busy: true });
+  expect(diamond().disabled).toBe(true);
+
+  await render({ canAddKey: true, busy: false });
+  expect(diamond().disabled).toBe(false);
+  await act(async () => diamond().click());
+  expect(onAddKey).toHaveBeenCalledOnce();
+
+  const keyed: QuickEditZoomRegion = {
+    ...spatial,
+    keys: [
+      { id: 'start', at: 0, family: '3d', perspective: pose },
+      { id: 'mid', at: 0.5, family: '3d', perspective: pose },
+      { id: 'end', at: 1, family: '3d', perspective: pose },
+    ],
+  };
+  await render({
+    region: keyed,
+    selectedKeyId: null,
+    canAddKey: true,
+    busy: false,
+    onSelectKey,
+    onClearKey: vi.fn(),
+  });
+  expect(host.querySelectorAll('[data-ui="gallery.videoReview.keyframePanel"]')).toHaveLength(1);
+  expect(host.querySelector('[data-ui="gallery.videoReview.focusInspectorAddKey"]')).toBeNull();
+
+  await render({
+    region: keyed,
+    selectedKeyId: 'start',
+    canAddKey: true,
+    busy: false,
+    onSelectKey,
+    onClearKey: vi.fn(),
+  });
+  const drawer = () => host.querySelector('[data-ui="gallery.videoReview.pointDrawer"]')!;
+  expect(host.querySelectorAll('[data-ui="gallery.videoReview.keyframePanel"]')).toHaveLength(1);
+  expect(drawer().querySelector('[data-camera-key-header="true"]')).not.toBeNull();
+  expect(
+    drawer().querySelector('[data-ui="gallery.videoReview.keyframeTime"]')?.textContent
+  ).toBeTruthy();
+  expect(drawer().querySelector('[data-keyframe-scope="whole-pose"]')).toBeNull();
+  expect(diamond().getAttribute('aria-description')).toBeTruthy();
+  // Boundary keys cannot be deleted; drawer header does not duplicate prev/next.
+  expect(
+    drawer().querySelector('[data-ui="gallery.videoReview.focusInspectorDeleteKey"]')
+  ).toBeNull();
+  expect(
+    drawer().querySelectorAll('button[aria-label="gallery.videoReview.focusKeyNext"]')
+  ).toHaveLength(1);
+  await act(async () => diamond().click());
+  expect(onAddKey).toHaveBeenCalledTimes(2);
+  expect(onDeleteKey).not.toHaveBeenCalled();
+
+  await act(async () =>
+    panel().querySelector<HTMLButtonElement>('[data-keyframe-nav="next"]')!.click()
+  );
+  expect(onSelectKey).toHaveBeenLastCalledWith('mid');
+
+  await render({
+    region: keyed,
+    selectedKeyId: 'mid',
+    canAddKey: true,
+    busy: false,
+    onSelectKey,
+    onClearKey: vi.fn(),
+  });
+  const deleteButtons = drawer().querySelectorAll<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.focusInspectorDeleteKey"]'
+  );
+  expect(deleteButtons).toHaveLength(1);
+  await act(async () => deleteButtons[0]!.click());
+  expect(onDeleteKey).toHaveBeenCalledWith('mid');
+});
+
+it('shows 3D pose contents in the canonical panel without row-level diamonds and reveals fields', async () => {
+  const baseCamera = defaultVirtualCamera();
+  const firstPose = {
+    enabled: true,
+    rotateX: 12,
+    rotateY: 18,
+    rotateZ: 0,
+    strength: 0.5,
+    camera: baseCamera,
+  };
+  const secondPose = {
+    ...firstPose,
+    camera: { ...baseCamera, targetX: 0.65, fov: 34 },
+  };
+  const unkeyed: QuickEditZoomRegion = {
+    ...region,
+    effect: '3d',
+    perspective: firstPose,
+  };
+  const keyed: QuickEditZoomRegion = {
+    ...unkeyed,
+    keys: [
+      { id: 'k1', at: 0, family: '3d', perspective: firstPose },
+      {
+        id: 'k2',
+        at: 1,
+        family: '3d',
+        perspective: secondPose,
+        depthOfField: {
+          enabled: true,
+          mode: 'depth',
+          x: 0.25,
+          y: 0.5,
+          width: 0.2,
+          softness: 0.3,
+          strength: 0.5,
+        },
+      },
+    ],
+  };
+
+  // Unkeyed manual framing: panel lives in Keys tab, no per-field diff markers or summary strip.
+  await act(async () =>
+    root.render(
+      <ReviewZoomInspector
+        region={unkeyed}
+        onAddKey={vi.fn()}
+        canAddKey
+        onChange={vi.fn()}
+        onReset={vi.fn()}
+        onDelete={vi.fn()}
+      />
+    )
+  );
+  expect(host.querySelector('[data-ui="gallery.videoReview.keyframePanel"]')).toBeNull();
+  expect(host.querySelector('[data-pose-changed]')).toBeNull();
+  expect(host.querySelector('.review-camera-pose-field-mark')).toBeNull();
+  expect(host.querySelector('[data-ui="focus.camera.poseSummary"]')).toBeNull();
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-points"]')!.click()
+  );
+  expect(host.querySelector('[data-ui="gallery.videoReview.keyframePanel"]')).not.toBeNull();
+
+  // Keyed overview with no selected key: no point drawer and no per-field diff markers.
+  await act(async () =>
+    root.render(
+      <ReviewZoomInspector
+        region={keyed}
+        selectedKeyId={null}
+        onSelectKey={vi.fn()}
+        onClearKey={vi.fn()}
+        onAddKey={vi.fn()}
+        canAddKey
+        onChange={vi.fn()}
+        onReset={vi.fn()}
+        onDelete={vi.fn()}
+      />
+    )
+  );
+  expect(host.querySelector('[data-ui="gallery.videoReview.pointDrawer"]')).toBeNull();
+  expect(host.querySelector('[data-pose-changed]')).toBeNull();
+  expect(host.querySelector('.review-camera-pose-field-mark')).toBeNull();
+
+  // First key selected: key contents compared against initial neutral pose, zero row-level diamonds.
+  await act(async () =>
+    root.render(
+      <ReviewZoomInspector
+        region={keyed}
+        selectedKeyId="k1"
+        onSelectKey={vi.fn()}
+        onClearKey={vi.fn()}
+        onAddKey={vi.fn()}
+        canAddKey
+        onChange={vi.fn()}
+        onReset={vi.fn()}
+        onDelete={vi.fn()}
+      />
+    )
+  );
+  const drawer = () => host.querySelector('[data-ui="gallery.videoReview.pointDrawer"]')!;
+  const firstSummary = drawer().querySelector('[data-ui="focus.camera.poseSummary"]')!;
+  expect(firstSummary).not.toBeNull();
+  expect(firstSummary.getAttribute('data-first-key')).toBe('true');
+  expect(
+    [...firstSummary.querySelectorAll<HTMLElement>('[data-ui="focus.camera.changedField"]')].map(
+      (node) => node.dataset['cameraField']
+    )
+  ).toEqual(['rotateX', 'rotateY']);
+  expect(drawer().querySelector('[data-pose-changed]')).toBeNull();
+  expect(drawer().querySelector('.review-camera-pose-field-mark')).toBeNull();
+  expect(drawer().querySelectorAll('[data-ui="gallery.videoReview.cameraPoseKey"]')).toHaveLength(
+    1
+  );
+
+  // Second key selected: compared against previous key k1, still zero row-level diamonds.
+  await act(async () =>
+    root.render(
+      <ReviewZoomInspector
+        region={keyed}
+        selectedKeyId="k2"
+        onSelectKey={vi.fn()}
+        onClearKey={vi.fn()}
+        onAddKey={vi.fn()}
+        canAddKey
+        onChange={vi.fn()}
+        onReset={vi.fn()}
+        onDelete={vi.fn()}
+      />
+    )
+  );
+  const secondSummary = drawer().querySelector('[data-ui="focus.camera.poseSummary"]')!;
+  expect(secondSummary.getAttribute('data-first-key')).toBe('false');
+  expect(
+    [...secondSummary.querySelectorAll<HTMLElement>('[data-ui="focus.camera.changedField"]')].map(
+      (node) => node.dataset['cameraField']
+    )
+  ).toEqual(['targetX', 'fov', 'depthStrength', 'depthX']);
+  expect(drawer().querySelector('[data-pose-changed]')).toBeNull();
+  expect(drawer().querySelector('.review-camera-pose-field-mark')).toBeNull();
+  expect(
+    drawer().querySelectorAll('input[aria-label="gallery.videoReview.camera_targetX"]')
+  ).toHaveLength(1);
+  expect(drawer().querySelectorAll('[data-ui="gallery.videoReview.cameraPoseKey"]')).toHaveLength(
+    1
+  );
+
+  // Clicking a changed chip for a collapsed advanced field reveals and focuses it.
+  const fovChip = secondSummary.querySelector<HTMLButtonElement>(
+    '[data-ui="focus.camera.changedField"][data-camera-field="fov"]'
+  )!;
+  await act(async () => fovChip.click());
+  const fovInput = drawer().querySelector<HTMLInputElement>(
+    'input[aria-label="gallery.videoReview.camera_fov"]'
+  )!;
+  expect(fovInput).not.toBeNull();
+  expect(document.activeElement).toBe(fovInput);
+
+  // Clicking a changed chip for another preview tool switches tool and opens its disclosure.
+  const depthXChip = secondSummary.querySelector<HTMLButtonElement>(
+    '[data-ui="focus.camera.changedField"][data-camera-field="depthX"]'
+  )!;
+  await act(async () => depthXChip.click());
+  const depthXInput = drawer().querySelector<HTMLInputElement>(
+    'input[aria-label="gallery.videoReview.depthX"]'
+  )!;
+  expect(depthXInput).not.toBeNull();
+  expect(depthXInput.closest('details')?.open).toBe(true);
+});
+
+it('opens Lens and Precise Position and focuses depth chip', async () => {
+  const onChange = vi.fn();
+  const pose = {
+    enabled: true,
+    rotateX: 10,
+    rotateY: 16,
+    rotateZ: 0,
+    strength: 0.5,
+    camera: defaultVirtualCamera(),
+  };
+  const keyed: QuickEditZoomRegion = {
+    ...region,
+    effect: '3d',
+    perspective: pose,
+    keys: [
+      { id: 'k1', at: 0, family: '3d', perspective: pose },
+      {
+        id: 'k2',
+        at: 1,
+        family: '3d',
+        perspective: pose,
+        depthOfField: {
+          enabled: true,
+          mode: 'depth',
+          x: 0.25,
+          y: 0.5,
+          width: 0.35,
+          softness: 0.3,
+          strength: 0.5,
+        },
+      },
+    ],
+  };
+  await act(async () =>
+    root.render(
+      <ReviewZoomInspector
+        region={keyed}
+        selectedKeyId="k2"
+        onSelectKey={vi.fn()}
+        onClearKey={vi.fn()}
+        onChange={onChange}
+        onReset={vi.fn()}
+        onDelete={vi.fn()}
+      />
+    )
+  );
+  const drawer = () => host.querySelector('[data-ui="gallery.videoReview.pointDrawer"]')!;
+  const lensDetails = () =>
+    drawer().querySelector<HTMLDetailsElement>('[data-camera-group="lens"] details')!;
+  expect(lensDetails().open).toBe(false);
+  expect(drawer().querySelector('input[aria-label="gallery.videoReview.depthX"]')).toBeNull();
+
+  const chip = drawer().querySelector<HTMLButtonElement>(
+    '[data-ui="focus.camera.changedField"][data-camera-field="depthX"]'
+  )!;
+  expect(chip).not.toBeNull();
+  await act(async () => chip.click());
+
+  expect(lensDetails().open).toBe(true);
+  const depthXInput = drawer().querySelector<HTMLInputElement>(
+    'input[aria-label="gallery.videoReview.depthX"]'
+  )!;
+  expect(depthXInput).not.toBeNull();
+  expect(depthXInput.closest('details')?.open).toBe(true);
+  expect(document.activeElement).toBe(depthXInput);
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+it('navigates 3D Keys overview from accepted result clock', async () => {
+  const onSelectKey = vi.fn();
+  const pose = {
+    enabled: true,
+    rotateX: 10,
+    rotateY: 15,
+    rotateZ: 0,
+    strength: 0.5,
+    camera: defaultVirtualCamera(),
+  };
+  const keyed: QuickEditZoomRegion = {
+    ...region,
+    effect: '3d',
+    sourceAnchor: { start: 2, end: 4 },
+    perspective: pose,
+    keys: [
+      { id: 'start', at: 0, family: '3d', perspective: pose },
+      { id: 'mid', at: 0.5, family: '3d', perspective: pose },
+      { id: 'end', at: 1, family: '3d', perspective: pose },
+    ],
+  };
+  let resultTime: number | null = 2.5;
+  const listeners = new Set<() => void>();
+  const clock: ReviewPlaybackPresentationClock = {
+    read: () => resultTime ?? 0,
+    readResult: () => resultTime,
+    isPlaying: () => false,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+  const setClock = async (next: number | null) => {
+    resultTime = next;
+    await act(async () => {
+      for (const listener of listeners) listener();
+    });
+  };
+  const render = async (edits: readonly ReviewEdit[] = [], selectedKeyId: string | null = null) => {
+    const segments = buildReviewTimeMap(10, edits);
+    await act(async () =>
+      root.render(
+        <ReviewPlaybackPresentationClockContext.Provider value={clock}>
+          <ReviewIntervalMap.Provider value={segments}>
+            <ReviewZoomInspector
+              region={keyed}
+              selectedKeyId={selectedKeyId}
+              onSelectKey={onSelectKey}
+              onClearKey={vi.fn()}
+              onChange={vi.fn()}
+              onReset={vi.fn()}
+              onDelete={vi.fn()}
+            />
+          </ReviewIntervalMap.Provider>
+        </ReviewPlaybackPresentationClockContext.Provider>
+      )
+    );
+  };
+  const panel = () => host.querySelector('[data-ui="gallery.videoReview.keyframePanel"]')!;
+  const timeEl = () => panel().querySelector('[data-ui="gallery.videoReview.keyframeTime"]')!;
+  const prevBtn = () => panel().querySelector<HTMLButtonElement>('[data-keyframe-nav="prev"]')!;
+  const nextBtn = () => panel().querySelector<HTMLButtonElement>('[data-keyframe-nav="next"]')!;
+
+  await render();
+  expect(timeEl().textContent).toBe('2.5');
+  expect(prevBtn().disabled).toBe(false);
+  expect(nextBtn().disabled).toBe(false);
+  await act(async () => prevBtn().click());
+  expect(onSelectKey).toHaveBeenLastCalledWith('start');
+  await act(async () => nextBtn().click());
+  expect(onSelectKey).toHaveBeenLastCalledWith('mid');
+
+  // At start and end boundaries (including exact region end past the 1e-6 inset).
+  await setClock(2.0);
+  expect(prevBtn().disabled).toBe(true);
+  expect(nextBtn().disabled).toBe(false);
+  await act(async () => nextBtn().click());
+  expect(onSelectKey).toHaveBeenLastCalledWith('mid');
+
+  await setClock(4.0);
+  expect(prevBtn().disabled).toBe(false);
+  expect(nextBtn().disabled).toBe(true);
+  await act(async () => prevBtn().click());
+  expect(onSelectKey).toHaveBeenLastCalledWith('mid');
+
+  await setClock(4.5);
+  expect(prevBtn().disabled).toBe(false);
+  expect(nextBtn().disabled).toBe(true);
+  await act(async () => prevBtn().click());
+  expect(onSelectKey).toHaveBeenLastCalledWith('end');
+
+  // Cut hiding the middle key skips it in overview navigation.
+  const cutEdits: ReviewEdit[] = [
+    { id: 'cut-1', kind: 'cut', requestedStart: 2.5, requestedEnd: 3.5, start: 2.5, end: 3.5 },
+  ];
+  await setClock(2.5);
+  await render(cutEdits);
+  expect(prevBtn().disabled).toBe(false);
+  expect(nextBtn().disabled).toBe(false);
+  await act(async () => prevBtn().click());
+  expect(onSelectKey).toHaveBeenLastCalledWith('start');
+  await act(async () => nextBtn().click());
+  expect(onSelectKey).toHaveBeenLastCalledWith('end');
+
+  // Freeze before the region shifts projected key times on the result clock.
+  const freezeEdits: ReviewEdit[] = [
+    {
+      id: 'freeze-1',
+      kind: 'freeze',
+      requestedStart: 1,
+      requestedEnd: 1,
+      start: 1,
+      end: 1,
+      duration: 2,
+      frameTime: 1,
+      frameDuration: 1 / 30,
+    },
+  ];
+  await setClock(4.5);
+  await render(freezeEdits);
+  expect(timeEl().textContent).toBe('4.5');
+  await act(async () => prevBtn().click());
+  expect(onSelectKey).toHaveBeenLastCalledWith('start');
+  await act(async () => nextBtn().click());
+  expect(onSelectKey).toHaveBeenLastCalledWith('mid');
+
+  // Explicit selected key preserves its header time and adjacent-key navigation.
+  await render([], 'mid');
+  expect(timeEl().textContent).toBe('3.0');
+  await act(async () => prevBtn().click());
+  expect(onSelectKey).toHaveBeenLastCalledWith('start');
+  await act(async () => nextBtn().click());
+  expect(onSelectKey).toHaveBeenLastCalledWith('end');
 });

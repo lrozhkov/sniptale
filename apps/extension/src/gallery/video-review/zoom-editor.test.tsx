@@ -11,7 +11,11 @@ import {
   createQuickEditBorder,
   createQuickEditSpotlight,
 } from '../../features/video/project/scene/focus-appearance';
-import { evaluateQuickEditZoomKeyAtPhase } from '../../features/video/review/advanced/focus-keyframes';
+import {
+  evaluateQuickEditZoomKeyAtPhase,
+  resolveQuickEditFocusKeyPresentedTime,
+} from '../../features/video/review/advanced/focus-keyframes';
+import { DEFAULT_CAMERA_PERSPECTIVE } from '../../features/video/project/motion/spatial';
 import { resolveEditableFocusTarget } from './focus-keyframe-panel';
 import { ReviewZoomInspector } from './zoom-inspector';
 import { translate } from '../../platform/i18n';
@@ -324,7 +328,7 @@ it('selects a contextual focus with its supplied geometry and refuses occupied i
   const created = apply(setZoom, zoom).regions[0]!;
   expect(created).toMatchObject({ start: 1, end: 3, transform: target.transform });
   expect(created.id).not.toBe(target.id);
-  expect(onSelectionChange).toHaveBeenCalledWith(created.id);
+  expect(onSelectionChange).toHaveBeenCalledWith(created.id, undefined, { kind: 'preserve' });
 });
 
 it('stores source geometry when creating and editing focus around an existing cut', () => {
@@ -1609,4 +1613,171 @@ it('links and trims a fixed shot beside a recording shot after a cut', () => {
   expect.soft(state.regions[1]?.start).toBe(4.5);
   act(() => editor.change('left', { linkTo: 'right' }));
   expect(state.regions[0]?.linkTo).toBe('right');
+});
+
+it('preserves playhead on focus create, duplicate, and key authoring while keeping key selection', () => {
+  const initial: QuickEditZoomState = { enabled: true, regions: [region('first', 2, 6)] };
+  let state = initial;
+  const onSelectionChange = vi.fn();
+  const onSelectKey = vi.fn();
+  let editor!: ReturnType<typeof useReviewZoomEditor>;
+  function Harness() {
+    const [zoom, setZoom] = useState<QuickEditZoomState>(state);
+    state = zoom;
+    editor = useReviewZoomEditor({
+      zoom,
+      setZoom,
+      timelineDuration: 10,
+      selection: 'first',
+      onSelectionChange,
+      onSelectKey,
+    });
+    return null;
+  }
+  act(() => root.render(<Harness />));
+
+  act(() => editor.add(7, 10));
+  const addedId = state.regions.find((item) => item.id !== 'first')!.id;
+  expect(onSelectionChange).toHaveBeenLastCalledWith(addedId, undefined, { kind: 'preserve' });
+
+  let copyId: string | null = null;
+  act(() => {
+    copyId = editor.duplicate('first');
+  });
+  expect(copyId).toEqual(expect.any(String));
+  expect(onSelectionChange).toHaveBeenLastCalledWith(copyId, undefined, { kind: 'preserve' });
+
+  let keyId: string | null = null;
+  act(() => {
+    keyId = editor.addKeyAtResultTime('first', 4);
+  });
+  expect(keyId).toEqual(expect.any(String));
+  expect(onSelectKey).toHaveBeenLastCalledWith('first', keyId, undefined, { kind: 'preserve' });
+
+  // Explicit temporal key selection keeps default seek intent.
+  act(() => editor.selectKey('first', keyId!));
+  expect(onSelectKey).toHaveBeenLastCalledWith('first', keyId, undefined);
+});
+
+it('seeks to exact presented result time on accepted Focus/3D key move and skips refused moves', () => {
+  const edits = [
+    {
+      id: 'speed',
+      kind: 'speed' as const,
+      start: 2,
+      end: 6,
+      requestedStart: 2,
+      requestedEnd: 6,
+      rate: 2 as const,
+      audio: 'speed' as const,
+    },
+    {
+      id: 'cut',
+      kind: 'cut' as const,
+      start: 6,
+      end: 8,
+      requestedStart: 6,
+      requestedEnd: 8,
+    },
+    {
+      id: 'hold',
+      kind: 'freeze' as const,
+      start: 8,
+      end: 8,
+      requestedStart: 8,
+      requestedEnd: 8,
+      duration: 2,
+      frameTime: 8,
+      frameDuration: 0.04,
+    },
+  ];
+  const timeMap = buildReviewTimeMap(12, edits);
+  const spatial: QuickEditZoomRegion = {
+    ...region('spatial', 1, 10),
+    effect: '3d',
+    sourceAnchor: { start: 1, end: 11 },
+    visualAnchor: [{ start: 1, end: 11, offset: 0, rate: 1 }],
+    keys: [
+      { id: 'k-start', at: 0, family: '3d', perspective: DEFAULT_CAMERA_PERSPECTIVE },
+      { id: 'k-mid', at: 0.2, family: '3d', perspective: DEFAULT_CAMERA_PERSPECTIVE },
+      { id: 'k-end', at: 1, family: '3d', perspective: DEFAULT_CAMERA_PERSPECTIVE },
+    ],
+  };
+  let state: QuickEditZoomState = { enabled: true, regions: [spatial] };
+  let locked = false;
+  let canEdit = true;
+  let inUpdater = false;
+  const setZoomCalls = vi.fn();
+  const seekResult = vi.fn(() => {
+    expect(inUpdater).toBe(false);
+  });
+  let editor!: ReturnType<typeof useReviewZoomEditor>;
+  function Harness() {
+    const [zoom, setZoom] = useState<QuickEditZoomState>(state);
+    state = zoom;
+    editor = useReviewZoomEditor({
+      zoom,
+      setZoom: (update) => {
+        setZoomCalls();
+        setZoom((current) => {
+          inUpdater = true;
+          try {
+            return update(current);
+          } finally {
+            inUpdater = false;
+          }
+        });
+      },
+      readZoom: () => state,
+      isTrackLocked: () => locked,
+      canStart: () => canEdit,
+      seekResult,
+      timelineDuration: 10,
+      timeMap,
+    });
+    return null;
+  }
+  act(() => root.render(<Harness />));
+
+  // Accepted move into 2x speed region: source 4 -> result 3.
+  const speedAt = 0.3;
+  const expectedSpeedTime = resolveQuickEditFocusKeyPresentedTime(spatial, speedAt, timeMap)!;
+  expect(expectedSpeedTime).toBeCloseTo(3, 6);
+  act(() => editor.moveKey('spatial', 'k-mid', speedAt));
+  expect(setZoomCalls).toHaveBeenCalledTimes(1);
+  expect(seekResult).toHaveBeenCalledExactlyOnceWith(expectedSpeedTime);
+  expect(state.regions[0]!.keys![1]!.at).toBeCloseTo(speedAt, 6);
+
+  // Accepted move past cut and hold: source 9 -> result 7.
+  setZoomCalls.mockClear();
+  seekResult.mockClear();
+  const afterHoldAt = 0.8;
+  const expectedHoldTime = resolveQuickEditFocusKeyPresentedTime(spatial, afterHoldAt, timeMap)!;
+  expect(expectedHoldTime).toBeCloseTo(7, 6);
+  act(() => editor.moveKey('spatial', 'k-mid', afterHoldAt));
+  expect(setZoomCalls).toHaveBeenCalledTimes(1);
+  expect(seekResult).toHaveBeenCalledExactlyOnceWith(expectedHoldTime);
+
+  // Refused: no-op, pinned boundary, cut-hidden, stale key/region, locked track, blocked canStart.
+  setZoomCalls.mockClear();
+  seekResult.mockClear();
+  act(() => {
+    editor.moveKey('spatial', 'k-mid', afterHoldAt);
+    editor.moveKey('spatial', 'k-start', 0.1);
+    editor.moveKey('spatial', 'k-end', 0.9);
+    editor.moveKey('spatial', 'k-mid', 0.6); // source 7 inside cut [6, 8]
+    editor.moveKey('spatial', 'missing', 0.25);
+    editor.moveKey('missing-region', 'k-mid', 0.25);
+  });
+  expect(setZoomCalls).not.toHaveBeenCalled();
+  expect(seekResult).not.toHaveBeenCalled();
+  locked = true;
+  act(() => editor.moveKey('spatial', 'k-mid', 0.25));
+  expect(setZoomCalls).not.toHaveBeenCalled();
+  expect(seekResult).not.toHaveBeenCalled();
+  locked = false;
+  canEdit = false;
+  act(() => editor.moveKey('spatial', 'k-mid', 0.25));
+  expect(setZoomCalls).not.toHaveBeenCalled();
+  expect(seekResult).not.toHaveBeenCalled();
 });

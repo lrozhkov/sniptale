@@ -27,6 +27,8 @@ import {
   createQuickEditSpotlight,
 } from '../../features/video/project/scene/focus-appearance';
 import { ReviewStagePresentationFeedback } from './stage-presentation';
+import { ReviewStage } from './stage';
+import { reviewPresentedGeometry } from '../../workflows/video-review/gpu-preview-geometry';
 
 const io = vi.hoisted(() => ({
   factory: vi.fn(),
@@ -58,7 +60,8 @@ vi.mock('../../workflows/video-review/preview-render-allocation', () => ({
   resolvePreviewRenderAllocation: io.graph,
   calculatePreviewRenderAllocation: (graph: unknown) => graph,
 }));
-vi.mock('./cut-transition-preview', () => ({
+vi.mock('./cut-transition-preview', async (original) => ({
+  ...(await original<typeof import('./cut-transition-preview')>()),
   useReviewCutTransitionProvider: (...args: unknown[]) => {
     io.provider(...args);
     return { read: io.cut, retry: io.cutRetry, current: null };
@@ -1288,7 +1291,11 @@ it('publishes geometry only with the matching completed front frame', async () =
   await render();
   expect(report).not.toHaveBeenCalled();
   await step(0);
-  expect(report).toHaveBeenLastCalledWith(geometry, props.pausedSourceTime, props.sourceIdentity);
+  expect(report).toHaveBeenLastCalledWith(
+    { ...geometry, generation: 1, sceneGeneration: 1 },
+    props.pausedSourceTime,
+    props.sourceIdentity
+  );
   expect(props.host.current!.querySelector('canvas[data-preview-front="true"]')).not.toBeNull();
   props.visible = false;
   await render();
@@ -1932,3 +1939,133 @@ it.each(['seek', 'play'] as const)(
     expect(releases.at(-1)).not.toHaveBeenCalled();
   }
 );
+
+it('ignores batched stale same-source failure on stage and reports current scene failure', async () => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  );
+  const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800);
+  const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(450);
+  const video = createRef<HTMLVideoElement>();
+  const source = { width: 640, height: 360, duration: 10, mimeType: 'video/webm', size: 1 };
+  const background = { enabled: false as const };
+  const onPresentedTime = vi.fn();
+  const onPresentationStatus = vi.fn();
+  const preferences = {
+    ...DEFAULT_QUICK_PREVIEW_PREFERENCES,
+    pausedQuality: 'detailed' as const,
+  };
+  let positionTime = 1;
+  const readPosition = () => ({
+    epoch: 1,
+    mapRevision: 1,
+    resultTime: positionTime,
+    source: {
+      kind: 'video' as const,
+      sourceTime: positionTime,
+      mediaTime: positionTime,
+      segmentId: 'source',
+    },
+    media: { sourceId: 'blob:source', time: positionTime },
+  });
+  const baseRender = io.render.getMockImplementation()!;
+  io.render.mockImplementation((prepared, frame) => ({
+    ...baseRender(prepared, frame),
+    geometry: reviewPresentedGeometry(
+      { source, background, zoomRegions: [], comments: [], keys: [], clicks: [] },
+      { canonical: source, backing: { width: 720, height: 360 } },
+      frame.resultTime,
+      { scale: 1, centerX: 0.5, centerY: 0.5 }
+    ),
+  }));
+  const renderStage = (resultTime: number, seekRevision: number) =>
+    root.render(
+      <ReviewStage
+        source={source}
+        url="blob:source"
+        video={video}
+        drawing={false}
+        region={undefined}
+        scene={{
+          background,
+          camera: { scale: 1, centerX: 0.5, centerY: 0.5 },
+          focus: { regions: [], time: resultTime },
+        }}
+        preview={{
+          playing: false,
+          preferences,
+          readPosition,
+          seekRevision,
+          sourceToResult: (value) => value,
+          onPresentedTime,
+          onPresentationStatus,
+        }}
+        onRegion={vi.fn()}
+        onReady={vi.fn()}
+        onTime={vi.fn()}
+        onPlaying={vi.fn()}
+        onError={vi.fn()}
+      />
+    );
+  try {
+    await act(async () => {
+      renderStage(1, 0);
+    });
+    Object.defineProperty(video.current!, 'readyState', { configurable: true, value: 2 });
+    video.current!.currentTime = 1;
+    await act(async () => {
+      renderStage(1, 0);
+    });
+    await step(0);
+    expect(io.prepare).toHaveBeenCalledTimes(1);
+    expect(onPresentedTime).toHaveBeenCalledOnce();
+    const initialGeneration = onPresentedTime.mock.calls[0]![2].generation as number;
+    expect(initialGeneration).toBeGreaterThan(0);
+    expect(onPresentationStatus).not.toHaveBeenCalled();
+
+    const staleGate = Promise.withResolvers<Awaited<ReturnType<typeof io.prepare>>>();
+    io.prepare.mockImplementationOnce(() => staleGate.promise);
+    positionTime = 2;
+    video.current!.currentTime = 2;
+    await act(async () => {
+      renderStage(2, 1);
+    });
+    await step(50);
+    expect(io.prepare).toHaveBeenCalledTimes(2);
+    expect(onPresentationStatus).not.toHaveBeenCalled();
+
+    const currentGate = Promise.withResolvers<Awaited<ReturnType<typeof io.prepare>>>();
+    io.prepare.mockImplementationOnce(() => currentGate.promise);
+    await act(async () => {
+      staleGate.reject(new Error('old scene failure'));
+      for (let index = 0; index < 6; index++) await Promise.resolve();
+      positionTime = 3;
+      video.current!.currentTime = 3;
+      renderStage(3, 2);
+    });
+    expect(onPresentationStatus).not.toHaveBeenCalled();
+    expect(host.querySelector('[data-ui="gallery.videoReview.previewFailure"]')).toBeNull();
+
+    await step(100);
+    expect(io.prepare).toHaveBeenCalledTimes(3);
+    expect(onPresentationStatus).not.toHaveBeenCalled();
+
+    await act(async () => {
+      currentGate.reject(new Error('current scene failure'));
+      for (let index = 0; index < 6; index++) await Promise.resolve();
+    });
+    expect(onPresentationStatus).toHaveBeenCalledExactlyOnceWith('blob:source', {
+      phase: 'failed',
+      generation: initialGeneration + 2,
+      currentScene: true,
+    });
+    expect(host.querySelector('[data-ui="gallery.videoReview.previewFailure"]')).not.toBeNull();
+  } finally {
+    width.mockRestore();
+    height.mockRestore();
+  }
+});

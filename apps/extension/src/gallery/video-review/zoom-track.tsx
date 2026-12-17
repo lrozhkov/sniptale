@@ -1,3 +1,4 @@
+import { GraphicLaneLayoutContext, projectGraphicFocusRegion } from './graphic-lane-layout';
 import {
   anchorReviewVisualDisplay,
   displayReviewVisualAnchor,
@@ -7,7 +8,7 @@ import { reviewTimelineHint } from './timeline-hints';
 import { useReviewTimelineSnap, type ReviewTimelineSnap } from './timeline-magnets';
 import { revealSelectedTrackItem, ReviewTrackVisibilityButton } from './track-row';
 import { reviewTrackMetrics, ReviewTrackRow, ReviewTrackCuts } from './track-row';
-import { useReviewResizeBoundary } from './timeline-resize-guide';
+import { useReviewGestureGuide, useReviewResizeBoundary } from './timeline-resize-guide';
 import {
   packQuickEditFocusRows,
   resolveQuickEditActiveFocusRegions,
@@ -19,11 +20,14 @@ import { deferReviewGesture, type ReviewBeforeAction } from './note-transitions'
 import { ReviewTimelineLabel } from './timeline-label';
 import { reviewTimelineItemTone, reviewTimelineResizeHandleClassName } from './controls';
 import { ScanEye, RectangleHorizontal, Search, Box, ZoomIn } from 'lucide-react';
-import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link2, Focus, Eye, EyeOff } from 'lucide-react';
 import { translate, formatNumber, useAppLocale } from '../../platform/i18n';
 import type { ReviewAnchor, ReviewEdit } from '../../features/video/review/types';
-import type { QuickEditZoomRegion } from '../../features/video/review/advanced/types';
+import type {
+  QuickEditAdvancedState,
+  QuickEditZoomRegion,
+} from '../../features/video/review/advanced/types';
 import {
   moveQuickEditZoomRegion,
   trimQuickEditZoomRegion,
@@ -43,6 +47,7 @@ import {
   ReviewKeyframeMarkers,
 } from './keyframe-markers';
 import {
+  moveQuickEditFocusKey,
   resolveQuickEditFocusKeyPresentedTime,
   resolveQuickEditFocusPhaseAtResultTime,
 } from '../../features/video/review/advanced/focus-keyframes';
@@ -86,7 +91,7 @@ type ZoomTrackProps = {
   selectedKeyId?: string | null | undefined;
   onSelect(id: string | null): void;
   onSelectKey?(regionId: string, keyId: string): void;
-  onMoveKey?(regionId: string, keyId: string, nextAt: number): void;
+  onMoveKey?(regionId: string, keyId: string, nextAt: number): number | null | void;
   onAddKeyAtResultTime?(regionId: string, resultTime: number): void;
   onLink?(id: string, targetId: string | null): void;
   /** Transient connection-settings selection; a linked gap opens it instead of unlinking. */
@@ -344,26 +349,12 @@ const ReviewZoomTrackPresentation = memo(function ReviewZoomTrackPresentation({
   useAppLocale();
   const incoming: ZoomTrackProps = { ...visualProps, ...commands };
   const display = incoming.projection?.display;
+  const sharedLayout = useContext(GraphicLaneLayoutContext);
+  const useSharedGrid = Boolean(incoming.graphics && sharedLayout);
   const regions = useMemo<readonly QuickEditZoomRegion[]>(
     () =>
       display
-        ? incoming.regions.map((item) => {
-            const { sourceAnchor, visualAnchor, ...region } = item;
-            return {
-              ...region,
-              // A source-anchored range includes a Hold at its start and excludes one at its end.
-              start: visualAnchor
-                ? displayReviewVisualAnchor(item, display)
-                : sourceAnchor && item.timeDomain !== 'result'
-                  ? display.sourceToDisplay(sourceAnchor.start, 'end')
-                  : display.resultToDisplay(item.start),
-              end: visualAnchor
-                ? displayReviewVisualAnchor(item, display, reviewVisualAnchorDuration(visualAnchor))
-                : sourceAnchor && item.timeDomain !== 'result'
-                  ? display.sourceToDisplay(sourceAnchor.end, 'end')
-                  : display.resultToDisplay(item.end, 'end'),
-            };
-          })
+        ? incoming.regions.map((item) => projectGraphicFocusRegion(item, display))
         : incoming.regions,
     [incoming.regions, display]
   );
@@ -411,12 +402,26 @@ const ReviewZoomTrackPresentation = memo(function ReviewZoomTrackPresentation({
   );
   const [guide, setGuide] = useState<number | null>(null);
   const [preview, setPreview] = useState<(FocusRange & { id: string }) | null>(null);
+  const sharedLayoutRef = useRef(sharedLayout);
+  useLayoutEffect(() => {
+    sharedLayoutRef.current = sharedLayout;
+  });
+  const updatePreview = (next: (FocusRange & { id: string }) | null) => {
+    setPreview(next);
+    if (incoming.graphics) sharedLayoutRef.current?.setFocusPreview(next);
+  };
+  useEffect(
+    () => () => {
+      if (incoming.graphics) sharedLayoutRef.current?.setFocusPreview(null);
+    },
+    [incoming.graphics]
+  );
   const [keyDraft, setKeyDraft] = useState<{ regionId: string; keyId: string; at: number } | null>(
     null
   );
   const drag = useRef<ZoomDragState | null>(null);
   useReviewDragEscape(drag, () => {
-    setPreview(null);
+    updatePreview(null);
     setGuide(null);
     setKeyDraft(null);
   });
@@ -428,7 +433,7 @@ const ReviewZoomTrackPresentation = memo(function ReviewZoomTrackPresentation({
   const originalRegion = props.regions.find((region) => region.id === boundary?.id);
   const originalSpan = focusSourceSpan(originalRegion, props.projection);
   const resizedSpan = focusSourceSpan(boundary?.range, props.projection);
-  useReviewResizeBoundary(
+  const commitResize = useReviewResizeBoundary(
     boundary,
     boundary &&
       boundary.edge !== 'move' &&
@@ -457,20 +462,22 @@ const ReviewZoomTrackPresentation = memo(function ReviewZoomTrackPresentation({
     });
     const activeRegions = resolveQuickEditActiveFocusRegions(shownRegions);
     // Packing uses the same visible intervals as the blocks, independent of their effect clock.
-    const rows = !laneRegions.length
-      ? new Map<string, number>()
-      : packQuickEditFocusRows(
-          shownRegions
-            .filter(
-              (region) =>
-                reviewFocusTrack(region) === (incoming.graphics ? 'annotationEffects' : 'zoom')
-            )
-            .map(({ sourceAnchor, dormant, linkTo, ...region }) => ({
-              ...region,
-              ...sourceAnchor,
-              ...(!dormant && linkTo ? { linkTo } : {}),
-            }))
-        );
+    const rows: ReadonlyMap<string, number> = useSharedGrid
+      ? sharedLayout!.focusRows
+      : !laneRegions.length
+        ? new Map<string, number>()
+        : packQuickEditFocusRows(
+            shownRegions
+              .filter(
+                (region) =>
+                  reviewFocusTrack(region) === (incoming.graphics ? 'annotationEffects' : 'zoom')
+              )
+              .map(({ sourceAnchor, dormant, linkTo, ...region }) => ({
+                ...region,
+                ...sourceAnchor,
+                ...(!dormant && linkTo ? { linkTo } : {}),
+              }))
+          );
     return {
       shownRegions,
       activeRegions,
@@ -478,7 +485,21 @@ const ReviewZoomTrackPresentation = memo(function ReviewZoomTrackPresentation({
       rows,
       rowCount: Math.max(1, ...Array.from(rows.values(), (row) => row + 1)),
     };
-  }, [regions, incoming.graphics, preview, laneRegions]);
+  }, [regions, incoming.graphics, preview, laneRegions, useSharedGrid, sharedLayout?.focusRows]);
+  const movingId =
+    preview &&
+    drag.current?.kind === 'region' &&
+    drag.current.id === preview.id &&
+    drag.current.moved
+      ? preview.id
+      : undefined;
+  const movingRow = movingId ? rows.get(movingId) : undefined;
+  useLayoutEffect(() => {
+    const current = drag.current;
+    if (!current || current.kind !== 'region' || current.id !== movingId || movingRow === undefined)
+      return;
+    return revealSelectedTrackItem(current.node);
+  }, [movingId, movingRow]);
   const { edits, toOutputTime, duration } = props;
   // Static projected edit edges; the gesture reads the current playhead separately.
   const snapEdges = useMemo(() => {
@@ -503,10 +524,19 @@ const ReviewZoomTrackPresentation = memo(function ReviewZoomTrackPresentation({
       data-ui={
         props.graphics ? 'gallery.videoReview.graphicMotionLane' : 'gallery.videoReview.zoomLane'
       }
-      className="relative rounded bg-[var(--sniptale-color-surface-hover)]"
-      style={{
-        height: rowCount * reviewTrackMetrics(props.compact).step,
-      }}
+      data-graphic-shared-grid={useSharedGrid ? 'true' : undefined}
+      className={
+        useSharedGrid
+          ? 'pointer-events-none absolute inset-0'
+          : 'relative rounded bg-[var(--sniptale-color-surface-hover)]'
+      }
+      style={
+        useSharedGrid
+          ? undefined
+          : {
+              height: rowCount * reviewTrackMetrics(props.compact).step,
+            }
+      }
     >
       {shownRegions
         .filter(
@@ -546,10 +576,17 @@ const ReviewZoomTrackPresentation = memo(function ReviewZoomTrackPresentation({
           snap={snap}
           range={shownRange(region)}
           selected={props.selectedId === region.id}
+          dragging={
+            preview?.id === region.id &&
+            drag.current?.kind === 'region' &&
+            drag.current.id === region.id &&
+            drag.current.moved
+          }
           conflict={!region.dormant && !activeIds.has(region.id)}
           drag={drag}
-          onPreview={(value) => setPreview(value && { id: region.id, ...value })}
+          onPreview={(value) => updatePreview(value && { id: region.id, ...value })}
           onGuide={setGuide}
+          onResizeCommit={commitResize}
         />
       ))}
       {props.sourceSelection?.kind === 'range' ? (
@@ -564,7 +601,7 @@ const ReviewZoomTrackPresentation = memo(function ReviewZoomTrackPresentation({
           }}
         />
       ) : null}
-      <ReviewTrackCuts projection={incoming.projection} />
+      {!useSharedGrid ? <ReviewTrackCuts projection={incoming.projection} /> : null}
       {guide !== null ? (
         <div
           aria-hidden="true"
@@ -659,7 +696,7 @@ function ReviewZoomGapLink(props: {
           aria-label={label}
           aria-pressed={connected && props.linkSelectedId === region.id}
           className={[
-            'absolute z-[6] flex items-center justify-center rounded border',
+            'pointer-events-auto absolute z-[6] flex items-center justify-center rounded border',
             'bg-[var(--sniptale-color-surface-panel)] focus-visible:outline-none focus-visible:ring-1',
             'focus-visible:ring-[var(--sniptale-color-accent)]',
             reviewTimelineItemTone(
@@ -824,12 +861,14 @@ function ReviewZoomRegionBlock(
     range: FocusRange;
     snap?: ReviewTimelineSnap | undefined;
     selected: boolean;
+    dragging: boolean;
     conflict: boolean;
     drag: React.RefObject<ZoomDragState | null>;
     snapEdges: readonly number[];
     sourceSnapEdges: readonly number[];
     onPreview(range: FocusRange | null): void;
     onGuide(guide: number | null): void;
+    onResizeCommit(gesture: object | null): void;
   }
 ) {
   const { region, authoredRegion, displayMap, segments, duration, onPreview, onGuide, onKeyDraft } =
@@ -869,12 +908,6 @@ function ReviewZoomRegionBlock(
             authoredRegion.start + at * (authoredRegion.end - authoredRegion.start)
           );
   };
-  const keyPositionPercent = (at: number, presented: number | null): number =>
-    displayMap
-      ? ((keyDisplayTime(at, presented) - region.start) /
-          Math.max(0.001, region.end - region.start)) *
-        100
-      : at * 100;
   const isOwnedDrag = (
     current: ZoomDragState | null,
     event: React.PointerEvent<HTMLDivElement>
@@ -970,10 +1003,14 @@ function ReviewZoomRegionBlock(
     onPreview(props.drag.current.range);
     event.currentTarget.setPointerCapture(event.pointerId);
   };
+  let draftKeyDisplayTime: number | null = null;
   const keyMarkers = (authoredRegion.keys ?? []).map((key, index) => {
-    const at = props.keyDraft?.keyId === key.id ? props.keyDraft.at : key.at;
+    const draft = props.keyDraft && props.keyDraft.keyId === key.id ? props.keyDraft : null;
+    const at = draft ? draft.at : key.at;
     const presented = resolveQuickEditFocusKeyPresentedTime(authoredRegion, at, segments);
     const unreachable = presented === null;
+    const displayAt = keyDisplayTime(at, presented);
+    if (draft && !unreachable) draftKeyDisplayTime = displayAt;
     const boundary = focusKeyBoundaryKind(key);
     const markerLabel = resolveFocusKeyLabel(authoredRegion, key, index);
     const title = unreachable
@@ -981,7 +1018,9 @@ function ReviewZoomRegionBlock(
       : `${markerLabel} · ${reviewTimeLabel(presented)}`;
     return {
       id: key.id,
-      positionPercent: keyPositionPercent(at, presented),
+      positionPercent: displayMap
+        ? ((displayAt - region.start) / Math.max(0.001, region.end - region.start)) * 100
+        : at * 100,
       label: markerLabel,
       title,
       selected: props.selected && props.selectedKeyId === key.id,
@@ -990,11 +1029,46 @@ function ReviewZoomRegionBlock(
       boundary: boundary ?? undefined,
     };
   });
+  const keyGesture =
+    props.drag.current?.kind === 'key' &&
+    props.drag.current.id === region.id &&
+    props.keyDraft?.regionId === region.id &&
+    props.keyDraft.keyId === props.drag.current.keyId
+      ? props.drag.current
+      : null;
+  const draftRegionId =
+    keyGesture && draftKeyDisplayTime !== null ? props.keyDraft!.regionId : null;
+  const draftKeyId = keyGesture && draftKeyDisplayTime !== null ? props.keyDraft!.keyId : null;
+  const draftKeyAt = keyGesture && draftKeyDisplayTime !== null ? props.keyDraft!.at : null;
+  const keyDraftPatch = useMemo<
+    ((advanced: QuickEditAdvancedState) => QuickEditAdvancedState) | undefined
+  >(() => {
+    if (!keyGesture || !draftRegionId || !draftKeyId || draftKeyAt === null) return undefined;
+    return (advanced) => {
+      const target = advanced.zoom.regions.find((item) => item.id === draftRegionId);
+      if (!target || target.dormant) return advanced;
+      const moved = moveQuickEditFocusKey(target, draftKeyId, draftKeyAt);
+      if (!moved || moved === target) return advanced;
+      return {
+        ...advanced,
+        zoom: {
+          ...advanced.zoom,
+          regions: advanced.zoom.regions.map((item) => (item.id === draftRegionId ? moved : item)),
+        },
+      };
+    };
+  }, [keyGesture, draftRegionId, draftKeyId, draftKeyAt]);
+  const beginKeyDrop = useReviewGestureGuide(
+    keyGesture,
+    keyGesture ? draftKeyDisplayTime : null,
+    keyDraftPatch
+  );
   return (
     <div
       role="button"
       ref={props.selected ? revealSelectedTrackItem : undefined}
       data-focus-conflict={props.conflict ? 'true' : undefined}
+      data-review-dragging={props.dragging ? 'true' : undefined}
       data-cut-suppressed={cutOverlap ? 'true' : 'false'}
       data-review-removal-key={`focus:${region.id}`}
       data-review-snap-start={
@@ -1022,7 +1096,7 @@ function ReviewZoomRegionBlock(
           .join('\n')
       )}
       aria-pressed={props.selected}
-      className={`group/pill absolute inset-y-0 z-[5] cursor-grab rounded border text-xs
+      className={`group/pill pointer-events-auto absolute inset-y-0 z-[5] cursor-grab rounded border text-xs
           active:cursor-grabbing ${tone}`}
       style={{
         ...style,
@@ -1104,28 +1178,41 @@ function ReviewZoomRegionBlock(
         if (current.kind === 'key') {
           suppressMarkerClickId.current = current.keyId;
           if (current.moved) {
-            if (Math.abs(current.draftAt - current.initialAt) > 1e-9)
-              current.admission.commit(() =>
-                props.onMoveKey?.(current.id, current.keyId, current.draftAt)
+            if (Math.abs(current.draftAt - current.initialAt) > 1e-9) {
+              const drop = beginKeyDrop();
+              current.admission.commit(
+                () => {
+                  const accepted = props.onMoveKey?.(current.id, current.keyId, current.draftAt);
+                  if (typeof accepted === 'number' && Number.isFinite(accepted))
+                    drop.accept(accepted);
+                  else drop.reject();
+                },
+                () => drop.reject()
               );
-            else current.admission.cancel();
+            } else current.admission.cancel();
           } else {
             current.admission.select();
           }
           return;
         }
-        if (current.moved)
-          current.admission.commit(() =>
-            current.range.sourceAnchor
-              ? props.onDragCommit(
-                  current.id,
-                  { start: current.range.start, end: current.range.end },
-                  current.edge,
-                  current.range.sourceAnchor
-                )
-              : props.onDragCommit(current.id, current.range, current.edge)
-          );
-        else if (current.edge === 'move') current.admission.select();
+        if (current.moved) {
+          const changed =
+            current.range.sourceAnchor && region.sourceAnchor
+              ? current.range.sourceAnchor.start !== region.sourceAnchor.start ||
+                current.range.sourceAnchor.end !== region.sourceAnchor.end
+              : current.range.start !== region.start || current.range.end !== region.end;
+          current.admission.commit(() => {
+            if (current.edge !== 'move' && changed) props.onResizeCommit(current);
+            if (current.range.sourceAnchor)
+              props.onDragCommit(
+                current.id,
+                { start: current.range.start, end: current.range.end },
+                current.edge,
+                current.range.sourceAnchor
+              );
+            else props.onDragCommit(current.id, current.range, current.edge);
+          });
+        } else if (current.edge === 'move') current.admission.select();
         else current.admission.cancel();
       }}
       onPointerCancel={cancel}

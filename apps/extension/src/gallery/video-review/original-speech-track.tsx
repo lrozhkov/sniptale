@@ -146,6 +146,7 @@ const ReviewTextLane = memo(function ReviewTextLane(props: TextLaneProps) {
             data-review-snap-start={range.start}
             data-review-snap-end={range.end}
             data-dragging={gesture.draggingId === fragment.id ? 'true' : undefined}
+            data-review-dragging={gesture.activeDragId === fragment.id ? 'true' : undefined}
             className={[
               'absolute min-w-px touch-none select-none overflow-hidden rounded border px-3 text-left text-[11px]',
               reviewTimelineItemTone(props.selectedId === fragment.id),
@@ -195,6 +196,7 @@ const ReviewTextLane = memo(function ReviewTextLane(props: TextLaneProps) {
       props.busy,
       props.selectedId,
       gesture.draggingId,
+      gesture.activeDragId,
       metrics.body,
       metrics.inset,
       step,
@@ -252,7 +254,7 @@ function useReviewTextTrackGesture(props: TextLaneProps) {
   const previewRef = useRef<ReviewTextFragment | null>(null);
   const boundary = drag.current;
   const boundaryRange = preview ? props.sourceInterval(preview) : null;
-  useReviewResizeBoundary(
+  const commitResize = useReviewResizeBoundary(
     boundary,
     boundary &&
       boundary.edge !== 'move' &&
@@ -373,15 +375,24 @@ function useReviewTextTrackGesture(props: TextLaneProps) {
       next &&
       (next.start !== current.base.start || next.end !== current.base.end)
     )
-      current.admission.commit(() =>
+      current.admission.commit(() => {
+        if (current.edge !== 'move') commitResize(current);
         props.change(
           current.base.id,
           { start: next.start, end: next.end, timeDomain: 'result' },
           current.base.timingRevision
-        )
-      );
+        );
+      });
     else if (!current.moved && current.edge === 'move') current.admission.select();
     else current.admission.cancel();
   };
-  return { preview, draggingId: drag.current?.base.id, start, move, finish, cancel };
+  return {
+    preview,
+    draggingId: drag.current?.base.id,
+    activeDragId: drag.current?.moved ? drag.current.base.id : undefined,
+    start,
+    move,
+    finish,
+    cancel,
+  };
 }

@@ -566,6 +566,7 @@ function ZoomPreviewTools({
       tool={controls.tool}
       axis={controls.axis}
       disabled={!interactive}
+      contextual={controls.contextualToolbar}
       onTool={controls.setTool}
       onAxis={controls.setAxis}
       onReset={() => resetPreviewTool(edit, controls.tool, interactive)}
@@ -632,6 +633,7 @@ function usePreviewToolSelection(props: ZoomPreviewProps) {
     setAxis,
     setView: props.cursorFollowing ? setFollowView : setZoomView,
     resetTarget: shared?.resetTarget,
+    contextualToolbar: shared?.contextualToolbar,
   };
 }
 
@@ -770,6 +772,7 @@ function ZoomPreviewContext(props: {
     );
   }
   if (controls.tool !== 'focus') return null;
+  if (controls.contextualToolbar && edit.region.effect === '3d') return null;
   const depth = edit.region.depthOfField ?? DEFAULT_QUICK_EDIT_DEPTH;
   return (
     <SegmentedRow<'off' | 'area' | 'depth'>

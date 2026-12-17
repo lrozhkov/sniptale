@@ -25,10 +25,15 @@ type HoverLane =
 type Hover = {
   time: number;
   x: number;
+  ratio?: number | undefined;
   snapped: boolean;
   lane: HoverLane;
   pointerX?: number;
   pointerY?: number;
+};
+export type ReviewTimelineHoverReleaseSample = {
+  time: number;
+  hover: Hover | null;
 };
 function createHoverSource() {
   let current: Hover | null = null;
@@ -54,6 +59,7 @@ export type ReviewPlacementHints = Partial<
 >;
 type HoverOptions = {
   plane?: RefObject<HTMLDivElement | null> | undefined;
+  viewport?: RefObject<HTMLDivElement | null> | undefined;
   onPreview?: ((time: number | null) => void) | undefined;
   placementHints?: ReviewPlacementHints | undefined;
   busy: boolean;
@@ -160,21 +166,19 @@ export function useReviewTimelineHover(options: HoverOptions) {
     },
     [source]
   );
-  const { onPreview } = options;
+  const onPreviewRef = useRef(options.onPreview);
+  onPreviewRef.current = options.onPreview;
   const previewActive = useRef(false);
-  const emitPreview = useCallback(
-    (time: number | null) => {
-      if (time === null) {
-        if (!previewActive.current) return;
-        previewActive.current = false;
-        onPreview?.(null);
-        return;
-      }
-      previewActive.current = true;
-      onPreview?.(time);
-    },
-    [onPreview]
-  );
+  const emitPreview = useCallback((time: number | null) => {
+    if (time === null) {
+      if (!previewActive.current) return;
+      previewActive.current = false;
+      onPreviewRef.current?.(null);
+      return;
+    }
+    previewActive.current = true;
+    onPreviewRef.current?.(time);
+  }, []);
   const clear = useCallback(() => {
     publish(null);
     emitPreview(null);
@@ -261,10 +265,90 @@ export function useReviewTimelineHover(options: HoverOptions) {
     });
     emitPreview(event.buttons === 0 ? time : null);
   };
+  const sampleRelease = (
+    event: PointerEvent<HTMLDivElement>
+  ): ReviewTimelineHoverReleaseSample | null => {
+    if (options.busy) return null;
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const x = event.clientX - bounds.left;
+    const y = event.clientY - bounds.top;
+    if (x < options.gutter || x > bounds.width || y < 0 || y > bounds.height) return null;
+    const viewport = options.viewport?.current;
+    if (viewport) {
+      const vp = viewport.getBoundingClientRect();
+      if (
+        vp.width > 0 &&
+        vp.height > 0 &&
+        (event.clientX < vp.left ||
+          event.clientX > vp.right ||
+          event.clientY < vp.top ||
+          event.clientY > vp.bottom)
+      )
+        return null;
+    }
+    const target =
+      typeof document.elementFromPoint === 'function'
+        ? (document.elementFromPoint(event.clientX, event.clientY) ?? event.target)
+        : event.target;
+    const effectiveTarget =
+      target instanceof Node && event.currentTarget.contains(target) ? target : event.target;
+    if (effectiveTarget instanceof Element && effectiveTarget.closest('[data-playback-range-edge]'))
+      return null;
+    const pointerTime = planeTimeFromBounds(
+      bounds,
+      event.clientX,
+      options.duration,
+      options.gutter
+    );
+    if (
+      effectiveTarget instanceof Element &&
+      effectiveTarget.closest(
+        '[data-ui="gallery.videoReview.webcamTrack"],[data-ui="gallery.videoReview.historyTrack"]'
+      )
+    )
+      return { time: pointerTime, hover: null };
+    const hit = reviewPlaneLane(
+      effectiveTarget,
+      options.focusEnabled,
+      options.originalEnabled,
+      options.sourceRangeTool,
+      options.annotationEnabled
+    );
+    if (hit === 'item' || hit === 'control') return { time: pointerTime, hover: null };
+    const lane = hit === 'gap' ? 'seek' : hit;
+    const time =
+      lane === 'source' && options.snapRangePreview && options.boundaries?.length
+        ? nearestReviewBoundary(pointerTime, options.boundaries)
+        : pointerTime;
+    return {
+      time,
+      hover: {
+        time,
+        pointerX: x,
+        pointerY: y,
+        x:
+          time === pointerTime
+            ? x
+            : options.gutter + (time / options.duration) * (bounds.width - options.gutter),
+        snapped: time !== pointerTime,
+        lane,
+      },
+    };
+  };
+  const applyRelease = useCallback(
+    (sample: ReviewTimelineHoverReleaseSample): number => {
+      publish(sample.hover);
+      previewActive.current = true;
+      return sample.time;
+    },
+    [publish]
+  );
   const presentation = hoverPresentation(lane, options.busy, options.placementHints);
   return {
     reason: presentation.reason,
     move,
+    sampleRelease,
+    applyRelease,
     clear,
     cursor: presentation.cursor,
     source,
@@ -296,10 +380,10 @@ export function ReviewTimelineHoverGuide(props: {
   const [labelWidth, setLabelWidth] = useState(70);
   const [labelHeight, setLabelHeight] = useState(18);
   const presented = useRef<{
-    x: number;
+    left: string | number;
     offset: number;
     content: ReactNode;
-  }>({ x: 0, offset: 4, content: reviewTimeLabel(0) });
+  }>({ left: 0, offset: 4, content: reviewTimeLabel(0) });
   useEffect(() => {
     const node = label.current;
     if (!node || typeof ResizeObserver === 'undefined') return;
@@ -332,8 +416,14 @@ export function ReviewTimelineHoverGuide(props: {
       const left = clamp(-labelWidth - 8);
       labelOffset = left + labelWidth <= pointerX - 8 ? left : clamp(pointerX + 32);
     }
+    const left =
+      hover.ratio !== undefined
+        ? props.gutter > 0
+          ? `calc(${props.gutter}px + (100% - ${props.gutter}px) * ${hover.ratio} - 0.5px)`
+          : `calc(${hover.ratio * 100}% - 0.5px)`
+        : hover.x;
     presented.current = {
-      x: hover.x,
+      left,
       offset: labelOffset,
       content: props.label ?? reviewTimeLabel(hover.time),
     };
@@ -349,7 +439,7 @@ export function ReviewTimelineHoverGuide(props: {
       data-snapped={active && hover?.snapped ? 'true' : undefined}
       className="pointer-events-none absolute bottom-2 top-0 z-[41] w-px
         bg-[color:color-mix(in_srgb,var(--sniptale-color-text-primary)_60%,transparent)]"
-      style={{ left: current.x, visibility: active ? undefined : 'hidden' }}
+      style={{ left: current.left, visibility: active ? undefined : 'hidden' }}
     >
       <span
         ref={label}

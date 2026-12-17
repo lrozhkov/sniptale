@@ -661,3 +661,13 @@ it('retains recorded event content when only playback time and editor commands c
   act(() => root.render(<ReviewTelemetryStrip {...base} interactionEditor={editor()} />));
   expect(localeProbe.translations).toBe(translations);
 });
+
+it('leaves history item opacity to shared track-row muted CSS', () => {
+  render([
+    { ...marker('action', 'click', 1), eventType: 'CLICK' },
+    { ...marker('action', 'key', 2), eventType: 'KEY', target: 'Enter' },
+  ]);
+  const buttons = [...host.querySelectorAll<HTMLButtonElement>('button.review-timeline-item')];
+  expect(buttons).toHaveLength(2);
+  for (const button of buttons) expect(button.style.opacity).toBe('');
+});

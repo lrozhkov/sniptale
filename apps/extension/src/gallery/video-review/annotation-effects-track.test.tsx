@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { ReviewTimelineResizeGuide } from './timeline-resize-guide';
+import { ReviewTimelineResizeGuide, type ReviewKeyDragDraft } from './timeline-resize-guide';
 import { act, Suspense, startTransition } from 'react';
 import { ReviewPlaybackPresentationClockContext } from './playback-presentation-clock';
 import { createReviewPlaybackPresentationClock } from './playback-presentation-clock.test-support';
@@ -7,6 +7,14 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ReviewAnnotationEffect } from '../../features/video/review/annotation-effects/types';
 import { ReviewAnnotationEffectsTrack } from './annotation-effects-track';
+import { ReviewZoomTrack } from './zoom-track';
+import {
+  createQuickEditBorder,
+  createQuickEditSpotlight,
+} from '../../features/video/project/scene/focus-appearance';
+import { createReviewRectangle } from '../../features/video/review/annotation-effects/shape';
+import type { QuickEditZoomRegion } from '../../features/video/review/advanced/types';
+import type { ReviewEdit } from '../../features/video/review/types';
 import * as i18n from '../../platform/i18n';
 import { createReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/text-animation';
 import { createTrackProjection } from './track-projection';
@@ -46,7 +54,12 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-function render(overrides: Partial<Parameters<typeof ReviewAnnotationEffectsTrack>[0]> = {}) {
+function render(
+  overrides: Partial<Parameters<typeof ReviewAnnotationEffectsTrack>[0]> & {
+    onBoundaryTime?: (time: number | null, draft?: ReviewKeyDragDraft) => void;
+  } = {}
+) {
+  const { onBoundaryTime, ...trackOverrides } = overrides;
   act(() =>
     root.render(
       <ReviewTimelineResizeGuide
@@ -55,6 +68,7 @@ function render(overrides: Partial<Parameters<typeof ReviewAnnotationEffectsTrac
         gutter={0}
         width={1000}
         duration={10}
+        onBoundaryTime={onBoundaryTime}
       >
         <ReviewAnnotationEffectsTrack
           instances={[item('first'), item('second', 2, 3)]}
@@ -71,7 +85,7 @@ function render(overrides: Partial<Parameters<typeof ReviewAnnotationEffectsTrac
           onPreview={preview}
           onCommit={commit}
           onCancel={cancel}
-          {...overrides}
+          {...trackOverrides}
         />
       </ReviewTimelineResizeGuide>
     )
@@ -198,7 +212,7 @@ it('keyboard placement uses the playhead and busy placement is inert', () => {
   expect(place).toHaveBeenCalledTimes(1);
 });
 
-it('packs overlap independently of order and retains disabled plates and stable drag rows', () => {
+it('packs overlap independently of order, previews repacked drag rows, and retains disabled plates', () => {
   const lane = render();
   const first = lane.querySelector<HTMLDivElement>('[data-annotation-effect-id="first"]')!;
   const second = lane.querySelector<HTMLDivElement>('[data-annotation-effect-id="second"]')!;
@@ -211,11 +225,71 @@ it('packs overlap independently of order and retains disabled plates and stable 
   pointer(first, 'pointerdown', 100);
   pointer(first, 'pointermove', 500);
   expect(first.style.left).toBe('50%');
-  expect(second.dataset['annotationEffectRow']).toBe('1');
+  expect(first.dataset['annotationEffectRow']).toBe('0');
+  expect(second.dataset['annotationEffectRow']).toBe('0');
+  expect(first.getAttribute('data-review-dragging')).toBe('true');
+  expect(second.getAttribute('data-review-dragging')).toBeNull();
   expect(commit).not.toHaveBeenCalled();
   pointer(first, 'pointerup', 500);
+  expect(first.getAttribute('data-review-dragging')).toBeNull();
   expect(commit).toHaveBeenCalledTimes(1);
   expect(preview).toHaveBeenLastCalledWith({ start: 5, end: 8 });
+});
+
+it('previews lower overlapping plate moving to free time on row 0, highlights only it, and restores on cancel', () => {
+  const lane = render();
+  const stackedHeight = lane.style.height;
+  const first = lane.querySelector<HTMLDivElement>('[data-annotation-effect-id="first"]')!;
+  const second = lane.querySelector<HTMLDivElement>('[data-annotation-effect-id="second"]')!;
+  expect(first.dataset['annotationEffectRow']).toBe('0');
+  expect(second.dataset['annotationEffectRow']).toBe('1');
+
+  // Drag lower overlapping plate into free time and cancel with Escape.
+  pointer(second, 'pointerdown', 200);
+  expect(second.getAttribute('data-review-dragging')).toBeNull();
+  pointer(second, 'pointermove', 500);
+  expect(second.dataset['annotationEffectRow']).toBe('0');
+  expect(first.dataset['annotationEffectRow']).toBe('0');
+  expect(lane.style.height).toBe(stackedHeight);
+  expect(second.getAttribute('data-review-dragging')).toBe('true');
+  expect(first.getAttribute('data-review-dragging')).toBeNull();
+  act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  pointer(second, 'pointerup', 500);
+  expect(second.dataset['annotationEffectRow']).toBe('1');
+  expect(second.getAttribute('data-review-dragging')).toBeNull();
+  expect(cancel).toHaveBeenCalledTimes(1);
+  expect(commit).not.toHaveBeenCalled();
+
+  // Drag into free time and cancel via lostpointercapture.
+  pointer(second, 'pointerdown', 200);
+  pointer(second, 'pointermove', 500);
+  expect(second.dataset['annotationEffectRow']).toBe('0');
+  expect(second.getAttribute('data-review-dragging')).toBe('true');
+  pointer(second, 'lostpointercapture', 500);
+  expect(second.dataset['annotationEffectRow']).toBe('1');
+  expect(second.getAttribute('data-review-dragging')).toBeNull();
+  expect(commit).not.toHaveBeenCalled();
+
+  // Refused onBegin leaves no active drag state or row change.
+  begin.mockReturnValueOnce(false);
+  pointer(second, 'pointerdown', 200);
+  pointer(second, 'pointermove', 500);
+  expect(second.dataset['annotationEffectRow']).toBe('1');
+  expect(second.getAttribute('data-review-dragging')).toBeNull();
+  pointer(second, 'pointerup', 500);
+  expect(commit).not.toHaveBeenCalled();
+
+  // Drop in free time commits and clears the active drag indicator.
+  pointer(second, 'pointerdown', 200);
+  pointer(second, 'pointermove', 500);
+  expect(second.dataset['annotationEffectRow']).toBe('0');
+  expect(second.getAttribute('data-review-dragging')).toBe('true');
+  pointer(second, 'pointerup', 500);
+  expect(second.getAttribute('data-review-dragging')).toBeNull();
+  expect(preview).toHaveBeenLastCalledWith({ start: 5, end: 6 });
+  expect(commit).toHaveBeenCalledTimes(1);
+  render({ instances: [item('first'), item('second', 5, 6)] });
+  expect(second.dataset['annotationEffectRow']).toBe('0');
 });
 
 it('snaps the moving end, preserves duration, and bypasses magnets with Alt', () => {
@@ -236,7 +310,7 @@ it('trims through overlap and Escape cancels without committing', () => {
   pointer(block.querySelector('[data-annotation-effect-edge="end"]')!, 'pointerdown', 400);
   pointer(block, 'pointermove', 500);
   expect(preview).toHaveBeenLastCalledWith({ start: 1, end: 5 });
-  expect(host.querySelector<HTMLElement>('[data-resizing]')?.style.left).toBe('500px');
+  expect(host.querySelector<HTMLElement>('[data-resizing]')?.style.left).toBe('calc(50% - 0.5px)');
   expect(lane.querySelector('[data-annotation-effect-guide]')).toBeNull();
   act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
   pointer(block, 'pointerup', 500);
@@ -908,6 +982,62 @@ it('shows only the active rectangle curve and seeks the mapped time from its mar
   expect(host.querySelector('[data-shape-key-row]')).toBeNull();
 });
 
+it('renders secondary overview property keys as non-draggable and activates plus seeks on click', async () => {
+  const { createReviewRectangle } =
+    await import('../../features/video/review/annotation-effects/shape');
+  const seek = vi.fn();
+  const activate = vi.fn();
+  const commit = vi.fn();
+  const curve = {
+    id: 'first',
+    name: 'Opacity',
+    selectedId: 'op-1',
+    points: [
+      {
+        id: 'op-1',
+        at: 1,
+        target: 3,
+        project: (target: number) => ({ at: target - 2, commit: () => commit(target) }),
+      },
+    ],
+    overviewPoints: [
+      {
+        id: 'overview:width:w-1',
+        at: 2,
+        target: 4,
+        label: 'Width · 2.0',
+        activate,
+      },
+    ],
+    seek,
+  };
+  const shape = { ...createReviewRectangle(2, 5, 0), id: 'first' };
+  render({
+    instances: [],
+    shapeClips: [shape],
+    curveSelection: { read: () => curve, subscribe: () => () => {}, show: () => () => {} },
+  });
+  const activeMarker = host.querySelector<HTMLButtonElement>('[data-property-key="op-1"]')!;
+  const overviewMarker = host.querySelector<HTMLButtonElement>(
+    '[data-property-key="overview:width:w-1"]'
+  )!;
+  expect(activeMarker.getAttribute('data-keyframe-secondary')).toBeNull();
+  expect(overviewMarker.getAttribute('data-keyframe-secondary')).toBe('true');
+  expect(overviewMarker.getAttribute('aria-label')).toBe('Width · 2.0');
+  expect(overviewMarker.getAttribute('aria-pressed')).toBe('false');
+
+  // Pointer drag on an overview marker does not start a timing move.
+  pointer(overviewMarker, 'pointerdown', 400);
+  pointer(overviewMarker, 'pointermove', 450);
+  pointer(overviewMarker, 'pointerup', 450);
+  expect(commit).not.toHaveBeenCalled();
+
+  // Clicking an overview marker activates its curve and navigates to its time.
+  act(() => overviewMarker.click());
+  expect(activate).toHaveBeenCalledOnce();
+  expect(seek).toHaveBeenCalledExactlyOnceWith(4);
+});
+
 it('moves one property key on release and discards cancelled or superseded gestures', async () => {
   const { createReviewRectangle } =
     await import('../../features/video/review/annotation-effects/shape');
@@ -1074,4 +1204,380 @@ it('repositions the picker and releases solo when its connected clip scrolls out
   expect(clip.isConnected).toBe(true);
   expect(popup()).toBeNull();
   expect(release).toHaveBeenCalledOnce();
+});
+
+it('packs annotation and graphic focus regions in one grid, repacking on drag and cancel', () => {
+  const projection = createTrackProjection(10, []);
+  const onFocusCommit = vi.fn();
+  const focusRegion = (
+    id: string,
+    start: number,
+    end: number,
+    kind: 'border' | 'spotlight' = 'border'
+  ): QuickEditZoomRegion => ({
+    id,
+    start,
+    end,
+    timeDomain: 'result',
+    transform: { scale: 1.5, centerX: 0.5, centerY: 0.5 },
+    enter: { type: 'ease-in-out', duration: 0.3 },
+    exit: { type: 'ease-in-out', duration: 0.3 },
+    ...(kind === 'border'
+      ? { border: createQuickEditBorder() }
+      : { spotlight: createQuickEditSpotlight() }),
+  });
+
+  const mountShared = (
+    shapeClips: ReturnType<typeof createReviewRectangle>[],
+    regions: QuickEditZoomRegion[]
+  ) => {
+    const lane = render({
+      instances: [],
+      shapeClips,
+      focusRegions: regions,
+      enabled: true,
+      selectedId: null,
+      projection,
+      motion: (
+        <ReviewZoomTrack
+          graphics
+          projection={projection}
+          enabled
+          duration={10}
+          time={null}
+          regions={regions}
+          edits={[]}
+          toOutputTime={projection.output}
+          selectedId={null}
+          onSelect={vi.fn()}
+          onDragCommit={onFocusCommit}
+        />
+      ),
+    });
+    const motionLane = host.querySelector<HTMLDivElement>(
+      '[data-ui="gallery.videoReview.graphicMotionLane"]'
+    )!;
+    vi.spyOn(motionLane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 100));
+    for (const block of motionLane.querySelectorAll<HTMLElement>('[role="button"]')) {
+      let captured = false;
+      Object.assign(block, {
+        setPointerCapture: () => {
+          captured = true;
+        },
+        hasPointerCapture: () => captured,
+        releasePointerCapture: () => {
+          captured = false;
+        },
+      });
+    }
+    return { lane, motionLane };
+  };
+
+  // Disjoint rectangle [3.6, 5.0] and border [0.6, 1.75] share row 0 in one grid.
+  const rectDisjoint = createReviewRectangle(3.6, 5.0, 0);
+  const borderDisjoint = focusRegion('border-a', 0.6, 1.75, 'border');
+  let { lane, motionLane } = mountShared([rectDisjoint], [borderDisjoint]);
+  expect(motionLane.dataset['graphicSharedGrid']).toBe('true');
+  expect(lane.style.height).toBe('36px');
+  const rectBlock = lane.querySelector<HTMLDivElement>(
+    `[data-annotation-effect-id="${rectDisjoint.id}"]`
+  )!;
+  const borderBlock = motionLane.querySelector<HTMLDivElement>(
+    '[data-review-removal-key="focus:border-a"]'
+  )!;
+  expect(rectBlock.dataset['annotationEffectRow']).toBe('0');
+  expect(rectBlock.style.top).toBe('2px');
+  expect(borderBlock.style.top).toBe('2px');
+
+  // Dragging rectangle onto border repacks rectangle to row 1 and Escape restores row 0.
+  pointer(rectBlock, 'pointerdown', 400);
+  pointer(rectBlock, 'pointermove', 140, true);
+  expect(rectBlock.getAttribute('data-review-dragging')).toBe('true');
+  expect(borderBlock.style.top).toBe('2px');
+  expect(rectBlock.dataset['annotationEffectRow']).toBe('1');
+  expect(rectBlock.style.top).toBe('38px');
+  expect(lane.style.height).toBe('72px');
+  act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  pointer(rectBlock, 'pointerup', 140, true);
+  expect(rectBlock.getAttribute('data-review-dragging')).toBeNull();
+  expect(rectBlock.dataset['annotationEffectRow']).toBe('0');
+  expect(rectBlock.style.top).toBe('2px');
+  expect(lane.style.height).toBe('36px');
+  expect(cancel).toHaveBeenCalledTimes(1);
+  expect(commit).not.toHaveBeenCalled();
+
+  // Overlapping rectangle [1.0, 4.0] and border [2.0, 3.0] occupy rows 0 and 1.
+  const rectOverlap = createReviewRectangle(1.0, 4.0, 0);
+  const borderOverlap = focusRegion('border-b', 2.0, 3.0, 'border');
+  ({ lane, motionLane } = mountShared([rectOverlap], [borderOverlap]));
+  expect(lane.style.height).toBe('72px');
+  const overlapRect = lane.querySelector<HTMLDivElement>(
+    `[data-annotation-effect-id="${rectOverlap.id}"]`
+  )!;
+  const overlapBorder = motionLane.querySelector<HTMLDivElement>(
+    '[data-review-removal-key="focus:border-b"]'
+  )!;
+  expect(overlapRect.style.top).toBe('2px');
+  expect(overlapBorder.style.top).toBe('38px');
+
+  // Dragging lower border into free time repacks to row 0 while preserving 72px height;
+  // lostpointercapture restores row 1.
+  pointer(overlapBorder, 'pointerdown', 250);
+  pointer(overlapBorder, 'pointermove', 650, true);
+  expect(overlapBorder.getAttribute('data-review-dragging')).toBe('true');
+  expect(overlapBorder.style.top).toBe('2px');
+  expect(overlapRect.style.top).toBe('2px');
+  expect(lane.style.height).toBe('72px');
+  pointer(overlapBorder, 'lostpointercapture', 650, true);
+  expect(overlapBorder.getAttribute('data-review-dragging')).toBeNull();
+  expect(overlapBorder.style.top).toBe('38px');
+  expect(onFocusCommit).not.toHaveBeenCalled();
+
+  // Dragging lower border into free time and releasing commits and shrinks stack to 1 row.
+  pointer(overlapBorder, 'pointerdown', 250);
+  pointer(overlapBorder, 'pointermove', 650, true);
+  expect(overlapBorder.style.top).toBe('2px');
+  expect(lane.style.height).toBe('72px');
+  pointer(overlapBorder, 'pointerup', 650, true);
+  expect(overlapBorder.getAttribute('data-review-dragging')).toBeNull();
+  expect(onFocusCommit).toHaveBeenCalledExactlyOnceWith(
+    'border-b',
+    expect.objectContaining({ start: expect.closeTo(6, 4), end: expect.closeTo(7, 4) }),
+    'move'
+  );
+  ({ lane, motionLane } = mountShared(
+    [rectOverlap],
+    [focusRegion('border-b', 6.0, 7.0, 'border')]
+  ));
+  expect(lane.style.height).toBe('36px');
+  expect(
+    motionLane.querySelector<HTMLDivElement>('[data-review-removal-key="focus:border-b"]')?.style
+      .top
+  ).toBe('2px');
+});
+
+it('keeps linked spotlight chains on one row, reserves their gap, and packs dormant focus on the display clock', () => {
+  const hold: ReviewEdit = {
+    id: 'hold',
+    kind: 'freeze',
+    start: 2,
+    end: 2,
+    requestedStart: 2,
+    requestedEnd: 2,
+    duration: 2,
+    frameTime: 2,
+    frameDuration: 0.04,
+  };
+  const projection = createTrackProjection(10, [hold]);
+  const spotlight = (
+    id: string,
+    start: number,
+    end: number,
+    extra: Partial<QuickEditZoomRegion> = {}
+  ): QuickEditZoomRegion => ({
+    id,
+    start,
+    end,
+    timeDomain: 'result',
+    transform: { scale: 1.5, centerX: 0.5, centerY: 0.5 },
+    enter: { type: 'ease-in-out', duration: 0.3 },
+    exit: { type: 'ease-in-out', duration: 0.3 },
+    spotlight: createQuickEditSpotlight(),
+    ...extra,
+  });
+  const spotA = spotlight('spot-a', 1, 2, { linkTo: 'spot-b' });
+  const spotB = spotlight('spot-b', 6, 7);
+  const dormant = spotlight('spot-dormant', 8, 9, { dormant: true });
+  const gapRect = createReviewRectangle(3, 5, 0);
+  const regions = [spotA, spotB, dormant];
+
+  const lane = render({
+    instances: [],
+    shapeClips: [gapRect],
+    focusRegions: regions,
+    enabled: true,
+    selectedId: null,
+    projection,
+    motion: (
+      <ReviewZoomTrack
+        graphics
+        projection={projection}
+        enabled
+        duration={projection.resultDuration}
+        time={null}
+        regions={regions}
+        edits={[hold]}
+        toOutputTime={projection.output}
+        selectedId="spot-a"
+        onSelect={vi.fn()}
+        onLink={vi.fn()}
+        onSelectLink={vi.fn()}
+        onDragCommit={vi.fn()}
+      />
+    ),
+  });
+  const motionLane = host.querySelector<HTMLDivElement>(
+    '[data-ui="gallery.videoReview.graphicMotionLane"]'
+  )!;
+  const blockA = motionLane.querySelector<HTMLDivElement>(
+    '[data-review-removal-key="focus:spot-a"]'
+  )!;
+  const blockB = motionLane.querySelector<HTMLDivElement>(
+    '[data-review-removal-key="focus:spot-b"]'
+  )!;
+  const blockDormant = motionLane.querySelector<HTMLDivElement>(
+    '[data-review-removal-key="focus:spot-dormant"]'
+  )!;
+  const rectBlock = lane.querySelector<HTMLDivElement>(
+    `[data-annotation-effect-id="${gapRect.id}"]`
+  )!;
+
+  // Linked chain [spot-a, spot-b] stays on row 0 and reserves its connecting gap, pushing gapRect to row 1.
+  expect(blockA.style.top).toBe('2px');
+  expect(blockB.style.top).toBe('2px');
+  expect(rectBlock.dataset['annotationEffectRow']).toBe('1');
+  expect(rectBlock.style.top).toBe('38px');
+  // Disjoint dormant spotlight packs onto row 0 without creating a link or extra row.
+  expect(blockDormant.style.top).toBe('2px');
+  expect(lane.style.height).toBe('72px');
+});
+
+it('publishes accepted display time and draft on shape key drag and clears on invalid, release, Esc, cancel', () => {
+  const speed: ReviewEdit = {
+    id: 'speed',
+    kind: 'speed',
+    start: 2,
+    end: 6,
+    requestedStart: 2,
+    requestedEnd: 6,
+    rate: 2,
+    audio: 'speed',
+  };
+  const projection = createTrackProjection(10, [speed]);
+  const shape = createReviewRectangle(1, 5, 0);
+  const onBoundaryTime = vi.fn();
+  const commitKey = vi.fn();
+  const seekCurve = vi.fn();
+  const drafts = new Map<number, ReviewKeyDragDraft>();
+  const draftFor = (target: number): ReviewKeyDragDraft => {
+    const existing = drafts.get(target);
+    if (existing) return existing;
+    const next: ReviewKeyDragDraft = (advanced) => advanced;
+    drafts.set(target, next);
+    return next;
+  };
+  let admit: (() => void) | undefined;
+  const curve = {
+    id: shape.id,
+    name: 'Opacity',
+    selectedId: 'k-mid',
+    points: [
+      { id: 'k-start', at: 0, target: 1 },
+      {
+        id: 'k-mid',
+        at: 0.5,
+        target: 3,
+        project: (target: number) =>
+          target >= 1.5 && target <= 4.5
+            ? { at: (target - 1) / 4, draft: draftFor(target), commit: () => commitKey(target) }
+            : null,
+      },
+    ],
+    overviewPoints: [{ id: 'k-other', at: 0.2, label: 'X · 0.2', target: 2, activate: vi.fn() }],
+    seek: seekCurve,
+  };
+  const lane = render({
+    instances: [],
+    shapeClips: [shape],
+    enabled: true,
+    selectedId: shape.id,
+    projection,
+    onBoundaryTime,
+    beforeAction: (action) => {
+      admit = action;
+    },
+    curveSelection: {
+      read: () => curve,
+      subscribe: () => () => {},
+      show: () => () => {},
+    },
+  });
+  const row = lane.querySelector<HTMLDivElement>('[data-shape-key-row]')!;
+  vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 0, 600, 32));
+  const mid = row.querySelector<HTMLButtonElement>('[data-property-key="k-mid"]')!;
+  const start = row.querySelector<HTMLButtonElement>('[data-property-key="k-start"]')!;
+  const other = row.querySelector<HTMLButtonElement>('[data-property-key="k-other"]')!;
+  let captured = false;
+  Object.assign(mid, {
+    setPointerCapture: () => {
+      captured = true;
+    },
+    hasPointerCapture: () => captured,
+    releasePointerCapture: () => {
+      captured = false;
+    },
+  });
+
+  // Pointer down alone does not emit preview time or draft.
+  pointer(mid, 'pointerdown', 400);
+  expect(onBoundaryTime).not.toHaveBeenCalled();
+
+  // Valid move emits display time 5 and draft without duration badge; invalid clears with null.
+  pointer(mid, 'pointermove', 500);
+  expect(onBoundaryTime.mock.calls).toEqual([[5, draftFor(3.5)]]);
+  expect(host.querySelector<HTMLElement>('[data-resizing]')?.style.left).toBe('calc(50% - 0.5px)');
+  expect(host.querySelector('[data-ui="gallery.videoReview.resizeDuration"]')).toBeNull();
+
+  pointer(mid, 'pointermove', 680);
+  expect(onBoundaryTime.mock.calls).toEqual([[5, draftFor(3.5)], [null]]);
+
+  pointer(mid, 'pointermove', 500);
+  expect(onBoundaryTime.mock.calls).toEqual([[5, draftFor(3.5)], [null], [5, draftFor(3.5)]]);
+
+  // Pointer up clears immediately even while admission is still pending.
+  pointer(mid, 'pointerup', 500);
+  expect(onBoundaryTime.mock.calls).toEqual([
+    [5, draftFor(3.5)],
+    [null],
+    [5, draftFor(3.5)],
+    [null],
+  ]);
+  expect(commitKey).not.toHaveBeenCalled();
+  act(() => admit?.());
+  expect(commitKey).toHaveBeenCalledExactlyOnceWith(3.5);
+
+  // Escape clears preview time and draft immediately without committing.
+  onBoundaryTime.mockClear();
+  commitKey.mockClear();
+  admit = undefined;
+  pointer(mid, 'pointerdown', 400);
+  pointer(mid, 'pointermove', 500);
+  act(() => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  expect(onBoundaryTime.mock.calls).toEqual([[5, draftFor(3.5)], [null]]);
+  pointer(mid, 'pointerup', 500);
+  act(() => admit?.());
+  expect(commitKey).not.toHaveBeenCalled();
+
+  // Pointer cancel clears without committing.
+  onBoundaryTime.mockClear();
+  commitKey.mockClear();
+  admit = undefined;
+  pointer(mid, 'pointerdown', 400);
+  pointer(mid, 'pointermove', 500);
+  pointer(mid, 'pointercancel', 500);
+  expect(onBoundaryTime.mock.calls).toEqual([[5, draftFor(3.5)], [null]]);
+  act(() => admit?.());
+  expect(commitKey).not.toHaveBeenCalled();
+
+  // Pinned boundary and secondary keys do not start drags or emit preview time or draft.
+  onBoundaryTime.mockClear();
+  pointer(start, 'pointerdown', 100);
+  pointer(start, 'pointermove', 200);
+  pointer(start, 'pointerup', 200);
+  pointer(other, 'pointerdown', 200);
+  pointer(other, 'pointermove', 300);
+  pointer(other, 'pointerup', 300);
+  expect(onBoundaryTime).not.toHaveBeenCalled();
 });

@@ -13,6 +13,7 @@ import {
 } from '../../features/video/review/advanced/effective';
 import { reviewEditInsertionRange } from './range-placement';
 import { reviewCommandInsertion, type ReviewCommandContext } from './command-context';
+import type { ReviewSelectionSeekIntent } from './use-review-selection';
 import { useRef, useState } from 'react';
 import type {
   ReviewAnchor,
@@ -57,11 +58,16 @@ export function useReviewEdits(props: {
   commit(
     before: ReviewEdit | null,
     after: ReviewEdit | null,
-    context?: ReviewCommandContext
+    context?: ReviewCommandContext,
+    resizeGesture?: true
   ): Promise<boolean>;
   selectedEditId?: string | null;
   selectedObject?: boolean;
-  onSelectedEditIdChange?(id: string | null, context?: ReviewCommandContext): void;
+  onSelectedEditIdChange?(
+    id: string | null,
+    context?: ReviewCommandContext,
+    intent?: ReviewSelectionSeekIntent
+  ): void;
 }) {
   const workspaceMode = props.mode ?? 'advanced';
   const effectiveEdits = resolveQuickEditEffectiveEdits(props.edits, workspaceMode);
@@ -70,9 +76,14 @@ export function useReviewEdits(props: {
   const [localSelectedEditId, setLocalSelectedEditId] = useState<string | null>(null);
   const selectedEditId =
     props.selectedEditId === undefined ? localSelectedEditId : props.selectedEditId;
-  const setSelectedEditId = (id: string | null, context?: ReviewCommandContext) => {
+  const setSelectedEditId = (
+    id: string | null,
+    context?: ReviewCommandContext,
+    intent?: ReviewSelectionSeekIntent
+  ) => {
     if (props.selectedEditId === undefined) setLocalSelectedEditId(id);
-    props.onSelectedEditIdChange?.(id, context);
+    if (intent) props.onSelectedEditIdChange?.(id, context, intent);
+    else props.onSelectedEditIdChange?.(id, context);
   };
   const [rate, setRate] = useState<Speed['rate']>(2);
   const [audio, setAudio] = useState<Speed['audio']>('speed');
@@ -169,12 +180,23 @@ export function useReviewEdits(props: {
         })
       : createReviewCut(range);
   };
+  const commitEdit = (
+    before: ReviewEdit | null,
+    after: ReviewEdit | null,
+    context?: ReviewCommandContext,
+    resizeGesture?: true
+  ) =>
+    resizeGesture
+      ? props.commit(before, after, context, true)
+      : props.commit(before, after, context);
   const commitRange = async (
     selection: ReviewAnchor,
     before: ReviewEdit | null = null,
     requestedKind?: RangeEditKind,
     context?: ReviewCommandContext,
-    placement?: ReviewTransitionPlacement
+    placement?: ReviewTransitionPlacement,
+    onChanged?: () => void,
+    resizeGesture?: true
   ) => {
     const activeMode = context?.advanced.ui.mode ?? workspaceMode;
     const rawEdits = context?.document.edits ?? props.edits;
@@ -222,12 +244,12 @@ export function useReviewEdits(props: {
     if (!context) props.pause();
     pending.current = true;
     try {
-      if (await props.commit(rawBefore, after, context)) {
+      if (await commitEdit(rawBefore, after, context, resizeGesture)) {
+        onChanged?.();
         if (!rawBefore) setMode(null);
         if (!rawBefore) {
-          setSelectedEditId(after.id, context);
+          setSelectedEditId(after.id, context, { kind: 'preserve' });
           props.setSelection({ kind: 'point', time: after.start });
-          props.seek(after.start);
         }
         return true;
       }
@@ -237,7 +259,7 @@ export function useReviewEdits(props: {
     }
   };
 
-  const changeFreezeDuration = (edit: ReviewEdit, duration: number) => {
+  const changeFreezeDuration = (edit: ReviewEdit, duration: number, resizeGesture?: true) => {
     if (
       workspaceMode !== 'advanced' ||
       edit.kind !== 'freeze' ||
@@ -247,13 +269,15 @@ export function useReviewEdits(props: {
     )
       return;
     props.pause();
-    return props.commit(edit, { ...edit, duration });
+    return commitEdit(edit, { ...edit, duration }, undefined, resizeGesture);
   };
 
   const changeCutTransition = async (
     edit: ReviewEdit,
     transition: ReviewTransitionSettings,
-    context?: ReviewCommandContext
+    context?: ReviewCommandContext,
+    onChanged?: () => void,
+    resizeGesture?: true
   ) => {
     const activeMode = context?.advanced.ui.mode ?? workspaceMode;
     if (activeMode !== 'advanced' || pending.current) return false;
@@ -274,7 +298,14 @@ export function useReviewEdits(props: {
     if (!context) props.pause();
     pending.current = true;
     try {
-      return await props.commit(rawBefore, { ...rawBefore, transition: parsed }, context);
+      const committed = await commitEdit(
+        rawBefore,
+        { ...rawBefore, transition: parsed },
+        context,
+        resizeGesture
+      );
+      if (committed) onChanged?.();
+      return committed;
     } finally {
       pending.current = false;
     }
@@ -354,11 +385,15 @@ export function useReviewEdits(props: {
     setCutting: (value: boolean) => {
       setMode(value ? 'cut' : null);
     },
-    select: (edit: ReviewEdit, context?: ReviewCommandContext) => {
+    select: (
+      edit: ReviewEdit,
+      context?: ReviewCommandContext,
+      intent?: ReviewSelectionSeekIntent
+    ) => {
       if (workspaceMode !== 'advanced' && (edit.kind === 'freeze' || edit.kind === 'transition'))
         return;
       if (!context) props.pause();
-      setSelectedEditId(edit.id, context);
+      setSelectedEditId(edit.id, context, intent);
       props.setSelection(
         edit.kind === 'freeze'
           ? { kind: 'point', time: edit.start }

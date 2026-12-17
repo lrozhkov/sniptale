@@ -100,6 +100,7 @@ function mount() {
     invalid,
     pause,
     seekResult,
+    setActiveSelection: args.setActiveSelection,
     clock(read: () => number) {
       readTime = read;
     },
@@ -119,7 +120,12 @@ it('admits the original frame once, commits through history and selects inserted
   expect(probe.document.edits).toMatchObject([
     { kind: 'freeze', start: 4, end: 4, duration: 2, frameTime: 3.98, frameDuration: 0.04 },
   ]);
-  expect(probe.seekResult).toHaveBeenCalledWith(4);
+  expect(probe.seekResult).not.toHaveBeenCalled();
+  expect(probe.setActiveSelection).toHaveBeenCalledWith(
+    { kind: 'edit', id: probe.document.edits[0]!.id },
+    expect.anything(),
+    { kind: 'preserve' }
+  );
   expect(probe.invalid).not.toHaveBeenCalled();
   expect(probe.get().cuts.freezing).toBe(false);
 });

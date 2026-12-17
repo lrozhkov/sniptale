@@ -168,7 +168,7 @@ export function ReviewSourceStyleBlock(props: {
   });
 
   const boundary = drag.current;
-  useReviewResizeBoundary(
+  const commitResize = useReviewResizeBoundary(
     boundary,
     boundary && (boundary.edge === 'start' || boundary.edge === 'end')
       ? boundary.range[boundary.edge]
@@ -187,6 +187,7 @@ export function ReviewSourceStyleBlock(props: {
   };
 
   const range = preview ?? { start: item.start, end: item.end };
+  const dragging = Boolean(dragEdge && drag.current?.moved);
   const covered =
     props.edits?.filter(
       (edit) =>
@@ -218,6 +219,7 @@ export function ReviewSourceStyleBlock(props: {
       data-review-snap-end={item.end}
       data-cut-suppressed={covered.length ? 'true' : 'false'}
       data-drag-edge={dragEdge ?? undefined}
+      data-review-dragging={dragging ? 'true' : undefined}
       title={caption}
       data-review-hint={reviewTimelineHint(
         name,
@@ -303,7 +305,10 @@ export function ReviewSourceStyleBlock(props: {
         current.admission.commit(async () => {
           committing.current = true;
           try {
-            await props.onChange?.(item.style.id, current.range, current.edge);
+            const result = props.onChange?.(item.style.id, current.range, current.edge);
+            if (result !== false && (current.edge === 'start' || current.edge === 'end'))
+              commitResize(current);
+            await result;
           } finally {
             committing.current = false;
             setPreview(null);

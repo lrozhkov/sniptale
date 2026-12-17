@@ -206,7 +206,10 @@ type TrackVisibilityProps = {
 /** Visibility actions cannot bypass an off lane master; commands use committed receivers. */
 export function ReviewTrackVisibilityButton({ track, onToggle, ...props }: TrackVisibilityProps) {
   const controls = useTrackControls(track);
-  const unavailable = controls && (!controls.enabled || controls.unavailable || controls.locked);
+  const masterControlled = track === 'keyboard' || track === 'mouse';
+  const unavailable =
+    controls &&
+    ((!masterControlled && !controls.enabled) || controls.unavailable || controls.locked);
   const receiver = useRef(onToggle);
   useLayoutEffect(() => {
     receiver.current = onToggle;
@@ -291,7 +294,7 @@ export function ReviewTrackRow(props: TrackRowProps) {
   const muted = !!props.muted || !!(track && controls && !enabled);
   const visible =
     !(props.placeholder && !controls?.configuring) &&
-    !(track && controls && !controls.configuring && !enabled);
+    !(track && controls && !controls.configuring && unavailable);
   const placement = useReviewTrackHeader(visible, !!props.ruler);
   if (!visible) return null;
   const header = (
@@ -473,6 +476,23 @@ const ReviewTrackHeaderIdentity = memo(function ReviewTrackHeaderIdentity({
           <GripVertical size={12} aria-hidden />
         </ReviewButton>
       ) : null}
+      {track === 'source' && controls?.configuring ? (
+        <span aria-hidden className="w-7 shrink-0" />
+      ) : null}
+      {track && track !== 'source' && controls?.configuring ? (
+        <ProductGlassSwitch
+          className="sniptale-compact-switch review-track-switch shrink-0"
+          role="switch"
+          aria-checked={enabled}
+          on={enabled}
+          disabled={unavailable || controls.busy || controls.locked}
+          aria-label={`${translate('gallery.videoReview.trackEnabled')}: ${props.label}`}
+          data-review-hint={trackStatusHint(track, unavailable, enabled)}
+          onClick={() => {
+            controls.setEnabled(track, !enabled);
+          }}
+        />
+      ) : null}
       {track && controls?.configuring && controls.order ? (
         <ReviewButton
           label={
@@ -513,23 +533,6 @@ const ReviewTrackHeaderIdentity = memo(function ReviewTrackHeaderIdentity({
         >
           <LockIcon size={13} aria-hidden />
         </ReviewButton>
-      ) : null}
-      {track === 'source' && controls?.configuring ? (
-        <span aria-hidden className="w-7 shrink-0" />
-      ) : null}
-      {track && track !== 'source' && controls?.configuring ? (
-        <ProductGlassSwitch
-          className="sniptale-compact-switch review-track-switch shrink-0"
-          role="switch"
-          aria-checked={enabled}
-          on={enabled}
-          disabled={unavailable || controls.busy || controls.locked}
-          aria-label={`${translate('gallery.videoReview.trackEnabled')}: ${props.label}`}
-          data-review-hint={trackStatusHint(track, unavailable, enabled)}
-          onClick={() => {
-            controls.setEnabled(track, !enabled);
-          }}
-        />
       ) : null}
       {track && controls?.configuring && controls.order ? (
         <ReviewButton

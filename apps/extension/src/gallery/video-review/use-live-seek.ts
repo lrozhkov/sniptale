@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   createReviewPresentationMain,
+  type ReviewAdvisorySceneOverride,
   type ReviewPresentationMainInput,
 } from '../../workflows/video-review/presentation-main';
 import { createReviewRecordingRenderSource } from '../../workflows/video-review/recording-render';
@@ -10,7 +11,8 @@ import {
   resolveQuickEditEffectiveEdits,
   resolveQuickEditEffectiveState,
 } from '../../features/video/review/advanced/effective';
-import { createReviewTimeMap } from '../../features/video/review/timeline';
+import { buildReviewTimeMap, createReviewTimeMap } from '../../features/video/review/timeline';
+import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
 import { resolveOverlayComments } from '../../features/video/review/comments';
 import {
   resolvePresentationSettings,
@@ -21,6 +23,8 @@ import { resolveReviewOutputProfile } from '../../workflows/video-review/render-
 import type { QuickPreviewPreferences } from '../../features/video/preview/quick-preferences';
 import type { LoadedReview } from './use-session';
 import type { useReviewEditorState } from './use-editor-state';
+import type { ReviewKeyDragDraft, ReviewKeyDropHandle } from './timeline-resize-guide';
+import type { ReviewPresentedFrameReceipt, ReviewPresentedStatus } from './stage';
 import {
   createReviewPreviewPresentation,
   ReviewObsoletePresentation,
@@ -34,21 +38,131 @@ type Frame = Pick<
   'canvas' | 'release'
 >;
 type Renderer = {
-  renderAtTime(time: number, signal: AbortSignal): Promise<Frame>;
+  renderAtTime(
+    time: number,
+    signal: AbortSignal,
+    override?: ReviewAdvisorySceneOverride
+  ): Promise<Frame>;
   dispose(): void;
 };
+type CapturedSample = {
+  time: number;
+  override?: ReviewAdvisorySceneOverride | undefined;
+};
+type EffectiveState = ReturnType<typeof resolveQuickEditEffectiveState>;
+
+function sameEffectiveValue(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (left === undefined || right === undefined) return false;
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
+function buildAdvisorySceneOverride(
+  base: EffectiveState,
+  next: EffectiveState,
+  snapshots: NonNullable<ReviewPresentationMainInput['effectSnapshots']>,
+  segments: readonly ReviewTimeSegment[]
+): ReviewAdvisorySceneOverride | undefined {
+  const override: ReviewAdvisorySceneOverride = {};
+  let changed = false;
+  if (!sameEffectiveValue(base.zoomRegions, next.zoomRegions)) {
+    override.zoomRegions = next.zoomRegions;
+    changed = true;
+  }
+  if (!sameEffectiveValue(base.annotationEffects, next.annotationEffects)) {
+    override.annotationEffects = next.annotationEffects
+      ? { lane: next.annotationEffects, snapshots, segments }
+      : undefined;
+    changed = true;
+  }
+  if (!sameEffectiveValue(base.cursorMotions, next.cursorMotions)) {
+    override.cursorMotions = next.cursorMotions;
+    changed = true;
+  }
+  if (!sameEffectiveValue(base.webcam, next.webcam)) {
+    override.webcam = next.webcam;
+    changed = true;
+  }
+  return changed ? override : undefined;
+}
+
+function clampLiveSeekResultTime(result: number, duration: number): number {
+  return Math.min(result, Math.max(0, duration - Number.EPSILON * Math.max(1, duration) * 4));
+}
+
+const NOOP_KEY_DROP: ReviewKeyDropHandle = {
+  accept() {},
+  reject() {},
+};
+
+function canCompleteHandoff(
+  pending: {
+    target: number | null;
+    keyDrop?: boolean;
+    committedInput?: object | null;
+    minGeneration?: number | undefined;
+  },
+  time: number,
+  generation?: number,
+  currentScene?: boolean
+): boolean {
+  const target = pending.target;
+  if (target === null || target === undefined || Math.abs(time - target) > 0.000002) return false;
+  if (!pending.keyDrop) return true;
+  if (pending.committedInput === null || pending.committedInput === undefined) return false;
+  if (currentScene === false) return false;
+  if (
+    generation !== undefined &&
+    pending.minGeneration !== undefined &&
+    generation <= pending.minGeneration
+  )
+    return false;
+  return true;
+}
+
+function canFailHandoff(
+  pending: {
+    target: number | null;
+    resource: LiveSeekResource;
+    keyDrop?: boolean;
+    committedInput?: object | null;
+    minGeneration?: number | undefined;
+  },
+  currentResource: LiveSeekResource,
+  status: ReviewPresentedStatus,
+  sourceIdentity?: string
+): boolean {
+  if (status.phase !== 'failed') return false;
+  if (sourceIdentity !== undefined && sourceIdentity !== currentResource.url) return false;
+  if (pending.resource !== currentResource) return false;
+  if (pending.target === null) return false;
+  if (pending.keyDrop && (pending.committedInput === null || pending.committedInput === undefined))
+    return false;
+  if (status.currentScene === false) return false;
+  if (
+    status.generation !== undefined &&
+    pending.minGeneration !== undefined &&
+    status.generation <= pending.minGeneration
+  )
+    return false;
+  return true;
+}
 
 /** Advisory samples use the presentation scheduler without driving the transport clock. */
 export function createReviewLiveSeekQueue(
   open: (signal: AbortSignal) => Promise<Renderer>,
   present: (frame: Frame, time: number) => boolean | void,
-  clear: () => void
+  clear: () => void,
+  onDispose: () => void = clear
 ) {
   const controller = new AbortController();
   let renderer: Renderer | null = null;
   let opening: Promise<Renderer> | null = null;
   let pass = 0;
   let previous: number | null = null;
+  let previousOverride: ReviewAdvisorySceneOverride | undefined;
+  let admittedTime: number | null = null;
+  const overrides = new Map<number, ReviewAdvisorySceneOverride | undefined>();
   let direction = 0;
   let disposed = false;
   let nextTick = 0;
@@ -56,7 +170,7 @@ export function createReviewLiveSeekQueue(
   const scheduler = createReviewPreviewPresentation<
     number,
     Renderer,
-    number,
+    CapturedSample,
     { frame: Frame; retained: boolean }
   >({
     coalescePausedSamples: true,
@@ -75,7 +189,8 @@ export function createReviewLiveSeekQueue(
     },
     now: () => performance.now(),
     sampleTime: (request) => request?.time ?? 0,
-    async prepare() {
+    async prepare(request) {
+      admittedTime = request.time;
       if (!renderer) {
         if (!opening) {
           const pending: Promise<Renderer> = open(controller.signal).then(
@@ -101,10 +216,14 @@ export function createReviewLiveSeekQueue(
       return { value: renderer, release() {} };
     },
     capture(_renderer, time) {
-      return { value: time, release() {} };
+      const override = overrides.get(time);
+      if (time !== previous) overrides.delete(time);
+      return { value: { time, override }, release() {} };
     },
-    async render(owner, time, _request, signal) {
-      const frame = await owner.renderAtTime(time, signal);
+    async render(owner, sample, _request, signal) {
+      const frame = await (sample.override
+        ? owner.renderAtTime(sample.time, signal, sample.override)
+        : owner.renderAtTime(sample.time, signal));
       const value = { frame, retained: false };
       return {
         value,
@@ -120,6 +239,9 @@ export function createReviewLiveSeekQueue(
       renderer?.dispose();
       renderer = null;
       previous = null;
+      previousOverride = undefined;
+      admittedTime = null;
+      overrides.clear();
       direction = 0;
       pass++;
       if (!disposed) clear();
@@ -138,44 +260,130 @@ export function createReviewLiveSeekQueue(
     });
   };
   return {
-    request(time: number | null) {
+    request(time: number | null, override?: ReviewAdvisorySceneOverride) {
       if (disposed) return;
       if (time === null || !Number.isFinite(time) || time < 0) {
         if (previous === null) return;
         previous = null;
+        previousOverride = undefined;
+        admittedTime = null;
+        overrides.clear();
         direction = 0;
         pass++;
         update(null);
         clear();
         return;
       }
+      let invalidated = false;
       if (previous !== null) {
         const next = Math.sign(time - previous);
         if (next !== 0) {
-          if (direction !== 0 && next !== direction) pass++;
+          if (direction !== 0 && next !== direction) {
+            pass++;
+            invalidated = true;
+          }
           direction = next;
+        } else if (override !== previousOverride) {
+          pass++;
+          invalidated = true;
+        }
+        if ((override !== undefined) !== (previousOverride !== undefined) && !invalidated) {
+          pass++;
+          invalidated = true;
         }
       }
+      if (invalidated) {
+        admittedTime = null;
+        overrides.clear();
+      } else if (previous !== null && previous !== admittedTime && previous !== time) {
+        overrides.delete(previous);
+      }
       previous = time;
+      previousOverride = override;
+      if (override !== undefined) overrides.set(time, override);
+      else overrides.delete(time);
       update(time);
     },
     dispose() {
       if (disposed) return;
       disposed = true;
+      previousOverride = undefined;
+      admittedTime = null;
+      overrides.clear();
       scheduler.dispose();
       controller.abort();
       renderer?.dispose();
       renderer = null;
-      clear();
+      onDispose();
     },
   };
 }
 
 type EditorState = ReturnType<typeof useReviewEditorState>;
+type LiveSeekTransportIdentity = {
+  navigationRevision: number;
+  mapRevision: number;
+  sourceTime: number | null;
+};
+type LiveSeekAnchor = {
+  resultTime: number | null;
+  navigationRevision: number | null;
+  mapRevision: number | null;
+  sourceTime: number | null;
+};
+const SOURCE_RECEIPT_TOLERANCE = 1 / 48000;
+
+function sameSourceTime(left: number | null, right: number | null): boolean {
+  if (left === right) return true;
+  if (left === null || right === null) return false;
+  return Math.abs(left - right) <= SOURCE_RECEIPT_TOLERANCE;
+}
+
+function sameExactAnchor(left: LiveSeekAnchor, right: LiveSeekAnchor): boolean {
+  if (left.navigationRevision !== null || right.navigationRevision !== null) {
+    return (
+      left.navigationRevision === right.navigationRevision &&
+      left.mapRevision === right.mapRevision &&
+      left.resultTime === right.resultTime &&
+      sameSourceTime(left.sourceTime, right.sourceTime)
+    );
+  }
+  return left.resultTime === right.resultTime;
+}
+
+function sameExactAnchorOrNull(left: LiveSeekAnchor | null, right: LiveSeekAnchor | null): boolean {
+  if (left === right) return true;
+  if (left === null || right === null) return false;
+  return sameExactAnchor(left, right);
+}
+
+function matchesResizeAnchor(saved: LiveSeekAnchor, current: LiveSeekAnchor): boolean {
+  if (sameExactAnchor(saved, current)) return true;
+  if (
+    saved.navigationRevision === null ||
+    current.navigationRevision === null ||
+    saved.navigationRevision !== current.navigationRevision
+  )
+    return false;
+  if (
+    saved.mapRevision === null ||
+    current.mapRevision === null ||
+    saved.mapRevision === current.mapRevision
+  )
+    return false;
+  return (
+    saved.sourceTime !== null &&
+    current.sourceTime !== null &&
+    current.resultTime !== null &&
+    sameSourceTime(saved.sourceTime, current.sourceTime)
+  );
+}
+
 type LiveSeekState = {
   advanced: EditorState['advanced'];
   source: EditorState['source'];
   resultTime: number | null;
+  transport?: LiveSeekTransportIdentity | undefined;
   snapshot: {
     document: Pick<EditorState['snapshot']['document'], 'edits' | 'annotations' | 'canvasComments'>;
     snapshot: {
@@ -197,43 +405,98 @@ export function useReviewLiveSeek(
   preferences: QuickPreviewPreferences,
   raster: { width: number; height: number } | null,
   blocked: boolean,
-  preference?: { enabled: boolean; onChange(enabled: boolean): void }
+  preference?: { enabled: boolean; onChange(enabled: boolean): void },
+  resizeBusy = false
 ) {
   const [localEnabled, setLocalEnabled] = useState(true);
   const enabled = preference?.enabled ?? localEnabled;
   const setEnabled = preference?.onChange ?? setLocalEnabled;
+  const navRevision = state.transport?.navigationRevision ?? null;
+  const mapRevision = state.transport?.mapRevision ?? null;
+  const sourceTime = state.transport?.sourceTime ?? null;
+  const currentAnchor: LiveSeekAnchor = {
+    resultTime: state.resultTime,
+    navigationRevision: navRevision,
+    mapRevision,
+    sourceTime,
+  };
   const host = useRef<HTMLDivElement>(null);
   const front = useRef<Frame | null>(null);
   const queue = useRef<ReturnType<typeof createReviewLiveSeekQueue> | null>(null);
   const shown = useRef<{
     input: object;
-    anchor: number | null;
+    anchor: LiveSeekAnchor;
     time: number;
+    fps: number;
   } | null>(null);
-  const mainFrame = useRef<{ resource: LiveSeekResource; time: number } | null>(null);
+  const mainFrame = useRef<{
+    resource: LiveSeekResource;
+    time: number;
+    generation?: number | undefined;
+    currentScene?: boolean | undefined;
+  } | null>(null);
+  const lastPublishedGeneration = useRef<{
+    resource: LiveSeekResource;
+    generation: number;
+  } | null>(null);
   const handoff = useRef<{
     frame: NonNullable<typeof shown.current>;
     target: number | null;
     resource: LiveSeekResource;
+    keyDrop?: boolean;
+    committedInput?: object | null;
+    minGeneration?: number | undefined;
+  } | null>(null);
+  const resizeContinuity = useRef<{
+    frame: NonNullable<typeof shown.current>;
+    resource: LiveSeekResource;
+    anchor: LiveSeekAnchor;
+    pending: { time: number; resultTime?: number | undefined };
   } | null>(null);
   const latest = useRef<{
-    time: number | null;
+    anchor: LiveSeekAnchor;
     enabled: boolean;
     blocked: boolean;
+    resizeBusy: boolean;
     resource: LiveSeekResource;
-    input: object | null;
-  }>({ time: state.resultTime, enabled, blocked, resource, input: null });
+    input: Omit<ReviewPresentationMainInput, 'signal' | 'readAsset'> | null;
+    advanced: EditorState['advanced'];
+    source: EditorState['source'];
+    documentSegments: readonly ReviewTimeSegment[] | null;
+    mapDuration: number;
+  }>({
+    anchor: currentAnchor,
+    enabled,
+    blocked,
+    resizeBusy,
+    resource,
+    input: null,
+    advanced: state.advanced,
+    source: state.source,
+    documentSegments: null,
+    mapDuration: 0,
+  });
   const visibilityListeners = useRef(new Set<() => void>());
   const lastVisible = useRef(false);
   const computeVisible = useCallback(() => {
     const presented = shown.current;
+    if (!presented) return false;
     const current = latest.current;
+    const resizeHeld =
+      (resizeContinuity.current?.frame === presented &&
+        resizeContinuity.current.resource === current.resource &&
+        matchesResizeAnchor(resizeContinuity.current.anchor, current.anchor)) ||
+      (resizeActive.current &&
+        resizeResource.current === current.resource &&
+        matchesResizeAnchor(presented.anchor, current.anchor));
     return (
-      !!presented &&
       current.enabled &&
       !current.blocked &&
-      ((handoff.current?.frame === presented && handoff.current.resource === current.resource) ||
-        (presented.input === current.input && presented.anchor === current.time))
+      (current.resizeBusy
+        ? resizeHeld
+        : (handoff.current?.frame === presented && handoff.current.resource === current.resource) ||
+          resizeHeld ||
+          (presented.input === current.input && sameExactAnchor(presented.anchor, current.anchor)))
     );
   }, []);
   const syncVisibility = useCallback(() => {
@@ -260,14 +523,33 @@ export function useReviewLiveSeek(
   }, []);
   useLayoutEffect(() => releaseFront, [releaseFront]);
   const dismiss = useCallback(() => {
-    if (handoff.current || !shown.current) return;
+    if (handoff.current || resizeContinuity.current || resizeActive.current || !shown.current)
+      return;
     shown.current = null;
     releaseFront();
     syncVisibility();
   }, [releaseFront, syncVisibility]);
+  const clearQueue = useCallback(() => {
+    if (handoff.current) return;
+    resizeContinuity.current = null;
+    if (!shown.current) return;
+    shown.current = null;
+    releaseFront();
+    syncVisibility();
+  }, [releaseFront, syncVisibility]);
+  const clearContinuity = useCallback(() => {
+    if (!resizeContinuity.current) return;
+    resizeContinuity.current = null;
+    if (!handoff.current && shown.current) {
+      shown.current = null;
+      releaseFront();
+    }
+    syncVisibility();
+  }, [releaseFront, syncVisibility]);
   const cancelHandoff = useCallback(() => {
-    if (!handoff.current && !shown.current) return;
+    if (!handoff.current && !resizeContinuity.current && !shown.current) return;
     handoff.current = null;
+    resizeContinuity.current = null;
     shown.current = null;
     releaseFront();
     syncVisibility();
@@ -278,6 +560,10 @@ export function useReviewLiveSeek(
     [snapshot.document.edits, advanced.ui.mode]
   );
   const map = useMemo(() => createReviewTimeMap(source.duration, edits), [source.duration, edits]);
+  const documentSegments = useMemo(
+    () => (exporter.index ? buildReviewTimeMap(exporter.index.duration, edits) : null),
+    [exporter.index, edits]
+  );
   const input = useMemo(() => {
     if (!enabled || blocked || !exporter.index || !raster) return null;
     try {
@@ -339,22 +625,43 @@ export function useReviewLiveSeek(
     keyCues,
     clickCues,
   ]);
-  latest.current = { time: state.resultTime, enabled, blocked, resource, input };
+  latest.current = {
+    anchor: currentAnchor,
+    enabled,
+    blocked,
+    resizeBusy,
+    resource,
+    input,
+    advanced,
+    source,
+    documentSegments,
+    mapDuration: map.getDuration(),
+  };
   useLayoutEffect(syncVisibility, [
     enabled,
     blocked,
+    resizeBusy,
     resource,
     input,
     state.resultTime,
+    navRevision,
+    mapRevision,
+    sourceTime,
     syncVisibility,
   ]);
-  const anchorTime = enabled && !blocked ? state.resultTime : null;
-  const hoverAnchor = useRef<{ value: number | null } | null>(null);
-  const previousAnchor = useRef(anchorTime);
+  const hoverAnchor = useRef<{ value: LiveSeekAnchor } | null>(null);
+  const resizeActive = useRef(false);
+  const resizeResource = useRef<LiveSeekResource | null>(null);
+  const previousAnchor = useRef<LiveSeekAnchor | null>(enabled && !blocked ? currentAnchor : null);
   useEffect(() => {
     hoverAnchor.current = null;
-    if (!handoff.current) dismiss();
-    if (!enabled || blocked || !input) return;
+    if (!enabled || blocked || !input) {
+      resizeActive.current = false;
+      resizeResource.current = null;
+      cancelHandoff();
+      return;
+    }
+    if (!handoff.current && !resizeContinuity.current) dismiss();
     const owner = createReviewLiveSeekQueue(
       async (signal) => {
         const history =
@@ -381,13 +688,18 @@ export function useReviewLiveSeek(
             ...(history ? { recordingHistory: history } : {}),
           });
           return {
-            renderAtTime: (time, interest) =>
-              main.renderAdvisoryAtTime(time, interest, (canvas) => {
-                if (!host.current) throw new ReviewObsoletePresentation();
-                canvas.hidden = true;
-                canvas.className = 'absolute inset-0 h-full w-full';
-                host.current.append(canvas);
-              }),
+            renderAtTime: (time, interest, override) =>
+              main.renderAdvisoryAtTime(
+                time,
+                interest,
+                (canvas) => {
+                  if (!host.current) throw new ReviewObsoletePresentation();
+                  canvas.hidden = true;
+                  canvas.className = 'absolute inset-0 h-full w-full';
+                  host.current.append(canvas);
+                },
+                ...(override ? [override] : [])
+              ),
             dispose() {
               main.dispose();
               history?.dispose();
@@ -400,7 +712,9 @@ export function useReviewLiveSeek(
       },
       (frame, time) => {
         const anchor = hoverAnchor.current;
-        if (handoff.current || !anchor || anchor.value !== latest.current.time) return;
+        if (handoff.current || !anchor || !sameExactAnchor(anchor.value, latest.current.anchor))
+          return;
+        if (latest.current.resizeBusy && !resizeActive.current) return;
         const node = host.current;
         if (!node) return;
         frame.canvas.className = 'absolute inset-0 h-full w-full';
@@ -410,15 +724,38 @@ export function useReviewLiveSeek(
         const previousFront = front.current;
         front.current = frame;
         previousFront?.release();
-        shown.current = { input, anchor: anchor.value, time };
+        resizeContinuity.current = null;
+        shown.current = { input, anchor: anchor.value, time, fps: input.fps };
         // Coordinates and completed pixels advance independently of editor React commits.
         syncVisibility();
         return true;
       },
+      clearQueue,
       dismiss
     );
     queue.current = owner;
+    const continuity = resizeContinuity.current;
+    if (continuity) {
+      if (
+        continuity.resource !== resource ||
+        !matchesResizeAnchor(continuity.anchor, latest.current.anchor)
+      ) {
+        clearContinuity();
+      } else {
+        const { time, resultTime } = continuity.pending;
+        const result = resultTime ?? map.sourceToTimeline(time);
+        const end = map.getDuration();
+        if (result === null) {
+          clearContinuity();
+        } else {
+          hoverAnchor.current = { value: latest.current.anchor };
+          owner.request(clampLiveSeekResultTime(result, end));
+        }
+      }
+    }
     const leave = () => {
+      resizeActive.current = false;
+      resizeResource.current = null;
       hoverAnchor.current = null;
       cancelHandoff();
       owner.request(null);
@@ -438,79 +775,360 @@ export function useReviewLiveSeek(
     source,
     advanced,
     edits,
+    map,
     dismiss,
+    clearQueue,
+    clearContinuity,
     cancelHandoff,
     syncVisibility,
   ]);
   useEffect(() => {
-    if (previousAnchor.current === anchorTime) return;
-    previousAnchor.current = anchorTime;
-    hoverAnchor.current = null;
-    if (!handoff.current) {
+    const nextAnchor = enabled && !blocked ? latest.current.anchor : null;
+    if (sameExactAnchorOrNull(previousAnchor.current, nextAnchor)) return;
+    const prev = previousAnchor.current;
+    previousAnchor.current = nextAnchor;
+    const pending = handoff.current;
+    if (!pending) {
+      const continuity = resizeContinuity.current;
+      const keepContinuity =
+        nextAnchor !== null &&
+        continuity !== null &&
+        continuity.resource === latest.current.resource &&
+        matchesResizeAnchor(continuity.anchor, nextAnchor);
+      const keepActiveResize =
+        nextAnchor !== null &&
+        resizeActive.current &&
+        resizeResource.current === latest.current.resource &&
+        (shown.current
+          ? matchesResizeAnchor(shown.current.anchor, nextAnchor)
+          : prev !== null && matchesResizeAnchor(prev, nextAnchor));
+      if (keepContinuity || keepActiveResize) {
+        if (hoverAnchor.current && !sameExactAnchor(hoverAnchor.current.value, nextAnchor)) {
+          hoverAnchor.current = null;
+        }
+        return;
+      }
+      hoverAnchor.current = null;
+      resizeActive.current = false;
+      resizeResource.current = null;
+      resizeContinuity.current = null;
       queue.current?.request(null);
       dismiss();
+    } else if (
+      pending.target !== null &&
+      (nextAnchor === null ||
+        nextAnchor.resultTime === null ||
+        Math.abs(nextAnchor.resultTime - pending.target) > 0.000002)
+    ) {
+      hoverAnchor.current = null;
+      cancelHandoff();
+    } else {
+      hoverAnchor.current = null;
     }
-  }, [anchorTime, dismiss]);
+  }, [
+    enabled,
+    blocked,
+    state.resultTime,
+    navRevision,
+    mapRevision,
+    sourceTime,
+    dismiss,
+    cancelHandoff,
+  ]);
   useLayoutEffect(() => {
     mainFrame.current = null;
-    if (handoff.current && handoff.current.frame.input !== input) cancelHandoff();
+    const pending = handoff.current;
+    if (!pending) return;
+    if (!input) {
+      cancelHandoff();
+      return;
+    }
+    if (!pending.keyDrop) {
+      if (pending.frame.input !== input) cancelHandoff();
+      return;
+    }
+    if (pending.frame.input === input) return;
+    if (pending.committedInput === null) {
+      const currentGen =
+        lastPublishedGeneration.current?.resource === pending.resource
+          ? lastPublishedGeneration.current.generation
+          : undefined;
+      if (currentGen !== undefined) {
+        pending.minGeneration =
+          pending.minGeneration === undefined
+            ? currentGen
+            : Math.max(pending.minGeneration, currentGen);
+      }
+    }
+    // Optimistic staging and autosave/document settlement can refresh input more than once.
+    pending.committedInput = input;
   }, [input, cancelHandoff]);
   useLayoutEffect(() => {
-    if (!enabled || blocked || (handoff.current && handoff.current.resource !== resource))
+    if (lastPublishedGeneration.current && lastPublishedGeneration.current.resource !== resource) {
+      lastPublishedGeneration.current = null;
+    }
+    if (
+      !enabled ||
+      blocked ||
+      (handoff.current && handoff.current.resource !== resource) ||
+      (resizeContinuity.current && resizeContinuity.current.resource !== resource) ||
+      (resizeActive.current && resizeResource.current !== resource)
+    ) {
+      resizeActive.current = false;
+      resizeResource.current = null;
       cancelHandoff();
-  }, [enabled, blocked, resource, cancelHandoff]);
-  const hover = useCallback(
-    (time: number | null, resultTime?: number) => {
-      if (handoff.current && time !== null) return;
-      hoverAnchor.current = time === null ? null : { value: latest.current.time };
+    } else if (resizeBusy && !resizeActive.current && !resizeContinuity.current) {
+      hoverAnchor.current = null;
+      cancelHandoff();
+      queue.current?.request(null);
+    }
+  }, [enabled, blocked, resizeBusy, resource, cancelHandoff]);
+  const resolveDraftOverride = useCallback(
+    (draft: ReviewKeyDragDraft): ReviewAdvisorySceneOverride | undefined => {
+      const current = latest.current;
+      if (!current.input || !current.documentSegments) return undefined;
+      try {
+        const patched = draft(current.advanced);
+        if (patched === current.advanced) return undefined;
+        const nextEffective = resolveQuickEditEffectiveState(patched, {
+          facts: current.resource.telemetry,
+          source: current.source,
+        });
+        return buildAdvisorySceneOverride(
+          current.input.effective,
+          nextEffective,
+          current.input.effectSnapshots ?? [],
+          current.documentSegments
+        );
+      } catch {
+        return undefined;
+      }
+    },
+    []
+  );
+  const requestSample = useCallback(
+    (time: number | null, resultTime?: number, override?: ReviewAdvisorySceneOverride) => {
+      hoverAnchor.current = time === null ? null : { value: latest.current.anchor };
       const result = time === null ? null : (resultTime ?? map.sourceToTimeline(time));
       const end = map.getDuration();
-      queue.current?.request(
-        result === null
-          ? null
-          : Math.min(result, Math.max(0, end - Number.EPSILON * Math.max(1, end) * 4))
-      );
+      if (result === null) {
+        hoverAnchor.current = null;
+        resizeContinuity.current = null;
+        queue.current?.request(null);
+        clearQueue();
+        return;
+      }
+      const clamped = clampLiveSeekResultTime(result, end);
+      if (override) queue.current?.request(clamped, override);
+      else queue.current?.request(clamped);
     },
-    [map]
+    [map, clearQueue]
   );
+  const hover = useCallback(
+    (time: number | null, resultTime?: number) => {
+      if (resizeActive.current) return;
+      if (handoff.current && time !== null) return;
+      if (time !== null && latest.current.resizeBusy) return;
+      if (time === null) {
+        resizeContinuity.current = null;
+      } else if (resizeContinuity.current) {
+        resizeContinuity.current.pending = { time, resultTime };
+      }
+      requestSample(time, resultTime);
+    },
+    [requestSample]
+  );
+  const resizePreview = useCallback(
+    (time: number | null, resultTime?: number, draft?: ReviewKeyDragDraft) => {
+      if (time === null) {
+        if (!resizeActive.current) return;
+        resizeActive.current = false;
+        resizeResource.current = null;
+        resizeContinuity.current = null;
+        hoverAnchor.current = null;
+        queue.current?.request(null);
+        dismiss();
+        return;
+      }
+      if (latest.current.resizeBusy) return;
+      resizeActive.current = true;
+      resizeResource.current = latest.current.resource;
+      resizeContinuity.current = null;
+      if (handoff.current) {
+        handoff.current = null;
+        syncVisibility();
+      }
+      const override = draft ? resolveDraftOverride(draft) : undefined;
+      requestSample(time, resultTime, override);
+    },
+    [dismiss, requestSample, resolveDraftOverride, syncVisibility]
+  );
+  const releaseResize = useCallback(
+    (time: number, resultTime?: number) => {
+      if (!resizeActive.current) return;
+      const heldResource = resizeResource.current;
+      resizeActive.current = false;
+      resizeResource.current = null;
+      const frame = shown.current;
+      const current = latest.current;
+      if (!current.enabled || current.blocked) {
+        resizeContinuity.current = null;
+        hoverAnchor.current = null;
+        queue.current?.request(null);
+        dismiss();
+        return;
+      }
+      const result = current.resizeBusy ? time : (resultTime ?? map.sourceToTimeline(time));
+      if (result === null) {
+        resizeContinuity.current = null;
+        hoverAnchor.current = null;
+        queue.current?.request(null);
+        dismiss();
+        return;
+      }
+      if (
+        frame &&
+        heldResource === current.resource &&
+        matchesResizeAnchor(frame.anchor, current.anchor)
+      ) {
+        resizeContinuity.current = {
+          frame,
+          resource: current.resource,
+          anchor: current.anchor,
+          pending: { time, resultTime },
+        };
+        syncVisibility();
+      }
+      if (!current.resizeBusy) requestSample(time, resultTime);
+    },
+    [map, dismiss, requestSample, syncVisibility]
+  );
+  useEffect(() => {
+    if (resizeBusy || blocked || !enabled) return;
+    const continuity = resizeContinuity.current;
+    if (!continuity || hoverAnchor.current) return;
+    if (
+      continuity.resource !== resource ||
+      !matchesResizeAnchor(continuity.anchor, latest.current.anchor)
+    ) {
+      clearContinuity();
+      return;
+    }
+    requestSample(continuity.pending.time, continuity.pending.resultTime);
+  }, [resizeBusy, blocked, enabled, resource, clearContinuity, requestSample]);
   const clear = useCallback(() => {
+    resizeActive.current = false;
+    resizeResource.current = null;
     hoverAnchor.current = null;
     cancelHandoff();
     queue.current?.request(null);
   }, [cancelHandoff]);
   const hold = useCallback(() => {
-    if (handoff.current) return;
+    if (handoff.current || resizeActive.current) return;
     const frame = shown.current;
     const current = latest.current;
-    if (!frame || !current.enabled || current.blocked || frame.anchor !== current.time) return;
+    if (!frame || !current.enabled || current.blocked || current.resizeBusy) return;
+    if (resizeContinuity.current) {
+      if (frame.input !== current.input || !sameExactAnchor(frame.anchor, current.anchor)) {
+        clearContinuity();
+        return;
+      }
+    } else if (!sameExactAnchor(frame.anchor, current.anchor)) {
+      return;
+    }
+    resizeContinuity.current = null;
     hoverAnchor.current = null;
     handoff.current = { frame, target: null, resource: current.resource };
     queue.current?.request(null);
     syncVisibility();
-  }, [syncVisibility]);
+  }, [clearContinuity, syncVisibility]);
   // Handoff targets and completion receipts use result time: one freeze raster can show distinct effects.
-  const commit = useCallback(
-    (time: number) => {
-      const pending = handoff.current;
-      if (!pending) return;
+  const completeHandoffTarget = useCallback(
+    (pending: NonNullable<typeof handoff.current>, time: number) => {
       pending.target = time;
       const ready = mainFrame.current;
-      if (ready?.resource === pending.resource && Math.abs(ready.time - time) <= 0.000002)
+      if (
+        ready?.resource === pending.resource &&
+        canCompleteHandoff(pending, ready.time, ready.generation, ready.currentScene)
+      )
         cancelHandoff();
     },
     [cancelHandoff]
   );
+  const commit = useCallback(
+    (time: number) => {
+      const pending = handoff.current;
+      if (!pending) return;
+      if (pending.keyDrop) {
+        cancelHandoff();
+        return;
+      }
+      completeHandoffTarget(pending, time);
+    },
+    [cancelHandoff, completeHandoffTarget]
+  );
+  const beginKeyDrop = useCallback((): ReviewKeyDropHandle => {
+    if (!resizeActive.current) return NOOP_KEY_DROP;
+    resizeActive.current = false;
+    resizeResource.current = null;
+    resizeContinuity.current = null;
+    hoverAnchor.current = null;
+    const frame = shown.current;
+    const current = latest.current;
+    if (
+      !frame ||
+      !current.enabled ||
+      current.blocked ||
+      current.resizeBusy ||
+      frame.input !== current.input ||
+      !sameExactAnchor(frame.anchor, current.anchor)
+    ) {
+      queue.current?.request(null);
+      dismiss();
+      return NOOP_KEY_DROP;
+    }
+    const baselineGeneration =
+      lastPublishedGeneration.current?.resource === current.resource
+        ? lastPublishedGeneration.current.generation
+        : undefined;
+    const pending: NonNullable<typeof handoff.current> = {
+      frame,
+      target: null,
+      resource: current.resource,
+      keyDrop: true,
+      committedInput: null,
+      minGeneration: baselineGeneration,
+    };
+    handoff.current = pending;
+    queue.current?.request(null);
+    syncVisibility();
+    return {
+      accept(resultTime: number) {
+        if (handoff.current !== pending || pending.target !== null) return;
+        if (!Number.isFinite(resultTime)) {
+          cancelHandoff();
+          return;
+        }
+        completeHandoffTarget(pending, resultTime);
+      },
+      reject() {
+        if (handoff.current !== pending) return;
+        cancelHandoff();
+      },
+    };
+  }, [cancelHandoff, completeHandoffTarget, dismiss, syncVisibility]);
   const finishIntent = useCallback(
     (readTime: () => number | undefined) => {
       const pending = handoff.current;
-      if (!pending || pending.target !== null) return;
+      if (!pending || pending.target !== null || pending.keyDrop) return;
       // Track selection and seeking can be separate handlers of the same pointer event.
       queueMicrotask(() => {
         if (handoff.current !== pending || pending.target !== null) return;
         const time = readTime();
         if (
           time !== undefined &&
-          (pending.frame.anchor === null || Math.abs(time - pending.frame.anchor) > 0.000002)
+          (pending.frame.anchor.resultTime === null ||
+            Math.abs(time - pending.frame.anchor.resultTime) > 0.000002)
         )
           commit(time);
         else cancelHandoff();
@@ -519,10 +1137,31 @@ export function useReviewLiveSeek(
     [cancelHandoff, commit]
   );
   const onPresentedTime = useCallback(
-    (time: number) => {
-      mainFrame.current = { resource: latest.current.resource, time };
-      const target = handoff.current?.target;
-      if (target !== null && target !== undefined && Math.abs(time - target) <= 0.000002)
+    (time: number, receipt?: ReviewPresentedFrameReceipt) => {
+      const currentResource = latest.current.resource;
+      const generation = receipt?.generation;
+      const currentScene = receipt?.currentScene;
+      if (generation !== undefined) {
+        const previous = lastPublishedGeneration.current;
+        if (previous?.resource !== currentResource || generation > previous.generation) {
+          lastPublishedGeneration.current = { resource: currentResource, generation };
+        }
+      }
+      mainFrame.current = {
+        resource: currentResource,
+        time,
+        generation,
+        currentScene,
+      };
+      const pending = handoff.current;
+      if (pending && canCompleteHandoff(pending, time, generation, currentScene)) cancelHandoff();
+    },
+    [cancelHandoff]
+  );
+  const onPresentationStatus = useCallback(
+    (status: ReviewPresentedStatus, sourceIdentity?: string) => {
+      const pending = handoff.current;
+      if (pending && canFailHandoff(pending, latest.current.resource, status, sourceIdentity))
         cancelHandoff();
     },
     [cancelHandoff]
@@ -532,11 +1171,15 @@ export function useReviewLiveSeek(
     setEnabled,
     host,
     hover,
+    resizePreview,
+    releaseResize,
+    beginKeyDrop,
     clear,
     hold,
     commit,
     finishIntent,
     onPresentedTime,
+    onPresentationStatus,
     available: exporter.index !== null && raster !== null,
     subscribeVisible,
     readVisible: computeVisible,

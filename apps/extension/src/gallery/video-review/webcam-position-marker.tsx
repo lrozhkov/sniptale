@@ -1,14 +1,16 @@
 import { reviewTimelineHint } from './timeline-hints';
 import { useReviewTimelineSnap } from './timeline-magnets';
 import { SNAP_THRESHOLD_PX } from '../../features/video/review/snap';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Diamond } from 'lucide-react';
 import { translate, formatNumber } from '../../platform/i18n';
+import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
 import { boundedQuickEditWebcamPositionTime } from '../../features/video/review/advanced/webcam';
 import { deferReviewGesture, type ReviewBeforeAction } from './note-transitions';
 import { useReviewDragEscape } from './timeline-drag';
+import { useReviewGestureGuide } from './timeline-resize-guide';
 import type { ReviewTrackProjection } from './track-projection';
-import type { useReviewWebcamEditor } from './webcam-editor';
+import { moveReviewWebcamPosition, type useReviewWebcamEditor } from './webcam-editor';
 
 /** The writer applies rounding and adjacent-point bounds to the original request. */
 type PositionPreview = { requested: number; bounded: number };
@@ -96,6 +98,32 @@ export function ReviewWebcamPositionMarker(props: {
     setPreview(current.preview.bounded);
   };
   const shownTime = preview === null ? displayTime : toDisplay(preview);
+  const gesture = drag.current;
+  const positionId = position.id;
+  const draftPatch = useMemo<
+    ((advanced: QuickEditAdvancedState) => QuickEditAdvancedState) | undefined
+  >(() => {
+    if (!gesture || preview === null) return undefined;
+    const segments = display.parts.map((part) => part.segment);
+    return (advanced) => {
+      if (!advanced.webcam) return advanced;
+      const moved = moveReviewWebcamPosition(advanced.webcam, positionId, preview, {
+        sourceDuration: cameraDuration,
+        segments: advanced.cameraTimeline ?? segments,
+        display,
+      });
+      if (!moved) return advanced;
+      return {
+        ...advanced,
+        webcam: moved.camera,
+      };
+    };
+  }, [gesture, preview, positionId, cameraDuration, display]);
+  const beginKeyDrop = useReviewGestureGuide(
+    gesture,
+    gesture && preview !== null ? shownTime : null,
+    draftPatch
+  );
   const timeLabel = formatNumber(shownTime, { maximumFractionDigits: 3 });
   const label = `${translate('gallery.videoReview.webcamPosition')} ${index + 1} · ${timeLabel} s`;
   return (
@@ -103,6 +131,7 @@ export function ReviewWebcamPositionMarker(props: {
       type="button"
       data-ui="gallery.videoReview.webcamPosition"
       data-review-action-key={`webcam-position:${position.id}`}
+      data-review-dragging={preview !== null ? 'true' : undefined}
       data-review-snap-start={displayTime}
       data-review-snap-end={displayTime}
       aria-label={label}
@@ -182,10 +211,18 @@ export function ReviewWebcamPositionMarker(props: {
         setPreview(null);
         const accepted =
           current.preview === null ? null : current.resolve(event.clientX, event.altKey);
-        current.admission.commit(() =>
-          accepted
-            ? commands.movePosition(position.id, accepted.requested)
-            : current.admission.select()
+        if (!accepted) {
+          current.admission.commit(() => current.admission.select());
+          return;
+        }
+        const drop = beginKeyDrop();
+        current.admission.commit(
+          () => {
+            const target = commands.movePosition(position.id, accepted.requested);
+            if (typeof target === 'number' && Number.isFinite(target)) drop.accept(target);
+            else drop.reject();
+          },
+          () => drop.reject()
         );
       }}
       onPointerCancel={cancel}

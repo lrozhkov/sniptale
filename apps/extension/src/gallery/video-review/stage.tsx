@@ -1,6 +1,9 @@
 import { ReviewAnnotationTextOverlay } from './annotation-text-overlay';
 import { ReviewCursorMotionOverlay } from './cursor-motion-overlay';
-import type { ReviewPreviewRendererStatus } from './preview-presentation-state';
+import type {
+  ReviewPreviewPresentationStatus,
+  ReviewPreviewRendererStatus,
+} from './preview-presentation-state';
 import {
   reviewPresentedStageProjection,
   type ReviewPresentedGeometry,
@@ -89,6 +92,20 @@ import type {
 import { ReviewCommentOverlay } from './comment-overlay';
 import { useReviewDrawingPlane } from './stage-drawing';
 
+/** Publication receipt emitted only after the stage front updates for the reported frame. */
+export type ReviewPresentedFrameReceipt = {
+  resultTime: number;
+  generation?: number | undefined;
+  currentScene?: boolean | undefined;
+};
+
+/** Scoped presentation status reported by the stage publication owner. */
+export type ReviewPresentedStatus = {
+  phase: ReviewPreviewPresentationStatus['phase'];
+  generation?: number | undefined;
+  currentScene?: boolean | undefined;
+};
+
 type ReviewStageCommentBinding = {
   items: readonly CanvasComment[];
   annotations: readonly ReviewAnnotation[];
@@ -133,7 +150,16 @@ type ReviewStageProps = {
         nativeVisualGated?:
           | { read(): boolean; subscribe(listener: () => void): () => void }
           | undefined;
-        onPresentedTime?: ((sourceIdentity: string, resultTime: number) => void) | undefined;
+        onPresentedTime?:
+          | ((
+              sourceIdentity: string,
+              resultTime: number,
+              receipt?: ReviewPresentedFrameReceipt
+            ) => void)
+          | undefined;
+        onPresentationStatus?:
+          | ((sourceIdentity: string, status: ReviewPresentedStatus) => void)
+          | undefined;
         interacting?: boolean;
         sourceToResult(time: number): number | null;
         readPosition?: NonNullable<
@@ -377,7 +403,12 @@ export function ReviewStage(props: ReviewStageProps) {
   const receiveGeometry = useCallback(
     (geometry: ReviewPresentedGeometry | null, sourceTime?: number, sourceIdentity?: string) => {
       if (geometrySource.publish(geometry, sourceIdentity, sourceTime) && geometry)
-        onPresentedTime?.(props.url, geometry.resultTime);
+        onPresentedTime?.(props.url, geometry.resultTime, {
+          resultTime: geometry.resultTime,
+          generation: geometry.generation,
+          currentScene:
+            geometry.generation === undefined || geometry.sceneGeneration === geometry.generation,
+        });
     },
     [geometrySource, props.url, onPresentedTime]
   );
@@ -418,6 +449,26 @@ export function ReviewStage(props: ReviewStageProps) {
     requestedGeometry.size,
     receiveGeometry
   );
+  const onPresentationStatus = props.preview?.onPresentationStatus;
+  const presentationPhase = presentation.active ? presentation.status?.phase : 'inactive';
+  const presentationGeneration = presentation.active ? presentation.status?.generation : undefined;
+  const presentationCurrentScene =
+    presentation.active && presentation.status?.currentScene === true;
+  useEffect(() => {
+    if (!onPresentationStatus || presentationPhase !== 'failed' || !presentationCurrentScene)
+      return;
+    onPresentationStatus(props.url, {
+      phase: 'failed',
+      ...(presentationGeneration !== undefined ? { generation: presentationGeneration } : {}),
+      currentScene: true,
+    });
+  }, [
+    onPresentationStatus,
+    props.url,
+    presentationPhase,
+    presentationGeneration,
+    presentationCurrentScene,
+  ]);
   const sourceToResult = props.preview?.sourceToResult;
   const readPosition = props.preview?.readPosition;
   const nativeVisualGated = useSyncExternalStore(
@@ -447,7 +498,8 @@ export function ReviewStage(props: ReviewStageProps) {
     const confirmNative = (sourceTime: number) => {
       if (readPosition?.().source?.kind === 'freeze') return;
       const resultTime = sourceToResult?.(sourceTime);
-      if (resultTime !== null && resultTime !== undefined) onPresentedTime?.(props.url, resultTime);
+      if (resultTime !== null && resultTime !== undefined)
+        onPresentedTime?.(props.url, resultTime, { resultTime, currentScene: true });
     };
     const cancel = () => {
       epoch++;

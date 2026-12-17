@@ -58,9 +58,16 @@
 [data-review-track-muted='true'] [data-ui='gallery.videoReview.trackHeader'] {
   background-color: var(--sniptale-color-surface-input);
 }
+[data-review-header-muted='true'] .review-track-select,
 [data-review-header-muted='true'] [data-track-label],
+[data-review-track-muted='true'] .review-track-select,
 [data-review-track-muted='true'] [data-track-label] {
-  color: var(--sniptale-color-text-secondary);
+  color: var(--sniptale-color-text-muted);
+}
+[data-review-track-muted='true'] [data-review-track-content] {
+  --review-interaction-item-background: var(--sniptale-color-surface-input);
+  --review-item-foreground: var(--sniptale-color-text-muted);
+  --review-waveform-opacity: 0.2;
 }
 [data-review-track-muted='true'] [data-review-track-content] > :first-child,
 [data-review-track-muted='true']
@@ -68,16 +75,35 @@
   :is(
     [data-ui='gallery.videoReview.audioLane'],
     [data-ui='gallery.videoReview.zoomLane'],
-    [data-ui='gallery.videoReview.graphicMotionLane'],
-    [role='button'],
-    [data-audio-id]
+    [data-ui='gallery.videoReview.graphicMotionLane']:not([data-graphic-shared-grid='true']),
+    .review-timeline-item:not(:has(.review-timeline-item)),
+    button:not(.review-timeline-item):not(:has(.review-timeline-item)),
+    [role='button']:not(.review-timeline-item):not(:has(.review-timeline-item))
   ) {
   background-color: var(--sniptale-color-surface-input);
+}
+[data-review-track-muted='true']
+  [data-review-track-content]
+  :is(
+    .review-timeline-item:not(:has(.review-timeline-item)),
+    button:not(.review-timeline-item):not(:has(.review-timeline-item))
+  ) {
+  color: var(--sniptale-color-text-muted);
+  opacity: 0.55;
+}
+[data-review-track-muted='true']
+  [data-review-track-content]
+  :is(
+    .review-timeline-item:not(:has(.review-timeline-item)),
+    button:not(.review-timeline-item):not(:has(.review-timeline-item))
+  ):not(.review-timeline-item-selected):not([data-review-multi-selected='true']) {
+  border-color: var(--sniptale-color-border-soft);
 }
 [data-review-track-muted='true'] [data-review-track-content]::after {
   content: '';
   position: absolute;
-  inset: 4px 0 0;
+  inset: 0;
+  z-index: 25;
   pointer-events: none;
   border-radius: var(--sniptale-radius-sm);
   background: repeating-linear-gradient(
@@ -192,6 +218,7 @@
       :active,
       :focus-visible,
       [data-dragging='true'],
+      [data-review-dragging='true'],
       [data-drag-edge]
     )
     .review-timeline-resize-handle,
@@ -230,7 +257,7 @@
   :is(
     [data-ui='gallery.videoReview.sourceLane'],
     [data-ui='gallery.videoReview.zoomLane'],
-    [data-ui='gallery.videoReview.graphicMotionLane'],
+    [data-ui='gallery.videoReview.graphicMotionLane']:not([data-graphic-shared-grid='true']),
     [data-ui='gallery.videoReview.audioLane'],
     [data-ui='gallery.videoReview.annotationEffectsLane'],
     [data-ui='gallery.videoReview.textTrack'],
@@ -259,6 +286,32 @@
 [data-review-pointer-selection='true']:focus-visible {
   outline: none !important;
   box-shadow: none !important;
+}
+
+/* High-contrast active drag indicator on the moving interval body across all lanes. */
+[data-review-dragging='true'] {
+  z-index: 30;
+}
+[data-review-dragging='true']:not(:has(.review-timeline-item)),
+[data-review-dragging='true'] .review-timeline-item {
+  border-color: var(--sniptale-color-accent-emphasis) !important;
+  box-shadow:
+    inset 0 0 0 1px var(--sniptale-color-accent-emphasis),
+    0 0 0 2px color-mix(in srgb, var(--sniptale-color-accent) 32%, transparent) !important;
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--sniptale-color-accent) 18%, transparent),
+    color-mix(in srgb, var(--sniptale-color-accent) 18%, transparent)
+  );
+  --review-item-foreground: var(--sniptale-color-text-primary);
+  --review-label-weight: 600;
+  color: var(--sniptale-color-text-primary);
+}
+@media (forced-colors: active) {
+  [data-review-dragging='true']:not(:has(.review-timeline-item)),
+  [data-review-dragging='true'] .review-timeline-item {
+    outline: 2px solid Highlight !important;
+    outline-offset: -1px;
+  }
 }
 
 /* The destination endpoint is visible as long as the current gesture is snapped to it. */

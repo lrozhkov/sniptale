@@ -28,6 +28,7 @@ import {
   type ReviewCommandContext,
   type ReviewCommandPort,
 } from './command-context';
+import type { ReviewSelectionSeekIntent } from './use-review-selection';
 
 export interface ReviewTextFilters {
   query: string;
@@ -107,7 +108,11 @@ export function useReviewText(
     sourceTime: number;
     resultTime?: number | undefined;
     beforeAction?: ReviewBeforeAction | undefined;
-    select(selection: ReviewSelection, context?: ReviewCommandContext): void;
+    select(
+      selection: ReviewSelection,
+      context?: ReviewCommandContext,
+      intent?: ReviewSelectionSeekIntent
+    ): void;
     seek(time: number, snap?: boolean): void;
     pause(): void;
   } & ({ commands: ReviewCommandPort; local?: false } | { local: true; commands?: undefined })
@@ -217,7 +222,7 @@ export function useReviewText(
         )
       ) {
         setCreatedId(id);
-        if (select) args.select({ kind: 'text', id }, context ?? undefined);
+        if (select) args.select({ kind: 'text', id }, context ?? undefined, { kind: 'preserve' });
       }
     });
   const sourceInterval = useCallback(

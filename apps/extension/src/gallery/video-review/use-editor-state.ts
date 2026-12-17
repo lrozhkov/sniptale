@@ -621,6 +621,13 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
       watermark.pending ||
       presentation.pending ||
       annotationEffects.pending,
+    nonResizeBusy:
+      base.nonResizeBusy ||
+      webcam.pending ||
+      watermark.pending ||
+      presentation.pending ||
+      annotationEffects.pending,
+    resizeActionBusy: base.resizeActionBusy,
     busy:
       base.busy ||
       webcam.pending ||
@@ -782,6 +789,7 @@ function useReviewEditorBase(resource: LoadedReview) {
   const beforeEdit = useCallback(() => stopForEdit.current(), []);
   const {
     actionBusy,
+    resizeActionBusy,
     isBusy,
     setBusy,
     message,
@@ -977,17 +985,25 @@ function useReviewEditorBase(resource: LoadedReview) {
   const run = (
     action: () => Promise<unknown>,
     success?: string,
-    options?: { durableNote?: true; deferBusy?: true }
+    options?: { durableNote?: true; deferBusy?: true; resizeGesture?: true }
   ) =>
     Promise.resolve(
-      speechGuard.perform(() =>
-        options?.durableNote
-          ? raw(async () => {
-              await composer.finishNew({ durable: true });
-              await action();
-            }, success)
-          : transitions.perform(() => raw(action, success, options?.deferBusy))
-      )
+      speechGuard.perform(() => {
+        if (options?.durableNote) {
+          return raw(async () => {
+            await composer.finishNew({ durable: true });
+            await action();
+          }, success);
+        }
+        const rawOptions =
+          options?.deferBusy || options?.resizeGesture
+            ? {
+                ...(options.deferBusy ? { deferBusy: true as const } : {}),
+                ...(options.resizeGesture ? { resizeGesture: true as const } : {}),
+              }
+            : undefined;
+        return transitions.perform(() => raw(action, success, rawOptions));
+      })
     );
   const backgroundImport = useReviewBackgroundImport({
     upload: resource.upload,
@@ -1004,6 +1020,8 @@ function useReviewEditorBase(resource: LoadedReview) {
         activeSelectionRef.current.id === target.id),
   });
   const nonTransitionBusy = actionBusy || backgroundImport.pending;
+  const nonResizeBusy =
+    (actionBusy && !resizeActionBusy) || backgroundImport.pending || transitions.pending;
   const busy = nonTransitionBusy || transitions.pending;
   return {
     session,
@@ -1045,7 +1063,9 @@ function useReviewEditorBase(resource: LoadedReview) {
     discardPendingKeyPress,
     backgroundImport,
     actionBusy,
+    resizeActionBusy,
     nonTransitionBusy,
+    nonResizeBusy,
     busy,
     setBusy,
     message,
@@ -1214,7 +1234,7 @@ function useReviewEditorTimeline(
     onInvalid: () => setMessage(translate('gallery.videoReview.invalidEditRange')),
     onConflict: (conflict) => setMessage(translate(simpleEditConflictMessageKey(conflict))),
     session,
-    run: (action, deferBusy) => run(action, undefined, deferBusy ? { deferBusy: true } : undefined),
+    run: (action, options) => run(action, undefined, options),
     busy,
     canStart,
   });
@@ -1304,11 +1324,19 @@ function assembleReviewEditorState(
     },
     cursorFocusPath: wiring.cursorFocusPath,
     cursorFocusKeys: wiring.cursorFocusKeys,
-    selectCursorFocusKey: (id: string | undefined, time: number) => {
+    selectCursorFocusKey: (
+      id: string | undefined,
+      time: number,
+      intent?: ReviewSelectionSeekIntent
+    ) => {
       const context = core.commands.capture();
       if (context)
         core.commands.admit(context, () => {
-          if (setActiveSelection({ kind: 'cursor-focus', id: id ?? '', time }, context) !== false)
+          if (
+            setActiveSelection({ kind: 'cursor-focus', id: id ?? '', time }, context, intent) !==
+              false &&
+            intent?.kind !== 'preserve'
+          )
             core.setSelection({ kind: 'point', time });
         });
     },
@@ -1317,7 +1345,11 @@ function assembleReviewEditorState(
         const moved = moveCursorFocusTimelineKey(wiring.cursorFocusPath, key, time);
         advancedState.setCursorFocusPath(moved.path);
         if (core.activeSelection.kind === 'cursor-focus' && core.activeSelection.id === key.id)
-          setActiveSelection(() => ({ kind: 'cursor-focus', id: moved.id, time: moved.time }));
+          setActiveSelection(
+            () => ({ kind: 'cursor-focus', id: moved.id, time: moved.time }),
+            undefined,
+            { kind: 'preserve' }
+          );
       }),
     addCursorFocusKey: (requestedTime: number) => {
       const context = core.commands.capture();
@@ -1334,7 +1366,11 @@ function assembleReviewEditorState(
           advancedState.setCursorFocusPath(
             addReviewCursorFocusKey(path, time, context.scope.sourceDuration, id)
           );
-          if (setActiveSelection({ kind: 'cursor-focus', id, time }, context) !== false)
+          if (
+            setActiveSelection({ kind: 'cursor-focus', id, time }, context, {
+              kind: 'preserve',
+            }) !== false
+          )
             core.setSelection({ kind: 'point', time });
         });
     },
@@ -1477,18 +1513,34 @@ function reviewActionFailure(error: unknown) {
 
 function useReviewActionStatus(composer: ReturnType<typeof useReviewComposer>) {
   const [busy, updateBusy] = useState(false);
+  const [resizeActionBusy, setResizeActionBusy] = useState(false);
   const busyRef = useRef(false);
   const setBusy = (value: boolean) => {
     busyRef.current = value;
     updateBusy(value);
+    setResizeActionBusy(false);
   };
   const [message, setMessage] = useState<string | null>(null);
-  const raw = async (action: () => Promise<unknown>, success?: string, deferBusy?: true) => {
+  const raw = async (
+    action: () => Promise<unknown>,
+    success?: string,
+    options?: { deferBusy?: true; resizeGesture?: true }
+  ) => {
     if (busyRef.current) return false;
     busyRef.current = true;
+    const deferBusy = options?.deferBusy;
+    const resizeGesture = Boolean(options?.resizeGesture);
     // Keep action admission synchronous. Show the lock only if the write outlasts the gesture.
-    const busyTimer = deferBusy ? setTimeout(() => updateBusy(true), 180) : undefined;
-    if (!deferBusy) updateBusy(true);
+    const busyTimer = deferBusy
+      ? setTimeout(() => {
+          updateBusy(true);
+          if (resizeGesture) setResizeActionBusy(true);
+        }, 180)
+      : undefined;
+    if (!deferBusy) {
+      updateBusy(true);
+      if (resizeGesture) setResizeActionBusy(true);
+    }
     setMessage(null);
     try {
       await action();
@@ -1511,6 +1563,7 @@ function useReviewActionStatus(composer: ReturnType<typeof useReviewComposer>) {
   };
   return {
     actionBusy: busy,
+    resizeActionBusy,
     isBusy: () => busyRef.current,
     setBusy,
     message,

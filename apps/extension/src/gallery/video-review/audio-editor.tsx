@@ -4,6 +4,7 @@ import { BeatFields } from '../../ui/audio/beat-fields';
 import { beatTimeAt } from '../../features/video/audio/rhythm';
 import { projectReviewVoiceover } from '../../features/video/review/voiceover-edits';
 import { SelectField } from '../../ui/compact-inspector-controls';
+import { InspectorTimingBindingField } from './inspector-timing-binding-field';
 import { useAudioPresets } from '../../composition/audio-preset-resources/use-audio-presets';
 import { ReviewAudioPresetControls, renderReviewAudioEffectAdd } from './audio-preset-drawer';
 import {
@@ -69,15 +70,9 @@ export function ReviewAudioClipEditor(props: {
       content: (
         <>
           <ReviewInspectorColumns>
-            <SelectField
-              className={reviewSelectFieldClassName}
-              label={translate('gallery.videoReview.audioBinding')}
+            <InspectorTimingBindingField
               disabled={props.busy}
               value={props.clip.binding ?? 'recording'}
-              options={[
-                { value: 'timeline', label: translate('gallery.videoReview.bindTimeline') },
-                { value: 'recording', label: translate('gallery.videoReview.bindRecording') },
-              ]}
               onChange={(binding) => props.onPatch({ binding })}
             />
             {props.lane === 'music' && (

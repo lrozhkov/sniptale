@@ -18,6 +18,7 @@ interface ReviewKeyframeMarkerItem {
   label: string;
   title: string;
   selected: boolean;
+  secondary?: boolean;
   unreachable?: boolean;
   draggable?: boolean;
   boundary?: 'start' | 'end' | undefined;
@@ -175,6 +176,12 @@ const REACHABLE_HIDDEN_MARKER_CLASS = [
   'group-focus-within/pill:opacity-100 group-focus-within/pill:pointer-events-auto',
 ].join(' ');
 
+const SECONDARY_MARKER_TONE_CLASS = [
+  'border-[var(--sniptale-color-text-muted)]',
+  'bg-[var(--sniptale-color-surface-panel)]',
+  'opacity-70 hover:opacity-100',
+].join(' ');
+
 /**
  * Shared keyframe markers for Focus, CursorMotion and individual property curves.
  * Revealed on pill selection, hover, or focus-within (`group/pill` on parent pill).
@@ -199,7 +206,7 @@ export function ReviewKeyframeMarkers({
   if (!markers.length) return null;
   const property = dataAttr === 'property-key';
   return (
-    <div className="pointer-events-none absolute inset-0 z-20 @container/keyframes">
+    <div className="pointer-events-none absolute inset-y-0 -inset-x-px z-20 @container/keyframes">
       {markers.map((marker) => {
         const isBoundary = marker.boundary !== undefined;
         const isEndBoundary = marker.boundary === 'end';
@@ -210,9 +217,11 @@ export function ReviewKeyframeMarkers({
           : pillSelected
             ? 'opacity-100 pointer-events-auto'
             : REACHABLE_HIDDEN_MARKER_CLASS;
-        const tone = marker.selected
-          ? 'border-[var(--sniptale-color-accent-emphasis)] bg-[var(--sniptale-color-accent)]'
-          : 'border-[var(--sniptale-color-accent)] bg-[var(--sniptale-color-surface-panel)]';
+        const tone = marker.secondary
+          ? SECONDARY_MARKER_TONE_CLASS
+          : marker.selected
+            ? 'border-[var(--sniptale-color-accent-emphasis)] bg-[var(--sniptale-color-accent)]'
+            : 'border-[var(--sniptale-color-accent)] bg-[var(--sniptale-color-surface-panel)]';
         const cursor =
           disabled || marker.unreachable
             ? 'cursor-default'
@@ -251,6 +260,7 @@ export function ReviewKeyframeMarkers({
             data-local-space-activation="true"
             data-focus-boundary-mark={marker.boundary}
             data-focus-boundary-selected={isBoundary && marker.selected ? 'true' : undefined}
+            data-keyframe-secondary={marker.secondary ? 'true' : undefined}
             data-keyframe-unreachable={marker.unreachable ? 'true' : undefined}
             title={marker.title}
             aria-label={marker.label}
@@ -305,7 +315,9 @@ export function ReviewKeyframeMarkers({
                 aria-hidden="true"
                 className={[
                   'block shrink-0 rotate-45 border',
-                  'h-2 w-2 @max-[12px]/keyframes:h-1.5 @max-[12px]/keyframes:w-1.5',
+                  marker.secondary
+                    ? 'h-1.5 w-1.5 @max-[12px]/keyframes:h-1 @max-[12px]/keyframes:w-1'
+                    : 'h-2 w-2 @max-[12px]/keyframes:h-1.5 @max-[12px]/keyframes:w-1.5',
                   marker.unreachable ? 'border-dashed' : '',
                   tone,
                 ].join(' ')}

@@ -181,26 +181,43 @@ export function deferReviewGesture(
   let ready = false;
   let cancelled = false;
   let commit: (() => void) | null = null;
+  let onCancel: (() => void) | null = null;
   (beforeAction ?? ((action) => action()))(() => {
     if (cancelled) return;
     ready = true;
     if (selection === 'immediate') select();
-    commit?.();
+    const pending = commit;
+    commit = null;
+    onCancel = null;
+    pending?.();
   });
   return {
     select() {
       if (cancelled) return;
       if (ready) select();
-      else commit = select;
+      else {
+        commit = select;
+        onCancel = null;
+      }
     },
-    commit(action: () => void) {
-      if (cancelled) return;
+    commit(action: () => void, cancelAction?: () => void) {
+      if (cancelled) {
+        cancelAction?.();
+        return;
+      }
       if (ready) action();
-      else commit = action;
+      else {
+        commit = action;
+        onCancel = cancelAction ?? null;
+      }
     },
     cancel() {
+      if (cancelled) return;
       cancelled = true;
+      const cancelAction = onCancel;
       commit = null;
+      onCancel = null;
+      cancelAction?.();
     },
   };
 }

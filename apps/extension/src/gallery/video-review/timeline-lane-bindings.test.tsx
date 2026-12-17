@@ -499,7 +499,7 @@ it.each([
     select: vi.fn(),
     navigate: vi.fn(),
     resizeHidden: vi.fn(),
-    movePosition: vi.fn<(id: string, time: number) => void>(),
+    movePosition: vi.fn<(id: string, time: number) => number | null>(() => null),
   };
   try {
     act(() =>

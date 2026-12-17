@@ -9,6 +9,7 @@ import { act, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { ReviewShapeInspector } from './annotation-shape-inspector';
+import type { ReviewKeyDragDraft } from './timeline-resize-guide';
 import {
   createReviewRectangle,
   editRectangleKeys,
@@ -23,8 +24,14 @@ it('edits the selected curve, distinguishes a sampled point and removes keys ind
   const root = createRoot(host);
   let clip = createReviewRectangle(1, 4, 0);
   type Editor = ComponentProps<typeof ReviewShapeInspector>['editor'];
-  const changeShape: Editor['changeShape'] = (_id, change) => {
+  const staged: { current: (() => void) | undefined } = { current: undefined };
+  const notifyStaged = () => {
+    staged.current?.();
+  };
+  const changeShape: Editor['changeShape'] = (_id, change, onStaged) => {
     clip = change(clip);
+    staged.current = onStaged;
+    return Promise.resolve(true);
   };
   const hide = vi.fn();
   const show = vi.fn((_curve: Parameters<Editor['curveSelection']['show']>[0]) => hide);
@@ -92,11 +99,20 @@ it('edits the selected curve, distinguishes a sampled point and removes keys ind
     click(translate('gallery.videoReview.shapeName'));
     expect(clip).toEqual(original);
     render(1.15);
+    expect(host.querySelector('[data-ui="gallery.videoReview.keyframePanel"]')).not.toBeNull();
+    expect(host.querySelector('[data-shape-field] button[aria-label*="keyframe" i]')).toBeNull();
+    const toolbarButtons = [
+      ...host.querySelectorAll<HTMLButtonElement>(
+        '[data-ui="gallery.videoReview.keyframeToolbar"] button'
+      ),
+    ];
+    expect(
+      toolbarButtons.map((b) => b.dataset['keyframeNav'] ?? b.dataset['keyframeAction'])
+    ).toEqual(['prev', 'primary', 'next']);
     click(translate('gallery.videoReview.focusKeyNext'));
     expect(seek).toHaveBeenLastCalledWith(1.3);
-    const opacity = ' · ' + translate('gallery.videoReview.shapeOpacity');
     render(1.150000785);
-    click(translate('gallery.videoReview.focusAddKey') + opacity);
+    click(translate('gallery.videoReview.focusAddKey'));
     expect(clip.keys!.opacity![1]!.value).toBeCloseTo(0.5);
     render(1.15);
     const hold = [...host.querySelectorAll('button')].find(
@@ -126,16 +142,50 @@ it('edits the selected curve, distinguishes a sampled point and removes keys ind
     const project = points[1]!.project!;
     expect(project(1.3)).toBeNull();
     expect(project(0.9)).toBeNull();
+    expect(project(1.15)).toBeNull();
     const snapshot = clip;
-    project(1.2)!.commit();
-    expect(clip.keys?.opacity?.[1]).toEqual({ ...before, at: 1.2 - 1 });
+    const projected: { at: number; commit(): void; draft?: ReviewKeyDragDraft } | null =
+      project(1.2);
+    expect(projected?.at).toBeCloseTo(0.2);
+    expect(projected?.draft).toEqual(expect.any(Function));
+    const authored = {
+      ...advanced,
+      annotationEffects: { enabled: true, instances: [], shapeClips: [clip] },
+    };
+    seek.mockClear();
+    const drafted = projected!.draft!(authored);
+    expect(drafted).not.toBe(authored);
+    expect(drafted.annotationEffects).not.toBe(authored.annotationEffects);
+    expect(drafted.annotationEffects?.shapeClips?.[0]?.keys?.opacity?.[1]).toEqual({
+      ...before,
+      at: 1.2 - 1,
+    });
+    expect(authored.annotationEffects.shapeClips[0]!.keys?.opacity?.[1]).toEqual(before);
+    expect(clip.keys?.opacity?.[1]).toEqual(before);
+    expect(seek).not.toHaveBeenCalled();
+    expect(projected!.draft!(advanced)).toBe(advanced);
+    const staleAuthored = {
+      ...advanced,
+      annotationEffects: {
+        enabled: true,
+        instances: [],
+        shapeClips: [{ ...clip, opacity: 0.75 }],
+      },
+    };
+    expect(projected!.draft!(staleAuthored)).toBe(staleAuthored);
+    staged.current = undefined;
+    projected!.commit();
+    expect(clip).toEqual(drafted.annotationEffects?.shapeClips?.[0]);
+    expect(seek).not.toHaveBeenCalled();
+    notifyStaged();
+    expect(seek).toHaveBeenCalledExactlyOnceWith(1.2);
     clip = snapshot;
     click(translate('gallery.videoReview.snapBeat'));
     expect(clip.keys?.opacity?.[1]).toEqual({ ...before, at: 1.2 - 1 });
     project(1.1)!.commit();
     expect(clip.keys?.opacity?.[1]?.at).toBeCloseTo(0.2);
     render(1.2);
-    click(translate('gallery.videoReview.focusDeleteKey') + opacity);
+    click(translate('gallery.videoReview.focusDeleteKey'));
     expect(clip.keys!.opacity).toHaveLength(4);
     render(1.15);
     click(translate('gallery.videoReview.shapeClear'));
@@ -239,7 +289,7 @@ it('seeks to an uncertain sample and cancels outstanding tracking when playback 
     );
     const sourceLabel = translate('gallery.videoReview.sourceWidth');
     expect(
-      host.querySelector('[aria-label$="· ' + sourceLabel + '"]')?.closest('details')?.open
+      host.querySelector('input[aria-label="' + sourceLabel + '"]')?.closest('details')?.open
     ).toBe(false);
     expect(host.querySelector('[role=switch]')).toBeNull();
     await click(translate('gallery.videoReview.followRegion'));
@@ -306,6 +356,330 @@ it.each(['fit', 'reset'])('keeps focus in the editor for Undo when %s disappears
     });
     expect(reset.isConnected).toBe(false);
     expect(host.contains(document.activeElement)).toBe(true);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([
+  { name: 'shape', clip: createReviewRectangle(1, 4, 0) },
+  { name: 'full-frame shape', clip: { ...createReviewRectangle(1, 4, 0), fullFrame: true } },
+  { name: 'live', clip: createReviewRectangle(1, 4, 0, true) },
+  { name: 'full-frame live', clip: { ...createReviewRectangle(1, 4, 0, true), fullFrame: true } },
+])('places binding inside Placement for $name', async ({ clip: initialClip }) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  let clip = initialClip;
+  const liveTool = createLiveTool();
+  if (clip.sourceX !== undefined && clip.fullFrame) {
+    liveTool.update(clip.id, { place: true });
+  }
+  type Editor = ComponentProps<typeof ReviewShapeInspector>['editor'];
+  const changeShape: Editor['changeShape'] = (_id, change) => {
+    clip = change(clip);
+    return Promise.resolve(true);
+  };
+  const editor = {
+    liveTool,
+    changeShape,
+    curveSelection: { show: vi.fn() },
+  } as unknown as Editor;
+  try {
+    act(() =>
+      root.render(
+        <InspectorLayout>
+          <ReviewShapeInspector
+            clip={clip}
+            editor={editor}
+            busy={false}
+            segments={[
+              {
+                kind: 'keep',
+                sourceStart: 0,
+                sourceEnd: 5,
+                resultStart: 0,
+                resultEnd: 5,
+                rate: 1,
+              },
+            ]}
+            time={1}
+            seek={vi.fn()}
+          />
+        </InspectorLayout>
+      )
+    );
+    const binding = host.querySelector<HTMLElement>(
+      `[role="group"][aria-label="${translate('gallery.videoReview.audioBinding')}"]`
+    );
+    expect(binding).not.toBeNull();
+    const details = binding!.closest('details');
+    expect(details).not.toBeNull();
+    expect(details!.querySelector('summary')?.textContent).toContain(
+      translate('gallery.videoReview.annotationPlacement')
+    );
+    expect(binding!.closest('[data-section="rectangle"]')).not.toBeNull();
+    await act(async () => details!.querySelector('summary')!.click());
+    const timelineOption = binding!.querySelector<HTMLButtonElement>(
+      `button[aria-label="${translate('gallery.videoReview.bindTimeline')}"]`
+    );
+    expect(timelineOption).not.toBeNull();
+    await act(async () => timelineOption!.click());
+    expect(clip.binding).toBe('timeline');
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('keeps other property keys visible when viewing, switching, or editing rectangle fields', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  let clip = editRectangleKeys(createReviewRectangle(1, 5, 0), [
+    { property: 'opacity', at: 0, value: 0.2 },
+    { property: 'opacity', at: 1, value: 1 },
+    { property: 'width', at: 0, value: 0.3 },
+    { property: 'width', at: 0.5, value: 0.6 },
+    { property: 'width', at: 2, value: 0.8 },
+  ]);
+  type Editor = ComponentProps<typeof ReviewShapeInspector>['editor'];
+  const changeShape = vi.fn<Editor['changeShape']>((_id, change) => {
+    clip = change(clip);
+    return Promise.resolve(true);
+  });
+  let draftPatch: Partial<typeof clip> | null = null;
+  const beginGesture = vi.fn(() => true);
+  const previewGesture = vi.fn((patch: Partial<typeof clip>) => {
+    draftPatch = patch;
+  });
+  const commitGesture = vi.fn(async () => {
+    if (draftPatch) {
+      clip = { ...clip, ...draftPatch };
+      draftPatch = null;
+    }
+    return true;
+  });
+  const cancelGesture = vi.fn(() => {
+    draftPatch = null;
+  });
+  const hide = vi.fn();
+  const show = vi.fn((_curve: Parameters<Editor['curveSelection']['show']>[0]) => hide);
+  const editor = {
+    changeShape,
+    beginGesture,
+    previewGesture,
+    commitGesture,
+    cancelGesture,
+    curveSelection: { show },
+  } as unknown as Editor;
+  const seek = vi.fn();
+  function render(time: number) {
+    act(() =>
+      root.render(
+        <InspectorLayout>
+          <ReviewShapeInspector
+            clip={clip}
+            editor={editor}
+            busy={false}
+            segments={[]}
+            time={time}
+            seek={seek}
+          />
+        </InspectorLayout>
+      )
+    );
+  }
+  function typeInput(label: string, value: string) {
+    const node = host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+    if (!node) throw new Error(`Missing input ${label}`);
+    act(() => {
+      node.focus();
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      setter.call(node, value);
+      node.dispatchEvent(new Event('input', { bubbles: true }));
+      node.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+  }
+  async function selectProperty(label: string) {
+    const trigger = host.querySelector<HTMLButtonElement>(
+      `button[aria-label="${translate('gallery.videoReview.keyframeProperty')}"]`
+    )!;
+    await act(async () => trigger.click());
+    const option = [...document.body.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(
+      (item) => item.textContent?.startsWith(label)
+    );
+    if (!option) throw new Error(`Missing property option ${label}`);
+    await act(async () => option.click());
+  }
+  try {
+    // At t=1 (elapsed 0), both Opacity and Width are recorded at the same timestamp.
+    render(1);
+    const panel = host.querySelector('[data-ui="gallery.videoReview.keyframePanel"]')!;
+    expect(panel).not.toBeNull();
+    const firstField = host.querySelector('[data-shape-field="fill"]')!;
+    expect(
+      panel.compareDocumentPosition(firstField) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    const scopeEl = () => panel.querySelector('[data-keyframe-scope]');
+    const contentFields = () =>
+      [...panel.querySelectorAll<HTMLElement>('[data-shape-curve-option]')].map(
+        (node) => node.dataset['shapeCurveOption']
+      );
+    // Individual Opacity scope shows only Opacity (with its recorded value), not Width.
+    expect(scopeEl()?.getAttribute('data-keyframe-scope')).toBe('opacity');
+    expect(contentFields()).toEqual(['opacity']);
+    expect(panel.querySelector('[data-shape-curve-option="opacity"]')?.textContent).toContain(
+      '20%'
+    );
+
+    // Explicit "All properties" overview shows all properties recorded at t=1 without mutating or seeking.
+    changeShape.mockClear();
+    seek.mockClear();
+    await selectProperty(translate('gallery.videoReview.keyframeAllProperties'));
+    expect(changeShape).not.toHaveBeenCalled();
+    expect(seek).not.toHaveBeenCalled();
+    expect(scopeEl()?.getAttribute('data-keyframe-scope')).toBe('all');
+    expect(contentFields()).toEqual(['opacity', 'width']);
+    expect(
+      host.querySelector<HTMLButtonElement>('[data-keyframe-action="primary"]')?.disabled
+    ).toBe(true);
+    expect(host.querySelector('[data-keyframe-action="delete"]')).toBeNull();
+    expect(panel.querySelector('[data-keyframe-hint]')?.textContent).toBe(
+      translate('gallery.videoReview.keyframeSelectPropertyHint')
+    );
+    const overviewCurve = show.mock.calls.at(-1)![0];
+    expect(overviewCurve.name).toBe(translate('gallery.videoReview.keyframeAllProperties'));
+    expect(overviewCurve.points).toEqual([]);
+    expect(overviewCurve.overviewPoints?.map((p) => p.at)).toEqual([0, 0.5, 1, 2]);
+    // Activating a timeline summary marker in overview keeps overview scope.
+    act(() => overviewCurve.overviewPoints![1]!.activate());
+    expect(changeShape).not.toHaveBeenCalled();
+    expect(scopeEl()?.getAttribute('data-keyframe-scope')).toBe('all');
+    // Overview arrows step across unique marker timestamps across all properties.
+    act(() =>
+      host
+        .querySelector<HTMLButtonElement>(
+          `button[aria-label="${translate('gallery.videoReview.focusKeyNext')}"]`
+        )!
+        .click()
+    );
+    expect(seek).toHaveBeenLastCalledWith(1.5);
+    render(1.5);
+    expect(contentFields()).toEqual(['width']);
+    act(() =>
+      host
+        .querySelector<HTMLButtonElement>(
+          `button[aria-label="${translate('gallery.videoReview.focusKeyNext')}"]`
+        )!
+        .click()
+    );
+    expect(seek).toHaveBeenLastCalledWith(2);
+
+    // Return to Opacity scope and verify Opacity-only panel state and muted overview diamonds.
+    await selectProperty(translate('gallery.videoReview.shapeOpacity'));
+    render(1.5);
+    expect(scopeEl()?.getAttribute('data-keyframe-scope')).toBe('opacity');
+    expect(contentFields()).toEqual([]);
+    expect(panel.textContent).toContain(translate('gallery.videoReview.shapeBetween'));
+    const initialCurve = show.mock.calls.at(-1)![0];
+    expect(initialCurve.name).toBe(translate('gallery.videoReview.shapeOpacity'));
+    expect(initialCurve.points.map((p) => p.at)).toEqual([0, 1]);
+    // Width key at at=0 collides with Opacity key at at=0 and is deduplicated; 0.5 and 2 remain visible.
+    expect(initialCurve.overviewPoints?.map((p) => p.at)).toEqual([0.5, 2]);
+
+    // Focusing and editing an unkeyed field (Height) does not hide Opacity keys or clear the curve.
+    hide.mockClear();
+    typeInput(translate('gallery.videoReview.annotationHeight'), '45');
+    render(1.5);
+    expect(clip.height).toBeCloseTo(0.45);
+    expect(clip.keys?.opacity?.map((k) => k.at)).toEqual([0, 1]);
+    expect(clip.keys?.width?.map((k) => k.at)).toEqual([0, 0.5, 2]);
+    expect(show.mock.calls.at(-1)![0].name).toBe(translate('gallery.videoReview.shapeOpacity'));
+    expect(show.mock.calls.at(-1)![0].points.map((p) => p.at)).toEqual([0, 1]);
+
+    // Viewing an unkeyed property (Height) via selector keeps playhead, data, and all existing marks.
+    changeShape.mockClear();
+    seek.mockClear();
+    await selectProperty(translate('gallery.videoReview.annotationHeight'));
+    expect(changeShape).not.toHaveBeenCalled();
+    expect(seek).not.toHaveBeenCalled();
+    expect(scopeEl()?.getAttribute('data-keyframe-scope')).toBe('height');
+    expect(contentFields()).toEqual([]);
+    expect(panel.textContent).toContain(translate('gallery.videoReview.keyframeNoKeys'));
+    const heightViewCurve = show.mock.calls.at(-1)![0];
+    expect(heightViewCurve.name).toBe(translate('gallery.videoReview.annotationHeight'));
+    expect(heightViewCurve.points).toEqual([]);
+    expect(heightViewCurve.overviewPoints?.map((p) => p.at)).toEqual([0, 0.5, 1, 2]);
+
+    // Adding and removing a key from the toolbar scopes strictly to the chosen property (Height).
+    const addBtn = host.querySelector<HTMLButtonElement>('[data-keyframe-action="primary"]')!;
+    act(() => addBtn.click());
+    render(1.5);
+    expect(scopeEl()?.getAttribute('data-keyframe-scope')).toBe('height');
+    expect(contentFields()).toEqual(['height']);
+    expect(clip.keys?.height?.map((k) => k.at)).toEqual([0.5]);
+    expect(clip.keys?.opacity?.map((k) => k.at)).toEqual([0, 1]);
+    expect(clip.keys?.width?.map((k) => k.at)).toEqual([0, 0.5, 2]);
+    const deleteBtn = host.querySelector<HTMLButtonElement>('[data-keyframe-action="delete"]')!;
+    expect(deleteBtn).not.toBeNull();
+    act(() => deleteBtn.click());
+    render(1.5);
+    expect(scopeEl()?.getAttribute('data-keyframe-scope')).toBe('height');
+    expect(contentFields()).toEqual([]);
+    expect(clip.keys?.height).toBeUndefined();
+    expect(clip.keys?.opacity?.map((k) => k.at)).toEqual([0, 1]);
+    expect(clip.keys?.width?.map((k) => k.at)).toEqual([0, 0.5, 2]);
+
+    // Switching to Width from overview "At this time" does not write data or move the playhead.
+    await selectProperty(translate('gallery.videoReview.keyframeAllProperties'));
+    changeShape.mockClear();
+    seek.mockClear();
+    const widthTab = host.querySelector<HTMLButtonElement>('[data-shape-curve-option="width"]')!;
+    expect(widthTab.getAttribute('aria-pressed')).toBe('false');
+    act(() => widthTab.click());
+    expect(changeShape).not.toHaveBeenCalled();
+    expect(seek).not.toHaveBeenCalled();
+    expect(scopeEl()?.getAttribute('data-keyframe-scope')).toBe('width');
+    expect(contentFields()).toEqual(['width']);
+    const widthCurve = show.mock.calls.at(-1)![0];
+    expect(widthCurve.name).toBe(translate('gallery.videoReview.annotationWidth'));
+    expect(widthCurve.points.map((p) => p.at)).toEqual([0, 0.5, 2]);
+    expect(widthCurve.overviewPoints?.map((p) => p.at)).toEqual([1]);
+
+    // Editing Width at t=1.5 (elapsed 0.5) updates Width key while preserving Opacity keys and navigation.
+    typeInput(translate('gallery.videoReview.annotationWidth'), '75');
+    render(1.5);
+    expect(clip.keys?.width?.find((k) => k.at === 0.5)?.value).toBeCloseTo(0.75);
+    expect(clip.keys?.opacity?.map((k) => k.value)).toEqual([0.2, 1]);
+    const nextBtn = host.querySelector<HTMLButtonElement>(
+      `button[aria-label="${translate('gallery.videoReview.focusKeyNext')}"]`
+    )!;
+    act(() => nextBtn.click());
+    expect(seek).toHaveBeenLastCalledWith(3);
+
+    // Activating an overview key switches the active curve back to Opacity without mutating data.
+    changeShape.mockClear();
+    act(() => {
+      show.mock.calls.at(-1)![0].overviewPoints![0]!.activate();
+    });
+    expect(changeShape).not.toHaveBeenCalled();
+    expect(show.mock.calls.at(-1)![0].name).toBe(translate('gallery.videoReview.shapeOpacity'));
+
+    // Clearing Opacity keys falls back to Width instead of hiding all keys.
+    const clearBtn = host.querySelector<HTMLButtonElement>(
+      `button[aria-label="${translate('gallery.videoReview.shapeClear')}"]`
+    )!;
+    act(() => clearBtn.click());
+    render(1.5);
+    expect(clip.keys?.opacity).toBeUndefined();
+    expect(clip.keys?.width?.map((k) => k.at)).toEqual([0, 0.5, 2]);
+    expect(show.mock.calls.at(-1)![0].name).toBe(translate('gallery.videoReview.annotationWidth'));
   } finally {
     act(() => root.unmount());
     host.remove();

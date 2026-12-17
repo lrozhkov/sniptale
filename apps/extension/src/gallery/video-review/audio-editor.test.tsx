@@ -180,13 +180,15 @@ it('binds inspector actions to the selected lane without duplicating its heading
   )!;
   await act(async () => effect.click());
   expect(patchClip).toHaveBeenCalledWith('music', 'a1', { role: 'sfx' });
-  const binding = editor.querySelector<HTMLButtonElement>(
-    '[aria-label="gallery.videoReview.audioBinding"]'
+  const binding = editor.querySelector<HTMLElement>(
+    '[role="group"][aria-label="gallery.videoReview.audioBinding"]'
   )!;
-  expect(binding.textContent).toContain('gallery.videoReview.bindRecording');
-  await act(async () => binding.click());
-  const timeline = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
-    (item) => item.textContent === 'gallery.videoReview.bindTimeline'
+  const recording = binding.querySelector<HTMLButtonElement>(
+    'button[aria-label="gallery.videoReview.bindRecording"]'
+  )!;
+  expect(recording.getAttribute('aria-pressed')).toBe('true');
+  const timeline = binding.querySelector<HTMLButtonElement>(
+    'button[aria-label="gallery.videoReview.bindTimeline"]'
   )!;
   await act(async () => timeline.click());
   expect(patchClip).toHaveBeenCalledWith('music', 'a1', { binding: 'timeline' });

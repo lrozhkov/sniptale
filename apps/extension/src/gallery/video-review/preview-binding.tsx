@@ -196,7 +196,16 @@ type PreviewProps = ReviewPreviewInputs & {
   previewPreferences?: QuickPreviewPreferences | undefined;
   previewDiagnostics?: ReviewPreviewPerformance | undefined;
   onPreviewRendererStatus?: ((status: ReviewPreviewRendererStatus | null) => void) | undefined;
-  onPresentedTime?: ((identity: string, resultTime: number) => void) | undefined;
+  onPresentedTime?:
+    | ((
+        identity: string,
+        resultTime: number,
+        receipt?: import('./stage').ReviewPresentedFrameReceipt
+      ) => void)
+    | undefined;
+  onPresentationStatus?:
+    | ((identity: string, status: import('./stage').ReviewPresentedStatus) => void)
+    | undefined;
   onPreviewRaster?: ((size: { width: number; height: number } | null) => void) | undefined;
   onOpenPreviewSettings?: ((trigger: HTMLButtonElement) => void) | undefined;
 };
@@ -415,6 +424,7 @@ function ReviewPreviewStage(
               registerVisualStart: request.registerVisualStart,
               nativeVisualGated: request.nativeVisualGated,
               onPresentedTime: props.onPresentedTime,
+              onPresentationStatus: props.onPresentationStatus,
               interacting: props.focusInteracting,
               sourceToResult: request.sourceToResult,
               readPosition: request.readPosition,

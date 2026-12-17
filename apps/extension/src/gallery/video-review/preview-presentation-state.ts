@@ -101,6 +101,9 @@ export interface ReviewPreviewPresentationStatus {
   captionConflicts?: Prepared['captionConflicts'];
   renderer?: ReviewPreviewRendererStatus;
   phase: 'inactive' | 'pending' | 'ready' | 'failed';
+  sceneKey?: PreviewSceneKey | undefined;
+  generation?: number | undefined;
+  currentScene?: boolean | undefined;
   actualRaster: Size | null;
   presentedFPS: number | null;
   nativeVideoFPS: number | null;
@@ -345,6 +348,8 @@ function samePresentationMetadata(
 ) {
   return (
     left.phase === right.phase &&
+    (left.phase !== 'failed' ||
+      (left.sceneKey === right.sceneKey && left.generation === right.generation)) &&
     left.renderer?.backend === right.renderer?.backend &&
     left.renderer?.fallback === right.renderer?.fallback &&
     left.renderer?.decodedSourceIdentity === right.renderer?.decodedSourceIdentity &&

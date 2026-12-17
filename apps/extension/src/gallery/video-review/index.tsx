@@ -11,6 +11,8 @@ import { ReviewInspectorActions } from './edit-actions';
 import { ReviewPlaybackPresentationClockContext } from './playback-presentation-clock';
 import { ReviewRecordingHistoryContext } from './use-recording-history';
 import { useReviewLiveSeek } from './use-live-seek';
+import type { ReviewKeyDragDraft } from './timeline-resize-guide';
+import type { ReviewPresentedFrameReceipt, ReviewPresentedStatus } from './stage';
 import { Magnet } from 'lucide-react';
 import { ReviewLiveSeekIcon } from './live-seek-icon';
 import { ReviewButton, reviewIconButtonClassName } from './controls';
@@ -882,12 +884,18 @@ function ReviewEditor({
     },
   });
   const annotationMagnetEnabled = state.advanced.ui.annotationMagnetEnabled !== false;
+  const transportStatus = state.transport.getStatusSnapshot();
   const liveSeek = useReviewLiveSeek(
     resource,
     {
       advanced: state.advanced,
       source: state.source,
-      resultTime: state.transport.getStatusSnapshot().position.resultTime,
+      resultTime: transportStatus.position.resultTime,
+      transport: {
+        navigationRevision: transportStatus.navigationRevision,
+        mapRevision: transportStatus.position.mapRevision,
+        sourceTime: transportStatus.position.source?.sourceTime ?? null,
+      },
       snapshot: state.snapshot,
       exporter: state.exporter,
       keyCues: state.keyCues,
@@ -895,18 +903,30 @@ function ReviewEditor({
     },
     previewPreferences.preferences,
     previewSettings.raster,
-    state.playing || state.busy || state.editing.exporter.phase !== 'idle' || !editorReady,
+    state.playing ||
+      state.nonResizeBusy ||
+      state.editing.exporter.phase !== 'idle' ||
+      !editorReady ||
+      transportStatus.mode === 'failed',
     {
       enabled: state.advanced.ui.liveSeekEnabled !== false,
       onChange: (liveSeekEnabled) => state.setTimelinePreferences({ liveSeekEnabled }),
-    }
+    },
+    state.resizeActionBusy
   );
   const reportHoverPresentedTime = liveSeek.onPresentedTime;
   const onLiveSeekPresented = useCallback(
-    (identity: string, time: number) => {
-      if (identity === resource.url) reportHoverPresentedTime(time);
+    (identity: string, time: number, receipt?: ReviewPresentedFrameReceipt) => {
+      if (identity === resource.url) reportHoverPresentedTime(time, receipt);
     },
     [resource.url, reportHoverPresentedTime]
+  );
+  const reportHoverPresentationStatus = liveSeek.onPresentationStatus;
+  const onLiveSeekPresentationStatus = useCallback(
+    (identity: string, status: ReviewPresentedStatus) => {
+      if (identity === resource.url) reportHoverPresentationStatus(status, identity);
+    },
+    [resource.url, reportHoverPresentationStatus]
   );
   const { onImportAudioFile, onPrepareImportAudioFile, voiceover } = useReviewAudioWiring(state);
   const navigationState = useReviewEditorNavigation(state, voiceover.recording, !!connection);
@@ -1366,6 +1386,7 @@ function ReviewEditor({
     onPreviewRendererStatus: setPreviewRendererStatus,
     ...previewInputs,
     onPresentedTime: onLiveSeekPresented,
+    onPresentationStatus: onLiveSeekPresentationStatus,
     sceneActive: previewSceneActive,
     watermarkEditingAvailability: trackNavigation.view.sourceSettings,
   };
@@ -1416,6 +1437,22 @@ function ReviewEditor({
         latestTimelineHandlers.current.requestExport(update),
       onHoverTime: (time: number | null, resultTime?: number) =>
         latestTimelineHandlers.current.liveSeek.hover(time, resultTime),
+      onResizePreviewTime: (time: number | null, resultTime?: number, draft?: ReviewKeyDragDraft) =>
+        latestTimelineHandlers.current.liveSeek.resizePreview(time, resultTime, draft),
+      onResizePreviewRelease: (time: number, resultTime?: number) =>
+        latestTimelineHandlers.current.liveSeek.releaseResize(time, resultTime),
+      onKeyDropBegin: () => {
+        const handle = latestTimelineHandlers.current.liveSeek.beginKeyDrop();
+        return {
+          accept: (resultTime: number) => {
+            const resolved =
+              latestTimelineHandlers.current.state.transport.getStatusSnapshot().position
+                .resultTime ?? resultTime;
+            handle.accept(resolved);
+          },
+          reject: handle.reject,
+        };
+      },
       onHoverIntent: (starting: boolean) => {
         const { liveSeek: currentLiveSeek, state: currentState } = latestTimelineHandlers.current;
         if (starting) currentLiveSeek.hold();
@@ -1514,6 +1551,7 @@ function ReviewEditor({
         });
         const accepted = currentState.transport.getStatusSnapshot().position.resultTime;
         if (accepted !== null) currentLiveSeek.commit(accepted);
+        else currentLiveSeek.clear();
       },
       onSeek: (time: number, snap?: boolean) => {
         const { state: currentState, liveSeek: currentLiveSeek } = latestTimelineHandlers.current;
@@ -1521,6 +1559,7 @@ function ReviewEditor({
         currentState.seek(time, snap);
         const accepted = currentState.transport.getStatusSnapshot().position.resultTime;
         if (accepted !== null) currentLiveSeek.commit(accepted);
+        else currentLiveSeek.clear();
       },
       onPlay: () => {
         const current = latestTimelineHandlers.current.state;
@@ -1620,6 +1659,9 @@ function ReviewEditor({
   const timelineBindingProps: ReviewTimelineBindingProps = {
     commands: state.commands,
     onHoverTime: timelineCommands.onHoverTime,
+    onResizePreviewTime: timelineCommands.onResizePreviewTime,
+    onResizePreviewRelease: timelineCommands.onResizePreviewRelease,
+    onKeyDropBegin: timelineCommands.onKeyDropBegin,
     onHoverIntent: timelineCommands.onHoverIntent,
     interactionEditor: state.interactionEditor,
     onInteractionAdded: timelineCommands.onInteractionAdded,
@@ -1821,8 +1863,8 @@ function ReviewEditor({
           if (!selection) return;
           if (selection.kind === 'cursor-focus') {
             const point = state.cursorFocusKeys.find((point) => point.id === selection.id);
-            if (point) state.selectCursorFocusKey(point.id, point.sourceTime);
-          } else state.setActiveSelection(selection);
+            if (point) state.selectCursorFocusKey(point.id, point.sourceTime, { kind: 'preserve' });
+          } else state.setActiveSelection(selection, undefined, { kind: 'preserve' });
           navigation.setSection('selected');
         }}
         visible={selectionActionsVisible}

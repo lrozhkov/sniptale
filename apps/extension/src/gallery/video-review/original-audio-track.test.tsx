@@ -280,7 +280,9 @@ it('draws in source time, trims both edges, cancels gestures and follows a linke
     expect(f.editor.selectedOriginal!.start).toBe(1);
     f.send('pointerdown', 500, range().querySelector('[data-audio-edge="end"]')!);
     f.send('pointermove', 600);
-    expect(f.host.querySelector<HTMLElement>('[data-resizing]')?.style.left).toBe('600px');
+    expect(f.host.querySelector<HTMLElement>('[data-resizing]')?.style.left).toBe(
+      'calc(60% - 0.5px)'
+    );
     f.send('pointerup', 600);
     expect(f.host.querySelector('[data-resizing]')).toBeNull();
     expect(f.editor.selectedOriginal!.end).toBe(6);
@@ -571,17 +573,29 @@ it('commits a source-gain gesture after delayed new-note admission', () => {
   }
 });
 
-it('marks the whole muted source row while retaining the restore action', () => {
+it('marks the whole muted source row without a dashed border while retaining the restore action', () => {
   const f = setup(0);
   try {
     const row = f.lane.closest('[data-review-track-muted]')!;
-    expect(row?.getAttribute('data-review-track-muted')).toBe('true');
+    const header = f.host.querySelector('[data-review-header-track="originalAudio"]')!;
+    expect(row.getAttribute('data-review-track-muted')).toBe('true');
+    expect(header.getAttribute('data-review-header-muted')).toBe('true');
+    expect(f.lane.className).not.toContain('border-dashed');
     const restore = f.host.querySelector<HTMLButtonElement>(
       `[aria-label="${translate('gallery.videoReview.restoreSourceAudio')}"]`
     )!;
     expect(restore.disabled).toBe(false);
     act(() => restore.click());
     expect(row.getAttribute('data-review-track-muted')).toBe('false');
+    expect(header.getAttribute('data-review-header-muted')).toBe('false');
+    expect(f.lane.className).not.toContain('border-dashed');
+    const mute = f.host.querySelector<HTMLButtonElement>(
+      `[aria-label="${translate('gallery.videoReview.muteSourceAudio')}"]`
+    )!;
+    act(() => mute.click());
+    expect(row.getAttribute('data-review-track-muted')).toBe('true');
+    expect(header.getAttribute('data-review-header-muted')).toBe('true');
+    expect(f.lane.className).not.toContain('border-dashed');
   } finally {
     f.close();
   }
@@ -631,9 +645,13 @@ it('snaps original-audio resize to edit edges and temporarily releases with Alt'
     const block = f.host.querySelector(`[data-audio-id="${id}"]`)!;
     f.send('pointerdown', 500, block.querySelector('[data-audio-edge="end"]')!);
     f.send('pointermove', 695);
-    expect(f.host.querySelector<HTMLElement>('[data-resizing]')?.style.left).toBe('700px');
+    expect(f.host.querySelector<HTMLElement>('[data-resizing]')?.style.left).toBe(
+      'calc(70% - 0.5px)'
+    );
     f.send('pointermove', 695, f.lane, 0, true);
-    expect(f.host.querySelector<HTMLElement>('[data-resizing]')?.style.left).toBe('695px');
+    expect(f.host.querySelector<HTMLElement>('[data-resizing]')?.style.left).toBe(
+      'calc(69.5% - 0.5px)'
+    );
     f.send('pointermove', 695);
     f.send('pointerup', 695);
     expect(f.editor.originalRanges.find((range) => range.id === id)?.end).toBe(7);

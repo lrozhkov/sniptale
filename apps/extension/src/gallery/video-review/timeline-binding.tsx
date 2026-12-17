@@ -72,6 +72,7 @@ import type { TrackMenuCommand } from './track-controls-menu';
 import { ReviewButton, reviewTextButtonClassName } from './controls';
 import { createTrackProjection, type ReviewTrackProjection } from './track-projection';
 import { ReviewTimeline, type ReviewTimelineZoomAnchor } from './timeline';
+import type { ReviewKeyDragDraft, ReviewKeyDropHandle } from './timeline-resize-guide';
 import type { ReviewAuthoredSelectionDisplay } from './use-review-selection';
 import type { ReviewWaveform } from '../../workflows/video-review/waveform';
 import {
@@ -113,6 +114,11 @@ type TimelineBindingProps = {
   commands: ReviewCommandPort;
   onHoverIntent?: ((starting: boolean) => void) | undefined;
   onHoverTime?: ((time: number | null, resultTime?: number) => void) | undefined;
+  onResizePreviewTime?:
+    | ((time: number | null, resultTime?: number, draft?: ReviewKeyDragDraft) => void)
+    | undefined;
+  onResizePreviewRelease?: ((time: number, resultTime?: number) => void) | undefined;
+  onKeyDropBegin?: (() => ReviewKeyDropHandle) | undefined;
   interactionEditor?: import('./interaction-editor').ReviewInteractionEditor;
   onInteractionAdded?(): void;
   cursorMotion?: ReviewCursorMotionEditor;
@@ -303,8 +309,7 @@ function ReviewTimelineToolsBinding(
             if (!originalRange) return;
             props.editing.setCutting(false);
             props.audio.setOriginalTool(false);
-            if (props.audio.addOriginal(originalRange, accepted))
-              props.onSeek(originalRange.start, false);
+            props.audio.addOriginal(originalRange, accepted);
           });
         }}
         rulerRange={props.playbackRange ? range : undefined}
@@ -538,6 +543,10 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
     range: insertionSelection(props),
     projection,
   });
+  const resizeCommitScope = useRef(false);
+  const setResizeCommitScope = useCallback((active: boolean) => {
+    resizeCommitScope.current = active;
+  }, []);
   const creation = useReviewTrackCreation({
     sourceId: props.annotationSourceId,
     track: selectedTrack,
@@ -587,6 +596,10 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
           resultDuration={props.resultDuration}
           onSeekResult={props.onSeekResult}
           onHoverTime={props.onHoverTime}
+          onResizePreviewTime={props.onResizePreviewTime}
+          onResizePreviewRelease={props.onResizePreviewRelease}
+          onResizeCommitScope={setResizeCommitScope}
+          onKeyDropBegin={props.onKeyDropBegin}
           onHoverIntent={props.onHoverIntent}
           onHistoryRange={props.onHistoryRange}
           cursorArchiveAvailable={props.cursorArchiveAvailable}
@@ -783,7 +796,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
             />
           }
           webcamTrack={
-            props.webcam && (configurationVisible || features.webcamTrackVisible) ? (
+            props.webcam && (configurationVisible || !!props.advanced.webcam) ? (
               <ReviewWebcamTrack
                 compact={compact}
                 editor={props.webcam}
@@ -812,19 +825,48 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
             if (props.editing.mode) void props.editing.commitRange(range);
           }}
           onChangeEdit={async (edit, range, placement) => {
-            await props.editing.commitRange(range, edit, undefined, undefined, placement);
+            const resizeGesture = resizeCommitScope.current ? (true as const) : undefined;
+            let changed = false;
+            const committed = await props.editing.commitRange(
+              range,
+              edit,
+              undefined,
+              undefined,
+              placement,
+              () => {
+                changed = true;
+              },
+              resizeGesture
+            );
+            return committed && changed;
           }}
-          onChangeCutTransition={props.editing.changeCutTransition}
+          onChangeCutTransition={async (edit, transition) => {
+            const resizeGesture = resizeCommitScope.current ? (true as const) : undefined;
+            let changed = false;
+            const committed = await props.editing.changeCutTransition(
+              edit,
+              transition,
+              undefined,
+              () => {
+                changed = true;
+              },
+              resizeGesture
+            );
+            return committed && changed;
+          }}
           onPreviewCutTransition={props.onPreviewCutTransition}
           time={props.time}
           playing={props.playing}
           navigationRevision={props.navigationRevision}
           selection={reviewTimelineSourceSelection(props)}
           edits={effectiveEdits}
-          onFreezeMove={props.editing.moveFreeze}
-          onFreezeDurationChange={(edit, duration) =>
-            props.editing.changeFreezeDuration(edit, duration)
-          }
+          onFreezeMove={async (edit, time) => (await props.editing.moveFreeze(edit, time)) === true}
+          onFreezeDurationChange={async (edit, duration) => {
+            const resizeGesture = resizeCommitScope.current ? (true as const) : undefined;
+            return (
+              (await props.editing.changeFreezeDuration(edit, duration, resizeGesture)) === true
+            );
+          }}
           onEdit={props.editing.select}
           selectedEditId={props.editing.selected?.id}
           sourceStyles={features.mode === 'advanced' ? props.sourceStyles?.items : undefined}

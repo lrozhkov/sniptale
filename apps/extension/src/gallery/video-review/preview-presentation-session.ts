@@ -278,6 +278,7 @@ class ManualPresentationSession {
   private readonly decodedSourceFrames = new WeakSet<RenderFrame>();
   private readonly requestPlans = new WeakMap<object, FrameRequestPlan>();
   private readonly requestReceipts = new WeakMap<object, RequestCaptureReceipt>();
+  private readonly descriptionGenerations = new WeakMap<Description, number>();
   private readonly cameraCaptionScenes = new WeakMap<Description['scene'], Description['scene']>();
   private requestGeneration = 0;
   private movementBase: Description | null = null;
@@ -299,6 +300,7 @@ class ManualPresentationSession {
   private interacting = false;
   private sequence = 0;
   private current: Description | null = null;
+  private statusDescription: Description | null = null;
   private renderedRange: PreparedRangeOwner | undefined;
   private idleRangePreparation:
     | {
@@ -614,13 +616,23 @@ class ManualPresentationSession {
     this.latest().input.onGeometry?.(null, undefined, this.sourceIdentity);
   }
 
-  private status(phase: ReviewPreviewPresentationStatus['phase']) {
+  private status(
+    phase: ReviewPreviewPresentationStatus['phase'],
+    description: Description | null = this.statusDescription ?? this.current
+  ) {
     if (this.disposed) return;
     if (this.performanceDiagnostics?.active()) this.performanceDiagnostics.observe({ phase });
     const last = this.publications.at(-1),
       first = this.publications[0];
+    const generation =
+      description !== null
+        ? (this.descriptionGenerations.get(description) ??
+          (description === this.current ? this.sequence : undefined))
+        : undefined;
     this.report({
       phase,
+      ...(description?.sceneKey ? { sceneKey: description.sceneKey } : {}),
+      ...(generation !== undefined ? { generation } : {}),
       ...(this.front?.renderer
         ? {
             renderer: {
@@ -3561,13 +3573,23 @@ class ManualPresentationSession {
     while (this.publications.length > 2 && this.publications[0]! < performance.now() - 1000)
       this.publications.shift();
     this.reportClock(this.playing && value.completed.geometry != null);
+    const publishedGeometry = value.completed.geometry;
+    const publishedGeneration = this.descriptionGenerations.get(description) ?? this.sequence;
+    const isCurrentScene = !fromPreviousScene && description === this.current;
+    const reportedGeometry = publishedGeometry
+      ? {
+          ...publishedGeometry,
+          generation: publishedGeneration,
+          ...(isCurrentScene ? { sceneGeneration: publishedGeneration } : {}),
+        }
+      : null;
     this.latest().input.onGeometry?.(
-      value.completed.geometry ?? null,
+      reportedGeometry,
       value.completed.sourceTime,
       this.sourceIdentity
     );
     this.reportBounds(value.watermarkBounds);
-    this.status('ready');
+    this.status('ready', description);
   }
 
   private onError = (error: unknown) => {
@@ -3829,6 +3851,7 @@ class ManualPresentationSession {
       this.requestGeneration = Math.max(this.requestGeneration + 1, generation);
       generation = this.requestGeneration;
     }
+    this.descriptionGenerations.set(description, generation);
     interacting = interacting || !!this.latest().input.annotationGesture;
     if (!description.annotationMove) {
       const baseline = this.movementBase,
@@ -3859,6 +3882,7 @@ class ManualPresentationSession {
           },
           annotationMove: { baseline: baseline.scene, instance },
         };
+        this.descriptionGenerations.set(description, generation);
       } else {
         this.movementBase = null;
         this.movementInstance = null;
@@ -3925,6 +3949,7 @@ class ManualPresentationSession {
       this.current = description;
       this.sequence = generation;
     }
+    this.statusDescription = active ? description : null;
     this.interacting = interacting;
     if (this.playing !== input.playing || !active) this.publications.length = 0;
     this.playing = active && input.playing;
@@ -4006,7 +4031,8 @@ class ManualPresentationSession {
         ? ((deferFrames || adopted) && this.front) || compatibleCoalescedFront
           ? 'ready'
           : 'pending'
-        : 'inactive'
+        : 'inactive',
+      active ? description : null
     );
   }
 
@@ -4028,6 +4054,7 @@ class ManualPresentationSession {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.statusDescription = null;
     this.finishVisualStart();
     this.releaseRenderedRange();
     this.reportDecodedSurface(null);

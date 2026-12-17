@@ -42,6 +42,9 @@ type RenderPrepared<Output extends RenderOutput> = (
   signal: AbortSignal
 ) => Promise<Output>;
 type Scene = Parameters<Renderer['prepare']>[0];
+export type ReviewAdvisorySceneOverride = Partial<
+  Pick<Scene, 'zoomRegions' | 'annotationEffects' | 'cursorMotions' | 'webcam'>
+>;
 type Frame = Parameters<Renderer['render']>[1];
 type SampleSink = ReturnType<typeof createReviewDecodedSampleSink>;
 type Camera = Awaited<ReturnType<typeof createReviewWebcamRenderer>>;
@@ -241,6 +244,7 @@ class PresentationMain {
     let hasCameraBytes = false;
     let transitionBytes: readonly [number, number] | null = null;
     let directGpu = false;
+    let scene = this.scene;
     let resultTime = 0;
     let sourceTime = 0;
     for (const job of this.activeJobs) {
@@ -254,6 +258,7 @@ class PresentationMain {
       }
       if (job.transitionBytes) transitionBytes = job.transitionBytes;
       if (job.directGpuOutput) directGpu = true;
+      scene = job.scene;
       resultTime = job.resultTime;
       sourceTime = job.sourceTime;
     }
@@ -268,16 +273,17 @@ class PresentationMain {
       }
       if (this.capturingJob.transitionBytes) transitionBytes = this.capturingJob.transitionBytes;
       if (this.capturingJob.directGpuOutput) directGpu = true;
+      scene = this.capturingJob.scene;
       resultTime = this.capturingJob.resultTime;
       sourceTime = this.capturingJob.sourceTime;
     }
     return resolvePreviewRenderAllocation({
-      scene: this.scene,
+      scene,
       dimensions: this.args.dimensions,
       resultTime,
       sourceTime,
       sourceAllocationBytes: hasSourceBytes ? totalSourceBytes : null,
-      sourceBacking: this.scene.source,
+      sourceBacking: scene.source,
       camera: { retainedBytes: null, activeBytes: hasCameraBytes ? totalCameraBytes : null },
       transitionBytes: transitionBytes ?? this.retainedTransitionBytes,
       previousFront: front ? { width: front.canvas.width, height: front.canvas.height } : null,
@@ -448,6 +454,37 @@ class PresentationMain {
 
   private applyHistory(history: Awaited<ReturnType<ReviewRecordingRenderSource['read']>>) {
     this.scene = this.resolveHistoryScene(history);
+  }
+
+  private applyAdvisorySceneOverride(scene: Scene, override?: ReviewAdvisorySceneOverride): Scene {
+    if (!override) return scene;
+    const zoomRegions =
+      override.zoomRegions !== undefined ? override.zoomRegions : scene.zoomRegions;
+    const annotationEffects =
+      'annotationEffects' in override ? override.annotationEffects : scene.annotationEffects;
+    const cursorMotions =
+      'cursorMotions' in override ? override.cursorMotions : scene.cursorMotions;
+    const webcam = 'webcam' in override ? override.webcam : scene.webcam;
+    if (
+      zoomRegions === scene.zoomRegions &&
+      annotationEffects === scene.annotationEffects &&
+      cursorMotions === scene.cursorMotions &&
+      webcam === scene.webcam
+    )
+      return scene;
+    const {
+      annotationEffects: _annotationEffects,
+      cursorMotions: _cursorMotions,
+      webcam: _webcam,
+      ...rest
+    } = scene;
+    return {
+      ...rest,
+      zoomRegions,
+      ...(annotationEffects !== undefined ? { annotationEffects } : {}),
+      ...(cursorMotions !== undefined ? { cursorMotions } : {}),
+      ...(webcam !== undefined ? { webcam } : {}),
+    };
   }
 
   private transitionUnavailable(plan: ReturnType<typeof planReviewCutTransitions>[number]) {
@@ -680,7 +717,8 @@ class PresentationMain {
   async renderAdvisoryAtTime(
     localTime: number,
     signal: AbortSignal,
-    attach: (canvas: HTMLCanvasElement) => void
+    attach: (canvas: HTMLCanvasElement) => void,
+    sceneOverride?: ReviewAdvisorySceneOverride
   ) {
     this.liveOutput = true;
     return this.renderFrame(
@@ -705,7 +743,9 @@ class PresentationMain {
         }),
       undefined,
       true,
-      signal
+      signal,
+      false,
+      sceneOverride
     );
   }
 
@@ -834,7 +874,8 @@ class PresentationMain {
     plannedTick?: number,
     useCameraSchedule = true,
     requestSignal?: AbortSignal,
-    directGpuOutput = false
+    directGpuOutput = false,
+    sceneOverride?: ReviewAdvisorySceneOverride
   ) {
     const signal = requestSignal
       ? AbortSignal.any([this.controller.signal, requestSignal])
@@ -931,25 +972,26 @@ class PresentationMain {
         sceneChanged = nextScene !== this.scene!;
         historyPrepared = true;
       }
+      const jobScene = this.applyAdvisorySceneOverride(nextScene, sceneOverride);
       const styleTransition = Boolean(
-        resolveReviewPreviewStyleTransitionAtTime(nextScene, resultTime)
+        resolveReviewPreviewStyleTransitionAtTime(jobScene, resultTime)
       );
-      const hasActiveDifferentScene = this.hasActiveSceneMismatch(nextScene);
+      const hasActiveDifferentScene = this.hasActiveSceneMismatch(jobScene);
       const preBarrier =
         this.maxInFlight === 1 ||
         !directGpuOutput ||
         sceneChanged ||
+        jobScene !== nextScene ||
         hasActiveDifferentScene ||
         Boolean(blend) ||
         styleTransition ||
         Boolean(this.camera) ||
-        Boolean(nextScene.webcam?.enabled);
+        Boolean(jobScene.webcam?.enabled);
       if (preBarrier && this.activeJobs.size > 0) {
         await this.waitForCondition(() => this.activeJobs.size === 0, signal);
         signal.throwIfAborted();
       }
       if (sceneChanged) this.scene = nextScene;
-      const jobScene = this.scene!;
       this.capturingJob = {
         ...initialCaptureJob,
         scene: jobScene,
@@ -1040,40 +1082,46 @@ class PresentationMain {
         await annotationInputs?.ready;
         return resolvedEndpoints;
       };
-      let endpoints: Awaited<ReturnType<typeof readEndpoints>>;
-      if (this.args.advisorySourceUrl) {
-        const webcam = this.args.effective.webcam;
+      const readPlannedCamera = () => {
+        const webcam = jobScene.webcam;
         const inputs = planReviewPreviewFrameInputs(
           sourceTime,
           resultTime,
           webcam ? { settings: webcam, duration: this.camera?.duration } : undefined,
           blend ?? null
         );
-        endpoints = await readParallelInputs(() =>
-          inputs.camera?.kind === 'sample'
-            ? this.camera?.readFrame(sourceTime, resultTime, undefined, inputs.camera.sample)
-            : null
-        );
+        return inputs.camera?.kind === 'sample'
+          ? this.camera?.readFrame(sourceTime, resultTime, undefined, inputs.camera.sample)
+          : null;
+      };
+      const hasWebcamOverride = sceneOverride !== undefined && 'webcam' in sceneOverride;
+      let endpoints: Awaited<ReturnType<typeof readEndpoints>>;
+      if (this.args.advisorySourceUrl) {
+        endpoints = await readParallelInputs(readPlannedCamera);
       } else if (awaitAnnotationRetirement) {
         endpoints = await readParallelInputs(() =>
-          this.camera
-            ? this.camera.readFrame(
-                sourceTime,
-                resultTime,
-                useCameraSchedule ? plannedTick : undefined
-              )
-            : null
+          hasWebcamOverride
+            ? readPlannedCamera()
+            : this.camera
+              ? this.camera.readFrame(
+                  sourceTime,
+                  resultTime,
+                  useCameraSchedule ? plannedTick : undefined
+                )
+              : null
         );
       } else {
         primaryCapture = await readPrimary();
         signal.throwIfAborted();
         endpoints = await readEndpoints();
         camera =
-          (await this.camera?.readFrame(
-            sourceTime,
-            resultTime,
-            useCameraSchedule ? plannedTick : undefined
-          )) ?? null;
+          (await (hasWebcamOverride
+            ? readPlannedCamera()
+            : this.camera?.readFrame(
+                sourceTime,
+                resultTime,
+                useCameraSchedule ? plannedTick : undefined
+              ))) ?? null;
       }
       signal.throwIfAborted();
       // The read functions commit their leases only after the exact sample has been obtained.

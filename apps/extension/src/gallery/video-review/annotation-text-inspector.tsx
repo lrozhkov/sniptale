@@ -32,6 +32,7 @@ import {
   reviewTextButtonClassName,
 } from './controls';
 import { ReviewInspectorSections, reviewInspectorActions } from './inspector-sections';
+import { InspectorTimingBindingField } from './inspector-timing-binding-field';
 
 import { ReviewTextPresetPreview } from './preset-preview';
 
@@ -124,15 +125,9 @@ export function ReviewAnnotationTextInspector({
       icon: Move,
       content: (
         <>
-          <SelectField<'timeline' | 'recording'>
-            className={reviewSelectFieldClassName}
-            label={translate('gallery.videoReview.audioBinding')}
+          <InspectorTimingBindingField
             disabled={disabled || !segments?.length}
             value={visible.binding ?? 'recording'}
-            options={[
-              { value: 'timeline', label: translate('gallery.videoReview.bindTimeline') },
-              { value: 'recording', label: translate('gallery.videoReview.bindRecording') },
-            ]}
             onChange={(binding) =>
               change((current) => bindReviewGraphic(current, binding, segments ?? []))
             }

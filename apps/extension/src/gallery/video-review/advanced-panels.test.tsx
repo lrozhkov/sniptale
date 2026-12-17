@@ -444,11 +444,12 @@ function mountSpatialDraftPanel(name = 'perspectiveX') {
       .click()
   );
   if (name === 'depthWidth') {
-    const details = host.querySelector<HTMLDetailsElement>('details')!;
-    act(() => {
-      details.open = true;
-      details.dispatchEvent(new Event('toggle'));
-    });
+    const lensSummary = host.querySelector<HTMLElement>('[data-camera-group="lens"] summary')!;
+    act(() => lensSummary.click());
+    const preciseSummary = host.querySelector<HTMLElement>(
+      '[data-ui="focus.camera.depth"] details summary'
+    )!;
+    act(() => preciseSummary.click());
   }
   const input = (name: string) => {
     const node = host.querySelector<HTMLInputElement>(

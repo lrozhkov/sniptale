@@ -138,7 +138,7 @@ it('moves and resizes edit blocks once per gesture, cancelling transient geometr
   expect(change).toHaveBeenLastCalledWith(edit, { kind: 'range', start: 0, end: 4 });
   await event(lane.end, 'pointerdown', 400);
   await event(block, 'pointermove', 605);
-  expect(host.querySelector<HTMLElement>('[data-resizing]')?.style.left).toBe('600px');
+  expect(host.querySelector<HTMLElement>('[data-resizing]')?.style.left).toBe('calc(60% - 0.5px)');
   await event(block, 'pointerup', 605);
   expect(host.querySelector('[data-resizing]')).toBeNull();
   expect(change).toHaveBeenLastCalledWith(edit, { kind: 'range', start: 2, end: 6 });
@@ -1793,7 +1793,9 @@ it('updates resize guide on drag without recreating ResizeObserver or sibling la
 
   await dispatch(end, 'pointerdown', 400);
   await dispatch(block, 'pointermove', 450);
-  expect(host.querySelector<HTMLElement>('[data-resizing="true"]')?.style.left).toBe('450px');
+  expect(host.querySelector<HTMLElement>('[data-resizing="true"]')?.style.left).toBe(
+    'calc(45% - 0.5px)'
+  );
   expect(host.querySelector('[data-ui="gallery.videoReview.resizeDuration"]')).not.toBeNull();
 
   observerCreations = 0;
@@ -1802,7 +1804,9 @@ it('updates resize guide on drag without recreating ResizeObserver or sibling la
 
   for (const x of [500, 550, 600]) {
     await dispatch(block, 'pointermove', x);
-    expect(host.querySelector<HTMLElement>('[data-resizing="true"]')?.style.left).toBe(`${x}px`);
+    expect(host.querySelector<HTMLElement>('[data-resizing="true"]')?.style.left).toBe(
+      `calc(${x / 10}% - 0.5px)`
+    );
   }
 
   expect(host.querySelector('[data-ui="gallery.videoReview.resizeDuration"]')).not.toBeNull();
@@ -1813,4 +1817,128 @@ it('updates resize guide on drag without recreating ResizeObserver or sibling la
   await dispatch(block, 'pointerup', 600);
   expect(host.querySelector('[data-resizing="true"]')).toBeNull();
   expect(onChangeEdit).toHaveBeenCalledExactlyOnceWith(edit, { kind: 'range', start: 2, end: 6 });
+});
+
+it('defers resize approval until async edit and cut-transition promises settle', async () => {
+  const approve = vi.fn();
+  const cancelHandle = vi.fn();
+  const onResizeCommit = vi.fn();
+  const onResizeCommitPending = vi.fn(() => ({ approve, cancel: cancelHandle }));
+  const deferred = () => {
+    let resolve!: (value: boolean) => void;
+    let reject!: (reason: Error) => void;
+    const promise = new Promise<boolean>((yes, no) => {
+      resolve = yes;
+      reject = no;
+    });
+    return { promise, resolve, reject };
+  };
+  let editPending = deferred();
+  let cutPending = deferred();
+  const onChangeCutTransition = vi.fn(() => cutPending.promise);
+  const edit: ReviewEdit = {
+    ...cut(4, 6),
+    transition: { type: 'dissolve', before: 0.5, after: 0.5 },
+  };
+  act(() => {
+    root.render(
+      <ReviewTimelineResizeGuide
+        hover={null}
+        viewport={{ current: null }}
+        gutter={0}
+        width={1000}
+        duration={10}
+        onResizeCommit={onResizeCommit}
+        onResizeCommitPending={onResizeCommitPending}
+      >
+        <ReviewSourceLane
+          duration={10}
+          time={0}
+          selection={{ kind: 'point', time: 0 }}
+          annotations={[]}
+          edits={[edit]}
+          selectedEditId={edit.id}
+          onEdit={vi.fn()}
+          onChangeEdit={() => editPending.promise}
+          onChangeCutTransition={onChangeCutTransition}
+          onSeek={vi.fn()}
+          onSelect={vi.fn()}
+          onComment={vi.fn()}
+        />
+      </ReviewTimelineResizeGuide>
+    );
+  });
+  const lane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.sourceLane"]')!;
+  vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 48));
+  const block = lane.querySelector<HTMLElement>('[data-ui="gallery.videoReview.editBlock"]')!;
+  const end = block.querySelector<HTMLElement>('[data-edge="end"]')!;
+  const attachCapture = <T extends HTMLElement>(node: T) => {
+    Object.assign(node, {
+      setPointerCapture: vi.fn(),
+      hasPointerCapture: () => true,
+      releasePointerCapture: vi.fn(),
+    });
+    return node;
+  };
+  attachCapture(block);
+  const queryCutBefore = () =>
+    attachCapture(
+      lane.querySelector<HTMLButtonElement>(
+        '[data-ui="gallery.videoReview.cutTransitionHandle"][data-cut-transition-side="before"]'
+      )!
+    );
+  const dispatch = async (target: Element, type: string, x: number) =>
+    act(async () => {
+      target.dispatchEvent(
+        new MouseEvent(type, { bubbles: true, clientX: x, button: 0, altKey: true })
+      );
+    });
+
+  // Async edit resize does not approve before settlement; rejection cancels cleanly.
+  await dispatch(end, 'pointerdown', 600);
+  await dispatch(block, 'pointermove', 700);
+  await dispatch(block, 'pointerup', 700);
+  expect(onResizeCommit).not.toHaveBeenCalled();
+  expect(approve).not.toHaveBeenCalled();
+  await act(async () => {
+    editPending.reject(new Error('edit failed'));
+    await editPending.promise.catch(() => {});
+  });
+  expect(approve).not.toHaveBeenCalled();
+  expect(cancelHandle).toHaveBeenCalledTimes(1);
+
+  // Async cut transition does not treat Promise !== false as immediate approval.
+  const before = queryCutBefore();
+  await dispatch(before, 'pointerdown', 350);
+  await dispatch(before, 'pointermove', 250);
+  expect(before.style.left).toBe('25%');
+  expect(host.querySelector('[data-resizing]')).not.toBeNull();
+  await dispatch(before, 'pointerup', 250);
+  expect(onChangeCutTransition).toHaveBeenCalledTimes(1);
+  expect(onChangeCutTransition).toHaveBeenLastCalledWith(edit, {
+    type: 'dissolve',
+    before: expect.closeTo(1.5),
+    after: 0.5,
+  });
+  expect(onResizeCommitPending).toHaveBeenCalledTimes(2);
+  expect(onResizeCommit).not.toHaveBeenCalled();
+  expect(approve).not.toHaveBeenCalled();
+  await act(async () => {
+    cutPending.resolve(true);
+    await cutPending.promise;
+  });
+  expect(approve).toHaveBeenCalledTimes(1);
+
+  // Second edit resize resolving true approves after settlement.
+  editPending = deferred();
+  cutPending = deferred();
+  await dispatch(end, 'pointerdown', 600);
+  await dispatch(block, 'pointermove', 750);
+  await dispatch(block, 'pointerup', 750);
+  expect(approve).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    editPending.resolve(true);
+    await editPending.promise;
+  });
+  expect(approve).toHaveBeenCalledTimes(2);
 });

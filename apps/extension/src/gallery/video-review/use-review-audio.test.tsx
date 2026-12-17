@@ -792,3 +792,73 @@ it('retains the cut phase when the user selects the current recording binding', 
     vi.unstubAllGlobals();
   }
 });
+
+it('passes preserve intent on audio import and original range creation while keeping direct selection default', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  let audio: QuickEditAudioState = {
+    original: { muted: false, volume: 1 },
+    voiceover: [],
+    music: [],
+  };
+  const onSelectionChange = vi.fn();
+  const onOriginalSelection = vi.fn();
+  const root = createRoot(document.createElement('div'));
+  let hook!: ReturnType<typeof useReviewAudio>;
+  function Harness() {
+    hook = useReviewAudio({
+      audio,
+      timelineDuration: 10,
+      sourceDuration: 10,
+      onSelectionChange,
+      onOriginalSelection,
+      setAudio: (update) => {
+        audio = update(audio);
+      },
+    });
+    return null;
+  }
+  try {
+    act(() => root.render(<Harness />));
+    const imported = createQuickEditAudioClip({
+      id: 'imported-music',
+      assetId: 'asset:music',
+      timelineStart: 5,
+      duration: 2,
+      endMax: 10,
+    });
+    act(() => hook.addImported(imported, 'music', 2, 'track.mp3'));
+    expect(onSelectionChange).toHaveBeenLastCalledWith(
+      { lane: 'music', id: 'imported-music' },
+      undefined,
+      { kind: 'preserve' }
+    );
+
+    act(() => hook.markImported(imported, 2, 'track.mp3', undefined, 'music'));
+    expect(onSelectionChange).toHaveBeenLastCalledWith(
+      { lane: 'music', id: 'imported-music' },
+      undefined,
+      { kind: 'preserve' }
+    );
+
+    act(() => {
+      expect(hook.addOriginal({ kind: 'range', start: 4, end: 6 })).toBe(true);
+    });
+    const createdRangeId = audio.original.ranges![0]!.id;
+    expect(onOriginalSelection).toHaveBeenLastCalledWith(createdRangeId, undefined, {
+      kind: 'preserve',
+    });
+
+    // Direct selection keeps default intent.
+    act(() => root.render(<Harness />));
+    act(() => hook.setSelectedId('imported-music', 'music'));
+    expect(onSelectionChange).toHaveBeenLastCalledWith(
+      { lane: 'music', id: 'imported-music' },
+      undefined
+    );
+    act(() => hook.selectOriginal(createdRangeId));
+    expect(onOriginalSelection).toHaveBeenLastCalledWith(createdRangeId, undefined);
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

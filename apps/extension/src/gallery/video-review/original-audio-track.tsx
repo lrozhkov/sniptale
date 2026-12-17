@@ -215,9 +215,7 @@ const ReviewOriginalAudioPresentation = memo(function ReviewOriginalAudioPresent
           data-ui="gallery.videoReview.audioLane"
           data-original-audio-lane
           data-audio-muted={muted ? 'true' : 'false'}
-          className={`relative h-8 rounded touch-none border-b border-dashed
-            bg-[var(--sniptale-color-surface-hover)]
-            ${muted ? 'border-[var(--sniptale-color-text-secondary)]' : 'border-transparent'}`}
+          className="relative h-8 rounded touch-none bg-[var(--sniptale-color-surface-hover)]"
           style={{
             height: rowCount * reviewTrackMetrics(props.compact).step,
             ...(gesture.preview?.id
@@ -340,6 +338,7 @@ function ReviewOriginalGainBlock(props: {
   onSelect(): void;
 }) {
   const { range, preview } = props;
+  const dragging = preview?.id === range.id && preview.moved;
   const start = preview?.id === range.id ? preview.from : range.start;
   const end = preview?.id === range.id ? preview.to : range.end;
   const displayRange = reviewOriginalAudioDisplayRange(props.projection, { start, end });
@@ -361,6 +360,7 @@ function ReviewOriginalGainBlock(props: {
       data-ui="gallery.videoReview.originalAudioRange"
       data-audio-id={range.id}
       data-review-removal-key={`original-audio:${range.id}`}
+      data-review-dragging={dragging ? 'true' : undefined}
       data-review-snap-domain={independent ? 'display' : undefined}
       data-review-snap-start={independent ? displayRange.start : start}
       data-review-snap-end={independent ? displayRange.end : end}
@@ -455,7 +455,7 @@ function useOriginalAudioGesture(props: OriginalAudioPresentationProps, duration
     )
       ? reviewOriginalAudioDisplayRange(projection, { start: boundary.from, end: boundary.to })
       : null;
-  useReviewResizeBoundary(
+  const commitResize = useReviewResizeBoundary(
     boundary?.admission ?? null,
     resizeRange ? (boundary?.edge === 'start' ? resizeRange.start : resizeRange.end) : null,
     boundary,
@@ -582,9 +582,14 @@ function useOriginalAudioGesture(props: OriginalAudioPresentationProps, duration
         }
         current.admission.commit(() => {
           if (!lifetime.canCommit(current.id ? 'item' : 'range')) return;
-          if (current.id)
+          if (current.id) {
+            if (
+              (current.edge === 'start' || current.edge === 'end') &&
+              (current.from !== current.start || current.to !== current.end)
+            )
+              commitResize(current.admission);
             props.editor?.patchOriginal(current.id, { start: current.from, end: current.to });
-          else {
+          } else {
             const range: ReviewAnchor = {
               kind: 'range',
               start: Math.min(current.from, current.to),

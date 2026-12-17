@@ -391,7 +391,7 @@ function ReviewAudioClipLane(props: ReviewAudioClipLaneProps) {
           duration: clipDuration(preview.clip),
         })
       : null;
-  useReviewResizeBoundary(
+  const commitResize = useReviewResizeBoundary(
     boundary,
     boundary &&
       boundary.edge !== 'move' &&
@@ -439,8 +439,15 @@ function ReviewAudioClipLane(props: ReviewAudioClipLaneProps) {
     const assetId = props.clips.find((clip) => clip.id === current.original.id)?.assetId ?? '';
     const assetDuration =
       props.assets?.get(assetId)?.duration ?? props.waveforms?.get(assetId)?.duration;
+    const originalRange = reviewVoiceoverRange(current.original);
     const range = reviewVoiceoverRange(shown.clip);
+    const changed =
+      range.start !== originalRange.start ||
+      range.end !== originalRange.end ||
+      shown.clip.duration !== current.original.duration ||
+      shown.clip.sourceOffset !== current.original.sourceOffset;
     current.admission.commit(() => {
+      if (current.edge !== 'move' && changed) commitResize(current);
       if (shown.clip.freezePlacement) props.onPlaceHeldClip?.(current.lane, shown.clip);
       else if (current.edge === 'start')
         props.onTrimClip(current.lane, current.original.id, 'start', range.start, assetDuration);
@@ -488,6 +495,11 @@ function ReviewAudioClipLane(props: ReviewAudioClipLaneProps) {
             clip={clip}
             shown={shown}
             selected={props.selectedId === clip.id}
+            dragging={
+              preview?.clip.id === clip.id &&
+              drag.current?.original.id === clip.id &&
+              drag.current.moved
+            }
             busy={props.busy}
             cutSuppressed={cutSuppressed}
             label={props.label}
@@ -529,6 +541,7 @@ type ReviewAudioClipBlockProps = {
   anchoredProjection?: ReviewTrackProjection | undefined;
   voiceoverSegments?: QuickEditAudioState['voiceoverSegments'];
   selected: boolean;
+  dragging: boolean;
   busy: boolean;
   label: string;
   duration: number;
@@ -588,6 +601,7 @@ function ReviewAudioClipBlock(props: ReviewAudioClipBlockProps) {
       data-audio-id={clip.id}
       data-audio-role={props.lane === 'music' ? (clip.role ?? 'music') : 'voiceover'}
       data-review-removal-key={`audio:${clip.id}`}
+      data-review-dragging={props.dragging ? 'true' : undefined}
       tabIndex={0}
       aria-label={accessibleLabel}
       data-review-hint={reviewTimelineHint(

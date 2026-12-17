@@ -16,7 +16,12 @@ import {
 
 import { ReviewTrackVisibilityButton } from './track-row';
 import { ReviewTimelinePanes } from './timeline-panes';
-import { ReviewTimelineResizeGuide } from './timeline-resize-guide';
+import {
+  ReviewTimelineResizeGuide,
+  type ReviewKeyDragDraft,
+  type ReviewKeyDropHandle,
+  type ReviewResizeCommitHandle,
+} from './timeline-resize-guide';
 import type { RecordingTelemetryCapabilities } from '../../features/video/project/types';
 import {
   memo,
@@ -66,7 +71,11 @@ import {
   type ReviewTimelinePointerCapture,
   type ReviewAuthoredSelectionDisplay,
 } from './use-review-selection';
-import { useReviewTimelineHover, type ReviewPlacementHints } from './timeline-hover';
+import {
+  useReviewTimelineHover,
+  type ReviewPlacementHints,
+  type ReviewTimelineHoverReleaseSample,
+} from './timeline-hover';
 import {
   useReviewTimelineGeometry,
   useReviewTimelineNavigation,
@@ -88,6 +97,12 @@ type TimelineProps = ReviewCursorTimelineInteractions &
   ReviewSourceLaneContentProps & {
     onHoverIntent?: ((starting: boolean) => void) | undefined;
     onHoverTime?: ((time: number | null, resultTime?: number) => void) | undefined;
+    onResizePreviewTime?:
+      | ((time: number | null, resultTime?: number, draft?: ReviewKeyDragDraft) => void)
+      | undefined;
+    onResizePreviewRelease?: ((time: number, resultTime?: number) => void) | undefined;
+    onResizeCommitScope?: ((active: boolean) => void) | undefined;
+    onKeyDropBegin?: (() => ReviewKeyDropHandle) | undefined;
     onHistoryRange?: ((range: { start: number; end: number }) => void) | undefined;
     cursorArchiveAvailable?: boolean | undefined;
     sourceId?: string | undefined;
@@ -156,7 +171,7 @@ type TimelineProps = ReviewCursorTimelineInteractions &
       edit: ReviewEdit,
       range: ReviewAnchor,
       placement?: ReviewTransitionPlacement
-    ): void | Promise<void>;
+    ): boolean | void | Promise<boolean | void>;
     onEdit?(edit: ReviewEdit): void;
     markers: readonly ReviewTelemetryMarker[];
     captureCapabilities?: RecordingTelemetryCapabilities | null | undefined;
@@ -182,8 +197,10 @@ const TIMELINE_POINTER_EXCLUDED = [
   '[data-zoom-edge]',
   '[data-motion-edge]',
   '[data-press-edge]',
+  '[data-text-edge]',
   '[data-annotation-effect-edge]',
   '[data-dragging="true"]',
+  '[data-review-dragging="true"]',
 ].join(',');
 
 const TIMELINE_POINTER_TARGETS = [
@@ -277,6 +294,7 @@ function ReviewTimelineSurface(
   const timelinePointer = useContext(ReviewTimelinePointerCaptureContext);
   const hover = useReviewTimelineHover({
     plane: plane.plane,
+    viewport,
     onPreview: props.onHoverTime,
     placementHints: props.placementHints,
     busy: !!props.busy,
@@ -291,7 +309,99 @@ function ReviewTimelineSurface(
     snapRangePreview: !!props.snapRangePreview,
     boundaries: props.boundaries,
   });
+  const { applyRelease } = hover;
   const hoverIntent = useRef<{ pointerId: number } | null>(null);
+  const resizeBoundaryActive = useRef(false);
+  const pendingResizeRelease = useRef<{
+    pointerId: number;
+    sample: ReviewTimelineHoverReleaseSample;
+  } | null>(null);
+  const pendingResizeApproval = useRef<{
+    pointerId: number;
+    cancelGuide(): void;
+  } | null>(null);
+  const approvedResizeRelease = useRef<{
+    pointerId: number;
+    sample: ReviewTimelineHoverReleaseSample;
+  } | null>(null);
+  const resizeReleasePointer = useRef<number | null>(null);
+  const busyRef = useRef(!!props.busy);
+  busyRef.current = !!props.busy;
+  const latestOnHoverTime = useRef(props.onHoverTime);
+  latestOnHoverTime.current = props.onHoverTime;
+  const latestOnResizePreviewTime = useRef(props.onResizePreviewTime);
+  latestOnResizePreviewTime.current = props.onResizePreviewTime;
+  const latestOnResizePreviewRelease = useRef(props.onResizePreviewRelease);
+  latestOnResizePreviewRelease.current = props.onResizePreviewRelease;
+  const cancelPendingResizeApproval = useCallback(() => {
+    const approved = approvedResizeRelease.current;
+    if (approved) {
+      approvedResizeRelease.current = null;
+      latestOnHoverTime.current?.(null);
+    }
+    const approval = pendingResizeApproval.current;
+    if (!approval) return;
+    pendingResizeApproval.current = null;
+    approval.cancelGuide();
+  }, []);
+  const handleResizeBoundaryActive = useCallback((active: boolean) => {
+    resizeBoundaryActive.current = active;
+    if (!active) pendingResizeRelease.current = null;
+  }, []);
+  const handleResizeBoundaryCommit = useCallback(() => {
+    const pending = pendingResizeRelease.current;
+    pendingResizeRelease.current = null;
+    if (!pending) return;
+    const onResizePreviewRelease = latestOnResizePreviewRelease.current;
+    if (!onResizePreviewRelease) return;
+    resizeReleasePointer.current = pending.pointerId;
+    const released = applyRelease(pending.sample);
+    onResizePreviewRelease(released);
+  }, [applyRelease]);
+  const handleResizeBoundaryCommitPending = useCallback(
+    (cancelGuide: () => void): ReviewResizeCommitHandle | null => {
+      const pending = pendingResizeRelease.current;
+      pendingResizeRelease.current = null;
+      if (!pending || !latestOnResizePreviewRelease.current) return null;
+      cancelPendingResizeApproval();
+      const approval = { pointerId: pending.pointerId, cancelGuide };
+      pendingResizeApproval.current = approval;
+      return {
+        approve() {
+          if (pendingResizeApproval.current !== approval) return;
+          pendingResizeApproval.current = null;
+          const onResizePreviewRelease = latestOnResizePreviewRelease.current;
+          if (!onResizePreviewRelease) return;
+          if (busyRef.current) {
+            approvedResizeRelease.current = pending;
+            onResizePreviewRelease(pending.sample.time);
+            return;
+          }
+          const released = applyRelease(pending.sample);
+          onResizePreviewRelease(released);
+        },
+        cancel() {
+          if (pendingResizeApproval.current === approval) pendingResizeApproval.current = null;
+        },
+      };
+    },
+    [applyRelease, cancelPendingResizeApproval]
+  );
+  // Restore the approved hover marker after useReviewTimelineHover's busy-exit clear runs.
+  useEffect(() => {
+    if (props.busy) return;
+    const approved = approvedResizeRelease.current;
+    if (!approved) return;
+    approvedResizeRelease.current = null;
+    applyRelease(approved.sample);
+  }, [props.busy, applyRelease]);
+  const handleResizeBoundaryTime = useCallback(
+    (time: number | null, draft?: ReviewKeyDragDraft) => {
+      if (draft) latestOnResizePreviewTime.current?.(time, undefined, draft);
+      else latestOnResizePreviewTime.current?.(time);
+    },
+    []
+  );
   const startHoverIntent = (pointerId: number) => {
     if (hoverIntent.current) return;
     hoverIntent.current = { pointerId };
@@ -383,6 +493,7 @@ function ReviewTimelineSurface(
           data-ui="gallery.videoReview.timelineViewport"
           style={{ overflowX: zoom === 1 ? 'hidden' : 'auto', scrollbarGutter: 'stable' }}
           onScroll={() => {
+            cancelPendingResizeApproval();
             follow.onScroll();
             hover.clear();
             reportHistoryRange();
@@ -412,10 +523,14 @@ function ReviewTimelineSurface(
               } as CSSProperties
             }
             onPointerDownCapture={(event) => {
+              cancelPendingResizeApproval();
+              pendingResizeRelease.current = null;
+              resizeReleasePointer.current = null;
               if (event.target instanceof Node && event.currentTarget.contains(event.target)) {
                 if (event.button === 0) {
                   startHoverIntent(event.pointerId);
-                  captureTimelinePointer(timelinePointer, event, props.duration, gutter);
+                  if (event.ctrlKey || event.metaKey || event.shiftKey) timelinePointer?.clear();
+                  else captureTimelinePointer(timelinePointer, event, props.duration, gutter);
                 } else {
                   timelinePointer?.clear();
                 }
@@ -424,6 +539,9 @@ function ReviewTimelineSurface(
             }}
             onPointerDown={plane.onPointerDown}
             onPointerMoveCapture={(event) => {
+              cancelPendingResizeApproval();
+              pendingResizeRelease.current = null;
+              resizeReleasePointer.current = null;
               timelinePointer?.move(event.pointerId, event.clientX);
               if (
                 event.target instanceof Element &&
@@ -454,21 +572,60 @@ function ReviewTimelineSurface(
             }}
             onPointerUpCapture={(event) => {
               timelinePointer?.release(event.pointerId);
+              pendingResizeRelease.current = null;
+              if (
+                props.onResizePreviewRelease &&
+                resizeBoundaryActive.current &&
+                event.button === 0 &&
+                event.buttons === 0 &&
+                (!event.pointerType ||
+                  event.pointerType === 'mouse' ||
+                  event.pointerType === 'pen') &&
+                !(
+                  event.target instanceof Element &&
+                  event.target.closest('[data-playback-range-edge]')
+                )
+              ) {
+                const sample = hover.sampleRelease(event);
+                if (sample) pendingResizeRelease.current = { pointerId: event.pointerId, sample };
+              }
             }}
             onPointerUp={(event) => {
+              pendingResizeRelease.current = null;
               plane.onPointerUp(event);
               releaseHoverIntent(event.pointerId);
+              if (resizeReleasePointer.current === event.pointerId) {
+                resizeReleasePointer.current = null;
+                return;
+              }
               hover.clear();
             }}
             onPointerCancelCapture={(event) => {
+              cancelPendingResizeApproval();
+              pendingResizeRelease.current = null;
               timelinePointer?.clear(event.pointerId);
             }}
             onPointerCancel={(event) => {
+              cancelPendingResizeApproval();
+              pendingResizeRelease.current = null;
+              resizeReleasePointer.current = null;
               plane.onPointerCancel();
               releaseHoverIntent(event.pointerId);
               hover.clear();
             }}
             onLostPointerCapture={(event) => {
+              pendingResizeRelease.current = null;
+              if (
+                resizeReleasePointer.current === event.pointerId ||
+                pendingResizeApproval.current?.pointerId === event.pointerId ||
+                approvedResizeRelease.current?.pointerId === event.pointerId
+              ) {
+                if (resizeReleasePointer.current === event.pointerId)
+                  resizeReleasePointer.current = null;
+                releaseHoverIntent(event.pointerId);
+                return;
+              }
+              cancelPendingResizeApproval();
               if (
                 event.target instanceof Node &&
                 event.currentTarget.contains(event.target) &&
@@ -476,7 +633,12 @@ function ReviewTimelineSurface(
               )
                 hover.clear();
             }}
-            onPointerLeave={hover.clear}
+            onPointerLeave={() => {
+              cancelPendingResizeApproval();
+              pendingResizeRelease.current = null;
+              resizeReleasePointer.current = null;
+              hover.clear();
+            }}
           >
             <ReviewPlanePlaybackRangeOverlay
               previewSource={plane.previewSource}
@@ -496,9 +658,20 @@ function ReviewTimelineSurface(
               key={props.sourceId}
               hoverSource={hover.source}
               viewport={viewport}
+              plane={plane.plane}
               gutter={gutter}
               width={Math.max(1, width * zoom)}
               duration={props.duration}
+              onBoundaryTime={props.onResizePreviewTime ? handleResizeBoundaryTime : undefined}
+              onResizeBoundaryActive={
+                props.onResizePreviewRelease ? handleResizeBoundaryActive : undefined
+              }
+              onResizeCommit={props.onResizePreviewRelease ? handleResizeBoundaryCommit : undefined}
+              onResizeCommitPending={
+                props.onResizePreviewRelease ? handleResizeBoundaryCommitPending : undefined
+              }
+              onResizeCommitScope={props.onResizeCommitScope}
+              onKeyDropBegin={props.onKeyDropBegin}
             >
               <ReviewPlaneRulerRow
                 previewSource={plane.previewSource}
@@ -996,6 +1169,30 @@ export function ReviewTimeline(props: TimelineProps) {
     },
     [display, onHoverTime]
   );
+  const onResizePreviewTime = props.onResizePreviewTime;
+  const previewResize = useCallback(
+    (value: number | null, _resultTime?: number, draft?: ReviewKeyDragDraft) => {
+      if (value === null) {
+        onResizePreviewTime?.(null);
+        return;
+      }
+      const part = display.parts.find((item) => value >= item.start && value < item.end);
+      const hidden =
+        part?.segment.kind === 'cut' ||
+        (part !== undefined && part.segment.resultEnd <= part.segment.resultStart);
+      const resultTime = hidden ? undefined : display.displayToResult(value);
+      if (draft) onResizePreviewTime?.(display.displayToSource(value), resultTime, draft);
+      else onResizePreviewTime?.(display.displayToSource(value), resultTime);
+    },
+    [display, onResizePreviewTime]
+  );
+  const onResizePreviewRelease = props.onResizePreviewRelease;
+  const releaseResizePreview = useCallback(
+    (value: number) => {
+      onResizePreviewRelease?.(display.displayToSource(value), display.displayToResult(value));
+    },
+    [display, onResizePreviewRelease]
+  );
   const range = useCallback(
     (value: ReviewAnchor, inverse = false): ReviewAnchor => {
       const map = inverse ? display.displayToSource : display.sourceToDisplay;
@@ -1099,31 +1296,34 @@ export function ReviewTimeline(props: TimelineProps) {
     (props.resultTime == null
       ? display.sourceToDisplay(props.time)
       : display.resultToDisplay(props.resultTime));
-  const changeEdit = async (view: ReviewEdit, value: ReviewAnchor) => {
+  const changeEdit = async (view: ReviewEdit, value: ReviewAnchor): Promise<boolean> => {
     const edit = originalEdit(view);
     if (edit.kind === 'freeze' && value.kind === 'range') {
       if (Math.abs(value.start - view.start) > 1e-7) {
+        if (!props.onFreezeMove) return false;
         const withoutHold = createReviewDisplayMap(
           props.duration,
           (props.edits ?? []).filter((item) => item.id !== edit.id)
         );
-        await props.onFreezeMove?.(edit, withoutHold.displayToSource(value.start));
-      } else await props.onFreezeDurationChange?.(edit, value.end - value.start);
-      return;
+        return (await props.onFreezeMove(edit, withoutHold.displayToSource(value.start))) !== false;
+      }
+      if (!props.onFreezeDurationChange) return false;
+      return (await props.onFreezeDurationChange(edit, value.end - value.start)) !== false;
     }
+    if (!props.onChangeEdit) return false;
     if (view.kind !== 'transition' || edit.kind !== 'transition') {
-      await props.onChangeEdit?.(edit, range(value, true));
-      return;
+      return (await props.onChangeEdit(edit, range(value, true))) !== false;
     }
     if (value.kind === 'point') {
-      await props.onChangeEdit?.(edit, {
-        kind: 'point',
-        time: edit.start + value.time - view.start,
-      });
-      return;
+      return (
+        (await props.onChangeEdit(edit, {
+          kind: 'point',
+          time: edit.start + value.time - view.start,
+        })) !== false
+      );
     }
     const length = value.end - value.start;
-    if (length > props.duration + 1e-7) return;
+    if (length > props.duration + 1e-7) return false;
     const displaySourceStart = display.displayToSource(value.start);
     const start = Math.max(0, Math.min(displaySourceStart, props.duration - length));
     const moving = Math.abs(length - (view.end - view.start)) < 1e-7;
@@ -1132,17 +1332,19 @@ export function ReviewTimeline(props: TimelineProps) {
       (part) =>
         part.segment.kind === 'freeze' && part.start <= value.start && value.start < part.end
     );
-    await props.onChangeEdit?.(
-      edit,
-      { kind: 'range', start, end: start + length },
-      {
-        split,
-        ...(hold?.segment.freezeId
-          ? { freezeStart: { freezeId: hold.segment.freezeId, offset: value.start - hold.start } }
-          : displaySourceStart > start + 1e-7
-            ? { displaySourceStart }
-            : {}),
-      }
+    return (
+      (await props.onChangeEdit(
+        edit,
+        { kind: 'range', start, end: start + length },
+        {
+          split,
+          ...(hold?.segment.freezeId
+            ? { freezeStart: { freezeId: hold.segment.freezeId, offset: value.start - hold.start } }
+            : displaySourceStart > start + 1e-7
+              ? { displaySourceStart }
+              : {}),
+        }
+      )) !== false
     );
   };
   return (
@@ -1247,6 +1449,8 @@ export function ReviewTimeline(props: TimelineProps) {
             : undefined
         }
         onHoverTime={onHoverTime ? previewHover : undefined}
+        onResizePreviewTime={onResizePreviewTime ? previewResize : undefined}
+        onResizePreviewRelease={onResizePreviewRelease ? releaseResizePreview : undefined}
         onHistoryRange={onHistoryRange ? mappedHistoryRange : undefined}
         onMarker={(marker) =>
           props.onMarker(

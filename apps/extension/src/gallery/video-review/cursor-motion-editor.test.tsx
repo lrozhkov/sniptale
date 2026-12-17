@@ -14,11 +14,41 @@ import {
 } from './cursor-motion-editor';
 import { reviewSelectionSeekTarget } from './use-review-selection';
 import { createTrackProjection } from './track-projection';
+import { ReviewTimelineResizeGuide } from './timeline-resize-guide';
 import { anchorReviewVisualSource } from '../../features/video/review/visual-anchor';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import { translate } from '../../platform/i18n';
 import { InspectorLayout } from '../../ui/compact-inspector-controls/layout';
 import { createReviewCommandFixture } from './editor-fixture.test-support';
+const gestureGuideSpy = vi.hoisted(() =>
+  vi.fn<
+    (
+      gesture: object | null,
+      time: number | null,
+      draft?: (advanced: QuickEditAdvancedState) => QuickEditAdvancedState
+    ) => void
+  >()
+);
+vi.mock('./timeline-resize-guide', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./timeline-resize-guide')>();
+  return {
+    ...actual,
+    useReviewGestureGuide: (
+      gesture: object | null,
+      time: number | null,
+      draft?: (advanced: QuickEditAdvancedState) => QuickEditAdvancedState
+    ) => {
+      gestureGuideSpy(gesture, time, draft);
+      return (
+        actual.useReviewGestureGuide as (
+          g: object | null,
+          t: number | null,
+          d?: (advanced: QuickEditAdvancedState) => QuickEditAdvancedState
+        ) => void
+      )(gesture, time, draft);
+    },
+  };
+});
 vi.mock('../../platform/i18n', async (original) => ({
   ...(await original<typeof import('../../platform/i18n')>()),
   translate: vi.fn((key: string) => key),
@@ -457,7 +487,11 @@ it('skips the cursor lane body for fresh controller callbacks and unrelated live
     act(() =>
       host.querySelector<HTMLElement>('[data-review-removal-key="cursor-motion:motion"]')!.click()
     );
-    expect(latest).toHaveBeenCalledWith({ kind: 'cursor-motion', id: 'motion' });
+    expect(latest).toHaveBeenCalledWith(
+      { kind: 'cursor-motion', id: 'motion' },
+      undefined,
+      undefined
+    );
     expect(initial).not.toHaveBeenCalled();
     act(() =>
       startTransition(() =>
@@ -1197,6 +1231,361 @@ it('keeps keyed CursorMotion trim grips vertically unclipped while preserving in
       expect.objectContaining({ id: 'm1', start: 2, end: 5.5, points: motion.points }),
     ]);
     expect(select).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('publishes accepted display time while dragging an interior CursorMotion point and clears on end or Escape', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const speed = {
+    id: 'speed',
+    kind: 'speed' as const,
+    start: 2,
+    end: 6,
+    requestedStart: 2,
+    requestedEnd: 6,
+    rate: 2 as const,
+    audio: 'speed' as const,
+  };
+  const projection = createTrackProjection(10, [speed]);
+  const motion = {
+    id: 'm1',
+    start: 1,
+    end: 5,
+    timeDomain: 'result' as const,
+    enabled: true,
+    shape: 'arrow' as const,
+    size: 48,
+    color: '#000000',
+    outline: '#ffffff',
+    shadow: true,
+    easing: 'smooth' as const,
+    points: [
+      { id: 'p0', at: 0, x: 0.2, y: 0.2 },
+      { id: 'p1', at: 0.5, x: 0.5, y: 0.5 },
+      { id: 'p2', at: 1, x: 0.8, y: 0.8 },
+    ],
+  };
+  const onChange = vi.fn();
+  const onBoundaryTime = vi.fn();
+  const select = vi.fn();
+  const seek = vi.fn();
+  function Harness() {
+    const editor = useReviewCursorMotions({
+      commands: createReviewCommandFixture(() => ({ duration: 10, time: 0 })),
+      advanced: { ...createQuickEditAdvancedState(), cursorMotions: [motion] },
+      time: 0,
+      duration: 8,
+      selection: { kind: 'cursor-motion', id: 'm1', pointId: 'p1' },
+      onChange,
+      onEnabledChange: vi.fn(),
+      select,
+      seek,
+      canStart: () => true,
+      setMessage: vi.fn(),
+      projection,
+      segments: projection.display.parts.map((part) => part.segment),
+    });
+    return (
+      <ReviewTimelineResizeGuide
+        hover={null}
+        viewport={{ current: null }}
+        gutter={0}
+        width={1000}
+        duration={projection.display.duration}
+        onBoundaryTime={onBoundaryTime}
+      >
+        <ReviewCursorMotionTrack editor={editor} busy={false} projection={projection} />
+      </ReviewTimelineResizeGuide>
+    );
+  }
+  try {
+    act(() => root.render(<Harness />));
+    const pill = host.querySelector<HTMLElement>('[data-review-removal-key="cursor-motion:m1"]')!;
+    Object.assign(pill, {
+      setPointerCapture: vi.fn(),
+      hasPointerCapture: () => true,
+      releasePointerCapture: vi.fn(),
+    });
+    vi.spyOn(pill.parentElement!, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 0, 1000, 40)
+    );
+    const dispatchPointer = (target: Element, type: string, x: number, pointerId: number) =>
+      act(() => {
+        const event = new MouseEvent(type, { bubbles: true, button: 0, clientX: x });
+        Object.defineProperty(event, 'pointerId', { value: pointerId });
+        target.dispatchEvent(event);
+      });
+    const p1 = pill.querySelector<HTMLButtonElement>('[data-motion-point="p1"]')!;
+
+    // Simple click does not emit preview time.
+    dispatchPointer(p1, 'pointerdown', 400, 1);
+    expect(onBoundaryTime).not.toHaveBeenCalled();
+    dispatchPointer(pill, 'pointerup', 400, 1);
+    expect(onBoundaryTime).not.toHaveBeenCalled();
+    expect(select).toHaveBeenCalledWith({ kind: 'cursor-motion', id: 'm1', pointId: 'p1' });
+
+    // Drag across 2x speed region emits accepted display time 5 without duration badge.
+    dispatchPointer(p1, 'pointerdown', 400, 2);
+    dispatchPointer(pill, 'pointermove', 500, 2);
+    expect(onBoundaryTime.mock.calls).toEqual([[5, expect.any(Function)]]);
+    expect(seek).not.toHaveBeenCalled();
+    expect(host.querySelector<HTMLElement>('[data-resizing]')?.style.left).toBe(
+      'calc(50% - 0.5px)'
+    );
+    expect(host.querySelector('[data-ui="gallery.videoReview.resizeDuration"]')).toBeNull();
+    dispatchPointer(pill, 'pointerup', 500, 2);
+    expect(onBoundaryTime.mock.calls).toEqual([[5, expect.any(Function)], [null]]);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange.mock.calls[0]?.[0]?.[0]?.points[1]?.at).toBeCloseTo(0.625, 6);
+    expect(seek).toHaveBeenCalledExactlyOnceWith(expect.closeTo(3.5, 6), false);
+
+    // Escape cancels and clears without committing or seeking.
+    onBoundaryTime.mockClear();
+    onChange.mockClear();
+    seek.mockClear();
+    dispatchPointer(p1, 'pointerdown', 400, 3);
+    dispatchPointer(pill, 'pointermove', 600, 3);
+    expect(onBoundaryTime.mock.calls).toEqual([[6, expect.any(Function)]]);
+    expect(seek).not.toHaveBeenCalled();
+    act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+    expect(onBoundaryTime.mock.calls).toEqual([[6, expect.any(Function)], [null]]);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(seek).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('seeks on accepted CursorMotion point move across cut and hold while skipping refused moves', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const projection = createTrackProjection(10, [
+    {
+      id: 'cut',
+      kind: 'cut',
+      start: 2,
+      end: 4,
+      requestedStart: 2,
+      requestedEnd: 4,
+    },
+    {
+      id: 'hold',
+      kind: 'freeze',
+      start: 5,
+      end: 5,
+      requestedStart: 5,
+      requestedEnd: 5,
+      duration: 2,
+      frameTime: 5,
+      frameDuration: 0.04,
+    },
+  ]);
+  const segments = projection.display.parts.map((part) => part.segment);
+  const motion = {
+    id: 'm1',
+    start: 1,
+    end: 7,
+    timeDomain: 'result' as const,
+    visualAnchor: [
+      { start: 1, end: 2, offset: 0, rate: 1 },
+      { start: 2, end: 4, offset: 1, rate: 1 },
+      { start: 4, end: 5, offset: 3, rate: 1 },
+      { start: 0, end: 2, offset: 4, rate: 1, freezeId: 'hold', sourceTime: 5 },
+    ],
+    enabled: true,
+    shape: 'arrow' as const,
+    size: 48,
+    color: '#000000',
+    outline: '#ffffff',
+    shadow: true,
+    easing: 'smooth' as const,
+    points: [
+      { id: 'p0', at: 0, x: 0.2, y: 0.2 },
+      { id: 'p1', at: 0.1, x: 0.5, y: 0.5 },
+      { id: 'p2', at: 1, x: 0.8, y: 0.8 },
+    ],
+  };
+  let canEdit = true;
+  let locked = false;
+  const onChange = vi.fn();
+  const seek = vi.fn();
+  let editor!: ReturnType<typeof useReviewCursorMotions>;
+  function Harness() {
+    const base = createQuickEditAdvancedState();
+    const advanced: QuickEditAdvancedState = {
+      ...base,
+      ui: { ...base.ui, lockedTracks: locked ? { cursorMotion: true } : {} },
+      cursorMotions: [motion],
+    };
+    editor = useReviewCursorMotions({
+      commands: createReviewCommandFixture(() => ({ duration: 10, time: 0, advanced })),
+      advanced,
+      time: 0,
+      duration: projection.resultDuration,
+      selection: { kind: 'cursor-motion', id: 'm1', pointId: 'p1' },
+      onChange,
+      onEnabledChange: vi.fn(),
+      select: vi.fn(),
+      seek,
+      canStart: () => canEdit,
+      setMessage: vi.fn(),
+      projection,
+      segments,
+    });
+    return null;
+  }
+  try {
+    act(() => root.render(<Harness />));
+
+    // Accepted move into freeze (hold) segment: phase 5/6 -> offset 5 -> result time 4.
+    act(() => editor.movePoint('m1', 'p1', 5 / 6));
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(seek).toHaveBeenCalledExactlyOnceWith(expect.closeTo(4, 6), false);
+
+    // Refused: no-op, pinned boundaries, cut-hidden phase (offset 2 in cut [2,4]), stale id.
+    onChange.mockClear();
+    seek.mockClear();
+    act(() => {
+      editor.movePoint('m1', 'p1', 0.1);
+      editor.movePoint('m1', 'p0', 0.05);
+      editor.movePoint('m1', 'p2', 0.95);
+      editor.movePoint('m1', 'p1', 2 / 6);
+      editor.movePoint('m1', 'missing', 0.8);
+      editor.movePoint('missing', 'p1', 0.8);
+    });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(seek).not.toHaveBeenCalled();
+
+    // Locked track and blocked canStart neither write nor seek.
+    locked = true;
+    act(() => root.render(<Harness />));
+    act(() => editor.movePoint('m1', 'p1', 5 / 6));
+    locked = false;
+    canEdit = false;
+    act(() => root.render(<Harness />));
+    act(() => editor.movePoint('m1', 'p1', 5 / 6));
+    expect(onChange).not.toHaveBeenCalled();
+    expect(seek).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('publishes a memoized CursorMotion point drag draft and clears it on cancel', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const projection = createTrackProjection(10, []);
+  const motion = {
+    id: 'm1',
+    start: 2,
+    end: 6,
+    timeDomain: 'result' as const,
+    enabled: true,
+    shape: 'arrow' as const,
+    size: 48,
+    color: '#000000',
+    outline: '#ffffff',
+    shadow: true,
+    easing: 'smooth' as const,
+    points: [
+      { id: 'p0', at: 0, x: 0.2, y: 0.2 },
+      { id: 'p1', at: 0.5, x: 0.5, y: 0.5 },
+      { id: 'p2', at: 1, x: 0.8, y: 0.8 },
+    ],
+  };
+  const authoredBase: QuickEditAdvancedState = {
+    ...createQuickEditAdvancedState(),
+    cursorMotions: [motion],
+  };
+  const onChange = vi.fn();
+  const seek = vi.fn();
+  function Harness() {
+    const editor = useReviewCursorMotions({
+      commands: createReviewCommandFixture(() => ({
+        duration: 10,
+        time: 0,
+        advanced: authoredBase,
+      })),
+      advanced: authoredBase,
+      time: 0,
+      duration: projection.resultDuration,
+      selection: { kind: 'cursor-motion', id: 'm1', pointId: 'p1' },
+      onChange,
+      onEnabledChange: vi.fn(),
+      select: vi.fn(),
+      seek,
+      canStart: () => true,
+      setMessage: vi.fn(),
+      projection,
+    });
+    return <ReviewCursorMotionTrack editor={editor} busy={false} projection={projection} />;
+  }
+  try {
+    act(() => root.render(<Harness />));
+    const pill = host.querySelector<HTMLElement>('[data-review-removal-key="cursor-motion:m1"]')!;
+    Object.assign(pill, {
+      setPointerCapture: vi.fn(),
+      hasPointerCapture: () => true,
+      releasePointerCapture: vi.fn(),
+    });
+    vi.spyOn(pill.parentElement!, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 0, 1000, 40)
+    );
+    const dispatchPointer = (target: Element, type: string, x: number, pointerId: number) =>
+      act(() => {
+        const event = new MouseEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX: x,
+        });
+        Object.defineProperty(event, 'pointerId', { value: pointerId });
+        target.dispatchEvent(event);
+      });
+    const p1 = pill.querySelector<HTMLButtonElement>('[data-motion-point="p1"]')!;
+    gestureGuideSpy.mockClear();
+
+    // Drag p1 from 4s (x=400) to 5s (x=500 -> at=0.75) without committing or seeking.
+    dispatchPointer(p1, 'pointerdown', 400, 1);
+    dispatchPointer(pill, 'pointermove', 500, 1);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(seek).not.toHaveBeenCalled();
+    const [gesture, displayTime, draft] = gestureGuideSpy.mock.calls.at(-1)!;
+    expect(gesture).not.toBeNull();
+    expect(displayTime).toBeCloseTo(5, 6);
+    expect(draft).toEqual(expect.any(Function));
+    const drafted = draft!(authoredBase);
+    expect(drafted.cursorMotions![0]!.points[1]!.at).toBeCloseTo(0.75, 6);
+    expect(authoredBase.cursorMotions![0]!.points[1]!.at).toBe(0.5);
+    expect(drafted.zoom).toBe(authoredBase.zoom);
+
+    // Rerender with unchanged target keeps the memoized draft reference.
+    act(() => root.render(<Harness />));
+    expect(gestureGuideSpy.mock.calls.at(-1)?.[2]).toBe(draft);
+
+    // Escape clears the active draft and leaves authored values intact.
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    });
+    expect(gestureGuideSpy.mock.calls.at(-1)?.[2]).toBeUndefined();
+    expect(onChange).not.toHaveBeenCalled();
+    expect(seek).not.toHaveBeenCalled();
+    expect(authoredBase.cursorMotions![0]!.points[1]!.at).toBe(0.5);
   } finally {
     act(() => root.unmount());
     host.remove();

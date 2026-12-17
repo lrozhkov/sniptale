@@ -25,6 +25,61 @@ import { ReviewButton, reviewTextButtonClassName } from './controls';
 import { focusKeyBoundaryKind, resolveFocusKeyLabel } from './keyframe-markers';
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
+const FOCUS_OVERVIEW_KEY_TIME_EPSILON = 1e-4;
+
+interface FocusOverviewProjectedKey {
+  key: QuickEditFocusKey;
+  presentedTime: number;
+}
+
+interface FocusOverviewKeyNavigation {
+  prevKey: QuickEditFocusKey | undefined;
+  nextKey: QuickEditFocusKey | undefined;
+}
+
+/** Projects and sorts reachable Focus keyframes once per region/segment revision. */
+export function projectFocusOverviewKeys(
+  region: QuickEditZoomRegion,
+  segments?: readonly ReviewTimeSegment[]
+): readonly FocusOverviewProjectedKey[] {
+  const keys = region.keys ?? [];
+  if (keys.length === 0) return [];
+  const reachable: FocusOverviewProjectedKey[] = [];
+  for (const key of keys) {
+    const presentedTime = resolveQuickEditFocusKeyPresentedTime(region, key.at, segments);
+    if (presentedTime !== null && Number.isFinite(presentedTime)) {
+      reachable.push({ key, presentedTime });
+    }
+  }
+  reachable.sort((a, b) => a.presentedTime - b.presentedTime);
+  return reachable;
+}
+
+/**
+ * Resolves overview Previous/Next navigation from reachable projected key times
+ * relative to the current accepted result clock.
+ */
+export function resolveFocusOverviewKeyNavigation(
+  projected: readonly FocusOverviewProjectedKey[],
+  currentResultTime: number | null
+): FocusOverviewKeyNavigation {
+  if (currentResultTime === null || !Number.isFinite(currentResultTime) || projected.length === 0) {
+    return { prevKey: undefined, nextKey: undefined };
+  }
+  let prevKey: QuickEditFocusKey | undefined;
+  let nextKey: QuickEditFocusKey | undefined;
+  for (const entry of projected) {
+    if (entry.presentedTime < currentResultTime - FOCUS_OVERVIEW_KEY_TIME_EPSILON) {
+      prevKey = entry.key;
+    } else if (
+      nextKey === undefined &&
+      entry.presentedTime > currentResultTime + FOCUS_OVERVIEW_KEY_TIME_EPSILON
+    ) {
+      nextKey = entry.key;
+    }
+  }
+  return { prevKey, nextKey };
+}
 
 /** Shared outgoing transition selector for a non-terminal Focus keyframe. */
 export function ReviewFocusKeyTransitionControl(props: {
@@ -288,6 +343,7 @@ export function ReviewFocusPointsSection(props: {
   selectedKeyId: string | null | undefined;
   segments?: readonly ReviewTimeSegment[] | undefined;
   canAddKey: boolean;
+  showAddAction?: boolean | undefined;
   showSelectedActions?: boolean | undefined;
   listLabelledBy?: string | undefined;
   onSelectKey(keyId: string): void;
@@ -297,6 +353,7 @@ export function ReviewFocusPointsSection(props: {
   onRecoverKey(keyId: string): void;
 }) {
   const locale = useAppLocale();
+  const showAddAction = props.showAddAction ?? true;
   const showSelectedActions = props.showSelectedActions ?? true;
   const keys = props.region.keys ?? [];
   const hasKeys = keys.length > 0;
@@ -441,16 +498,18 @@ export function ReviewFocusPointsSection(props: {
         </div>
       ) : null}
 
-      <ReviewButton
-        data-ui="gallery.videoReview.focusInspectorAddKey"
-        label={translate('gallery.videoReview.focusAddKey')}
-        disabled={!props.canAddKey}
-        onClick={props.onAddKey}
-        className={`${reviewTextButtonClassName} !w-full justify-start`}
-      >
-        <CirclePlus size={15} aria-hidden="true" />
-        <span>{translate('gallery.videoReview.focusAddKey')}</span>
-      </ReviewButton>
+      {showAddAction ? (
+        <ReviewButton
+          data-ui="gallery.videoReview.focusInspectorAddKey"
+          label={translate('gallery.videoReview.focusAddKey')}
+          disabled={!props.canAddKey}
+          onClick={props.onAddKey}
+          className={`${reviewTextButtonClassName} !w-full justify-start`}
+        >
+          <CirclePlus size={15} aria-hidden="true" />
+          <span>{translate('gallery.videoReview.focusAddKey')}</span>
+        </ReviewButton>
+      ) : null}
       {showSelectedActions && (!selected || focusKeyBoundaryKind(selected) === null) ? (
         <ReviewButton
           data-ui="gallery.videoReview.focusInspectorDeleteKey"

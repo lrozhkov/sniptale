@@ -247,7 +247,7 @@ it('trims by handles, supports keyboard selection and toggles caption output', a
   const block = prepare();
   await pointer(block.querySelector('[data-text-edge="end"]')!, 'pointerdown', 400);
   await pointer(block, 'pointermove', 500);
-  expect(host.querySelector<HTMLElement>('[data-resizing]')?.style.left).toBe('500px');
+  expect(host.querySelector<HTMLElement>('[data-resizing]')?.style.left).toBe('calc(50% - 0.5px)');
   await pointer(block, 'pointerup', 500);
   expect(host.querySelector('[data-resizing]')).toBeNull();
   expect(current.fragments[0]).toMatchObject({ start: 1, end: 2.5 });
@@ -360,15 +360,21 @@ it.each(['source', 'result'] as const)(
     const block = prepare();
     const initial = domain === 'source' ? 200 : 400;
     const near = domain === 'source' ? 295 : 595;
+    const guideLeftPx = () => {
+      const left = host.querySelector<HTMLElement>('[data-resizing]')?.style.left ?? '';
+      const prefix = 'calc(';
+      const suffix = '% - 0.5px)';
+      if (!left.startsWith(prefix) || !left.endsWith(suffix)) return Number.NaN;
+      const raw = left.slice(prefix.length, -suffix.length);
+      if (raw.length === 0 || raw.trim() !== raw) return Number.NaN;
+      const percent = Number(raw);
+      return Number.isFinite(percent) ? (percent / 100) * 1000 : Number.NaN;
+    };
     await pointer(block.querySelector('[data-text-edge="end"]')!, 'pointerdown', initial);
     await pointer(block, 'pointermove', near);
-    expect(
-      Number.parseFloat(host.querySelector<HTMLElement>('[data-resizing]')!.style.left)
-    ).toBeCloseTo(near + 5, 3);
+    expect(guideLeftPx()).toBeCloseTo(near + 5, 3);
     await pointer(block, 'pointermove', near, true);
-    expect(
-      Number.parseFloat(host.querySelector<HTMLElement>('[data-resizing]')!.style.left)
-    ).toBeCloseTo(near, 3);
+    expect(guideLeftPx()).toBeCloseTo(near, 3);
     await pointer(block, 'pointermove', near);
     await pointer(block, 'pointerup', near);
     expect(current.fragments[0]?.end).toBe(domain === 'source' ? 1.5 : 3);

@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { translate } from '../../platform/i18n';
-import { CameraFields } from './camera-fields';
+import { CameraFields, CameraPresetField, computeCameraPoseDiff } from './camera-fields';
 import {
   DEFAULT_CAMERA_PERSPECTIVE,
   type CameraPerspective,
@@ -84,4 +84,288 @@ it('offers a camera move only before keyframes exist', async () => {
   expect(onPreset).toHaveBeenCalledWith('shift');
   render(true);
   expect(trigger()).toBeNull();
+});
+
+it('supports optional Gallery pose header, top preview placement, and hidden preset', async () => {
+  const onPreset = vi.fn();
+  const poseKeyClick = vi.fn();
+  act(() =>
+    root.render(
+      <CameraFields
+        value={{ ...DEFAULT_CAMERA_PERSPECTIVE, enabled: true, camera: defaultVirtualCamera() }}
+        preview={undefined}
+        keyed={false}
+        previewPlacement="top"
+        toolHeader={
+          <button type="button" data-test-pose-key onClick={poseKeyClick}>
+            Pose key
+          </button>
+        }
+        previewSurface={<div data-test-preview>Preview</div>}
+        onChange={vi.fn()}
+        onPreview={vi.fn()}
+      >
+        <div data-test-orientation>Orientation</div>
+      </CameraFields>
+    )
+  );
+  expect(host.querySelector('button[aria-haspopup="listbox"]')).toBeNull();
+  const preview = host.querySelector('[data-test-preview]')!;
+  const header = host.querySelector('[data-test-pose-key]')!;
+  const orientation = host.querySelector('[data-test-orientation]')!;
+  const targetX = host.querySelector(
+    `input[aria-label="${translate('gallery.videoReview.camera_targetX')}"]`
+  )!;
+  const positionSummary = [...host.querySelectorAll('summary')].find((node) =>
+    node.textContent?.includes(translate('gallery.videoReview.cameraPosition'))
+  )!;
+  expect(preview.compareDocumentPosition(header) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(
+    header.compareDocumentPosition(orientation) & Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy();
+  expect(
+    orientation.compareDocumentPosition(targetX) & Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy();
+  expect(
+    targetX.compareDocumentPosition(positionSummary) & Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy();
+  act(() => host.querySelector<HTMLButtonElement>('[data-test-pose-key]')!.click());
+  expect(poseKeyClick).toHaveBeenCalledOnce();
+
+  act(() => root.render(<CameraPresetField disabled onPreset={onPreset} />));
+  const presetTrigger = host.querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]')!;
+  expect(presetTrigger.disabled).toBe(true);
+});
+
+it('highlights per-field pose diff at display precision and reveals collapsed changed fields on chip click', () => {
+  const onChange = vi.fn();
+  const onRevealField = vi.fn();
+  const firstPose: CameraPerspective = {
+    ...DEFAULT_CAMERA_PERSPECTIVE,
+    enabled: true,
+    rotateX: 12,
+    rotateY: 0.01,
+    camera: { ...defaultVirtualCamera(), fov: 39 },
+  };
+  const firstDiff = computeCameraPoseDiff({ perspective: firstPose }, null, true);
+  expect(firstDiff.isFirstKey).toBe(true);
+  expect(firstDiff.changed.rotateX).toBe(true);
+  expect(firstDiff.changed.rotateY).toBe(false);
+  expect(firstDiff.changed.fov).toBe(true);
+  expect(firstDiff.changed.targetX).toBe(false);
+  expect(firstDiff.summary.map((item) => item.id)).toEqual(['rotateX', 'fov']);
+
+  const secondPose: CameraPerspective = {
+    ...firstPose,
+    camera: { ...firstPose.camera!, targetX: 0.65, fov: 32 },
+  };
+  const secondDiff = computeCameraPoseDiff(
+    { perspective: secondPose },
+    { perspective: firstPose },
+    false
+  );
+  expect(secondDiff.isFirstKey).toBe(false);
+  expect(secondDiff.changed.targetX).toBe(true);
+  expect(secondDiff.changed.targetY).toBe(false);
+  expect(secondDiff.changed.rotateX).toBe(false);
+  expect(secondDiff.changed.fov).toBe(true);
+
+  act(() =>
+    root.render(
+      <CameraFields
+        value={secondPose}
+        preview={undefined}
+        keyed
+        previewPlacement="top"
+        poseDiff={secondDiff}
+        onRevealField={onRevealField}
+        onChange={onChange}
+        onPreview={vi.fn()}
+      />
+    )
+  );
+  const targetXRow = host.querySelector('[data-camera-field="targetX"][data-pose-changed="true"]')!;
+  const targetYRow = host.querySelector(
+    '[data-camera-field="targetY"][data-pose-changed="false"]'
+  )!;
+  expect(targetXRow).not.toBeNull();
+  expect(targetYRow).not.toBeNull();
+  for (const row of [targetXRow, targetYRow]) {
+    const input = row.querySelector('input')!;
+    const mark = row.querySelector('.review-camera-pose-field-mark')!;
+    expect(input.compareDocumentPosition(mark) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(mark.tagName).toBe('SPAN');
+    expect(mark.getAttribute('aria-hidden')).toBe('true');
+    expect(mark.querySelector('button')).toBeNull();
+  }
+  expect(
+    host.querySelector(`input[aria-label="${translate('gallery.videoReview.camera_fov')}"]`)
+  ).toBeNull();
+
+  const fovChip = host.querySelector<HTMLButtonElement>(
+    '[data-ui="focus.camera.changedField"][data-camera-field="fov"]'
+  )!;
+  expect(fovChip).not.toBeNull();
+  act(() => fovChip.click());
+  expect(onRevealField).toHaveBeenCalledWith('fov');
+  const fovInput = host.querySelector<HTMLInputElement>(
+    `input[aria-label="${translate('gallery.videoReview.camera_fov')}"]`
+  )!;
+  expect(fovInput).not.toBeNull();
+  expect(document.activeElement).toBe(fovInput);
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+it('can suppress row marks and pose summary while still revealing collapsed fields on request', () => {
+  const pose: CameraPerspective = {
+    ...DEFAULT_CAMERA_PERSPECTIVE,
+    enabled: true,
+    camera: { ...defaultVirtualCamera(), fov: 32 },
+  };
+  const diff = computeCameraPoseDiff({ perspective: pose }, null, true);
+  const render = (revealRequest: { field: 'fov'; seq: number } | null) =>
+    act(() =>
+      root.render(
+        <CameraFields
+          value={pose}
+          preview={undefined}
+          keyed
+          previewPlacement="top"
+          poseDiff={diff}
+          showRowMarks={false}
+          showPoseSummary={false}
+          revealRequest={revealRequest}
+          onChange={vi.fn()}
+          onPreview={vi.fn()}
+        />
+      )
+    );
+  render(null);
+  expect(host.querySelector('.review-camera-pose-field-mark')).toBeNull();
+  expect(host.querySelector('[data-ui="focus.camera.poseSummary"]')).toBeNull();
+  expect(
+    host.querySelector(`input[aria-label="${translate('gallery.videoReview.camera_fov')}"]`)
+  ).toBeNull();
+
+  render({ field: 'fov', seq: 1 });
+  const fovInput = host.querySelector<HTMLInputElement>(
+    `input[aria-label="${translate('gallery.videoReview.camera_fov')}"]`
+  )!;
+  expect(fovInput).not.toBeNull();
+  expect(document.activeElement).toBe(fovInput);
+});
+
+it('groups Gallery camera controls and places the preview near lens focus', () => {
+  const onChange = vi.fn();
+  const pose: CameraPerspective = {
+    ...DEFAULT_CAMERA_PERSPECTIVE,
+    enabled: true,
+    rotateX: 12,
+    rotateY: -8,
+    camera: { ...defaultVirtualCamera(), fov: 35 },
+  };
+  const render = (
+    revealRequest: { field: 'fov' | 'x'; seq: number } | null,
+    previewGroup: 'pose' | 'lens' = 'pose'
+  ) =>
+    act(() =>
+      root.render(
+        <CameraFields
+          layout="gallery"
+          value={pose}
+          preview={undefined}
+          keyed={false}
+          previewSurface={<div data-test-preview>Preview</div>}
+          previewGroup={previewGroup}
+          orientationControls={<div data-test-orientation>Orientation</div>}
+          opticsControls={<div data-test-optics>Optics</div>}
+          depthControls={<div data-test-depth>Depth</div>}
+          lensSummary="Off"
+          cursor={<div data-test-cursor>Cursor</div>}
+          motionControls={<div data-test-motion>Motion</div>}
+          bindingControl={<div data-test-binding>Binding</div>}
+          motionSummary="Manual"
+          revealRequest={revealRequest}
+          onChange={onChange}
+          onPreview={vi.fn()}
+        />
+      )
+    );
+  render(null, 'pose');
+  expect(host.querySelector('[data-camera-group="pose"] details')?.hasAttribute('open')).toBe(true);
+  expect(host.querySelector('[data-camera-group="lens"] details')?.hasAttribute('open')).toBe(
+    false
+  );
+  expect(host.querySelector('[data-camera-group="motion"] details')?.hasAttribute('open')).toBe(
+    true
+  );
+  expect(host.querySelector('[data-test-orientation]')).not.toBeNull();
+  expect(host.querySelector('[data-test-optics]')).toBeNull();
+  expect(host.querySelector('[data-test-depth]')).toBeNull();
+  expect(host.querySelector('[data-test-motion]')).not.toBeNull();
+  expect(host.querySelector('[data-test-binding]')).not.toBeNull();
+  expect(host.querySelector('[data-camera-group="lens"] [data-test-preview]')).toBeNull();
+  expect(onChange).not.toHaveBeenCalled();
+
+  render({ field: 'x', seq: 1 }, 'lens');
+  const xInput = host.querySelector<HTMLInputElement>(
+    `input[aria-label="${translate('gallery.videoReview.camera_x')}"]`
+  )!;
+  expect(xInput).not.toBeNull();
+  expect(document.activeElement).toBe(xInput);
+  expect(host.querySelector('[data-camera-group="lens"] [data-test-optics]')).not.toBeNull();
+  expect(host.querySelector('[data-camera-group="lens"] [data-test-preview]')).not.toBeNull();
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+it('opens Lens for precise depth without stealing focus and focuses direct depth fields', () => {
+  const pose: CameraPerspective = {
+    ...DEFAULT_CAMERA_PERSPECTIVE,
+    enabled: true,
+    camera: defaultVirtualCamera(),
+  };
+  const depthXLabel = translate('gallery.videoReview.depthX');
+  const depthStrengthLabel = translate('gallery.videoReview.depthStrength');
+  const render = (
+    revealRequest: { field: 'depthX' | 'depthStrength'; seq: number } | null,
+    nestedOpen: boolean
+  ) =>
+    act(() =>
+      root.render(
+        <CameraFields
+          layout="gallery"
+          value={pose}
+          preview={undefined}
+          keyed
+          revealRequest={revealRequest}
+          depthControls={
+            <>
+              <input aria-label={depthStrengthLabel} value="50" readOnly />
+              <details open={nestedOpen}>
+                <summary>{translate('gallery.videoReview.precisePosition')}</summary>
+                <input aria-label={depthXLabel} value="25" readOnly />
+              </details>
+            </>
+          }
+          onChange={vi.fn()}
+          onPreview={vi.fn()}
+        />
+      )
+    );
+  render(null, false);
+  expect(host.querySelector('[data-camera-group="lens"] details')?.hasAttribute('open')).toBe(
+    false
+  );
+  render({ field: 'depthX', seq: 1 }, true);
+  const depthXInput = host.querySelector<HTMLInputElement>(`input[aria-label="${depthXLabel}"]`)!;
+  expect(host.querySelector('[data-camera-group="lens"] details')?.hasAttribute('open')).toBe(true);
+  expect(depthXInput).not.toBeNull();
+  expect(document.activeElement).not.toBe(depthXInput);
+
+  render({ field: 'depthStrength', seq: 2 }, true);
+  const strengthInput = host.querySelector<HTMLInputElement>(
+    `input[aria-label="${depthStrengthLabel}"]`
+  )!;
+  expect(strengthInput).not.toBeNull();
+  expect(document.activeElement).toBe(strengthInput);
 });

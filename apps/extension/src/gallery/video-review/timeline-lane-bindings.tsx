@@ -208,6 +208,7 @@ export function ReviewAnnotationLane({
   return (
     <ReviewAnnotationEffectsTrack
       {...lane}
+      focusRegions={lane.focusRegions ?? (lane.motion ? advanced.zoom.regions : undefined)}
       snapshots={lane.snapshots.length ? lane.snapshots : EMPTY_ANNOTATION_SNAPSHOTS}
       key={JSON.stringify([sourceId, tool])}
       instances={advanced.annotationEffects?.instances ?? EMPTY_ANNOTATION_INSTANCES}

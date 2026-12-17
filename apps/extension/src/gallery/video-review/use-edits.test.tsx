@@ -210,8 +210,10 @@ it('applies a tool immediately to an existing selected interval and selects the 
       expect.objectContaining({ kind: 'cut', start: 2, end: 4 }),
       undefined
     );
-    expect(onSelectedEditIdChange).toHaveBeenCalledWith(expect.any(String), undefined);
-    expect(seek).toHaveBeenCalledWith(2);
+    expect(onSelectedEditIdChange).toHaveBeenCalledWith(expect.any(String), undefined, {
+      kind: 'preserve',
+    });
+    expect(seek).not.toHaveBeenCalled();
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();
@@ -384,7 +386,7 @@ it.each(['cut', 'speed'] as const)(
       await act(async () => hook.toggle(kind));
       expect(hook.mode).toBeNull();
       expect(hook.cutting).toBe(false);
-      expect(select).toHaveBeenCalledWith(expect.any(String), undefined);
+      expect(select).toHaveBeenCalledWith(expect.any(String), undefined, { kind: 'preserve' });
       expect(commit).toHaveBeenCalledTimes(2);
     } finally {
       act(() => root.unmount());
@@ -1008,4 +1010,128 @@ it('commits valid cut transition duration changes once and rejects invalid or ba
     )
   ).toBe(false);
   expect(probe.commit).not.toHaveBeenCalled();
+});
+
+it('keeps legacy true on normalized no-op while firing onChanged only for committed edits', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const root = createRoot(document.createElement('div'));
+  const firstCut: ReviewEdit = {
+    id: 'cut-1',
+    kind: 'cut',
+    start: 2,
+    end: 4,
+    requestedStart: 2,
+    requestedEnd: 4,
+    transition: { type: 'dissolve', before: 0.25, after: 0.5 },
+  };
+  const secondCut: ReviewEdit = {
+    id: 'cut-2',
+    kind: 'cut',
+    start: 6,
+    end: 8,
+    requestedStart: 6,
+    requestedEnd: 8,
+  };
+  const commit = vi.fn(async () => true);
+  let hook!: ReturnType<typeof useReviewEdits>;
+  function Harness() {
+    hook = useReviewEdits({
+      mode: 'advanced',
+      duration: 10,
+      boundaries: [0, 2, 4, 6, 8, 10],
+      snapToKeyframes: true,
+      edits: [firstCut, secondCut],
+      pause: vi.fn(),
+      seek: vi.fn(),
+      setSelection: vi.fn(),
+      commit,
+    });
+    return null;
+  }
+  try {
+    act(() => root.render(<Harness />));
+
+    // Normalized range no-op (snaps back to [2, 4]): returns true for legacy callers, does not fire onChanged.
+    const noopChanged = vi.fn();
+    expect(
+      await act(() =>
+        hook.commitRange(
+          { kind: 'range', start: 2, end: 4.2 },
+          firstCut,
+          undefined,
+          undefined,
+          undefined,
+          noopChanged
+        )
+      )
+    ).toBe(true);
+    expect(noopChanged).not.toHaveBeenCalled();
+    expect(commit).not.toHaveBeenCalled();
+
+    // Overlap refusal (crossing secondCut [6, 8]): returns false and does not fire onChanged.
+    const overlapChanged = vi.fn();
+    expect(
+      await act(() =>
+        hook.commitRange(
+          { kind: 'range', start: 2, end: 8 },
+          firstCut,
+          undefined,
+          undefined,
+          undefined,
+          overlapChanged
+        )
+      )
+    ).toBe(false);
+    expect(overlapChanged).not.toHaveBeenCalled();
+    expect(commit).not.toHaveBeenCalled();
+
+    // Genuine committed range change: returns true and fires onChanged once.
+    const rangeChanged = vi.fn();
+    expect(
+      await act(() =>
+        hook.commitRange(
+          { kind: 'range', start: 0, end: 4 },
+          firstCut,
+          undefined,
+          undefined,
+          undefined,
+          rangeChanged
+        )
+      )
+    ).toBe(true);
+    expect(rangeChanged).toHaveBeenCalledTimes(1);
+    expect(commit).toHaveBeenCalledTimes(1);
+
+    // Normalized cut-transition no-op: returns true for legacy callers, does not fire onChanged.
+    const transitionNoop = vi.fn();
+    expect(
+      await act(() =>
+        hook.changeCutTransition(
+          firstCut,
+          { type: 'dissolve', before: 0.25, after: 0.5 },
+          undefined,
+          transitionNoop
+        )
+      )
+    ).toBe(true);
+    expect(transitionNoop).not.toHaveBeenCalled();
+
+    // Genuine cut-transition change: returns true and fires onChanged once.
+    const transitionChanged = vi.fn();
+    expect(
+      await act(() =>
+        hook.changeCutTransition(
+          firstCut,
+          { type: 'dissolve', before: 0.75, after: 0.5 },
+          undefined,
+          transitionChanged
+        )
+      )
+    ).toBe(true);
+    expect(transitionChanged).toHaveBeenCalledTimes(1);
+    expect(commit).toHaveBeenCalledTimes(2);
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
 });

@@ -81,7 +81,7 @@ export function ReviewAdvancedPanels(input: ReviewAdvancedPanelsProps) {
     if (!pair) return;
     return {
       duration: pair.target.start - pair.source.end,
-      open: () => args.zoom.setLinkSelection(id),
+      open: () => args.zoom.setLinkSelection(id, { kind: 'preserve' }),
     };
   };
   const link =
@@ -115,7 +115,9 @@ export function ReviewAdvancedPanels(input: ReviewAdvancedPanelsProps) {
           busy={args.busy}
           canAddKey={args.zoom.canAddKeyAtResultTime(zoomRegion.id, args.focusTime ?? null)}
           onSelectKey={(keyId) => args.zoom.selectKey(zoomRegion.id, keyId)}
-          onClearKey={() => args.zoom.selectKey(zoomRegion.id)}
+          onClearKey={() =>
+            args.zoom.selectKey(zoomRegion.id, undefined, undefined, { kind: 'preserve' })
+          }
           onAddKey={() => {
             if (args.focusTime !== undefined)
               args.zoom.addKeyAtResultTime(zoomRegion.id, args.focusTime);

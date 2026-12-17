@@ -15,6 +15,7 @@ import { translate } from '../../platform/i18n';
 import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
 import type { useReviewAdvancedContent } from './use-advanced-content';
 import type { ReviewSelection } from '../../features/video/review/types';
+import type { ReviewSelectionSeekIntent } from './use-review-selection';
 import type { ReviewBeforeAction } from './note-transitions';
 import type { ReviewTelemetryMarker } from '../../features/video/review/telemetry';
 import {
@@ -59,7 +60,11 @@ type Input = Pick<
   commands: ReviewCommandPort;
   advanced: QuickEditAdvancedState;
   setMode(mode: 'basic' | 'advanced'): void;
-  setActiveSelection(value: ReviewSelection, context?: ReviewCommandContext): void | boolean;
+  setActiveSelection(
+    value: ReviewSelection,
+    context?: ReviewCommandContext,
+    intent?: ReviewSelectionSeekIntent
+  ): void | boolean;
   pendingKeyPress?: ReviewPendingKeyPress | null | undefined;
   readPendingKeyPress?(): ReviewPendingKeyPress | null;
   setPendingKeyPress?(value: ReviewPendingKeyPress | null): void;
@@ -80,13 +85,18 @@ type Input = Pick<
 
 /** Existing advanced-content staging owns persistence and Undo; this editor owns commands only. */
 export function createReviewInteractionEditor(input: Input) {
-  const select = (marker: ReviewTelemetryMarker, context?: ReviewCommandContext) => {
+  const select = (
+    marker: ReviewTelemetryMarker,
+    context?: ReviewCommandContext,
+    intent?: ReviewSelectionSeekIntent
+  ) => {
     if (!context) {
       const captured = input.commands.capture();
-      if (captured) input.commands.admit(captured, (accepted) => select(marker, accepted));
+      if (captured) input.commands.admit(captured, (accepted) => select(marker, accepted, intent));
       return;
     }
-    input.setActiveSelection({ kind: 'telemetry', ref: marker.ref }, context);
+    if (intent) input.setActiveSelection({ kind: 'telemetry', ref: marker.ref }, context, intent);
+    else input.setActiveSelection({ kind: 'telemetry', ref: marker.ref }, context);
   };
   const update = (
     marker: ReviewTelemetryMarker,
@@ -232,7 +242,8 @@ export function createReviewInteractionEditor(input: Input) {
       input.setPendingKeyPress?.(draft);
       const selected = input.setActiveSelection(
         { kind: 'telemetry', ref: { kind: 'action', id: draft.id } },
-        accepted
+        accepted,
+        { kind: 'preserve' }
       );
       if (selected === false) {
         input.setPendingKeyPress?.(null);
@@ -322,7 +333,8 @@ export function createReviewInteractionEditor(input: Input) {
           end: press.end,
           target: press.label,
         },
-        accepted
+        accepted,
+        { kind: 'preserve' }
       );
     });
   };
@@ -391,7 +403,8 @@ export function createReviewInteractionEditor(input: Input) {
           end,
           target: p.label,
         },
-        accepted
+        accepted,
+        { kind: 'preserve' }
       );
       onAdded?.();
     });

@@ -119,7 +119,6 @@ export function useReviewPreviewPresentation(input: ReviewPreviewPresentationInp
   const lifetime = useRef<ReturnType<typeof createPresentationSlot> | null>(null);
   if (lifetime.current?.key !== lifetimeKey) lifetime.current = createPresentationSlot(lifetimeKey);
   const owner = lifetime.current;
-  const status = reported.key === lifetimeKey ? reported.status : inactiveMetadata;
   const cut = useReviewCutTransitionProvider(
     active ? input.cut : undefined,
     true,
@@ -283,10 +282,29 @@ export function useReviewPreviewPresentation(input: ReviewPreviewPresentationInp
     ...camera,
     onPreviewPlacement: onWebcamPreview,
   };
+  const sameLifetime = reported.key === lifetimeKey;
+  const currentScene =
+    active &&
+    sameLifetime &&
+    reported.status.sceneKey !== undefined &&
+    reported.status.sceneKey === key;
+  const staleFailure = sameLifetime && reported.status.phase === 'failed' && !currentScene;
+  const status: ReturnType<typeof presentationMetadata> = !sameLifetime
+    ? inactiveMetadata
+    : staleFailure
+      ? {
+          ...reported.status,
+          phase: active ? 'pending' : 'inactive',
+          sceneKey: undefined,
+          generation: undefined,
+          currentScene: false,
+        }
+      : { ...reported.status, currentScene };
   const presentationStatus: ReturnType<typeof presentationMetadata> = manual
     ? status
     : {
         ...status,
+        currentScene: false,
         // The DOM compositor owns Current mode when WebGPU is unavailable.
         renderer: {
           backend: 'legacy',

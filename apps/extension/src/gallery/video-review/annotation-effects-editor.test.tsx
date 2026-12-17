@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { connectorWidth } from '@sniptale/runtime-contracts/video/rectangle';
 import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -284,7 +285,9 @@ it('allows overlapping duplicates and enabled toggles without allocating another
     [1, 3, 1],
   ]);
   const id = editor.lane!.instances[1]!.id;
-  expect(select).toHaveBeenLastCalledWith({ kind: 'annotation-effect', id });
+  expect(select).toHaveBeenLastCalledWith({ kind: 'annotation-effect', id }, undefined, {
+    kind: 'preserve',
+  });
   await settle(() => editor.enabled(false));
   await settle(() => editor.change(id, { enabled: false }));
   expect(editor.lane).toMatchObject({
@@ -383,7 +386,9 @@ it('blocks duplicate acquisition while pending and retries an admitted Save with
   expect(editor.lane?.instances).toHaveLength(2);
   const id = editor.lane!.instances[1]!.id;
   expect(await result).toBe(id);
-  expect(select).toHaveBeenLastCalledWith({ kind: 'annotation-effect', id });
+  expect(select).toHaveBeenLastCalledWith({ kind: 'annotation-effect', id }, undefined, {
+    kind: 'preserve',
+  });
   expect(session.getSnapshot().dirty).toBe(true);
   await settle(() => editor.retry());
   expect(editor.failure).toBe('save');
@@ -1362,7 +1367,9 @@ it.each([true, false])(
       } else {
         expect(id).not.toBeNull();
         expect(apply).toHaveBeenCalledOnce();
-        expect(select).toHaveBeenCalledWith({ kind: 'annotation-effect', id }, context);
+        expect(select).toHaveBeenCalledWith({ kind: 'annotation-effect', id }, context, {
+          kind: 'preserve',
+        });
         expect(editor.lane?.instances.map((item) => item.id)).toEqual(['first', id]);
         expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(3);
       }
@@ -1385,7 +1392,9 @@ it('keeps an editable text clip with its identity after refusal and saves it onc
   const title = editor.lane?.textClips?.[0];
   if (!title) throw new Error('Native text was not accepted locally');
   expect(title).toMatchObject({ start: 0.5, end: 3.5, order: 1 });
-  expect(select).toHaveBeenCalledWith({ kind: 'annotation-effect', id: title.id }, context);
+  expect(select).toHaveBeenCalledWith({ kind: 'annotation-effect', id: title.id }, context, {
+    kind: 'preserve',
+  });
   expect(acquire).not.toHaveBeenCalled();
   save.mockRejectedValueOnce(new DOMException('Workspace full', 'QuotaExceededError'));
   await act(async () => {
@@ -2043,10 +2052,14 @@ it('commits both rectangle pieces together and selects the right side', async ()
     { start: 0.8, end: 1.6 },
   ]);
   expect(session.getSnapshot().snapshot.workspace.cursor).toBe(cursor + 1);
-  expect(select).toHaveBeenLastCalledWith({
-    kind: 'annotation-effect',
-    id: editor.lane!.shapeClips![1]!.id,
-  });
+  expect(select).toHaveBeenLastCalledWith(
+    {
+      kind: 'annotation-effect',
+      id: editor.lane!.shapeClips![1]!.id,
+    },
+    undefined,
+    { kind: 'preserve' }
+  );
 });
 
 it('copies a group at the playhead with one history entry and refuses partial copies', async () => {
@@ -2079,7 +2092,9 @@ it('copies a group at the playhead with one history entry and refuses partial co
     end: 3.5,
     parent: { id: copy.id },
   });
-  expect(select).toHaveBeenLastCalledWith({ kind: 'annotation-effect', id: copy.id });
+  expect(select).toHaveBeenLastCalledWith({ kind: 'annotation-effect', id: copy.id }, undefined, {
+    kind: 'preserve',
+  });
 
   const held = Promise.withResolvers<void>();
   holdFlush = () => held.promise;
@@ -2093,3 +2108,34 @@ it('copies a group at the playhead with one history entry and refuses partial co
   expect(editor.lane!.shapeClips).toHaveLength(1);
   expect(editor.failure).toBe('stale');
 });
+
+it.each(['line', 'arrow'] as const)(
+  'adds and commits a %s connector shape with default stroke width',
+  async (kind) => {
+    const { commands, select } = setup(false, true);
+    const context = commands!.capture();
+    if (!context) throw new Error('Shape insertion command unavailable');
+    let accepted = false;
+    await act(async () => {
+      accepted = await editor.addText({ start: 0.5, end: 2.5 }, null, context, undefined, kind);
+    });
+    expect(accepted).toBe(true);
+    expect(editor.failure).toBeNull();
+    const shape = editor.lane?.shapeClips?.[0];
+    if (!shape) throw new Error('Added connector shape is missing');
+    expect(shape).toMatchObject({
+      kind,
+      strokeWidth: connectorWidth.initial,
+      start: 0.5,
+      end: 2.5,
+      order: 1,
+    });
+    expect(session.getSnapshot().document.advancedContent.annotationEffects?.shapeClips).toEqual([
+      shape,
+    ]);
+    expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(1);
+    expect(select).toHaveBeenLastCalledWith({ kind: 'annotation-effect', id: shape.id }, context, {
+      kind: 'preserve',
+    });
+  }
+);

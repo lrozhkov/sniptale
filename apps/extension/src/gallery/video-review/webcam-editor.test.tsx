@@ -8,6 +8,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { VideoWorkspaceSnapshot } from '../../composition/persistence/review-workspaces/contracts';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
+import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
 import {
   createQuickEditWebcam,
   type QuickEditWebcam,
@@ -26,7 +27,39 @@ import { createVideoReviewSession } from '../../workflows/video-review/session';
 import type { attachReviewWebcam } from '../../workflows/video-review/webcam-source';
 import { useReviewAdvanced } from './use-advanced';
 import { useReviewWebcamEditor } from './webcam-editor';
+import { ReviewTimelineResizeGuide } from './timeline-resize-guide';
+import { ReviewWebcamPositionMarker } from './webcam-position-marker';
+import { createTrackProjection } from './track-projection';
 
+const gestureGuideSpy = vi.hoisted(() =>
+  vi.fn<
+    (
+      gesture: object | null,
+      time: number | null,
+      draft?: (advanced: QuickEditAdvancedState) => QuickEditAdvancedState
+    ) => void
+  >()
+);
+vi.mock('./timeline-resize-guide', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./timeline-resize-guide')>();
+  return {
+    ...actual,
+    useReviewGestureGuide: (
+      gesture: object | null,
+      time: number | null,
+      draft?: (advanced: QuickEditAdvancedState) => QuickEditAdvancedState
+    ) => {
+      gestureGuideSpy(gesture, time, draft);
+      return (
+        actual.useReviewGestureGuide as (
+          g: object | null,
+          t: number | null,
+          d?: (advanced: QuickEditAdvancedState) => QuickEditAdvancedState
+        ) => void
+      )(gesture, time, draft);
+    },
+  };
+});
 const io = vi.hoisted(() => ({
   find: vi.fn(),
   attach: vi.fn(),
@@ -1043,4 +1076,466 @@ it('saves ratio and screen pan per pose and retains both when switching out of a
       { timeout: 2500 }
     )
   );
+});
+
+it('preserves playhead on camera position and hidden-range creation while keeping navigate default', async () => {
+  const camera = createQuickEditWebcam('project-asset:camera', source, source);
+  camera.hiddenRanges = [{ id: 'occupied', start: 7, end: 9 }];
+  const fixture = setup(camera, true, true, false, false);
+  const select = vi.fn();
+  const seek = vi.fn();
+  const seekSource = vi.fn();
+  const seekResult = vi.fn();
+  let hook!: ReturnType<typeof useReviewWebcamEditor>;
+  function Probe() {
+    const advanced = useReviewAdvanced(fixture.session);
+    hook = useReviewWebcamEditor({
+      commands: createReviewCommandFixture(() => ({
+        duration: 12,
+        time: 3,
+        resultTime: 3,
+        session: fixture.session,
+        document: fixture.session.getSnapshot().document,
+        advanced: advanced.readCurrent(),
+        selection: { kind: 'none' },
+      })),
+      session: fixture.session,
+      advanced,
+      sourceDuration: 12,
+      scene: source,
+      time: 3,
+      sourceTime: 3,
+      selection: { kind: 'none' },
+      select,
+      seek,
+      seekSource,
+      seekResult,
+      pause: () => {},
+      allowed: () => true,
+    });
+    return null;
+  }
+  act(() => root!.render(<Probe />));
+
+  act(() => hook.addPosition());
+  expect(seek).not.toHaveBeenCalled();
+  expect(seekSource).not.toHaveBeenCalled();
+  expect(seekResult).not.toHaveBeenCalled();
+  expect(select).toHaveBeenLastCalledWith(
+    { kind: 'webcam-position', id: expect.any(String) },
+    expect.anything(),
+    { kind: 'preserve' }
+  );
+  const createdPositionId = hook.camera!.positions[0]!.id;
+
+  expect(hook.hideRange).toMatchObject({ start: 3, end: 5 });
+  act(() => hook.addHidden());
+  const createdHidden = hook.camera!.hiddenRanges.find((range) => range.id !== 'occupied');
+  expect(createdHidden).toMatchObject({ start: 3, end: 5 });
+  expect(seek).not.toHaveBeenCalled();
+  expect(seekSource).not.toHaveBeenCalled();
+  expect(seekResult).not.toHaveBeenCalled();
+  expect(select).toHaveBeenLastCalledWith(
+    { kind: 'webcam-hidden', id: createdHidden!.id },
+    expect.anything(),
+    { kind: 'preserve' }
+  );
+
+  // Explicit navigate command keeps default seek intent.
+  select.mockClear();
+  act(() => hook.navigate(createdPositionId));
+  expect(select).toHaveBeenLastCalledWith(
+    { kind: 'webcam-position', id: createdPositionId },
+    expect.anything()
+  );
+});
+
+it('publishes webcam marker drag display time and clears on pointer-up before deferred admission', () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const localRoot = createRoot(host);
+  const projection = createTrackProjection(10, [
+    {
+      id: 'speed',
+      kind: 'speed',
+      start: 2,
+      end: 6,
+      requestedStart: 2,
+      requestedEnd: 6,
+      rate: 2,
+      audio: 'speed',
+    },
+  ]);
+  const initial = createQuickEditWebcam('project-asset:camera', source, source);
+  const camera: QuickEditWebcam = {
+    ...initial,
+    timeDomain: 'result',
+    positions: [
+      {
+        id: 'p1',
+        time: 3,
+        placement: initial.placement,
+        transition: { type: 'none', duration: 0 },
+      },
+      {
+        id: 'p2',
+        time: 4.5,
+        placement: initial.placement,
+        transition: { type: 'none', duration: 0 },
+      },
+    ],
+  };
+  const onBoundaryTime = vi.fn();
+  const select = vi.fn();
+  const navigate = vi.fn();
+  const movePosition = vi.fn();
+  let pendingAdmit: (() => void) | undefined;
+  const admit = (action: () => void) => {
+    pendingAdmit = action;
+  };
+  try {
+    act(() =>
+      localRoot.render(
+        <ReviewTimelineResizeGuide
+          hover={null}
+          viewport={{ current: null }}
+          gutter={0}
+          width={1000}
+          duration={projection.display.duration}
+          onBoundaryTime={onBoundaryTime}
+        >
+          <div data-test-webcam-lane="">
+            <ReviewWebcamPositionMarker
+              camera={camera}
+              cameraDuration={projection.resultDuration}
+              selected={false}
+              commands={{ select, navigate, movePosition }}
+              index={0}
+              display={projection.display}
+              admit={admit}
+            />
+          </div>
+        </ReviewTimelineResizeGuide>
+      )
+    );
+    const lane = host.querySelector<HTMLDivElement>('[data-test-webcam-lane]')!;
+    vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 32));
+    const marker = host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.webcamPosition"]'
+    )!;
+    let captured = false;
+    Object.assign(marker, {
+      setPointerCapture: () => {
+        captured = true;
+      },
+      hasPointerCapture: () => captured,
+      releasePointerCapture: () => {
+        captured = false;
+      },
+    });
+    const dispatchPointer = (type: string, x: number, pointerId: number, altKey = true) =>
+      act(() => {
+        const event = new MouseEvent(type, { bubbles: true, button: 0, clientX: x, altKey });
+        Object.defineProperty(event, 'pointerId', { value: pointerId });
+        marker.dispatchEvent(event);
+      });
+
+    // Simple click does not emit preview time and still selects on admission.
+    dispatchPointer('pointerdown', 400, 1);
+    expect(onBoundaryTime).not.toHaveBeenCalled();
+    dispatchPointer('pointerup', 400, 1);
+    expect(onBoundaryTime).not.toHaveBeenCalled();
+    act(() => pendingAdmit?.());
+    expect(select).toHaveBeenCalledExactlyOnceWith({ kind: 'webcam-position', id: 'p1' });
+
+    // Drag across 2x speed region emits display time 5 and clears immediately on pointer-up before admission.
+    pendingAdmit = undefined;
+    dispatchPointer('pointerdown', 400, 2);
+    expect(onBoundaryTime).not.toHaveBeenCalled();
+    dispatchPointer('pointermove', 500, 2);
+    expect(onBoundaryTime.mock.calls).toEqual([[5, expect.any(Function)]]);
+    expect(host.querySelector<HTMLElement>('[data-resizing]')?.style.left).toBe(
+      'calc(50% - 0.5px)'
+    );
+    expect(host.querySelector('[data-ui="gallery.videoReview.resizeDuration"]')).toBeNull();
+    dispatchPointer('pointerup', 500, 2);
+    expect(onBoundaryTime.mock.calls).toEqual([[5, expect.any(Function)], [null]]);
+    expect(movePosition).not.toHaveBeenCalled();
+    act(() => pendingAdmit?.());
+    expect(movePosition).toHaveBeenCalledExactlyOnceWith('p1', expect.closeTo(3.5, 6));
+
+    // Escape and lostpointercapture clear without committing.
+    onBoundaryTime.mockClear();
+    movePosition.mockClear();
+    pendingAdmit = undefined;
+    dispatchPointer('pointerdown', 400, 3);
+    dispatchPointer('pointermove', 500, 3);
+    expect(onBoundaryTime.mock.calls).toEqual([[5, expect.any(Function)]]);
+    act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+    expect(onBoundaryTime.mock.calls).toEqual([[5, expect.any(Function)], [null]]);
+    act(() => pendingAdmit?.());
+    expect(movePosition).not.toHaveBeenCalled();
+
+    onBoundaryTime.mockClear();
+    pendingAdmit = undefined;
+    dispatchPointer('pointerdown', 400, 4);
+    dispatchPointer('pointermove', 500, 4);
+    dispatchPointer('lostpointercapture', 500, 4);
+    expect(onBoundaryTime.mock.calls).toEqual([[5, expect.any(Function)], [null]]);
+    act(() => pendingAdmit?.());
+    expect(movePosition).not.toHaveBeenCalled();
+  } finally {
+    act(() => localRoot.unmount());
+    host.remove();
+  }
+});
+
+it('seeks to accepted result time after webcam position move and skips refused or cut moves', async () => {
+  const initial = createQuickEditWebcam('project-asset:camera', source, source);
+  const camera: QuickEditWebcam = {
+    ...initial,
+    timeDomain: 'result',
+    positions: [
+      {
+        id: 'p1',
+        time: 1,
+        placement: initial.placement,
+        transition: { type: 'none', duration: 0 },
+      },
+    ],
+  };
+  const operations: ReviewOperation[] = [
+    {
+      id: 'op-speed',
+      at: 1,
+      target: 'edit',
+      before: null,
+      after: {
+        id: 'speed',
+        kind: 'speed',
+        start: 2,
+        end: 6,
+        requestedStart: 2,
+        requestedEnd: 6,
+        rate: 2,
+        audio: 'speed',
+      },
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+    {
+      id: 'op-cut',
+      at: 2,
+      target: 'edit',
+      before: null,
+      after: { id: 'cut', kind: 'cut', start: 6, end: 8, requestedStart: 6, requestedEnd: 8 },
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+    {
+      id: 'op-hold',
+      at: 3,
+      target: 'edit',
+      before: null,
+      after: {
+        id: 'hold',
+        kind: 'freeze',
+        start: 8,
+        end: 8,
+        requestedStart: 8,
+        requestedEnd: 8,
+        duration: 2,
+        frameTime: 8,
+        frameDuration: 0.04,
+      },
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+  ];
+  const fixture = setup(
+    camera,
+    true,
+    true,
+    false,
+    false,
+    false,
+    'recording:main',
+    undefined,
+    operations
+  );
+  const seek = vi.fn();
+  const seekResult = vi.fn();
+  const select = vi.fn();
+  let locked = false;
+  let hook!: ReturnType<typeof useReviewWebcamEditor>;
+  function Probe() {
+    const advanced = useReviewAdvanced(fixture.session);
+    const edits = fixture.session.getSnapshot().document.edits;
+    const segments = buildReviewTimeMap(source.duration, edits);
+    const display = createReviewDisplayMap(source.duration, edits);
+    const advancedWithLock = {
+      ...advanced,
+      readCurrent: () => {
+        const current = advanced.readCurrent();
+        return locked
+          ? { ...current, ui: { ...current.ui, lockedTracks: { webcam: true } } }
+          : current;
+      },
+    };
+    hook = useReviewWebcamEditor({
+      commands: createReviewCommandFixture(() => ({
+        duration: 12,
+        time: 1,
+        resultTime: 1,
+        session: fixture.session,
+        document: fixture.session.getSnapshot().document,
+        advanced: advancedWithLock.readCurrent(),
+        selection: { kind: 'none' },
+      })),
+      session: fixture.session,
+      advanced: advancedWithLock,
+      sourceDuration: 12,
+      scene: source,
+      time: 1,
+      sourceTime: 1,
+      segments,
+      display,
+      selection: { kind: 'none' },
+      select,
+      seek,
+      seekResult,
+      pause: () => {},
+      allowed: () => allowed,
+    });
+    return null;
+  }
+  act(() => root!.render(<Probe />));
+
+  // Accepted move into 2x speed region: display 4 -> result 3.
+  act(() => hook.movePosition('p1', 4));
+  expect(seekResult).toHaveBeenCalledExactlyOnceWith(expect.closeTo(3, 6));
+  expect(seek).not.toHaveBeenCalled();
+
+  // Accepted move into freeze (hold) segment: display 9 -> result 5.
+  seekResult.mockClear();
+  act(() => hook.movePosition('p1', 9));
+  expect(seekResult).toHaveBeenCalledExactlyOnceWith(expect.closeTo(5, 6));
+
+  // Refused: no-op, stale id, locked track, disallowed admission.
+  seekResult.mockClear();
+  act(() => {
+    hook.movePosition('p1', 9);
+    hook.movePosition('missing', 5);
+  });
+  locked = true;
+  act(() => hook.movePosition('p1', 5));
+  locked = false;
+  allowed = false;
+  act(() => hook.movePosition('p1', 5));
+  allowed = true;
+  expect(seekResult).not.toHaveBeenCalled();
+
+  // Cut-covered anchored move saves without seeking into an unreachable cut.
+  act(() => hook.movePosition('p1', 7));
+  expect(seekResult).not.toHaveBeenCalled();
+  await act(async () => fixture.session.flushAutosave(['content']));
+  expect(fixture.session.getSnapshot().document.advancedContent.webcam?.positions[0]).toMatchObject(
+    { pointAnchor: { sourceTime: 7 } }
+  );
+  expect(fixture.history).toHaveLength(operations.length + 1);
+});
+
+it('publishes a memoized webcam position drag draft without reissuing resources and clears on cancel', () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const localRoot = createRoot(host);
+  const camera: QuickEditWebcam = {
+    ...createQuickEditWebcam(
+      'project-asset:cam-1',
+      { width: 160, height: 90 },
+      { width: 160, height: 90 }
+    ),
+    positions: [
+      {
+        id: 'p1',
+        time: 2,
+        placement: { x: 0.72, y: 0.7, width: 0.24, height: 0.24 },
+        transition: { type: 'none', duration: 0 },
+      },
+    ],
+  };
+  const authoredBase: QuickEditAdvancedState = {
+    ...createQuickEditAdvancedState(),
+    webcam: camera,
+  };
+  const projection = createTrackProjection(12, []);
+  const movePosition = vi.fn();
+  const renderMarker = () =>
+    act(() =>
+      localRoot.render(
+        <div data-test-webcam-lane style={{ width: '1200px', height: '32px' }}>
+          <ReviewWebcamPositionMarker
+            camera={camera}
+            cameraDuration={12}
+            selected={false}
+            commands={{ select: vi.fn(), navigate: vi.fn(), movePosition }}
+            index={0}
+            display={projection.display}
+            admit={(action) => action()}
+          />
+        </div>
+      )
+    );
+  try {
+    renderMarker();
+    const lane = host.querySelector<HTMLDivElement>('[data-test-webcam-lane]')!;
+    vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1200, 32));
+    const marker = host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.webcamPosition"]'
+    )!;
+    let captured = false;
+    Object.assign(marker, {
+      setPointerCapture: () => {
+        captured = true;
+      },
+      hasPointerCapture: () => captured,
+      releasePointerCapture: () => {
+        captured = false;
+      },
+    });
+    const dispatchPointer = (type: string, x: number, pointerId: number) =>
+      act(() => {
+        const event = new MouseEvent(type, { bubbles: true, button: 0, clientX: x, altKey: true });
+        Object.defineProperty(event, 'pointerId', { value: pointerId });
+        marker.dispatchEvent(event);
+      });
+    gestureGuideSpy.mockClear();
+
+    // Drag p1 from 2s (x=200) to 4s (x=400) without writing or reissuing resources.
+    dispatchPointer('pointerdown', 200, 1);
+    dispatchPointer('pointermove', 400, 1);
+    expect(movePosition).not.toHaveBeenCalled();
+    const [gesture, displayTime, draft] = gestureGuideSpy.mock.calls.at(-1)!;
+    expect(gesture).not.toBeNull();
+    expect(displayTime).toBeCloseTo(4, 6);
+    expect(draft).toEqual(expect.any(Function));
+    const drafted = draft!(authoredBase);
+    expect(drafted.webcam?.positions[0]?.time).toBeCloseTo(4, 6);
+    expect(drafted.webcam?.assetId).toBe(camera.assetId);
+    expect(drafted.webcam?.appearance).toEqual(camera.appearance);
+    expect(authoredBase.webcam?.positions[0]?.time).toBe(2);
+    expect(drafted.zoom).toBe(authoredBase.zoom);
+
+    // Rerender with unchanged target keeps the memoized draft reference.
+    renderMarker();
+    expect(gestureGuideSpy.mock.calls.at(-1)?.[2]).toBe(draft);
+
+    // Escape clears the active draft and leaves authored values intact.
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    });
+    expect(gestureGuideSpy.mock.calls.at(-1)?.[2]).toBeUndefined();
+    expect(movePosition).not.toHaveBeenCalled();
+    expect(authoredBase.webcam?.positions[0]?.time).toBe(2);
+  } finally {
+    act(() => localRoot.unmount());
+    host.remove();
+  }
 });

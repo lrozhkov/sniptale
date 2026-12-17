@@ -44,6 +44,7 @@ import type { ReviewPlaybackRange } from './playback-range';
 import { reviewInsertionRange, reviewInsertionTarget } from './range-placement';
 import type { useReviewAdvanced } from './use-advanced';
 import type { useReviewBackgroundImport } from './use-review-background';
+import type { ReviewSelectionSeekIntent } from './use-review-selection';
 
 type ReviewDisplayMap = ReturnType<typeof createReviewDisplayMap>;
 type Session = ReturnType<
@@ -581,7 +582,11 @@ export function useReviewSourceStyles(args: {
   resultTime?: number | null | undefined;
   insertionRange?: ReviewPlaybackRange | { start: number; end: number } | null | undefined;
   selection: ReviewSelection;
-  select(next: SetStateAction<ReviewSelection>, context?: ReviewCommandContext): void | boolean;
+  select(
+    next: SetStateAction<ReviewSelection>,
+    context?: ReviewCommandContext,
+    intent?: ReviewSelectionSeekIntent
+  ): void | boolean;
   backgroundImport: ReturnType<typeof useReviewBackgroundImport>;
   canEdit(): boolean;
 }) {
@@ -667,21 +672,27 @@ export function useReviewSourceStyles(args: {
       const admitted = admitQuickEditSourceStyle(currentStyles, created);
       if (!admitted) return;
       args.advancedState.setSourceStyles(() => admitted, true);
-      args.select({ kind: 'source-style', id: created.id }, accepted);
+      args.select({ kind: 'source-style', id: created.id }, accepted, { kind: 'preserve' });
       added = true;
     });
     return added;
   };
 
-  const selectStyle = (id: string, context?: ReviewCommandContext) => {
+  const selectStyle = (
+    id: string,
+    context?: ReviewCommandContext,
+    intent?: ReviewSelectionSeekIntent
+  ) => {
     if (context) {
-      args.select({ kind: 'source-style', id }, context);
+      if (intent) args.select({ kind: 'source-style', id }, context, intent);
+      else args.select({ kind: 'source-style', id }, context);
       return;
     }
     const captured = args.commands.capture();
     if (captured) {
       args.commands.admit(captured, (accepted) => {
-        args.select({ kind: 'source-style', id }, accepted);
+        if (intent) args.select({ kind: 'source-style', id }, accepted, intent);
+        else args.select({ kind: 'source-style', id }, accepted);
       });
     }
   };

@@ -8,6 +8,7 @@ import {
   splitReviewRectangle,
   copyReviewGroup,
   editRectangleKeys,
+  switchReviewShape,
 } from '../../features/video/review/annotation-effects/shape';
 import type { ReviewShapeClip } from '../../features/video/review/annotation-effects/types';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
@@ -36,6 +37,7 @@ import {
   reviewAnnotationEffectMatchesDocument,
 } from '../../features/video/review/annotation-effects/validation';
 import type { ReviewSelection } from '../../features/video/review/types';
+import type { ReviewSelectionSeekIntent } from './use-review-selection';
 import {
   ReviewAnnotationAcquisitionError,
   applyReviewAnnotationCatalogDocument,
@@ -281,7 +283,17 @@ type CurveSelection = {
     id: string;
     at: number;
     target: number;
-    project?: (result: number) => { at: number; commit(): void } | null;
+    project?: (result: number) => {
+      at: number;
+      commit(onSettled?: (resultTime: number | null) => void): void;
+    } | null;
+  }[];
+  overviewPoints?: readonly {
+    id: string;
+    at: number;
+    target: number;
+    label: string;
+    activate(): void;
   }[];
   seek(time: number): void;
 };
@@ -333,7 +345,11 @@ export function useReviewAnnotationEffects(
     performAction?(action: () => Promise<boolean>): Promise<boolean | undefined>;
     pause(): void;
     commands?: ReviewCommandPort;
-    select(selection: ReviewSelection, context?: ReviewCommandContext): void;
+    select(
+      selection: ReviewSelection,
+      context?: ReviewCommandContext,
+      intent?: ReviewSelectionSeekIntent
+    ): void;
   },
   acquire = applyReviewAnnotationCatalogDocument
 ) {
@@ -710,8 +726,7 @@ export function useReviewAnnotationEffects(
           if (active(owner, controller)) {
             failedChoice.current = null;
             createdId = id;
-            if (context) owner.select({ kind: 'annotation-effect', id }, context);
-            else owner.select({ kind: 'annotation-effect', id });
+            owner.select({ kind: 'annotation-effect', id }, context, { kind: 'preserve' });
           }
         } catch (error) {
           if (!active(owner, controller)) return;
@@ -719,8 +734,9 @@ export function useReviewAnnotationEffects(
           if (admitted) {
             failedChoice.current = null;
             createdId = admitted.id;
-            if (context) owner.select({ kind: 'annotation-effect', id: admitted.id }, context);
-            else owner.select({ kind: 'annotation-effect', id: admitted.id });
+            owner.select({ kind: 'annotation-effect', id: admitted.id }, context, {
+              kind: 'preserve',
+            });
             setFailure('save');
           } else if (
             error instanceof ReviewAnnotationAcquisitionError &&
@@ -861,7 +877,7 @@ export function useReviewAnnotationEffects(
         const { lane, order } = prepareReviewAnnotationAppend(currentLane());
         const created =
           text === null
-            ? { ...createReviewRectangle(range.start, range.end, order, !!live), kind }
+            ? switchReviewShape(createReviewRectangle(range.start, range.end, order, !!live), kind)
             : applyReviewTextTemplate(
                 createReviewAnnotationTextClip(
                   crypto.randomUUID(),
@@ -890,7 +906,8 @@ export function useReviewAnnotationEffects(
         try {
           await drainLocal(owner);
         } finally {
-          if (active(owner, controller)) owner.select({ kind: 'annotation-effect', id }, context);
+          if (active(owner, controller))
+            owner.select({ kind: 'annotation-effect', id }, context, { kind: 'preserve' });
         }
       },
       'save',
@@ -940,7 +957,7 @@ export function useReviewAnnotationEffects(
       await drainLocal(owner);
       if (active(owner, controller)) {
         seek?.(time);
-        owner.select({ kind: 'annotation-effect', id: rightId });
+        owner.select({ kind: 'annotation-effect', id: rightId }, undefined, { kind: 'preserve' });
       }
     });
   }
@@ -985,14 +1002,24 @@ export function useReviewAnnotationEffects(
       id: string,
       edit: (clip: ReviewShapeClip) => ReviewShapeClip,
       onStaged?: () => void
-    ) => {
-      if (draft.current) return;
-      void stageField((lane) => {
-        const clip = lane?.shapeClips?.find((c) => c.id === id);
-        if (!clip || !lane) return lane;
-        const next = edit(clip);
-        return next === clip ? lane : replaceClip(lane, next);
-      }, onStaged);
+    ): Promise<boolean> => {
+      if (draft.current) return Promise.resolve(false);
+      let staged = false;
+      return stageField(
+        (lane) => {
+          const clip = lane?.shapeClips?.find((c) => c.id === id);
+          if (!clip || !lane) return lane;
+          const next = edit(clip);
+          return next === clip ? lane : replaceClip(lane, next);
+        },
+        () => {
+          staged = true;
+          onStaged?.();
+        }
+      ).then(
+        () => staged,
+        () => staged
+      );
     },
     changeText: (
       id: string,
@@ -1073,7 +1100,8 @@ export function useReviewAnnotationEffects(
         }
         owner.setLane(() => next, true);
         await drainLocal(owner);
-        if (active(owner, controller)) owner.select({ kind: 'annotation-effect', id: copy.id });
+        if (active(owner, controller))
+          owner.select({ kind: 'annotation-effect', id: copy.id }, undefined, { kind: 'preserve' });
       });
     },
     /** Call inside the existing note/gesture admission; only the final pointer transaction enters history. */

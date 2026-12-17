@@ -1,13 +1,43 @@
 // @vitest-environment jsdom
 import { createQuickEditSpotlight } from '../../features/video/project/scene/focus-appearance';
 import { ReviewTimelineResizeGuide } from './timeline-resize-guide';
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi, beforeAll } from 'vitest';
 import {
   loadGalleryCatalogFixture,
   prepareGalleryTranslations,
 } from '../test-support/translations.test-support';
+
+const gestureGuideSpy = vi.hoisted(() =>
+  vi.fn<
+    (
+      gesture: object | null,
+      time: number | null,
+      draft?: (advanced: QuickEditAdvancedState) => QuickEditAdvancedState
+    ) => void
+  >()
+);
+vi.mock('./timeline-resize-guide', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./timeline-resize-guide')>();
+  return {
+    ...actual,
+    useReviewGestureGuide: (
+      gesture: object | null,
+      time: number | null,
+      draft?: (advanced: QuickEditAdvancedState) => QuickEditAdvancedState
+    ) => {
+      gestureGuideSpy(gesture, time, draft);
+      return (
+        actual.useReviewGestureGuide as (
+          g: object | null,
+          t: number | null,
+          d?: (advanced: QuickEditAdvancedState) => QuickEditAdvancedState
+        ) => void
+      )(gesture, time, draft);
+    },
+  };
+});
 
 vi.mock('../../platform/i18n/catalog-transport', () => ({
   loadCatalogMessages: (locale: Parameters<typeof loadGalleryCatalogFixture>[0]) =>
@@ -16,12 +46,19 @@ vi.mock('../../platform/i18n/catalog-transport', () => ({
 
 beforeAll(() => prepareGalleryTranslations('ru'));
 import { ReviewZoomTrack } from './zoom-track';
-import type { QuickEditZoomRegion } from '../../features/video/review/advanced/types';
+import { useReviewZoomEditor } from './zoom-editor';
+import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
+import type {
+  QuickEditAdvancedState,
+  QuickEditZoomRegion,
+  QuickEditZoomState,
+} from '../../features/video/review/advanced/types';
 import type { ReviewEdit } from '../../features/video/review/types';
 import { createTrackProjection } from './track-projection';
 import * as focusLayout from '../../features/video/review/advanced/focus-layout';
 import { reconcileReviewFocus } from '../../features/video/review/focus-edits';
 import { resolveQuickEditFocusKeyPresentedTime } from '../../features/video/review/advanced/focus-keyframes';
+import { DEFAULT_CAMERA_PERSPECTIVE } from '../../features/video/project/motion/spatial';
 
 vi.mock('../../platform/i18n', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../platform/i18n')>();
@@ -95,6 +132,7 @@ function renderTrack(
     onSelect?: Parameters<typeof ReviewZoomTrack>[0]['onSelect'];
     onSelectKey?: Parameters<typeof ReviewZoomTrack>[0]['onSelectKey'];
     onMoveKey?: Parameters<typeof ReviewZoomTrack>[0]['onMoveKey'];
+    onBoundaryTime?: (time: number | null) => void;
   }
 ) {
   act(() => {
@@ -105,6 +143,7 @@ function renderTrack(
         gutter={0}
         width={1000}
         duration={10}
+        onBoundaryTime={overrides?.onBoundaryTime}
       >
         {overrides?.graphicsLane}
         {[false, true].map((graphics) => (
@@ -353,7 +392,7 @@ it('moves a whole region and keeps a trim drag inside the neighbor window', asyn
   // Trim the start edge of the second region onto the first region's boundary (8px magnet).
   await track.event(startEdge, 'pointerdown', 400);
   await track.event(second, 'pointermove', 195);
-  expect(host.querySelector<HTMLElement>('[data-resizing]')?.style.left).toBe('200px');
+  expect(host.querySelector<HTMLElement>('[data-resizing]')?.style.left).toBe('calc(20% - 0.5px)');
   expect(document.querySelector('[data-zoom-guide]')).toBeNull();
   await track.event(second, 'pointerup', 195);
   expect(commit).toHaveBeenLastCalledWith('b', { start: 2, end: 6 }, 'start');
@@ -382,6 +421,12 @@ it('reserves the middle third of a minimum-width focus clip for selection and mo
   }
 });
 
+function resizingGuidePercent(container: HTMLElement): number {
+  const left = container.querySelector<HTMLElement>('[data-resizing]')?.style.left ?? '';
+  const match = /^calc\(([\d.]+)% - 0\.5px\)$/.exec(left);
+  return match ? Number.parseFloat(match[1]!) : Number.NaN;
+}
+
 for (const width of [1000, 4000]) {
   for (const edge of ['start', 'end'] as const) {
     it(`clamps ${edge} through the opposite edge at timeline width ${width}`, async () => {
@@ -407,9 +452,7 @@ for (const width of [1000, 4000]) {
       const visibleEdge =
         Number.parseFloat(block.style.left) +
         (edge === 'end' ? Number.parseFloat(block.style.width) : 0);
-      expect(
-        Number.parseFloat(host.querySelector<HTMLElement>('[data-resizing]')!.style.left)
-      ).toBeCloseTo(visibleEdge * 10);
+      expect(resizingGuidePercent(host)).toBeCloseTo(visibleEdge);
       await track.event(block, 'pointerup', edge === 'start' ? width : -width, true);
       expect(host.querySelector('[data-resizing]')).toBeNull();
       const range = commit.mock.calls[0]![1];
@@ -448,9 +491,7 @@ it('keeps a cut-boundary fixed end and speed-projected minimum consistent with t
   await track.event(block, 'pointermove', 900, true);
   expect(Number.parseFloat(block.style.width)).toBeCloseTo(2.4);
   expect(Number.parseFloat(block.style.left)).toBeCloseTo(37.6);
-  expect(
-    Number.parseFloat(host.querySelector<HTMLElement>('[data-resizing]')!.style.left)
-  ).toBeCloseTo(376);
+  expect(resizingGuidePercent(host)).toBeCloseTo(37.6);
   await track.event(block, 'pointerup', 900, true);
   expect(commit).toHaveBeenCalledWith('a', { start: 1.88, end: 2, timeDomain: 'result' }, 'start');
   expect(projection.source(commit.mock.calls[0]![1].end, 'end')).toBe(4);
@@ -1565,4 +1606,215 @@ it('reveals the selected Graphics subrow below pinned Video without changing the
   for (const frame of frames.splice(0)) frame(0);
   expect(host.scrollTop).toBe(58);
   expect(host.scrollLeft).toBe(195);
+});
+
+it('publishes 3D Focus key drag display time without duration badge and clears on end or cancel', async () => {
+  const speed: ReviewEdit = {
+    id: 'speed',
+    kind: 'speed',
+    start: 2,
+    end: 6,
+    requestedStart: 2,
+    requestedEnd: 6,
+    rate: 2,
+    audio: 'speed',
+  };
+  const projection = createTrackProjection(10, [speed]);
+  const onBoundaryTime = vi.fn();
+  const onSelectKey = vi.fn();
+  const onMoveKey = vi.fn();
+  const spatial: QuickEditZoomRegion = {
+    ...zoom('spatial', 1, 5),
+    effect: '3d',
+    timeDomain: 'result',
+    keys: [
+      { id: 'k-start', at: 0, family: '3d', perspective: DEFAULT_CAMERA_PERSPECTIVE },
+      { id: 'k-mid', at: 0.5, family: '3d', perspective: DEFAULT_CAMERA_PERSPECTIVE },
+    ],
+  };
+  const track = renderTrack([spatial], vi.fn(), null, {
+    projection,
+    edits: [speed],
+    toOutputTime: projection.output,
+    selectedId: 'spatial',
+    selectedKeyId: 'k-mid',
+    onSelectKey,
+    onMoveKey,
+    onBoundaryTime,
+  });
+  const block = track.blocks[0]!;
+  Object.assign(block, {
+    setPointerCapture: vi.fn(),
+    hasPointerCapture: () => true,
+    releasePointerCapture: vi.fn(),
+  });
+  const dispatchPointer = (target: Element, type: string, x: number, pointerId: number) =>
+    act(async () => {
+      const event = new MouseEvent(type, { bubbles: true, clientX: x, button: 0 });
+      Object.defineProperty(event, 'pointerId', { value: pointerId });
+      target.dispatchEvent(event);
+    });
+  const mid = block.querySelector<HTMLElement>('[data-focus-key="k-mid"]')!;
+  const start = block.querySelector<HTMLElement>('[data-focus-boundary-mark="start"]')!;
+
+  // Simple click on interior key does not emit preview time.
+  await dispatchPointer(mid, 'pointerdown', 400, 1);
+  expect(onBoundaryTime).not.toHaveBeenCalled();
+  await dispatchPointer(block, 'pointerup', 400, 1);
+  expect(onBoundaryTime).not.toHaveBeenCalled();
+  expect(onSelectKey).toHaveBeenCalledExactlyOnceWith('spatial', 'k-mid');
+
+  // Dragging across the 2x speed region publishes display time 5 (result 3.5 -> phase 0.625).
+  await dispatchPointer(mid, 'pointerdown', 400, 2);
+  expect(onBoundaryTime).not.toHaveBeenCalled();
+  await dispatchPointer(block, 'pointermove', 500, 2);
+  expect(onBoundaryTime.mock.calls).toEqual([[5, expect.any(Function)]]);
+  expect(host.querySelector<HTMLElement>('[data-resizing]')?.style.left).toBe('calc(50% - 0.5px)');
+  expect(host.querySelector('[data-ui="gallery.videoReview.resizeDuration"]')).toBeNull();
+  await dispatchPointer(block, 'pointerup', 500, 2);
+  expect(onBoundaryTime.mock.calls).toEqual([[5, expect.any(Function)], [null]]);
+  expect(onMoveKey).toHaveBeenLastCalledWith('spatial', 'k-mid', expect.closeTo(0.625, 6));
+
+  // Escape and lostpointercapture both clear the guide without committing.
+  onBoundaryTime.mockClear();
+  onMoveKey.mockClear();
+  await dispatchPointer(mid, 'pointerdown', 400, 3);
+  await dispatchPointer(block, 'pointermove', 600, 3);
+  expect(onBoundaryTime.mock.calls).toEqual([[6, expect.any(Function)]]);
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+  expect(onBoundaryTime.mock.calls).toEqual([[6, expect.any(Function)], [null]]);
+  expect(onMoveKey).not.toHaveBeenCalled();
+
+  onBoundaryTime.mockClear();
+  await dispatchPointer(mid, 'pointerdown', 400, 4);
+  await dispatchPointer(block, 'pointermove', 600, 4);
+  await dispatchPointer(block, 'lostpointercapture', 600, 4);
+  expect(onBoundaryTime.mock.calls).toEqual([[6, expect.any(Function)], [null]]);
+  expect(onMoveKey).not.toHaveBeenCalled();
+
+  // Pinned boundary key stays non-draggable and never publishes preview time.
+  onBoundaryTime.mockClear();
+  await dispatchPointer(start, 'pointerdown', 100, 5);
+  await dispatchPointer(block, 'pointermove', 200, 5);
+  await dispatchPointer(block, 'pointerup', 200, 5);
+  expect(onBoundaryTime).not.toHaveBeenCalled();
+});
+
+it('seeks 3D Focus key from 2.524 to 2.023 only after accepted release', async () => {
+  const spatial: QuickEditZoomRegion = {
+    ...zoom('spatial-3d', 0, 5),
+    effect: '3d',
+    timeDomain: 'result',
+    keys: [
+      { id: 'k-start', at: 0, family: '3d', perspective: DEFAULT_CAMERA_PERSPECTIVE },
+      { id: 'k-mid', at: 2.524 / 5, family: '3d', perspective: DEFAULT_CAMERA_PERSPECTIVE },
+      { id: 'k-end', at: 1, family: '3d', perspective: DEFAULT_CAMERA_PERSPECTIVE },
+    ],
+  };
+  const onSelectKey = vi.fn();
+  const seekResult = vi.fn();
+  const setZoomCalls = vi.fn();
+  let state: QuickEditZoomState = { enabled: true, regions: [spatial] };
+  function Harness() {
+    const [zoomState, setZoomState] = useState<QuickEditZoomState>(state);
+    state = zoomState;
+    const editor = useReviewZoomEditor({
+      zoom: zoomState,
+      setZoom: (update) => {
+        setZoomCalls();
+        setZoomState(update);
+      },
+      readZoom: () => state,
+      seekResult,
+      timelineDuration: 5,
+      selection: 'spatial-3d',
+      selectedKeyId: 'k-mid',
+      onSelectKey,
+    });
+    return (
+      <ReviewZoomTrack
+        regions={zoomState.regions}
+        duration={5}
+        time={0}
+        edits={[]}
+        toOutputTime={(value) => value}
+        selectedId={editor.selection}
+        selectedKeyId={editor.selectedKeyId}
+        onSelect={editor.setSelection}
+        onSelectKey={editor.selectKey}
+        onMoveKey={editor.moveKey}
+        onDragCommit={editor.commitDrag}
+      />
+    );
+  }
+  act(() => root.render(<Harness />));
+  const lane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.zoomLane"]')!;
+  vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 40));
+  const block = host.querySelector<HTMLElement>('[role="button"]')!;
+  Object.assign(block, {
+    setPointerCapture: vi.fn(),
+    hasPointerCapture: () => true,
+    releasePointerCapture: vi.fn(),
+  });
+  const dispatchPointer = (target: Element, type: string, x: number, pointerId: number) =>
+    act(async () => {
+      const event = new MouseEvent(type, { bubbles: true, clientX: x, button: 0 });
+      Object.defineProperty(event, 'pointerId', { value: pointerId });
+      target.dispatchEvent(event);
+    });
+  const mid = block.querySelector<HTMLElement>('[data-focus-key="k-mid"]')!;
+
+  // Dragging moves draft from 2.524 to 2.023 without moving the playhead; Escape cancels cleanly.
+  gestureGuideSpy.mockClear();
+  await dispatchPointer(mid, 'pointerdown', 504.8, 1);
+  await dispatchPointer(block, 'pointermove', 404.6, 1);
+  expect(Number.parseFloat(mid.style.left)).toBeCloseTo(40.46, 2);
+  expect(seekResult).not.toHaveBeenCalled();
+  expect(setZoomCalls).not.toHaveBeenCalled();
+  const [dragGesture, dragDisplayTime, dragDraft] = gestureGuideSpy.mock.calls.at(-1)!;
+  expect(dragGesture).not.toBeNull();
+  expect(dragDisplayTime).toBeCloseTo(2.023, 3);
+  expect(dragDraft).toEqual(expect.any(Function));
+  const authoredBase: QuickEditAdvancedState = {
+    ...createQuickEditAdvancedState(),
+    zoom: state,
+  };
+  const drafted = dragDraft!(authoredBase);
+  expect(drafted.zoom.regions[0]!.keys![1]!.at).toBeCloseTo(2.023 / 5, 6);
+  expect(authoredBase.zoom.regions[0]!.keys![1]!.at).toBeCloseTo(2.524 / 5, 6);
+  expect(drafted.ui).toBe(authoredBase.ui);
+  // Unchanged target keeps the memoized draft reference across rerenders.
+  act(() => root.render(<Harness />));
+  expect(gestureGuideSpy.mock.calls.at(-1)?.[2]).toBe(dragDraft);
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+  expect(gestureGuideSpy.mock.calls.at(-1)?.[2]).toBeUndefined();
+  expect(seekResult).not.toHaveBeenCalled();
+  expect(setZoomCalls).not.toHaveBeenCalled();
+  expect(state.regions[0]!.keys![1]!.at).toBeCloseTo(2.524 / 5, 6);
+
+  // Returning to the starting position before release is a no-op: no write and no seek.
+  await dispatchPointer(mid, 'pointerdown', 504.8, 2);
+  await dispatchPointer(block, 'pointermove', 404.6, 2);
+  await dispatchPointer(block, 'pointermove', 504.8, 2);
+  await dispatchPointer(block, 'pointerup', 504.8, 2);
+  expect(seekResult).not.toHaveBeenCalled();
+  expect(setZoomCalls).not.toHaveBeenCalled();
+
+  // Accepted release commits once and seeks playhead to exact 2.023.
+  await dispatchPointer(mid, 'pointerdown', 504.8, 3);
+  await dispatchPointer(block, 'pointermove', 404.6, 3);
+  expect(seekResult).not.toHaveBeenCalled();
+  await dispatchPointer(block, 'pointerup', 404.6, 3);
+  expect(setZoomCalls).toHaveBeenCalledTimes(1);
+  expect(seekResult).toHaveBeenCalledExactlyOnceWith(expect.closeTo(2.023, 3));
+  expect(state.regions[0]!.keys![1]!.at).toBeCloseTo(2.023 / 5, 6);
+
+  // Simple click preserves selection without writing or triggering moveKey seek.
+  setZoomCalls.mockClear();
+  seekResult.mockClear();
+  await dispatchPointer(mid, 'pointerdown', 404.6, 4);
+  await dispatchPointer(block, 'pointerup', 404.6, 4);
+  expect(onSelectKey).toHaveBeenCalledWith('spatial-3d', 'k-mid', undefined);
+  expect(setZoomCalls).not.toHaveBeenCalled();
+  expect(seekResult).not.toHaveBeenCalled();
 });

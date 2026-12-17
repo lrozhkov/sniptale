@@ -55,7 +55,7 @@ it('anchors timeline zoom at the authored middle of selected held audio', () => 
   ).toBe(3.5);
 });
 
-it('opens a held audio row at its authored midpoint before and after the covering Cut', () => {
+it('preserves playhead from inspector list and seeks held audio to clicked display time before and after Cut', () => {
   const advanced = createQuickEditAdvancedState();
   advanced.ui.mode = 'advanced';
   advanced.ui.tracks.audio = true;
@@ -94,9 +94,23 @@ it('opens a held audio row at its authored midpoint before and after the coverin
     sourceTime: 0,
     markers: [],
   };
-  expect(reviewSelectionSeekTarget(selection, context, { kind: 'inspector-list' })).toEqual({
+  expect(reviewSelectionSeekTarget(selection, context, { kind: 'inspector-list' })).toBeNull();
+  expect(
+    reviewSelectionSeekTarget(selection, context, { kind: 'timeline-pointer', displayTime: 4.35 })
+  ).toEqual({
     domain: 'result',
-    time: 4.5,
+    time: 4.35,
+  });
+  // Repeated click inside the same held audio item seeks to the new display time.
+  expect(
+    reviewSelectionSeekTarget(
+      selection,
+      { ...context, resultTime: 4.35, sourceTime: 4 },
+      { kind: 'timeline-pointer', displayTime: 4.65 }
+    )
+  ).toEqual({
+    domain: 'result',
+    time: 4.65,
   });
   const cut = {
     id: 'cut',
@@ -107,10 +121,13 @@ it('opens a held audio row at its authored midpoint before and after the coverin
     requestedEnd: 5,
   };
   const covered = { ...context, document: { ...document, edits: [freeze, cut] } };
-  expect(reviewSelectionSeekTarget(selection, covered, { kind: 'inspector-list' })).toEqual({
+  expect(reviewSelectionSeekTarget(selection, covered, { kind: 'inspector-list' })).toBeNull();
+  expect(
+    reviewSelectionSeekTarget(selection, covered, { kind: 'timeline-pointer', displayTime: 4.6 })
+  ).toEqual({
     domain: 'source',
     time: 4,
-    displayTime: 4.5,
+    displayTime: 4.6,
   });
   expect(reviewSelectionInterval([selection], covered)).toEqual({
     start: 4,
@@ -119,7 +136,7 @@ it('opens a held audio row at its authored midpoint before and after the coverin
   });
 });
 
-it('seeks and selects camera geometry by its authored identity inside Cut', () => {
+it('preserves playhead from inspector list and seeks camera geometry on timeline pointer clicks inside Cut', () => {
   const size = { width: 160, height: 90 };
   const camera = createQuickEditWebcam('project-asset:camera', size, size);
   const advanced = createQuickEditAdvancedState();
@@ -153,13 +170,24 @@ it('seeks and selects camera geometry by its authored identity inside Cut', () =
   };
   const position = { kind: 'webcam-position' as const, id: 'p3' };
   const interval = { kind: 'webcam-hidden' as const, id: 'covered' };
-  expect(reviewSelectionSeekTarget(position, context, { kind: 'inspector-list' })).toEqual({
+  expect(reviewSelectionSeekTarget(position, context, { kind: 'inspector-list' })).toBeNull();
+  expect(reviewSelectionSeekTarget(interval, context, { kind: 'inspector-list' })).toBeNull();
+  expect(
+    reviewSelectionSeekTarget(position, context, { kind: 'timeline-pointer', displayTime: 3.15 })
+  ).toEqual({
     domain: 'source',
     time: 3,
   });
   expect(
     reviewSelectionSeekTarget(interval, context, { kind: 'timeline-pointer', displayTime: 4 })
   ).toEqual({ domain: 'source', time: 4 });
+  expect(
+    reviewSelectionSeekTarget(
+      interval,
+      { ...context, sourceTime: 4, resultTime: 2 },
+      { kind: 'timeline-pointer', displayTime: 3.2 }
+    )
+  ).toEqual({ domain: 'source', time: 3.2 });
   expect(reviewSelectionInterval([interval], context)).toEqual({ start: 2.5, end: 4.5 });
 });
 
@@ -1755,7 +1783,8 @@ describe('F4 selection seek intent (timeline pointer vs inspector list vs defaul
       )
     ).toEqual({ domain: 'result', time: display.displayToResult(insideFreezeDisplay) });
 
-    // Inside freeze hold already: timeline-pointer preserves playhead.
+    // Inside freeze hold already: repeated timeline-pointer clicks still seek to the clicked display time.
+    const secondFreezeDisplay = freezeHold.start + 0.3;
     expect(
       reviewSelectionSeekTarget(
         { kind: 'edit', id: 'hold' },
@@ -1770,7 +1799,22 @@ describe('F4 selection seek intent (timeline pointer vs inspector list vs defaul
         },
         { kind: 'timeline-pointer', displayTime: insideFreezeDisplay }
       )
-    ).toBeNull();
+    ).toEqual({ domain: 'result', time: display.displayToResult(insideFreezeDisplay) });
+    expect(
+      reviewSelectionSeekTarget(
+        { kind: 'edit', id: 'hold' },
+        {
+          document: doc,
+          advanced,
+          duration: 12,
+          markers: [],
+          sourceTime: 5,
+          resultTime: display.displayToResult(insideFreezeDisplay),
+          segments,
+        },
+        { kind: 'timeline-pointer', displayTime: secondFreezeDisplay }
+      )
+    ).toEqual({ domain: 'result', time: display.displayToResult(secondFreezeDisplay) });
 
     // After Freeze (Speed edit [7, 11] in source): timeline-pointer projects display -> source.
     const afterFreezeDisplay = display.sourceToDisplay(9);
@@ -1846,7 +1890,7 @@ describe('F4 selection seek intent (timeline pointer vs inspector list vs defaul
     expect({ doc, advanced }).toEqual(before);
   });
 
-  it('seeks active midpoint on inspector-list with overlapping playhead and cut fallbacks', () => {
+  it('preserves playhead on inspector-list and seeks clicked position on repeated timeline clicks', () => {
     const edits: ReviewDocument['edits'] = [
       { id: 'cut-mid', kind: 'cut', start: 3, end: 5, requestedStart: 3, requestedEnd: 5 },
     ];
@@ -1924,37 +1968,59 @@ describe('F4 selection seek intent (timeline pointer vs inspector list vs defaul
       segments,
     };
 
-    // Inspector list seeks midpoint EVEN when playhead (6.5) is already inside [6, 10].
+    // Inspector list preserves playhead for both intervals and point items.
     expect(
       reviewSelectionSeekTarget({ kind: 'annotation', id: 'range-note' }, ctx, {
         kind: 'inspector-list',
       })
-    ).toEqual({ domain: 'source', time: 8 });
-    // Default intent preserves playhead (6.5) inside [6, 10].
-    expect(reviewSelectionSeekTarget({ kind: 'annotation', id: 'range-note' }, ctx)).toBeNull();
-    // Point selection returns exact point time on inspector-list.
+    ).toBeNull();
     expect(
       reviewSelectionSeekTarget({ kind: 'annotation', id: 'point-note' }, ctx, {
         kind: 'inspector-list',
       })
+    ).toBeNull();
+    // Default intent keeps its existing inside-range preservation behavior.
+    expect(reviewSelectionSeekTarget({ kind: 'annotation', id: 'range-note' }, ctx)).toBeNull();
+
+    // Repeated timeline-pointer clicks inside the same interval seek to each clicked position.
+    expect(
+      reviewSelectionSeekTarget({ kind: 'annotation', id: 'range-note' }, ctx, {
+        kind: 'timeline-pointer',
+        displayTime: 7.2,
+      })
+    ).toEqual({ domain: 'source', time: 7.2 });
+    expect(
+      reviewSelectionSeekTarget(
+        { kind: 'annotation', id: 'range-note' },
+        { ...ctx, sourceTime: 7.2, resultTime: 5.2 },
+        { kind: 'timeline-pointer', displayTime: 8.8 }
+      )
+    ).toEqual({ domain: 'source', time: 8.8 });
+
+    // Timeline-pointer click on a point marker seeks to its own authored time.
+    expect(
+      reviewSelectionSeekTarget({ kind: 'annotation', id: 'point-note' }, ctx, {
+        kind: 'timeline-pointer',
+        displayTime: 7.3,
+      })
     ).toEqual({ domain: 'source', time: 7 });
 
-    // Wholly cut-covered effect, zoom, and cursor-motion fall back to source anchor range.
+    // Cut-covered items also preserve playhead on inspector-list.
     expect(
       reviewSelectionSeekTarget({ kind: 'annotation-effect', id: 'hidden-effect' }, ctx, {
         kind: 'inspector-list',
       })
-    ).toEqual({ domain: 'source', time: 4 });
+    ).toBeNull();
     expect(
       reviewSelectionSeekTarget({ kind: 'zoom', id: 'hidden-zoom' }, ctx, {
         kind: 'inspector-list',
       })
-    ).toEqual({ domain: 'source', time: 4 });
+    ).toBeNull();
     expect(
       reviewSelectionSeekTarget({ kind: 'cursor-motion', id: 'hidden-motion' }, ctx, {
         kind: 'inspector-list',
       })
-    ).toEqual({ domain: 'source', time: 4 });
+    ).toBeNull();
 
     // Cut-hidden zoom.keyId and cursor-motion.pointId still return null.
     expect(

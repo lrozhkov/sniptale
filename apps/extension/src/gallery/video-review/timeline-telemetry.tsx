@@ -359,16 +359,19 @@ function ReviewHistoryItem({
     edge: 'start' | 'end' | 'move';
     after?: { start: number; end: number };
   } | null>(null);
-  useReviewDragEscape(drag, () => setDraft(undefined));
+  useReviewDragEscape(drag, () => {
+    skipClick.current = true;
+    setDraft(undefined);
+  });
   const snap = useReviewTimelineSnap();
   const down = (event: import('react').PointerEvent<HTMLButtonElement>) => {
     if (event.button !== 0 || !props.editable || item.members.length > 1) return;
     event.stopPropagation();
-    skipClick.current = false;
     const edge =
       event.target instanceof Element
         ? event.target.closest<HTMLElement>('[data-press-edge]')?.dataset['pressEdge']
         : undefined;
+    skipClick.current = edge === 'start' || edge === 'end';
     drag.current = {
       node: event.currentTarget,
       pointerId: event.pointerId,
@@ -454,13 +457,11 @@ function ReviewHistoryItem({
           skipClick.current = true;
           d.after = { start, end };
           setDraft(d.after);
-          d.node.dataset['reviewDragging'] = 'true';
         }
       }}
       onPointerUp={(event) => {
         const d = drag.current;
         drag.current = null;
-        delete event.currentTarget.dataset['reviewDragging'];
         if (event.currentTarget.hasPointerCapture(event.pointerId))
           event.currentTarget.releasePointerCapture(event.pointerId);
         if (d?.after) props.update(marker, d.after.start, d.after.end);
@@ -470,12 +471,12 @@ function ReviewHistoryItem({
         drag.current = null;
         setDraft(undefined);
       }}
-      onPointerCancel={(event) => {
+      onPointerCancel={() => {
         drag.current = null;
-        delete event.currentTarget.dataset['reviewDragging'];
         setDraft(undefined);
       }}
       data-review-action-key={`telemetry:${marker.ref.kind}:${marker.ref.id}`}
+      data-review-dragging={draft ? 'true' : undefined}
       data-review-snap-priority={cursorLine ? 'none' : 'history'}
       data-review-snap-start={marker.start}
       data-review-snap-end={marker.end}
@@ -533,7 +534,7 @@ function ReviewHistoryItem({
             ? 'transparent'
             : CURSOR_MOVEMENT_BACKGROUND
           : HISTORY_EVENT_BACKGROUND,
-        opacity: cursorLine && marker.eventType === 'cursor-gap' ? 0.4 : 1,
+        ...(cursorLine && marker.eventType === 'cursor-gap' ? { opacity: 0.4 } : {}),
       }}
     >
       {props.editable ? (

@@ -31,6 +31,7 @@ import {
 } from '../../features/video/review/advanced/audio';
 import { listMediaLibrary } from '../../composition/persistence/media-library';
 import type { ReviewCommandContext } from './command-context';
+import type { ReviewSelectionSeekIntent } from './use-review-selection';
 
 export type ReviewAudioAsset = { filename: string; duration?: number };
 
@@ -45,11 +46,16 @@ type ReviewAudioArgs = {
   voiceoverEnabled?: boolean;
   edits?: readonly ReviewEdit[];
   selectedOriginalId?: string | null;
-  onOriginalSelection?(id: string | null, context?: ReviewCommandContext): void;
+  onOriginalSelection?(
+    id: string | null,
+    context?: ReviewCommandContext,
+    intent?: ReviewSelectionSeekIntent
+  ): void;
   selectedId?: string | null;
   onSelectionChange?(
     selection: { lane: ReviewAudioLane; id: string } | null,
-    context?: ReviewCommandContext
+    context?: ReviewCommandContext,
+    intent?: ReviewSelectionSeekIntent
   ): void | boolean;
 };
 
@@ -61,16 +67,19 @@ export function useReviewAudio(args: ReviewAudioArgs) {
   const setSelected = (
     id: string | null,
     lane?: ReviewAudioLane,
-    context?: ReviewCommandContext
+    context?: ReviewCommandContext,
+    intent?: ReviewSelectionSeekIntent
   ) => {
     const resolvedLane =
       lane ??
       (['voiceover', 'music'] as const).find((candidate) =>
         args.audio[candidate].some((clip) => clip.id === id)
       );
+    const value = id && resolvedLane ? { lane: resolvedLane, id } : null;
     if (
-      args.onSelectionChange?.(id && resolvedLane ? { lane: resolvedLane, id } : null, context) ===
-      false
+      (intent
+        ? args.onSelectionChange?.(value, context, intent)
+        : args.onSelectionChange?.(value, context)) === false
     )
       return;
     if (args.selectedId === undefined) setLocalSelectedId(id);
@@ -130,7 +139,7 @@ export function useReviewAudio(args: ReviewAudioArgs) {
         })
       );
       addClip(clip, lane);
-      setSelected(clip.id, lane, context);
+      setSelected(clip.id, lane, context, { kind: 'preserve' });
     },
     markImported: (
       clip: QuickEditAudioClip,
@@ -140,7 +149,7 @@ export function useReviewAudio(args: ReviewAudioArgs) {
       lane: ReviewAudioLane = 'voiceover'
     ) => {
       setAssets((current) => new Map(current).set(clip.assetId, { duration, filename }));
-      setSelected(clip.id, lane, context);
+      setSelected(clip.id, lane, context, { kind: 'preserve' });
     },
     ...clipActions,
     setOriginal: (patch: Partial<QuickEditOriginalAudio>) =>
@@ -466,10 +475,15 @@ function useOriginalAudioRanges(args: Parameters<typeof useReviewAudio>[0]) {
     setOriginalTool,
     canAddOriginal,
     selectedOriginal: originalViews.find((range) => range.id === args.selectedOriginalId) ?? null,
-    selectOriginal: (id: string, context?: ReviewCommandContext) => {
+    selectOriginal: (
+      id: string,
+      context?: ReviewCommandContext,
+      intent?: ReviewSelectionSeekIntent
+    ) => {
       setOriginalRangeSelected(true);
       setOriginalTool(false);
-      args.onOriginalSelection?.(id, context);
+      if (intent) args.onOriginalSelection?.(id, context, intent);
+      else args.onOriginalSelection?.(id, context);
     },
     addOriginal: (range: ReviewAnchor, context?: ReviewCommandContext): boolean => {
       const ranges = context?.advanced.audio.original.ranges ?? originalRanges;
@@ -506,7 +520,7 @@ function useOriginalAudioRanges(args: Parameters<typeof useReviewAudio>[0]) {
       );
       setOriginalTool(false);
       setOriginalFeedback(null);
-      args.onOriginalSelection?.(id, context);
+      args.onOriginalSelection?.(id, context, { kind: 'preserve' });
       return true;
     },
     patchOriginal: (id: string, patch: Partial<{ start: number; end: number; volume: number }>) => {

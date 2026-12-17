@@ -552,3 +552,54 @@ it(
     expect(advanced.interactionTimeline.presses[7]!.end).toBeCloseTo(5.4, 6);
   }
 );
+
+it('passes preserve intent on add, keyboard draft, commit, and copy while keeping explicit select default', () => {
+  const { input, advanced, getPending, editor } = fixture();
+  input.time = 2;
+
+  editor.add('mouse');
+  const mouseId = advanced.interactionTimeline!.presses[0]!.id;
+  expect(input.setActiveSelection).toHaveBeenLastCalledWith(
+    { kind: 'telemetry', ref: { kind: 'action', id: mouseId } },
+    expect.anything(),
+    { kind: 'preserve' }
+  );
+
+  editor.startKeyboardDraft();
+  const draft = getPending()!;
+  expect(input.setActiveSelection).toHaveBeenLastCalledWith(
+    { kind: 'telemetry', ref: { kind: 'action', id: draft.id } },
+    expect.anything(),
+    { kind: 'preserve' }
+  );
+
+  editor.commitKeyboardDraft(draft.id, 'Cmd+K', ['Cmd', 'K']);
+  expect(input.setActiveSelection).toHaveBeenLastCalledWith(
+    { kind: 'telemetry', ref: { kind: 'action', id: draft.id } },
+    expect.anything(),
+    { kind: 'preserve' }
+  );
+
+  const rendered = createReviewInteractionEditor(input);
+  rendered.copy({
+    timeDomain: 'result',
+    ref: { kind: 'action', id: draft.id },
+    eventType: 'KEY',
+    start: draft.start,
+    end: draft.end,
+    target: 'Cmd+K',
+  });
+  const copyId = advanced.interactionTimeline!.presses.at(-1)!.id;
+  expect(input.setActiveSelection).toHaveBeenLastCalledWith(
+    { kind: 'telemetry', ref: { kind: 'action', id: copyId } },
+    expect.anything(),
+    { kind: 'preserve' }
+  );
+
+  // Explicit select keeps default intent.
+  rendered.select(captured);
+  expect(input.setActiveSelection).toHaveBeenLastCalledWith(
+    { kind: 'telemetry', ref: captured.ref },
+    expect.anything()
+  );
+});

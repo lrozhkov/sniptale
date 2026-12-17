@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import * as i18n from '../../platform/i18n';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
+import { useReviewTrackOrder } from './track-order';
 import {
   ReviewTrackControlsProvider,
   ReviewTrackRow,
@@ -72,6 +73,7 @@ it('keeps full-header selection separate from mini actions and lane switches', a
   const enabled = vi.fn();
   function Fixture() {
     const [selected, select] = useState<'source' | 'zoom'>('source');
+    const order = useReviewTrackOrder(true);
     return (
       <ReviewTrackControlsProvider
         value={{
@@ -80,6 +82,7 @@ it('keeps full-header selection separate from mini actions and lane switches', a
           busy: false,
           unavailable: {},
           setEnabled: enabled,
+          order,
           selectedTrack: selected,
           selectTrack: (track) => {
             if (track === 'source' || track === 'zoom') select(track);
@@ -103,6 +106,14 @@ it('keeps full-header selection separate from mini actions and lane switches', a
     await act(async () => root.render(<Fixture />));
     const source = host.querySelector<HTMLElement>('[data-review-header-track="source"]')!;
     const focus = host.querySelector<HTMLElement>('[data-review-header-track="zoom"]')!;
+    const sourceSwitchSlot = source.querySelector('.review-track-reorder')!.nextElementSibling;
+    expect(sourceSwitchSlot?.matches('span[aria-hidden]')).toBe(true);
+    expect(sourceSwitchSlot?.nextElementSibling?.hasAttribute('data-review-row-visibility')).toBe(
+      true
+    );
+    expect(focus.querySelector('.review-track-reorder')!.nextElementSibling).toBe(
+      focus.querySelector('[role="switch"]')
+    );
     expect(source.getAttribute('data-review-header-selected')).toBe('true');
     await act(async () =>
       [...focus.querySelectorAll('button')]
@@ -367,7 +378,7 @@ it.each(['annotationEffects', 'text'] as const)(
 );
 
 it.each(['annotationEffects', 'text'] as const)(
-  'hides and re-enables %s outside settings mode without committing unrelated lane controls',
+  'keeps %s mounted and muted on disable and restores it outside settings without committing unrelated lane controls',
   async (track) => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     const host = document.createElement('div');
@@ -379,7 +390,7 @@ it.each(['annotationEffects', 'text'] as const)(
     const rows = (
       <>
         <ReviewTrackRow track={track} label="Target">
-          <div />
+          <div data-existing-item="" />
         </ReviewTrackRow>
         <Profiler id="unrelated-reenable" onRender={otherCommits}>
           <ReviewTrackRow track="music" label="Music">
@@ -410,16 +421,119 @@ it.each(['annotationEffects', 'text'] as const)(
     }
     try {
       await act(async () => root.render(<Fixture />));
-      expect(host.querySelector(`[data-review-track="${track}"]`)).not.toBeNull();
+      const row = () => host.querySelector(`[data-review-track="${track}"]`);
+      const header = () => host.querySelector(`[data-review-header-track="${track}"]`);
+      expect(row()).not.toBeNull();
+      expect(row()?.getAttribute('data-review-track-muted')).toBe('false');
+      expect(header()?.getAttribute('data-review-header-muted')).toBe('false');
       otherCommits.mockClear();
 
       await act(async () => setEnabledState(false));
-      expect(host.querySelector(`[data-review-track="${track}"]`)).toBeNull();
+      expect(row()).not.toBeNull();
+      expect(row()?.getAttribute('data-review-track-muted')).toBe('true');
+      expect(header()?.getAttribute('data-review-header-muted')).toBe('true');
+      expect(row()?.querySelector('[data-existing-item]')).not.toBeNull();
       expect(otherCommits).not.toHaveBeenCalled();
 
       await act(async () => setEnabledState(true));
-      expect(host.querySelector(`[data-review-track="${track}"]`)).not.toBeNull();
+      expect(row()).not.toBeNull();
+      expect(row()?.getAttribute('data-review-track-muted')).toBe('false');
+      expect(header()?.getAttribute('data-review-header-muted')).toBe('false');
+      expect(row()?.querySelector('[data-existing-item]')).not.toBeNull();
       expect(otherCommits).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      vi.unstubAllGlobals();
+    }
+  }
+);
+
+it.each(['keyboard', 'mouse'] as const)(
+  'keeps %s visible, muted and re-enableable in place while hiding unavailable placeholders outside settings',
+  async (family) => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const advanced = createQuickEditAdvancedState();
+    const otherCommits = vi.fn();
+    let setLockedState!: (locked: boolean) => void;
+    const unrelated = (
+      <Profiler id={`unrelated-${family}`} onRender={otherCommits}>
+        <ReviewTrackRow track="music" label="Music">
+          <div />
+        </ReviewTrackRow>
+        <ReviewTrackRow placeholder track="webcam" label="Webcam">
+          <div />
+        </ReviewTrackRow>
+      </Profiler>
+    );
+    function Fixture() {
+      const [enabled, setEnabled] = useState(true);
+      const [locked, setLocked] = useState(false);
+      setLockedState = setLocked;
+      return (
+        <ReviewTrackControlsProvider
+          value={{
+            ui: {
+              ...advanced.ui,
+              tracks: { ...advanced.ui.tracks, [family]: enabled },
+              lockedTracks: { [family]: locked },
+            },
+            configuring: false,
+            busy: false,
+            unavailable: { webcam: true },
+            setEnabled: (_track, next) => setEnabled(next),
+          }}
+        >
+          <ReviewTrackRow
+            track={family}
+            muted={!enabled}
+            label={family}
+            controls={
+              <ReviewTrackVisibilityButton
+                track={family}
+                label="Toggle family"
+                enabled={enabled}
+                icon={enabled ? Eye : EyeOff}
+                onToggle={() => setEnabled((value) => !value)}
+              />
+            }
+          >
+            <div data-family-marker="" />
+          </ReviewTrackRow>
+          {unrelated}
+        </ReviewTrackControlsProvider>
+      );
+    }
+    try {
+      await act(async () => root.render(<Fixture />));
+      expect(host.querySelector('[data-review-track="webcam"]')).toBeNull();
+      const row = () => host.querySelector(`[data-review-track="${family}"]`)!;
+      const header = () => host.querySelector(`[data-review-header-track="${family}"]`)!;
+      const toggle = () =>
+        header().querySelector<HTMLButtonElement>('[data-track-controls] button')!;
+      expect(row().getAttribute('data-review-track-muted')).toBe('false');
+      expect(toggle().disabled).toBe(false);
+      otherCommits.mockClear();
+
+      await act(async () => toggle().click());
+      expect(row().getAttribute('data-review-track-muted')).toBe('true');
+      expect(header().getAttribute('data-review-header-muted')).toBe('true');
+      expect(row().querySelector('[data-family-marker]')).not.toBeNull();
+      expect(toggle().disabled).toBe(false);
+      expect(toggle().getAttribute('aria-pressed')).toBe('false');
+      expect(otherCommits).not.toHaveBeenCalled();
+
+      await act(async () => toggle().click());
+      expect(row().getAttribute('data-review-track-muted')).toBe('false');
+      expect(header().getAttribute('data-review-header-muted')).toBe('false');
+      expect(toggle().getAttribute('aria-pressed')).toBe('true');
+      expect(otherCommits).not.toHaveBeenCalled();
+
+      await act(async () => setLockedState(true));
+      expect(toggle().disabled).toBe(true);
     } finally {
       await act(async () => root.unmount());
       host.remove();

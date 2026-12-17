@@ -50,6 +50,7 @@ import {
   type CameraSplitSide,
 } from '../../features/video/project/camera/split';
 import type { ReviewSelection } from '../../features/video/review/types';
+import type { ReviewSelectionSeekIntent } from './use-review-selection';
 import {
   attachReviewWebcam,
   findReviewWebcam,
@@ -124,7 +125,11 @@ type WebcamEditorArgs = {
   insertionRange?: { start: number; end: number } | null;
   sourceInsertionRange?: { start: number; end: number } | null;
   selection: ReviewSelection;
-  select(selection: ReviewSelection, context?: ReviewCommandContext): void;
+  select(
+    selection: ReviewSelection,
+    context?: ReviewCommandContext,
+    intent?: ReviewSelectionSeekIntent
+  ): void;
   pause(): void;
   seek(time: number): void;
   seekSource?(time: number): void;
@@ -220,6 +225,79 @@ function displayInsertion(
   return { time, duration: display.duration, range };
 }
 
+function resolveWebcamPositionResultTime(
+  camera: QuickEditWebcam,
+  id: string,
+  segments: readonly ReviewTimeSegment[] | undefined,
+  display: WebcamDisplayMap | undefined
+): number | null {
+  if (hasReviewWebcamAnchors(camera)) {
+    if (!display) return null;
+    const position = reviewWebcamDisplayPositions(camera, display).find((item) => item.id === id);
+    if (!position) return null;
+    const part = display.parts.find(
+      ({ start, end }) =>
+        position.time >= start &&
+        (position.time < end || (end === display.duration && position.time <= end))
+    );
+    if (
+      part?.segment.kind === 'cut' ||
+      (part?.segment.kind === 'freeze' && part.segment.resultEnd <= part.segment.resultStart)
+    )
+      return null;
+    return display.displayToResult(position.time);
+  }
+  if (camera.timeDomain === 'result') {
+    const projected = projectReviewWebcam(camera, segments) ?? camera;
+    return projected.positions.find((item) => item.id === id)?.time ?? null;
+  }
+  const position = camera.positions.find((item) => item.id === id);
+  if (!position) return null;
+  if (!segments?.length) return position.time;
+  const last = segments.at(-1);
+  const segment = segments.find(
+    (part) =>
+      part.kind !== 'freeze' &&
+      position.time >= part.sourceStart &&
+      (position.time < part.sourceEnd || (part === last && position.time <= part.sourceEnd))
+  );
+  if (!segment || segment.kind === 'cut') return null;
+  return segment.resultStart + (position.time - segment.sourceStart) / segment.rate;
+}
+
+/** Pure domain move shared between drag draft preview and committed webcam position moves. */
+export function moveReviewWebcamPosition(
+  stored: QuickEditWebcam,
+  id: string,
+  time: number,
+  options: {
+    sourceDuration: number;
+    segments?: readonly ReviewTimeSegment[] | undefined;
+    display?: ReturnType<typeof createReviewDisplayMap> | undefined;
+  }
+): {
+  camera: QuickEditWebcam;
+  authoredDisplay: WebcamDisplayMap | undefined;
+  anchored: boolean;
+} | null {
+  const { sourceDuration, segments, display: sceneDisplay } = options;
+  const authored = cameraForAuthoredEditing(stored, segments) ?? stored;
+  const authoredDisplay = sceneDisplay && reviewWebcamAuthoringDisplay(sceneDisplay, segments);
+  const anchored = authoredDisplay
+    ? editsInDisplay(authored, authoredDisplay)
+    : hasReviewWebcamAnchors(authored);
+  const editable = anchored ? authored : (projectReviewWebcam(stored, segments) ?? stored);
+  const moved = hasReviewWebcamAnchors(editable)
+    ? authoredDisplay
+      ? moveAnchoredReviewWebcamPosition(editable, authoredDisplay, id, time)
+      : editable
+    : moveQuickEditWebcamPosition(editable, id, time, sourceDuration);
+  if (moved === editable) return null;
+  const parsed = parseQuickEditWebcam(moved, { allowAnchors: anchored });
+  if (!parsed) return null;
+  return { camera: parsed, authoredDisplay, anchored };
+}
+
 /** Authored camera edits use the existing history writer and selection authority. */
 export function useReviewWebcamEditor(args: WebcamEditorArgs) {
   const storedCamera = args.advanced.advanced.webcam;
@@ -273,15 +351,23 @@ export function useReviewWebcamEditor(args: WebcamEditorArgs) {
       return parseQuickEditWebcam(update(editable, display), { allowAnchors: anchored }) ?? current;
     });
   };
-  const choose = (selection: ReviewWebcamSelection, context?: ReviewCommandContext) => {
+  const choose = (
+    selection: ReviewWebcamSelection,
+    context?: ReviewCommandContext,
+    intent?: ReviewSelectionSeekIntent
+  ) => {
     if (!latest.current.allowed()) return;
     if (context) {
-      latest.current.select(selection, context);
+      if (intent) latest.current.select(selection, context, intent);
+      else latest.current.select(selection, context);
       return;
     }
     const captured = args.commands.capture();
     if (captured)
-      args.commands.admit(captured, (accepted) => latest.current.select(selection, accepted));
+      args.commands.admit(captured, (accepted) => {
+        if (intent) latest.current.select(selection, accepted, intent);
+        else latest.current.select(selection, accepted);
+      });
   };
   const insertion = (context: ReviewCommandContext, editing = true) => {
     const segments = buildReviewCameraTimeMap(context.scope.sourceDuration, context.document.edits);
@@ -330,22 +416,11 @@ export function useReviewWebcamEditor(args: WebcamEditorArgs) {
       if (current) run(current, accepted);
     });
   };
-  const seekInsertion = (camera: QuickEditWebcam, time: number) =>
-    (camera.timeDomain === 'result'
-      ? (args.seekResult ?? args.seek)
-      : (args.seekSource ?? args.seek))(time);
-  const seekCreatedItem = (current: NonNullable<ReturnType<typeof insertion>>, time: number) => {
-    const display = current.display;
-    if (!display) return seekInsertion(current.camera, time);
-    const part = display.parts.find(({ start, end }) => time >= start && time < end);
-    if (part?.segment.kind === 'cut') (args.seekSource ?? args.seek)(display.displayToSource(time));
-    else (args.seekResult ?? args.seek)(display.displayToResult(time));
-  };
   const toggle = async () => {
     if (!latest.current.allowed() || acquisition.busy()) return;
     if (!camera) return acquisition.attach();
     mutate((current) => ({ ...current, enabled: !current.enabled }));
-    if (!camera.enabled) choose({ kind: 'webcam' });
+    if (!camera.enabled) choose({ kind: 'webcam' }, undefined, { kind: 'preserve' });
   };
   const selectedPosition = (authoredPositions ?? editableCamera?.positions)?.find(
     (item) => args.selection.kind === 'webcam-position' && item.id === args.selection.id
@@ -448,8 +523,7 @@ export function useReviewWebcamEditor(args: WebcamEditorArgs) {
         if (!hideRange) return;
         const id = crypto.randomUUID();
         updateHiddenRange(id, hideRange, { context: accepted });
-        choose({ kind: 'webcam-hidden', id }, accepted);
-        seekCreatedItem(current, hideRange.start);
+        choose({ kind: 'webcam-hidden', id }, accepted, { kind: 'preserve' });
       });
     },
     camera,
@@ -510,13 +584,42 @@ export function useReviewWebcamEditor(args: WebcamEditorArgs) {
         : undefined),
     setCrop: (crop: QuickEditWebcamCrop) =>
       mutate((current) => frameReviewWebcam(current, selectedPosition?.id, { crop })),
-    movePosition: (id: string, time: number) =>
-      mutate((current, display) => {
+    movePosition: (id: string, time: number): number | null => {
+      if (!latest.current.allowed() || acquisition.busy()) return null;
+      const ui = latest.current.advanced.readCurrent?.().ui ?? latest.current.advanced.advanced.ui;
+      if (ui.lockedTracks?.webcam) return null;
+      const stored =
+        latest.current.advanced.readCurrentContent?.().webcam ??
+        latest.current.advanced.advanced.webcam;
+      if (!stored) return null;
+      const segments = latest.current.advanced.advanced.cameraTimeline ?? latest.current.segments;
+      const moved = moveReviewWebcamPosition(stored, id, time, {
+        sourceDuration: latest.current.sourceDuration,
+        segments,
+        display: latest.current.display,
+      });
+      if (!moved) return null;
+      const acceptedTime = resolveWebcamPositionResultTime(
+        moved.camera,
+        id,
+        segments,
+        moved.authoredDisplay
+      );
+      let applied = false;
+      mutate((current, currentDisplay) => {
         const { sourceDuration } = latest.current;
-        if (hasReviewWebcamAnchors(current))
-          return display ? moveAnchoredReviewWebcamPosition(current, display, id, time) : current;
-        return moveQuickEditWebcamPosition(current, id, time, sourceDuration);
-      }),
+        const next = hasReviewWebcamAnchors(current)
+          ? currentDisplay
+            ? moveAnchoredReviewWebcamPosition(current, currentDisplay, id, time)
+            : current
+          : moveQuickEditWebcamPosition(current, id, time, sourceDuration);
+        if (next !== current) applied = true;
+        return next;
+      });
+      if (!applied) return null;
+      if (acceptedTime !== null) (latest.current.seekResult ?? latest.current.seek)(acceptedTime);
+      return acceptedTime;
+    },
     setPositionTransition: (id: string, transition: QuickEditWebcamPosition['transition']) =>
       mutate((current, display) => {
         if (hasReviewWebcamAnchors(current))
@@ -571,7 +674,7 @@ export function useReviewWebcamEditor(args: WebcamEditorArgs) {
           : camera.positions;
         const existing = positions.find((item) => item.time === time);
         if (existing) {
-          choose({ kind: 'webcam-position', id: existing.id }, accepted);
+          choose({ kind: 'webcam-position', id: existing.id }, accepted, { kind: 'preserve' });
           return;
         }
         const id = crypto.randomUUID();
@@ -601,8 +704,7 @@ export function useReviewWebcamEditor(args: WebcamEditorArgs) {
             positions: [...editable.positions, position].sort((a, b) => a.time - b.time),
           };
         }, accepted);
-        choose({ kind: 'webcam-position', id }, accepted);
-        seekCreatedItem(current, time);
+        choose({ kind: 'webcam-position', id }, accepted, { kind: 'preserve' });
       });
     },
     navigate: (id: string | null) => {
@@ -627,7 +729,7 @@ export function useReviewWebcamEditor(args: WebcamEditorArgs) {
       if (!canHide(range, replace)) return;
       const id = (replace ? hidden?.id : undefined) ?? crypto.randomUUID();
       updateHiddenRange(id, range);
-      choose({ kind: 'webcam-hidden', id });
+      choose({ kind: 'webcam-hidden', id }, undefined, { kind: 'preserve' });
     },
     remove: () => {
       if (!latest.current.allowed() || acquisition.busy()) return;
@@ -749,7 +851,7 @@ function useReviewWebcamAcquisition(
       if (!abort.signal.aborted && !recoverAssetId && !automatically) {
         if (latest.current.advanced.advanced.ui.tracks.webcam === false)
           await latest.current.advanced.setTrackVisibility('webcam', true);
-        latest.current.select({ kind: 'webcam' });
+        latest.current.select({ kind: 'webcam' }, undefined, { kind: 'preserve' });
       }
     } catch {
       if (!abort.signal.aborted) setFailed(true);

@@ -2,9 +2,14 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
+import { InspectorDisclosurePreferences } from '../../composition/inspector-disclosures/state';
+import { createInspectorDisclosureStore } from '../../composition/persistence/inspector-disclosures/store';
 import { ReviewSpatialInspector } from './spatial-inspector';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
-import { DEFAULT_CAMERA_PERSPECTIVE as DEFAULT_QUICK_EDIT_PERSPECTIVE } from '../../features/video/project/motion/spatial';
+import {
+  DEFAULT_CAMERA_DEPTH as DEFAULT_QUICK_EDIT_DEPTH,
+  DEFAULT_CAMERA_PERSPECTIVE as DEFAULT_QUICK_EDIT_PERSPECTIVE,
+} from '../../features/video/project/motion/spatial';
 
 vi.mock('../../platform/i18n', async (original) => ({
   ...(await original<typeof import('../../platform/i18n')>()),
@@ -263,3 +268,293 @@ it.each([
     expect(onChange).toHaveBeenCalledTimes(1);
   }
 );
+
+it('omits row-level key diamonds and opens precise depth on reveal token', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  hosts.push(host);
+  const root = createRoot(host);
+  roots.push(root);
+  const region = {
+    ...createQuickEditZoomRegion({ id: 'spatial-reveal', at: 0 }),
+    perspective: { ...DEFAULT_QUICK_EDIT_PERSPECTIVE, enabled: true, rotateX: 10, rotateY: 22 },
+    depthOfField: { ...DEFAULT_QUICK_EDIT_DEPTH, enabled: true, x: 0.25, strength: 0.5 },
+  };
+  act(() => root.render(<ReviewSpatialInspector tool="tilt" region={region} onChange={vi.fn()} />));
+  expect(host.querySelector('[data-pose-changed]')).toBeNull();
+  expect(host.querySelector('.review-camera-pose-field-mark')).toBeNull();
+
+  act(() =>
+    root.render(
+      <ReviewSpatialInspector
+        tool="focus"
+        region={region}
+        revealPreciseToken={0}
+        onChange={vi.fn()}
+      />
+    )
+  );
+  expect(host.querySelector('[data-pose-changed]')).toBeNull();
+  expect(host.querySelector('.review-camera-pose-field-mark')).toBeNull();
+  const details = host.querySelector<HTMLDetailsElement>('details')!;
+  expect(details.open).toBe(false);
+
+  act(() =>
+    root.render(
+      <ReviewSpatialInspector
+        tool="focus"
+        region={region}
+        revealPreciseToken={1}
+        onChange={vi.fn()}
+      />
+    )
+  );
+  expect(details.open).toBe(true);
+  expect(host.querySelector('input[aria-label="gallery.videoReview.depthX"]')).not.toBeNull();
+  expect(host.querySelector('.review-camera-pose-field-mark')).toBeNull();
+});
+
+it('exposes contextual edit-in-frame controls, splits optics, and gates focus picker to area mode', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  hosts.push(host);
+  const root = createRoot(host);
+  roots.push(root);
+  const onChange = vi.fn();
+  const onTool = vi.fn();
+  const region = {
+    ...createQuickEditZoomRegion({ id: 'spatial-sections', at: 0 }),
+    perspective: { ...DEFAULT_QUICK_EDIT_PERSPECTIVE, enabled: true, rotateX: 10, rotateY: 22 },
+    depthOfField: { ...DEFAULT_QUICK_EDIT_DEPTH, enabled: false, x: 0.25, strength: 0.5 },
+  };
+  act(() =>
+    root.render(
+      <ReviewSpatialInspector
+        section="orientation"
+        tool="tilt"
+        onTool={onTool}
+        region={region}
+        onChange={onChange}
+      />
+    )
+  );
+  expect(host.querySelector('input[aria-label="gallery.videoReview.perspectiveX"]')).not.toBeNull();
+  expect(host.querySelector('input[aria-label="gallery.videoReview.perspectiveY"]')).not.toBeNull();
+  expect(host.querySelector('input[aria-label="gallery.videoReview.perspectiveZ"]')).not.toBeNull();
+  expect(
+    host.querySelector('input[aria-label="gallery.videoReview.perspectiveStrength"]')
+  ).toBeNull();
+  act(() =>
+    host
+      .querySelector<HTMLButtonElement>(
+        'button[aria-label="gallery.videoReview.spatialToolRotation"]'
+      )!
+      .click()
+  );
+  expect(onTool).toHaveBeenCalledWith('rotation');
+  expect(onChange).not.toHaveBeenCalled();
+
+  act(() =>
+    root.render(
+      <ReviewSpatialInspector section="optics" tool="tilt" region={region} onChange={onChange} />
+    )
+  );
+  expect(
+    host.querySelector('input[aria-label="gallery.videoReview.perspectiveStrength"]')
+  ).not.toBeNull();
+
+  // Off mode: hides depth fields and focus-in-frame button.
+  act(() =>
+    root.render(
+      <ReviewSpatialInspector
+        section="focus"
+        tool="tilt"
+        onTool={onTool}
+        region={region}
+        onChange={onChange}
+      />
+    )
+  );
+  expect(host.querySelector('[aria-label="gallery.videoReview.depthMode"]')).not.toBeNull();
+  expect(host.querySelector('input[aria-label="gallery.videoReview.depthStrength"]')).toBeNull();
+  expect(host.querySelector('[data-ui="focus.camera.focusGesture"]')).toBeNull();
+
+  // Depth mode: shows depth fields but omits area focus-in-frame picker.
+  const depthRegion = {
+    ...region,
+    depthOfField: { ...region.depthOfField, enabled: true, mode: 'depth' as const },
+  };
+  act(() =>
+    root.render(
+      <ReviewSpatialInspector
+        section="focus"
+        tool="tilt"
+        onTool={onTool}
+        region={depthRegion}
+        onChange={onChange}
+      />
+    )
+  );
+  expect(
+    host.querySelector('input[aria-label="gallery.videoReview.depthStrength"]')
+  ).not.toBeNull();
+  expect(host.querySelector('[data-ui="focus.camera.focusGesture"]')).toBeNull();
+
+  // Area mode: shows contextual focus-in-frame picker and toggles focus tool.
+  const areaRegion = {
+    ...region,
+    depthOfField: { ...region.depthOfField, enabled: true, mode: 'area' as const },
+  };
+  act(() =>
+    root.render(
+      <ReviewSpatialInspector
+        section="focus"
+        tool="tilt"
+        onTool={onTool}
+        region={areaRegion}
+        onChange={onChange}
+      />
+    )
+  );
+  const pickFocusBtn = host.querySelector<HTMLButtonElement>(
+    'button[aria-label="gallery.videoReview.cameraPickFocusInFrame"]'
+  )!;
+  expect(pickFocusBtn).not.toBeNull();
+  expect(pickFocusBtn.getAttribute('aria-pressed')).toBe('false');
+  act(() => pickFocusBtn.click());
+  expect(onTool).toHaveBeenLastCalledWith('focus');
+  expect(onChange).not.toHaveBeenCalled();
+
+  act(() =>
+    root.render(
+      <ReviewSpatialInspector
+        section="focus"
+        tool="focus"
+        onTool={onTool}
+        region={areaRegion}
+        revealPreciseToken={1}
+        onChange={onChange}
+      />
+    )
+  );
+  expect(
+    host.querySelector('input[aria-label="gallery.videoReview.depthStrength"]')
+  ).not.toBeNull();
+  expect(host.querySelector<HTMLDetailsElement>('details')?.open).toBe(true);
+  expect(host.querySelector('input[aria-label="gallery.videoReview.depthX"]')).not.toBeNull();
+  act(() =>
+    host
+      .querySelector<HTMLButtonElement>(
+        'button[aria-label="gallery.videoReview.cameraPickFocusInFrame"]'
+      )!
+      .click()
+  );
+  expect(onTool).toHaveBeenLastCalledWith('tilt');
+});
+
+it('reuses precise depth disclosure owner on initial reveal', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  hosts.push(host);
+  const root = createRoot(host);
+  roots.push(root);
+  const saved: Record<string, unknown> = {};
+  const store = createInspectorDisclosureStore({
+    get: async () => ({ ...saved }),
+    set: async (values) => {
+      Object.assign(saved, values);
+    },
+  });
+  const key = JSON.stringify(['zoom', 'gallery.videoReview.depthOfField']);
+  void store.set(key, false);
+  const region = {
+    ...createQuickEditZoomRegion({ id: 'depth-owner', at: 0 }),
+    perspective: { ...DEFAULT_QUICK_EDIT_PERSPECTIVE, enabled: true },
+    depthOfField: { ...DEFAULT_QUICK_EDIT_DEPTH, enabled: true, x: 0.3, strength: 0.5 },
+  };
+  const render = (token: number) =>
+    act(() =>
+      root.render(
+        <InspectorDisclosurePreferences scope="zoom" store={store}>
+          <ReviewSpatialInspector
+            section="focus"
+            tool="tilt"
+            region={region}
+            revealPreciseToken={token}
+            onChange={vi.fn()}
+          />
+        </InspectorDisclosurePreferences>
+      )
+    );
+  render(1);
+  expect(host.querySelector<HTMLDetailsElement>('details')?.open).toBe(true);
+  expect(store.read(key)).toBe(true);
+  render(1);
+  expect(host.querySelector<HTMLDetailsElement>('details')?.open).toBe(true);
+});
+
+it('opens Precise Position and focuses requested depth field on revealPrecise', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  hosts.push(host);
+  const root = createRoot(host);
+  roots.push(root);
+  const onChange = vi.fn();
+  const onHandled = vi.fn();
+  const region = {
+    ...createQuickEditZoomRegion({ id: 'depth-focus', at: 0 }),
+    perspective: { ...DEFAULT_QUICK_EDIT_PERSPECTIVE, enabled: true },
+    depthOfField: {
+      ...DEFAULT_QUICK_EDIT_DEPTH,
+      enabled: true,
+      x: 0.25,
+      width: 0.35,
+      strength: 0.5,
+    },
+  };
+  act(() =>
+    root.render(
+      <ReviewSpatialInspector
+        section="focus"
+        tool="tilt"
+        region={region}
+        revealPrecise={{ field: 'x', seq: 1 }}
+        onRevealPreciseHandled={onHandled}
+        onChange={onChange}
+      />
+    )
+  );
+  const details = host.querySelector<HTMLDetailsElement>('details')!;
+  const depthX = host.querySelector<HTMLInputElement>(
+    'input[aria-label="gallery.videoReview.depthX"]'
+  )!;
+  expect(details.open).toBe(true);
+  expect(depthX).not.toBeNull();
+  expect(document.activeElement).toBe(depthX);
+  expect(onHandled).toHaveBeenCalledWith(1);
+  expect(onChange).not.toHaveBeenCalled();
+
+  act(() =>
+    root.render(
+      <ReviewSpatialInspector
+        section="focus"
+        tool="tilt"
+        region={region}
+        revealPrecise={{ field: 'width', seq: 2 }}
+        onRevealPreciseHandled={onHandled}
+        onChange={onChange}
+      />
+    )
+  );
+  const depthWidth = host.querySelector<HTMLInputElement>(
+    'input[aria-label="gallery.videoReview.depthWidth"]'
+  )!;
+  expect(depthWidth).not.toBeNull();
+  expect(document.activeElement).toBe(depthWidth);
+  expect(onHandled).toHaveBeenCalledWith(2);
+  expect(onChange).not.toHaveBeenCalled();
+});

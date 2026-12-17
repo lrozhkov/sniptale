@@ -559,7 +559,11 @@ it.each(['video', 'freeze'] as const)(
         paints.shift()!(0);
         paints.shift()!(0);
       });
-      if (kind === 'video') expect(receipt).toHaveBeenCalledExactlyOnceWith('blob:source', 6);
+      if (kind === 'video')
+        expect(receipt).toHaveBeenCalledExactlyOnceWith('blob:source', 6, {
+          resultTime: 6,
+          currentScene: true,
+        });
       else expect(receipt).not.toHaveBeenCalled();
     } finally {
       act(() => root.unmount());
@@ -889,6 +893,156 @@ it('activates stage drag interaction on pointer movement and cancels cleanly on 
   } finally {
     act(() => root.unmount());
     host.remove();
+    io.present.mockReset();
+  }
+});
+
+it('reports terminal main presentation failure only while active, ignoring pending and fallback', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  );
+  const paints: FrameRequestCallback[] = [];
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    paints.push(callback);
+    return paints.length;
+  });
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
+  const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800);
+  const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(450);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const video = { current: null as HTMLVideoElement | null };
+  const source = { width: 640, height: 360, duration: 10, mimeType: 'video/webm', size: 1 };
+  const background = { enabled: false as const };
+  const onPresentedTime = vi.fn();
+  const onPresentationStatus = vi.fn();
+  const renderStage = (
+    url: string,
+    active: boolean,
+    phase: 'inactive' | 'pending' | 'ready' | 'failed',
+    extra?: { generation?: number; currentScene?: boolean }
+  ) => {
+    io.present.mockReturnValue({
+      active,
+      status: {
+        phase,
+        ...extra,
+        actualRaster: active ? { width: 800, height: 450 } : null,
+      },
+      retry: vi.fn(),
+      onCommentPreview: vi.fn(),
+      onWebcamPreview: vi.fn(),
+      webcamManual: { phase: 'ready', duration: 10, ready: true, onPreviewPlacement: vi.fn() },
+      watermarkManual: { bounds: null },
+    });
+    act(() =>
+      root.render(
+        <ReviewStage
+          source={source}
+          url={url}
+          video={video}
+          drawing={false}
+          region={undefined}
+          scene={{ background, camera: { scale: 1, centerX: 0.5, centerY: 0.5 } }}
+          preview={{
+            playing: false,
+            preferences: {
+              renderer: 'gpu',
+              rasterPreset: 'current',
+              frameRate: 'current',
+              pausedQuality: 'same',
+              showFrameRate: false,
+            },
+            sourceToResult: (time) => time,
+            readPosition: () => ({
+              epoch: 1,
+              mapRevision: 1,
+              resultTime: 4,
+              source: { kind: 'video', sourceTime: 4, mediaTime: 4, segmentId: 'video' },
+              media: { sourceId: url, time: 4 },
+            }),
+            onPresentedTime,
+            onPresentationStatus,
+          }}
+          onRegion={vi.fn()}
+          onReady={vi.fn()}
+          onTime={vi.fn()}
+          onPlaying={vi.fn()}
+          onError={vi.fn()}
+        />
+      )
+    );
+  };
+  try {
+    renderStage('blob:source', true, 'pending');
+    expect(onPresentationStatus).not.toHaveBeenCalled();
+
+    renderStage('blob:source', true, 'ready');
+    expect(onPresentationStatus).not.toHaveBeenCalled();
+    const receipt = reviewPresentedGeometry(
+      { source, background, zoomRegions: [], comments: [], keys: [], clicks: [] },
+      { canonical: source, backing: { width: 800, height: 450 } },
+      2,
+      { scale: 1, centerX: 0.5, centerY: 0.5 }
+    );
+    act(() => io.present.mock.lastCall![0].onGeometry(receipt, 2, 'blob:source'));
+    expect(onPresentedTime).toHaveBeenCalledExactlyOnceWith('blob:source', 2, {
+      resultTime: 2,
+      generation: undefined,
+      currentScene: true,
+    });
+
+    // Phase-only or stale-scene failure must not claim currentScene: true.
+    renderStage('blob:source', true, 'failed');
+    renderStage('blob:source', true, 'failed', { generation: 1, currentScene: false });
+    expect(onPresentationStatus).not.toHaveBeenCalled();
+
+    renderStage('blob:source', true, 'failed', { generation: 2, currentScene: true });
+    renderStage('blob:source', true, 'failed', { generation: 2, currentScene: true });
+    expect(onPresentationStatus).toHaveBeenCalledExactlyOnceWith('blob:source', {
+      phase: 'failed',
+      generation: 2,
+      currentScene: true,
+    });
+
+    // Native fallback does not report manual failure and still publishes accepted native frames.
+    renderStage('blob:source', false, 'failed', { generation: 2, currentScene: true });
+    expect(onPresentationStatus).toHaveBeenCalledTimes(1);
+    const element = video.current!;
+    Object.defineProperty(element, 'requestVideoFrameCallback', {
+      configurable: true,
+      value: undefined,
+    });
+    Object.defineProperty(element, 'currentTime', { configurable: true, value: 4 });
+    act(() => element.dispatchEvent(new Event('seeked')));
+    act(() => {
+      paints.shift()!(0);
+      paints.shift()!(0);
+    });
+    expect(onPresentedTime).toHaveBeenCalledTimes(2);
+    expect(onPresentedTime).toHaveBeenLastCalledWith('blob:source', 4, {
+      resultTime: 4,
+      currentScene: true,
+    });
+
+    renderStage('blob:next', true, 'failed', { generation: 1, currentScene: true });
+    expect(onPresentationStatus).toHaveBeenCalledTimes(2);
+    expect(onPresentationStatus).toHaveBeenLastCalledWith('blob:next', {
+      phase: 'failed',
+      generation: 1,
+      currentScene: true,
+    });
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    width.mockRestore();
+    height.mockRestore();
     io.present.mockReset();
   }
 });
