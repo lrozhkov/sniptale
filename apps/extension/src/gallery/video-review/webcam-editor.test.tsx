@@ -1193,6 +1193,8 @@ it('publishes webcam marker drag display time and clears on pointer-up before de
   const admit = (action: () => void) => {
     pendingAdmit = action;
   };
+  let clockMs = 0;
+  const now = vi.spyOn(performance, 'now').mockImplementation(() => clockMs);
   try {
     act(() =>
       localRoot.render(
@@ -1252,6 +1254,7 @@ it('publishes webcam marker drag display time and clears on pointer-up before de
     pendingAdmit = undefined;
     dispatchPointer('pointerdown', 400, 2);
     expect(onBoundaryTime).not.toHaveBeenCalled();
+    clockMs += 120;
     dispatchPointer('pointermove', 500, 2);
     expect(onBoundaryTime.mock.calls).toEqual([[5, expect.any(Function)]]);
     expect(host.querySelector<HTMLElement>('[data-resizing]')?.style.left).toBe(
@@ -1269,6 +1272,7 @@ it('publishes webcam marker drag display time and clears on pointer-up before de
     movePosition.mockClear();
     pendingAdmit = undefined;
     dispatchPointer('pointerdown', 400, 3);
+    clockMs += 120;
     dispatchPointer('pointermove', 500, 3);
     expect(onBoundaryTime.mock.calls).toEqual([[5, expect.any(Function)]]);
     act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
@@ -1279,12 +1283,14 @@ it('publishes webcam marker drag display time and clears on pointer-up before de
     onBoundaryTime.mockClear();
     pendingAdmit = undefined;
     dispatchPointer('pointerdown', 400, 4);
+    clockMs += 120;
     dispatchPointer('pointermove', 500, 4);
     dispatchPointer('lostpointercapture', 500, 4);
     expect(onBoundaryTime.mock.calls).toEqual([[5, expect.any(Function)], [null]]);
     act(() => pendingAdmit?.());
     expect(movePosition).not.toHaveBeenCalled();
   } finally {
+    now.mockRestore();
     act(() => localRoot.unmount());
     host.remove();
   }
@@ -1483,6 +1489,8 @@ it('publishes a memoized webcam position drag draft without reissuing resources 
         </div>
       )
     );
+  let clockMs = 0;
+  const now = vi.spyOn(performance, 'now').mockImplementation(() => clockMs);
   try {
     renderMarker();
     const lane = host.querySelector<HTMLDivElement>('[data-test-webcam-lane]')!;
@@ -1510,6 +1518,7 @@ it('publishes a memoized webcam position drag draft without reissuing resources 
 
     // Drag p1 from 2s (x=200) to 4s (x=400) without writing or reissuing resources.
     dispatchPointer('pointerdown', 200, 1);
+    clockMs += 120;
     dispatchPointer('pointermove', 400, 1);
     expect(movePosition).not.toHaveBeenCalled();
     const [gesture, displayTime, draft] = gestureGuideSpy.mock.calls.at(-1)!;
@@ -1535,6 +1544,7 @@ it('publishes a memoized webcam position drag draft without reissuing resources 
     expect(movePosition).not.toHaveBeenCalled();
     expect(authoredBase.webcam?.positions[0]?.time).toBe(2);
   } finally {
+    now.mockRestore();
     act(() => localRoot.unmount());
     host.remove();
   }

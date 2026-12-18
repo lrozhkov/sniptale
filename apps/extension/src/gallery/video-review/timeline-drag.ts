@@ -103,33 +103,121 @@ export function reviewTimelineLaneTime(
 
 export function startReviewRangeDrag(
   event: React.PointerEvent<HTMLDivElement>,
-  range: { start: number; end: number }
+  range: { start: number; end: number },
+  intent: ReviewTimelineDragIntentKind = 'move'
 ) {
   return {
     x: event.clientX,
     width: event.currentTarget.parentElement!.getBoundingClientRect().width,
     range: { start: range.start, end: range.end },
     moved: false,
+    dragIntent: createReviewTimelineDragIntent(event.clientX, intent),
     node: event.currentTarget,
     pointerId: event.pointerId,
   };
 }
 
-export function updateReviewRangeDrag<T extends { width: number; x: number; moved: boolean }>(
-  current: T | null,
-  clientX: number
-): current is T {
-  if (!current || current.width <= 0) return false;
-  current.moved ||= Math.abs(clientX - current.x) > 3;
-  return true;
+const REVIEW_TIMELINE_DRAG_INTENT_PX = 6;
+const REVIEW_TIMELINE_RESIZE_INTENT_PX = 4;
+export const REVIEW_TIMELINE_DRAG_HOLD_MS = 120;
+
+type ReviewTimelineDragIntentKind = 'move' | 'resize' | 'key';
+
+export interface ReviewTimelineDragIntent {
+  readonly kind: ReviewTimelineDragIntentKind;
+  readonly downAt: number;
+  anchorX: number;
+  armed: boolean;
+  active: boolean;
 }
 
-export function finishReviewRangeDrag<T>(
+function reviewTimelineDragNow(): number {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now();
+}
+
+export function createReviewTimelineDragIntent(
+  clientX: number,
+  kind: ReviewTimelineDragIntentKind = 'move',
+  now: number = reviewTimelineDragNow()
+): ReviewTimelineDragIntent {
+  return {
+    kind,
+    downAt: now,
+    anchorX: clientX,
+    armed: kind === 'resize',
+    active: false,
+  };
+}
+
+export function hasReviewTimelineDragIntent(
+  startX: number,
+  clientX: number,
+  kind: ReviewTimelineDragIntentKind = 'move'
+): boolean {
+  const threshold =
+    kind === 'resize' ? REVIEW_TIMELINE_RESIZE_INTENT_PX : REVIEW_TIMELINE_DRAG_INTENT_PX;
+  return Math.abs(clientX - startX) >= threshold;
+}
+
+/**
+ * Shared intent gate for timeline item/key moves and dedicated resize handles.
+ * Body/key drags require holding for REVIEW_TIMELINE_DRAG_HOLD_MS before measuring
+ * REVIEW_TIMELINE_DRAG_INTENT_PX; pre-arm motion rebases anchorX to prevent jump on activation.
+ */
+export function advanceReviewTimelineDragIntent(
+  intent: ReviewTimelineDragIntent,
+  clientX: number,
+  now: number = reviewTimelineDragNow()
+): boolean {
+  if (intent.active) return true;
+  if (!intent.armed) {
+    if (now - intent.downAt < REVIEW_TIMELINE_DRAG_HOLD_MS) {
+      intent.anchorX = clientX;
+      return false;
+    }
+    intent.armed = true;
+  }
+  if (hasReviewTimelineDragIntent(intent.anchorX, clientX, intent.kind)) {
+    intent.active = true;
+  }
+  return intent.active;
+}
+
+export function updateReviewRangeDrag<
+  T extends {
+    width: number;
+    x: number;
+    moved: boolean;
+    dragIntent?: ReviewTimelineDragIntent;
+  },
+>(
+  current: T | null,
+  clientX: number,
+  intent: ReviewTimelineDragIntentKind = 'move',
+  now: number = reviewTimelineDragNow()
+): boolean {
+  if (!current || current.width <= 0) return false;
+  if (current.moved) return true;
+  const gate = (current.dragIntent ??= createReviewTimelineDragIntent(current.x, intent, now));
+  const wasArmed = gate.armed;
+  const active = advanceReviewTimelineDragIntent(gate, clientX, now);
+  if (!gate.armed && !wasArmed) {
+    current.x = gate.anchorX;
+  }
+  current.moved = active;
+  return current.moved;
+}
+
+export function finishReviewRangeDrag<T extends { pointerId?: number }>(
   drag: MutableRefObject<T | null>,
   event: React.PointerEvent<HTMLDivElement>,
   reset: () => void
 ): T | null {
   const current = drag.current;
+  if (!current || (current.pointerId !== undefined && current.pointerId !== event.pointerId))
+    return null;
   drag.current = null;
   reset();
   if (event.currentTarget.hasPointerCapture(event.pointerId))

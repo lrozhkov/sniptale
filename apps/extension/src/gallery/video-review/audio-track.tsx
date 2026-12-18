@@ -3,7 +3,12 @@ import { useReviewTimelineSnap, type ReviewTimelineSnap } from './timeline-magne
 import { reviewMusicRoles } from '../../features/video/review/advanced/types';
 import { ReviewTrackVisibilityButton, useReviewMusicSplit } from './track-row';
 import { reviewTrackMetrics, ReviewTrackRow, ReviewTrackCuts } from './track-row';
-import { useReviewGestureCancellation } from './timeline-drag';
+import {
+  createReviewTimelineDragIntent,
+  updateReviewRangeDrag,
+  useReviewGestureCancellation,
+  type ReviewTimelineDragIntent,
+} from './timeline-drag';
 import { useReviewResizeBoundary } from './timeline-resize-guide';
 import { retimeReviewVoiceover } from '../../features/video/review/voiceover-timing';
 import {
@@ -225,6 +230,7 @@ interface AudioDragState {
   sourceAtPointer: number;
   width: number;
   moved: boolean;
+  dragIntent: ReviewTimelineDragIntent;
   pointerId: number;
   node: HTMLDivElement;
 }
@@ -601,6 +607,7 @@ function ReviewAudioClipBlock(props: ReviewAudioClipBlockProps) {
       data-audio-id={clip.id}
       data-audio-role={props.lane === 'music' ? (clip.role ?? 'music') : 'voiceover'}
       data-review-removal-key={`audio:${clip.id}`}
+      data-review-draggable={!props.busy ? 'true' : undefined}
       data-review-dragging={props.dragging ? 'true' : undefined}
       tabIndex={0}
       aria-label={accessibleLabel}
@@ -747,11 +754,12 @@ function reviewAudioClipGesture(
           ? event.target.closest('[data-audio-edge]')?.getAttribute('data-audio-edge')
           : null;
       const laneBounds = event.currentTarget.parentElement!.getBoundingClientRect();
+      const mode = edge === 'start' || edge === 'end' ? edge : 'move';
       props.drag.current = {
         original: props.shown,
         admission,
         lane: props.lane,
-        edge: edge === 'start' || edge === 'end' ? edge : 'move',
+        edge: mode,
         x: event.clientX,
         sourceAtPointer: reviewTimelinePointerSource(
           event.clientX,
@@ -761,16 +769,31 @@ function reviewAudioClipGesture(
         ),
         width: laneBounds.width,
         moved: false,
+        dragIntent: createReviewTimelineDragIntent(
+          event.clientX,
+          mode === 'move' ? 'move' : 'resize'
+        ),
         pointerId: event.pointerId,
         node: event.currentTarget,
       };
-      props.onPreview({ clip, guide: null });
       event.currentTarget.setPointerCapture(event.pointerId);
     },
     onPointerMove: (event: ReactPointerEvent<HTMLDivElement>) => {
       const current = props.drag.current;
-      if (!current || current.width <= 0) return;
-      current.moved ||= Math.abs(event.clientX - current.x) > 3;
+      if (!current || current.pointerId !== event.pointerId) return;
+      if (
+        !updateReviewRangeDrag(current, event.clientX, current.edge === 'move' ? 'move' : 'resize')
+      ) {
+        if (!current.dragIntent.armed) {
+          current.sourceAtPointer = reviewTimelinePointerSource(
+            event.clientX,
+            event.currentTarget.parentElement!.getBoundingClientRect(),
+            props.duration,
+            props.projection
+          );
+        }
+        return;
+      }
       const display = props.sourceProjection?.display ?? props.projection?.display;
       const stored = props.clips.find((item) => item.id === current.original.id);
       if (!stored) return;
@@ -1048,9 +1071,15 @@ function reviewAudioClipGesture(
           : null;
       props.onPreview({ clip: next, guide });
     },
-    onPointerUp: props.onCommit,
-    onPointerCancel: props.onCancel,
-    onLostPointerCapture: props.onCancel,
+    onPointerUp: (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (props.drag.current?.pointerId === event.pointerId) props.onCommit();
+    },
+    onPointerCancel: (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (props.drag.current?.pointerId === event.pointerId) props.onCancel();
+    },
+    onLostPointerCapture: (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (props.drag.current?.pointerId === event.pointerId) props.onCancel();
+    },
   };
 }
 

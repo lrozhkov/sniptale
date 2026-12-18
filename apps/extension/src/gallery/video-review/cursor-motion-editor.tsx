@@ -80,7 +80,13 @@ import { SegmentedRow } from '../../ui/compact-inspector-controls';
 import { DraftNumericRow } from '../../ui/compact-inspector-controls/numeric-preview';
 import { useReviewTimelineSnap } from './timeline-magnets';
 import { useReviewGestureGuide } from './timeline-resize-guide';
-import { reviewTimelineLaneTime, useReviewDragEscape } from './timeline-drag';
+import {
+  advanceReviewTimelineDragIntent,
+  createReviewTimelineDragIntent,
+  reviewTimelineLaneTime,
+  useReviewDragEscape,
+  type ReviewTimelineDragIntent,
+} from './timeline-drag';
 import {
   ReviewKeyframeMarkers,
   resolveCursorMotionPhaseAtResultTime,
@@ -883,6 +889,7 @@ function CursorMotionPill({
     maxAt?: number;
     after?: { start: number; end: number };
     moved: boolean;
+    dragIntent: ReviewTimelineDragIntent;
     node: HTMLDivElement;
     pointerId: number;
   } | null>(null);
@@ -980,6 +987,7 @@ function CursorMotionPill({
         minAt: m.points[index - 1]!.at + MIN_FOCUS_KEY_GAP,
         maxAt: m.points[index + 1]!.at - MIN_FOCUS_KEY_GAP,
         moved: false,
+        dragIntent: createReviewTimelineDragIntent(event.clientX, 'key'),
         node: event.currentTarget,
         pointerId: event.pointerId,
       };
@@ -988,14 +996,19 @@ function CursorMotionPill({
       return;
     }
     if (edge) doubleClickArmed.current = false;
+    const mode = edge === 'start' || edge === 'end' ? edge : 'move';
     drag.current = {
       x: event.clientX,
       width: laneBounds.width,
       laneLeft: laneBounds.left,
-      edge: edge === 'start' || edge === 'end' ? edge : 'move',
+      edge: mode,
       start: displayClock ? displayStart : m.start,
       end: displayClock ? displayEnd : m.end,
       moved: false,
+      dragIntent: createReviewTimelineDragIntent(
+        event.clientX,
+        mode === 'move' ? 'move' : 'resize'
+      ),
       node: event.currentTarget,
       pointerId: event.pointerId,
     };
@@ -1073,6 +1086,7 @@ function CursorMotionPill({
         m.end
       )}
       data-review-removal-key={`cursor-motion:${m.id}`}
+      data-review-draggable={!busy ? 'true' : undefined}
       data-review-dragging={draft !== undefined ? 'true' : undefined}
       data-review-snap-domain="display"
       data-review-snap-start={displayStart}
@@ -1125,11 +1139,14 @@ function CursorMotionPill({
         const d = drag.current;
         if (!isOwnedDrag(d, e)) return;
         e.stopPropagation();
-        if (Math.abs(e.clientX - d.x) > 3) {
+        if (!d.moved) {
+          if (!advanceReviewTimelineDragIntent(d.dragIntent, e.clientX)) {
+            if (!d.dragIntent.armed) d.x = d.dragIntent.anchorX;
+            return;
+          }
           suppressPillClick.current = true;
           d.moved = true;
         }
-        if (!d.moved) return;
         if (d.point) {
           if (d.minAt === undefined || d.maxAt === undefined || d.minAt > d.maxAt) return;
           const deltaDisplay = ((e.clientX - d.x) / Math.max(1, d.width)) * display.duration;

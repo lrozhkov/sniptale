@@ -353,7 +353,7 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
   let publishedEpoch = -1;
   let publishedSceneVersion = -1;
   let immediateInteractionEpoch = -1;
-  let immediateInteractionScheduled = false;
+  let immediateScheduled = false;
   let lastBufferedTime = -Infinity;
   let lastBufferedRefresh: number | undefined;
   let lastBufferedDisplayClock: { epoch: number; mapRevision: number } | undefined;
@@ -363,6 +363,7 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
   const current = (version: number) => !disposed && !failed && state?.visible && epoch === version;
   const canRunImmediateInteraction = (version: number) =>
     current(version) && immediateInteractionEpoch === version && publishedEpoch === version;
+  const canRunImmediatePrime = (version: number) => current(version) && !!state?.priming;
   // Browser frame clocks can round a 30 FPS interval to 33.3 ms.
   const due = (since: number) =>
     !state?.frameRate ||
@@ -636,14 +637,22 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
         return;
       }
     }
-    if (pending && active.size === 0 && canRunImmediateInteraction(epoch)) {
-      if (immediateInteractionScheduled) return;
+    if (
+      pending &&
+      active.size === 0 &&
+      (canRunImmediatePrime(epoch) || canRunImmediateInteraction(epoch))
+    ) {
+      if (immediateScheduled) return;
       cancelTick();
-      immediateInteractionScheduled = true;
+      immediateScheduled = true;
       const version = epoch;
       queueMicrotask(() => {
-        immediateInteractionScheduled = false;
-        if (pending && active.size === 0 && canRunImmediateInteraction(version)) {
+        immediateScheduled = false;
+        if (pending && active.size === 0 && canRunImmediatePrime(version)) {
+          const next = pending;
+          pending = null;
+          void present(next, true, dependencies.maximumInFlight?.(next.scene) ?? 1, true);
+        } else if (pending && active.size === 0 && canRunImmediateInteraction(version)) {
           const next = pending;
           pending = null;
           void present(next, false, 1);
@@ -651,6 +660,7 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
       });
       return;
     }
+    if (state.priming) return;
     if (tick !== null) return;
     if (
       !publication &&
@@ -669,11 +679,7 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
         if (!state?.visible || failed || disposed) return;
         publication?.();
         if (state.priming) {
-          if (active.size === 0 && pending) {
-            const next = pending;
-            pending = null;
-            void present(next, true, dependencies.maximumInFlight?.(next.scene) ?? 1, true);
-          }
+          schedule();
           return;
         }
         if (state.playing && !state.interacting && dependencies.captureObsolete) {

@@ -2,6 +2,7 @@
 import { act, Profiler, useContext, useLayoutEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
+import { REVIEW_TIMELINE_DRAG_HOLD_MS } from './timeline-drag';
 import {
   ReviewSelectionActionsSurface,
   ReviewSelectionActionsToolbar,
@@ -706,6 +707,173 @@ it('disables interval when bounds are unavailable and skips inactive checks', as
     await act(async () => root.unmount());
     host.remove();
     visibleRects.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('syncs click capture drag intent to hold + 6px on timeline items and immediate 4px on resize handles', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  let now = 1000;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const onItemClick = vi.fn();
+  let multiKeys: readonly string[] = [];
+  function Harness() {
+    const group = useContext(ReviewTimelineMultiSelectionContext);
+    multiKeys = group?.keys ?? [];
+    return (
+      <div
+        data-ui="gallery.videoReview.timeline"
+        onPointerDownCapture={(event) => {
+          group?.captureModified(event);
+        }}
+      >
+        <div data-review-removal-key="focus:a" onClick={onItemClick}>
+          <span data-edge="start" />
+        </div>
+        <button type="button" data-review-removal-key="focus:b" onClick={onItemClick}>
+          B
+        </button>
+      </div>
+    );
+  }
+  const visible = vi
+    .spyOn(HTMLElement.prototype, 'getClientRects')
+    .mockReturnValue({ length: 1 } as DOMRectList);
+  const dispatchPointer = (
+    target: Element,
+    type: string,
+    clientX: number,
+    extra: MouseEventInit = {}
+  ) => {
+    const event = new MouseEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      button: 0,
+      buttons: type === 'pointerup' ? 0 : 1,
+      clientX,
+      ...extra,
+    });
+    Object.defineProperty(event, 'pointerId', { value: 1 });
+    target.dispatchEvent(event);
+  };
+  try {
+    await act(async () =>
+      root.render(
+        <div data-ui="gallery.videoReview.dialog">
+          <ReviewSelectionActionsSurface
+            selection={{ kind: 'zoom', id: 'a' }}
+            visible
+            disabled={false}
+          >
+            <Harness />
+          </ReviewSelectionActionsSurface>
+        </div>
+      )
+    );
+    const second = host.querySelector<HTMLButtonElement>('[data-review-removal-key="focus:b"]')!;
+    const resizeHandle = host.querySelector<HTMLElement>('[data-edge="start"]')!;
+
+    // 5px right-to-left Ctrl+click keeps click capture active for multi-selection.
+    await act(async () => {
+      dispatchPointer(second, 'pointerdown', 200, { ctrlKey: true });
+      now += REVIEW_TIMELINE_DRAG_HOLD_MS;
+      dispatchPointer(second, 'pointermove', 195, { ctrlKey: true });
+      dispatchPointer(second, 'pointerup', 195, { ctrlKey: true });
+      second.dispatchEvent(
+        new MouseEvent('click', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          detail: 1,
+          clientX: 195,
+          ctrlKey: true,
+        })
+      );
+    });
+    expect(multiKeys).toEqual(['focus:a', 'focus:b']);
+
+    // Quick >6px swipe before hold expires keeps click capture active for selection.
+    onItemClick.mockClear();
+    await act(async () => {
+      dispatchPointer(second, 'pointerdown', 200);
+      now += 40;
+      dispatchPointer(second, 'pointermove', 170);
+      dispatchPointer(second, 'pointerup', 170);
+      second.dispatchEvent(
+        new MouseEvent('click', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          detail: 1,
+          clientX: 170,
+        })
+      );
+    });
+    expect(onItemClick).toHaveBeenCalledTimes(1);
+
+    // Held 5px right-to-left plain click does not suppress item click.
+    onItemClick.mockClear();
+    await act(async () => {
+      dispatchPointer(second, 'pointerdown', 200);
+      now += REVIEW_TIMELINE_DRAG_HOLD_MS;
+      dispatchPointer(second, 'pointermove', 195);
+      dispatchPointer(second, 'pointerup', 195);
+      second.dispatchEvent(
+        new MouseEvent('click', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          detail: 1,
+          clientX: 195,
+        })
+      );
+    });
+    expect(onItemClick).toHaveBeenCalledTimes(1);
+
+    // Held 6px right-to-left drag suppresses item click.
+    onItemClick.mockClear();
+    await act(async () => {
+      dispatchPointer(second, 'pointerdown', 200);
+      now += REVIEW_TIMELINE_DRAG_HOLD_MS;
+      dispatchPointer(second, 'pointermove', 194);
+      dispatchPointer(second, 'pointerup', 194);
+      second.dispatchEvent(
+        new MouseEvent('click', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          detail: 1,
+          clientX: 194,
+        })
+      );
+    });
+    expect(onItemClick).not.toHaveBeenCalled();
+
+    // 4px resize handle drag suppresses item click immediately without waiting for hold.
+    onItemClick.mockClear();
+    await act(async () => {
+      dispatchPointer(resizeHandle, 'pointerdown', 200);
+      dispatchPointer(resizeHandle, 'pointermove', 196);
+      dispatchPointer(resizeHandle, 'pointerup', 196);
+      resizeHandle.dispatchEvent(
+        new MouseEvent('click', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          detail: 1,
+          clientX: 196,
+        })
+      );
+    });
+    expect(onItemClick).not.toHaveBeenCalled();
+  } finally {
+    clock.mockRestore();
+    await act(async () => root.unmount());
+    host.remove();
+    visible.mockRestore();
     vi.unstubAllGlobals();
   }
 });

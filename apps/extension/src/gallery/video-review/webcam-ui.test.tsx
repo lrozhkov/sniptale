@@ -12,6 +12,7 @@ import { ReviewWebcamInspector } from './webcam-inspector';
 import { cancelReviewTimelineGestures } from './timeline-drag';
 import { ReviewWebcamTrack } from './webcam-track';
 import { ReviewWebcamOverlay } from './webcam-overlay';
+import { REVIEW_TIMELINE_DRAG_HOLD_MS } from './timeline-drag';
 import { createTrackProjection } from './track-projection';
 import { mountReviewWebcamPreview } from './webcam-preview';
 
@@ -552,22 +553,32 @@ it('drags position markers once, cancels with Escape, and offers keyboard nudges
   render = () =>
     root.render(<ReviewWebcamTrack editor={editor} projection={createTrackProjection(12, [])} />);
   act(render);
-  const marker = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.webcamPosition"]')!;
-  pointer(marker, 'pointerdown', 200);
-  pointer(marker, 'pointermove', 400);
-  expect(editor.movePosition).not.toHaveBeenCalled();
-  pointer(marker, 'pointerup', 400);
-  expect(editor.movePosition).toHaveBeenCalledExactlyOnceWith('p0', 4);
-  vi.mocked(editor.movePosition).mockClear();
-  pointer(marker, 'pointerdown', 400);
-  pointer(marker, 'pointermove', 700);
-  act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
-  pointer(marker, 'pointerup', 700);
-  expect(editor.movePosition).not.toHaveBeenCalled();
-  act(() =>
-    marker.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
-  );
-  expect(editor.movePosition).toHaveBeenCalledExactlyOnceWith('p0', 4.1);
+  let now = 1000;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+  try {
+    const marker = host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.webcamPosition"]'
+    )!;
+    pointer(marker, 'pointerdown', 200);
+    now += REVIEW_TIMELINE_DRAG_HOLD_MS;
+    pointer(marker, 'pointermove', 400);
+    expect(editor.movePosition).not.toHaveBeenCalled();
+    pointer(marker, 'pointerup', 400);
+    expect(editor.movePosition).toHaveBeenCalledExactlyOnceWith('p0', 4);
+    vi.mocked(editor.movePosition).mockClear();
+    pointer(marker, 'pointerdown', 400);
+    now += REVIEW_TIMELINE_DRAG_HOLD_MS;
+    pointer(marker, 'pointermove', 700);
+    act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    pointer(marker, 'pointerup', 700);
+    expect(editor.movePosition).not.toHaveBeenCalled();
+    act(() =>
+      marker.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    );
+    expect(editor.movePosition).toHaveBeenCalledExactlyOnceWith('p0', 4.1);
+  } finally {
+    clock.mockRestore();
+  }
 });
 
 it('shows separate covered camera points and commits a move in display coordinates', () => {
@@ -588,13 +599,20 @@ it('shows separate covered camera points and commits a move in display coordinat
     host.querySelectorAll<HTMLElement>('[data-ui="gallery.videoReview.webcamPosition"]')
   );
   expect(markers.map((marker) => marker.dataset['reviewSnapStart'])).toEqual(['3', '4']);
-  const first = markers[0]!;
-  pointer(first, 'pointerdown', 300);
-  pointer(first, 'pointermove', 340);
-  expect(first.style.left).toBe(`${(3.4 / 12) * 100}%`);
-  vi.mocked(editor.movePosition).mockImplementation(() => null);
-  pointer(first, 'pointerup', 350);
-  expect(editor.movePosition).toHaveBeenCalledExactlyOnceWith('covered-3', 3.5);
+  let now = 1000;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+  try {
+    const first = markers[0]!;
+    pointer(first, 'pointerdown', 300);
+    now += REVIEW_TIMELINE_DRAG_HOLD_MS;
+    pointer(first, 'pointermove', 340);
+    expect(first.style.left).toBe(`${(3.4 / 12) * 100}%`);
+    vi.mocked(editor.movePosition).mockImplementation(() => null);
+    pointer(first, 'pointerup', 350);
+    expect(editor.movePosition).toHaveBeenCalledExactlyOnceWith('covered-3', 3.5);
+  } finally {
+    clock.mockRestore();
+  }
 });
 
 it('shows a covered hide interval and sends its resized edge without collapsing it into Cut', () => {
@@ -848,4 +866,77 @@ it('retries the same source range after disabled resize input is refused', () =>
   expect(editor.resizeHidden).toHaveBeenCalledExactlyOnceWith('hidden', { start: 3, end: 4 });
   expect(editor.camera!.hiddenRanges[1]).toEqual({ id: 'hidden', start: 3, end: 4 });
   expect(editor.duration).toBe(12);
+});
+
+it('does not commit a webcam hidden edge resize on a pointerup-only shift without pointermove', () => {
+  renderHidden();
+  const handle = hiddenHandle('start');
+  pointer(handle, 'pointerdown', 200);
+  pointer(handle, 'pointerup', 198);
+  expect(editor.resizeHidden).not.toHaveBeenCalled();
+  expect(editor.camera!.hiddenRanges[1]).toEqual({ id: 'hidden', start: 2, end: 4 });
+});
+
+it('uses immediate 4px for webcam hidden edge resize and hold + 6px for webcam position marker drag', () => {
+  let now = 1000;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+  try {
+    renderHidden();
+    const handle = hiddenHandle('start');
+    const marker = handle.parentElement!;
+    expect(marker.getAttribute('data-review-draggable')).toBeNull();
+    pointer(handle, 'pointerdown', 200);
+    pointer(handle, 'pointermove', 197);
+    expect(marker.getAttribute('data-review-dragging')).toBeNull();
+    pointer(handle, 'pointerup', 197);
+    expect(editor.resizeHidden).not.toHaveBeenCalled();
+
+    pointer(handle, 'pointerdown', 200);
+    pointer(handle, 'pointermove', 196);
+    expect(marker.getAttribute('data-review-dragging')).toBe('true');
+    pointer(handle, 'pointerup', 196);
+    expect(editor.resizeHidden).toHaveBeenCalledExactlyOnceWith('hidden', { start: 1.96, end: 4 });
+
+    editor.camera!.positions = [
+      {
+        id: 'p0',
+        time: 2,
+        placement: editor.camera!.placement,
+        transition: { type: 'none', duration: 0 },
+      },
+    ];
+    render = () =>
+      root.render(<ReviewWebcamTrack editor={editor} projection={createTrackProjection(12, [])} />);
+    act(render);
+    const posMarker = host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.webcamPosition"]'
+    )!;
+    expect(posMarker.dataset['reviewDraggable']).toBe('true');
+
+    // Quick >6px swipe before hold expires stays selection.
+    pointer(posMarker, 'pointerdown', 200);
+    now += 40;
+    pointer(posMarker, 'pointermove', 160);
+    pointer(posMarker, 'pointerup', 160);
+    expect(editor.movePosition).not.toHaveBeenCalled();
+    expect(editor.select).toHaveBeenCalledWith({ kind: 'webcam-position', id: 'p0' }, undefined);
+
+    // Held <6px stays selection.
+    vi.mocked(editor.select).mockClear();
+    pointer(posMarker, 'pointerdown', 200);
+    now += REVIEW_TIMELINE_DRAG_HOLD_MS;
+    pointer(posMarker, 'pointermove', 195);
+    pointer(posMarker, 'pointerup', 195);
+    expect(editor.movePosition).not.toHaveBeenCalled();
+    expect(editor.select).toHaveBeenCalledWith({ kind: 'webcam-position', id: 'p0' }, undefined);
+
+    // Held >=6px moves position cleanly.
+    pointer(posMarker, 'pointerdown', 200);
+    now += REVIEW_TIMELINE_DRAG_HOLD_MS;
+    pointer(posMarker, 'pointermove', 194);
+    pointer(posMarker, 'pointerup', 194);
+    expect(editor.movePosition).toHaveBeenCalledTimes(1);
+  } finally {
+    clock.mockRestore();
+  }
 });

@@ -1,5 +1,10 @@
 import { reviewTimelineHint } from './timeline-hints';
-import { useReviewDragEscape } from './timeline-drag';
+import {
+  createReviewTimelineDragIntent,
+  updateReviewRangeDrag,
+  useReviewDragEscape,
+  type ReviewTimelineDragIntent,
+} from './timeline-drag';
 import { useReviewTimelineSnap } from './timeline-magnets';
 import { reviewTimelineResizeHandleClassName } from './controls';
 import type { CursorFocusTimelineKey } from '../../features/video/project/cursor-focus-path/timeline';
@@ -356,6 +361,8 @@ function ReviewHistoryItem({
     pointerId: number;
     x: number;
     width: number;
+    moved: boolean;
+    dragIntent: ReviewTimelineDragIntent;
     edge: 'start' | 'end' | 'move';
     after?: { start: number; end: number };
   } | null>(null);
@@ -372,6 +379,7 @@ function ReviewHistoryItem({
         ? event.target.closest<HTMLElement>('[data-press-edge]')?.dataset['pressEdge']
         : undefined;
     skipClick.current = edge === 'start' || edge === 'end';
+    const mode = edge === 'start' || edge === 'end' ? edge : 'move';
     drag.current = {
       node: event.currentTarget,
       pointerId: event.pointerId,
@@ -379,7 +387,12 @@ function ReviewHistoryItem({
       width: event.currentTarget
         .closest('[data-ui="gallery.videoReview.historyStrip"]')!
         .getBoundingClientRect().width,
-      edge: edge === 'start' || edge === 'end' ? edge : 'move',
+      moved: false,
+      dragIntent: createReviewTimelineDragIntent(
+        event.clientX,
+        mode === 'move' ? 'move' : 'resize'
+      ),
+      edge: mode,
     };
     event.currentTarget.setPointerCapture(event.pointerId);
   };
@@ -423,8 +436,9 @@ function ReviewHistoryItem({
       onPointerDown={down}
       onPointerMove={(event) => {
         const d = drag.current;
-        if (!d) return;
+        if (!d || event.pointerId !== d.pointerId) return;
         event.stopPropagation();
+        if (!updateReviewRangeDrag(d, event.clientX, d.edge === 'move' ? 'move' : 'resize')) return;
         const delta = ((event.clientX - d.x) / d.width) * props.duration;
         const length = Math.max(0, marker.end - marker.start);
         let start =
@@ -453,29 +467,31 @@ function ReviewHistoryItem({
         }
         if (end < start + (d.edge === 'move' ? 0 : 0.05) || start < 0 || end > props.duration)
           return;
-        if (Math.abs(event.clientX - d.x) > 2) {
-          skipClick.current = true;
-          d.after = { start, end };
-          setDraft(d.after);
-        }
+        skipClick.current = true;
+        d.after = { start, end };
+        setDraft(d.after);
       }}
       onPointerUp={(event) => {
         const d = drag.current;
+        if (!d || event.pointerId !== d.pointerId) return;
         drag.current = null;
         if (event.currentTarget.hasPointerCapture(event.pointerId))
           event.currentTarget.releasePointerCapture(event.pointerId);
-        if (d?.after) props.update(marker, d.after.start, d.after.end);
+        if (d.after) props.update(marker, d.after.start, d.after.end);
         setDraft(undefined);
       }}
-      onLostPointerCapture={() => {
+      onLostPointerCapture={(event) => {
+        if (!drag.current || drag.current.pointerId !== event.pointerId) return;
         drag.current = null;
         setDraft(undefined);
       }}
-      onPointerCancel={() => {
+      onPointerCancel={(event) => {
+        if (!drag.current || drag.current.pointerId !== event.pointerId) return;
         drag.current = null;
         setDraft(undefined);
       }}
       data-review-action-key={`telemetry:${marker.ref.kind}:${marker.ref.id}`}
+      data-review-draggable={props.editable && item.members.length === 1 ? 'true' : undefined}
       data-review-dragging={draft ? 'true' : undefined}
       data-review-snap-priority={cursorLine ? 'none' : 'history'}
       data-review-snap-start={marker.start}

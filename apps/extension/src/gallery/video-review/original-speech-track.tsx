@@ -14,7 +14,12 @@ import type { ReviewTextFragment } from '../../features/video/review/text-docume
 import { packReviewTextRows } from '../../features/video/review/text-projection';
 import type { useReviewText } from './use-review-text';
 import { deferReviewGesture, type ReviewBeforeAction } from './note-transitions';
-import { useReviewDragEscape } from './timeline-drag';
+import {
+  createReviewTimelineDragIntent,
+  updateReviewRangeDrag,
+  useReviewDragEscape,
+  type ReviewTimelineDragIntent,
+} from './timeline-drag';
 import { translate, useAppLocale } from '../../platform/i18n';
 import {
   reviewTimeLabel,
@@ -146,6 +151,7 @@ const ReviewTextLane = memo(function ReviewTextLane(props: TextLaneProps) {
             data-review-snap-start={range.start}
             data-review-snap-end={range.end}
             data-dragging={gesture.draggingId === fragment.id ? 'true' : undefined}
+            data-review-draggable={!props.busy ? 'true' : undefined}
             data-review-dragging={gesture.activeDragId === fragment.id ? 'true' : undefined}
             className={[
               'absolute min-w-px touch-none select-none overflow-hidden rounded border px-3 text-left text-[11px]',
@@ -165,9 +171,9 @@ const ReviewTextLane = memo(function ReviewTextLane(props: TextLaneProps) {
             }}
             onPointerDown={(event) => latest.current.gesture.start(event, fragment)}
             onPointerMove={(event) => latest.current.gesture.move(event)}
-            onPointerUp={() => latest.current.gesture.finish()}
-            onPointerCancel={() => latest.current.gesture.cancel()}
-            onLostPointerCapture={() => latest.current.gesture.cancel()}
+            onPointerUp={(event) => latest.current.gesture.finish(event)}
+            onPointerCancel={(event) => latest.current.gesture.cancel(event.pointerId)}
+            onLostPointerCapture={(event) => latest.current.gesture.cancel(event.pointerId)}
           >
             <span className="flex h-full items-center">
               <span
@@ -206,6 +212,7 @@ const ReviewTextLane = memo(function ReviewTextLane(props: TextLaneProps) {
   return (
     <ReviewTrackRow
       track="text"
+      muted={!props.captionsEnabled}
       label={translate('gallery.videoReview.textTrack')}
       icon={Captions}
       controls={
@@ -243,6 +250,7 @@ function useReviewTextTrackGesture(props: TextLaneProps) {
   const drag = useRef<{
     base: ReviewTextFragment;
     moved: boolean;
+    dragIntent: ReviewTimelineDragIntent;
     x: number;
     width: number;
     edge: 'start' | 'end' | 'move';
@@ -271,8 +279,9 @@ function useReviewTextTrackGesture(props: TextLaneProps) {
   };
   useReviewDragEscape(drag, clearPreview);
   const duration = Math.max(0.01, props.projection.duration);
-  const cancel = () => {
+  const cancel = (pointerId?: number) => {
     const current = drag.current;
+    if (pointerId !== undefined && (!current || current.pointerId !== pointerId)) return;
     drag.current = null;
     current?.admission.cancel();
     if (current?.node.hasPointerCapture(current.pointerId))
@@ -296,25 +305,28 @@ function useReviewTextTrackGesture(props: TextLaneProps) {
         fragment.timeDomain === 'source' ? props.projection.output(fragment.start) : fragment.start,
       end: fragment.timeDomain === 'source' ? props.projection.output(fragment.end) : fragment.end,
     };
+    const mode = edge === 'start' || edge === 'end' ? edge : 'move';
     drag.current = {
       base,
       moved: false,
+      dragIntent: createReviewTimelineDragIntent(
+        event.clientX,
+        mode === 'move' ? 'move' : 'resize'
+      ),
       x: event.clientX,
       width: bounds.width,
-      edge: edge === 'start' || edge === 'end' ? edge : 'move',
+      edge: mode,
       node: event.currentTarget,
       pointerId: event.pointerId,
       admission: deferReviewGesture(props.beforeAction, () => props.onSelect(fragment.id), 'click'),
     };
-    previewRef.current = base;
-    setPreview(base);
     event.currentTarget.setPointerCapture(event.pointerId);
   };
   const move = (event: React.PointerEvent<HTMLDivElement>) => {
     const current = drag.current;
-    if (!current) return;
-    current.moved ||= Math.abs(event.clientX - current.x) > 3;
-    if (!current.moved) return;
+    if (!current || event.pointerId !== current.pointerId) return;
+    if (!updateReviewRangeDrag(current, event.clientX, current.edge === 'move' ? 'move' : 'resize'))
+      return;
     const base = current.base;
     const limit = base.timeDomain === 'source' ? duration : props.projection.resultDuration;
     const display = props.projection.display;
@@ -362,9 +374,9 @@ function useReviewTextTrackGesture(props: TextLaneProps) {
     previewRef.current = next;
     setPreview(next);
   };
-  const finish = () => {
+  const finish = (event: React.PointerEvent<HTMLDivElement>) => {
     const current = drag.current;
-    if (!current) return;
+    if (!current || event.pointerId !== current.pointerId) return;
     drag.current = null;
     const next = previewRef.current;
     clearPreview();
@@ -388,7 +400,7 @@ function useReviewTextTrackGesture(props: TextLaneProps) {
   };
   return {
     preview,
-    draggingId: drag.current?.base.id,
+    draggingId: drag.current?.moved ? drag.current.base.id : undefined,
     activeDragId: drag.current?.moved ? drag.current.base.id : undefined,
     start,
     move,

@@ -2595,3 +2595,272 @@ it('hides advanced edit controls in Simple mode', async () => {
     host.remove();
   }
 });
+
+it('routes inspector preview to Freeze result time across all focus families', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const freeze: ReviewEdit = {
+    id: 'freeze-1',
+    kind: 'freeze',
+    start: 2,
+    end: 2,
+    requestedStart: 2,
+    requestedEnd: 2,
+    duration: 3,
+    frameTime: 2,
+    frameDuration: 0.04,
+  };
+  const cut: ReviewEdit = {
+    id: 'cut-1',
+    kind: 'cut',
+    start: 6,
+    end: 8,
+    requestedStart: 6,
+    requestedEnd: 8,
+  };
+  const edits: ReviewEdit[] = [freeze, cut];
+  const segments = buildReviewTimeMap(10, edits);
+  const toSourceTime = (time: number) => {
+    const part = segments.find(
+      (segment) =>
+        segment.kind !== 'cut' && time >= segment.resultStart && time <= segment.resultEnd
+    );
+    if (!part) return null;
+    if (part.kind === 'freeze') return part.sourceStart;
+    return part.sourceStart + (time - part.resultStart) * part.rate;
+  };
+  const baseRegion = createQuickEditZoomRegion({ id: 'focus-freeze', at: 2, duration: 3 });
+  const baseSpotlight = createQuickEditSpotlight();
+  const baseBorder = createQuickEditBorder();
+  const keyedCases: { name: string; region: ReturnType<typeof createQuickEditZoomRegion> }[] = [
+    {
+      name: 'zoom',
+      region: {
+        ...baseRegion,
+        id: 'zoom-freeze',
+        keys: [
+          {
+            id: 'k-mid',
+            at: 0.5,
+            family: 'zoom' as const,
+            transform: { scale: 2, centerX: 0.5, centerY: 0.5 },
+          },
+        ],
+      },
+    },
+    {
+      name: 'lens',
+      region: {
+        ...baseRegion,
+        id: 'lens-freeze',
+        spotlight: { ...baseSpotlight, effect: 'magnify' as const },
+        keys: [
+          {
+            id: 'k-mid',
+            at: 0.5,
+            family: 'lens' as const,
+            spotlight: {
+              area: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 },
+              roundness: baseSpotlight.roundness,
+            },
+          },
+        ],
+      },
+    },
+    {
+      name: 'spotlight',
+      region: {
+        ...baseRegion,
+        id: 'spotlight-freeze',
+        spotlight: baseSpotlight,
+        keys: [
+          {
+            id: 'k-mid',
+            at: 0.5,
+            family: 'spotlight' as const,
+            spotlight: {
+              effect: 'dim' as const,
+              area: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 },
+              strength: baseSpotlight.strength,
+              blur: baseSpotlight.blur,
+              roundness: baseSpotlight.roundness,
+            },
+          },
+        ],
+      },
+    },
+    {
+      name: 'border',
+      region: {
+        ...baseRegion,
+        id: 'border-freeze',
+        border: baseBorder,
+        keys: [
+          {
+            id: 'k-mid',
+            at: 0.5,
+            family: 'border' as const,
+            border: {
+              area: { x: 0.2, y: 0.2, width: 0.6, height: 0.6 },
+              color: baseBorder.color,
+              width: baseBorder.width,
+              roundness: baseBorder.roundness,
+              style: baseBorder.style,
+            },
+          },
+        ],
+      },
+    },
+    {
+      name: '3d',
+      region: {
+        ...baseRegion,
+        id: 'spatial-freeze',
+        effect: '3d' as const,
+        keys: [
+          {
+            id: 'k-mid',
+            at: 0.5,
+            family: '3d' as const,
+            perspective: { ...DEFAULT_CAMERA_PERSPECTIVE, enabled: true },
+          },
+        ],
+      },
+    },
+  ];
+
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  cleanup = () => {
+    act(() => root.unmount());
+    host.remove();
+  };
+
+  type RenderFocusProps = {
+    region: ReturnType<typeof createQuickEditZoomRegion>;
+    keyId?: string | undefined;
+    onPreviewFrame?: ((time: number) => void) | undefined;
+    onPreviewResultFrame?: ((time: number) => void) | undefined;
+  };
+  const setZoom = vi.fn();
+  const timelineDuration = segments.at(-1)?.resultEnd ?? 10;
+  function FocusFreezeHarness({
+    region,
+    keyId,
+    onPreviewFrame,
+    onPreviewResultFrame,
+  }: RenderFocusProps) {
+    const advanced = {
+      ...createQuickEditAdvancedState(),
+      ui: {
+        ...createQuickEditAdvancedState().ui,
+        mode: 'advanced' as const,
+        tracks: { ...createQuickEditAdvancedState().ui.tracks, zoom: true },
+      },
+      zoom: { enabled: true, regions: [region] },
+    };
+    const zoom = useReviewZoomEditor({
+      zoom: advanced.zoom,
+      setZoom,
+      timelineDuration,
+      timeMap: segments,
+      selection: region.id,
+      selectedKeyId: keyId ?? null,
+    });
+    const props = {
+      selection: keyId
+        ? { kind: 'zoom' as const, id: region.id, keyId }
+        : { kind: 'zoom' as const, id: region.id },
+      advanced,
+      zoom,
+      editing: { selected: null, exporter: { phase: 'idle' as const, index: null }, commands: {} },
+      resource: {
+        source: { duration: 10, width: 1280, height: 720, size: 10, mimeType: 'video/mp4' },
+        file: null,
+        telemetry: null,
+        session: { getSnapshot: () => ({ document: { edits } }) },
+      },
+      busy: false,
+      markers: [],
+      audio: { selected: null },
+      canvasComments: {},
+      toSourceTime,
+      onFocus: vi.fn(),
+      onPreviewFrame,
+      onPreviewResultFrame,
+    } as unknown as ComponentProps<typeof ReviewSelectedProperties>;
+    return <ReviewSelectedProperties {...props} />;
+  }
+  const renderFocus = (
+    region: ReturnType<typeof createQuickEditZoomRegion>,
+    options: Omit<RenderFocusProps, 'region'> = {}
+  ) =>
+    act(async () =>
+      root.render(
+        <FocusFreezeHarness
+          region={region}
+          keyId={options.keyId}
+          onPreviewFrame={options.onPreviewFrame}
+          onPreviewResultFrame={options.onPreviewResultFrame}
+        />
+      )
+    );
+
+  for (const entry of keyedCases) {
+    const onPreviewFrame = vi.fn();
+    const onPreviewResultFrame = vi.fn();
+    archive.mini.mockClear();
+    await renderFocus(entry.region, {
+      keyId: 'k-mid',
+      onPreviewFrame,
+      onPreviewResultFrame,
+    });
+    const miniProps = archive.mini.mock.lastCall![0];
+    expect(miniProps.sourceTime, entry.name).toBe(2);
+    expect(miniProps.onInteract, entry.name).toBeDefined();
+    miniProps.onInteract!(2);
+    expect(onPreviewResultFrame, entry.name).toHaveBeenCalledExactlyOnceWith(3.5);
+    expect(onPreviewFrame, entry.name).not.toHaveBeenCalled();
+  }
+
+  // Unkeyed region whose midpoint lies inside the Freeze also seeks canonical result time.
+  const onPreviewFrame = vi.fn();
+  const onPreviewResultFrame = vi.fn();
+  archive.mini.mockClear();
+  await renderFocus(baseRegion, { onPreviewFrame, onPreviewResultFrame });
+  const unkeyedProps = archive.mini.mock.lastCall![0];
+  expect(unkeyedProps.sourceTime).toBe(2);
+  unkeyedProps.onInteract!(2);
+  expect(onPreviewResultFrame).toHaveBeenCalledExactlyOnceWith(3.5);
+  expect(onPreviewFrame).not.toHaveBeenCalled();
+
+  // Source-only consumer fallback still routes through onPreviewFrame when onPreviewResultFrame is absent.
+  const legacyPreviewFrame = vi.fn();
+  archive.mini.mockClear();
+  await renderFocus(baseRegion, { onPreviewFrame: legacyPreviewFrame });
+  archive.mini.mock.lastCall![0].onInteract!(2);
+  expect(legacyPreviewFrame).toHaveBeenCalledExactlyOnceWith(2);
+
+  // Cut-hidden unreachable key keeps poseBlocked guard (no onInteract and null sourceTime).
+  const cutHiddenRegion = {
+    ...createQuickEditZoomRegion({ id: 'cut-hidden', at: 8, duration: 3 }),
+    visualAnchor: anchorReviewVisualSource({ start: 5, end: 10 }),
+    keys: [
+      {
+        id: 'k-cut',
+        at: 0.4,
+        family: 'zoom' as const,
+        transform: { scale: 2, centerX: 0.5, centerY: 0.5 },
+      },
+    ],
+  };
+  archive.mini.mockClear();
+  await renderFocus(cutHiddenRegion, {
+    keyId: 'k-cut',
+    onPreviewFrame: vi.fn(),
+    onPreviewResultFrame: vi.fn(),
+  });
+  const blockedProps = archive.mini.mock.lastCall![0];
+  expect(blockedProps.sourceTime).toBeNull();
+  expect(blockedProps.onInteract).toBeUndefined();
+});

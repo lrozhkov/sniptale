@@ -39,7 +39,13 @@ import {
 } from '../../features/video/review/snap';
 import { reviewTrackStatusButtonClassName, reviewTimeLabel } from './controls';
 import { reviewTimelinePointerSource, type ReviewTrackProjection } from './track-projection';
-import { reviewTimelineLaneTime, useReviewDragEscape } from './timeline-drag';
+import {
+  createReviewTimelineDragIntent,
+  reviewTimelineLaneTime,
+  updateReviewRangeDrag,
+  useReviewDragEscape,
+  type ReviewTimelineDragIntent,
+} from './timeline-drag';
 import {
   focusKeyBoundaryKind,
   resolveFocusKeyLabel,
@@ -117,6 +123,7 @@ type ZoomDragState =
       range: FocusRange;
       length: number;
       moved: boolean;
+      dragIntent: ReviewTimelineDragIntent;
       node: HTMLDivElement;
       pointerId: number;
     }
@@ -134,6 +141,7 @@ type ZoomDragState =
       minAt: number;
       maxAt: number;
       moved: boolean;
+      dragIntent: ReviewTimelineDragIntent;
       node: HTMLDivElement;
       pointerId: number;
     };
@@ -965,6 +973,7 @@ function ReviewZoomRegionBlock(
         minAt,
         maxAt,
         moved: false,
+        dragIntent: createReviewTimelineDragIntent(event.clientX, 'key'),
         node: event.currentTarget,
         pointerId: event.pointerId,
       };
@@ -981,6 +990,7 @@ function ReviewZoomRegionBlock(
         ? target.closest('[data-zoom-edge]')?.getAttribute('data-zoom-edge')
         : null;
     if (edge) doubleClickArmed.current = false;
+    const mode = edge === 'start' || edge === 'end' ? edge : 'move';
     props.drag.current = {
       kind: 'region',
       admission,
@@ -993,14 +1003,18 @@ function ReviewZoomRegionBlock(
         props.projection
       ),
       width: laneBounds.width,
-      edge: edge === 'start' || edge === 'end' ? edge : 'move',
+      edge: mode,
       range: props.range,
       length: region.end - region.start,
       moved: false,
+      dragIntent: createReviewTimelineDragIntent(
+        event.clientX,
+        mode === 'move' ? 'move' : 'resize'
+      ),
       node: event.currentTarget,
       pointerId: event.pointerId,
     };
-    onPreview(props.drag.current.range);
+    if (mode !== 'move') onPreview(props.range);
     event.currentTarget.setPointerCapture(event.pointerId);
   };
   let draftKeyDisplayTime: number | null = null;
@@ -1068,6 +1082,7 @@ function ReviewZoomRegionBlock(
       role="button"
       ref={props.selected ? revealSelectedTrackItem : undefined}
       data-focus-conflict={props.conflict ? 'true' : undefined}
+      data-review-draggable="true"
       data-review-dragging={props.dragging ? 'true' : undefined}
       data-cut-suppressed={cutOverlap ? 'true' : 'false'}
       data-review-removal-key={`focus:${region.id}`}
@@ -1134,10 +1149,21 @@ function ReviewZoomRegionBlock(
       onPointerDown={begin}
       onPointerMove={(event) => {
         const current = props.drag.current;
-        if (!isOwnedDrag(current, event) || current.width <= 0) return;
-        current.moved ||= Math.abs(event.clientX - current.x) > 3;
+        if (!isOwnedDrag(current, event)) return;
+        const intent = current.kind === 'key' ? 'key' : current.edge === 'move' ? 'move' : 'resize';
+        if (!updateReviewRangeDrag(current, event.clientX, intent)) {
+          if (current.kind === 'region' && !current.dragIntent.armed) {
+            current.sourceAtPointer = reviewTimelinePointerSource(
+              event.clientX,
+              event.currentTarget.parentElement!.getBoundingClientRect(),
+              duration,
+              props.projection
+            );
+          }
+          return;
+        }
         if (current.kind === 'key') {
-          if (!current.moved || current.minAt > current.maxAt) return;
+          if (current.minAt > current.maxAt) return;
           const deltaDisplay = ((event.clientX - current.x) / current.width) * duration;
           const displayTime = Math.max(
             0,

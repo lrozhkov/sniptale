@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { expect, it, vi } from 'vitest';
+import { REVIEW_TIMELINE_DRAG_HOLD_MS } from './timeline-drag';
 vi.mock('../../platform/i18n', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../platform/i18n')>()),
   translate: (key: string) => key,
@@ -992,13 +993,20 @@ it('cancels pressed timeline drag and never leaks pointer intent after note refu
     });
     expect(video.currentTime).toBeCloseTo(1, 2);
 
-    // 2. Pressed drag (> 3px before pointerup) cancels pointer intent and falls back to interval start 3s, not 3.5s.
-    await act(async () => {
-      speedDragButton.dispatchEvent(pointerEvent('pointerdown', 350, 2));
-      plane.dispatchEvent(pointerEvent('pointermove', 360, 2));
-      speedDragButton.dispatchEvent(pointerEvent('pointerup', 360, 2));
-      speedDragButton.click();
-    });
+    // 2. Held drag (> 6px after hold) cancels pointer intent and falls back to interval start 3s.
+    let now = 1000;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    try {
+      await act(async () => {
+        speedDragButton.dispatchEvent(pointerEvent('pointerdown', 350, 2));
+        now += REVIEW_TIMELINE_DRAG_HOLD_MS;
+        plane.dispatchEvent(pointerEvent('pointermove', 360, 2));
+        speedDragButton.dispatchEvent(pointerEvent('pointerup', 360, 2));
+        speedDragButton.click();
+      });
+    } finally {
+      clock.mockRestore();
+    }
     expect(video.currentTime).toBeCloseTo(3, 2);
   } finally {
     await fixture.cleanup();

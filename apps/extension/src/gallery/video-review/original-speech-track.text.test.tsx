@@ -11,6 +11,7 @@ import {
   setLocalePreference,
 } from '../../platform/i18n';
 import { ReviewTimelineResizeGuide } from './timeline-resize-guide';
+import { REVIEW_TIMELINE_DRAG_HOLD_MS } from './timeline-drag';
 import { act, Suspense, useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -146,7 +147,10 @@ function Fixture({
 function Pending(): never {
   throw new Promise(() => {});
 }
+let dragNow = 1000;
 beforeEach(() => {
+  dragNow = 1000;
+  vi.spyOn(performance, 'now').mockImplementation(() => dragNow);
   presentation.row.mockClear();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   host = document.createElement('div');
@@ -158,6 +162,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 function prepare() {
@@ -204,8 +209,16 @@ it.each([false, true])(
     }
   }
 );
-async function pointer(target: Element, type: string, x: number, altKey = false) {
+async function pointer(
+  target: Element,
+  type: string,
+  x: number,
+  altKey = false,
+  elapsedMs?: number
+) {
   await act(async () => {
+    if (elapsedMs !== undefined) dragNow += elapsedMs;
+    else if (type === 'pointermove') dragNow += REVIEW_TIMELINE_DRAG_HOLD_MS;
     const event = new MouseEvent(type, { bubbles: true, clientX: x, button: 0, altKey });
     Object.defineProperty(event, 'pointerId', { value: 1 });
     target.dispatchEvent(event);
@@ -557,4 +570,21 @@ it('updates authored text, projected geometry and locale through the presentatio
   } finally {
     await act(async () => setLocalePreference(locale));
   }
+});
+
+it('marks the text lane and header muted when captions are disabled while retaining subtitle plates', () => {
+  act(() => root.render(<Fixture captionsEnabled={false} />));
+  const row = host.querySelector('[data-review-track="text"]')!;
+  const header = host.querySelector('[data-review-header-track="text"]')!;
+  const toggle = header.querySelector<HTMLButtonElement>('[data-track-controls] button')!;
+  expect(row.getAttribute('data-review-track-muted')).toBe('true');
+  expect(header.getAttribute('data-review-header-muted')).toBe('true');
+  expect(toggle.getAttribute('aria-pressed')).toBe('false');
+  expect(host.querySelector('[data-text-id="text"]')).not.toBeNull();
+
+  act(() => root.render(<Fixture captionsEnabled />));
+  expect(row.getAttribute('data-review-track-muted')).toBe('false');
+  expect(header.getAttribute('data-review-header-muted')).toBe('false');
+  expect(toggle.getAttribute('aria-pressed')).toBe('true');
+  expect(host.querySelector('[data-text-id="text"]')).not.toBeNull();
 });

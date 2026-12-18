@@ -3,6 +3,7 @@ import * as previewStorage from '../../composition/persistence/quick-preview-pre
 import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { expect, it, vi } from 'vitest';
+import { REVIEW_TIMELINE_DRAG_HOLD_MS } from './timeline-drag';
 import { VideoReview, useReviewPreviewInputs } from './index';
 import {
   createEditorFixture,
@@ -5035,3 +5036,128 @@ it('keeps the live-seek edge frame across a slow cut-transition resize commit', 
     await fixture.cleanup();
   }
 });
+
+it(
+  'preserves timeline-pointer seek and zero history on quick >6px swipe-clicks' +
+    ' and held <6px clicks, and commits once on a held 6px drag',
+  async () => {
+    let now = 1000;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const fixture = createEditorFixture(integration, {
+      history: [
+        {
+          id: 'speed-op',
+          at: 1,
+          target: 'edit',
+          before: null,
+          after: {
+            id: 'speed-1',
+            kind: 'speed',
+            start: 1,
+            end: 3,
+            requestedStart: 1,
+            requestedEnd: 3,
+            rate: 2,
+            audio: 'speed',
+          },
+        },
+      ],
+    });
+    integration.index.mockResolvedValue({
+      duration: 4,
+      boundaries: [0, 1, 2, 3, 4],
+      videoCodec: 'vp8',
+      audioCodec: null,
+      container: 'webm',
+      rotation: 0,
+    });
+    try {
+      await act(async () =>
+        fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+      );
+      const baseline = await settleAdvancedModeAndCaptureBaseline(fixture);
+      const video = fixture.host.querySelector<HTMLVideoElement>('video')!;
+      const plane = fixture.host.querySelector<HTMLElement>(
+        '[data-ui="gallery.videoReview.timePlane"]'
+      )!;
+      const gutter = Number.parseFloat(plane.style.getPropertyValue('--review-track-gutter')) || 0;
+      vi.spyOn(plane, 'getBoundingClientRect').mockReturnValue(
+        new DOMRect(-gutter, 0, gutter + 400, 120)
+      );
+      const speedBlock = fixture.host.querySelector<HTMLElement>(
+        '[data-review-removal-key="edit:speed-1"]'
+      )!;
+      vi.spyOn(speedBlock.parentElement!, 'getBoundingClientRect').mockReturnValue(
+        new DOMRect(0, 0, 400, 48)
+      );
+      Object.assign(speedBlock, {
+        setPointerCapture: vi.fn(),
+        hasPointerCapture: () => true,
+        releasePointerCapture: vi.fn(),
+      });
+      const pointerEvent = (type: string, clientX: number, altKey = false) => {
+        const event = new MouseEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          buttons: type === 'pointerup' ? 0 : 1,
+          clientX,
+          altKey,
+        });
+        Object.defineProperty(event, 'pointerId', { value: 1 });
+        return event;
+      };
+      const initialHistoryLength = fixture.snapshot.workspace.history.length;
+
+      // Quick swipe-click (30px in 40ms) selects and seeks to the click point without moving or committing history.
+      await act(async () => {
+        speedBlock.dispatchEvent(pointerEvent('pointerdown', 250));
+        now += 40;
+        speedBlock.dispatchEvent(pointerEvent('pointermove', 220));
+        now += 10;
+        speedBlock.dispatchEvent(pointerEvent('pointerup', 220));
+      });
+      await fixture.flush();
+      expect(video.currentTime).toBeCloseTo(2.5, 2);
+      expect(fixture.snapshot.workspace.history).toHaveLength(initialHistoryLength);
+      expect(fixture.snapshot.workspace.revision).toBe(baseline.revision);
+
+      // Held 5px click also preserves selection/seek without moving or committing history.
+      await act(async () => {
+        speedBlock.dispatchEvent(pointerEvent('pointerdown', 200));
+        now += REVIEW_TIMELINE_DRAG_HOLD_MS;
+        speedBlock.dispatchEvent(pointerEvent('pointermove', 195));
+        speedBlock.dispatchEvent(pointerEvent('pointerup', 195));
+      });
+      await fixture.flush();
+      expect(video.currentTime).toBeCloseTo(2.0, 2);
+      expect(fixture.snapshot.workspace.history).toHaveLength(initialHistoryLength);
+      expect(fixture.snapshot.workspace.revision).toBe(baseline.revision);
+
+      // Held 6px right-to-left drag moves the edit and creates one Undo entry.
+      for (const [type, clientX] of [
+        ['pointerdown', 250],
+        ['pointermove', 244],
+        ['pointerup', 244],
+      ] as const) {
+        if (type === 'pointermove') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
+        await act(async () => {
+          speedBlock.dispatchEvent(pointerEvent(type, clientX, true));
+        });
+      }
+      await fixture.flush();
+      expect(fixture.snapshot.workspace.history).toHaveLength(initialHistoryLength + 1);
+      expect(fixture.snapshot.workspace.history.at(-1)).toMatchObject({
+        target: 'edit',
+        after: {
+          id: 'speed-1',
+          start: expect.closeTo(0.94, 2),
+          end: expect.closeTo(2.94, 2),
+        },
+      });
+    } finally {
+      clock.mockRestore();
+      await fixture.cleanup();
+    }
+  }
+);

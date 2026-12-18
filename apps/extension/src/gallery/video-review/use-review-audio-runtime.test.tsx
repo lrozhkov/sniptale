@@ -2863,3 +2863,88 @@ it.each(['steady', 'unavailable', 'late', 'late-before-fallback'] as const)(
     controller.dispose();
   }
 );
+
+it('reports audio playStart subphases during preparePlayback and suppresses late callbacks after abort', async () => {
+  const stages: string[] = [];
+  const prepareProcessedClip = vi.fn<NonNullable<ReviewAudioEngine['prepareProcessedClip']>>(
+    async (_blob, _entry, _elapsed, _signal, _onError, onStage) => {
+      onStage?.('resume', 2);
+      onStage?.('decode', 15);
+      onStage?.('source', 1);
+      onStage?.('worklet', 12);
+      onStage?.('prime', 8);
+      return { schedule: vi.fn(() => ({ stop: vi.fn() })), dispose: vi.fn() };
+    }
+  );
+  const engine = Object.assign(new FakeEngine(), {
+    prepareProcessedClip,
+    setOriginalProcessing: vi.fn(),
+    supportsMappedOriginal: vi.fn(async () => true),
+  });
+  const edits = [
+    { id: 'cut', kind: 'cut' as const, start: 6, end: 8, requestedStart: 6, requestedEnd: 8 },
+  ];
+  const segments = buildReviewTimeMap(20, edits);
+  const position = {
+    epoch: 0,
+    mapRevision: 0,
+    resultTime: 1,
+    source: { kind: 'video' as const, sourceTime: 1, mediaTime: 1, segmentId: 'video:0' },
+    media: { sourceId: 'source', time: 1 },
+  };
+  const f = renderRuntime({
+    createEngine: () => engine,
+    transportControl: { readPosition: () => position },
+    mappedOriginal: true,
+    originalSource: { file: new Blob(), segments, edits },
+  });
+  await act(async () => root.render(<f.Harness />));
+  const request = {
+    position,
+    seekRevision: 0,
+    reportPlayStartStage: (stage: string) => {
+      stages.push(stage);
+    },
+  };
+  await act(async () => {
+    expect(await f.controls.preparePlayback(request, new AbortController().signal)).toBe(true);
+  });
+  expect(stages).toEqual([
+    'audio-admit-start',
+    'audio-admit-end',
+    'audio-resume-end',
+    'audio-decode-end',
+    'audio-source-end',
+    'audio-worklet-end',
+    'audio-prime-end',
+  ]);
+  act(() => f.controls.stopPlayback());
+
+  // Aborting before supportsMappedOriginal resolves suppresses late stage emissions.
+  const lateStages: string[] = [];
+  let releaseSupport!: (value: boolean) => void;
+  engine.supportsMappedOriginal.mockImplementationOnce(
+    () =>
+      new Promise<boolean>((resolve) => {
+        releaseSupport = resolve;
+      })
+  );
+  const abort = new AbortController();
+  const pending = f.controls.preparePlayback(
+    {
+      position,
+      seekRevision: 0,
+      reportPlayStartStage: (stage: string) => {
+        if (!abort.signal.aborted) lateStages.push(stage);
+      },
+    },
+    abort.signal
+  );
+  abort.abort();
+  releaseSupport(true);
+  await act(async () => {
+    expect(await pending).toBe(false);
+  });
+  expect(lateStages).toEqual(['audio-admit-start']);
+  act(() => f.controls.stopPlayback());
+});

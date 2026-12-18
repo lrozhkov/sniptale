@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { act, forwardRef, Profiler, Suspense, startTransition, useState } from 'react';
 import { Eye, EyeOff, Volume2, type LucideProps } from 'lucide-react';
 import { createRoot } from 'react-dom/client';
@@ -10,6 +12,7 @@ import {
   ReviewTrackControlsProvider,
   ReviewTrackRow,
   ReviewTrackVisibilityButton,
+  useReviewMusicSplit,
 } from './track-row';
 
 vi.mock('../../platform/i18n/catalog-transport', async (original) => {
@@ -963,3 +966,178 @@ it('receives changed authored visibility labels through the real caller locale s
     vi.unstubAllGlobals();
   }
 });
+
+it(
+  'hides the music role split button in compact width without resetting split state' +
+    ' or disturbing other lane controls',
+  async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const advanced = createQuickEditAdvancedState();
+    advanced.ui.tracks.music = true;
+    const trailingAction = vi.fn();
+    const unrelatedCommits = vi.fn();
+    let setCompactWidth!: (compact: boolean) => void;
+    function MusicSplitProbe() {
+      const split = useReviewMusicSplit('music');
+      return <div data-music-split={split ? 'true' : 'false'} />;
+    }
+    const unrelated = (
+      <Profiler id="unrelated-compact-music" onRender={unrelatedCommits}>
+        <ReviewTrackRow track="source" label="Source">
+          <div />
+        </ReviewTrackRow>
+      </Profiler>
+    );
+    function Fixture() {
+      const order = useReviewTrackOrder(false);
+      setCompactWidth = order.setCompactWidth;
+      return (
+        <ReviewTrackControlsProvider
+          value={{
+            ui: advanced.ui,
+            configuring: false,
+            busy: false,
+            unavailable: {},
+            setEnabled: vi.fn(),
+            order,
+          }}
+        >
+          <ReviewTrackRow
+            track="music"
+            label="Music"
+            controls={
+              <button type="button" data-music-mute onClick={trailingAction}>
+                Mute
+              </button>
+            }
+          >
+            <MusicSplitProbe />
+          </ReviewTrackRow>
+          {unrelated}
+        </ReviewTrackControlsProvider>
+      );
+    }
+    try {
+      await act(async () => root.render(<Fixture />));
+      const header = () => host.querySelector('[data-review-header-track="music"]')!;
+      const splitButton = () =>
+        header().querySelector<HTMLButtonElement>('[data-track-controls] button[aria-expanded]');
+      const probe = () => host.querySelector('[data-music-split]')!;
+
+      expect(splitButton()).not.toBeNull();
+      expect(splitButton()!.getAttribute('aria-label')).toBe(
+        i18n.translate('gallery.videoReview.splitMusicRoles')
+      );
+      expect(splitButton()!.getAttribute('aria-expanded')).toBe('false');
+      expect(probe().getAttribute('data-music-split')).toBe('false');
+
+      await act(async () => splitButton()!.click());
+      expect(probe().getAttribute('data-music-split')).toBe('true');
+      expect(splitButton()!.getAttribute('aria-label')).toBe(
+        i18n.translate('gallery.videoReview.mergeMusicRoles')
+      );
+      expect(splitButton()!.getAttribute('aria-expanded')).toBe('true');
+
+      unrelatedCommits.mockClear();
+      await act(async () => setCompactWidth(true));
+      expect(splitButton()).toBeNull();
+      expect(probe().getAttribute('data-music-split')).toBe('true');
+      expect(unrelatedCommits).not.toHaveBeenCalled();
+
+      const trailing = header().querySelector<HTMLButtonElement>('[data-music-mute]')!;
+      expect(trailing).not.toBeNull();
+      await act(async () => trailing.click());
+      expect(trailingAction).toHaveBeenCalledOnce();
+
+      unrelatedCommits.mockClear();
+      await act(async () => setCompactWidth(false));
+      expect(splitButton()).not.toBeNull();
+      expect(splitButton()!.getAttribute('aria-label')).toBe(
+        i18n.translate('gallery.videoReview.mergeMusicRoles')
+      );
+      expect(splitButton()!.getAttribute('aria-expanded')).toBe('true');
+      expect(unrelatedCommits).not.toHaveBeenCalled();
+
+      await act(async () => splitButton()!.click());
+      expect(probe().getAttribute('data-music-split')).toBe('false');
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      vi.unstubAllGlobals();
+    }
+  }
+);
+
+it(
+  'defines shared unlayered grab/grabbing cursors for draggable timeline plates' +
+    ' without overriding handles or locked/inert rows',
+  () => {
+    const css = readFileSync(
+      resolve(process.cwd(), 'apps/extension/src/gallery/video-review/track-row.css'),
+      'utf8'
+    );
+    const stripLayers = (source: string) => {
+      let out = '';
+      for (let i = 0; i < source.length;) {
+        if (source.startsWith('@layer ', i)) {
+          const open = source.indexOf('{', i);
+          let depth = 1;
+          i = open + 1;
+          while (i < source.length && depth > 0) {
+            if (source[i] === '{') depth += 1;
+            else if (source[i] === '}') depth -= 1;
+            i += 1;
+          }
+          continue;
+        }
+        out += source[i];
+        i += 1;
+      }
+      return out;
+    };
+    const unlayered = stripLayers(css)
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\s+/g, ' ')
+      .replace(/\(\s+/g, '(')
+      .replace(/\s+\)/g, ')');
+    const grabRule =
+      "[data-review-draggable='true']:not(:disabled):not([aria-disabled='true'])" +
+      ' { cursor: grab; }';
+    const inheritRule =
+      "[data-review-draggable='true']:not(:disabled):not([aria-disabled='true'])" +
+      ' :not(.review-timeline-resize-handle)' +
+      ':not(.review-timeline-resize-handle *)' +
+      ':not(.review-transition-split)' +
+      ':not([data-focus-key]):not([data-focus-key] *)' +
+      ':not([data-motion-point]):not([data-motion-point] *)' +
+      ':not([data-property-key]):not([data-property-key] *)' +
+      ' { cursor: inherit; }';
+    const grabbingRule =
+      "[data-review-draggable='true']:not(:disabled):not([aria-disabled='true'])" +
+      ":is(:active, [data-review-dragging='true'])," +
+      " [data-review-dragging='true']" +
+      " [data-review-draggable='true']:not(:disabled):not([aria-disabled='true'])" +
+      ' { cursor: grabbing; }';
+    const lockedInertRule =
+      "[inert] [data-review-draggable='true']," +
+      " [inert] [data-review-draggable='true'] *," +
+      " [data-review-track]:has([data-review-track-locked='true'])" +
+      " [data-review-draggable='true']," +
+      " [data-review-track]:has([data-review-track-locked='true'])" +
+      " [data-review-draggable='true'] *" +
+      ' { cursor: default; }';
+
+    const grabIndex = unlayered.indexOf(grabRule);
+    const inheritIndex = unlayered.indexOf(inheritRule);
+    const grabbingIndex = unlayered.indexOf(grabbingRule);
+    const lockedInertIndex = unlayered.indexOf(lockedInertRule);
+
+    expect(grabIndex).toBeGreaterThanOrEqual(0);
+    expect(inheritIndex).toBeGreaterThan(grabIndex);
+    expect(grabbingIndex).toBeGreaterThan(inheritIndex);
+    expect(lockedInertIndex).toBeGreaterThan(grabbingIndex);
+  }
+);

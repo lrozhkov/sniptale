@@ -10,7 +10,11 @@ import {
 import { graphicName } from './graphic-kind';
 import { reviewFocusTrack } from '../../features/video/review/advanced/focus-layout';
 import type { QuickEditZoomRegion } from '../../features/video/review/advanced/types';
-import { ReviewKeyframeMarkers } from './keyframe-markers';
+import {
+  projectReviewShapeOverviewKeys,
+  ReviewKeyframeMarkers,
+  type ReviewShapeOverviewKeyBucket,
+} from './keyframe-markers';
 import {
   anchorReviewVisualDisplay,
   displayReviewVisualAnchor,
@@ -55,7 +59,13 @@ import {
   reviewTrackStatusButtonClassName,
 } from './controls';
 import { deferReviewGesture, type ReviewBeforeAction } from './note-transitions';
-import { reviewTimelineLaneTime, useReviewDragEscape } from './timeline-drag';
+import {
+  advanceReviewTimelineDragIntent,
+  createReviewTimelineDragIntent,
+  reviewTimelineLaneTime,
+  useReviewDragEscape,
+  type ReviewTimelineDragIntent,
+} from './timeline-drag';
 import { ReviewTimelineLabel } from './timeline-label';
 import type { ReviewTrackProjection } from './track-projection';
 
@@ -69,6 +79,8 @@ type TimelineClip = TrackRange & {
   graphic?: 'live' | 'text' | 'shape';
   snapshotId?: string;
   text?: string;
+  clipDuration?: number;
+  overviewKeys?: readonly ReviewShapeOverviewKeyBucket[] | undefined;
 };
 type Drag = {
   id: string | null;
@@ -76,6 +88,7 @@ type Drag = {
   after: TrackRange;
   edge: 'start' | 'end' | 'move' | 'draw';
   moved?: boolean;
+  dragIntent?: ReviewTimelineDragIntent;
   x: number;
   width: number;
   node: HTMLDivElement;
@@ -208,7 +221,9 @@ export function ReviewAnnotationEffectsTrack(incoming: TrackProps) {
     incoming.curveSelection?.subscribe ?? idleSubscribe,
     incoming.curveSelection?.read ?? emptyCurve
   );
+  const locale = useAppLocale();
   const display = incoming.projection?.display;
+  const segments = useMemo(() => display?.parts.map((part) => part.segment), [display]);
   const duration = incoming.projection?.resultDuration ?? incoming.duration;
   const instances = useMemo<readonly TimelineClip[]>(
     () => [
@@ -216,6 +231,7 @@ export function ReviewAnnotationEffectsTrack(incoming: TrackProps) {
         display
           ? {
               ...item,
+              clipDuration: item.end - item.start,
               start: item.visualAnchor
                 ? displayReviewVisualAnchor(item, display)
                 : item.timeDomain === 'result'
@@ -232,6 +248,10 @@ export function ReviewAnnotationEffectsTrack(incoming: TrackProps) {
       ...[...(incoming.textClips ?? []), ...(incoming.shapeClips ?? [])].flatMap<TimelineClip>(
         (clip) => {
           if (clip.visualAnchor) {
+            const overviewKeys =
+              'keys' in clip && clip.keys
+                ? projectReviewShapeOverviewKeys(clip, segments)
+                : undefined;
             return [
               {
                 id: clip.id,
@@ -241,12 +261,13 @@ export function ReviewAnnotationEffectsTrack(incoming: TrackProps) {
                   'text' in clip
                     ? clip.text
                     : clip.sourceX !== undefined
-                      ? translate('gallery.videoReview.liftRegion')
+                      ? translate('gallery.videoReview.liftRegion', locale)
                       : graphicName(clip.kind),
                 graphic: 'text' in clip ? 'text' : clip.sourceX !== undefined ? 'live' : 'shape',
                 isText: true,
                 visualAnchor: clip.visualAnchor,
                 authoredDuration: clip.end - clip.start,
+                ...(overviewKeys?.length ? { overviewKeys } : {}),
                 start: display ? displayReviewVisualAnchor(clip, display) : clip.start,
                 end: display
                   ? displayReviewVisualAnchor(clip, display, clip.end - clip.start)
@@ -255,6 +276,10 @@ export function ReviewAnnotationEffectsTrack(incoming: TrackProps) {
             ];
           }
           if (clip.start >= duration) return [];
+          const overviewKeys =
+            'keys' in clip && clip.keys
+              ? projectReviewShapeOverviewKeys(clip, segments)
+              : undefined;
           const end = Math.min(duration, clip.end);
           return [
             {
@@ -265,10 +290,12 @@ export function ReviewAnnotationEffectsTrack(incoming: TrackProps) {
                 'text' in clip
                   ? clip.text
                   : clip.sourceX !== undefined
-                    ? translate('gallery.videoReview.liftRegion')
+                    ? translate('gallery.videoReview.liftRegion', locale)
                     : graphicName(clip.kind),
               graphic: 'text' in clip ? 'text' : clip.sourceX !== undefined ? 'live' : 'shape',
               isText: true,
+              clipDuration: clip.end - clip.start,
+              ...(overviewKeys?.length ? { overviewKeys } : {}),
               ...(display ? { result: { start: clip.start, end: clip.end } } : {}),
               start: display?.resultToDisplay(clip.start) ?? clip.start,
               end: display?.resultToDisplay(end, 'end') ?? end,
@@ -277,7 +304,15 @@ export function ReviewAnnotationEffectsTrack(incoming: TrackProps) {
         }
       ),
     ],
-    [incoming.instances, incoming.shapeClips, incoming.textClips, display, duration]
+    [
+      incoming.instances,
+      incoming.shapeClips,
+      incoming.textClips,
+      display,
+      segments,
+      duration,
+      locale,
+    ]
   );
   const previousFocusRegions = useRef<readonly QuickEditZoomRegion[]>(EMPTY_FOCUS_REGIONS);
   const nextFocusRegions = useMemo(
@@ -347,6 +382,9 @@ export function ReviewAnnotationEffectsTrack(incoming: TrackProps) {
         const { display, onSeekResult } = receiver.current;
         onSeekResult?.(display ? display.displayToResult(time) : time);
       },
+      seekResult: (time) => {
+        receiver.current.onSeekResult?.(time);
+      },
       onBegin: (id) => receiver.current.onBegin(id),
       onPreview: (range) => {
         const current = receiver.current;
@@ -409,6 +447,7 @@ type AnnotationTrackCommands = Pick<
   onPreview(range: TrackRange): void;
   onSolo(id: string): (() => void) | undefined;
   seekDisplay(time: number): void;
+  seekResult(time: number): void;
   readTime(): number;
   readSnapTimes(): readonly number[];
 };
@@ -802,6 +841,7 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
               data-review-snap-start={instance.start}
               data-review-snap-end={instance.end}
               data-annotation-effect-row={rows.get(instance.id)}
+              data-review-draggable={!props.busy ? 'true' : undefined}
               data-review-dragging={dragging ? 'true' : undefined}
               data-enabled={instance.enabled}
               title={`${name} ${hintInterval}`}
@@ -931,11 +971,16 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
                     : {}),
                   ...(instance.result ? { result: instance.result } : {}),
                 };
+                const mode = edge === 'start' || edge === 'end' ? edge : 'move';
                 const current: Drag = {
                   id: instance.id,
                   before: timing,
                   after: { ...timing },
-                  edge: edge === 'start' || edge === 'end' ? edge : 'move',
+                  edge: mode,
+                  dragIntent: createReviewTimelineDragIntent(
+                    event.clientX,
+                    mode === 'move' ? 'move' : 'resize'
+                  ),
                   x: event.clientX,
                   width: Math.max(
                     1,
@@ -980,7 +1025,16 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
                 )
                   return;
                 event.stopPropagation();
-                if (!current.moved && Math.abs(event.clientX - current.x) <= 3) return;
+                if (!current.moved) {
+                  const gate = (current.dragIntent ??= createReviewTimelineDragIntent(
+                    current.x,
+                    current.edge === 'move' ? 'move' : 'resize'
+                  ));
+                  if (!advanceReviewTimelineDragIntent(gate, event.clientX)) {
+                    if (!gate.armed) current.x = gate.anchorX;
+                    return;
+                  }
+                }
                 doubleClickArmed.current = null;
                 const boundary = current.edge === 'end' ? 'end' : 'start';
                 const target =
@@ -1090,16 +1144,50 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
                 name={name}
                 value={value}
               />
-              {curve?.id === instance.id && !preview && range.end > range.start && (
-                <PropertyKeyRow
-                  curve={curve}
-                  start={range.start}
-                  duration={range.end - range.start}
-                  busy={props.busy || !!props.drawing}
-                  projection={props.projection}
-                  beforeAction={props.beforeAction}
-                />
-              )}
+              {!preview &&
+                range.end > range.start &&
+                (curve?.id === instance.id ? (
+                  <PropertyKeyRow
+                    curve={curve}
+                    start={range.start}
+                    duration={range.end - range.start}
+                    clipDuration={
+                      instance.authoredDuration ??
+                      instance.clipDuration ??
+                      instance.end - instance.start
+                    }
+                    busy={props.busy || !!props.drawing}
+                    projection={props.projection}
+                    beforeAction={props.beforeAction}
+                  />
+                ) : instance.overviewKeys?.length ? (
+                  <ReviewKeyframeMarkers
+                    pillSelected={props.selectedId === instance.id}
+                    dataAttr="property-key"
+                    verticalBand="top"
+                    disabled={props.busy || !!props.drawing}
+                    markers={instance.overviewKeys.map((item) => {
+                      const target = display?.resultToDisplay(item.target) ?? item.target;
+                      return {
+                        id: item.id,
+                        label: item.label,
+                        title: item.label,
+                        positionPercent: ((target - range.start) / (range.end - range.start)) * 100,
+                        selected: false,
+                        secondary: true,
+                        draggable: false,
+                      };
+                    })}
+                    onSelect={(id) => {
+                      const item = instance.overviewKeys?.find((bucket) => bucket.id === id);
+                      if (!item) return;
+                      props.beforeAction(() => {
+                        props.onSelect(instance.id);
+                        props.seekResult(item.target);
+                      });
+                    }}
+                  />
+                ) : null)}
               <div
                 data-annotation-effect-edge="start"
                 aria-hidden
@@ -1184,6 +1272,7 @@ type KeyDrag = {
   pointerId: number;
   x: number;
   width: number;
+  dragIntent: ReviewTimelineDragIntent;
   admission?: ReturnType<typeof deferReviewGesture>;
   point: PropertyCurve['points'][number];
   ended: boolean;
@@ -1201,6 +1290,7 @@ function PropertyKeyRow(
   props: Pick<AnnotationTrackVisual, 'busy' | 'duration' | 'projection'> & {
     curve: PropertyCurve;
     start: number;
+    clipDuration: number;
     beforeAction: AnnotationTrackCommands['beforeAction'];
   }
 ) {
@@ -1258,11 +1348,8 @@ function PropertyKeyRow(
       const target = display?.resultToDisplay(point.target) ?? point.target;
       if (draft) draftDisplayTime = target;
       const label = curve.name + ' · ' + point.at.toFixed(1);
-      const boundary: 'start' | 'end' | undefined = !item.project
-        ? item.at === 0
-          ? 'start'
-          : 'end'
-        : undefined;
+      const boundary: 'start' | 'end' | undefined =
+        item.at <= 1e-6 ? 'start' : item.at >= props.clipDuration - 1e-6 ? 'end' : undefined;
       return {
         id: point.id,
         label,
@@ -1317,6 +1404,7 @@ function PropertyKeyRow(
           pointerId: event.pointerId,
           x: event.clientX,
           width,
+          dragIntent: createReviewTimelineDragIntent(event.clientX, 'key'),
           point,
           ended: false,
         };
@@ -1325,7 +1413,10 @@ function PropertyKeyRow(
         const d = drag.current;
         if (!d || d.ended || event.pointerId !== d.pointerId) return;
         event.stopPropagation();
-        if (!d.admission && Math.abs(event.clientX - d.x) < 3) return;
+        if (!d.admission && !advanceReviewTimelineDragIntent(d.dragIntent, event.clientX)) {
+          if (!d.dragIntent.armed) d.x = d.dragIntent.anchorX;
+          return;
+        }
         d.admission ??= deferReviewGesture(props.beforeAction, () => {});
         suppress.current = d.point.id;
         const next = project(d, event.clientX);

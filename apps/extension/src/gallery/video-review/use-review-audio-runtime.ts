@@ -8,9 +8,11 @@ import type {
   ReviewTransportAudioRequest,
   ReviewTransportNativeAlignmentCallbacks,
   ReviewTransportNativeAlignmentResult,
+  ReviewTransportPlayStartReporter,
   ReviewTransportPosition,
   ReviewTransportTimeMapSnapshot,
 } from './transport';
+import type { PreviewPlayStartStage } from './preview-performance';
 import {
   REVIEW_PLAYBACK_UI_INTERVAL_MS,
   type ReviewPlaybackPresentationClock,
@@ -23,6 +25,7 @@ import {
   type ReviewAudioClipBuffer,
   type ReviewAudioEngine,
   type ReviewAudioPreparedClip,
+  type ReviewAudioProcessedStage,
 } from '../../workflows/video-review/audio-playback-engine';
 import { decodeReviewAudioClipBuffer } from '../../workflows/video-review/audio-clip-source';
 import {
@@ -238,6 +241,14 @@ export function useReviewEditorAudioRuntime(args: ReviewEditorAudioRuntimeProps)
     ...(args.onActionAudioRecovered ? { onActionAudioRecovered: args.onActionAudioRecovered } : {}),
   });
 }
+const processedAudioPlayStartStage: Record<ReviewAudioProcessedStage, PreviewPlayStartStage> = {
+  resume: 'audio-resume-end',
+  decode: 'audio-decode-end',
+  source: 'audio-source-end',
+  worklet: 'audio-worklet-end',
+  prime: 'audio-prime-end',
+};
+
 /** One session authority for decoded assets, processed variants, clock and cancellable playback jobs. */
 class ReviewAudioPlaybackSession {
   private buffers = new Map<string, Promise<ReviewAudioClipBuffer | null>>();
@@ -373,12 +384,30 @@ class ReviewAudioPlaybackSession {
         entry.timelineStart + entry.duration > current.outputTime
     );
     let processedEntries: readonly QuickEditAudioPlanEntry[];
+    const reportStage = request?.reportPlayStartStage;
     const probeGeneration = this.generation;
+    const admitStartedAt = reportStage ? performance.now() : 0;
+    reportStage?.('audio-admit-start');
     try {
       // Renderer readiness is sampled for this command, independently of authored audio.
-      if (!(await this.admitMappedOriginal(current, request, signal))) return false;
+      if (!(await this.admitMappedOriginal(current, request, signal))) {
+        reportStage?.('audio-admit-end', {
+          durationMs: Math.max(0, performance.now() - admitStartedAt),
+          outcome: 'aborted',
+        });
+        return false;
+      }
+      reportStage?.('audio-admit-end', {
+        durationMs: Math.max(0, performance.now() - admitStartedAt),
+        outcome: 'ok',
+      });
       processedEntries = this.processingEntries(current);
     } catch {
+      reportStage?.('audio-admit-end', {
+        durationMs: Math.max(0, performance.now() - admitStartedAt),
+        outcome: 'failed',
+        reason: 'audio-failed',
+      });
       if (!signal?.aborted && this.generation === probeGeneration && this.accepts(request))
         current.onFailure();
       return false;
@@ -424,13 +453,15 @@ class ReviewAudioPlaybackSession {
       this.latest.current.silent === current.silent &&
       this.latest.current.originalSource?.file === current.originalSource?.file;
     try {
-      await this.loadActions(current, controller.signal, valid);
+      await this.loadActions(current, controller.signal, valid, reportStage);
       if (!valid()) return false;
       if (this.planKey !== planKey) {
         this.prepared.clear();
         this.planKey = planKey;
       }
       if (plainEntries.length) {
+        const plainStartedAt = reportStage ? performance.now() : 0;
+        reportStage?.('audio-plain-start');
         const engine = this.engines.get();
         if (!engine) throw new Error('Audio preview is unavailable.');
         await engine.resume();
@@ -444,18 +475,30 @@ class ReviewAudioPlaybackSession {
           await this.preparePlainClip(entry, engine, controller.signal);
         }
         if (!valid()) return false;
+        reportStage?.('audio-plain-end', {
+          durationMs: Math.max(0, performance.now() - plainStartedAt),
+          outcome: 'ok',
+        });
       }
       if (processedEntries.length || this.mapsOriginal(current)) {
         const engine = this.engines.get();
         if (!engine) throw new Error('Processed audio preview is unavailable.');
         this.configureOriginal(engine, current);
+        const resumeStartedAt = reportStage && !processedEntries.length ? performance.now() : 0;
         await engine.resume();
+        if (reportStage && !processedEntries.length && valid()) {
+          reportStage('audio-resume-end', {
+            durationMs: Math.max(0, performance.now() - resumeStartedAt),
+            outcome: 'ok',
+          });
+        }
         await this.primePlaybackProcessing(
           processedEntries,
           current,
           engine,
           controller.signal,
-          valid
+          valid,
+          reportStage
         );
         if (!valid()) return false;
         if (this.mapsOriginal(current)) {
@@ -828,16 +871,30 @@ class ReviewAudioPlaybackSession {
     current: ReviewAudioRuntimeProps,
     engine: ReviewAudioEngine,
     signal: AbortSignal,
-    valid: () => boolean
+    valid: () => boolean,
+    reportStage?: ReviewTransportPlayStartReporter
   ) {
     const mapped = this.mapsOriginal(current);
+    const onProcessedStage = reportStage
+      ? (stage: ReviewAudioProcessedStage, durationMs: number) => {
+          if (!signal.aborted && valid())
+            reportStage(processedAudioPlayStartStage[stage], { durationMs, outcome: 'ok' });
+        }
+      : undefined;
     for (const entry of entries) {
       if (!valid()) return;
       if (entry.timelineStart > current.outputTime + CLIP_PREPARATION_SECONDS) continue;
       const dryOriginal = mapped && entry.lane === 'original';
       if (dryOriginal && !this.mapsOriginal(current)) continue;
       try {
-        await this.prepareProcessed(entry, current, engine, signal, current.outputTime);
+        await this.prepareProcessed(
+          entry,
+          current,
+          engine,
+          signal,
+          current.outputTime,
+          onProcessedStage
+        );
       } catch (error) {
         if (!dryOriginal || !valid() || originalNeedsIndependentClock(current.originalSource))
           throw error;
@@ -980,7 +1037,8 @@ class ReviewAudioPlaybackSession {
     current: ReviewAudioRuntimeProps,
     engine: ReviewAudioEngine,
     signal: AbortSignal,
-    outputTime: number
+    outputTime: number,
+    onStage?: (stage: ReviewAudioProcessedStage, durationMs: number) => void
   ) {
     const cached = this.processed.get(entry.clipId);
     if (cached) return cached.pending;
@@ -1005,7 +1063,8 @@ class ReviewAudioPlaybackSession {
             this.stop();
             current.onFailure();
           }
-        }
+        },
+        onStage
       );
       if (signal.aborted) {
         clip.dispose();
@@ -1100,14 +1159,18 @@ class ReviewAudioPlaybackSession {
   private async loadActions(
     current: ReviewAudioRuntimeProps,
     signal: AbortSignal,
-    valid: () => boolean
+    valid: () => boolean,
+    reportStage?: ReviewTransportPlayStartReporter
   ) {
     const plan = current.actionPlan;
     const source = current.recordingActionSource;
     const identity = source ?? plan;
     if (!identity || (!source && !plan?.descriptors.length) || !valid()) return null;
+    const actionsStartedAt = reportStage ? performance.now() : 0;
+    reportStage?.('audio-actions-start');
     let admission = this.admission?.identity === identity ? this.admission.result : null;
     if (!admission) {
+      const admitStartedAt = reportStage ? performance.now() : 0;
       if (source) {
         if (this.pendingAdmission) await this.pendingAdmission.catch(() => undefined);
         if (!valid()) return null;
@@ -1120,10 +1183,15 @@ class ReviewAudioPlaybackSession {
         }
       } else admission = await admitReviewActionAudioPlan(plan!, signal);
       if (!valid()) return null;
+      reportStage?.('audio-actions-admit-end', {
+        durationMs: Math.max(0, performance.now() - admitStartedAt),
+        outcome: 'ok',
+      });
       this.admission = { identity, result: admission };
     }
     const missing = admission.sampleIds.filter((sampleId) => !this.actionBuffers.has(sampleId));
     if (missing.length) {
+      const decodeStartedAt = reportStage ? performance.now() : 0;
       const source =
         current.createActionSource?.(signal) ??
         createReviewActionAudioSource({
@@ -1138,8 +1206,17 @@ class ReviewAudioPlaybackSession {
         if (!valid()) return null;
         this.actionBuffers.set(sampleId, new BrowserReviewAudioBuffer(native));
       }
+      reportStage?.('audio-actions-decode-end', {
+        durationMs: Math.max(0, performance.now() - decodeStartedAt),
+        outcome: 'ok',
+      });
     }
-    return valid() ? admission : null;
+    if (!valid()) return null;
+    reportStage?.('audio-actions-end', {
+      durationMs: Math.max(0, performance.now() - actionsStartedAt),
+      outcome: 'ok',
+    });
+    return admission;
   }
   private async startActions(job: PlaybackJob) {
     const plan = job.current.actionPlan;

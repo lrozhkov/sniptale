@@ -3,7 +3,12 @@ import { useReviewTimelineSnap, type ReviewTimelineSnap } from './timeline-magne
 import { ReviewTrackVisibilityButton } from './track-row';
 import { SNAP_THRESHOLD_PX, snapTimelineTime } from '../../features/video/review/snap';
 import { reviewTrackMetrics, ReviewTrackRow, ReviewTrackCuts } from './track-row';
-import { useReviewGestureCancellation } from './timeline-drag';
+import {
+  advanceReviewTimelineDragIntent,
+  createReviewTimelineDragIntent,
+  useReviewGestureCancellation,
+  type ReviewTimelineDragIntent,
+} from './timeline-drag';
 import { useReviewResizeBoundary } from './timeline-resize-guide';
 import {
   deferReviewGesture,
@@ -53,6 +58,7 @@ type Drag = {
   authoredOnly: boolean;
   x: number;
   moved: boolean;
+  dragIntent: ReviewTimelineDragIntent;
   start: number;
   end: number;
   min: number;
@@ -360,6 +366,7 @@ function ReviewOriginalGainBlock(props: {
       data-ui="gallery.videoReview.originalAudioRange"
       data-audio-id={range.id}
       data-review-removal-key={`original-audio:${range.id}`}
+      data-review-draggable={!props.busy ? 'true' : undefined}
       data-review-dragging={dragging ? 'true' : undefined}
       data-review-snap-domain={independent ? 'display' : undefined}
       data-review-snap-start={independent ? displayRange.start : start}
@@ -499,11 +506,16 @@ function useOriginalAudioGesture(props: OriginalAudioPresentationProps, duration
           },
           'click'
         );
+        const gestureEdge = id ? (edge === 'start' || edge === 'end' ? edge : 'move') : undefined;
         drag.current = {
           admission,
           node: event.currentTarget,
           x: event.clientX,
           moved: false,
+          dragIntent: createReviewTimelineDragIntent(
+            event.clientX,
+            gestureEdge === 'move' ? 'move' : 'resize'
+          ),
           at,
           authoredOnly,
           start: range?.start ?? at,
@@ -523,14 +535,31 @@ function useOriginalAudioGesture(props: OriginalAudioPresentationProps, duration
           pointerId: event.pointerId,
           from: range?.start ?? at,
           to: range?.end ?? at,
-          ...(id ? { id, edge: edge === 'start' || edge === 'end' ? edge : 'move' } : {}),
+          ...(id && gestureEdge ? { id, edge: gestureEdge } : {}),
         };
         event.currentTarget.setPointerCapture(event.pointerId);
-        setPreview(drag.current);
+        if (!id) setPreview(drag.current);
       },
       onPointerMove: (event: PointerEvent<HTMLDivElement>) => {
         if (!drag.current || event.pointerId !== drag.current.pointerId) return;
         const current = drag.current;
+        if (!current.moved) {
+          if (!advanceReviewTimelineDragIntent(current.dragIntent, event.clientX)) {
+            if (!current.dragIntent.armed) {
+              current.x = current.dragIntent.anchorX;
+              current.at = originalAudioPointerTime(
+                event,
+                duration,
+                props,
+                current,
+                snap,
+                current.authoredOnly
+              );
+            }
+            return;
+          }
+          current.moved = true;
+        }
         const at = originalAudioPointerTime(
           event,
           duration,
@@ -539,8 +568,6 @@ function useOriginalAudioGesture(props: OriginalAudioPresentationProps, duration
           snap,
           current.authoredOnly
         );
-        current.moved ||= Math.abs(event.clientX - current.x) > 3;
-        if (!current.moved) return;
         const length = current.end - current.start;
         if (current.edge === 'move') {
           const free = current.start + at - current.at;

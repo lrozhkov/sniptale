@@ -500,3 +500,52 @@ it('reports nativeDryMuted on readActiveClock only while original processing hol
   expect(detached.readActiveClock?.()?.nativeDryMuted).toBe(false);
   detached.dispose();
 });
+
+it('reports processed clip preparation stages in order and suppresses late stages after abort', async () => {
+  const f = processedFixture();
+  try {
+    const stages: Array<{ stage: string; durationMs: number }> = [];
+    const prepared = await f.engine.prepareProcessedClip!(
+      new Blob(),
+      f.entry,
+      0,
+      new AbortController().signal,
+      vi.fn(),
+      (stage, durationMs) => stages.push({ stage, durationMs })
+    );
+    expect(stages.map((entry) => entry.stage)).toEqual([
+      'resume',
+      'decode',
+      'source',
+      'worklet',
+      'prime',
+    ]);
+    for (const entry of stages) expect(entry.durationMs).toBeGreaterThanOrEqual(0);
+    prepared.dispose();
+
+    // Aborting during decode prevents any later stages from firing.
+    const abortedStages: string[] = [];
+    const controller = new AbortController();
+    let releaseResume!: () => void;
+    contexts[0]!.resume.mockImplementationOnce(
+      () =>
+        new Promise<undefined>((resolve) => {
+          releaseResume = () => resolve(undefined);
+        })
+    );
+    const pending = f.engine.prepareProcessedClip!(
+      new Blob(),
+      f.entry,
+      0,
+      controller.signal,
+      vi.fn(),
+      (stage) => abortedStages.push(stage)
+    );
+    controller.abort();
+    releaseResume();
+    await expect(pending).rejects.toThrow();
+    expect(abortedStages).toEqual([]);
+  } finally {
+    f.engine.dispose();
+  }
+});

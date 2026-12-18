@@ -63,6 +63,7 @@ type LaneControls = Pick<
   pinned: boolean;
   hidden: boolean;
   splitMusic: boolean;
+  compactWidth: boolean;
   order?: Pick<
     ReturnType<typeof useReviewTrackOrder>,
     'interaction' | 'togglePin' | 'setVisible' | 'toggleMusic'
@@ -100,6 +101,7 @@ function createTrackControlsStore(initial: ReviewTrackControlsState | null) {
           configuring: current.configuring,
           busy: current.busy,
           splitMusic: track === 'music' && !!current.order?.splitMusic,
+          compactWidth: track === 'music' && !!current.order?.compactWidth,
           hidden: current.order?.isHidden(track) ?? false,
           pinned: current.order?.pinned.has(track) ?? false,
           setEnabled,
@@ -141,6 +143,7 @@ function createTrackControlsStore(initial: ReviewTrackControlsState | null) {
         'pinned',
         'hidden',
         'splitMusic',
+        'compactWidth',
         'selectTrack',
         'focusItemTrack',
         'order',
@@ -415,7 +418,10 @@ function ReviewTrackHeader({
             unavailable={unavailable}
           />
           <div data-track-controls className="flex shrink-0 items-center">
-            {track === 'music' && controls?.order && !controls.configuring ? (
+            {track === 'music' &&
+            controls?.order &&
+            !controls.configuring &&
+            !controls.compactWidth ? (
               <ReviewButton
                 label={translate(
                   controls.splitMusic

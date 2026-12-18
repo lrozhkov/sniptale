@@ -608,8 +608,11 @@ function fullscreenFocus(
       const region = overlays.authoredZoom.regions.find((item) => item.id === id);
       if (!region) return;
       overlays.zoom.setSelection(id);
-      const time = request.timeMap.timelineToSource((region.start + region.end) / 2);
-      if (time !== null) commands.seek(time, false);
+      const midpoint = (region.start + region.end) / 2;
+      const time = request.timeMap.timelineToSource(midpoint);
+      if (time === null) return;
+      if (commands.seekResult) commands.seekResult(midpoint);
+      else commands.seek(time, false);
     },
   };
 }

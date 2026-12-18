@@ -1,4 +1,9 @@
 import { useReviewRemovalSource } from './review-removal';
+import {
+  advanceReviewTimelineDragIntent,
+  createReviewTimelineDragIntent,
+  type ReviewTimelineDragIntent,
+} from './timeline-drag';
 import { ReviewTrackLocked } from '../../features/video/review/advanced/track-controls';
 import { reviewPlaybackFailureMessage } from './feedback';
 import type { ReviewTransportFailure } from './transport';
@@ -693,7 +698,7 @@ function useReviewEditorBase(resource: LoadedReview) {
   >(() => {});
   type PendingTimelinePointer = {
     pointerId: number;
-    startX: number;
+    intent: ReviewTimelineDragIntent;
     displayTime: number;
     cancelled: boolean;
   };
@@ -707,7 +712,7 @@ function useReviewEditorBase(resource: LoadedReview) {
         if (activeTimelinePointer.current) activeTimelinePointer.current.cancelled = true;
         const entry: PendingTimelinePointer = {
           pointerId,
-          startX,
+          intent: createReviewTimelineDragIntent(startX, 'move'),
           displayTime,
           cancelled: false,
         };
@@ -716,7 +721,11 @@ function useReviewEditorBase(resource: LoadedReview) {
       },
       move: (pointerId, clientX) => {
         const active = activeTimelinePointer.current;
-        if (active && active.pointerId === pointerId && Math.abs(clientX - active.startX) > 3) {
+        if (
+          active &&
+          active.pointerId === pointerId &&
+          advanceReviewTimelineDragIntent(active.intent, clientX)
+        ) {
           active.cancelled = true;
           activeTimelinePointer.current = null;
           if (pendingTimelinePointer.current === active) pendingTimelinePointer.current = null;

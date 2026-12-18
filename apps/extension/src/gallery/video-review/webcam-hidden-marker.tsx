@@ -6,7 +6,7 @@ import { Scissors } from 'lucide-react';
 import { translate } from '../../platform/i18n';
 import { reviewTimelineItemTone, reviewTimelineResizeHandleClassName } from './controls';
 import { deferReviewGesture, type ReviewBeforeAction } from './note-transitions';
-import { useReviewGestureCancellation } from './timeline-drag';
+import { updateReviewRangeDrag, useReviewGestureCancellation } from './timeline-drag';
 import { reviewTrackMetrics } from './track-row';
 import type { useReviewWebcamEditor } from './webcam-editor';
 
@@ -17,6 +17,7 @@ type Drag = {
   pointerId: number;
   x: number;
   width: number;
+  moved: boolean;
   edge: Edge;
   range: Range;
   next: Range;
@@ -163,6 +164,7 @@ export function ReviewWebcamHiddenMarker(props: {
               x: event.clientX,
               width:
                 event.currentTarget.parentElement!.parentElement!.getBoundingClientRect().width,
+              moved: false,
               edge,
               range,
               next: range,
@@ -175,6 +177,7 @@ export function ReviewWebcamHiddenMarker(props: {
             event.stopPropagation();
             const current = drag.current;
             if (!current || current.pointerId !== event.pointerId) return;
+            if (!updateReviewRangeDrag(current, event.clientX, 'resize')) return;
             current.next = dragPosition(current, event.clientX, event.altKey);
             setPreview(current.next);
           }}
@@ -182,11 +185,16 @@ export function ReviewWebcamHiddenMarker(props: {
             event.stopPropagation();
             const current = drag.current;
             if (!current || current.pointerId !== event.pointerId) return;
-            current.next = dragPosition(current, event.clientX, event.altKey);
             drag.current = null;
             if (current.node.hasPointerCapture(current.pointerId))
               current.node.releasePointerCapture(current.pointerId);
             setPreview(null);
+            if (!current.moved) {
+              current.admission.cancel();
+              if (pending.current === current.admission) pending.current = null;
+              return;
+            }
+            current.next = dragPosition(current, event.clientX, event.altKey);
             if (
               current.next.start !== current.range.start ||
               current.next.end !== current.range.end
@@ -197,12 +205,14 @@ export function ReviewWebcamHiddenMarker(props: {
               });
             else {
               current.admission.cancel();
-              pending.current = null;
+              if (pending.current === current.admission) pending.current = null;
             }
           }}
-          onPointerCancel={cancel}
-          onLostPointerCapture={() => {
-            if (drag.current) cancel();
+          onPointerCancel={(event) => {
+            if (drag.current?.pointerId === event.pointerId) cancel();
+          }}
+          onLostPointerCapture={(event) => {
+            if (drag.current?.pointerId === event.pointerId) cancel();
           }}
           onKeyDown={(event) => {
             if (!enabled || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;

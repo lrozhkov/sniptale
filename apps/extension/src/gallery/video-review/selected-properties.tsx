@@ -197,6 +197,7 @@ type SelectedPropertiesProps = {
   ): void;
   onFocus(region: QuickEditZoomRegion): void;
   onPreviewFrame?(time: number): void;
+  onPreviewResultFrame?(time: number): void;
   focusTime?: number | undefined;
   mainVideo?: HTMLVideoElement | undefined;
   playback?: ComponentProps<typeof ReviewZoomPreview>['playback'];
@@ -538,7 +539,14 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
                   canvas={advanced.canvas}
                   windowHeader={appearance.windowHeader}
                   sourceTime={target.unreachable ? null : props.toSourceTime(targetTime)}
-                  onInteract={poseBlocked ? undefined : props.onPreviewFrame}
+                  onInteract={
+                    poseBlocked || (!props.onPreviewResultFrame && !props.onPreviewFrame)
+                      ? undefined
+                      : (sourceTime) => {
+                          if (props.onPreviewResultFrame) props.onPreviewResultFrame(targetTime);
+                          else props.onPreviewFrame?.(sourceTime);
+                        }
+                  }
                   loadFrame={previewLoader}
                   playback={props.playback}
                   onChange={(patch) => {

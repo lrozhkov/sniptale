@@ -27,6 +27,11 @@ import {
   type ReviewSelectionCommand,
   type ReviewSelectionCommandSlots,
 } from './selection-command-slots';
+import {
+  advanceReviewTimelineDragIntent,
+  createReviewTimelineDragIntent,
+  type ReviewTimelineDragIntent,
+} from './timeline-drag';
 
 type Anchor = { key: string };
 type Target = Anchor & {
@@ -423,7 +428,10 @@ export function ReviewSelectionActionsSurface(props: {
       disabled,
     ]
   );
-  const pointer = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+  const pointer = useRef<{
+    pointerId: number;
+    intent: ReviewTimelineDragIntent;
+  } | null>(null);
   const pointerSelection = useRef(false);
   const markedFocus = useRef<Element | null>(null);
   function syncPointerSelectionFocus(
@@ -451,24 +459,52 @@ export function ReviewSelectionActionsSurface(props: {
             onPointerDownCapture={(event) => {
               pointerSelection.current = true;
               syncPointerSelectionFocus(event.currentTarget);
+              const target = event.target instanceof Element ? event.target : null;
               pointer.current =
                 event.button === 0 &&
-                event.target instanceof Element &&
-                !event.target.closest('[data-ui="gallery.videoReview.toolbar"]') &&
-                event.target.closest(
+                target &&
+                !target.closest('[data-ui="gallery.videoReview.toolbar"]') &&
+                target.closest(
                   '[data-review-removal-key],[data-review-action-key],[data-cursor-focus-key]'
                 )
-                  ? { x: event.clientX, y: event.clientY, moved: false }
+                  ? {
+                      pointerId: event.pointerId,
+                      intent: createReviewTimelineDragIntent(
+                        event.clientX,
+                        target.closest(
+                          [
+                            '[data-edge]',
+                            '[data-zoom-edge]',
+                            '[data-audio-edge]',
+                            '[data-text-edge]',
+                            '[data-motion-edge]',
+                            '[data-press-edge]',
+                            '[data-annotation-effect-edge]',
+                            '[data-original-edge]',
+                          ].join(',')
+                        )
+                          ? 'resize'
+                          : target.closest(
+                                [
+                                  '[data-focus-key]',
+                                  '[data-motion-point]',
+                                  '[data-property-key]',
+                                  '[data-ui="gallery.videoReview.webcamPosition"]',
+                                ].join(',')
+                              )
+                            ? 'key'
+                            : 'move'
+                      ),
+                    }
                   : null;
             }}
             onPointerMoveCapture={(event) => {
               const current = pointer.current;
-              if (current && event.buttons)
-                current.moved ||=
-                  Math.hypot(event.clientX - current.x, event.clientY - current.y) > 3;
+              if (current && current.pointerId === event.pointerId && event.buttons)
+                advanceReviewTimelineDragIntent(current.intent, event.clientX);
             }}
-            onPointerCancelCapture={() => {
-              pointer.current = null;
+            onPointerCancelCapture={(event) => {
+              if (pointer.current?.pointerId === event.pointerId) pointer.current = null;
             }}
             onFocusCapture={(event) => {
               syncPointerSelectionFocus(event.currentTarget, event.target);
@@ -477,7 +513,7 @@ export function ReviewSelectionActionsSurface(props: {
               syncPointerSelectionFocus(event.currentTarget, event.relatedTarget);
             }}
             onClickCapture={(event) => {
-              const moved = event.detail > 0 && pointer.current?.moved;
+              const moved = event.detail > 0 && pointer.current?.intent.active;
               pointer.current = null;
               if (moved) {
                 event.preventDefault();

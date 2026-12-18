@@ -1,8 +1,12 @@
 import type { RefObject } from 'react';
+import { isConnector, isLiveField } from '@sniptale/runtime-contracts/video/rectangle';
+import type { RectangleValues } from '../../features/video/project/motion/rectangle';
 import type {
   QuickEditCursorMotion,
   QuickEditZoomRegion,
 } from '../../features/video/review/advanced/types';
+import { projectReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/timing';
+import type { ReviewShapeClip } from '../../features/video/review/annotation-effects/types';
 import type { ReviewTimeSegment } from '../../features/video/review/timeline';
 import {
   MIN_FOCUS_KEY_GAP,
@@ -26,6 +30,7 @@ interface ReviewKeyframeMarkerItem {
 
 const clampPercent = (value: number) => Math.max(0, Math.min(100, value));
 const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
+const END_EDGE_POSITION_PERCENT = 99.95;
 
 /** Identifies a Focus key attached to an interval boundary. */
 export function focusKeyBoundaryKind(key: QuickEditFocusKey): 'start' | 'end' | null {
@@ -164,6 +169,152 @@ export function resolveCursorMotionPhaseAtResultTime(
   return null;
 }
 
+export const SHAPE_OVERVIEW_KEY_MERGE_EPSILON = 1e-3;
+type ShapeOverviewField = keyof RectangleValues;
+export interface ReviewShapeOverviewKeyBucket {
+  id: string;
+  at: number;
+  target: number;
+  firstField: ShapeOverviewField;
+  firstKeyId: string;
+  fields: ShapeOverviewField[];
+  fieldLabels: string[];
+  label: string;
+}
+
+const LIVE_OVERVIEW_FIELD_ORDER: readonly ShapeOverviewField[] = [
+  'sourceX',
+  'sourceY',
+  'sourceWidth',
+  'sourceHeight',
+  'opacity',
+  'radius',
+  'shadow',
+  'x',
+  'y',
+  'width',
+  'height',
+  'rotation',
+];
+
+const SHAPE_OVERVIEW_FIELD_ORDER: readonly ShapeOverviewField[] = [
+  'fill',
+  'opacity',
+  'width',
+  'height',
+  'x',
+  'y',
+  'rotation',
+  'radius',
+];
+
+/** Localized labels for shape and live-region keyframeable properties. */
+export function resolveReviewShapePropertyLabels(
+  kind?: ReviewShapeClip['kind']
+): Record<ShapeOverviewField, string> {
+  return {
+    sourceX: translate('gallery.videoReview.sourceX'),
+    sourceY: translate('gallery.videoReview.sourceY'),
+    sourceWidth: translate('gallery.videoReview.sourceWidth'),
+    sourceHeight: translate('gallery.videoReview.sourceHeight'),
+    shadow: translate('gallery.videoReview.shadow'),
+    x: translate('gallery.videoReview.annotationX'),
+    y: translate('gallery.videoReview.annotationY'),
+    width: translate('gallery.videoReview.annotationWidth'),
+    height: translate('gallery.videoReview.annotationHeight'),
+    opacity: translate('gallery.videoReview.shapeOpacity'),
+    fill:
+      kind && isConnector(kind)
+        ? translate('gallery.videoReview.shapeInk')
+        : translate('gallery.videoReview.shapeFill'),
+    rotation: translate('gallery.videoReview.annotationRotation'),
+    radius: translate('gallery.videoReview.key_cornerRadius'),
+  };
+}
+
+/** Maps a shape key's authored elapsed time to its presented result time, or null when cut-hidden. */
+export function mapReviewShapeKeyTarget(
+  at: number,
+  slices: ReturnType<typeof projectReviewAnnotationTextClip>['slices']
+): number | null {
+  for (const slice of slices) {
+    const rate = 'rate' in slice && typeof slice.rate === 'number' ? slice.rate : 1;
+    const target = slice.start + (at - slice.offset) / rate;
+    if (target >= slice.start && target <= slice.end) {
+      return Math.min(target, slice.end - 1e-8 / Math.max(1, rate));
+    }
+  }
+  return null;
+}
+
+function resolveReviewShapeOverviewFields(clip: ReviewShapeClip): ShapeOverviewField[] {
+  const order = clip.sourceX !== undefined ? LIVE_OVERVIEW_FIELD_ORDER : SHAPE_OVERVIEW_FIELD_ORDER;
+  return order.filter(
+    (name) =>
+      !(name === 'radius' && clip.kind !== 'rectangle') &&
+      !(clip.fullFrame && !isLiveField(name) && name !== 'fill' && name !== 'opacity')
+  );
+}
+
+/**
+ * Projects and groups visible keyframe timestamps across shape/live properties into overview buckets.
+ * Coincident keys within `SHAPE_OVERVIEW_KEY_MERGE_EPSILON` merge into one bucket; cut-hidden keys are skipped.
+ */
+export function projectReviewShapeOverviewKeys(
+  clip: ReviewShapeClip,
+  segments?: readonly ReviewTimeSegment[],
+  fields?: readonly ShapeOverviewField[],
+  labels?: Readonly<Partial<Record<ShapeOverviewField, string>>>
+): ReviewShapeOverviewKeyBucket[] {
+  if (!clip.keys) return [];
+  const targetFields = fields ?? resolveReviewShapeOverviewFields(clip);
+  const keyedFields = targetFields.filter((name) => Boolean(clip.keys?.[name]?.length));
+  if (keyedFields.length === 0) return [];
+  const resolvedLabels = labels ?? resolveReviewShapePropertyLabels(clip.kind);
+  const { slices } = projectReviewAnnotationTextClip(clip, segments);
+  const buckets: {
+    at: number;
+    target: number;
+    firstField: ShapeOverviewField;
+    firstKeyId: string;
+    fields: ShapeOverviewField[];
+    fieldLabels: string[];
+  }[] = [];
+  for (const fieldName of keyedFields) {
+    const keys = clip.keys[fieldName];
+    if (!keys?.length) continue;
+    const fieldLabel = resolvedLabels[fieldName] ?? fieldName;
+    for (const key of keys) {
+      const target = mapReviewShapeKeyTarget(key.at, slices);
+      if (target === null) continue;
+      const existing = buckets.find(
+        (bucket) => Math.abs(bucket.at - key.at) < SHAPE_OVERVIEW_KEY_MERGE_EPSILON
+      );
+      if (existing) {
+        if (!existing.fields.includes(fieldName)) {
+          existing.fields.push(fieldName);
+          existing.fieldLabels.push(fieldLabel);
+        }
+      } else {
+        buckets.push({
+          at: key.at,
+          target,
+          firstField: fieldName,
+          firstKeyId: key.id,
+          fields: [fieldName],
+          fieldLabels: [fieldLabel],
+        });
+      }
+    }
+  }
+  buckets.sort((a, b) => a.at - b.at);
+  return buckets.map((bucket) => ({
+    ...bucket,
+    id: `overview:${bucket.fields.join(',')}:${bucket.firstKeyId}`,
+    label: bucket.fieldLabels.join(', ') + ' · ' + bucket.at.toFixed(1),
+  }));
+}
+
 const UNREACHABLE_HIDDEN_MARKER_CLASS = [
   'opacity-0 pointer-events-none',
   'group-hover/pill:opacity-45 group-hover/pill:pointer-events-auto',
@@ -208,8 +359,10 @@ export function ReviewKeyframeMarkers({
   return (
     <div className="pointer-events-none absolute inset-y-0 -inset-x-px z-20 @container/keyframes">
       {markers.map((marker) => {
+        const positionPercent = clampPercent(marker.positionPercent);
         const isBoundary = marker.boundary !== undefined;
-        const isEndBoundary = marker.boundary === 'end';
+        const isDraggable = marker.draggable ?? !isBoundary;
+        const isEndEdge = positionPercent >= END_EDGE_POSITION_PERCENT;
         const visibility = marker.unreachable
           ? pillSelected
             ? 'opacity-45 pointer-events-auto'
@@ -225,32 +378,36 @@ export function ReviewKeyframeMarkers({
         const cursor =
           disabled || marker.unreachable
             ? 'cursor-default'
-            : isBoundary || marker.draggable === false
-              ? 'cursor-pointer'
-              : 'cursor-ew-resize';
+            : isDraggable
+              ? 'cursor-ew-resize'
+              : 'cursor-pointer';
         const dataProps = property
           ? { 'data-property-key': marker.id }
           : dataAttr === 'focus-key'
             ? { 'data-focus-key': marker.id }
             : { 'data-motion-point': marker.id };
         const useSeparateGlyph = isBoundary || verticalBand === 'top';
-        const buttonGeometry = isBoundary
-          ? [
-              'top-0 z-30 flex h-[5px] w-3 -translate-x-1/2 -translate-y-1/2',
-              'items-center justify-center bg-transparent p-0',
-              isEndBoundary
-                ? '@max-[12px]/keyframes:top-auto @max-[12px]/keyframes:bottom-0 @max-[12px]/keyframes:translate-y-1/2'
-                : '',
-            ]
-              .filter(Boolean)
-              .join(' ')
-          : verticalBand === 'top'
-            ? 'top-[4px] z-20 flex h-[5px] w-3 -translate-x-1/2 items-center justify-center bg-transparent p-0'
-            : [
-                'top-1/2 z-20 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rotate-45 border',
-                marker.unreachable ? 'border-dashed' : '',
-                tone,
-              ].join(' ');
+        const buttonGeometry =
+          verticalBand === 'top'
+            ? [
+                'top-[4px] flex h-[5px] w-3 -translate-x-1/2 items-center justify-center bg-transparent p-0',
+                isBoundary ? 'z-30' : 'z-20',
+                isEndEdge
+                  ? '@max-[12px]/keyframes:top-auto @max-[12px]/keyframes:bottom-[4px]'
+                  : '',
+              ]
+                .filter(Boolean)
+                .join(' ')
+            : isBoundary
+              ? [
+                  'top-1/2 z-30 flex h-[5px] w-3 -translate-x-1/2 -translate-y-1/2',
+                  'items-center justify-center bg-transparent p-0',
+                ].join(' ')
+              : [
+                  'top-1/2 z-20 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rotate-45 border',
+                  marker.unreachable ? 'border-dashed' : '',
+                  tone,
+                ].join(' ');
         return (
           <button
             key={marker.id}
@@ -274,10 +431,10 @@ export function ReviewKeyframeMarkers({
               cursor,
             ].join(' ')}
             style={{
-              left: `${clampPercent(marker.positionPercent)}%`,
+              left: `${positionPercent}%`,
             }}
             onPointerDown={(event) => {
-              if (!isBoundary && marker.draggable !== false) return;
+              if (isDraggable) return;
               event.stopPropagation();
               if (suppressClickIdRef) suppressClickIdRef.current = null;
             }}

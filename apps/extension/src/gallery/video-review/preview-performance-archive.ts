@@ -34,6 +34,8 @@ export async function createPreviewPerformanceArchive(report: PreviewDiagnosticR
               'tracked renderer allocations at submit, not total device memory',
             gpuAdmission:
               'discrete mode transitions only; absent events with dual context mean no probe started',
+            playStart:
+              'attempt-local startup stages; parallel audio and visual branches record completion independently',
           },
         })
       )

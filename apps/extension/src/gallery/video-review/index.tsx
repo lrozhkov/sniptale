@@ -884,6 +884,15 @@ function ReviewEditor({
     },
     readDiagnosticClock: () => state.transport.readDiagnosticClock(),
   });
+  useLayoutEffect(
+    () =>
+      state.transport.registerPlayStartObserver({
+        active: () => previewSettings.diagnostics.readStatus() === 'recording',
+        recordingId: () => previewSettings.diagnostics.readRecordingId(),
+        record: (event) => previewSettings.diagnostics.playStart(event),
+      }),
+    [state.transport, previewSettings.diagnostics]
+  );
   const annotationMagnetEnabled = state.advanced.ui.annotationMagnetEnabled !== false;
   const transportStatus = state.transport.getStatusSnapshot();
   const liveSeek = useReviewLiveSeek(

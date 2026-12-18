@@ -358,7 +358,7 @@ it.each([false, true])(
     const preparing = { ...f.state, priming: true };
     try {
       f.scheduler.update(preparing);
-      expect(phases).toEqual(['after-paint']);
+      expect(phases).toEqual([]);
       await f.step(0);
       expect(f.dependencies.render).toHaveBeenCalledOnce();
       expect(primed).not.toHaveBeenCalled();
@@ -403,6 +403,155 @@ it('releases a staged Play frame on cancellation and does not publish it after a
     f.scheduler.dispose();
   }
 });
+
+it('primes current Play frame without a paint tick and keeps live publication tick-scheduled', async () => {
+  const f = fixture(true, 3);
+  const staleGate = deferred<typeof f.completed>();
+  const currentGate = deferred<typeof f.completed>();
+  const staleOutput = f.lease('stale');
+  const primed = vi.fn();
+  let audioTime = 0;
+  const settle = async () => {
+    await flush();
+    await flush();
+    await flush();
+  };
+  Object.assign(f.dependencies, {
+    onPrimed: primed,
+    bufferedDisplayClock: () => ({ epoch: 1, mapRevision: 1, time: audioTime, fps: 30 }),
+  });
+  f.dependencies.sampleTime.mockReturnValue(1 / 30);
+  f.dependencies.render
+    .mockReturnValueOnce(staleGate.promise)
+    .mockReturnValueOnce(currentGate.promise);
+  try {
+    f.scheduler.update({ ...f.state, priming: true, scene: 'stale', generation: '1' });
+    await settle();
+    expect(f.dependencies.render).toHaveBeenCalledOnce();
+    const staleSignal = f.dependencies.render.mock.calls[0]![3];
+    f.scheduler.update({ ...f.state, priming: true, scene: 'current', generation: '2' });
+    expect(staleSignal.aborted).toBe(true);
+    staleGate.resolve(staleOutput);
+    await settle();
+    expect(staleOutput.release).toHaveBeenCalledOnce();
+    expect(f.captured.release).toHaveBeenCalledOnce();
+    expect(f.prepared.release).toHaveBeenCalledOnce();
+    expect(primed).not.toHaveBeenCalled();
+    expect(f.dependencies.render).toHaveBeenCalledTimes(2);
+    expect(f.dependencies.render.mock.calls[1]![2]).toMatchObject({
+      scene: 'current',
+      generation: '2',
+    });
+    currentGate.resolve(f.completed);
+    await settle();
+    expect(primed).toHaveBeenCalledOnce();
+    expect(primed.mock.calls[0]![0]).toMatchObject({
+      scene: 'current',
+      generation: '2',
+      time: 1 / 30,
+    });
+    expect(f.dependencies.publish).not.toHaveBeenCalled();
+    expect(f.completed.release).not.toHaveBeenCalled();
+    expect(f.ticks.size).toBe(0);
+    expect(f.scheduler.update({ ...f.state, scene: 'current', generation: '2' })).toBe(true);
+    await settle();
+    expect(f.ticks.size).toBe(1);
+    expect(f.dependencies.publish).not.toHaveBeenCalled();
+    audioTime = 2 / 30;
+    await f.step(116);
+    expect(f.dependencies.publish).toHaveBeenCalledExactlyOnceWith(
+      'completed',
+      {
+        scene: 'current',
+        generation: '2',
+        quality: 'selected',
+        time: 1 / 30,
+        deadlineSlots: 3,
+      },
+      false,
+      2 / 30 - 0.25 / 30
+    );
+    expect(f.dependencies.render).toHaveBeenCalledTimes(2);
+    expect(f.completed.release).toHaveBeenCalledOnce();
+    expect(f.dependencies.onError).not.toHaveBeenCalled();
+  } finally {
+    staleGate.resolve(staleOutput);
+    currentGate.resolve(f.completed);
+    f.scheduler.dispose();
+  }
+});
+
+it('coalesces synchronous priming updates before microtask without duplicating or leaving prior ticks', async () => {
+  const f = fixture(true, 3);
+  const primed = vi.fn();
+  const settle = async () => {
+    await flush();
+    await flush();
+    await flush();
+  };
+  let allowCapture = true;
+  Object.assign(f.dependencies, {
+    onPrimed: primed,
+    canCapture: () => allowCapture,
+  });
+  try {
+    f.scheduler.update({ ...f.state, playing: false });
+    expect(f.ticks.size).toBe(1);
+    f.scheduler.update({ ...f.state, priming: true, scene: 'stale', generation: '1' });
+    expect(f.ticks.size).toBe(0);
+    f.scheduler.wake();
+    f.scheduler.update({ ...f.state, priming: true, scene: 'current', generation: '2' });
+    await settle();
+    expect(f.dependencies.prepare).toHaveBeenCalledOnce();
+    expect(f.dependencies.prepare.mock.calls[0]![0]).toMatchObject({
+      scene: 'current',
+      generation: '2',
+    });
+    expect(f.dependencies.render).toHaveBeenCalledOnce();
+    expect(primed).toHaveBeenCalledOnce();
+    expect(f.ticks.size).toBe(0);
+    allowCapture = false;
+    f.scheduler.update({ ...f.state, priming: true, scene: 'blocked', generation: '3' });
+    await settle();
+    expect(f.dependencies.prepare).toHaveBeenCalledTimes(2);
+    expect(f.dependencies.render).toHaveBeenCalledOnce();
+    expect(primed).toHaveBeenCalledOnce();
+    expect(f.ticks.size).toBe(0);
+    expect(f.dependencies.onError).not.toHaveBeenCalled();
+  } finally {
+    f.scheduler.dispose();
+  }
+});
+
+it.each(['capture', 'render'] as const)(
+  'reports priming %s failure once, releases leases and stops without a paint tick',
+  async (stage) => {
+    const f = fixture(true, 3);
+    const primed = vi.fn();
+    const failure = new Error(`priming ${stage} failed`);
+    const settle = async () => {
+      await flush();
+      await flush();
+      await flush();
+    };
+    Object.assign(f.dependencies, { onPrimed: primed });
+    if (stage === 'capture') f.dependencies.capture.mockRejectedValueOnce(failure);
+    else f.dependencies.render.mockRejectedValueOnce(failure);
+    try {
+      f.scheduler.update({ ...f.state, priming: true });
+      await settle();
+      await settle();
+      expect(f.dependencies.onError).toHaveBeenCalledExactlyOnceWith(failure);
+      expect(f.dependencies.prepare).toHaveBeenCalledOnce();
+      expect(f.prepared.release).toHaveBeenCalledOnce();
+      expect(f.captured.release).toHaveBeenCalledTimes(stage === 'render' ? 1 : 0);
+      expect(primed).not.toHaveBeenCalled();
+      expect(f.ticks.size).toBe(0);
+    } finally {
+      f.scheduler.dispose();
+    }
+  }
+);
 
 it('publishes the ready frame while advisory preparation still owns its captured inputs', async () => {
   const f = fixture();

@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  createReviewPreviewPerformance,
+  type PreviewDiagnosticReport,
+} from './preview-performance';
+import {
   createReviewTransportController,
   type ReviewTransportConfiguration,
   type ReviewTransportDependencies,
@@ -2468,5 +2472,294 @@ describe('Gallery transport diagnostic clock snapshot', () => {
     });
     expect(f.dependencies.media.seek).not.toHaveBeenCalled();
     expect(f.dependencies.media.pause).not.toHaveBeenCalled();
+  });
+
+  it('records parallel audio/visual playStart completions without inflating the faster branch', async () => {
+    const f = fixture();
+    const audioGate = deferred<boolean>();
+    const visualGate = deferred<void>();
+    const visualRecorded = deferred<void>();
+    const nativeStarted = deferred<void>();
+    const nativeGate = deferred<void>();
+    vi.mocked(f.dependencies.audio.prepare).mockImplementationOnce(() => audioGate.promise);
+    vi.mocked(f.dependencies.media.play).mockImplementationOnce(async () => {
+      nativeStarted.resolve();
+      await nativeGate.promise;
+      f.media.paused = false;
+    });
+    f.controller.registerVisualStart(() => visualGate.promise);
+    const recorded: unknown[] = [];
+    let active = true;
+    const unregister = f.controller.registerPlayStartObserver({
+      active: () => active,
+      record: (event) => {
+        recorded.push(event);
+        if (event.stage === 'visual-prepare-end') visualRecorded.resolve();
+      },
+    });
+
+    f.advance(100);
+    const firstPlay = f.controller.play();
+    // Visual completes quickly while audio is still running.
+    f.advance(120);
+    visualGate.resolve();
+    await visualRecorded.promise;
+
+    // Audio completes much later; wait until native play is actually invoked before advancing clock.
+    f.advance(420);
+    audioGate.resolve(true);
+    await nativeStarted.promise;
+
+    // Native play completes after both gates.
+    f.advance(470);
+    nativeGate.resolve();
+    await firstPlay;
+
+    expect(recorded).toEqual([
+      expect.objectContaining({ attemptId: 1, stage: 'play-request', cold: true, retry: false }),
+      expect.objectContaining({ attemptId: 1, stage: 'audio-prepare-start' }),
+      expect.objectContaining({
+        attemptId: 1,
+        stage: 'visual-prepare-end',
+        durationMs: 20,
+        outcome: 'ok',
+      }),
+      expect.objectContaining({
+        attemptId: 1,
+        stage: 'audio-prepare-end',
+        durationMs: 320,
+        outcome: 'ok',
+      }),
+      expect.objectContaining({ attemptId: 1, stage: 'native-play-start' }),
+      expect.objectContaining({
+        attemptId: 1,
+        stage: 'native-play-end',
+        durationMs: 50,
+        outcome: 'ok',
+      }),
+      expect.objectContaining({ attemptId: 1, stage: 'audio-start' }),
+      expect.objectContaining({
+        attemptId: 1,
+        stage: 'playing',
+        durationMs: 370,
+        outcome: 'ok',
+        cold: true,
+        retry: false,
+      }),
+    ]);
+
+    // Repeat play on same source marks cold: false; disabled observer passes no reporter.
+    f.controller.pause();
+    recorded.length = 0;
+    f.advance(500);
+    await f.controller.play();
+    expect(recorded[0]).toMatchObject({
+      attemptId: 2,
+      stage: 'play-request',
+      cold: false,
+      retry: false,
+    });
+
+    f.controller.pause();
+    recorded.length = 0;
+    active = false;
+    let seenReporter: unknown = 'unset';
+    vi.mocked(f.dependencies.audio.prepare).mockImplementationOnce((_signal, request) => {
+      seenReporter = request.reportPlayStartStage;
+      return true;
+    });
+    await f.controller.play();
+    expect(seenReporter).toBeUndefined();
+    expect(recorded).toEqual([]);
+    unregister();
+  });
+
+  it('correlates playStart abort, refusal, failure, retry, and drops late stale-attempt callbacks', async () => {
+    const f = fixture();
+    const recorded: Array<Record<string, unknown>> = [];
+    f.controller.registerPlayStartObserver({
+      active: () => true,
+      record: (event) => recorded.push(event as Record<string, unknown>),
+    });
+
+    // 1. Abort via pause during preparing; late audio/visual callbacks must be ignored.
+    const slowAudio = deferred<boolean>();
+    const slowVisual = deferred<void>();
+    let staleReport: ((stage: 'audio-admit-end') => void) | undefined;
+    vi.mocked(f.dependencies.audio.prepare).mockImplementationOnce((_signal, request) => {
+      staleReport = request.reportPlayStartStage as typeof staleReport;
+      return slowAudio.promise;
+    });
+    f.controller.registerVisualStart(() => slowVisual.promise);
+    f.advance(10);
+    const abortedPlay = f.controller.play();
+    f.advance(40);
+    f.controller.pause();
+    staleReport?.('audio-admit-end');
+    slowVisual.resolve();
+    slowAudio.resolve(true);
+    await abortedPlay;
+    expect(recorded.filter((entry) => entry.attemptId === 1).at(-1)).toMatchObject({
+      attemptId: 1,
+      stage: 'attempt-end',
+      outcome: 'aborted',
+      reason: 'paused',
+      retry: false,
+    });
+    expect(recorded.some((entry) => entry.stage === 'audio-admit-end')).toBe(false);
+
+    // 2. Refusal (audio.prepare -> false) marks retry: true after previous abort.
+    recorded.length = 0;
+    vi.mocked(f.dependencies.audio.prepare).mockResolvedValueOnce(false);
+    f.controller.registerVisualStart(() => undefined);
+    f.advance(60);
+    await f.controller.play();
+    expect(recorded.at(-1)).toMatchObject({
+      attemptId: 2,
+      stage: 'attempt-end',
+      outcome: 'refused',
+      reason: 'audio-refused',
+      retry: true,
+    });
+
+    // 3. Native play rejection records native-play-failed (not aborted).
+    recorded.length = 0;
+    vi.mocked(f.dependencies.audio.prepare).mockResolvedValueOnce(true);
+    vi.mocked(f.dependencies.media.play).mockRejectedValueOnce(new Error('decode blocked'));
+    f.advance(100);
+    await f.controller.play();
+    expect(recorded.at(-1)).toMatchObject({
+      attemptId: 3,
+      stage: 'attempt-end',
+      outcome: 'failed',
+      reason: 'native-play-failed',
+      retry: true,
+    });
+
+    // 4. Visual failure records visual-failed.
+    recorded.length = 0;
+    vi.mocked(f.dependencies.audio.prepare).mockResolvedValueOnce(true);
+    f.controller.registerVisualStart(() => Promise.reject(new Error('gpu lost')));
+    f.advance(140);
+    await f.controller.play();
+    expect(recorded.at(-1)).toMatchObject({
+      attemptId: 4,
+      stage: 'attempt-end',
+      outcome: 'failed',
+      reason: 'visual-failed',
+      retry: true,
+    });
+  });
+
+  it('rejects stale playStart subphases and terminals across stop, save, and restart while pending', async () => {
+    const f = fixture();
+    let clockMs = 0;
+    const reports: PreviewDiagnosticReport[] = [];
+    const recorder = createReviewPreviewPerformance({
+      now: () => clockMs,
+      autoSample: false,
+      save: async (report, onState) => {
+        reports.push(report);
+        onState('complete');
+      },
+    });
+    const recordSpy = vi.fn((event: Parameters<typeof recorder.playStart>[0]) =>
+      recorder.playStart(event)
+    );
+    const unregister = f.controller.registerPlayStartObserver({
+      active: () => recorder.readStatus() === 'recording',
+      recordingId: () => recorder.readRecordingId(),
+      record: recordSpy,
+    });
+
+    // Recording 1: start Play with pending audio and visual prepare gates.
+    recorder.setPlayback(true, false);
+    recorder.start({ resultTime: 0 });
+    const audioGate1 = deferred<boolean>();
+    const visualGate1 = deferred<void>();
+    let staleReport1: ((stage: 'audio-admit-end') => void) | undefined;
+    vi.mocked(f.dependencies.audio.prepare).mockImplementationOnce((_signal, request) => {
+      staleReport1 = request.reportPlayStartStage as typeof staleReport1;
+      return audioGate1.promise;
+    });
+    f.controller.registerVisualStart(() => visualGate1.promise);
+
+    clockMs = 10;
+    f.advance(10);
+    const pendingPlay1 = f.controller.play();
+
+    // Stop -> save -> Start recording 2 while attempt 1 prepare is still pending.
+    clockMs = 25;
+    await recorder.stop();
+    recorder.start({ resultTime: 0 });
+    recordSpy.mockClear();
+
+    // Late subphase, visual/audio prepare completions, playing, and advancing
+    // publication from attempt 1 must not enter recording 2.
+    clockMs = 40;
+    f.advance(40);
+    staleReport1?.('audio-admit-end');
+    visualGate1.resolve();
+    audioGate1.resolve(true);
+    await pendingPlay1;
+    expect(f.controller.getStatusSnapshot().mode).toBe('playing');
+    recorder.setPlayback(true, true);
+    clockMs = 60;
+    recorder.publish({ acceptedResultTime: 0.05, route: 'decoded' });
+    expect(recordSpy).not.toHaveBeenCalled();
+
+    // Also verify abort terminal (attempt-end) does not leak across Stop -> save -> Start into recording 3.
+    f.controller.pause();
+    recorder.setPlayback(true, false);
+    const audioGate2 = deferred<boolean>();
+    vi.mocked(f.dependencies.audio.prepare).mockImplementationOnce(() => audioGate2.promise);
+    f.controller.registerVisualStart(() => undefined);
+    clockMs = 80;
+    f.advance(80);
+    const pendingPlay2 = f.controller.play();
+    clockMs = 95;
+    await recorder.stop();
+    recorder.start({ resultTime: 0 });
+    recordSpy.mockClear();
+    f.controller.pause();
+    audioGate2.resolve(true);
+    await pendingPlay2;
+    expect(recordSpy).not.toHaveBeenCalled();
+
+    // A fresh Play in recording 3 records the complete playStart lifecycle and first advancing publication.
+    vi.mocked(f.dependencies.audio.prepare).mockResolvedValueOnce(true);
+    clockMs = 120;
+    f.advance(120);
+    await f.controller.play();
+    recorder.setPlayback(true, true);
+    clockMs = 145;
+    recorder.publish({ acceptedResultTime: 0.1, route: 'decoded' });
+    await recorder.stop();
+
+    const recording1PlayStart = reports[0]!.events.filter((entry) => entry.kind === 'playStart');
+    const recording2PlayStart = reports[1]!.events.filter((entry) => entry.kind === 'playStart');
+    const recording3PlayStart = reports[2]!.events.filter((entry) => entry.kind === 'playStart');
+
+    expect(recording1PlayStart.map((entry) => [entry.attemptId, entry.stage])).toEqual([
+      [1, 'play-request'],
+      [1, 'audio-prepare-start'],
+    ]);
+    expect(recording2PlayStart.map((entry) => [entry.attemptId, entry.stage])).toEqual([
+      [2, 'play-request'],
+      [2, 'visual-prepare-end'],
+      [2, 'audio-prepare-start'],
+    ]);
+    expect(recording3PlayStart.map((entry) => [entry.attemptId, entry.stage])).toEqual([
+      [3, 'play-request'],
+      [3, 'visual-prepare-end'],
+      [3, 'audio-prepare-start'],
+      [3, 'audio-prepare-end'],
+      [3, 'native-play-start'],
+      [3, 'native-play-end'],
+      [3, 'audio-start'],
+      [3, 'playing'],
+      [3, 'first-advancing-publication'],
+    ]);
+    unregister();
   });
 });

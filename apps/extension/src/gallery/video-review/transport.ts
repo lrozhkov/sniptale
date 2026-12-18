@@ -17,6 +17,12 @@ import {
   reviewSourceSeekTarget,
   type ReviewPlaybackRange,
 } from './playback-range';
+import type {
+  PreviewPlayStartInput,
+  PreviewPlayStartOutcome,
+  PreviewPlayStartReason,
+  PreviewPlayStartStage,
+} from './preview-performance';
 
 /** One native observation. Adapters read the media element once per controller operation. */
 export interface ReviewTransportMediaObservation {
@@ -70,10 +76,29 @@ export interface ReviewTransportConfiguration {
   boundaries?(): readonly number[] | undefined;
 }
 
+/** Read-only diagnostic observer for one play-start attempt; never affects playback. */
+interface ReviewTransportPlayStartObserver {
+  active(): boolean;
+  recordingId?(): number | null;
+  record(event: PreviewPlayStartInput): void;
+}
+
+/** Attempt-scoped callback for audio/visual subphases while diagnostic recording is active. */
+export type ReviewTransportPlayStartReporter = (
+  stage: PreviewPlayStartStage,
+  details?: {
+    durationMs?: number;
+    outcome?: PreviewPlayStartOutcome;
+    reason?: PreviewPlayStartReason;
+  }
+) => void;
+
 /** One accepted audio activation; later completions retain this epoch and temporal map. */
 export interface ReviewTransportAudioRequest {
   position: ReviewTransportPosition;
   seekRevision: number;
+  /** Present only while a diagnostic recording is active for this play-start attempt. */
+  reportPlayStartStage?: ReviewTransportPlayStartReporter;
 }
 
 /** The mounted preview may accept one independent visual start requirement. */
@@ -237,6 +262,21 @@ function outsidePlaybackRange(
   return !!source && (source.sourceTime < range.start || source.sourceTime >= range.end);
 }
 
+interface ActivePlayStartAttempt {
+  readonly attemptId: number;
+  readonly revision: number;
+  readonly sourceId: string;
+  readonly startedAt: number;
+  seekRevision: number;
+  mapRevision: number;
+  startResultTime?: number | undefined;
+  readonly cold: boolean;
+  readonly retry: boolean;
+  readonly observer: ReviewTransportPlayStartObserver;
+  readonly recordingId: number | undefined;
+  settled: boolean;
+}
+
 /** Gallery-local transport authority; React and native resource lifecycles are adapters. */
 export function createReviewTransportController(
   configuration: ReviewTransportConfiguration,
@@ -278,6 +318,11 @@ class ReviewTransportController {
   private nativeAlignment: NativeAlignment | null = null;
   private nativeVisualGated = false;
   private nativeVisualPark: { time: number | undefined } | null = null;
+  private playStartObserver: ReviewTransportPlayStartObserver | null = null;
+  private nextPlayStartAttemptId = 0;
+  private playStartSourceId: string | null = null;
+  private lastPlayStartTerminalFailure = false;
+  private activePlayStart: ActivePlayStartAttempt | null = null;
   private status: ReviewTransportStatus;
   private positionListeners = new Set<(position: ReviewTransportPosition) => void>();
   private statusListeners = new Set<() => void>();
@@ -397,6 +442,15 @@ class ReviewTransportController {
     return () => this.nativeVisualGatedListeners.delete(listener);
   };
 
+  /** Register an advisory play-start diagnostic observer without coupling transport to UI state. */
+  registerPlayStartObserver = (observer: ReviewTransportPlayStartObserver): (() => void) => {
+    if (this.disposed) return () => {};
+    this.playStartObserver = observer;
+    return () => {
+      if (this.playStartObserver === observer) this.playStartObserver = null;
+    };
+  };
+
   /** Only the mounted visual owner can prepare its first output. Detachment releases its gate. */
   registerVisualStart = (prepare: ReviewTransportVisualStart): (() => void) => {
     if (this.disposed) return () => {};
@@ -503,7 +557,9 @@ class ReviewTransportController {
       this.nativeSuspended = false;
       this.suspensionBlockedForPlay = false;
       this.cancelNativeAlignment();
-      this.cancelWork();
+      this.cancelWork('source-changed');
+      this.playStartSourceId = null;
+      this.lastPlayStartTerminalFailure = false;
       this.reference = null;
       this.dependencies.audio.stop();
       this.desiredPlaying = false;
@@ -625,7 +681,7 @@ class ReviewTransportController {
     this.suspensionBlockedForPlay = false;
     this.cancelNativeAlignment();
     this.reference = null;
-    this.cancelWork();
+    this.cancelWork('paused');
     this.desiredPlaying = false;
     this.mode = 'paused';
     if (!graphStopped) this.dependencies.audio.stop();
@@ -949,6 +1005,14 @@ class ReviewTransportController {
 
   fail = (failure: ReviewTransportFailure): void => {
     if (this.disposed) return;
+    if (this.mode === 'preparing') this.lastPlayStartTerminalFailure = true;
+    if (this.activePlayStart) {
+      this.finishPlayStartAttempt(
+        this.activePlayStart,
+        'failed',
+        failure.kind === 'audio' ? 'audio-failed' : 'native-play-failed'
+      );
+    }
     this.pause();
     this.failure = failure;
     this.mode = 'failed';
@@ -965,7 +1029,7 @@ class ReviewTransportController {
     this.cancelNativeAlignment();
     this.nativeVisualPark = null;
     this.setNativeVisualGated(false);
-    this.cancelWork();
+    this.cancelWork('disposed');
     this.desiredPlaying = false;
     this.mode = 'paused';
     this.reference = null;
@@ -979,6 +1043,7 @@ class ReviewTransportController {
     if (this.disposed) return;
     this.deactivate();
     this.disposed = true;
+    this.playStartObserver = null;
     this.visualStart?.lifetime.abort();
     this.visualStart = null;
     this.decodedSurface = null;
@@ -1457,12 +1522,15 @@ class ReviewTransportController {
     this.cancelNativeAlignment();
     this.reference = null;
     if (recovery) {
+      if (this.mode === 'preparing') this.lastPlayStartTerminalFailure = true;
+      if (this.activePlayStart)
+        this.finishPlayStartAttempt(this.activePlayStart, 'aborted', 'seek');
       this.intentRevision++;
       this.preparation?.abort();
       this.preparation = null;
       recovery.sourceTime = source;
       recovery.resume = false;
-    } else this.cancelWork();
+    } else this.cancelWork('seek');
     if (!graphStopped) this.dependencies.audio.stop();
     this.desiredPlaying = false;
     this.mode = recovery ? 'recovering' : 'paused';
@@ -1601,29 +1669,269 @@ class ReviewTransportController {
     });
   }
 
+  private playStartObserverActive(observer: ReviewTransportPlayStartObserver | null): boolean {
+    if (!observer) return false;
+    try {
+      return observer.active();
+    } catch {
+      return false;
+    }
+  }
+
+  private readPlayStartRecordingId(
+    observer: ReviewTransportPlayStartObserver | null
+  ): number | null | undefined {
+    if (!observer?.recordingId) return undefined;
+    try {
+      return observer.recordingId();
+    } catch {
+      return null;
+    }
+  }
+
+  private playStartAttemptMatchesObserver(attempt: ActivePlayStartAttempt): boolean {
+    if (!this.playStartObserverActive(attempt.observer)) return false;
+    if (attempt.recordingId === undefined) return true;
+    return this.readPlayStartRecordingId(attempt.observer) === attempt.recordingId;
+  }
+
+  private beginPlayStartAttempt(
+    revision: number,
+    sourceId: string,
+    cold: boolean,
+    retry: boolean
+  ): ActivePlayStartAttempt | null {
+    const observer = this.playStartObserver;
+    if (!this.playStartObserverActive(observer) || !observer) return null;
+    const recordingId = this.readPlayStartRecordingId(observer);
+    if (recordingId === null) return null;
+    const initial = this.readPosition();
+    const attempt: ActivePlayStartAttempt = {
+      attemptId: ++this.nextPlayStartAttemptId,
+      revision,
+      sourceId,
+      startedAt: this.dependencies.now(),
+      seekRevision: this.seekRevision,
+      mapRevision: initial.mapRevision,
+      ...(initial.resultTime !== null && Number.isFinite(initial.resultTime)
+        ? { startResultTime: initial.resultTime }
+        : {}),
+      cold,
+      retry,
+      observer,
+      recordingId,
+      settled: false,
+    };
+    this.activePlayStart = attempt;
+    return attempt;
+  }
+
+  private canEmitPlayStart(
+    attempt: ActivePlayStartAttempt | null
+  ): attempt is ActivePlayStartAttempt {
+    return (
+      attempt !== null &&
+      !attempt.settled &&
+      !this.disposed &&
+      this.activePlayStart === attempt &&
+      this.current(attempt.revision, attempt.sourceId) &&
+      this.playStartAttemptMatchesObserver(attempt)
+    );
+  }
+
+  private emitPlayStart(
+    attempt: ActivePlayStartAttempt | null,
+    stage: PreviewPlayStartStage,
+    details?: {
+      durationMs?: number;
+      outcome?: PreviewPlayStartOutcome;
+      reason?: PreviewPlayStartReason;
+      resultTime?: number;
+    }
+  ) {
+    if (!this.canEmitPlayStart(attempt)) return;
+    const resultTime = details?.resultTime ?? attempt.startResultTime;
+    try {
+      attempt.observer.record({
+        attemptId: attempt.attemptId,
+        stage,
+        seekRevision: attempt.seekRevision,
+        mapRevision: attempt.mapRevision,
+        ...(resultTime !== undefined ? { resultTime } : {}),
+        ...(details?.durationMs !== undefined ? { durationMs: details.durationMs } : {}),
+        ...(details?.outcome !== undefined ? { outcome: details.outcome } : {}),
+        ...(details?.reason !== undefined ? { reason: details.reason } : {}),
+        cold: attempt.cold,
+        retry: attempt.retry,
+      });
+    } catch {
+      // Diagnostic observation never affects playback.
+    }
+  }
+
+  private createPlayStartReporter(
+    attempt: ActivePlayStartAttempt
+  ): ReviewTransportPlayStartReporter {
+    return (stage, details) => {
+      this.emitPlayStart(attempt, stage, details);
+    };
+  }
+
+  private finishPlayStartAttempt(
+    attempt: ActivePlayStartAttempt | null,
+    outcome: Extract<PreviewPlayStartOutcome, 'aborted' | 'refused' | 'failed'>,
+    reason: PreviewPlayStartReason
+  ) {
+    this.lastPlayStartTerminalFailure = true;
+    if (!attempt || attempt.settled) return;
+    const active = this.activePlayStart === attempt;
+    const canRecord = active && !this.disposed && this.playStartAttemptMatchesObserver(attempt);
+    attempt.settled = true;
+    if (active) this.activePlayStart = null;
+    if (!canRecord) return;
+    try {
+      attempt.observer.record({
+        attemptId: attempt.attemptId,
+        stage: 'attempt-end',
+        durationMs: Math.max(0, this.dependencies.now() - attempt.startedAt),
+        seekRevision: attempt.seekRevision,
+        mapRevision: attempt.mapRevision,
+        ...(attempt.startResultTime !== undefined ? { resultTime: attempt.startResultTime } : {}),
+        outcome,
+        reason,
+        cold: attempt.cold,
+        retry: attempt.retry,
+      });
+    } catch {
+      // Diagnostic observation never affects playback.
+    }
+  }
+
+  private completePlayStartAttempt(
+    attempt: ActivePlayStartAttempt | null,
+    start: ReviewTransportPosition
+  ) {
+    this.lastPlayStartTerminalFailure = false;
+    if (!attempt || attempt.settled) return;
+    const resultTime =
+      start.resultTime !== null && Number.isFinite(start.resultTime)
+        ? start.resultTime
+        : attempt.startResultTime;
+    this.emitPlayStart(attempt, 'playing', {
+      durationMs: Math.max(0, this.dependencies.now() - attempt.startedAt),
+      outcome: 'ok',
+      ...(resultTime !== undefined ? { resultTime } : {}),
+    });
+    attempt.settled = true;
+    if (this.activePlayStart === attempt) this.activePlayStart = null;
+  }
+
   private async startPlayback() {
     this.nativeSuspended = false;
     this.suspensionBlockedForPlay = false;
     this.cancelNativeAlignment();
-    this.cancelWork();
+    this.cancelWork('superseded');
     this.reference = null;
     this.desiredPlaying = true;
     const revision = this.intentRevision;
     const sourceId = this.configuration.sourceId;
+    const cold = this.playStartSourceId !== sourceId;
+    this.playStartSourceId = sourceId;
+    const retry = this.lastPlayStartTerminalFailure;
     const controller = new AbortController();
     this.preparation = controller;
     this.mode = 'preparing';
     let failureKind: 'audio' | 'play' = 'audio';
+    let failureReason: PreviewPlayStartReason = 'audio-failed';
+    const attempt = this.beginPlayStartAttempt(revision, sourceId, cold, retry);
+    if (attempt) this.emitPlayStart(attempt, 'play-request');
     try {
-      if (!this.prepareNativePlaybackPosition()) return;
+      if (!this.prepareNativePlaybackPosition()) {
+        this.finishPlayStartAttempt(attempt, 'aborted', 'paused');
+        return;
+      }
       this.publishStatus();
-      const request = { position: this.readPosition(), seekRevision: this.seekRevision };
-      const visual = this.prepareVisualOutput(request, controller.signal);
-      const preparation =
+      const initialPosition = this.readPosition();
+      if (attempt) {
+        attempt.seekRevision = this.seekRevision;
+        attempt.mapRevision = initialPosition.mapRevision;
+        attempt.startResultTime =
+          initialPosition.resultTime !== null && Number.isFinite(initialPosition.resultTime)
+            ? initialPosition.resultTime
+            : undefined;
+      }
+      const reportPlayStartStage = attempt ? this.createPlayStartReporter(attempt) : undefined;
+      const request: ReviewTransportAudioRequest = {
+        position: initialPosition,
+        seekRevision: this.seekRevision,
+        ...(reportPlayStartStage ? { reportPlayStartStage } : {}),
+      };
+      const visualStartedAt = attempt ? this.dependencies.now() : 0;
+      const rawVisual = this.prepareVisualOutput(request, controller.signal);
+      let visual = rawVisual;
+      if (attempt) {
+        if (!rawVisual) {
+          this.emitPlayStart(attempt, 'visual-prepare-end', {
+            durationMs: 0,
+            outcome: 'skipped',
+            reason: 'not-required',
+          });
+        } else {
+          visual = rawVisual.then((visualReady) => {
+            this.emitPlayStart(attempt, 'visual-prepare-end', {
+              durationMs: Math.max(0, this.dependencies.now() - visualStartedAt),
+              outcome: visualReady ? 'ok' : 'failed',
+              ...(visualReady ? {} : { reason: 'visual-failed' }),
+            });
+            return visualReady;
+          });
+        }
+      }
+      const audioStartedAt = attempt ? this.dependencies.now() : 0;
+      if (attempt) {
+        this.emitPlayStart(attempt, 'audio-prepare-start', {
+          ...(this.configuration.silent ? { outcome: 'skipped', reason: 'silent' } : {}),
+        });
+      }
+      const rawPreparation =
         this.configuration.silent || this.dependencies.audio.prepare(controller.signal, request);
+      let preparation = rawPreparation;
+      if (attempt) {
+        if (typeof rawPreparation === 'boolean') {
+          this.emitPlayStart(attempt, 'audio-prepare-end', {
+            durationMs: Math.max(0, this.dependencies.now() - audioStartedAt),
+            outcome: this.configuration.silent ? 'skipped' : rawPreparation ? 'ok' : 'refused',
+            ...(this.configuration.silent
+              ? { reason: 'silent' }
+              : rawPreparation
+                ? {}
+                : { reason: 'audio-refused' }),
+          });
+        } else {
+          preparation = rawPreparation.then(
+            (ready) => {
+              this.emitPlayStart(attempt, 'audio-prepare-end', {
+                durationMs: Math.max(0, this.dependencies.now() - audioStartedAt),
+                outcome: ready ? 'ok' : 'refused',
+                ...(ready ? {} : { reason: 'audio-refused' }),
+              });
+              return ready;
+            },
+            (error) => {
+              this.emitPlayStart(attempt, 'audio-prepare-end', {
+                durationMs: Math.max(0, this.dependencies.now() - audioStartedAt),
+                outcome: 'failed',
+                reason: 'audio-failed',
+              });
+              throw error;
+            }
+          );
+        }
+      }
       const ready = typeof preparation === 'boolean' ? preparation : await preparation;
       if (!this.current(revision, sourceId)) return;
       if (!ready) {
+        this.finishPlayStartAttempt(attempt, 'refused', 'audio-refused');
         controller.abort();
         this.preparation = null;
         this.desiredPlaying = false;
@@ -1632,21 +1940,48 @@ class ReviewTransportController {
         return;
       }
       failureKind = 'play';
+      failureReason = 'visual-failed';
       if (visual) {
         const visualReady = await visual;
         if (!this.current(revision, sourceId)) return;
         if (!visualReady) throw new Error('Visual playback preparation failed.');
       }
-      if (!this.hold) await this.resumeNative();
+      failureReason = 'native-play-failed';
+      if (this.hold) {
+        if (attempt) {
+          this.emitPlayStart(attempt, 'native-play-end', {
+            durationMs: 0,
+            outcome: 'skipped',
+            reason: 'hold',
+          });
+        }
+      } else {
+        const nativeStartedAt = attempt ? this.dependencies.now() : 0;
+        if (attempt) this.emitPlayStart(attempt, 'native-play-start');
+        await this.resumeNative();
+        if (!this.current(revision, sourceId)) return;
+        if (attempt) {
+          this.emitPlayStart(attempt, 'native-play-end', {
+            durationMs: Math.max(0, this.dependencies.now() - nativeStartedAt),
+            outcome: 'ok',
+          });
+        }
+      }
       if (!this.current(revision, sourceId)) return;
       // Native play readiness can advance media, cross a cut or reach a hold.
-      if (!this.prepareNativePlaybackPosition()) return;
+      if (!this.prepareNativePlaybackPosition()) {
+        this.finishPlayStartAttempt(attempt, 'aborted', 'paused');
+        return;
+      }
       this.preparation = null;
       if (this.hold) this.hold.started = null;
       const start = this.readPosition();
       failureKind = 'audio';
-      if (!this.configuration.silent)
+      failureReason = 'audio-failed';
+      if (!this.configuration.silent) {
+        if (attempt) this.emitPlayStart(attempt, 'audio-start');
         this.dependencies.audio.start({ position: start, seekRevision: this.seekRevision });
+      }
       const audioClock = this.readAudioClock();
       if (audioClock !== null && start.resultTime !== null)
         this.reference = {
@@ -1659,10 +1994,14 @@ class ReviewTransportController {
         };
       this.mode = 'playing';
       this.failure = null;
+      this.completePlayStartAttempt(attempt, start);
       this.publishStatus();
       this.dependencies.onRecovered?.();
     } catch {
-      if (this.current(revision, sourceId)) this.fail({ kind: failureKind });
+      if (this.current(revision, sourceId)) {
+        this.finishPlayStartAttempt(attempt, 'failed', failureReason);
+        this.fail({ kind: failureKind });
+      }
     }
   }
 
@@ -2263,7 +2602,10 @@ class ReviewTransportController {
     this.dependencies.media.recoveryMode(false);
   }
 
-  private cancelWork() {
+  private cancelWork(abortReason: PreviewPlayStartReason = 'superseded') {
+    if (this.mode === 'preparing') this.lastPlayStartTerminalFailure = true;
+    if (this.activePlayStart)
+      this.finishPlayStartAttempt(this.activePlayStart, 'aborted', abortReason);
     this.intentRevision++;
     this.preparation?.abort();
     this.preparation = null;

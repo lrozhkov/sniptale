@@ -1,5 +1,5 @@
 import { type ReviewOriginal } from '../../workflows/video-review/original-source';
-import type { ReviewTransportVisualStart } from './transport';
+import type { ReviewTransportPlayStartReporter, ReviewTransportVisualStart } from './transport';
 import {
   resolveDirectWebGpuPresentation,
   resolveGpuPreviewCadenceExperimentConfig,
@@ -326,6 +326,8 @@ class ManualPresentationSession {
         signal: AbortSignal;
         ready: PromiseWithResolvers<void>;
         cancel(): void;
+        startedAt: number;
+        reportPlayStartStage?: ReviewTransportPlayStartReporter;
       }
     | undefined;
   private interacting = false;
@@ -587,8 +589,15 @@ class ManualPresentationSession {
         const start = this.visualStart;
         if (!start || start.signal.aborted) return;
         const position = this.requestPlans.get(request)?.position;
-        if (position === start.position && request.time === position.resultTime)
+        if (position === start.position && request.time === position.resultTime) {
+          if (start.reportPlayStartStage) {
+            start.reportPlayStartStage('visual-primed', {
+              durationMs: Math.max(0, performance.now() - start.startedAt),
+              outcome: 'ok',
+            });
+          }
           start.ready.resolve();
+        }
       },
       onError: this.onError,
     });
@@ -602,6 +611,11 @@ class ManualPresentationSession {
     const description = this.current;
     const position = request.position;
     const binding = input.cut;
+    const reportPlayStartStage = request.reportPlayStartStage;
+    const skipVisualStart = () => {
+      reportPlayStartStage?.('visual-start', { outcome: 'skipped', reason: 'not-required' });
+      return undefined;
+    };
     if (
       !this.rollout.preparedScene ||
       !this.rollout.readyImages ||
@@ -623,9 +637,9 @@ class ManualPresentationSession {
       !position.source ||
       request.seekRevision !== input.seekRevision
     )
-      return;
+      return skipVisualStart();
     const map = binding.readTimeMap?.();
-    if (map && map.mapRevision !== position.mapRevision) return;
+    if (map && map.mapRevision !== position.mapRevision) return skipVisualStart();
     const segments = map?.segments ?? buildReviewTimeMap(binding.duration, binding.edits);
     const fps = description.fps ?? 30;
     const time = nextReviewPlaybackDeadline(
@@ -635,14 +649,16 @@ class ManualPresentationSession {
       position.resultTime,
       this.latest().cut.plans
     );
-    if (time === null || time <= position.resultTime) return;
+    if (time === null || time <= position.resultTime) return skipVisualStart();
     const segment = reviewSegmentAtResult(segments, time);
-    if (!segment || segment.kind === 'cut') return;
+    if (!segment || segment.kind === 'cut') return skipVisualStart();
     const target =
       segment.kind === 'freeze'
         ? this.positionForHeldFrame(position, segment, time)
         : this.positionForVideoFrame(position, segment, `video:${segments.indexOf(segment)}`, time);
     this.finishVisualStart();
+    const startedAt = reportPlayStartStage ? performance.now() : 0;
+    reportPlayStartStage?.('visual-start', { outcome: 'ok' });
     const ready = Promise.withResolvers<void>();
     const cancel = () => {
       this.finishVisualStart();
@@ -660,7 +676,14 @@ class ManualPresentationSession {
         });
       }
     };
-    this.visualStart = { position: target, signal, ready, cancel };
+    this.visualStart = {
+      position: target,
+      signal,
+      ready,
+      cancel,
+      startedAt,
+      ...(reportPlayStartStage ? { reportPlayStartStage } : {}),
+    };
     signal.addEventListener('abort', cancel, { once: true });
     if (input.preparingPlayback) this.update(description, this.sequence, false);
     return ready.promise;
@@ -2118,13 +2141,31 @@ class ManualPresentationSession {
       this.video.readyState < (this.canDecodeSource() ? 1 : 2)
     )
       throw new PendingPresentation();
-    if (this.canDecodeSource() && !this.sourceReady)
+    const visualStart = this.priming ? this.visualStart : undefined;
+    const reportPlayStart =
+      visualStart && !visualStart.signal.aborted ? visualStart.reportPlayStartStage : undefined;
+    if (this.canDecodeSource() && !this.sourceReady) {
+      const sourceStartedAt = reportPlayStart ? performance.now() : 0;
+      reportPlayStart?.('visual-source-start');
       await this.prepareSource(
         this.latest().input.playing || this.priming
           ? (position?.source?.mediaTime ?? this.video.currentTime)
           : request.scene.sourceTime,
         signal
       );
+      if (
+        reportPlayStart &&
+        visualStart &&
+        this.visualStart === visualStart &&
+        !visualStart.signal.aborted &&
+        !signal.aborted
+      ) {
+        reportPlayStart('visual-source-end', {
+          durationMs: Math.max(0, performance.now() - sourceStartedAt),
+          outcome: 'ok',
+        });
+      }
+    }
     signal.throwIfAborted();
     if (!this.activeRenderedRange(request.scene)) {
       const transition = this.latest().cut.read(this.resultTime);
@@ -2152,6 +2193,7 @@ class ManualPresentationSession {
         signal
       );
     }
+    const rendererStartedAt = reportPlayStart ? performance.now() : 0;
     const prepared =
       retained ??
       (await reviewExportPhase(signal, 'prepare', () =>
@@ -2164,6 +2206,18 @@ class ManualPresentationSession {
             : undefined
         )
       ));
+    if (
+      reportPlayStart &&
+      visualStart &&
+      this.visualStart === visualStart &&
+      !visualStart.signal.aborted &&
+      !signal.aborted
+    ) {
+      reportPlayStart('visual-renderer-end', {
+        durationMs: Math.max(0, performance.now() - rendererStartedAt),
+        outcome: 'ok',
+      });
+    }
     this.admission.replaceAssets(prepared.allocationAssets);
     return { value: prepared, release: () => prepared.release() };
   };

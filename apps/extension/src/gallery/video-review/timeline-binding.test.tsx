@@ -541,6 +541,8 @@ it('real note completion held across pointer-up commits the annotation gesture o
       if (operation.target === 'annotation') await waiting;
       return originalCommit(operation, consumeDraft);
     });
+  let clockMs = 0;
+  const now = vi.spyOn(performance, 'now').mockImplementation(() => clockMs);
   try {
     await act(async () =>
       root.render(
@@ -575,6 +577,7 @@ it('real note completion held across pointer-up commits the annotation gesture o
       ['pointermove', 200],
       ['pointerup', 200],
     ] as const) {
+      if (type === 'pointermove') clockMs += 120;
       const event = new MouseEvent(type, { bubbles: true, clientX: x, button: 0 });
       Object.defineProperty(event, 'pointerId', { value: 1 });
       await act(async () => block.dispatchEvent(event));
@@ -596,6 +599,7 @@ it('real note completion held across pointer-up commits the annotation gesture o
     expect(history.filter((operation) => operation.target === 'annotation')).toHaveLength(1);
     expect(history.filter((operation) => operation.target === 'advancedContent')).toHaveLength(1);
   } finally {
+    now.mockRestore();
     release();
     await act(async () => root.unmount());
     await loaded.session.dispose();

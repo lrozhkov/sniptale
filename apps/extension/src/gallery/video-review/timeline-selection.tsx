@@ -27,6 +27,7 @@ import {
   startReviewRangeDrag,
   updateReviewRangeDrag,
   useReviewDragEscape,
+  type ReviewTimelineDragIntent,
 } from './timeline-drag';
 import { snapReviewEditDrag } from './timeline-edit-snap';
 import {
@@ -292,6 +293,7 @@ type EditDrag = {
   split?: number;
   range: { start: number; end: number };
   moved: boolean;
+  dragIntent: ReviewTimelineDragIntent;
   node: HTMLDivElement;
   pointerId: number;
 };
@@ -398,18 +400,30 @@ function ReviewEditBlock(
           return;
         }
         const gesture = edge === 'start' || edge === 'end' || edge === 'split' ? edge : 'move';
-        setDragEdge(gesture);
-        onDragStateChange?.(true);
         drag.current = {
           admission: deferReviewGesture(props.beforeAction, () => props.onEdit?.(edit), 'click'),
-          ...startReviewRangeDrag(event, edit),
+          ...startReviewRangeDrag(event, edit, gesture === 'move' ? 'move' : 'resize'),
           edge: gesture,
         };
+        if (gesture === 'start' || gesture === 'end') setDragEdge(gesture);
         event.currentTarget.setPointerCapture(event.pointerId);
       }}
       onPointerMove={(event) => {
         const current = drag.current;
-        if (!updateReviewRangeDrag(current, event.clientX)) return;
+        if (!current || current.pointerId !== event.pointerId) return;
+        const wasMoved = current.moved;
+        if (
+          !updateReviewRangeDrag(
+            current,
+            event.clientX,
+            current.edge === 'move' ? 'move' : 'resize'
+          )
+        )
+          return;
+        if (!wasMoved) {
+          setDragEdge(current.edge);
+          onDragStateChange?.(true);
+        }
         if (current.edge === 'split' && edit.kind === 'transition') {
           const next = changeSplit(
             edit.split + ((event.clientX - current.x) * duration) / current.width
@@ -498,14 +512,21 @@ function ReviewEditBlock(
           setSplitPreview(null);
         }
       }}
-      onPointerCancel={cancel}
-      onLostPointerCapture={cancel}
+      onPointerCancel={(event) => {
+        if (drag.current?.pointerId === event.pointerId) cancel();
+      }}
+      onLostPointerCapture={(event) => {
+        if (drag.current?.pointerId === event.pointerId) cancel();
+      }}
     >
       <button
         type="button"
         aria-label={caption}
         disabled={props.rangeEnabled === false}
         aria-pressed={selected}
+        data-review-draggable={
+          edit.kind !== 'freeze' && props.rangeEnabled !== false ? 'true' : undefined
+        }
         className={`absolute inset-0 flex items-center justify-center gap-1
             overflow-hidden disabled:cursor-default
             ${bodyCursor}`}
@@ -1019,7 +1040,7 @@ function ReviewCutTransitionHandles(props: {
               data-ui="gallery.videoReview.cutTransitionHandle"
               data-cut-transition-side={side}
               data-edge={`transition-${side}`}
-              data-dragging={activeSide === side ? 'true' : undefined}
+              data-dragging={activeSide === side && drag.current?.moved ? 'true' : undefined}
               disabled={sideDisabled}
               aria-label={label}
               title={label}
@@ -1062,14 +1083,9 @@ function ReviewCutTransitionHandles(props: {
               }}
               onPointerMove={(event) => {
                 const current = drag.current;
-                if (
-                  !current ||
-                  event.pointerId !== current.pointerId ||
-                  current.side !== side ||
-                  !updateReviewRangeDrag(current, event.clientX) ||
-                  !current.moved
-                )
+                if (!current || event.pointerId !== current.pointerId || current.side !== side)
                   return;
+                if (!updateReviewRangeDrag(current, event.clientX, 'resize')) return;
                 const targetDisplay =
                   current.initialDisplay + ((event.clientX - current.x) / current.width) * duration;
                 const nextValue = cutTransitionDisplayToSide(

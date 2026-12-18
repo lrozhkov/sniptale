@@ -7684,3 +7684,148 @@ it('correlates publishCanvas receipt to GPU frame trace and omits unpublished or
   expect(gpuFrames[2]?.publishedAtMs).toBeUndefined();
   expect(gpuFrames[2]?.publishMs).toBeUndefined();
 });
+
+it('reports visual playStart subphases and closes the attempt on first advancing actual publication', async () => {
+  vi.stubEnv('VITE_SNIPTALE_GALLERY_PREPARED_PREVIEW', '1');
+  let now = 0;
+  const reports: PreviewDiagnosticReport[] = [];
+  const recorder = createReviewPreviewPerformance({
+    now: () => now,
+    autoSample: false,
+    save: async (report, onState) => {
+      reports.push(report);
+      onState('complete');
+    },
+  });
+  recorder.setPlayback(true, false);
+  recorder.start({ resultTime: 1 });
+
+  const f = sourceSession(undefined, undefined, recorder);
+  f.input.playing = false;
+  f.input.cut = { file: new File([], 'clip.webm'), duration: 10, edits: [], time: 1 };
+  f.input.readPosition = () => ({
+    epoch: 3,
+    mapRevision: 1,
+    resultTime: 1,
+    source: { kind: 'video', sourceTime: 1, mediaTime: 1, segmentId: 'video:0' },
+    media: { sourceId: f.input.sourceIdentity, time: 1 },
+  });
+  f.input.seekRevision = 2;
+  f.session.update(f.description, 1, false);
+
+  const preparation = new AbortController();
+  now = 10;
+  recorder.playStart({
+    attemptId: 1,
+    stage: 'play-request',
+    seekRevision: 2,
+    mapRevision: 1,
+    resultTime: 1,
+    cold: true,
+    retry: false,
+  });
+  const ready = f.session.prepareVisualStart(
+    {
+      position: f.input.readPosition(),
+      seekRevision: 2,
+      reportPlayStartStage: (stage, details) => {
+        if (!preparation.signal.aborted) {
+          recorder.playStart({
+            attemptId: 1,
+            stage,
+            seekRevision: 2,
+            mapRevision: 1,
+            resultTime: 1,
+            cold: true,
+            retry: false,
+            ...details,
+          });
+        }
+      },
+    },
+    preparation.signal
+  );
+  expect(ready).toBeDefined();
+  f.input.preparingPlayback = true;
+  f.session.update(f.description, 2, false);
+  const scheduler = io.scheduler.mock.results[0]!.value;
+  const staged = vi.mocked(scheduler.update).mock.lastCall![0];
+  const request = {
+    scene: f.description,
+    generation: staged.generation,
+    quality: 'selected' as const,
+    time: 1,
+  };
+  now = 25;
+  const prepared = await f.hooks.prepare(request, f.signal);
+  request.time = f.hooks.sampleTime(request);
+  now = 35;
+  f.hooks.onPrimed?.(request);
+  await ready;
+
+  now = 45;
+  recorder.playStart({
+    attemptId: 1,
+    stage: 'playing',
+    durationMs: 35,
+    seekRevision: 2,
+    mapRevision: 1,
+    resultTime: 1,
+    outcome: 'ok',
+    cold: true,
+    retry: false,
+  });
+  recorder.setPlayback(true, true);
+  f.input.preparingPlayback = false;
+  f.input.playing = true;
+  f.session.update(f.description, 3, false);
+
+  // Publishing a rendered advancing frame emits first-advancing-publication once.
+  const canvas = document.createElement('canvas');
+  canvas.width = 640;
+  canvas.height = 360;
+  io.decoded.mockReturnValueOnce({
+    ...f.captured,
+    value: {
+      ...f.captured.value,
+      sourceTime: request.time,
+      resultTime: request.time,
+    },
+  });
+  io.renderPresentation.mockImplementationOnce(async (_prepared, presentationFrame) => ({
+    canvas,
+    outputKind: 'gpu-surface',
+    renderer: { backend: 'gpu' },
+    resultTime: presentationFrame.resultTime,
+    sourceTime: presentationFrame.sourceTime,
+    geometry: null,
+    release: vi.fn(),
+  }));
+  const frame = await f.hooks.capture(prepared.value, request.time, f.signal);
+  const rendered = await f.hooks.render(prepared.value, frame.value, request, f.signal);
+  now = 60;
+  expect(f.hooks.publish(rendered.value, request)).not.toBe(false);
+  rendered.release();
+  frame.release();
+  prepared.release();
+
+  await recorder.stop();
+  const playStartEvents = reports[0]!.events.filter((entry) => entry.kind === 'playStart');
+  expect(playStartEvents.map((entry) => entry.stage)).toEqual([
+    'play-request',
+    'visual-start',
+    'visual-source-start',
+    'visual-source-end',
+    'visual-renderer-end',
+    'visual-primed',
+    'playing',
+    'first-advancing-publication',
+  ]);
+  expect(playStartEvents.at(-1)).toMatchObject({
+    attemptId: 1,
+    stage: 'first-advancing-publication',
+    durationMs: 15,
+    outcome: 'ok',
+    resultTime: request.time,
+  });
+});

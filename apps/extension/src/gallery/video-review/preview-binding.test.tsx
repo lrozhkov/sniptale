@@ -1182,3 +1182,55 @@ it('forwards transport decoded-surface lease and native visual gate without dest
   const next = io.inputs.mock.lastCall![0] as ReviewPreviewInputs;
   expect(next.request).toBe(first.request);
 });
+
+it('seeks canonical result midpoint when selecting fullscreen focus inside a Freeze', async () => {
+  const freeze: ReviewEdit = {
+    id: 'freeze-1',
+    kind: 'freeze',
+    start: 2,
+    end: 2,
+    requestedStart: 2,
+    requestedEnd: 2,
+    duration: 3,
+    frameTime: 2,
+    frameDuration: 0.04,
+  };
+  const freezeRegion = createQuickEditZoomRegion({
+    id: 'freeze-focus',
+    at: 2,
+    duration: 3,
+    endMax: 10,
+  });
+  const seekResult = vi.fn();
+  const timeMap = createReviewTimeMap(14, [freeze]);
+  const timelineToSource = vi.fn(timeMap.timelineToSource);
+  io.fullscreen = true;
+  state = {
+    ...state,
+    seekResult,
+    advanced: {
+      ...state.advanced,
+      zoom: { enabled: true, regions: [freezeRegion] },
+    },
+    timeline: {
+      ...state.timeline,
+      sceneOutputTime: 3.5,
+      resultDuration: 17,
+      timeMap: { ...timeMap, timelineToSource },
+    },
+  };
+  await render();
+
+  stage().focusPicker?.onSelect('freeze-focus');
+  expect(state.zoom.setSelection).toHaveBeenCalledWith('freeze-focus');
+  expect(timelineToSource).toHaveBeenCalledWith(3.5);
+  expect(seekResult).toHaveBeenCalledExactlyOnceWith(3.5);
+  expect(state.seek).not.toHaveBeenCalled();
+
+  // Unreachable midpoint does not seek in either domain.
+  seekResult.mockClear();
+  timelineToSource.mockReturnValueOnce(null);
+  stage().focusPicker?.onSelect('freeze-focus');
+  expect(seekResult).not.toHaveBeenCalled();
+  expect(state.seek).not.toHaveBeenCalled();
+});

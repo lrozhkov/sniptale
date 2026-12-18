@@ -2,7 +2,14 @@
 import { act, Profiler, type PointerEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
-import { useReviewTimelinePlaneDrag } from './timeline-drag';
+import {
+  REVIEW_TIMELINE_DRAG_HOLD_MS,
+  advanceReviewTimelineDragIntent,
+  createReviewTimelineDragIntent,
+  hasReviewTimelineDragIntent,
+  updateReviewRangeDrag,
+  useReviewTimelinePlaneDrag,
+} from './timeline-drag';
 import { useReviewNoteTransitions } from './note-transitions';
 
 it('retains source drawing across pending note completion and pointerup', async () => {
@@ -295,4 +302,69 @@ it('publishes live source range preview imperatively and restores cleanly on Esc
     act(() => root.unmount());
     vi.unstubAllGlobals();
   }
+});
+
+it('requires the hold window and 6px post-arm motion for body/key moves while rebasing pre-arm drift', () => {
+  const drag = {
+    x: 200,
+    width: 1000,
+    moved: false,
+    dragIntent: createReviewTimelineDragIntent(200, 'move', 1000),
+  };
+  // Quick swipe-click with large lateral travel before hold expires must not activate drag.
+  expect(updateReviewRangeDrag(drag, 240, 'move', 1000 + REVIEW_TIMELINE_DRAG_HOLD_MS - 1)).toBe(
+    false
+  );
+  expect(drag.moved).toBe(false);
+  expect(drag.x).toBe(240);
+
+  // Hold expires without 6px post-arm motion: still inactive (no timer-only activation).
+  expect(updateReviewRangeDrag(drag, 245, 'move', 1000 + REVIEW_TIMELINE_DRAG_HOLD_MS)).toBe(false);
+  expect(drag.moved).toBe(false);
+  expect(drag.x).toBe(240);
+
+  // Intentional 6px movement after arming activates from the rebased anchor without jumping.
+  expect(updateReviewRangeDrag(drag, 246, 'move', 1000 + REVIEW_TIMELINE_DRAG_HOLD_MS + 10)).toBe(
+    true
+  );
+  expect(drag.moved).toBe(true);
+  expect(drag.x).toBe(240);
+  expect(updateReviewRangeDrag(drag, 241, 'move', 1000 + REVIEW_TIMELINE_DRAG_HOLD_MS + 20)).toBe(
+    true
+  );
+  expect(drag.moved).toBe(true);
+});
+
+it('uses 6px inclusive after hold for move/key intent and immediate 4px inclusive for dedicated resize intent', () => {
+  expect(hasReviewTimelineDragIntent(200, 195, 'move')).toBe(false);
+  expect(hasReviewTimelineDragIntent(200, 194, 'move')).toBe(true);
+  expect(hasReviewTimelineDragIntent(200, 205, 'key')).toBe(false);
+  expect(hasReviewTimelineDragIntent(200, 206, 'key')).toBe(true);
+  expect(hasReviewTimelineDragIntent(200, 197, 'resize')).toBe(false);
+  expect(hasReviewTimelineDragIntent(200, 196, 'resize')).toBe(true);
+
+  const keyIntent = createReviewTimelineDragIntent(200, 'key', 500);
+  expect(advanceReviewTimelineDragIntent(keyIntent, 250, 560)).toBe(false);
+  expect(keyIntent.armed).toBe(false);
+  expect(keyIntent.anchorX).toBe(250);
+  expect(advanceReviewTimelineDragIntent(keyIntent, 255, 500 + REVIEW_TIMELINE_DRAG_HOLD_MS)).toBe(
+    false
+  );
+  expect(keyIntent.armed).toBe(true);
+  expect(advanceReviewTimelineDragIntent(keyIntent, 256, 500 + REVIEW_TIMELINE_DRAG_HOLD_MS)).toBe(
+    true
+  );
+
+  const resize = {
+    x: 200,
+    width: 1000,
+    moved: false,
+    dragIntent: createReviewTimelineDragIntent(200, 'resize', 1000),
+  };
+  expect(updateReviewRangeDrag(resize, 197, 'resize', 1000)).toBe(false);
+  expect(resize.moved).toBe(false);
+  expect(updateReviewRangeDrag(resize, 196, 'resize', 1000)).toBe(true);
+  expect(resize.moved).toBe(true);
+  expect(updateReviewRangeDrag(resize, 199, 'resize', 1000)).toBe(true);
+  expect(resize.moved).toBe(true);
 });

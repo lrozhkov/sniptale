@@ -6,13 +6,17 @@ import { createReviewPlaybackPresentationClock } from './playback-presentation-c
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ReviewAnnotationEffect } from '../../features/video/review/annotation-effects/types';
+import { REVIEW_TIMELINE_DRAG_HOLD_MS } from './timeline-drag';
 import { ReviewAnnotationEffectsTrack } from './annotation-effects-track';
 import { ReviewZoomTrack } from './zoom-track';
 import {
   createQuickEditBorder,
   createQuickEditSpotlight,
 } from '../../features/video/project/scene/focus-appearance';
-import { createReviewRectangle } from '../../features/video/review/annotation-effects/shape';
+import {
+  createReviewRectangle,
+  editRectangleKeys,
+} from '../../features/video/review/annotation-effects/shape';
 import type { QuickEditZoomRegion } from '../../features/video/review/advanced/types';
 import type { ReviewEdit } from '../../features/video/review/types';
 import * as i18n from '../../platform/i18n';
@@ -21,6 +25,7 @@ import { createTrackProjection } from './track-projection';
 
 let host: HTMLDivElement;
 let root: Root;
+let now = 1000;
 const select = vi.fn();
 const begin = vi.fn<() => boolean>();
 const preview = vi.fn();
@@ -40,6 +45,8 @@ const item = (id: string, start = 1, end = 4): ReviewAnnotationEffect => ({
 });
 
 beforeEach(() => {
+  now = 1000;
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   host = document.createElement('div');
   document.body.append(host);
@@ -111,7 +118,9 @@ function render(
   }
   return lane;
 }
-function pointer(node: Element, type: string, x: number, altKey = false) {
+function pointer(node: Element, type: string, x: number, altKey = false, elapsedMs?: number) {
+  if (elapsedMs !== undefined) now += elapsedMs;
+  else if (type === 'pointermove') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
   const event = new MouseEvent(type, { bubbles: true, clientX: x, button: 0, altKey });
   Object.defineProperty(event, 'pointerId', { value: 1 });
   act(() => node.dispatchEvent(event));
@@ -1518,6 +1527,16 @@ it('publishes accepted display time and draft on shape key drag and clears on in
     },
   });
 
+  // Pointer down and 5px jitter do not emit preview time, draft, or key move commit.
+  pointer(mid, 'pointerdown', 400);
+  expect(onBoundaryTime).not.toHaveBeenCalled();
+  pointer(mid, 'pointermove', 395);
+  expect(onBoundaryTime).not.toHaveBeenCalled();
+  pointer(mid, 'pointerup', 395);
+  act(() => admit?.());
+  expect(commitKey).not.toHaveBeenCalled();
+  admit = undefined;
+
   // Pointer down alone does not emit preview time or draft.
   pointer(mid, 'pointerdown', 400);
   expect(onBoundaryTime).not.toHaveBeenCalled();
@@ -1685,20 +1704,32 @@ it('ignores shape body double-click after a dragged, range-refused, or cancelled
     onAddKeyAtResultTime,
   };
 
-  // First press drags 4 px (above the 3 px threshold); second press clicks cleanly; dblclick must not add a key.
+  // First press drags 6 px (at the 6 px move threshold); second press clicks cleanly; dblclick must not add a key.
   let lane = render(baseProps);
   let block = lane.querySelector<HTMLElement>(`[data-annotation-effect-id="${shape.id}"]`)!;
   pointer(block, 'pointerdown', 400);
   mouse(block, 'mousedown', 1, 400);
-  pointer(block, 'pointermove', 404, true);
-  pointer(block, 'pointerup', 404, true);
-  pointer(block, 'pointerdown', 404);
-  mouse(block, 'mousedown', 2, 404);
-  pointer(block, 'pointerup', 404);
-  mouse(block, 'dblclick', 2, 404);
+  pointer(block, 'pointermove', 406, true);
+  pointer(block, 'pointerup', 406, true);
+  pointer(block, 'pointerdown', 406);
+  mouse(block, 'mousedown', 2, 406);
+  pointer(block, 'pointerup', 406);
+  mouse(block, 'dblclick', 2, 406);
   expect(onAddKeyAtResultTime).not.toHaveBeenCalled();
 
-  // First press moves >3 px while proposeAnnotationRange refuses the move; dblclick must not add a key.
+  // First press jitters 5 px (below the 6 px move threshold); double-click still adds a key.
+  pointer(block, 'pointerdown', 400);
+  mouse(block, 'mousedown', 1, 400);
+  pointer(block, 'pointermove', 395, true);
+  pointer(block, 'pointerup', 395, true);
+  pointer(block, 'pointerdown', 395);
+  mouse(block, 'mousedown', 2, 395);
+  pointer(block, 'pointerup', 395);
+  mouse(block, 'dblclick', 2, 395);
+  expect(onAddKeyAtResultTime).toHaveBeenCalledTimes(1);
+  onAddKeyAtResultTime.mockClear();
+
+  // First press moves >= 6 px while proposeAnnotationRange refuses the move; dblclick must not add a key.
   const fullFast = createTrackProjection(12, [
     {
       id: 'all',
@@ -1727,13 +1758,13 @@ it('ignores shape body double-click after a dragged, range-refused, or cancelled
   block = lane.querySelector<HTMLElement>(`[data-annotation-effect-id="${refusedShape.id}"]`)!;
   pointer(block, 'pointerdown', 400);
   mouse(block, 'mousedown', 1, 400);
-  pointer(block, 'pointermove', 404, true);
-  pointer(block, 'pointerup', 404, true);
+  pointer(block, 'pointermove', 406, true);
+  pointer(block, 'pointerup', 406, true);
   expect(preview).not.toHaveBeenCalled();
-  pointer(block, 'pointerdown', 404);
-  mouse(block, 'mousedown', 2, 404);
-  pointer(block, 'pointerup', 404);
-  mouse(block, 'dblclick', 2, 404);
+  pointer(block, 'pointerdown', 406);
+  mouse(block, 'mousedown', 2, 406);
+  pointer(block, 'pointerup', 406);
+  mouse(block, 'dblclick', 2, 406);
   expect(onAddKeyAtResultTime).not.toHaveBeenCalled();
 
   // First gesture cancelled via pointercancel before second press; dblclick must not add a key.
@@ -1889,3 +1920,378 @@ it('adds a sampled shape key at clicked time via ReviewShapeInspector for select
   doubleClickAt(lane, 250);
   expect(changeShape).not.toHaveBeenCalled();
 });
+
+it('reveals grouped hover-only overview markers on unselected keyed shapes with non-drag select and seek', () => {
+  const shape = editRectangleKeys(createReviewRectangle(1, 5, 0), [
+    { property: 'opacity', at: 0, value: 0.2 },
+    { property: 'opacity', at: 2, value: 0.8 },
+    { property: 'width', at: 2.0004, value: 0.4 },
+    { property: 'width', at: 3.5, value: 0.6 },
+  ]);
+  const onSeekResult = vi.fn();
+  let admit: (() => void) | undefined;
+  const lane = render({
+    instances: [],
+    shapeClips: [shape],
+    enabled: true,
+    selectedId: null,
+    onSeekResult,
+    beforeAction: (action) => {
+      admit = action;
+    },
+  });
+  const plate = lane.querySelector<HTMLElement>(`[data-annotation-effect-id="${shape.id}"]`)!;
+  expect(plate.getAttribute('aria-pressed')).toBe('false');
+  expect(plate.className).toContain('group/pill');
+  expect(plate.querySelector('[data-shape-key-row]')).toBeNull();
+
+  // Coincident times (< 1e-3) merge into one marker; distinct times remain separate.
+  const markers = [...plate.querySelectorAll<HTMLButtonElement>('[data-property-key]')];
+  expect(markers).toHaveLength(3);
+  expect(markers.map((marker) => Number.parseFloat(marker.style.left))).toEqual([0, 50, 87.5]);
+  expect(markers[1]!.getAttribute('aria-label')).toContain(
+    i18n.translate('gallery.videoReview.shapeOpacity')
+  );
+  expect(markers[1]!.getAttribute('aria-label')).toContain(
+    i18n.translate('gallery.videoReview.annotationWidth')
+  );
+  for (const marker of markers) {
+    expect(marker.dataset['keyframeSecondary']).toBe('true');
+    expect(marker.className).toContain('opacity-0');
+    expect(marker.className).toContain('pointer-events-none');
+    expect(marker.className).toContain('group-hover/pill:opacity-100');
+    expect(marker.className).toContain('group-hover/pill:pointer-events-auto');
+    expect(marker.className).toContain('group-focus-within/pill:opacity-100');
+    expect(marker.className).toContain('group-focus-within/pill:pointer-events-auto');
+    expect(marker.className).toContain('cursor-pointer');
+  }
+
+  // Hovering the unselected plate has no selection, seek, or drag side effects.
+  act(() => {
+    plate.dispatchEvent(new MouseEvent('pointerenter', { bubbles: false }));
+    plate.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }));
+    plate.dispatchEvent(new MouseEvent('pointerleave', { bubbles: false }));
+  });
+  expect(select).not.toHaveBeenCalled();
+  expect(onSeekResult).not.toHaveBeenCalled();
+  expect(begin).not.toHaveBeenCalled();
+
+  // Pointer drag on an unselected overview marker does not start a plate or key timing gesture.
+  pointer(markers[1]!, 'pointerdown', 300);
+  pointer(markers[1]!, 'pointermove', 420);
+  pointer(markers[1]!, 'pointerup', 420);
+  expect(begin).not.toHaveBeenCalled();
+  expect(preview).not.toHaveBeenCalled();
+  expect(commit).not.toHaveBeenCalled();
+
+  // Click routes through beforeAction to select the clip and seek the mapped result time.
+  act(() => markers[1]!.click());
+  expect(select).not.toHaveBeenCalled();
+  expect(onSeekResult).not.toHaveBeenCalled();
+  act(() => admit?.());
+  expect(select).toHaveBeenCalledExactlyOnceWith(shape.id);
+  expect(onSeekResult).toHaveBeenCalledTimes(1);
+  expect(onSeekResult.mock.calls[0]![0]).toBeCloseTo(3, 6);
+
+  // Keyboard Enter selects and seeks the third distinct key without starting a timing gesture.
+  select.mockClear();
+  onSeekResult.mockClear();
+  admit = undefined;
+  act(() =>
+    markers[2]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  );
+  act(() => admit?.());
+  expect(select).toHaveBeenCalledExactlyOnceWith(shape.id);
+  expect(onSeekResult.mock.calls[0]![0]).toBeCloseTo(4.5, 6);
+  expect(begin).not.toHaveBeenCalled();
+});
+
+it(
+  'projects both source and placement live-region keys across cuts,' +
+    ' skips hidden keys, and hides markers during drag',
+  () => {
+    const projection = createTrackProjection(10, [
+      {
+        id: 'cut',
+        kind: 'cut',
+        start: 2,
+        end: 4,
+        requestedStart: 2,
+        requestedEnd: 4,
+      },
+    ]);
+    const live = editRectangleKeys(
+      {
+        ...createReviewRectangle(1, 6, 0, true),
+        visualAnchor: [{ start: 1, end: 6, offset: 0, rate: 1 }],
+      },
+      [
+        { property: 'sourceX', at: 0.5, value: 0.2 },
+        { property: 'sourceY', at: 2, value: 0.25 },
+        { property: 'x', at: 4, value: 0.5 },
+      ]
+    );
+    const onSeekResult = vi.fn();
+    const lane = render({
+      instances: [],
+      shapeClips: [live],
+      duration: 10,
+      projection,
+      enabled: true,
+      selectedId: null,
+      onSeekResult,
+    });
+    const plate = lane.querySelector<HTMLElement>(`[data-annotation-effect-id="${live.id}"]`)!;
+    const markers = [...plate.querySelectorAll<HTMLButtonElement>('[data-property-key]')];
+
+    // Cut [2, 4] hides sourceY at elapsed 2 (source 3s), while keeping sourceX (display 1.5s) and x (display 5s).
+    expect(markers).toHaveLength(2);
+    expect(Number.parseFloat(markers[0]!.style.left)).toBeCloseTo(10, 4);
+    expect(Number.parseFloat(markers[1]!.style.left)).toBeCloseTo(80, 4);
+
+    // Clicking the post-cut placement marker seeks its mapped result time (3s) and selects the clip.
+    act(() => markers[1]!.click());
+    expect(select).toHaveBeenCalledExactlyOnceWith(live.id);
+    expect(onSeekResult).toHaveBeenCalledTimes(1);
+    expect(onSeekResult.mock.calls[0]![0]).toBeCloseTo(3, 6);
+
+    // Plate preview drag hides overview markers and Escape restores them.
+    pointer(plate, 'pointerdown', 150);
+    pointer(plate, 'pointermove', 250, true);
+    expect(plate.querySelectorAll('[data-property-key]')).toHaveLength(0);
+    act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    pointer(plate, 'pointerup', 250, true);
+    expect(plate.querySelectorAll('[data-property-key]')).toHaveLength(2);
+  }
+);
+
+it(
+  'renders only PropertyKeyRow without duplicate markers when a keyed shape' +
+    ' is selected with active curveSelection',
+  () => {
+    const shape = editRectangleKeys(createReviewRectangle(1, 5, 0), [
+      { property: 'opacity', at: 0, value: 0.2 },
+      { property: 'opacity', at: 2, value: 0.8 },
+      { property: 'width', at: 3, value: 0.5 },
+    ]);
+    const curve = {
+      id: shape.id,
+      name: 'Opacity',
+      selectedId: 'k-mid',
+      points: [
+        { id: 'k-start', at: 0, target: 1 },
+        { id: 'k-mid', at: 2, target: 3 },
+      ],
+      overviewPoints: [
+        { id: 'overview:width:k-w', at: 3, label: 'Width · 3.0', target: 4, activate: vi.fn() },
+      ],
+      seek: vi.fn(),
+    };
+    const lane = render({
+      instances: [],
+      shapeClips: [shape],
+      enabled: true,
+      selectedId: shape.id,
+      curveSelection: {
+        read: () => curve,
+        subscribe: () => () => {},
+        show: () => () => {},
+      },
+    });
+    const plate = lane.querySelector<HTMLElement>(`[data-annotation-effect-id="${shape.id}"]`)!;
+    expect(plate.querySelector('[data-shape-key-row]')).not.toBeNull();
+    const markers = [...plate.querySelectorAll<HTMLButtonElement>('[data-property-key]')];
+    expect(markers.map((marker) => marker.dataset['propertyKey'])).toEqual([
+      'k-start',
+      'k-mid',
+      'overview:width:k-w',
+    ]);
+    expect(markers[0]!.dataset['focusBoundaryMark']).toBe('start');
+    expect(markers[1]!.dataset['focusBoundaryMark']).toBeUndefined();
+    expect(markers[1]!.dataset['reviewDraggable']).toBeUndefined();
+    expect(markers[1]!.className).toContain('opacity-100');
+    expect(markers[2]!.dataset['keyframeSecondary']).toBe('true');
+  }
+);
+
+it(
+  'keeps annotation plate range and selects on quick >6px swipes and held <6px clicks,' +
+    ' respects busy cursor state, and drags after hold + 6px',
+  () => {
+    const busyLane = render({ busy: true });
+    const busyFirst = busyLane.querySelector<HTMLDivElement>(
+      '[data-annotation-effect-id="first"]'
+    )!;
+    expect(busyFirst.dataset['reviewDraggable']).toBeUndefined();
+
+    const lane = render();
+    const first = lane.querySelector<HTMLDivElement>('[data-annotation-effect-id="first"]')!;
+    expect(first.dataset['reviewDraggable']).toBe('true');
+    expect(first.style.left).toBe('10%');
+
+    // Quick >6px swipe before hold expires stays selection without preview or commit.
+    pointer(first, 'pointerdown', 200);
+    pointer(first, 'pointermove', 150, false, 40);
+    expect(first.style.left).toBe('10%');
+    expect(first.getAttribute('data-review-dragging')).toBeNull();
+    expect(preview).not.toHaveBeenCalled();
+    pointer(first, 'pointerup', 150, false, 10);
+    expect(commit).not.toHaveBeenCalled();
+    expect(preview).not.toHaveBeenCalled();
+    expect(select).toHaveBeenCalledExactlyOnceWith('first');
+    expect(first.style.left).toBe('10%');
+
+    // Held <6px click stays selection without preview or commit.
+    select.mockClear();
+    pointer(first, 'pointerdown', 200);
+    pointer(first, 'pointermove', 195, false, REVIEW_TIMELINE_DRAG_HOLD_MS);
+    expect(first.style.left).toBe('10%');
+    expect(first.getAttribute('data-review-dragging')).toBeNull();
+    expect(preview).not.toHaveBeenCalled();
+    pointer(first, 'pointerup', 195);
+    expect(commit).not.toHaveBeenCalled();
+    expect(preview).not.toHaveBeenCalled();
+    expect(select).toHaveBeenCalledExactlyOnceWith('first');
+
+    // Held >=6px drags and commits cleanly.
+    pointer(first, 'pointerdown', 200);
+    pointer(first, 'pointermove', 194, true, REVIEW_TIMELINE_DRAG_HOLD_MS);
+    expect(first.getAttribute('data-review-dragging')).toBe('true');
+    expect(preview).toHaveBeenCalled();
+    pointer(first, 'pointerup', 194, true);
+    expect(commit).toHaveBeenCalledTimes(1);
+  }
+);
+
+it(
+  'drags and commits a selected interior shape key on a 0.5x slowed span while preserving' +
+    ' true endpoint boundaries and unprojectable interior markers',
+  () => {
+    const speed: ReviewEdit = {
+      id: 'slow',
+      kind: 'speed',
+      start: 2,
+      end: 4,
+      requestedStart: 2,
+      requestedEnd: 4,
+      rate: 0.5,
+      audio: 'speed',
+    };
+    const projection = createTrackProjection(8, [speed]);
+    const shape = {
+      ...createReviewRectangle(2, 6, 0),
+      visualAnchor: [{ start: 2, end: 4, offset: 0, rate: 0.5 }],
+    };
+    const commitKey = vi.fn();
+    const seekCurve = vi.fn();
+    const curve = {
+      id: shape.id,
+      name: 'Opacity',
+      selectedId: 'k-interior',
+      points: [
+        { id: 'k-start', at: 0, target: 2 },
+        { id: 'k-locked', at: 1, target: 3 },
+        {
+          id: 'k-interior',
+          at: 3,
+          target: 5,
+          project: (target: number) =>
+            target > 2 && target < 6
+              ? {
+                  at: target - 2,
+                  commit: (onSettled?: (resultTime: number | null) => void) => {
+                    commitKey(target);
+                    onSettled?.(target);
+                  },
+                }
+              : null,
+        },
+        { id: 'k-end', at: 4, target: 6 - 1e-8 },
+      ],
+      seek: seekCurve,
+    };
+    const lane = render({
+      instances: [],
+      shapeClips: [shape],
+      duration: 8,
+      projection,
+      enabled: true,
+      selectedId: shape.id,
+      curveSelection: {
+        read: () => curve,
+        subscribe: () => () => {},
+        show: () => () => {},
+      },
+    });
+    const row = lane.querySelector<HTMLDivElement>('[data-shape-key-row]')!;
+    vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(200, 0, 200, 32));
+    const startBtn = row.querySelector<HTMLButtonElement>('[data-property-key="k-start"]')!;
+    const lockedBtn = row.querySelector<HTMLButtonElement>('[data-property-key="k-locked"]')!;
+    const interiorBtn = row.querySelector<HTMLButtonElement>('[data-property-key="k-interior"]')!;
+    const endBtn = row.querySelector<HTMLButtonElement>('[data-property-key="k-end"]')!;
+
+    // Authored duration is 4s while displayed width is 2s: at=3s must stay an interior draggable key.
+    expect(startBtn.dataset['focusBoundaryMark']).toBe('start');
+    expect(startBtn.className.split(/\s+/)).toContain('cursor-pointer');
+    expect(startBtn.className.split(/\s+/)).toContain('z-30');
+
+    expect(lockedBtn.dataset['focusBoundaryMark']).toBeUndefined();
+    expect(lockedBtn.className.split(/\s+/)).toContain('cursor-pointer');
+    expect(lockedBtn.className.split(/\s+/)).toContain('z-20');
+
+    expect(interiorBtn.dataset['focusBoundaryMark']).toBeUndefined();
+    expect(interiorBtn.className.split(/\s+/)).toContain('cursor-ew-resize');
+    expect(interiorBtn.className.split(/\s+/)).toContain('z-20');
+    expect(Number.parseFloat(interiorBtn.style.left)).toBeCloseTo(75, 4);
+
+    expect(endBtn.dataset['focusBoundaryMark']).toBe('end');
+    expect(endBtn.className.split(/\s+/)).toContain('cursor-pointer');
+    expect(endBtn.className.split(/\s+/)).toContain('z-30');
+
+    const attachCapture = (button: HTMLButtonElement) => {
+      let captured = false;
+      const setPointerCapture = vi.fn(() => {
+        captured = true;
+      });
+      Object.assign(button, {
+        setPointerCapture,
+        hasPointerCapture: () => captured,
+        releasePointerCapture: vi.fn(() => {
+          captured = false;
+        }),
+      });
+      return setPointerCapture;
+    };
+    const startCapture = attachCapture(startBtn);
+    const lockedCapture = attachCapture(lockedBtn);
+    const interiorCapture = attachCapture(interiorBtn);
+    const endCapture = attachCapture(endBtn);
+
+    // True endpoints and unprojectable interior keys remain non-draggable.
+    for (const [button, capture] of [
+      [startBtn, startCapture],
+      [lockedBtn, lockedCapture],
+      [endBtn, endCapture],
+    ] as const) {
+      pointer(button, 'pointerdown', 250);
+      pointer(button, 'pointermove', 300, false, REVIEW_TIMELINE_DRAG_HOLD_MS);
+      pointer(button, 'pointerup', 300);
+      expect(capture).not.toHaveBeenCalled();
+    }
+    expect(commitKey).not.toHaveBeenCalled();
+
+    // Held >=120ms + move on the interior key at 3s drags and commits on release.
+    pointer(interiorBtn, 'pointerdown', 350);
+    expect(interiorCapture).toHaveBeenCalledOnce();
+    pointer(interiorBtn, 'pointermove', 300, false, REVIEW_TIMELINE_DRAG_HOLD_MS);
+    expect(interiorBtn.getAttribute('aria-label')).toBe('Opacity · 2.0');
+    expect(commitKey).not.toHaveBeenCalled();
+    pointer(interiorBtn, 'pointerup', 300);
+    expect(commitKey).toHaveBeenCalledTimes(1);
+    expect(commitKey.mock.calls[0]![0]).toBeCloseTo(4, 6);
+
+    // Trailing click after drag is suppressed and does not seek.
+    act(() => interiorBtn.click());
+    expect(seekCurve).not.toHaveBeenCalled();
+  }
+);

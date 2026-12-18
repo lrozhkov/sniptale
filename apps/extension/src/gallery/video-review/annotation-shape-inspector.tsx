@@ -84,6 +84,12 @@ import {
 } from './inspector-keyframe-panel';
 import { InspectorTimingBindingField } from './inspector-timing-binding-field';
 import { ReviewInspectorSections, reviewInspectorActions } from './inspector-sections';
+import {
+  mapReviewShapeKeyTarget,
+  projectReviewShapeOverviewKeys,
+  resolveReviewShapePropertyLabels,
+  SHAPE_OVERVIEW_KEY_MERGE_EPSILON,
+} from './keyframe-markers';
 import type { ReviewKeyDragDraft } from './timeline-resize-guide';
 
 type Field = keyof RectangleValues;
@@ -100,23 +106,6 @@ type Props = {
   segments: readonly ReviewTimeSegment[];
   seek(time: number): void;
 };
-function names() {
-  return {
-    sourceX: translate('gallery.videoReview.sourceX'),
-    sourceY: translate('gallery.videoReview.sourceY'),
-    sourceWidth: translate('gallery.videoReview.sourceWidth'),
-    sourceHeight: translate('gallery.videoReview.sourceHeight'),
-    shadow: translate('gallery.videoReview.shadow'),
-    x: translate('gallery.videoReview.annotationX'),
-    y: translate('gallery.videoReview.annotationY'),
-    width: translate('gallery.videoReview.annotationWidth'),
-    height: translate('gallery.videoReview.annotationHeight'),
-    opacity: translate('gallery.videoReview.shapeOpacity'),
-    fill: translate('gallery.videoReview.shapeFill'),
-    rotation: translate('gallery.videoReview.annotationRotation'),
-    radius: translate('gallery.videoReview.key_cornerRadius'),
-  };
-}
 function clearCurve(clip: ReviewShapeClip, name: Field, value: number | string) {
   const { keys: curves, ...base } = clip;
   const keys = { ...curves };
@@ -124,21 +113,6 @@ function clearCurve(clip: ReviewShapeClip, name: Field, value: number | string) 
   return { ...base, [name]: value, ...(Object.keys(keys).length ? { keys } : {}) };
 }
 
-function mapKeyTarget(
-  at: number,
-  slices: ReturnType<typeof projectReviewAnnotationTextClip>['slices']
-): number | null {
-  for (const slice of slices) {
-    const rate = 'rate' in slice && typeof slice.rate === 'number' ? slice.rate : 1;
-    const target = slice.start + (at - slice.offset) / rate;
-    if (target >= slice.start && target <= slice.end) {
-      return Math.min(target, slice.end - 1e-8 / Math.max(1, rate));
-    }
-  }
-  return null;
-}
-
-const OVERVIEW_KEY_MERGE_EPSILON = 1e-3;
 const shapeKeyAdders = new WeakMap<object, Map<string, (resultTime: number) => void>>();
 
 function registerReviewShapeKeyAdder(
@@ -236,9 +210,8 @@ export function ReviewShapeInspector({
     () => Object.keys(clip.keys ?? {}).find(isRectangleProperty) ?? 'opacity'
   );
   const visible = editor.previewLane?.shapeClips?.find((c) => c.id === clip.id) ?? clip;
-  const labels = names();
   const connector = isConnector(visible.kind);
-  if (connector) labels.fill = translate('gallery.videoReview.shapeInk');
+  const labels = resolveReviewShapePropertyLabels(visible.kind);
   const live = visible.sourceX !== undefined;
   const modeGroup = useRef<HTMLDivElement>(null);
   const ratioGroup = useRef<HTMLDivElement>(null);
@@ -425,7 +398,7 @@ export function ReviewShapeInspector({
           },
         };
       }
-      const target = mapKeyTarget(key.at, slices);
+      const target = mapReviewShapeKeyTarget(key.at, slices);
       if (target === null) return [];
       return [
         {
@@ -441,59 +414,25 @@ export function ReviewShapeInspector({
   const allOverviewBuckets = useMemo(() => {
     if (keyedFields.length === 0) return [];
     const fieldLabelsByIndex = overviewLabelKey.split('\0');
-    const labelByField = new Map(
+    const labelByField = Object.fromEntries(
       keyedFields.map((name, index) => [name, fieldLabelsByIndex[index] ?? name])
-    );
-    const { slices } = projectReviewAnnotationTextClip(clip, segments);
-    const buckets: {
-      at: number;
-      target: number;
-      firstField: Field;
-      firstKeyId: string;
-      fields: Field[];
-      fieldLabels: string[];
-    }[] = [];
-    for (const fieldName of keyedFields) {
-      const keys = clip.keys?.[fieldName];
-      if (!keys?.length) continue;
-      const fieldLabel = labelByField.get(fieldName) ?? fieldName;
-      for (const key of keys) {
-        const target = mapKeyTarget(key.at, slices);
-        if (target === null) continue;
-        const existing = buckets.find(
-          (bucket) => Math.abs(bucket.at - key.at) < OVERVIEW_KEY_MERGE_EPSILON
-        );
-        if (existing) {
-          if (!existing.fields.includes(fieldName)) {
-            existing.fields.push(fieldName);
-            existing.fieldLabels.push(fieldLabel);
-          }
-        } else {
-          buckets.push({
-            at: key.at,
-            target,
-            firstField: fieldName,
-            firstKeyId: key.id,
-            fields: [fieldName],
-            fieldLabels: [fieldLabel],
-          });
-        }
-      }
-    }
-    return buckets.sort((a, b) => a.at - b.at);
+    ) as Partial<Record<Field, string>>;
+    return projectReviewShapeOverviewKeys(clip, segments, keyedFields, labelByField);
   }, [clip, keyedFields, segments, overviewLabelKey]);
   const overviewPoints = useMemo(() => {
     const filtered = active
       ? allOverviewBuckets.filter(
           (bucket) =>
-            !points.some((point) => Math.abs(point.at - bucket.at) < OVERVIEW_KEY_MERGE_EPSILON)
+            !points.some(
+              (point) => Math.abs(point.at - bucket.at) < SHAPE_OVERVIEW_KEY_MERGE_EPSILON
+            )
         )
       : allOverviewBuckets;
     return filtered.map((bucket) => ({
-      id: `overview:${bucket.fields.join(',')}:${bucket.firstKeyId}`,
+      id: bucket.id,
       at: bucket.at,
       target: bucket.target,
-      label: bucket.fieldLabels.join(', ') + ' · ' + bucket.at.toFixed(1),
+      label: bucket.label,
       activate() {
         if (!active) return;
         openGraph(false);
@@ -592,7 +531,9 @@ export function ReviewShapeInspector({
       ? allOverviewBuckets.find((bucket) =>
           recordedAtTime.some((name) => {
             const key = keyAt(name);
-            return key !== undefined && Math.abs(bucket.at - key.at) < OVERVIEW_KEY_MERGE_EPSILON;
+            return (
+              key !== undefined && Math.abs(bucket.at - key.at) < SHAPE_OVERVIEW_KEY_MERGE_EPSILON
+            );
           })
         )
       : undefined;

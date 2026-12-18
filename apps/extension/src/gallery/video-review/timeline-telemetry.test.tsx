@@ -3,6 +3,7 @@ import { createReviewCommandFixture } from './editor-fixture.test-support';
 import { act, Suspense, startTransition } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { REVIEW_TIMELINE_DRAG_HOLD_MS } from './timeline-drag';
 import { ReviewTelemetryStrip } from './timeline-telemetry';
 import { createReviewInteractionEditor } from './interaction-editor';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
@@ -604,33 +605,42 @@ it.each([
         Object.defineProperty(e, 'pointerId', { value: 1 });
         node.dispatchEvent(e);
       });
-    const initialWidth = button.style.width;
-    await event('pointerdown', 200, target);
-    const nextX = edge === 'move' ? 300 : 250;
-    await event('pointermove', nextX);
-    expect(button.dataset['reviewDragging']).toBe('true');
-    if (edge === 'move') expect(button.style.width).toBe(initialWidth);
-    expect(update).not.toHaveBeenCalled();
-    await event('pointerup', nextX);
-    expect(update).toHaveBeenCalledExactlyOnceWith(m, start, end);
-    expect(button.dataset['reviewDragging']).toBeUndefined();
-    await act(async () => button.click());
-    expect(onMarker).not.toHaveBeenCalled();
-    await act(async () => button.click());
-    expect(onMarker).toHaveBeenCalledExactlyOnceWith(m);
-    update.mockClear();
-    await event('pointerdown', 200, target);
-    await event('pointermove', nextX);
-    await event('pointercancel', nextX);
-    await event('pointerup', nextX);
-    expect(update).not.toHaveBeenCalled();
-    await event('pointerdown', 200, target);
-    await event('pointermove', nextX);
-    await act(async () =>
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-    );
-    await event('pointerup', nextX);
-    expect(update).not.toHaveBeenCalled();
+    let now = 1000;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    try {
+      const initialWidth = button.style.width;
+      await event('pointerdown', 200, target);
+      if (edge === 'move') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
+      const nextX = edge === 'move' ? 300 : 250;
+      await event('pointermove', nextX);
+      expect(button.dataset['reviewDragging']).toBe('true');
+      if (edge === 'move') expect(button.style.width).toBe(initialWidth);
+      expect(update).not.toHaveBeenCalled();
+      await event('pointerup', nextX);
+      expect(update).toHaveBeenCalledExactlyOnceWith(m, start, end);
+      expect(button.dataset['reviewDragging']).toBeUndefined();
+      await act(async () => button.click());
+      expect(onMarker).not.toHaveBeenCalled();
+      await act(async () => button.click());
+      expect(onMarker).toHaveBeenCalledExactlyOnceWith(m);
+      update.mockClear();
+      await event('pointerdown', 200, target);
+      if (edge === 'move') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
+      await event('pointermove', nextX);
+      await event('pointercancel', nextX);
+      await event('pointerup', nextX);
+      expect(update).not.toHaveBeenCalled();
+      await event('pointerdown', 200, target);
+      if (edge === 'move') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
+      await event('pointermove', nextX);
+      await act(async () =>
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      );
+      await event('pointerup', nextX);
+      expect(update).not.toHaveBeenCalled();
+    } finally {
+      clock.mockRestore();
+    }
   }
 );
 
@@ -670,4 +680,92 @@ it('leaves history item opacity to shared track-row muted CSS', () => {
   const buttons = [...host.querySelectorAll<HTMLButtonElement>('button.review-timeline-item')];
   expect(buttons).toHaveLength(2);
   for (const button of buttons) expect(button.style.opacity).toBe('');
+});
+
+it('ignores 5px telemetry click jitter and keeps sticky drag when returning toward origin after 6px', async () => {
+  const m = { ...marker('action', 'key-drag', 2, 3), eventType: 'KEY' as const, target: 'KeyA' };
+  const onMarker = vi.fn();
+  const editor = createReviewInteractionEditor({
+    advanced: createQuickEditAdvancedState(),
+    commands: createReviewCommandFixture(() => ({ duration: 10, time: 0 })),
+    duration: 10,
+    time: 0,
+    beforeAction: (action) => action(),
+    canStart: () => true,
+    setMode: vi.fn(),
+    setActiveSelection: vi.fn(),
+    seek: vi.fn(),
+    setInteractionTimeline: vi.fn(),
+    setKeyAnimations: vi.fn(),
+    setClickAnimations: vi.fn(),
+  });
+  const update = vi.fn<typeof editor.update>();
+  editor.update = update;
+  await act(async () =>
+    root.render(
+      <ReviewTelemetryStrip
+        markers={[m]}
+        duration={10}
+        width={1000}
+        zoom={1}
+        onMarker={onMarker}
+        interactionEditor={editor}
+      />
+    )
+  );
+  const strip = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.historyStrip"]')!;
+  vi.spyOn(strip, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 48));
+  const button = host.querySelector<HTMLButtonElement>('[data-review-action-key]')!;
+  Object.defineProperties(button, {
+    setPointerCapture: { configurable: true, value: vi.fn() },
+    hasPointerCapture: { configurable: true, value: () => true },
+    releasePointerCapture: { configurable: true, value: vi.fn() },
+  });
+  const send = async (type: string, clientX: number) =>
+    act(async () => {
+      const event = new MouseEvent(type, { bubbles: true, clientX, button: 0, altKey: true });
+      Object.defineProperty(event, 'pointerId', { value: 1 });
+      button.dispatchEvent(event);
+    });
+
+  let now = 1000;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+  try {
+    expect(button.dataset['reviewDraggable']).toBe('true');
+    // Quick swipe-click >6px before hold expires must remain selection, never drag.
+    await send('pointerdown', 200);
+    now += 40;
+    await send('pointermove', 170);
+    expect(button.dataset['reviewDragging']).toBeUndefined();
+    await send('pointerup', 170);
+    expect(update).not.toHaveBeenCalled();
+    await act(async () => button.click());
+    expect(onMarker).toHaveBeenCalledExactlyOnceWith(m);
+
+    // Held <6px stays selection.
+    onMarker.mockClear();
+    await send('pointerdown', 200);
+    now += REVIEW_TIMELINE_DRAG_HOLD_MS;
+    await send('pointermove', 195);
+    expect(button.dataset['reviewDragging']).toBeUndefined();
+    await send('pointerup', 195);
+    expect(update).not.toHaveBeenCalled();
+    await act(async () => button.click());
+    expect(onMarker).toHaveBeenCalledExactlyOnceWith(m);
+
+    // Held >=6px drags and commits cleanly.
+    await send('pointerdown', 200);
+    now += REVIEW_TIMELINE_DRAG_HOLD_MS;
+    await send('pointermove', 180);
+    expect(button.dataset['reviewDragging']).toBe('true');
+    await send('pointermove', 199);
+    await send('pointerup', 199);
+    expect(update).toHaveBeenCalledExactlyOnceWith(
+      m,
+      expect.closeTo(1.99, 6),
+      expect.closeTo(2.99, 6)
+    );
+  } finally {
+    clock.mockRestore();
+  }
 });

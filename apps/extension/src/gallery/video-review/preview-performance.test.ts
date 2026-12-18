@@ -2120,3 +2120,261 @@ it('records cadence experiment status from start and skip reasons while keeping 
     }),
   ]);
 });
+
+it('records paused playStart stages, correlates first advancing publication, and drops stale attempts', async () => {
+  const f = fixture({ durationMs: 60_000, samples: 100, events: 10 });
+  const { recorder } = f;
+
+  // Ignored while recording is idle.
+  recorder.playStart({ attemptId: 1, stage: 'play-request', cold: true, retry: false });
+
+  recorder.setPlayback(true, false);
+  recorder.start({ resultTime: 2 });
+  f.at(15);
+  recorder.playStart({
+    attemptId: 1,
+    stage: 'play-request',
+    seekRevision: 3,
+    mapRevision: 1,
+    resultTime: 2,
+    cold: true,
+    retry: false,
+  });
+  f.at(80);
+  recorder.playStart({
+    attemptId: 1,
+    stage: 'playing',
+    durationMs: 65,
+    seekRevision: 3,
+    mapRevision: 1,
+    resultTime: 2,
+    outcome: 'ok',
+    cold: true,
+    retry: false,
+  });
+  recorder.setPlayback(true, true);
+
+  // Same-timestamp publication is not advancing yet.
+  f.at(95);
+  recorder.publish({ acceptedResultTime: 2, route: 'decoded' });
+
+  // First strictly advancing publication closes the startup loop once.
+  f.at(112);
+  recorder.publish({ acceptedResultTime: 2.033, route: 'decoded' });
+  f.at(145);
+  recorder.publish({ acceptedResultTime: 2.066, route: 'decoded' });
+
+  // Pause clears any pending publication from an interrupted attempt.
+  f.at(200);
+  recorder.setPlayback(true, false);
+  recorder.playStart({
+    attemptId: 2,
+    stage: 'play-request',
+    resultTime: 2.1,
+    cold: false,
+    retry: false,
+  });
+  recorder.playStart({
+    attemptId: 2,
+    stage: 'playing',
+    resultTime: 2.1,
+    outcome: 'ok',
+    cold: false,
+    retry: false,
+  });
+  recorder.setPlayback(true, true);
+  recorder.setPlayback(true, false);
+  recorder.setPlayback(true, true);
+  f.at(230);
+  recorder.publish({ acceptedResultTime: 2.2, route: 'decoded' });
+
+  // Invalid stage/attemptId are ignored; bounded event limit tracks droppedEvents.
+  recorder.playStart({
+    attemptId: 0,
+    stage: 'play-request',
+  });
+  recorder.playStart({
+    attemptId: 3,
+    stage: 'unknown-stage' as never,
+  });
+
+  await recorder.stop();
+  const report = f.save.mock.calls[0]![0];
+  const playStartEvents = report.events.filter((entry) => entry.kind === 'playStart');
+  expect(playStartEvents).toEqual([
+    {
+      kind: 'playStart',
+      atMs: 15,
+      attemptId: 1,
+      stage: 'play-request',
+      seekRevision: 3,
+      mapRevision: 1,
+      resultTime: 2,
+      cold: true,
+      retry: false,
+    },
+    {
+      kind: 'playStart',
+      atMs: 80,
+      attemptId: 1,
+      stage: 'playing',
+      durationMs: 65,
+      seekRevision: 3,
+      mapRevision: 1,
+      resultTime: 2,
+      outcome: 'ok',
+      cold: true,
+      retry: false,
+    },
+    {
+      kind: 'playStart',
+      atMs: 112,
+      attemptId: 1,
+      stage: 'first-advancing-publication',
+      durationMs: 32,
+      seekRevision: 3,
+      mapRevision: 1,
+      resultTime: 2.033,
+      outcome: 'ok',
+      cold: true,
+      retry: false,
+    },
+    {
+      kind: 'playStart',
+      atMs: 200,
+      attemptId: 2,
+      stage: 'play-request',
+      resultTime: 2.1,
+      cold: false,
+      retry: false,
+    },
+    {
+      kind: 'playStart',
+      atMs: 200,
+      attemptId: 2,
+      stage: 'playing',
+      resultTime: 2.1,
+      outcome: 'ok',
+      cold: false,
+      retry: false,
+    },
+  ]);
+  expect(report.droppedEvents).toBeGreaterThan(0);
+
+  // Calls after stop are ignored.
+  recorder.playStart({ attemptId: 4, stage: 'play-request' });
+  expect(f.save).toHaveBeenCalledTimes(1);
+});
+
+it('rejects late playStart subphases, terminal events, and first advance after stop and restart', async () => {
+  const f = fixture();
+  const { recorder } = f;
+
+  expect(recorder.readRecordingId()).toBeNull();
+  recorder.setPlayback(true, false);
+  recorder.start({ resultTime: 1 });
+  const firstRecordingId = recorder.readRecordingId();
+  expect(firstRecordingId).toBeGreaterThan(0);
+
+  f.at(10);
+  recorder.playStart({
+    attemptId: 1,
+    stage: 'play-request',
+    seekRevision: 1,
+    mapRevision: 0,
+    resultTime: 1,
+    cold: true,
+    retry: false,
+  });
+  f.at(20);
+  recorder.playStart({
+    attemptId: 1,
+    stage: 'audio-prepare-start',
+    seekRevision: 1,
+    mapRevision: 0,
+    resultTime: 1,
+    cold: true,
+    retry: false,
+  });
+
+  // Stop and save recording 1 while attempt 1 is still pending, then start recording 2.
+  await recorder.stop();
+  expect(recorder.readRecordingId()).toBeNull();
+  recorder.start({ resultTime: 1 });
+  const secondRecordingId = recorder.readRecordingId();
+  expect(secondRecordingId).toBeGreaterThan(firstRecordingId!);
+
+  // Stale subphases, terminal events, and publications from attempt 1 must be rejected in recording 2.
+  f.at(40);
+  recorder.playStart({
+    attemptId: 1,
+    stage: 'audio-prepare-end',
+    durationMs: 20,
+    outcome: 'ok',
+    resultTime: 1,
+  });
+  recorder.playStart({
+    attemptId: 1,
+    stage: 'playing',
+    durationMs: 30,
+    outcome: 'ok',
+    resultTime: 1,
+  });
+  recorder.playStart({
+    attemptId: 1,
+    stage: 'attempt-end',
+    durationMs: 30,
+    outcome: 'aborted',
+    reason: 'paused',
+    resultTime: 1,
+  });
+  recorder.setPlayback(true, true);
+  f.at(55);
+  recorder.publish({ acceptedResultTime: 1.05, route: 'decoded' });
+
+  // A new attempt admitted by play-request in recording 2 works normally.
+  recorder.setPlayback(true, false);
+  f.at(70);
+  recorder.playStart({
+    attemptId: 2,
+    stage: 'play-request',
+    seekRevision: 2,
+    mapRevision: 0,
+    resultTime: 1.1,
+    cold: false,
+    retry: false,
+  });
+  f.at(95);
+  recorder.playStart({
+    attemptId: 2,
+    stage: 'playing',
+    durationMs: 25,
+    seekRevision: 2,
+    mapRevision: 0,
+    resultTime: 1.1,
+    outcome: 'ok',
+    cold: false,
+    retry: false,
+  });
+  recorder.setPlayback(true, true);
+  f.at(115);
+  recorder.publish({ acceptedResultTime: 1.15, route: 'decoded' });
+
+  await recorder.stop();
+  expect(f.save).toHaveBeenCalledTimes(2);
+  const firstPlayStart = f.save.mock.calls[0]![0].events.filter(
+    (entry) => entry.kind === 'playStart'
+  );
+  const secondPlayStart = f.save.mock.calls[1]![0].events.filter(
+    (entry) => entry.kind === 'playStart'
+  );
+  expect(firstPlayStart.map((entry) => [entry.attemptId, entry.stage])).toEqual([
+    [1, 'play-request'],
+    [1, 'audio-prepare-start'],
+  ]);
+  expect(secondPlayStart.map((entry) => [entry.attemptId, entry.stage])).toEqual([
+    [2, 'play-request'],
+    [2, 'playing'],
+    [2, 'first-advancing-publication'],
+  ]);
+});

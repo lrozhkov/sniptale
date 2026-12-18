@@ -770,3 +770,90 @@ it('exposes paused elapsed/total in Play hint only when inline clock hides and i
     vi.unstubAllGlobals();
   }
 });
+
+it('keeps playback clock typography, width reservation, and alignment consistent across play and pause', async () => {
+  const { ReviewPlaybackPresentationClockContext } = await import('./playback-presentation-clock');
+  const { createReviewPlaybackPresentationClock } =
+    await import('./playback-presentation-clock.test-support');
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  );
+  let playing = false;
+  let renders = 0;
+  const clock = createReviewPlaybackPresentationClock(() => playing);
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  function View({ compact = false, time }: { compact?: boolean; time: number }) {
+    renders++;
+    return (
+      <div className={compact ? 'sniptale-compact-workspace' : undefined}>
+        <ReviewToolbar
+          time={time}
+          duration={10}
+          playing={playing}
+          onPlay={vi.fn()}
+          onNavigate={vi.fn()}
+          onZoom={vi.fn()}
+          zoom={1}
+          navigation={{ start: 0, end: 10 }}
+        />
+      </div>
+    );
+  }
+  const render = (compact: boolean, time: number) =>
+    act(() =>
+      root.render(
+        <ReviewPlaybackPresentationClockContext.Provider value={clock}>
+          <View compact={compact} time={time} />
+        </ReviewPlaybackPresentationClockContext.Provider>
+      )
+    );
+  const now = vi.spyOn(performance, 'now').mockReturnValue(0);
+  try {
+    for (const compact of [false, true]) {
+      playing = false;
+      render(compact, 1.23);
+      const readout = host.querySelector<HTMLElement>('[role="timer"]')!;
+      const spacer = readout.firstElementChild as HTMLElement;
+      const value = readout.querySelector<HTMLElement>('.review-playback-clock-value')!;
+      expect(readout.classList.contains('review-playback-clock')).toBe(true);
+      expect(readout.classList.contains('text-xs')).toBe(false);
+      expect(readout.classList.contains('tabular-nums')).toBe(true);
+      expect(spacer.classList.contains('invisible')).toBe(true);
+      expect(spacer.classList.contains('block')).toBe(true);
+      expect(spacer.textContent).toBe('8:88.88 / 0:10.00');
+      expect(readout.getAttribute('aria-label')).toBe('0:01.23 / 0:10.00');
+      expect(value.textContent).toBe('0:01.23 / 0:10.00');
+      expect(value.querySelector('.review-playback-clock-digits')).toBeNull();
+
+      playing = true;
+      clock.publish(1.23);
+      render(compact, 1.23);
+      const digits = value.querySelector<HTMLElement>('.review-playback-clock-digits')!;
+      expect(readout.classList.contains('text-xs')).toBe(false);
+      expect(spacer.textContent).toBe('8:88.88 / 0:10.00');
+      expect(digits.classList.contains('items-center')).toBe(true);
+      expect(digits.querySelectorAll('.review-playback-clock-digit')).toHaveLength(5);
+      expect(value.lastElementChild?.textContent).toBe(' / 0:10.00');
+
+      const rendersBeforeTick = renders;
+      now.mockReturnValue(compact ? 300 : 100);
+      clock.publish(2.45);
+      expect(renders).toBe(rendersBeforeTick);
+      expect(readout.getAttribute('aria-label')).toBe('0:02.45 / 0:10.00');
+      const digitStrip = digits.lastElementChild?.firstElementChild as HTMLElement | null;
+      expect(digitStrip?.style.transform).toBe('translateY(-50%)');
+    }
+  } finally {
+    now.mockRestore();
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});

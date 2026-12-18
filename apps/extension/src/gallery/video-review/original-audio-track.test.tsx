@@ -4,6 +4,7 @@ import { act, useState, Suspense, startTransition } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { ReviewOriginalAudioTrack } from './original-audio-track';
+import { REVIEW_TIMELINE_DRAG_HOLD_MS } from './timeline-drag';
 import * as timelineHints from './timeline-hints';
 import { createTrackProjection } from './track-projection';
 import { ReviewOriginalAudioInspector } from './original-audio-inspector';
@@ -125,8 +126,19 @@ function setup(
   vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 32));
   lane.setPointerCapture = vi.fn();
   lane.releasePointerCapture = vi.fn();
-  const send = (type: string, x: number, target: Element = lane, button = 0, altKey = false) =>
+  let now = 1000;
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
+  const send = (
+    type: string,
+    x: number,
+    target: Element = lane,
+    button = 0,
+    altKey = false,
+    elapsedMs?: number
+  ) =>
     act(() => {
+      if (elapsedMs !== undefined) now += elapsedMs;
+      else if (type === 'pointermove') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
       const event = new MouseEvent(type, {
         bubbles: true,
         cancelable: true,

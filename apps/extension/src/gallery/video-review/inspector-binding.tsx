@@ -1106,8 +1106,8 @@ function focusRecordedAction(
   state.editors.zoom.setSelection(id);
   void state.commands.setTrackVisibility('zoom', true);
   state.media.pause();
-  const time = state.toSourceTime((region.start + region.end) / 2);
-  if (time !== null) state.media.seek(time, false);
+  const midpoint = (region.start + region.end) / 2;
+  if (state.toSourceTime(midpoint) !== null) state.media.seekResult(midpoint);
 }
 
 /** Scene controls share busy admission and the existing scene/audio writers. */
@@ -1413,6 +1413,10 @@ function ReviewSelectionBinding({
       onPreviewFrame={(time) => {
         state.media.pause();
         state.media.seek(time, false);
+      }}
+      onPreviewResultFrame={(time) => {
+        state.media.pause();
+        state.media.seekResult(time);
       }}
       mainVideo={video.current ?? undefined}
       focusTime={position.resultTime}

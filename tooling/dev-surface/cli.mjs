@@ -6,8 +6,14 @@ import { fileURLToPath } from 'node:url';
 import { getSurfaceProfile, SURFACE_PROFILES, surfaceUrl } from './profiles.mjs';
 
 const ROOT = path.resolve(fileURLToPath(new URL('../..', import.meta.url)));
+const PROD_DIST_PROFILES = new Set(['gallery-editor', 'library']);
+const PROD_GALLERY_ROUTE = '/apps/extension/src/gallery/index.html';
+const PROD_ADAPTER_SOURCE = fileURLToPath(new URL('./prod-adapter.ts', import.meta.url));
+const PROD_SEED_SOURCE = fileURLToPath(new URL('./prod-seed.ts', import.meta.url));
+const MAX_SEED_ARCHIVE_BYTES = 64 * 1024 * 1024;
 const FLAGS = new Set([
   'fixture',
+  'seed-archive',
   'mode',
   'build-dir',
   'port',
@@ -55,6 +61,10 @@ export function parseSurfaceArguments(argv) {
     throw new Error('--mode must be source or built.');
   if (result.buildDir && result.mode !== 'built')
     throw new Error('--build-dir requires --mode built.');
+  if (result.seedArchive && result.mode !== 'built')
+    throw new Error('--seed-archive requires --mode built with a production dist build.');
+  if (result.seedArchive && result.fixture)
+    throw new Error('--seed-archive cannot be combined with --fixture.');
   if (result.locale && !['en', 'ru'].includes(result.locale))
     throw new Error('--locale must be en or ru.');
   if (result.theme && !['light', 'dark'].includes(result.theme))
@@ -141,6 +151,7 @@ export async function inspectSurfaceServer(root, port, request = fetch) {
     stored.token !== live.token ||
     stored.mode !== live.mode ||
     stored.fixtureDigest !== live.fixtureDigest ||
+    (stored.seedArchiveDigest ?? null) !== (live.seedArchiveDigest ?? null) ||
     typeof live.token !== 'string' ||
     live.token.length < 32
   )
@@ -153,7 +164,8 @@ export function compatibleSurfaceServer(stored, options) {
   return (
     stored.mode === options.mode &&
     stored.fixtureDigest === options.fixtureDigest &&
-    stored.buildDir === options.buildDir
+    stored.buildDir === options.buildDir &&
+    (stored.seedArchiveDigest ?? null) === (options.seedArchiveDigest ?? null)
   );
 }
 
@@ -201,19 +213,121 @@ async function serve(options) {
   return { server, close };
 }
 
+function isWithin(rootDir, candidate) {
+  const offset = path.relative(rootDir, candidate);
+  return (
+    offset === '' ||
+    (!path.isAbsolute(offset) && offset !== '..' && !offset.startsWith(`..${path.sep}`))
+  );
+}
+
+function admitProdDistBuild(buildDir, args) {
+  if (args.fixture)
+    throw new Error(
+      '--fixture is not supported with a production dist build. Import archives in the Gallery UI or use --mode source.'
+    );
+  if (!PROD_DIST_PROFILES.has(args.profile)) {
+    const supported = [...PROD_DIST_PROFILES].join(', ');
+    throw new Error(
+      `Profile ${args.profile} is not supported with a production dist build. ` +
+        `Supported profiles: ${supported}.`
+    );
+  }
+  let manifest;
+  try {
+    manifest = JSON.parse(fs.readFileSync(path.join(buildDir, 'manifest.json'), 'utf8'));
+  } catch {
+    throw new Error('Production dist manifest.json is invalid. Run npm run build first.');
+  }
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest))
+    throw new Error('Production dist manifest.json is invalid. Run npm run build first.');
+  const htmlPath = path.join(buildDir, PROD_GALLERY_ROUTE.slice(1));
+  if (!fs.existsSync(htmlPath))
+    throw new Error(
+      `Production dist page is missing: ${PROD_GALLERY_ROUTE}. Run npm run build first.`
+    );
+  const htmlCanonical = fs.realpathSync(htmlPath);
+  if (!isWithin(buildDir, htmlCanonical) || !fs.statSync(htmlCanonical).isFile())
+    throw new Error(
+      `Production dist page is invalid: ${PROD_GALLERY_ROUTE}. Run npm run build first.`
+    );
+  const rawHtml = fs.readFileSync(htmlCanonical, 'utf8');
+  const scripts = [];
+  for (const match of rawHtml.matchAll(/<script\b([^>]*)>\s*<\/script>/giu)) {
+    const attributes = match[1] ?? '';
+    if (!/\btype\s*=\s*["']module["']/iu.test(attributes)) continue;
+    const srcMatch = /\bsrc\s*=\s*["']([^"']+)["']/iu.exec(attributes);
+    if (srcMatch?.[1]) scripts.push(srcMatch[1]);
+  }
+  if (scripts.length !== 1)
+    throw new Error(
+      `Production dist page ${PROD_GALLERY_ROUTE} must contain a single module entry script.`
+    );
+  const entryPath = new URL(scripts[0], `http://127.0.0.1${PROD_GALLERY_ROUTE}`).pathname;
+  if (
+    !entryPath.startsWith('/assets/') ||
+    !entryPath.endsWith('.js') ||
+    entryPath.includes('/harness-assets/')
+  )
+    throw new Error(`Production dist entry module is invalid: ${entryPath}.`);
+  const entryFile = path.join(buildDir, entryPath.slice(1));
+  if (!fs.existsSync(entryFile))
+    throw new Error(
+      `Production dist entry module is missing: ${entryPath}. Run npm run build first.`
+    );
+  const entryCanonical = fs.realpathSync(entryFile);
+  if (!isWithin(buildDir, entryCanonical) || !fs.statSync(entryCanonical).isFile())
+    throw new Error(`Production dist entry module is invalid: ${entryPath}.`);
+  if (!fs.existsSync(PROD_ADAPTER_SOURCE))
+    throw new Error('Production dev-surface adapter source is missing.');
+  if (args.seedArchive && !fs.existsSync(PROD_SEED_SOURCE))
+    throw new Error('Production dev-surface seed source is missing.');
+}
+
 function admittedServerOptions(root, args) {
+  let buildDir;
+  let isProdDist = false;
+  if (args.mode === 'built') {
+    const buildPath = path.resolve(root, args.buildDir ?? '.tmp/e2e-builds/test');
+    if (!fs.existsSync(buildPath))
+      throw new Error('Built launcher is missing. Run npm run qa:e2e:build first.');
+    buildDir = fs.realpathSync(buildPath);
+    if (!fs.existsSync(path.join(buildDir, 'tooling/test/harness/dev-surface.html'))) {
+      if (!fs.existsSync(path.join(buildDir, 'manifest.json')))
+        throw new Error('Built launcher is missing. Run npm run qa:e2e:build first.');
+      admitProdDistBuild(buildDir, args);
+      isProdDist = true;
+    } else if (args.seedArchive) {
+      throw new Error('--seed-archive is only supported with a production dist build.');
+    }
+  }
+  if (args.seedArchive && !isProdDist)
+    throw new Error('--seed-archive is only supported with a production dist build.');
   const fixture = args.fixture ? fs.realpathSync(path.resolve(root, args.fixture)) : undefined;
   if (fixture && !fs.statSync(fixture).isFile())
     throw new Error('--fixture must name an archive file.');
   const fixtureDigest = fixture
     ? crypto.createHash('sha256').update(fs.readFileSync(fixture)).digest('hex')
     : null;
-  const buildPath = path.resolve(root, args.buildDir ?? '.tmp/e2e-builds/test');
-  if (args.mode === 'built' && !fs.existsSync(buildPath))
-    throw new Error('Built launcher is missing. Run npm run qa:e2e:build first.');
-  const buildDir = args.mode === 'built' ? fs.realpathSync(buildPath) : undefined;
-  if (buildDir && !fs.existsSync(path.join(buildDir, 'tooling/test/harness/dev-surface.html')))
-    throw new Error('Built launcher is missing. Run npm run qa:e2e:build first.');
+  let seedArchive;
+  let seedArchiveDigest = null;
+  if (args.seedArchive) {
+    const resolvedSeed = path.resolve(root, args.seedArchive);
+    if (!fs.existsSync(resolvedSeed))
+      throw new Error(`--seed-archive file is missing: ${args.seedArchive}.`);
+    seedArchive = fs.realpathSync(resolvedSeed);
+    const info = fs.statSync(seedArchive);
+    if (!info.isFile() || path.extname(seedArchive).toLowerCase() !== '.zip')
+      throw new Error('--seed-archive must name a .zip archive file.');
+    if (info.size <= 0 || info.size > MAX_SEED_ARCHIVE_BYTES)
+      throw new Error(
+        `--seed-archive size must be between 1 byte and ${MAX_SEED_ARCHIVE_BYTES} bytes.`
+      );
+    seedArchiveDigest = crypto
+      .createHash('sha256')
+      .update(fs.readFileSync(seedArchive))
+      .digest('hex');
+  }
   return {
     root,
     port: args.port,
@@ -221,6 +335,8 @@ function admittedServerOptions(root, args) {
     buildDir,
     fixture,
     fixtureDigest,
+    ...(seedArchive ? { seedArchive } : {}),
+    seedArchiveDigest,
     profile: args.profile,
     id: args.id,
     locale: args.locale ?? 'en',
@@ -309,6 +425,9 @@ export async function runSurfaceCli(
   output(
     'Viewport applies to managed diagnostics only. A manual browser tab controls its own CSS viewport.'
   );
+  if (options.seedArchive) {
+    output(`Seed URL: http://127.0.0.1:${args.port}/__dev_surface/seed`);
+  }
   if (
     args.viewport ||
     args.screenshot ||
@@ -348,14 +467,21 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         !['en', 'ru'].includes(options.locale) ||
         !['light', 'dark'].includes(options.theme) ||
         (options.id !== undefined && typeof options.id !== 'string') ||
-        ['fixture', 'buildDir'].some(
+        ['fixture', 'buildDir', 'seedArchive'].some(
           (key) =>
             options[key] !== undefined &&
             (typeof options[key] !== 'string' || !path.isAbsolute(options[key]))
         ) ||
         (options.fixtureDigest !== null &&
           (typeof options.fixtureDigest !== 'string' ||
-            !/^[a-f0-9]{64}$/u.test(options.fixtureDigest)))
+            !/^[a-f0-9]{64}$/u.test(options.fixtureDigest))) ||
+        (options.seedArchiveDigest !== undefined &&
+          options.seedArchiveDigest !== null &&
+          (typeof options.seedArchiveDigest !== 'string' ||
+            !/^[a-f0-9]{64}$/u.test(options.seedArchiveDigest))) ||
+        (options.seedArchive !== undefined &&
+          (typeof options.seedArchiveDigest !== 'string' ||
+            !/^[a-f0-9]{64}$/u.test(options.seedArchiveDigest)))
       )
         throw new Error('Server configuration does not match the admitted launcher contract.');
       getSurfaceProfile(options.profile);

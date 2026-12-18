@@ -237,15 +237,15 @@ function ReviewPlaybackClock(props: { time: number; duration: number; playing: b
       ref={readout}
       role="timer"
       aria-label={label}
-      className="review-playback-clock whitespace-nowrap text-xs font-medium tabular-nums"
+      className="review-playback-clock whitespace-nowrap font-medium tabular-nums"
     >
-      <span aria-hidden="true" className="invisible">
+      <span aria-hidden="true" className="invisible block">
         {sample} / {duration}
       </span>
       <span aria-hidden="true" className="review-playback-clock-value">
         {showDigits ? (
           <>
-            <span ref={digits} className="review-playback-clock-digits" />
+            <span ref={digits} className="review-playback-clock-digits items-center" />
             <span className="whitespace-pre">{` / ${duration}`}</span>
           </>
         ) : (

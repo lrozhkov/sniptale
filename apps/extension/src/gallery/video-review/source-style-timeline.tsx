@@ -22,6 +22,7 @@ import {
   startReviewRangeDrag,
   updateReviewRangeDrag,
   useReviewDragEscape,
+  type ReviewTimelineDragIntent,
 } from './timeline-drag';
 import { reviewTimelineHint } from './timeline-hints';
 import { ReviewTimelineLabel } from './timeline-label';
@@ -73,6 +74,7 @@ type StyleDrag = {
   edge: 'start' | 'end' | 'move';
   range: { start: number; end: number };
   moved: boolean;
+  dragIntent: ReviewTimelineDragIntent;
   node: HTMLDivElement;
   pointerId: number;
 };
@@ -237,21 +239,31 @@ export function ReviewSourceStyleBlock(props: {
         if (props.rangeEnabled === false || event.button !== 0 || committing.current) return;
         const edge = reviewRangeDragHandle(event);
         const gesture: StyleDrag['edge'] = edge === 'start' || edge === 'end' ? edge : 'move';
-        setDragEdge(gesture);
         drag.current = {
           admission: deferReviewGesture(
             props.beforeAction,
             () => props.onSelect?.(item.style.id),
             'click'
           ),
-          ...startReviewRangeDrag(event, item),
+          ...startReviewRangeDrag(event, item, gesture === 'move' ? 'move' : 'resize'),
           edge: gesture,
         };
+        if (gesture === 'start' || gesture === 'end') setDragEdge(gesture);
         event.currentTarget.setPointerCapture(event.pointerId);
       }}
       onPointerMove={(event) => {
         const current = drag.current;
-        if (!updateReviewRangeDrag(current, event.clientX)) return;
+        if (!current || current.pointerId !== event.pointerId) return;
+        const wasMoved = current.moved;
+        if (
+          !updateReviewRangeDrag(
+            current,
+            event.clientX,
+            current.edge === 'move' ? 'move' : 'resize'
+          )
+        )
+          return;
+        if (!wasMoved) setDragEdge(current.edge);
         const snapped = snapStyleDragRange({
           edge: current.edge,
           current: { start: item.start, end: item.end },
@@ -315,14 +327,19 @@ export function ReviewSourceStyleBlock(props: {
           }
         });
       }}
-      onPointerCancel={cancel}
-      onLostPointerCapture={cancel}
+      onPointerCancel={(event) => {
+        if (drag.current?.pointerId === event.pointerId) cancel();
+      }}
+      onLostPointerCapture={(event) => {
+        if (drag.current?.pointerId === event.pointerId) cancel();
+      }}
     >
       <button
         type="button"
         aria-label={caption}
         disabled={props.rangeEnabled === false}
         aria-pressed={props.selected}
+        data-review-draggable={props.rangeEnabled !== false ? 'true' : undefined}
         className="absolute inset-0 flex cursor-grab items-center justify-center gap-1
           overflow-hidden px-3 active:cursor-grabbing disabled:cursor-default"
         onClick={(event) => {

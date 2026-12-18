@@ -771,3 +771,92 @@ it('exports cadence experiment armed/disabled status and skip reasons through ar
     await zip.close();
   }
 });
+
+it('exports sanitized fixed-code playStart events and manifest measurement note in the ZIP archive', async () => {
+  let now = 0;
+  let captured: PreviewDiagnosticReport | undefined;
+  const recorder = createReviewPreviewPerformance({
+    now: () => now,
+    autoSample: false,
+    save: async (report, onState) => {
+      captured = report;
+      onState('complete');
+    },
+  });
+  recorder.setPlayback(true, false);
+  recorder.start({ resultTime: 1 });
+  now = 10;
+  recorder.playStart({
+    attemptId: 1,
+    stage: 'play-request',
+    seekRevision: 2,
+    mapRevision: 1,
+    resultTime: 1,
+    cold: true,
+    retry: false,
+  });
+  now = 55;
+  recorder.playStart({
+    attemptId: 1,
+    stage: 'playing',
+    durationMs: 45,
+    seekRevision: 2,
+    mapRevision: 1,
+    resultTime: 1,
+    outcome: 'ok',
+    cold: true,
+    retry: false,
+  });
+  recorder.setPlayback(true, true);
+  now = 72;
+  recorder.publish({ acceptedResultTime: 1.033, route: 'decoded' });
+  await recorder.stop();
+
+  const blob = await createPreviewPerformanceArchive(captured!);
+  const zip = new ZipReader(new BlobReader(blob), { useWebWorkers: false });
+  try {
+    const files = new Map<string, string>();
+    for (const entry of await zip.getEntries()) {
+      if (!entry.directory) files.set(entry.filename, await entry.getData(new TextWriter()));
+    }
+    const manifest = JSON.parse(files.get('manifest.json')!);
+    expect(manifest.measurement.playStart).toContain('parallel audio and visual');
+    const rawEvents = files.get('preview-events.jsonl')!;
+    const events = rawEvents
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+      .filter((entry) => entry.kind === 'playStart');
+    expect(events).toEqual([
+      expect.objectContaining({
+        kind: 'playStart',
+        attemptId: 1,
+        stage: 'play-request',
+        atMs: 10,
+        cold: true,
+        retry: false,
+      }),
+      expect.objectContaining({
+        kind: 'playStart',
+        attemptId: 1,
+        stage: 'playing',
+        atMs: 55,
+        durationMs: 45,
+        outcome: 'ok',
+      }),
+      expect.objectContaining({
+        kind: 'playStart',
+        attemptId: 1,
+        stage: 'first-advancing-publication',
+        atMs: 72,
+        durationMs: 17,
+        resultTime: 1.033,
+        outcome: 'ok',
+      }),
+    ]);
+    expect(rawEvents).not.toMatch(/sourceId|projectId|file|blob:|Error:/);
+    expect(rawEvents).not.toContain('***');
+  } finally {
+    await zip.close();
+  }
+});

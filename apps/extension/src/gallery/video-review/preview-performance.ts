@@ -414,6 +414,120 @@ const cadenceExperimentSkipReasons = new Set<PreviewCadenceExperimentSkipReason>
   'already-completed',
 ]);
 
+export type PreviewPlayStartStage =
+  | 'play-request'
+  | 'audio-prepare-start'
+  | 'audio-admit-start'
+  | 'audio-admit-end'
+  | 'audio-actions-start'
+  | 'audio-actions-admit-end'
+  | 'audio-actions-decode-end'
+  | 'audio-actions-end'
+  | 'audio-plain-start'
+  | 'audio-plain-end'
+  | 'audio-resume-end'
+  | 'audio-decode-end'
+  | 'audio-source-end'
+  | 'audio-worklet-end'
+  | 'audio-prime-end'
+  | 'audio-prepare-end'
+  | 'visual-start'
+  | 'visual-source-start'
+  | 'visual-source-end'
+  | 'visual-renderer-end'
+  | 'visual-primed'
+  | 'visual-prepare-end'
+  | 'native-play-start'
+  | 'native-play-end'
+  | 'audio-start'
+  | 'playing'
+  | 'first-advancing-publication'
+  | 'attempt-end';
+
+export type PreviewPlayStartOutcome = 'ok' | 'aborted' | 'refused' | 'failed' | 'skipped';
+
+export type PreviewPlayStartReason =
+  | 'paused'
+  | 'seek'
+  | 'superseded'
+  | 'disposed'
+  | 'source-changed'
+  | 'audio-refused'
+  | 'audio-failed'
+  | 'visual-failed'
+  | 'native-play-failed'
+  | 'hold'
+  | 'silent'
+  | 'not-required';
+
+/** Fixed-code play-start stage timing; contains no media, IDs, or raw exceptions. */
+export type PreviewPlayStartInput = {
+  attemptId: number;
+  stage: PreviewPlayStartStage;
+  durationMs?: number;
+  seekRevision?: number;
+  mapRevision?: number;
+  resultTime?: number;
+  outcome?: PreviewPlayStartOutcome;
+  reason?: PreviewPlayStartReason;
+  retry?: boolean;
+  cold?: boolean;
+};
+
+const playStartStages = new Set<PreviewPlayStartStage>([
+  'play-request',
+  'audio-prepare-start',
+  'audio-admit-start',
+  'audio-admit-end',
+  'audio-actions-start',
+  'audio-actions-admit-end',
+  'audio-actions-decode-end',
+  'audio-actions-end',
+  'audio-plain-start',
+  'audio-plain-end',
+  'audio-resume-end',
+  'audio-decode-end',
+  'audio-source-end',
+  'audio-worklet-end',
+  'audio-prime-end',
+  'audio-prepare-end',
+  'visual-start',
+  'visual-source-start',
+  'visual-source-end',
+  'visual-renderer-end',
+  'visual-primed',
+  'visual-prepare-end',
+  'native-play-start',
+  'native-play-end',
+  'audio-start',
+  'playing',
+  'first-advancing-publication',
+  'attempt-end',
+]);
+
+const playStartOutcomes = new Set<PreviewPlayStartOutcome>([
+  'ok',
+  'aborted',
+  'refused',
+  'failed',
+  'skipped',
+]);
+
+const playStartReasons = new Set<PreviewPlayStartReason>([
+  'paused',
+  'seek',
+  'superseded',
+  'disposed',
+  'source-changed',
+  'audio-refused',
+  'audio-failed',
+  'visual-failed',
+  'native-play-failed',
+  'hold',
+  'silent',
+  'not-required',
+]);
+
 function nonNegativeFinite(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
@@ -695,6 +809,7 @@ type PreviewDiagnosticEvent =
   | ({ kind: 'gpuAdmission'; atMs: number } & PreviewGpuAdmissionTransition)
   | ({ kind: 'sceneInvalidation'; atMs: number } & PreviewSceneInvalidation)
   | ({ kind: 'cadenceExperiment'; atMs: number } & PreviewCadenceExperimentTransition)
+  | ({ kind: 'playStart'; atMs: number } & PreviewPlayStartInput)
   | PreviewGpuFrameEvent
   | { kind: 'stop'; atMs: number; reason: 'user' | 'limit' };
 
@@ -826,6 +941,24 @@ export function createReviewPreviewPerformance(options: {
   let cadenceExperimentStages: PreviewCadenceExperimentStageSummary[] = [];
   let cadenceExperimentEpoch: number | undefined;
   let cadenceExperimentMapRevision: number | undefined;
+  let admittedPlayStart:
+    | {
+        recordingId: number;
+        attemptId: number;
+      }
+    | undefined;
+  let pendingPlayStartPublication:
+    | {
+        recordingId: number;
+        attemptId: number;
+        playingAtMs: number;
+        startResultTime?: number;
+        seekRevision?: number;
+        mapRevision?: number;
+        cold?: boolean;
+        retry?: boolean;
+      }
+    | undefined;
   const cadenceExperimentStatusContext = (
     value: PreviewCadenceExperimentStatus | undefined
   ): Pick<
@@ -1566,6 +1699,8 @@ export function createReviewPreviewPerformance(options: {
   };
   const finishRecording = (reason: 'user' | 'limit') => {
     closeActiveCadenceExperiment('recording-stopped');
+    admittedPlayStart = undefined;
+    pendingPlayStartPublication = undefined;
     recordSample(true);
     stopSampling();
     event({ kind: 'stop', atMs: atMs(), reason });
@@ -1634,6 +1769,7 @@ export function createReviewPreviewPerformance(options: {
   };
   return {
     readStatus: () => status,
+    readRecordingId: () => (disposed || status !== 'recording' ? null : recordingId),
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -1663,6 +1799,8 @@ export function createReviewPreviewPerformance(options: {
       cadenceExperimentStages = [];
       cadenceExperimentEpoch = undefined;
       cadenceExperimentMapRevision = undefined;
+      admittedPlayStart = undefined;
+      pendingPlayStartPublication = undefined;
       const {
         resultTime: _oldResultTime,
         sourceTime: _oldSourceTime,
@@ -1723,11 +1861,14 @@ export function createReviewPreviewPerformance(options: {
       cadenceExperimentEpoch = undefined;
       cadenceExperimentMapRevision = undefined;
       cadenceExperimentStatusState = undefined;
+      admittedPlayStart = undefined;
+      pendingPlayStartPublication = undefined;
       pendingReport = null;
       listeners.clear();
     },
     setPlayback(nextVisible: boolean, nextPlaying: boolean) {
       if (visible === nextVisible && playing === nextPlaying) return;
+      if (!nextVisible || !nextPlaying) pendingPlayStartPublication = undefined;
       if (status === 'recording' && (!nextVisible || !nextPlaying))
         closeActiveCadenceExperiment('playback-ended');
       recordSample(true);
@@ -2040,6 +2181,66 @@ export function createReviewPreviewPerformance(options: {
         ...qualification,
       });
     },
+    playStart(input: PreviewPlayStartInput) {
+      if (disposed || status !== 'recording' || !input || typeof input !== 'object') return;
+      const attemptId = positiveInt(input.attemptId);
+      if (attemptId === undefined || !playStartStages.has(input.stage)) return;
+      const durationMs = nonNegativeFinite(input.durationMs);
+      const seekRevision = nonNegativeInt(input.seekRevision);
+      const mapRevision = nonNegativeInt(input.mapRevision);
+      const resultTime = finiteNumber(input.resultTime);
+      const outcome =
+        input.outcome !== undefined && playStartOutcomes.has(input.outcome)
+          ? input.outcome
+          : undefined;
+      const reason =
+        input.reason !== undefined && playStartReasons.has(input.reason) ? input.reason : undefined;
+      const retry = typeof input.retry === 'boolean' ? input.retry : undefined;
+      const cold = typeof input.cold === 'boolean' ? input.cold : undefined;
+      const eventAtMs = atMs();
+      if (input.stage === 'play-request') {
+        admittedPlayStart = { recordingId, attemptId };
+        pendingPlayStartPublication = undefined;
+      } else {
+        if (
+          !admittedPlayStart ||
+          admittedPlayStart.recordingId !== recordingId ||
+          admittedPlayStart.attemptId !== attemptId
+        )
+          return;
+        if (input.stage === 'attempt-end') {
+          admittedPlayStart = undefined;
+          if (pendingPlayStartPublication?.attemptId === attemptId)
+            pendingPlayStartPublication = undefined;
+        } else if (input.stage === 'playing') {
+          admittedPlayStart = undefined;
+          pendingPlayStartPublication = {
+            recordingId,
+            attemptId,
+            playingAtMs: eventAtMs,
+            ...(resultTime !== undefined ? { startResultTime: resultTime } : {}),
+            ...(seekRevision !== undefined ? { seekRevision } : {}),
+            ...(mapRevision !== undefined ? { mapRevision } : {}),
+            ...(cold !== undefined ? { cold } : {}),
+            ...(retry !== undefined ? { retry } : {}),
+          };
+        }
+      }
+      event({
+        kind: 'playStart',
+        atMs: eventAtMs,
+        attemptId,
+        stage: input.stage,
+        ...(durationMs !== undefined ? { durationMs } : {}),
+        ...(seekRevision !== undefined ? { seekRevision } : {}),
+        ...(mapRevision !== undefined ? { mapRevision } : {}),
+        ...(resultTime !== undefined ? { resultTime } : {}),
+        ...(outcome !== undefined ? { outcome } : {}),
+        ...(reason !== undefined ? { reason } : {}),
+        ...(retry !== undefined ? { retry } : {}),
+        ...(cold !== undefined ? { cold } : {}),
+      });
+    },
     observe,
     begin,
     observer,
@@ -2087,6 +2288,35 @@ export function createReviewPreviewPerformance(options: {
       publicationGapMs = Math.max(publicationGapMs, at - Math.max(lastPublication, started));
       lastPublication = at;
       publications += count;
+      if (pendingPlayStartPublication !== undefined) {
+        if (pendingPlayStartPublication.recordingId !== recordingId) {
+          pendingPlayStartPublication = undefined;
+        } else {
+          const publishedTime =
+            finiteNumber(value.acceptedResultTime) ?? finiteNumber(value.resultTime);
+          const pending = pendingPlayStartPublication;
+          if (
+            publishedTime !== undefined &&
+            (pending.startResultTime === undefined || publishedTime > pending.startResultTime)
+          ) {
+            pendingPlayStartPublication = undefined;
+            const publishedAtMs = Math.max(0, at - recordingStart);
+            event({
+              kind: 'playStart',
+              atMs: publishedAtMs,
+              attemptId: pending.attemptId,
+              stage: 'first-advancing-publication',
+              durationMs: Math.max(0, publishedAtMs - pending.playingAtMs),
+              resultTime: publishedTime,
+              ...(pending.seekRevision !== undefined ? { seekRevision: pending.seekRevision } : {}),
+              ...(pending.mapRevision !== undefined ? { mapRevision: pending.mapRevision } : {}),
+              ...(pending.cold !== undefined ? { cold: pending.cold } : {}),
+              ...(pending.retry !== undefined ? { retry: pending.retry } : {}),
+              outcome: 'ok',
+            });
+          }
+        }
+      }
       if (cadenceStage) {
         cadenceStage.publishedFrames += count;
         if (value.width !== undefined && value.height !== undefined) {

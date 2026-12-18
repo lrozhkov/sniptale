@@ -7,7 +7,12 @@ import { translate, formatNumber } from '../../platform/i18n';
 import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
 import { boundedQuickEditWebcamPositionTime } from '../../features/video/review/advanced/webcam';
 import { deferReviewGesture, type ReviewBeforeAction } from './note-transitions';
-import { useReviewDragEscape } from './timeline-drag';
+import {
+  advanceReviewTimelineDragIntent,
+  createReviewTimelineDragIntent,
+  useReviewDragEscape,
+  type ReviewTimelineDragIntent,
+} from './timeline-drag';
 import { useReviewGestureGuide } from './timeline-resize-guide';
 import type { ReviewTrackProjection } from './track-projection';
 import { moveReviewWebcamPosition, type useReviewWebcamEditor } from './webcam-editor';
@@ -21,6 +26,7 @@ type Drag = {
   x: number;
   latestX: number;
   altKey: boolean;
+  dragIntent: ReviewTimelineDragIntent;
   resolve(clientX: number, altKey: boolean): PositionPreview;
   preview: PositionPreview | null;
   admission: ReturnType<typeof deferReviewGesture>;
@@ -131,6 +137,7 @@ export function ReviewWebcamPositionMarker(props: {
       type="button"
       data-ui="gallery.videoReview.webcamPosition"
       data-review-action-key={`webcam-position:${position.id}`}
+      data-review-draggable="true"
       data-review-dragging={preview !== null ? 'true' : undefined}
       data-review-snap-start={displayTime}
       data-review-snap-end={displayTime}
@@ -151,7 +158,6 @@ export function ReviewWebcamPositionMarker(props: {
       }
       style={{
         left: `${(shownTime / duration) * 100}%`,
-        cursor: preview === null ? 'grab' : 'grabbing',
         touchAction: 'none',
       }}
       onPointerDown={(event) => {
@@ -166,14 +172,15 @@ export function ReviewWebcamPositionMarker(props: {
           start: toDisplay(boundedTime(fromDisplay(0))),
           end: toDisplay(boundedTime(fromDisplay(duration))),
         };
-        drag.current = {
+        const nextDrag: Drag = {
           node: event.currentTarget,
           pointerId: event.pointerId,
           x,
           latestX: x,
           altKey: event.altKey,
+          dragIntent: createReviewTimelineDragIntent(x, 'key'),
           resolve: (clientX, altKey) => {
-            const time = displayTime + (clientX - x) * secondsPerPixel;
+            const time = displayTime + (clientX - nextDrag.x) * secondsPerPixel;
             const target = altKey
               ? time
               : snap(time, [], SNAP_THRESHOLD_PX * secondsPerPixel, bounds).time;
@@ -189,13 +196,23 @@ export function ReviewWebcamPositionMarker(props: {
             'click'
           ),
         };
+        drag.current = nextDrag;
         event.currentTarget.setPointerCapture(event.pointerId);
       }}
       onPointerMove={(event) => {
         event.stopPropagation();
         const current = drag.current;
         if (!current || current.pointerId !== event.pointerId) return;
-        if (current.preview === null && Math.abs(event.clientX - current.x) < 3) return;
+        if (
+          current.preview === null &&
+          !advanceReviewTimelineDragIntent(current.dragIntent, event.clientX)
+        ) {
+          if (!current.dragIntent.armed) {
+            current.x = current.dragIntent.anchorX;
+            current.latestX = event.clientX;
+          }
+          return;
+        }
         current.latestX = event.clientX;
         current.altKey = event.altKey;
         current.preview = current.resolve(event.clientX, event.altKey);

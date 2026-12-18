@@ -72,6 +72,9 @@ function reportAudioProcessingFailure(
   audioLogger.warn('Processed audio preview failed.', { stage, reason });
 }
 
+/** Fixed processed-clip preparation stages reported only to an opt-in diagnostic observer. */
+export type ReviewAudioProcessedStage = 'resume' | 'decode' | 'source' | 'worklet' | 'prime';
+
 /** Structural surface of the preview audio graph the runtime consumes. */
 export interface ReviewAudioClipBuffer {
   duration: number;
@@ -121,7 +124,8 @@ export interface ReviewAudioEngine {
     entry: QuickEditAudioPlanEntry,
     elapsed: number,
     signal: AbortSignal,
-    onError: (error: Error) => void
+    onError: (error: Error) => void,
+    onStage?: (stage: ReviewAudioProcessedStage, durationMs: number) => void
   ): Promise<ReviewAudioPreparedClip>;
   scheduleClip(schedule: QuickEditClipSchedule, buffer: ReviewAudioClipBuffer): ReviewAudioHandle;
   /** Silences the connected dry media route during processing, preserving the browser media clock. */
@@ -402,7 +406,7 @@ export function createReviewAudioEngine(
       mappedSupport.set(blob, graphReady);
       return graphReady;
     },
-    prepareProcessedClip: async (blob, entry, elapsed, requestSignal, onError) => {
+    prepareProcessedClip: async (blob, entry, elapsed, requestSignal, onError, onStage) => {
       requestSignal.throwIfAborted();
       const processing = hasReviewAudioProcessing(entry.audioProcessing)
         ? entry.audioProcessing!
@@ -463,12 +467,23 @@ export function createReviewAudioEngine(
       requestSignal.addEventListener('abort', handle.stop, { once: true });
       signal.addEventListener('abort', handle.stop, { once: true });
       if (requestSignal.aborted) handle.stop();
-      let stage: 'resume' | 'decode' | 'source' | 'worklet' | 'prime' = 'resume';
+      let stage: ReviewAudioProcessedStage = 'resume';
+      const reportStage = (completed: ReviewAudioProcessedStage, startedAt: number) => {
+        if (!onStage || closed || signal.aborted || requestSignal.aborted) return;
+        try {
+          onStage(completed, Math.max(0, performance.now() - startedAt));
+        } catch {
+          // Diagnostic observation never affects audio preparation.
+        }
+      };
       try {
         signal.throwIfAborted();
+        let stageStartedAt = onStage ? performance.now() : 0;
         await context.resume();
         signal.throwIfAborted();
+        reportStage('resume', stageStartedAt);
         stage = 'decode';
+        stageStartedAt = onStage ? performance.now() : 0;
         decoder = await (entry.lane === 'original'
           ? originalReader.acquire(blob, signal)
           : openSource(blob, signal));
@@ -479,12 +494,16 @@ export function createReviewAudioEngine(
           throw new Error('Processed audio preparation is closed.');
         }
         signal.throwIfAborted();
+        reportStage('decode', stageStartedAt);
         stage = 'source';
+        stageStartedAt = onStage ? performance.now() : 0;
         reader = createReviewAudioClipCanonicalSource(entry, decoder, signal);
+        reportStage('source', stageStartedAt);
         const rate = entry.playbackRate ?? 1;
         const durationFrames = Math.round(entry.duration * 48000);
         const startFrame = Math.max(0, Math.min(durationFrames - 1, Math.round(elapsed * 48000)));
         stage = 'worklet';
+        stageStartedAt = onStage ? performance.now() : 0;
         worklet = await (dependencies.createWorklet ?? createAudioProcessingWorklet)({
           context,
           source: {
@@ -512,9 +531,12 @@ export function createReviewAudioEngine(
           throw new Error('Processed audio preparation is closed.');
         }
         signal.throwIfAborted();
+        reportStage('worklet', stageStartedAt);
         stage = 'prime';
+        stageStartedAt = onStage ? performance.now() : 0;
         await worklet.prime(startFrame);
         signal.throwIfAborted();
+        reportStage('prime', stageStartedAt);
         return {
           dispose: () => handle.stop(),
           schedule(schedule) {

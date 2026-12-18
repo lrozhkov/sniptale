@@ -4,6 +4,7 @@ import { ReviewTimelineMagnets } from './timeline-magnets';
 import { act, Suspense, startTransition, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { REVIEW_TIMELINE_DRAG_HOLD_MS } from './timeline-drag';
 import { ReviewAudioTrack } from './audio-track';
 import { useReviewAudio } from './use-review-audio';
 import { reviewAudioSnapTimes } from './timeline-binding';
@@ -44,6 +45,7 @@ vi.mock('../../platform/i18n', async (importOriginal) => ({
 
 let root: Root;
 let host: HTMLDivElement;
+let now = 1000;
 
 const onMoveClip = vi.fn((_lane: 'voiceover' | 'music', _id: string, _start: number) => undefined);
 const onTrimClip = vi.fn(
@@ -60,6 +62,8 @@ const clip = (id: string, timelineStart: number, duration: number): QuickEditAud
 });
 
 beforeEach(() => {
+  now = 1000;
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -153,6 +157,7 @@ it('stacks overlapping voiceovers without moving neighbors and retains rows duri
   await act(async () =>
     moving.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 200 }))
   );
+  now += REVIEW_TIMELINE_DRAG_HOLD_MS;
   await act(async () =>
     moving.dispatchEvent(
       new MouseEvent('pointermove', { bubbles: true, clientX: 300, altKey: true })
@@ -204,6 +209,7 @@ it('paints and moves a source-anchored audio clip on the independent Freeze cloc
     ['pointermove', 800],
     ['pointerup', 800],
   ] as const) {
+    if (type === 'pointermove') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
     await act(async () =>
       block.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX, altKey: true }))
     );
@@ -266,6 +272,7 @@ it('retains one music gesture owner when the visible pieces disappear during mov
       .querySelectorAll('[data-music-offset]')[1]!
       .dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 500 }))
   );
+  now += REVIEW_TIMELINE_DRAG_HOLD_MS;
   await act(async () =>
     block.dispatchEvent(
       new MouseEvent('pointermove', { bubbles: true, clientX: 700, altKey: true })
@@ -408,11 +415,13 @@ it('drags clip blocks with move and trim edges and commits clamped values', asyn
       )
     );
   await send('pointerdown', 0);
+  now += REVIEW_TIMELINE_DRAG_HOLD_MS;
   await send('pointermove', 100);
   await send('pointerup', 100);
   expect(onSelect).not.toHaveBeenCalled();
   expect(onMoveClip).toHaveBeenCalledWith('voiceover', 'a1', 3);
   await send('pointerdown', 0);
+  now += REVIEW_TIMELINE_DRAG_HOLD_MS;
   await send('pointermove', -300);
   await send('pointerup', -300);
   expect(onMoveClip).toHaveBeenCalledWith('voiceover', 'a1', 0);
@@ -460,6 +469,7 @@ it('keeps the preview duration while moving near the timeline end (A3)', async (
       )
     );
   await send('pointerdown', 0);
+  now += REVIEW_TIMELINE_DRAG_HOLD_MS;
   await send('pointermove', 1950);
   expect(Number.parseFloat(block.style.width)).toBeCloseTo(20);
   expect(block.style.left).toBe('80%');
@@ -497,6 +507,7 @@ it('keeps music playback duration while its source-axis width changes at a speed
       )
     );
   await send('pointerdown', 0);
+  now += REVIEW_TIMELINE_DRAG_HOLD_MS;
   await send('pointermove', 300);
   expect(Number.parseFloat(block.style.left)).toBeCloseTo(30);
   expect(Number.parseFloat(block.style.width)).toBeCloseTo(35);
@@ -526,6 +537,7 @@ it('discards a drag preview on pointer cancellation without committing it', asyn
       block.dispatchEvent(new MouseEvent(kind, { bubbles: true, clientX: x, button: 0 }))
     );
   await send('pointerdown', 0);
+  now += REVIEW_TIMELINE_DRAG_HOLD_MS;
   await send('pointermove', 100);
   expect(block.style.left).toBe('30%');
   await send('pointercancel', 100);
@@ -549,11 +561,13 @@ it('snaps audio placement to projected edit edges and allows Alt to bypass', asy
       block.dispatchEvent(new MouseEvent(kind, { bubbles: true, clientX: x, button: 0, altKey }));
     });
   await send('pointerdown', 0);
+  now += REVIEW_TIMELINE_DRAG_HOLD_MS;
   await send('pointermove', 95);
   expect(Number.parseFloat(block.style.width)).toBeCloseTo(20);
   await send('pointerup', 95);
   expect(onMoveClip).toHaveBeenLastCalledWith('voiceover', 'a1', 3);
   await send('pointerdown', 0);
+  now += REVIEW_TIMELINE_DRAG_HOLD_MS;
   await send('pointermove', 95, true);
   expect(Number.parseFloat(block.style.width)).toBeCloseTo(20);
   await send('pointerup', 95, true);
@@ -648,6 +662,7 @@ it('shows an anchored recording until playback ends and snaps its audible end wh
   await act(async () =>
     block.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 200 }))
   );
+  now += REVIEW_TIMELINE_DRAG_HOLD_MS;
   await act(async () =>
     block.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 280 }))
   );
@@ -727,6 +742,7 @@ it('moves anchored waveform samples with the clip before release and restores on
   await act(async () =>
     block.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 200 }))
   );
+  now += REVIEW_TIMELINE_DRAG_HOLD_MS;
   await act(async () =>
     block.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 300 }))
   );
@@ -765,6 +781,7 @@ it('retains an audio clip move when pointerup precedes note admission', async ()
     ['pointermove', 400],
     ['pointerup', 400],
   ] as const) {
+    if (type === 'pointermove') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
     await act(async () =>
       block.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, button: 0 }))
     );
@@ -831,10 +848,12 @@ it.each(['voiceover', 'music'] as const)(
         ['pointerdown', 0],
         ['pointermove', 195],
         ['pointerup', 195],
-      ] as const)
+      ] as const) {
+        if (type === 'pointermove') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
         await act(async () =>
           block.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX, button: 0 }))
         );
+      }
       expect(onMoveClip).toHaveBeenLastCalledWith(laneKey, 'moving', visible ? 3 : 2.95);
     }
   }
@@ -843,7 +862,7 @@ it.each(['voiceover', 'music'] as const)(
 it.each(['voiceover', 'music'] as const)(
   'excludes %s own and dormant clip boundaries from magnets',
   async (laneKey) => {
-    for (const delta of [5, 195]) {
+    for (const delta of [6, 234]) {
       const clips = [clip('moving', 1, 1), { ...clip('dormant', 3, 1), dormant: true }];
       const lanes = renderTrack({
         original: { muted: false, volume: 1 },
@@ -851,18 +870,20 @@ it.each(['voiceover', 'music'] as const)(
         music: laneKey === 'music' ? clips : [],
       });
       const lane = lanes[laneKey === 'voiceover' ? 1 : 2]!;
-      vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 32));
+      vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1200, 32));
       const block = lane.querySelector<HTMLDivElement>('[data-audio-id="moving"]')!;
       Object.assign(block, { setPointerCapture: vi.fn() });
       for (const [type, clientX] of [
         ['pointerdown', 0],
         ['pointermove', delta],
         ['pointerup', delta],
-      ] as const)
+      ] as const) {
+        if (type === 'pointermove') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
         await act(async () =>
           block.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX, button: 0 }))
         );
-      expect(onMoveClip).toHaveBeenLastCalledWith(laneKey, 'moving', 1 + delta / 100);
+      }
+      expect(onMoveClip).toHaveBeenLastCalledWith(laneKey, 'moving', 1 + delta / 120);
     }
   }
 );
@@ -1096,8 +1117,10 @@ it('reads fresh magnets and move commands when a retained audio gesture starts',
     ['pointerdown', 100],
     ['pointermove', 300],
     ['pointerup', 300],
-  ] as const)
+  ] as const) {
+    if (type === 'pointermove') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
     act(() => block.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX })));
+  }
   expect(latest).toHaveBeenCalledWith('voiceover', 'stable', 3.05);
   expect(first).not.toHaveBeenCalled();
 });
@@ -1282,14 +1305,15 @@ it('keeps per-clip projection, cut-splitting, stacking, snapping and file drop i
       new MouseEvent('pointerdown', { bubbles: true, clientX: 700, button: 0 })
     )
   );
+  now += REVIEW_TIMELINE_DRAG_HOLD_MS;
   await act(async () =>
     resultBlock.dispatchEvent(
-      new MouseEvent('pointermove', { bubbles: true, clientX: 704, button: 0 })
+      new MouseEvent('pointermove', { bubbles: true, clientX: 706, button: 0 })
     )
   );
   await act(async () =>
     resultBlock.dispatchEvent(
-      new MouseEvent('pointerup', { bubbles: true, clientX: 704, button: 0 })
+      new MouseEvent('pointerup', { bubbles: true, clientX: 706, button: 0 })
     )
   );
   expect(onMoveClip).toHaveBeenLastCalledWith('music', 'm-result', 5.05);
@@ -1450,6 +1474,7 @@ it('snaps same-anchor voiceover siblings and music move-end to Freeze painted ed
       new MouseEvent('pointerdown', { bubbles: true, clientX: 1000, button: 0 })
     )
   );
+  now += REVIEW_TIMELINE_DRAG_HOLD_MS;
   await act(async () =>
     v2Block.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 704, button: 0 }))
   );
@@ -1472,6 +1497,7 @@ it('snaps same-anchor voiceover siblings and music move-end to Freeze painted ed
   await act(async () =>
     m1Block.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 300, button: 0 }))
   );
+  now += REVIEW_TIMELINE_DRAG_HOLD_MS;
   await act(async () =>
     m1Block.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 345, button: 0 }))
   );
@@ -1544,6 +1570,7 @@ it('snaps a held clip to the painted end before Freeze and respects Alt bypass',
     new DOMRect(0, 0, 1400, 32)
   );
   const pointer = (kind: string, clientX: number, altKey = false) => {
+    if (kind === 'pointermove') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
     const event = new MouseEvent(kind, { bubbles: true, clientX, button: 0, altKey });
     Object.defineProperty(event, 'pointerId', { value: 1 });
     act(() => block.dispatchEvent(event));
@@ -1902,6 +1929,7 @@ it('commits pointer drags across Freeze after Cut adoption with raw admission an
     await act(async () =>
       block.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 100, button: 0 }))
     );
+    now += REVIEW_TIMELINE_DRAG_HOLD_MS;
     await act(async () =>
       block.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 500, button: 0 }))
     );
@@ -2081,5 +2109,79 @@ it.each(['voiceover', 'music'] as const)(
     expect(header().getAttribute('data-review-header-muted')).toBe('false');
     expect(toggle().getAttribute('aria-pressed')).toBe('true');
     expect(piece()).not.toBeNull();
+  }
+);
+
+it(
+  'keeps audio clip range and selects on quick >6px swipes and held <6px clicks,' +
+    ' exposes draggable cursor semantics, and drags after hold + 6px',
+  async () => {
+    const onSelect = vi.fn();
+    const onMoveClip = vi.fn();
+    const onTrimClip = vi.fn();
+    await act(async () =>
+      root.render(
+        <ReviewAudioTrack
+          lane="voiceover"
+          audio={{
+            original: { volume: 1, muted: false },
+            voiceover: [clip('clip-1', 2, 3)],
+            music: [],
+          }}
+          duration={10}
+          selectedId={null}
+          busy={false}
+          onSelect={onSelect}
+          onMoveClip={onMoveClip}
+          onTrimClip={onTrimClip}
+          onOriginal={vi.fn()}
+          onImportFile={vi.fn()}
+        />
+      )
+    );
+    const block = host.querySelector<HTMLElement>('[data-audio-id="clip-1"]')!;
+    expect(block.dataset['reviewDraggable']).toBe('true');
+    vi.spyOn(block.parentElement!, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 0, 1000, 32)
+    );
+    Object.assign(block, {
+      setPointerCapture: vi.fn(),
+      hasPointerCapture: () => true,
+      releasePointerCapture: vi.fn(),
+    });
+    const send = async (type: string, clientX: number, altKey = false, elapsedMs = 0) =>
+      act(async () => {
+        now += elapsedMs;
+        const event = new MouseEvent(type, { bubbles: true, clientX, button: 0, altKey });
+        Object.defineProperty(event, 'pointerId', { value: 1 });
+        block.dispatchEvent(event);
+      });
+
+    // Quick >6px swipe before hold expires stays selection.
+    await send('pointerdown', 200);
+    expect(block.getAttribute('data-review-dragging')).toBeNull();
+    await send('pointermove', 160, false, 40);
+    expect(block.style.left).toBe('20%');
+    expect(block.getAttribute('data-review-dragging')).toBeNull();
+    await send('pointerup', 160, false, 10);
+    expect(onMoveClip).not.toHaveBeenCalled();
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith('clip-1');
+
+    // Held <6px stays selection.
+    onSelect.mockClear();
+    await send('pointerdown', 200);
+    await send('pointermove', 195, false, REVIEW_TIMELINE_DRAG_HOLD_MS);
+    expect(block.style.left).toBe('20%');
+    expect(block.getAttribute('data-review-dragging')).toBeNull();
+    await send('pointerup', 195);
+    expect(onMoveClip).not.toHaveBeenCalled();
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith('clip-1');
+
+    // Held >=6px drags and commits cleanly.
+    await send('pointerdown', 200);
+    await send('pointermove', 194, true, REVIEW_TIMELINE_DRAG_HOLD_MS);
+    expect(block.getAttribute('data-review-dragging')).toBe('true');
+    await send('pointerup', 194, true);
+    expect(onMoveClip).toHaveBeenCalledTimes(1);
   }
 );

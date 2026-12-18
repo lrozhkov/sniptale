@@ -158,6 +158,7 @@ vi.mock('./selected-properties', () => ({
         <button onClick={() => props.onSelectText?.('related')}>Open related text</button>
         <button onClick={() => props.onSelectText?.('missing')}>Open missing text</button>
         <button onClick={() => props.onPreviewFrame?.(2)}>Preview source frame</button>
+        <button onClick={() => props.onPreviewResultFrame?.(3.5)}>Preview result frame</button>
         <button
           onClick={() =>
             props.onFocus(createQuickEditZoomRegion({ id: 'history-focus', at: 1, duration: 2 }))
@@ -452,12 +453,17 @@ it('joins every editor buffer for either recognition source and guards related-t
   const order: string[] = [];
   const pause = vi.fn();
   const seek = vi.fn();
+  const seekResult = vi.fn();
   const select = vi.fn();
   let allowed = false;
   const advanced = createQuickEditAdvancedState();
-  const props = inspectorFixture(advanced, order, pause, seek, select, (action) => {
+  const baseProps = inspectorFixture(advanced, order, pause, seek, select, (action) => {
     if (allowed) action();
   });
+  const props = {
+    ...baseProps,
+    state: { ...baseProps.state, seekResult },
+  };
   const click = (label: string) =>
     act(async () => {
       const button = Array.from(host.querySelectorAll('button')).find(
@@ -588,7 +594,8 @@ it('joins every editor buffer for either recognition source and guards related-t
     expect(props.state.zoom.setSelection).toHaveBeenCalledWith('focus');
     expect(props.state.setTrackVisibility).toHaveBeenCalledWith('zoom', true);
     expect(props.state.setMode).toHaveBeenCalledWith('advanced');
-    expect(seek).toHaveBeenLastCalledWith(4, false);
+    expect(seekResult).toHaveBeenLastCalledWith(2);
+    expect(seek).toHaveBeenLastCalledWith(2, false);
     allowed = false;
     const selections = select.mock.calls.length;
     await click('Choose recorded event');
@@ -600,7 +607,7 @@ it('joins every editor buffer for either recognition source and guards related-t
       ref: { kind: 'action', id: 'recorded' },
     });
     expect(props.navigation.setSection).toHaveBeenCalledWith('selected');
-    expect(seek).toHaveBeenLastCalledWith(4, false);
+    expect(seekResult).toHaveBeenLastCalledWith(2);
 
     const path: CursorFocusPath = {
       version: 1,
@@ -1472,6 +1479,72 @@ it('routes action audio via drainAdvanced and keeps flushAdvanced durable', asyn
     await act(async () => flushSource.click());
     expect(flushAdvanced).toHaveBeenCalledOnce();
     expect(drainAdvanced).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('seeks canonical result time for focus preview interactions and recorded-action focus inside Freeze', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const pause = vi.fn();
+  const seek = vi.fn();
+  const seekResult = vi.fn();
+  const timelineToSource = vi.fn((time: number) => (time >= 2 && time <= 5 ? 2 : null));
+  const base = inspectorFixture(
+    createQuickEditAdvancedState(),
+    [],
+    pause,
+    seek,
+    vi.fn(),
+    (action) => action()
+  );
+  const props: ComponentProps<typeof ReviewInspectorBinding> = {
+    ...base,
+    state: {
+      ...base.state,
+      seekResult,
+      timeline: {
+        ...base.state.timeline,
+        timeMap: { getSegments: () => [], timelineToSource },
+      },
+    },
+  };
+  try {
+    await act(async () => root.render(<ReviewInspectorBinding {...props} />));
+    const selectedProps = selectedProbe.mock.lastCall![0] as ComponentProps<
+      typeof ReviewSelectedProperties
+    >;
+
+    // Inspector preview interaction uses result-domain seekResult without source-domain seek.
+    selectedProps.onPreviewResultFrame?.(3.5);
+    expect(pause).toHaveBeenCalledTimes(1);
+    expect(seekResult).toHaveBeenCalledExactlyOnceWith(3.5);
+    expect(seek).not.toHaveBeenCalled();
+
+    // Source-domain speech/frame jump remains intact.
+    selectedProps.onPreviewFrame?.(2);
+    expect(pause).toHaveBeenCalledTimes(2);
+    expect(seek).toHaveBeenCalledExactlyOnceWith(2, false);
+
+    // focusRecordedAction seeks canonical midpoint in result domain when reachable inside Freeze.
+    seek.mockClear();
+    seekResult.mockClear();
+    selectedProps.onFocus(createQuickEditZoomRegion({ id: 'freeze-focus', at: 2, duration: 3 }));
+    expect(timelineToSource).toHaveBeenCalledWith(3.5);
+    expect(seekResult).toHaveBeenCalledExactlyOnceWith(3.5);
+    expect(seek).not.toHaveBeenCalled();
+
+    // Unreachable midpoint does not seek in either domain.
+    seekResult.mockClear();
+    selectedProps.onFocus(createQuickEditZoomRegion({ id: 'cut-focus', at: 7, duration: 2 }));
+    expect(timelineToSource).toHaveBeenLastCalledWith(8);
+    expect(seekResult).not.toHaveBeenCalled();
+    expect(seek).not.toHaveBeenCalled();
   } finally {
     await act(async () => root.unmount());
     host.remove();

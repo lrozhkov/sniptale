@@ -3,6 +3,7 @@ import { ReviewTimelineResizeGuide } from './timeline-resize-guide';
 import { act, memo } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { REVIEW_TIMELINE_DRAG_HOLD_MS } from './timeline-drag';
 import { ReviewSourceLane } from './timeline-selection';
 import type { ReviewAnchor, ReviewEdit } from '../../features/video/review/types';
 import { createQuickEditAdvancedContent } from '../../features/video/review/advanced/defaults';
@@ -21,8 +22,11 @@ vi.mock('../../platform/i18n', async (importOriginal) => ({
 
 let root: Root;
 let host: HTMLDivElement;
+let now = 1000;
 
 beforeEach(() => {
+  now = 1000;
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -39,6 +43,7 @@ afterEach(async () => {
 function renderLane(args: {
   beforeAction?: Parameters<typeof ReviewSourceLane>[0]['beforeAction'];
   edits: ReviewEdit[];
+  onEdit?: (edit: ReviewEdit) => void;
   onChangeEdit: (edit: ReviewEdit, range: ReviewAnchor) => void;
   time: number;
   selection: ReviewAnchor;
@@ -66,7 +71,7 @@ function renderLane(args: {
           snapTimes={args.snapTimes}
           boundaries={args.boundaries ?? [0, 2, 4, 6, 8, 10]}
           {...(args.snapToKeyframes ? { snapToKeyframes: true } : {})}
-          onEdit={vi.fn()}
+          onEdit={args.onEdit ?? vi.fn()}
           onChangeEdit={args.onChangeEdit}
           onSeek={vi.fn()}
           onSelect={vi.fn()}
@@ -88,9 +93,10 @@ function renderLane(args: {
   });
   const event = async (target: Element, kind: string, x: number, extra: PointerInit = {}) =>
     act(async () => {
-      target.dispatchEvent(
-        new MouseEvent(kind, { bubbles: true, clientX: x, button: 0, ...extra })
-      );
+      const { elapsedMs, ...rest } = extra;
+      if (elapsedMs !== undefined) now += elapsedMs;
+      else if (kind === 'pointermove') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
+      target.dispatchEvent(new MouseEvent(kind, { bubbles: true, clientX: x, button: 0, ...rest }));
     });
   return {
     block,
@@ -100,7 +106,7 @@ function renderLane(args: {
   };
 }
 
-type PointerInit = { altKey?: boolean };
+type PointerInit = { altKey?: boolean; elapsedMs?: number };
 
 const cut = (start: number, end: number): Extract<ReviewEdit, { kind: 'cut' }> => ({
   id: 'cut',
@@ -123,6 +129,7 @@ it('moves and resizes edit blocks once per gesture, cancelling transient geometr
   const { block } = lane;
   const event = async (target: Element, kind: string, x: number, button = 0) =>
     act(async () => {
+      if (kind === 'pointermove') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
       target.dispatchEvent(new MouseEvent(kind, { bubbles: true, clientX: x, button }));
     });
   await event(block, 'pointerdown', 200);
@@ -388,12 +395,12 @@ it.each(['start', 'end', 'move'] as const)(
     });
     const at = edge === 'end' ? 400 : 200;
     await lane.event(edge === 'move' ? lane.block : lane[edge], 'pointerdown', at);
-    await lane.event(lane.block, 'pointermove', at + 5);
-    await lane.event(lane.block, 'pointerup', at + 5);
+    await lane.event(lane.block, 'pointermove', at + 6);
+    await lane.event(lane.block, 'pointerup', at + 6);
     expect(change).toHaveBeenLastCalledWith(edit, {
       kind: 'range',
-      start: edge === 'end' ? 2 : 2.05,
-      end: edge === 'start' ? 4 : 4.05,
+      start: expect.closeTo(edge === 'end' ? 2 : 2.06, 6),
+      end: expect.closeTo(edge === 'start' ? 4 : 4.06, 6),
     });
   }
 );
@@ -411,10 +418,11 @@ it.each(['playhead', 'neighbor'] as const)(
       boundaries: [],
     });
     await lane.event(lane.block, 'pointerdown', 200);
-    await lane.event(lane.block, 'pointermove', 205);
+    await lane.event(lane.block, 'pointermove', 206);
+    expect(lane.block.getAttribute('data-review-dragging')).toBe('true');
     expect(lane.block.style.left).toBe('20%');
     expect(lane.block.style.width).toBe('20%');
-    await lane.event(lane.block, 'pointerup', 205);
+    await lane.event(lane.block, 'pointerup', 206);
     expect(change).not.toHaveBeenCalled();
   }
 );
@@ -727,6 +735,7 @@ it('packs source edits and styles together with typed keys, clamps peer collisio
   });
   const dispatch = async (target: Element, type: string, x: number) =>
     act(async () => {
+      if (type === 'pointermove') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
       target.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, button: 0 }));
     });
 
@@ -819,9 +828,10 @@ it('handles style pointer cancel, lost capture, Alt snap bypass, and keyboard or
   };
   const dispatch = async (target: Element, type: string, x: number, extra: PointerInit = {}) =>
     act(async () => {
-      target.dispatchEvent(
-        new MouseEvent(type, { bubbles: true, clientX: x, button: 0, ...extra })
-      );
+      const { elapsedMs, ...rest } = extra;
+      if (elapsedMs !== undefined) now += elapsedMs;
+      else if (type === 'pointermove') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
+      target.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, button: 0, ...rest }));
     });
 
   let refs = renderStyleLane(true);
@@ -994,9 +1004,10 @@ it('clamps large Style drags and trims around a peer inside a freeze', async () 
   };
   const dispatch = async (target: Element, type: string, x: number, extra: PointerInit = {}) =>
     act(async () => {
-      target.dispatchEvent(
-        new MouseEvent(type, { bubbles: true, clientX: x, button: 0, ...extra })
-      );
+      const { elapsedMs, ...rest } = extra;
+      if (elapsedMs !== undefined) now += elapsedMs;
+      else if (type === 'pointermove') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
+      target.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, button: 0, ...rest }));
     });
 
   // Single large drag right from [1, 3] across peer [4, 6] clamps flush at [2, 4] without resizing.
@@ -1164,6 +1175,7 @@ it('renders cut transition handles for selected cuts and supports independent po
   };
   const dispatch = async (target: Element, type: string, x: number) =>
     act(async () => {
+      if (type === 'pointermove') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
       target.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, button: 0 }));
     });
 
@@ -1941,4 +1953,133 @@ it('defers resize approval until async edit and cut-transition promises settle',
     await editPending.promise;
   });
   expect(approve).toHaveBeenCalledTimes(2);
+});
+
+it(
+  'keeps source edit range and selection on quick >6px swipes and held <6px clicks,' +
+    ' rebasing pre-arm motion without jumping',
+  async () => {
+    const change = vi.fn();
+    const onEdit = vi.fn();
+    const edit = cut(2, 4);
+    const lane = renderLane({
+      edits: [edit],
+      onEdit,
+      onChangeEdit: change,
+      time: 9,
+      selection: { kind: 'point', time: 9 },
+      boundaries: [],
+    });
+    expect(lane.block.querySelector('button')?.getAttribute('data-review-draggable')).toBe('true');
+
+    // Quick swipe-click with >6px lateral travel before hold expires stays selection, never previews/commits.
+    await lane.event(lane.block, 'pointerdown', 200);
+    await lane.event(lane.block, 'pointermove', 160, { elapsedMs: 40 });
+    expect(lane.block.style.left).toBe('20%');
+    expect(lane.block.getAttribute('data-review-dragging')).toBeNull();
+    await lane.event(lane.block, 'pointerup', 160, { elapsedMs: 10 });
+    expect(change).not.toHaveBeenCalled();
+    expect(onEdit).toHaveBeenCalledExactlyOnceWith(edit);
+    expect(lane.block.style.left).toBe('20%');
+
+    // Held <6px stays selection.
+    onEdit.mockClear();
+    await lane.event(lane.block, 'pointerdown', 200);
+    await lane.event(lane.block, 'pointermove', 195, { elapsedMs: REVIEW_TIMELINE_DRAG_HOLD_MS });
+    expect(lane.block.style.left).toBe('20%');
+    expect(lane.block.getAttribute('data-review-dragging')).toBeNull();
+    await lane.event(lane.block, 'pointerup', 195);
+    expect(change).not.toHaveBeenCalled();
+    expect(onEdit).toHaveBeenCalledExactlyOnceWith(edit);
+
+    // Pre-arm incidental drift (+20px at 40ms) rebases cleanly; intentional -6px after hold moves by -6px, not +14px.
+    await lane.event(lane.block, 'pointerdown', 200);
+    await lane.event(lane.block, 'pointermove', 220, { elapsedMs: 40, altKey: true });
+    expect(lane.block.getAttribute('data-review-dragging')).toBeNull();
+    await lane.event(lane.block, 'pointermove', 214, {
+      elapsedMs: REVIEW_TIMELINE_DRAG_HOLD_MS,
+      altKey: true,
+    });
+    expect(lane.block.getAttribute('data-review-dragging')).toBe('true');
+    await lane.event(lane.block, 'pointerup', 214, { altKey: true });
+    expect(change).toHaveBeenCalledExactlyOnceWith(edit, {
+      kind: 'range',
+      start: expect.closeTo(1.94),
+      end: expect.closeTo(3.94),
+    });
+  }
+);
+
+it('activates cut transition handle resize at 4px inclusive and ignores 3px jitter', async () => {
+  const onBoundaryTime = vi.fn();
+  const onChangeCutTransition = vi.fn();
+  const onPreviewCutTransition = vi.fn();
+  const edit: ReviewEdit = {
+    ...cut(3, 5),
+    transition: { type: 'dissolve', before: 0.5, after: 0.5 },
+  };
+  act(() => {
+    root.render(
+      <ReviewTimelineResizeGuide
+        hover={null}
+        viewport={{ current: null }}
+        gutter={0}
+        width={1000}
+        duration={10}
+        onBoundaryTime={onBoundaryTime}
+      >
+        <ReviewSourceLane
+          duration={10}
+          time={0}
+          selection={{ kind: 'point', time: 0 }}
+          annotations={[]}
+          edits={[edit]}
+          selectedEditId={edit.id}
+          onEdit={vi.fn()}
+          onChangeEdit={vi.fn()}
+          onChangeCutTransition={onChangeCutTransition}
+          onPreviewCutTransition={onPreviewCutTransition}
+          onSeek={vi.fn()}
+          onSelect={vi.fn()}
+          onComment={vi.fn()}
+        />
+      </ReviewTimelineResizeGuide>
+    );
+  });
+  const laneNode = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.sourceLane"]')!;
+  vi.spyOn(laneNode, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 48));
+  const before = laneNode.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.cutTransitionHandle"][data-cut-transition-side="before"]'
+  )!;
+  Object.assign(before, {
+    setPointerCapture: vi.fn(),
+    hasPointerCapture: () => true,
+    releasePointerCapture: vi.fn(),
+  });
+  const send = async (type: string, clientX: number) =>
+    act(async () => {
+      const event = new MouseEvent(type, { bubbles: true, clientX, button: 0 });
+      Object.defineProperty(event, 'pointerId', { value: 1 });
+      before.dispatchEvent(event);
+    });
+  await send('pointerdown', 250);
+  expect(host.querySelector('[data-resizing]')).not.toBeNull();
+  expect(onBoundaryTime).toHaveBeenLastCalledWith(expect.closeTo(2.5));
+  expect(before.getAttribute('data-dragging')).toBeNull();
+  expect(onPreviewCutTransition).not.toHaveBeenCalled();
+  await send('pointermove', 247);
+  expect(before.getAttribute('data-dragging')).toBeNull();
+  expect(onPreviewCutTransition).not.toHaveBeenCalled();
+  await send('pointerup', 247);
+  expect(onChangeCutTransition).not.toHaveBeenCalled();
+  expect(host.querySelector('[data-resizing]')).toBeNull();
+
+  await send('pointerdown', 250);
+  expect(host.querySelector('[data-resizing]')).not.toBeNull();
+  expect(before.getAttribute('data-dragging')).toBeNull();
+  await send('pointermove', 246);
+  expect(before.getAttribute('data-dragging')).toBe('true');
+  expect(onPreviewCutTransition).toHaveBeenCalledTimes(1);
+  await send('pointerup', 246);
+  expect(onChangeCutTransition).toHaveBeenCalledTimes(1);
 });

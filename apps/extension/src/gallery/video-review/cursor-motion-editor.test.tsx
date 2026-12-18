@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, startTransition, Suspense, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
 import type { ReviewSelection } from '../../features/video/review/types';
@@ -14,12 +14,17 @@ import {
 } from './cursor-motion-editor';
 import { reviewSelectionSeekTarget } from './use-review-selection';
 import { createTrackProjection } from './track-projection';
+import { REVIEW_TIMELINE_DRAG_HOLD_MS } from './timeline-drag';
 import { ReviewTimelineResizeGuide } from './timeline-resize-guide';
 import { anchorReviewVisualSource } from '../../features/video/review/visual-anchor';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import { translate } from '../../platform/i18n';
 import { InspectorLayout } from '../../ui/compact-inspector-controls/layout';
 import { createReviewCommandFixture } from './editor-fixture.test-support';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 const gestureGuideSpy = vi.hoisted(() =>
   vi.fn<
     (
@@ -289,8 +294,11 @@ it('authors cursor intervals and points; edits, copies and toggles without accep
     vi.spyOn(pill.parentElement!, 'getBoundingClientRect').mockReturnValue(
       new DOMRect(0, 0, 1200, 40)
     );
+    let now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
     const pointer = (node: Element, type: string, x: number, button = 0, altKey = true) =>
       act(() => {
+        if (type === 'pointermove') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
         const event = new MouseEvent(type, { bubbles: true, button, clientX: x, altKey });
         Object.defineProperty(event, 'pointerId', { value: 1 });
         node.dispatchEvent(event);
@@ -327,6 +335,7 @@ it('authors cursor intervals and points; edits, copies and toggles without accep
     act(() => pill.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })));
     await act(async () => pill.click());
   } finally {
+    vi.restoreAllMocks();
     act(() => root.unmount());
     host.remove();
     vi.unstubAllGlobals();
@@ -599,8 +608,11 @@ it('ignores secondary pointers during a Cursor point drag and discards on owner 
     vi.spyOn(pill.parentElement!, 'getBoundingClientRect').mockReturnValue(
       new DOMRect(0, 0, 1000, 40)
     );
+    let now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
     const dispatchPointer = (target: Element, type: string, x: number, pointerId: number) =>
       act(() => {
+        if (type === 'pointermove') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
         const event = new MouseEvent(type, { bubbles: true, button: 0, clientX: x, altKey: true });
         Object.defineProperty(event, 'pointerId', { value: pointerId });
         target.dispatchEvent(event);
@@ -705,8 +717,11 @@ it('retains the last visible Cursor point phase instead of clamping into a Cut-h
     vi.spyOn(pill.parentElement!, 'getBoundingClientRect').mockReturnValue(
       new DOMRect(0, 0, 1000, 40)
     );
+    let now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
     const dispatchPointer = (target: Element, type: string, x: number, pointerId: number) =>
       act(() => {
+        if (type === 'pointermove') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
         const event = new MouseEvent(type, { bubbles: true, button: 0, clientX: x, altKey: true });
         Object.defineProperty(event, 'pointerId', { value: pointerId });
         target.dispatchEvent(event);
@@ -1055,8 +1070,11 @@ it('selects CursorMotion points (including boundaries) on first click under capt
     vi.spyOn(pill.parentElement!, 'getBoundingClientRect').mockReturnValue(
       new DOMRect(0, 0, 1000, 40)
     );
+    let now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
     const dispatchPointer = (target: Element, type: string, x: number, pointerId: number) =>
       act(() => {
+        if (type === 'pointermove') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
         const event = new MouseEvent(type, {
           bubbles: true,
           cancelable: true,
@@ -1201,8 +1219,11 @@ it('keeps keyed CursorMotion trim grips vertically unclipped while preserving in
     vi.spyOn(pill.parentElement!, 'getBoundingClientRect').mockReturnValue(
       new DOMRect(0, 0, 1000, 40)
     );
+    let now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
     const dispatchPointer = (target: Element, type: string, x: number, pointerId: number) =>
       act(() => {
+        if (type === 'pointermove') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
         const event = new MouseEvent(type, { bubbles: true, button: 0, clientX: x, altKey: true });
         Object.defineProperty(event, 'pointerId', { value: pointerId });
         target.dispatchEvent(event);
@@ -1316,8 +1337,11 @@ it('publishes accepted display time while dragging an interior CursorMotion poin
     vi.spyOn(pill.parentElement!, 'getBoundingClientRect').mockReturnValue(
       new DOMRect(0, 0, 1000, 40)
     );
+    let now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
     const dispatchPointer = (target: Element, type: string, x: number, pointerId: number) =>
       act(() => {
+        if (type === 'pointermove') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
         const event = new MouseEvent(type, { bubbles: true, button: 0, clientX: x });
         Object.defineProperty(event, 'pointerId', { value: pointerId });
         target.dispatchEvent(event);
@@ -1546,8 +1570,11 @@ it('publishes a memoized CursorMotion point drag draft and clears it on cancel',
     vi.spyOn(pill.parentElement!, 'getBoundingClientRect').mockReturnValue(
       new DOMRect(0, 0, 1000, 40)
     );
+    let now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
     const dispatchPointer = (target: Element, type: string, x: number, pointerId: number) =>
       act(() => {
+        if (type === 'pointermove') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
         const event = new MouseEvent(type, {
           bubbles: true,
           cancelable: true,

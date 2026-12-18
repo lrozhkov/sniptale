@@ -45,6 +45,7 @@ vi.mock('../../platform/i18n/catalog-transport', () => ({
 }));
 
 beforeAll(() => prepareGalleryTranslations('ru'));
+import { REVIEW_TIMELINE_DRAG_HOLD_MS } from './timeline-drag';
 import { ReviewZoomTrack } from './zoom-track';
 import { useReviewZoomEditor } from './zoom-editor';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
@@ -77,8 +78,11 @@ vi.mock('../../platform/i18n', async (importOriginal) => {
 
 let root: Root;
 let host: HTMLDivElement;
+let now = 1000;
 
 beforeEach(() => {
+  now = 1000;
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -189,8 +193,10 @@ function renderTrack(
   return {
     lane,
     blocks: lanes.flatMap((item) => [...item.querySelectorAll<HTMLElement>('[role="button"]')]),
-    event: async (target: Element, kind: string, x: number, shift = false) =>
+    event: async (target: Element, kind: string, x: number, shift = false, elapsedMs?: number) =>
       act(async () => {
+        if (elapsedMs !== undefined) now += elapsedMs;
+        else if (kind === 'pointermove') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
         target.dispatchEvent(
           new MouseEvent(kind, { bubbles: true, clientX: x, button: 0, altKey: shift })
         );
@@ -686,8 +692,8 @@ it('snaps to the latest committed playhead after a time-only update', async () =
     releasePointerCapture: vi.fn(),
   });
   await track.event(block, 'pointerdown', 200);
-  await track.event(block, 'pointermove', 205);
-  await track.event(block, 'pointerup', 205);
+  await track.event(block, 'pointermove', 206);
+  await track.event(block, 'pointerup', 206);
   expect(commit).toHaveBeenLastCalledWith('a', { start: 2, end: 4 }, 'move');
 });
 
@@ -701,8 +707,8 @@ it('retains a visible playhead target coinciding with the moving focus old edge'
     releasePointerCapture: vi.fn(),
   });
   await track.event(block, 'pointerdown', 200);
-  await track.event(block, 'pointermove', 205);
-  await track.event(block, 'pointerup', 205);
+  await track.event(block, 'pointermove', 206);
+  await track.event(block, 'pointerup', 206);
   expect(commit).toHaveBeenLastCalledWith('a', { start: 2, end: 4 }, 'move');
 });
 
@@ -1008,6 +1014,7 @@ it('ignores secondary pointers during a Focus keyframe drag and discards on owne
   });
   const dispatchPointer = (target: Element, type: string, x: number, pointerId: number) =>
     act(async () => {
+      if (type === 'pointermove') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
       const event = new MouseEvent(type, { bubbles: true, clientX: x, button: 0 });
       Object.defineProperty(event, 'pointerId', { value: pointerId });
       target.dispatchEvent(event);
@@ -1081,6 +1088,7 @@ it('retains the last visible Focus keyframe phase instead of clamping into a Cut
   });
   const dispatchPointer = (target: Element, type: string, x: number, pointerId: number) =>
     act(async () => {
+      if (type === 'pointermove') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
       const event = new MouseEvent(type, { bubbles: true, clientX: x, button: 0 });
       Object.defineProperty(event, 'pointerId', { value: pointerId });
       target.dispatchEvent(event);
@@ -1183,6 +1191,7 @@ it.each([
 
     const dispatchPointer = (target: Element, type: string, x: number, pointerId: number) =>
       act(async () => {
+        if (type === 'pointermove') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
         const event = new MouseEvent(type, { bubbles: true, clientX: x, button: 0 });
         Object.defineProperty(event, 'pointerId', { value: pointerId });
         target.dispatchEvent(event);
@@ -1347,6 +1356,7 @@ it('clamps ordinary Zoom key drags inside (0, 1) and lets stored near-edge keys 
   });
   const dispatchPointer = (target: Element, type: string, x: number, pointerId: number) =>
     act(async () => {
+      if (type === 'pointermove') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
       const event = new MouseEvent(type, { bubbles: true, clientX: x, button: 0 });
       Object.defineProperty(event, 'pointerId', { value: pointerId });
       target.dispatchEvent(event);
@@ -1650,6 +1660,7 @@ it('publishes 3D Focus key drag display time without duration badge and clears o
   });
   const dispatchPointer = (target: Element, type: string, x: number, pointerId: number) =>
     act(async () => {
+      if (type === 'pointermove') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
       const event = new MouseEvent(type, { bubbles: true, clientX: x, button: 0 });
       Object.defineProperty(event, 'pointerId', { value: pointerId });
       target.dispatchEvent(event);
@@ -1758,6 +1769,7 @@ it('seeks 3D Focus key from 2.524 to 2.023 only after accepted release', async (
   });
   const dispatchPointer = (target: Element, type: string, x: number, pointerId: number) =>
     act(async () => {
+      if (type === 'pointermove') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
       const event = new MouseEvent(type, { bubbles: true, clientX: x, button: 0 });
       Object.defineProperty(event, 'pointerId', { value: pointerId });
       target.dispatchEvent(event);
@@ -1818,3 +1830,57 @@ it('seeks 3D Focus key from 2.524 to 2.023 only after accepted release', async (
   expect(setZoomCalls).not.toHaveBeenCalled();
   expect(seekResult).not.toHaveBeenCalled();
 });
+
+it(
+  'keeps zoom region range and selects on quick >6px swipes and held <6px clicks,' +
+    ' exposes draggable cursor semantics, and drags after hold + 6px',
+  async () => {
+    const commit = vi.fn();
+    const onSelect = vi.fn();
+    const lens: QuickEditZoomRegion = {
+      ...zoom('lens', 5, 7),
+      spotlight: createQuickEditSpotlight('magnify'),
+    };
+    const track = renderTrack([zoom('a', 2, 4), lens], commit, 9, { onSelect });
+    const block = track.blocks[0]!;
+    const lensBlock = track.blocks[1]!;
+    expect(block.dataset['reviewDraggable']).toBe('true');
+    expect(lensBlock.dataset['reviewDraggable']).toBe('true');
+    Object.assign(block, {
+      setPointerCapture: vi.fn(),
+      hasPointerCapture: () => true,
+      releasePointerCapture: vi.fn(),
+    });
+
+    // Quick >6px swipe before hold expires stays selection without preview or commit.
+    await track.event(block, 'pointerdown', 200);
+    expect(block.getAttribute('data-review-dragging')).toBeNull();
+    await track.event(block, 'pointermove', 160, false, 40);
+    expect(block.style.left).toBe('20%');
+    expect(block.getAttribute('data-review-dragging')).toBeNull();
+    await track.event(block, 'pointerup', 160, false, 10);
+    expect(commit).not.toHaveBeenCalled();
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith('a');
+
+    // Held <6px click stays selection without preview or commit.
+    onSelect.mockClear();
+    await track.event(block, 'pointerdown', 200);
+    await track.event(block, 'pointermove', 195, false, REVIEW_TIMELINE_DRAG_HOLD_MS);
+    expect(block.style.left).toBe('20%');
+    expect(block.getAttribute('data-review-dragging')).toBeNull();
+    await track.event(block, 'pointerup', 195);
+    expect(commit).not.toHaveBeenCalled();
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith('a');
+
+    // Held >=6px drags and commits cleanly.
+    await track.event(block, 'pointerdown', 200);
+    await track.event(block, 'pointermove', 194, true, REVIEW_TIMELINE_DRAG_HOLD_MS);
+    expect(block.getAttribute('data-review-dragging')).toBe('true');
+    await track.event(block, 'pointerup', 194, true);
+    expect(commit).toHaveBeenCalledExactlyOnceWith(
+      'a',
+      { start: expect.closeTo(1.94, 6), end: expect.closeTo(3.94, 6) },
+      'move'
+    );
+  }
+);

@@ -9,6 +9,7 @@ import { ReviewZoomLane, ReviewAudioLane } from './timeline-lane-bindings';
 import type { ReviewZoomTrack } from './zoom-track';
 import type { ReviewAudioTrack } from './audio-track';
 import { ReviewWebcamTrack } from './webcam-track';
+import { REVIEW_TIMELINE_DRAG_HOLD_MS } from './timeline-drag';
 import { ReviewTimelineMagnets } from './timeline-magnets';
 import {
   createQuickEditWebcam,
@@ -553,7 +554,10 @@ it.each([
     marker.setPointerCapture = vi.fn();
     marker.hasPointerCapture = vi.fn(() => true);
     marker.releasePointerCapture = vi.fn();
+    let now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
     function pointer(type: string, x: number, altKey = false) {
+      if (type === 'pointermove') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
       const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: 12, altKey });
       Object.defineProperty(event, 'pointerId', { value: 1 });
       act(() => marker.dispatchEvent(event));
@@ -676,6 +680,7 @@ it.each([
       expect(savedTime()).toBe(7.999);
     }
   } finally {
+    vi.restoreAllMocks();
     act(() => root.unmount());
     host.remove();
     vi.unstubAllGlobals();
