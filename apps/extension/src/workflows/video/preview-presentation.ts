@@ -61,7 +61,14 @@ interface ReviewPresentationRequest<Scene> {
 
 type ReviewPresentationTickPhase = 'after-paint' | 'prepared-playing-frame';
 /** The result clock remains continuous across preparation spans within one transport revision. */
-type DisplayClock = { epoch: number; mapRevision: number; time: number; fps: number };
+type DisplayClock = {
+  epoch: number;
+  mapRevision: number;
+  time: number;
+  fps: number;
+  /** Optional independent display publication cadence (Hz) when separated from preparation cadence. */
+  displayFps?: number;
+};
 const PRESENTATION_CLOCK_TOLERANCE_MS = 0.1;
 
 /** Bound queued offscreen surfaces and their visible front to one common raster budget. */
@@ -327,6 +334,7 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
     buffered: boolean;
     sampled: boolean;
     drawing?: boolean;
+    exclusiveDraw?: boolean;
     displayTime?: number;
     ready?: (present: boolean) => void;
   };
@@ -348,6 +356,7 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
   let immediateInteractionScheduled = false;
   let lastBufferedTime = -Infinity;
   let lastBufferedRefresh: number | undefined;
+  let lastBufferedDisplayClock: { epoch: number; mapRevision: number } | undefined;
   let displayCadence = createReviewDisplayCadence();
   let bufferedPhase: (DisplayClock & { refresh: number }) | undefined;
   let previousBufferedRefresh: number | undefined;
@@ -394,6 +403,7 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
     const queuedCapacity = dependencies.maximumQueuedFrames?.() ?? capacity;
     if (active.size >= queuedCapacity) return;
     let working = 0;
+    let exclusiveWorking = false;
     for (const entry of active.values()) {
       if (
         !entry.buffered ||
@@ -402,10 +412,14 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
         entry.sceneVersion !== sceneVersion
       )
         return;
-      if (!entry.ready) working++;
+      if (!entry.ready) {
+        working++;
+        if (entry.exclusiveDraw) exclusiveWorking = true;
+      }
     }
     // Two GPU draws can borrow sources while the decoder prepares the next one.
-    if (working < 3) {
+    // When draw admission is serialized, keep at most one decoded frame waiting.
+    if (working < (exclusiveWorking ? 2 : 3)) {
       const sample = dependencies.createBufferedSample?.(state.scene);
       if (dependencies.createBufferedSample && !sample) return;
       const description = sample
@@ -430,6 +444,23 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
       elapsed > 100
     )
       bufferedPhase = undefined;
+    const displayFps =
+      clock?.displayFps !== undefined && Number.isFinite(clock.displayFps) && clock.displayFps > 0
+        ? clock.displayFps
+        : undefined;
+    if (
+      displayFps !== undefined &&
+      clock &&
+      lastBufferedRefresh !== undefined &&
+      lastBufferedDisplayClock?.epoch === clock.epoch &&
+      lastBufferedDisplayClock.mapRevision === clock.mapRevision &&
+      elapsed >= 0 &&
+      elapsed <= 100
+    ) {
+      const displayPeriodMs = 1000 / displayFps;
+      const displayToleranceMs = Math.min(3, displayPeriodMs * 0.2);
+      if (refresh - lastBufferedRefresh < displayPeriodMs - displayToleranceMs) return;
+    }
     let through = interval?.latestTime ?? Infinity;
     let phaseTime: number | undefined;
     const tolerance = (2 * PRESENTATION_CLOCK_TOLERANCE_MS) / 1000;
@@ -540,6 +571,10 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
     if (latestDisplayTime !== undefined) latest.displayTime = latestDisplayTime;
     lastBufferedTime = latest.request.time;
     lastBufferedRefresh = refresh;
+    lastBufferedDisplayClock =
+      displayFps !== undefined && clock
+        ? { epoch: clock.epoch, mapRevision: clock.mapRevision }
+        : undefined;
     for (const entry of active.values()) {
       if (entry.buffered && entry.request.time <= lastBufferedTime) entry.ready?.(entry === latest);
     }
@@ -694,7 +729,7 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
     const immediateInteraction = canRunImmediateInteraction(version);
     const admittedSceneVersion = sceneVersion;
     const controller = new AbortController();
-    const observe = description.playing ? dependencies.performanceObserver?.() : undefined;
+    const observe = description.visible ? dependencies.performanceObserver?.() : undefined;
     const request: ReviewPresentationRequest<Scene> = {
       scene: description.scene,
       generation: description.generation,
@@ -785,18 +820,25 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
       const staleDraw =
         dependencies.requestDriven &&
         [...active.values()].some((other) => other.drawing && other.epoch !== version);
-      const shared =
-        (buffered && !dependencies.requestDriven) ||
-        (!staleDraw && dependencies.canShareDraw?.(prepared.value, captured.value, request));
+      const shared = dependencies.canShareDraw
+        ? !staleDraw && dependencies.canShareDraw(prepared.value, captured.value, request)
+        : buffered && !dependencies.requestDriven;
+      entry.exclusiveDraw = !shared;
       if (buffered || dependencies.canShareDraw) finishPhase = observe?.('admission');
-      const releaseDraw =
-        buffered || dependencies.canShareDraw
-          ? await bufferedDraws.acquire(
-              !shared,
-              controller.signal,
-              dependencies.requireDrawSubmission
-            )
-          : undefined;
+      let releaseDraw: Awaited<ReturnType<typeof bufferedDraws.acquire>> | undefined;
+      try {
+        releaseDraw =
+          buffered || dependencies.canShareDraw
+            ? await bufferedDraws.acquire(
+                !shared,
+                controller.signal,
+                dependencies.requireDrawSubmission
+              )
+            : undefined;
+      } catch (error) {
+        entry.exclusiveDraw = false;
+        throw error;
+      }
       finishPhase?.('completed');
       finishPhase = undefined;
       try {
@@ -815,6 +857,7 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
         finishPhase = undefined;
       } finally {
         entry.drawing = false;
+        entry.exclusiveDraw = false;
         releaseDraw?.();
       }
       finishPhase = observe?.('ready');
@@ -961,6 +1004,7 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
     sceneVersion++;
     lastBufferedTime = -Infinity;
     lastBufferedRefresh = undefined;
+    lastBufferedDisplayClock = undefined;
     displayCadence = createReviewDisplayCadence();
     bufferedPhase = undefined;
     previousBufferedRefresh = undefined;

@@ -158,7 +158,7 @@ export function canPrepareReviewPreviewConfigurationTransition(
 }
 
 /** Start program-only work within the same lead on the shared device. */
-export const REVIEW_GPU_PROGRAM_PREPARATION_LEAD = 1;
+export const REVIEW_GPU_PROGRAM_PREPARATION_LEAD = 3;
 
 const SOURCE_FILTER_PROGRAM_KEY = Object.freeze({});
 const SOURCE_FILTER_BLOOM_PROGRAM_KEY = Object.freeze({});

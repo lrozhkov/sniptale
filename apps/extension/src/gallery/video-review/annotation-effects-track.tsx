@@ -55,7 +55,7 @@ import {
   reviewTrackStatusButtonClassName,
 } from './controls';
 import { deferReviewGesture, type ReviewBeforeAction } from './note-transitions';
-import { useReviewDragEscape } from './timeline-drag';
+import { reviewTimelineLaneTime, useReviewDragEscape } from './timeline-drag';
 import { ReviewTimelineLabel } from './timeline-label';
 import type { ReviewTrackProjection } from './track-projection';
 
@@ -113,6 +113,7 @@ type TrackProps = {
   beforeAction?: ReviewBeforeAction | undefined;
   onEnabled(enabled: boolean): void;
   onSelect(id: string): void;
+  onAddKeyAtResultTime?: ((id: string, resultTime: number) => void) | undefined;
   onBegin(id: string): boolean;
   onPreview(range: Range): void;
   onCommit(): void;
@@ -310,6 +311,7 @@ export function ReviewAnnotationEffectsTrack(incoming: TrackProps) {
     onSolo: incoming.onSolo,
     onSeekResult: incoming.onSeekResult,
     onSelect: incoming.onSelect,
+    onAddKeyAtResultTime: incoming.onAddKeyAtResultTime,
     onBegin: incoming.onBegin,
     onPreview: incoming.onPreview,
     onCommit: incoming.onCommit,
@@ -338,6 +340,8 @@ export function ReviewAnnotationEffectsTrack(incoming: TrackProps) {
       beforeAction: (action) => (receiver.current.beforeAction ?? ((next) => next()))(action),
       onEnabled: (enabled) => receiver.current.onEnabled(enabled),
       onSelect: (id) => receiver.current.onSelect(id),
+      onAddKeyAtResultTime: (id, resultTime) =>
+        receiver.current.onAddKeyAtResultTime?.(id, resultTime),
       onSolo: (id) => receiver.current.onSolo?.(id),
       seekDisplay: (time) => {
         const { display, onSeekResult } = receiver.current;
@@ -399,6 +403,7 @@ type AnnotationTrackCommands = Pick<
   TrackProps,
   'onEnabled' | 'onSelect' | 'onBegin' | 'onCommit' | 'onCancel'
 > & {
+  onAddKeyAtResultTime: NonNullable<TrackProps['onAddKeyAtResultTime']>;
   onPlace: NonNullable<TrackProps['onPlace']>;
   beforeAction: NonNullable<TrackProps['beforeAction']>;
   onPreview(range: TrackRange): void;
@@ -438,6 +443,11 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
   );
   const locale = useAppLocale();
   const drag = useRef<Drag | null>(null);
+  const doubleClickArmed = useRef<string | null>(null);
+  const lastDragMoved = useRef(false);
+  if (doubleClickArmed.current && doubleClickArmed.current !== props.selectedId) {
+    doubleClickArmed.current = null;
+  }
   const latest = useRef(props);
   useLayoutEffect(() => {
     latest.current = props;
@@ -479,6 +489,7 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
     boundary?.after
   );
   const reset = () => {
+    doubleClickArmed.current = null;
     setPreview(null);
     setGuide(null);
     latest.current.onCancel();
@@ -488,6 +499,7 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
     () => () => {
       const current = drag.current;
       if (!current) return;
+      doubleClickArmed.current = null;
       current.admission?.cancel();
       latest.current.onCancel();
       if (current.node.hasPointerCapture(current.pointerId))
@@ -560,11 +572,13 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
     const current = drag.current;
     if (!current) return;
     current.ended = true;
+    lastDragMoved.current = Boolean(current.moved);
     if (current.node.hasPointerCapture(current.pointerId))
       current.node.releasePointerCapture(current.pointerId);
     setPreview(null);
     setGuide(null);
     if (cancel) {
+      doubleClickArmed.current = null;
       drag.current = null;
       current.admission?.cancel();
       props.onCancel();
@@ -857,9 +871,43 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
                   props.onCommit();
                 });
               }}
+              onMouseDown={(event) => {
+                if (event.button !== 0) return;
+                const target = event.target instanceof Element ? event.target : null;
+                const onInteractiveChild = !!target?.closest(
+                  '[data-annotation-effect-edge],[data-property-key],button'
+                );
+                const canDoubleClick =
+                  !props.busy &&
+                  !props.drawing &&
+                  (instance.graphic === 'shape' || instance.graphic === 'live') &&
+                  props.selectedId === instance.id &&
+                  !onInteractiveChild;
+                if (event.detail <= 1) {
+                  doubleClickArmed.current = canDoubleClick ? instance.id : null;
+                } else if (onInteractiveChild || doubleClickArmed.current !== instance.id) {
+                  doubleClickArmed.current = null;
+                }
+              }}
+              onDoubleClick={(event) => {
+                event.stopPropagation();
+                const armed = doubleClickArmed.current === instance.id;
+                doubleClickArmed.current = null;
+                if (props.busy || props.drawing || !armed || lastDragMoved.current) return;
+                if (
+                  event.target instanceof Element &&
+                  event.target.closest('[data-annotation-effect-edge],[data-property-key],button')
+                )
+                  return;
+                const displayTime = reviewTimelineLaneTime(event, props.duration);
+                if (displayTime === null) return;
+                const resultTime = display ? display.displayToResult(displayTime) : displayTime;
+                props.onAddKeyAtResultTime(instance.id, resultTime);
+              }}
               onPointerDown={(event) => {
                 event.stopPropagation();
                 if (props.busy || event.button !== 0) return;
+                lastDragMoved.current = false;
                 const pending = drag.current;
                 if (
                   pending &&
@@ -873,6 +921,7 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
                         .closest('[data-annotation-effect-edge]')
                         ?.getAttribute('data-annotation-effect-edge')
                     : null;
+                if (edge) doubleClickArmed.current = null;
                 const timing: Drag['before'] = {
                   start: instance.start,
                   end: instance.end,
@@ -902,6 +951,7 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
                   current.ready = props.onBegin(instance.id);
                   if (!current.ready) {
                     if (drag.current === current) {
+                      doubleClickArmed.current = null;
                       current.ended = true;
                       drag.current = null;
                       if (current.node.hasPointerCapture(current.pointerId))
@@ -931,6 +981,7 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
                   return;
                 event.stopPropagation();
                 if (!current.moved && Math.abs(event.clientX - current.x) <= 3) return;
+                doubleClickArmed.current = null;
                 const boundary = current.edge === 'end' ? 'end' : 'start';
                 const target =
                   current.before[boundary] +

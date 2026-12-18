@@ -17,10 +17,12 @@ import { GPU_PREVIEW_LIMITS } from '../../features/video/composition/canvas/gpu-
 import { projectedOpening } from '../../features/video/composition/draw/spotlight';
 import type { VideoCompositionFrameSource } from '../../features/video/composition/draw/media-source';
 import type { RetainedRasterMaterialLease } from '../../features/video/composition/canvas/retained-raster-material';
+import { parseColor } from '@sniptale/foundation/color';
 import type {
   GpuPreviewGroup,
   GpuPreviewLayer,
 } from '../../features/video/composition/canvas/gpu-preview';
+import type { GpuPreviewRgbaSource } from '../../features/video/composition/canvas/gpu-preview-types';
 import type { RenderResources } from '../../features/video/composition/canvas/render-resources';
 import { cameraContentFrame } from '../../features/video/project/camera/appearance';
 import { resolveCameraShadowVector } from '../../features/video/project/camera/shadow-direction';
@@ -156,18 +158,51 @@ function clickPaintBounds(bounds: Rect, padding: number): Rect {
   return { x, y, width: right - x, height: bottom - y };
 }
 /** Uniform fields sample only texel centres, outside the source-edge antialiasing ramp. */
-function uniformViewportLayer(source: HTMLCanvasElement, output: Size): GpuPreviewLayer {
-  return texture(source, { x: 0, y: 0, ...output }, [
-    0.5,
-    0,
-    output.width / 4,
-    0,
-    0.5,
-    output.height / 4,
-    0,
-    0,
-    1,
-  ]);
+function uniformViewportLayer(
+  source: HTMLCanvasElement | GpuPreviewRgbaSource,
+  output: Size,
+  cache?: GpuPreviewLayer['cache']
+): GpuPreviewLayer {
+  return {
+    source,
+    rect: { x: 0, y: 0, ...output },
+    inverse: [0.5, 0, output.width / 4, 0, 0.5, output.height / 4, 0, 0, 1],
+    ...(cache ? { cache } : {}),
+  };
+}
+/** Premultiplied 2x2 RGBA8 fill matching 2D canvas source-over composition without a 2D context. */
+export function reviewGpuSolidFillSource(
+  fills: readonly { color: string; opacity: number }[]
+): { source: GpuPreviewRgbaSource; revision: string } | null {
+  let r = 0,
+    g = 0,
+    b = 0,
+    a = 0;
+  for (const fill of fills) {
+    if (!Number.isFinite(fill.opacity) || fill.opacity <= 0) continue;
+    const parsed = parseColor(fill.color);
+    if (!parsed) return null;
+    const srcA = parsed.alpha * Math.min(1, fill.opacity);
+    if (srcA <= 0) continue;
+    const inv = 1 - srcA;
+    r = (parsed.red / 255) * srcA + r * inv;
+    g = (parsed.green / 255) * srcA + g * inv;
+    b = (parsed.blue / 255) * srcA + b * inv;
+    a = srcA + a * inv;
+  }
+  const rb = Math.round(Math.min(1, Math.max(0, r)) * 255);
+  const gb = Math.round(Math.min(1, Math.max(0, g)) * 255);
+  const bb = Math.round(Math.min(1, Math.max(0, b)) * 255);
+  const ab = Math.round(Math.min(1, Math.max(0, a)) * 255);
+  return {
+    source: {
+      kind: 'rgba-data',
+      width: 2,
+      height: 2,
+      data: new Uint8Array([rb, gb, bb, ab, rb, gb, bb, ab, rb, gb, bb, ab, rb, gb, bb, ab]),
+    },
+    revision: `${rb},${gb},${bb},${ab}`,
+  };
 }
 function group(
   layers: readonly GpuPreviewLayer[],
@@ -1023,23 +1058,40 @@ export function reviewGpuFinishLayers(args: {
     ? presentationMainColorOpacity(scene.outerFadePlan, args.resultTime)
     : 0;
   if ((args.blackout?.opacity ?? 0) > 0 || outer > 0) {
-    const fill = primitives.raster(
-      'preview-gpu-final-fades',
-      { width: 2, height: 2 },
-      (context) => {
-        if (args.blackout) {
-          context.globalAlpha = args.blackout.opacity;
-          context.fillStyle = args.blackout.color;
-          context.fillRect(0, 0, 2, 2);
+    const fills: { color: string; opacity: number }[] = [];
+    if (args.blackout && args.blackout.opacity > 0) fills.push(args.blackout);
+    if (scene.outerFadePlan && outer > 0)
+      fills.push({
+        color: presentationMainColor(scene.outerFadePlan, args.resultTime),
+        opacity: outer,
+      });
+    const solid = reviewGpuSolidFillSource(fills);
+    if (solid) {
+      layers.push(
+        uniformViewportLayer(solid.source, output, {
+          key: 'preview-gpu-final-fades',
+          revision: solid.revision,
+        })
+      );
+    } else {
+      const fill = primitives.raster(
+        'preview-gpu-final-fades',
+        { width: 2, height: 2 },
+        (context) => {
+          if (args.blackout) {
+            context.globalAlpha = args.blackout.opacity;
+            context.fillStyle = args.blackout.color;
+            context.fillRect(0, 0, 2, 2);
+          }
+          if (scene.outerFadePlan) {
+            context.globalAlpha = outer;
+            context.fillStyle = presentationMainColor(scene.outerFadePlan, args.resultTime);
+            context.fillRect(0, 0, 2, 2);
+          }
         }
-        if (scene.outerFadePlan) {
-          context.globalAlpha = outer;
-          context.fillStyle = presentationMainColor(scene.outerFadePlan, args.resultTime);
-          context.fillRect(0, 0, 2, 2);
-        }
-      }
-    );
-    layers.push(uniformViewportLayer(fill, output));
+      );
+      layers.push(uniformViewportLayer(fill, output));
+    }
   }
   return layers;
 }

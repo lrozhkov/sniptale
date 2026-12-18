@@ -23,12 +23,14 @@ import {
 export { GPU_PREVIEW_LIMITS, GPU_PREVIEW_UNIFORM_BYTES } from './gpu-preview-plan';
 import { gpuPreviewShader } from './gpu-preview-shaders';
 import type {
+  GpuPreviewFenceStateObserver,
   GpuPreviewMaterial,
   GpuPreviewLayer,
   GpuPreviewRasterProgram,
   GpuPreviewRenderer,
 } from './gpu-preview-types';
 export type {
+  GpuPreviewDeviceTiming,
   GpuPreviewGroup,
   GpuPreviewMaterial,
   GpuPreviewLayer,
@@ -406,10 +408,27 @@ export async function createGpuPreviewRenderer(
         cleanAll();
       }
     };
-    const drain = async () => {
+    const drain = async (onFenceState?: GpuPreviewFenceStateObserver) => {
       try {
         // A pending diagnostic map delays later fences on this device, including other slots.
         for (const slot of slots) slot.value?.cancelDiagnosticReadback?.();
+        if (onFenceState) {
+          let pendingQualityReadbacks = 0;
+          for (const slot of slots)
+            if (slot.value?.hasPendingQualityReadback?.()) pendingQualityReadbacks++;
+          let pendingMaterials = 0;
+          for (const entry of materials.values()) if (!entry.ready) pendingMaterials++;
+          try {
+            onFenceState({
+              pendingQualityReadbacks,
+              pendingPreparations,
+              pendingMaterials,
+              pendingPresentations: presentation?.pending ?? 0,
+            });
+          } catch {
+            // Keep the frame outcome independent of the diagnostic receiver.
+          }
+        }
         await device.queue.onSubmittedWorkDone();
       } catch (error) {
         if (failure instanceof GpuPreviewDeviceError) throw failure;

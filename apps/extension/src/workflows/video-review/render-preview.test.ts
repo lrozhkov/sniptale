@@ -3814,6 +3814,18 @@ it('submits declared programs in the scene lifetime without delaying ready foreg
     firstUse: 1.85,
     variant: 'border' as const,
   };
+  const rasterEffects = {
+    kind: 'raster-pipeline' as const,
+    key: {},
+    firstUse: 2.64,
+    variant: 'raster-effects' as const,
+  };
+  const maskedRasterEffects = {
+    kind: 'raster-pipeline' as const,
+    key: {},
+    firstUse: 3.08,
+    variant: 'masked-raster-effects' as const,
+  };
   const distant = { kind: 'source-filter' as const, key: {}, firstUse: 9, includeBloom: false };
   const draw = (sourceProgram = dependency, resultTime = 1) =>
     renderer.renderPresentation(
@@ -3824,7 +3836,14 @@ it('submits declared programs in the scene lifetime without delaying ready foreg
         source: { ...frame().source, videoFrame: () => ({}) as VideoFrame },
         scenePreparationSignal: lifetime.signal,
         sceneResources: {
-          gpuPrograms: [sourceProgram, transition, raster, distant],
+          gpuPrograms: [
+            sourceProgram,
+            transition,
+            raster,
+            rasterEffects,
+            maskedRasterEffects,
+            distant,
+          ],
           styleMaterials: [],
         },
       },
@@ -3849,11 +3868,26 @@ it('submits declared programs in the scene lifetime without delaying ready foreg
       expect.any(AbortSignal)
     );
     expect(earlier).toHaveBeenCalledBefore(prepareGlTransition);
-    expect(prepareRasterProgram).toHaveBeenCalledExactlyOnceWith('border', expect.any(AbortSignal));
+    expect(prepareRasterProgram).toHaveBeenCalledTimes(3);
+    expect(prepareRasterProgram).toHaveBeenNthCalledWith(1, 'border', expect.any(AbortSignal));
+    expect(prepareRasterProgram).toHaveBeenNthCalledWith(
+      2,
+      'raster-effects',
+      expect.any(AbortSignal)
+    );
+    expect(prepareRasterProgram).toHaveBeenNthCalledWith(
+      3,
+      'masked-raster-effects',
+      expect.any(AbortSignal)
+    );
     expect(prepareGlTransition).toHaveBeenCalledBefore(prepareRasterProgram);
     expect(prepareRasterProgram).toHaveBeenCalledBefore(prepareSourceFilterPrograms);
+    expect(prepareSourceFilterPrograms.mock.invocationCallOrder[0]).toBeLessThan(
+      prepareRasterProgram.mock.invocationCallOrder[1]!
+    );
     (await draw()).release();
     expect(prepareSourceFilterPrograms).toHaveBeenCalledOnce();
+    expect(prepareRasterProgram).toHaveBeenCalledTimes(3);
     compile.resolve(true);
     await flushCutExecution();
     (await draw()).release();
@@ -3862,11 +3896,13 @@ it('submits declared programs in the scene lifetime without delaying ready foreg
     turns.shift()?.();
     expect(prepareSourceFilterPrograms).toHaveBeenCalledTimes(2);
     await flushCutExecution();
-    (await draw({ ...dependency, key: {}, firstUse: 8.5 }, 8)).release();
+    (await draw({ ...dependency, key: {}, firstUse: 10.08 }, 8)).release();
+    expect(turns).toHaveLength(1);
     lifetime.abort();
     turns.shift()?.();
     expect(prepareSourceFilterPrograms).toHaveBeenCalledTimes(2);
     expect(prepareGlTransition).toHaveBeenCalledOnce();
+    expect(prepareRasterProgram).toHaveBeenCalledTimes(3);
   } finally {
     compile.resolve(false);
     lifetime.abort();

@@ -115,6 +115,26 @@ export interface ReviewTransportNativeAlignmentCallbacks {
 }
 
 export type ReviewTransportNativeAlignmentResult = 'ready' | 'pending' | 'failed';
+type ReviewTransportDiagnosticClockKind = 'audio' | 'monotonic' | 'native' | 'none';
+type ReviewTransportDiagnosticClockReason =
+  | 'none'
+  | 'projection-pending'
+  | 'audio-interrupted'
+  | 'native-suspended';
+
+/** Fixed read-only clock diagnostics snapshot; contains no IDs or epoch timestamps. */
+interface ReviewTransportDiagnosticClock {
+  readonly referenceKind: ReviewTransportDiagnosticClockKind;
+  readonly reason: ReviewTransportDiagnosticClockReason;
+  readonly mode: ReviewTransportStatus['mode'];
+  readonly epoch: number;
+  readonly mapRevision: number;
+  readonly seekRevision: number;
+  readonly resultTime?: number;
+  readonly graphTime?: number;
+  readonly outputTime?: number;
+  readonly nativeMediaTime?: number;
+}
 export interface ReviewTransportDependencies {
   now(): number;
   /** Used only for the existing bounded decoder recovery, not for playback cadence. */
@@ -294,6 +314,67 @@ class ReviewTransportController {
     return this.reference && this.desiredPlaying
       ? this.positionAtResult(this.referenceTime(now, clock), observation)
       : this.positionAt(observation, now, clock);
+  };
+
+  /** Read-only clock diagnostics snapshot; never mutates projection floor, reference, or media. */
+  readDiagnosticClock = (): ReviewTransportDiagnosticClock => {
+    if (this.disposed) {
+      const resultTime = this.status.position.resultTime;
+      return {
+        referenceKind: 'none',
+        reason: 'none',
+        mode: this.status.mode,
+        epoch: this.epoch,
+        mapRevision: this.mapRevision,
+        seekRevision: this.seekRevision,
+        ...(resultTime !== null && Number.isFinite(resultTime) ? { resultTime } : {}),
+      };
+    }
+    const observation = this.observe();
+    const now = this.dependencies.now();
+    const audioClock = this.readAudioClock();
+    const reference = this.reference;
+    let referenceKind: ReviewTransportDiagnosticClockKind = 'none';
+    let reason: ReviewTransportDiagnosticClockReason = 'none';
+    let resultTime: number | null = null;
+    if (reference && this.desiredPlaying) {
+      referenceKind = reference.kind;
+      const interrupted =
+        reference.kind === 'audio' &&
+        (audioClock === null || this.audioInterrupted(now, audioClock));
+      const graphResult = this.referenceTime(now, audioClock);
+      const peek = this.peekPresentationTime(graphResult, audioClock);
+      resultTime = Math.max(0, Math.min(this.resultDuration(), peek.resultTime));
+      if (interrupted) reason = 'audio-interrupted';
+      else if (peek.pending) reason = 'projection-pending';
+      else if (this.nativeSuspended) reason = 'native-suspended';
+    } else {
+      if (this.desiredPlaying && this.mode === 'playing') {
+        referenceKind = this.hold ? 'monotonic' : 'native';
+      }
+      if (this.nativeSuspended) reason = 'native-suspended';
+      resultTime = this.positionAt(observation, now).resultTime;
+    }
+    return {
+      referenceKind,
+      reason,
+      mode: this.mode,
+      epoch: this.epoch,
+      mapRevision: this.mapRevision,
+      seekRevision: this.seekRevision,
+      ...(resultTime !== null && Number.isFinite(resultTime) ? { resultTime } : {}),
+      ...(audioClock !== null && Number.isFinite(audioClock.graphTime)
+        ? { graphTime: audioClock.graphTime }
+        : {}),
+      ...(audioClock !== null &&
+      typeof audioClock.outputTime === 'number' &&
+      Number.isFinite(audioClock.outputTime)
+        ? { outputTime: audioClock.outputTime }
+        : {}),
+      ...(observation !== null && Number.isFinite(observation.time)
+        ? { nativeMediaTime: observation.time }
+        : {}),
+    };
   };
 
   getStatusSnapshot = (): ReviewTransportStatus => this.status;
@@ -1068,6 +1149,28 @@ class ReviewTransportController {
     const result = projection.pending ? projection.floor : graphResult + projection.offset;
     projection.floor = Math.max(projection.start, projection.floor, result);
     return projection.floor;
+  }
+
+  /** Pure projection calculation for diagnostics; never mutates projection state. */
+  private peekPresentationTime(graphResult: number, clock: ReviewTransportAudioClock | null) {
+    const reference = this.reference!;
+    const projection = reference.projection;
+    let offset = projection.offset;
+    let pending = projection.pending;
+    if (
+      clock?.identity === reference.identity &&
+      typeof clock.outputTime === 'number' &&
+      Number.isFinite(clock.outputTime) &&
+      clock.outputTime <= clock.graphTime
+    ) {
+      offset = clock.outputTime - clock.graphTime;
+      pending = false;
+    }
+    const result = pending ? projection.floor : graphResult + offset;
+    return {
+      resultTime: Math.max(projection.start, projection.floor, result),
+      pending,
+    };
   }
 
   private positionAtResult(

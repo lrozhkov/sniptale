@@ -15,10 +15,12 @@ import type { createGlTransitionGpu } from './gl-transition';
 import { rasterizeGpuPreviewPaint } from './gpu-preview-primitive';
 import { GpuPreviewDeviceError, GpuPreviewValidationError } from './gpu-preview-device-error';
 import type {
+  GpuPreviewFenceStateObserver,
   GpuPreviewLayer,
   GpuPreviewMaterial,
   GpuPreviewGroup,
   GpuPreviewPaintSource,
+  GpuPreviewRgbaSource,
   GpuPreviewSpotlightDimRegion,
 } from './gpu-preview-types';
 import {
@@ -43,6 +45,7 @@ import {
   isGroup,
   isGpuMaterial,
   isPaintSource,
+  isRgbaSource,
   isSpotlightDimSource,
   validSize,
   layerValues,
@@ -218,7 +221,7 @@ export async function createGpuPreviewSlot({
   readMaterial(source: GpuPreviewMaterial): GPUTexture;
   reserve(bytes: number): Reservation;
   check(signal: AbortSignal): void;
-  drain(): Promise<void>;
+  drain(onFenceState?: GpuPreviewFenceStateObserver): Promise<void>;
   preparePipelines(
     variants: ReadonlyMap<string, PreviewPipelineVariant>,
     signal: AbortSignal
@@ -232,6 +235,15 @@ export async function createGpuPreviewSlot({
   if (!context || !('configure' in context))
     throw new GpuPreviewDeviceError('GPU preview surface is unavailable.');
   const gpuTiming = measuresGpuWork ? createGpuPreviewTiming(device, reserve) : undefined;
+  let activeTransferObserver: ((kind: 'upload' | 'texture', bytes: number) => void) | undefined;
+  const reportTransfer = (kind: 'upload' | 'texture', bytes: number) => {
+    if (!activeTransferObserver) return;
+    try {
+      activeTransferObserver(kind, bytes);
+    } catch {
+      // Keep the frame outcome independent of the diagnostic receiver.
+    }
+  };
   let outputReservation: Reservation | null = null;
   const uniforms: DrawUniform[] = [];
   const textureViews = new WeakMap<GPUTexture, GPUTextureView>();
@@ -345,11 +357,31 @@ export async function createGpuPreviewSlot({
     source: HTMLCanvasElement | OffscreenCanvas | ImageBitmap,
     texture: GPUTexture,
     size: Size
-  ) =>
+  ) => {
     device.queue.copyExternalImageToTexture({ source }, { texture, premultipliedAlpha: true }, [
       size.width,
       size.height,
     ]);
+    reportTransfer('upload', size.width * size.height * 4);
+  };
+  const rgbaDataEqual = (a: Uint8Array, b: Uint8Array) => {
+    if (a.byteLength !== b.byteLength) return false;
+    for (let index = 0; index < a.byteLength; index++) if (a[index] !== b[index]) return false;
+    return true;
+  };
+  const uploadRgba = (source: GpuPreviewRgbaSource, texture: GPUTexture) => {
+    device.queue.writeTexture(
+      { texture },
+      source.data.buffer,
+      {
+        offset: source.data.byteOffset,
+        bytesPerRow: source.width * 4,
+        rowsPerImage: source.height,
+      },
+      [source.width, source.height]
+    );
+    reportTransfer('upload', source.data.byteLength);
+  };
   const textureFor = (
     layer: Pick<GpuPreviewLayer, 'source' | 'cache'>,
     path: string,
@@ -377,19 +409,41 @@ export async function createGpuPreviewSlot({
       sameSize
     )
       return previous.texture;
-    // This slot holds the texture through its fence, so a new bitmap can replace its pixels safely.
+    if (previous && sameSize && isRgbaSource(previous.source) && isRgbaSource(layer.source)) {
+      if (
+        (layer.cache && previous.revision === layer.cache.revision) ||
+        rgbaDataEqual(previous.source.data, layer.source.data)
+      )
+        return previous.texture;
+      pendingTextureUpdates.push({ key, entry: previous });
+      uploadRgba(layer.source, previous.texture);
+      previous.source = layer.source;
+      previous.revision = layer.cache?.revision;
+      return previous.texture;
+    }
+    // This slot holds the texture through its fence, so a same-size raster can update in place.
     if (
       previous &&
       sameSize &&
-      layer.cache &&
-      typeof ImageBitmap !== 'undefined' &&
-      previous.source instanceof ImageBitmap &&
-      layer.source instanceof ImageBitmap
+      (!previous.texture.format || previous.texture.format === 'rgba8unorm') &&
+      !isPaintSource(layer.source) &&
+      !isSpotlightDimSource(layer.source) &&
+      !isRgbaSource(layer.source) &&
+      ((layer.cache &&
+        typeof ImageBitmap !== 'undefined' &&
+        previous.source instanceof ImageBitmap &&
+        layer.source instanceof ImageBitmap) ||
+        (!layer.cache &&
+          previous.paintKey === undefined &&
+          previous.crop === undefined &&
+          !isPaintSource(previous.source) &&
+          !isSpotlightDimSource(previous.source) &&
+          !isRgbaSource(previous.source)))
     ) {
       pendingTextureUpdates.push({ key, entry: previous });
       uploadRaster(layer.source, previous.texture, layer.source);
       previous.source = layer.source;
-      previous.revision = layer.cache.revision;
+      previous.revision = layer.cache?.revision;
       return previous.texture;
     }
     if (previous) dropTexture(key, previous);
@@ -405,7 +459,11 @@ export async function createGpuPreviewSlot({
       const current = sharedInputs.get(revision);
       if (current?.source === layer.source) return current.lease.texture;
       if (!current) {
-        const lease = sharedRasters.borrow(layer.source, revision);
+        const lease = sharedRasters.borrow(
+          layer.source,
+          revision,
+          activeTransferObserver ? reportTransfer : undefined
+        );
         if (lease) {
           sharedInputs.set(revision, { source: layer.source, lease });
           return lease.texture;
@@ -456,6 +514,7 @@ export async function createGpuPreviewSlot({
               format: 'rgba8unorm',
               usage: TEXTURE_USAGE,
             });
+            reportTransfer('texture', count);
             const [inputTexture, protectionTexture] = inputs.map((input, index) => {
               if (input.reused) return input.reused;
               const { canvas, region: crop, cache, previous } = input;
@@ -464,6 +523,7 @@ export async function createGpuPreviewSlot({
                 format: 'rgba8unorm',
                 usage: TEXTURE_USAGE,
               });
+              reportTransfer('texture', input.bytes);
               const entry: TextureEntry = {
                 source: canvas,
                 revision: cache?.revision,
@@ -485,6 +545,7 @@ export async function createGpuPreviewSlot({
                 { texture, premultipliedAlpha: true },
                 [crop.width, crop.height]
               );
+              reportTransfer('upload', input.bytes);
               return texture;
             });
             if (tableBuffer)
@@ -536,36 +597,41 @@ export async function createGpuPreviewSlot({
         format: 'rgba8unorm',
         usage: TEXTURE_USAGE,
       });
-      let upload: HTMLCanvasElement | OffscreenCanvas | ImageBitmap;
-      if (isPaintSource(layer.source)) {
-        upload = paintRaster(layer.source, count);
-      } else if (isSpotlightDimSource(layer.source)) {
-        const fallbackReservation = reserve(count);
-        try {
-          const scratchBytes =
-            layer.source.region.width *
-            layer.source.region.height *
-            (layer.source.protection ? 12 : 8);
-          const scratch = scratchBytes > 0 ? reserve(scratchBytes) : undefined;
-          let fallbackCanvas: HTMLCanvasElement;
-          try {
-            fallbackCanvas = materializeStockDimFromAperture(layer.source);
-          } finally {
-            scratch?.release();
-          }
-          pendingCoverageFallbacks.push({
-            canvas: fallbackCanvas,
-            reservation: fallbackReservation,
-          });
-          upload = fallbackCanvas;
-        } catch (error) {
-          fallbackReservation.release();
-          throw error;
-        }
+      reportTransfer('texture', count);
+      if (isRgbaSource(layer.source)) {
+        uploadRgba(layer.source, texture);
       } else {
-        upload = layer.source;
+        let upload: HTMLCanvasElement | OffscreenCanvas | ImageBitmap;
+        if (isPaintSource(layer.source)) {
+          upload = paintRaster(layer.source, count);
+        } else if (isSpotlightDimSource(layer.source)) {
+          const fallbackReservation = reserve(count);
+          try {
+            const scratchBytes =
+              layer.source.region.width *
+              layer.source.region.height *
+              (layer.source.protection ? 12 : 8);
+            const scratch = scratchBytes > 0 ? reserve(scratchBytes) : undefined;
+            let fallbackCanvas: HTMLCanvasElement;
+            try {
+              fallbackCanvas = materializeStockDimFromAperture(layer.source);
+            } finally {
+              scratch?.release();
+            }
+            pendingCoverageFallbacks.push({
+              canvas: fallbackCanvas,
+              reservation: fallbackReservation,
+            });
+            upload = fallbackCanvas;
+          } catch (error) {
+            fallbackReservation.release();
+            throw error;
+          }
+        } else {
+          upload = layer.source;
+        }
+        uploadRaster(upload, texture, layer.source);
       }
-      uploadRaster(upload, texture, layer.source);
       textures.set(key, {
         source: layer.source,
         revision: layer.cache?.revision,
@@ -608,6 +674,7 @@ export async function createGpuPreviewSlot({
         format: textureFormat,
         usage,
       });
+      reportTransfer('texture', count);
       targets.set(path, { texture, reservation, bytes: count });
       return texture;
     } catch (error) {
@@ -1091,6 +1158,7 @@ export async function createGpuPreviewSlot({
   return {
     clean,
     cancelDiagnosticReadback: gpuTiming?.cancelDiagnosticReadback,
+    hasPendingQualityReadback: gpuTiming?.hasPendingQualityReadback,
     async render(
       request: GpuPreviewRequest,
       releaseEncoding: () => void,
@@ -1117,6 +1185,13 @@ export async function createGpuPreviewSlot({
       let scopeOpen = true;
       let completed = false;
       let timing: GpuPreviewTimingSample | undefined;
+      const rawObserve = request.observePhase;
+      activeTransferObserver =
+        rawObserve &&
+        'recordGpuTransfer' in rawObserve &&
+        typeof rawObserve.recordGpuTransfer === 'function'
+          ? (rawObserve.recordGpuTransfer as (kind: 'upload' | 'texture', bytes: number) => void)
+          : undefined;
       try {
         const pipelines = await preparePipelines(plan.pipelines, request.signal);
         const preparedTransitions = await Promise.allSettled(
@@ -1190,7 +1265,8 @@ export async function createGpuPreviewSlot({
           timing = gpuTiming?.begin(
             request.signal,
             request.onGpuWork,
-            request.diagnosticGpuWork ? 'diagnostic' : 'quality'
+            request.diagnosticGpuWork ? 'diagnostic' : 'quality',
+            request.recordGpuTiming === true
           );
         const finishEncoding = beginGpuPreviewPhase(request.observePhase, 'gpuEncode');
         try {
@@ -1215,12 +1291,21 @@ export async function createGpuPreviewSlot({
           throw error;
         }
         request.onSubmitted?.();
-        if (!request.diagnosticGpuWork) timing?.submitted();
         scopeOpen = false;
         // Both completions retain borrowed sources; a rejection must not release the other barrier.
         const finishFence = beginGpuPreviewPhase(request.observePhase, 'gpuFence');
-        const fence = drain();
+        const fence = drain(request.observeFenceState);
         const finishValidation = beginGpuPreviewPhase(request.observePhase, 'gpuValidation');
+        const observeBarriers = request.observeBarriers;
+        const notifyBarrier = observeBarriers
+          ? (barrier: 'fence' | 'validation', outcome: 'completed' | 'failed') => {
+              try {
+                observeBarriers(barrier, outcome);
+              } catch {
+                // Keep the frame outcome independent of the diagnostic receiver.
+              }
+            }
+          : undefined;
         const errorScope = Promise.resolve().then(() => {
           try {
             return device.popErrorScope();
@@ -1229,23 +1314,30 @@ export async function createGpuPreviewSlot({
           }
         });
         const [submitted, validation] = await Promise.allSettled([
-          finishFence
+          finishFence || notifyBarrier
             ? fence.then(
-                () => finishFence('completed'),
+                () => {
+                  finishFence?.('completed');
+                  notifyBarrier?.('fence', 'completed');
+                },
                 (error: unknown) => {
-                  finishFence('failed');
+                  finishFence?.('failed');
+                  notifyBarrier?.('fence', 'failed');
                   throw error;
                 }
               )
             : fence,
-          finishValidation
+          finishValidation || notifyBarrier
             ? errorScope.then(
                 (error) => {
-                  finishValidation(error ? 'failed' : 'completed');
+                  const outcome = error ? 'failed' : 'completed';
+                  finishValidation?.(outcome);
+                  notifyBarrier?.('validation', outcome);
                   return error;
                 },
                 (error: unknown) => {
-                  finishValidation('failed');
+                  finishValidation?.('failed');
+                  notifyBarrier?.('validation', 'failed');
                   throw error;
                 }
               )
@@ -1271,10 +1363,11 @@ export async function createGpuPreviewSlot({
         check(request.signal);
         const result = outputTexture ? undefined : surface.transferToImageBitmap();
         completed = true;
-        // A diagnostic map must not be a predecessor of this frame's queue fence.
-        if (request.diagnosticGpuWork) timing?.submitted();
+        // A timestamp map must not be a predecessor of this frame's queue fence or validation.
+        timing?.submitted();
         return result;
       } finally {
+        activeTransferObserver = undefined;
         if (!completed) timing?.cancel();
         // A failed encode can still contain texture uploads; drain before borrowed frames or resources leave scope.
         try {

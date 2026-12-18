@@ -1,4 +1,5 @@
 import { ReviewAnnotationEffectsTrack } from './annotation-effects-track';
+import { addReviewShapeKeyAtResultTime } from './annotation-shape-inspector';
 import type { useReviewAnnotationEffects } from './annotation-effects-editor';
 import { memo, type ComponentProps } from 'react';
 import { ReviewZoomTrack } from './zoom-track';
@@ -213,6 +214,9 @@ export function ReviewAnnotationLane({
       key={JSON.stringify([sourceId, tool])}
       instances={advanced.annotationEffects?.instances ?? EMPTY_ANNOTATION_INSTANCES}
       curveSelection={editor.curveSelection}
+      onAddKeyAtResultTime={(id, resultTime) =>
+        addReviewShapeKeyAtResultTime(editor.curveSelection, id, resultTime)
+      }
       onSolo={(id) => editor.solo.show({ id })}
       shapeClips={advanced.annotationEffects?.shapeClips}
       textClips={advanced.annotationEffects?.textClips}

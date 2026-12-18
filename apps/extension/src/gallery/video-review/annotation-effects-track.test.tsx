@@ -1581,3 +1581,311 @@ it('publishes accepted display time and draft on shape key drag and clears on in
   pointer(other, 'pointerup', 300);
   expect(onBoundaryTime).not.toHaveBeenCalled();
 });
+
+it('adds a shape keyframe on selected body double-click and ignores handles, markers, drags, and non-shapes', () => {
+  const speed: ReviewEdit = {
+    id: 'speed',
+    kind: 'speed',
+    start: 2,
+    end: 6,
+    requestedStart: 2,
+    requestedEnd: 6,
+    rate: 2,
+    audio: 'speed',
+  };
+  const projection = createTrackProjection(10, [speed]);
+  const shape = createReviewRectangle(1, 5, 0);
+  const title = createReviewAnnotationTextClip('title', 'Title', 1, 5, 1);
+  const onAddKeyAtResultTime = vi.fn();
+  const curve = {
+    id: shape.id,
+    name: 'Opacity',
+    selectedId: 'k-mid',
+    points: [{ id: 'k-mid', at: 1, target: 2 }],
+    seek: vi.fn(),
+  };
+  const baseProps = {
+    instances: [],
+    shapeClips: [shape],
+    textClips: [title],
+    enabled: true,
+    selectedId: shape.id,
+    projection,
+    onAddKeyAtResultTime,
+    curveSelection: {
+      read: () => curve,
+      subscribe: () => () => {},
+      show: () => () => {},
+    },
+  };
+  const doubleClick = (node: Element, x: number) => {
+    act(() => {
+      node.dispatchEvent(
+        new MouseEvent('mousedown', { bubbles: true, button: 0, detail: 1, clientX: x })
+      );
+      node.dispatchEvent(
+        new MouseEvent('mousedown', { bubbles: true, button: 0, detail: 2, clientX: x })
+      );
+      node.dispatchEvent(
+        new MouseEvent('dblclick', { bubbles: true, button: 0, detail: 2, clientX: x })
+      );
+    });
+  };
+  let lane = render(baseProps);
+  const block = lane.querySelector<HTMLElement>(`[data-annotation-effect-id="${shape.id}"]`)!;
+
+  // Selected shape body double-click maps display x=400 (display 4s inside 2x speed [2,6]) to result 3s.
+  doubleClick(block, 400);
+  expect(onAddKeyAtResultTime).toHaveBeenCalledTimes(1);
+  expect(onAddKeyAtResultTime.mock.calls[0]![0]).toBe(shape.id);
+  expect(onAddKeyAtResultTime.mock.calls[0]![1]).toBeCloseTo(3, 6);
+
+  // Resize handle and keyframe marker double-clicks are ignored.
+  onAddKeyAtResultTime.mockClear();
+  doubleClick(block.querySelector('[data-annotation-effect-edge="end"]')!, 400);
+  doubleClick(block.querySelector('[data-property-key="k-mid"]')!, 400);
+  expect(onAddKeyAtResultTime).not.toHaveBeenCalled();
+
+  // Drag movement disarms double-click.
+  pointer(block, 'pointerdown', 400);
+  pointer(block, 'pointermove', 450, true);
+  pointer(block, 'pointerup', 450, true);
+  act(() => {
+    block.dispatchEvent(
+      new MouseEvent('dblclick', { bubbles: true, button: 0, detail: 2, clientX: 450 })
+    );
+  });
+  expect(onAddKeyAtResultTime).not.toHaveBeenCalled();
+
+  // Unselected shape, busy, drawing, and text clips do not trigger keyframe insertion.
+  lane = render({ ...baseProps, selectedId: null });
+  doubleClick(lane.querySelector(`[data-annotation-effect-id="${shape.id}"]`)!, 400);
+  lane = render({ ...baseProps, busy: true });
+  doubleClick(lane.querySelector(`[data-annotation-effect-id="${shape.id}"]`)!, 400);
+  lane = render({ ...baseProps, drawing: true });
+  doubleClick(lane.querySelector(`[data-annotation-effect-id="${shape.id}"]`)!, 400);
+  lane = render({ ...baseProps, selectedId: title.id });
+  doubleClick(lane.querySelector(`[data-annotation-effect-id="${title.id}"]`)!, 400);
+  expect(onAddKeyAtResultTime).not.toHaveBeenCalled();
+});
+
+it('ignores shape body double-click after a dragged, range-refused, or cancelled gesture across two presses', () => {
+  const shape = createReviewRectangle(1, 5, 0);
+  const onAddKeyAtResultTime = vi.fn();
+  const mouse = (node: Element, type: 'mousedown' | 'dblclick', detail: number, x: number) => {
+    act(() => {
+      node.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, detail, clientX: x }));
+    });
+  };
+  const baseProps = {
+    instances: [],
+    shapeClips: [shape],
+    enabled: true,
+    selectedId: shape.id,
+    onAddKeyAtResultTime,
+  };
+
+  // First press drags 4 px (above the 3 px threshold); second press clicks cleanly; dblclick must not add a key.
+  let lane = render(baseProps);
+  let block = lane.querySelector<HTMLElement>(`[data-annotation-effect-id="${shape.id}"]`)!;
+  pointer(block, 'pointerdown', 400);
+  mouse(block, 'mousedown', 1, 400);
+  pointer(block, 'pointermove', 404, true);
+  pointer(block, 'pointerup', 404, true);
+  pointer(block, 'pointerdown', 404);
+  mouse(block, 'mousedown', 2, 404);
+  pointer(block, 'pointerup', 404);
+  mouse(block, 'dblclick', 2, 404);
+  expect(onAddKeyAtResultTime).not.toHaveBeenCalled();
+
+  // First press moves >3 px while proposeAnnotationRange refuses the move; dblclick must not add a key.
+  const fullFast = createTrackProjection(12, [
+    {
+      id: 'all',
+      kind: 'speed',
+      start: 0,
+      end: 12,
+      requestedStart: 0,
+      requestedEnd: 12,
+      rate: 8,
+      audio: 'mute',
+    },
+  ]);
+  const refusedShape = {
+    ...createReviewRectangle(3, 6, 0),
+    visualAnchor: [{ start: 3, end: 6, offset: 0, rate: 1 }],
+  };
+  preview.mockClear();
+  lane = render({
+    ...baseProps,
+    duration: 12,
+    projection: fullFast,
+    shapeClips: [refusedShape],
+    selectedId: refusedShape.id,
+    snapTimes: [],
+  });
+  block = lane.querySelector<HTMLElement>(`[data-annotation-effect-id="${refusedShape.id}"]`)!;
+  pointer(block, 'pointerdown', 400);
+  mouse(block, 'mousedown', 1, 400);
+  pointer(block, 'pointermove', 404, true);
+  pointer(block, 'pointerup', 404, true);
+  expect(preview).not.toHaveBeenCalled();
+  pointer(block, 'pointerdown', 404);
+  mouse(block, 'mousedown', 2, 404);
+  pointer(block, 'pointerup', 404);
+  mouse(block, 'dblclick', 2, 404);
+  expect(onAddKeyAtResultTime).not.toHaveBeenCalled();
+
+  // First gesture cancelled via pointercancel before second press; dblclick must not add a key.
+  lane = render(baseProps);
+  block = lane.querySelector<HTMLElement>(`[data-annotation-effect-id="${shape.id}"]`)!;
+  pointer(block, 'pointerdown', 400);
+  mouse(block, 'mousedown', 1, 400);
+  pointer(block, 'pointercancel', 400);
+  pointer(block, 'pointerdown', 400);
+  mouse(block, 'mousedown', 2, 400);
+  pointer(block, 'pointerup', 400);
+  mouse(block, 'dblclick', 2, 400);
+  expect(onAddKeyAtResultTime).not.toHaveBeenCalled();
+
+  // Second gesture cancelled via pointercancel before dblclick; dblclick must not add a key.
+  pointer(block, 'pointerdown', 400);
+  mouse(block, 'mousedown', 1, 400);
+  pointer(block, 'pointerup', 400);
+  pointer(block, 'pointerdown', 400);
+  mouse(block, 'mousedown', 2, 400);
+  pointer(block, 'pointercancel', 400);
+  mouse(block, 'dblclick', 2, 400);
+  expect(onAddKeyAtResultTime).not.toHaveBeenCalled();
+});
+
+it('adds a sampled shape key at clicked time via ReviewShapeInspector for selected and overview scopes', async () => {
+  const { ReviewShapeInspector, addReviewShapeKeyAtResultTime } =
+    await import('./annotation-shape-inspector');
+  const { InspectorLayout } = await import('../../ui/compact-inspector-controls/layout');
+  const { editRectangleKeys } =
+    await import('../../features/video/review/annotation-effects/shape');
+  let shape = createReviewRectangle(1, 5, 0);
+  const seek = vi.fn();
+  const curveSelection = {
+    read: () => null,
+    subscribe: () => () => {},
+    show: () => () => {},
+  };
+  const changeShape = vi.fn(
+    (_id: string, edit: (clip: typeof shape) => typeof shape, onStaged?: () => void) => {
+      const next = edit(shape);
+      if (JSON.stringify(next) !== JSON.stringify(shape)) {
+        shape = next;
+        onStaged?.();
+      }
+      return Promise.resolve(true);
+    }
+  );
+  const editor = {
+    changeShape,
+    curveSelection,
+    pending: false,
+    placementGestureActive: false,
+  } as unknown as Parameters<typeof ReviewShapeInspector>[0]['editor'];
+  const mountBoth = (busy = false) => {
+    act(() =>
+      root.render(
+        <ReviewTimelineResizeGuide
+          hover={null}
+          viewport={{ current: null }}
+          gutter={0}
+          width={1000}
+          duration={10}
+        >
+          <ReviewAnnotationEffectsTrack
+            instances={[]}
+            shapeClips={[shape]}
+            snapshots={[]}
+            duration={10}
+            time={2}
+            enabled
+            busy={busy}
+            selectedId={shape.id}
+            snapTimes={[]}
+            curveSelection={curveSelection}
+            onAddKeyAtResultTime={(id, resultTime) =>
+              addReviewShapeKeyAtResultTime(curveSelection, id, resultTime)
+            }
+            onEnabled={enabled}
+            onSelect={select}
+            onBegin={begin}
+            onPreview={preview}
+            onCommit={commit}
+            onCancel={cancel}
+          />
+          <InspectorLayout>
+            <ReviewShapeInspector
+              clip={shape}
+              editor={editor}
+              busy={busy}
+              segments={[]}
+              time={2}
+              seek={seek}
+            />
+          </InspectorLayout>
+        </ReviewTimelineResizeGuide>
+      )
+    );
+    const lane = host.querySelector<HTMLDivElement>(
+      '[data-ui="gallery.videoReview.annotationEffectsLane"]'
+    )!;
+    vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 100));
+    return lane;
+  };
+  const selectScope = async (label: string) => {
+    const trigger = host.querySelector<HTMLButtonElement>(
+      `button[aria-label="${i18n.translate('gallery.videoReview.keyframeProperty')}"]`
+    )!;
+    await act(async () => trigger.click());
+    const option = [...document.body.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(
+      (item) => item.textContent?.startsWith(label)
+    )!;
+    await act(async () => option.click());
+  };
+  const doubleClickAt = (lane: HTMLElement, x: number) => {
+    const block = lane.querySelector<HTMLElement>(`[data-annotation-effect-id="${shape.id}"]`)!;
+    act(() => {
+      block.dispatchEvent(
+        new MouseEvent('mousedown', { bubbles: true, button: 0, detail: 1, clientX: x })
+      );
+      block.dispatchEvent(
+        new MouseEvent('mousedown', { bubbles: true, button: 0, detail: 2, clientX: x })
+      );
+      block.dispatchEvent(
+        new MouseEvent('dblclick', { bubbles: true, button: 0, detail: 2, clientX: x })
+      );
+    });
+  };
+
+  // In "All properties" overview with 0 keys, double-click deterministically adds the first key on opacity only.
+  let lane = mountBoth();
+  await selectScope(i18n.translate('gallery.videoReview.keyframeAllProperties'));
+  doubleClickAt(lane, 300);
+  expect(Object.keys(shape.keys ?? {})).toEqual(['opacity']);
+  expect(shape.keys?.opacity?.map((k) => k.at)).toEqual([2]);
+  expect(seek).toHaveBeenLastCalledWith(3);
+
+  // With Width selected, double-click adds a sampled Width key at clicked time without touching other channels.
+  shape = editRectangleKeys(shape, [
+    { property: 'width', at: 0, value: 0.2 },
+    { property: 'width', at: 4, value: 0.6 },
+  ]);
+  lane = mountBoth();
+  await selectScope(i18n.translate('gallery.videoReview.annotationWidth'));
+  doubleClickAt(lane, 300);
+  const addedWidth = shape.keys?.width?.find((k) => Math.abs(k.at - 2) < 1e-6);
+  expect(addedWidth?.value).toBeCloseTo(0.4, 5);
+  expect(shape.keys?.opacity?.map((k) => k.at)).toEqual([2]);
+
+  // Busy blocks key insertion.
+  changeShape.mockClear();
+  lane = mountBoth(true);
+  doubleClickAt(lane, 250);
+  expect(changeShape).not.toHaveBeenCalled();
+});

@@ -11,6 +11,7 @@ import {
 import type {
   GpuPreviewPaintSource,
   GpuPreviewMaterial,
+  GpuPreviewRgbaSource,
   GpuPreviewSpotlightDimRegion,
   GpuPreviewSpotlightDimSource,
   GpuPreviewGroup,
@@ -37,12 +38,16 @@ export type Raster =
   | ImageBitmap
   | GpuPreviewMaterial
   | GpuPreviewPaintSource
+  | GpuPreviewRgbaSource
   | GpuPreviewSpotlightDimSource;
 export function isGpuMaterial(source: GpuPreviewLayer['source']): source is GpuPreviewMaterial {
   return 'kind' in source && source.kind === 'gpu-material';
 }
 export function isPaintSource(source: Raster): source is GpuPreviewPaintSource {
   return 'kind' in source && source.kind === 'paint';
+}
+export function isRgbaSource(source: GpuPreviewLayer['source']): source is GpuPreviewRgbaSource {
+  return 'kind' in source && source.kind === 'rgba-data';
 }
 export function isSpotlightDimSource(
   source: GpuPreviewLayer['source']
@@ -170,7 +175,8 @@ export function layerValues(layer: GpuPreviewLayer, output: Size, logical: Size)
       layer.source instanceof VideoFrame ||
       isGroup(layer.source) ||
       isPaintSource(layer.source) ||
-      isSpotlightDimSource(layer.source))
+      isSpotlightDimSource(layer.source) ||
+      isRgbaSource(layer.source))
   )
     throw new Error('GPU preview background sampling is unavailable.');
   if (
@@ -463,6 +469,13 @@ export function validateGpuPreviewFrame(
       for (const { canvas, cache, region } of spotlightCoverageInputs(raster.source))
         if (cache) retainKey(canvas, cache, region);
       hasSpotlightDim = true;
+    } else if (isRgbaSource(raster.source)) {
+      validSize(raster.source, maximumTextureDimension);
+      if (
+        !(raster.source.data instanceof Uint8Array) ||
+        raster.source.data.byteLength !== raster.source.width * raster.source.height * 4
+      )
+        throw new Error('GPU preview RGBA data is unavailable.');
     }
     if (raster.cache) retainKey(raster.source, raster.cache);
     else retainedKeys.add(`transient:${path}`);

@@ -2523,3 +2523,307 @@ it('carries the observation receipt of an admitted request through delayed rende
   expect(f.dependencies.publish).toHaveBeenCalled();
   f.scheduler.dispose();
 });
+
+it('forwards the observation receipt for visible paused and scrub renders only while active', async () => {
+  const f = fixture();
+  let recording = true;
+  const observed: string[] = [];
+  const observer = (phase: string) => {
+    observed.push(`start:${phase}`);
+    return (outcome: string) => observed.push(`end:${phase}:${outcome}`);
+  };
+  Object.assign(f.dependencies, {
+    performanceObserver: () => (recording ? observer : undefined),
+  });
+
+  f.scheduler.update({
+    ...f.state,
+    scene: 'paused',
+    visible: true,
+    playing: false,
+    interacting: false,
+    pausedTime: 1.5,
+  });
+  await f.step(0);
+  for (let turn = 0; turn < 12; turn++) await flush();
+  const pausedRequest = f.dependencies.render.mock.calls[0]![2] as {
+    performanceObserver?: typeof observer;
+  };
+  expect(pausedRequest.performanceObserver).toBe(observer);
+  expect(observed).toContain('start:request');
+  expect(observed).toContain('end:render:completed');
+  expect(observed).toContain('end:publish:completed');
+  expect(observed).toContain('end:request:completed');
+
+  observed.length = 0;
+  f.scheduler.update({
+    ...f.state,
+    scene: 'drag:1',
+    visible: true,
+    playing: false,
+    interacting: true,
+    pausedTime: 2.0,
+  });
+  await f.step(40);
+  for (let turn = 0; turn < 12; turn++) await flush();
+  const scrubRequest = f.dependencies.render.mock.calls[1]![2] as {
+    performanceObserver?: typeof observer;
+  };
+  expect(scrubRequest.performanceObserver).toBe(observer);
+  expect(observed).toContain('end:render:completed');
+  expect(observed).toContain('end:request:completed');
+
+  recording = false;
+  observed.length = 0;
+  f.scheduler.update({
+    ...f.state,
+    scene: 'paused-off',
+    visible: true,
+    playing: false,
+    interacting: false,
+    pausedTime: 3.0,
+  });
+  await f.step(80);
+  for (let turn = 0; turn < 12; turn++) await flush();
+  const offRequest = f.dependencies.render.mock.calls[2]![2] as {
+    performanceObserver?: typeof observer;
+  };
+  expect(offRequest.performanceObserver).toBeUndefined();
+  expect(observed).toEqual([]);
+  expect(f.dependencies.publish).toHaveBeenCalledTimes(3);
+  f.scheduler.dispose();
+});
+
+it('serializes buffered draw admission and lookahead while canShareDraw is false, then restores overlap', async () => {
+  const f = fixture(true, 3);
+  let allowShared = false;
+  let audioTime = 0;
+  let nextSample = 0;
+  let activeRenders = 0;
+  let maxConcurrentWhileExclusive = 0;
+  let maxConcurrentWhileShared = 0;
+  let captures = 0;
+  const renders: Array<{
+    time: number;
+    gate: ReturnType<typeof deferred<ReturnType<typeof f.lease>>>;
+    lease: ReturnType<typeof f.lease>;
+  }> = [];
+  const published: number[] = [];
+  Object.assign(f.dependencies, {
+    canShareDraw: () => allowShared,
+    canBufferPlayback: () => true,
+    maximumQueuedFrames: () => 6,
+    bufferedDisplayClock: () => ({ epoch: 1, mapRevision: 1, time: audioTime, fps: 30 }),
+    sampleTime: vi.fn(() => {
+      const value = nextSample / 30;
+      nextSample++;
+      return value;
+    }),
+  });
+  f.dependencies.capture.mockImplementation(() => {
+    captures++;
+    return f.lease(`captured-${captures}`);
+  });
+  f.dependencies.render.mockImplementation((_prepared, _captured, request) => {
+    const time = (request as { time: number }).time;
+    if (time === 0) return f.lease('frame-0');
+    activeRenders++;
+    if (!allowShared)
+      maxConcurrentWhileExclusive = Math.max(maxConcurrentWhileExclusive, activeRenders);
+    else maxConcurrentWhileShared = Math.max(maxConcurrentWhileShared, activeRenders);
+    const gate = deferred<ReturnType<typeof f.lease>>();
+    const lease = f.lease(`frame-${Math.round(time * 30)}`);
+    renders.push({ time, gate, lease });
+    return gate.promise.finally(() => {
+      activeRenders--;
+    });
+  });
+  Object.assign(f.dependencies, {
+    publish: vi.fn((_completed: string, request: { time: number }) => {
+      published.push(request.time);
+    }),
+  });
+
+  f.scheduler.update({ ...f.state, pausedTime: 0 });
+  try {
+    // Publish initial frame so buffered playback begins.
+    await f.step(0, 0);
+    for (let turn = 0; turn < 12; turn++) await flush();
+    expect(published).toEqual([0]);
+
+    // Trigger buffered fill while canShareDraw is false: 1 draw + 1 decoded lookahead.
+    await f.step(16, 16);
+    for (let turn = 0; turn < 12; turn++) await flush();
+    expect(activeRenders).toBe(1);
+    expect(maxConcurrentWhileExclusive).toBe(1);
+    expect(renders).toHaveLength(1);
+    // Initial frame + 1 drawing + 1 decoded lookahead = 3 captures (not 4).
+    expect(captures).toBe(3);
+
+    // Finish first exclusive draw -> second waiting frame starts solo, third decodes.
+    renders[0]!.gate.resolve(renders[0]!.lease);
+    for (let turn = 0; turn < 12; turn++) await flush();
+    expect(activeRenders).toBe(1);
+    expect(maxConcurrentWhileExclusive).toBe(1);
+    expect(renders).toHaveLength(2);
+    expect(captures).toBe(4);
+
+    // Restore shared draws -> the already-queued exclusive frame finishes, then two draws overlap.
+    allowShared = true;
+    renders[1]!.gate.resolve(renders[1]!.lease);
+    for (let turn = 0; turn < 12; turn++) await flush();
+    expect(activeRenders).toBe(1);
+    expect(renders).toHaveLength(3);
+
+    renders[2]!.gate.resolve(renders[2]!.lease);
+    for (let turn = 0; turn < 12; turn++) await flush();
+    expect(activeRenders).toBe(2);
+    expect(maxConcurrentWhileShared).toBe(2);
+    expect(renders).toHaveLength(5);
+
+    // Resolve remaining renders and advance clock to publish in order.
+    renders[3]!.gate.resolve(renders[3]!.lease);
+    renders[4]!.gate.resolve(renders[4]!.lease);
+    for (let turn = 0; turn < 12; turn++) await flush();
+    audioTime = 6 / 30;
+    await f.step(200, 200);
+    for (let turn = 0; turn < 12; turn++) await flush();
+    expect(published.length).toBeGreaterThanOrEqual(2);
+    expect(published.at(-1)).toBeGreaterThan(0);
+    for (const item of renders.slice(0, 5)) expect(item.lease.release).toHaveBeenCalledOnce();
+  } finally {
+    for (const item of renders) item.gate.resolve(item.lease);
+    f.scheduler.dispose();
+  }
+});
+
+it('decouples prep and display cadence (30/30, 60/30, 60/60) without invalidation or lease leaks', async () => {
+  const f = fixture(true, 4);
+  let prepFps = 30;
+  let displayFps = 30;
+  let audioTime = 1;
+  let lastSampleTime = 1;
+  const leases: Array<ReturnType<typeof f.lease>> = [];
+  const preparedTimes: number[] = [];
+  const publishedTimes: number[] = [];
+  const stagePublished = { s30_30: 0, s60_30: 0, s60_60: 0 };
+  const stagePrepared = { s30_30: 0, s60_30: 0, s60_60: 0 };
+  let activeStage: keyof typeof stagePublished = 's30_30';
+  let activeLeases = 0;
+  let peakActiveLeases = 0;
+  let initialized = false;
+
+  Object.assign(f.dependencies, {
+    canShareDraw: () => true,
+    canBufferPlayback: () => true,
+    maximumQueuedFrames: () => 5,
+    bufferedDisplayClock: () => ({
+      epoch: 1,
+      mapRevision: 1,
+      time: audioTime,
+      fps: displayFps,
+      displayFps,
+    }),
+    sampleTime: vi.fn(() => {
+      if (!initialized) {
+        initialized = true;
+        return 1;
+      }
+      const nextIndex = Math.floor(lastSampleTime * prepFps + 1e-6) + 1;
+      lastSampleTime = nextIndex / prepFps;
+      return lastSampleTime;
+    }),
+  });
+
+  f.dependencies.render.mockImplementation((_prepared, _captured, request) => {
+    const time = (request as { time: number }).time;
+    const base = f.lease(`frame-${time.toFixed(4)}`);
+    activeLeases++;
+    peakActiveLeases = Math.max(peakActiveLeases, activeLeases);
+    const wrapped = {
+      value: base.value,
+      release: vi.fn(() => {
+        activeLeases--;
+        base.release();
+      }),
+    };
+    leases.push(wrapped);
+    if (time > 1) {
+      preparedTimes.push(time);
+      stagePrepared[activeStage]++;
+    }
+    return wrapped;
+  });
+
+  Object.assign(f.dependencies, {
+    publish: vi.fn((_completed: string, request: { time: number }) => {
+      const time = request.time;
+      publishedTimes.push(time);
+      if (time > 1) stagePublished[activeStage]++;
+    }),
+  });
+
+  f.scheduler.update({ ...f.state, pausedTime: 1 });
+  try {
+    // Initial frame publishes to enter buffered playback.
+    await f.step(0, 0);
+    for (let turn = 0; turn < 12; turn++) await flush();
+    expect(publishedTimes).toEqual([1]);
+
+    const period60 = 1000 / 60;
+    const runStage = async (
+      stage: keyof typeof stagePublished,
+      nextPrepFps: number,
+      nextDisplayFps: number,
+      startTick: number,
+      tickCount: number
+    ) => {
+      activeStage = stage;
+      prepFps = nextPrepFps;
+      displayFps = nextDisplayFps;
+      for (let i = 0; i < tickCount; i++) {
+        const tickIndex = startTick + i;
+        const refresh = tickIndex * period60;
+        audioTime = 1 + refresh / 1000;
+        await f.step(refresh, refresh);
+        for (let turn = 0; turn < 10; turn++) await flush();
+      }
+    };
+
+    // 36 ticks at 60Hz = 600ms per stage.
+    await runStage('s30_30', 30, 30, 1, 36);
+    await runStage('s60_30', 60, 30, 37, 36);
+    await runStage('s60_60', 60, 60, 73, 36);
+
+    // Strictly monotonic published frame times (no duplicate or stale publications).
+    for (let i = 1; i < publishedTimes.length; i++) {
+      expect(publishedTimes[i]!).toBeGreaterThan(publishedTimes[i - 1]!);
+    }
+
+    // 30/30 baseline: ~18 frames prepared and ~18 published in 600ms.
+    expect(stagePrepared.s30_30).toBeGreaterThanOrEqual(15);
+    expect(stagePrepared.s30_30).toBeLessThanOrEqual(24);
+    expect(stagePublished.s30_30).toBeGreaterThanOrEqual(15);
+    expect(stagePublished.s30_30).toBeLessThanOrEqual(20);
+
+    // 60/30: preparation doubles (~36 in 600ms) while display stays capped at ~30Hz (~18 in 600ms).
+    expect(stagePrepared.s60_30).toBeGreaterThanOrEqual(30);
+    expect(stagePublished.s60_30).toBeGreaterThanOrEqual(15);
+    expect(stagePublished.s60_30).toBeLessThanOrEqual(20);
+    expect(stagePrepared.s60_30).toBeGreaterThan(stagePublished.s60_30 + 10);
+
+    // 60/60: both preparation and display run at ~60Hz (~36 in 600ms).
+    expect(stagePrepared.s60_60).toBeGreaterThanOrEqual(30);
+    expect(stagePublished.s60_60).toBeGreaterThanOrEqual(30);
+    expect(stagePublished.s60_60).toBeGreaterThan(stagePublished.s60_30 + 10);
+
+    // Ready pool and leases stay strictly bounded (queuedCapacity 5 + 1 in-flight/front slack).
+    expect(peakActiveLeases).toBeLessThanOrEqual(7);
+  } finally {
+    f.scheduler.dispose();
+  }
+  for (let turn = 0; turn < 8; turn++) await flush();
+  expect(activeLeases).toBe(0);
+  expect(leases.length).toBeGreaterThan(0);
+  for (const lease of leases) expect(lease.release).toHaveBeenCalledOnce();
+});

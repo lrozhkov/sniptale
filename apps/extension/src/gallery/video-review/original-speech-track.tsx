@@ -8,7 +8,7 @@ import {
   ReviewTrackVisibilityButton,
 } from './track-row';
 import { useReviewResizeBoundary } from './timeline-resize-guide';
-import { Captions, ClosedCaption } from 'lucide-react';
+import { Captions, CaptionsOff } from 'lucide-react';
 import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReviewTextFragment } from '../../features/video/review/text-document';
 import { packReviewTextRows } from '../../features/video/review/text-projection';
@@ -218,7 +218,7 @@ const ReviewTextLane = memo(function ReviewTextLane(props: TextLaneProps) {
           onToggle={() =>
             (props.beforeAction ?? ((action) => action()))(() => props.onToggleCaptions?.())
           }
-          icon={ClosedCaption}
+          icon={props.captionsEnabled ? Captions : CaptionsOff}
         />
       }
     >

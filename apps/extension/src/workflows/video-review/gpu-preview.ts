@@ -2,8 +2,15 @@ import {
   drawReviewGraphic,
   reviewGraphicsAt,
 } from '../../features/video/composition/draw/annotation-graphics';
-import type { GpuPreviewRasterProgram } from '../../features/video/composition/canvas/gpu-preview-types';
 import type {
+  GpuPreviewPresentationMode,
+  GpuPreviewPresentationStep,
+  GpuPreviewRasterProgram,
+} from '../../features/video/composition/canvas/gpu-preview-types';
+import type {
+  PreviewGlTransitionFixedSide,
+  PreviewGpuDeviceTiming,
+  PreviewGpuFenceState,
   PreviewPerformanceObserver,
   PreviewPerformanceOutcome,
 } from '../video/preview-performance-observation';
@@ -101,6 +108,7 @@ import {
   reviewGpuCameraShadowRole,
   reviewGpuSplitMaskRole,
   reviewGpuFinishLayers,
+  reviewGpuSolidFillSource,
   reviewGpuViewportAnnotationLayers,
   type reviewGpuContentLayers,
   type ReviewGpuCamera,
@@ -224,6 +232,8 @@ export interface ReviewGpuPresentedFrame {
   outputKind: 'gpu-surface';
   /** Deferred frames can reuse the matching display canvas at the accepted publication. */
   publishImage?(front?: HTMLCanvasElement): HTMLCanvasElement;
+  /** Optional same-frame visible publication receipt for the active diagnostic recorder. */
+  beginPublish?(): ((outcome: 'completed' | 'failed') => void) | undefined;
   /** This surface used the retained window draw list. */
   preparedWindow?: true;
   /** A completed primary-source GPU surface can be queued on the edited playback clock. */
@@ -328,6 +338,103 @@ function hasReachableAreaLens(scene: PreviewScene): boolean {
   );
 }
 
+// 60 FPS live pixel budget (half of 720p): above this area, heavy overlapping effects during a GL
+// transition start one step down as an unconfirmed trial and promote back up on fast GPUs.
+const HEAVY_GL_SAFE_START_MIN_PIXELS = (1280 * 720) / 2;
+
+function describeGlTransitionQuality(args: {
+  scene: PreviewScene;
+  transitionPlan: ReviewGpuCutTransition['blend']['plan'] | undefined;
+  styleBlend: NonNullable<ReturnType<typeof resolveReviewPreviewStyleTransitionAtTime>> | null;
+  resultOffset: number | undefined;
+  pixels: number;
+}): { workloadKey: string; initialLevel: number } {
+  const { scene, transitionPlan, styleBlend, resultOffset, pixels } = args;
+  const offset = resultOffset ?? 0;
+  const windowStart = transitionPlan
+    ? transitionPlan.seam - transitionPlan.before + offset
+    : styleBlend!.window.start;
+  const windowEnd = transitionPlan
+    ? transitionPlan.seam + transitionPlan.after + offset
+    : styleBlend!.window.end;
+  const transition = transitionPlan ?? styleBlend!.transition;
+  const selectionName = transition.type === 'gl' ? transition.selection.name : '';
+  const transitionScope = transitionPlan?.scope ?? 'scene';
+
+  let has3d = false;
+  let hasDof = false;
+  let hasLens = false;
+  let hasSpotlight = false;
+  let hasBorder = false;
+  for (const region of scene.zoomRegions) {
+    if (region.dormant || region.end < windowStart || region.start > windowEnd) continue;
+    if (region.perspective?.enabled || region.keys?.some((key) => key.family === '3d'))
+      has3d = true;
+    if (
+      (region.depthOfField?.enabled && region.depthOfField.strength > 0) ||
+      region.keys?.some(
+        (key) => key.family === '3d' && key.depthOfField?.enabled && key.depthOfField.strength > 0
+      )
+    )
+      hasDof = true;
+    if (
+      (region.spotlight?.effect === 'magnify' && (region.spotlight.magnification ?? 2) > 1) ||
+      region.keys?.some((key) => key.family === 'lens' && (key.spotlight.magnification ?? 2) > 1)
+    )
+      hasLens = true;
+    if (
+      (region.spotlight && region.spotlight.effect !== 'magnify') ||
+      region.keys?.some((key) => key.family === 'spotlight')
+    )
+      hasSpotlight = true;
+    if (region.border || region.keys?.some((key) => key.family === 'border')) hasBorder = true;
+  }
+  const hasMagnifyCue = scene.clicks.some(
+    (cue) =>
+      !cue.gesture &&
+      cue.settings.effect === 'magnify' &&
+      Number.isFinite(cue.start) &&
+      Number.isFinite(cue.end) &&
+      cue.end > cue.start &&
+      cue.end >= windowStart &&
+      cue.start <= windowEnd &&
+      Number.isFinite(cue.settings.magnification ?? 1.6) &&
+      (cue.settings.magnification ?? 1.6) > 1
+  );
+  const hasSourceFilters = hasReviewPreviewSourceFilters(scene);
+  const hasAnnotations = Boolean(
+    scene.annotationEffects?.lane.enabled &&
+    scene.annotationEffects.lane.instances.some(
+      (instance) => instance.enabled && instance.end >= windowStart && instance.start <= windowEnd
+    )
+  );
+  const hasWebcam = Boolean(scene.webcam?.enabled);
+  const hasBackgroundMotion =
+    hasSceneBackgroundMotion(scene.background.motion) ||
+    hasWindowKeys(scene.background.motion?.keys);
+
+  const flags = [
+    has3d ? '3d' : '',
+    hasDof ? 'dof' : '',
+    hasLens ? 'lens' : '',
+    hasSpotlight ? 'spot' : '',
+    hasBorder ? 'border' : '',
+    hasMagnifyCue ? 'mcue' : '',
+    hasSourceFilters ? 'flt' : '',
+    hasAnnotations ? 'ann' : '',
+    hasWebcam ? 'cam' : '',
+    hasBackgroundMotion ? 'bgm' : '',
+  ]
+    .filter(Boolean)
+    .join(',');
+
+  const heavyOverlap = has3d || hasDof || hasLens || hasMagnifyCue || hasSourceFilters;
+  return {
+    workloadKey: `${transitionPlan ? 'cut' : 'style'}:${transitionScope}:${selectionName}:${flags}`,
+    initialLevel: heavyOverlap && pixels > HEAVY_GL_SAFE_START_MIN_PIXELS ? 1 : 0,
+  };
+}
+
 /** Request-owned artwork permits authored camera and overlay motion between pending frames. */
 export function reviewGpuPreviewConcurrency(
   scene: PreviewScene,
@@ -422,6 +529,7 @@ export function createReviewGpuPreview(args: {
   let active = 0;
   let publicationHolds = 0;
   const failedProviders = new WeakSet<GpuPreviewRenderer>();
+  const pendingSubmissions = new WeakMap<GpuPreviewRenderer, number>();
   const warmedEffectsProviders = new WeakSet<GpuPreviewRenderer>();
   const inspectedWarmScenes = new WeakMap<GpuPreviewRenderer, PreviewScene>();
   const effectQuality = createPreviewEffectQuality();
@@ -540,6 +648,7 @@ export function createReviewGpuPreview(args: {
     annotations: AnnotationSource | undefined;
     cursor: PreviewScene['recordedCursor'];
     demandDriven: boolean;
+    prepared: boolean;
     preparationKey?: object;
     omitAnnotationText: boolean;
     raster: Dimensions;
@@ -901,7 +1010,8 @@ export function createReviewGpuPreview(args: {
       !styleTransition &&
       !input.cameraOverride &&
       !!geometry.layout.spatial;
-    const quality =
+    const displayPixels = dimensions.backing.width * dimensions.backing.height;
+    const glQualityDescriptor =
       output.kind === 'presentation' &&
       output.playback &&
       !input.exportEnhancer &&
@@ -910,14 +1020,30 @@ export function createReviewGpuPreview(args: {
       input.preparationSignal &&
       scalableScope &&
       (transitionPlan ?? styleBlend?.transition)?.type === 'gl'
+        ? describeGlTransitionQuality({
+            scene: output.effectQualityScene ?? scene,
+            transitionPlan,
+            styleBlend,
+            resultOffset: input.transition?.resultOffset,
+            pixels: Math.min(output.effectPixelLimit, displayPixels),
+          })
+        : undefined;
+    const quality =
+      glQualityDescriptor &&
+      output.kind === 'presentation' &&
+      output.effectPixelLimit &&
+      input.preparationSignal &&
+      scalableScope
         ? effectQuality.select({
             scene: output.effectQualityScene ?? scene,
             scope: scalableScope,
+            workloadKey: glQualityDescriptor.workloadKey,
+            initialLevel: glQualityDescriptor.initialLevel,
             resultTime: geometry.resultTime,
             fps: input.fps ?? 30,
             signal: input.preparationSignal,
             basePixels: output.effectPixelLimit,
-            displayPixels: dimensions.backing.width * dimensions.backing.height,
+            displayPixels,
           })
         : undefined;
     const transitionDimensions = quality
@@ -1122,8 +1248,30 @@ export function createReviewGpuPreview(args: {
     };
     const observe =
       output.kind === 'presentation' && output.playback ? input.performanceObserver : undefined;
+    const isGlTransition =
+      !preparingEndpoint && (transitionPlan ?? styleBlend?.transition)?.type === 'gl';
+    let glFixedSide: PreviewGlTransitionFixedSide = 'no-reuse';
     let finishSetup = observe?.('gpuSetup');
     let finishCompletion: ReturnType<PreviewPerformanceObserver>;
+    let gpuFrame: ReturnType<NonNullable<PreviewPerformanceObserver['beginGpuFrame']>> | undefined;
+    let gpuFrameFinished = false;
+    const finishGpuFrame = (outcome: PreviewPerformanceOutcome) => {
+      if (!gpuFrame || gpuFrameFinished) return;
+      gpuFrameFinished = true;
+      try {
+        gpuFrame.finish?.(outcome);
+      } catch {
+        // Keep the frame outcome independent of the diagnostic receiver.
+      }
+    };
+    let submittedProvider: GpuPreviewRenderer | undefined;
+    const releaseSubmittedProvider = () => {
+      if (!submittedProvider) return;
+      const next = (pendingSubmissions.get(submittedProvider) ?? 1) - 1;
+      if (next > 0) pendingSubmissions.set(submittedProvider, next);
+      else pendingSubmissions.delete(submittedProvider);
+      submittedProvider = undefined;
+    };
     let diagnosticOutcome: PreviewPerformanceOutcome = 'discarded';
     try {
       initialization ??= createGpuPreviewRenderer({
@@ -1713,6 +1861,7 @@ export function createReviewGpuPreview(args: {
               annotations: input.annotations ?? undefined,
               cursor: endpointInput.sideScene.recordedCursor,
               demandDriven: onDemandFixedEndpoint,
+              prepared: preparingEndpoint,
               ...(input.fixedPreparationKey ? { preparationKey: input.fixedPreparationKey } : {}),
               omitAnnotationText: candidateOmitText,
               raster: candidateRaster,
@@ -1739,6 +1888,8 @@ export function createReviewGpuPreview(args: {
             previous.annotationRaster.backing.height === fixed.annotationRaster.backing.height
           ) {
             if (input.fixedPreparationKey) previous.preparationKey = input.fixedPreparationKey;
+            if (observe && isGlTransition && !preparingEndpoint)
+              glFixedSide = previous.prepared ? 'prepared-hit' : 'on-demand-reuse';
             primitives.retain(previous.retain());
             return preparingEndpoint
               ? previous.source
@@ -1991,6 +2142,7 @@ export function createReviewGpuPreview(args: {
             sideIndex === fixedSideIndex &&
             side.sample === expectedFixedSample
           ) {
+            if (observe && isGlTransition) glFixedSide = 'prepared-hit';
             sources.push(fixedEndpointWithCurrentText(input.fixedCutSide.bitmap));
             continue;
           }
@@ -2214,23 +2366,37 @@ export function createReviewGpuPreview(args: {
           selectedSample
         );
         if (styleTransition?.transition.type === 'fade-black' && styleTransition.fadeOpacity > 0) {
-          const fill = primitives.raster(
-            'preview-gpu-style-fade',
-            { width: 2, height: 2 },
-            (context) => {
-              context.globalAlpha = styleTransition.fadeOpacity;
-              context.fillStyle = styleTransition.transition.color ?? '#000000';
-              context.fillRect(0, 0, 2, 2);
-            }
-          );
+          const solid = reviewGpuSolidFillSource([
+            {
+              color: styleTransition.transition.color ?? '#000000',
+              opacity: styleTransition.fadeOpacity,
+            },
+          ]);
+          const fillLayer: GpuPreviewLayer = solid
+            ? {
+                source: solid.source,
+                rect: full,
+                inverse: identity,
+                cache: { key: 'preview-gpu-style-fade', revision: solid.revision },
+              }
+            : {
+                source: primitives.raster(
+                  'preview-gpu-style-fade',
+                  { width: 2, height: 2 },
+                  (context) => {
+                    context.globalAlpha = styleTransition.fadeOpacity;
+                    context.fillStyle = styleTransition.transition.color ?? '#000000';
+                    context.fillRect(0, 0, 2, 2);
+                  }
+                ),
+                rect: full,
+                inverse: identity,
+              };
           main = {
             kind: 'group',
             output: dimensions.backing,
             logical: dimensions.canonical,
-            layers: [
-              { source: main, rect: full, inverse: identity },
-              { source: fill, rect: full, inverse: identity },
-            ],
+            layers: [{ source: main, rect: full, inverse: identity }, fillLayer],
           };
         }
       }
@@ -2355,18 +2521,61 @@ export function createReviewGpuPreview(args: {
       const provider = renderer;
       const measuresGpuWork = provider.measuresGpuWork === true;
       const sampleGpuWork = measuresGpuWork && quality?.sampleGpuWork;
-      // Share a GL quality sample when one was already planned.
-      const recordGpuWork =
-        !quality || sampleGpuWork || !measuresGpuWork ? observe?.sampleGpuWork?.() : undefined;
+      // Share a GL quality sample when one was already planned; otherwise take a bounded
+      // diagnostic-only sample without altering quality adaptation.
+      const recordGpuWork = observe?.sampleGpuWork?.();
       if (!measuresGpuWork) recordGpuWork?.(undefined);
+      const deviceWorkRequested = Boolean(sampleGpuWork || recordGpuWork);
+      const beginGpuFrame = observe?.beginGpuFrame;
+      const frameTransfers = beginGpuFrame
+        ? { uploads: 0, uploadBytes: 0, textures: 0, textureBytes: 0 }
+        : undefined;
+      const observePhase =
+        observe && frameTransfers
+          ? Object.assign((phase: Parameters<PreviewPerformanceObserver>[0]) => observe(phase), {
+              recordGpuTransfer: (kind: 'upload' | 'texture', bytes: number) => {
+                if (kind === 'upload') {
+                  frameTransfers.uploads++;
+                  frameTransfers.uploadBytes += bytes;
+                } else {
+                  frameTransfers.textures++;
+                  frameTransfers.textureBytes += bytes;
+                }
+                observe.recordGpuTransfer?.(kind, bytes);
+              },
+            })
+          : observe;
+      let gpuFrameSubmitted = false;
+      let earlyGpuWork:
+        | { received: boolean; gpuMs: number | undefined; timing?: PreviewGpuDeviceTiming }
+        | undefined =
+        beginGpuFrame && !measuresGpuWork && recordGpuWork
+          ? { received: true, gpuMs: undefined }
+          : undefined;
       let measuredGpuMs: number | undefined | null =
         measuresGpuWork && !sampleGpuWork ? null : undefined;
       let timingReceived = false;
       let completion: { durationMs: number; pressure: PreviewEffectPlaybackPressure } | undefined;
-      const reportQuality = () => {
+      const reportQuality = (recheckHold = false) => {
         if (!quality || !completion || (sampleGpuWork && !timingReceived)) return;
-        quality.observe(completion.durationMs, completion.pressure, measuredGpuMs);
+        const settled = completion;
         completion = undefined;
+        if (
+          disposed ||
+          disabled ||
+          failedProviders.has(provider) ||
+          signal.aborted ||
+          input.preparationSignal?.aborted
+        )
+          return;
+        const pressure =
+          recheckHold &&
+          !settled.pressure.holdAdaptation &&
+          output.kind === 'presentation' &&
+          output.readEffectPlaybackPressure?.()?.holdAdaptation === true
+            ? { ...settled.pressure, holdAdaptation: true }
+            : settled.pressure;
+        quality.observe(settled.durationMs, pressure, measuredGpuMs);
       };
       const sourceRasterPixelLimit =
         output.kind === 'presentation' &&
@@ -2375,28 +2584,116 @@ export function createReviewGpuPreview(args: {
         args.preparedScene
           ? effectQuality.sourceRasterPixelLimit(
               output.effectQualityScene ?? materialScene,
-              output.effectPixelLimit
+              quality?.pixelLimit ?? output.effectPixelLimit
             )
           : undefined;
+      let presentationMode: GpuPreviewPresentationMode | undefined;
+      let acquireTextureAtMs: number | undefined;
+      let acquireTextureMs: number | undefined;
       const request = {
         ...(quality || observe
           ? {
-              ...(observe ? { observePhase: observe } : {}),
+              ...(observe
+                ? {
+                    ...(observePhase ? { observePhase } : {}),
+                    ...(beginGpuFrame
+                      ? {
+                          observeBarriers: (
+                            barrier: 'fence' | 'validation',
+                            outcome: 'completed' | 'failed'
+                          ) => {
+                            gpuFrame?.barrier(barrier, outcome);
+                          },
+                          observeFenceState: (state: PreviewGpuFenceState) => {
+                            gpuFrame?.fenceState?.(state);
+                          },
+                          observePresentation: {
+                            mode: (mode: GpuPreviewPresentationMode) => {
+                              presentationMode = mode;
+                            },
+                            begin: (step: GpuPreviewPresentationStep) => {
+                              if (step === 'acquireTexture') {
+                                const readTimeMs = observe.readTimeMs;
+                                if (readTimeMs) {
+                                  const startedAt = readTimeMs();
+                                  if (startedAt === undefined) return undefined;
+                                  return (outcome: 'completed' | 'failed') => {
+                                    if (outcome !== 'completed') return;
+                                    const finishedAt = readTimeMs();
+                                    if (finishedAt === undefined) return;
+                                    acquireTextureAtMs = finishedAt;
+                                    acquireTextureMs = Math.max(0, finishedAt - startedAt);
+                                  };
+                                }
+                                const startedAt = performance.now();
+                                return (outcome: 'completed' | 'failed') => {
+                                  if (outcome !== 'completed') return;
+                                  acquireTextureMs = Math.max(0, performance.now() - startedAt);
+                                };
+                              }
+                              return gpuFrame?.beginHandoff?.();
+                            },
+                          },
+                        }
+                      : {}),
+                  }
+                : {}),
               onSubmitted: () => {
+                if (beginGpuFrame) {
+                  const priorOutstanding = pendingSubmissions.get(provider) ?? 0;
+                  pendingSubmissions.set(provider, priorOutstanding + 1);
+                  submittedProvider = provider;
+                  gpuFrameSubmitted = true;
+                  gpuFrame = observe?.beginGpuFrame?.({
+                    priorOutstanding,
+                    deviceWorkSampled: deviceWorkRequested,
+                    resultTime: geometry.resultTime,
+                    deviceKey: provider,
+                    ...(frameTransfers ? { transfers: { ...frameTransfers } } : {}),
+                    ...(presentationMode ? { presentationMode } : {}),
+                    ...(acquireTextureAtMs !== undefined ? { acquireTextureAtMs } : {}),
+                    ...(acquireTextureMs !== undefined ? { acquireTextureMs } : {}),
+                    workingWidth: transitionDimensions.backing.width,
+                    workingHeight: transitionDimensions.backing.height,
+                  });
+                  if (earlyGpuWork?.received) {
+                    if (earlyGpuWork.timing)
+                      gpuFrame?.deviceWork(earlyGpuWork.gpuMs, earlyGpuWork.timing);
+                    else gpuFrame?.deviceWork(earlyGpuWork.gpuMs);
+                  }
+                  earlyGpuWork = undefined;
+                }
                 observe?.recordGpuAllocation?.(provider.allocatedBytes);
+                if (isGlTransition)
+                  observe?.recordGlTransitionFrame?.(
+                    glFixedSide,
+                    transitionDimensions.backing.width,
+                    transitionDimensions.backing.height
+                  );
                 if (quality) submittedAt = performance.now();
                 finishSetup?.('completed');
                 finishSetup = undefined;
                 finishCompletion = observe?.('gpuCompletion');
               },
-              ...(measuresGpuWork && (sampleGpuWork || recordGpuWork)
+              ...(measuresGpuWork && deviceWorkRequested
                 ? {
                     ...(sampleGpuWork ? {} : { diagnosticGpuWork: true as const }),
-                    onGpuWork: (gpuMs: number | undefined) => {
+                    ...(beginGpuFrame ? { recordGpuTiming: true as const } : {}),
+                    onGpuWork: (gpuMs: number | undefined, timing?: PreviewGpuDeviceTiming) => {
+                      if (disposed || disabled || failedProviders.has(provider) || signal.aborted)
+                        return;
                       if (sampleGpuWork) {
                         measuredGpuMs = gpuMs;
                         timingReceived = true;
-                        reportQuality();
+                        reportQuality(true);
+                      }
+                      if (gpuFrame) {
+                        if (timing) gpuFrame.deviceWork(gpuMs, timing);
+                        else gpuFrame.deviceWork(gpuMs);
+                      } else if (beginGpuFrame && !gpuFrameSubmitted) {
+                        earlyGpuWork = timing
+                          ? { received: true, gpuMs, timing }
+                          : { received: true, gpuMs };
                       }
                       recordGpuWork?.(gpuMs);
                     },
@@ -2415,9 +2712,11 @@ export function createReviewGpuPreview(args: {
         const lease = output.acquireOutput(dimensions.backing, provider);
         acquiredOutput = lease;
         await lease.surface.present(request);
+        releaseSubmittedProvider();
         signal.throwIfAborted();
         finishCompletion?.('completed');
         finishCompletion = undefined;
+        finishGpuFrame('completed');
         if (quality && submittedAt !== undefined) {
           const pressure = output.readEffectPlaybackPressure?.();
           if (pressure) {
@@ -2482,6 +2781,25 @@ export function createReviewGpuPreview(args: {
           canvas: lease.canvas,
           outputKind: 'gpu-surface',
           ...(lease.publishImage ? { publishImage: lease.publishImage } : {}),
+          ...(gpuFrame?.beginPublish
+            ? {
+                beginPublish: () => {
+                  try {
+                    const finish = gpuFrame?.beginPublish?.();
+                    if (!finish) return undefined;
+                    return (outcome: 'completed' | 'failed') => {
+                      try {
+                        finish(outcome);
+                      } catch {
+                        // Keep publication independent of the diagnostic receiver.
+                      }
+                    };
+                  } catch {
+                    return undefined;
+                  }
+                },
+              }
+            : {}),
           ...(preparedWindow ? { preparedWindow: true as const } : {}),
           ...(args.preparedScene &&
           !input.cameraOverride &&
@@ -2549,8 +2867,10 @@ export function createReviewGpuPreview(args: {
     } finally {
       const outcome =
         signal.aborted && diagnosticOutcome === 'discarded' ? 'aborted' : diagnosticOutcome;
+      releaseSubmittedProvider();
       finishSetup?.(outcome);
       finishCompletion?.(outcome);
+      finishGpuFrame(outcome);
       for (const window of Object.values(slot.artwork?.windows ?? {}))
         window?.program.releaseFrame();
       preparedEffects?.release();

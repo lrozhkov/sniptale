@@ -181,15 +181,147 @@ it('requests optional timestamps and completes pixels without waiting for their 
   expect(g.transfer).toHaveBeenCalledTimes(2);
   expect(resolve).toHaveBeenCalledOnce();
   expect(copy).toHaveBeenCalledOnce();
+  expect(skipped).toHaveBeenCalledExactlyOnceWith(undefined);
   map.resolve(undefined);
   await vi.waitFor(() => expect(observe).toHaveBeenCalledWith(9));
-  expect(skipped).not.toHaveBeenCalled();
   await renderer.render(request());
   expect(resolve).toHaveBeenCalledOnce();
   renderer.dispose();
   expect(query.destroy).toHaveBeenCalledOnce();
   expect(read.destroy).toHaveBeenCalledOnce();
 });
+
+it('defers quality readback until after fence and validation without blocking publish or next frame', async () => {
+  const g = graphics();
+  Object.assign(g.adapter, { features: new Set(['timestamp-query']) });
+  const query = { destroy: vi.fn() };
+  Object.assign(g.device, { createQuerySet: vi.fn(() => query) });
+  const map = deferred<void>();
+  const read = {
+    destroy: vi.fn(),
+    mapAsync: vi.fn(() => map.promise),
+    getMappedRange: () => new BigUint64Array([1_000_000n, 10_000_000n]).buffer,
+    unmap: vi.fn(),
+  };
+  const buffer = g.device.createBuffer.getMockImplementation()!;
+  g.device.createBuffer.mockImplementation((descriptor?: GPUBufferDescriptor) =>
+    descriptor?.usage === 0x9 ? read : buffer()
+  );
+  const createEncoder = g.device.createCommandEncoder.getMockImplementation()!;
+  g.device.createCommandEncoder.mockImplementation(() => ({
+    ...createEncoder(),
+    resolveQuerySet: vi.fn(),
+    copyBufferToBuffer: vi.fn(),
+  }));
+  const fence = deferred<void>();
+  const validation = deferred<{ message: string } | null>();
+  g.queue.onSubmittedWorkDone.mockReturnValueOnce(fence.promise);
+  g.device.popErrorScope.mockReturnValueOnce(validation.promise);
+
+  const renderer = await owner({ measureGpuWork: true });
+  const observe = vi.fn();
+  const pending = renderer.render({ ...request(), onGpuWork: observe });
+  try {
+    await vi.waitFor(() => {
+      expect(g.queue.onSubmittedWorkDone).toHaveBeenCalledOnce();
+      expect(g.device.popErrorScope).toHaveBeenCalledOnce();
+    });
+    expect(read.mapAsync).not.toHaveBeenCalled();
+    expect(g.transfer).not.toHaveBeenCalled();
+
+    fence.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(read.mapAsync).not.toHaveBeenCalled();
+    expect(g.transfer).not.toHaveBeenCalled();
+
+    validation.resolve(null);
+    await pending;
+    expect(g.transfer).toHaveBeenCalledOnce();
+    expect(read.mapAsync).toHaveBeenCalledOnce();
+    expect(observe).not.toHaveBeenCalled();
+
+    const skipped = vi.fn();
+    await renderer.render({ ...request(), onGpuWork: skipped });
+    expect(g.transfer).toHaveBeenCalledTimes(2);
+    expect(read.mapAsync).toHaveBeenCalledOnce();
+    expect(skipped).toHaveBeenCalledExactlyOnceWith(undefined);
+
+    map.resolve();
+    await vi.waitFor(() => expect(observe).toHaveBeenCalledExactlyOnceWith(9));
+  } finally {
+    fence.resolve();
+    validation.resolve(null);
+    map.resolve();
+    await pending.catch(() => {});
+  }
+});
+
+it.each(['validation', 'fence'] as const)(
+  'does not start adaptive quality readback when %s fails',
+  async (failureKind) => {
+    const g = graphics();
+    Object.assign(g.adapter, { features: new Set(['timestamp-query']) });
+    const query = { destroy: vi.fn() };
+    Object.assign(g.device, { createQuerySet: vi.fn(() => query) });
+    const map = deferred<void>();
+    const read = {
+      destroy: vi.fn(),
+      mapAsync: vi.fn(() => map.promise),
+      getMappedRange: () => new BigUint64Array([1_000_000n, 10_000_000n]).buffer,
+      unmap: vi.fn(),
+    };
+    const buffer = g.device.createBuffer.getMockImplementation()!;
+    g.device.createBuffer.mockImplementation((descriptor?: GPUBufferDescriptor) =>
+      descriptor?.usage === 0x9 ? read : buffer()
+    );
+    const createEncoder = g.device.createCommandEncoder.getMockImplementation()!;
+    g.device.createCommandEncoder.mockImplementation(() => ({
+      ...createEncoder(),
+      resolveQuerySet: vi.fn(),
+      copyBufferToBuffer: vi.fn(),
+    }));
+    const fence = deferred<void>();
+    const validation = deferred<{ message: string } | null>();
+    g.queue.onSubmittedWorkDone.mockReturnValueOnce(fence.promise);
+    g.device.popErrorScope.mockReturnValueOnce(validation.promise);
+
+    const renderer = await owner({ measureGpuWork: true });
+    const observe = vi.fn();
+    const pending = renderer.render({ ...request(), onGpuWork: observe });
+    try {
+      await vi.waitFor(() => {
+        expect(g.queue.onSubmittedWorkDone).toHaveBeenCalledOnce();
+        expect(g.device.popErrorScope).toHaveBeenCalledOnce();
+      });
+      expect(read.mapAsync).not.toHaveBeenCalled();
+      if (failureKind === 'validation') {
+        fence.resolve();
+        validation.resolve({ message: 'invalid pass' });
+        await expect(pending).rejects.toThrow('invalid pass');
+      } else {
+        fence.reject(new Error('queue lost'));
+        validation.resolve(null);
+        await expect(pending).rejects.toThrow('GPU preview queue failed.');
+      }
+      expect(read.mapAsync).not.toHaveBeenCalled();
+      expect(observe).not.toHaveBeenCalled();
+
+      if (failureKind === 'validation') {
+        const nextObserve = vi.fn();
+        await renderer.render({ ...request(), onGpuWork: nextObserve });
+        expect(read.mapAsync).toHaveBeenCalledOnce();
+        map.resolve();
+        await vi.waitFor(() => expect(nextObserve).toHaveBeenCalledExactlyOnceWith(9));
+      }
+    } finally {
+      fence.resolve();
+      validation.resolve(null);
+      map.resolve();
+      await pending.catch(() => {});
+    }
+  }
+);
 
 function timestampProbe() {
   const g = graphics();
@@ -309,6 +441,311 @@ it('cancels a diagnostic map on another slot before registering a later frame fe
     diagnosticFence.resolve();
     diagnosticMap.resolve();
     await Promise.all([first, second]);
+  }
+});
+
+it('reports pending quality readbacks at fence, excluding current, diagnostic, and unsubmitted queries', async () => {
+  const g = graphics();
+  Object.assign(g.adapter, { features: new Set(['timestamp-query']) });
+  Object.assign(g.device, { createQuerySet: vi.fn(() => ({ destroy: vi.fn() })) });
+  const slot0QualityMap = deferred<void>();
+  const slot1DiagnosticMap = deferred<void>();
+  const readBuffers = [
+    {
+      destroy: vi.fn(),
+      mapAsync: vi.fn().mockReturnValueOnce(slot0QualityMap.promise),
+      getMappedRange: () => new BigUint64Array([1_000_000n, 10_000_000n]).buffer,
+      unmap: vi.fn(),
+    },
+    {
+      destroy: vi.fn(),
+      mapAsync: vi.fn().mockReturnValueOnce(slot1DiagnosticMap.promise),
+      getMappedRange: () => new BigUint64Array([1_000_000n, 10_000_000n]).buffer,
+      unmap: vi.fn().mockImplementationOnce(() => {
+        slot1DiagnosticMap.reject(new DOMException('Unmapped', 'AbortError'));
+      }),
+    },
+  ];
+  let readIndex = 0;
+  const createBuffer = g.device.createBuffer.getMockImplementation()!;
+  g.device.createBuffer.mockImplementation((descriptor?: GPUBufferDescriptor) =>
+    descriptor?.usage === 0x9 ? readBuffers[readIndex++]! : createBuffer()
+  );
+  const createEncoder = g.device.createCommandEncoder.getMockImplementation()!;
+  g.device.createCommandEncoder.mockImplementation(() => ({
+    ...createEncoder(),
+    resolveQuerySet: vi.fn(),
+    copyBufferToBuffer: vi.fn(),
+  }));
+
+  const renderer = await owner({ maximumInFlight: 2, measureGpuWork: true });
+  const frame1Fence = deferred<void>();
+  const frame2Fence = deferred<void>();
+  g.queue.onSubmittedWorkDone
+    .mockReturnValueOnce(frame1Fence.promise)
+    .mockReturnValueOnce(frame2Fence.promise);
+
+  const fenceStates: Array<{
+    pendingQualityReadbacks: number;
+    pendingPreparations: number;
+    pendingMaterials: number;
+    pendingPresentations: number;
+  }> = [];
+  const observeFenceState = (state: {
+    pendingQualityReadbacks: number;
+    pendingPreparations: number;
+    pendingMaterials: number;
+    pendingPresentations: number;
+  }) => {
+    fenceStates.push(state);
+  };
+  const quality = vi.fn();
+  const diagnostic = vi.fn();
+
+  // Frame 1 encodes a quality query on slot 0, waiting on its fence; counts must be explicit 0.
+  const frame1 = renderer.render({
+    ...request(),
+    onGpuWork: quality,
+    observeFenceState,
+  });
+  await vi.waitFor(() => expect(g.queue.onSubmittedWorkDone).toHaveBeenCalledTimes(1));
+  expect(fenceStates).toEqual([
+    {
+      pendingQualityReadbacks: 0,
+      pendingPreparations: 0,
+      pendingMaterials: 0,
+      pendingPresentations: 0,
+    },
+  ]);
+
+  // Frame 2 overlaps on slot 1 while frame 1 is still encoded-but-not-mapped; counts must stay 0.
+  const frame2 = renderer.render({
+    ...request(),
+    onGpuWork: diagnostic,
+    diagnosticGpuWork: true,
+    observeFenceState,
+  });
+  try {
+    await vi.waitFor(() => expect(g.queue.onSubmittedWorkDone).toHaveBeenCalledTimes(2));
+    expect(fenceStates).toEqual([
+      {
+        pendingQualityReadbacks: 0,
+        pendingPreparations: 0,
+        pendingMaterials: 0,
+        pendingPresentations: 0,
+      },
+      {
+        pendingQualityReadbacks: 0,
+        pendingPreparations: 0,
+        pendingMaterials: 0,
+        pendingPresentations: 0,
+      },
+    ]);
+
+    // Settle both fences: slot 0 starts quality mapAsync, slot 1 starts diagnostic mapAsync.
+    frame1Fence.resolve();
+    frame2Fence.resolve();
+    await Promise.all([frame1, frame2]);
+    expect(readBuffers[0]!.mapAsync).toHaveBeenCalledOnce();
+    expect(readBuffers[1]!.mapAsync).toHaveBeenCalledOnce();
+
+    // Frame 3 cancels slot 1 diagnostic map first, then observes exactly 1 pending quality readback.
+    await renderer.render({
+      ...request(),
+      observeFenceState,
+    });
+    expect(readBuffers[1]!.unmap).toHaveBeenCalledOnce();
+    expect(fenceStates).toEqual([
+      {
+        pendingQualityReadbacks: 0,
+        pendingPreparations: 0,
+        pendingMaterials: 0,
+        pendingPresentations: 0,
+      },
+      {
+        pendingQualityReadbacks: 0,
+        pendingPreparations: 0,
+        pendingMaterials: 0,
+        pendingPresentations: 0,
+      },
+      {
+        pendingQualityReadbacks: 1,
+        pendingPreparations: 0,
+        pendingMaterials: 0,
+        pendingPresentations: 0,
+      },
+    ]);
+
+    // Once slot 0 quality mapAsync settles, the next frame observes explicit 0.
+    slot0QualityMap.resolve();
+    await vi.waitFor(() => expect(quality).toHaveBeenCalledExactlyOnceWith(9));
+    await renderer.render({
+      ...request(),
+      observeFenceState,
+    });
+    expect(fenceStates).toEqual([
+      {
+        pendingQualityReadbacks: 0,
+        pendingPreparations: 0,
+        pendingMaterials: 0,
+        pendingPresentations: 0,
+      },
+      {
+        pendingQualityReadbacks: 0,
+        pendingPreparations: 0,
+        pendingMaterials: 0,
+        pendingPresentations: 0,
+      },
+      {
+        pendingQualityReadbacks: 1,
+        pendingPreparations: 0,
+        pendingMaterials: 0,
+        pendingPresentations: 0,
+      },
+      {
+        pendingQualityReadbacks: 0,
+        pendingPreparations: 0,
+        pendingMaterials: 0,
+        pendingPresentations: 0,
+      },
+    ]);
+
+    // Throwing diagnostic observer must not fail rendering.
+    await renderer.render({
+      ...request(),
+      observeFenceState: () => {
+        throw new Error('observer failure');
+      },
+    });
+    expect(diagnostic).not.toHaveBeenCalled();
+  } finally {
+    frame1Fence.resolve();
+    frame2Fence.resolve();
+    slot0QualityMap.resolve();
+    slot1DiagnosticMap.resolve();
+    await Promise.allSettled([frame1, frame2]);
+  }
+});
+
+it('reports in-flight preparations, materials, and presentations at fence and zeros after release', async () => {
+  const g = graphics();
+  const renderer = await owner({ maximumInFlight: 2 });
+  if (!renderer.prepareRasterProgram || !renderer.renderMaterial || !renderer.createSurface)
+    throw new Error('Expected preparation, material, and presentation support.');
+  const borderCode = gpuPreviewShader(false, false, false, {
+    border: true,
+    clip: false,
+    tint: false,
+  });
+  const compileGate = deferred<void>();
+  let borderCompileStarted = false;
+  const originalCompile = g.device.createRenderPipelineAsync.getMockImplementation()!;
+  g.device.createRenderPipelineAsync.mockImplementation(async (descriptor) => {
+    const module = g.device.createShaderModule.mock.calls.find(
+      (_, index) =>
+        g.device.createShaderModule.mock.results[index]!.value === descriptor.vertex.module
+    )?.[0];
+    if (module?.code === borderCode) {
+      borderCompileStarted = true;
+      await compileGate.promise;
+    }
+    return originalCompile(descriptor);
+  });
+
+  const materialFence = deferred<void>();
+  g.queue.onSubmittedWorkDone.mockReturnValueOnce(materialFence.promise);
+
+  const surface = renderer.createSurface(presentationCanvas().canvas);
+  const observed: Array<{
+    pendingQualityReadbacks: number;
+    pendingPreparations: number;
+    pendingMaterials: number;
+    pendingPresentations: number;
+  }> = [];
+  const observeFenceState = (state: {
+    pendingQualityReadbacks: number;
+    pendingPreparations: number;
+    pendingMaterials: number;
+    pendingPresentations: number;
+  }) => {
+    observed.push(state);
+  };
+
+  const prep = renderer.prepareRasterProgram('border', new AbortController().signal);
+  let pendingMaterial: ReturnType<NonNullable<GpuPreviewRenderer['renderMaterial']>> | undefined;
+  let retainedMaterial:
+    | Awaited<ReturnType<NonNullable<GpuPreviewRenderer['renderMaterial']>>>
+    | undefined;
+  try {
+    await vi.waitFor(() => expect(borderCompileStarted).toBe(true));
+
+    pendingMaterial = renderer.renderMaterial(request());
+    await vi.waitFor(() => expect(g.queue.submit).toHaveBeenCalledTimes(1));
+
+    // Active presentation overlaps with 1 gated compilation and 1 unfinished material.
+    await surface.present({ ...request(), observeFenceState });
+    expect(observed).toEqual([
+      {
+        pendingQualityReadbacks: 0,
+        pendingPreparations: 1,
+        pendingMaterials: 1,
+        pendingPresentations: 1,
+      },
+    ]);
+
+    // After compilation and material complete, ready retained material is not counted as in flight.
+    compileGate.resolve();
+    await prep;
+    materialFence.resolve();
+    retainedMaterial = await pendingMaterial;
+
+    await surface.present({
+      ...request([layer(retainedMaterial.source)]),
+      observeFenceState,
+    });
+    expect(observed).toEqual([
+      {
+        pendingQualityReadbacks: 0,
+        pendingPreparations: 1,
+        pendingMaterials: 1,
+        pendingPresentations: 1,
+      },
+      {
+        pendingQualityReadbacks: 0,
+        pendingPreparations: 0,
+        pendingMaterials: 0,
+        pendingPresentations: 1,
+      },
+    ]);
+
+    // Plain bitmap render with no active presentation reports explicit zeros across all four counts.
+    (await renderer.render({ ...request(), observeFenceState })).close();
+    expect(observed).toEqual([
+      {
+        pendingQualityReadbacks: 0,
+        pendingPreparations: 1,
+        pendingMaterials: 1,
+        pendingPresentations: 1,
+      },
+      {
+        pendingQualityReadbacks: 0,
+        pendingPreparations: 0,
+        pendingMaterials: 0,
+        pendingPresentations: 1,
+      },
+      {
+        pendingQualityReadbacks: 0,
+        pendingPreparations: 0,
+        pendingMaterials: 0,
+        pendingPresentations: 0,
+      },
+    ]);
+  } finally {
+    compileGate.resolve();
+    materialFence.resolve();
+    await Promise.allSettled([prep, pendingMaterial]);
+    retainedMaterial?.release();
+    surface.dispose();
   }
 });
 
@@ -2608,6 +3045,128 @@ it('reports failed validation without letting diagnostic callbacks change the GP
     fence.resolve();
     expect(await failure).toMatchObject({ message: 'invalid GPU output' });
   }
+});
+
+it('reports same-frame fence and validation barriers across interleaved frames without mixing', async () => {
+  const g = graphics();
+  const fenceA = deferred<void>();
+  const fenceB = deferred<void>();
+  const validationA = deferred<GPUError | null>();
+  const validationB = deferred<GPUError | null>();
+  g.queue.onSubmittedWorkDone
+    .mockReturnValueOnce(fenceA.promise)
+    .mockReturnValueOnce(fenceB.promise);
+  g.device.popErrorScope
+    .mockReturnValueOnce(validationA.promise)
+    .mockReturnValueOnce(validationB.promise);
+  const renderer = await owner({ maximumInFlight: 2 });
+  const barriersA: [string, string][] = [];
+  const barriersB: [string, string][] = [];
+  const submittedA = deferred<void>();
+  const pendingA = renderer.render({
+    ...request(),
+    onSubmitted: () => submittedA.resolve(),
+    observeBarriers(barrier, outcome) {
+      barriersA.push([barrier, outcome]);
+    },
+  });
+  await submittedA.promise;
+  await vi.waitFor(() => expect(g.device.popErrorScope).toHaveBeenCalledTimes(1));
+  const pendingB = renderer.render({
+    ...request(),
+    observeBarriers(barrier, outcome) {
+      barriersB.push([barrier, outcome]);
+    },
+  });
+  try {
+    await vi.waitFor(() => expect(g.device.popErrorScope).toHaveBeenCalledTimes(2));
+    expect(barriersA).toEqual([]);
+    expect(barriersB).toEqual([]);
+
+    // Release validation first on frame A; frame A fence and both frame B barriers stay pending.
+    validationA.resolve(null);
+    await vi.waitFor(() => expect(barriersA).toEqual([['validation', 'completed']]));
+    expect(barriersB).toEqual([]);
+
+    // Release fence first on frame B; frame A fence and frame B validation stay pending.
+    fenceB.resolve();
+    await vi.waitFor(() => expect(barriersB).toEqual([['fence', 'completed']]));
+    expect(barriersA).toEqual([['validation', 'completed']]);
+
+    // Finish remaining barriers in reverse order.
+    fenceA.resolve();
+    await pendingA;
+    expect(barriersA).toEqual([
+      ['validation', 'completed'],
+      ['fence', 'completed'],
+    ]);
+    expect(barriersB).toEqual([['fence', 'completed']]);
+
+    validationB.resolve(null);
+    await pendingB;
+    expect(barriersB).toEqual([
+      ['fence', 'completed'],
+      ['validation', 'completed'],
+    ]);
+  } finally {
+    fenceA.resolve();
+    fenceB.resolve();
+    validationA.resolve(null);
+    validationB.resolve(null);
+    await Promise.allSettled([pendingA, pendingB]);
+  }
+});
+
+it('preserves barrier failure propagation when observeBarriers throws or a barrier rejects', async () => {
+  const g = graphics();
+  const fence1 = deferred<void>();
+  g.queue.onSubmittedWorkDone.mockReturnValueOnce(fence1.promise);
+  g.device.popErrorScope.mockResolvedValueOnce({ message: 'invalid barrier output' });
+  const renderer = await owner();
+  const seen1: [string, string][] = [];
+  const validationFailure = renderer
+    .render({
+      ...request(),
+      observeBarriers(barrier, outcome) {
+        seen1.push([barrier, outcome]);
+        throw new Error('barrier observer failed');
+      },
+    })
+    .catch((error: unknown) => error);
+  try {
+    await vi.waitFor(() => expect(seen1).toEqual([['validation', 'failed']]));
+    fence1.resolve();
+    expect(await validationFailure).toMatchObject({ message: 'invalid barrier output' });
+    expect(seen1).toEqual([
+      ['validation', 'failed'],
+      ['fence', 'completed'],
+    ]);
+  } finally {
+    fence1.resolve();
+  }
+
+  const fence2 = deferred<void>();
+  const validation2 = deferred<GPUError | null>();
+  g.queue.onSubmittedWorkDone.mockReturnValueOnce(fence2.promise);
+  g.device.popErrorScope.mockReturnValueOnce(validation2.promise);
+  const seen2: [string, string][] = [];
+  const fenceFailure = renderer
+    .render({
+      ...request(),
+      observeBarriers(barrier, outcome) {
+        seen2.push([barrier, outcome]);
+      },
+    })
+    .catch((error: unknown) => error);
+  await vi.waitFor(() => expect(g.device.popErrorScope).toHaveBeenCalledTimes(2));
+  fence2.reject(new Error('queue stalled'));
+  await vi.waitFor(() => expect(seen2).toEqual([['fence', 'failed']]));
+  validation2.resolve(null);
+  expect(await fenceFailure).toBeInstanceOf(GpuPreviewDeviceError);
+  expect(seen2).toEqual([
+    ['fence', 'failed'],
+    ['validation', 'completed'],
+  ]);
 });
 
 it('returns a completed image without touching or retaining the work surface frontend', async () => {
@@ -6328,5 +6887,408 @@ it('imports one external texture per VideoFrame within a submission only', async
     a.close();
     b.close();
     renderer.dispose();
+  }
+});
+
+it('reports shared-origin relative device timing across both slots only when recordGpuTiming is set', async () => {
+  const g = graphics();
+  Object.assign(g.adapter, { features: new Set(['timestamp-query']) });
+  const createQuerySet = vi.fn(() => ({ destroy: vi.fn() }));
+  Object.assign(g.device, { createQuerySet });
+  const slot0Map1 = deferred<void>();
+  const slot0Map2 = deferred<void>();
+  const slot1Map = deferred<void>();
+  const readBuffers = [
+    {
+      destroy: vi.fn(),
+      mapAsync: vi
+        .fn()
+        .mockReturnValueOnce(slot0Map1.promise)
+        .mockReturnValueOnce(slot0Map2.promise),
+      getMappedRange: () => new BigUint64Array([5_000_000_000n, 5_009_000_000n]).buffer,
+      unmap: vi.fn(),
+    },
+    {
+      destroy: vi.fn(),
+      mapAsync: vi.fn().mockReturnValueOnce(slot1Map.promise),
+      getMappedRange: () => new BigUint64Array([5_015_000_000n, 5_021_000_000n]).buffer,
+      unmap: vi.fn(),
+    },
+  ];
+  let readIndex = 0;
+  const createBuffer = g.device.createBuffer.getMockImplementation()!;
+  g.device.createBuffer.mockImplementation((descriptor?: GPUBufferDescriptor) =>
+    descriptor?.usage === 0x9 ? readBuffers[readIndex++]! : createBuffer()
+  );
+  const resolveQuerySet = vi.fn();
+  const copyBufferToBuffer = vi.fn();
+  const createEncoder = g.device.createCommandEncoder.getMockImplementation()!;
+  g.device.createCommandEncoder.mockImplementation(() => ({
+    ...createEncoder(),
+    resolveQuerySet,
+    copyBufferToBuffer,
+  }));
+
+  const renderer = await owner({ maximumInFlight: 2, measureGpuWork: true });
+  const frame1Fence = deferred<void>();
+  const frame2Fence = deferred<void>();
+  g.queue.onSubmittedWorkDone
+    .mockReturnValueOnce(frame1Fence.promise)
+    .mockReturnValueOnce(frame2Fence.promise);
+
+  const slot0Work = vi.fn();
+  const slot1Work = vi.fn();
+  const frame1 = renderer.render({
+    ...request(),
+    onGpuWork: slot0Work,
+    recordGpuTiming: true,
+  });
+  await vi.waitFor(() => expect(g.queue.onSubmittedWorkDone).toHaveBeenCalledTimes(1));
+  const frame2 = renderer.render({
+    ...request(),
+    onGpuWork: slot1Work,
+    recordGpuTiming: true,
+  });
+  try {
+    await vi.waitFor(() => expect(g.queue.onSubmittedWorkDone).toHaveBeenCalledTimes(2));
+    frame1Fence.resolve();
+    frame2Fence.resolve();
+    const [img1, img2] = await Promise.all([frame1, frame2]);
+    img1.close();
+    img2.close();
+
+    slot0Map1.resolve();
+    await vi.waitFor(() =>
+      expect(slot0Work).toHaveBeenCalledExactlyOnceWith(9, { startMs: 0, endMs: 9 })
+    );
+    slot1Map.resolve();
+    await vi.waitFor(() =>
+      expect(slot1Work).toHaveBeenCalledExactlyOnceWith(6, { startMs: 15, endMs: 21 })
+    );
+    expect(createQuerySet).toHaveBeenCalledTimes(2);
+    expect(resolveQuerySet).toHaveBeenCalledTimes(2);
+    expect(copyBufferToBuffer).toHaveBeenCalledTimes(2);
+
+    // Without recordGpuTiming, onGpuWork receives only the scalar duration (1 argument).
+    const scalarOnly = vi.fn();
+    const img3 = await renderer.render({
+      ...request(),
+      onGpuWork: scalarOnly,
+    });
+    img3.close();
+    slot0Map2.resolve();
+    await vi.waitFor(() => expect(scalarOnly).toHaveBeenCalledExactlyOnceWith(9));
+  } finally {
+    frame1Fence.resolve();
+    frame2Fence.resolve();
+    slot0Map1.resolve();
+    slot0Map2.resolve();
+    slot1Map.resolve();
+    await Promise.allSettled([frame1, frame2]);
+  }
+});
+
+it('counts deviceShared raster creation and upload via recordGpuTransfer on first borrow, skips on hit', async () => {
+  const g = graphics();
+  const renderer = await owner();
+  const sharedSource = raster();
+  const revisionA = {};
+  const revisionB = {};
+  const transfers: Array<['upload' | 'texture', number]> = [];
+  const observePhase = Object.assign(() => undefined, {
+    recordGpuTransfer: (kind: 'upload' | 'texture', bytes: number) => {
+      transfers.push([kind, bytes]);
+    },
+  });
+  const sharedLayer = (revision: object): GpuPreviewLayer => ({
+    ...layer(sharedSource),
+    cache: { key: 'shared-bg', revision, deviceShared: true },
+  });
+
+  (
+    await renderer.render({
+      ...request([sharedLayer(revisionA)]),
+      observePhase,
+    })
+  ).close();
+  expect(transfers).toEqual([
+    ['texture', 32 * 18 * 4],
+    ['upload', 32 * 18 * 4],
+  ]);
+
+  transfers.length = 0;
+  (
+    await renderer.render({
+      ...request([sharedLayer(revisionA)]),
+      observePhase,
+    })
+  ).close();
+  expect(transfers).toEqual([]);
+
+  // Without observePhase, shared raster upload still succeeds with no observer callbacks.
+  (await renderer.render(request([sharedLayer(revisionB)]))).close();
+  expect(transfers).toEqual([]);
+  expect(g.queue.copyExternalImageToTexture).toHaveBeenCalledTimes(2);
+});
+
+it('reports presentation mode and acquireTexture/handoff steps only when observePresentation is set', async () => {
+  const g = graphics();
+  const renderer = await owner();
+
+  const offscreenCanvas = document.createElement('canvas');
+  offscreenCanvas.width = 64;
+  offscreenCanvas.height = 36;
+  const bitmapContext = { transferFromImageBitmap: vi.fn() };
+  vi.spyOn(offscreenCanvas, 'getContext').mockImplementation(((kind: string) =>
+    kind === 'bitmaprenderer' ? bitmapContext : null) as HTMLCanvasElement['getContext']);
+  const offscreenSurface = renderer.createSurface!(offscreenCanvas, { offscreen: true });
+
+  const directCanvas = document.createElement('canvas');
+  directCanvas.width = 64;
+  directCanvas.height = 36;
+  const directContext = {
+    configure: vi.fn(),
+    unconfigure: vi.fn(),
+    getCurrentTexture: vi.fn(() => g.contexts[0]!.getCurrentTexture()),
+  };
+  vi.spyOn(directCanvas, 'getContext').mockImplementation(((kind: string) =>
+    kind === 'webgpu' ? directContext : null) as HTMLCanvasElement['getContext']);
+  const directSurface = renderer.createSurface!(directCanvas, { offscreen: false });
+
+  const offscreenEvents: string[] = [];
+  await offscreenSurface.present({
+    ...request(),
+    observePresentation: {
+      mode(mode) {
+        offscreenEvents.push(`mode:${mode}`);
+      },
+      begin(step) {
+        offscreenEvents.push(`begin:${step}`);
+        return (outcome) => {
+          offscreenEvents.push(`end:${step}:${outcome}`);
+        };
+      },
+    },
+  });
+  expect(offscreenEvents).toEqual([
+    'mode:offscreen-bitmap',
+    'begin:acquireTexture',
+    'end:acquireTexture:completed',
+    'begin:handoff',
+    'end:handoff:completed',
+  ]);
+
+  const captureEvents: string[] = [];
+  const captured = await offscreenSurface.capture!({
+    ...request(),
+    observePresentation: {
+      mode(mode) {
+        captureEvents.push(`mode:${mode}`);
+      },
+      begin(step) {
+        captureEvents.push(`begin:${step}`);
+        return (outcome) => {
+          captureEvents.push(`end:${step}:${outcome}`);
+        };
+      },
+    },
+  });
+  captured.close();
+  expect(captureEvents).toEqual([
+    'mode:offscreen-bitmap',
+    'begin:acquireTexture',
+    'end:acquireTexture:completed',
+    'begin:handoff',
+    'end:handoff:completed',
+  ]);
+
+  const directEvents: string[] = [];
+  await directSurface.present({
+    ...request(),
+    observePresentation: {
+      mode(mode) {
+        directEvents.push(`mode:${mode}`);
+      },
+      begin(step) {
+        directEvents.push(`begin:${step}`);
+        return (outcome) => {
+          directEvents.push(`end:${step}:${outcome}`);
+        };
+      },
+    },
+  });
+  expect(directEvents).toEqual([
+    'mode:direct-canvas',
+    'begin:acquireTexture',
+    'end:acquireTexture:completed',
+  ]);
+
+  // Observer off: no clock reads or presentation observer callbacks.
+  const nowSpy = vi.spyOn(performance, 'now');
+  await directSurface.present(request());
+  expect(nowSpy).not.toHaveBeenCalled();
+
+  offscreenSurface.dispose();
+  directSurface.dispose();
+});
+
+it('reuses same-size transient slot textures on each upload and replaces on resize or failure', async () => {
+  const g = graphics();
+  const renderer = await owner({ reserve: g.reserve, maximumInFlight: 2 });
+  const transfers: Array<['upload' | 'texture', number]> = [];
+  const observePhase = Object.assign(() => undefined, {
+    recordGpuTransfer: (kind: 'upload' | 'texture', bytes: number) => {
+      transfers.push([kind, bytes]);
+    },
+  });
+  const canvasA = raster();
+  const canvasB = raster();
+  const bytes32x18 = 32 * 18 * 4;
+
+  // Initial allocation on slot 0.
+  (await renderer.render({ ...request([layer(canvasA)]), observePhase })).close();
+  const tex0 = g.device.createTexture.mock.results[0]!.value;
+  expect(g.device.createTexture).toHaveBeenCalledTimes(1);
+  expect(g.queue.copyExternalImageToTexture).toHaveBeenCalledTimes(1);
+  expect(g.queue.copyExternalImageToTexture).toHaveBeenLastCalledWith(
+    { source: canvasA },
+    { texture: tex0, premultipliedAlpha: true },
+    [32, 18]
+  );
+  expect(transfers).toEqual([
+    ['texture', bytes32x18],
+    ['upload', bytes32x18],
+  ]);
+  const baselineBytes = renderer.allocatedBytes;
+
+  // Same-size transient canvas update after slot retirement reuses tex0 and uploads new content.
+  transfers.length = 0;
+  (await renderer.render({ ...request([layer(canvasB)]), observePhase })).close();
+  expect(g.device.createTexture).toHaveBeenCalledTimes(1);
+  expect(tex0.destroy).not.toHaveBeenCalled();
+  expect(g.queue.copyExternalImageToTexture).toHaveBeenCalledTimes(2);
+  expect(g.queue.copyExternalImageToTexture).toHaveBeenLastCalledWith(
+    { source: canvasB },
+    { texture: tex0, premultipliedAlpha: true },
+    [32, 18]
+  );
+  expect(transfers).toEqual([['upload', bytes32x18]]);
+  expect(renderer.allocatedBytes).toBe(baselineBytes);
+
+  // Re-rendering the same transient canvas instance still uploads its pixels every draw.
+  transfers.length = 0;
+  (await renderer.render({ ...request([layer(canvasB)]), observePhase })).close();
+  expect(g.device.createTexture).toHaveBeenCalledTimes(1);
+  expect(tex0.destroy).not.toHaveBeenCalled();
+  expect(g.queue.copyExternalImageToTexture).toHaveBeenCalledTimes(3);
+  expect(transfers).toEqual([['upload', bytes32x18]]);
+
+  // Concurrent second in-flight slot keeps its own texture (no cross-slot sharing).
+  const fence0 = deferred<void>();
+  const fence1 = deferred<void>();
+  g.queue.onSubmittedWorkDone
+    .mockReturnValueOnce(fence0.promise)
+    .mockReturnValueOnce(fence1.promise);
+  const pending0 = renderer.render(request([layer(canvasA)]));
+  let pending1: Promise<ImageBitmap> | undefined;
+  try {
+    await vi.waitFor(() => expect(g.queue.submit).toHaveBeenCalledTimes(4));
+    pending1 = renderer.render(request([layer(canvasB)]));
+    await vi.waitFor(() => expect(g.queue.submit).toHaveBeenCalledTimes(5));
+    expect(g.device.createTexture).toHaveBeenCalledTimes(2);
+    const tex1 = g.device.createTexture.mock.results[1]!.value;
+    expect(tex1).not.toBe(tex0);
+    expect(tex0.destroy).not.toHaveBeenCalled();
+    expect(g.queue.copyExternalImageToTexture).toHaveBeenCalledTimes(5);
+    expect(g.queue.copyExternalImageToTexture).toHaveBeenNthCalledWith(
+      4,
+      { source: canvasA },
+      { texture: tex0, premultipliedAlpha: true },
+      [32, 18]
+    );
+    expect(g.queue.copyExternalImageToTexture).toHaveBeenNthCalledWith(
+      5,
+      { source: canvasB },
+      { texture: tex1, premultipliedAlpha: true },
+      [32, 18]
+    );
+    fence0.resolve();
+    fence1.resolve();
+    const [img0, img1] = await Promise.all([pending0, pending1]);
+    img0.close();
+    img1.close();
+  } finally {
+    fence0.resolve();
+    fence1.resolve();
+    await Promise.allSettled([pending0, pending1]);
+  }
+  const tex1 = g.device.createTexture.mock.results[1]!.value;
+
+  // Resize drops the old transient texture and allocates a new one with updated diagnostics.
+  const larger = document.createElement('canvas');
+  larger.width = 40;
+  larger.height = 20;
+  const bytes40x20 = 40 * 20 * 4;
+  transfers.length = 0;
+  (await renderer.render({ ...request([layer(larger)]), observePhase })).close();
+  expect(tex0.destroy).toHaveBeenCalledOnce();
+  expect(g.device.createTexture).toHaveBeenCalledTimes(3);
+  const tex2 = g.device.createTexture.mock.results[2]!.value;
+  expect(transfers).toEqual([
+    ['texture', bytes40x20],
+    ['upload', bytes40x20],
+  ]);
+  expect(g.queue.copyExternalImageToTexture).toHaveBeenLastCalledWith(
+    { source: larger },
+    { texture: tex2, premultipliedAlpha: true },
+    [40, 20]
+  );
+
+  // Validation failure during in-place transient update discards tex2 and recovers on retry.
+  const larger2 = document.createElement('canvas');
+  larger2.width = 40;
+  larger2.height = 20;
+  g.device.popErrorScope.mockResolvedValueOnce({ message: 'transient validation failed' });
+  await expect(renderer.render(request([layer(larger2)]))).rejects.toThrow(
+    'transient validation failed'
+  );
+  expect(tex2.destroy).toHaveBeenCalledOnce();
+  transfers.length = 0;
+  (await renderer.render({ ...request([layer(larger2)]), observePhase })).close();
+  expect(g.device.createTexture).toHaveBeenCalledTimes(4);
+  const tex3 = g.device.createTexture.mock.results[3]!.value;
+  expect(transfers).toEqual([
+    ['texture', bytes40x20],
+    ['upload', bytes40x20],
+  ]);
+
+  // Aborting while an in-place transient update is in flight holds tex3 through the fence, then discards it.
+  const abortFence = deferred<void>();
+  g.queue.onSubmittedWorkDone.mockReturnValueOnce(abortFence.promise);
+  const controller = new AbortController();
+  const aborted = renderer.render(request([layer(larger2)], controller.signal));
+  try {
+    await vi.waitFor(() => expect(g.queue.submit).toHaveBeenCalledTimes(9));
+    controller.abort();
+    expect(tex3.destroy).not.toHaveBeenCalled();
+    abortFence.resolve();
+    await expect(aborted).rejects.toMatchObject({ name: 'AbortError' });
+    expect(tex3.destroy).toHaveBeenCalledOnce();
+  } finally {
+    abortFence.resolve();
+    await aborted.catch(() => {});
+  }
+
+  // Omitting the transient layer evicts its retained texture; disposal releases all reservations once.
+  (await renderer.render(request([layer(larger2)]))).close();
+  expect(g.device.createTexture).toHaveBeenCalledTimes(5);
+  const tex4 = g.device.createTexture.mock.results[4]!.value;
+  (await renderer.render(request([]))).close();
+  expect(tex4.destroy).toHaveBeenCalledOnce();
+  renderer.dispose();
+  expect(tex1.destroy).toHaveBeenCalledOnce();
+  expect(renderer.allocatedBytes).toBe(0);
+  for (const admission of g.reserve.mock.results) {
+    expect(admission.value.release).toHaveBeenCalledOnce();
   }
 });

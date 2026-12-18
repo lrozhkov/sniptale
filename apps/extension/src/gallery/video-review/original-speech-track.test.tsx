@@ -66,3 +66,60 @@ it('keeps admitted alpha speech metadata without an additional playback lane', a
     vi.unstubAllGlobals();
   }
 });
+
+it('shows crossed-out captions icon when off and regular icon when on while preserving action and hint', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const { ReviewTextTrack } = await import('./original-speech-track');
+  const { createReviewCaptionSettings } = await import('../../features/video/review/text-document');
+  const { createTrackProjection } = await import('./track-projection');
+  const { translate } = await import('../../platform/i18n');
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const onToggleCaptions = vi.fn();
+  const projection = createTrackProjection(10, []);
+  const textDocument = { version: 1 as const, fragments: [] };
+  const render = (enabled: boolean) => {
+    const editor = {
+      document: textDocument,
+      projection,
+      sourceInterval: (fragment: { start: number; end: number }) => ({
+        start: fragment.start,
+        end: fragment.end,
+      }),
+      captions: { ...createReviewCaptionSettings(), enabled },
+      change: vi.fn(),
+    } as unknown as Parameters<typeof ReviewTextTrack>[0]['editor'];
+    act(() =>
+      root.render(
+        <ReviewTextTrack
+          editor={editor}
+          busy={false}
+          onSelect={vi.fn()}
+          onToggleCaptions={onToggleCaptions}
+        />
+      )
+    );
+  };
+  try {
+    render(false);
+    const button = host.querySelector<HTMLButtonElement>(
+      `button[aria-label="${translate('gallery.videoReview.captionsEnabled')}"]`
+    )!;
+    expect(button).not.toBeNull();
+    expect(button.getAttribute('aria-pressed')).toBe('false');
+    expect(button.getAttribute('data-review-hint')).toBeTruthy();
+    expect(button.querySelector('svg.lucide-captions-off')).not.toBeNull();
+    expect(button.querySelector('svg.lucide-captions')).toBeNull();
+    act(() => button.click());
+    expect(onToggleCaptions).toHaveBeenCalledTimes(1);
+
+    render(true);
+    expect(button.getAttribute('aria-pressed')).toBe('true');
+    expect(button.getAttribute('data-review-hint')).toBeTruthy();
+    expect(button.querySelector('svg.lucide-captions')).not.toBeNull();
+    expect(button.querySelector('svg.lucide-captions-off')).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

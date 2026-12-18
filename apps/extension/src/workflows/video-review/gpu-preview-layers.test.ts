@@ -931,3 +931,99 @@ it('reuses shadow material across independent screen and sample moves and releas
   primitives.dispose();
   expect(release).toHaveBeenCalledTimes(2);
 });
+
+it('emits 2x2 premultiplied rgba-data without a 2D canvas for blackout and outer solid fades', () => {
+  const f = fixture();
+  const single = reviewGpuFinishLayers({
+    scene,
+    dimensions,
+    main: f.main,
+    sourceTime: 0,
+    resultTime: 0,
+    primitives: f.primitives,
+    caption: f.caption,
+    watermark: null,
+    blackout: { opacity: 0.5, color: '#336699' },
+  });
+  expect(
+    vi.mocked(f.resources.canvas).mock.calls.some(([role]) => role === 'preview-gpu-final-fades')
+  ).toBe(false);
+  expect(single.at(-2)).toBe(f.caption);
+  const singleFade = single.at(-1)!;
+  expectUniformFillSupport(singleFade);
+  expect(singleFade.cache).toEqual({ key: 'preview-gpu-final-fades', revision: '26,51,77,128' });
+  expect(singleFade.source).toEqual({
+    kind: 'rgba-data',
+    width: 2,
+    height: 2,
+    data: new Uint8Array([26, 51, 77, 128, 26, 51, 77, 128, 26, 51, 77, 128, 26, 51, 77, 128]),
+  });
+
+  const combined = reviewGpuFinishLayers({
+    scene: {
+      ...scene,
+      outerFadePlan: {
+        includeBookends: false,
+        rate: { numerator: 30, denominator: 1 },
+        totalDurationUs: 4_000_000,
+        candidateCount: 120,
+        segments: [
+          {
+            name: 'main',
+            content: { kind: 'main', fragmentOffset: 0 },
+            contentDuration: 4,
+            startUs: 0,
+            endUs: 4_000_000,
+            startTick: 0,
+            endTick: 120,
+            audioStart: 0,
+            audioEnd: 192_000,
+          },
+        ],
+        color: '#0000ff',
+        visualEnvelope: { span: 4, fadeIn: 1, fadeOut: 1 },
+        audioEnvelope: { span: 4, fadeIn: 0, fadeOut: 0 },
+        visualFeedback: null,
+      },
+    },
+    dimensions,
+    main: f.main,
+    sourceTime: 0.5,
+    resultTime: 0.5,
+    primitives: f.primitives,
+    caption: f.caption,
+    watermark: null,
+    blackout: { opacity: 0.5, color: '#ff0000' },
+  });
+  expect(
+    vi.mocked(f.resources.canvas).mock.calls.some(([role]) => role === 'preview-gpu-final-fades')
+  ).toBe(false);
+  const combinedFade = combined.at(-1)!;
+  expectUniformFillSupport(combinedFade);
+  // Premultiplied source-over: red@0.5 (0.5,0,0,0.5) under blue@0.5 (0,0,0.5,0.5) => (0.25,0,0.5,0.75).
+  expect(combinedFade.cache).toEqual({ key: 'preview-gpu-final-fades', revision: '64,0,128,191' });
+  expect(combinedFade.source).toEqual({
+    kind: 'rgba-data',
+    width: 2,
+    height: 2,
+    data: new Uint8Array([64, 0, 128, 191, 64, 0, 128, 191, 64, 0, 128, 191, 64, 0, 128, 191]),
+  });
+
+  // Unknown named CSS color falls back cleanly to the 2D raster path.
+  const fallback = reviewGpuFinishLayers({
+    scene,
+    dimensions,
+    main: f.main,
+    sourceTime: 0,
+    resultTime: 0,
+    primitives: f.primitives,
+    caption: f.caption,
+    watermark: null,
+    blackout: { opacity: 0.5, color: 'rebeccapurple' },
+  });
+  expect(
+    vi.mocked(f.resources.canvas).mock.calls.some(([role]) => role === 'preview-gpu-final-fades')
+  ).toBe(true);
+  expectUniformFillSupport(fallback.at(-1)!);
+  f.primitives.dispose();
+});

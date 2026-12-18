@@ -1844,6 +1844,491 @@ it.each([
   }
 );
 
+it('scales GL transition source raster budgets with adapted 30 FPS quality on cold entry and repeat', async () => {
+  const f = fixture(1, true);
+  const base = await dissolveInput(f);
+  const lensRegion = {
+    ...createQuickEditZoomRegion({ id: 'lens-3d', at: 0, duration: 4 }),
+    perspective: { enabled: true, rotateX: 14, rotateY: 28, rotateZ: 4, strength: 0.7 },
+    spotlight: { ...createQuickEditSpotlight(), effect: 'magnify' as const, magnification: 2 },
+  };
+  const lensScene = { ...scene, zoomRegions: [lensRegion] };
+  const { color: _color, ...timing } = base.transition.blend.plan;
+  const plan = {
+    ...timing,
+    type: 'gl' as const,
+    selection: createGlTransitionSelection('BowTie')!,
+    easing: 'LINEAR' as const,
+  };
+  let clock = 0;
+  let duration = 70;
+  let resultTime = 1.6;
+  let readyFrames = 4;
+  const now = vi.spyOn(performance, 'now').mockImplementation(() => clock);
+  const present = vi.fn(async (draw: Parameters<GpuPreviewRenderer['render']>[0]) => {
+    draw.onSubmitted?.();
+    clock += duration;
+  });
+  const canvas = {} as HTMLCanvasElement;
+  const surface = { canvas, present, dispose: vi.fn() };
+  io.create.mockResolvedValue({
+    render: io.render,
+    dispose: io.dispose,
+    allocatedBytes: 0,
+    measuresGpuWork: true,
+    createSurface: () => surface,
+  });
+  const acquireOutput = () => ({ canvas, surface, release: vi.fn() });
+  const working = { width: 160, height: 90 };
+  const workingPixels = working.width * working.height;
+  const adaptedPixels = Math.floor(workingPixels * 0.75 ** 2);
+
+  vi.stubGlobal(
+    'Path2D',
+    class {
+      moveTo() {}
+      lineTo() {}
+      closePath() {}
+    }
+  );
+  try {
+    const firstRun = new AbortController();
+    for (let i = 0; i < 3; i++) {
+      resultTime += 1 / 30;
+      readyFrames = 4 - i;
+      const frame = await f.owner.renderPresentation({
+        ...base,
+        scene: { ...lensScene },
+        effectQualityScene: lensScene,
+        geometry: reviewPresentedGeometry(lensScene, dimensions, resultTime),
+        transition: { ...base.transition, blend: reviewCutTransitionAt(resultTime, [plan])! },
+        fps: 30,
+        playback: true,
+        preparationSignal: firstRun.signal,
+        effectPixelLimit: workingPixels,
+        readEffectPlaybackPressure: () => ({
+          resultTime: resultTime - readyFrames / 30,
+          readyFrames,
+        }),
+        acquireOutput,
+      });
+      expect(frame).not.toBe(false);
+      if (frame) frame.release();
+      const drawn = present.mock.lastCall![0];
+      expect(drawn.layers[0]?.source).toMatchObject({ output: working });
+      expect(drawn.sourceRasterPixelLimit).toBe(workingPixels * 4);
+      expect(drawn.onGpuWork).toBeDefined();
+      drawn.onGpuWork?.(70);
+    }
+
+    duration = 22;
+    readyFrames = 1;
+    for (let i = 0; i < 4; i++) {
+      resultTime += 1 / 30;
+      const frame = await f.owner.renderPresentation({
+        ...base,
+        scene: { ...lensScene },
+        effectQualityScene: lensScene,
+        geometry: reviewPresentedGeometry(lensScene, dimensions, resultTime),
+        transition: { ...base.transition, blend: reviewCutTransitionAt(resultTime, [plan])! },
+        fps: 30,
+        playback: true,
+        preparationSignal: firstRun.signal,
+        effectPixelLimit: workingPixels,
+        readEffectPlaybackPressure: () => ({
+          resultTime: resultTime - readyFrames / 30,
+          readyFrames,
+        }),
+        acquireOutput,
+      });
+      expect(frame).not.toBe(false);
+      if (frame) frame.release();
+      const drawn = present.mock.lastCall![0];
+      expect(drawn.layers[0]?.source).toMatchObject({ output: { width: 120, height: 67 } });
+      expect(drawn.sourceRasterPixelLimit).toBe(adaptedPixels * 4);
+      drawn.onGpuWork?.(22);
+    }
+
+    // Repeat playback starts immediately at the confirmed adapted raster and source budget.
+    const repeatRun = new AbortController();
+    const repeatTime = 1.6 + 1 / 30;
+    const repeated = await f.owner.renderPresentation({
+      ...base,
+      scene: { ...lensScene },
+      effectQualityScene: lensScene,
+      geometry: reviewPresentedGeometry(lensScene, dimensions, repeatTime),
+      transition: { ...base.transition, blend: reviewCutTransitionAt(repeatTime, [plan])! },
+      fps: 30,
+      playback: true,
+      preparationSignal: repeatRun.signal,
+      effectPixelLimit: workingPixels,
+      readEffectPlaybackPressure: () => ({ resultTime: repeatTime, readyFrames: 4 }),
+      acquireOutput,
+    });
+    expect(repeated).not.toBe(false);
+    if (repeated) repeated.release();
+    expect(present.mock.lastCall?.[0].layers[0]?.source).toMatchObject({
+      output: { width: 120, height: 67 },
+    });
+    expect(present.mock.lastCall?.[0].sourceRasterPixelLimit).toBe(adaptedPixels * 4);
+
+    // Ordinary playback frames retain the unscaled source raster budget.
+    const ordinary = await f.owner.renderPresentation({
+      ...f.input,
+      scene: { ...lensScene },
+      effectQualityScene: lensScene,
+      geometry: reviewPresentedGeometry(lensScene, dimensions, 0.5),
+      fps: 30,
+      playback: true,
+      preparationSignal: repeatRun.signal,
+      effectPixelLimit: workingPixels,
+      readEffectPlaybackPressure: () => ({ resultTime: 0.5, readyFrames: 4 }),
+      acquireOutput,
+    });
+    expect(ordinary).not.toBe(false);
+    if (ordinary) ordinary.release();
+    expect(present.mock.lastCall?.[0].sourceRasterPixelLimit).toBe(workingPixels * 4);
+  } finally {
+    vi.unstubAllGlobals();
+    now.mockRestore();
+    f.owner.dispose();
+  }
+});
+
+it('starts 30 FPS 1257x707 GL transitions safely, reuses quality on shifts, invalidates, promotes fast', async () => {
+  const currentDimensions = {
+    canonical: { width: 1257, height: 707 },
+    backing: { width: 1257, height: 707 },
+  };
+  const displayPixels = 1257 * 707;
+  const level1Pixels = Math.floor(displayPixels * 0.75 ** 2);
+  const level1Output = { width: 942, height: 530 };
+  const makeLensRegion = (at: number) => ({
+    ...createQuickEditZoomRegion({ id: 'lens-3d', at, duration: 4 }),
+    perspective: { enabled: true, rotateX: 14, rotateY: 28, rotateZ: 4, strength: 0.7 },
+    spotlight: { ...createQuickEditSpotlight(), effect: 'magnify' as const, magnification: 2 },
+  });
+
+  // 1) Mid-tier GPU: cold 30 FPS 1257x707 heavy GL entry starts at safe level 1,
+  // confirms level 1, reuses it immediately on the first pass after shifting the transition
+  // and overlapping 3D/lens effects, and resets to full resolution when those effects are removed.
+  const mid = fixture(1, true);
+  const midBase = await dissolveInput(mid);
+  const { color: _midColor, ...midTiming } = midBase.transition.blend.plan;
+  const originalPlan = {
+    ...midTiming,
+    type: 'gl' as const,
+    selection: createGlTransitionSelection('BowTie')!,
+    easing: 'LINEAR' as const,
+  };
+  const originalScene = { ...scene, zoomRegions: [makeLensRegion(0)] };
+  let clock = 0;
+  let duration = 24;
+  const now = vi.spyOn(performance, 'now').mockImplementation(() => clock);
+  const present = vi.fn(async (draw: Parameters<GpuPreviewRenderer['render']>[0]) => {
+    draw.onSubmitted?.();
+    clock += duration;
+  });
+  const canvas = {} as HTMLCanvasElement;
+  const surface = { canvas, present, dispose: vi.fn() };
+  io.create.mockResolvedValue({
+    render: io.render,
+    dispose: io.dispose,
+    allocatedBytes: 0,
+    measuresGpuWork: true,
+    createSurface: () => surface,
+  });
+  const acquireOutput = () => ({ canvas, surface, release: vi.fn() });
+
+  vi.stubGlobal(
+    'Path2D',
+    class {
+      moveTo() {}
+      lineTo() {}
+      closePath() {}
+    }
+  );
+  try {
+    try {
+      const coldRun = new AbortController();
+      let resultTime = 1.6;
+      for (let i = 0; i < 4; i++) {
+        resultTime += 1 / 30;
+        const frame = await mid.owner.renderPresentation({
+          ...midBase,
+          dimensions: currentDimensions,
+          scene: { ...originalScene },
+          effectQualityScene: originalScene,
+          geometry: reviewPresentedGeometry(originalScene, currentDimensions, resultTime),
+          transition: {
+            ...midBase.transition,
+            blend: reviewCutTransitionAt(resultTime, [originalPlan])!,
+          },
+          fps: 30,
+          playback: true,
+          preparationSignal: coldRun.signal,
+          effectPixelLimit: displayPixels,
+          readEffectPlaybackPressure: () => ({ resultTime: resultTime - 3 / 30, readyFrames: 3 }),
+          acquireOutput,
+        });
+        expect(frame).not.toBe(false);
+        if (frame) frame.release();
+        const drawn = present.mock.lastCall![0];
+        expect(drawn.output).toEqual(currentDimensions.backing);
+        expect(drawn.layers[0]?.source).toMatchObject({ output: level1Output });
+        expect(drawn.sourceRasterPixelLimit).toBe(level1Pixels * 4);
+        drawn.onGpuWork?.(24);
+      }
+
+      // Shift both the cut transition and overlapping 3D/lens region to a new timeline range:
+      // new scene object, new plan object, and new playback AbortSignal.
+      const shiftedScene = { ...scene, zoomRegions: [makeLensRegion(3.5)] };
+      const shiftedPlan = {
+        ...originalPlan,
+        id: 'cut-shifted',
+        seam: 5,
+        left: { start: 0, end: 5 },
+        right: { start: 7, end: 9 },
+      };
+      const shiftedTime = 4.6 + 1 / 30;
+      const shiftedRun = new AbortController();
+      const shifted = await mid.owner.renderPresentation({
+        ...midBase,
+        dimensions: currentDimensions,
+        scene: { ...shiftedScene },
+        effectQualityScene: shiftedScene,
+        geometry: reviewPresentedGeometry(shiftedScene, currentDimensions, shiftedTime),
+        transition: {
+          ...midBase.transition,
+          blend: reviewCutTransitionAt(shiftedTime, [shiftedPlan])!,
+        },
+        fps: 30,
+        playback: true,
+        preparationSignal: shiftedRun.signal,
+        effectPixelLimit: displayPixels,
+        readEffectPlaybackPressure: () => ({ resultTime: shiftedTime - 3 / 30, readyFrames: 3 }),
+        acquireOutput,
+      });
+      expect(shifted).not.toBe(false);
+      if (shifted) shifted.release();
+      expect(present.mock.lastCall?.[0].layers[0]?.source).toMatchObject({ output: level1Output });
+      expect(present.mock.lastCall?.[0].sourceRasterPixelLimit).toBe(level1Pixels * 4);
+
+      // Removing the overlapping 3D/lens effects invalidates the heavy workload and keeps full 1257x707.
+      const plainScene = { ...scene, zoomRegions: [] };
+      const plain = await mid.owner.renderPresentation({
+        ...midBase,
+        dimensions: currentDimensions,
+        scene: { ...plainScene },
+        effectQualityScene: plainScene,
+        geometry: reviewPresentedGeometry(plainScene, currentDimensions, shiftedTime),
+        transition: {
+          ...midBase.transition,
+          blend: reviewCutTransitionAt(shiftedTime, [shiftedPlan])!,
+        },
+        fps: 30,
+        playback: true,
+        preparationSignal: new AbortController().signal,
+        effectPixelLimit: displayPixels,
+        readEffectPlaybackPressure: () => ({ resultTime: shiftedTime - 3 / 30, readyFrames: 3 }),
+        acquireOutput,
+      });
+      expect(plain).not.toBe(false);
+      if (plain) plain.release();
+      expect(present.mock.lastCall?.[0].layers[0]?.source).toMatchObject({
+        output: currentDimensions.backing,
+      });
+    } finally {
+      mid.owner.dispose();
+    }
+
+    // 2) Fast GPU: cold 30 FPS 1257x707 heavy GL entry promotes from level 1 back to full 1257x707
+    // inside the first pass, confirms level 0, and stays at full 1257x707 after a timeline shift.
+    const fast = fixture(1, true);
+    const fastBase = await dissolveInput(fast);
+    io.create.mockResolvedValue({
+      render: io.render,
+      dispose: io.dispose,
+      allocatedBytes: 0,
+      measuresGpuWork: true,
+      createSurface: () => surface,
+    });
+    present.mockClear();
+    duration = 10;
+    try {
+      const fastRun = new AbortController();
+      let resultTime = 1.6;
+      for (let i = 0; i < 2; i++) {
+        resultTime += 1 / 30;
+        const frame = await fast.owner.renderPresentation({
+          ...fastBase,
+          dimensions: currentDimensions,
+          scene: { ...originalScene },
+          effectQualityScene: originalScene,
+          geometry: reviewPresentedGeometry(originalScene, currentDimensions, resultTime),
+          transition: {
+            ...fastBase.transition,
+            blend: reviewCutTransitionAt(resultTime, [originalPlan])!,
+          },
+          fps: 30,
+          playback: true,
+          preparationSignal: fastRun.signal,
+          effectPixelLimit: displayPixels,
+          readEffectPlaybackPressure: () => ({ resultTime: resultTime - 4 / 30, readyFrames: 4 }),
+          acquireOutput,
+        });
+        expect(frame).not.toBe(false);
+        if (frame) frame.release();
+        const drawn = present.mock.lastCall![0];
+        expect(drawn.layers[0]?.source).toMatchObject({ output: level1Output });
+        drawn.onGpuWork?.(10);
+      }
+      for (let i = 0; i < 2; i++) {
+        resultTime += 1 / 30;
+        const frame = await fast.owner.renderPresentation({
+          ...fastBase,
+          dimensions: currentDimensions,
+          scene: { ...originalScene },
+          effectQualityScene: originalScene,
+          geometry: reviewPresentedGeometry(originalScene, currentDimensions, resultTime),
+          transition: {
+            ...fastBase.transition,
+            blend: reviewCutTransitionAt(resultTime, [originalPlan])!,
+          },
+          fps: 30,
+          playback: true,
+          preparationSignal: fastRun.signal,
+          effectPixelLimit: displayPixels,
+          readEffectPlaybackPressure: () => ({ resultTime: resultTime - 4 / 30, readyFrames: 4 }),
+          acquireOutput,
+        });
+        expect(frame).not.toBe(false);
+        if (frame) frame.release();
+        const drawn = present.mock.lastCall![0];
+        expect(drawn.layers[0]?.source).toMatchObject({ output: currentDimensions.backing });
+        expect(drawn.sourceRasterPixelLimit).toBe(displayPixels * 4);
+        drawn.onGpuWork?.(16);
+      }
+
+      const shiftedScene = { ...scene, zoomRegions: [makeLensRegion(3.5)] };
+      const shiftedPlan = {
+        ...originalPlan,
+        id: 'cut-shifted-fast',
+        seam: 5,
+        left: { start: 0, end: 5 },
+        right: { start: 7, end: 9 },
+      };
+      const shiftedTime = 4.6 + 1 / 30;
+      const shiftedFast = await fast.owner.renderPresentation({
+        ...fastBase,
+        dimensions: currentDimensions,
+        scene: { ...shiftedScene },
+        effectQualityScene: shiftedScene,
+        geometry: reviewPresentedGeometry(shiftedScene, currentDimensions, shiftedTime),
+        transition: {
+          ...fastBase.transition,
+          blend: reviewCutTransitionAt(shiftedTime, [shiftedPlan])!,
+        },
+        fps: 30,
+        playback: true,
+        preparationSignal: new AbortController().signal,
+        effectPixelLimit: displayPixels,
+        readEffectPlaybackPressure: () => ({ resultTime: shiftedTime - 4 / 30, readyFrames: 4 }),
+        acquireOutput,
+      });
+      expect(shiftedFast).not.toBe(false);
+      if (shiftedFast) shiftedFast.release();
+      expect(present.mock.lastCall?.[0].layers[0]?.source).toMatchObject({
+        output: currentDimensions.backing,
+      });
+      expect(present.mock.lastCall?.[0].sourceRasterPixelLimit).toBe(displayPixels * 4);
+    } finally {
+      fast.owner.dispose();
+    }
+  } finally {
+    vi.unstubAllGlobals();
+    now.mockRestore();
+  }
+});
+
+it('steps down 30 FPS 1257x707 GL raster 0->1->2 under alternating timing and undefined backlog', async () => {
+  const currentDimensions = {
+    canonical: { width: 1257, height: 707 },
+    backing: { width: 1257, height: 707 },
+  };
+  const displayPixels = 1257 * 707;
+  const level1Output = { width: 942, height: 530 };
+  const level2Output = { width: 707, height: 397 };
+  const f = fixture(1, true);
+  const base = await dissolveInput(f);
+  const { color: _color, ...timing } = base.transition.blend.plan;
+  const plan = {
+    ...timing,
+    type: 'gl' as const,
+    selection: createGlTransitionSelection('BowTie')!,
+    easing: 'LINEAR' as const,
+  };
+  let clock = 0;
+  const now = vi.spyOn(performance, 'now').mockImplementation(() => clock);
+  const present = vi.fn(async (draw: Parameters<GpuPreviewRenderer['render']>[0]) => {
+    draw.onSubmitted?.();
+    clock += 190;
+  });
+  const canvas = {} as HTMLCanvasElement;
+  const surface = { canvas, present, dispose: vi.fn() };
+  io.create.mockResolvedValue({
+    render: io.render,
+    dispose: io.dispose,
+    allocatedBytes: 0,
+    measuresGpuWork: true,
+    createSurface: () => surface,
+  });
+  const acquireOutput = () => ({ canvas, surface, release: vi.fn() });
+
+  try {
+    const run = new AbortController();
+    let resultTime = 1.6;
+    const expectedOutputs = [
+      currentDimensions.backing,
+      currentDimensions.backing,
+      currentDimensions.backing,
+      level1Output,
+      level1Output,
+      level1Output,
+      level2Output,
+    ];
+    for (let i = 0; i < expectedOutputs.length; i++) {
+      resultTime += 1 / 30;
+      const frame = await f.owner.renderPresentation({
+        ...base,
+        dimensions: currentDimensions,
+        scene: { ...scene },
+        effectQualityScene: scene,
+        geometry: reviewPresentedGeometry(scene, currentDimensions, resultTime),
+        transition: {
+          ...base.transition,
+          blend: reviewCutTransitionAt(resultTime, [plan])!,
+        },
+        fps: 30,
+        playback: true,
+        preparationSignal: run.signal,
+        effectPixelLimit: displayPixels,
+        readEffectPlaybackPressure: () => ({ resultTime, readyFrames: 0 }),
+        acquireOutput,
+      });
+      expect(frame).not.toBe(false);
+      if (frame) frame.release();
+      const drawn = present.mock.lastCall![0];
+      expect(drawn.output).toEqual(currentDimensions.backing);
+      expect(drawn.layers[0]?.source).toMatchObject({ output: expectedOutputs[i] });
+      drawn.onGpuWork?.(i % 2 === 0 ? 24 : undefined);
+    }
+  } finally {
+    now.mockRestore();
+    f.owner.dispose();
+  }
+});
+
 it('removes the isolated single-exposure window only during ordinary spatial playback', async () => {
   const f = fixture(1, true);
   const region = {
@@ -8278,5 +8763,1077 @@ it('bounds shadow storage to the canvas for a moving 400% window', async () => {
     } finally {
       f.owner.dispose();
     }
+  }
+});
+
+it('reports GL fixed-side reuse, working raster, and diagnostic GPU work when adaptation skips timing', async () => {
+  const f = fixture(2, true);
+  const base = await dissolveInput(f);
+  const { color: _color, ...timing } = base.transition.blend.plan;
+  const plan = {
+    ...timing,
+    type: 'gl' as const,
+    selection: createGlTransitionSelection('BowTie')!,
+    easing: 'LINEAR' as const,
+  };
+  let clock = 0;
+  const now = vi.spyOn(performance, 'now').mockImplementation(() => clock);
+  const present = vi.fn(async (draw: Parameters<GpuPreviewRenderer['render']>[0]) => {
+    draw.onSubmitted?.();
+    clock += 4;
+  });
+  const renderMaterial = vi.fn(async (draw: Parameters<GpuPreviewRenderer['render']>[0]) => ({
+    source: { kind: 'gpu-material' as const, width: draw.output.width, height: draw.output.height },
+    release: vi.fn(),
+  }));
+  const canvas = {} as HTMLCanvasElement;
+  const surface = { canvas, present, dispose: vi.fn() };
+  io.create.mockResolvedValue({
+    render: io.render,
+    renderMaterial,
+    dispose: io.dispose,
+    allocatedBytes: 0,
+    measuresGpuWork: true,
+    createSurface: () => surface,
+  });
+  const scope = new AbortController();
+  const acquireOutput = () => ({ canvas, surface, release: vi.fn() });
+  const working = { width: 160, height: 90 };
+  const recordedFrames: Array<[string, number, number]> = [];
+  const sampledGpuWork = vi.fn();
+  const performanceObserver = Object.assign(() => undefined, {
+    sampleGpuWork: () => sampledGpuWork,
+    recordGlTransitionFrame: (fixedSide: string, width: number, height: number) => {
+      recordedFrames.push([fixedSide, width, height]);
+    },
+  });
+  try {
+    // 1) First on-demand GL frame has no reuse; second reuses the on-demand fixed side.
+    for (const resultTime of [1.62, 1.64]) {
+      const completed = await f.owner.renderPresentation({
+        ...base,
+        scene: { ...scene },
+        reusableFixedScene: scene,
+        effectQualityScene: scene,
+        geometry: reviewPresentedGeometry(scene, dimensions, resultTime),
+        transition: {
+          ...base.transition,
+          blend: reviewCutTransitionAt(resultTime, [plan])!,
+        },
+        fps: 60,
+        playback: true,
+        preparationSignal: scope.signal,
+        effectPixelLimit: working.width * working.height,
+        readEffectPlaybackPressure: () => ({ resultTime, readyFrames: 4 }),
+        acquireOutput,
+        performanceObserver,
+      });
+      expect(completed).not.toBe(false);
+      if (completed) completed.release();
+      const drawn = present.mock.lastCall![0];
+      expect(drawn.onGpuWork).toBeDefined();
+      // Frame 1 has lastReserve === 0 (quality wants timing); Frame 2 has lastReserve === 4
+      // and confirmed level 0 (adaptation skips timing, diagnostic-only sampling runs instead).
+      if (resultTime === 1.62) {
+        expect(drawn.diagnosticGpuWork).toBeUndefined();
+        drawn.onGpuWork?.(3.5);
+      } else {
+        expect(drawn.diagnosticGpuWork).toBe(true);
+        // Even a slow diagnostic-only reading must not alter quality adaptation.
+        drawn.onGpuWork?.(42);
+      }
+    }
+    // 2) Prepared fixed-side hit via fixedCutSide is reported distinctly, and working raster stays at level 0.
+    const fixedBitmap = {
+      width: dimensions.backing.width,
+      height: dimensions.backing.height,
+      close: vi.fn(),
+    } as unknown as ImageBitmap;
+    const preparedFrame = await f.owner.renderPresentation({
+      ...base,
+      scene: { ...scene },
+      reusableFixedScene: scene,
+      effectQualityScene: scene,
+      fixedCutSide: { bitmap: fixedBitmap, release: vi.fn() },
+      geometry: reviewPresentedGeometry(scene, dimensions, 1.66),
+      transition: {
+        ...base.transition,
+        blend: reviewCutTransitionAt(1.66, [plan])!,
+      },
+      fps: 60,
+      playback: true,
+      preparationSignal: scope.signal,
+      effectPixelLimit: working.width * working.height,
+      readEffectPlaybackPressure: () => ({ resultTime: 1.66, readyFrames: 4 }),
+      acquireOutput,
+      performanceObserver,
+    });
+    expect(preparedFrame).not.toBe(false);
+    if (preparedFrame) preparedFrame.release();
+    expect(recordedFrames).toEqual([
+      ['no-reuse', working.width, working.height],
+      ['on-demand-reuse', working.width, working.height],
+      ['prepared-hit', working.width, working.height],
+    ]);
+    expect(sampledGpuWork.mock.calls.flat()).toEqual([3.5, 42]);
+  } finally {
+    now.mockRestore();
+    f.owner.dispose();
+  }
+});
+
+it('ignores stale, disposed, or failed late GPU timing and falls back when timestamps are missing', async () => {
+  const f = fixture(1, true);
+  const base = await dissolveInput(f);
+  const { color: _color, ...timing } = base.transition.blend.plan;
+  const plan = {
+    ...timing,
+    type: 'gl' as const,
+    selection: createGlTransitionSelection('BowTie')!,
+    easing: 'LINEAR' as const,
+  };
+  let clock = 0;
+  const now = vi.spyOn(performance, 'now').mockImplementation(() => clock);
+  const present = vi.fn(async (draw: Parameters<GpuPreviewRenderer['render']>[0]) => {
+    draw.onSubmitted?.();
+    clock += 50;
+  });
+  const canvas = {} as HTMLCanvasElement;
+  const surface = { canvas, present, dispose: vi.fn() };
+  io.create.mockResolvedValue({
+    render: io.render,
+    dispose: io.dispose,
+    allocatedBytes: 0,
+    measuresGpuWork: true,
+    createSurface: () => surface,
+  });
+  const scope = new AbortController();
+  const acquireOutput = () => ({ canvas, surface, release: vi.fn() });
+  const working = { width: 160, height: 90 };
+  const sampledGpuWork = vi.fn();
+  const performanceObserver = Object.assign(() => undefined, {
+    sampleGpuWork: () => sampledGpuWork,
+  });
+  const renderGlAt = async (resultTime: number) => {
+    const frame = await f.owner.renderPresentation({
+      ...base,
+      scene: { ...scene },
+      effectQualityScene: scene,
+      geometry: reviewPresentedGeometry(scene, dimensions, resultTime),
+      transition: { ...base.transition, blend: reviewCutTransitionAt(resultTime, [plan])! },
+      fps: 60,
+      playback: true,
+      preparationSignal: scope.signal,
+      effectPixelLimit: working.width * working.height,
+      readEffectPlaybackPressure: () => ({ resultTime, readyFrames: 0 }),
+      acquireOutput,
+      performanceObserver,
+    });
+    if (frame) frame.release();
+    return { frame, drawn: present.mock.lastCall![0] };
+  };
+
+  try {
+    // 1) Out-of-order late timing from an earlier frame is rejected as stale.
+    const first = await renderGlAt(1.6 + 1 / 60);
+    expect(first.frame).not.toBe(false);
+    const second = await renderGlAt(1.6 + 2 / 60);
+    expect(second.frame).not.toBe(false);
+    second.drawn.onGpuWork?.(4.5);
+    first.drawn.onGpuWork?.(90);
+
+    // 2) Missing timestamps (undefined) fall back to wall-clock duration and adapt after 3 samples.
+    for (let step = 3; step <= 5; step++) {
+      const next = await renderGlAt(1.6 + step / 60);
+      expect(next.frame).not.toBe(false);
+      expect(next.drawn.layers[0]?.source).toMatchObject({ output: working });
+      next.drawn.onGpuWork?.(undefined);
+    }
+
+    const adapted = await renderGlAt(1.6 + 6 / 60);
+    expect(adapted.frame).not.toBe(false);
+    expect(adapted.drawn.layers[0]?.source).toMatchObject({ output: { width: 120, height: 67 } });
+
+    // 3) Late timing after backend failure is ignored.
+    const beforeFailure = sampledGpuWork.mock.calls.length;
+    present.mockRejectedValueOnce(new GpuPreviewDeviceError('Device lost'));
+    const failed = await renderGlAt(1.6 + 7 / 60);
+    expect(failed.frame).toBe(false);
+    adapted.drawn.onGpuWork?.(12);
+    expect(sampledGpuWork.mock.calls.length).toBe(beforeFailure);
+
+    // 4) Late timing after owner disposal is ignored.
+    const f2 = fixture(1, true);
+    const base2 = await dissolveInput(f2);
+    const present2 = vi.fn(async (draw: Parameters<GpuPreviewRenderer['render']>[0]) => {
+      draw.onSubmitted?.();
+      clock += 50;
+    });
+    const canvas2 = {} as HTMLCanvasElement;
+    const surface2 = { canvas: canvas2, present: present2, dispose: vi.fn() };
+    io.create.mockResolvedValue({
+      render: io.render,
+      dispose: io.dispose,
+      allocatedBytes: 0,
+      measuresGpuWork: true,
+      createSurface: () => surface2,
+    });
+    const acquireOutput2 = () => ({ canvas: canvas2, surface: surface2, release: vi.fn() });
+    const sampledAfterDispose = vi.fn();
+    try {
+      const pending = await f2.owner.renderPresentation({
+        ...base2,
+        scene: { ...scene },
+        effectQualityScene: scene,
+        geometry: reviewPresentedGeometry(scene, dimensions, 1.62),
+        transition: { ...base2.transition, blend: reviewCutTransitionAt(1.62, [plan])! },
+        fps: 60,
+        playback: true,
+        preparationSignal: new AbortController().signal,
+        effectPixelLimit: working.width * working.height,
+        readEffectPlaybackPressure: () => ({ resultTime: 1.62, readyFrames: 0 }),
+        acquireOutput: acquireOutput2,
+        performanceObserver: Object.assign(() => undefined, {
+          sampleGpuWork: () => sampledAfterDispose,
+        }),
+      });
+      expect(pending).not.toBe(false);
+      if (pending) pending.release();
+      const pendingDraw = present2.mock.lastCall![0];
+      f2.owner.dispose();
+      pendingDraw.onGpuWork?.(12);
+      expect(sampledAfterDispose).not.toHaveBeenCalled();
+    } finally {
+      f2.owner.dispose();
+    }
+  } finally {
+    now.mockRestore();
+    f.owner.dispose();
+  }
+});
+
+it('falls back to wall-clock adaptation when a pending readback keeps timing busy on later frames', async () => {
+  const f = fixture(1, true);
+  const base = await dissolveInput(f);
+  const { color: _color, ...timing } = base.transition.blend.plan;
+  const plan = {
+    ...timing,
+    type: 'gl' as const,
+    selection: createGlTransitionSelection('BowTie')!,
+    easing: 'LINEAR' as const,
+  };
+  let clock = 0;
+  let callIndex = 0;
+  const now = vi.spyOn(performance, 'now').mockImplementation(() => clock);
+  let pendingFirstDraw: Parameters<GpuPreviewRenderer['render']>[0] | undefined;
+  const present = vi.fn(async (draw: Parameters<GpuPreviewRenderer['render']>[0]) => {
+    const index = callIndex++;
+    if (index === 0) {
+      pendingFirstDraw = draw;
+    } else {
+      // Simulate gpu-preview-timing notifying quality callers synchronously during begin()
+      // while frame 0's readback remains blocked/pending.
+      draw.onGpuWork?.(undefined);
+    }
+    draw.onSubmitted?.();
+    clock += 190;
+  });
+  const canvas = {} as HTMLCanvasElement;
+  const surface = { canvas, present, dispose: vi.fn() };
+  io.create.mockResolvedValue({
+    render: io.render,
+    dispose: io.dispose,
+    allocatedBytes: 0,
+    measuresGpuWork: true,
+    createSurface: () => surface,
+  });
+  const scope = new AbortController();
+  const acquireOutput = () => ({ canvas, surface, release: vi.fn() });
+  const working = { width: 160, height: 90 };
+  const sampledGpuWork = vi.fn();
+  const performanceObserver = Object.assign(() => undefined, {
+    sampleGpuWork: () => sampledGpuWork,
+  });
+  const renderGlAt = async (resultTime: number) => {
+    const frame = await f.owner.renderPresentation({
+      ...base,
+      scene: { ...scene },
+      effectQualityScene: scene,
+      geometry: reviewPresentedGeometry(scene, dimensions, resultTime),
+      transition: { ...base.transition, blend: reviewCutTransitionAt(resultTime, [plan])! },
+      fps: 30,
+      playback: true,
+      preparationSignal: scope.signal,
+      effectPixelLimit: working.width * working.height,
+      readEffectPlaybackPressure: () => ({ resultTime, readyFrames: 0 }),
+      acquireOutput,
+      performanceObserver,
+    });
+    if (frame) frame.release();
+    return { frame, drawn: present.mock.lastCall![0] };
+  };
+
+  try {
+    // Frame 0 leaves its readback blocked/pending; publication still succeeds.
+    const first = await renderGlAt(1.6 + 1 / 30);
+    expect(first.frame).not.toBe(false);
+    expect(first.drawn.layers[0]?.source).toMatchObject({ output: working });
+    expect(sampledGpuWork).not.toHaveBeenCalled();
+
+    // Frames 1..3 receive busy unavailability during present() and fall back to wall-clock duration.
+    for (let step = 2; step <= 4; step++) {
+      const next = await renderGlAt(1.6 + step / 30);
+      expect(next.frame).not.toBe(false);
+      expect(next.drawn.layers[0]?.source).toMatchObject({ output: working });
+    }
+    expect(sampledGpuWork.mock.calls.flat()).toEqual([undefined, undefined, undefined]);
+
+    // Frame 4 adapts down to level 1 even while frame 0's readback is still blocked.
+    const adapted = await renderGlAt(1.6 + 5 / 30);
+    expect(adapted.frame).not.toBe(false);
+    expect(adapted.drawn.layers[0]?.source).toMatchObject({ output: { width: 120, height: 67 } });
+
+    // When frame 0's late readback eventually settles, it is ignored as stale by quality adaptation.
+    pendingFirstDraw?.onGpuWork?.(4.5);
+    const afterLate = await renderGlAt(1.6 + 6 / 30);
+    expect(afterLate.frame).not.toBe(false);
+    expect(afterLate.drawn.layers[0]?.source).toMatchObject({ output: { width: 120, height: 67 } });
+  } finally {
+    now.mockRestore();
+    f.owner.dispose();
+  }
+});
+
+it('bridges metadata, per-request transfers, GPU timing, and outcomes to beginGpuFrame cleanly', async () => {
+  const f = fixture(2, true);
+  const base = await dissolveInput(f);
+  const { color: _color, ...timing } = base.transition.blend.plan;
+  const plan = {
+    ...timing,
+    type: 'gl' as const,
+    selection: createGlTransitionSelection('BowTie')!,
+    easing: 'LINEAR' as const,
+  };
+  const present = vi.fn(async (draw: Parameters<GpuPreviewRenderer['render']>[0]) => {
+    const transferObserver = draw.observePhase as
+      | (typeof draw.observePhase & {
+          recordGpuTransfer?: (kind: 'upload' | 'texture', bytes: number) => void;
+        })
+      | undefined;
+    transferObserver?.recordGpuTransfer?.('texture', 4096);
+    transferObserver?.recordGpuTransfer?.('upload', 2048);
+    draw.onSubmitted?.();
+    draw.observeFenceState?.({
+      pendingQualityReadbacks: 0,
+      pendingPreparations: 0,
+      pendingMaterials: 0,
+      pendingPresentations: 1,
+    });
+    draw.observeBarriers?.('fence', 'completed');
+    draw.observeBarriers?.('validation', 'completed');
+  });
+  const canvas = {} as HTMLCanvasElement;
+  const surface = { canvas, present, dispose: vi.fn() };
+  const provider = {
+    render: io.render,
+    dispose: io.dispose,
+    allocatedBytes: 12_288,
+    measuresGpuWork: true,
+    createSurface: () => surface,
+  };
+  io.create.mockResolvedValue(provider);
+
+  const scope = new AbortController();
+  const acquireOutput = () => ({ canvas, surface, release: vi.fn() });
+  const working = { width: 160, height: 90 };
+  const sampledGpuWork = vi.fn();
+  const aggregateTransfers: Array<[string, number]> = [];
+  const startedFrames: Array<Record<string, unknown>> = [];
+  const handles: Array<{
+    fenceState: ReturnType<typeof vi.fn>;
+    barrier: ReturnType<typeof vi.fn>;
+    deviceWork: ReturnType<typeof vi.fn>;
+    finish: ReturnType<typeof vi.fn>;
+  }> = [];
+  const performanceObserver = Object.assign(() => undefined, {
+    sampleGpuWork: () => sampledGpuWork,
+    recordGpuTransfer: (kind: 'upload' | 'texture', bytes: number) => {
+      aggregateTransfers.push([kind, bytes]);
+    },
+    beginGpuFrame: (options: Record<string, unknown>) => {
+      startedFrames.push(options);
+      const handle = {
+        fenceState: vi.fn(),
+        barrier: vi.fn(),
+        deviceWork: vi.fn(),
+        finish: vi.fn(),
+      };
+      handles.push(handle);
+      return handle;
+    },
+  });
+
+  try {
+    // 1) Completed GL frame bridges resultTime, opaque deviceKey, working raster, transfers, and timing span.
+    const completed = await f.owner.renderPresentation({
+      ...base,
+      scene: { ...scene },
+      effectQualityScene: scene,
+      geometry: reviewPresentedGeometry(scene, dimensions, 1.62),
+      transition: { ...base.transition, blend: reviewCutTransitionAt(1.62, [plan])! },
+      fps: 60,
+      playback: true,
+      preparationSignal: scope.signal,
+      effectPixelLimit: working.width * working.height,
+      readEffectPlaybackPressure: () => ({ resultTime: 1.62, readyFrames: 4 }),
+      acquireOutput,
+      performanceObserver,
+    });
+    expect(completed).not.toBe(false);
+    if (completed) completed.release();
+
+    const firstDraw = present.mock.calls[0]![0];
+    expect(firstDraw.recordGpuTiming).toBe(true);
+    expect(startedFrames[0]).toEqual({
+      priorOutstanding: 0,
+      deviceWorkSampled: true,
+      resultTime: 1.62,
+      deviceKey: provider,
+      transfers: { uploads: 1, uploadBytes: 2048, textures: 1, textureBytes: 4096 },
+      workingWidth: working.width,
+      workingHeight: working.height,
+    });
+    expect(aggregateTransfers).toEqual([
+      ['texture', 4096],
+      ['upload', 2048],
+    ]);
+    expect(handles[0]!.finish).toHaveBeenCalledExactlyOnceWith('completed');
+
+    // Late async GPU timing delivers (gpuMs, timing) to the frame handle and scalar gpuMs to sampleGpuWork.
+    firstDraw.onGpuWork?.(4.5, { startMs: 0, endMs: 4.5 });
+    expect(handles[0]!.deviceWork).toHaveBeenCalledExactlyOnceWith(4.5, {
+      startMs: 0,
+      endMs: 4.5,
+    });
+    expect(sampledGpuWork).toHaveBeenCalledExactlyOnceWith(4.5);
+
+    // 2) Aborted frame after submit reports zero own transfers, finish('aborted'), and ignores late timing.
+    const abortController = new AbortController();
+    present.mockImplementationOnce(async (draw: Parameters<GpuPreviewRenderer['render']>[0]) => {
+      draw.onSubmitted?.();
+      abortController.abort();
+      throw new DOMException('Aborted', 'AbortError');
+    });
+    await expect(
+      f.owner.renderPresentation({
+        ...base,
+        scene: { ...scene },
+        effectQualityScene: scene,
+        geometry: reviewPresentedGeometry(scene, dimensions, 1.64),
+        transition: { ...base.transition, blend: reviewCutTransitionAt(1.64, [plan])! },
+        fps: 60,
+        playback: true,
+        signal: abortController.signal,
+        preparationSignal: scope.signal,
+        effectPixelLimit: working.width * working.height,
+        readEffectPlaybackPressure: () => ({ resultTime: 1.64, readyFrames: 4 }),
+        acquireOutput,
+        performanceObserver,
+      })
+    ).rejects.toMatchObject({ name: 'AbortError' });
+
+    const abortedDraw = present.mock.calls[1]![0];
+    expect(startedFrames[1]).toEqual({
+      priorOutstanding: 0,
+      deviceWorkSampled: true,
+      resultTime: 1.64,
+      deviceKey: provider,
+      transfers: { uploads: 0, uploadBytes: 0, textures: 0, textureBytes: 0 },
+      workingWidth: working.width,
+      workingHeight: working.height,
+    });
+    expect(handles[1]!.finish).toHaveBeenCalledExactlyOnceWith('aborted');
+    abortedDraw.onGpuWork?.(8, { startMs: 10, endMs: 18 });
+    expect(handles[1]!.deviceWork).not.toHaveBeenCalled();
+    expect(sampledGpuWork).toHaveBeenCalledTimes(1);
+
+    // 3) Without beginGpuFrame (frame trace opt-in disabled), recordGpuTiming is omitted.
+    const noFrameTraceObserver = Object.assign(() => undefined, {
+      sampleGpuWork: () => sampledGpuWork,
+    });
+    const plain = await f.owner.renderPresentation({
+      ...base,
+      scene: { ...scene },
+      effectQualityScene: scene,
+      geometry: reviewPresentedGeometry(scene, dimensions, 1.66),
+      transition: { ...base.transition, blend: reviewCutTransitionAt(1.66, [plan])! },
+      fps: 60,
+      playback: true,
+      preparationSignal: scope.signal,
+      effectPixelLimit: working.width * working.height,
+      readEffectPlaybackPressure: () => ({ resultTime: 1.66, readyFrames: 4 }),
+      acquireOutput,
+      performanceObserver: noFrameTraceObserver,
+    });
+    expect(plain).not.toBe(false);
+    if (plain) plain.release();
+    expect(present.mock.calls[2]![0].recordGpuTiming).toBeUndefined();
+  } finally {
+    f.owner.dispose();
+  }
+});
+
+it('bridges presentation mode, acquireTexture/handoff timings, and beginPublish only when active', async () => {
+  const f = fixture(2, true);
+  const base = await dissolveInput(f);
+  const { color: _color, ...timing } = base.transition.blend.plan;
+  const plan = {
+    ...timing,
+    type: 'gl' as const,
+    selection: createGlTransitionSelection('BowTie')!,
+    easing: 'LINEAR' as const,
+  };
+  let clockMs = 100;
+  const present = vi.fn(async (draw: Parameters<GpuPreviewRenderer['render']>[0]) => {
+    draw.observePresentation?.mode('offscreen-bitmap');
+    const finishAcquire = draw.observePresentation?.begin('acquireTexture');
+    clockMs = 104;
+    finishAcquire?.('completed');
+    draw.onSubmitted?.();
+    draw.observeBarriers?.('fence', 'completed');
+    draw.observeBarriers?.('validation', 'completed');
+    clockMs = 120;
+    const finishHandoff = draw.observePresentation?.begin('handoff');
+    clockMs = 125;
+    finishHandoff?.('completed');
+  });
+  const canvas = {} as HTMLCanvasElement;
+  const surface = { canvas, present, dispose: vi.fn() };
+  const provider = {
+    render: io.render,
+    dispose: io.dispose,
+    allocatedBytes: 8192,
+    measuresGpuWork: true,
+    createSurface: () => surface,
+  };
+  io.create.mockResolvedValue(provider);
+
+  const scope = new AbortController();
+  const acquireOutput = () => ({ canvas, surface, release: vi.fn() });
+  const working = { width: 160, height: 90 };
+  const startedFrames: Array<Record<string, unknown>> = [];
+  const finishHandoffSpy = vi.fn();
+  const finishPublishSpy = vi.fn();
+  const beginHandoffSpy = vi.fn(() => finishHandoffSpy);
+  const beginPublishSpy = vi.fn(() => finishPublishSpy);
+  const performanceObserver = Object.assign(() => undefined, {
+    readTimeMs: () => clockMs,
+    beginGpuFrame: (options: Record<string, unknown>) => {
+      startedFrames.push(options);
+      return {
+        barrier: vi.fn(),
+        deviceWork: vi.fn(),
+        beginHandoff: beginHandoffSpy,
+        beginPublish: beginPublishSpy,
+        finish: vi.fn(),
+      };
+    },
+  });
+
+  try {
+    const completed = await f.owner.renderPresentation({
+      ...base,
+      scene: { ...scene },
+      effectQualityScene: scene,
+      geometry: reviewPresentedGeometry(scene, dimensions, 1.62),
+      transition: { ...base.transition, blend: reviewCutTransitionAt(1.62, [plan])! },
+      fps: 60,
+      playback: true,
+      preparationSignal: scope.signal,
+      effectPixelLimit: working.width * working.height,
+      readEffectPlaybackPressure: () => ({ resultTime: 1.62, readyFrames: 4 }),
+      acquireOutput,
+      performanceObserver,
+    });
+    expect(completed).not.toBe(false);
+    expect(startedFrames[0]).toMatchObject({
+      presentationMode: 'offscreen-bitmap',
+      acquireTextureAtMs: 104,
+      acquireTextureMs: 4,
+    });
+    expect(beginHandoffSpy).toHaveBeenCalledOnce();
+    expect(finishHandoffSpy).toHaveBeenCalledExactlyOnceWith('completed');
+
+    if (completed) {
+      const finishPublish = completed.beginPublish?.();
+      expect(beginPublishSpy).toHaveBeenCalledOnce();
+      finishPublish?.('completed');
+      expect(finishPublishSpy).toHaveBeenCalledExactlyOnceWith('completed');
+      completed.release();
+    }
+
+    // Without beginGpuFrame, observePresentation and beginPublish are omitted.
+    const plainObserver = Object.assign(() => undefined, {});
+    const plain = await f.owner.renderPresentation({
+      ...base,
+      scene: { ...scene },
+      effectQualityScene: scene,
+      geometry: reviewPresentedGeometry(scene, dimensions, 1.64),
+      transition: { ...base.transition, blend: reviewCutTransitionAt(1.64, [plan])! },
+      fps: 60,
+      playback: true,
+      preparationSignal: scope.signal,
+      effectPixelLimit: working.width * working.height,
+      readEffectPlaybackPressure: () => ({ resultTime: 1.64, readyFrames: 4 }),
+      acquireOutput,
+      performanceObserver: plainObserver,
+    });
+    expect(present.mock.calls[1]![0].observePresentation).toBeUndefined();
+    expect(plain).not.toBe(false);
+    if (plain) {
+      expect(plain.beginPublish).toBeUndefined();
+      plain.release();
+    }
+  } finally {
+    f.owner.dispose();
+  }
+});
+
+it('emits 2x2 premultiplied rgba-data without 2D canvas allocation for outer and style solid fades', async () => {
+  const f = fixture();
+  try {
+    const style = createQuickEditSourceStyle({
+      id: 'style-fade',
+      placement: {
+        start: 1,
+        end: 3,
+        visualAnchor: anchorReviewVisualSource({ start: 1, end: 3 }),
+      },
+      appearance: { background: { enabled: false } },
+      enter: { type: 'fade-black', duration: 0.8, color: '#204080' },
+    });
+    if (!style) throw new Error('Expected valid source style.');
+    const segments = buildReviewTimeMap(4, []);
+    const sourceStyles = projectQuickEditSourceStyles([style], segments, {
+      background: scene.background,
+    });
+    const settings = createNeutralPresentationSettings();
+    settings.fadeOut = { enabled: true, duration: 1, color: '#000000ff' };
+    const planned = planReviewPresentationSequence({
+      settings,
+      mainDuration: 4,
+      fragmentOffset: 0,
+      includeBookends: true,
+      rate: { numerator: 30, denominator: 1 },
+    });
+    if (!planned.ok) throw new Error('Expected valid outer fade plan.');
+    const styledScene: PreviewScene = {
+      ...scene,
+      sourceStyles,
+      outerFadePlan: planned.plan,
+    };
+
+    // 1. Style fade-black at t=1.2 (25% through 0.8s enter => fadeOpacity=0.5).
+    await f.owner.render({
+      ...f.input,
+      scene: styledScene,
+      geometry: reviewPresentedGeometry(styledScene, dimensions, 1.2),
+      sourceTime: 1.2,
+    });
+    const styleFadeRoles = f.allocate.mock.calls.map(([role]) => role);
+    expect(styleFadeRoles).not.toContain('preview-gpu-style-fade');
+    expect(styleFadeRoles).not.toContain('preview-gpu-final-fades');
+    const styleLayers = io.render.mock.calls[0]![0].layers as readonly GpuPreviewLayer[];
+    const styleMain = styleLayers[0]!.source;
+    if (!('kind' in styleMain) || styleMain.kind !== 'group')
+      throw new Error('Expected style fade group.');
+    const styleFadeLayer = styleMain.layers.at(-1)!;
+    expect(styleFadeLayer.cache).toEqual({
+      key: 'preview-gpu-style-fade',
+      revision: '16,32,64,128',
+    });
+    expect(styleFadeLayer.source).toEqual({
+      kind: 'rgba-data',
+      width: 2,
+      height: 2,
+      data: new Uint8Array([16, 32, 64, 128, 16, 32, 64, 128, 16, 32, 64, 128, 16, 32, 64, 128]),
+    });
+
+    // 2. Outer fade-out at t=3.5 (30fps span=3.966667s, final 1s fadeOut => opacity=0.533333 => alpha 136).
+    f.allocate.mockClear();
+    io.render.mockClear();
+    await f.owner.render({
+      ...f.input,
+      scene: styledScene,
+      geometry: reviewPresentedGeometry(styledScene, dimensions, 3.5),
+      sourceTime: 3.5,
+    });
+    expect(f.allocate.mock.calls.map(([role]) => role)).not.toContain('preview-gpu-final-fades');
+    const outerLayers = io.render.mock.calls[0]![0].layers as readonly GpuPreviewLayer[];
+    const outerFadeLayer = outerLayers.at(-1)!;
+    expect(outerFadeLayer.cache).toEqual({
+      key: 'preview-gpu-final-fades',
+      revision: '0,0,0,136',
+    });
+    expect(outerFadeLayer.source).toEqual({
+      kind: 'rgba-data',
+      width: 2,
+      height: 2,
+      data: new Uint8Array([0, 0, 0, 136, 0, 0, 0, 136, 0, 0, 0, 136, 0, 0, 0, 136]),
+    });
+  } finally {
+    f.owner.dispose();
+  }
+});
+
+it('uploads solid fade rgba-data via writeTexture with reuse, retirement, and per-frame validation', async () => {
+  const actual = await vi.importActual<
+    typeof import('../../features/video/composition/canvas/gpu-preview')
+  >('../../features/video/composition/canvas/gpu-preview');
+  const createdTextures: Array<{
+    id: number;
+    width: number;
+    height: number;
+    format: GPUTextureFormat | undefined;
+    destroy: ReturnType<typeof vi.fn>;
+    createView: ReturnType<typeof vi.fn>;
+  }> = [];
+  let nextTextureId = 1;
+  const makeTexture = (width: number, height: number, format?: GPUTextureFormat) => {
+    const id = nextTextureId++;
+    const tex = {
+      id,
+      width,
+      height,
+      format,
+      createView: vi.fn(() => ({ textureId: id })),
+      destroy: vi.fn(),
+    };
+    return tex;
+  };
+  const pass = {
+    setScissorRect: vi.fn(),
+    setPipeline: vi.fn(),
+    setBindGroup: vi.fn(),
+    draw: vi.fn(),
+    end: vi.fn(),
+  };
+  const queue = {
+    copyExternalImageToTexture: vi.fn(),
+    writeTexture: vi.fn(),
+    writeBuffer: vi.fn(),
+    submit: vi.fn(),
+    onSubmittedWorkDone: vi.fn(() => Promise.resolve()),
+  };
+  const device = {
+    lost: new Promise<never>(() => {}),
+    limits: { maxTextureDimension2D: 8192 },
+    queue,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    createShaderModule: vi.fn(() => ({})),
+    createRenderPipelineAsync: vi.fn(async () => ({ getBindGroupLayout: vi.fn(() => ({})) })),
+    createComputePipelineAsync: vi.fn(async () => ({ getBindGroupLayout: vi.fn(() => ({})) })),
+    createSampler: vi.fn(() => ({})),
+    createBuffer: vi.fn(() => ({ destroy: vi.fn() })),
+    createTexture: vi.fn(({ size, format }: { size: number[]; format?: GPUTextureFormat }) => {
+      const tex = makeTexture(size[0] ?? 0, size[1] ?? 0, format);
+      createdTextures.push(tex);
+      return tex;
+    }),
+    importExternalTexture: vi.fn(() => ({})),
+    createBindGroup: vi.fn(() => ({})),
+    createCommandEncoder: vi.fn(() => ({
+      beginRenderPass: vi.fn(() => pass),
+      finish: vi.fn(() => ({})),
+    })),
+    pushErrorScope: vi.fn(),
+    popErrorScope: vi.fn<() => Promise<{ message: string } | null>>(() => Promise.resolve(null)),
+    destroy: vi.fn(),
+  };
+  const adapter = { requestDevice: vi.fn(async () => device) };
+  const context = {
+    configure: vi.fn(),
+    unconfigure: vi.fn(),
+    getCurrentTexture: vi.fn(() => makeTexture(64, 36, 'bgra8unorm')),
+  };
+  const bitmap = { close: vi.fn(), width: 64, height: 36 };
+  vi.stubGlobal('navigator', {
+    gpu: {
+      requestAdapter: vi.fn(async () => adapter),
+      getPreferredCanvasFormat: vi.fn(() => 'bgra8unorm'),
+    },
+  });
+  vi.stubGlobal(
+    'OffscreenCanvas',
+    class {
+      constructor(
+        public width: number,
+        public height: number
+      ) {}
+      getContext() {
+        return context;
+      }
+      transferToImageBitmap() {
+        return bitmap;
+      }
+    }
+  );
+  vi.stubGlobal(
+    'VideoFrame',
+    class {
+      close = vi.fn();
+    }
+  );
+
+  const reservations: Array<{ bytes: number; release: ReturnType<typeof vi.fn> }> = [];
+  const reserve = vi.fn((bytes: number) => {
+    const entry = { bytes, release: vi.fn() };
+    reservations.push(entry);
+    return { release: entry.release };
+  });
+  let renderer: GpuPreviewRenderer | null = null;
+  try {
+    renderer = await actual.createGpuPreviewRenderer({ reserve });
+    if (!renderer) throw new Error('Expected GPU preview renderer.');
+    const resources = {
+      canvas: vi.fn(() => {
+        throw new Error('Unexpected 2D canvas allocation for solid fade.');
+      }),
+      bytes: vi.fn(() => ({ release: vi.fn() })),
+    } as unknown as RenderResources;
+    const primitives = gpuLayers.createReviewGpuPrimitives(resources);
+    const main: GpuPreviewGroup = {
+      kind: 'group',
+      output: { width: 64, height: 36 },
+      logical: { width: 64, height: 36 },
+      layers: [],
+    };
+    const buildFadeLayers = (opacity: number, color = '#000000') =>
+      gpuLayers.reviewGpuFinishLayers({
+        scene,
+        dimensions: { canonical: { width: 64, height: 36 }, backing: { width: 64, height: 36 } },
+        main,
+        sourceTime: 0,
+        resultTime: 0,
+        primitives,
+        watermark: null,
+        blackout: { opacity, color },
+      });
+    const transfers: Array<{ kind: 'upload' | 'texture'; bytes: number }> = [];
+    const observePhase = Object.assign(() => undefined, {
+      recordGpuTransfer: (kind: 'upload' | 'texture', bytes: number) => {
+        transfers.push({ kind, bytes });
+      },
+    });
+    const signal = new AbortController().signal;
+
+    // Frame 1: fade onset (opacity=0.25) allocates one 2x2 rgba8unorm texture and writes 16 bytes.
+    await renderer.render({
+      output: { width: 64, height: 36 },
+      logical: { width: 64, height: 36 },
+      layers: buildFadeLayers(0.25),
+      signal,
+      observePhase,
+    });
+    expect(queue.copyExternalImageToTexture).not.toHaveBeenCalled();
+    expect(createdTextures).toHaveLength(1);
+    const fadeTexture = createdTextures[0]!;
+    expect(fadeTexture).toMatchObject({ width: 2, height: 2, format: 'rgba8unorm' });
+    expect(queue.writeTexture).toHaveBeenCalledTimes(1);
+    const [dest1, data1, layout1, extent1] = queue.writeTexture.mock.calls[0]!;
+    expect(dest1).toEqual({ texture: fadeTexture });
+    expect(
+      new Uint8Array(data1 as ArrayBuffer, (layout1 as { offset?: number }).offset ?? 0, 16)
+    ).toEqual(new Uint8Array([0, 0, 0, 64, 0, 0, 0, 64, 0, 0, 0, 64, 0, 0, 0, 64]));
+    expect(layout1).toMatchObject({ bytesPerRow: 8, rowsPerImage: 2 });
+    expect(extent1).toEqual([2, 2]);
+    expect(transfers).toEqual([
+      { kind: 'texture', bytes: 16 },
+      { kind: 'upload', bytes: 16 },
+    ]);
+    expect(device.pushErrorScope).toHaveBeenCalledWith('validation');
+    expect(device.popErrorScope).toHaveBeenCalledTimes(1);
+
+    // Frame 2: fade progresses (opacity=0.5) => reuses same 2x2 texture in-place via writeTexture.
+    transfers.length = 0;
+    await renderer.render({
+      output: { width: 64, height: 36 },
+      logical: { width: 64, height: 36 },
+      layers: buildFadeLayers(0.5),
+      signal,
+      observePhase,
+    });
+    expect(queue.copyExternalImageToTexture).not.toHaveBeenCalled();
+    expect(createdTextures).toHaveLength(1);
+    expect(fadeTexture.destroy).not.toHaveBeenCalled();
+    expect(queue.writeTexture).toHaveBeenCalledTimes(2);
+    const [dest2, data2, layout2] = queue.writeTexture.mock.calls[1]!;
+    expect(dest2).toEqual({ texture: fadeTexture });
+    expect(
+      new Uint8Array(data2 as ArrayBuffer, (layout2 as { offset?: number }).offset ?? 0, 16)
+    ).toEqual(new Uint8Array([0, 0, 0, 128, 0, 0, 0, 128, 0, 0, 0, 128, 0, 0, 0, 128]));
+    expect(transfers).toEqual([{ kind: 'upload', bytes: 16 }]);
+
+    // Frame 3: unchanged opacity=0.5 => zero uploads, zero new textures.
+    transfers.length = 0;
+    await renderer.render({
+      output: { width: 64, height: 36 },
+      logical: { width: 64, height: 36 },
+      layers: buildFadeLayers(0.5),
+      signal,
+      observePhase,
+    });
+    expect(queue.copyExternalImageToTexture).not.toHaveBeenCalled();
+    expect(createdTextures).toHaveLength(1);
+    expect(queue.writeTexture).toHaveBeenCalledTimes(2);
+    expect(transfers).toEqual([]);
+
+    // Frame 4: fade ends (opacity=0) => 2x2 texture is retired and its 16-byte reservation released.
+    const fadeReservation = reservations.find((entry) => entry.bytes === 16);
+    expect(fadeReservation).toBeDefined();
+    await renderer.render({
+      output: { width: 64, height: 36 },
+      logical: { width: 64, height: 36 },
+      layers: buildFadeLayers(0),
+      signal,
+      observePhase,
+    });
+    expect(fadeTexture.destroy).toHaveBeenCalledOnce();
+    expect(fadeReservation!.release).toHaveBeenCalledOnce();
+
+    // Per-frame validation error surfacing remains intact on solid fade frames.
+    device.popErrorScope.mockResolvedValueOnce({ message: 'solid fade validation failed' });
+    await expect(
+      renderer.render({
+        output: { width: 64, height: 36 },
+        logical: { width: 64, height: 36 },
+        layers: buildFadeLayers(0.75),
+        signal,
+      })
+    ).rejects.toThrow('solid fade validation failed');
+    primitives.dispose();
+  } finally {
+    renderer?.dispose();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('holds GL working raster across held frames and delayed GPU timing, then resumes after release', async () => {
+  const f = fixture(1, true);
+  const base = await dissolveInput(f);
+  const { color: _color, ...timing } = base.transition.blend.plan;
+  const plan = {
+    ...timing,
+    type: 'gl' as const,
+    selection: createGlTransitionSelection('BowTie')!,
+    easing: 'LINEAR' as const,
+  };
+  let clock = 0;
+  let holdAdaptation = false;
+  let deferNextGpuWork = false;
+  let deferredGpuWorkDraw: Parameters<GpuPreviewRenderer['render']>[0] | undefined;
+  const now = vi.spyOn(performance, 'now').mockImplementation(() => clock);
+  const present = vi.fn(async (draw: Parameters<GpuPreviewRenderer['render']>[0]) => {
+    draw.onSubmitted?.();
+    clock += 190;
+    if (deferNextGpuWork) {
+      deferNextGpuWork = false;
+      deferredGpuWorkDraw = draw;
+      return;
+    }
+    draw.onGpuWork?.(70);
+  });
+  const canvas = {} as HTMLCanvasElement;
+  const surface = { canvas, present, dispose: vi.fn() };
+  io.create.mockResolvedValue({
+    render: io.render,
+    dispose: io.dispose,
+    allocatedBytes: 0,
+    measuresGpuWork: true,
+    createSurface: () => surface,
+  });
+  const scope = new AbortController();
+  const acquireOutput = () => ({ canvas, surface, release: vi.fn() });
+  const working = { width: 160, height: 90 };
+  const level1 = { width: 120, height: 67 };
+  const level2 = { width: 89, height: 50 };
+  const renderGlAt = async (resultTime: number) => {
+    const frame = await f.owner.renderPresentation({
+      ...base,
+      scene: { ...scene },
+      effectQualityScene: scene,
+      geometry: reviewPresentedGeometry(scene, dimensions, resultTime),
+      transition: { ...base.transition, blend: reviewCutTransitionAt(resultTime, [plan])! },
+      fps: 30,
+      playback: true,
+      preparationSignal: scope.signal,
+      effectPixelLimit: working.width * working.height,
+      readEffectPlaybackPressure: () => ({
+        resultTime,
+        readyFrames: 0,
+        ...(holdAdaptation ? { holdAdaptation: true } : {}),
+      }),
+      acquireOutput,
+    });
+    if (frame) frame.release();
+    return { frame, drawn: present.mock.lastCall![0] };
+  };
+
+  try {
+    // Two pressured frames leave quality one sample away from stepping down from level 0 to level 1.
+    for (let step = 1; step <= 2; step++) {
+      const result = await renderGlAt(1.6 + step / 30);
+      expect(result.frame).not.toBe(false);
+      expect(result.drawn.layers[0]?.source).toMatchObject({ output: working });
+    }
+
+    // Frame 3 completes present() before hold begins, while its GPU timing callback is still in flight.
+    deferNextGpuWork = true;
+    const inFlightBeforeHold = await renderGlAt(1.6 + 3 / 30);
+    expect(inFlightBeforeHold.frame).not.toBe(false);
+    expect(inFlightBeforeHold.drawn.layers[0]?.source).toMatchObject({ output: working });
+
+    // Hold begins before the earlier in-flight GPU timing arrives: neither the delayed callback nor
+    // subsequent pressured frames during the hold may step down the working raster.
+    holdAdaptation = true;
+    deferredGpuWorkDraw?.onGpuWork?.(70);
+    for (let step = 4; step <= 6; step++) {
+      const held = await renderGlAt(1.6 + step / 30);
+      expect(held.frame).not.toBe(false);
+      expect(held.drawn.layers[0]?.source).toMatchObject({ output: working });
+    }
+
+    // Releasing hold resumes adaptation from the preserved pressure state and steps down to level 1.
+    holdAdaptation = false;
+    const resumed = await renderGlAt(1.6 + 7 / 30);
+    expect(resumed.frame).not.toBe(false);
+    expect(resumed.drawn.layers[0]?.source).toMatchObject({ output: working });
+
+    // Now at level 1: hold keeps level 1 without resetting to level 0 or stepping down to level 2.
+    const adaptedLevel1 = await renderGlAt(1.6 + 8 / 30);
+    expect(adaptedLevel1.frame).not.toBe(false);
+    expect(adaptedLevel1.drawn.layers[0]?.source).toMatchObject({ output: level1 });
+
+    holdAdaptation = true;
+    for (let step = 9; step <= 11; step++) {
+      const heldLevel1 = await renderGlAt(1.6 + step / 30);
+      expect(heldLevel1.frame).not.toBe(false);
+      expect(heldLevel1.drawn.layers[0]?.source).toMatchObject({ output: level1 });
+    }
+
+    // Releasing hold again lets level 1 resume adapting down to level 2 under sustained pressure.
+    holdAdaptation = false;
+    for (let step = 12; step <= 13; step++) {
+      const postRelease = await renderGlAt(1.6 + step / 30);
+      expect(postRelease.frame).not.toBe(false);
+      expect(postRelease.drawn.layers[0]?.source).toMatchObject({ output: level1 });
+    }
+    const adaptedLevel2 = await renderGlAt(1.6 + 14 / 30);
+    expect(adaptedLevel2.frame).not.toBe(false);
+    expect(adaptedLevel2.drawn.layers[0]?.source).toMatchObject({ output: level2 });
+  } finally {
+    now.mockRestore();
+    f.owner.dispose();
   }
 });

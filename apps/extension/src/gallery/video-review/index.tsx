@@ -882,6 +882,7 @@ function ReviewEditor({
           : {}),
       };
     },
+    readDiagnosticClock: () => state.transport.readDiagnosticClock(),
   });
   const annotationMagnetEnabled = state.advanced.ui.annotationMagnetEnabled !== false;
   const transportStatus = state.transport.getStatusSnapshot();

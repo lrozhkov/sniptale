@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createManualPresentationOwner } from './preview-presentation-session';
+import {
+  resolveGpuPreviewCadenceExperiment,
+  resolveGpuPreviewCadenceExperimentConfig,
+} from './preview-rollout';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
 import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
 import { evaluateQuickEditCameraAtTime } from '../../features/video/review/advanced/scene';
@@ -577,18 +581,15 @@ it('revokes decoded GPU ownership synchronously when presentation is lost', asyn
     vi.fn()
   );
   const hooks = io.presentation.mock.lastCall![0];
-  owner.update(
-    {
-      renderer: 'gpu',
-      scene: { webcam: undefined },
-      dimensions: { canonical: { width: 10, height: 10 }, backing: { width: 10, height: 10 } },
-      sourceTime: 1,
-    } as unknown as Parameters<typeof owner.update>[0],
-    1,
-    false
-  );
+  const description = {
+    renderer: 'gpu',
+    scene: { webcam: undefined },
+    dimensions: { canonical: { width: 10, height: 10 }, backing: { width: 10, height: 10 } },
+    sourceTime: 1,
+  } as unknown as Parameters<typeof owner.update>[0];
+  owner.update(description, 1, false);
   // Without sourceReady (decoded provider), publish must not grant a lease.
-  const request = { scene: {}, generation: '1', quality: 'selected' as const, time: 1 };
+  const request = { scene: description, generation: '1', quality: 'selected' as const, time: 1 };
   const rendered = await hooks.render(
     { watermarkBounds: null },
     {},
@@ -1579,4 +1580,82 @@ it('publishes paused frames inside a cut without stalling while keeping playback
     owner.dispose();
     host.remove();
   }
+});
+
+it('keeps the cadence experiment disabled in ordinary builds and without the opt-in URL parameter', () => {
+  vi.stubEnv('MODE', 'production');
+  expect(resolveGpuPreviewCadenceExperiment('?gpuPreviewCadenceExperiment=1')).toBe(false);
+  vi.stubEnv('MODE', 'test-e2e');
+  expect(resolveGpuPreviewCadenceExperiment('?gpuPreviewSync=direct')).toBe(false);
+  expect(
+    resolveGpuPreviewCadenceExperiment('?gpuPreviewSync=direct&gpuPreviewCadenceExperiment=1')
+  ).toBe(true);
+});
+
+it('arms cadence experiment in test-e2e direct builds, honors query overrides, and disables other builds', () => {
+  // Production never arms even when both dedicated build env and query flags are set.
+  vi.stubEnv('MODE', 'production');
+  vi.stubEnv('VITE_SNIPTALE_GPU_PREVIEW_CADENCE_EXPERIMENT', '1');
+  expect(
+    resolveGpuPreviewCadenceExperimentConfig('?gpuPreviewSync=direct&gpuPreviewCadenceExperiment=1')
+  ).toEqual({
+    armed: false,
+    activation: 'none',
+    directPresentation: false,
+    buildOptIn: false,
+    disabledReason: 'non-e2e-build',
+  });
+  expect(resolveGpuPreviewCadenceExperiment('?gpuPreviewSync=direct')).toBe(false);
+
+  // Dedicated test-e2e build arms automatically for direct-canvas even when query flag is omitted.
+  vi.stubEnv('MODE', 'test-e2e');
+  expect(resolveGpuPreviewCadenceExperimentConfig('?gpuPreviewSync=direct')).toEqual({
+    armed: true,
+    activation: 'build-env',
+    directPresentation: true,
+    buildOptIn: true,
+  });
+  expect(resolveGpuPreviewCadenceExperiment('?gpuPreviewSync=direct')).toBe(true);
+
+  // Dedicated test-e2e build does NOT arm when presentation is not direct-canvas.
+  expect(resolveGpuPreviewCadenceExperimentConfig('')).toEqual({
+    armed: false,
+    activation: 'none',
+    directPresentation: false,
+    buildOptIn: true,
+    disabledReason: 'non-direct-presentation',
+  });
+  expect(resolveGpuPreviewCadenceExperiment('')).toBe(false);
+
+  // Explicit query =0 disables even in dedicated build with direct-canvas.
+  expect(
+    resolveGpuPreviewCadenceExperimentConfig('?gpuPreviewSync=direct&gpuPreviewCadenceExperiment=0')
+  ).toEqual({
+    armed: false,
+    activation: 'query',
+    directPresentation: true,
+    buildOptIn: true,
+    disabledReason: 'query-disabled',
+  });
+  expect(
+    resolveGpuPreviewCadenceExperiment('?gpuPreviewSync=direct&gpuPreviewCadenceExperiment=0')
+  ).toBe(false);
+
+  // Explicit query =1 still enables in ordinary test-e2e build without build env.
+  vi.stubEnv('VITE_SNIPTALE_GPU_PREVIEW_CADENCE_EXPERIMENT', '');
+  expect(resolveGpuPreviewCadenceExperimentConfig('?gpuPreviewSync=direct')).toEqual({
+    armed: false,
+    activation: 'none',
+    directPresentation: true,
+    buildOptIn: false,
+    disabledReason: 'not-enabled',
+  });
+  expect(
+    resolveGpuPreviewCadenceExperimentConfig('?gpuPreviewSync=direct&gpuPreviewCadenceExperiment=1')
+  ).toEqual({
+    armed: true,
+    activation: 'query',
+    directPresentation: true,
+    buildOptIn: false,
+  });
 });

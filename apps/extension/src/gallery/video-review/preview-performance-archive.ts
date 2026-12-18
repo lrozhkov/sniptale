@@ -32,6 +32,8 @@ export async function createPreviewPerformanceArchive(report: PreviewDiagnosticR
               'sampled device time, when supported; a request and its result can be in different samples',
             peakGpuAllocatedBytes:
               'tracked renderer allocations at submit, not total device memory',
+            gpuAdmission:
+              'discrete mode transitions only; absent events with dual context mean no probe started',
           },
         })
       )

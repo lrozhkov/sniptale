@@ -49,7 +49,11 @@ export function createGpuPreviewSharedRasterStore(
     };
   };
   return {
-    borrow(source: HTMLCanvasElement, revision: object) {
+    borrow(
+      source: HTMLCanvasElement,
+      revision: object,
+      onTransfer?: (kind: 'upload' | 'texture', bytes: number) => void
+    ) {
       const previous = entries.get(revision);
       if (previous) {
         if (
@@ -83,10 +87,12 @@ export function createGpuPreviewSharedRasterStore(
           format: 'rgba8unorm',
           usage: TEXTURE_USAGE,
         });
+        onTransfer?.('texture', bytes);
         device.queue.copyExternalImageToTexture({ source }, { texture, premultipliedAlpha: true }, [
           width,
           height,
         ]);
+        onTransfer?.('upload', bytes);
         const validation = Promise.withResolvers<boolean>();
         const entry: Entry = {
           source,

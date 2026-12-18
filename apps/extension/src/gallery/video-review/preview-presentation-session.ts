@@ -1,6 +1,10 @@
 import { type ReviewOriginal } from '../../workflows/video-review/original-source';
 import type { ReviewTransportVisualStart } from './transport';
-import { resolveGalleryPreviewRollout } from './preview-rollout';
+import {
+  resolveDirectWebGpuPresentation,
+  resolveGpuPreviewCadenceExperimentConfig,
+  resolveGalleryPreviewRollout,
+} from './preview-rollout';
 import type { ReviewAnnotationEffect } from '../../features/video/review/annotation-effects/types';
 import { createLogger } from '@sniptale/platform/observability/logger';
 import { canCoalescePresentationInteraction } from './preview-presentation-state';
@@ -13,7 +17,14 @@ import type { QuickEditCameraTransform } from '../../features/video/review/advan
 import { createEffectRuntimeSandboxExecutor } from '../../workflows/video/effect-runtime-sandbox';
 import { EFFECT_RUNTIME_RESOURCE_LIMITS } from '../../features/video/composition/effect-runtime/runtime/resource-limits';
 import { createReviewPreviewRenderer } from '../../workflows/video-review/render-preview';
-import type { ReviewPreviewPerformance } from './preview-performance';
+import type {
+  PreviewCadenceExperimentSkipReason,
+  PreviewGpuAdmissionMode,
+  PreviewGpuAdmissionReason,
+  PreviewGpuAdmissionTransition,
+  PreviewSceneInvalidationKind,
+  ReviewPreviewPerformance,
+} from './preview-performance';
 import type {
   PreviewPerformanceObserver,
   PreviewPerformanceOutcome,
@@ -199,6 +210,23 @@ type CapturedFrame = RenderFrame | CapturedRangeFrame;
 const logger = createLogger({ namespace: 'video-review.preview' });
 const READY_VIDEO_RESERVED_SURFACES = 3;
 const PREVIEW_EFFECT_PIXELS_AT_30_FPS = 1280 * 720;
+const GPU_ADMISSION_PRESSURE_STREAK = 4;
+const GPU_ADMISSION_PROBE_SAMPLES = 3;
+// Healthy 3-sample probes in diagnostics finish in ~245-252 ms; cap stalled probes well before 1.5-1.9 s.
+const GPU_ADMISSION_PROBE_DEADLINE_MS = 450;
+const GPU_ADMISSION_SINGLE_REVERT_STREAK = 4;
+const GPU_ADMISSION_MAX_PROBES = 2;
+const GPU_ADMISSION_COOLDOWN_COMPLETIONS = 24;
+const GPU_ADMISSION_PRESSURE_PERIOD_RATIO = 1.5;
+const GPU_ADMISSION_BASELINE_PERIOD_RATIO = 1.15;
+const GPU_ADMISSION_REPROBE_WORSENING_RATIO = 1.25;
+const GPU_ADMISSION_IMPROVEMENT_RATIO = 0.85;
+const CADENCE_EXPERIMENT_STAGE_DURATION_MS = 600;
+const CADENCE_EXPERIMENT_STAGES = [
+  { id: 'prep30-show30', prepFps: 30, displayFps: 30 },
+  { id: 'prep60-show30', prepFps: 60, displayFps: 30 },
+  { id: 'prep60-show60', prepFps: 60, displayFps: 60 },
+] as const;
 class PendingPresentation extends Error {
   constructor(readonly retryAfterCapture = false) {
     super();
@@ -275,6 +303,9 @@ export function createManualPresentationOwner(
 /** One mounted lifetime owns renderer, publication, camera and scheduler teardown. */
 class ManualPresentationSession {
   private readonly rollout = resolveGalleryPreviewRollout();
+  private readonly directWebGpuPresentation = resolveDirectWebGpuPresentation();
+  private readonly cadenceExperimentConfig = resolveGpuPreviewCadenceExperimentConfig();
+  private readonly cadenceExperimentEnabled = this.cadenceExperimentConfig.armed;
   private readonly decodedSourceFrames = new WeakSet<RenderFrame>();
   private readonly requestPlans = new WeakMap<object, FrameRequestPlan>();
   private readonly requestReceipts = new WeakMap<object, RequestCaptureReceipt>();
@@ -394,6 +425,42 @@ class ManualPresentationSession {
   private renderer: Renderer;
   private rendererPreference: VideoPreviewRenderer;
   private gpuRecoveryPending = false;
+  private readonly activeGpuRenders = new Set<{ concurrent: boolean }>();
+  private gpuAdmissionGeneration = 0;
+  private gpuAdmissionTransport: { epoch: number; mapRevision: number } | undefined;
+  private gpuAdmissionMode: 'dual' | 'probing' | 'single' = 'dual';
+  private gpuAdmissionPressureStreak = 0;
+  private gpuAdmissionStreakFirstAt = 0;
+  private gpuAdmissionStreakAnchored = false;
+  private gpuAdmissionLastCompletionAt = 0;
+  private gpuAdmissionStreakDurationTotalMs = 0;
+  private gpuAdmissionBaselineIntervalMs = 0;
+  private gpuAdmissionProbeStartedAt = 0;
+  private gpuAdmissionProbeSamples = 0;
+  private gpuAdmissionProbeDurationTotalMs = 0;
+  private gpuAdmissionProbePeakReadyFrames = 0;
+  private gpuAdmissionSingleRevertStreak = 0;
+  private gpuAdmissionProbesRemaining = GPU_ADMISSION_MAX_PROBES;
+  private gpuAdmissionCooldownRemaining = 0;
+  private gpuAdmissionRejectedBaselineMs = 0;
+  private cadenceExperimentId = 0;
+  private cadenceExperimentCompletedRun:
+    | { epoch: number; mapRevision: number; generation: number }
+    | undefined;
+  private cadenceExperiment:
+    | {
+        id: number;
+        stageIndex: number;
+        stageStartedAt: number;
+        stageDurationMs: number;
+        generation: number;
+        epoch: number;
+        mapRevision: number;
+        latchedAdmissionMode: PreviewGpuAdmissionMode;
+      }
+    | undefined;
+  private lastUpdateSeekRevision: number | undefined;
+  private lastUpdateTransport: { epoch: number; mapRevision: number } | undefined;
   private readonly scheduler: ReturnType<
     typeof createReviewPreviewPresentation<Description, Prepared, CapturedFrame, Publication>
   >;
@@ -414,7 +481,7 @@ class ManualPresentationSession {
       () => this.front,
       this.maximumInFlight,
       this.rollout.preparedScene ? reviewPreviewReadyFrameCapacity : undefined,
-      this.rollout.readyImages ? 'image' : 'surface'
+      this.rollout.readyImages && !this.directWebGpuPresentation ? 'image' : 'surface'
     );
     this.rendererPreference = this.latest().input.preferences.renderer ?? 'gpu';
     this.renderer = this.createRenderer();
@@ -424,6 +491,7 @@ class ManualPresentationSession {
       allowImmediateInteractionFrames: this.rollout.preparedScene,
       canCoalesceInteraction: canCoalescePresentationInteraction,
       canAdoptPlayingScene: this.canAdoptPlayingScene,
+      canShareDraw: this.canShareDraw,
       maximumInFlight: (description) =>
         description.renderer === 'legacy' ? 1 : this.maximumInFlight(description.scene),
       maximumQueuedFrames: this.maximumQueuedFrames,
@@ -433,16 +501,39 @@ class ManualPresentationSession {
       canBufferPlayback: this.canBufferPlayback,
       performanceObserver: () => this.performanceDiagnostics?.observer(),
       observePlaybackClock: () => {
-        if (!this.rollout.preparedScene && !this.performanceDiagnostics?.active()) return;
+        const probing = this.gpuAdmissionMode === 'probing';
+        if (
+          !probing &&
+          !this.cadenceExperiment &&
+          !this.rollout.preparedScene &&
+          !this.performanceDiagnostics?.active()
+        )
+          return;
         const live = this.latest().input.readPosition?.();
+        const nowMs = probing || this.cadenceExperiment ? performance.now() : 0;
+        if (probing) this.expireGpuAdmissionProbeIfNeeded(nowMs, live);
+        const readyFrames =
+          this.cadenceExperiment || this.performanceDiagnostics?.active()
+            ? this.scheduler.readyFrameCount()
+            : 0;
+        if (this.cadenceExperiment) this.advanceCadenceExperiment(nowMs, live, readyFrames);
         if (this.performanceDiagnostics?.active()) {
+          const cadenceStage = this.activeCadenceExperimentStage();
           this.performanceDiagnostics.tick({
             ...(live?.resultTime != null ? { resultTime: live.resultTime } : {}),
             ...(live?.source
               ? { sourceTime: live.source.sourceTime, sourceKind: live.source.kind }
               : {}),
-            readyFrames: this.scheduler.readyFrameCount(),
+            readyFrames,
             sourceReady: this.sourceReady,
+            gpuAdmissionMode: this.gpuAdmissionMode,
+            ...(cadenceStage
+              ? {
+                  preparationFPS: cadenceStage.prepFps,
+                  displayFPS: cadenceStage.displayFps,
+                  cadenceExperimentStage: cadenceStage.id,
+                }
+              : {}),
           });
         }
         if (this.rollout.preparedScene && live?.source && live.resultTime !== null)
@@ -453,7 +544,8 @@ class ManualPresentationSession {
         const range = this.renderedRange;
         if (range?.video) range.video.advance(this.readReadyVideoClock(range, live));
         if (live?.resultTime == null) return;
-        const fps = this.current?.fps ?? 30;
+        const fps = this.effectiveDisplayFps();
+        const displayFps = this.activeExperimentDisplayFps();
         // Ready outputs keep their clock even when the next frame cannot acquire its inputs.
         if (
           this.rollout.preparedScene &&
@@ -462,12 +554,24 @@ class ManualPresentationSession {
           live.source &&
           this.boundaryPlan?.mapRevision === live.mapRevision
         )
-          return { epoch: live.epoch, mapRevision: live.mapRevision, time: live.resultTime, fps };
+          return {
+            epoch: live.epoch,
+            mapRevision: live.mapRevision,
+            time: live.resultTime,
+            fps,
+            ...(displayFps !== undefined ? { displayFps } : {}),
+          };
         const cut = this.deadlineCut(live);
         const segment = !cut && this.ordinaryDeadlineSegment(live);
         const span = cut ?? (segment ? this.boundaryPlan!.spans.get(segment) : undefined);
         if (span)
-          return { epoch: live.epoch, mapRevision: live.mapRevision, time: live.resultTime, fps };
+          return {
+            epoch: live.epoch,
+            mapRevision: live.mapRevision,
+            time: live.resultTime,
+            fps,
+            ...(displayFps !== undefined ? { displayFps } : {}),
+          };
       },
       canCapture: (request) => !this.skippedRequests.has(request),
       captureObsolete: this.captureObsolete,
@@ -489,6 +593,7 @@ class ManualPresentationSession {
       onError: this.onError,
     });
     this.connectSources();
+    this.syncCadenceExperimentDiagnostics();
   }
 
   /** Accept one exact advancing sample while the transport prepares its audio graph. */
@@ -671,6 +776,652 @@ class ManualPresentationSession {
     return this.renderer?.maximumInFlight(this.rendererScene(scene)) ?? 1;
   };
 
+  private canShareDraw = (
+    _prepared: Prepared,
+    frame: CapturedFrame,
+    request: { scene: Description }
+  ) => {
+    if ('rangeOutput' in frame) return true;
+    if (!this.playing || this.interacting || this.priming) return false;
+    if (request.scene.renderer === 'legacy') return false;
+    return this.gpuAdmissionMode === 'dual';
+  };
+
+  private activeCadenceExperimentStage() {
+    return this.cadenceExperiment
+      ? CADENCE_EXPERIMENT_STAGES[this.cadenceExperiment.stageIndex]
+      : undefined;
+  }
+
+  private effectivePreparationFps() {
+    return this.activeCadenceExperimentStage()?.prepFps ?? this.current?.fps ?? 30;
+  }
+
+  private effectiveDisplayFps() {
+    return this.activeCadenceExperimentStage()?.displayFps ?? this.current?.fps ?? 30;
+  }
+
+  private activeExperimentDisplayFps() {
+    return this.activeCadenceExperimentStage()?.displayFps;
+  }
+
+  private syncCadenceExperimentDiagnostics() {
+    const config = this.cadenceExperimentConfig;
+    this.performanceDiagnostics?.cadenceExperimentStatus({
+      armed: config.armed,
+      activation: config.activation,
+      directPresentation: config.directPresentation,
+      ...(config.disabledReason !== undefined ? { disabledReason: config.disabledReason } : {}),
+    });
+    if (import.meta.env.MODE !== 'test-e2e') return;
+    const host = this.latest().input.host?.current;
+    if (!host) return;
+    host.dataset['previewCadenceExperiment'] = config.armed ? 'armed' : 'disabled';
+    host.dataset['previewCadenceExperimentActivation'] = config.activation;
+    if (config.disabledReason !== undefined) {
+      host.dataset['previewCadenceExperimentReason'] = config.disabledReason;
+    } else {
+      delete host.dataset['previewCadenceExperimentReason'];
+    }
+  }
+
+  private clearCadenceExperimentHostMarker() {
+    if (import.meta.env.MODE !== 'test-e2e') return;
+    const host = this.latest().input.host?.current;
+    if (!host) return;
+    delete host.dataset['previewCadenceExperiment'];
+    delete host.dataset['previewCadenceExperimentActivation'];
+    delete host.dataset['previewCadenceExperimentReason'];
+  }
+
+  private maybeStartCadenceExperiment(args: {
+    nowMs: number;
+    position: Position | undefined;
+    readyFrames: number;
+    baselineSamples: number;
+    baselineIntervalMs: number;
+  }): { started: true } | { started: false; skipReason: PreviewCadenceExperimentSkipReason } {
+    if (!this.cadenceExperimentEnabled) {
+      return {
+        started: false,
+        skipReason: this.cadenceExperimentConfig.disabledReason ?? 'not-enabled',
+      };
+    }
+    if (this.cadenceExperiment) return { started: false, skipReason: 'already-active' };
+    if (
+      this.disposed ||
+      !this.playing ||
+      this.interacting ||
+      this.priming ||
+      this.rendererPreference !== 'gpu'
+    )
+      return { started: false, skipReason: 'not-playing' };
+    const diagnostics = this.performanceDiagnostics;
+    const input = this.latest().input;
+    const live = args.position ?? input.readPosition?.();
+    const generation = this.sequence;
+    const recordSkip = (skipReason: PreviewCadenceExperimentSkipReason) => {
+      if (diagnostics?.readStatus() === 'recording') {
+        diagnostics.cadenceExperiment({
+          phase: 'skipped',
+          reason: skipReason,
+          generation,
+          ...(live ? { epoch: live.epoch, mapRevision: live.mapRevision } : {}),
+          ...(input.seekRevision !== undefined ? { seekRevision: input.seekRevision } : {}),
+          ...(live?.resultTime != null ? { resultTime: live.resultTime } : {}),
+          readyFrames: args.readyFrames,
+          gpuAdmissionMode: this.gpuAdmissionMode,
+          baselineSamples: args.baselineSamples,
+          baselineIntervalMs: args.baselineIntervalMs,
+        });
+      }
+      return { started: false as const, skipReason };
+    };
+    if (!diagnostics?.active()) return recordSkip('recorder-inactive');
+    if (!live || live.resultTime === null) return recordSkip('no-position');
+    const done = this.cadenceExperimentCompletedRun;
+    if (
+      done &&
+      done.epoch === live.epoch &&
+      done.mapRevision === live.mapRevision &&
+      done.generation === generation
+    )
+      return recordSkip('already-completed');
+    const id = ++this.cadenceExperimentId;
+    const stage = CADENCE_EXPERIMENT_STAGES[0];
+    const previousFps = this.current?.fps ?? 30;
+    this.cadenceExperiment = {
+      id,
+      stageIndex: 0,
+      stageStartedAt: args.nowMs,
+      stageDurationMs: CADENCE_EXPERIMENT_STAGE_DURATION_MS,
+      generation,
+      epoch: live.epoch,
+      mapRevision: live.mapRevision,
+      latchedAdmissionMode: this.gpuAdmissionMode,
+    };
+    diagnostics.cadenceExperiment({
+      experimentId: id,
+      phase: 'start',
+      stage: stage.id,
+      previousPrepFps: previousFps,
+      previousDisplayFps: previousFps,
+      prepFps: stage.prepFps,
+      displayFps: stage.displayFps,
+      reason: 'sustained-degradation',
+      generation,
+      epoch: live.epoch,
+      mapRevision: live.mapRevision,
+      ...(input.seekRevision !== undefined ? { seekRevision: input.seekRevision } : {}),
+      resultTime: live.resultTime,
+      readyFrames: args.readyFrames,
+      gpuAdmissionMode: this.gpuAdmissionMode,
+      baselineSamples: args.baselineSamples,
+      baselineIntervalMs: args.baselineIntervalMs,
+    });
+    return { started: true };
+  }
+
+  private advanceCadenceExperiment(nowMs: number, position?: Position, readyFrames?: number) {
+    const exp = this.cadenceExperiment;
+    if (!exp) return;
+    if (
+      this.disposed ||
+      !this.playing ||
+      this.interacting ||
+      this.priming ||
+      this.rendererPreference !== 'gpu'
+    ) {
+      this.stopCadenceExperiment('playback-ended', position, readyFrames);
+      return;
+    }
+    if (!this.performanceDiagnostics?.active()) {
+      this.stopCadenceExperiment('recording-stopped', position, readyFrames);
+      return;
+    }
+    const live = position ?? this.latest().input.readPosition?.();
+    if (live && (live.epoch !== exp.epoch || live.mapRevision !== exp.mapRevision)) {
+      this.stopCadenceExperiment('transport-changed', live, readyFrames);
+      return;
+    }
+    if (this.sequence !== exp.generation) {
+      this.stopCadenceExperiment('scene-changed', live, readyFrames);
+      return;
+    }
+    if (!Number.isFinite(nowMs) || nowMs - exp.stageStartedAt < exp.stageDurationMs) return;
+    const currentStage = CADENCE_EXPERIMENT_STAGES[exp.stageIndex]!;
+    const nextIndex = exp.stageIndex + 1;
+    const input = this.latest().input;
+    const currentReadyFrames = readyFrames ?? this.scheduler.readyFrameCount();
+    if (nextIndex < CADENCE_EXPERIMENT_STAGES.length) {
+      const nextStage = CADENCE_EXPERIMENT_STAGES[nextIndex]!;
+      exp.stageIndex = nextIndex;
+      exp.stageStartedAt = nowMs;
+      this.performanceDiagnostics.cadenceExperiment({
+        experimentId: exp.id,
+        phase: 'switch',
+        previousStage: currentStage.id,
+        stage: nextStage.id,
+        previousPrepFps: currentStage.prepFps,
+        previousDisplayFps: currentStage.displayFps,
+        prepFps: nextStage.prepFps,
+        displayFps: nextStage.displayFps,
+        reason: 'stage-complete',
+        generation: this.sequence,
+        epoch: exp.epoch,
+        mapRevision: exp.mapRevision,
+        ...(input.seekRevision !== undefined ? { seekRevision: input.seekRevision } : {}),
+        ...(live?.resultTime != null ? { resultTime: live.resultTime } : {}),
+        readyFrames: currentReadyFrames,
+        gpuAdmissionMode: this.gpuAdmissionMode,
+      });
+      return;
+    }
+    this.cadenceExperiment = undefined;
+    this.cadenceExperimentCompletedRun = {
+      epoch: exp.epoch,
+      mapRevision: exp.mapRevision,
+      generation: exp.generation,
+    };
+    const restoredFps = this.current?.fps ?? 30;
+    this.performanceDiagnostics.cadenceExperiment({
+      experimentId: exp.id,
+      phase: 'complete',
+      previousStage: currentStage.id,
+      previousPrepFps: currentStage.prepFps,
+      previousDisplayFps: currentStage.displayFps,
+      prepFps: restoredFps,
+      displayFps: restoredFps,
+      reason: 'completed',
+      generation: this.sequence,
+      epoch: exp.epoch,
+      mapRevision: exp.mapRevision,
+      ...(input.seekRevision !== undefined ? { seekRevision: input.seekRevision } : {}),
+      ...(live?.resultTime != null ? { resultTime: live.resultTime } : {}),
+      readyFrames: currentReadyFrames,
+      gpuAdmissionMode: this.gpuAdmissionMode,
+    });
+  }
+
+  private stopCadenceExperiment(
+    reason:
+      | 'playback-ended'
+      | 'transport-changed'
+      | 'scene-changed'
+      | 'renderer-changed'
+      | 'invalidated'
+      | 'recording-stopped'
+      | 'disposed',
+    position?: Position,
+    readyFrames?: number
+  ) {
+    const exp = this.cadenceExperiment;
+    if (!exp) return;
+    this.cadenceExperiment = undefined;
+    const currentStage = CADENCE_EXPERIMENT_STAGES[exp.stageIndex]!;
+    const restoredFps = this.current?.fps ?? 30;
+    const diagnostics = this.performanceDiagnostics;
+    if (!diagnostics || diagnostics.readStatus() !== 'recording') return;
+    const input = this.latest().input;
+    const live = position ?? (!this.disposed ? input.readPosition?.() : undefined);
+    diagnostics.cadenceExperiment({
+      experimentId: exp.id,
+      phase: 'incomplete',
+      previousStage: currentStage.id,
+      previousPrepFps: currentStage.prepFps,
+      previousDisplayFps: currentStage.displayFps,
+      prepFps: restoredFps,
+      displayFps: restoredFps,
+      reason,
+      generation: this.sequence,
+      epoch: live?.epoch ?? exp.epoch,
+      mapRevision: live?.mapRevision ?? exp.mapRevision,
+      ...(input.seekRevision !== undefined ? { seekRevision: input.seekRevision } : {}),
+      ...(live?.resultTime != null ? { resultTime: live.resultTime } : {}),
+      readyFrames: readyFrames ?? this.scheduler.readyFrameCount(),
+      gpuAdmissionMode: this.gpuAdmissionMode,
+    });
+  }
+
+  private recordGpuAdmissionEvent(
+    transition: Omit<
+      PreviewGpuAdmissionTransition,
+      'resultTime' | 'epoch' | 'mapRevision' | 'seekRevision'
+    >,
+    position?: Position,
+    fallbackTransport?: { epoch: number; mapRevision: number }
+  ) {
+    const diagnostics = this.performanceDiagnostics;
+    if (!diagnostics || diagnostics.readStatus() !== 'recording') return;
+    const input = this.latest().input;
+    const live = position ?? (!this.disposed ? input.readPosition?.() : undefined);
+    const epoch = live?.epoch ?? fallbackTransport?.epoch ?? this.gpuAdmissionTransport?.epoch;
+    const mapRevision =
+      live?.mapRevision ??
+      fallbackTransport?.mapRevision ??
+      this.gpuAdmissionTransport?.mapRevision;
+    const resultTime = live?.resultTime ?? undefined;
+    const seekRevision = input.seekRevision;
+    diagnostics.gpuAdmission({
+      ...transition,
+      ...(resultTime !== undefined ? { resultTime } : {}),
+      ...(epoch !== undefined ? { epoch } : {}),
+      ...(mapRevision !== undefined ? { mapRevision } : {}),
+      ...(seekRevision !== undefined ? { seekRevision } : {}),
+    });
+  }
+
+  private resetGpuAdmissionProbe(
+    reason: Extract<
+      PreviewGpuAdmissionReason,
+      'transport' | 'invalidate' | 'renderer' | 'update' | 'dispose'
+    >,
+    position?: Position,
+    readyFrames?: number
+  ) {
+    const previousMode: PreviewGpuAdmissionMode = this.gpuAdmissionMode;
+    const previousTransport = this.gpuAdmissionTransport;
+    const previousBaselineIntervalMs = this.gpuAdmissionBaselineIntervalMs;
+    const previousProbeSamples = this.gpuAdmissionProbeSamples;
+    const previousProbeDurationTotalMs = this.gpuAdmissionProbeDurationTotalMs;
+    this.gpuAdmissionGeneration++;
+    this.gpuAdmissionTransport = undefined;
+    this.gpuAdmissionMode = 'dual';
+    this.gpuAdmissionPressureStreak = 0;
+    this.gpuAdmissionStreakFirstAt = 0;
+    this.gpuAdmissionStreakAnchored = false;
+    this.gpuAdmissionLastCompletionAt = 0;
+    this.gpuAdmissionStreakDurationTotalMs = 0;
+    this.gpuAdmissionBaselineIntervalMs = 0;
+    this.gpuAdmissionProbeStartedAt = 0;
+    this.gpuAdmissionProbeSamples = 0;
+    this.gpuAdmissionProbeDurationTotalMs = 0;
+    this.gpuAdmissionProbePeakReadyFrames = 0;
+    this.gpuAdmissionSingleRevertStreak = 0;
+    this.gpuAdmissionProbesRemaining = GPU_ADMISSION_MAX_PROBES;
+    this.gpuAdmissionCooldownRemaining = 0;
+    this.gpuAdmissionRejectedBaselineMs = 0;
+    if (previousMode !== 'dual') {
+      this.recordGpuAdmissionEvent(
+        {
+          from: previousMode,
+          mode: 'dual',
+          reason,
+          readyFrames: readyFrames ?? this.scheduler.readyFrameCount(),
+          ...(previousBaselineIntervalMs > 0
+            ? { baselineIntervalMs: previousBaselineIntervalMs }
+            : {}),
+          ...(previousProbeSamples > 0
+            ? {
+                probeSamples: previousProbeSamples,
+                probeIntervalMs: previousProbeDurationTotalMs / previousProbeSamples,
+              }
+            : {}),
+        },
+        position,
+        previousTransport
+      );
+    }
+  }
+
+  private expireGpuAdmissionProbeIfNeeded(
+    nowMs: number,
+    position?: Position,
+    readyFrames?: number
+  ): boolean {
+    if (
+      this.disposed ||
+      this.gpuAdmissionMode !== 'probing' ||
+      !this.playing ||
+      this.interacting ||
+      this.priming ||
+      this.rendererPreference !== 'gpu' ||
+      !Number.isFinite(nowMs)
+    )
+      return false;
+    if (
+      position &&
+      this.gpuAdmissionTransport &&
+      (this.gpuAdmissionTransport.epoch !== position.epoch ||
+        this.gpuAdmissionTransport.mapRevision !== position.mapRevision)
+    ) {
+      this.resetGpuAdmissionProbe('transport', position, readyFrames);
+      return true;
+    }
+    if (nowMs - this.gpuAdmissionProbeStartedAt < GPU_ADMISSION_PROBE_DEADLINE_MS) return false;
+    const previousBaselineIntervalMs = this.gpuAdmissionBaselineIntervalMs;
+    const previousProbeSamples = this.gpuAdmissionProbeSamples;
+    const previousProbeDurationTotalMs = this.gpuAdmissionProbeDurationTotalMs;
+    this.gpuAdmissionGeneration++;
+    this.gpuAdmissionMode = 'dual';
+    this.gpuAdmissionPressureStreak = 0;
+    this.gpuAdmissionStreakFirstAt = 0;
+    this.gpuAdmissionStreakAnchored = false;
+    this.gpuAdmissionStreakDurationTotalMs = 0;
+    this.gpuAdmissionProbeStartedAt = 0;
+    this.gpuAdmissionProbeSamples = 0;
+    this.gpuAdmissionProbeDurationTotalMs = 0;
+    this.gpuAdmissionProbePeakReadyFrames = 0;
+    this.gpuAdmissionProbesRemaining = Math.max(0, this.gpuAdmissionProbesRemaining - 1);
+    this.gpuAdmissionCooldownRemaining = GPU_ADMISSION_COOLDOWN_COMPLETIONS;
+    if (previousBaselineIntervalMs > 0) {
+      this.gpuAdmissionRejectedBaselineMs = Math.max(
+        this.gpuAdmissionRejectedBaselineMs,
+        previousBaselineIntervalMs
+      );
+    }
+    this.recordGpuAdmissionEvent(
+      {
+        from: 'probing',
+        mode: 'dual',
+        reason: 'timeout',
+        readyFrames: readyFrames ?? this.scheduler.readyFrameCount(),
+        ...(previousBaselineIntervalMs > 0
+          ? { baselineIntervalMs: previousBaselineIntervalMs }
+          : {}),
+        ...(previousProbeSamples > 0
+          ? {
+              probeSamples: previousProbeSamples,
+              probeIntervalMs: previousProbeDurationTotalMs / previousProbeSamples,
+            }
+          : {}),
+      },
+      position
+    );
+    return true;
+  }
+
+  private observeGpuAdmissionCompletion(args: {
+    admissionGeneration: number;
+    description: Description;
+    position: Position | undefined;
+    startedInProbe: boolean;
+    concurrent: boolean;
+    startedAt: number;
+    durationMs: number;
+    finishedAt: number;
+    readyFrames: number;
+  }) {
+    const {
+      admissionGeneration,
+      description,
+      position,
+      startedInProbe,
+      concurrent,
+      startedAt,
+      durationMs,
+      finishedAt,
+      readyFrames,
+    } = args;
+    if (
+      this.disposed ||
+      admissionGeneration !== this.gpuAdmissionGeneration ||
+      !this.playing ||
+      this.interacting ||
+      this.priming ||
+      description.renderer === 'legacy' ||
+      this.rendererPreference !== 'gpu' ||
+      !Number.isFinite(durationMs) ||
+      durationMs < 0
+    )
+      return;
+    if (this.cadenceExperiment) {
+      this.advanceCadenceExperiment(finishedAt, position, readyFrames);
+      return;
+    }
+    if (position) {
+      if (
+        this.gpuAdmissionTransport &&
+        (this.gpuAdmissionTransport.epoch !== position.epoch ||
+          this.gpuAdmissionTransport.mapRevision !== position.mapRevision)
+      ) {
+        this.resetGpuAdmissionProbe('transport', position, readyFrames);
+        return;
+      }
+      this.gpuAdmissionTransport ??= {
+        epoch: position.epoch,
+        mapRevision: position.mapRevision,
+      };
+    }
+    const fps = description.fps ?? this.current?.fps ?? 30;
+    if (!Number.isFinite(fps) || fps <= 0) return;
+    const previousCompletionAt = this.gpuAdmissionLastCompletionAt;
+    this.gpuAdmissionLastCompletionAt = finishedAt;
+    const periodMs = 1000 / fps;
+    const excessiveWait = durationMs > periodMs * GPU_ADMISSION_PRESSURE_PERIOD_RATIO;
+
+    if (this.gpuAdmissionMode === 'dual') {
+      if (this.gpuAdmissionCooldownRemaining > 0) {
+        this.gpuAdmissionCooldownRemaining--;
+        this.gpuAdmissionPressureStreak = 0;
+        this.gpuAdmissionStreakAnchored = false;
+        return;
+      }
+      if (
+        this.gpuAdmissionProbesRemaining <= 0 ||
+        this.renderer?.maximumInFlight(this.rendererScene(description.scene)) !== 2
+      ) {
+        this.gpuAdmissionPressureStreak = 0;
+        this.gpuAdmissionStreakAnchored = false;
+        return;
+      }
+      if (concurrent && readyFrames === 0 && excessiveWait) {
+        if (this.gpuAdmissionPressureStreak === 0) {
+          const continuous =
+            Number.isFinite(startedAt) &&
+            previousCompletionAt > 0 &&
+            previousCompletionAt >= startedAt;
+          this.gpuAdmissionStreakAnchored = continuous;
+          this.gpuAdmissionStreakFirstAt = continuous ? previousCompletionAt : finishedAt;
+          this.gpuAdmissionStreakDurationTotalMs = 0;
+        }
+        this.gpuAdmissionPressureStreak++;
+        this.gpuAdmissionStreakDurationTotalMs += durationMs;
+        if (this.gpuAdmissionPressureStreak >= GPU_ADMISSION_PRESSURE_STREAK) {
+          const baselineSamples = this.gpuAdmissionPressureStreak;
+          const avgDurationMs = this.gpuAdmissionStreakDurationTotalMs / baselineSamples;
+          const spanMs = Math.max(0, finishedAt - this.gpuAdmissionStreakFirstAt);
+          const spanDivisor = this.gpuAdmissionStreakAnchored
+            ? baselineSamples
+            : baselineSamples - 1;
+          const observedIntervalMs = spanMs > 0 ? spanMs / spanDivisor : 0;
+          const baselineIntervalMs =
+            observedIntervalMs > 0
+              ? Math.max(avgDurationMs / 2, Math.min(observedIntervalMs, avgDurationMs))
+              : avgDurationMs / 2;
+          this.gpuAdmissionPressureStreak = 0;
+          this.gpuAdmissionStreakFirstAt = 0;
+          this.gpuAdmissionStreakAnchored = false;
+          this.gpuAdmissionStreakDurationTotalMs = 0;
+          const cadenceMissed = baselineIntervalMs > periodMs * GPU_ADMISSION_BASELINE_PERIOD_RATIO;
+          const worseningSinceReject =
+            this.gpuAdmissionRejectedBaselineMs <= 0 ||
+            baselineIntervalMs >
+              this.gpuAdmissionRejectedBaselineMs * GPU_ADMISSION_REPROBE_WORSENING_RATIO;
+          if (!cadenceMissed || !worseningSinceReject) return;
+          const cadenceAttempt = this.maybeStartCadenceExperiment({
+            nowMs: finishedAt,
+            position,
+            readyFrames,
+            baselineSamples,
+            baselineIntervalMs,
+          });
+          if (cadenceAttempt.started) return;
+          this.gpuAdmissionBaselineIntervalMs = baselineIntervalMs;
+          this.gpuAdmissionMode = 'probing';
+          this.gpuAdmissionProbeStartedAt = finishedAt;
+          this.gpuAdmissionProbeSamples = 0;
+          this.gpuAdmissionProbeDurationTotalMs = 0;
+          this.gpuAdmissionProbePeakReadyFrames = 0;
+          this.recordGpuAdmissionEvent(
+            {
+              from: 'dual',
+              mode: 'probing',
+              reason: 'pressure',
+              readyFrames,
+              baselineSamples,
+              baselineIntervalMs: this.gpuAdmissionBaselineIntervalMs,
+              cadenceExperimentSkipReason: cadenceAttempt.skipReason,
+            },
+            position
+          );
+        }
+      } else {
+        this.gpuAdmissionPressureStreak = 0;
+        this.gpuAdmissionStreakFirstAt = 0;
+        this.gpuAdmissionStreakAnchored = false;
+        this.gpuAdmissionStreakDurationTotalMs = 0;
+      }
+      return;
+    }
+
+    if (this.gpuAdmissionMode === 'probing') {
+      if (this.expireGpuAdmissionProbeIfNeeded(finishedAt, position, readyFrames)) return;
+      // Ignore completions that overlapped with an earlier 2-slot render before serialization took effect.
+      if (!startedInProbe || concurrent) return;
+      this.gpuAdmissionProbeSamples++;
+      this.gpuAdmissionProbeDurationTotalMs += durationMs;
+      this.gpuAdmissionProbePeakReadyFrames = Math.max(
+        this.gpuAdmissionProbePeakReadyFrames,
+        readyFrames
+      );
+      const baselineIntervalMs = this.gpuAdmissionBaselineIntervalMs;
+      const rejectOnFirstSample =
+        this.gpuAdmissionProbeSamples === 1 &&
+        readyFrames === 0 &&
+        durationMs > baselineIntervalMs &&
+        durationMs > periodMs * GPU_ADMISSION_PROBE_SAMPLES;
+      if (!rejectOnFirstSample && this.gpuAdmissionProbeSamples < GPU_ADMISSION_PROBE_SAMPLES) {
+        return;
+      }
+      const probeSamples = this.gpuAdmissionProbeSamples;
+      const probeAvgDurationMs = this.gpuAdmissionProbeDurationTotalMs / probeSamples;
+      const meetsCadence = probeAvgDurationMs <= periodMs;
+      const improved =
+        (meetsCadence &&
+          probeAvgDurationMs <= baselineIntervalMs * GPU_ADMISSION_IMPROVEMENT_RATIO) ||
+        (this.gpuAdmissionProbePeakReadyFrames > 0 && probeAvgDurationMs <= baselineIntervalMs);
+      if (improved) {
+        this.gpuAdmissionMode = 'single';
+        this.gpuAdmissionSingleRevertStreak = 0;
+      } else {
+        this.gpuAdmissionMode = 'dual';
+        this.gpuAdmissionProbesRemaining = Math.max(0, this.gpuAdmissionProbesRemaining - 1);
+        this.gpuAdmissionCooldownRemaining = GPU_ADMISSION_COOLDOWN_COMPLETIONS;
+        if (probeAvgDurationMs > baselineIntervalMs) {
+          this.gpuAdmissionRejectedBaselineMs = Math.max(
+            this.gpuAdmissionRejectedBaselineMs,
+            baselineIntervalMs
+          );
+        }
+      }
+      this.gpuAdmissionProbeStartedAt = 0;
+      this.gpuAdmissionProbeSamples = 0;
+      this.gpuAdmissionProbeDurationTotalMs = 0;
+      this.gpuAdmissionProbePeakReadyFrames = 0;
+      this.recordGpuAdmissionEvent(
+        {
+          from: 'probing',
+          mode: improved ? 'single' : 'dual',
+          reason: improved ? 'confirmed' : 'rejected',
+          readyFrames,
+          baselineIntervalMs,
+          probeSamples,
+          probeIntervalMs: probeAvgDurationMs,
+        },
+        position
+      );
+      return;
+    }
+
+    // Confirmed single-slot mode: revert to 2 slots on cadence misses with an empty ready queue.
+    if (!concurrent && readyFrames === 0 && durationMs > periodMs) {
+      this.gpuAdmissionSingleRevertStreak++;
+      if (this.gpuAdmissionSingleRevertStreak >= GPU_ADMISSION_SINGLE_REVERT_STREAK) {
+        const revertSamples = this.gpuAdmissionSingleRevertStreak;
+        const baselineIntervalMs = this.gpuAdmissionBaselineIntervalMs;
+        this.gpuAdmissionMode = 'dual';
+        this.gpuAdmissionSingleRevertStreak = 0;
+        this.gpuAdmissionProbesRemaining = Math.max(0, this.gpuAdmissionProbesRemaining - 1);
+        this.gpuAdmissionCooldownRemaining = GPU_ADMISSION_COOLDOWN_COMPLETIONS;
+        this.recordGpuAdmissionEvent(
+          {
+            from: 'single',
+            mode: 'dual',
+            reason: 'reverted',
+            readyFrames,
+            baselineIntervalMs,
+            probeSamples: revertSamples,
+            probeIntervalMs: durationMs,
+          },
+          position
+        );
+      }
+    } else {
+      this.gpuAdmissionSingleRevertStreak = 0;
+    }
+  }
+
   private maximumQueuedFrames = () => {
     if (
       !this.rollout.preparedScene ||
@@ -713,7 +1464,7 @@ class ManualPresentationSession {
         !this.disposed
       );
     // Cold advisory drawing has held the shared device for about 145 ms.
-    const reserve = Math.ceil((this.current?.fps ?? 30) * 0.15);
+    const reserve = Math.ceil(this.effectivePreparationFps() * 0.15);
     return this.scheduler.readyFrameCount() >= reserve;
   }
 
@@ -779,6 +1530,8 @@ class ManualPresentationSession {
 
   private installRenderer() {
     this.gpuRecoveryPending = false;
+    this.resetGpuAdmissionProbe('renderer');
+    this.stopCadenceExperiment('renderer-changed');
     this.renderer = this.createRenderer();
     this.admission.resetAssets();
   }
@@ -965,7 +1718,7 @@ class ManualPresentationSession {
       this.boundaryPlan?.mapRevision !== live.mapRevision
     )
       return false;
-    const firstUse = reviewPlaybackFrameAtOrAfter(cut.time, this.current?.fps ?? 30);
+    const firstUse = reviewPlaybackFrameAtOrAfter(cut.time, this.effectivePreparationFps());
     const segments = this.boundaryPlan!.segments;
     const target = reviewSegmentAtResult(segments, firstUse);
     if (
@@ -1055,7 +1808,7 @@ class ManualPresentationSession {
     if (live.resultTime === null) return null;
     const { spans, transitions } = this.boundaryPlan!;
     const span = spans.get(segment)!;
-    const fps = this.current?.fps ?? 30;
+    const fps = this.effectivePreparationFps();
     const last = this.deadlineSample;
     const previous =
       last?.epoch === live.epoch && last.mapRevision === live.mapRevision ? last.resultTime : null;
@@ -1194,7 +1947,7 @@ class ManualPresentationSession {
     const last = this.deadlineSample;
     const validLast =
       last?.epoch === live.epoch && last.mapRevision === live.mapRevision ? last.resultTime : null;
-    const fps = this.current?.fps ?? 30;
+    const fps = this.effectivePreparationFps();
     const lead = this.readyPlaybackLead(
       fps,
       cut.kind === 'cut' ? CUT_RENDER_LEAD : TRANSITION_RENDER_LEAD
@@ -1273,7 +2026,7 @@ class ManualPresentationSession {
           ? reviewPlaybackFirstUse(
               reviewSegmentAtResult(plan.segments, time),
               time,
-              this.current?.fps ?? 30
+              this.effectivePreparationFps()
             )
           : undefined;
       return firstUse === undefined ? next : { ...next, firstUse };
@@ -1761,7 +2514,7 @@ class ManualPresentationSession {
             {
               resultTime: inputs.resultTime,
               firstUse,
-              fps: description.fps ?? 30,
+              fps: this.effectivePreparationFps(),
               ...(effectPixelLimit !== undefined ? { effectPixelLimit } : {}),
               ...(transition?.frames
                 ? { transition: { blend: transition.blend, frames: transition.frames } }
@@ -2886,6 +3639,10 @@ class ManualPresentationSession {
     for (const { phase, probeTime: time, firstUse } of sides) {
       const key = preparation.keys[phase];
       if (this.renderer.hasPreparedCutDependency(description, key)) continue;
+      const observePrepare =
+        plan.type === 'gl' ? this.performanceDiagnostics?.observer() : undefined;
+      let queued = false;
+      let settled = false;
       this.preparation.offer({
         key,
         scope: description,
@@ -2902,7 +3659,10 @@ class ManualPresentationSession {
           );
           if (!latest || this.current !== description || !latest.cut.plans.includes(plan))
             return false;
-          if (this.renderer.hasPreparedCutDependency(description, key)) return false;
+          if (this.renderer.hasPreparedCutDependency(description, key)) {
+            settled = true;
+            return false;
+          }
           const { cut: provider } = latest;
           const cut = provider.read(time, false);
           if (cut?.failed) return false;
@@ -2912,8 +3672,10 @@ class ManualPresentationSession {
           if (
             !recordedCursorAt &&
             this.renderer.hasPreparedCutSide(description, transition, time, fps)
-          )
+          ) {
+            settled = true;
             return false;
+          }
           const release = cut.lease?.retain();
           if (!release) return;
           let work: Promise<boolean> | undefined;
@@ -2925,12 +3687,38 @@ class ManualPresentationSession {
               effectPixelLimit,
               ...(recordedCursorAt ? { recordedCursorAt } : {}),
             });
-            return work?.finally(release);
+            if (!work) return undefined;
+            const tracked = observePrepare
+              ? work.then(
+                  (ready) => {
+                    settled = true;
+                    observePrepare.recordGlTransitionPrepare?.(ready ? 'prepared' : 'skipped');
+                    return ready;
+                  },
+                  (error) => {
+                    settled = true;
+                    observePrepare.recordGlTransitionPrepare?.('skipped');
+                    throw error;
+                  }
+                )
+              : work;
+            return tracked.finally(release);
           } finally {
             if (!work) release();
           }
         },
+        ...(observePrepare
+          ? {
+              release: () => {
+                if (queued && !settled) {
+                  settled = true;
+                  observePrepare.recordGlTransitionPrepare?.('skipped');
+                }
+              },
+            }
+          : {}),
       });
+      queued = true;
     }
   }
 
@@ -3374,7 +4162,11 @@ class ManualPresentationSession {
             readEffectPlaybackPressure: () => {
               const resultTime = this.latest().input.readPosition?.().resultTime;
               if (this.playing && resultTime != null)
-                return { resultTime, readyFrames: this.scheduler.readyFrameCount() };
+                return {
+                  resultTime,
+                  readyFrames: this.scheduler.readyFrameCount(),
+                  ...(this.cadenceExperiment ? { holdAdaptation: true } : {}),
+                };
             },
           }
         : {}),
@@ -3399,12 +4191,19 @@ class ManualPresentationSession {
         const host = this.latest().input.host.current;
         if (!host || this.disposed) throw new PendingPresentation();
         const resources = this.admission.resources;
+        const directWebGpu = this.directWebGpuPresentation;
         const deferImage =
-          this.rollout.readyImages && reviewPreviewReadyFrameCapacity(size, 'image') !== undefined;
+          !directWebGpu &&
+          this.rollout.readyImages &&
+          reviewPreviewReadyFrameCapacity(size, 'image') !== undefined;
         const output = deferImage
           ? resources.deferredPresentationCanvas(size, backend)
-          : resources.presentationCanvas(size, backend);
+          : resources.presentationCanvas(size, backend, { offscreen: !directWebGpu });
         try {
+          if (directWebGpu) {
+            host.dataset['previewGpuSync'] = 'direct';
+            output.canvas.dataset['previewGpuSync'] = 'direct';
+          }
           if (!output.publishImage && output.canvas.parentElement !== host) {
             this.attachCanvas(host, output.canvas);
           }
@@ -3414,9 +4213,48 @@ class ManualPresentationSession {
           throw error;
         }
       });
-    const completed = await reviewExportPhase(signal, 'compose', renderLive).finally(() =>
-      boundary?.release?.()
-    );
+    const trackGpuAdmission =
+      this.playing &&
+      !this.interacting &&
+      !this.priming &&
+      request.scene.renderer !== 'legacy' &&
+      this.rendererPreference === 'gpu';
+    const admissionGeneration = this.gpuAdmissionGeneration;
+    const startedInProbe = this.gpuAdmissionMode === 'probing';
+    let gpuRenderEntry: { concurrent: boolean } | undefined;
+    let renderStartedAt = 0;
+    if (trackGpuAdmission) {
+      gpuRenderEntry = { concurrent: false };
+      if (this.activeGpuRenders.size > 0) {
+        gpuRenderEntry.concurrent = true;
+        for (const other of this.activeGpuRenders) other.concurrent = true;
+      }
+      this.activeGpuRenders.add(gpuRenderEntry);
+      renderStartedAt = performance.now();
+    }
+    const completed = await reviewExportPhase(signal, 'compose', renderLive).finally(() => {
+      if (gpuRenderEntry) this.activeGpuRenders.delete(gpuRenderEntry);
+      boundary?.release?.();
+    });
+    if (
+      gpuRenderEntry &&
+      !signal.aborted &&
+      completed.outputKind === 'gpu-surface' &&
+      completed.renderer?.backend === 'gpu'
+    ) {
+      const finishedAt = performance.now();
+      this.observeGpuAdmissionCompletion({
+        admissionGeneration,
+        description: request.scene,
+        position,
+        startedInProbe,
+        concurrent: gpuRenderEntry.concurrent,
+        startedAt: renderStartedAt,
+        durationMs: Math.max(0, finishedAt - renderStartedAt),
+        finishedAt,
+        readyFrames: this.scheduler.readyFrameCount(),
+      });
+    }
     const source = this.decodedSourceFrames.has(frame) ? 'decoded' : 'compatibility';
     return this.completePresentation(prepared, completed, source, position);
   };
@@ -3457,37 +4295,47 @@ class ManualPresentationSession {
     const completed = value.completed;
     const publishImage =
       completed.outputKind === 'gpu-surface' ? completed.publishImage : undefined;
-    const previous = this.front;
-    const canvas = publishImage?.(previous?.canvas) ?? completed.canvas;
-    const attach = canvas.parentElement !== host;
-    if (attach) this.attachCanvas(host, canvas);
-    if (attach || previous?.canvas !== canvas) {
-      canvas.style.opacity = '1';
-      canvas.dataset['previewFront'] = 'true';
+    const finishPublished =
+      completed.outputKind === 'gpu-surface' ? completed.beginPublish?.() : undefined;
+    let published = false;
+    try {
+      const previous = this.front;
+      const canvas = publishImage?.(previous?.canvas) ?? completed.canvas;
+      const attach = canvas.parentElement !== host;
+      if (attach) this.attachCanvas(host, canvas);
+      if (attach || previous?.canvas !== canvas) {
+        canvas.style.opacity = '1';
+        canvas.dataset['previewFront'] = 'true';
+      }
+      if (previous && previous.canvas !== canvas) {
+        previous.canvas.style.opacity = '0';
+        previous.canvas.dataset['previewFront'] = 'false';
+      }
+      // The deadline queue can retain one output beyond the two ordinary WebGPU requests.
+      const ordinaryHidden = this.rendererPreference === 'gpu' ? 2 : 1;
+      const maximumHidden =
+        this.maximumQueuedFrames() ?? this.fillPlaybackDeadlines() ?? ordinaryHidden;
+      let hidden = 0;
+      for (const child of [...host.children])
+        if (
+          child !== canvas &&
+          child !== this.renderedRange?.video?.element &&
+          (!(child instanceof HTMLCanvasElement) ||
+            child.width !== canvas.width ||
+            child.height !== canvas.height ||
+            hidden++ >= maximumHidden)
+        )
+          child.remove();
+      this.front = publishImage ? { ...completed, canvas } : completed;
+      this.gpuRecoveryPending = value.completed.renderer?.fallback === 'device-failed';
+      value.retain();
+      published = true;
+      finishPublished?.('completed');
+      previous?.release();
+    } catch (error) {
+      if (!published) finishPublished?.('failed');
+      throw error;
     }
-    if (previous && previous.canvas !== canvas) {
-      previous.canvas.style.opacity = '0';
-      previous.canvas.dataset['previewFront'] = 'false';
-    }
-    // The deadline queue can retain one output beyond the two ordinary WebGPU requests.
-    const ordinaryHidden = this.rendererPreference === 'gpu' ? 2 : 1;
-    const maximumHidden =
-      this.maximumQueuedFrames() ?? this.fillPlaybackDeadlines() ?? ordinaryHidden;
-    let hidden = 0;
-    for (const child of [...host.children])
-      if (
-        child !== canvas &&
-        child !== this.renderedRange?.video?.element &&
-        (!(child instanceof HTMLCanvasElement) ||
-          child.width !== canvas.width ||
-          child.height !== canvas.height ||
-          hidden++ >= maximumHidden)
-      )
-        child.remove();
-    this.front = publishImage ? { ...completed, canvas } : completed;
-    this.gpuRecoveryPending = value.completed.renderer?.fallback === 'device-failed';
-    value.retain();
-    previous?.release();
   }
 
   private publish(
@@ -3566,6 +4414,7 @@ class ManualPresentationSession {
         height: completed.canvas.height,
         acceptedResultTime: completed.resultTime,
         acceptedSourceTime: completed.sourceTime,
+        gpuAdmissionMode: this.gpuAdmissionMode,
       });
     }
     if (this.playing && cadenceRequested) this.publications.push(performance.now());
@@ -3642,6 +4491,8 @@ class ManualPresentationSession {
   private invalidatePlaybackQueue() {
     // The last planned deadline belonged to a cancelled frame, even on a same-epoch seek.
     this.deadlineSample = null;
+    this.stopCadenceExperiment('invalidated');
+    this.resetGpuAdmissionProbe('invalidate');
     this.scheduler.invalidate();
   }
 
@@ -3844,7 +4695,16 @@ class ManualPresentationSession {
   }
 
   update(description: Description, generation: number, interacting: boolean, active = true) {
+    const previousDescription = this.current;
+    const previousGeneration = this.sequence;
+    const previousPlaying = this.playing;
+    const previousInteracting = this.interacting;
+    const previousActive = this.statusDescription !== null;
     const previousPriming = this.priming;
+    let rendererRecovered = false;
+    let retainedPreparedSource = false;
+    let releasedPreparedSource = false;
+    let releasedRenderedRange = false;
     const starting = this.latest().input.playing && previousPriming && this.current === description;
     if (starting) generation = this.sequence;
     else {
@@ -3929,6 +4789,7 @@ class ManualPresentationSession {
       this.rendererPreference === 'gpu'
     ) {
       // The Play transition has invalidated unfinished frames. Keep the compatible front until publication.
+      rendererRecovered = true;
       this.renderer.dispose();
       this.installRenderer();
     }
@@ -3939,10 +4800,33 @@ class ManualPresentationSession {
       this.cancelFixedCutPreparation();
       if (!adopted) this.resetBoundaryPreparation();
     }
+    const nextPlaying = active && input.playing;
+    if (
+      this.playing !== nextPlaying ||
+      this.interacting !== interacting ||
+      !active ||
+      (!adopted && !coalescing && (this.current !== description || this.sequence !== generation))
+    ) {
+      this.resetGpuAdmissionProbe('update');
+      if (!nextPlaying || this.interacting !== interacting || !active) {
+        this.stopCadenceExperiment('playback-ended');
+      } else if (
+        !adopted &&
+        !coalescing &&
+        (this.current !== description || this.sequence !== generation)
+      ) {
+        this.stopCadenceExperiment('scene-changed');
+      }
+    }
+    if (!nextPlaying) this.cadenceExperimentCompletedRun = undefined;
     if (!coalescing && !adopted) {
       if (this.current !== description) {
-        if (!this.retainReadyPreparedSource(description, input, active, interacting))
+        if (this.retainReadyPreparedSource(description, input, active, interacting))
+          retainedPreparedSource = true;
+        else {
+          if (this.preparedSources.length > 0) releasedPreparedSource = true;
           this.releasePreparedSource();
+        }
         this.boundaryPlan = null;
         this.deadlineSample = null;
       }
@@ -3971,8 +4855,10 @@ class ManualPresentationSession {
         this.contextLost ||
         (this.rollout.preparedScene && (this.playing || preparingPlayback) && !range.ready) ||
         !this.matchesRenderedRange(range, description))
-    )
+    ) {
+      releasedRenderedRange = true;
       this.releaseRenderedRange();
+    }
     if (!this.playing && !preparingPlayback && !input.cut?.renderedRange?.playback)
       this.renderedRange?.renderTurn?.resume();
     if (active && !deferFrames && !this.priming) this.warmRenderedRange(description);
@@ -3991,8 +4877,10 @@ class ManualPresentationSession {
         (description.renderer ?? 'gpu') !== 'gpu' ||
         !position ||
         !this.matchesPreparation(this.preparedSource, position))
-    )
+    ) {
+      releasedPreparedSource = true;
       this.releasePreparedSource();
+    }
     if (
       !active ||
       !this.playing ||
@@ -4026,6 +4914,72 @@ class ManualPresentationSession {
       this.frontDescription.dimensions.backing.width === description.dimensions.backing.width &&
       this.frontDescription.dimensions.backing.height === description.dimensions.backing.height &&
       canCoalescePresentationInteraction(this.frontDescription, description);
+    const recordingDiagnostics =
+      !this.disposed && this.performanceDiagnostics?.readStatus() === 'recording';
+    if (
+      recordingDiagnostics &&
+      (previousDescription !== description ||
+        previousGeneration !== generation ||
+        previousActive !== active ||
+        previousPlaying !== this.playing ||
+        previousInteracting !== this.interacting ||
+        previousPriming !== this.priming)
+    ) {
+      const live = input.readPosition?.();
+      const seekChanged =
+        this.lastUpdateSeekRevision !== input.seekRevision ||
+        (live !== undefined &&
+          this.lastUpdateTransport !== undefined &&
+          (this.lastUpdateTransport.epoch !== live.epoch ||
+            this.lastUpdateTransport.mapRevision !== live.mapRevision)) ||
+        (previousDescription !== null &&
+          !Object.is(previousDescription.sourceTime, description.sourceTime));
+      const changeKind = classifySceneInvalidation({
+        previous: previousDescription,
+        next: description,
+        active,
+        seekChanged,
+        playbackChanged:
+          previousPlaying !== this.playing ||
+          previousInteracting !== this.interacting ||
+          previousPriming !== this.priming,
+      });
+      this.performanceDiagnostics!.sceneInvalidation({
+        changeKind,
+        previousGeneration,
+        generation,
+        adopted: Boolean(adopted),
+        coalescing,
+        active,
+        playing: this.playing,
+        interacting: this.interacting,
+        priming: this.priming,
+        deferFrames,
+        activeGpuRenders: this.activeGpuRenders.size,
+        hasActiveGpuRenders: this.activeGpuRenders.size > 0,
+        hasBackgroundWork:
+          this.renderedRange !== undefined ||
+          this.idleRangePreparation !== undefined ||
+          this.cutSidePreparation !== undefined ||
+          this.scenePreparation !== undefined ||
+          this.boundaryPreparationLifetime !== undefined,
+        hasPreparedSources: this.preparedSources.length > 0,
+        preparedSourceCount: this.preparedSources.length,
+        retainedPreparedSource,
+        releasedPreparedSource,
+        retiringSourceCount: this.retiringSources.size,
+        hasRetiringSources: this.retiringSources.size > 0,
+        hasRenderedRange: this.renderedRange !== undefined,
+        releasedRenderedRange,
+        rendererRecovered,
+        ...(live?.resultTime != null ? { resultTime: live.resultTime } : {}),
+        ...(live ? { epoch: live.epoch, mapRevision: live.mapRevision } : {}),
+        ...(input.seekRevision !== undefined ? { seekRevision: input.seekRevision } : {}),
+      });
+      if (live) this.lastUpdateTransport = { epoch: live.epoch, mapRevision: live.mapRevision };
+    }
+    this.lastUpdateSeekRevision = input.seekRevision;
+    this.syncCadenceExperimentDiagnostics();
     this.status(
       active
         ? ((deferFrames || adopted) && this.front) || compatibleCoalescedFront
@@ -4054,6 +5008,9 @@ class ManualPresentationSession {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.stopCadenceExperiment('disposed');
+    this.clearCadenceExperimentHostMarker();
+    this.resetGpuAdmissionProbe('dispose');
     this.statusDescription = null;
     this.finishVisualStart();
     this.releaseRenderedRange();
@@ -4071,6 +5028,44 @@ class ManualPresentationSession {
     this.renderer.dispose();
     this.admission.resources.dispose();
   }
+}
+
+function classifySceneInvalidation(args: {
+  previous: Description | null;
+  next: Description;
+  active: boolean;
+  seekChanged: boolean;
+  playbackChanged: boolean;
+}): PreviewSceneInvalidationKind {
+  const { previous, next, active, seekChanged, playbackChanged } = args;
+  if (!active) return 'inactive';
+  if (!previous) return 'initial';
+  if ((previous.renderer ?? 'gpu') !== (next.renderer ?? 'gpu')) return 'renderer';
+  if (
+    previous.dimensions.backing.width !== next.dimensions.backing.width ||
+    previous.dimensions.backing.height !== next.dimensions.backing.height ||
+    previous.dimensions.canonical.width !== next.dimensions.canonical.width ||
+    previous.dimensions.canonical.height !== next.dimensions.canonical.height
+  )
+    return 'raster';
+  if (
+    previous.sceneKey &&
+    next.sceneKey &&
+    isRecordedCameraPathRefresh(previous.sceneKey, next.sceneKey)
+  )
+    return 'camera-refresh';
+  const sameContent =
+    previous.scene === next.scene ||
+    (previous.sceneKey !== undefined &&
+      next.sceneKey !== undefined &&
+      sameReviewPreviewSceneKey(
+        { ...previous.sceneKey, context: '' },
+        { ...next.sceneKey, context: '' }
+      ));
+  if (!sameContent) return 'content';
+  if (seekChanged) return 'seek';
+  if (playbackChanged) return 'playback';
+  return 'context';
 }
 
 function needsTransitionRecordedCursor(

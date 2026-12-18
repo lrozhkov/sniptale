@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { PreviewRendererStatus } from '../../features/video/preview/preferences';
 import { InspectorParameterRow } from '../../ui/compact-inspector-controls/layout';
 import type { useReviewWorkspaceColor } from './workspace-color';
@@ -13,6 +13,7 @@ import type { useReviewPreviewPreferences } from './use-preview-preferences';
 import { ReviewButton, reviewSelectFieldClassName } from './controls';
 import {
   createReviewPreviewPerformance,
+  type PreviewPerformanceClockObservation,
   type ReviewPreviewPerformance,
 } from './preview-performance';
 import { downloadPreviewPerformanceArchive } from './preview-performance-archive';
@@ -280,10 +281,17 @@ export function useReviewPreviewInspector(props: {
   projectFailed: boolean;
   retryProject(): Promise<unknown>;
   readDiagnosticPosition?: (() => Parameters<ReviewPreviewPerformance['start']>[0]) | undefined;
+  readDiagnosticClock?: (() => PreviewPerformanceClockObservation | undefined) | undefined;
 }) {
+  const { readDiagnosticClock, ...inspectorProps } = props;
   const [raster, setRaster] = useState<{ width: number; height: number } | null>(null);
+  const readDiagnosticClockRef = useRef(readDiagnosticClock);
+  readDiagnosticClockRef.current = readDiagnosticClock;
   const [diagnostics] = useState(() =>
-    createReviewPreviewPerformance({ save: downloadPreviewPerformanceArchive })
+    createReviewPreviewPerformance({
+      save: downloadPreviewPerformanceArchive,
+      readClock: () => readDiagnosticClockRef.current?.(),
+    })
   );
   useEffect(() => {
     diagnostics.activate();
@@ -294,7 +302,11 @@ export function useReviewPreviewInspector(props: {
     raster,
     diagnostics,
     inspector: (
-      <ReviewPreviewSettingsBinding {...props} actualRaster={raster} diagnostics={diagnostics} />
+      <ReviewPreviewSettingsBinding
+        {...inspectorProps}
+        actualRaster={raster}
+        diagnostics={diagnostics}
+      />
     ),
   };
 }

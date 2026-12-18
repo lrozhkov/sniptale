@@ -20,6 +20,11 @@ import { createQuickEditWebcam } from '../../features/video/review/advanced/webc
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { VideoSample } from 'mediabunny';
 import { createManualPresentationOwner } from './preview-presentation-session';
+import {
+  createReviewPreviewPerformance,
+  type PreviewDiagnosticReport,
+  type ReviewPreviewPerformance,
+} from './preview-performance';
 import { resolveGalleryPreviewRollout } from './preview-rollout';
 import {
   createReviewDisplayCadence,
@@ -145,7 +150,8 @@ afterEach(() => {
 
 function sourceSession(
   createProvider?: () => PreviewSourceProvider,
-  webcam?: PresentationInput['webcam']
+  webcam?: PresentationInput['webcam'],
+  performanceDiagnostics?: ReviewPreviewPerformance
 ) {
   vi.stubGlobal('VideoDecoder', class {});
   vi.stubGlobal('VideoFrame', class {});
@@ -245,7 +251,8 @@ function sourceSession(
     }),
     report,
     vi.fn(),
-    vi.fn()
+    vi.fn(),
+    performanceDiagnostics
   );
   cleanups.push(() => session.dispose());
   const hooks = io.scheduler.mock.calls[0]![0];
@@ -5810,3 +5817,1870 @@ it.each(['media-first', 'annotation-first'] as const)(
     }
   }
 );
+
+async function createGpuAdmissionPlaybackHarness(
+  model:
+    | 'concurrency-stall'
+    | 'fixed-delay'
+    | 'healthy'
+    | 'healthy-pipelined'
+    | 'rejected-then-worsening'
+    | 'probe-stall'
+    | 'slow-first-probe-sample'
+    | 'cold-baseline-slow-probe'
+    | 'single-cadence-starvation'
+    | 'cadence-experiment',
+  performanceDiagnostics?: ReviewPreviewPerformance,
+  fps = 30,
+  options?: { mutateWorkingRaster?: boolean }
+) {
+  vi.stubEnv('VITE_SNIPTALE_GALLERY_PREPARED_PREVIEW', '1');
+  vi.stubEnv('VITE_SNIPTALE_GALLERY_PREPARED_PREVIEW_IMAGES', '0');
+  vi.stubGlobal('VideoDecoder', class {});
+  vi.stubGlobal('VideoFrame', class {});
+  vi.stubGlobal('navigator', { gpu: {}, userAgent: 'test' });
+
+  const actualPresentation = await vi.importActual<
+    typeof import('../../workflows/video/preview-presentation')
+  >('../../workflows/video/preview-presentation');
+
+  let nowMs = 0;
+  vi.spyOn(performance, 'now').mockImplementation(() => nowMs);
+
+  let nextTickId = 0;
+  const ticks = new Map<number, (refresh?: number) => void>();
+  let realScheduler: { readyFrameCount(): number } | null = null;
+
+  io.scheduler.mockImplementation((hooks) => {
+    const created = actualPresentation.createReviewPreviewPresentation({
+      ...hooks,
+      requestTick(callback) {
+        const id = ++nextTickId;
+        ticks.set(id, callback);
+        return id;
+      },
+      cancelTick(id) {
+        ticks.delete(id);
+      },
+      now: () => nowMs,
+    });
+    realScheduler = created;
+    return created;
+  });
+
+  const binding = {
+    source: { sourceWidth: 2, sourceHeight: 2, draw: vi.fn() },
+    timestamp: 1,
+    nextTimestamp: 1.033,
+    target: 1,
+    url: 'blob:gpu-admission-source',
+  };
+  const acquire = vi.fn<PreviewSourceProvider['acquire']>().mockImplementation(async (demands) => {
+    const target = demands[0]?.time ?? 1;
+    return {
+      bindings: new Map([
+        [
+          'source',
+          {
+            ...binding,
+            timestamp: target,
+            nextTimestamp: target + 1 / fps,
+            target,
+          },
+        ],
+      ]),
+      release: vi.fn(),
+    };
+  });
+  const provider: PreviewSourceProvider = { acquire, retainSources: vi.fn(), dispose: vi.fn() };
+  io.provider.mockImplementation(() => provider);
+
+  const htmlBinding = {
+    membership: 'packet-floor' as const,
+    source: binding.source,
+    target: binding.target,
+    timestamp: binding.timestamp,
+    url: binding.url,
+  };
+  io.htmlProvider.mockReturnValue({
+    acquire: vi.fn<HtmlSourceProvider['acquire']>().mockImplementation(async () => ({
+      bindings: new Map([['source', htmlBinding]]),
+      release: vi.fn(),
+    })),
+    retainSources: vi.fn(),
+    dispose: vi.fn(),
+  });
+
+  const captureLeases: Array<ReturnType<typeof vi.fn>> = [];
+  io.decoded.mockImplementation((args) => {
+    const release = vi.fn(() => args.releaseSource());
+    captureLeases.push(release);
+    return {
+      value: {
+        generation: args.sequence,
+        fps: args.description.fps ?? 30,
+        sourceTime: args.binding.target,
+        resultTime: args.time,
+        source: {
+          timestamp: args.binding.timestamp,
+          backing: { width: 2, height: 2 },
+          draw: vi.fn(),
+        },
+      },
+      release,
+    };
+  });
+  io.legacy.mockImplementation(() => ({
+    value: {
+      generation: 1,
+      fps: 30,
+      sourceTime: 1,
+      resultTime: 1,
+      source: { timestamp: 1, backing: { width: 2, height: 2 }, draw: vi.fn() },
+    },
+    release: vi.fn(),
+  }));
+
+  type RenderJob = {
+    id: number;
+    startedAt: number;
+    completeAt: number;
+    resultTime: number;
+    sourceTime: number;
+    peakConcurrency: number;
+    signal: AbortSignal;
+    settled: boolean;
+    outputRelease: ReturnType<typeof vi.fn>;
+    resolve(): void;
+  };
+  let nextJobId = 0;
+  let overlappedCompletions = 0;
+  let soloProbeJobs = 0;
+  const activeJobs = new Set<RenderJob>();
+  const allJobs: RenderJob[] = [];
+  const publishedTimes: Array<{ atMs: number; resultTime: number }> = [];
+  let peakReadyFrames = 0;
+  let activeOutputLeases = 0;
+  let peakOutputLeases = 0;
+  const deviceKey = { label: 'mounted-gpu' };
+
+  io.renderPresentation.mockImplementation(
+    (
+      _prepared: unknown,
+      frame: {
+        resultTime: number;
+        sourceTime: number;
+        generation: number;
+        performanceObserver?: {
+          beginGpuFrame?: (frameOptions: {
+            priorOutstanding: number;
+            deviceWorkSampled: boolean;
+            resultTime?: number;
+            deviceKey?: object;
+            workingWidth?: number;
+            workingHeight?: number;
+            presentationMode?: 'direct-canvas';
+          }) => { finish?: (outcome: 'completed') => void } | undefined;
+        };
+      },
+      signal: AbortSignal
+    ) => {
+      const id = ++nextJobId;
+      let outputReleased = false;
+      const outputRelease = vi.fn(() => {
+        if (outputReleased) return;
+        outputReleased = true;
+        activeOutputLeases--;
+      });
+      const gate = Promise.withResolvers<unknown>();
+      const gpuFrame =
+        model === 'cadence-experiment'
+          ? frame.performanceObserver?.beginGpuFrame?.({
+              priorOutstanding: activeJobs.size,
+              deviceWorkSampled: false,
+              resultTime: frame.resultTime,
+              deviceKey,
+              workingWidth: options?.mutateWorkingRaster && id > 24 ? 160 : 200,
+              workingHeight: options?.mutateWorkingRaster && id > 24 ? 90 : 100,
+              presentationMode: 'direct-canvas',
+            })
+          : undefined;
+      let initialLatency =
+        model === 'fixed-delay'
+          ? 90
+          : model === 'healthy-pipelined'
+            ? fps === 60
+              ? 32
+              : 66
+            : model === 'rejected-then-worsening'
+              ? overlappedCompletions < 36
+                ? 90
+                : 16
+              : model === 'cadence-experiment' && overlappedCompletions >= 4
+                ? 8
+                : fps === 60
+                  ? 10
+                  : 16;
+      if (
+        model === 'probe-stall' &&
+        activeJobs.size === 0 &&
+        overlappedCompletions >= 4 &&
+        soloProbeJobs < 2
+      ) {
+        soloProbeJobs++;
+        initialLatency = soloProbeJobs === 1 ? 90 : 500;
+      } else if (
+        model === 'slow-first-probe-sample' &&
+        activeJobs.size === 0 &&
+        overlappedCompletions >= 4 &&
+        soloProbeJobs < 1
+      ) {
+        soloProbeJobs++;
+        initialLatency = 175;
+      } else if (model === 'cold-baseline-slow-probe' && overlappedCompletions >= 4) {
+        initialLatency = 39;
+      } else if (model === 'single-cadence-starvation' && overlappedCompletions >= 4) {
+        if (activeJobs.size === 0 && soloProbeJobs < 3) {
+          soloProbeJobs++;
+          initialLatency = 16;
+        } else {
+          initialLatency = 39;
+        }
+      }
+      const job: RenderJob = {
+        id,
+        startedAt: nowMs,
+        completeAt: nowMs + initialLatency,
+        resultTime: frame.resultTime,
+        sourceTime: frame.sourceTime,
+        peakConcurrency: activeJobs.size + 1,
+        signal,
+        settled: false,
+        outputRelease,
+        resolve() {
+          if (job.settled) return;
+          job.settled = true;
+          activeJobs.delete(job);
+          if (job.peakConcurrency >= 2) overlappedCompletions++;
+          gpuFrame?.finish?.('completed');
+          activeOutputLeases++;
+          peakOutputLeases = Math.max(peakOutputLeases, activeOutputLeases);
+          gate.resolve({
+            canvas: document.createElement('canvas'),
+            outputKind: 'gpu-surface' as const,
+            bufferedPlayback: true as const,
+            canStageAdditionalFrames: true as const,
+            renderer: { backend: 'gpu' as const },
+            resultTime: frame.resultTime,
+            sourceTime: frame.sourceTime,
+            geometry: {
+              width: 200,
+              height: 100,
+              generation: frame.generation,
+              sceneGeneration: 1,
+            },
+            retainedProviderBytes: () => 0,
+            isRetiredProvider: () => false,
+            release: outputRelease,
+          });
+        },
+      };
+      if (activeJobs.size > 0) {
+        const coldDualStall =
+          (model === 'cold-baseline-slow-probe' || model === 'single-cadence-starvation') &&
+          overlappedCompletions < 4;
+        const overlappedLatency = coldDualStall
+          ? 260
+          : model === 'rejected-then-worsening' && overlappedCompletions >= 36
+            ? 140
+            : model === 'concurrency-stall'
+              ? fps === 60
+                ? 40
+                : 80
+              : model === 'probe-stall' ||
+                  ((model === 'slow-first-probe-sample' || model === 'cadence-experiment') &&
+                    overlappedCompletions < 4)
+                ? 80
+                : 0;
+        for (const other of activeJobs) {
+          other.peakConcurrency = Math.max(other.peakConcurrency, activeJobs.size + 1);
+          if (overlappedLatency > 0)
+            other.completeAt = Math.max(other.completeAt, other.startedAt + overlappedLatency);
+        }
+        if (overlappedLatency > 0) job.completeAt = nowMs + overlappedLatency;
+      }
+      const onAbort = () => {
+        if (job.settled) return;
+        job.settled = true;
+        activeJobs.delete(job);
+        gate.reject(new DOMException('Aborted', 'AbortError'));
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      if (signal.aborted) onAbort();
+      else {
+        activeJobs.add(job);
+        allJobs.push(job);
+      }
+      return gate.promise.finally(() => {
+        signal.removeEventListener('abort', onAbort);
+        activeJobs.delete(job);
+      });
+    }
+  );
+
+  const video = document.createElement('video');
+  Object.defineProperty(video, 'readyState', { configurable: true, value: 2 });
+  let epoch = 1;
+  let originResultTime = 1;
+  let originMs = 0;
+  const playhead = () => originResultTime + (nowMs - originMs) / 1000;
+  video.currentTime = 1;
+
+  const input: PresentationInput = {
+    video: { current: video },
+    host: { current: document.createElement('div') },
+    sourceIdentity: 'blob:gpu-admission-source',
+    scene: {
+      source: { width: 2, height: 2 },
+      background: { enabled: false },
+      zoomRegions: [],
+      comments: [],
+      keys: [],
+      clicks: [],
+    },
+    canonical: { width: 200, height: 100 },
+    css: { width: 200, height: 100 },
+    preferences: { ...DEFAULT_QUICK_PREVIEW_PREFERENCES, renderer: 'gpu' },
+    playing: true,
+    pausedSourceTime: 1,
+    pausedResultTime: 1,
+    sourceToResult: (source) => source,
+    cut: { file: new File([], 'clip.webm'), duration: 30, edits: [], time: 0 },
+    readPosition: () => {
+      const time = playhead();
+      video.currentTime = time;
+      return {
+        epoch,
+        mapRevision: 1,
+        resultTime: time,
+        media: null,
+        source: { kind: 'video', mediaTime: time, sourceTime: time, segmentId: 'video:0' },
+      };
+    },
+    onGeometry: (geometry, sourceTime) => {
+      if (geometry && sourceTime !== undefined)
+        publishedTimes.push({ atMs: nowMs, resultTime: sourceTime });
+    },
+  };
+  const description: Description = {
+    scene: input.scene,
+    dimensions: { canonical: input.canonical, backing: input.canonical },
+    cameraTransform: undefined,
+    sourceTime: 1,
+    fps,
+  };
+  const cut: ReturnType<typeof useReviewCutTransitionProvider> = {
+    plans: [],
+    blend: null,
+    read: () => null,
+    retry: vi.fn(),
+    current: null,
+    hasEndpoints: () => true,
+    retainReadyEndpoints: () => true,
+    prepareEndpoints: () => false,
+  };
+  const session = createManualPresentationOwner(
+    () => ({ input, cut, placement: null }),
+    vi.fn(),
+    vi.fn(),
+    vi.fn(),
+    performanceDiagnostics
+  );
+  cleanups.push(() => {
+    for (const job of [...activeJobs]) job.resolve();
+    session.dispose();
+  });
+
+  const flushMicrotasks = async () => {
+    for (let turn = 0; turn < 16; turn++) await Promise.resolve();
+  };
+
+  let nextRefreshMs = 0;
+  const runUntil = async (targetMs: number) => {
+    let guard = 0;
+    while (nowMs < targetMs && guard++ < 2000) {
+      let nextJob: RenderJob | undefined;
+      for (const job of activeJobs) {
+        if (!nextJob || job.completeAt < nextJob.completeAt) nextJob = job;
+      }
+      const nextTick = ticks.size > 0 ? Math.max(nowMs, nextRefreshMs) : Infinity;
+      const nextEvent = Math.min(targetMs, nextTick, nextJob?.completeAt ?? Infinity);
+      if (!Number.isFinite(nextEvent)) break;
+      nowMs = nextEvent;
+      if (nextJob && nextJob.completeAt <= nowMs + 1e-6) {
+        for (const job of [...activeJobs]) {
+          if (job.completeAt <= nowMs + 1e-6) job.resolve();
+        }
+        await flushMicrotasks();
+      }
+      if (ticks.size > 0 && nextRefreshMs <= nowMs + 1e-6) {
+        const callbacks = [...ticks.values()];
+        ticks.clear();
+        nextRefreshMs = nowMs + 1000 / 60;
+        for (const callback of callbacks) callback(nowMs);
+        await flushMicrotasks();
+      }
+      if (realScheduler)
+        peakReadyFrames = Math.max(peakReadyFrames, realScheduler.readyFrameCount());
+      if (nowMs >= targetMs) break;
+    }
+  };
+
+  return {
+    session,
+    input,
+    description,
+    activeJobs,
+    allJobs,
+    publishedTimes,
+    captureLeases,
+    get peakReadyFrames() {
+      return peakReadyFrames;
+    },
+    get activeOutputLeases() {
+      return activeOutputLeases;
+    },
+    get peakOutputLeases() {
+      return peakOutputLeases;
+    },
+    readyFrameCount: () => realScheduler?.readyFrameCount() ?? 0,
+    seek(nextTime: number) {
+      epoch++;
+      originResultTime = nextTime;
+      originMs = nowMs;
+    },
+    runUntil,
+    flushMicrotasks,
+  };
+}
+
+it('probes single-slot GPU admission under concurrency stall and retains it when throughput recovers', async () => {
+  const h = await createGpuAdmissionPlaybackHarness('concurrency-stall');
+  h.session.update(h.description, 1, false);
+  await h.flushMicrotasks();
+  await h.runUntil(1200);
+
+  // Initial buffered playback overlapped two GPU renders before probing.
+  const overlapped = h.allJobs.filter((job) => job.peakConcurrency === 2);
+  expect(overlapped.length).toBeGreaterThanOrEqual(4);
+
+  // After the bounded probe confirmed faster solo completion, later renders stayed serialized at 1.
+  const tailJobs = h.allJobs.slice(-6);
+  expect(tailJobs.length).toBe(6);
+  expect(tailJobs.every((job) => job.peakConcurrency === 1)).toBe(true);
+
+  // Ready reserve grew above zero and real publications advanced at steady cadence.
+  expect(h.peakReadyFrames).toBeGreaterThan(0);
+  const earlyPubs = h.publishedTimes.filter((entry) => entry.atMs <= 300).length;
+  const latePubs = h.publishedTimes.filter(
+    (entry) => entry.atMs >= 600 && entry.atMs <= 1200
+  ).length;
+  expect(latePubs).toBeGreaterThan(earlyPubs);
+  expect(h.publishedTimes.at(-1)!.resultTime).toBeGreaterThan(1.8);
+});
+
+it('reverts to two in-flight GPU renders without looping when delay is independent of concurrency', async () => {
+  const h = await createGpuAdmissionPlaybackHarness('fixed-delay');
+  h.session.update(h.description, 1, false);
+  await h.flushMicrotasks();
+  await h.runUntil(2800);
+
+  // Count distinct contiguous solo runs after initial 2-slot overlap began.
+  const firstOverlap = h.allJobs.findIndex((job) => job.peakConcurrency === 2);
+  expect(firstOverlap).toBeGreaterThanOrEqual(0);
+  const bufferedJobs = h.allJobs.slice(firstOverlap);
+  let soloRuns = 0;
+  let inSolo = false;
+  for (const job of bufferedJobs) {
+    if (job.peakConcurrency === 1) {
+      if (!inSolo) {
+        soloRuns++;
+        inSolo = true;
+      }
+    } else {
+      inSolo = false;
+    }
+  }
+  // Bounded probing tried single in-flight, reverted to 2, and did not oscillate indefinitely.
+  expect(soloRuns).toBeGreaterThanOrEqual(1);
+  expect(soloRuns).toBeLessThanOrEqual(2);
+
+  // Tail of playback remains in 2-slot overlap with real publications continuing.
+  const tailJobs = bufferedJobs.slice(-6);
+  expect(tailJobs.some((job) => job.peakConcurrency === 2)).toBe(true);
+  expect(tailJobs.at(-1)!.peakConcurrency).toBe(2);
+  expect(h.publishedTimes.length).toBeGreaterThan(10);
+});
+
+it('preserves two-slot GPU overlap on the healthy playback path', async () => {
+  const h = await createGpuAdmissionPlaybackHarness('healthy');
+  h.session.update(h.description, 1, false);
+  await h.flushMicrotasks();
+  await h.runUntil(600);
+
+  const bufferedJobs = h.allJobs.slice(1);
+  expect(bufferedJobs.some((job) => job.peakConcurrency === 2)).toBe(true);
+  expect(h.peakReadyFrames).toBeGreaterThan(0);
+  expect(h.publishedTimes.length).toBeGreaterThan(8);
+});
+
+it('resets GPU admission probe on seek, abort, pause/play, and renderer change while releasing leases', async () => {
+  const h = await createGpuAdmissionPlaybackHarness('concurrency-stall');
+  h.session.update(h.description, 1, false);
+  await h.flushMicrotasks();
+  await h.runUntil(700);
+
+  // Confirm single-slot mode is active before seeking.
+  expect(h.allJobs.slice(-3).every((job) => job.peakConcurrency === 1)).toBe(true);
+
+  const activeBeforeSeek = [...h.activeJobs];
+  const jobsBeforeSeek = h.allJobs.length;
+  h.seek(5);
+  const editedDescription: Description = { ...h.description, sourceTime: 5 };
+  h.session.update(editedDescription, 2, false);
+  await h.flushMicrotasks();
+
+  // In-flight renders from the previous generation were aborted cleanly.
+  for (const job of activeBeforeSeek) expect(job.signal.aborted).toBe(true);
+
+  // New generation starts fresh with 2-slot overlap before any new stall probe triggers.
+  await h.runUntil(950);
+  const postSeekJobs = h.allJobs.slice(jobsBeforeSeek);
+  expect(postSeekJobs.some((job) => job.peakConcurrency === 2)).toBe(true);
+
+  // Pause and resume resets again without leaking capture leases.
+  h.input.playing = false;
+  h.session.update(editedDescription, 3, false);
+  await h.flushMicrotasks();
+  h.input.playing = true;
+  const jobsBeforeResume = h.allJobs.length;
+  h.session.update(editedDescription, 4, false);
+  await h.flushMicrotasks();
+  await h.runUntil(1200);
+  expect(h.allJobs.slice(jobsBeforeResume).some((job) => job.peakConcurrency === 2)).toBe(true);
+
+  // Renderer switch to legacy serializes and switching back to gpu restores fresh 2-slot overlap.
+  const legacyDescription: Description = { ...editedDescription, renderer: 'legacy' };
+  const jobsBeforeLegacy = h.allJobs.length;
+  h.session.update(legacyDescription, 5, false);
+  await h.flushMicrotasks();
+  await h.runUntil(1300);
+  const legacyJobs = h.allJobs.slice(jobsBeforeLegacy);
+  expect(legacyJobs.length).toBeGreaterThan(0);
+  expect(legacyJobs.every((job) => job.peakConcurrency === 1)).toBe(true);
+
+  const jobsBeforeGpuRestore = h.allJobs.length;
+  h.session.update(editedDescription, 6, false);
+  await h.flushMicrotasks();
+  await h.runUntil(1550);
+  expect(h.allJobs.slice(jobsBeforeGpuRestore).some((job) => job.peakConcurrency === 2)).toBe(true);
+
+  // Disposing releases every capture lease.
+  h.session.dispose();
+  await h.flushMicrotasks();
+  for (const release of h.captureLeases) expect(release).toHaveBeenCalled();
+});
+
+it('records GPU admission transitions and resets only when diagnostics recording is active', async () => {
+  const reports: PreviewDiagnosticReport[] = [];
+  const createRecorder = () =>
+    createReviewPreviewPerformance({
+      autoSample: false,
+      save: async (report, onState) => {
+        reports.push(report);
+        onState('complete');
+      },
+    });
+
+  // 1. Active recording captures dual -> probing -> single and reset on seek.
+  const recorder = createRecorder();
+  const h = await createGpuAdmissionPlaybackHarness('concurrency-stall', recorder);
+  recorder.setPlayback(true, true);
+  recorder.start();
+  h.session.update(h.description, 1, false);
+  await h.flushMicrotasks();
+  await h.runUntil(1100);
+  recorder.sample();
+  h.seek(5);
+  h.session.update({ ...h.description, sourceTime: 5 }, 2, false);
+  await h.flushMicrotasks();
+  await recorder.stop();
+  h.session.dispose();
+
+  const stallReport = reports[0]!;
+  expect(stallReport.samples[0]?.context.gpuAdmissionMode).toBe('single');
+  const stallEvents = stallReport.events.filter((entry) => entry.kind === 'gpuAdmission');
+  expect(stallEvents).toMatchObject([
+    {
+      kind: 'gpuAdmission',
+      from: 'dual',
+      mode: 'probing',
+      reason: 'pressure',
+      readyFrames: 0,
+      epoch: 1,
+      mapRevision: 1,
+      baselineSamples: 4,
+      baselineIntervalMs: expect.any(Number),
+      resultTime: expect.any(Number),
+    },
+    {
+      kind: 'gpuAdmission',
+      from: 'probing',
+      mode: 'single',
+      reason: 'confirmed',
+      epoch: 1,
+      mapRevision: 1,
+      baselineIntervalMs: expect.any(Number),
+      probeSamples: 3,
+      probeIntervalMs: expect.any(Number),
+      resultTime: expect.any(Number),
+    },
+    {
+      kind: 'gpuAdmission',
+      from: 'single',
+      mode: 'dual',
+      reason: 'update',
+      epoch: 2,
+      mapRevision: 1,
+      baselineIntervalMs: expect.any(Number),
+      resultTime: expect.any(Number),
+    },
+  ]);
+
+  // 2. Starting recording mid-single reports the current mode in the next sample with no prior leak.
+  const midRecorder = createRecorder();
+  const hMid = await createGpuAdmissionPlaybackHarness('concurrency-stall', midRecorder);
+  midRecorder.setPlayback(true, true);
+  hMid.session.update(hMid.description, 1, false);
+  await hMid.flushMicrotasks();
+  await hMid.runUntil(700);
+  expect(hMid.allJobs.slice(-3).every((job) => job.peakConcurrency === 1)).toBe(true);
+  midRecorder.start();
+  await hMid.runUntil(1750);
+  midRecorder.sample();
+  await midRecorder.stop();
+  hMid.session.dispose();
+
+  const midReport = reports[1]!;
+  expect(midReport.samples[0]?.context.gpuAdmissionMode).toBe('single');
+  expect(midReport.events.filter((entry) => entry.kind === 'gpuAdmission')).toEqual([]);
+
+  // 3. Healthy dual playback emits no admission events and reports dual context.
+  const healthyRecorder = createRecorder();
+  const hHealthy = await createGpuAdmissionPlaybackHarness('healthy', healthyRecorder);
+  healthyRecorder.setPlayback(true, true);
+  healthyRecorder.start();
+  hHealthy.session.update(hHealthy.description, 1, false);
+  await hHealthy.flushMicrotasks();
+  await hHealthy.runUntil(1100);
+  healthyRecorder.sample();
+  await healthyRecorder.stop();
+  hHealthy.session.dispose();
+
+  const healthyReport = reports[2]!;
+  expect(healthyReport.samples[0]?.context.gpuAdmissionMode).toBe('dual');
+  expect(healthyReport.events.filter((entry) => entry.kind === 'gpuAdmission')).toEqual([]);
+});
+
+it('expires stalled GPU admission probe before 3 completions, releases leases, and keeps quick probes', async () => {
+  const reports: PreviewDiagnosticReport[] = [];
+  const createRecorder = () =>
+    createReviewPreviewPerformance({
+      autoSample: false,
+      save: async (report, onState) => {
+        reports.push(report);
+        onState('complete');
+      },
+    });
+
+  // 1. Stalled probe expires on real scheduler ticks before 3 completions without aborting in-flight GPU work.
+  const stalledRecorder = createRecorder();
+  const h = await createGpuAdmissionPlaybackHarness('probe-stall', stalledRecorder);
+  stalledRecorder.setPlayback(true, true);
+  stalledRecorder.start();
+  h.session.update(h.description, 1, false);
+  await h.flushMicrotasks();
+  await h.runUntil(600);
+
+  const stalledJob = h.allJobs.find((job) => job.completeAt - job.startedAt === 500);
+  expect(stalledJob).toBeDefined();
+  expect(h.activeJobs.has(stalledJob!)).toBe(true);
+  expect(stalledJob!.signal.aborted).toBe(false);
+
+  // Let the expired probe render finish late and verify 2-slot overlap resumes under cooldown.
+  await h.runUntil(1450);
+  expect(stalledJob!.settled).toBe(true);
+  expect(stalledJob!.signal.aborted).toBe(false);
+  const postTimeoutJobs = h.allJobs.filter((job) => job.startedAt >= stalledJob!.completeAt - 1e-6);
+  expect(postTimeoutJobs.some((job) => job.peakConcurrency === 2)).toBe(true);
+
+  stalledRecorder.sample();
+  await stalledRecorder.stop();
+  h.session.dispose();
+  await h.flushMicrotasks();
+
+  for (const job of h.allJobs) {
+    if (job.settled && !job.signal.aborted) expect(job.outputRelease).toHaveBeenCalled();
+  }
+  for (const release of h.captureLeases) expect(release).toHaveBeenCalled();
+
+  const stalledReport = reports[0]!;
+  expect(stalledReport.samples[0]?.context.gpuAdmissionMode).toBe('dual');
+  const stalledEvents = stalledReport.events.filter((entry) => entry.kind === 'gpuAdmission');
+  expect(stalledEvents).toMatchObject([
+    {
+      kind: 'gpuAdmission',
+      from: 'dual',
+      mode: 'probing',
+      reason: 'pressure',
+      baselineSamples: 4,
+    },
+    {
+      kind: 'gpuAdmission',
+      from: 'probing',
+      mode: 'dual',
+      reason: 'timeout',
+      probeSamples: 1,
+      probeIntervalMs: 90,
+    },
+  ]);
+  const [pressureEvent, timeoutEvent] = stalledEvents;
+  expect(timeoutEvent!.atMs).toBeGreaterThanOrEqual(pressureEvent!.atMs + 450);
+  expect(timeoutEvent!.atMs).toBeLessThan(stalledJob!.completeAt);
+
+  // 2. Healthy quick probe still confirms single-slot mode within the deadline.
+  const quickRecorder = createRecorder();
+  const hQuick = await createGpuAdmissionPlaybackHarness('concurrency-stall', quickRecorder);
+  quickRecorder.setPlayback(true, true);
+  quickRecorder.start();
+  hQuick.session.update(hQuick.description, 1, false);
+  await hQuick.flushMicrotasks();
+  await hQuick.runUntil(1100);
+  quickRecorder.sample();
+  await quickRecorder.stop();
+  hQuick.session.dispose();
+  await hQuick.flushMicrotasks();
+
+  const quickReport = reports[1]!;
+  expect(quickReport.samples[0]?.context.gpuAdmissionMode).toBe('single');
+  const quickEvents = quickReport.events.filter((entry) => entry.kind === 'gpuAdmission');
+  expect(quickEvents).toMatchObject([
+    { kind: 'gpuAdmission', from: 'dual', mode: 'probing', reason: 'pressure' },
+    { kind: 'gpuAdmission', from: 'probing', mode: 'single', reason: 'confirmed', probeSamples: 3 },
+  ]);
+  expect(quickEvents[1]!.atMs - quickEvents[0]!.atMs).toBeLessThan(450);
+});
+
+it('rejects slow single-slot GPU probe with no ready frames even after an inflated cold dual baseline', async () => {
+  const reports: PreviewDiagnosticReport[] = [];
+  const recorder = createReviewPreviewPerformance({
+    autoSample: false,
+    save: async (report, onState) => {
+      reports.push(report);
+      onState('complete');
+    },
+  });
+
+  const h = await createGpuAdmissionPlaybackHarness('cold-baseline-slow-probe', recorder);
+  recorder.setPlayback(true, true);
+  recorder.start();
+  h.session.update(h.description, 1, false);
+  await h.flushMicrotasks();
+  await h.runUntil(1400);
+  recorder.sample();
+  await recorder.stop();
+  h.session.dispose();
+  await h.flushMicrotasks();
+
+  for (const job of h.allJobs) {
+    if (job.settled && !job.signal.aborted) expect(job.outputRelease).toHaveBeenCalled();
+  }
+  for (const release of h.captureLeases) expect(release).toHaveBeenCalled();
+
+  const report = reports[0]!;
+  expect(report.samples[0]?.context.gpuAdmissionMode).toBe('dual');
+  const events = report.events.filter((entry) => entry.kind === 'gpuAdmission');
+  expect(events).toMatchObject([
+    {
+      kind: 'gpuAdmission',
+      from: 'dual',
+      mode: 'probing',
+      reason: 'pressure',
+      readyFrames: 0,
+      baselineSamples: 4,
+      baselineIntervalMs: expect.any(Number),
+    },
+    {
+      kind: 'gpuAdmission',
+      from: 'probing',
+      mode: 'dual',
+      reason: 'rejected',
+      readyFrames: 0,
+      baselineIntervalMs: expect.any(Number),
+      probeSamples: 3,
+      probeIntervalMs: expect.any(Number),
+    },
+  ]);
+
+  const [pressureEvent, rejectedEvent] = events;
+  expect(pressureEvent!.baselineIntervalMs).toBeGreaterThanOrEqual(100);
+  expect(rejectedEvent!.probeIntervalMs).toBeGreaterThan(1000 / 30);
+  expect(rejectedEvent!.probeIntervalMs).toBeLessThanOrEqual(
+    rejectedEvent!.baselineIntervalMs! * 0.85
+  );
+  expect(rejectedEvent!.atMs - pressureEvent!.atMs).toBeLessThan(450);
+
+  const postRejectJobs = h.allJobs.filter((job) => job.startedAt >= rejectedEvent!.atMs - 1e-6);
+  expect(postRejectJobs.some((job) => job.peakConcurrency === 2)).toBe(true);
+  expect(h.allJobs.slice(-4).some((job) => job.peakConcurrency === 2)).toBe(true);
+  expect(h.publishedTimes.length).toBeGreaterThan(10);
+});
+
+it('logs scene invalidations on update for content edits vs seek-only without logging playback ticks', async () => {
+  const reports: PreviewDiagnosticReport[] = [];
+  const recorder = createReviewPreviewPerformance({
+    autoSample: false,
+    save: async (report, onState) => {
+      reports.push(report);
+      onState('complete');
+    },
+  });
+  const f = sourceSession(undefined, undefined, recorder);
+  let epoch = 1;
+  let resultTime = 1;
+  f.input.seekRevision = 1;
+  f.input.readPosition = () => ({
+    epoch,
+    mapRevision: 2,
+    resultTime,
+    source: { kind: 'video', sourceTime: resultTime, mediaTime: resultTime, segmentId: 'video:0' },
+    media: { sourceId: f.input.sourceIdentity, time: resultTime },
+  });
+
+  // Update while recording is off must not emit an invalidation event.
+  const preDesc: Description = {
+    ...f.description,
+    sceneKey: reviewPreviewSceneKey(f.description.scene, ['initial', 1]),
+  };
+  f.session.update(preDesc, 1, false);
+
+  recorder.setPlayback(true, true);
+  recorder.start();
+
+  // Playback ticks alone must not log sceneInvalidation events.
+  f.hooks.observePlaybackClock?.();
+  resultTime = 1.033;
+  f.hooks.observePlaybackClock?.();
+
+  // Seek-only update: same scene content, updated seekRevision/epoch/sourceTime.
+  epoch = 2;
+  resultTime = 4;
+  f.input.seekRevision = 2;
+  const seekDesc: Description = {
+    ...preDesc,
+    sourceTime: 4,
+    sceneKey: reviewPreviewSceneKey(preDesc.scene, ['seek', 2]),
+  };
+  f.session.update(seekDesc, 2, false);
+
+  // Content edit update: scene content changes.
+  const editedScene = { ...preDesc.scene, source: { width: 4, height: 4 } };
+  const editDesc: Description = {
+    ...seekDesc,
+    scene: editedScene,
+    sceneKey: reviewPreviewSceneKey(editedScene, ['edit', 2]),
+  };
+  f.session.update(editDesc, 3, false);
+
+  await recorder.stop();
+  const report = reports[0]!;
+  const invalidations = report.events.filter((entry) => entry.kind === 'sceneInvalidation');
+  expect(invalidations).toEqual([
+    expect.objectContaining({
+      kind: 'sceneInvalidation',
+      changeKind: 'seek',
+      previousGeneration: 1,
+      generation: 2,
+      active: true,
+      playing: true,
+      interacting: false,
+      activeGpuRenders: 0,
+      hasActiveGpuRenders: false,
+      hasPreparedSources: false,
+      hasRetiringSources: false,
+      epoch: 2,
+      mapRevision: 2,
+      seekRevision: 2,
+      resultTime: 4,
+    }),
+    expect.objectContaining({
+      kind: 'sceneInvalidation',
+      changeKind: 'content',
+      previousGeneration: 2,
+      generation: 3,
+      active: true,
+      playing: true,
+      interacting: false,
+      activeGpuRenders: 0,
+      hasActiveGpuRenders: false,
+      epoch: 2,
+      mapRevision: 2,
+      seekRevision: 2,
+      resultTime: 4,
+    }),
+  ]);
+  expect(JSON.stringify(invalidations)).not.toMatch(/blob:fixed-source|sceneKey|sourceIdentity/);
+});
+
+it('reverts confirmed single-slot GPU admission to dual after consecutive slow frames with empty queue', async () => {
+  const reports: PreviewDiagnosticReport[] = [];
+  const recorder = createReviewPreviewPerformance({
+    autoSample: false,
+    save: async (report, onState) => {
+      reports.push(report);
+      onState('complete');
+    },
+  });
+
+  const h = await createGpuAdmissionPlaybackHarness('single-cadence-starvation', recorder);
+  recorder.setPlayback(true, true);
+  recorder.start();
+  h.session.update(h.description, 1, false);
+  await h.flushMicrotasks();
+  await h.runUntil(2400);
+  recorder.sample();
+  await recorder.stop();
+  h.session.dispose();
+  await h.flushMicrotasks();
+
+  for (const job of h.allJobs) {
+    if (job.settled && !job.signal.aborted) expect(job.outputRelease).toHaveBeenCalled();
+  }
+  for (const release of h.captureLeases) expect(release).toHaveBeenCalled();
+
+  const report = reports[0]!;
+  expect(report.samples[0]?.context.gpuAdmissionMode).toBe('dual');
+  const events = report.events.filter((entry) => entry.kind === 'gpuAdmission');
+  expect(events).toMatchObject([
+    {
+      kind: 'gpuAdmission',
+      from: 'dual',
+      mode: 'probing',
+      reason: 'pressure',
+      readyFrames: 0,
+      baselineSamples: 4,
+      baselineIntervalMs: expect.any(Number),
+    },
+    {
+      kind: 'gpuAdmission',
+      from: 'probing',
+      mode: 'single',
+      reason: 'confirmed',
+      baselineIntervalMs: expect.any(Number),
+      probeSamples: 3,
+      probeIntervalMs: expect.any(Number),
+    },
+    {
+      kind: 'gpuAdmission',
+      from: 'single',
+      mode: 'dual',
+      reason: 'reverted',
+      readyFrames: 0,
+      baselineIntervalMs: expect.any(Number),
+      probeSamples: expect.any(Number),
+      probeIntervalMs: expect.any(Number),
+    },
+  ]);
+
+  const [pressureEvent, confirmedEvent, revertedEvent] = events;
+  expect(pressureEvent!.baselineIntervalMs).toBeGreaterThanOrEqual(100);
+  expect(confirmedEvent!.probeIntervalMs).toBeLessThan(1000 / 30);
+  expect(revertedEvent!.probeSamples).toBeGreaterThanOrEqual(2);
+  expect(revertedEvent!.probeIntervalMs).toBeGreaterThan(1000 / 30);
+  expect(revertedEvent!.probeIntervalMs).toBeLessThan(revertedEvent!.baselineIntervalMs! * 1.15);
+
+  const postRevertJobs = h.allJobs.filter((job) => job.startedAt >= revertedEvent!.atMs - 1e-6);
+  expect(postRevertJobs.some((job) => job.peakConcurrency === 2)).toBe(true);
+  expect(h.allJobs.slice(-4).some((job) => job.peakConcurrency === 2)).toBe(true);
+  expect(h.publishedTimes.length).toBeGreaterThan(20);
+});
+
+it('rejects single-slot GPU probe immediately on a slow first serial completion with no ready frames', async () => {
+  const reports: PreviewDiagnosticReport[] = [];
+  const recorder = createReviewPreviewPerformance({
+    autoSample: false,
+    save: async (report, onState) => {
+      reports.push(report);
+      onState('complete');
+    },
+  });
+
+  const h = await createGpuAdmissionPlaybackHarness('slow-first-probe-sample', recorder);
+  recorder.setPlayback(true, true);
+  recorder.start();
+  h.session.update(h.description, 1, false);
+  await h.flushMicrotasks();
+  await h.runUntil(1100);
+  recorder.sample();
+  await recorder.stop();
+  h.session.dispose();
+  await h.flushMicrotasks();
+
+  for (const job of h.allJobs) {
+    if (job.settled && !job.signal.aborted) expect(job.outputRelease).toHaveBeenCalled();
+  }
+  for (const release of h.captureLeases) expect(release).toHaveBeenCalled();
+
+  const report = reports[0]!;
+  expect(report.samples[0]?.context.gpuAdmissionMode).toBe('dual');
+  const events = report.events.filter((entry) => entry.kind === 'gpuAdmission');
+  expect(events).toMatchObject([
+    {
+      kind: 'gpuAdmission',
+      from: 'dual',
+      mode: 'probing',
+      reason: 'pressure',
+      readyFrames: 0,
+      baselineSamples: 4,
+      baselineIntervalMs: expect.any(Number),
+    },
+    {
+      kind: 'gpuAdmission',
+      from: 'probing',
+      mode: 'dual',
+      reason: 'rejected',
+      readyFrames: 0,
+      baselineIntervalMs: expect.any(Number),
+      probeSamples: 1,
+      probeIntervalMs: 175,
+    },
+  ]);
+
+  const [pressureEvent, rejectedEvent] = events;
+  expect(rejectedEvent!.probeIntervalMs).toBeGreaterThan(rejectedEvent!.baselineIntervalMs!);
+  expect(rejectedEvent!.probeIntervalMs).toBeGreaterThan((1000 / 30) * 3);
+  expect(rejectedEvent!.atMs - pressureEvent!.atMs).toBeLessThan(450);
+
+  const postRejectJobs = h.allJobs.filter((job) => job.startedAt >= rejectedEvent!.atMs - 1e-6);
+  expect(postRejectJobs.some((job) => job.peakConcurrency === 2)).toBe(true);
+  expect(h.publishedTimes.length).toBeGreaterThan(10);
+});
+
+it.each([30, 60] as const)(
+  'does not probe single-slot GPU admission when dual cadence sustains %i FPS despite overlapping latency',
+  async (fps) => {
+    const reports: PreviewDiagnosticReport[] = [];
+    const recorder = createReviewPreviewPerformance({
+      autoSample: false,
+      save: async (report, onState) => {
+        reports.push(report);
+        onState('complete');
+      },
+    });
+
+    const h = await createGpuAdmissionPlaybackHarness('healthy-pipelined', recorder, fps);
+    recorder.setPlayback(true, true);
+    recorder.start();
+    h.session.update(h.description, 1, false);
+    await h.flushMicrotasks();
+    await h.runUntil(1200);
+    recorder.sample();
+    await recorder.stop();
+    h.session.dispose();
+    await h.flushMicrotasks();
+
+    for (const job of h.allJobs) {
+      if (job.settled && !job.signal.aborted) expect(job.outputRelease).toHaveBeenCalled();
+    }
+    for (const release of h.captureLeases) expect(release).toHaveBeenCalled();
+
+    const report = reports[0]!;
+    expect(report.samples[0]?.context.gpuAdmissionMode).toBe('dual');
+    expect(report.events.filter((entry) => entry.kind === 'gpuAdmission')).toEqual([]);
+
+    const settledBuffered = h.allJobs.slice(1).filter((job) => job.settled && !job.signal.aborted);
+    expect(settledBuffered.length).toBeGreaterThanOrEqual(8);
+    expect(settledBuffered.every((job) => job.peakConcurrency === 2)).toBe(true);
+    expect(h.publishedTimes.length).toBeGreaterThan(10);
+  }
+);
+
+it('skips repeating slow single-slot probe in same cadence, probes worse contention, resets on seek', async () => {
+  const reports: PreviewDiagnosticReport[] = [];
+  const recorder = createReviewPreviewPerformance({
+    autoSample: false,
+    save: async (report, onState) => {
+      reports.push(report);
+      onState('complete');
+    },
+  });
+
+  const h = await createGpuAdmissionPlaybackHarness('rejected-then-worsening', recorder, 30);
+  recorder.setPlayback(true, true);
+  recorder.start();
+  h.session.update(h.description, 1, false);
+  await h.flushMicrotasks();
+  await h.runUntil(2600);
+  recorder.sample();
+
+  const activeBeforeSeek = [...h.activeJobs];
+  h.seek(8);
+  h.session.update({ ...h.description, sourceTime: 8 }, 2, false);
+  await h.flushMicrotasks();
+  for (const job of activeBeforeSeek) expect(job.signal.aborted).toBe(true);
+
+  await recorder.stop();
+  h.session.dispose();
+  await h.flushMicrotasks();
+
+  for (const job of h.allJobs) {
+    if (job.settled && !job.signal.aborted) expect(job.outputRelease).toHaveBeenCalled();
+  }
+  for (const release of h.captureLeases) expect(release).toHaveBeenCalled();
+
+  const report = reports[0]!;
+  expect(report.samples[0]?.context.gpuAdmissionMode).toBe('single');
+  const events = report.events.filter((entry) => entry.kind === 'gpuAdmission');
+  expect(events).toMatchObject([
+    {
+      kind: 'gpuAdmission',
+      from: 'dual',
+      mode: 'probing',
+      reason: 'pressure',
+      readyFrames: 0,
+      baselineSamples: 4,
+      baselineIntervalMs: expect.any(Number),
+    },
+    {
+      kind: 'gpuAdmission',
+      from: 'probing',
+      mode: 'dual',
+      reason: 'rejected',
+      readyFrames: 0,
+      probeSamples: 3,
+      probeIntervalMs: expect.any(Number),
+    },
+    {
+      kind: 'gpuAdmission',
+      from: 'dual',
+      mode: 'probing',
+      reason: 'pressure',
+      readyFrames: 0,
+      baselineSamples: 4,
+      baselineIntervalMs: expect.any(Number),
+    },
+    {
+      kind: 'gpuAdmission',
+      from: 'probing',
+      mode: 'single',
+      reason: 'confirmed',
+      probeSamples: 3,
+      probeIntervalMs: expect.any(Number),
+    },
+    {
+      kind: 'gpuAdmission',
+      from: 'single',
+      mode: 'dual',
+      reason: 'update',
+      epoch: 2,
+      mapRevision: 1,
+    },
+  ]);
+
+  expect(events[1]!.probeIntervalMs).toBeGreaterThan(events[1]!.baselineIntervalMs!);
+  expect(events[2]!.baselineIntervalMs).toBeGreaterThan(events[0]!.baselineIntervalMs! * 1.25);
+  expect(events[3]!.probeIntervalMs).toBeLessThan(1000 / 30);
+});
+
+it('reaches beneficial single-slot GPU admission under sustained concurrency contention at 60 FPS', async () => {
+  const reports: PreviewDiagnosticReport[] = [];
+  const recorder = createReviewPreviewPerformance({
+    autoSample: false,
+    save: async (report, onState) => {
+      reports.push(report);
+      onState('complete');
+    },
+  });
+
+  const h = await createGpuAdmissionPlaybackHarness('concurrency-stall', recorder, 60);
+  recorder.setPlayback(true, true);
+  recorder.start();
+  h.session.update(h.description, 1, false);
+  await h.flushMicrotasks();
+  await h.runUntil(800);
+  recorder.sample();
+  await recorder.stop();
+  h.session.dispose();
+  await h.flushMicrotasks();
+
+  for (const job of h.allJobs) {
+    if (job.settled && !job.signal.aborted) expect(job.outputRelease).toHaveBeenCalled();
+  }
+  for (const release of h.captureLeases) expect(release).toHaveBeenCalled();
+
+  const report = reports[0]!;
+  expect(report.samples[0]?.context.gpuAdmissionMode).toBe('single');
+  const events = report.events.filter((entry) => entry.kind === 'gpuAdmission');
+  expect(events).toMatchObject([
+    {
+      kind: 'gpuAdmission',
+      from: 'dual',
+      mode: 'probing',
+      reason: 'pressure',
+      readyFrames: 0,
+      baselineSamples: 4,
+      baselineIntervalMs: expect.any(Number),
+    },
+    {
+      kind: 'gpuAdmission',
+      from: 'probing',
+      mode: 'single',
+      reason: 'confirmed',
+      probeSamples: 3,
+      probeIntervalMs: expect.any(Number),
+    },
+  ]);
+  expect(events[0]!.baselineIntervalMs).toBeGreaterThan((1000 / 60) * 1.15);
+  expect(events[1]!.probeIntervalMs).toBeLessThanOrEqual(1000 / 60);
+  const settledTail = h.allJobs.filter((job) => job.settled && !job.signal.aborted).slice(-4);
+  expect(settledTail).toHaveLength(4);
+  expect(settledTail.every((job) => job.peakConcurrency === 1)).toBe(true);
+});
+
+it.each([
+  { label: 'constant control conditions', mutateWorkingRaster: false },
+  { label: 'working raster change invalidates comparison', mutateWorkingRaster: true },
+] as const)(
+  'runs autonomous 30/30 -> 60/30 -> 60/60 cadence experiment on one mounted GPU session ($label)',
+  async ({ mutateWorkingRaster }) => {
+    const previousUrl = `${window.location.pathname}${window.location.search}`;
+    vi.stubEnv('MODE', 'test-e2e');
+    window.history.replaceState({}, '', '/?gpuPreviewSync=direct&gpuPreviewCadenceExperiment=1');
+    cleanups.push(() => {
+      window.history.replaceState({}, '', previousUrl || '/');
+    });
+
+    const reports: PreviewDiagnosticReport[] = [];
+    const recorder = createReviewPreviewPerformance({
+      autoSample: false,
+      save: async (report, onState) => {
+        reports.push(report);
+        onState('complete');
+      },
+    });
+    cleanups.push(() => recorder.dispose());
+
+    const h = await createGpuAdmissionPlaybackHarness('cadence-experiment', recorder, 30, {
+      mutateWorkingRaster,
+    });
+    recorder.setPlayback(true, true);
+    recorder.start({ resultTime: 1, sourceTime: 1, sourceKind: 'video' });
+    h.session.update(h.description, 1, false);
+    await h.flushMicrotasks();
+    await h.runUntil(2400);
+    await recorder.stop();
+
+    // Same GPU renderer instance throughout; never disposed or recreated during the experiment.
+    expect(io.contextLost).toHaveBeenCalledTimes(1);
+    expect(io.disposeRenderer).not.toHaveBeenCalled();
+
+    h.session.dispose();
+    await h.flushMicrotasks();
+
+    // Surface and capture leases remained bounded and released cleanly on disposal.
+    expect(h.peakOutputLeases).toBeLessThanOrEqual(10);
+    expect(h.activeOutputLeases).toBe(0);
+    for (const job of h.allJobs) {
+      if (job.settled && !job.signal.aborted) expect(job.outputRelease).toHaveBeenCalled();
+    }
+    for (const release of h.captureLeases) expect(release).toHaveBeenCalled();
+
+    const report = reports[0];
+    expect(report).toBeDefined();
+
+    const cadenceEvents = report!.events.filter((entry) => entry.kind === 'cadenceExperiment');
+    expect(cadenceEvents.map((entry) => entry.phase)).toEqual([
+      'start',
+      'switch',
+      'switch',
+      'complete',
+    ]);
+    expect(cadenceEvents[0]).toMatchObject({
+      phase: 'start',
+      reason: 'sustained-degradation',
+      stage: 'prep30-show30',
+      prepFps: 30,
+      displayFps: 30,
+      gpuAdmissionMode: 'dual',
+      readyFrames: 0,
+      baselineSamples: 4,
+    });
+
+    // No single-slot probe perturbed the latched dual concurrency during comparison.
+    expect(report!.events.filter((entry) => entry.kind === 'gpuAdmission')).toHaveLength(0);
+
+    // No scene invalidations occurred during the experiment.
+    const startAtMs = cadenceEvents[0]!.atMs;
+    const endAtMs = cadenceEvents.at(-1)!.atMs;
+    const midInvalidations = report!.events.filter(
+      (entry) =>
+        entry.kind === 'sceneInvalidation' && entry.atMs >= startAtMs && entry.atMs <= endAtMs
+    );
+    expect(midInvalidations).toHaveLength(0);
+
+    const complete = cadenceEvents.at(-1)!;
+    expect(complete.stages).toHaveLength(3);
+    const [s30_30, s60_30, s60_60] = complete.stages!;
+
+    expect(s30_30).toMatchObject({
+      stage: 'prep30-show30',
+      prepFps: 30,
+      displayFps: 30,
+      rendererOrdinals: [1],
+      gpuAdmissionModes: ['dual'],
+      generations: [1],
+    });
+    expect(s60_30).toMatchObject({
+      stage: 'prep60-show30',
+      prepFps: 60,
+      displayFps: 30,
+      rendererOrdinals: [1],
+      gpuAdmissionModes: ['dual'],
+      generations: [1],
+    });
+    expect(s60_60).toMatchObject({
+      stage: 'prep60-show60',
+      prepFps: 60,
+      displayFps: 60,
+      rendererOrdinals: [1],
+      gpuAdmissionModes: ['dual'],
+      generations: [1],
+    });
+
+    // Actual preparation vs publication counts prove independent cadence with real, non-duplicate frames.
+    expect(s60_30!.renderedFrames).toBeGreaterThan(s60_30!.publishedFrames + 8);
+    expect(s60_30!.publishedFrames).toBeGreaterThanOrEqual(14);
+    expect(s60_30!.publishedFrames).toBeLessThanOrEqual(21);
+    expect(s60_60!.publishedFrames).toBeGreaterThan(s60_30!.publishedFrames + 8);
+
+    const experimentPubs = h.publishedTimes.filter(
+      (entry) => entry.atMs >= startAtMs && entry.atMs <= endAtMs
+    );
+    expect(experimentPubs.length).toBeGreaterThan(40);
+    const renderedSourceTimes = new Set(
+      h.allJobs.filter((job) => job.settled && !job.signal.aborted).map((job) => job.sourceTime)
+    );
+    for (let index = 0; index < experimentPubs.length; index++) {
+      expect(renderedSourceTimes.has(experimentPubs[index]!.resultTime)).toBe(true);
+      if (index > 0) {
+        expect(experimentPubs[index]!.resultTime).toBeGreaterThan(
+          experimentPubs[index - 1]!.resultTime
+        );
+      }
+    }
+
+    if (mutateWorkingRaster) {
+      expect(complete.comparisonValid).toBe(false);
+      expect(complete.controlConditionsChanged).toBe(true);
+      expect(complete.invalidReasons).toContain('working-raster-changed');
+    } else {
+      expect(complete.comparisonValid).toBe(true);
+      expect(complete.controlConditionsChanged).toBe(false);
+      expect(complete.invalidReasons).toEqual([]);
+    }
+  }
+);
+
+it('arms cadence experiment via test-e2e env for direct-canvas, sets marker, and intercepts pressure', async () => {
+  const previousUrl = `${window.location.pathname}${window.location.search}`;
+  vi.stubEnv('MODE', 'test-e2e');
+  vi.stubEnv('VITE_SNIPTALE_GPU_PREVIEW_CADENCE_EXPERIMENT', '1');
+  window.history.replaceState({}, '', '/?gpuPreviewSync=direct');
+  cleanups.push(() => {
+    window.history.replaceState({}, '', previousUrl || '/');
+  });
+
+  const reports: PreviewDiagnosticReport[] = [];
+  const recorder = createReviewPreviewPerformance({
+    autoSample: false,
+    save: async (report, onState) => {
+      reports.push(report);
+      onState('complete');
+    },
+  });
+  cleanups.push(() => recorder.dispose());
+
+  const h = await createGpuAdmissionPlaybackHarness('cadence-experiment', recorder, 30);
+  const host = h.input.host.current!;
+  // Armed marker is visible on the mounted host immediately before any degradation.
+  expect(host.dataset['previewCadenceExperiment']).toBe('armed');
+  expect(host.dataset['previewCadenceExperimentActivation']).toBe('build-env');
+  expect(host.dataset['previewCadenceExperimentReason']).toBeUndefined();
+
+  recorder.setPlayback(true, true);
+  recorder.start({ resultTime: 1, sourceTime: 1, sourceKind: 'video' });
+  h.session.update(h.description, 1, false);
+  await h.flushMicrotasks();
+  await h.runUntil(2400);
+  await recorder.stop();
+
+  expect(io.contextLost).toHaveBeenCalledTimes(1);
+  expect(io.disposeRenderer).not.toHaveBeenCalled();
+
+  h.session.dispose();
+  await h.flushMicrotasks();
+  expect(host.dataset['previewCadenceExperiment']).toBeUndefined();
+
+  const report = reports[0]!;
+  expect(report.events[0]).toMatchObject({
+    kind: 'start',
+    atMs: 0,
+    context: {
+      cadenceExperimentArmed: true,
+      cadenceExperimentActivation: 'build-env',
+    },
+  });
+  const cadenceEvents = report.events.filter((entry) => entry.kind === 'cadenceExperiment');
+  expect(cadenceEvents.map((entry) => entry.phase)).toEqual([
+    'start',
+    'switch',
+    'switch',
+    'complete',
+  ]);
+  expect(report.events.filter((entry) => entry.kind === 'gpuAdmission')).toHaveLength(0);
+});
+
+it('disables cadence experiment when query=0 overrides build env and records disabled status and skip', async () => {
+  const previousUrl = `${window.location.pathname}${window.location.search}`;
+  vi.stubEnv('MODE', 'test-e2e');
+  vi.stubEnv('VITE_SNIPTALE_GPU_PREVIEW_CADENCE_EXPERIMENT', '1');
+  window.history.replaceState({}, '', '/?gpuPreviewSync=direct&gpuPreviewCadenceExperiment=0');
+  cleanups.push(() => {
+    window.history.replaceState({}, '', previousUrl || '/');
+  });
+
+  const reports: PreviewDiagnosticReport[] = [];
+  const recorder = createReviewPreviewPerformance({
+    autoSample: false,
+    save: async (report, onState) => {
+      reports.push(report);
+      onState('complete');
+    },
+  });
+  cleanups.push(() => recorder.dispose());
+
+  const h = await createGpuAdmissionPlaybackHarness('concurrency-stall', recorder, 30);
+  const host = h.input.host.current!;
+  expect(host.dataset['previewCadenceExperiment']).toBe('disabled');
+  expect(host.dataset['previewCadenceExperimentActivation']).toBe('query');
+  expect(host.dataset['previewCadenceExperimentReason']).toBe('query-disabled');
+
+  recorder.setPlayback(true, true);
+  recorder.start({ resultTime: 1, sourceTime: 1, sourceKind: 'video' });
+  h.session.update(h.description, 1, false);
+  await h.flushMicrotasks();
+  await h.runUntil(900);
+  await recorder.stop();
+  h.session.dispose();
+  await h.flushMicrotasks();
+
+  const report = reports[0]!;
+  expect(report.events[0]).toMatchObject({
+    kind: 'start',
+    atMs: 0,
+    context: {
+      cadenceExperimentArmed: false,
+      cadenceExperimentActivation: 'query',
+      cadenceExperimentDisabledReason: 'query-disabled',
+    },
+  });
+  expect(report.events.filter((entry) => entry.kind === 'cadenceExperiment')).toHaveLength(0);
+  expect(report.events.filter((entry) => entry.kind === 'gpuAdmission')[0]).toMatchObject({
+    kind: 'gpuAdmission',
+    from: 'dual',
+    mode: 'probing',
+    reason: 'pressure',
+    cadenceExperimentSkipReason: 'query-disabled',
+  });
+});
+
+it('records exact guard skip reason when armed session hits pressure while recorder is not active', async () => {
+  const previousUrl = `${window.location.pathname}${window.location.search}`;
+  vi.stubEnv('MODE', 'test-e2e');
+  vi.stubEnv('VITE_SNIPTALE_GPU_PREVIEW_CADENCE_EXPERIMENT', '1');
+  window.history.replaceState({}, '', '/?gpuPreviewSync=direct');
+  cleanups.push(() => {
+    window.history.replaceState({}, '', previousUrl || '/');
+  });
+
+  const reports: PreviewDiagnosticReport[] = [];
+  const recorder = createReviewPreviewPerformance({
+    autoSample: false,
+    save: async (report, onState) => {
+      reports.push(report);
+      onState('complete');
+    },
+  });
+  cleanups.push(() => recorder.dispose());
+
+  const h = await createGpuAdmissionPlaybackHarness('concurrency-stall', recorder, 30);
+  // Recording is started, but playback visibility/active state on the recorder is false.
+  recorder.setPlayback(true, false);
+  recorder.start({ resultTime: 1, sourceTime: 1, sourceKind: 'video' });
+  h.session.update(h.description, 1, false);
+  await h.flushMicrotasks();
+  await h.runUntil(900);
+  await recorder.stop();
+
+  expect(io.disposeRenderer).not.toHaveBeenCalled();
+
+  h.session.dispose();
+  await h.flushMicrotasks();
+
+  expect(io.disposeRenderer).toHaveBeenCalledTimes(1);
+  const report = reports[0]!;
+  expect(report.events.filter((entry) => entry.kind === 'cadenceExperiment')).toEqual([
+    expect.objectContaining({
+      kind: 'cadenceExperiment',
+      phase: 'skipped',
+      reason: 'recorder-inactive',
+      gpuAdmissionMode: 'dual',
+      readyFrames: 0,
+      baselineSamples: 4,
+    }),
+  ]);
+  expect(report.events.filter((entry) => entry.kind === 'gpuAdmission')[0]).toMatchObject({
+    kind: 'gpuAdmission',
+    from: 'dual',
+    mode: 'probing',
+    reason: 'pressure',
+    cadenceExperimentSkipReason: 'recorder-inactive',
+  });
+});
+
+it('uses session observer to trace paused GPU submissions across Play without polluting playback', async () => {
+  let now = 0;
+  const reports: PreviewDiagnosticReport[] = [];
+  const recorder = createReviewPreviewPerformance({
+    autoSample: false,
+    now: () => now,
+    save: async (report, onState) => {
+      reports.push(report);
+      onState('complete');
+    },
+  });
+  const f = sourceSession(undefined, undefined, recorder);
+  f.input.playing = false;
+  recorder.configuration({ targetFPS: 30 });
+  recorder.setPlayback(true, false);
+  recorder.start();
+  f.session.update(f.description, 1, false);
+  const prepared = await f.prepare();
+
+  const pausedObserver = f.hooks.performanceObserver?.();
+  expect(pausedObserver).toBeDefined();
+  expect(pausedObserver?.('render')).toBeUndefined();
+  expect(pausedObserver?.sampleGpuWork?.()).toBeUndefined();
+
+  const deviceA = { label: 'mounted-gpu' };
+  let pausedHandle:
+    | ReturnType<NonNullable<NonNullable<typeof pausedObserver>['beginGpuFrame']>>
+    | undefined;
+  let playingHandle:
+    | ReturnType<NonNullable<NonNullable<typeof pausedObserver>['beginGpuFrame']>>
+    | undefined;
+
+  io.renderPresentation
+    .mockImplementationOnce(async (_prepared, presentationFrame) => {
+      expect(presentationFrame.performanceObserver).toBe(pausedObserver);
+      expect(presentationFrame.performanceObserver?.sampleGpuWork?.()).toBeUndefined();
+      pausedHandle = presentationFrame.performanceObserver?.beginGpuFrame?.({
+        priorOutstanding: 0,
+        deviceWorkSampled: false,
+        resultTime: 1,
+        deviceKey: deviceA,
+        workingWidth: 200,
+        workingHeight: 100,
+        transfers: { uploads: 1, uploadBytes: 256, textures: 1, textureBytes: 512 },
+      });
+      return {
+        canvas: document.createElement('canvas'),
+        outputKind: 'gpu-surface',
+        renderer: { backend: 'gpu' },
+        release: vi.fn(),
+      };
+    })
+    .mockImplementationOnce(async (_prepared, presentationFrame) => {
+      expect(presentationFrame.performanceObserver).toBe(playingObserver);
+      playingHandle = presentationFrame.performanceObserver?.beginGpuFrame?.({
+        priorOutstanding: 0,
+        deviceWorkSampled: false,
+        resultTime: 1.033,
+        deviceKey: deviceA,
+        workingWidth: 200,
+        workingHeight: 100,
+      });
+      return {
+        canvas: document.createElement('canvas'),
+        outputKind: 'gpu-surface',
+        renderer: { backend: 'gpu' },
+        release: vi.fn(),
+      };
+    });
+
+  now = 100;
+  const pausedRequest = {
+    scene: f.description,
+    generation: '1',
+    quality: 'selected' as const,
+    time: 1,
+    ...(pausedObserver ? { performanceObserver: pausedObserver } : {}),
+  };
+  const pausedRendered = await f.hooks.render(
+    prepared.value,
+    f.captured.value,
+    pausedRequest,
+    f.signal
+  );
+
+  // Transition to Play before the paused GPU submission settles.
+  now = 250;
+  f.input.playing = true;
+  recorder.setPlayback(true, true);
+  f.session.update(f.description, 2, false);
+  const playingObserver = f.hooks.performanceObserver?.();
+  expect(playingObserver).toBeDefined();
+  expect(playingObserver).not.toBe(pausedObserver);
+
+  now = 300;
+  const playingRequest = {
+    scene: f.description,
+    generation: '2',
+    quality: 'selected' as const,
+    time: 1.033,
+    ...(playingObserver ? { performanceObserver: playingObserver } : {}),
+  };
+  const playingRendered = await f.hooks.render(
+    prepared.value,
+    f.captured.value,
+    playingRequest,
+    f.signal
+  );
+
+  // Fast playing frame settles first, then slow paused frame settles late.
+  now = 310;
+  playingHandle?.barrier('validation', 'completed');
+  now = 316;
+  playingHandle?.barrier('fence', 'completed');
+  now = 318;
+  playingHandle?.finish?.('completed');
+
+  now = 400;
+  pausedHandle?.barrier('validation', 'completed');
+  now = 450;
+  pausedHandle?.barrier('fence', 'completed');
+  now = 455;
+  pausedHandle?.finish?.('completed');
+
+  now = 1300;
+  recorder.sample();
+  recorder.setPlayback(false, false);
+  expect(f.hooks.performanceObserver?.()).toBeUndefined();
+  await recorder.stop();
+
+  pausedRendered.release();
+  playingRendered.release();
+  prepared.release();
+
+  const report = reports[0]!;
+  expect(report.samples).toHaveLength(1);
+  expect(report.samples[0]?.gpuBarriers).toMatchObject({
+    frames: 1,
+    fenceGated: 1,
+    worstOverall: {
+      gate: 'fence',
+      fenceMs: 16,
+      validationMs: 10,
+      priorOutstanding: 0,
+      deviceWork: 'unsampled',
+    },
+  });
+  expect(report.samples[0]?.gpuBarriers?.firstSlowFence).toBeUndefined();
+
+  const gpuFrames = report.events.filter((entry) => entry.kind === 'gpuFrame');
+  expect(gpuFrames).toEqual([
+    expect.objectContaining({
+      kind: 'gpuFrame',
+      frameSeq: 1,
+      run: 1,
+      rendererOrdinal: 1,
+      resultTime: 1,
+      transfers: { uploads: 1, uploadBytes: 256, textures: 1, textureBytes: 512 },
+      submittedAtMs: 100,
+      validationAtMs: 400,
+      validationMs: 300,
+      fenceAtMs: 450,
+      fenceMs: 350,
+      finishOutcome: 'completed',
+      finishedAtMs: 455,
+      deviceWork: 'unsampled',
+      lateAfterRunReset: true,
+    }),
+    expect.objectContaining({
+      kind: 'gpuFrame',
+      frameSeq: 2,
+      run: 2,
+      rendererOrdinal: 1,
+      resultTime: 1.033,
+      submittedAtMs: 300,
+      validationAtMs: 310,
+      validationMs: 10,
+      fenceAtMs: 316,
+      fenceMs: 16,
+      finishOutcome: 'completed',
+      finishedAtMs: 318,
+      deviceWork: 'unsampled',
+    }),
+  ]);
+});
+
+it('correlates publishCanvas receipt to GPU frame trace and omits unpublished or failed publications', async () => {
+  let now = 0;
+  const reports: PreviewDiagnosticReport[] = [];
+  const recorder = createReviewPreviewPerformance({
+    autoSample: false,
+    now: () => now,
+    save: async (report, onState) => {
+      reports.push(report);
+      onState('complete');
+    },
+  });
+  const f = sourceSession(undefined, undefined, recorder);
+  f.input.playing = true;
+  recorder.configuration({ targetFPS: 30 });
+  recorder.setPlayback(true, true);
+  recorder.start();
+  f.session.update(f.description, 1, false);
+  const prepared = await f.prepare();
+  const observer = f.hooks.performanceObserver?.();
+  expect(observer).toBeDefined();
+
+  const canvas1 = document.createElement('canvas');
+  const canvas2 = document.createElement('canvas');
+  const canvas3 = document.createElement('canvas');
+  const publishCanvas1 = document.createElement('canvas');
+
+  io.renderPresentation
+    .mockImplementationOnce(async (_prepared, presentationFrame) => {
+      const handle = presentationFrame.performanceObserver?.beginGpuFrame?.({
+        priorOutstanding: 0,
+        deviceWorkSampled: false,
+        resultTime: 1,
+        presentationMode: 'offscreen-bitmap',
+      });
+      handle?.finish?.('completed');
+      return {
+        canvas: canvas1,
+        outputKind: 'gpu-surface',
+        renderer: { backend: 'gpu' },
+        publishImage: () => {
+          now += 3;
+          return publishCanvas1;
+        },
+        ...(handle?.beginPublish ? { beginPublish: handle.beginPublish } : {}),
+        release: vi.fn(),
+      };
+    })
+    .mockImplementationOnce(async (_prepared, presentationFrame) => {
+      const handle = presentationFrame.performanceObserver?.beginGpuFrame?.({
+        priorOutstanding: 0,
+        deviceWorkSampled: false,
+        resultTime: 1.033,
+        presentationMode: 'offscreen-bitmap',
+      });
+      handle?.finish?.('completed');
+      return {
+        canvas: canvas2,
+        outputKind: 'gpu-surface',
+        renderer: { backend: 'gpu' },
+        ...(handle?.beginPublish ? { beginPublish: handle.beginPublish } : {}),
+        release: vi.fn(),
+      };
+    })
+    .mockImplementationOnce(async (_prepared, presentationFrame) => {
+      const handle = presentationFrame.performanceObserver?.beginGpuFrame?.({
+        priorOutstanding: 0,
+        deviceWorkSampled: false,
+        resultTime: 1.066,
+        presentationMode: 'offscreen-bitmap',
+      });
+      handle?.finish?.('completed');
+      return {
+        canvas: canvas3,
+        outputKind: 'gpu-surface',
+        renderer: { backend: 'gpu' },
+        publishImage: () => {
+          now += 4;
+          throw new Error('publish transfer failed');
+        },
+        ...(handle?.beginPublish ? { beginPublish: handle.beginPublish } : {}),
+        release: vi.fn(),
+      };
+    });
+
+  const makeRequest = (time: number) => ({
+    scene: f.description,
+    generation: '1',
+    quality: 'selected' as const,
+    time,
+    ...(observer ? { performanceObserver: observer } : {}),
+  });
+
+  // Frame 1: rendered and published -> exact publishedAtMs and publishMs recorded.
+  now = 100;
+  const req1 = makeRequest(1);
+  const rendered1 = await f.hooks.render(prepared.value, f.captured.value, req1, f.signal);
+  now = 110;
+  f.hooks.publish(rendered1.value, req1);
+  rendered1.release();
+
+  // Frame 2: rendered and discarded without publish -> publishedAtMs and publishMs omitted.
+  now = 200;
+  const req2 = makeRequest(1.033);
+  const rendered2 = await f.hooks.render(prepared.value, f.captured.value, req2, f.signal);
+  rendered2.release();
+
+  // Frame 3: publishImage throws -> publishedAtMs and publishMs omitted.
+  now = 300;
+  const req3 = makeRequest(1.066);
+  const rendered3 = await f.hooks.render(prepared.value, f.captured.value, req3, f.signal);
+  now = 310;
+  expect(() => f.hooks.publish(rendered3.value, req3)).toThrow('publish transfer failed');
+  rendered3.release();
+
+  await recorder.stop();
+  prepared.release();
+
+  const gpuFrames = reports[0]!.events.filter((entry) => entry.kind === 'gpuFrame');
+  expect(gpuFrames).toHaveLength(3);
+  expect(gpuFrames[0]).toMatchObject({
+    frameSeq: 1,
+    presentationMode: 'offscreen-bitmap',
+    publishedAtMs: 113,
+    publishMs: 3,
+  });
+  expect(gpuFrames[1]?.publishedAtMs).toBeUndefined();
+  expect(gpuFrames[1]?.publishMs).toBeUndefined();
+  expect(gpuFrames[2]?.publishedAtMs).toBeUndefined();
+  expect(gpuFrames[2]?.publishMs).toBeUndefined();
+});

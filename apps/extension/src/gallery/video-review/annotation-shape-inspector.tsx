@@ -139,6 +139,35 @@ function mapKeyTarget(
 }
 
 const OVERVIEW_KEY_MERGE_EPSILON = 1e-3;
+const shapeKeyAdders = new WeakMap<object, Map<string, (resultTime: number) => void>>();
+
+function registerReviewShapeKeyAdder(
+  owner: object | undefined,
+  clipId: string,
+  addKeyAtResultTime: (resultTime: number) => void
+) {
+  if (!owner) return;
+  let byClip = shapeKeyAdders.get(owner);
+  if (!byClip) {
+    byClip = new Map();
+    shapeKeyAdders.set(owner, byClip);
+  }
+  byClip.set(clipId, addKeyAtResultTime);
+  return () => {
+    const current = shapeKeyAdders.get(owner);
+    if (current?.get(clipId) === addKeyAtResultTime) current.delete(clipId);
+  };
+}
+
+/** Invokes the mounted shape inspector's key-insertion owner for a timeline clip double-click. */
+export function addReviewShapeKeyAtResultTime(
+  owner: object | undefined,
+  clipId: string,
+  resultTime: number
+): void {
+  if (!owner) return;
+  shapeKeyAdders.get(owner)?.get(clipId)?.(resultTime);
+}
 
 function formatFieldValue(name: Field, value: number | string): string {
   if (name === 'fill' || typeof value !== 'number') return String(value);
@@ -240,6 +269,10 @@ export function ReviewShapeInspector({
     : availableFields.includes(chosen)
       ? chosen
       : (keyedFields[0] ?? availableFields[0]!);
+  const doubleClickProperty: Field | null =
+    active ??
+    keyedFields[0] ??
+    (availableFields.includes('opacity') ? 'opacity' : (availableFields[0] ?? null));
   const scopeValue: KeyframeScope = active ?? ALL_PROPERTIES_SCOPE;
   const disabled = busy || editor.pending || editor.placementGestureActive;
   const clock = resolveReviewAnnotationTextTime(clip, time, segments);
@@ -494,6 +527,42 @@ export function ReviewShapeInspector({
   }, [graphOpen, selected, disabled, activeClock, channel, clip, active, curveLabel]);
   const show =
     expanded && (!active || !locked(active)) && (points.length > 0 || overviewPoints.length > 0);
+  const addKeyAtResultTimeRef = useRef<(resultTime: number) => void>(() => {});
+  useLayoutEffect(() => {
+    addKeyAtResultTimeRef.current = (resultTime: number) => {
+      if (disabled || !doubleClickProperty || locked(doubleClickProperty)) return;
+      const targetProperty = doubleClickProperty;
+      void editor.changeShape(
+        clip.id,
+        (current) => {
+          const resolved = resolveReviewAnnotationTextTime(current, resultTime, segments);
+          if (!resolved) return current;
+          const targetAt = resolved.elapsed;
+          const existing = editablePropertyKey(current.keys?.[targetProperty], targetAt);
+          if (existing || (current.keys?.[targetProperty]?.length ?? 0) >= MAX_PROPERTY_KEYS) {
+            return current;
+          }
+          const sampled = sampleRectangle(current, current, targetAt);
+          const value = sampled[targetProperty];
+          if (value === undefined) return current;
+          return editRectangleKeys(current, [{ property: targetProperty, at: targetAt, value }]);
+        },
+        () => {
+          if (targetProperty !== active) openGraph(false);
+          setActive(targetProperty);
+          setExpanded(true);
+          seek(resultTime);
+        }
+      );
+    };
+  });
+  useEffect(
+    () =>
+      registerReviewShapeKeyAdder(editor.curveSelection, clip.id, (resultTime) =>
+        addKeyAtResultTimeRef.current(resultTime)
+      ),
+    [editor.curveSelection, clip.id]
+  );
   useEffect(() => {
     if (show)
       return editor.curveSelection.show({

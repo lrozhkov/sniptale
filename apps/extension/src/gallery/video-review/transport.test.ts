@@ -2391,3 +2391,82 @@ describe('Gallery revocable native decoder suspension', () => {
     expect(f.media.paused).toBe(true);
   });
 });
+
+describe('Gallery transport diagnostic clock snapshot', () => {
+  it('returns fixed enums, counters, and numeric times without mutating projection or media', async () => {
+    const f = fixture();
+    let audioClock: {
+      identity: object;
+      graphTime: number;
+      outputTime: number | null;
+    } | null = {
+      identity: {},
+      graphTime: 10,
+      outputTime: null,
+    };
+    vi.mocked(f.dependencies.audio.readClock!).mockImplementation(() => audioClock);
+
+    // Paused state reports none without side effects.
+    expect(f.controller.readDiagnosticClock()).toEqual({
+      referenceKind: 'none',
+      reason: 'none',
+      mode: 'paused',
+      epoch: 0,
+      mapRevision: 0,
+      seekRevision: 0,
+      resultTime: 0,
+      graphTime: 10,
+      nativeMediaTime: 0,
+    });
+
+    await f.controller.play();
+    vi.mocked(f.dependencies.media.seek).mockClear();
+    vi.mocked(f.dependencies.media.pause).mockClear();
+
+    // Projection pending while outputTime is null.
+    f.advance(500);
+    audioClock = { ...audioClock, graphTime: 10.5, outputTime: null };
+    const pendingSnap = f.controller.readDiagnosticClock();
+    expect(pendingSnap).toEqual({
+      referenceKind: 'audio',
+      reason: 'projection-pending',
+      mode: 'playing',
+      epoch: 0,
+      mapRevision: 0,
+      seekRevision: 0,
+      resultTime: 0,
+      graphTime: 10.5,
+      nativeMediaTime: 0,
+    });
+    expect(Object.keys(pendingSnap)).not.toEqual(
+      expect.arrayContaining(['sourceId', 'segmentId', 'identity'])
+    );
+
+    // Pure diagnostic peek with a later outputTime must not mutate projection pending/floor.
+    const identity = audioClock.identity;
+    audioClock = { identity, graphTime: 10.65, outputTime: 10.6 };
+    const peeked = f.controller.readDiagnosticClock();
+    expect(peeked).toMatchObject({
+      referenceKind: 'audio',
+      reason: 'none',
+      graphTime: 10.65,
+      outputTime: 10.6,
+    });
+    expect(peeked.resultTime).toBeCloseTo(0.6, 6);
+
+    // Returning outputTime to null proves projection remained pending (unmutated by readDiagnosticClock).
+    audioClock = { identity, graphTime: 10.7, outputTime: null };
+    expect(f.controller.readPosition().resultTime).toBe(0);
+
+    // Audio interruption is surfaced directly from transport state.
+    f.advance(1000);
+    audioClock = { identity, graphTime: 10.2, outputTime: 10.15 };
+    expect(f.controller.readDiagnosticClock()).toMatchObject({
+      referenceKind: 'audio',
+      reason: 'audio-interrupted',
+      mode: 'playing',
+    });
+    expect(f.dependencies.media.seek).not.toHaveBeenCalled();
+    expect(f.dependencies.media.pause).not.toHaveBeenCalled();
+  });
+});
