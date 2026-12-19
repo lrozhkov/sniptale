@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { ReviewTimelineResizeGuide, type ReviewKeyDragDraft } from './timeline-resize-guide';
+import { ReviewTimelineMagnets } from './timeline-magnets';
 import { act, Suspense, startTransition } from 'react';
 import { ReviewPlaybackPresentationClockContext } from './playback-presentation-clock';
 import { createReviewPlaybackPresentationClock } from './playback-presentation-clock.test-support';
@@ -310,7 +311,7 @@ it('snaps the moving end, preserves duration, and bypasses magnets with Alt', ()
   pointer(block, 'pointermove', 196, true);
   expect(preview.mock.lastCall?.[0].start).toBeCloseTo(1.96);
   expect(lane.querySelector('[data-annotation-effect-guide]')).toBeNull();
-  pointer(block, 'pointerup', 196);
+  pointer(block, 'pointerup', 196, true);
 });
 
 it('trims through overlap and Escape cancels without committing', () => {
@@ -2293,5 +2294,260 @@ it(
     // Trailing click after drag is suppressed and does not seek.
     act(() => interiorBtn.click());
     expect(seekCurve).not.toHaveBeenCalled();
+  }
+);
+
+it(
+  'snaps only the active edge on resize without phantom start-edge highlight' +
+    ' and respects Alt and global magnet toggle',
+  () => {
+    const projection = createTrackProjection(10, []);
+    const mount = (magnetEnabled: boolean) => {
+      act(() =>
+        root.render(
+          <ReviewTimelineResizeGuide
+            hover={null}
+            viewport={{ current: null }}
+            gutter={0}
+            width={1000}
+            duration={10}
+          >
+            <ReviewTimelineMagnets display={projection.display} enabled={magnetEnabled}>
+              <div data-ui="gallery.videoReview.timePlane">
+                <div
+                  data-test-magnet="at-start"
+                  data-review-snap-domain="display"
+                  data-review-snap-start="1"
+                  data-review-snap-end="1"
+                />
+                <div
+                  data-test-magnet="at-end"
+                  data-review-snap-domain="display"
+                  data-review-snap-start="6"
+                  data-review-snap-end="6"
+                />
+                <ReviewAnnotationEffectsTrack
+                  instances={[item('first', 1, 4)]}
+                  snapshots={[]}
+                  duration={10}
+                  time={0}
+                  enabled={true}
+                  busy={false}
+                  projection={projection}
+                  selectedId="first"
+                  snapTimes={[]}
+                  onEnabled={enabled}
+                  onSelect={select}
+                  onBegin={begin}
+                  onPreview={preview}
+                  onCommit={commit}
+                  onCancel={cancel}
+                />
+              </div>
+            </ReviewTimelineMagnets>
+          </ReviewTimelineResizeGuide>
+        )
+      );
+      const plane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.timePlane"]')!;
+      const lane = host.querySelector<HTMLDivElement>(
+        '[data-ui="gallery.videoReview.annotationEffectsLane"]'
+      )!;
+      const atStart = host.querySelector<HTMLElement>('[data-test-magnet="at-start"]')!;
+      const atEnd = host.querySelector<HTMLElement>('[data-test-magnet="at-end"]')!;
+      const block = lane.querySelector<HTMLElement>('[data-annotation-effect-id="first"]')!;
+      vi.spyOn(plane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 100));
+      vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 100));
+      vi.spyOn(block, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 10, 300, 24));
+      vi.spyOn(atStart, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 10, 4, 24));
+      vi.spyOn(atEnd, 'getBoundingClientRect').mockReturnValue(new DOMRect(600, 10, 4, 24));
+      let captured = false;
+      Object.assign(block, {
+        setPointerCapture: () => {
+          captured = true;
+        },
+        hasPointerCapture: () => captured,
+        releasePointerCapture: () => {
+          captured = false;
+        },
+      });
+      return { atStart, atEnd, block };
+    };
+
+    let mounted = mount(true);
+    const endEdge = mounted.block.querySelector('[data-annotation-effect-edge="end"]')!;
+    // Drag end edge within 4px of 6s while start edge is already touching 1s (distance 0).
+    pointer(endEdge, 'pointerdown', 400);
+    pointer(mounted.block, 'pointermove', 596);
+    expect(mounted.atStart.dataset['reviewMagnetEdge']).toBeUndefined();
+    expect(mounted.atEnd.dataset['reviewMagnetEdge']).toBe('point');
+    expect(preview.mock.lastCall?.[0]).toMatchObject({ start: 1, end: 6 });
+
+    // Alt bypasses snapping and clears highlight.
+    pointer(mounted.block, 'pointermove', 596, true);
+    expect(mounted.atStart.dataset['reviewMagnetEdge']).toBeUndefined();
+    expect(mounted.atEnd.dataset['reviewMagnetEdge']).toBeUndefined();
+    expect(preview.mock.lastCall?.[0].end).toBeCloseTo(5.96, 4);
+    pointer(mounted.block, 'pointerup', 596, true);
+
+    // Global magnet toggle off disables snapping and highlighting.
+    preview.mockClear();
+    mounted = mount(false);
+    pointer(
+      mounted.block.querySelector('[data-annotation-effect-edge="end"]')!,
+      'pointerdown',
+      400
+    );
+    pointer(mounted.block, 'pointermove', 596);
+    expect(mounted.atStart.dataset['reviewMagnetEdge']).toBeUndefined();
+    expect(mounted.atEnd.dataset['reviewMagnetEdge']).toBeUndefined();
+    expect(preview.mock.lastCall?.[0].end).toBeCloseTo(5.96, 4);
+    pointer(mounted.block, 'pointerup', 596);
+  }
+);
+
+it(
+  'snaps draggable interior shape property keys via canonical display projection' +
+    ' while respecting Alt and global toggle',
+  () => {
+    const speed: ReviewEdit = {
+      id: 'slow',
+      kind: 'speed',
+      start: 2,
+      end: 4,
+      requestedStart: 2,
+      requestedEnd: 4,
+      rate: 0.5,
+      audio: 'speed',
+    };
+    const projection = createTrackProjection(8, [speed]);
+    const shape = {
+      ...createReviewRectangle(2, 6, 0),
+      visualAnchor: [{ start: 2, end: 4, offset: 0, rate: 0.5 }],
+    };
+    const commitKey = vi.fn();
+    const curve = {
+      id: shape.id,
+      name: 'Opacity',
+      selectedId: 'k-interior',
+      points: [
+        { id: 'k-start', at: 0, target: 2 },
+        {
+          id: 'k-interior',
+          at: 3,
+          target: 5,
+          project: (target: number) =>
+            target > 2 && target < 6
+              ? {
+                  at: target - 2,
+                  commit: (onSettled?: (resultTime: number | null) => void) => {
+                    commitKey(target);
+                    onSettled?.(target);
+                  },
+                }
+              : null,
+        },
+        { id: 'k-end', at: 4, target: 6 - 1e-8 },
+      ],
+      seek: vi.fn(),
+    };
+
+    const mount = (magnetEnabled: boolean) => {
+      act(() =>
+        root.render(
+          <ReviewTimelineResizeGuide
+            hover={null}
+            viewport={{ current: null }}
+            gutter={0}
+            width={800}
+            duration={8}
+          >
+            <ReviewTimelineMagnets display={projection.display} enabled={magnetEnabled}>
+              <div data-ui="gallery.videoReview.timePlane">
+                <div
+                  data-test-magnet="key-target"
+                  data-review-snap-domain="display"
+                  data-review-snap-start="3"
+                  data-review-snap-end="3"
+                />
+                <ReviewAnnotationEffectsTrack
+                  instances={[]}
+                  shapeClips={[shape]}
+                  snapshots={[]}
+                  duration={8}
+                  time={0}
+                  enabled={true}
+                  busy={false}
+                  projection={projection}
+                  selectedId={shape.id}
+                  snapTimes={[]}
+                  curveSelection={{
+                    read: () => curve,
+                    subscribe: () => () => {},
+                    show: () => () => {},
+                  }}
+                  onEnabled={enabled}
+                  onSelect={select}
+                  onBegin={begin}
+                  onPreview={preview}
+                  onCommit={commit}
+                  onCancel={cancel}
+                />
+              </div>
+            </ReviewTimelineMagnets>
+          </ReviewTimelineResizeGuide>
+        )
+      );
+      const plane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.timePlane"]')!;
+      const lane = host.querySelector<HTMLDivElement>(
+        '[data-ui="gallery.videoReview.annotationEffectsLane"]'
+      )!;
+      const row = lane.querySelector<HTMLDivElement>('[data-shape-key-row]')!;
+      const keyTarget = host.querySelector<HTMLElement>('[data-test-magnet="key-target"]')!;
+      const interiorBtn = row.querySelector<HTMLButtonElement>('[data-property-key="k-interior"]')!;
+      vi.spyOn(plane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 100));
+      vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 100));
+      vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(200, 0, 200, 32));
+      vi.spyOn(keyTarget, 'getBoundingClientRect').mockReturnValue(new DOMRect(300, 10, 4, 24));
+      let captured = false;
+      Object.assign(interiorBtn, {
+        setPointerCapture: () => {
+          captured = true;
+        },
+        hasPointerCapture: () => captured,
+        releasePointerCapture: () => {
+          captured = false;
+        },
+      });
+      return { keyTarget, interiorBtn };
+    };
+
+    // Drag within 4px of display 3.0s (result 4.0s under 0.5x speed): snaps and highlights.
+    let mounted = mount(true);
+    pointer(mounted.interiorBtn, 'pointerdown', 350);
+    pointer(mounted.interiorBtn, 'pointermove', 304, false, REVIEW_TIMELINE_DRAG_HOLD_MS);
+    expect(mounted.keyTarget.dataset['reviewMagnetEdge']).toBe('point');
+    pointer(mounted.interiorBtn, 'pointerup', 304);
+    expect(commitKey).toHaveBeenCalledTimes(1);
+    expect(commitKey.mock.calls[0]![0]).toBeCloseTo(4, 6);
+    expect(mounted.keyTarget.dataset['reviewMagnetEdge']).toBeUndefined();
+
+    // Alt bypasses snapping and leaves highlight cleared.
+    commitKey.mockClear();
+    pointer(mounted.interiorBtn, 'pointerdown', 350, true);
+    pointer(mounted.interiorBtn, 'pointermove', 304, true, REVIEW_TIMELINE_DRAG_HOLD_MS);
+    expect(mounted.keyTarget.dataset['reviewMagnetEdge']).toBeUndefined();
+    pointer(mounted.interiorBtn, 'pointerup', 304, true);
+    expect(commitKey).toHaveBeenCalledTimes(1);
+    expect(commitKey.mock.calls[0]![0]).toBeCloseTo(4.08, 4);
+
+    // Global magnet toggle off disables snapping and highlighting.
+    commitKey.mockClear();
+    mounted = mount(false);
+    pointer(mounted.interiorBtn, 'pointerdown', 350);
+    pointer(mounted.interiorBtn, 'pointermove', 304, false, REVIEW_TIMELINE_DRAG_HOLD_MS);
+    expect(mounted.keyTarget.dataset['reviewMagnetEdge']).toBeUndefined();
+    pointer(mounted.interiorBtn, 'pointerup', 304);
+    expect(commitKey).toHaveBeenCalledTimes(1);
+    expect(commitKey.mock.calls[0]![0]).toBeCloseTo(4.08, 4);
   }
 );

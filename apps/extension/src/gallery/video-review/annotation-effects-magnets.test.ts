@@ -7,7 +7,11 @@ import {
   projectQuickEditPoint,
 } from '../../features/video/composition/motion/spatial-geometry';
 import { createReviewAnnotationGeometry } from './annotation-effects-geometry';
-import { reviewAnnotationMagnetTargets, snapReviewAnnotation } from './annotation-effects-magnets';
+import {
+  isReviewAnnotationMagnetActive,
+  reviewAnnotationMagnetTargets,
+  snapReviewAnnotation,
+} from './annotation-effects-magnets';
 
 const document = readReviewAnnotationEffectDocument(
   readFileSync(
@@ -109,4 +113,41 @@ it('projects rotated content alignment and guides through the same 3D homography
     projectQuickEditPoint(matrix, { x: 640, y: 720 })!.y,
     8
   );
+});
+
+it('inverts the shared magnet toggle with Alt and clears locks and guides whenever effective snapping is OFF', () => {
+  expect(isReviewAnnotationMagnetActive(true, false)).toBe(true);
+  expect(isReviewAnnotationMagnetActive(true, true)).toBe(false);
+  expect(isReviewAnnotationMagnetActive(false, false)).toBe(false);
+  expect(isReviewAnnotationMagnetActive(false, true)).toBe(true);
+
+  const onNoAlt = snapReviewAnnotation({ ...input, enabled: true, bypass: false });
+  expect(onNoAlt.transform.x).toBeCloseTo(0.4, 10);
+  expect(onNoAlt.guides).toHaveLength(1);
+  expect(onNoAlt.locks.x).toBeDefined();
+
+  const onWithAlt = snapReviewAnnotation({
+    ...input,
+    enabled: true,
+    bypass: true,
+    locks: onNoAlt.locks,
+  });
+  expect(onWithAlt.transform).toEqual(instance.transform);
+  expect(onWithAlt.locks).toEqual({});
+  expect(onWithAlt.guides).toEqual([]);
+
+  const offNoAlt = snapReviewAnnotation({
+    ...input,
+    enabled: false,
+    bypass: false,
+    locks: onNoAlt.locks,
+  });
+  expect(offNoAlt.transform).toEqual(instance.transform);
+  expect(offNoAlt.locks).toEqual({});
+  expect(offNoAlt.guides).toEqual([]);
+
+  const offWithAlt = snapReviewAnnotation({ ...input, enabled: false, bypass: true });
+  expect(offWithAlt.transform.x).toBeCloseTo(0.4, 10);
+  expect(offWithAlt.guides).toHaveLength(1);
+  expect(offWithAlt.locks.x).toBeDefined();
 });

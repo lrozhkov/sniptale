@@ -61,6 +61,7 @@ export function isReviewPreviewManual(preferences: QuickPreviewPreferences, play
 export function useReviewPreviewPresentation(input: ReviewPreviewPresentationInput) {
   const [pageVisible, setPageVisible] = useState(() => document.visibilityState !== 'hidden');
   const [comments, setComments] = useState<Record<string, { x: number; y: number }>>({});
+  const [clicks, setClicks] = useState<Record<string, { x: number; y: number }>>({});
   const [placement, setPlacement] = useState<QuickEditWebcamPlacement | null>(null);
   const [reported, setReported] = useState({ key: '', status: inactiveMetadata });
   const [bounds, setBounds] = useState<Prepared['watermarkBounds'] | null>(null);
@@ -73,7 +74,8 @@ export function useReviewPreviewPresentation(input: ReviewPreviewPresentationInp
     input.interacting ||
     !!input.annotationGesture ||
     placement !== null ||
-    Object.keys(comments).length > 0;
+    Object.keys(comments).length > 0 ||
+    Object.keys(clicks).length > 0;
   // A raw-source dissolve cannot represent two independently decorated camera poses.
   const manual =
     !!(input.scene.sourceFilters && hasSourceImageFilters(input.scene.sourceFilters)) ||
@@ -133,6 +135,19 @@ export function useReviewPreviewPresentation(input: ReviewPreviewPresentationInp
       if (position) next[id] = position;
       else delete next[id];
       return next;
+    });
+  }, []);
+  const onClickPreview = useCallback((id: string, point: { x: number; y: number } | null) => {
+    setClicks((current) => {
+      if (point === null) {
+        if (!(id in current)) return current;
+        const next = { ...current };
+        delete next[id];
+        return next;
+      }
+      const existing = current[id];
+      if (existing && existing.x === point.x && existing.y === point.y) return current;
+      return { ...current, [id]: point };
     });
   }, []);
   const onWebcamPreview = useCallback(
@@ -215,7 +230,8 @@ export function useReviewPreviewPresentation(input: ReviewPreviewPresentationInp
     comments,
     placement,
     !!interacting,
-    stable.current
+    stable.current,
+    clicks
   );
   const key = stable.current.key;
   useLayoutEffect(() => {
@@ -317,6 +333,8 @@ export function useReviewPreviewPresentation(input: ReviewPreviewPresentationInp
     frameStatistics: owner.frameStatistics.source,
     retry,
     onCommentPreview,
+    onClickPreview,
+    clickPreviews: clicks,
     onWebcamPreview,
     webcamManual,
     watermarkManual: { bounds },

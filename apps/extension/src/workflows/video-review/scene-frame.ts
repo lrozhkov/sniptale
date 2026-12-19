@@ -229,30 +229,32 @@ function drawSpatialScene(
   const baseLayout = computeQuickEditSpatialRasterLayout(fullLayout, args.background);
   const fixed = { ...args.background, zoomBehavior: 'fixed' as const };
   const transform = args.exportSampling?.transform;
-  if (transform) {
-    context.save();
-    context.transform(
-      transform[0]!,
-      transform[3]!,
-      transform[1]!,
-      transform[4]!,
-      transform[2]!,
-      transform[5]!
-    );
-  }
-  try {
-    drawReviewSceneSample(
-      context,
-      {
-        ...args,
-        background: spatial.lockBackground ? fixed : args.background,
-        sample: { draw() {} },
-        backgroundOnly: true,
-      },
-      null
-    );
-  } finally {
-    if (transform) context.restore();
+  if (!args.planeOnly) {
+    if (transform) {
+      context.save();
+      context.transform(
+        transform[0]!,
+        transform[3]!,
+        transform[1]!,
+        transform[4]!,
+        transform[2]!,
+        transform[5]!
+      );
+    }
+    try {
+      drawReviewSceneSample(
+        context,
+        {
+          ...args,
+          background: spatial.lockBackground ? fixed : args.background,
+          sample: { draw() {} },
+          backgroundOnly: true,
+        },
+        null
+      );
+    } finally {
+      if (transform) context.restore();
+    }
   }
   const passes = args.motionBlur?.length ? args.motionBlur : [{ camera: null, alpha: 1 }];
   const working = args.exportSampling ? undefined : args.spatialWorkingOutput;
@@ -640,7 +642,7 @@ function drawReviewSceneSample(
 }
 
 /** Background owns its follow-video policy independently of the decorated plane. */
-function drawReviewSceneBackground(
+export function drawReviewSceneBackground(
   context: CanvasRenderingContext2D,
   {
     canvas,
@@ -650,18 +652,36 @@ function drawReviewSceneBackground(
     backgroundCacheContext,
     backgroundPainter,
     currentTime,
-  }: Parameters<typeof drawReviewSceneSample>[1]
+  }: Pick<
+    Parameters<typeof drawReviewSceneSample>[1],
+    | 'canvas'
+    | 'layout'
+    | 'background'
+    | 'image'
+    | 'backgroundCacheContext'
+    | 'backgroundPainter'
+    | 'currentTime'
+  >
 ) {
   context.fillStyle = '#000000';
   context.fillRect(0, 0, canvas.width, canvas.height);
-  const motion = computeQuickEditSceneCamera(layout, background);
+  const effectiveBackground = layout.spatial?.lockBackground
+    ? { ...background, zoomBehavior: 'fixed' as const }
+    : background;
+  const motion = computeQuickEditSceneCamera(layout, effectiveBackground);
   if (motion.backgroundScale !== 1) {
     context.save();
     context.translate(motion.x, motion.y);
     context.scale(motion.backgroundScale, motion.backgroundScale);
   }
   try {
-    const paint = { background, image, width: canvas.width, height: canvas.height, currentTime };
+    const paint = {
+      background: effectiveBackground,
+      image,
+      width: canvas.width,
+      height: canvas.height,
+      currentTime,
+    };
     if (backgroundPainter) backgroundPainter.draw(context, paint);
     else drawReviewBackgroundPaint(context, paint, backgroundCacheContext);
   } finally {

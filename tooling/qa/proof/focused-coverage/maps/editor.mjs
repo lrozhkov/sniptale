@@ -910,6 +910,26 @@ action-feedback-click-fields.test.tsx',
       'apps/extension/src/gallery/video-review/index.test.tsx',
     ],
   },
+  {
+    owner: 'gallery-review-track-control-requests',
+    productionFile: 'apps/extension/src/gallery/video-review/use-track-control-requests.ts',
+    allowCrossOwner: true,
+    reason:
+      'Track control queue order, projection, held menus, render isolation and persistence are proved.',
+    testFiles: [
+      'apps/extension/src/gallery/video-review/annotation-effects-editor.test.tsx',
+      'apps/extension/src/gallery/video-review/connected-edits.test.ts',
+      'apps/extension/src/gallery/video-review/review-selection.integration.test.tsx',
+      'apps/extension/src/gallery/video-review/timeline-binding.test.tsx',
+      'apps/extension/src/gallery/video-review/track-row.test.tsx',
+      'apps/extension/src/gallery/video-review/use-advanced.autosave.test.tsx',
+      'apps/extension/src/gallery/video-review/use-advanced.test.tsx',
+      'apps/extension/src/workflows/video-review/session-buffer-autosave.test.ts',
+      'apps/extension/src/workflows/video-review/session.autosave.test.ts',
+      'apps/extension/src/workflows/video-review/session.project-purge.test.ts',
+      'apps/extension/src/workflows/video-review/session.test.ts',
+    ],
+  },
 
   {
     owner: 'content-drawing-history',

@@ -1,12 +1,16 @@
 import { ReviewRemovalProvider } from './review-removal';
 import { ReviewTrackRevealProvider } from './track-workspace';
-import { usesPreviousGraphicsSwitch } from '../../features/video/review/advanced/track-controls';
+import {
+  reviewTrackOutputVisible,
+  usesPreviousGraphicsSwitch,
+} from '../../features/video/review/advanced/track-controls';
 import { createReviewAgent } from './review-agent';
 import { ReviewInboxContext } from './review-inbox';
 import { visibleReviewNotes } from '../../features/video/review/jobs';
 import { resolveGalleryPreviewRollout } from './preview-rollout';
 import { openGalleryPage } from '../../platform/navigation/extension-pages';
 import { ReviewPresetDrawerProvider } from './preset-drawer';
+import { moveReviewClickPosition } from './action-presentation';
 import { ReviewInspectorActions } from './edit-actions';
 import { ReviewPlaybackPresentationClockContext } from './playback-presentation-clock';
 import { ReviewRecordingHistoryContext } from './use-recording-history';
@@ -409,12 +413,21 @@ function retainInspectorAdvanced(
   if (!previous) return next;
   if (previous === next) return previous;
   if (!sameOwnFields(previous, next, (key) => (key === 'ui' ? true : undefined))) return next;
-  if (!sameOwnFields(previous.ui, next.ui, (key) => (key === 'tracks' ? true : undefined))) {
+  if (
+    !sameOwnFields(previous.ui, next.ui, (key) =>
+      key === 'tracks' || key === 'outputVisibility' ? true : undefined
+    )
+  ) {
     return next;
   }
   if (
     inspectorTrack !== 'source' &&
     Reflect.get(previous.ui.tracks, inspectorTrack) !== Reflect.get(next.ui.tracks, inspectorTrack)
+  )
+    return next;
+  if (
+    reviewTrackOutputVisible(previous, inspectorTrack) !==
+    reviewTrackOutputVisible(next, inspectorTrack)
   )
     return next;
   return previous;
@@ -576,6 +589,7 @@ type ReviewPreviewHostProps = {
   cursorFollow: boolean;
   cursorMotionEnabled: boolean;
   annotationEditingEnabled: boolean;
+  mouseTrackLocked: boolean;
   annotationEffectsLane: ReviewInspectorBindingProps['editors']['annotationEffects']['lane'];
   annotationEffectsPreviewLane: ReviewInspectorBindingProps['editors']['annotationEffects']['previewLane'];
   annotationEffectsGestureId: ReviewInspectorBindingProps['editors']['annotationEffects']['gestureId'];
@@ -621,10 +635,13 @@ type ReviewTimelineHostProps = {
   effectSnapshots: ReviewTimelineBindingProps['effectSnapshots'];
   fillHeight: boolean;
   playbackRange: ReviewTimelineBindingProps['playbackRange'];
+  noteRangeSelection: boolean;
   zoomAnchor: ReviewTimelineBindingProps['zoomAnchor'];
   authoredSelectionDisplay: ReviewTimelineBindingProps['authoredSelectionDisplay'];
   edits: ReviewTimelineBindingProps['edits'];
   annotations: ReviewTimelineBindingProps['annotations'];
+  selectedAnnotationId: string | null;
+  hoveredAnnotation: ReviewTimelineBindingProps['hoveredAnnotation'];
   sourceDuration: number;
   sourceWidth: number | undefined;
   sourceHeight: number | undefined;
@@ -1507,6 +1524,11 @@ function ReviewEditor({
         track: Parameters<ReviewTimelineBindingProps['setTrackVisibility']>[0],
         visible: boolean
       ) => latestTimelineHandlers.current.state.setTrackVisibility(track, visible),
+      setTrackOutputVisibility: (
+        track: Parameters<NonNullable<ReviewTimelineBindingProps['setTrackOutputVisibility']>>[0],
+        visible: boolean
+      ) =>
+        latestTimelineHandlers.current.state.advancedState.setTrackOutputVisibility(track, visible),
       setMode: (mode: 'basic' | 'advanced') => latestTimelineHandlers.current.state.setMode(mode),
       onPause: () => latestTimelineHandlers.current.state.pause(),
       insertionPoint: (time: number) => latestTimelineHandlers.current.state.insertionPoint(time),
@@ -1666,6 +1688,15 @@ function ReviewEditor({
     previousTimelineEffectSnapshots.current = { session: state.session, value };
     return value;
   }, [state.session, rawTimelineEffectSnapshots]);
+  const activeAnnotation = composer.annotation ?? state.selected ?? null;
+  const selectedAnnotationId = activeAnnotation?.id ?? null;
+  const activeTimelineRange =
+    state.playbackRange ?? (state.selection.kind === 'range' ? state.selection : null);
+  const noteRangeSelection =
+    activeAnnotation?.anchor.kind === 'range' &&
+    activeTimelineRange !== null &&
+    Math.abs(activeTimelineRange.start - activeAnnotation.anchor.start) <= 1e-3 &&
+    Math.abs(activeTimelineRange.end - activeAnnotation.anchor.end) <= 1e-3;
   const timelineBindingProps: ReviewTimelineBindingProps = {
     commands: state.commands,
     onHoverTime: timelineCommands.onHoverTime,
@@ -1704,6 +1735,7 @@ function ReviewEditor({
     webcam: state.webcam,
     fillHeight: panels.timelineHeight !== null,
     playbackRange: state.playbackRange,
+    noteRangeSelection,
     onPlaybackRange: timelineCommands.onPlaybackRange,
     zoomAnchor: state.zoomAnchor,
     authoredSelectionDisplay: state.authoredSelectionDisplay,
@@ -1761,6 +1793,8 @@ function ReviewEditor({
     editing,
     edits: snapshot.document.edits,
     annotations: markers,
+    selectedAnnotationId,
+    hoveredAnnotation: state.hoveredAnnotation,
     source: state.source,
     busy,
     composerBusy: !!composer.before,
@@ -1774,6 +1808,7 @@ function ReviewEditor({
     onToggleActions: advanced.ui.mode === 'advanced' ? timelineCommands.onToggleActions : undefined,
     setTrackLocked: timelineCommands.setTrackLocked,
     setTrackVisibility: timelineCommands.setTrackVisibility,
+    setTrackOutputVisibility: timelineCommands.setTrackOutputVisibility,
     setMode: timelineCommands.setMode,
     telemetryAvailable: state.projected.markers.length > 0,
     time: state.time,
@@ -1979,6 +2014,7 @@ function ReviewEditor({
                     cursorFollow={previewInputs.overlays.cursorFollow}
                     cursorMotionEnabled={previewInputs.overlays.cursorMotionEnabled}
                     annotationEditingEnabled={previewInputs.overlays.annotationEditingEnabled}
+                    mouseTrackLocked={Boolean(state.advanced.ui.lockedTracks?.mouse)}
                     annotationEffectsLane={state.annotationEffects.lane}
                     annotationEffectsPreviewLane={state.annotationEffects.previewLane}
                     annotationEffectsGestureId={state.annotationEffects.gestureId}
@@ -2149,10 +2185,13 @@ function ReviewEditor({
                     effectSnapshots={timelineEffectSnapshots}
                     fillHeight={panels.timelineHeight !== null}
                     playbackRange={state.playbackRange}
+                    noteRangeSelection={noteRangeSelection}
                     zoomAnchor={state.zoomAnchor}
                     authoredSelectionDisplay={state.authoredSelectionDisplay}
                     edits={snapshot.document.edits}
                     annotations={markers}
+                    selectedAnnotationId={selectedAnnotationId}
+                    hoveredAnnotation={state.hoveredAnnotation}
                     sourceDuration={state.source.duration}
                     sourceWidth={state.source.width}
                     sourceHeight={state.source.height}
@@ -2456,6 +2495,12 @@ type PreviewEditorInput = Pick<
   cursorFocusKeys?: EditorState['cursorFocusKeys'];
   annotationEffects?: EditorState['annotationEffects'];
   activeSelection?: EditorState['activeSelection'];
+  canStart?: EditorState['canStart'];
+  projected?: Pick<EditorState['projected'], 'markers'>;
+  setMode?: EditorState['setMode'];
+  setInteractionTimeline?: EditorState['setInteractionTimeline'];
+  setClickAnimations?: EditorState['setClickAnimations'];
+  setKeyAnimations?: EditorState['setKeyAnimations'];
   text: Pick<EditorState['text'], 'jump'>;
   features: Pick<
     EditorState['features'],
@@ -2706,6 +2751,9 @@ export function useReviewPreviewInputs(
   const seekResultAvailable = state.seekResult !== undefined;
   const cursorPathAvailable = state.setCursorFocusPath !== undefined;
   const cursorKeyAvailable = state.selectCursorFocusKey !== undefined;
+  const clickEditingAvailable = Boolean(
+    state.setInteractionTimeline && state.setClickAnimations && state.projected
+  );
   const commands = useMemo<ReviewPreviewInputs['commands']>(
     () => ({
       beforeAction: (action) => latest.current.beforeAction(action),
@@ -2713,6 +2761,46 @@ export function useReviewPreviewInputs(
       seek: (time, snap) => latest.current.seek(time, snap),
       seekResult: seekResultAvailable ? (time) => latest.current.seekResult?.(time) : undefined,
       select: (value) => latest.current.setActiveSelection(value),
+      selectClick: clickEditingAvailable
+        ? (id) =>
+            latest.current.setActiveSelection(
+              { kind: 'telemetry', ref: { kind: 'action', id } },
+              undefined,
+              { kind: 'preserve' }
+            )
+        : undefined,
+      moveClick: clickEditingAvailable
+        ? (id, point) => {
+            const current = latest.current;
+            if (
+              !current.setInteractionTimeline ||
+              !current.setClickAnimations ||
+              !current.projected ||
+              !current.canStart ||
+              !current.setMode ||
+              !current.activeSelection
+            )
+              return;
+            moveReviewClickPosition(
+              {
+                busy: current.busy,
+                editing: current.editing,
+                canStart: current.canStart,
+                advanced: current.advanced,
+                projected: current.projected,
+                setMode: current.setMode,
+                setActiveSelection: current.setActiveSelection,
+                activeSelection: current.activeSelection,
+                setMessage: current.setMessage,
+                setInteractionTimeline: current.setInteractionTimeline,
+                setClickAnimations: current.setClickAnimations,
+                setKeyAnimations: current.setKeyAnimations ?? (() => {}),
+              },
+              id,
+              point
+            );
+          }
+        : undefined,
       dismissFeedback: () => {
         latest.current.setMessage(null);
         latest.current.audio.dismissOriginalFeedback();
@@ -2771,7 +2859,13 @@ export function useReviewPreviewInputs(
         ? (id, time) => latest.current.selectCursorFocusKey?.(id, time)
         : undefined,
     }),
-    [resource.session, seekResultAvailable, cursorPathAvailable, cursorKeyAvailable]
+    [
+      resource.session,
+      seekResultAvailable,
+      cursorPathAvailable,
+      cursorKeyAvailable,
+      clickEditingAvailable,
+    ]
   );
   const { preparedScene, readyImages } = resolveGalleryPreviewRollout();
   const rangeRevision = readyImages ? previewWorkspace.revision : undefined;
@@ -2951,6 +3045,7 @@ export function useReviewPreviewInputs(
         state.advanced.ui.tracks.cursorMotion !== false &&
         state.advanced.cursorMotionEnabled !== false,
       annotationEditingEnabled: annotationEffectsTrackVisible,
+      mouseTrackLocked: Boolean(state.advanced.ui.lockedTracks?.mouse),
       annotationEditor:
         state.annotationEffects && previewLane !== annotationLane
           ? { ...state.annotationEffects, previewLane: annotationLane }

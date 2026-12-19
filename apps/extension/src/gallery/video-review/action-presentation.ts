@@ -135,3 +135,73 @@ export function changeRecordedClicks(
     state.setMessage(translate('gallery.videoReview.clickLimit'));
   }
 }
+
+/** Reposition an authored or recorded point click in video coordinates without altering timing. */
+export function moveReviewClickPosition(
+  state: PresentationState & {
+    projected: { markers: readonly ReviewTelemetryMarker[] };
+    setInteractionTimeline: ReturnType<typeof useReviewAdvanced>['setInteractionTimeline'];
+  },
+  id: string,
+  point: { x: number; y: number }
+): boolean {
+  if (
+    state.busy ||
+    state.editing.exporter.phase !== 'idle' ||
+    !state.canStart() ||
+    state.advanced.ui.lockedTracks?.mouse ||
+    !Number.isFinite(point.x) ||
+    !Number.isFinite(point.y)
+  )
+    return false;
+  const targetX = Math.max(0, Math.min(1, point.x));
+  const targetY = Math.max(0, Math.min(1, point.y));
+  const press = state.advanced.interactionTimeline?.presses.find(
+    (item) => item.id === id && item.family === 'mouse'
+  );
+  if (press) {
+    const style = state.advanced.clickAnimations?.find((item) => item.id === id);
+    const hasOffset = Boolean(style && (style.x !== 0 || style.y !== 0));
+    if (press.x === targetX && press.y === targetY && !hasOffset) return false;
+    // Stage press position and any offset reset synchronously in one batch for a single Undo step.
+    state.setInteractionTimeline((current) => ({
+      ...current,
+      presses: current.presses.map((item) =>
+        item.id === id ? { ...item, x: targetX, y: targetY } : item
+      ),
+    }));
+    if (hasOffset) {
+      try {
+        patchReviewClicks(
+          state.advanced.clickAnimations ?? [],
+          [id],
+          { x: 0, y: 0 },
+          state.projected.markers
+        );
+        state.setClickAnimations((current) =>
+          patchReviewClicks(current, [id], { x: 0, y: 0 }, state.projected.markers)
+        );
+      } catch {
+        state.setMessage(translate('gallery.videoReview.clickLimit'));
+      }
+    }
+    return true;
+  }
+  const marker = state.projected.markers.find(
+    (item) => item.ref.kind === 'action' && item.ref.id === id
+  );
+  if (
+    !marker ||
+    !marker.focusPoint ||
+    (marker.eventType !== 'CLICK' && marker.eventType !== 'DOUBLE_CLICK') ||
+    (marker.gesture &&
+      (marker.gesture.type !== 'click' || marker.gesture.completion !== 'released'))
+  )
+    return false;
+  const offsetX = Math.max(-1, Math.min(1, targetX - marker.focusPoint.x));
+  const offsetY = Math.max(-1, Math.min(1, targetY - marker.focusPoint.y));
+  const style = state.advanced.clickAnimations?.find((item) => item.id === id);
+  if (style && style.x === offsetX && style.y === offsetY) return false;
+  changeRecordedClicks(state, [id], { x: offsetX, y: offsetY });
+  return true;
+}

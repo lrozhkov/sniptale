@@ -883,8 +883,8 @@ it('keeps event lanes basic-hidden and controls them independently in advanced s
       fixture.host.querySelector<HTMLButtonElement>(
         `[data-review-header-track="${track}"] [role="switch"]`
       )!;
-    expect(master('mouse').getAttribute('aria-checked')).toBe('false');
-    expect(master('keyboard').getAttribute('aria-checked')).toBe('false');
+    expect(master('mouse').getAttribute('aria-checked')).toBe('true');
+    expect(master('keyboard').getAttribute('aria-checked')).toBe('true');
     const applied = () =>
       resolveQuickEditEffectiveFeatures({
         ...fixture.snapshot.workspace.advanced,
@@ -892,21 +892,24 @@ it('keeps event lanes basic-hidden and controls them independently in advanced s
       }).actionsApplied;
     await act(async () => new Promise((resolve) => setTimeout(resolve, 1100)));
     expect(applied()).toBe(false);
-    expect(fixture.snapshot.workspace.advanced.ui.tracks).toMatchObject({
+    expect(fixture.snapshot.workspace.advanced.ui.outputVisibility).toEqual({
       keyboard: false,
       mouse: false,
     });
-    await act(async () => master('mouse').click());
+    await act(async () => master('keyboard').click());
     await fixture.click('trackSettings');
+    expect(row('keyboard')).toBeNull();
+    expect(row('mouse')?.getAttribute('data-review-track-muted')).toBe('true');
+    expect(header('mouse')?.getAttribute('data-review-header-muted')).toBe('true');
+    await act(async () => eye('mouse').click());
     expect(row('mouse')?.getAttribute('data-review-track-muted')).toBe('false');
     expect(header('mouse')?.getAttribute('data-review-header-muted')).toBe('false');
-    expect(row('keyboard')?.getAttribute('data-review-track-muted')).toBe('true');
-    expect(header('keyboard')?.getAttribute('data-review-header-muted')).toBe('true');
+    expect(eye('mouse').getAttribute('aria-pressed')).toBe('true');
     await act(async () => new Promise((resolve) => setTimeout(resolve, 1100)));
     expect(applied()).toBe(true);
-    expect(fixture.snapshot.workspace.advanced.ui.tracks).toMatchObject({
+    expect(fixture.snapshot.workspace.advanced.ui.tracks.keyboard).toBe(false);
+    expect(fixture.snapshot.workspace.advanced.ui.outputVisibility).toEqual({
       keyboard: false,
-      mouse: true,
     });
     await fixture.click('advancedEditing');
     for (const track of ['keyboard', 'mouse']) {

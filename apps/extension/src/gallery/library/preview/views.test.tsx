@@ -747,3 +747,36 @@ it('keeps decoded duration with its source and never transfers it to the next ex
   expect(first.duration).toBe(100);
   expect(second.duration).toBeNull();
 });
+
+it('uses neutral canvas without permanent navigation rails while keeping edge navigation zones', () => {
+  const onPrevious = vi.fn();
+  const onNext = vi.fn();
+  renderNode(
+    <PreviewMedia
+      {...createProps({
+        item: createItem({ kind: 'recording', mimeType: 'video/webm' }),
+        previewUrl: 'blob:video',
+        navigation: { current: 2, total: 5, hasPrevious: true, hasNext: true, onPrevious, onNext },
+      })}
+    />
+  );
+  const media = container!.querySelector<HTMLElement>('.gallery-preview-media')!;
+  expect(media.className).toContain('bg-[var(--sniptale-color-surface-canvas)]');
+  expect(media.className).not.toContain('accent-soft');
+  expect(
+    container!.querySelector('[data-ui="gallery.preview.navigationRail.previous"]')
+  ).toBeNull();
+  expect(container!.querySelector('[data-ui="gallery.preview.navigationRail.next"]')).toBeNull();
+  const prevZone = container!.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.preview.navigationZone.previous"]'
+  )!;
+  const nextZone = container!.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.preview.navigationZone.next"]'
+  )!;
+  expect(prevZone).not.toBeNull();
+  expect(nextZone).not.toBeNull();
+  act(() => prevZone.click());
+  act(() => nextZone.click());
+  expect(onPrevious).toHaveBeenCalledOnce();
+  expect(onNext).toHaveBeenCalledOnce();
+});

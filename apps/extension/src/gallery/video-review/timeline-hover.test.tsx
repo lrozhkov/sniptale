@@ -332,3 +332,122 @@ it('clamps a wide label using the asynchronously delivered border box', async ()
     vi.unstubAllGlobals();
   }
 });
+
+it(
+  'shows the hover guide on the webcam lane like other seek lanes' +
+    ' while keeping control, drag, and history semantics',
+  async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    const preview = vi.fn();
+    let sampleRelease!: ReturnType<typeof useReviewTimelineHover>['sampleRelease'];
+    function Harness() {
+      const viewport = useRef<HTMLDivElement>(null);
+      const hover = useReviewTimelineHover({
+        viewport,
+        onPreview: preview,
+        busy: false,
+        duration: 10,
+        gutter: 100,
+        width: 1000,
+        zoom: 1,
+        focusEnabled: false,
+        originalEnabled: false,
+        sourceRangeTool: false,
+        snapRangePreview: false,
+        boundaries: undefined,
+      });
+      sampleRelease = hover.sampleRelease;
+      return (
+        <div data-plane ref={viewport} onPointerMove={hover.move} onPointerLeave={hover.clear}>
+          <div data-review-track="mouse">
+            <div data-mouse-bg />
+          </div>
+          <div data-ui="gallery.videoReview.webcamTrack">
+            <button type="button" data-ui="gallery.videoReview.webcamPosition" />
+            <div data-ui="gallery.videoReview.webcamHiddenMarker">
+              <button type="button" data-webcam-hidden-body />
+            </div>
+          </div>
+          <div data-ui="gallery.videoReview.historyTrack" />
+          <ReviewTimelineHoverGuide
+            hoverSource={hover.source}
+            viewport={viewport}
+            gutter={100}
+            width={1000}
+          />
+        </div>
+      );
+    }
+    try {
+      await act(async () => root.render(<Harness />));
+      const plane = host.querySelector<HTMLDivElement>('[data-plane]')!;
+      vi.spyOn(plane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1100, 400));
+      Object.defineProperty(plane, 'clientWidth', { value: 1100 });
+      const webcamTrack = host.querySelector<HTMLElement>(
+        '[data-ui="gallery.videoReview.webcamTrack"]'
+      )!;
+      const webcamPosition = host.querySelector<HTMLElement>(
+        '[data-ui="gallery.videoReview.webcamPosition"]'
+      )!;
+      const webcamHidden = host.querySelector<HTMLElement>('[data-webcam-hidden-body]')!;
+      const mouseBg = host.querySelector<HTMLElement>('[data-mouse-bg]')!;
+      const historyTrack = host.querySelector<HTMLElement>(
+        '[data-ui="gallery.videoReview.historyTrack"]'
+      )!;
+      const move = async (target: Element, x: number, buttons = 0) =>
+        act(async () => {
+          target.dispatchEvent(
+            new MouseEvent('pointermove', { bubbles: true, clientX: x, buttons })
+          );
+        });
+      const guide = () =>
+        host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.hoverTime"]');
+
+      await move(mouseBg, 400);
+      expect(guide()?.style.left).toBe('400px');
+      expect(preview).toHaveBeenLastCalledWith(3);
+
+      await move(webcamTrack, 600);
+      expect(guide()?.style.left).toBe('600px');
+      expect(preview).toHaveBeenLastCalledWith(5);
+
+      const releaseSample = sampleRelease({
+        currentTarget: plane,
+        target: webcamTrack,
+        clientX: 600,
+        clientY: 40,
+      } as unknown as Parameters<typeof sampleRelease>[0]);
+      expect(releaseSample?.time).toBe(5);
+      expect(releaseSample?.hover).toMatchObject({ time: 5, x: 600, lane: 'seek', snapped: false });
+
+      // Webcam markers follow the same control/item semantics as controls on neighboring lanes.
+      await move(webcamPosition, 650);
+      expect(guide()).toBeNull();
+      expect(preview).toHaveBeenLastCalledWith(5.5);
+
+      await move(webcamHidden, 700);
+      expect(guide()).toBeNull();
+      expect(preview).toHaveBeenLastCalledWith(6);
+
+      // Moving back onto the webcam lane background restores the visible hover guide.
+      await move(webcamTrack, 750);
+      expect(guide()?.style.left).toBe('750px');
+      expect(preview).toHaveBeenLastCalledWith(6.5);
+
+      // Active drag clears both guide and preview; unrelated historyTrack still suppresses the guide.
+      await move(webcamTrack, 750, 1);
+      expect(guide()).toBeNull();
+      expect(preview).toHaveBeenLastCalledWith(null);
+
+      await move(historyTrack, 500);
+      expect(guide()).toBeNull();
+      expect(preview).toHaveBeenLastCalledWith(4);
+    } finally {
+      await act(async () => root.unmount());
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
+  }
+);

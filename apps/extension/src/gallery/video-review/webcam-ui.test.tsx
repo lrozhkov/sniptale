@@ -11,6 +11,7 @@ import type { useReviewWebcamEditor } from './webcam-editor';
 import { ReviewWebcamInspector } from './webcam-inspector';
 import { cancelReviewTimelineGestures } from './timeline-drag';
 import { ReviewWebcamTrack } from './webcam-track';
+import { ReviewTimelineMagnets } from './timeline-magnets';
 import { ReviewWebcamOverlay } from './webcam-overlay';
 import { REVIEW_TIMELINE_DRAG_HOLD_MS } from './timeline-drag';
 import { createTrackProjection } from './track-projection';
@@ -939,4 +940,110 @@ it('uses immediate 4px for webcam hidden edge resize and hold + 6px for webcam p
   } finally {
     clock.mockRestore();
   }
+});
+
+it('snaps webcam hidden edge in display domain under freeze, clears highlight on clamp/Alt/toggle/Escape', () => {
+  const projection = createTrackProjection(12, [
+    {
+      id: 'hold',
+      kind: 'freeze',
+      start: 2,
+      end: 2,
+      requestedStart: 2,
+      requestedEnd: 2,
+      duration: 2,
+      frameTime: 1.98,
+      frameDuration: 0.04,
+    },
+  ]);
+  editor.camera!.hiddenRanges = [
+    { id: 'hidden', start: 3, end: 4 },
+    { id: 'neighbor', start: 7, end: 8 },
+  ];
+  vi.mocked(editor.canResizeHidden).mockReturnValue(true);
+  vi.mocked(editor.resizeHidden).mockImplementation(() => undefined);
+  let magnetEnabled = true;
+  const mount = () =>
+    act(() =>
+      root.render(
+        <ReviewTimelineMagnets display={projection.display} enabled={magnetEnabled}>
+          <div data-ui="gallery.videoReview.timePlane">
+            {/* Source 5 maps to display 7 under the 2s freeze at t=2; source 8 maps to display 10 (past neighbor at display 9). */}
+            <div data-target-valid data-review-snap-start="5" data-review-snap-end="6" />
+            <div data-target-clamped data-review-snap-start="8" data-review-snap-end="9" />
+            <ReviewWebcamTrack editor={editor} projection={projection} />
+          </div>
+        </ReviewTimelineMagnets>
+      )
+    );
+  mount();
+  const width = projection.display.duration * 100; // 1400px (100px/sec)
+  const plane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.timePlane"]')!;
+  const track = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.webcamTrack"]')!;
+  const validTarget = host.querySelector<HTMLElement>('[data-target-valid]')!;
+  const clampedTarget = host.querySelector<HTMLElement>('[data-target-clamped]')!;
+  const setRect = (node: HTMLElement, rect: DOMRect) => {
+    Object.defineProperty(node, 'getBoundingClientRect', {
+      value: () => rect,
+      configurable: true,
+    });
+  };
+  setRect(plane, new DOMRect(0, 0, width, 40));
+  setRect(track, new DOMRect(0, 0, width, 36));
+  setRect(validTarget, new DOMRect(700, 0, 100, 24));
+  setRect(clampedTarget, new DOMRect(1000, 0, 100, 24));
+
+  const dispatch = (node: Element, type: string, x: number, altKey = false) => {
+    const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: 12, altKey });
+    Object.defineProperty(event, 'pointerId', { value: 1 });
+    act(() => node.dispatchEvent(event));
+  };
+
+  // Hidden range source [3, 4] displays at [5, 6]; drag end +97px -> display 6.97, within 3px of display 7 (source 5).
+  const handle = hiddenHandle('end', 'hidden');
+  dispatch(handle, 'pointerdown', 600);
+  dispatch(handle, 'pointermove', 697);
+  expect(validTarget.dataset['reviewMagnetEdge']).toBe('start');
+  dispatch(handle, 'pointerup', 697);
+  expect(editor.resizeHidden).toHaveBeenCalledExactlyOnceWith('hidden', { start: 3, end: 5 });
+
+  // Target past neighbor (display 10 > neighbor start display 9) is rejected by bounds and never highlighted.
+  vi.mocked(editor.resizeHidden).mockClear();
+  dispatch(handle, 'pointerdown', 600);
+  dispatch(handle, 'pointermove', 997);
+  expect(clampedTarget.dataset['reviewMagnetEdge']).toBeUndefined();
+  expect(validTarget.dataset['reviewMagnetEdge']).toBeUndefined();
+  act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  dispatch(handle, 'pointerup', 997);
+  expect(editor.resizeHidden).not.toHaveBeenCalled();
+
+  // Alt bypasses snap and clears highlight.
+  dispatch(handle, 'pointerdown', 600);
+  dispatch(handle, 'pointermove', 697, true);
+  expect(validTarget.dataset['reviewMagnetEdge']).toBeUndefined();
+  dispatch(handle, 'pointerup', 697, true);
+  expect(editor.resizeHidden).toHaveBeenCalledExactlyOnceWith('hidden', {
+    start: 3,
+    end: expect.closeTo(4.97, 6),
+  });
+
+  // Global toggle off disables snap and highlight without Alt, and Alt temporarily enables them.
+  vi.mocked(editor.resizeHidden).mockClear();
+  magnetEnabled = false;
+  mount();
+  dispatch(hiddenHandle('end', 'hidden'), 'pointerdown', 600);
+  dispatch(hiddenHandle('end', 'hidden'), 'pointermove', 697);
+  expect(validTarget.dataset['reviewMagnetEdge']).toBeUndefined();
+  dispatch(hiddenHandle('end', 'hidden'), 'pointerup', 697);
+  expect(editor.resizeHidden).toHaveBeenCalledExactlyOnceWith('hidden', {
+    start: 3,
+    end: expect.closeTo(4.97, 6),
+  });
+
+  vi.mocked(editor.resizeHidden).mockClear();
+  dispatch(hiddenHandle('end', 'hidden'), 'pointerdown', 600, true);
+  dispatch(hiddenHandle('end', 'hidden'), 'pointermove', 697, true);
+  expect(validTarget.dataset['reviewMagnetEdge']).toBe('start');
+  dispatch(hiddenHandle('end', 'hidden'), 'pointerup', 697, true);
+  expect(editor.resizeHidden).toHaveBeenCalledExactlyOnceWith('hidden', { start: 3, end: 5 });
 });

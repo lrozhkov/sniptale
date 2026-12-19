@@ -1,7 +1,9 @@
 import { expect, it, vi } from 'vitest';
 import { connectedEdits } from './connected-edits';
-import type { EditorReceipt } from './project-commands';
+import { projectCommands, type EditorReceipt } from './project-commands';
+import { projectEvents } from './project-events';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
+import { createVideoReviewSession } from '../../workflows/video-review/session';
 
 it('preserves typing on a delayed acknowledgement without adopting a foreign branch', async () => {
   const ready = Promise.withResolvers<EditorReceipt>();
@@ -210,5 +212,139 @@ it('retains the editing lease on a rejected local field until explicit discard',
     expect(mark).toHaveBeenLastCalledWith(false);
   } finally {
     await edits.dispose();
+  }
+});
+
+it('round-trips track outputVisible, inclusion, and lock and recovers after refusal', async () => {
+  const session = createVideoReviewSession({
+    workspace: {
+      aggregateId: 'recording:r',
+      sourceAssetId: 'source',
+      formatVersion: 1,
+      source: { duration: 2, width: 640, height: 360, mimeType: 'video/webm', size: 5 },
+      revision: 1,
+      cursor: 0,
+      history: [],
+      advanced: createQuickEditAdvancedState(),
+      createdAt: 1,
+      updatedAt: 1,
+    },
+    draft: null,
+  });
+  session.setAutosaveEnabled(false);
+  const events = projectEvents(session, vi.fn());
+  let active = true;
+  let owner = 'editor';
+  const apply = projectCommands(session, events, (caller) => active && caller === 'editor');
+  const edits = connectedEdits(
+    session,
+    () => events.capture(),
+    (version, change) => apply(version, change, owner)
+  );
+  try {
+    await edits.setTrackControl('zoom', { outputVisible: true });
+    expect(session.getSnapshot().document.advancedContent.zoom.enabled).toBe(true);
+    expect(session.getSnapshot().snapshot.workspace.advanced.ui.tracks.zoom).toBe(false);
+
+    await edits.setTrackControl('mouse', { outputVisible: false });
+    expect(session.getSnapshot().snapshot.workspace.advanced.ui.outputVisibility).toEqual({
+      mouse: false,
+    });
+
+    await edits.setTrackControl('zoom', { enabled: true });
+    await edits.setTrackControl('zoom', { locked: true });
+    expect(session.getSnapshot().snapshot.workspace.advanced.ui.tracks.zoom).toBe(true);
+    expect(session.getSnapshot().snapshot.workspace.advanced.ui.lockedTracks).toEqual({
+      zoom: true,
+    });
+
+    owner = 'foreign';
+    await expect(edits.setTrackControl('zoom', { outputVisible: false })).rejects.toThrow('stale');
+    expect(session.getSnapshot().document.advancedContent.zoom.enabled).toBe(true);
+
+    owner = 'editor';
+    await expect(
+      edits.setTrackControls([['audio', { outputVisible: false }]], () => true)
+    ).rejects.toThrow('invalid-track');
+    expect(session.getSnapshot().error).toBeNull();
+
+    await edits.setTrackControl('zoom', { outputVisible: false });
+    await edits.setTrackControl('mouse', { outputVisible: true });
+    expect(session.getSnapshot().document.advancedContent.zoom.enabled).toBe(false);
+    expect(session.getSnapshot().snapshot.workspace.advanced.ui.outputVisibility).toBeUndefined();
+    expect(session.getSnapshot().snapshot.workspace.advanced.ui.tracks.zoom).toBe(true);
+    expect(session.getSnapshot().snapshot.workspace.advanced.ui.lockedTracks).toEqual({
+      zoom: true,
+    });
+  } finally {
+    active = false;
+    await edits.dispose();
+    events.unsubscribe();
+    await session.dispose();
+  }
+});
+
+it('round-trips legacy Graphics output visibility over connected commands including locked rows', async () => {
+  const { createReviewRectangle } =
+    await import('../../features/video/review/annotation-effects/shape');
+  const { usesPreviousGraphicsSwitch } =
+    await import('../../features/video/review/advanced/track-controls');
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  advanced.ui.tracks = { ...advanced.ui.tracks, zoom: true, annotationEffects: true };
+  advanced.zoom.enabled = false;
+  delete advanced.ui.independentGraphics;
+  advanced.annotationEffects = {
+    enabled: true,
+    instances: [],
+    shapeClips: [createReviewRectangle(0, 2, 0, true)],
+  };
+  const session = createVideoReviewSession({
+    workspace: {
+      aggregateId: 'recording:legacy-graphics',
+      sourceAssetId: 'source',
+      formatVersion: 1,
+      source: { duration: 2, width: 640, height: 360, mimeType: 'video/webm', size: 5 },
+      revision: 1,
+      cursor: 0,
+      history: [],
+      advanced,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+    draft: null,
+  });
+  session.setAutosaveEnabled(false);
+  const events = projectEvents(session, vi.fn());
+  let active = true;
+  const apply = projectCommands(session, events, (caller) => active && caller === 'editor');
+  const edits = connectedEdits(
+    session,
+    () => events.capture(),
+    (version, change) => apply(version, change, 'editor')
+  );
+  const readAdvanced = () => {
+    const current = session.getSnapshot();
+    return { ...current.snapshot.workspace.advanced, ...current.document.advancedContent };
+  };
+  try {
+    expect(usesPreviousGraphicsSwitch(readAdvanced())).toBe(true);
+    await edits.setTrackControl('annotationEffects', { locked: true });
+    await edits.setTrackControl('annotationEffects', { outputVisible: false });
+    await edits.setTrackControl('zoom', { outputVisible: true });
+    expect(readAdvanced().ui.independentGraphics).toBe(true);
+    expect(readAdvanced().annotationEffects?.enabled).toBe(false);
+    expect(usesPreviousGraphicsSwitch(readAdvanced())).toBe(false);
+
+    await edits.setTrackControl('annotationEffects', { outputVisible: true });
+    await edits.setTrackControl('zoom', { outputVisible: false });
+    expect(readAdvanced().ui.independentGraphics).toBe(true);
+    expect(readAdvanced().annotationEffects?.enabled).toBe(true);
+    expect(usesPreviousGraphicsSwitch(readAdvanced())).toBe(false);
+  } finally {
+    active = false;
+    await edits.dispose();
+    events.unsubscribe();
+    await session.dispose();
   }
 });

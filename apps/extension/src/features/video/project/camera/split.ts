@@ -17,6 +17,23 @@ export function isCameraScreenBehavior(value: unknown): value is CameraScreenBeh
 
 export const FULL_CAMERA_PANEL: CameraPanel = { x: 0, y: 0, width: 1, height: 1 };
 
+export function hasCameraSplitScreenTransform(
+  screen: CameraScreenPanel | null | undefined
+): screen is CameraScreenPanel {
+  return Boolean(
+    screen &&
+    (screen.x !== 0 ||
+      screen.y !== 0 ||
+      screen.width !== 1 ||
+      screen.height !== 1 ||
+      Boolean(screen.clip))
+  );
+}
+
+export function isCameraSplitActive(screen: CameraScreenPanel | null | undefined): boolean {
+  return Boolean(screen?.cameraOverlay) || hasCameraSplitScreenTransform(screen);
+}
+
 export function isCameraSplitSide(value: unknown): value is CameraSplitSide {
   return value === 'left' || value === 'right' || value === 'top' || value === 'bottom';
 }

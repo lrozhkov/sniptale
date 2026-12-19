@@ -76,6 +76,7 @@ import {
   resolveQuickEditEffectiveState,
   resolveQuickEditEffectiveFeatures,
 } from '../../features/video/review/advanced/effective';
+import { reviewEffectiveActionVisibility } from '../../features/video/review/advanced/track-controls';
 import { hasUsableRecordedCursorTrack } from '../../features/video/review/advanced/cursor-appearance';
 import { saveRecordingsBatchSafely } from '../media-hub/store';
 import { resolveReviewAssetBytes } from './asset-bytes';
@@ -405,13 +406,14 @@ async function prepareReviewExport(args: ReviewExportInput, deps: typeof persist
   const renderSettings = advanced.ui.mode === 'advanced' ? args.renderSettings : undefined;
   const originalTimeline =
     audioMap && index.audioCodec ? { segments: audioMap, edits: effectiveEdits } : undefined;
+  const effectiveActions = reviewEffectiveActionVisibility(advanced);
   const actionPlan = buildReviewActionAudioPlan({
     markers: projectReviewTelemetry(
       original.telemetry ?? { actionEvents: [], signals: [], cursorTrack: null },
       index.duration,
       false,
       advanced.interactionTimeline,
-      advanced.ui.tracks
+      effectiveActions
     ).markers,
     settings: advanced.actionAudio ?? [],
     segments: fullMap,
@@ -442,7 +444,7 @@ async function prepareReviewExport(args: ReviewExportInput, deps: typeof persist
           settings: advanced.actionAudio,
           applied: true,
           interactionTimeline: advanced.interactionTimeline,
-          interactionEnabled: advanced.ui.tracks,
+          interactionEnabled: effectiveActions,
         }
       : null;
   const actionAudioPresent =
@@ -1031,7 +1033,7 @@ export function reviewExportPresentations(
         duration,
         false,
         advanced.interactionTimeline,
-        advanced.ui.tracks
+        reviewEffectiveActionVisibility(advanced)
       ).markers
     : [];
   const segments = buildReviewTimeMap(duration, edits);

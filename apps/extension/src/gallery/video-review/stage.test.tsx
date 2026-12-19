@@ -50,6 +50,8 @@ vi.mock('./use-preview-presentation', () => ({
       },
       retry: presentation.retry,
       onCommentPreview: presentation.draft,
+      onClickPreview: presentation.draft,
+      clickPreviews: {},
       onWebcamPreview: presentation.draft,
       webcamManual: {
         phase: 'ready',
@@ -204,6 +206,7 @@ const renderStage = (
     Pick<
       Parameters<typeof ReviewStage>[0],
       | 'scene'
+      | 'displayScale'
       | 'zoom'
       | 'backgroundImageUrl'
       | 'backgroundPending'
@@ -216,12 +219,18 @@ const renderStage = (
       | 'onCaptionSelect'
       | 'url'
       | 'preview'
+      | 'annotationEditing'
+      | 'onAnnotationGeometry'
+      | 'clickCues'
+      | 'clickEditing'
+      | 'webcam'
     >
   >
 ) => {
   act(() => {
     root.render(
       <ReviewStage
+        displayScale={props.displayScale}
         watermark={props.watermark}
         outerFadePlan={props.outerFadePlan}
         captions={props.captions}
@@ -229,6 +238,11 @@ const renderStage = (
         url={props.url ?? 'blob:review'}
         source={source}
         preview={props.preview}
+        annotationEditing={props.annotationEditing}
+        onAnnotationGeometry={props.onAnnotationGeometry}
+        clickCues={props.clickCues}
+        clickEditing={props.clickEditing}
+        webcam={props.webcam}
         video={{ current: null }}
         drawing={props.drawing ?? false}
         region={props.region}
@@ -1698,4 +1712,413 @@ it('uses accepted manual source time for content and viewport handles across a h
   publish(7, 2.1);
   expect(handles()).toHaveLength(0);
   expect(presentation.input).toHaveBeenCalledTimes(count);
+});
+
+it('projects annotation hit geometry from presented split screen without altering scene geometry', async () => {
+  presentation.active = true;
+  const { createReviewRectangle } =
+    await import('../../features/video/review/annotation-effects/shape');
+  const { createReviewAnnotationTextClip } =
+    await import('../../features/video/review/annotation-effects/text-animation');
+  const { createQuickEditWebcam } = await import('../../features/video/review/advanced/webcam');
+  const { cameraSplitPanels } = await import('../../features/video/project/camera/split');
+  const { reviewAnnotationSplitScreenTransform } = await import('./annotation-effects-geometry');
+  const { createLiveTool } = await import('./live-region-edit');
+
+  const shape = createReviewRectangle(0, 4, 0);
+  const text = createReviewAnnotationTextClip('title', 'Split Title', 0, 4, 1);
+  const lane = { enabled: true, instances: [], shapeClips: [shape], textClips: [text] };
+  const onAnnotationGeometry = vi.fn();
+  const baseWebcam = createQuickEditWebcam('project-asset:camera', source, source);
+  const webcamSettings = {
+    ...baseWebcam,
+    timeDomain: 'result' as const,
+    split: 'right' as const,
+    screenBehavior: 'shrink' as const,
+    positions: [
+      {
+        id: 'shift-pos',
+        time: 2,
+        placement: baseWebcam.placement,
+        split: 'right' as const,
+        screenBehavior: 'shift' as const,
+        transition: { type: 'none' as const, duration: 0 },
+      },
+    ],
+    hiddenRanges: [{ id: 'hide', start: 3, end: 4 }],
+  };
+  const annotationEditing = {
+    editor: {
+      lane,
+      previewLane: lane,
+      geometry: { read: () => null, subscribe: () => () => undefined },
+      gestureId: null,
+      placementGestureActive: false,
+      setGeometry: vi.fn(),
+      pending: false,
+      failure: null,
+      add: vi.fn(),
+      addText: vi.fn(),
+      changeShape: vi.fn(),
+      splitShape: vi.fn(),
+      copyGroup: vi.fn(),
+      orderShape: vi.fn(),
+      liveTool: createLiveTool(),
+      solo: { read: () => null, subscribe: () => () => {}, show: () => () => {} },
+      curveSelection: { read: () => null, subscribe: () => () => {}, show: () => () => {} },
+      changeText: vi.fn(),
+      change: vi.fn(),
+      enabled: vi.fn(),
+      remove: vi.fn(),
+      duplicate: vi.fn(),
+      beginGesture: vi.fn(() => true),
+      bodyMeasurements: new Map(),
+      refreshBodyGeometry: vi.fn(),
+      movement: { subscribe: vi.fn(() => () => undefined) },
+      previewMovement: vi.fn(() => false),
+      previewGesture: vi.fn(),
+      cancelGesture: vi.fn(),
+      commitGesture: vi.fn(async () => true),
+      hasPending: vi.fn(() => false),
+      flush: vi.fn(async () => undefined),
+      retry: vi.fn(),
+    },
+    selectedId: text.id,
+    snapshots: [],
+    segments: [],
+    time: 1,
+    busy: false,
+    onSelect: vi.fn(),
+  };
+
+  renderStage({
+    scene: { background: disabled, camera: identity, focus: { regions: [], time: 0 } },
+    onAnnotationGeometry,
+    annotationEditing: annotationEditing as unknown as Parameters<
+      typeof ReviewStage
+    >[0]['annotationEditing'],
+    webcam: {
+      settings: webcamSettings,
+      editor: {
+        crop: undefined,
+        place: vi.fn(),
+        placement: undefined,
+        resourceAttempt: 0,
+        retry: vi.fn(),
+        selectVisible: vi.fn(),
+        selection: { kind: 'none' },
+        time: 0,
+        sourceTime: 0,
+      },
+      disabled: false,
+    },
+  });
+
+  const input: Parameters<
+    typeof import('./use-preview-presentation').useReviewPreviewPresentation
+  >[0] = presentation.input.mock.lastCall![0];
+  const publish = (resultTime: number, sourceTime: number) =>
+    act(() =>
+      input.onGeometry?.(
+        reviewPresentedGeometry(
+          { source, background: disabled, zoomRegions: [], comments: [], keys: [], clicks: [] },
+          { canonical: source, backing: { width: 800, height: 450 } },
+          resultTime,
+          identity
+        ),
+        sourceTime,
+        'blob:review'
+      )
+    );
+
+  // Published resultTime=1 uses shrink split even while sourceTime=0.5 differs.
+  publish(1, 0.5);
+  const shrinkTransform = reviewAnnotationSplitScreenTransform(
+    source,
+    cameraSplitPanels('right', 'shrink').screen
+  )!;
+  expect(
+    host
+      .querySelector('[data-ui="gallery.videoReview.annotationSplitTransform"]')
+      ?.getAttribute('transform')
+  ).toBe(shrinkTransform.svgTransform);
+  expect(
+    host
+      .querySelector('[data-ui="gallery.videoReview.annotationTextSplitTransform"]')
+      ?.getAttribute('transform')
+  ).toBe(shrinkTransform.svgTransform);
+  // Reported canonical scene geometry stays unwarped.
+  const reportedGeometry = onAnnotationGeometry.mock.lastCall?.[0];
+  expect(reportedGeometry?.viewport).toEqual({ width: source.width, height: source.height });
+  expect(reportedGeometry?.contentToViewport).toEqual([1, 0, 0, 0, 1, 0, 0, 0, 1]);
+
+  // Published resultTime=2.5 switches to shift split at the exact presented frame time.
+  publish(2.5, 0.5);
+  const shiftTransform = reviewAnnotationSplitScreenTransform(
+    source,
+    cameraSplitPanels('right', 'shift').screen
+  )!;
+  expect(
+    host
+      .querySelector('[data-ui="gallery.videoReview.annotationSplitTransform"]')
+      ?.getAttribute('transform')
+  ).toBe(shiftTransform.svgTransform);
+  expect(
+    host
+      .querySelector('[data-ui="gallery.videoReview.annotationTextSplitTransform"]')
+      ?.getAttribute('transform')
+  ).toBe(shiftTransform.svgTransform);
+
+  // Inside hiddenRanges (resultTime=3.5), camera is absent -> overlay returns to untransformed path.
+  publish(3.5, 0.5);
+  expect(host.querySelector('[data-ui="gallery.videoReview.annotationSplitPane"]')).toBeNull();
+  expect(host.querySelector('[data-ui="gallery.videoReview.annotationTextSplitPane"]')).toBeNull();
+});
+
+it('mounts click position handles when paused, hides in playback/drawing, and keeps stage pan', async () => {
+  const { REVIEW_CLICK_DEFAULT } =
+    await import('../../features/video/review/advanced/click-animation');
+  const { DEFAULT_QUICK_PREVIEW_PREFERENCES } =
+    await import('../../features/video/preview/quick-preferences');
+  const clickCue = {
+    id: 'stage-click',
+    settings: { ...REVIEW_CLICK_DEFAULT, effect: 'ripple' as const },
+    point: { x: 0.25, y: 0.5 },
+    anchor: 1,
+    start: 0.5,
+    end: 1.5,
+  };
+  const onSelect = vi.fn();
+  const onMove = vi.fn();
+  const beforeAction = vi.fn((action: () => void) => action());
+  presentation.draft.mockClear();
+
+  // Manual GPU/canvas mode still mounts interactive click handles and routes preview drafts.
+  presentation.active = true;
+  renderStage({
+    displayScale: 'original',
+    scene: { background: disabled, camera: identity, focus: { regions: [], time: 1 } },
+    clickCues: [clickCue],
+    clickEditing: { selectedId: null, magnetEnabled: false, beforeAction, onSelect, onMove },
+  });
+  const svg = host.querySelector(
+    'svg[data-ui="gallery.videoReview.clickPositionOverlay"]'
+  ) as SVGSVGElement | null;
+  expect(svg).not.toBeNull();
+  vi.spyOn(svg!, 'getBoundingClientRect').mockReturnValue({
+    left: 0,
+    top: 0,
+    right: 320,
+    bottom: 180,
+    width: 320,
+    height: 180,
+    x: 0,
+    y: 0,
+    toJSON: () => ({}),
+  } as DOMRect);
+  const handle = svg!.querySelector('[data-click-handle="stage-click"]') as SVGGElement;
+  expect(handle).not.toBeNull();
+
+  const down = new MouseEvent('pointerdown', {
+    bubbles: true,
+    cancelable: true,
+    clientX: 80,
+    clientY: 90,
+    button: 0,
+  });
+  Object.defineProperty(down, 'pointerId', { value: 1 });
+  const move = new MouseEvent('pointermove', {
+    bubbles: true,
+    cancelable: true,
+    clientX: 240,
+    clientY: 135,
+    button: 0,
+  });
+  Object.defineProperty(move, 'pointerId', { value: 1 });
+  const up = new MouseEvent('pointerup', {
+    bubbles: true,
+    cancelable: true,
+    clientX: 240,
+    clientY: 135,
+    button: 0,
+  });
+  Object.defineProperty(up, 'pointerId', { value: 1 });
+
+  act(() => {
+    handle.dispatchEvent(down);
+    svg!.dispatchEvent(move);
+  });
+  expect(onSelect).toHaveBeenCalledWith('stage-click');
+  expect(presentation.draft).toHaveBeenCalledWith('stage-click', { x: 0.75, y: 0.75 });
+  // Stage in original scale must not enter pan-dragging cursor while dragging a click handle.
+  const stageEl = host.querySelector('[data-ui="gallery.videoReview.stage"]') as HTMLElement;
+  expect(stageEl.style.cursor).toBe('grab');
+
+  act(() => {
+    svg!.dispatchEvent(up);
+  });
+  expect(presentation.draft).toHaveBeenLastCalledWith('stage-click', null);
+  expect(beforeAction).toHaveBeenCalledOnce();
+  expect(onMove).toHaveBeenCalledWith('stage-click', { x: 0.75, y: 0.75 });
+
+  // Legacy (!manual) mode also mounts click handles.
+  presentation.active = false;
+  renderStage({
+    scene: { background: disabled, camera: identity, focus: { regions: [], time: 1 } },
+    clickCues: [clickCue],
+    clickEditing: { selectedId: 'stage-click', magnetEnabled: false, onSelect, onMove },
+  });
+  expect(
+    host.querySelector(
+      '[data-ui="gallery.videoReview.clickPositionOverlay"] [data-click-handle="stage-click"]'
+    )
+  ).not.toBeNull();
+
+  // Hidden while playing or drawing.
+  renderStage({
+    scene: { background: disabled, camera: identity, focus: { regions: [], time: 1 } },
+    clickCues: [clickCue],
+    clickEditing: { selectedId: 'stage-click', magnetEnabled: false, onSelect, onMove },
+    preview: {
+      preferences: DEFAULT_QUICK_PREVIEW_PREFERENCES,
+      playing: true,
+      sourceToResult: (t) => t,
+    },
+  });
+  expect(host.querySelector('[data-ui="gallery.videoReview.clickPositionOverlay"]')).toBeNull();
+
+  renderStage({
+    drawing: true,
+    scene: { background: disabled, camera: identity, focus: { regions: [], time: 1 } },
+    clickCues: [clickCue],
+    clickEditing: { selectedId: 'stage-click', magnetEnabled: false, onSelect, onMove },
+  });
+  expect(host.querySelector('[data-ui="gallery.videoReview.clickPositionOverlay"]')).toBeNull();
+});
+
+it('hides out-of-crop click handles on padded cropped split stage while keeping visible click draggable', async () => {
+  presentation.active = true;
+  const { REVIEW_CLICK_DEFAULT } =
+    await import('../../features/video/review/advanced/click-animation');
+  const { createQuickEditWebcam } = await import('../../features/video/review/advanced/webcam');
+  const baseWebcam = createQuickEditWebcam('project-asset:camera', source, source);
+  const webcamSettings = {
+    ...baseWebcam,
+    timeDomain: 'result' as const,
+    split: 'right' as const,
+    screenBehavior: 'shrink' as const,
+  };
+  const visibleClick = {
+    id: 'visible-click',
+    settings: { ...REVIEW_CLICK_DEFAULT, effect: 'ripple' as const },
+    point: { x: 0.5, y: 0.5 },
+    anchor: 1,
+    start: 0.5,
+    end: 1.5,
+  };
+  const offCropClick = {
+    id: 'off-crop-click',
+    settings: { ...REVIEW_CLICK_DEFAULT, effect: 'ripple' as const },
+    point: { x: 0.19, y: 0.5 },
+    anchor: 1,
+    start: 0.5,
+    end: 1.5,
+  };
+  const onSelect = vi.fn<(id: string) => void>();
+  const onMove = vi.fn<(id: string, point: { x: number; y: number }) => void>();
+  const scene = {
+    background: {
+      enabled: true as const,
+      type: 'solid' as const,
+      color: '#222222',
+      layout: { padding: 15, cornerRadius: 12 },
+    },
+    canvas: { width: 320, height: 180, crop: { x: 0.2, y: 0.2, width: 0.6, height: 0.6 } },
+    camera: identity,
+    focus: { regions: [], time: 1 },
+  };
+
+  renderStage({
+    scene,
+    clickCues: [visibleClick, offCropClick],
+    clickEditing: { selectedId: null, magnetEnabled: true, onSelect, onMove },
+    webcam: {
+      settings: webcamSettings,
+      editor: {
+        crop: undefined,
+        place: vi.fn(),
+        placement: undefined,
+        resourceAttempt: 0,
+        retry: vi.fn(),
+        selectVisible: vi.fn(),
+        selection: { kind: 'none' },
+        time: 1,
+        sourceTime: 1,
+      },
+      disabled: false,
+    },
+  });
+
+  const svg = host.querySelector(
+    'svg[data-ui="gallery.videoReview.clickPositionOverlay"]'
+  ) as SVGSVGElement | null;
+  expect(svg).not.toBeNull();
+  expect(svg!.querySelector('[data-click-handle="off-crop-click"]')).toBeNull();
+  const handle = svg!.querySelector('[data-click-handle="visible-click"]') as SVGGElement | null;
+  expect(handle).not.toBeNull();
+
+  const hitCircle = handle!.querySelector('circle') as SVGCircleElement;
+  const cx = Number(hitCircle.getAttribute('cx'));
+  const cy = Number(hitCircle.getAttribute('cy'));
+  expect(cx).toBeGreaterThan(0);
+  expect(cx).toBeLessThan(400);
+
+  vi.spyOn(svg!, 'getBoundingClientRect').mockReturnValue({
+    left: 0,
+    top: 0,
+    right: 800,
+    bottom: 450,
+    width: 800,
+    height: 450,
+    x: 0,
+    y: 0,
+    toJSON: () => ({}),
+  } as DOMRect);
+
+  const down = new MouseEvent('pointerdown', {
+    bubbles: true,
+    cancelable: true,
+    clientX: cx,
+    clientY: cy,
+    button: 0,
+  });
+  Object.defineProperty(down, 'pointerId', { value: 11 });
+  const move = new MouseEvent('pointermove', {
+    bubbles: true,
+    cancelable: true,
+    clientX: 10,
+    clientY: cy,
+    button: 0,
+  });
+  Object.defineProperty(move, 'pointerId', { value: 11 });
+  const up = new MouseEvent('pointerup', {
+    bubbles: true,
+    cancelable: true,
+    clientX: 10,
+    clientY: cy,
+    button: 0,
+  });
+  Object.defineProperty(up, 'pointerId', { value: 11 });
+
+  act(() => {
+    handle!.dispatchEvent(down);
+    svg!.dispatchEvent(move);
+    svg!.dispatchEvent(up);
+  });
+  expect(onSelect).toHaveBeenCalledWith('visible-click');
+  expect(onMove).toHaveBeenCalledOnce();
+  const [movedId, movedPoint] = onMove.mock.calls[0]!;
+  expect(movedId).toBe('visible-click');
+  expect(movedPoint.x).toBeCloseTo(0.2, 5);
+  expect(movedPoint.y).toBeCloseTo(0.5, 5);
 });

@@ -3,7 +3,9 @@ import {
   changeRecordedClicks,
   changeRecordedKeys,
   changeRecordedActionAudio,
+  moveReviewClickPosition,
 } from './action-presentation';
+import { REVIEW_CLICK_DEFAULT } from '../../features/video/review/advanced/click-animation';
 
 it('flushes before one functional typed audio batch and blocks failure or concurrent admission', async () => {
   const state = {
@@ -132,4 +134,134 @@ it('uses local drainAdvanced for action audio instead of durable flush', async (
   expect(drainAdvanced.mock.invocationCallOrder[0]!).toBeLessThan(
     vi.mocked(state.setActionAudio).mock.invocationCallOrder[0]!
   );
+});
+
+it('moves authored mouse clicks in video coordinates and resets style offset synchronously', () => {
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  advanced.interactionTimeline = {
+    presses: [
+      {
+        timeDomain: 'result',
+        id: 'authored-click',
+        family: 'mouse',
+        start: 1.2,
+        end: 1.4,
+        label: 'Click',
+        button: 0,
+        x: 0.2,
+        y: 0.3,
+      },
+    ],
+    overrides: [],
+  };
+  advanced.clickAnimations = [
+    { ...REVIEW_CLICK_DEFAULT, id: 'authored-click', effect: 'ripple', x: 0.1, y: -0.05 },
+  ];
+  const setInteractionTimeline = vi.fn();
+  const setClickAnimations = vi.fn();
+  const state = {
+    busy: false,
+    editing: { exporter: { phase: 'idle' } },
+    canStart: vi.fn(() => true),
+    advanced,
+    projected: { markers: [] },
+    setMode: vi.fn(),
+    setActiveSelection: vi.fn(),
+    activeSelection: { kind: 'telemetry', ref: { kind: 'action', id: 'authored-click' } },
+    setMessage: vi.fn(),
+    setInteractionTimeline,
+    setClickAnimations,
+    setKeyAnimations: vi.fn(),
+  } as unknown as Parameters<typeof moveReviewClickPosition>[0];
+
+  expect(moveReviewClickPosition(state, 'authored-click', { x: 0.75, y: 0.6 })).toBe(true);
+  expect(setInteractionTimeline).toHaveBeenCalledOnce();
+  expect(setClickAnimations).toHaveBeenCalledOnce();
+
+  const nextTimeline = setInteractionTimeline.mock.calls[0]![0](advanced.interactionTimeline);
+  expect(nextTimeline.presses[0]).toMatchObject({
+    id: 'authored-click',
+    start: 1.2,
+    end: 1.4,
+    x: 0.75,
+    y: 0.6,
+  });
+  const nextClicks = setClickAnimations.mock.calls[0]![0](advanced.clickAnimations);
+  expect(nextClicks[0]).toMatchObject({
+    id: 'authored-click',
+    effect: 'ripple',
+    x: 0,
+    y: 0,
+  });
+});
+
+it('moves recorded clicks via style offset without mutating telemetry and blocks locked tracks', () => {
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  advanced.clickAnimations = [
+    { ...REVIEW_CLICK_DEFAULT, id: 'rec-click', effect: 'magnify', color: '#ff0000ff' },
+  ];
+  const recordedMarker = {
+    ref: { kind: 'action' as const, id: 'rec-click' },
+    eventType: 'CLICK' as const,
+    start: 2.5,
+    end: 2.7,
+    focusPoint: { x: 0.4, y: 0.25 },
+  };
+  const gestureMarker = {
+    ref: { kind: 'action' as const, id: 'rec-drag' },
+    eventType: 'CLICK' as const,
+    start: 3.0,
+    end: 4.0,
+    focusPoint: { x: 0.5, y: 0.5 },
+    gesture: {
+      type: 'drag' as const,
+      completion: 'released' as const,
+      downTime: 3.0,
+      upTime: 4.0,
+      path: [{ time: 3.0, x: 0.5, y: 0.5 }],
+    },
+  };
+  const setInteractionTimeline = vi.fn();
+  const setClickAnimations = vi.fn();
+  const state = {
+    busy: false,
+    editing: { exporter: { phase: 'idle' } },
+    canStart: vi.fn(() => true),
+    advanced,
+    projected: { markers: [recordedMarker, gestureMarker] },
+    setMode: vi.fn(),
+    setActiveSelection: vi.fn(),
+    activeSelection: { kind: 'telemetry', ref: { kind: 'action', id: 'rec-click' } },
+    setMessage: vi.fn(),
+    setInteractionTimeline,
+    setClickAnimations,
+    setKeyAnimations: vi.fn(),
+  } as unknown as Parameters<typeof moveReviewClickPosition>[0];
+
+  expect(moveReviewClickPosition(state, 'rec-click', { x: 0.65, y: 0.75 })).toBe(true);
+  expect(setInteractionTimeline).not.toHaveBeenCalled();
+  expect(setClickAnimations).toHaveBeenCalledOnce();
+  const nextClicks = setClickAnimations.mock.calls[0]![0](advanced.clickAnimations);
+  expect(nextClicks[0]).toMatchObject({
+    id: 'rec-click',
+    effect: 'magnify',
+    color: '#ff0000ff',
+  });
+  expect(nextClicks[0]!.x).toBeCloseTo(0.25, 6);
+  expect(nextClicks[0]!.y).toBeCloseTo(0.5, 6);
+  // Original recorded telemetry marker remains completely untouched.
+  expect(recordedMarker.focusPoint).toEqual({ x: 0.4, y: 0.25 });
+  expect(recordedMarker.start).toBe(2.5);
+  expect(recordedMarker.end).toBe(2.7);
+
+  // Gesture cues are excluded from point-click repositioning.
+  expect(moveReviewClickPosition(state, 'rec-drag', { x: 0.8, y: 0.8 })).toBe(false);
+  expect(setClickAnimations).toHaveBeenCalledOnce();
+
+  // Locked mouse track blocks mutation.
+  advanced.ui.lockedTracks = { mouse: true };
+  expect(moveReviewClickPosition(state, 'rec-click', { x: 0.1, y: 0.1 })).toBe(false);
+  expect(setClickAnimations).toHaveBeenCalledOnce();
 });

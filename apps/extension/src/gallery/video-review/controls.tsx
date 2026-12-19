@@ -77,6 +77,10 @@ export const reviewIconButtonClassName = iconButtonBase + iconSelection;
 export const reviewCompactTrackButtonClassName =
   'review-track-compact ' + iconButtonBase + iconSelection;
 
+/** Compact view-preference toggles stay neutral when active while preserving aria-pressed. */
+export const reviewNeutralCompactTrackButtonClassName =
+  'review-track-compact review-track-compact-neutral ' + iconButtonBase;
+
 /** Lane status highlights suppression; aria-pressed still reports whether the lane is enabled. */
 export const reviewTrackStatusButtonClassName =
   'review-track-status ' +

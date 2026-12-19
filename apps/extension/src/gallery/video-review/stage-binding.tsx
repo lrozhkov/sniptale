@@ -72,6 +72,7 @@ type ReviewStageBindingProps = {
   clickCues?:
     | readonly import('../../features/video/review/click-animation').ReviewClickCue[]
     | undefined;
+  clickEditing?: Parameters<typeof ReviewStage>[0]['clickEditing'];
   webcam?: ReviewWebcamStageBinding | undefined;
   backgroundPending?: boolean;
   cutPreview?: ReviewCutPreviewBinding | undefined;
@@ -394,6 +395,7 @@ function useLiveAreaView(input: ReviewStageBindingProps): ReviewStageBindingProp
     cursorPath: undefined,
     keyCues: undefined,
     clickCues: undefined,
+    clickEditing: undefined,
     comments: [],
     annotations: [],
     region: undefined,
@@ -464,7 +466,9 @@ function useGraphicsPreview(input: ReviewStageBindingProps) {
         : {}),
     };
   }, [scene, id, paused, at, regions, styles]);
-  return preview ? { ...input, ...preview, annotationEditing: undefined } : input;
+  return preview
+    ? { ...input, ...preview, annotationEditing: undefined, clickEditing: undefined }
+    : input;
 }
 
 export function ReviewStageBinding(input: ReviewStageBindingProps) {
@@ -527,6 +531,7 @@ export function ReviewStageBinding(input: ReviewStageBindingProps) {
         watermark={props.watermark}
         keyCues={props.keyCues}
         clickCues={props.clickCues}
+        clickEditing={props.clickEditing}
         webcam={props.webcam}
         focusPicker={props.focusPicker}
         cursorPath={props.cursorPath}

@@ -1,5 +1,5 @@
 import { reviewTimelineHint } from './timeline-hints';
-import { useReviewTimelineSnap } from './timeline-magnets';
+import { useReviewTimelineMagnet, useReviewTimelineMagnetModifier } from './timeline-magnets';
 import { SNAP_THRESHOLD_PX } from '../../features/video/review/snap';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Diamond } from 'lucide-react';
@@ -27,7 +27,7 @@ type Drag = {
   latestX: number;
   altKey: boolean;
   dragIntent: ReviewTimelineDragIntent;
-  resolve(clientX: number, altKey: boolean): PositionPreview;
+  resolve(clientX: number, altKey: boolean, commitHighlight?: boolean): PositionPreview;
   preview: PositionPreview | null;
   admission: ReturnType<typeof deferReviewGesture>;
 };
@@ -55,54 +55,66 @@ export function ReviewWebcamPositionMarker(props: {
   const boundedTime = (time: number) =>
     boundedQuickEditWebcamPositionTime(camera.positions, index, time, cameraDuration) ??
     position.time;
-  const visibleMagnet = (time: number) => {
+  const acceptsDisplayMagnet = (time: number): boolean => {
     const epsilon = 1e-6;
     const requested = fromDisplay(time);
     const stored = boundedTime(requested);
     const represented = toDisplay(stored);
-    if (Math.abs(represented - time) <= epsilon) return time;
-    if (Math.abs(stored - requested) > 0.0005 + epsilon) return Number.NaN;
-    if (authored || sourceClock) return time;
+    if (Math.abs(represented - time) <= epsilon) return true;
+    if (Math.abs(stored - requested) > 0.0005 + epsilon) return false;
+    if (authored || sourceClock) return true;
     const start = Math.min(time, represented);
     const end = Math.max(time, represented);
     // Rounding can cross a Speed boundary. A Cut removes the span between its edges.
-    return display.parts.some(
+    return !display.parts.some(
       (part) =>
         part.segment.kind === 'cut' &&
         Math.min(part.end, end) - Math.max(part.start, start) > epsilon
-    )
-      ? Number.NaN
-      : time;
+    );
   };
-  const snap = useReviewTimelineSnap({
-    fromDisplay: visibleMagnet,
-    fromSource: (time, edge) => visibleMagnet(display.sourceToDisplay(time, edge)),
+  const magnet = useReviewTimelineMagnet({
+    domain: 'display',
+    filterDisplay: acceptsDisplayMagnet,
+    clock: {
+      fromDisplay: (time) => (acceptsDisplayMagnet(time) ? time : Number.NaN),
+      fromSource: (time, edge) => {
+        const mapped = display.sourceToDisplay(time, edge);
+        return acceptsDisplayMagnet(mapped) ? mapped : Number.NaN;
+      },
+    },
   });
   const drag = useRef<Drag | null>(null);
   const [preview, setPreview] = useState<number | null>(null);
   const cancel = () => {
     const current = drag.current;
     drag.current = null;
+    magnet.highlight(null);
     current?.admission.cancel();
     if (current?.node.hasPointerCapture(current.pointerId))
       current.node.releasePointerCapture(current.pointerId);
     setPreview(null);
   };
-  useReviewDragEscape(drag, () => setPreview(null));
+  useReviewDragEscape(drag, () => {
+    magnet.highlight(null);
+    setPreview(null);
+  });
+  const cancelRef = useRef(cancel);
+  cancelRef.current = cancel;
   useEffect(() => {
-    window.addEventListener('blur', cancel);
+    const onBlur = () => cancelRef.current();
+    window.addEventListener('blur', onBlur);
     return () => {
-      window.removeEventListener('blur', cancel);
+      window.removeEventListener('blur', onBlur);
       drag.current?.admission.cancel();
     };
   }, []);
-  const updateModifier = (altKey: boolean) => {
+  useReviewTimelineMagnetModifier(magnet, (altKey) => {
     const current = drag.current;
-    if (!current || current.preview === null || current.altKey === altKey) return;
+    if (!current || current.preview === null) return;
     current.altKey = altKey;
     current.preview = current.resolve(current.latestX, altKey);
     setPreview(current.preview.bounded);
-  };
+  });
   const shownTime = preview === null ? displayTime : toDisplay(preview);
   const gesture = drag.current;
   const positionId = position.id;
@@ -179,13 +191,25 @@ export function ReviewWebcamPositionMarker(props: {
           latestX: x,
           altKey: event.altKey,
           dragIntent: createReviewTimelineDragIntent(x, 'key'),
-          resolve: (clientX, altKey) => {
+          resolve: (clientX, altKey, commitHighlight = true) => {
             const time = displayTime + (clientX - nextDrag.x) * secondsPerPixel;
-            const target = altKey
-              ? time
-              : snap(time, [], SNAP_THRESHOLD_PX * secondsPerPixel, bounds).time;
-            const requested = fromDisplay(target);
-            return { requested, bounded: boundedTime(requested) };
+            const match = magnet.point({
+              time,
+              candidates: [],
+              threshold: SNAP_THRESHOLD_PX * secondsPerPixel,
+              bounds,
+              bypass: altKey,
+            });
+            const requested = fromDisplay(match.time);
+            const bounded = boundedTime(requested);
+            if (commitHighlight) {
+              const accepted =
+                match.candidate !== null &&
+                acceptsDisplayMagnet(match.time) &&
+                Math.abs(bounded - requested) <= 0.0005 + 1e-6;
+              magnet.highlight(accepted ? match.target : null);
+            }
+            return { requested, bounded };
           },
           preview: null,
           admission: deferReviewGesture(
@@ -227,7 +251,8 @@ export function ReviewWebcamPositionMarker(props: {
           current.node.releasePointerCapture(current.pointerId);
         setPreview(null);
         const accepted =
-          current.preview === null ? null : current.resolve(event.clientX, event.altKey);
+          current.preview === null ? null : current.resolve(event.clientX, event.altKey, false);
+        magnet.highlight(null);
         if (!accepted) {
           current.admission.commit(() => current.admission.select());
           return;
@@ -248,10 +273,6 @@ export function ReviewWebcamPositionMarker(props: {
         if (event.detail === 0) admit(() => commands.navigate(position.id));
       }}
       onKeyDown={(event) => {
-        if (event.key === 'Alt') {
-          updateModifier(true);
-          return;
-        }
         if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
         event.preventDefault();
         event.stopPropagation();
@@ -262,9 +283,6 @@ export function ReviewWebcamPositionMarker(props: {
             fromDisplay(displayTime + (event.key === 'ArrowLeft' ? -step : step))
           )
         );
-      }}
-      onKeyUp={(event) => {
-        if (event.key === 'Alt') updateModifier(false);
       }}
     >
       <Diamond

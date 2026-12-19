@@ -838,13 +838,7 @@ function ReviewAnnotationList(props: {
           key={annotation.id}
           data-selected={props.selectedId === annotation.id}
           data-editing={props.editingId === annotation.id}
-          className={`group relative rounded-[var(--sniptale-radius-sm)]
-              ${props.editingId === annotation.id ? '' : 'border p-3'}
-              ${
-                props.selectedId === annotation.id
-                  ? 'border-[var(--sniptale-color-accent)]'
-                  : 'border-[var(--sniptale-color-border-soft)]'
-              }`}
+          className="review-note-card group relative"
           onMouseEnter={() => props.onHover(annotation)}
           onMouseLeave={() => props.onHover(null)}
         >
@@ -852,58 +846,45 @@ function ReviewAnnotationList(props: {
             props.composer
           ) : (
             <>
-              <div className="min-w-0">
-                {annotation.anchor.kind === 'project' || annotation.anchor.kind === 'element' ? (
-                  <span>
-                    {translate(
-                      annotation.anchor.kind === 'project'
-                        ? 'gallery.videoReview.generalNote'
-                        : 'gallery.videoReview.elementNote'
-                    )}
-                  </span>
-                ) : (
-                  <button
-                    type="button"
-                    data-ui="gallery.videoReview.noteTimestamp"
-                    title={translate('gallery.videoReview.seekComment')}
+              <div className="review-note-header">
+                <div className="review-note-anchor min-w-0">
+                  {annotation.anchor.kind === 'project' || annotation.anchor.kind === 'element' ? (
+                    <span className="review-note-anchor-label">
+                      {translate(
+                        annotation.anchor.kind === 'project'
+                          ? 'gallery.videoReview.generalNote'
+                          : 'gallery.videoReview.elementNote'
+                      )}
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      data-ui="gallery.videoReview.noteTimestamp"
+                      title={translate('gallery.videoReview.seekComment')}
+                      disabled={props.busy}
+                      className="review-note-timestamp text-xs tabular-nums"
+                      onPointerDown={keepComposerFocusOnPointerDown}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        (props.onSeek ?? props.onSelect)(annotation);
+                      }}
+                    >
+                      {annotation.anchor.kind === 'point'
+                        ? reviewTimeLabel(annotation.anchor.time)
+                        : `${reviewTimeLabel(annotation.anchor.start)}–${reviewTimeLabel(annotation.anchor.end)}`}
+                    </button>
+                  )}
+                </div>
+                <div className="review-inspector-row-actions flex shrink-0 items-center justify-end gap-1">
+                  <ReviewButton
+                    label={translate('gallery.videoReview.editComment')}
                     disabled={props.busy}
-                    className="review-note-timestamp text-xs tabular-nums"
+                    className={reviewIconButtonClassName}
                     onPointerDown={keepComposerFocusOnPointerDown}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      (props.onSeek ?? props.onSelect)(annotation);
-                    }}
+                    onClick={() => props.onEdit(annotation)}
                   >
-                    {annotation.anchor.kind === 'point'
-                      ? reviewTimeLabel(annotation.anchor.time)
-                      : `${reviewTimeLabel(annotation.anchor.start)}–${reviewTimeLabel(annotation.anchor.end)}`}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  data-note-row={annotation.id}
-                  className="review-note-body mt-1 block w-full text-left"
-                  aria-pressed={props.selectedId === annotation.id}
-                  onPointerDown={keepComposerFocusOnPointerDown}
-                  onClick={() => props.onSelect(annotation)}
-                  onDoubleClick={() => props.onEdit(annotation)}
-                >
-                  <span className="block whitespace-pre-wrap break-words text-sm">
-                    {annotation.text}
-                  </span>
-                </button>
-              </div>
-              <div className="review-inspector-row-actions flex justify-end gap-1">
-                <ReviewButton
-                  label={translate('gallery.videoReview.editComment')}
-                  disabled={props.busy}
-                  className={reviewIconButtonClassName}
-                  onPointerDown={keepComposerFocusOnPointerDown}
-                  onClick={() => props.onEdit(annotation)}
-                >
-                  <Pencil size={16} />
-                </ReviewButton>
-                {props.selectedId === annotation.id ? (
+                    <Pencil size={16} />
+                  </ReviewButton>
                   <ReviewButton
                     label={translate('gallery.videoReview.deleteSelected')}
                     disabled={props.busy}
@@ -919,8 +900,19 @@ function ReviewAnnotationList(props: {
                   >
                     <Trash2 size={16} aria-hidden="true" />
                   </ReviewButton>
-                ) : null}
+                </div>
               </div>
+              <button
+                type="button"
+                data-note-row={annotation.id}
+                className="review-note-body"
+                aria-pressed={props.selectedId === annotation.id}
+                onPointerDown={keepComposerFocusOnPointerDown}
+                onClick={() => props.onSelect(annotation)}
+                onDoubleClick={() => props.onEdit(annotation)}
+              >
+                <span className="review-note-text">{annotation.text}</span>
+              </button>
             </>
           )}
         </li>
@@ -1011,7 +1003,11 @@ function ReviewNotes(props: Parameters<typeof ReviewInspector>[0]) {
         onEdit={props.onEdit}
         onDelete={props.onDelete}
       />
-      {!props.annotations.some((note) => note.id === props.editingId) ? props.composer : null}
+      {!props.annotations.some((note) => note.id === props.editingId) && props.composer ? (
+        <div className="review-note-card" data-editing="true" data-new-note="true">
+          {props.composer}
+        </div>
+      ) : null}
     </>
   );
 }

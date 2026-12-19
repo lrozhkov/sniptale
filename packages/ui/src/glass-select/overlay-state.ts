@@ -1,6 +1,6 @@
 import type { RefObject } from 'react';
 import { useGlassSelectDismiss } from './dismiss';
-import { useGlassSelectLayout } from './layout';
+import { useGlassSelectLayout, type GlassSelectPlacement } from './layout';
 
 interface GlassSelectOverlayOptions {
   portal: boolean;
@@ -8,7 +8,7 @@ interface GlassSelectOverlayOptions {
   setIsOpen: (value: boolean | ((current: boolean) => boolean)) => void;
   containerRef: RefObject<HTMLDivElement | null>;
   menuRef: RefObject<HTMLDivElement | null>;
-  placement?: 'auto' | 'bottom';
+  placement?: GlassSelectPlacement;
   menuWidth?: number;
   onEscapeDismiss?: () => void;
 }

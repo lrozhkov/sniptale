@@ -158,18 +158,15 @@ function resolvePreviewSceneContext(
   };
 }
 
-function clearPreviewSceneCanvas(params: {
+export function paintPreviewSceneBackground(params: {
   bounds: PreviewSceneBounds;
-  canvas: HTMLCanvasElement;
   context: CanvasRenderingContext2D;
   backgroundCamera?: NonNullable<VideoCompositionCameraState['backgroundCamera']>;
   currentTime?: number;
   dpr: number;
   imageBank: Record<string, HTMLImageElement>;
   project: VideoProject;
-}) {
-  params.context.setTransform(1, 0, 0, 1, 0, 0);
-  params.context.clearRect(0, 0, params.canvas.width, params.canvas.height);
+}): void {
   params.context.setTransform(params.dpr, 0, 0, params.dpr, 0, 0);
   drawSceneBackground({
     ...(params.backgroundCamera ? { camera: params.backgroundCamera } : {}),
@@ -182,6 +179,23 @@ function clearPreviewSceneCanvas(params: {
     sceneBackground: getProjectSceneBackground(params.project),
     width: params.bounds.width,
   });
+}
+
+function clearPreviewSceneCanvas(params: {
+  bounds: PreviewSceneBounds;
+  canvas: HTMLCanvasElement;
+  context: CanvasRenderingContext2D;
+  backgroundCamera?: NonNullable<VideoCompositionCameraState['backgroundCamera']>;
+  currentTime?: number;
+  dpr: number;
+  imageBank: Record<string, HTMLImageElement>;
+  project: VideoProject;
+  skipBackground?: boolean;
+}) {
+  params.context.setTransform(1, 0, 0, 1, 0, 0);
+  params.context.clearRect(0, 0, params.canvas.width, params.canvas.height);
+  params.context.setTransform(params.dpr, 0, 0, params.dpr, 0, 0);
+  if (!params.skipBackground) paintPreviewSceneBackground(params);
 }
 
 function hasUsablePreviewViewport(
@@ -205,6 +219,7 @@ export function resolvePreparedPreviewSceneCanvas(params: {
   project: VideoProject;
   previewRasterSize?: VideoEditorPreviewRasterSize;
   shouldClearCanvas: boolean;
+  skipBackground?: boolean;
   stage: HTMLDivElement | null;
   currentTime?: number;
 }) {
@@ -231,6 +246,7 @@ export function resolvePreparedPreviewSceneCanvas(params: {
       dpr: prepared.dpr,
       imageBank: params.imageBank,
       project: params.project,
+      ...(params.skipBackground ? { skipBackground: true } : {}),
     });
   }
 

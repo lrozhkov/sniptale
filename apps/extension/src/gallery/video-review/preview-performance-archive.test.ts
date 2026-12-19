@@ -192,8 +192,9 @@ it('exports sanitized clock deltas and ready-frame minimum inside the existing p
       'preview-samples.jsonl',
       'preview-events.jsonl',
     ]);
-    const samplesEntry = entries.find((entry) => entry.filename === 'preview-samples.jsonl')!;
-    const rawSamples = await samplesEntry.getData!(new TextWriter());
+    const samplesEntry = entries.find((entry) => entry.filename === 'preview-samples.jsonl');
+    if (!samplesEntry || samplesEntry.directory) throw new Error('Missing preview-samples.jsonl');
+    const rawSamples = await samplesEntry.getData(new TextWriter());
     const [sample] = rawSamples
       .trim()
       .split('\n')
@@ -264,10 +265,13 @@ it('exports bounded same-frame GPU barrier evidence with fixed gate codes in pre
       'preview-samples.jsonl',
       'preview-events.jsonl',
     ]);
-    const rawSamples = await entries.find((entry) => entry.filename === 'preview-samples.jsonl')!
-      .getData!(new TextWriter());
-    const rawEvents = await entries.find((entry) => entry.filename === 'preview-events.jsonl')!
-      .getData!(new TextWriter());
+    const samplesEntry = entries.find((entry) => entry.filename === 'preview-samples.jsonl');
+    const eventsEntry = entries.find((entry) => entry.filename === 'preview-events.jsonl');
+    if (!samplesEntry || samplesEntry.directory || !eventsEntry || eventsEntry.directory) {
+      throw new Error('Missing preview archive entries');
+    }
+    const rawSamples = await samplesEntry.getData(new TextWriter());
+    const rawEvents = await eventsEntry.getData(new TextWriter());
     const [sample] = rawSamples
       .trim()
       .split('\n')
@@ -382,10 +386,13 @@ it('exports pendingQualityReadbacks, firstSlowFence, and priorSettledBeforeFirst
       'preview-samples.jsonl',
       'preview-events.jsonl',
     ]);
-    const rawSamples = await entries.find((entry) => entry.filename === 'preview-samples.jsonl')!
-      .getData!(new TextWriter());
-    const rawEvents = await entries.find((entry) => entry.filename === 'preview-events.jsonl')!
-      .getData!(new TextWriter());
+    const samplesEntry = entries.find((entry) => entry.filename === 'preview-samples.jsonl');
+    const eventsEntry = entries.find((entry) => entry.filename === 'preview-events.jsonl');
+    if (!samplesEntry || samplesEntry.directory || !eventsEntry || eventsEntry.directory) {
+      throw new Error('Missing preview archive entries');
+    }
+    const rawSamples = await samplesEntry.getData(new TextWriter());
+    const rawEvents = await eventsEntry.getData(new TextWriter());
     const [sample] = rawSamples
       .trim()
       .split('\n')
@@ -538,9 +545,12 @@ it('exports per-frame GPU trace and scene invalidation events in preview-events 
       'preview-samples.jsonl',
       'preview-events.jsonl',
     ]);
-    const manifest = JSON.parse(
-      await entries.find((entry) => entry.filename === 'manifest.json')!.getData!(new TextWriter())
-    );
+    const manifestEntry = entries.find((entry) => entry.filename === 'manifest.json');
+    const eventsEntry = entries.find((entry) => entry.filename === 'preview-events.jsonl');
+    if (!manifestEntry || manifestEntry.directory || !eventsEntry || eventsEntry.directory) {
+      throw new Error('Missing preview archive entries');
+    }
+    const manifest = JSON.parse(await manifestEntry.getData(new TextWriter()));
     expect(manifest).toMatchObject({
       format: 'sniptale-gallery-preview-diagnostics',
       version: 2,
@@ -548,8 +558,7 @@ it('exports per-frame GPU trace and scene invalidation events in preview-events 
       droppedGpuFrames: 1,
       limits: { durationMs: 50000, samples: 10, events: 16, gpuFrames: 2 },
     });
-    const rawEvents = await entries.find((entry) => entry.filename === 'preview-events.jsonl')!
-      .getData!(new TextWriter());
+    const rawEvents = await eventsEntry.getData(new TextWriter());
     const events = rawEvents
       .trim()
       .split('\n')
@@ -643,8 +652,9 @@ it('exports presentation mode, acquire/handoff sync durations, and publication r
   const zip = new ZipReader(new BlobReader(blob), { useWebWorkers: false });
   try {
     const entries = await zip.getEntries();
-    const rawEvents = await entries.find((entry) => entry.filename === 'preview-events.jsonl')!
-      .getData!(new TextWriter());
+    const eventsEntry = entries.find((entry) => entry.filename === 'preview-events.jsonl');
+    if (!eventsEntry || eventsEntry.directory) throw new Error('Missing preview-events.jsonl');
+    const rawEvents = await eventsEntry.getData(new TextWriter());
     const events = rawEvents
       .trim()
       .split('\n')
@@ -722,10 +732,13 @@ it('exports cadence experiment armed/disabled status and skip reasons through ar
   const zip = new ZipReader(new BlobReader(blob), { useWebWorkers: false });
   try {
     const entries = await zip.getEntries();
-    const rawEvents = await entries.find((entry) => entry.filename === 'preview-events.jsonl')!
-      .getData!(new TextWriter());
-    const rawSamples = await entries.find((entry) => entry.filename === 'preview-samples.jsonl')!
-      .getData!(new TextWriter());
+    const eventsEntry = entries.find((entry) => entry.filename === 'preview-events.jsonl');
+    const samplesEntry = entries.find((entry) => entry.filename === 'preview-samples.jsonl');
+    if (!eventsEntry || eventsEntry.directory || !samplesEntry || samplesEntry.directory) {
+      throw new Error('Missing preview archive entries');
+    }
+    const rawEvents = await eventsEntry.getData(new TextWriter());
+    const rawSamples = await samplesEntry.getData(new TextWriter());
     const events = rawEvents
       .trim()
       .split('\n')

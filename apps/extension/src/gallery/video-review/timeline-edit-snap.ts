@@ -1,4 +1,8 @@
-import type { ReviewTimelineSnap } from './timeline-magnets';
+import type {
+  ReviewMagnetHighlight,
+  ReviewTimelineMagnet,
+  ReviewTimelineSnap,
+} from './timeline-magnets';
 import type { ReviewEdit } from '../../features/video/review/types';
 import { placeReviewEditMove } from '../../features/video/review/cuts';
 import {
@@ -20,9 +24,9 @@ export function snapReviewEditDrag(args: {
   playhead: number;
   current: ReviewEdit;
   keyframeMove: boolean;
+  magnet?: ReviewTimelineMagnet;
   snap?: ReviewTimelineSnap;
-}): { start: number; end: number; guide: number | null } {
-  const snap = args.snap ?? snapTimelineTime;
+}): { start: number; end: number; guide: number | null; target: ReviewMagnetHighlight | null } {
   const free = freeReviewEditDragRange(args);
   if (args.edge === 'move' && args.keyframeMove) {
     const placed = placeReviewEditMove({
@@ -35,19 +39,55 @@ export function snapReviewEditDrag(args: {
     return {
       ...placed,
       guide: placed.start === args.current.start ? null : placed.start,
+      target: null,
     };
   }
-  if (args.bypass || !args.edits || args.widthPx <= 0) return { ...free, guide: null };
+  if (!args.edits || args.widthPx <= 0 || (!args.magnet && args.bypass))
+    return { ...free, guide: null, target: null };
   const threshold = (SNAP_THRESHOLD_PX * args.duration) / args.widthPx;
   const candidates = getSnapCandidates({
     edits: args.edits.filter((edit) => edit.id !== args.current.id),
     playhead: args.playhead,
     boundaries: [...(args.boundaries ?? []), ...(args.snapTimes ?? [])],
   });
+  if (args.magnet) {
+    const length = free.end - free.start;
+    const match = args.magnet.range({
+      edge: args.edge,
+      start: free.start,
+      end: free.end,
+      candidates,
+      threshold,
+      ...(args.edge === 'move'
+        ? {
+            startBounds: { start: 0, end: args.duration - length },
+            endBounds: { start: length, end: args.duration },
+          }
+        : {}),
+      bypass: args.bypass,
+    });
+    if (match.candidate === null) return { ...free, guide: null, target: null };
+    if (args.edge === 'move') {
+      const movedStart = match.edge === 'start' ? match.time : match.time - length;
+      return {
+        start: movedStart,
+        end: movedStart + length,
+        guide: match.candidate,
+        target: match.target,
+      };
+    }
+    return args.edge === 'start'
+      ? { start: match.time, end: free.end, guide: match.candidate, target: match.target }
+      : { start: free.start, end: match.time, guide: match.candidate, target: match.target };
+  }
+  const snap = args.snap ?? snapTimelineTime;
   let guide: number | null = null;
   let { start, end } = free;
   if (args.edge === 'move')
-    return snapReviewEditMove(start, end, args.duration, candidates, threshold, snap);
+    return {
+      ...snapReviewEditMove(start, end, args.duration, candidates, threshold, snap),
+      target: null,
+    };
   if (args.edge !== 'end') {
     const snapped = snap(start, candidates, threshold);
     start = snapped.time;
@@ -58,7 +98,7 @@ export function snapReviewEditDrag(args: {
     end = snapped.time;
     guide = snapped.candidate ?? guide;
   }
-  return { start, end, guide };
+  return { start, end, guide, target: null };
 }
 
 /** Pointer travel and edge identity determine the unsnapped source interval. */

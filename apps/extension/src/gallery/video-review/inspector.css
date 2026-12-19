@@ -138,14 +138,32 @@
 [data-ui='gallery.videoReview.inspector'] button:not([aria-pressed]):disabled {
   opacity: 0.4;
 }
-.review-inspector-list > li {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  gap: 8px;
+.review-inspector-list > li,
+.review-note-card {
+  display: block;
+  box-sizing: border-box;
   padding: 8px;
-  border-color: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--sniptale-radius-sm);
   background: transparent;
+}
+.review-note-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 32px;
+}
+.review-note-anchor {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.review-note-anchor-label,
+.review-note-timestamp-static {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--sniptale-color-text-muted);
 }
 .review-edit-history {
   padding-inline: 8px;
@@ -193,22 +211,154 @@
   color: var(--sniptale-color-text-secondary);
   font-size: 12px;
 }
-.review-inspector-list > li[data-editing='true'] {
-  display: block;
-  padding: 0;
-  border: 0;
-}
-.review-inspector-list > li[data-editing='true']:is(:hover, :focus-within, [data-selected='true']) {
-  background: transparent;
-}
 .review-inspector-list > li:hover,
 .review-inspector-list > li:focus-within {
   background: var(--sniptale-color-surface-hover);
 }
-.review-inspector-list > li > button > span:last-child,
-.review-inspector-list .review-note-body > span {
-  font-size: 12px;
-  line-height: 1.5;
+.review-inspector-list > li[data-selected='true'] {
+  background: var(--sniptale-color-surface-hover);
+  border-color: var(--sniptale-color-border-strong);
+}
+.review-inspector-list > li[data-editing='true'],
+.review-inspector-list > li[data-editing='true']:is(:hover, :focus-within, [data-selected='true']),
+.review-note-card[data-editing='true'] {
+  background: var(--sniptale-color-field);
+  border-color: var(--sniptale-color-field-focus);
+}
+[data-ui='gallery.videoReview.inspector']
+  .review-note-card[data-editing='true']:has(textarea.review-note-editor:focus-visible) {
+  outline: var(--review-inspector-focus-outline);
+  outline-offset: var(--review-inspector-focus-outline-offset);
+  box-shadow: none;
+}
+.review-inspector-list .review-note-body {
+  display: block;
+  width: 100%;
+  margin: 4px 0 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: start;
+}
+.review-inspector-list .review-note-text,
+[data-ui='gallery.videoReview.inspector']
+  .review-composer
+  textarea.sniptale-textarea.review-note-editor,
+[data-ui='gallery.videoReview.inspector'] textarea.review-note-editor,
+.review-composer textarea.sniptale-textarea.review-note-editor,
+textarea.review-note-editor {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--sniptale-color-text-primary);
+  font: var(--sniptale-font-weight-interface, 400) 13px / 18px
+    var(--sniptale-font-document-sans, var(--sniptale-font-sans));
+  letter-spacing: normal;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: normal;
+  text-align: start;
+}
+[data-ui='gallery.videoReview.inspector']
+  .review-composer
+  textarea.sniptale-textarea.review-note-editor,
+[data-ui='gallery.videoReview.inspector'] textarea.review-note-editor,
+.review-composer textarea.sniptale-textarea.review-note-editor,
+textarea.review-note-editor {
+  margin: 4px 0 0;
+  height: auto;
+  min-height: 18px;
+  max-height: min(40vh, 240px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  resize: none;
+  field-sizing: fixed;
+}
+[data-ui='gallery.videoReview.inspector']
+  .review-note-card[data-new-note='true']
+  .review-composer
+  textarea.sniptale-textarea.review-note-editor,
+.review-note-card[data-new-note='true']
+  .review-composer
+  textarea.sniptale-textarea.review-note-editor,
+.review-note-card[data-new-note='true'] textarea.review-note-editor {
+  min-height: 36px;
+}
+[data-ui='gallery.videoReview.inspector']
+  .review-composer
+  textarea.sniptale-textarea.review-note-editor:is(
+    :hover,
+    :hover:enabled,
+    :focus,
+    :focus-visible,
+    :disabled
+  ),
+.review-composer
+  textarea.sniptale-textarea.review-note-editor:is(
+    :hover,
+    :hover:enabled,
+    :focus,
+    :focus-visible,
+    :disabled
+  ),
+[data-ui='gallery.videoReview.inspector']
+  textarea.review-note-editor:is(:hover, :focus, :focus-visible, :disabled),
+textarea.review-note-editor:is(:hover, :focus, :focus-visible, :disabled) {
+  background: transparent;
+  border-color: transparent;
+}
+[data-ui='gallery.videoReview.inspector'] textarea.review-note-editor:is(:focus, :focus-visible),
+textarea.review-note-editor:is(:focus, :focus-visible) {
+  border-color: transparent;
+  outline: none !important;
+  box-shadow: none !important;
+}
+[data-ui='gallery.videoReview.inspector'] textarea.review-note-editor::placeholder,
+textarea.review-note-editor::placeholder {
+  color: var(--sniptale-color-text-muted-strong);
+  opacity: 1;
+  font-style: italic;
+}
+[data-ui='gallery.videoReview.inspector'] textarea.review-note-editor:focus::placeholder,
+textarea.review-note-editor:focus::placeholder {
+  color: transparent;
+  opacity: 0;
+}
+.review-composer {
+  display: block;
+  min-width: 0;
+}
+.review-composer-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  margin-top: 8px;
+  min-width: 0;
+}
+.review-composer-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 32px;
+}
+.review-composer-tools .sniptale-textarea-accessory:empty {
+  display: none;
+}
+[data-ui='gallery.videoReview.inspector'] .review-composer-tools .sniptale-textarea-accessory,
+.review-composer-tools .sniptale-textarea-accessory {
+  position: static;
+  inset: auto;
+  display: inline-flex;
+  align-items: center;
+  opacity: 1;
+  pointer-events: auto;
 }
 .review-inspector-list .review-note-timestamp {
   display: inline-flex;
@@ -232,14 +382,9 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .review-inspector-list > li:not(:hover):not(:focus-within) .review-inspector-row-actions {
+  .review-inspector-list > li:not(:hover):not(:focus-within) .review-inspector-row-actions button {
     opacity: 0;
   }
-}
-
-.review-inspector-list > li[data-selected='true'] {
-  background: var(--sniptale-color-surface-hover);
-  border-color: var(--sniptale-color-border-strong);
 }
 [data-ui='gallery.videoReview.inspector']
   [data-ui='shared.ui.compact-inspector.numeric-value-field']

@@ -65,10 +65,10 @@ for (const variant of [
           exact: true,
         })
       ).toBeVisible();
-      await expect(clock).toHaveText('0:12');
+      await expect(clock).toHaveText('0:00 / 0:12');
       const counterBox = (await clock.boundingBox())!,
         timelineBox = (await timeline.boundingBox())!;
-      expect(counterBox.x).toBeGreaterThanOrEqual(timelineBox.x + timelineBox.width);
+      expect(counterBox.y).toBeGreaterThanOrEqual(timelineBox.y + timelineBox.height - 2);
       expect(counterBox.y + counterBox.height).toBeLessThanOrEqual(720);
       await page.screenshot({
         path: `.tmp/backlog5-wave5/playback-${variant.locale}-${variant.theme}.png`,
@@ -79,12 +79,11 @@ for (const variant of [
         .poll(() => video.evaluate((element: HTMLVideoElement) => element.paused))
         .toBe(false);
       await expect(central).toHaveCount(0);
-      await expect(clock).toHaveAttribute('aria-label', label('gallery.preview.player.remaining'));
-      await expect(clock).toContainText('−');
+      await expect(clock).toHaveText(/\d+:\d{2} \/ 0:12/);
       await player
         .getByRole('button', { name: label('gallery.preview.player.pause'), exact: true })
         .click();
-      await expect(clock).toHaveText('0:12');
+      await expect(clock).toHaveText(/\d+:\d{2} \/ 0:12/);
       await expect(central).toBeVisible();
       await video.click({ position: { x: 20, y: 20 } });
       await expect
@@ -122,7 +121,7 @@ for (const variant of [
       await expect(player).toHaveCount(0);
       await open();
       await expect(central).toBeVisible();
-      await expect(clock).toHaveText('0:12');
+      await expect(clock).toHaveText('0:00 / 0:12');
       await page.reload();
       await open();
       await expect(central).toBeVisible();

@@ -10,6 +10,7 @@ import { createQuickEditAdvancedState } from '../../features/video/review/advanc
 import { useReviewTrackOrder } from './track-order';
 import {
   ReviewTrackControlsProvider,
+  ReviewTrackHeightButton,
   ReviewTrackRow,
   ReviewTrackVisibilityButton,
   useReviewMusicSplit,
@@ -381,7 +382,7 @@ it.each(['annotationEffects', 'text'] as const)(
 );
 
 it.each(['annotationEffects', 'text'] as const)(
-  'keeps %s mounted and muted on disable and restores it outside settings without committing unrelated lane controls',
+  'hides %s outside settings on disable and restores it on re-enable without committing unrelated lane controls',
   async (track) => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     const host = document.createElement('div');
@@ -390,6 +391,7 @@ it.each(['annotationEffects', 'text'] as const)(
     const advanced = createQuickEditAdvancedState();
     const otherCommits = vi.fn();
     let setEnabledState!: (next: boolean) => void;
+    let setConfiguringState!: (next: boolean) => void;
     const rows = (
       <>
         <ReviewTrackRow track={track} label="Target">
@@ -407,12 +409,14 @@ it.each(['annotationEffects', 'text'] as const)(
     );
     function Fixture() {
       const [enabled, setEnabled] = useState(true);
+      const [configuring, setConfiguring] = useState(false);
       setEnabledState = setEnabled;
+      setConfiguringState = setConfiguring;
       return (
         <ReviewTrackControlsProvider
           value={{
             ui: { ...advanced.ui, tracks: { ...advanced.ui.tracks, [track]: enabled } },
-            configuring: false,
+            configuring,
             busy: false,
             unavailable: {},
             setEnabled: (_track, next) => setEnabled(next),
@@ -432,11 +436,20 @@ it.each(['annotationEffects', 'text'] as const)(
       otherCommits.mockClear();
 
       await act(async () => setEnabledState(false));
+      expect(row()).toBeNull();
+      expect(header()).toBeNull();
+      expect(otherCommits).not.toHaveBeenCalled();
+
+      await act(async () => setConfiguringState(true));
       expect(row()).not.toBeNull();
       expect(row()?.getAttribute('data-review-track-muted')).toBe('true');
-      expect(header()?.getAttribute('data-review-header-muted')).toBe('true');
-      expect(row()?.querySelector('[data-existing-item]')).not.toBeNull();
-      expect(otherCommits).not.toHaveBeenCalled();
+      const toggle = header()?.querySelector<HTMLButtonElement>('[role="switch"]');
+      expect(toggle?.getAttribute('aria-checked')).toBe('false');
+      expect(toggle?.disabled).toBe(false);
+
+      await act(async () => setConfiguringState(false));
+      expect(row()).toBeNull();
+      otherCommits.mockClear();
 
       await act(async () => setEnabledState(true));
       expect(row()).not.toBeNull();
@@ -453,7 +466,7 @@ it.each(['annotationEffects', 'text'] as const)(
 );
 
 it.each(['keyboard', 'mouse'] as const)(
-  'keeps %s visible, muted and re-enableable in place while hiding unavailable placeholders outside settings',
+  'toggles %s output visibility independently from track inclusion and edit lock without unrelated commits',
   async (family) => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     const host = document.createElement('div');
@@ -462,6 +475,8 @@ it.each(['keyboard', 'mouse'] as const)(
     const advanced = createQuickEditAdvancedState();
     const otherCommits = vi.fn();
     let setLockedState!: (locked: boolean) => void;
+    let setEnabledState!: (enabled: boolean) => void;
+    let setConfiguringState!: (configuring: boolean) => void;
     const unrelated = (
       <Profiler id={`unrelated-${family}`} onRender={otherCommits}>
         <ReviewTrackRow track="music" label="Music">
@@ -474,8 +489,12 @@ it.each(['keyboard', 'mouse'] as const)(
     );
     function Fixture() {
       const [enabled, setEnabled] = useState(true);
+      const [outputVisible, setOutputVisible] = useState(true);
       const [locked, setLocked] = useState(false);
+      const [configuring, setConfiguring] = useState(false);
       setLockedState = setLocked;
+      setEnabledState = setEnabled;
+      setConfiguringState = setConfiguring;
       return (
         <ReviewTrackControlsProvider
           value={{
@@ -484,7 +503,7 @@ it.each(['keyboard', 'mouse'] as const)(
               tracks: { ...advanced.ui.tracks, [family]: enabled },
               lockedTracks: { [family]: locked },
             },
-            configuring: false,
+            configuring,
             busy: false,
             unavailable: { webcam: true },
             setEnabled: (_track, next) => setEnabled(next),
@@ -492,15 +511,15 @@ it.each(['keyboard', 'mouse'] as const)(
         >
           <ReviewTrackRow
             track={family}
-            muted={!enabled}
+            muted={!outputVisible}
             label={family}
             controls={
               <ReviewTrackVisibilityButton
                 track={family}
                 label="Toggle family"
-                enabled={enabled}
-                icon={enabled ? Eye : EyeOff}
-                onToggle={() => setEnabled((value) => !value)}
+                enabled={outputVisible}
+                icon={outputVisible ? Eye : EyeOff}
+                onToggle={() => setOutputVisible((value) => !value)}
               />
             }
           >
@@ -513,30 +532,41 @@ it.each(['keyboard', 'mouse'] as const)(
     try {
       await act(async () => root.render(<Fixture />));
       expect(host.querySelector('[data-review-track="webcam"]')).toBeNull();
-      const row = () => host.querySelector(`[data-review-track="${family}"]`)!;
-      const header = () => host.querySelector(`[data-review-header-track="${family}"]`)!;
+      const row = () => host.querySelector(`[data-review-track="${family}"]`);
+      const header = () => host.querySelector(`[data-review-header-track="${family}"]`);
       const toggle = () =>
-        header().querySelector<HTMLButtonElement>('[data-track-controls] button')!;
-      expect(row().getAttribute('data-review-track-muted')).toBe('false');
+        header()!.querySelector<HTMLButtonElement>('[data-track-controls] button')!;
+      expect(row()!.getAttribute('data-review-track-muted')).toBe('false');
       expect(toggle().disabled).toBe(false);
       otherCommits.mockClear();
 
       await act(async () => toggle().click());
-      expect(row().getAttribute('data-review-track-muted')).toBe('true');
-      expect(header().getAttribute('data-review-header-muted')).toBe('true');
-      expect(row().querySelector('[data-family-marker]')).not.toBeNull();
+      expect(row()!.getAttribute('data-review-track-muted')).toBe('true');
+      expect(header()!.getAttribute('data-review-header-muted')).toBe('true');
+      expect(row()!.querySelector('[data-family-marker]')).not.toBeNull();
       expect(toggle().disabled).toBe(false);
       expect(toggle().getAttribute('aria-pressed')).toBe('false');
       expect(otherCommits).not.toHaveBeenCalled();
 
       await act(async () => toggle().click());
-      expect(row().getAttribute('data-review-track-muted')).toBe('false');
-      expect(header().getAttribute('data-review-header-muted')).toBe('false');
+      expect(row()!.getAttribute('data-review-track-muted')).toBe('false');
+      expect(header()!.getAttribute('data-review-header-muted')).toBe('false');
       expect(toggle().getAttribute('aria-pressed')).toBe('true');
       expect(otherCommits).not.toHaveBeenCalled();
 
+      // Edit lock leaves output visibility toggle interactive.
       await act(async () => setLockedState(true));
+      expect(toggle().disabled).toBe(false);
+      await act(async () => toggle().click());
+      expect(toggle().getAttribute('aria-pressed')).toBe('false');
+
+      // Disabling the track hides it outside settings and disables its output button uniformly in settings.
+      await act(async () => setEnabledState(false));
+      expect(row()).toBeNull();
+      await act(async () => setConfiguringState(true));
+      expect(row()).not.toBeNull();
       expect(toggle().disabled).toBe(true);
+      expect(header()!.querySelector<HTMLButtonElement>('[role="switch"]')!.disabled).toBe(false);
     } finally {
       await act(async () => root.unmount());
       host.remove();
@@ -1139,5 +1169,298 @@ it(
     expect(inheritIndex).toBeGreaterThan(grabIndex);
     expect(grabbingIndex).toBeGreaterThan(inheritIndex);
     expect(lockedInertIndex).toBeGreaterThan(grabbingIndex);
+  }
+);
+
+it('keeps inclusion, row visibility, pin, reorder and output visibility interactive on locked tracks', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.tracks.zoom = true;
+  advanced.ui.lockedTracks = { zoom: true };
+  const setEnabled = vi.fn();
+  const toggleOutput = vi.fn();
+  const setLocked = vi.fn();
+  function Fixture() {
+    const order = useReviewTrackOrder(true);
+    return (
+      <ReviewTrackControlsProvider
+        value={{
+          ui: advanced.ui,
+          configuring: true,
+          busy: false,
+          unavailable: {},
+          setEnabled,
+          setLocked,
+          order,
+        }}
+      >
+        <ReviewTrackRow
+          track="zoom"
+          label="Zoom"
+          controls={
+            <ReviewTrackVisibilityButton
+              track="zoom"
+              label="Zoom output"
+              enabled
+              icon={Eye}
+              onToggle={toggleOutput}
+            />
+          }
+        >
+          <div />
+        </ReviewTrackRow>
+      </ReviewTrackControlsProvider>
+    );
+  }
+  try {
+    await act(async () => root.render(<Fixture />));
+    const header = host.querySelector<HTMLElement>('[data-review-header-track="zoom"]')!;
+    const includeSwitch = header.querySelector<HTMLButtonElement>('[role="switch"]')!;
+    const rowVisibility = header.querySelector<HTMLButtonElement>('[data-review-row-visibility]')!;
+    const pin = header.querySelector<HTMLButtonElement>('.review-track-pin')!;
+    const reorder = header.querySelector<HTMLButtonElement>('.review-track-reorder')!;
+    const output = header.querySelector<HTMLButtonElement>('[data-track-controls] button')!;
+
+    expect(includeSwitch.disabled).toBe(false);
+    expect(rowVisibility.disabled).toBe(false);
+    expect(pin.disabled).toBe(false);
+    expect(reorder.disabled).toBe(false);
+    expect(output.disabled).toBe(false);
+
+    await act(async () => rowVisibility.click());
+    expect(header.hasAttribute('data-review-header-hidden')).toBe(true);
+    expect(setEnabled).not.toHaveBeenCalled();
+
+    await act(async () => output.click());
+    expect(toggleOutput).toHaveBeenCalledOnce();
+    expect(setEnabled).not.toHaveBeenCalled();
+
+    await act(async () => includeSwitch.click());
+    expect(setEnabled).toHaveBeenCalledExactlyOnceWith('zoom', false);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it(
+  'keeps compact track height button neutral while active' +
+    ' and preserves aria-pressed, title and icon swap',
+  async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    function Fixture() {
+      const [compact, setCompact] = useState(false);
+      return <ReviewTrackHeightButton compact={compact} onToggle={() => setCompact((v) => !v)} />;
+    }
+    try {
+      await act(async () => root.render(<Fixture />));
+      const button = host.querySelector<HTMLButtonElement>('button')!;
+      expect(button.getAttribute('aria-pressed')).toBe('false');
+      expect(button.getAttribute('title')).toBe(
+        i18n.translate('gallery.videoReview.compactTrackHeight')
+      );
+      expect(button.querySelector('.lucide-chevrons-down-up')).not.toBeNull();
+      expect(button.classList.contains('review-track-compact-neutral')).toBe(true);
+      expect(button.className).not.toContain('aria-pressed:!text-[var(--sniptale-color-accent)]');
+
+      await act(async () => button.click());
+      expect(button.getAttribute('aria-pressed')).toBe('true');
+      expect(button.getAttribute('title')).toBe(
+        i18n.translate('gallery.videoReview.normalTrackHeight')
+      );
+      expect(button.querySelector('.lucide-chevrons-up-down')).not.toBeNull();
+      expect(button.classList.contains('review-track-compact-neutral')).toBe(true);
+      expect(button.className).not.toContain('aria-pressed:!text-[var(--sniptale-color-accent)]');
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      vi.unstubAllGlobals();
+    }
+  }
+);
+
+it(
+  'defines unlayered grab/grabbing/default cursors across the full track reorder button hitbox' +
+    ' and its inner descendants',
+  () => {
+    const css = readFileSync(
+      resolve(process.cwd(), 'apps/extension/src/gallery/video-review/track-row.css'),
+      'utf8'
+    );
+    const stripLayers = (source: string) => {
+      let out = '';
+      for (let i = 0; i < source.length;) {
+        if (source.startsWith('@layer ', i)) {
+          const open = source.indexOf('{', i);
+          let depth = 1;
+          i = open + 1;
+          while (i < source.length && depth > 0) {
+            if (source[i] === '{') depth += 1;
+            else if (source[i] === '}') depth -= 1;
+            i += 1;
+          }
+          continue;
+        }
+        out += source[i];
+        i += 1;
+      }
+      return out;
+    };
+    const unlayered = stripLayers(css)
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\s+/g, ' ')
+      .replace(/\(\s+/g, '(')
+      .replace(/\s+\)/g, ')');
+
+    const baseRule = '.review-track-reorder { touch-action: none; }';
+    const grabRule =
+      ".review-track-reorder:where(:not(:disabled):not([aria-disabled='true']))" +
+      ' { cursor: grab; }';
+    const inheritRule =
+      ".review-track-reorder:where(:not(:disabled):not([aria-disabled='true'])) *" +
+      ' { cursor: inherit; }';
+    const activeRule =
+      ".review-track-reorder:where(:not(:disabled):not([aria-disabled='true'])):active" +
+      ' { cursor: grabbing; }';
+    const disabledInertRule =
+      ".review-track-reorder:is(:disabled, [aria-disabled='true'], [inert])," +
+      " .review-track-reorder:is(:disabled, [aria-disabled='true'], [inert]) *," +
+      ' [inert] .review-track-reorder,' +
+      ' [inert] .review-track-reorder *' +
+      ' { cursor: default; }';
+    const draggingRule =
+      '.review-track-reordering, .review-track-reordering * { cursor: grabbing !important; }';
+
+    const baseIndex = unlayered.indexOf(baseRule);
+    const grabIndex = unlayered.indexOf(grabRule);
+    const inheritIndex = unlayered.indexOf(inheritRule);
+    const activeIndex = unlayered.indexOf(activeRule);
+    const disabledInertIndex = unlayered.indexOf(disabledInertRule);
+    const draggingIndex = unlayered.indexOf(draggingRule);
+
+    expect(baseIndex).toBeGreaterThanOrEqual(0);
+    expect(grabIndex).toBeGreaterThan(baseIndex);
+    expect(inheritIndex).toBeGreaterThan(grabIndex);
+    expect(activeIndex).toBeGreaterThan(inheritIndex);
+    expect(disabledInertIndex).toBeGreaterThan(activeIndex);
+    expect(draggingIndex).toBeGreaterThan(disabledInertIndex);
+  }
+);
+
+it(
+  'keeps track reorder hitbox unified across inner icon wrappers without changing neighboring' +
+    ' header controls',
+  async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const advanced = createQuickEditAdvancedState();
+    advanced.ui.tracks.zoom = true;
+    let setBusyState!: (busy: boolean) => void;
+    let setLockedState!: (locked: boolean) => void;
+    function Fixture() {
+      const [busy, setBusy] = useState(false);
+      const [locked, setLocked] = useState(false);
+      const order = useReviewTrackOrder(true);
+      setBusyState = setBusy;
+      setLockedState = setLocked;
+      return (
+        <section data-ui="gallery.videoReview.dialog">
+          <div data-ui="gallery.videoReview.trackListViewport" inert={busy}>
+            <ReviewTrackControlsProvider
+              value={{
+                ui: { ...advanced.ui, lockedTracks: { zoom: locked } },
+                configuring: true,
+                busy,
+                unavailable: {},
+                setEnabled: vi.fn(),
+                setLocked: vi.fn(),
+                selectTrack: vi.fn(),
+                order,
+              }}
+            >
+              <ReviewTrackRow
+                track="zoom"
+                label="Zoom"
+                controls={
+                  <ReviewTrackVisibilityButton
+                    track="zoom"
+                    label="Zoom output"
+                    enabled
+                    icon={Eye}
+                    onToggle={vi.fn()}
+                  />
+                }
+              >
+                <div />
+              </ReviewTrackRow>
+            </ReviewTrackControlsProvider>
+          </div>
+        </section>
+      );
+    }
+    const pointer = (target: EventTarget, type: string) => {
+      const event = new MouseEvent(type, { bubbles: true, button: 0, clientY: 16 });
+      Object.defineProperty(event, 'pointerId', { value: 1 });
+      target.dispatchEvent(event);
+    };
+    try {
+      await act(async () => root.render(<Fixture />));
+      const dialog = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.dialog"]')!;
+      const header = host.querySelector<HTMLElement>('[data-review-header-track="zoom"]')!;
+      const reorder = header.querySelector<HTMLButtonElement>('.review-track-reorder')!;
+      const content = reorder.querySelector<HTMLElement>('.review-command-content')!;
+      const icon = reorder.querySelector<SVGSVGElement>('svg')!;
+      const glyph = icon.querySelector('circle, path')!;
+
+      expect(reorder.tagName).toBe('BUTTON');
+      expect(reorder.type).toBe('button');
+      expect(reorder.disabled).toBe(false);
+      expect(reorder.getAttribute('aria-label')).toContain('Zoom');
+      expect(content.closest('.review-track-reorder')).toBe(reorder);
+      expect(icon.closest('.review-track-reorder')).toBe(reorder);
+      expect(glyph.closest('.review-track-reorder')).toBe(reorder);
+
+      const neighbors = [
+        header.querySelector('[role="switch"]'),
+        header.querySelector('[data-review-row-visibility]'),
+        header.querySelector('[data-review-track-locked]'),
+        header.querySelector('.review-track-pin'),
+        header.querySelector('[data-review-track-select]'),
+        header.querySelector('[data-track-controls] button'),
+      ];
+      for (const neighbor of neighbors) {
+        expect(neighbor).not.toBeNull();
+        expect(neighbor!.classList.contains('review-track-reorder')).toBe(false);
+        expect(neighbor!.closest('.review-track-reorder')).toBeNull();
+      }
+
+      // Pointer drag initiated on the inner icon enters and clears active reordering state.
+      await act(async () => pointer(glyph, 'pointerdown'));
+      expect(dialog.classList.contains('review-track-reordering')).toBe(true);
+      await act(async () => pointer(window, 'pointerup'));
+      expect(dialog.classList.contains('review-track-reordering')).toBe(false);
+
+      // Edit-locked tracks remain reorderable.
+      await act(async () => setLockedState(true));
+      expect(reorder.disabled).toBe(false);
+
+      // Busy/inert track list disables the reorder handle and blocks drag start.
+      await act(async () => setBusyState(true));
+      expect(reorder.disabled).toBe(true);
+      expect(reorder.closest('[inert]')).not.toBeNull();
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      vi.unstubAllGlobals();
+    }
   }
 );

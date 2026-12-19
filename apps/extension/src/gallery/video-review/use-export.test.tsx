@@ -934,3 +934,145 @@ it('propagates preview blockers and failures without mutating Export panel state
     await fixture.cleanup();
   }
 });
+
+it(
+  'filters hidden mouse or keyboard output visibility in review export planning' +
+    ' while preserving normal and legacy switches',
+  async () => {
+    const telemetry = {
+      recordingId: 'recording',
+      createdAt: 1,
+      updatedAt: 1,
+      captureMode: null,
+      viewport: null,
+      cursorTrack: null,
+      signals: [],
+      actionEvents: [
+        {
+          id: 'click-1',
+          kind: 'CLICK' as const,
+          time: 1,
+          duration: 0.2,
+          point: { x: 0.5, y: 0.5 },
+          recordingPoint: { x: 0.5, y: 0.5 },
+          label: 'Submit',
+          data: { button: 0, clickCount: 1 },
+          preset: 'CLICK_RIPPLE' as const,
+        },
+        {
+          id: 'key-1',
+          kind: 'KEY' as const,
+          time: 1.5,
+          duration: 0.2,
+          point: null,
+          label: 'Cmd+K',
+          data: { combo: 'Meta+K' },
+          preset: 'NONE' as const,
+        },
+      ],
+    };
+    const runPlan = async (
+      configure: (advanced: ReturnType<typeof createQuickEditAdvancedState>) => void
+    ) => {
+      const fixture = setup((advanced) => {
+        advanced.ui.mode = 'advanced';
+        advanced.ui.tracks = { ...advanced.ui.tracks, actions: true, keyboard: true, mouse: true };
+        configure(advanced);
+      });
+      fixture.resource.telemetry = telemetry;
+      mocks.index.mockResolvedValue({
+        duration: 6,
+        boundaries: [0, 2, 4, 6],
+        videoCodec: 'vp8',
+        audioCodec: null,
+        container: 'webm',
+        rotation: 0,
+        processedVideoCodec: 'vp9',
+        processedAudioCodec: 'opus',
+        outputAudioCodecs: { webm: 'opus', mp4: null },
+      });
+      const spy = vi.spyOn(telemetryProjection, 'projectReviewTelemetry');
+      try {
+        await act(async () => fixture.root.render(<fixture.Harness />));
+        return { plan: fixture.hook.plan(), enabledArg: spy.mock.lastCall?.[4] };
+      } finally {
+        spy.mockRestore();
+        await fixture.cleanup();
+      }
+    };
+
+    const normalMouse = await runPlan((advanced) => {
+      advanced.actionAudio = [
+        {
+          ref: { kind: 'action', id: 'click-1' },
+          enabled: true,
+          presetId: 'mouse-classic-v1',
+          volume: 0.5,
+          offset: 0,
+        },
+      ];
+    });
+    expect(normalMouse.enabledArg).toEqual({ keyboard: true, mouse: true });
+    expect(normalMouse.plan).toMatchObject({
+      kind: 'ready',
+      video: 'copy',
+      audio: 'process',
+      reasons: ['action-audio'],
+    });
+
+    const hiddenMouse = await runPlan((advanced) => {
+      advanced.ui.outputVisibility = { mouse: false };
+      advanced.actionAudio = [
+        {
+          ref: { kind: 'action', id: 'click-1' },
+          enabled: true,
+          presetId: 'mouse-classic-v1',
+          volume: 0.5,
+          offset: 0,
+        },
+      ];
+    });
+    expect(hiddenMouse.enabledArg).toEqual({ keyboard: true, mouse: false });
+    expect(hiddenMouse.plan).toEqual({ kind: 'ready', video: 'copy', audio: 'copy', reasons: [] });
+
+    const hiddenKeyboard = await runPlan((advanced) => {
+      advanced.ui.outputVisibility = { keyboard: false };
+      advanced.actionAudio = [
+        {
+          ref: { kind: 'action', id: 'key-1' },
+          enabled: true,
+          presetId: 'keyboard-v1',
+          volume: 0.5,
+          offset: 0,
+        },
+      ];
+    });
+    expect(hiddenKeyboard.enabledArg).toEqual({ keyboard: false, mouse: true });
+    expect(hiddenKeyboard.plan).toEqual({
+      kind: 'ready',
+      video: 'copy',
+      audio: 'copy',
+      reasons: [],
+    });
+
+    const legacyActionsDisabled = await runPlan((advanced) => {
+      advanced.actionsEnabled = false;
+      advanced.actionAudio = [
+        {
+          ref: { kind: 'action', id: 'click-1' },
+          enabled: true,
+          presetId: 'mouse-classic-v1',
+          volume: 0.5,
+          offset: 0,
+        },
+      ];
+    });
+    expect(legacyActionsDisabled.enabledArg).toEqual({ keyboard: false, mouse: false });
+    expect(legacyActionsDisabled.plan).toEqual({
+      kind: 'ready',
+      video: 'copy',
+      audio: 'copy',
+      reasons: [],
+    });
+  }
+);

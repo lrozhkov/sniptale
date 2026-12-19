@@ -86,6 +86,29 @@ it('roundtrips lane masters and locks without adding defaults to legacy UI', () 
   ).toBeNull();
 });
 
+it('roundtrips ui.outputVisibility while keeping legacy UI absent and rejecting malformed values', () => {
+  const state = createQuickEditAdvancedState();
+  expect(loadQuickEditAdvancedState(state)?.ui.outputVisibility).toBeUndefined();
+  const ui = {
+    ...state.ui,
+    outputVisibility: { keyboard: false, mouse: true, voiceover: false, music: true },
+  };
+  expect(loadQuickEditAdvancedState(JSON.parse(JSON.stringify({ ...state, ui })))?.ui).toEqual(ui);
+  for (const outputVisibility of [
+    null,
+    [],
+    'false',
+    { zoom: false },
+    { extra: true },
+    { mouse: 'no' },
+    { music: 0 },
+  ]) {
+    expect(
+      loadQuickEditAdvancedState({ ...state, ui: { ...state.ui, outputVisibility } })
+    ).toBeNull();
+  }
+});
+
 it('retains audio snapshots in schema 31 without silently admitting them in historical schemas', () => {
   const base = createQuickEditAdvancedContent();
   const audioProcessing = { version: 1 as const, bypassed: false, effects: [] };

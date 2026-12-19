@@ -1,7 +1,12 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
+import type { ReviewAnnotation, ReviewEdit } from '../../features/video/review/types';
+import { translate } from '../../platform/i18n';
+import { ReviewCommentMarkers } from './timeline-comment-markers';
 import { ReviewTimelineHints, reviewTimelineHint } from './timeline-hints';
 
 it('updates open hints, dismisses gestures and restores native descriptions', async () => {
@@ -1004,3 +1009,202 @@ it('keeps a clicked toolbar action dismissed across icon replacement until point
     vi.unstubAllGlobals();
   }
 });
+
+it(
+  'shows multiline timeline hints for point, range, and grouped task markers' +
+    ' while keeping other source items suppressed',
+  () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('PointerEvent', MouseEvent);
+    vi.useFakeTimers();
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const annotations: ReviewAnnotation[] = [
+      {
+        id: 'pt-1',
+        text: 'Check header\nVerify spacing',
+        anchor: { kind: 'point', time: 2 },
+      },
+      {
+        id: 'rg-1',
+        text: 'Trim intro\nKeep audio tail',
+        anchor: { kind: 'range', start: 4, end: 8 },
+      },
+      {
+        id: 'grp-1',
+        text: 'First note\nLine two',
+        anchor: { kind: 'point', time: 12 },
+      },
+      {
+        id: 'grp-2',
+        text: 'Second note',
+        anchor: { kind: 'point', time: 12 },
+      },
+    ];
+    const edits: ReviewEdit[] = [
+      {
+        id: 'cut-1',
+        kind: 'cut',
+        requestedStart: 5,
+        requestedEnd: 7,
+        start: 5,
+        end: 7,
+      },
+    ];
+    const commentLabel = translate('gallery.videoReview.commentText');
+    const cutOverlapHint = translate('gallery.videoReview.cutOverlapHint');
+    const expectedPointHint = reviewTimelineHint('', 2, undefined, 'Check header\nVerify spacing');
+    const expectedRangeHint = reviewTimelineHint(
+      '',
+      4,
+      8,
+      `Trim intro\nKeep audio tail\n${cutOverlapHint}`
+    );
+    const expectedGroupHint = reviewTimelineHint(
+      '',
+      12,
+      undefined,
+      '1. First note\nLine two\n2. Second note'
+    );
+    try {
+      act(() =>
+        root.render(
+          <dialog open>
+            <section data-ui="gallery.videoReview.timeline">
+              <ReviewTimelineHints />
+              <div data-ui="gallery.videoReview.timePlane">
+                <div data-review-track="source">
+                  <div data-review-track-content>
+                    <div data-ui="gallery.videoReview.sourceLane">
+                      <div
+                        data-test="source-cut"
+                        role="button"
+                        tabIndex={0}
+                        title="Cut · 0:05 – 0:07"
+                      >
+                        <span data-test="source-cut-label">Cut</span>
+                      </div>
+                      <ReviewCommentMarkers
+                        annotations={annotations}
+                        duration={20}
+                        edits={edits}
+                        onComment={vi.fn()}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </dialog>
+        )
+      );
+
+      const pointMarker = host.querySelector<HTMLButtonElement>(
+        'button[data-review-markers=\'["pt-1"]\']'
+      )!;
+      const rangeMarker = host.querySelector<HTMLButtonElement>(
+        'button[data-review-markers=\'["rg-1"]\']'
+      )!;
+      const groupMarker = host.querySelector<HTMLButtonElement>(
+        'button[data-review-markers=\'["grp-1","grp-2"]\']'
+      )!;
+      const sourceCut = host.querySelector<HTMLElement>('[data-test="source-cut"]')!;
+      const sourceCutLabel = host.querySelector<HTMLElement>('[data-test="source-cut-label"]')!;
+
+      const pointContent = pointMarker.querySelector('.review-task-marker-content')!;
+      const pointNativeTitle = pointMarker.getAttribute('title');
+      act(() => pointContent.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+      act(() => vi.advanceTimersByTime(499));
+      expect(host.querySelector('[role="tooltip"]')).toBeNull();
+      act(() => vi.advanceTimersByTime(1));
+      const pointTooltip = host.querySelector<HTMLElement>('[role="tooltip"]')!;
+      expect(pointTooltip.className).toBe('review-timeline-hint');
+      expect(pointTooltip.textContent).toBe(expectedPointHint);
+      expect(pointTooltip.textContent).not.toContain(commentLabel);
+      expect(pointMarker.getAttribute('aria-label')).toContain(commentLabel);
+      expect(pointTooltip.style.getPropertyValue('position-anchor')).toMatch(
+        /^--review-timeline-hint-/
+      );
+      expect(pointMarker.hasAttribute('title')).toBe(false);
+      expect(pointMarker.getAttribute('aria-describedby')).toContain(pointTooltip.id);
+
+      act(() =>
+        pointContent.dispatchEvent(
+          new MouseEvent('pointerout', { bubbles: true, relatedTarget: null })
+        )
+      );
+      act(() => vi.advanceTimersByTime(150));
+      expect(host.querySelector('[role="tooltip"]')).toBeNull();
+      expect(pointMarker.getAttribute('title')).toBe(pointNativeTitle);
+
+      // Range marker hover shows multiline text and cut overlap hint; moving to a source cut suppresses the cut.
+      const rangeHit = rangeMarker.querySelector('.review-task-marker-hit')!;
+      const rangeNativeTitle = rangeMarker.getAttribute('title');
+      act(() => rangeHit.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+      act(() => vi.advanceTimersByTime(500));
+      expect(host.querySelector('[role="tooltip"]')?.textContent).toBe(expectedRangeHint);
+      expect(rangeMarker.hasAttribute('title')).toBe(false);
+
+      act(() =>
+        rangeHit.dispatchEvent(
+          new MouseEvent('pointerout', { bubbles: true, relatedTarget: sourceCutLabel })
+        )
+      );
+      act(() => sourceCutLabel.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+      expect(host.querySelector('[role="tooltip"]')).toBeNull();
+      expect(rangeMarker.getAttribute('title')).toBe(rangeNativeTitle);
+      expect(sourceCut.hasAttribute('title')).toBe(false);
+      expect(sourceCut.getAttribute('aria-label')).toBe('Cut · 0:05 – 0:07');
+      act(() => vi.advanceTimersByTime(1000));
+      expect(host.querySelector('[role="tooltip"]')).toBeNull();
+      act(() =>
+        sourceCutLabel.dispatchEvent(
+          new MouseEvent('pointerout', { bubbles: true, relatedTarget: null })
+        )
+      );
+      expect(sourceCut.getAttribute('title')).toBe('Cut · 0:05 – 0:07');
+      expect(sourceCut.hasAttribute('aria-label')).toBe(false);
+
+      // Grouped marker hover shows numbered multiline items and dismisses on Escape.
+      const groupCount = groupMarker.querySelector('.review-task-marker-count')!;
+      const groupNativeTitle = groupMarker.getAttribute('title');
+      act(() => groupCount.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+      act(() => vi.advanceTimersByTime(500));
+      expect(host.querySelector('[role="tooltip"]')?.textContent).toBe(expectedGroupHint);
+      expect(groupMarker.hasAttribute('title')).toBe(false);
+      act(() =>
+        groupMarker.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      );
+      expect(host.querySelector('[role="tooltip"]')).toBeNull();
+      expect(groupMarker.getAttribute('title')).toBe(groupNativeTitle);
+
+      // Keyboard focus on a task marker also uses the shared timeline hint.
+      act(() => pointMarker.dispatchEvent(new FocusEvent('focusin', { bubbles: true })));
+      act(() => vi.advanceTimersByTime(500));
+      expect(host.querySelector('[role="tooltip"]')?.textContent).toBe(expectedPointHint);
+      act(() =>
+        pointMarker.dispatchEvent(
+          new FocusEvent('focusout', { bubbles: true, relatedTarget: null })
+        )
+      );
+      act(() => vi.advanceTimersByTime(150));
+      expect(host.querySelector('[role="tooltip"]')).toBeNull();
+      expect(pointMarker.getAttribute('title')).toBe(pointNativeTitle);
+
+      // Shared subtitle tooltip styles preserve multiline text and wrapping.
+      const css = readFileSync(
+        resolve(process.cwd(), 'apps/extension/src/gallery/video-review/timeline-hints.css'),
+        'utf8'
+      );
+      expect(css).toContain('white-space: pre-wrap;');
+      expect(css).toContain('overflow-wrap: anywhere;');
+    } finally {
+      vi.restoreAllMocks();
+      act(() => root.unmount());
+      host.remove();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  }
+);

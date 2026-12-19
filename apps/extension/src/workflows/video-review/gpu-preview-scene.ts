@@ -148,79 +148,31 @@ export function reviewGpuVideoFiltering({
   };
 }
 
-/** Build one borrowed endpoint scene; the caller owns frames, primitives and GPU publication. */
-export async function buildReviewGpuScene(args: {
-  source: VideoFrame | GpuPreviewGroup;
-  sampling?: ReviewExportSamplingFrame | null;
-  scene: PreviewScene;
-  geometry: ReviewPresentedGeometry;
-  sourceTime: number;
-  orientation?: GpuPreviewLayer['orientation'];
-  sourceFilterReuseToken?: object | undefined;
-  sourceFilterReuseMode?: NonNullable<GpuPreviewLayer['imageFilters']>['reuseMode'];
-  dimensions: PreviewSceneDimensions;
-  /** Ordinary live composition can omit an isolated full-weight window pass. */
-  directLiveWindow?: boolean;
-  /** Announced annotation material raster, independent of the scalable draw target. */
-  annotationDimensions?: PreviewSceneDimensions;
-  playback?: boolean;
-  prepareViewportText?: boolean;
-  shareMotionMaterial?: boolean;
-  base: ReviewPresentedGeometry['layout'];
-  radius: number;
-  header: ImageBitmap | null;
-  artwork: Readonly<{
-    background: HTMLCanvasElement;
-    decoration: HTMLCanvasElement | null;
-    rect: { x: number; y: number; width: number; height: number };
-    backgroundRevision: number;
-    uniformBackground?: boolean;
-    retainedDrift: boolean;
-    retainedWaveRaster?: PreviewSceneDimensions['backing'];
-    backgroundSettings: PreviewScene['background'];
-    backgroundImage?: ImageBitmap | null;
-    decorationRevision: object;
-    sharedDecoration?: boolean;
-  }>;
-  painter: ReturnType<typeof createReviewBackgroundPainter>;
-  image: ImageBitmap | null;
-  resultTime: number;
-  omitAnnotationText: boolean;
-  flatSample?: boolean;
-  primitives: ReviewGpuPrimitives;
-  cameraOverride?: QuickEditCameraTransform | undefined;
-  fps?: number | undefined;
-  annotations?: Parameters<typeof reviewGpuContentLayers>[0]['annotations'] | undefined;
-  retainAnnotationBatch?:
-    | Parameters<typeof reviewGpuContentLayers>[0]['retainAnnotationBatch']
-    | undefined;
-  admit?: Parameters<typeof reviewGpuContentLayers>[0]['admit'] | undefined;
-  signal: AbortSignal;
-}) {
+/** Build the full-canvas background layer in window space for both ordinary and split scenes. */
+export function buildReviewGpuBackgroundLayer(
+  args: Pick<
+    Parameters<typeof buildReviewGpuScene>[0],
+    | 'scene'
+    | 'geometry'
+    | 'dimensions'
+    | 'artwork'
+    | 'painter'
+    | 'image'
+    | 'resultTime'
+    | 'primitives'
+  >
+): GpuPreviewLayer {
   const {
-    source,
     scene: currentScene,
     geometry: currentGeometry,
-    sourceTime,
-    orientation,
     dimensions,
-    base,
-    radius,
-    header,
     artwork,
     painter,
     image,
     resultTime,
     primitives,
-    cameraOverride,
-    fps,
-    annotations,
-    retainAnnotationBatch,
-    admit,
-    signal,
   } = args;
   const full = { x: 0, y: 0, ...dimensions.canonical };
-
   const bgInverse = reviewGpuBackgroundInverse(currentGeometry.layout, currentScene.background);
   const sameArtworkBackground =
     artwork.backgroundSettings === currentScene.background &&
@@ -275,7 +227,7 @@ export async function buildReviewGpuScene(args: {
           time: currentGeometry.resultTime,
         })
       : undefined;
-  const bg: GpuPreviewLayer = {
+  return {
     source: waveGroup ?? endpointBackground,
     rect: drift
       ? sceneBackgroundDriftRect(
@@ -293,6 +245,83 @@ export async function buildReviewGpuScene(args: {
       ? {}
       : { cache: { key: 'background', revision: artwork.backgroundRevision } }),
   };
+}
+
+/** Build one borrowed endpoint scene; the caller owns frames, primitives and GPU publication. */
+export async function buildReviewGpuScene(args: {
+  source: VideoFrame | GpuPreviewGroup;
+  sampling?: ReviewExportSamplingFrame | null;
+  scene: PreviewScene;
+  geometry: ReviewPresentedGeometry;
+  sourceTime: number;
+  orientation?: GpuPreviewLayer['orientation'];
+  sourceFilterReuseToken?: object | undefined;
+  sourceFilterReuseMode?: NonNullable<GpuPreviewLayer['imageFilters']>['reuseMode'];
+  dimensions: PreviewSceneDimensions;
+  /** Ordinary live composition can omit an isolated full-weight window pass. */
+  directLiveWindow?: boolean;
+  /** Omit the full-canvas background so a camera split can warp only the primary foreground. */
+  omitBackground?: boolean;
+  /** Defer spotlights until after stationary background + split foreground composition. */
+  omitSpotlights?: boolean;
+  /** Announced annotation material raster, independent of the scalable draw target. */
+  annotationDimensions?: PreviewSceneDimensions;
+  playback?: boolean;
+  prepareViewportText?: boolean;
+  shareMotionMaterial?: boolean;
+  base: ReviewPresentedGeometry['layout'];
+  radius: number;
+  header: ImageBitmap | null;
+  artwork: Readonly<{
+    background: HTMLCanvasElement;
+    decoration: HTMLCanvasElement | null;
+    rect: { x: number; y: number; width: number; height: number };
+    backgroundRevision: number;
+    uniformBackground?: boolean;
+    retainedDrift: boolean;
+    retainedWaveRaster?: PreviewSceneDimensions['backing'];
+    backgroundSettings: PreviewScene['background'];
+    backgroundImage?: ImageBitmap | null;
+    decorationRevision: object;
+    sharedDecoration?: boolean;
+  }>;
+  painter: ReturnType<typeof createReviewBackgroundPainter>;
+  image: ImageBitmap | null;
+  resultTime: number;
+  omitAnnotationText: boolean;
+  flatSample?: boolean;
+  primitives: ReviewGpuPrimitives;
+  cameraOverride?: QuickEditCameraTransform | undefined;
+  fps?: number | undefined;
+  annotations?: Parameters<typeof reviewGpuContentLayers>[0]['annotations'] | undefined;
+  retainAnnotationBatch?:
+    | Parameters<typeof reviewGpuContentLayers>[0]['retainAnnotationBatch']
+    | undefined;
+  admit?: Parameters<typeof reviewGpuContentLayers>[0]['admit'] | undefined;
+  signal: AbortSignal;
+}) {
+  const {
+    source,
+    scene: currentScene,
+    geometry: currentGeometry,
+    sourceTime,
+    orientation,
+    dimensions,
+    base,
+    radius,
+    header,
+    artwork,
+    resultTime,
+    primitives,
+    cameraOverride,
+    fps,
+    annotations,
+    retainAnnotationBatch,
+    admit,
+    signal,
+  } = args;
+  const full = { x: 0, y: 0, ...dimensions.canonical };
+  const bg = args.omitBackground ? null : buildReviewGpuBackgroundLayer(args);
   const resolvedCursor = resolveReviewCursorFrame({
     cursorMotions: currentScene.cursorMotions,
     cursorAppearance: currentScene.cursorAppearance,
@@ -452,7 +481,9 @@ export async function buildReviewGpuScene(args: {
     kind: 'group',
     output: dimensions.backing,
     logical: dimensions.canonical,
-    layers: [bg, { source: window, rect: full, inverse: identity }],
+    layers: bg
+      ? [bg, { source: window, rect: full, inverse: identity }]
+      : [{ source: window, rect: full, inverse: identity }],
   };
   let sourceDensity = 1;
   const sampled = (
@@ -510,16 +541,18 @@ export async function buildReviewGpuScene(args: {
     return result.group;
   };
   const main = sampled(rawMain, (index) => `body:${index}`);
-  const focused = reviewGpuSpotlightLayers({
-    scene: currentScene,
-    dimensions,
-    geometry: currentGeometry,
-    source: main,
-    sourceForLens: (index) =>
-      sampled(rawMain, (exposure) => `scene:${index}${exposure ? `:${exposure}` : ''}`),
-    projection: reviewPresentedStageProjection(currentGeometry, dimensions.canonical),
-    primitives,
-  });
+  const focused = args.omitSpotlights
+    ? main
+    : reviewGpuSpotlightLayers({
+        scene: currentScene,
+        dimensions,
+        geometry: currentGeometry,
+        source: main,
+        sourceForLens: (index) =>
+          sampled(rawMain, (exposure) => `scene:${index}${exposure ? `:${exposure}` : ''}`),
+        projection: reviewPresentedStageProjection(currentGeometry, dimensions.canonical),
+        primitives,
+      });
   const contentPlane = reviewGpuSourcePlane(currentGeometry.layout, currentScene.background);
   const overlays = await reviewGpuContentLayers({
     scene: currentScene,
@@ -554,11 +587,14 @@ export async function buildReviewGpuScene(args: {
     focused === main &&
     singleExposure &&
     window.layers.every((layer) => !layer.blend || layer.blend === 'over') &&
-    1 + window.layers.length + overlays.contentLayers.length + overlays.viewportLayers.length <=
+    (bg ? 1 : 0) +
+      window.layers.length +
+      overlays.contentLayers.length +
+      overlays.viewportLayers.length <=
       GPU_PREVIEW_LIMITS.layersPerPass
   ) {
     // Full-weight source-over layers do not need a separate transparent destination.
-    mainLayers = [bg, ...window.layers];
+    mainLayers = bg ? [bg, ...window.layers] : [...window.layers];
   }
   return {
     kind: 'group' as const,

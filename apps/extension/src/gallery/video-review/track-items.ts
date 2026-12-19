@@ -49,7 +49,8 @@ import {
 } from '../../features/video/review/advanced/effective';
 import { createTrackProjection, reviewOriginalAudioDisplayRange } from './track-projection';
 import { translate, formatNumber, type AppLocale } from '../../platform/i18n';
-import type { ReviewAudioAsset } from './use-review-audio';
+
+type ReviewTrackAudioAsset = { filename: string; duration?: number };
 
 export const reviewTrackTitleKeys = {
   source: 'gallery.videoReview.sourceVideo',
@@ -99,7 +100,7 @@ export function reviewTrackItems(args: {
   mode?: 'basic' | 'advanced';
   source: ReviewSource;
   filename: string;
-  assets: ReadonlyMap<string, ReviewAudioAsset>;
+  assets: ReadonlyMap<string, ReviewTrackAudioAsset>;
   snapshots: readonly ReviewAnnotationEffectSnapshot[];
   locale: AppLocale;
 }): ReviewTrackItem[] {

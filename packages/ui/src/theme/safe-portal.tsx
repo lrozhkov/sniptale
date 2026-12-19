@@ -42,11 +42,22 @@ function resolveThemeOwner(source: Node | null): HTMLElement | null {
 export function resolveThemeSafePortalTarget(
   anchorEl: HTMLElement | null
 ): ShadowRoot | DocumentFragment | HTMLElement {
-  // Native modal dialogs make body-level portals inert and paint above them.
-  const dialog = anchorEl?.closest<HTMLDialogElement>('dialog[open]');
-  if (dialog) return dialog;
-  const fullscreen = anchorEl?.ownerDocument.fullscreenElement;
-  if (fullscreen instanceof HTMLElement && fullscreen.contains(anchorEl)) return fullscreen;
+  // Native modal dialogs and fullscreen elements paint in the top layer and can nest.
+  // Pick the innermost active top-layer ancestor containing the anchor.
+  const dialog = anchorEl?.closest<HTMLDialogElement>('dialog[open]') ?? null;
+  const fullscreenEl = anchorEl?.ownerDocument.fullscreenElement;
+  const fullscreen =
+    fullscreenEl instanceof HTMLElement && anchorEl && fullscreenEl.contains(anchorEl)
+      ? fullscreenEl
+      : null;
+
+  if (fullscreen && (!dialog || dialog.contains(fullscreen))) {
+    return fullscreen;
+  }
+  if (dialog) {
+    return dialog;
+  }
+
   const portalTarget = anchorEl?.getRootNode();
   if (portalTarget instanceof ShadowRoot || portalTarget instanceof DocumentFragment) {
     return portalTarget;
@@ -69,14 +80,52 @@ export function resolvePortalTheme(source: Node | null): AppTheme | null {
   return themeOwner.classList.contains(DARK_THEME_CLASS_NAME) ? 'dark' : null;
 }
 
+function collectThemeObservationTargets(source: Node | null): HTMLElement[] {
+  const targets = new Set<HTMLElement>();
+  let current: Node | null = source;
+
+  while (current) {
+    if (typeof HTMLElement !== 'undefined' && current instanceof HTMLElement) {
+      targets.add(current);
+    }
+    if (current.parentNode) {
+      current = current.parentNode;
+      continue;
+    }
+
+    const root = current.getRootNode?.();
+    if (typeof ShadowRoot !== 'undefined' && root instanceof ShadowRoot) {
+      current = root.host;
+      continue;
+    }
+
+    break;
+  }
+
+  const ownerDocument =
+    source?.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+  if (ownerDocument?.body) {
+    targets.add(ownerDocument.body);
+  }
+  if (ownerDocument?.documentElement) {
+    targets.add(ownerDocument.documentElement);
+  }
+
+  return Array.from(targets);
+}
+
 export function useResolvedPortalTheme(source: Node | null): AppTheme | null {
   const [theme, setTheme] = useState<AppTheme | null>(() => resolvePortalTheme(source));
 
   useEffect(() => {
-    const themeOwner = resolveThemeOwner(source);
     setTheme(resolvePortalTheme(source));
 
-    if (!themeOwner || typeof MutationObserver === 'undefined') {
+    if (typeof MutationObserver === 'undefined') {
+      return;
+    }
+
+    const targets = collectThemeObservationTargets(source);
+    if (targets.length === 0) {
       return;
     }
 
@@ -84,10 +133,12 @@ export function useResolvedPortalTheme(source: Node | null): AppTheme | null {
       setTheme(resolvePortalTheme(source));
     });
 
-    observer.observe(themeOwner, {
-      attributes: true,
-      attributeFilter: [THEME_ATTRIBUTE],
-    });
+    for (const target of targets) {
+      observer.observe(target, {
+        attributes: true,
+        attributeFilter: [THEME_ATTRIBUTE],
+      });
+    }
 
     return () => {
       observer.disconnect();

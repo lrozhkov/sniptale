@@ -27,9 +27,29 @@ import {
   transformReviewAnnotationEffectAttachment,
 } from '../../features/video/review/annotation-effects/layout';
 
+import { cameraSplitScreenInverse } from '../../features/video/composition/camera-split';
+import {
+  hasCameraSplitScreenTransform,
+  type CameraScreenPanel,
+} from '../../features/video/project/camera/split';
+import { arrowHeadSize } from '../../features/video/composition/draw/shape';
+import {
+  editablePropertyKey,
+  MAX_PROPERTY_KEYS,
+} from '../../features/video/project/motion/property-keys';
+import {
+  rectangleProperties,
+  rectangleTransform,
+  sampleRectangle,
+  type RectangleValues,
+} from '../../features/video/project/motion/rectangle';
 import { shapeParent } from '../../features/video/project/motion/shape-parent';
 import { reparentTitle } from '../../features/video/project/text/animated-title';
-import { reviewShapeAt } from '../../features/video/review/annotation-effects/shape';
+import {
+  editRectangleKeys,
+  reviewShapeAt,
+  type RectangleEdits,
+} from '../../features/video/review/annotation-effects/shape';
 import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
 
 type Size = { width: number; height: number };
@@ -564,4 +584,281 @@ export function previewReviewAnnotationDrag(args: {
       ),
     };
   }
+}
+
+/** Visible body geometry and rotated axis bounds for shape hit targets and viewport snapping. */
+export function reviewShapeBodyBounds(
+  clip: Pick<ReviewShapeClip, 'kind' | 'strokeWidth'>,
+  frame: RectangleValues,
+  viewport: Size
+) {
+  const box = rectangleTransform(frame, viewport);
+  const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const strokeWidth = Math.max(1, clip.strokeWidth ?? 4);
+  const arrowSize = clip.kind === 'arrow' ? arrowHeadSize(strokeWidth) : 0;
+  const halfWidth = box.width / 2;
+  const halfHeight =
+    clip.kind === 'line' ? strokeWidth / 2 : clip.kind === 'arrow' ? arrowSize / 2 : box.height / 2;
+  const rad = (box.rotation * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const corners: Point[] = [
+    [-halfWidth, -halfHeight],
+    [halfWidth, -halfHeight],
+    [halfWidth, halfHeight],
+    [-halfWidth, halfHeight],
+  ].map(([lx, ly]) => ({
+    x: center.x + lx! * cos - ly! * sin,
+    y: center.y + lx! * sin + ly! * cos,
+  }));
+  const xs = corners.map((point) => point.x);
+  const ys = corners.map((point) => point.y);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minY = Math.min(...ys);
+  const maxY = Math.max(...ys);
+  const radius =
+    clip.kind === 'rectangle'
+      ? Math.max(0, Math.min(frame.radius, box.width / 2, box.height / 2))
+      : 0;
+  return {
+    box,
+    center,
+    strokeWidth,
+    arrowSize,
+    halfHeight,
+    radius,
+    anchors: {
+      x: [minX, (minX + maxX) / 2, maxX],
+      y: [minY, (minY + maxY) / 2, maxY],
+    },
+  };
+}
+
+/** Apply a viewport-plane translation to a shape clip at clip-local time, preserving keyframes. */
+export function applyReviewShapeMove(
+  clip: ReviewShapeClip,
+  at: number,
+  dx: number,
+  dy: number
+): ReviewShapeClip {
+  if (clip.fullFrame || !Number.isFinite(dx) || !Number.isFinite(dy) || (dx === 0 && dy === 0))
+    return clip;
+  const frame = sampleRectangle(clip, clip, at);
+  const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
+  const edits: RectangleEdits = [];
+  let next = clip;
+  for (const [axis, delta] of [
+    ['x', dx],
+    ['y', dy],
+  ] as const) {
+    const rule = rectangleProperties[axis];
+    const value = clamp(frame[axis] + delta, rule.min, rule.max);
+    if (value === frame[axis]) continue;
+    const curve = clip.keys?.[axis];
+    if (!curve) {
+      next = { ...next, [axis]: value };
+      continue;
+    }
+    const key = editablePropertyKey(curve, at);
+    if (!key && curve.length >= MAX_PROPERTY_KEYS) return clip;
+    edits.push({ property: axis, at: key?.at ?? at, value });
+  }
+  return edits.length ? editRectangleKeys(next, edits) : next;
+}
+
+/** Freeze viewport alignment targets once per shape drag from active peers on the viewport plane. */
+export function reviewShapeMagnetTargets(
+  selectedId: string,
+  shapes: readonly { clip: ReviewShapeClip; frame: RectangleValues }[],
+  instances: readonly { instance: ReviewAnnotationEffect; document: AnimationTemplate }[],
+  geometry: ReviewAnnotationGeometry
+): { x: number[]; y: number[] } {
+  const plane = geometry.viewport;
+  const targets = {
+    x: [0, plane.width / 2, plane.width],
+    y: [0, plane.height / 2, plane.height],
+  };
+  for (const { clip, frame } of shapes) {
+    if (clip.id === selectedId || !clip.enabled || clip.fullFrame || frame.opacity <= 0) continue;
+    const { anchors } = reviewShapeBodyBounds(clip, frame, plane);
+    targets.x.push(...anchors.x);
+    targets.y.push(...anchors.y);
+  }
+  for (const { instance, document } of instances) {
+    if (instance.id === selectedId || !instance.enabled || instance.attachment !== 'viewport')
+      continue;
+    const body = reviewAnnotationBodyGeometry(instance, document, geometry);
+    if (!body) continue;
+    const xs = body.corners.map((point) => point.x);
+    const ys = body.corners.map((point) => point.y);
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs);
+    const minY = Math.min(...ys);
+    const maxY = Math.max(...ys);
+    targets.x.push(minX, (minX + maxX) / 2, maxX);
+    targets.y.push(minY, (minY + maxY) / 2, maxY);
+  }
+  return targets;
+}
+
+/** Snap a shape move in CSS pixels using the same 6px capture / 10px hold hysteresis as overlays. */
+export function snapReviewShapeMove(args: {
+  clip: ReviewShapeClip;
+  at: number;
+  dx: number;
+  dy: number;
+  geometry: ReviewAnnotationGeometry;
+  size: Size;
+  targets: { x: number[]; y: number[] };
+  locks: Partial<Record<'x' | 'y', { target: number; anchor: number }>>;
+  active: boolean;
+}) {
+  const moved = applyReviewShapeMove(args.clip, args.at, args.dx, args.dy);
+  const locks: Partial<Record<'x' | 'y', { target: number; anchor: number }>> = {};
+  const guides: { start: Point; end: Point }[] = [];
+  if (!args.active || args.clip.fullFrame || !(args.size.width > 0 && args.size.height > 0))
+    return { clip: moved, locks, guides };
+  const plane = args.geometry.viewport;
+  const movedFrame = sampleRectangle(moved, moved, args.at);
+  const box = reviewShapeBodyBounds(moved, movedFrame, plane).anchors;
+  const delta = { x: args.dx, y: args.dy };
+  for (const axis of ['x', 'y'] as const) {
+    const planeLength = axis === 'x' ? plane.width : plane.height;
+    const cssScale = (axis === 'x' ? args.size.width : args.size.height) / planeLength;
+    const distance = (anchor: number, target: number) => Math.abs(target - anchor) * cssScale;
+    let best: { target: number; anchor: number } | undefined;
+    const previous = args.locks[axis];
+    if (
+      previous &&
+      box[axis][previous.anchor] !== undefined &&
+      distance(box[axis][previous.anchor]!, previous.target) <= 10
+    )
+      best = previous;
+    if (!best) {
+      let nearest = 6;
+      for (const target of args.targets[axis])
+        for (const [anchor, value] of box[axis].entries()) {
+          const dist = distance(value, target);
+          if (dist < nearest) {
+            nearest = dist;
+            best = { target, anchor };
+          }
+        }
+    }
+    if (!best) continue;
+    const value = box[axis][best.anchor];
+    if (value === undefined) continue;
+    const shift = (best.target - value) / planeLength;
+    if (!rectangleProperties[axis].accepts(movedFrame[axis] + shift)) continue;
+    delta[axis] += shift;
+    locks[axis] = best;
+    guides.push(
+      axis === 'x'
+        ? { start: { x: best.target, y: 0 }, end: { x: best.target, y: plane.height } }
+        : { start: { x: 0, y: best.target }, end: { x: plane.width, y: best.target } }
+    );
+  }
+  const snapped =
+    delta.x === args.dx && delta.y === args.dy
+      ? moved
+      : applyReviewShapeMove(args.clip, args.at, delta.x, delta.y);
+  return { clip: snapped, locks, guides };
+}
+
+export interface ReviewAnnotationSplitScreenTransform {
+  tx: number;
+  ty: number;
+  sx: number;
+  sy: number;
+  matrix: QuickEditHomography;
+  inverse: QuickEditHomography;
+  clipRect: { x: number; y: number; width: number; height: number };
+  svgTransform: string;
+}
+
+/** Project canonical foreground coordinates into an active split screen pane without duplicating split layout math. */
+export function reviewAnnotationSplitScreenTransform(
+  viewport: Size,
+  splitScreen?: CameraScreenPanel | null
+): ReviewAnnotationSplitScreenTransform | null {
+  if (
+    !hasCameraSplitScreenTransform(splitScreen) ||
+    !(viewport.width > 0 && viewport.height > 0) ||
+    !(splitScreen.width > 0 && splitScreen.height > 0) ||
+    ![splitScreen.x, splitScreen.y, splitScreen.width, splitScreen.height].every(Number.isFinite)
+  )
+    return null;
+  const tx = splitScreen.x * viewport.width;
+  const ty = splitScreen.y * viewport.height;
+  const sx = splitScreen.width;
+  const sy = splitScreen.height;
+  const matrix: QuickEditHomography = [sx, 0, tx, 0, sy, ty, 0, 0, 1];
+  const inverse = cameraSplitScreenInverse(splitScreen, viewport);
+  const clipLeft = splitScreen.clip ? splitScreen.clip.x * viewport.width : 0;
+  const clipTop = splitScreen.clip ? splitScreen.clip.y * viewport.height : 0;
+  const clipRight = splitScreen.clip
+    ? (splitScreen.clip.x + splitScreen.clip.width) * viewport.width
+    : viewport.width;
+  const clipBottom = splitScreen.clip
+    ? (splitScreen.clip.y + splitScreen.clip.height) * viewport.height
+    : viewport.height;
+  const left = Math.max(0, tx, clipLeft);
+  const top = Math.max(0, ty, clipTop);
+  const right = Math.min(viewport.width, tx + sx * viewport.width, clipRight);
+  const bottom = Math.min(viewport.height, ty + sy * viewport.height, clipBottom);
+  return {
+    tx,
+    ty,
+    sx,
+    sy,
+    matrix,
+    inverse,
+    clipRect: {
+      x: left,
+      y: top,
+      width: Math.max(0, right - left),
+      height: Math.max(0, bottom - top),
+    },
+    svgTransform: `translate(${tx} ${ty}) scale(${sx} ${sy})`,
+  };
+}
+
+/** Map a canonical viewport point into its displayed split-screen stage coordinates. */
+export function projectReviewAnnotationSplitPoint(
+  viewport: Size,
+  splitScreen: CameraScreenPanel | null | undefined,
+  point: Point
+): Point {
+  const split = reviewAnnotationSplitScreenTransform(viewport, splitScreen);
+  return split ? (projectQuickEditPoint(split.matrix, point) ?? point) : point;
+}
+
+/** Map a stage output pointer back into canonical viewport coordinates through the split inverse. */
+export function unprojectReviewAnnotationSplitPoint(
+  viewport: Size,
+  splitScreen: CameraScreenPanel | null | undefined,
+  point: Point
+): Point | null {
+  const split = reviewAnnotationSplitScreenTransform(viewport, splitScreen);
+  return split ? projectQuickEditPoint(split.inverse, point) : point;
+}
+
+/** Reject stage pointers outside the visible split-screen clip so webcam panes stay unobstructed. */
+export function isPointInReviewAnnotationSplitClip(
+  viewport: Size,
+  splitScreen: CameraScreenPanel | null | undefined,
+  point: Point
+): boolean {
+  const split = reviewAnnotationSplitScreenTransform(viewport, splitScreen);
+  if (!split) return true;
+  const { x, y, width, height } = split.clipRect;
+  return (
+    width > 0 &&
+    height > 0 &&
+    point.x >= x &&
+    point.x <= x + width &&
+    point.y >= y &&
+    point.y <= y + height
+  );
 }

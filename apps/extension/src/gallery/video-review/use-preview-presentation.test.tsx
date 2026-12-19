@@ -2069,3 +2069,43 @@ it('ignores batched stale same-source failure on stage and reports current scene
     height.mockRestore();
   }
 });
+
+it('applies click position preview drafts to point clicks without altering gesture cues and clears on null', () => {
+  const pointCue = {
+    id: 'click-point',
+    settings: { ...REVIEW_CLICK_DEFAULT, effect: 'ripple' as const },
+    point: { x: 0.2, y: 0.3 },
+    anchor: 1,
+    start: 0.8,
+    end: 1.4,
+  };
+  const gestureCue = {
+    id: 'click-gesture',
+    settings: { ...REVIEW_CLICK_DEFAULT, effect: 'ripple' as const },
+    point: { x: 0.4, y: 0.4 },
+    anchor: 1,
+    start: 0.8,
+    end: 1.4,
+    gesture: { path: [{ time: 1, x: 0.4, y: 0.4 }] },
+  };
+  const input: ReviewPreviewPresentationInput = {
+    ...props,
+    scene: {
+      ...props.scene,
+      clicks: [pointCue, gestureCue],
+    },
+  };
+  const base = resolvePresentationDescription(input, {}, null, false, null);
+  expect(base.description.scene.clicks[0]!.point).toEqual({ x: 0.2, y: 0.3 });
+
+  const drafted = resolvePresentationDescription(input, {}, null, true, base, {
+    'click-point': { x: 0.75, y: 0.65 },
+    'click-gesture': { x: 0.9, y: 0.9 },
+  });
+  expect(drafted.generation).toBe(base.generation + 1);
+  expect(drafted.description.scene.clicks[0]!.point).toEqual({ x: 0.75, y: 0.65 });
+  expect(drafted.description.scene.clicks[1]!.point).toEqual({ x: 0.4, y: 0.4 });
+
+  const cleared = resolvePresentationDescription(input, {}, null, false, drafted, {});
+  expect(cleared.description.scene.clicks[0]!.point).toEqual({ x: 0.2, y: 0.3 });
+});

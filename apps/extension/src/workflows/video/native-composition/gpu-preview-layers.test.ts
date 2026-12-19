@@ -18,6 +18,10 @@ import { validateGpuPreviewFrame } from '../../../features/video/composition/can
 import type { VideoCompositionFrameSource } from '../../../features/video/composition/draw/media-source';
 import type { renderNativeCompositionScene } from './render-scene';
 import { buildNativeGpuPreviewLayers, buildNativeGpuEffectLayer } from './gpu-preview-layers';
+import {
+  cameraSplitScreenInverse,
+  resolveActiveCameraSplit,
+} from '../../../features/video/composition/camera-split';
 import { createNativeGpuPreviewMaterials } from './gpu-preview-materials';
 import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header';
 import { windowHeaderImageKey } from '../../../features/video/composition/draw/window-header';
@@ -2922,6 +2926,118 @@ it.each([false, true])(
     } finally {
       guard.mockRestore();
       materials.dispose();
+    }
+  }
+);
+
+it.each(['shrink', 'shift', 'intermediate', 'overlay', 'docked'] as const)(
+  'keeps configured background stationary and warps only foreground in native WebGPU for %s',
+  async (mode) => {
+    const f = fixture();
+    const screenClip = f.input.project.clips[0]!;
+    const videoTrack = f.input.project.tracks.find((track) => track.id === screenClip.trackId);
+    if (!videoTrack) throw new Error('Expected screen video track');
+    const cameraTrack = {
+      ...videoTrack,
+      id: 'camera-track',
+      name: 'Camera',
+      role: 'CAMERA' as const,
+      order: videoTrack.order - 1,
+    };
+    const cameraClip = createVideoClip({
+      id: 'camera-clip',
+      trackId: cameraTrack.id,
+      transform: { x: 20, y: 8, width: 10, height: 6, rotation: 0, opacity: 1 },
+      shadowIntensity: 0,
+      ...(mode === 'shrink' || mode === 'shift' || mode === 'overlay'
+        ? { cameraSplit: 'right' as const, cameraScreenBehavior: mode }
+        : mode === 'intermediate'
+          ? {
+              cameraPositions: [
+                {
+                  id: 'camera-pos-1',
+                  sourceTime: 0.5,
+                  cameraSplit: 'right' as const,
+                  cameraScreenBehavior: 'shrink' as const,
+                  fitMode: 'CONTAIN' as const,
+                  transform: { x: 20, y: 8, width: 10, height: 6, rotation: 0, opacity: 1 },
+                  transition: { kind: 'smooth' as const, duration: 1 },
+                },
+              ],
+            }
+          : {}),
+    });
+    f.input.project.tracks = [...f.input.project.tracks, cameraTrack];
+    f.input.project.clips = [screenClip, cameraClip];
+    const cameraSource = new VideoFrame(f.input.canvas, { timestamp: 2_000_000 });
+    f.sources.set(cameraClip.id, cameraSource);
+    f.media.set(cameraClip.id, f.borrowed);
+    const passes = resolveVideoCompositionRenderPasses(f.input.project, f.input.currentTime);
+    const plan = await buildNativeGpuPreviewLayers({ ...f, passes, preparedScene: true });
+    plans.push(plan);
+
+    const expectHomographyCloseTo = (
+      actual: readonly number[],
+      expected: readonly number[]
+    ): void => {
+      expect(actual).toHaveLength(expected.length);
+      for (const [index, value] of expected.entries()) {
+        expect(actual[index]).toBeCloseTo(value, 8);
+      }
+    };
+
+    expect(plan.layers[0]).toBe(f.background);
+    const split = resolveActiveCameraSplit(
+      f.input.project,
+      f.input.currentTime,
+      passes.overlayFrame.visualLayers
+    );
+
+    if (mode === 'shrink' || mode === 'intermediate') {
+      expect(split).not.toBeNull();
+      const pane = plan.layers[1]!;
+      expectHomographyCloseTo(
+        pane.inverse,
+        cameraSplitScreenInverse(split!.screen, f.input.project)
+      );
+      expect('kind' in pane.source && pane.source.kind === 'group').toBe(true);
+      if ('kind' in pane.source && pane.source.kind === 'group') {
+        const inner = flatten(pane.source.layers);
+        expect(inner).not.toContain(f.background);
+        expect(inner.some((layer) => layer.source === f.background.source)).toBe(false);
+        expect(inner.some((layer) => layer.source === f.source)).toBe(true);
+      }
+      expect(flatten(plan.layers.slice(2)).some((layer) => layer.source === cameraSource)).toBe(
+        true
+      );
+    } else if (mode === 'shift') {
+      expect(split?.screen.clip).toBeDefined();
+      const clipped = plan.layers[1]!;
+      expect('kind' in clipped.source && clipped.source.kind === 'group').toBe(true);
+      if ('kind' in clipped.source && clipped.source.kind === 'group') {
+        const [pane, mask] = clipped.source.layers;
+        expectHomographyCloseTo(
+          pane!.inverse,
+          cameraSplitScreenInverse(split!.screen, f.input.project)
+        );
+        expect(mask!.blend).toBe('mask');
+        const inner = flatten([pane!]);
+        expect(inner).not.toContain(f.background);
+        expect(inner.some((layer) => layer.source === f.background.source)).toBe(false);
+        expect(inner.some((layer) => layer.source === f.source)).toBe(true);
+      }
+      expect(flatten(plan.layers.slice(2)).some((layer) => layer.source === cameraSource)).toBe(
+        true
+      );
+    } else {
+      if (mode === 'overlay') expect(split?.screen.cameraOverlay).toBe(true);
+      else expect(split).toBeNull();
+      expect(plan.layers.filter((layer) => layer === f.background)).toHaveLength(1);
+      expect(plan.layers[1]?.source).toBe(f.source);
+      expectHomographyCloseTo(plan.layers[1]!.inverse, [1, 0, 0, 0, 1, 0, 0, 0, 1]);
+      expect(flatten(plan.layers.slice(2)).some((layer) => layer.source === cameraSource)).toBe(
+        true
+      );
     }
   }
 );

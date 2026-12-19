@@ -910,9 +910,9 @@ it('keeps a newly saved note selected and visible after leaving another inspecto
         '[data-ui="gallery.videoReview.toolbar"] [aria-label="gallery.videoReview.undo"]'
       )
     ).not.toBeNull();
-    expect(fixture.host.querySelector('.review-inspector-list li')?.className).toContain(
-      'border-[var(--sniptale-color-accent)]'
-    );
+    expect(
+      fixture.host.querySelector('.review-inspector-list li')?.getAttribute('data-selected')
+    ).toBe('true');
   } finally {
     await fixture.cleanup();
   }
@@ -1982,10 +1982,19 @@ it('opens Quick Preview from the toolbar without downloading, isolates keys, and
       expect.any(Function)
     );
 
-    // Escape closes Quick Preview only and restores focus to trigger.
+    // Escape leaves Quick Preview open; explicit X closes it, releases the URL, and restores focus.
     await act(async () => {
       modal.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
+    expect(document.querySelector('[data-ui="gallery.videoReview.quickPreview"]')).toBe(modal);
+    expect(revokeUrl).not.toHaveBeenCalled();
+    expect(fixture.back).not.toHaveBeenCalled();
+
+    const closeBtn = modal.querySelector<HTMLButtonElement>(
+      'button[title="common.actions.close"]'
+    )!;
+    expect(closeBtn).not.toBeNull();
+    await act(async () => closeBtn.click());
     expect(document.querySelector('[data-ui="gallery.videoReview.quickPreview"]')).toBeNull();
     expect(revokeUrl).toHaveBeenCalledExactlyOnceWith('blob:quick-preview-int');
     expect(fixture.back).not.toHaveBeenCalled();

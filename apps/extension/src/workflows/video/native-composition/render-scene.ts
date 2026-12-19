@@ -16,12 +16,17 @@ import {
   type VideoCompositionMediaSource,
   type VideoCompositionFrameSource,
 } from '../../../features/video/composition/draw/media-source';
-import { beginPreviewViewportClip, publishCompletedPreviewFrame } from './canvas';
+import {
+  beginPreviewViewportClip,
+  paintPreviewSceneBackground,
+  publishCompletedPreviewFrame,
+} from './canvas';
 import {
   drawDeferredCameraSplitSpotlights,
   paintCameraSplitScreen,
   resolveActiveCameraSplit,
 } from '../../../features/video/composition/camera-split';
+import { hasCameraSplitScreenTransform } from '../../../features/video/project/camera/split';
 import { drawVideoProjectSceneEdges } from '../../../features/video/composition/canvas/scene-edges';
 import {
   presentationEnvelopeOpacity,
@@ -520,7 +525,12 @@ async function drawResolvedPreviewSceneContent(
   args: ResolvedPreviewSceneArgs,
   viewportCanvas?: HTMLCanvasElement
 ): Promise<boolean> {
-  const visualPassArgs = {
+  const split = resolveActiveCameraSplit(
+    args.params.project,
+    args.params.currentTime,
+    args.renderPasses.overlayFrame.visualLayers
+  );
+  const overlayPrepared = await drawPreviewVisualPasses({
     canvas: args.params.canvas,
     ...(args.params.sceneOutput ? { sceneOutput: args.params.sceneOutput } : {}),
     ...(args.params.spatialRenderer ? { spatialRenderer: args.params.spatialRenderer } : {}),
@@ -540,13 +550,13 @@ async function drawResolvedPreviewSceneContent(
     passes: args.renderPasses.visualPasses,
     ...(args.params.previewRasterSize ? { previewRasterSize: args.params.previewRasterSize } : {}),
     project: args.params.project,
+    ...(hasCameraSplitScreenTransform(split?.screen) ? { skipBackground: true } : {}),
     stage: args.params.stage,
-  };
-  const overlayPrepared = await drawPreviewVisualPasses(visualPassArgs);
+  });
 
   if (!overlayPrepared || args.params.signal?.aborted) return false;
 
-  drawResolvedPreviewSceneOverlays(args, overlayPrepared);
+  drawResolvedPreviewSceneOverlays(args, overlayPrepared, false, 'final', split);
   return true;
 }
 
@@ -554,7 +564,8 @@ function drawResolvedPreviewSceneOverlays(
   args: ResolvedPreviewSceneArgs,
   overlayPrepared: PreparedPreviewSceneCanvas,
   viewportArtworkOnly = false,
-  artworkPhase: 'borders' | 'final' = 'final'
+  artworkPhase: 'borders' | 'final' = 'final',
+  resolvedSplit?: ReturnType<typeof resolveActiveCameraSplit>
 ) {
   if (!viewportArtworkOnly)
     drawCompositionSceneSpotlights({
@@ -601,23 +612,39 @@ function drawResolvedPreviewSceneOverlays(
   const { context, viewport } = overlayPrepared;
   const split = viewportArtworkOnly
     ? null
-    : resolveActiveCameraSplit(
-        args.params.project,
-        args.params.currentTime,
-        args.renderPasses.overlayFrame.visualLayers
-      );
+    : resolvedSplit !== undefined
+      ? resolvedSplit
+      : resolveActiveCameraSplit(
+          args.params.project,
+          args.params.currentTime,
+          args.renderPasses.overlayFrame.visualLayers
+        );
   if (split) {
-    paintCameraSplitScreen(
-      context,
-      {
-        x: viewport.offsetX * overlayPrepared.dpr,
-        y: viewport.offsetY * overlayPrepared.dpr,
-        width: viewport.width * overlayPrepared.dpr,
-        height: viewport.height * overlayPrepared.dpr,
-      },
-      split.screen,
-      args.params.canvas.ownerDocument
-    );
+    if (hasCameraSplitScreenTransform(split.screen)) {
+      paintCameraSplitScreen(
+        context,
+        {
+          x: viewport.offsetX * overlayPrepared.dpr,
+          y: viewport.offsetY * overlayPrepared.dpr,
+          width: viewport.width * overlayPrepared.dpr,
+          height: viewport.height * overlayPrepared.dpr,
+        },
+        split.screen,
+        (target) =>
+          paintPreviewSceneBackground({
+            ...(args.renderPasses.overlayFrame.camera.backgroundCamera
+              ? { backgroundCamera: args.renderPasses.overlayFrame.camera.backgroundCamera }
+              : {}),
+            bounds: overlayPrepared.bounds,
+            context: target,
+            currentTime: args.params.currentTime,
+            dpr: overlayPrepared.dpr,
+            imageBank: args.params.imageBank,
+            project: args.params.project,
+          }),
+        args.params.canvas.ownerDocument
+      );
+    }
     beginPreviewViewportClip(overlayPrepared);
     try {
       if (

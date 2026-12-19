@@ -122,6 +122,7 @@ interface ReviewPreviewOverlays {
   cursorMotionEnabled: boolean;
   cursorFollow: boolean;
   annotationEditingEnabled: boolean;
+  mouseTrackLocked?: boolean | undefined;
   annotationEditor?: NonNullable<StageProps['annotationEditing']>['editor'] | undefined;
   annotationSnapshots: NonNullable<StageProps['annotationEditing']>['snapshots'];
   canvasComments: StageProps['canvasComments'];
@@ -172,6 +173,8 @@ interface ReviewPreviewCommands {
   onAssetsReady(): void;
   setCursorPath?: ((path: CursorFocusPath) => void) | undefined;
   selectCursorKey?: ((id: string | undefined, time: number) => void) | undefined;
+  selectClick?: ((id: string) => void) | undefined;
+  moveClick?: ((id: string, point: { x: number; y: number }) => void) | undefined;
 }
 
 export interface ReviewPreviewInputs {
@@ -460,6 +463,25 @@ function ReviewPreviewStage(
       }
       keyCues={scene.keyCues}
       clickCues={scene.clickCues}
+      clickEditing={
+        sceneEditable &&
+        scene.overlaysVisible &&
+        scene.clickCues?.length &&
+        commands.selectClick &&
+        commands.moveClick
+          ? {
+              selectedId:
+                overlays.selection?.kind === 'telemetry' && overlays.selection.ref.kind === 'action'
+                  ? overlays.selection.ref.id
+                  : null,
+              disabled: Boolean(overlays.mouseTrackLocked),
+              magnetEnabled: props.annotationMagnetEnabled ?? false,
+              beforeAction: commands.beforeAction,
+              onSelect: commands.selectClick,
+              onMove: commands.moveClick,
+            }
+          : undefined
+      }
       webcam={
         scene.webcam && !status.webcam.pending
           ? {

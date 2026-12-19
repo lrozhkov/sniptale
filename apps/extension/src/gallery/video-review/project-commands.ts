@@ -73,7 +73,11 @@ const schema = z.discriminatedUnion('kind', [
       .array(
         z.tuple([
           z.custom<Track>((value) => typeof value === 'string' && Object.hasOwn(tracks, value)),
-          z.union([z.boolean(), z.strictObject({ locked: z.boolean() })]),
+          z.union([
+            z.boolean(),
+            z.strictObject({ locked: z.boolean() }),
+            z.strictObject({ outputVisible: z.boolean() }),
+          ]),
         ])
       )
       .min(1)

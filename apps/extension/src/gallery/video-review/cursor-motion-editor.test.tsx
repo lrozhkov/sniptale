@@ -16,6 +16,7 @@ import { reviewSelectionSeekTarget } from './use-review-selection';
 import { createTrackProjection } from './track-projection';
 import { REVIEW_TIMELINE_DRAG_HOLD_MS } from './timeline-drag';
 import { ReviewTimelineResizeGuide } from './timeline-resize-guide';
+import { ReviewTimelineMagnets } from './timeline-magnets';
 import { anchorReviewVisualSource } from '../../features/video/review/visual-anchor';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import { translate } from '../../platform/i18n';
@@ -308,7 +309,7 @@ it('authors cursor intervals and points; edits, copies and toggles without accep
     for (const edge of ['start', 'end'] as const) {
       pointer(pill.querySelector(`[data-motion-edge="${edge}"]`)!, 'pointerdown', 0);
       pointer(pill, 'pointermove', edge === 'start' ? 10 : -10, 0, false);
-      pointer(pill, 'pointerup', 0);
+      pointer(pill, 'pointerup', edge === 'start' ? 10 : -10, 0, false);
     }
     const first = pill.querySelector<HTMLButtonElement>('[data-focus-boundary-mark="start"]')!;
     const last = pill.querySelector<HTMLButtonElement>('[data-focus-boundary-mark="end"]')!;
@@ -323,7 +324,7 @@ it('authors cursor intervals and points; edits, copies and toggles without accep
     const middle = pill.querySelector('[data-motion-point]:not([data-focus-boundary-mark])')!;
     pointer(middle, 'pointerdown', 0);
     pointer(pill, 'pointermove', 10);
-    pointer(pill, 'pointerup', 0);
+    pointer(pill, 'pointerup', 10);
     expect(editor.selected!.points[1]!.at).toBeGreaterThan(0.5);
     pointer(pill, 'pointerdown', 0);
     pointer(pill, 'pointermove', 10);
@@ -1619,3 +1620,317 @@ it('publishes a memoized CursorMotion point drag draft and clears it on cancel',
     vi.unstubAllGlobals();
   }
 });
+
+it('snaps both move edges in display px, does not snap across a cut, and respects Alt and global magnet toggle', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const projection = createTrackProjection(20, [
+    { id: 'cut', kind: 'cut', start: 4, end: 14, requestedStart: 4, requestedEnd: 14 },
+  ]);
+  const motion = {
+    id: 'm1',
+    start: 0,
+    end: 2,
+    timeDomain: 'result' as const,
+    enabled: true,
+    shape: 'arrow' as const,
+    size: 48,
+    color: '#000000',
+    outline: '#ffffff',
+    shadow: true,
+    easing: 'smooth' as const,
+    points: [
+      { id: 'p0', at: 0, x: 0.2, y: 0.2 },
+      { id: 'p1', at: 1, x: 0.8, y: 0.8 },
+    ],
+  };
+  const onChange = vi.fn();
+  const authoredBase: QuickEditAdvancedState = {
+    ...createQuickEditAdvancedState(),
+    cursorMotions: [motion],
+  };
+  function Harness({ magnetEnabled }: { magnetEnabled: boolean }) {
+    const editor = useReviewCursorMotions({
+      commands: createReviewCommandFixture(() => ({
+        duration: 20,
+        time: 0,
+        advanced: authoredBase,
+      })),
+      advanced: authoredBase,
+      time: 0,
+      duration: projection.resultDuration,
+      selection: { kind: 'cursor-motion', id: 'm1' },
+      onChange,
+      onEnabledChange: vi.fn(),
+      select: vi.fn(),
+      seek: vi.fn(),
+      canStart: () => true,
+      setMessage: vi.fn(),
+      projection,
+    });
+    return (
+      <ReviewTimelineMagnets display={projection.display} enabled={magnetEnabled}>
+        <div data-ui="gallery.videoReview.timePlane">
+          <div
+            data-test-magnet="near-end"
+            data-review-snap-domain="display"
+            data-review-snap-start="3.5"
+            data-review-snap-end="3.5"
+          />
+          <div
+            data-test-magnet="across-cut"
+            data-review-snap-domain="display"
+            data-review-snap-start="14"
+            data-review-snap-end="14"
+          />
+          <ReviewCursorMotionTrack editor={editor} busy={false} projection={projection} />
+        </div>
+      </ReviewTimelineMagnets>
+    );
+  }
+  let now = 1000;
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
+  const dispatchPointer = (
+    target: Element,
+    type: string,
+    x: number,
+    pointerId: number,
+    altKey = false
+  ) =>
+    act(() => {
+      if (type === 'pointermove') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
+      const event = new MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        clientX: x,
+        altKey,
+      });
+      Object.defineProperty(event, 'pointerId', { value: pointerId });
+      target.dispatchEvent(event);
+    });
+  const mount = (magnetEnabled: boolean) => {
+    act(() => root.render(<Harness magnetEnabled={magnetEnabled} />));
+    const plane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.timePlane"]')!;
+    const pill = host.querySelector<HTMLElement>('[data-review-removal-key="cursor-motion:m1"]')!;
+    const nearEnd = host.querySelector<HTMLElement>('[data-test-magnet="near-end"]')!;
+    const acrossCut = host.querySelector<HTMLElement>('[data-test-magnet="across-cut"]')!;
+    vi.spyOn(plane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 2000, 100));
+    vi.spyOn(pill.parentElement!, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 0, 2000, 40)
+    );
+    vi.spyOn(pill, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 4, 200, 24));
+    vi.spyOn(nearEnd, 'getBoundingClientRect').mockReturnValue(new DOMRect(350, 4, 4, 24));
+    vi.spyOn(acrossCut, 'getBoundingClientRect').mockReturnValue(new DOMRect(1400, 4, 4, 24));
+    Object.assign(pill, {
+      setPointerCapture: vi.fn(),
+      hasPointerCapture: () => true,
+      releasePointerCapture: vi.fn(),
+    });
+    return { pill, nearEnd, acrossCut };
+  };
+  try {
+    // Move right by +146px (end moves to display 3.46, 4px from near-end at 3.5): snaps end edge.
+    let mounted = mount(true);
+    dispatchPointer(mounted.pill, 'pointerdown', 100, 1);
+    dispatchPointer(mounted.pill, 'pointermove', 246, 1);
+    expect(mounted.nearEnd.dataset['reviewMagnetEdge']).toBe('point');
+    dispatchPointer(mounted.pill, 'pointerup', 246, 1);
+    expect(onChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({
+        id: 'm1',
+        start: expect.closeTo(1.5, 5),
+        end: expect.closeTo(3.5, 5),
+      }),
+    ]);
+    expect(mounted.nearEnd.dataset['reviewMagnetEdge']).toBeUndefined();
+
+    // Move right so end is at display 3.9 (result 3.9): must NOT snap to across-cut at display 14 (result 4.0).
+    onChange.mockClear();
+    dispatchPointer(mounted.pill, 'pointerdown', 100, 2);
+    dispatchPointer(mounted.pill, 'pointermove', 290, 2);
+    expect(mounted.acrossCut.dataset['reviewMagnetEdge']).toBeUndefined();
+    dispatchPointer(mounted.pill, 'pointerup', 290, 2);
+    expect(onChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({
+        id: 'm1',
+        start: expect.closeTo(1.9, 5),
+        end: expect.closeTo(3.9, 5),
+      }),
+    ]);
+
+    // Alt bypasses snapping and clears highlight.
+    onChange.mockClear();
+    dispatchPointer(mounted.pill, 'pointerdown', 100, 3, true);
+    dispatchPointer(mounted.pill, 'pointermove', 246, 3, true);
+    expect(mounted.nearEnd.dataset['reviewMagnetEdge']).toBeUndefined();
+    dispatchPointer(mounted.pill, 'pointerup', 246, 3, true);
+    expect(onChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({
+        id: 'm1',
+        start: expect.closeTo(1.46, 5),
+        end: expect.closeTo(3.46, 5),
+      }),
+    ]);
+
+    // Global magnet toggle off disables snapping and highlighting.
+    onChange.mockClear();
+    mounted = mount(false);
+    dispatchPointer(mounted.pill, 'pointerdown', 100, 4);
+    dispatchPointer(mounted.pill, 'pointermove', 246, 4);
+    expect(mounted.nearEnd.dataset['reviewMagnetEdge']).toBeUndefined();
+    dispatchPointer(mounted.pill, 'pointerup', 246, 4);
+    expect(onChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({
+        id: 'm1',
+        start: expect.closeTo(1.46, 5),
+        end: expect.closeTo(3.46, 5),
+      }),
+    ]);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it(
+  'snaps draggable interior cursor motion points via useReviewTimelineMagnet' +
+    ' while respecting Alt and global toggle',
+  () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const projection = createTrackProjection(10, []);
+    const motion = {
+      id: 'm1',
+      start: 2,
+      end: 6,
+      timeDomain: 'result' as const,
+      enabled: true,
+      shape: 'arrow' as const,
+      size: 48,
+      color: '#000000',
+      outline: '#ffffff',
+      shadow: true,
+      easing: 'smooth' as const,
+      points: [
+        { id: 'p0', at: 0, x: 0.2, y: 0.2 },
+        { id: 'p1', at: 0.5, x: 0.5, y: 0.5 },
+        { id: 'p2', at: 1, x: 0.8, y: 0.8 },
+      ],
+    };
+    const authoredBase: QuickEditAdvancedState = {
+      ...createQuickEditAdvancedState(),
+      cursorMotions: [motion],
+    };
+    const onChange = vi.fn();
+    function Harness({ magnetEnabled }: { magnetEnabled: boolean }) {
+      const editor = useReviewCursorMotions({
+        commands: createReviewCommandFixture(() => ({
+          duration: 10,
+          time: 0,
+          advanced: authoredBase,
+        })),
+        advanced: authoredBase,
+        time: 0,
+        duration: projection.resultDuration,
+        selection: { kind: 'cursor-motion', id: 'm1', pointId: 'p1' },
+        onChange,
+        onEnabledChange: vi.fn(),
+        select: vi.fn(),
+        seek: vi.fn(),
+        canStart: () => true,
+        setMessage: vi.fn(),
+        projection,
+      });
+      return (
+        <ReviewTimelineMagnets display={projection.display} enabled={magnetEnabled}>
+          <div data-ui="gallery.videoReview.timePlane">
+            <div
+              data-test-magnet="pt-target"
+              data-review-snap-domain="display"
+              data-review-snap-start="5"
+              data-review-snap-end="5"
+            />
+            <ReviewCursorMotionTrack editor={editor} busy={false} projection={projection} />
+          </div>
+        </ReviewTimelineMagnets>
+      );
+    }
+    let now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const dispatchPointer = (
+      target: Element,
+      type: string,
+      x: number,
+      pointerId: number,
+      altKey = false
+    ) =>
+      act(() => {
+        if (type === 'pointermove') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
+        const event = new MouseEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX: x,
+          altKey,
+        });
+        Object.defineProperty(event, 'pointerId', { value: pointerId });
+        target.dispatchEvent(event);
+      });
+    const mount = (magnetEnabled: boolean) => {
+      act(() => root.render(<Harness magnetEnabled={magnetEnabled} />));
+      const plane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.timePlane"]')!;
+      const pill = host.querySelector<HTMLElement>('[data-review-removal-key="cursor-motion:m1"]')!;
+      const ptTarget = host.querySelector<HTMLElement>('[data-test-magnet="pt-target"]')!;
+      const p1 = pill.querySelector<HTMLButtonElement>('[data-motion-point="p1"]')!;
+      vi.spyOn(plane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 100));
+      vi.spyOn(pill.parentElement!, 'getBoundingClientRect').mockReturnValue(
+        new DOMRect(0, 0, 1000, 40)
+      );
+      vi.spyOn(pill, 'getBoundingClientRect').mockReturnValue(new DOMRect(200, 4, 400, 24));
+      vi.spyOn(ptTarget, 'getBoundingClientRect').mockReturnValue(new DOMRect(500, 4, 4, 24));
+      Object.assign(pill, {
+        setPointerCapture: vi.fn(),
+        hasPointerCapture: () => true,
+        releasePointerCapture: vi.fn(),
+      });
+      return { pill, p1, ptTarget };
+    };
+    try {
+      // Drag p1 from 4s (x=400) to x=496 (4px from target at 5s -> at=0.75).
+      let mounted = mount(true);
+      dispatchPointer(mounted.p1, 'pointerdown', 400, 1);
+      dispatchPointer(mounted.pill, 'pointermove', 496, 1);
+      expect(mounted.ptTarget.dataset['reviewMagnetEdge']).toBe('point');
+      dispatchPointer(mounted.pill, 'pointerup', 496, 1);
+      expect(onChange.mock.lastCall?.[0][0].points[1].at).toBeCloseTo(0.75, 6);
+      expect(mounted.ptTarget.dataset['reviewMagnetEdge']).toBeUndefined();
+
+      // Alt bypasses snapping and clears highlight.
+      onChange.mockClear();
+      dispatchPointer(mounted.p1, 'pointerdown', 400, 2, true);
+      dispatchPointer(mounted.pill, 'pointermove', 496, 2, true);
+      expect(mounted.ptTarget.dataset['reviewMagnetEdge']).toBeUndefined();
+      dispatchPointer(mounted.pill, 'pointerup', 496, 2, true);
+      expect(onChange.mock.lastCall?.[0][0].points[1].at).toBeCloseTo(0.74, 5);
+
+      // Global magnet toggle off disables snapping and highlighting.
+      onChange.mockClear();
+      mounted = mount(false);
+      dispatchPointer(mounted.p1, 'pointerdown', 400, 3);
+      dispatchPointer(mounted.pill, 'pointermove', 496, 3);
+      expect(mounted.ptTarget.dataset['reviewMagnetEdge']).toBeUndefined();
+      dispatchPointer(mounted.pill, 'pointerup', 496, 3);
+      expect(onChange.mock.lastCall?.[0][0].points[1].at).toBeCloseTo(0.74, 5);
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+      vi.unstubAllGlobals();
+    }
+  }
+);

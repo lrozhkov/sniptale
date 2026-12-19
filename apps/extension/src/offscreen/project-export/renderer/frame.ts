@@ -8,6 +8,7 @@ import {
   paintCameraSplitScreen,
   resolveActiveCameraSplit,
 } from '../../../features/video/composition/camera-split';
+import { hasCameraSplitScreenTransform } from '../../../features/video/project/camera/split';
 import { drawCompositionBorders } from '../../../features/video/composition/draw/border';
 import { drawSpatialCompositionGroup } from '../../../features/video/composition/draw/spatial';
 import type { ReviewSpatialRenderer } from '../../../features/video/composition/canvas/spatial-renderer';
@@ -531,6 +532,12 @@ export async function drawProjectFrame(
       ...(options.compositionIndex ? { timelineIndex: options.compositionIndex } : {}),
     });
 
+  const split = resolveActiveCameraSplit(
+    project,
+    currentTime,
+    renderPasses.overlayFrame.visualLayers
+  );
+  const splitTransformsScreen = hasCameraSplitScreenTransform(split?.screen);
   const sharpStages = options.sourceSampling
     ? createNativeSharpStages({
         project,
@@ -556,8 +563,10 @@ export async function drawProjectFrame(
         project,
         width: settings.width,
       });
-    paintBackground(context);
-    for (const stage of sharpStages) stage.paint(paintBackground);
+    if (!splitTransformsScreen) {
+      paintBackground(context);
+      for (const stage of sharpStages) stage.paint(paintBackground);
+    }
     await drawVisualPasses({
       time: currentTime,
       ...(sharpStages.length ? { sharpStages } : {}),
@@ -646,11 +655,6 @@ export async function drawProjectFrame(
       spatialRenderer: options.spatialRenderer,
     });
     context.restore();
-    const split = resolveActiveCameraSplit(
-      project,
-      currentTime,
-      renderPasses.overlayFrame.visualLayers
-    );
     if (split) {
       const prepared = await options.sourceSampling?.prepare({
         project,
@@ -661,16 +665,19 @@ export async function drawProjectFrame(
         images: loadedImages,
         ...(options.signal ? { signal: options.signal } : {}),
       });
-      paintCameraSplitScreen(
-        context,
-        {
-          x: offsetX,
-          y: offsetY,
-          width: project.width * scale,
-          height: project.height * scale,
-        },
-        split.screen
-      );
+      if (splitTransformsScreen) {
+        paintCameraSplitScreen(
+          context,
+          {
+            x: offsetX,
+            y: offsetY,
+            width: project.width * scale,
+            height: project.height * scale,
+          },
+          split.screen,
+          paintBackground
+        );
+      }
       context.save();
       try {
         context.translate(offsetX, offsetY);

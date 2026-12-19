@@ -10,8 +10,9 @@ import {
   reviewSplitCameraStyle,
 } from './camera-split-screen';
 
-it('composes a split pane with one scratch raster and releases it', () => {
-  const source = { drawImage: vi.fn() };
+it('composes a split pane over the stationary background callback with one scratch raster and releases it', () => {
+  const order: string[] = [];
+  const source = { clearRect: vi.fn(), drawImage: vi.fn(() => order.push('copy-foreground')) };
   const release = vi.fn();
   const scratch = { canvas: { width: 200, height: 100 }, context: source, release };
   const resources = { canvas: vi.fn(() => scratch) } as unknown as RenderResources;
@@ -19,36 +20,65 @@ it('composes a split pane with one scratch raster and releases it', () => {
   const context = {
     save: vi.fn(),
     restore: vi.fn(),
-    clearRect: vi.fn(),
+    setTransform: vi.fn(),
+    clearRect: vi.fn(() => order.push('clear-target')),
     fillRect: vi.fn(),
-    drawImage: vi.fn(),
+    drawImage: vi.fn(() => order.push('draw-foreground')),
+    fillStyle: '',
+    globalCompositeOperation: 'source-over',
+    globalAlpha: 1,
   } as unknown as CanvasRenderingContext2D;
+  const paintBackground = vi.fn(() => order.push('paint-background'));
   paintReviewCameraSplitScreen(
     context,
     canvas,
     { width: 200, height: 100 },
     { x: 0.51, y: 0, width: 0.49, height: 1 },
-    resources
+    resources,
+    paintBackground
   );
   expect(resources.canvas).toHaveBeenCalledWith('camera-split-source', { width: 200, height: 100 });
+  expect(source.clearRect).toHaveBeenCalledWith(0, 0, 200, 100);
   expect(source.drawImage).toHaveBeenCalledWith(canvas, 0, 0);
+  expect(paintBackground).toHaveBeenCalledWith(context);
+  expect(context.fillRect).not.toHaveBeenCalled();
+  expect(context.fillStyle).not.toBe('#101014');
   expect(context.drawImage).toHaveBeenCalledWith(scratch.canvas, 102, 0, 98, 100);
+  expect(order).toEqual(['copy-foreground', 'clear-target', 'paint-background', 'draw-foreground']);
   expect(release).toHaveBeenCalledOnce();
 });
 
-it('does not allocate a scratch for docked camera or absent camera frame', () => {
+it('does not allocate a scratch for docked camera, overlay split, or absent camera frame', () => {
   const resources = { canvas: vi.fn() } as unknown as RenderResources;
   const context = {} as CanvasRenderingContext2D;
   const canvas = {} as HTMLCanvasElement;
-  paintReviewCameraSplitScreen(context, canvas, { width: 200, height: 100 }, null, resources);
+  const paintBackground = vi.fn();
+  paintReviewCameraSplitScreen(
+    context,
+    canvas,
+    { width: 200, height: 100 },
+    null,
+    resources,
+    paintBackground
+  );
   paintReviewCameraSplitScreen(
     context,
     canvas,
     { width: 200, height: 100 },
     { x: 0, y: 0, width: 1, height: 1 },
-    resources
+    resources,
+    paintBackground
+  );
+  paintReviewCameraSplitScreen(
+    context,
+    canvas,
+    { width: 200, height: 100 },
+    { x: 0, y: 0, width: 1, height: 1, cameraOverlay: true },
+    resources,
+    paintBackground
   );
   expect(resources.canvas).not.toHaveBeenCalled();
+  expect(paintBackground).not.toHaveBeenCalled();
   expect(reviewSplitScreenAt(undefined, 1, true)).toBeNull();
 });
 

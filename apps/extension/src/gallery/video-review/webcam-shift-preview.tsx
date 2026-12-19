@@ -10,7 +10,10 @@ import type {
   QuickEditCameraSceneInput,
   QuickEditSourceStyle,
 } from '../../features/video/review/advanced/types';
-import { drawReviewSceneFrame } from '../../workflows/video-review/scene-frame';
+import {
+  drawReviewSceneBackground,
+  drawReviewSceneFrame,
+} from '../../workflows/video-review/scene-frame';
 import {
   useEffect,
   useLayoutEffect,
@@ -55,10 +58,29 @@ function panelStyle(panel: CameraPanel): CSSProperties {
   };
 }
 
+function scaledShiftBackground(
+  background: QuickEditSourceAppearance['background'],
+  sceneScale: number
+): QuickEditSourceAppearance['background'] {
+  return background.enabled
+    ? {
+        ...background,
+        layout: {
+          ...background.layout,
+          cornerRadius: background.layout.cornerRadius * sceneScale,
+          ...(background.layout.blur === undefined
+            ? {}
+            : { blur: background.layout.blur * sceneScale }),
+        },
+      }
+    : background;
+}
+
 /** Both framing controls use the same pane geometry as the Gallery renderer. */
 export function ReviewWebcamShiftPreview(props: ShiftPreviewProps) {
   const { sourceLayout, sourceStyles, segments } = props;
   const [paused, setPaused] = useState({ time: props.time, resultTime: props.resultTime });
+  const backgroundCanvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     if (!props.playing) setPaused({ time: props.time, resultTime: props.resultTime });
   }, [props.playing, props.time, props.resultTime]);
@@ -73,6 +95,32 @@ export function ReviewWebcamShiftPreview(props: ShiftPreviewProps) {
       windowHeader: appearance.windowHeader,
     };
   }, [sourceLayout, sourceStyles, segments, resultTime]);
+  const { width: sceneWidth, height: sceneHeight } = props.scene;
+  useLayoutEffect(() => {
+    const target = backgroundCanvas.current;
+    const context = target?.getContext('2d');
+    if (!target || !context) return;
+    const scale = Math.min(1, 640 / Math.max(sceneWidth, sceneHeight));
+    const output = {
+      width: Math.max(1, Math.round(sceneWidth * scale)),
+      height: Math.max(1, Math.round(sceneHeight * scale)),
+    };
+    target.width = output.width;
+    target.height = output.height;
+    const sceneLayout = computeQuickEditSceneLayout({
+      ...layout,
+      output,
+      camera: { scale: 1, centerX: 0.5, centerY: 0.5 },
+    });
+    const sceneScale = output.width / sceneWidth;
+    drawReviewSceneBackground(context, {
+      canvas: output,
+      layout: sceneLayout,
+      background: scaledShiftBackground(layout.background, sceneScale),
+      image: null,
+      currentTime: resultTime,
+    });
+  }, [layout, resultTime, sceneHeight, sceneWidth]);
   const { camera, screen } = cameraSplitPanels(props.side, 'shift', props.framing);
 
   return (
@@ -84,6 +132,11 @@ export function ReviewWebcamShiftPreview(props: ShiftPreviewProps) {
         maxWidth: `${Math.min(460, (200 * props.scene.width) / props.scene.height)}px`,
       }}
     >
+      <canvas
+        ref={backgroundCanvas}
+        data-ui="gallery.videoReview.webcamShiftBackground"
+        className="pointer-events-none absolute inset-0 size-full"
+      />
       <ShiftSourcePane
         file={props.file}
         time={time}
@@ -184,23 +237,13 @@ function ShiftSourcePane({
       camera: { scale: 1, centerX: 0.5, centerY: 0.5 },
     });
     const sceneScale = output.width / sceneWidth;
-    const background = sourceLayout.background;
+    context.clearRect(0, 0, output.width, output.height);
     drawReviewSceneFrame(context, {
       canvas: output,
       layout,
-      background: background.enabled
-        ? {
-            ...background,
-            layout: {
-              ...background.layout,
-              cornerRadius: background.layout.cornerRadius * sceneScale,
-              ...(background.layout.blur === undefined
-                ? {}
-                : { blur: background.layout.blur * sceneScale }),
-            },
-          }
-        : background,
+      background: scaledShiftBackground(sourceLayout.background, sceneScale),
       sceneScale,
+      planeOnly: true,
       image: null,
       sample: {
         draw(context, x, y, width, height) {
@@ -216,6 +259,7 @@ function ShiftSourcePane({
       <button
         type="button"
         className="review-webcam-shift-source"
+        style={{ background: 'transparent' }}
         data-ui="gallery.videoReview.webcamShiftScreen"
         aria-label={translate('gallery.videoReview.webcamShiftScreen')}
         disabled={!frame}

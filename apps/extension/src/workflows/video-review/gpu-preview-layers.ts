@@ -36,9 +36,15 @@ import {
   type SceneSpotlightLayer,
 } from '../../features/video/composition/draw/spotlight';
 import {
+  multiplyQuickEditProjections,
   projectQuickEditPoint,
   type QuickEditHomography,
 } from '../../features/video/composition/motion/spatial-geometry';
+import {
+  hasCameraSplitScreenTransform,
+  type CameraScreenPanel,
+} from '../../features/video/project/camera/split';
+import { cameraSplitScreenInverse } from '../../features/video/composition/camera-split';
 import { evaluateQuickEditBordersAtTime } from '../../features/video/review/advanced/border';
 import { evaluateQuickEditSpotlightsAtTime } from '../../features/video/review/advanced/focus';
 import {
@@ -930,11 +936,95 @@ function preparedWatermarkLayer(
   };
 }
 
+function intersectRect(a: Rect, b: Rect): Rect {
+  const x = Math.max(a.x, b.x);
+  const y = Math.max(a.y, b.y);
+  const right = Math.min(a.x + a.width, b.x + b.width);
+  const bottom = Math.min(a.y + a.height, b.y + b.height);
+  return { x, y, width: Math.max(0, right - x), height: Math.max(0, bottom - y) };
+}
+
+function projectSpotlightRectForSplit(rect: Rect, screen: CameraScreenPanel, output: Size): Rect {
+  return {
+    x: screen.x * output.width + rect.x * screen.width,
+    y: screen.y * output.height + rect.y * screen.height,
+    width: rect.width * screen.width,
+    height: rect.height * screen.height,
+  };
+}
+
+function projectSpotlightFramesForSplit(
+  frames: readonly SceneSpotlightLayer[],
+  screen: CameraScreenPanel,
+  output: Size
+): SceneSpotlightLayer[] {
+  const splitForward: QuickEditHomography = [
+    screen.width,
+    0,
+    screen.x * output.width,
+    0,
+    screen.height,
+    screen.y * output.height,
+    0,
+    0,
+    1,
+  ];
+  const screenClipRect = screen.clip
+    ? {
+        x: screen.clip.x * output.width,
+        y: screen.clip.y * output.height,
+        width: screen.clip.width * output.width,
+        height: screen.clip.height * output.height,
+      }
+    : null;
+  const uniformScale = Math.abs(screen.width - screen.height) < 1e-6;
+  return frames.map((frame) => {
+    if (!frame.projection && uniformScale) {
+      const opening = projectSpotlightRectForSplit(frame.opening, screen, output);
+      const protectionOpening = frame.protectionOpening
+        ? projectSpotlightRectForSplit(frame.protectionOpening, screen, output)
+        : undefined;
+      const transformedClip = frame.clip
+        ? {
+            ...frame.clip,
+            rect: projectSpotlightRectForSplit(frame.clip.rect, screen, output),
+            radius: frame.clip.radius * screen.width,
+          }
+        : undefined;
+      const clip = screenClipRect
+        ? transformedClip
+          ? { ...transformedClip, rect: intersectRect(transformedClip.rect, screenClipRect) }
+          : { rect: screenClipRect, radius: 0 }
+        : transformedClip;
+      return {
+        ...frame,
+        opening,
+        ...(protectionOpening ? { protectionOpening } : {}),
+        ...(frame.protectionRadius !== undefined
+          ? { protectionRadius: frame.protectionRadius * screen.width }
+          : {}),
+        radius: frame.radius * screen.width,
+        ...(clip ? { clip } : {}),
+      };
+    }
+    return {
+      ...frame,
+      projection: frame.projection
+        ? multiplyQuickEditProjections(splitForward, frame.projection)
+        : splitForward,
+    };
+  });
+}
+
 /** Screen-pane composition precedes camera, keys, watermark, captions and the final fades. */
 export function reviewGpuFinishLayers(args: {
   scene: PreviewScene;
   dimensions: PreviewSceneDimensions;
   main: GpuPreviewGroup;
+  background?: GpuPreviewLayer;
+  spotlight?: SpotlightGeometry;
+  styleFade?: GpuPreviewLayer;
+  styleViewportLayers?: readonly GpuPreviewLayer[];
   preparedWindow?: boolean;
   camera?: ReviewGpuCamera;
   sourceTime: number;
@@ -951,28 +1041,32 @@ export function reviewGpuFinishLayers(args: {
   const output = dimensions.canonical;
   const full = { x: 0, y: 0, ...output };
   const screen = reviewSplitScreenAt(scene.webcam, args.sourceTime, !!args.camera, args.resultTime);
-  const split = screen && (screen.width < 1 || screen.height < 1 || screen.clip);
+  const split = hasCameraSplitScreenTransform(screen);
+  const finalText = args.finalAnnotationText;
+  const finalTextLayer: GpuPreviewLayer | null = finalText?.length
+    ? texture(
+        primitives.raster('preview-gpu-annotation-text', dimensions.backing, (context) => {
+          for (const clip of finalText)
+            drawReviewGraphic(
+              context,
+              clip,
+              args.resultTime,
+              output,
+              dimensions.backing,
+              scene.annotationEffects?.segments
+            );
+        }),
+        full
+      )
+    : null;
   const layers: GpuPreviewLayer[] = [];
   if (split) {
-    const fill = primitives.raster('preview-gpu-split-fill', { width: 2, height: 2 }, (context) => {
-      context.fillStyle = '#101014';
-      context.fillRect(0, 0, 2, 2);
-    });
-    layers.push(uniformViewportLayer(fill, output));
-    const inverse: QuickEditHomography = [
-      1 / screen.width,
-      0,
-      (-screen.x * output.width) / screen.width,
-      0,
-      1 / screen.height,
-      (-screen.y * output.height) / screen.height,
-      0,
-      0,
-      1,
-    ];
-    const pane = { source: args.main, rect: full, inverse };
+    const splitInverse = cameraSplitScreenInverse(screen, output);
     const clip = screen.clip;
-    if (clip) {
+    let cachedSplitMask: GpuPreviewLayer | undefined;
+    const splitMaskLayer = (): GpuPreviewLayer | undefined => {
+      if (!clip) return undefined;
+      if (cachedSplitMask) return cachedSplitMask;
       const paint = (context: CanvasRenderingContext2D) => {
         context.fillStyle = '#ffffff';
         context.fillRect(
@@ -988,34 +1082,62 @@ export function reviewGpuFinishLayers(args: {
       const cache = mask.revision
         ? { cache: { key: reviewGpuSplitMaskRole, revision: mask.revision } }
         : {};
-      layers.push({
-        source: group(
-          [pane, { ...texture(mask.source, full), ...cache, blend: 'mask' }],
-          dimensions
-        ),
-        rect: full,
-        inverse: identity,
-      });
-    } else layers.push(pane);
-  } else layers.push({ source: args.main, rect: full, inverse: identity });
-  const finalText = args.finalAnnotationText;
-  if (finalText?.length) {
-    const raster = primitives.raster(
-      'preview-gpu-annotation-text',
-      dimensions.backing,
-      (context) => {
-        for (const clip of finalText)
-          drawReviewGraphic(
-            context,
-            clip,
-            args.resultTime,
-            output,
-            dimensions.backing,
-            scene.annotationEffects?.segments
-          );
-      }
-    );
-    layers.push(texture(raster, full));
+      cachedSplitMask = { ...texture(mask.source, full), ...cache, blend: 'mask' };
+      return cachedSplitMask;
+    };
+    const wrapSplitPane = (source: GpuPreviewGroup): GpuPreviewLayer => {
+      const pane: GpuPreviewLayer = { source, rect: full, inverse: splitInverse };
+      const mask = splitMaskLayer();
+      return mask
+        ? { source: group([pane, mask], dimensions), rect: full, inverse: identity }
+        : pane;
+    };
+    const baseLayers: GpuPreviewLayer[] = [];
+    if (args.background) baseLayers.push(args.background);
+    const preSplitExtras: GpuPreviewLayer[] = [];
+    if (!args.styleFade && args.styleViewportLayers?.length)
+      preSplitExtras.push(...args.styleViewportLayers);
+    if (finalTextLayer) preSplitExtras.push(finalTextLayer);
+    const splitMain = preSplitExtras.length
+      ? group([{ source: args.main, rect: full, inverse: identity }, ...preSplitExtras], dimensions)
+      : args.main;
+    baseLayers.push(wrapSplitPane(splitMain));
+    if (args.spotlight) {
+      const frames = reviewGpuSpotlightFrames(args.spotlight);
+      if (frames.length) {
+        const projected = projectSpotlightFramesForSplit(frames, screen, output);
+        const dimOnly =
+          args.preparedWindow &&
+          !projected.some((frame) => frame.blur > 0 || (frame.lens && frame.lens.scale > 1));
+        if (dimOnly) {
+          const masked = projected.filter((frame) => frame.dim > 0);
+          if (masked.length) {
+            const masks = primitives.spotlight(output, masked);
+            primitives.retain({ release: masks.dispose });
+            const dim = dimLayer(masks, full);
+            layers.push(...baseLayers, ...(dim ? [dim] : []));
+          } else layers.push(...baseLayers);
+        } else {
+          const focused = applyReviewGpuSpotlightFrames({
+            dimensions,
+            frames: projected,
+            source: group(baseLayers, dimensions),
+            primitives,
+          });
+          layers.push({ source: focused, rect: full, inverse: identity });
+        }
+      } else layers.push(...baseLayers);
+    } else layers.push(...baseLayers);
+    if (args.styleFade) {
+      layers.push(args.styleFade);
+      if (args.styleViewportLayers?.length)
+        layers.push(wrapSplitPane(group(args.styleViewportLayers, dimensions)));
+    }
+  } else {
+    layers.push({ source: args.main, rect: full, inverse: identity });
+    if (args.styleFade) layers.push(args.styleFade);
+    if (args.styleViewportLayers?.length) layers.push(...args.styleViewportLayers);
+    if (finalTextLayer) layers.push(finalTextLayer);
   }
   layers.push(
     ...webcamLayers(

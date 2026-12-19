@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { createQuickEditSpotlight } from '../../features/video/project/scene/focus-appearance';
 import { ReviewTimelineResizeGuide } from './timeline-resize-guide';
+import { ReviewTimelineMagnets } from './timeline-magnets';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi, beforeAll } from 'vitest';
@@ -406,7 +407,7 @@ it('moves a whole region and keeps a trim drag inside the neighbor window', asyn
   // The Alt bypass releases the magnet; the clamp still keeps the window open.
   await track.event(startEdge, 'pointerdown', 400);
   await track.event(second, 'pointermove', 205, true);
-  await track.event(second, 'pointerup', 205);
+  await track.event(second, 'pointerup', 205, true);
   expect(commit).toHaveBeenLastCalledWith('b', { start: 2.05, end: 6 }, 'start');
   expect(commit).toHaveBeenCalledTimes(3);
   // Escape cancels the transient drag without committing.
@@ -1839,7 +1840,7 @@ it(
     const onSelect = vi.fn();
     const lens: QuickEditZoomRegion = {
       ...zoom('lens', 5, 7),
-      spotlight: createQuickEditSpotlight('magnify'),
+      spotlight: createQuickEditSpotlight('lens'),
     };
     const track = renderTrack([zoom('a', 2, 4), lens], commit, 9, { onSelect });
     const block = track.blocks[0]!;
@@ -1880,6 +1881,358 @@ it(
     expect(commit).toHaveBeenCalledExactlyOnceWith(
       'a',
       { start: expect.closeTo(1.94, 6), end: expect.closeTo(3.94, 6) },
+      'move'
+    );
+  }
+);
+
+it(
+  'emits display snap domain under freeze, snaps move via useReviewTimelineMagnet,' +
+    ' and clears highlight on clamp or disabled toggle',
+  async () => {
+    const freeze: ReviewEdit = {
+      id: 'freeze-1',
+      kind: 'freeze',
+      start: 2,
+      end: 2,
+      requestedStart: 2,
+      requestedEnd: 2,
+      duration: 2,
+      frameTime: 1.98,
+      frameDuration: 0.04,
+    };
+    const projection = createTrackProjection(10, [freeze]);
+    const commit = vi.fn();
+    const regions = [
+      { ...zoom('a', 0, 2), timeDomain: 'result' as const },
+      { ...zoom('b', 7, 9), timeDomain: 'result' as const },
+    ];
+    const mount = (magnetEnabled: boolean) => {
+      act(() => {
+        root.render(
+          <ReviewTimelineResizeGuide
+            hover={null}
+            viewport={{ current: null }}
+            gutter={0}
+            width={1200}
+            duration={12}
+          >
+            <ReviewTimelineMagnets display={projection.display} enabled={magnetEnabled}>
+              <div data-ui="gallery.videoReview.timePlane">
+                <div
+                  data-test-magnet="blocked"
+                  data-review-snap-domain="display"
+                  data-review-snap-start="8"
+                  data-review-snap-end="8"
+                />
+                <ReviewZoomTrack
+                  duration={10}
+                  time={null}
+                  regions={regions}
+                  edits={[freeze]}
+                  projection={projection}
+                  toOutputTime={projection.output}
+                  selectedId={null}
+                  onSelect={vi.fn()}
+                  onDragCommit={commit}
+                />
+              </div>
+            </ReviewTimelineMagnets>
+          </ReviewTimelineResizeGuide>
+        );
+      });
+      const plane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.timePlane"]')!;
+      const lane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.zoomLane"]')!;
+      const blocked = host.querySelector<HTMLElement>('[data-test-magnet="blocked"]')!;
+      const blocks = [...lane.querySelectorAll<HTMLElement>('[role="button"]')];
+      const [first, second] = blocks as [HTMLElement, HTMLElement];
+      vi.spyOn(plane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1200, 100));
+      vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1200, 32));
+      vi.spyOn(first, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 4, 200, 24));
+      vi.spyOn(second, 'getBoundingClientRect').mockReturnValue(new DOMRect(700, 4, 200, 24));
+      vi.spyOn(blocked, 'getBoundingClientRect').mockReturnValue(new DOMRect(800, 4, 4, 24));
+      Object.assign(first, {
+        setPointerCapture: vi.fn(),
+        hasPointerCapture: () => true,
+        releasePointerCapture: vi.fn(),
+      });
+      return { first, second, blocked };
+    };
+    const dispatchPointer = (
+      target: Element,
+      type: string,
+      x: number,
+      pointerId: number,
+      altKey = false
+    ) =>
+      act(async () => {
+        if (type === 'pointermove') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
+        const event = new MouseEvent(type, { bubbles: true, clientX: x, button: 0, altKey });
+        Object.defineProperty(event, 'pointerId', { value: pointerId });
+        target.dispatchEvent(event);
+      });
+
+    let mounted = mount(true);
+    // Display-projected regions without sourceAnchor must declare display snap domain.
+    expect(mounted.first.dataset['reviewSnapDomain']).toBe('display');
+    expect(mounted.second.dataset['reviewSnapDomain']).toBe('display');
+    expect(Number(mounted.second.dataset['reviewSnapStart'])).toBeCloseTo(7, 4);
+    expect(Number(mounted.second.dataset['reviewSnapEnd'])).toBeCloseTo(9, 4);
+
+    // Move 'a' rightwards so end is 4px before 'b' (display 7.0) without tying the freeze end at 4.0:
+    // snaps and highlights b's start edge.
+    await dispatchPointer(mounted.first, 'pointerdown', 100, 1);
+    await dispatchPointer(mounted.first, 'pointermove', 596, 1);
+    expect(mounted.second.dataset['reviewMagnetEdge']).toBe('start');
+    expect(Number.parseFloat(mounted.first.style.left)).toBeCloseTo((5 / 12) * 100, 3);
+
+    // Move 'a' further into 'b' near 'blocked' (display 8.0): moveQuickEditZoomRegion clamps against 'b',
+    // so highlight on 'blocked' must be cleared.
+    await dispatchPointer(mounted.first, 'pointermove', 696, 1);
+    expect(mounted.blocked.dataset['reviewMagnetEdge']).toBeUndefined();
+    await dispatchPointer(mounted.first, 'pointerup', 596, 1);
+
+    // Global magnet toggle off disables snapping without Alt, and Alt temporarily enables snapping.
+    commit.mockClear();
+    mounted = mount(false);
+    await dispatchPointer(mounted.first, 'pointerdown', 100, 2);
+    await dispatchPointer(mounted.first, 'pointermove', 596, 2);
+    expect(mounted.second.dataset['reviewMagnetEdge']).toBeUndefined();
+    expect(Number.parseFloat(mounted.first.style.left)).toBeCloseTo((4.96 / 12) * 100, 3);
+    await dispatchPointer(mounted.first, 'pointerup', 596, 2);
+
+    commit.mockClear();
+    await dispatchPointer(mounted.first, 'pointerdown', 100, 3, true);
+    await dispatchPointer(mounted.first, 'pointermove', 596, 3, true);
+    expect(mounted.second.dataset['reviewMagnetEdge']).toBe('start');
+    expect(Number.parseFloat(mounted.first.style.left)).toBeCloseTo((5 / 12) * 100, 3);
+    await dispatchPointer(mounted.first, 'pointerup', 596, 3, true);
+  }
+);
+
+it(
+  'snaps draggable interior focus keys via useReviewTimelineMagnet' +
+    ' while respecting Alt and global toggle',
+  async () => {
+    const projection = createTrackProjection(5, []);
+    const spatial: QuickEditZoomRegion = {
+      ...zoom('spatial-3d', 0, 5),
+      effect: '3d',
+      timeDomain: 'result',
+      keys: [
+        { id: 'k-start', at: 0, family: '3d', perspective: DEFAULT_CAMERA_PERSPECTIVE },
+        { id: 'k-mid', at: 0.5, family: '3d', perspective: DEFAULT_CAMERA_PERSPECTIVE },
+        { id: 'k-end', at: 1, family: '3d', perspective: DEFAULT_CAMERA_PERSPECTIVE },
+      ],
+    };
+    const onMoveKey = vi.fn(() => null);
+    const mount = (magnetEnabled: boolean) => {
+      act(() => {
+        root.render(
+          <ReviewTimelineResizeGuide
+            hover={null}
+            viewport={{ current: null }}
+            gutter={0}
+            width={1000}
+            duration={5}
+          >
+            <ReviewTimelineMagnets display={projection.display} enabled={magnetEnabled}>
+              <div data-ui="gallery.videoReview.timePlane">
+                <div
+                  data-test-magnet="focus-key-target"
+                  data-review-snap-domain="display"
+                  data-review-snap-start="2"
+                  data-review-snap-end="2"
+                />
+                <ReviewZoomTrack
+                  duration={5}
+                  time={0}
+                  regions={[spatial]}
+                  edits={[]}
+                  projection={projection}
+                  toOutputTime={projection.output}
+                  selectedId="spatial-3d"
+                  selectedKeyId="k-mid"
+                  onSelect={vi.fn()}
+                  onSelectKey={vi.fn()}
+                  onMoveKey={onMoveKey}
+                  onDragCommit={vi.fn()}
+                />
+              </div>
+            </ReviewTimelineMagnets>
+          </ReviewTimelineResizeGuide>
+        );
+      });
+      const plane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.timePlane"]')!;
+      const lane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.zoomLane"]')!;
+      const block = lane.querySelector<HTMLElement>('[role="button"]')!;
+      const target = host.querySelector<HTMLElement>('[data-test-magnet="focus-key-target"]')!;
+      const mid = block.querySelector<HTMLElement>('[data-focus-key="k-mid"]')!;
+      vi.spyOn(plane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 100));
+      vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 40));
+      vi.spyOn(block, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 4, 1000, 24));
+      vi.spyOn(target, 'getBoundingClientRect').mockReturnValue(new DOMRect(400, 4, 4, 24));
+      Object.assign(block, {
+        setPointerCapture: vi.fn(),
+        hasPointerCapture: () => true,
+        releasePointerCapture: vi.fn(),
+      });
+      return { block, mid, target };
+    };
+    const dispatchPointer = (
+      target: Element,
+      type: string,
+      x: number,
+      pointerId: number,
+      altKey = false
+    ) =>
+      act(async () => {
+        if (type === 'pointermove') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
+        const event = new MouseEvent(type, { bubbles: true, clientX: x, button: 0, altKey });
+        Object.defineProperty(event, 'pointerId', { value: pointerId });
+        target.dispatchEvent(event);
+      });
+
+    // Drag k-mid from 2.5s (x=500) to x=404 (4px from target at 2.0s -> at=0.4).
+    let mounted = mount(true);
+    await dispatchPointer(mounted.mid, 'pointerdown', 500, 1);
+    await dispatchPointer(mounted.block, 'pointermove', 404, 1);
+    expect(mounted.target.dataset['reviewMagnetEdge']).toBe('point');
+    await dispatchPointer(mounted.block, 'pointerup', 404, 1);
+    expect(onMoveKey).toHaveBeenLastCalledWith('spatial-3d', 'k-mid', expect.closeTo(0.4, 6));
+    expect(mounted.target.dataset['reviewMagnetEdge']).toBeUndefined();
+
+    // Alt bypasses snapping and clears highlight.
+    onMoveKey.mockClear();
+    await dispatchPointer(mounted.mid, 'pointerdown', 500, 2, true);
+    await dispatchPointer(mounted.block, 'pointermove', 404, 2, true);
+    expect(mounted.target.dataset['reviewMagnetEdge']).toBeUndefined();
+    await dispatchPointer(mounted.block, 'pointerup', 404, 2, true);
+    expect(onMoveKey).toHaveBeenLastCalledWith('spatial-3d', 'k-mid', expect.closeTo(2.02 / 5, 5));
+
+    // Global magnet toggle off disables snapping without Alt, and Alt temporarily enables snapping.
+    onMoveKey.mockClear();
+    mounted = mount(false);
+    await dispatchPointer(mounted.mid, 'pointerdown', 500, 3);
+    await dispatchPointer(mounted.block, 'pointermove', 404, 3);
+    expect(mounted.target.dataset['reviewMagnetEdge']).toBeUndefined();
+    await dispatchPointer(mounted.block, 'pointerup', 404, 3);
+    expect(onMoveKey).toHaveBeenLastCalledWith('spatial-3d', 'k-mid', expect.closeTo(2.02 / 5, 5));
+
+    onMoveKey.mockClear();
+    await dispatchPointer(mounted.mid, 'pointerdown', 500, 4, true);
+    await dispatchPointer(mounted.block, 'pointermove', 404, 4, true);
+    expect(mounted.target.dataset['reviewMagnetEdge']).toBe('point');
+    await dispatchPointer(mounted.block, 'pointerup', 404, 4, true);
+    expect(onMoveKey).toHaveBeenLastCalledWith('spatial-3d', 'k-mid', expect.closeTo(0.4, 6));
+    expect(mounted.target.dataset['reviewMagnetEdge']).toBeUndefined();
+  }
+);
+
+it(
+  're-evaluates mounted zoom region drag draft, guide, highlight, and release on stationary Alt' +
+    ' for both global magnet states',
+  async () => {
+    const commit = vi.fn();
+    const region = zoom('z1', 2, 4);
+    const projection = createTrackProjection(10, []);
+    let magnetEnabled = true;
+
+    const mount = () =>
+      act(() => {
+        root.render(
+          <ReviewTimelineMagnets display={projection.display} enabled={magnetEnabled}>
+            <div data-ui="gallery.videoReview.timePlane">
+              <div data-testid="zoom-target" data-review-snap-start="5" data-review-snap-end="6" />
+              <ReviewZoomTrack
+                duration={10}
+                time={0}
+                regions={[region]}
+                edits={[]}
+                toOutputTime={(source) => source}
+                projection={projection}
+                selectedId={region.id}
+                onSelect={vi.fn()}
+                onDragCommit={commit}
+              />
+            </div>
+          </ReviewTimelineMagnets>
+        );
+      });
+
+    mount();
+    const plane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.timePlane"]')!;
+    const lane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.zoomLane"]')!;
+    const target = host.querySelector<HTMLElement>('[data-testid="zoom-target"]')!;
+    const block = lane.querySelector<HTMLElement>('[role="button"]')!;
+    vi.spyOn(plane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 120));
+    vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 36));
+    vi.spyOn(target, 'getBoundingClientRect').mockReturnValue(new DOMRect(500, 0, 100, 24));
+    vi.spyOn(block, 'getBoundingClientRect').mockReturnValue(new DOMRect(200, 0, 200, 24));
+    Object.assign(block, {
+      setPointerCapture: vi.fn(),
+      hasPointerCapture: () => true,
+      releasePointerCapture: vi.fn(),
+    });
+
+    const guideNode = () => lane.querySelector<HTMLElement>('[data-zoom-guide="true"]');
+    const dispatch = async (type: string, x: number, pointerId: number, altKey = false) =>
+      act(async () => {
+        if (type === 'pointermove') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
+        const event = new MouseEvent(type, { bubbles: true, clientX: x, button: 0, altKey });
+        Object.defineProperty(event, 'pointerId', { value: pointerId });
+        block.dispatchEvent(event);
+      });
+
+    // Global magnet ON: stationary Alt keydown unsnaps immediately; pointerup commits unsnapped.
+    await dispatch('pointerdown', 200, 1);
+    await dispatch('pointermove', 305, 1);
+    expect(block.style.left).toBe('30%');
+    expect(guideNode()?.style.left).toBe('50%');
+    expect(target.dataset['reviewMagnetEdge']).toBe('start');
+
+    act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' })));
+    expect(parseFloat(block.style.left)).toBeCloseTo(30.5, 5);
+    expect(guideNode()).toBeNull();
+    expect(target.dataset['reviewMagnetEdge']).toBeUndefined();
+
+    await dispatch('pointerup', 305, 1, true);
+    expect(commit).toHaveBeenLastCalledWith(
+      'z1',
+      expect.objectContaining({
+        start: expect.closeTo(3.05, 6),
+        end: expect.closeTo(5.05, 6),
+      }),
+      'move'
+    );
+
+    // Global magnet OFF: stationary Alt keydown snaps; keyup reverses back to unsnapped.
+    commit.mockClear();
+    magnetEnabled = false;
+    mount();
+    await dispatch('pointerdown', 200, 2);
+    await dispatch('pointermove', 305, 2);
+    expect(parseFloat(block.style.left)).toBeCloseTo(30.5, 5);
+    expect(guideNode()).toBeNull();
+    expect(target.dataset['reviewMagnetEdge']).toBeUndefined();
+
+    act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' })));
+    expect(block.style.left).toBe('30%');
+    expect(guideNode()?.style.left).toBe('50%');
+    expect(target.dataset['reviewMagnetEdge']).toBe('start');
+
+    act(() => window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt' })));
+    expect(parseFloat(block.style.left)).toBeCloseTo(30.5, 5);
+    expect(guideNode()).toBeNull();
+    expect(target.dataset['reviewMagnetEdge']).toBeUndefined();
+
+    await dispatch('pointerup', 305, 2, false);
+    expect(commit).toHaveBeenLastCalledWith(
+      'z1',
+      expect.objectContaining({
+        start: expect.closeTo(3.05, 6),
+        end: expect.closeTo(5.05, 6),
+      }),
       'move'
     );
   }

@@ -1080,6 +1080,67 @@ it('prevents premature blur on note-row edit pointerdown while a new note is ope
   }
 });
 
+it('confirms note entry on Enter with focus restore and deletes an unselected task directly', async () => {
+  const fixture = createEditorFixture(integration);
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    await fixture.click('comments');
+    await fixture.click('addComment');
+    await fixture.fill('First line\nSecond line');
+    const field = fixture.host.querySelector<HTMLTextAreaElement>('textarea.review-note-editor')!;
+    expect(fixture.host.querySelector('.sniptale-field-clear')).toBeNull();
+
+    // Shift+Enter does not submit or prevent default newline input.
+    const shiftEnter = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(async () => {
+      field.dispatchEvent(shiftEnter);
+    });
+    expect(shiftEnter.defaultPrevented).toBe(false);
+    expect(fixture.snapshot.workspace.history).toHaveLength(0);
+
+    // Plain Enter confirms through the existing save path and restores focus to the saved note row.
+    const enter = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(async () => {
+      field.dispatchEvent(enter);
+    });
+    expect(enter.defaultPrevented).toBe(true);
+    expect(fixture.snapshot.workspace.history).toHaveLength(1);
+    const savedRow = fixture.host.querySelector<HTMLButtonElement>('button[data-note-row]')!;
+    expect(document.activeElement).toBe(savedRow);
+
+    // Add a second note (becomes selected), then delete the first unselected note directly.
+    await fixture.click('addComment');
+    await fixture.fill('Second note');
+    await fixture.click('save');
+    const cards = [...fixture.host.querySelectorAll<HTMLLIElement>('.review-inspector-list > li')];
+    expect(cards).toHaveLength(2);
+    const unselectedCard = cards.find((card) => card.textContent?.includes('First line'))!;
+    expect(unselectedCard.getAttribute('data-selected')).toBe('false');
+    const deleteUnselected = unselectedCard.querySelector<HTMLButtonElement>('[data-note-delete]')!;
+    expect(deleteUnselected).not.toBeNull();
+
+    await act(async () => {
+      deleteUnselected.click();
+    });
+    const remainingText = fixture.host.querySelector('.review-inspector-list')?.textContent ?? '';
+    expect(remainingText).not.toContain('First line');
+    expect(remainingText).toContain('Second note');
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
 vi.mock('../../workflows/sync-transfer/editing-admission', () => ({
   ensureNativeEditingRootAvailable: vi.fn(async () => undefined),
 }));

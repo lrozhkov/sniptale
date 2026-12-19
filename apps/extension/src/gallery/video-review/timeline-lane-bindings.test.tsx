@@ -9,8 +9,12 @@ import { ReviewZoomLane, ReviewAudioLane } from './timeline-lane-bindings';
 import type { ReviewZoomTrack } from './zoom-track';
 import type { ReviewAudioTrack } from './audio-track';
 import { ReviewWebcamTrack } from './webcam-track';
+import { ReviewSourceLane } from './timeline-selection';
 import { REVIEW_TIMELINE_DRAG_HOLD_MS } from './timeline-drag';
 import { ReviewTimelineMagnets } from './timeline-magnets';
+import { createQuickEditSourceStyle } from '../../features/video/review/advanced/source-style';
+import { createReviewDisplayMap } from '../../features/video/review/timeline';
+import { anchorReviewVisualDisplay } from '../../features/video/review/visual-anchor';
 import {
   createQuickEditWebcam,
   moveQuickEditWebcamPosition,
@@ -505,7 +509,7 @@ it.each([
   try {
     act(() =>
       root.render(
-        <ReviewTimelineMagnets sourceTime={projection.display.displayToSource}>
+        <ReviewTimelineMagnets display={projection.display} enabled>
           <div data-ui="gallery.videoReview.timePlane">
             {freeze ? (
               <div data-source-end data-review-snap-start="1" data-review-snap-end="2" />
@@ -529,6 +533,7 @@ it.each([
         </ReviewTimelineMagnets>
       )
     );
+    const plane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.timePlane"]')!;
     const marker = host.querySelector<HTMLButtonElement>(
       '[data-ui="gallery.videoReview.webcamPosition"]'
     )!;
@@ -548,6 +553,7 @@ it.each([
       vi.spyOn(editBoundary, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 24));
     }
     const width = projection.display.duration * 100;
+    vi.spyOn(plane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, width, 36));
     vi.spyOn(marker.parentElement!, 'getBoundingClientRect').mockReturnValue(
       new DOMRect(0, 0, width, 36)
     );
@@ -682,6 +688,210 @@ it.each([
   } finally {
     vi.restoreAllMocks();
     act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('uses pure range magnet and post-clamp/collision highlight for source edits and source styles', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const duration = 12;
+  const width = duration * 100; // 100 px/sec
+  const edits: ReviewEdit[] = [
+    { id: 'cut-1', kind: 'cut', start: 2, end: 4, requestedStart: 2, requestedEnd: 4 },
+    {
+      id: 'tr-1',
+      kind: 'transition',
+      start: 6,
+      split: 7,
+      end: 8,
+      requestedStart: 6,
+      requestedEnd: 8,
+      effect: { type: 'dissolve' },
+    },
+  ];
+  const display = createReviewDisplayMap(duration, edits);
+  const styles = [
+    createQuickEditSourceStyle({
+      id: 'style-1',
+      placement: anchorReviewVisualDisplay({ start: 1, end: 3 }, display),
+      appearance: { background: { enabled: false } },
+    })!,
+    createQuickEditSourceStyle({
+      id: 'style-2',
+      placement: anchorReviewVisualDisplay({ start: 5, end: 7 }, display),
+      appearance: { background: { enabled: false } },
+    })!,
+  ];
+  const onChangeEdit = vi.fn();
+  const onChangeSourceStyle = vi.fn();
+  let magnetEnabled = true;
+  const mount = () =>
+    act(async () => {
+      root.render(
+        <ReviewTimelineMagnets display={display} enabled={magnetEnabled}>
+          <div data-ui="gallery.videoReview.timePlane">
+            {/* Valid target at 4.5 and 10.5; transition-clamped target at 7.5; style-colliding target at 5.5 */}
+            <div
+              data-target-valid
+              data-review-snap-domain="display"
+              data-review-snap-start="4.5"
+              data-review-snap-end="10.5"
+            />
+            <div
+              data-target-clamped
+              data-review-snap-domain="display"
+              data-review-snap-start="7.5"
+              data-review-snap-end="7.8"
+            />
+            <div
+              data-target-style-collision
+              data-review-snap-domain="display"
+              data-review-snap-start="5.5"
+              data-review-snap-end="6.2"
+            />
+            <ReviewSourceLane
+              duration={duration}
+              time={0}
+              annotations={[]}
+              edits={edits}
+              sourceStyles={styles}
+              sourceDisplay={display}
+              onSeek={vi.fn()}
+              onSelect={vi.fn()}
+              onComment={vi.fn()}
+              onChangeEdit={onChangeEdit}
+              onChangeSourceStyle={onChangeSourceStyle}
+            />
+          </div>
+        </ReviewTimelineMagnets>
+      );
+    });
+  let now = 1000;
+  try {
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    HTMLElement.prototype.setPointerCapture = vi.fn();
+    HTMLElement.prototype.hasPointerCapture = vi.fn(() => true);
+    HTMLElement.prototype.releasePointerCapture = vi.fn();
+    await mount();
+    const plane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.timePlane"]')!;
+    const lane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.sourceLane"]')!;
+    const validTarget = host.querySelector<HTMLElement>('[data-target-valid]')!;
+    const clampedTarget = host.querySelector<HTMLElement>('[data-target-clamped]')!;
+    const collisionTarget = host.querySelector<HTMLElement>('[data-target-style-collision]')!;
+    vi.spyOn(plane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, width, 100));
+    vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, width, 60));
+    vi.spyOn(validTarget, 'getBoundingClientRect').mockReturnValue(new DOMRect(450, 0, 450, 24));
+    vi.spyOn(clampedTarget, 'getBoundingClientRect').mockReturnValue(new DOMRect(750, 0, 30, 24));
+    vi.spyOn(collisionTarget, 'getBoundingClientRect').mockReturnValue(new DOMRect(550, 0, 70, 24));
+
+    const pointer = async (node: Element, type: string, x: number, altKey = false) => {
+      const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: 12, altKey });
+      Object.defineProperty(event, 'pointerId', { value: 1 });
+      await act(async () => {
+        node.dispatchEvent(event);
+      });
+    };
+
+    // 1. Source edit end resize snaps to valid target at 4.5 and highlights it; Alt clears highlight.
+    const cutBlock = host.querySelector<HTMLElement>('[data-review-removal-key="edit:cut-1"]')!;
+    const cutEndHandle = cutBlock.querySelector<HTMLButtonElement>('[data-edge="end"]')!;
+    await pointer(cutEndHandle, 'pointerdown', 400);
+    await pointer(cutEndHandle, 'pointermove', 447); // +47px -> 4.47, 3px from 4.5
+    expect(validTarget.dataset['reviewMagnetEdge']).toBe('start');
+    await pointer(cutEndHandle, 'pointermove', 447, true); // Alt bypasses & clears highlight
+    expect(validTarget.dataset['reviewMagnetEdge']).toBeUndefined();
+    await pointer(cutEndHandle, 'pointermove', 447, false);
+    expect(validTarget.dataset['reviewMagnetEdge']).toBe('start');
+    await pointer(cutEndHandle, 'pointerup', 447);
+    expect(onChangeEdit).toHaveBeenCalledWith(edits[0], { kind: 'range', start: 2, end: 4.5 });
+
+    // 2. Source edit move snaps on trailing end edge (8.5 + 2 = 10.5) and highlights only winning edge.
+    onChangeEdit.mockClear();
+    await pointer(cutBlock, 'pointerdown', 300);
+    now += REVIEW_TIMELINE_DRAG_HOLD_MS;
+    await pointer(cutBlock, 'pointermove', 947); // +647px -> [8.47, 10.47], 3px from end=10.5
+    expect(validTarget.dataset['reviewMagnetEdge']).toBe('end');
+    await pointer(cutBlock, 'pointerup', 947);
+    expect(onChangeEdit).toHaveBeenCalledWith(edits[0], { kind: 'range', start: 8.5, end: 10.5 });
+
+    // 3. Transition start resize clamped by split clears highlight on clamped target at 7.5.
+    onChangeEdit.mockClear();
+    const trBlock = host.querySelector<HTMLElement>('[data-review-removal-key="edit:tr-1"]')!;
+    const trStartHandle = trBlock.querySelector<HTMLButtonElement>('[data-edge="start"]')!;
+    await pointer(trStartHandle, 'pointerdown', 600);
+    await pointer(trStartHandle, 'pointermove', 747); // +147px -> 7.47 near 7.5, clamped <= split - minSide
+    expect(clampedTarget.dataset['reviewMagnetEdge']).toBeUndefined();
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    await pointer(trStartHandle, 'pointerup', 747);
+    expect(onChangeEdit).not.toHaveBeenCalled();
+
+    // 4. Source style end resize snaps to 4.5 when accepted, clears highlight when clamped by peer style-2 at 5.0.
+    const styleBlock = host.querySelector<HTMLElement>(
+      '[data-review-removal-key="source-style:style-1"]'
+    )!;
+    const styleEndHandle = styleBlock.querySelector<HTMLButtonElement>('[data-edge="end"]')!;
+    await pointer(styleEndHandle, 'pointerdown', 300);
+    await pointer(styleEndHandle, 'pointermove', 447); // +147px -> 4.47, 3px from 4.5
+    expect(validTarget.dataset['reviewMagnetEdge']).toBe('start');
+    await pointer(styleEndHandle, 'pointermove', 547); // +247px -> 5.47 near 5.5, clamped to peer style-2 start (5.0)
+    expect(collisionTarget.dataset['reviewMagnetEdge']).toBeUndefined();
+    expect(validTarget.dataset['reviewMagnetEdge']).toBeUndefined();
+    await pointer(styleEndHandle, 'pointerup', 547);
+    expect(onChangeSourceStyle).toHaveBeenCalledWith('style-1', { start: 1, end: 5 }, 'end');
+
+    // 5. Global toggle off disables snapping without Alt, and Alt temporarily enables snapping for both.
+    onChangeEdit.mockClear();
+    onChangeSourceStyle.mockClear();
+    magnetEnabled = false;
+    await mount();
+    const disabledCutEnd = host.querySelector<HTMLButtonElement>(
+      '[data-review-removal-key="edit:cut-1"] [data-edge="end"]'
+    )!;
+    await pointer(disabledCutEnd, 'pointerdown', 400);
+    await pointer(disabledCutEnd, 'pointermove', 447);
+    expect(validTarget.dataset['reviewMagnetEdge']).toBeUndefined();
+    await pointer(disabledCutEnd, 'pointerup', 447);
+    expect(onChangeEdit).toHaveBeenCalledWith(edits[0], {
+      kind: 'range',
+      start: 2,
+      end: expect.closeTo(4.47, 6),
+    });
+
+    onChangeEdit.mockClear();
+    await pointer(disabledCutEnd, 'pointerdown', 400, true);
+    await pointer(disabledCutEnd, 'pointermove', 447, true);
+    expect(validTarget.dataset['reviewMagnetEdge']).toBe('start');
+    await pointer(disabledCutEnd, 'pointerup', 447, true);
+    expect(onChangeEdit).toHaveBeenCalledWith(edits[0], { kind: 'range', start: 2, end: 4.5 });
+
+    const disabledStyleEnd = host.querySelector<HTMLButtonElement>(
+      '[data-review-removal-key="source-style:style-1"] [data-edge="end"]'
+    )!;
+    await pointer(disabledStyleEnd, 'pointerdown', 300);
+    await pointer(disabledStyleEnd, 'pointermove', 447);
+    expect(validTarget.dataset['reviewMagnetEdge']).toBeUndefined();
+    await pointer(disabledStyleEnd, 'pointerup', 447);
+    expect(onChangeSourceStyle).toHaveBeenCalledWith(
+      'style-1',
+      { start: 1, end: expect.closeTo(4.47, 6) },
+      'end'
+    );
+
+    onChangeSourceStyle.mockClear();
+    await pointer(disabledStyleEnd, 'pointerdown', 300, true);
+    await pointer(disabledStyleEnd, 'pointermove', 447, true);
+    expect(validTarget.dataset['reviewMagnetEdge']).toBe('start');
+    await pointer(disabledStyleEnd, 'pointerup', 447, true);
+    expect(onChangeSourceStyle).toHaveBeenCalledWith('style-1', { start: 1, end: 4.5 }, 'end');
+  } finally {
+    vi.restoreAllMocks();
+    await act(async () => root.unmount());
     host.remove();
     vi.unstubAllGlobals();
   }

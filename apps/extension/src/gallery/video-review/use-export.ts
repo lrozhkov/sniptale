@@ -33,6 +33,7 @@ import {
   resolveQuickEditEffectiveEdits,
   resolveQuickEditEffectiveFeatures,
 } from '../../features/video/review/advanced/effective';
+import { reviewEffectiveActionVisibility } from '../../features/video/review/advanced/track-controls';
 import { hasUsableRecordedCursorTrack } from '../../features/video/review/advanced/cursor-appearance';
 import { downloadGalleryBlob } from '../shared/download';
 import type { LoadedReview } from './use-session';
@@ -647,7 +648,7 @@ function reviewExportInputPlan(
       duration,
       false,
       advanced.interactionTimeline,
-      advanced.ui.tracks
+      reviewEffectiveActionVisibility(advanced)
     ).markers,
     settings: advanced.actionAudio ?? [],
     segments: fullMap,

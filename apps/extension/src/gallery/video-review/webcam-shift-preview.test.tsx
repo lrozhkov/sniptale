@@ -5,11 +5,17 @@ import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import { act, useLayoutEffect, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { drawReviewSceneFrame } from '../../workflows/video-review/scene-frame';
+import {
+  drawReviewSceneBackground,
+  drawReviewSceneFrame,
+} from '../../workflows/video-review/scene-frame';
 import { ReviewWebcamShiftPreview } from './webcam-shift-preview';
 
 const decoder = vi.hoisted(() => ({ frame: vi.fn() }));
-vi.mock('../../workflows/video-review/scene-frame', () => ({ drawReviewSceneFrame: vi.fn() }));
+vi.mock('../../workflows/video-review/scene-frame', () => ({
+  drawReviewSceneBackground: vi.fn(),
+  drawReviewSceneFrame: vi.fn(),
+}));
 vi.mock('./use-zoom-preview-source', () => ({
   useZoomPreviewSource: () => null,
   useZoomPreviewFrame: (_loader: unknown, time: number) => {
@@ -30,8 +36,18 @@ beforeEach(() => {
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
+  vi.mocked(drawReviewSceneBackground).mockClear();
+  vi.mocked(drawReviewSceneFrame).mockClear();
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => null);
 });
+
+function mockCanvasContext() {
+  const clearRect = vi.fn();
+  vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue({
+    clearRect,
+  } as unknown as CanvasRenderingContext2D);
+  return { clearRect };
+}
 
 afterEach(() => {
   act(() => root.unmount());
@@ -142,7 +158,7 @@ it('commits keyboard motion only on the source pane axis', () => {
 });
 
 it('paints the configured crop into a bounded raster and passes the held sample to both panes', () => {
-  vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue({} as CanvasRenderingContext2D);
+  const { clearRect } = mockCanvasContext();
   const camera = vi.fn(() => null);
   mount({
     time: 3.98,
@@ -157,8 +173,15 @@ it('paints the configured crop into a bounded raster and passes the held sample 
   });
   expect(decoder.frame).toHaveBeenLastCalledWith(3.98);
   expect(camera).toHaveBeenLastCalledWith(3.98);
+  expect(vi.mocked(drawReviewSceneBackground).mock.lastCall?.[1]).toMatchObject({
+    canvas: { width: 640, height: 360 },
+    background: { enabled: false },
+    currentTime: 1,
+  });
+  expect(clearRect).toHaveBeenCalledWith(0, 0, 640, 360);
   expect(vi.mocked(drawReviewSceneFrame).mock.lastCall?.[1]).toMatchObject({
     canvas: { width: 640, height: 360 },
+    planeOnly: true,
     layout: {
       visibleVideoRect: { x: 0, y: 0, width: 640, height: 360 },
       videoRect: { x: -256, width: 1280, height: 720 },
@@ -168,7 +191,7 @@ it('paints the configured crop into a bounded raster and passes the held sample 
 });
 
 it('fits the source inside the result-time Style padding without changing its media sample', () => {
-  vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue({} as CanvasRenderingContext2D);
+  const { clearRect } = mockCanvasContext();
   const range = { start: 2, end: 4 };
   const style = createQuickEditSourceStyle({
     id: 'padded-source',
@@ -185,13 +208,24 @@ it('fits the source inside the result-time Style padding without changing its me
   const sourceStyles = [style];
   const segments = buildReviewTimeMap(6, []);
   mount({ time: 1, resultTime: 1, sourceStyles, segments });
+  expect(vi.mocked(drawReviewSceneBackground).mock.lastCall?.[1]).toMatchObject({
+    background: { enabled: false },
+    currentTime: 1,
+  });
   expect(vi.mocked(drawReviewSceneFrame).mock.lastCall?.[1]).toMatchObject({
+    planeOnly: true,
     background: { enabled: false },
     layout: { videoRect: { width: 160, height: 90 } },
   });
   mount({ time: 1, resultTime: 3, sourceStyles, segments });
   expect(decoder.frame).toHaveBeenLastCalledWith(1);
+  expect(vi.mocked(drawReviewSceneBackground).mock.lastCall?.[1]).toMatchObject({
+    background: { enabled: true },
+    currentTime: 3,
+  });
+  expect(clearRect).toHaveBeenCalledWith(0, 0, 160, 90);
   expect(vi.mocked(drawReviewSceneFrame).mock.lastCall?.[1]).toMatchObject({
+    planeOnly: true,
     background: { enabled: true },
     layout: { contentRect: { x: 16, y: 16, width: 128, height: 58 } },
   });
@@ -201,7 +235,7 @@ it('fits the source inside the result-time Style padding without changing its me
 });
 
 it('scales source Style paint geometry once to the bounded inspector canvas', () => {
-  vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue({} as CanvasRenderingContext2D);
+  const { clearRect } = mockCanvasContext();
   mount({
     scene: { width: 3200, height: 1800 },
     sourceLayout: {
@@ -214,8 +248,15 @@ it('scales source Style paint geometry once to the bounded inspector canvas', ()
       },
     },
   });
+  expect(vi.mocked(drawReviewSceneBackground).mock.lastCall?.[1]).toMatchObject({
+    canvas: { width: 640, height: 360 },
+    layout: { contentRect: { x: 20, y: 20, width: 600, height: 320 } },
+    background: { layout: { cornerRadius: 40, blur: 20 } },
+  });
+  expect(clearRect).toHaveBeenCalledWith(0, 0, 640, 360);
   expect(vi.mocked(drawReviewSceneFrame).mock.lastCall?.[1]).toMatchObject({
     canvas: { width: 640, height: 360 },
+    planeOnly: true,
     layout: { contentRect: { x: 20, y: 20, width: 600, height: 320 } },
     background: { layout: { cornerRadius: 40, blur: 20 } },
     sceneScale: 0.2,
@@ -223,16 +264,25 @@ it('scales source Style paint geometry once to the bounded inspector canvas', ()
 });
 
 it('paints the current source before the visible canvas can reach the browser paint', () => {
-  vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue({} as CanvasRenderingContext2D);
+  mockCanvasContext();
   const observe = vi.fn(() => {
-    const canvas = host.querySelector('canvas')!;
-    return { hidden: canvas.hidden, width: canvas.width };
+    const background = host.querySelector<HTMLCanvasElement>(
+      '[data-ui="gallery.videoReview.webcamShiftBackground"]'
+    )!;
+    const source = host.querySelector<HTMLCanvasElement>(
+      '[data-ui="gallery.videoReview.webcamShiftScreen"] canvas'
+    )!;
+    return {
+      hidden: source.hidden,
+      width: source.width,
+      backgroundWidth: background.width,
+    };
   });
   mount({}, observe);
   mount({ scene: { width: 320, height: 180 }, time: 2, resultTime: 2 }, observe);
 
   expect(observe.mock.results.map(({ value }) => value)).toEqual([
-    { hidden: false, width: 160 },
-    { hidden: false, width: 320 },
+    { hidden: false, width: 160, backgroundWidth: 160 },
+    { hidden: false, width: 320, backgroundWidth: 320 },
   ]);
 });

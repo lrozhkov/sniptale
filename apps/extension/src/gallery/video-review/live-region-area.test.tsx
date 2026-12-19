@@ -6,7 +6,12 @@ import {
   createReviewRectangle,
   editRectangleKeys,
 } from '../../features/video/review/annotation-effects/shape';
-import { createReviewAnnotationGeometry } from './annotation-effects-geometry';
+import { cameraSplitPanels } from '../../features/video/project/camera/split';
+import { quickEditProjectionCss } from '../../features/video/composition/motion/spatial-geometry';
+import {
+  createReviewAnnotationGeometry,
+  reviewAnnotationSplitScreenTransform,
+} from './annotation-effects-geometry';
 import type { ReviewAnnotationEditing } from './annotation-effects-overlay';
 import { LiveRegionArea, resizeLiveArea } from './live-region-area';
 it('moves the sample on its curve independently of the destination and releases handles at the end', () => {
@@ -106,4 +111,63 @@ it('stops the dragged corner at the crop inset without moving the opposite one',
     bottom: 0.75,
   });
   expect(after).toEqual({ x: 0.125, y: 0.125, width: 0.375, height: 0.375 });
+});
+
+it('projects and clips placement handles in split screen while leaving overlay/source unchanged', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const size = { width: 640, height: 360 };
+  const geometry = createReviewAnnotationGeometry({
+    source: size,
+    output: size,
+    background: { enabled: false },
+    camera: { scale: 1, centerX: 0.5, centerY: 0.5 },
+  })!;
+  const clip = createReviewRectangle(0, 4, 0, true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const binding = {
+    editor: {
+      previewLane: { enabled: true, shapeClips: [clip] },
+      changeShape: vi.fn(async () => true),
+      pending: false,
+    },
+    liveView: { source: false, blocked: false },
+    selectedId: clip.id,
+    segments: [],
+    time: 1,
+    busy: false,
+  } as unknown as ReviewAnnotationEditing;
+  const shrink = cameraSplitPanels('right', 'shrink').screen;
+  const splitTransform = reviewAnnotationSplitScreenTransform(size, shrink)!;
+  try {
+    act(() =>
+      root.render(
+        <LiveRegionArea binding={binding} geometry={geometry} size={size} splitScreen={shrink} />
+      )
+    );
+    const clipHost = host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.liveRegionSplitClip"]'
+    );
+    expect(clipHost).not.toBeNull();
+    expect(clipHost!.style.clipPath).toContain('inset(');
+    const areaHost = host.querySelector<HTMLElement>('[data-live-source="false"]')!;
+    expect(areaHost.style.transform).toBe(quickEditProjectionCss(splitTransform.matrix));
+
+    // Overlay split keeps ordinary untransformed placement.
+    act(() =>
+      root.render(
+        <LiveRegionArea
+          binding={binding}
+          geometry={geometry}
+          size={size}
+          splitScreen={cameraSplitPanels('right', 'overlay').screen}
+        />
+      )
+    );
+    expect(host.querySelector('[data-ui="gallery.videoReview.liveRegionSplitClip"]')).toBeNull();
+    expect(host.querySelector<HTMLElement>('[data-live-source="false"]')!.style.transform).toBe('');
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
 });

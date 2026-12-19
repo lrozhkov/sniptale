@@ -91,7 +91,11 @@ const renderTrack = (
   assets?: Parameters<typeof ReviewAudioTrack>[0]['assets'],
   projection?: Parameters<typeof ReviewAudioTrack>[0]['projection'],
   waveforms?: Parameters<typeof ReviewAudioTrack>[0]['waveforms'],
-  beforeAction?: Parameters<typeof ReviewAudioTrack>[0]['beforeAction']
+  beforeAction?: Parameters<typeof ReviewAudioTrack>[0]['beforeAction'],
+  outputVisibility?: Pick<
+    Parameters<typeof ReviewAudioTrack>[0],
+    'voiceoverOutputVisible' | 'musicOutputVisible'
+  >
 ) => {
   act(() => {
     root.render(
@@ -109,6 +113,8 @@ const renderTrack = (
           assets={assets}
           hasOriginalAudio={hasOriginalAudio}
           audio={audio ?? { original: { muted: false, volume: 1 }, voiceover: [], music: [] }}
+          voiceoverOutputVisible={outputVisibility?.voiceoverOutputVisible}
+          musicOutputVisible={outputVisibility?.musicOutputVisible}
           snapTimes={snapTimes}
           duration={10}
           selectedId={null}
@@ -166,7 +172,7 @@ it('stacks overlapping voiceovers without moving neighbors and retains rows duri
   expect(moving.style.top).toBe('38px');
   expect(blocks[0]!.style.left).toBe('10%');
   await act(async () =>
-    moving.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 300 }))
+    moving.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 300, altKey: true }))
   );
   expect(onMoveClip).toHaveBeenCalledWith('voiceover', 'second', 3);
   expect(onMoveClip).toHaveBeenCalledOnce();
@@ -281,7 +287,7 @@ it('retains one music gesture owner when the visible pieces disappear during mov
   expect(lane.querySelector('[role="button"]')).toBe(block);
   expect(block.querySelectorAll('[data-music-offset]')).toHaveLength(1);
   await act(async () =>
-    block.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 700 }))
+    block.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 700, altKey: true }))
   );
   expect(onMoveClip).toHaveBeenCalledWith('music', 'music', 3);
 });
@@ -793,17 +799,58 @@ it('retains an audio clip move when pointerup precedes note admission', async ()
   expect(onMoveClip).toHaveBeenCalledExactlyOnceWith('music', 'music', 4);
 });
 
-it('mutes a whole added-audio row only when its nonempty clips are all muted', () => {
+it('derives added-audio row mute from lane output visibility independently of per-clip mute', () => {
   const mutedClip = { ...clip('v1', 0, 2), muted: true };
+  const unmutedClip = clip('v2', 3, 2);
   const audio = { original: { muted: false, volume: 1 }, voiceover: [mutedClip], music: [] };
   const lanes = renderTrack(audio);
   const voiceover = lanes[1]!.closest('[data-review-track-muted]');
-  expect(voiceover?.getAttribute('data-review-track-muted')).toBe('true');
-  expect(
-    lanes[2]!.closest('[data-review-track-muted]')?.getAttribute('data-review-track-muted')
-  ).toBe('false');
-  renderTrack({ ...audio, voiceover: [mutedClip, clip('v2', 3, 2)] });
+  const music = lanes[2]!.closest('[data-review-track-muted]');
   expect(voiceover?.getAttribute('data-review-track-muted')).toBe('false');
+  expect(music?.getAttribute('data-review-track-muted')).toBe('false');
+  expect(
+    lanes[1]!.querySelector<SVGSVGElement>(
+      '[data-audio-id="v1"] [data-ui="gallery.videoReview.waveform"]'
+    )?.style.opacity
+  ).toBe('0.2');
+
+  renderTrack(
+    { ...audio, voiceover: [mutedClip, unmutedClip] },
+    false,
+    [],
+    true,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { voiceoverOutputVisible: false, musicOutputVisible: true }
+  );
+  expect(voiceover?.getAttribute('data-review-track-muted')).toBe('true');
+  expect(music?.getAttribute('data-review-track-muted')).toBe('false');
+  expect(
+    lanes[1]!.querySelector<SVGSVGElement>(
+      '[data-audio-id="v1"] [data-ui="gallery.videoReview.waveform"]'
+    )?.style.opacity
+  ).toBe('0.2');
+  expect(
+    lanes[1]!.querySelector<SVGSVGElement>(
+      '[data-audio-id="v2"] [data-ui="gallery.videoReview.waveform"]'
+    )?.style.opacity
+  ).not.toBe('0.2');
+
+  renderTrack(
+    { ...audio, voiceover: [mutedClip, unmutedClip] },
+    false,
+    [],
+    true,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { voiceoverOutputVisible: true, musicOutputVisible: false }
+  );
+  expect(voiceover?.getAttribute('data-review-track-muted')).toBe('false');
+  expect(music?.getAttribute('data-review-track-muted')).toBe('true');
 });
 
 it.each(['voiceover', 'music'] as const)(
@@ -1388,7 +1435,9 @@ it('resizes anchored voiceover end across Freeze with matching paint, guide, and
     expect(Number.parseFloat(guide.style.left)).toBeCloseTo((4.75 / 14) * 1000, 1);
   }
   await act(async () =>
-    endHandle.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 475, button: 0 }))
+    endHandle.dispatchEvent(
+      new MouseEvent('pointerup', { bubbles: true, clientX: 475, altKey: true, button: 0 })
+    )
   );
   expect(onTrimClip).toHaveBeenCalledOnce();
   expect(onTrimClip.mock.calls[0]![0]).toBe('voiceover');
@@ -1665,7 +1714,7 @@ it('trims anchored Voiceover end across authored gap, non-crossing Freeze, and c
   expect(Number.parseFloat(blockA.style.width)).toBeCloseTo((7.5 / 16) * 100, 3);
   await act(async () =>
     endHandleA.dispatchEvent(
-      new MouseEvent('pointerup', { bubbles: true, clientX: 850, button: 0 })
+      new MouseEvent('pointerup', { bubbles: true, clientX: 850, altKey: true, button: 0 })
     )
   );
   expect(onTrimClip).toHaveBeenCalledOnce();
@@ -1716,7 +1765,7 @@ it('trims anchored Voiceover end across authored gap, non-crossing Freeze, and c
   expect(Number.parseFloat(blockB.style.width)).toBeCloseTo((8 / 14) * 100, 3);
   await act(async () =>
     endHandleB.dispatchEvent(
-      new MouseEvent('pointerup', { bubbles: true, clientX: 900, button: 0 })
+      new MouseEvent('pointerup', { bubbles: true, clientX: 900, altKey: true, button: 0 })
     )
   );
   const committedB = onTrimClip.mock.calls[0]![3] as number;
@@ -1768,7 +1817,7 @@ it('trims anchored Voiceover end across authored gap, non-crossing Freeze, and c
   );
   await act(async () =>
     endHandleC.dispatchEvent(
-      new MouseEvent('pointerup', { bubbles: true, clientX: 900, button: 0 })
+      new MouseEvent('pointerup', { bubbles: true, clientX: 900, altKey: true, button: 0 })
     )
   );
   expect(onTrimClip.mock.calls[0]![3] as number).toBeCloseTo(7, 5);
@@ -2059,16 +2108,28 @@ it('draws only markers within the current audio trim', () => {
 it.each(['voiceover', 'music'] as const)(
   'keeps %s row, toggle and clip pieces mounted across shared muted off and on transitions',
   async (lane) => {
+    const audio: QuickEditAudioState = {
+      original: { volume: 1, muted: false },
+      voiceover:
+        lane === 'voiceover'
+          ? [clip('clip-1', 1, 3), { ...clip('clip-muted', 5, 2), muted: true }]
+          : [],
+      music:
+        lane === 'music'
+          ? [
+              { ...clip('clip-1', 1, 3), role: 'sfx' },
+              { ...clip('clip-muted', 5, 2), role: 'sfx', muted: true },
+            ]
+          : [],
+    };
     function Harness() {
-      const [audio, setAudio] = useState<QuickEditAudioState>(() => ({
-        original: { volume: 1, muted: false },
-        voiceover: lane === 'voiceover' ? [clip('clip-1', 1, 3)] : [],
-        music: lane === 'music' ? [{ ...clip('clip-1', 1, 3), role: 'sfx' }] : [],
-      }));
+      const [outputVisible, setOutputVisible] = useState({ voiceover: true, music: true });
       return (
         <ReviewAudioTrack
           lane={lane}
           audio={audio}
+          voiceoverOutputVisible={outputVisible.voiceover}
+          musicOutputVisible={outputVisible.music}
           duration={10}
           selectedId={null}
           busy={false}
@@ -2077,14 +2138,8 @@ it.each(['voiceover', 'music'] as const)(
           onTrimClip={onTrimClip}
           onOriginal={onOriginal}
           onImportFile={onImportFile}
-          onMuteLane={(target) =>
-            setAudio((current) => {
-              const allMuted = current[target].every((item) => item.muted);
-              return {
-                ...current,
-                [target]: current[target].map((item) => ({ ...item, muted: !allMuted })),
-              };
-            })
+          onToggleOutput={(target, visible) =>
+            setOutputVisible((current) => ({ ...current, [target]: visible }))
           }
         />
       );
@@ -2094,21 +2149,42 @@ it.each(['voiceover', 'music'] as const)(
     const header = () => host.querySelector(`[data-review-header-track="${lane}"]`)!;
     const toggle = () => header().querySelector<HTMLButtonElement>('[data-track-controls] button')!;
     const piece = () => row().querySelector('[data-audio-id="clip-1"] > .review-timeline-item');
-    expect(row().getAttribute('data-review-track-muted')).toBe('false');
-    expect(header().getAttribute('data-review-header-muted')).toBe('false');
-    expect(piece()).not.toBeNull();
-
-    await act(async () => toggle().click());
-    expect(row().getAttribute('data-review-track-muted')).toBe('true');
-    expect(header().getAttribute('data-review-header-muted')).toBe('true');
-    expect(toggle().getAttribute('aria-pressed')).toBe('false');
-    expect(piece()).not.toBeNull();
-
-    await act(async () => toggle().click());
+    const waveformOpacity = (id: string) =>
+      row().querySelector<SVGSVGElement>(
+        `[data-audio-id="${id}"] [data-ui="gallery.videoReview.waveform"]`
+      )?.style.opacity;
+    const initialRow = row();
+    const initialHeader = header();
+    const initialToggle = toggle();
+    const initialPiece = piece();
     expect(row().getAttribute('data-review-track-muted')).toBe('false');
     expect(header().getAttribute('data-review-header-muted')).toBe('false');
     expect(toggle().getAttribute('aria-pressed')).toBe('true');
-    expect(piece()).not.toBeNull();
+    expect(initialPiece).not.toBeNull();
+    expect(waveformOpacity('clip-1')).not.toBe('0.2');
+    expect(waveformOpacity('clip-muted')).toBe('0.2');
+
+    await act(async () => toggle().click());
+    expect(row()).toBe(initialRow);
+    expect(header()).toBe(initialHeader);
+    expect(toggle()).toBe(initialToggle);
+    expect(piece()).toBe(initialPiece);
+    expect(row().getAttribute('data-review-track-muted')).toBe('true');
+    expect(header().getAttribute('data-review-header-muted')).toBe('true');
+    expect(toggle().getAttribute('aria-pressed')).toBe('false');
+    expect(waveformOpacity('clip-1')).not.toBe('0.2');
+    expect(waveformOpacity('clip-muted')).toBe('0.2');
+
+    await act(async () => toggle().click());
+    expect(row()).toBe(initialRow);
+    expect(header()).toBe(initialHeader);
+    expect(toggle()).toBe(initialToggle);
+    expect(piece()).toBe(initialPiece);
+    expect(row().getAttribute('data-review-track-muted')).toBe('false');
+    expect(header().getAttribute('data-review-header-muted')).toBe('false');
+    expect(toggle().getAttribute('aria-pressed')).toBe('true');
+    expect(waveformOpacity('clip-1')).not.toBe('0.2');
+    expect(waveformOpacity('clip-muted')).toBe('0.2');
   }
 );
 
@@ -2183,5 +2259,347 @@ it(
     expect(block.getAttribute('data-review-dragging')).toBe('true');
     await send('pointerup', 194, true);
     expect(onMoveClip).toHaveBeenCalledTimes(1);
+  }
+);
+
+it(
+  'does not trigger phantom snaps or highlights on the opposite edge during audio resize' +
+    ' and clears highlight when clamped',
+  async () => {
+    const projection = createTrackProjection(10, []);
+    await act(async () =>
+      root.render(
+        <ReviewTimelineMagnets display={projection.display} enabled={true}>
+          <div data-ui="gallery.videoReview.timePlane">
+            <div
+              data-review-removal-key="other:phantom-start"
+              data-review-snap-domain="display"
+              data-review-snap-start="3"
+              data-review-snap-end="3"
+            />
+            <div
+              data-review-removal-key="other:phantom-end"
+              data-review-snap-domain="display"
+              data-review-snap-start="5"
+              data-review-snap-end="5"
+            />
+            <div
+              data-review-removal-key="other:clamped-end"
+              data-review-snap-domain="display"
+              data-review-snap-start="6"
+              data-review-snap-end="6"
+            />
+            <ReviewAudioTrack
+              lane="voiceover"
+              projection={projection}
+              assets={new Map([['asset:1', { filename: 'voice.wav', duration: 4 }]])}
+              audio={{
+                original: { volume: 1, muted: false },
+                voiceover: [{ ...clip('a1', 2, 2), sourceOffset: 1 }],
+                music: [],
+              }}
+              duration={10}
+              selectedId={null}
+              busy={false}
+              onSelect={onSelect}
+              onMoveClip={onMoveClip}
+              onTrimClip={onTrimClip}
+              onOriginal={onOriginal}
+              onImportFile={onImportFile}
+            />
+          </div>
+        </ReviewTimelineMagnets>
+      )
+    );
+    const plane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.timePlane"]')!;
+    vi.spyOn(plane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 120));
+    const phantomStart = host.querySelector<HTMLElement>(
+      '[data-review-removal-key="other:phantom-start"]'
+    )!;
+    const phantomEnd = host.querySelector<HTMLElement>(
+      '[data-review-removal-key="other:phantom-end"]'
+    )!;
+    const clampedEnd = host.querySelector<HTMLElement>(
+      '[data-review-removal-key="other:clamped-end"]'
+    )!;
+    vi.spyOn(phantomStart, 'getBoundingClientRect').mockReturnValue(new DOMRect(300, 10, 2, 24));
+    vi.spyOn(phantomEnd, 'getBoundingClientRect').mockReturnValue(new DOMRect(500, 10, 2, 24));
+    vi.spyOn(clampedEnd, 'getBoundingClientRect').mockReturnValue(new DOMRect(600, 10, 2, 24));
+
+    const lane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.audioLane"]')!;
+    vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 40, 1000, 32));
+    const block = lane.querySelector<HTMLDivElement>('[data-audio-id="a1"]')!;
+    vi.spyOn(block, 'getBoundingClientRect').mockReturnValue(new DOMRect(200, 40, 200, 32));
+    Object.assign(block, {
+      setPointerCapture: vi.fn(),
+      hasPointerCapture: () => false,
+      releasePointerCapture: vi.fn(),
+    });
+
+    // Resize end from 4s -> 4.96s: phantom start+delta would be 2.96s (within 8px of 3s),
+    // but only the active end edge is evaluated (and 4.96s snaps to 5s).
+    const endHandle = block.querySelector<HTMLElement>('[data-audio-edge="end"]')!;
+    await act(async () =>
+      endHandle.dispatchEvent(
+        new MouseEvent('pointerdown', { bubbles: true, clientX: 400, clientY: 56, button: 0 })
+      )
+    );
+    await act(async () =>
+      block.dispatchEvent(
+        new MouseEvent('pointermove', { bubbles: true, clientX: 496, clientY: 56, button: 0 })
+      )
+    );
+    expect(phantomStart.getAttribute('data-review-magnet-edge')).toBeNull();
+    expect(phantomEnd.getAttribute('data-review-magnet-edge')).toBe('point');
+
+    // Drag end to 5.96s (near 6s target), but assetDuration=3 clamps end to 5s -> highlight must clear.
+    await act(async () =>
+      block.dispatchEvent(
+        new MouseEvent('pointermove', { bubbles: true, clientX: 596, clientY: 56, button: 0 })
+      )
+    );
+    expect(clampedEnd.getAttribute('data-review-magnet-edge')).toBeNull();
+    expect(phantomEnd.getAttribute('data-review-magnet-edge')).toBeNull();
+    expect(block.style.width).toBe('30%');
+    await act(async () =>
+      block.dispatchEvent(
+        new MouseEvent('pointerup', { bubbles: true, clientX: 596, clientY: 56, button: 0 })
+      )
+    );
+    expect(onTrimClip).toHaveBeenLastCalledWith('voiceover', 'a1', 'end', 5, 4);
+
+    // Resize start from 2s -> 1s (no target near 1s): phantom end+delta would be 3s
+    // (exact hit on phantomStart), so only the active start edge may be evaluated.
+    const startHandle = block.querySelector<HTMLElement>('[data-audio-edge="start"]')!;
+    await act(async () =>
+      startHandle.dispatchEvent(
+        new MouseEvent('pointerdown', { bubbles: true, clientX: 200, clientY: 56, button: 0 })
+      )
+    );
+    await act(async () =>
+      block.dispatchEvent(
+        new MouseEvent('pointermove', { bubbles: true, clientX: 100, clientY: 56, button: 0 })
+      )
+    );
+    expect(phantomStart.getAttribute('data-review-magnet-edge')).toBeNull();
+    expect(phantomEnd.getAttribute('data-review-magnet-edge')).toBeNull();
+    await act(async () =>
+      block.dispatchEvent(
+        new MouseEvent('pointerup', { bubbles: true, clientX: 100, clientY: 56, button: 0 })
+      )
+    );
+    expect(onTrimClip).toHaveBeenLastCalledWith('voiceover', 'a1', 'start', 1, 4);
+  }
+);
+
+it('ignores targets across a 10s cut and respects global magnet toggle and Alt bypass for audio move', async () => {
+  const cut: ReviewEdit = {
+    id: 'cut-1',
+    kind: 'cut',
+    start: 2,
+    end: 12,
+    requestedStart: 2,
+    requestedEnd: 12,
+  };
+  const projection = createTrackProjection(20, [cut]);
+  const renderWithMagnet = async (enabled: boolean) => {
+    await act(async () =>
+      root.render(
+        <ReviewTimelineMagnets display={projection.display} enabled={enabled}>
+          <div data-ui="gallery.videoReview.timePlane">
+            <div
+              data-review-removal-key="other:before-cut"
+              data-review-snap-domain="display"
+              data-review-snap-start="1.8"
+              data-review-snap-end="1.8"
+            />
+            <div
+              data-review-removal-key="other:after-cut"
+              data-review-snap-domain="display"
+              data-review-snap-start="12"
+              data-review-snap-end="14"
+            />
+            <ReviewAudioTrack
+              lane="voiceover"
+              projection={projection}
+              snapTimes={[1.8]}
+              audio={{
+                original: { volume: 1, muted: false },
+                voiceover: [{ ...clip('v1', 0, 1), timeDomain: 'result' }],
+                music: [],
+              }}
+              duration={20}
+              selectedId={null}
+              busy={false}
+              onSelect={onSelect}
+              onMoveClip={onMoveClip}
+              onTrimClip={onTrimClip}
+              onOriginal={onOriginal}
+              onImportFile={onImportFile}
+            />
+          </div>
+        </ReviewTimelineMagnets>
+      )
+    );
+    const plane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.timePlane"]')!;
+    vi.spyOn(plane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 2000, 120));
+    const beforeCut = host.querySelector<HTMLElement>(
+      '[data-review-removal-key="other:before-cut"]'
+    )!;
+    const afterCut = host.querySelector<HTMLElement>(
+      '[data-review-removal-key="other:after-cut"]'
+    )!;
+    vi.spyOn(beforeCut, 'getBoundingClientRect').mockReturnValue(new DOMRect(180, 10, 2, 24));
+    vi.spyOn(afterCut, 'getBoundingClientRect').mockReturnValue(new DOMRect(1200, 10, 200, 24));
+    const lane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.audioLane"]')!;
+    vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 40, 2000, 32));
+    const block = lane.querySelector<HTMLDivElement>('[data-audio-id="v1"]')!;
+    vi.spyOn(block, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 40, 100, 32));
+    Object.assign(block, {
+      setPointerCapture: vi.fn(),
+      hasPointerCapture: () => false,
+      releasePointerCapture: vi.fn(),
+    });
+    return { beforeCut, afterCut, block };
+  };
+
+  // Enabled: moving end to display 1.95s (result 1.95s, near cut at result 2.0s / display 12s)
+  // must NOT snap to or highlight after-cut at display 12s.
+  let ui = await renderWithMagnet(true);
+  await act(async () =>
+    ui.block.dispatchEvent(
+      new MouseEvent('pointerdown', { bubbles: true, clientX: 0, clientY: 56, button: 0 })
+    )
+  );
+  now += REVIEW_TIMELINE_DRAG_HOLD_MS;
+  await act(async () =>
+    ui.block.dispatchEvent(
+      new MouseEvent('pointermove', { bubbles: true, clientX: 95, clientY: 56, button: 0 })
+    )
+  );
+  expect(ui.afterCut.getAttribute('data-review-magnet-edge')).toBeNull();
+  expect(ui.beforeCut.getAttribute('data-review-magnet-edge')).toBeNull();
+
+  // Moving end to display 1.76s (within 8px of before-cut at 1.8s) snaps and highlights before-cut.
+  await act(async () =>
+    ui.block.dispatchEvent(
+      new MouseEvent('pointermove', { bubbles: true, clientX: 76, clientY: 56, button: 0 })
+    )
+  );
+  expect(ui.beforeCut.getAttribute('data-review-magnet-edge')).toBe('point');
+
+  // Holding Alt bypasses snap and clears highlight.
+  await act(async () =>
+    ui.block.dispatchEvent(
+      new MouseEvent('pointermove', {
+        bubbles: true,
+        clientX: 76,
+        clientY: 56,
+        button: 0,
+        altKey: true,
+      })
+    )
+  );
+  expect(ui.beforeCut.getAttribute('data-review-magnet-edge')).toBeNull();
+  await act(async () =>
+    ui.block.dispatchEvent(
+      new MouseEvent('pointerup', {
+        bubbles: true,
+        clientX: 76,
+        clientY: 56,
+        button: 0,
+        altKey: true,
+      })
+    )
+  );
+  expect(onMoveClip).toHaveBeenLastCalledWith('voiceover', 'v1', 0.76);
+
+  // Disabled global toggle: suppresses both DOM targets and fallback snapTimes.
+  onMoveClip.mockClear();
+  ui = await renderWithMagnet(false);
+  await act(async () =>
+    ui.block.dispatchEvent(
+      new MouseEvent('pointerdown', { bubbles: true, clientX: 0, clientY: 56, button: 0 })
+    )
+  );
+  now += REVIEW_TIMELINE_DRAG_HOLD_MS;
+  await act(async () =>
+    ui.block.dispatchEvent(
+      new MouseEvent('pointermove', { bubbles: true, clientX: 76, clientY: 56, button: 0 })
+    )
+  );
+  expect(ui.beforeCut.getAttribute('data-review-magnet-edge')).toBeNull();
+  await act(async () =>
+    ui.block.dispatchEvent(
+      new MouseEvent('pointerup', { bubbles: true, clientX: 76, clientY: 56, button: 0 })
+    )
+  );
+  expect(onMoveClip).toHaveBeenLastCalledWith('voiceover', 'v1', 0.76);
+});
+
+it(
+  'toggles voiceover and music lane output visibility independently' +
+    ' of per-clip mute flags and empty lanes',
+  async () => {
+    const onToggleOutput = vi.fn();
+    const voiceClips: QuickEditAudioClip[] = [
+      { ...clip('v1', 1, 2), muted: true },
+      { ...clip('v2', 4, 2), muted: false },
+    ];
+    const audio: QuickEditAudioState = {
+      original: { muted: false, volume: 1 },
+      voiceover: voiceClips,
+      music: [],
+    };
+    const renderAudio = (voiceoverOutputVisible: boolean, musicOutputVisible: boolean) =>
+      act(() => {
+        root.render(
+          <ReviewAudioTrack
+            audio={audio}
+            voiceoverOutputVisible={voiceoverOutputVisible}
+            musicOutputVisible={musicOutputVisible}
+            onToggleOutput={onToggleOutput}
+            duration={10}
+            selectedId={null}
+            busy={false}
+            onSelect={onSelect}
+            onMoveClip={onMoveClip}
+            onTrimClip={onTrimClip}
+            onOriginal={onOriginal}
+            onImportFile={onImportFile}
+          />
+        );
+      });
+
+    renderAudio(true, true);
+    const voiceRow = host.querySelector('[data-review-track="voiceover"]')!;
+    const musicRow = host.querySelector('[data-review-track="music"]')!;
+    const voiceMute = voiceRow.querySelector<HTMLButtonElement>('[data-track-controls] button')!;
+    const musicMute = musicRow.querySelector<HTMLButtonElement>('[data-track-controls] button')!;
+
+    expect(voiceRow.getAttribute('data-review-track-muted')).toBe('false');
+    expect(musicRow.getAttribute('data-review-track-muted')).toBe('false');
+    expect(voiceMute.disabled).toBe(false);
+    expect(musicMute.disabled).toBe(false);
+    expect(voiceMute.getAttribute('aria-pressed')).toBe('true');
+    expect(musicMute.getAttribute('aria-pressed')).toBe('true');
+
+    await act(async () => voiceMute.click());
+    expect(onToggleOutput).toHaveBeenCalledWith('voiceover', false);
+    // Per-clip muted flags remain completely untouched.
+    expect(voiceClips.map((item) => item.muted)).toEqual([true, false]);
+
+    await act(async () => musicMute.click());
+    expect(onToggleOutput).toHaveBeenCalledWith('music', false);
+
+    renderAudio(false, false);
+    expect(voiceRow.getAttribute('data-review-track-muted')).toBe('true');
+    expect(musicRow.getAttribute('data-review-track-muted')).toBe('true');
+    expect(voiceMute.getAttribute('aria-pressed')).toBe('false');
+    expect(musicMute.getAttribute('aria-pressed')).toBe('false');
+
+    await act(async () => voiceMute.click());
+    expect(onToggleOutput).toHaveBeenLastCalledWith('voiceover', true);
+    expect(voiceClips.map((item) => item.muted)).toEqual([true, false]);
   }
 );

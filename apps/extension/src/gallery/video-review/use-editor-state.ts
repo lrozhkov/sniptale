@@ -4,7 +4,11 @@ import {
   createReviewTimelineDragIntent,
   type ReviewTimelineDragIntent,
 } from './timeline-drag';
-import { ReviewTrackLocked } from '../../features/video/review/advanced/track-controls';
+import {
+  ReviewTrackLocked,
+  reviewTrackEnabled,
+  reviewTrackOutputVisible,
+} from '../../features/video/review/advanced/track-controls';
 import { reviewPlaybackFailureMessage } from './feedback';
 import type { ReviewTransportFailure } from './transport';
 import { reviewInsertionTarget, reviewResultInsertionContext } from './range-placement';
@@ -191,41 +195,31 @@ export function useReviewEditorState(resource: LoadedReview, mappedOriginal = fa
     () => resolveQuickEditEffectiveState(advanced).actionsApplied,
     [advanced]
   );
+  const mouseApplied =
+    actionsApplied &&
+    reviewTrackEnabled(advanced.ui, 'mouse') &&
+    reviewTrackOutputVisible(advanced, 'mouse');
+  const keyboardApplied =
+    actionsApplied &&
+    reviewTrackEnabled(advanced.ui, 'keyboard') &&
+    reviewTrackOutputVisible(advanced, 'keyboard');
   const clickCues = useMemo(
     () =>
       scheduleReviewClicks(
         wiring.projected.markers,
-        actionsApplied && (advanced.ui.tracks.mouse ?? advanced.ui.tracks.actions) !== false
-          ? (advanced.clickAnimations ?? [])
-          : [],
+        mouseApplied ? (advanced.clickAnimations ?? []) : [],
         core.timeline.timeMap.getSegments()
       ),
-    [
-      wiring.projected.markers,
-      actionsApplied,
-      advanced.clickAnimations,
-      advanced.ui.tracks.mouse,
-      advanced.ui.tracks.actions,
-      core.timeline.timeMap,
-    ]
+    [wiring.projected.markers, mouseApplied, advanced.clickAnimations, core.timeline.timeMap]
   );
   const keyCues = useMemo(
     () =>
       scheduleReviewKeys(
         wiring.projected.markers,
-        actionsApplied && (advanced.ui.tracks.keyboard ?? advanced.ui.tracks.actions) !== false
-          ? (advanced.keyAnimations ?? [])
-          : [],
+        keyboardApplied ? (advanced.keyAnimations ?? []) : [],
         core.timeline.timeMap.getSegments()
       ),
-    [
-      wiring.projected.markers,
-      actionsApplied,
-      advanced.keyAnimations,
-      advanced.ui.tracks.keyboard,
-      advanced.ui.tracks.actions,
-      core.timeline.timeMap,
-    ]
+    [wiring.projected.markers, keyboardApplied, advanced.keyAnimations, core.timeline.timeMap]
   );
   const state = assembleReviewEditorState(core, wiring);
   const effectiveEdits = useMemo(
@@ -534,6 +528,8 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
       lane: base.advanced.annotationEffects,
       readLane: () => base.advancedState.readCurrentContent().annotationEffects,
       setLane: base.advancedState.setAnnotationEffects,
+      setOutputVisible: (visible) =>
+        base.advancedState.setTrackOutputVisibility('annotationEffects', visible),
       readContentCapture: base.advancedState.readContentCapture,
       readPendingContentCaptures: base.advancedState.readPendingContentCaptures,
       readContentBaseline: base.advancedState.readContentBaseline,
@@ -1122,6 +1118,14 @@ function useReviewEditorTimeline(
     () => resolveQuickEditEffectiveEdits(snapshot.document.edits, advanced.ui.mode),
     [snapshot.document.edits, advanced.ui.mode]
   );
+  const keyboardAudioEnabled =
+    reviewTrackEnabled(advanced.ui, 'keyboard') && reviewTrackOutputVisible(advanced, 'keyboard');
+  const mouseAudioEnabled =
+    reviewTrackEnabled(advanced.ui, 'mouse') && reviewTrackOutputVisible(advanced, 'mouse');
+  const interactionEnabled = useMemo(
+    () => ({ keyboard: keyboardAudioEnabled, mouse: mouseAudioEnabled }),
+    [keyboardAudioEnabled, mouseAudioEnabled]
+  );
   const {
     video,
     pause,
@@ -1156,7 +1160,7 @@ function useReviewEditorTimeline(
     music: features.music,
     ...(advanced.actionAudio ? { actionAudio: advanced.actionAudio } : {}),
     interactionTimeline: advanced.interactionTimeline,
-    interactionEnabled: advanced.ui.tracks,
+    interactionEnabled,
     actionsApplied: features.actionAudioApplied,
     onSeek: (next) => {
       setSelection((current) =>
@@ -1475,6 +1479,7 @@ function reviewAdvancedControls(
       }),
     setTrackLocked: advancedState.setTrackLocked,
     setTrackVisibility: advancedState.setTrackVisibility,
+    setTrackOutputVisibility: advancedState.setTrackOutputVisibility,
     setOverlaysVisible: advancedState.setOverlaysVisible,
     setWorkspaceColor: advancedState.setWorkspaceColor,
     setTimelinePreferences: advancedState.setTimelinePreferences,

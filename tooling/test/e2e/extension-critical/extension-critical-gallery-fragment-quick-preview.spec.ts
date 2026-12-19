@@ -269,8 +269,11 @@ async function readPreviewGeometry(preview: Locator) {
       header: box(modal.firstElementChild),
       footer: box(modal.lastElementChild),
       close: box(modal.querySelector('.sniptale-modal-close')),
+      controls: box(dialog.querySelector('[data-ui="gallery.preview.player.controls"]')),
       fullscreen: box(
-        dialog.querySelector('[data-ui="gallery.videoReview.quickPreviewFullscreen"]')
+        dialog.querySelector(
+          '[data-ui="gallery.preview.player.controls-row"] > div:last-child > div:last-child button'
+        )
       ),
       download: box(dialog.querySelector('[data-ui="gallery.videoReview.quickPreviewDownload"]')),
       bodyContentWidth:
@@ -334,6 +337,7 @@ function previewGeometryProblems(m: PreviewGeometry, viewport: Size, source: Siz
   const controls = {
     header: m.header,
     close: m.close,
+    controls: m.controls,
     footer: m.footer,
     fullscreen: m.fullscreen,
     download: m.download,
@@ -456,10 +460,14 @@ for (const variant of PRIMARY_BROWSER_VIEWPORTS) {
           .locator('[data-ui="gallery.videoReview.quickPreviewFooter"]')
           .getByRole('button', { name: label('common.actions.close'), exact: true })
       ).toHaveCount(0);
+      await expect(
+        preview.locator('[data-ui="gallery.videoReview.quickPreviewFooter"] button')
+      ).toHaveCount(1);
+      await expect(preview.locator('[data-ui="gallery.preview.player"]')).toBeVisible();
       await page.screenshot({ path: info.outputPath('quick-preview-ready.png'), fullPage: false });
 
       const expand = preview.getByRole('button', {
-        name: label('videoEditor.stage.enterFullscreen'),
+        name: label('gallery.preview.player.fullscreen'),
         exact: true,
       });
       await expand.click();
@@ -497,6 +505,8 @@ for (const variant of PRIMARY_BROWSER_VIEWPORTS) {
       const download = await downloading;
       expect(download.suggestedFilename()).toMatch(/_fragment-2\.000-4\.000\.webm$/);
       await page.keyboard.press('Escape');
+      await expect(preview).toBeVisible();
+      await preview.locator('.sniptale-modal-close').click();
       await expect(preview).toHaveCount(0);
       await expect(review).toBeVisible();
       await expect(trigger).toBeFocused();
@@ -634,7 +644,7 @@ test('cancels pending preview and recovers without a download at short and narro
       path: info.outputPath('quick-preview-narrow-ready.png'),
       fullPage: false,
     });
-    await page.keyboard.press('Escape');
+    await preview.locator('.sniptale-modal-close').click();
     await expect(preview).toHaveCount(0);
     await expect(review).toBeVisible();
     await page.evaluate(() => {
@@ -649,13 +659,13 @@ test('cancels pending preview and recovers without a download at short and narro
     await expect(retry).toBeEnabled();
     await expectCompactPreview(page, preview, retry);
     await page.screenshot({ path: info.outputPath('quick-preview-failed.png'), fullPage: false });
-    await page.keyboard.press('Escape');
+    await preview.locator('.sniptale-modal-close').click();
     await expect(preview).toHaveCount(0);
 
     await page.evaluate(() => document.body.setAttribute('data-preview-arm', 'true'));
     await trigger.click();
     await expect(page.locator('body')).toHaveAttribute('data-preview-held', 'true');
-    await page.keyboard.press('Escape');
+    await preview.locator('.sniptale-modal-close').click();
     await expect(preview).toHaveCount(0);
     await page.evaluate(() => window.dispatchEvent(new Event('release-quick-preview')));
     await expect(trigger).toBeEnabled();
@@ -725,7 +735,7 @@ for (const output of SYNTHETIC_OUTPUTS) {
           fullPage: false,
         });
       }
-      await page.keyboard.press('Escape');
+      await preview.locator('.sniptale-modal-close').click();
       await expect(preview).toHaveCount(0);
       await expect(trigger).toBeFocused();
     } finally {
@@ -755,7 +765,10 @@ async function openPrivacyDeletion(context: BrowserContext, origin: string) {
 
 async function selectPrivacyDeletion(settings: Page) {
   await settings.getByRole('button', { name: 'Access and data', exact: true }).click();
-  await settings.getByRole('button', { name: 'Privacy', exact: true }).click();
+  await settings
+    .locator('[data-ui="settings.subpage-tabs"]')
+    .getByRole('tab', { name: 'Privacy', exact: true })
+    .click();
   await settings.getByRole('button', { name: 'Delete Data', exact: true }).click();
 }
 

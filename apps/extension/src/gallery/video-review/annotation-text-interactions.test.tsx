@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
 import { createReviewRectangle } from '../../features/video/review/annotation-effects/shape';
+import {
+  cameraSplitPanels,
+  interpolateCameraScreen,
+  type CameraScreenPanel,
+} from '../../features/video/project/camera/split';
+import { shapeParent } from '../../features/video/project/motion/shape-parent';
 import { createLiveTool } from './live-region-edit';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -32,6 +38,7 @@ import { prepareTranslations, translate, type AppLocale } from '../../platform/i
 import { catalogFixtureMessages } from '../../platform/i18n/catalog-fixture.test-support';
 import {
   createReviewAnnotationGeometry,
+  reviewAnnotationSplitScreenTransform,
   reviewAnnotationTextAttachment,
   type ReviewAnnotationGeometry,
 } from './annotation-effects-geometry';
@@ -850,7 +857,7 @@ function renderOverlay(binding: ReviewAnnotationEditing, plane = size) {
   });
   return target;
 }
-function pointer(node: SVGRectElement, type: string, x: number, y: number, id = 1, button = 0) {
+function pointer(node: SVGGeometryElement, type: string, x: number, y: number, id = 1, button = 0) {
   const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, button });
   Object.defineProperty(event, 'pointerId', { value: id });
   act(() => node.dispatchEvent(event));
@@ -1025,6 +1032,211 @@ it.each([false, true])(
     expect(editor.commitGesture).toHaveBeenCalledOnce();
   }
 );
+
+it('projects text overlays into split panes, unprojects drags, and keeps overlay untransformed', () => {
+  const shrink = cameraSplitPanels('right', 'shrink').screen;
+  const shift = cameraSplitPanels('right', 'shift', {
+    ratio: '1/2',
+    screenPan: { x: 0.2, y: 0 },
+  }).screen;
+  const interpolated = interpolateCameraScreen(shrink, shift, 0.5);
+  const overlaySplit = cameraSplitPanels('right', 'overlay').screen;
+
+  const baseGeometry = createReviewAnnotationGeometry({
+    source: size,
+    output: size,
+    background: { enabled: false },
+    camera: { scale: 1, centerX: 0.5, centerY: 0.5 },
+  })!;
+  const zoomGeometry = createReviewAnnotationGeometry({
+    source: size,
+    output: size,
+    background: { enabled: false },
+    camera: { scale: 2, centerX: 0.5, centerY: 0.5 },
+  })!;
+
+  const mountTextOverlay = (
+    binding: ReviewAnnotationEditing,
+    geometry: ReviewAnnotationGeometry,
+    splitScreen?: CameraScreenPanel | null
+  ) => {
+    act(() =>
+      root.render(
+        <ReviewAnnotationTextOverlay
+          binding={binding}
+          size={size}
+          geometry={geometry}
+          splitScreen={splitScreen}
+        />
+      )
+    );
+    const view = host.querySelector<SVGSVGElement>(
+      '[data-ui="gallery.videoReview.annotationTextOverlay"]'
+    )!;
+    const target = view.querySelector<SVGGeometryElement>('[role="button"]')!;
+    vi.spyOn(view, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 0, size.width, size.height)
+    );
+    Object.assign(target, {
+      setPointerCapture: vi.fn(),
+      hasPointerCapture: vi.fn(() => true),
+      releasePointerCapture: vi.fn(),
+    });
+    return { view, target };
+  };
+
+  // Viewport text across shrink, shift, and interpolated split panes.
+  for (const split of [shrink, shift, interpolated]) {
+    const { binding, editor } = fixture();
+    const { target } = mountTextOverlay(binding, baseGeometry, split);
+    const expected = reviewAnnotationSplitScreenTransform(baseGeometry.viewport, split)!;
+    const pane = host.querySelector('[data-ui="gallery.videoReview.annotationTextSplitPane"]');
+    const group = host.querySelector(
+      '[data-ui="gallery.videoReview.annotationTextSplitTransform"]'
+    );
+    expect(pane?.getAttribute('clip-path')).toMatch(/^url\(#.+-split\)$/);
+    expect(group?.getAttribute('transform')).toBe(expected.svgTransform);
+    const clipRect = host.querySelector('clipPath[id$="-split"] rect')!;
+    expect(Number(clipRect.getAttribute('x'))).toBeCloseTo(expected.clipRect.x, 6);
+    expect(Number(clipRect.getAttribute('y'))).toBeCloseTo(expected.clipRect.y, 6);
+    expect(Number(clipRect.getAttribute('width'))).toBeCloseTo(expected.clipRect.width, 6);
+    expect(Number(clipRect.getAttribute('height'))).toBeCloseTo(expected.clipRect.height, 6);
+
+    // Pointer in the webcam pane (right half, outside screen clip) must not start a drag.
+    pointer(target, 'pointerdown', 560, 180);
+    pointer(target, 'pointermove', 590, 200);
+    pointer(target, 'pointerup', 590, 200);
+    expect(editor.beginGesture).not.toHaveBeenCalled();
+    expect(editor.previewGesture).not.toHaveBeenCalled();
+    expect(editor.commitGesture).not.toHaveBeenCalled();
+
+    // Drag inside the screen pane maps delta back through split scale into canonical space.
+    const startX = expected.clipRect.x + 40;
+    const startY = expected.clipRect.y + 20;
+    pointer(target, 'pointerdown', startX, startY);
+    pointer(target, 'pointermove', startX + 32, startY + 18);
+    pointer(target, 'pointerup', startX + 32, startY + 18);
+    const lastDrag = editor.previewGesture.mock.lastCall?.[0] as {
+      transform?: typeof title.transform;
+    };
+    expect(lastDrag?.transform?.x).toBeCloseTo(
+      title.transform.x + 32 / (size.width * split.width),
+      8
+    );
+    expect(lastDrag?.transform?.y).toBeCloseTo(
+      title.transform.y + 18 / (size.height * split.height),
+      8
+    );
+    expect(editor.commitGesture).toHaveBeenCalledOnce();
+
+    // Keyboard nudging remains functional in canonical space.
+    act(() => key(target, 'ArrowRight', true));
+    const lastKey = editor.previewGesture.mock.lastCall?.[0] as {
+      transform?: typeof title.transform;
+    };
+    expect(lastKey?.transform?.x).toBeCloseTo(title.transform.x + 10 / size.width, 8);
+  }
+
+  // Content-attached text under zoomed camera + shrink split unprojects through split and zoom.
+  {
+    const { binding, editor } = fixture();
+    const contentClip = { ...title, attachment: 'content' as const };
+    const lane = { ...editor.lane, textClips: [contentClip] };
+    const expectedShrink = reviewAnnotationSplitScreenTransform(zoomGeometry.viewport, shrink)!;
+    const { target } = mountTextOverlay(
+      { ...binding, editor: { ...editor, lane, previewLane: lane } },
+      zoomGeometry,
+      shrink
+    );
+    expect(target.tagName.toLowerCase()).toBe('polygon');
+    expect(
+      host
+        .querySelector('[data-ui="gallery.videoReview.annotationTextSplitTransform"]')
+        ?.getAttribute('transform')
+    ).toBe(expectedShrink.svgTransform);
+
+    pointer(target, 'pointerdown', 560, 180);
+    pointer(target, 'pointermove', 590, 200);
+    pointer(target, 'pointerup', 590, 200);
+    expect(editor.beginGesture).not.toHaveBeenCalled();
+
+    const startX = expectedShrink.clipRect.x + 40;
+    const startY = expectedShrink.clipRect.y + 20;
+    pointer(target, 'pointerdown', startX, startY);
+    pointer(target, 'pointermove', startX + 32, startY + 18);
+    pointer(target, 'pointerup', startX + 32, startY + 18);
+    const lastContent = editor.previewGesture.mock.lastCall?.[0] as {
+      transform?: typeof title.transform;
+    };
+    expect(lastContent?.transform?.x).toBeCloseTo(
+      contentClip.transform.x + 32 / (size.width * 2 * shrink.width),
+      8
+    );
+    expect(lastContent?.transform?.y).toBeCloseTo(
+      contentClip.transform.y + 18 / (size.height * 2 * shrink.height),
+      8
+    );
+    expect(editor.commitGesture).toHaveBeenCalledOnce();
+  }
+
+  // Shape-parented text under shrink split preserves parent/fontSize while unprojecting drag delta.
+  {
+    const { binding, editor } = fixture();
+    const shape = createReviewRectangle(0, 5, 0);
+    const parent = shapeParent(shape.id, shape);
+    const parented = { ...title, parent };
+    const lane = { ...editor.lane, textClips: [parented], shapeClips: [shape] };
+    const expectedShrink = reviewAnnotationSplitScreenTransform(baseGeometry.viewport, shrink)!;
+    const { target } = mountTextOverlay(
+      { ...binding, editor: { ...editor, lane, previewLane: lane } },
+      baseGeometry,
+      shrink
+    );
+    expect(
+      host
+        .querySelector('[data-ui="gallery.videoReview.annotationTextSplitTransform"]')
+        ?.getAttribute('transform')
+    ).toBe(expectedShrink.svgTransform);
+
+    const startX = expectedShrink.clipRect.x + 40;
+    const startY = expectedShrink.clipRect.y + 20;
+    pointer(target, 'pointerdown', startX, startY);
+    pointer(target, 'pointermove', startX + 32, startY + 18);
+    pointer(target, 'pointerup', startX + 32, startY + 18);
+    const lastParented = editor.previewGesture.mock.lastCall?.[0] as {
+      parent?: typeof parent;
+      fontSize?: number;
+      transform?: typeof title.transform;
+    };
+    expect(lastParented?.parent).toEqual(parent);
+    expect(lastParented?.fontSize).toBe(parented.fontSize);
+    expect(lastParented?.transform?.x).toBeCloseTo(
+      parented.transform.x + 32 / (size.width * shrink.width),
+      8
+    );
+    expect(lastParented?.transform?.y).toBeCloseTo(
+      parented.transform.y + 18 / (size.height * shrink.height),
+      8
+    );
+    expect(editor.commitGesture).toHaveBeenCalledOnce();
+  }
+
+  // Overlay split and ordinary (null) keep the untransformed path without split wrappers.
+  for (const inactive of [overlaySplit, null]) {
+    const { binding, editor } = fixture();
+    const { target } = mountTextOverlay(binding, baseGeometry, inactive);
+    expect(
+      host.querySelector('[data-ui="gallery.videoReview.annotationTextSplitPane"]')
+    ).toBeNull();
+    pointer(target, 'pointerdown', 10, 10);
+    pointer(target, 'pointermove', 74, 46);
+    pointer(target, 'pointerup', 74, 46);
+    expect(editor.previewGesture).toHaveBeenLastCalledWith({
+      transform: { ...title.transform, x: 0.25, y: 0.48 },
+    });
+    expect(editor.commitGesture).toHaveBeenCalledOnce();
+  }
+});
 
 it('binds a title to a moving shape and releases it in place at the selected time', async () => {
   const { editor } = fixture();
@@ -2750,6 +2962,14 @@ function createRealTextOwnerHarness(
     ) => {
       await act(async () => {
         await advancedApi.setTrackVisibility(track, enabled);
+      });
+    },
+    setTrackOutputVisibility: async (
+      track: Parameters<ReturnType<typeof useReviewAdvanced>['setTrackOutputVisibility']>[0],
+      visible: boolean
+    ) => {
+      await act(async () => {
+        await advancedApi.setTrackOutputVisibility(track, visible);
       });
     },
     mount: async () => {
@@ -4611,6 +4831,7 @@ it('coalesces real annotation stepper bursts and heterogeneous track edits until
     await act(async () => vi.advanceTimersByTimeAsync(200));
     await clickStepper('gallery.videoReview.annotationY', 'increase');
     await act(async () => vi.advanceTimersByTimeAsync(200));
+    await harness.setTrackOutputVisibility('annotationEffects', false);
     await harness.setTrackVisibility('annotationEffects', false);
 
     expect(harness.save).toHaveBeenCalledTimes(0);

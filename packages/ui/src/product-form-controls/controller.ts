@@ -30,7 +30,7 @@ interface ProductSelectSearchableOption extends ProductSelectControllerOption {
 
 interface ProductSelectControllerArgs<T extends ProductSelectSearchableOption> {
   disabled: boolean;
-  menuPlacement?: 'auto' | 'bottom';
+  menuPlacement?: 'auto' | 'top' | 'bottom';
   menuWidth?: number;
   onChange: (value: string) => void;
   restoreFocusOnSelect?: boolean;
@@ -46,7 +46,7 @@ function resolveSelectedIndex(options: readonly ProductSelectControllerOption[],
 function useProductSelectOverlay(
   isOpen: boolean,
   setIsOpen: Dispatch<SetStateAction<boolean>>,
-  placement: 'auto' | 'bottom',
+  placement: 'auto' | 'top' | 'bottom',
   menuWidth: number | undefined,
   onEscapeDismiss: () => void
 ) {

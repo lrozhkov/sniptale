@@ -412,3 +412,190 @@ it('allows selection owner to restore its own native editor focus', async () => 
     textarea.remove();
   }
 });
+
+it('portals into the innermost fullscreen layer inside an open dialog and inherits dynamic dark theme', async () => {
+  document.documentElement.setAttribute('data-theme', 'light');
+  const dialog = document.createElement('dialog');
+  dialog.open = true;
+  const fullscreen = document.createElement('div');
+  const mount = document.createElement('div');
+  fullscreen.append(mount);
+  dialog.append(fullscreen);
+  document.body.append(dialog);
+
+  const localRoot = createRoot(mount);
+  try {
+    act(() => {
+      localRoot.render(
+        <ProductSelect
+          value="1"
+          onChange={() => undefined}
+          menuPlacement="top"
+          options={[
+            { value: '1', label: '1×' },
+            { value: '1.5', label: '1.5×' },
+          ]}
+        />
+      );
+    });
+
+    Object.defineProperty(document, 'fullscreenElement', {
+      configurable: true,
+      value: fullscreen,
+    });
+    await act(async () => {
+      fullscreen.setAttribute('data-theme', 'dark');
+      await Promise.resolve();
+    });
+
+    const trigger = mount.querySelector('button')!;
+    trigger.focus();
+    act(() => {
+      trigger.click();
+    });
+
+    const menu = getRenderedMenu() as HTMLElement | null;
+    expect(menu).not.toBeNull();
+    expect(menu?.parentElement).toBe(fullscreen);
+    expect(menu?.getAttribute('data-theme')).toBe('dark');
+
+    dispatchKeydown(getRenderedOptions()[0], 'Escape');
+    await flushMicrotasks();
+
+    expect(getRenderedMenu()).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  } finally {
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: null });
+    act(() => {
+      localRoot.unmount();
+    });
+    dialog.remove();
+    document.documentElement.removeAttribute('data-theme');
+  }
+});
+
+it('portals into an inner open dialog nested inside a fullscreen container', () => {
+  const fullscreen = document.createElement('div');
+  const dialog = document.createElement('dialog');
+  dialog.open = true;
+  const mount = document.createElement('div');
+  dialog.append(mount);
+  fullscreen.append(dialog);
+  document.body.append(fullscreen);
+  Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: fullscreen });
+
+  const localRoot = createRoot(mount);
+  try {
+    act(() => {
+      localRoot.render(
+        <ProductSelect
+          value="fit"
+          onChange={() => undefined}
+          menuPlacement="top"
+          options={[
+            { value: 'fit', label: 'Fit' },
+            { value: 'original', label: 'Original' },
+          ]}
+        />
+      );
+    });
+
+    act(() => {
+      mount.querySelector('button')?.click();
+    });
+
+    const menu = getRenderedMenu();
+    expect(menu).not.toBeNull();
+    expect(menu?.parentElement).toBe(dialog);
+  } finally {
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: null });
+    act(() => {
+      localRoot.unmount();
+    });
+    fullscreen.remove();
+  }
+});
+
+it(
+  'positions menuPlacement="top" with measured bounds and preserves keyboard selection ' +
+    'and focus restoration',
+  async () => {
+    vi.stubGlobal('innerWidth', 1000);
+    vi.stubGlobal('innerHeight', 560);
+    let notifyResize: (() => void) | undefined;
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          notifyResize = callback;
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      }
+    );
+
+    const onChange = vi.fn();
+    renderElement(
+      <ProductSelect
+        value="1"
+        onChange={onChange}
+        menuPlacement="top"
+        options={[
+          { value: '0.5', label: '0.5×' },
+          { value: '1', label: '1×' },
+          { value: '2', label: '2×' },
+        ]}
+      />
+    );
+
+    const shell = container!.querySelector<HTMLDivElement>('[data-ui="shared.ui.product-select"]')!;
+    vi.spyOn(shell, 'getBoundingClientRect').mockReturnValue({
+      x: 940,
+      y: 500,
+      top: 500,
+      bottom: 540,
+      left: 940,
+      right: 992,
+      width: 52,
+      height: 40,
+      toJSON: () => ({}),
+    });
+
+    const trigger = container!.querySelector('button')!;
+    trigger.focus();
+    dispatchKeydown(trigger, 'ArrowUp');
+
+    const menu = getRenderedMenu() as HTMLElement;
+    expect(menu).not.toBeNull();
+    expect(document.activeElement?.textContent).toContain('1×');
+
+    vi.spyOn(menu, 'getBoundingClientRect').mockReturnValue({
+      x: 0,
+      y: 0,
+      top: 0,
+      bottom: 140,
+      left: 0,
+      right: 112,
+      width: 112,
+      height: 140,
+      toJSON: () => ({}),
+    });
+    act(() => notifyResize?.());
+
+    expect(menu.style.top).toBe('352px');
+    expect(menu.style.left).toBe('880px');
+
+    dispatchKeydown(document.activeElement, 'ArrowDown');
+    expect(document.activeElement?.textContent).toContain('2×');
+
+    act(() => {
+      (document.activeElement as HTMLButtonElement | null)?.click();
+    });
+    await flushMicrotasks();
+
+    expect(onChange).toHaveBeenCalledExactlyOnceWith('2');
+    expect(getRenderedMenu()).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  }
+);

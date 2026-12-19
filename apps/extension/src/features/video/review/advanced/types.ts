@@ -78,6 +78,9 @@ export const reviewLockableTracks = [
   'music',
 ] as const satisfies readonly QuickEditTrack[];
 
+export const reviewUiOutputVisibilityTracks = ['keyboard', 'mouse', 'voiceover', 'music'] as const;
+export type ReviewUiOutputVisibilityTrack = (typeof reviewUiOutputVisibilityTracks)[number];
+
 export interface QuickEditTrackVisibility {
   cursorMotion?: boolean;
   text?: boolean;
@@ -110,6 +113,8 @@ export interface QuickEditUiState {
   independentGraphics?: true;
   /** Project edit protection. A lock does not disable rendering or selection. */
   lockedTracks?: Partial<Record<QuickEditTrack, boolean>>;
+  /** Output visibility for lanes without a dedicated content output flag; absent means visible. */
+  outputVisibility?: Partial<Record<ReviewUiOutputVisibilityTrack, boolean>>;
   /** Editor-only overlay display; the data and the export flag are untouched. */
   overlaysVisible: boolean;
 }

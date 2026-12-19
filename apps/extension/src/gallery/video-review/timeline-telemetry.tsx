@@ -5,7 +5,8 @@ import {
   useReviewDragEscape,
   type ReviewTimelineDragIntent,
 } from './timeline-drag';
-import { useReviewTimelineSnap } from './timeline-magnets';
+import { useReviewTimelineMagnet, useReviewTimelineMagnetModifier } from './timeline-magnets';
+import { SNAP_THRESHOLD_PX } from '../../features/video/review/snap';
 import { reviewTimelineResizeHandleClassName } from './controls';
 import type { CursorFocusTimelineKey } from '../../features/video/project/cursor-focus-path/timeline';
 import { ReviewTimelineLabel } from './timeline-label';
@@ -360,17 +361,93 @@ function ReviewHistoryItem({
     node: HTMLButtonElement;
     pointerId: number;
     x: number;
+    latestX: number;
+    bypass: boolean;
     width: number;
     moved: boolean;
     dragIntent: ReviewTimelineDragIntent;
     edge: 'start' | 'end' | 'move';
     after?: { start: number; end: number };
   } | null>(null);
+  const magnet = useReviewTimelineMagnet({ domain: 'display' });
   useReviewDragEscape(drag, () => {
+    magnet.highlight(null);
     skipClick.current = true;
     setDraft(undefined);
   });
-  const snap = useReviewTimelineSnap();
+  const applyDragMove = (
+    d: NonNullable<typeof drag.current>,
+    clientX: number,
+    bypass: boolean,
+    commitUi = true
+  ) => {
+    d.latestX = clientX;
+    d.bypass = bypass;
+    const delta = ((clientX - d.x) / d.width) * props.duration;
+    const length = Math.max(0, marker.end - marker.start);
+    let start =
+      d.edge === 'end'
+        ? marker.start
+        : Math.max(
+            0,
+            Math.min(props.duration - (d.edge === 'move' ? length : 0.05), marker.start + delta)
+          );
+    let end =
+      d.edge === 'start'
+        ? marker.end
+        : d.edge === 'move'
+          ? start + length
+          : Math.max(start + 0.05, Math.min(props.duration, marker.end + delta));
+    const match = magnet.range({
+      edge: d.edge,
+      start,
+      end,
+      candidates: [],
+      threshold: (SNAP_THRESHOLD_PX / Math.max(1, d.width)) * props.duration,
+      startBounds:
+        d.edge === 'move'
+          ? { start: 0, end: Math.max(0, props.duration - length) }
+          : { start: 0, end: Math.max(0, marker.end - 0.05) },
+      endBounds:
+        d.edge === 'move'
+          ? { start: Math.min(props.duration, length), end: props.duration }
+          : { start: Math.min(props.duration, marker.start + 0.05), end: props.duration },
+      bypass,
+    });
+    if (match.candidate !== null) {
+      if (d.edge === 'move') {
+        if (match.edge === 'end') {
+          end = match.time;
+          start = end - length;
+        } else {
+          start = match.time;
+          end = start + length;
+        }
+      } else if (d.edge === 'end') {
+        end = match.time;
+      } else {
+        start = match.time;
+      }
+    }
+    if (end < start + (d.edge === 'move' ? 0 : 0.05) || start < 0 || end > props.duration) {
+      if (commitUi) magnet.highlight(null);
+      return;
+    }
+    const accepted =
+      match.candidate !== null &&
+      Math.abs((match.edge === 'end' ? end : start) - match.time) <= 1e-6;
+    skipClick.current = true;
+    d.after = { start, end };
+    if (commitUi) {
+      magnet.highlight(accepted ? match.target : null);
+      setDraft(d.after);
+    }
+  };
+  useReviewTimelineMagnetModifier(magnet, (bypass) => {
+    const d = drag.current;
+    if (!d || !d.moved) return;
+    applyDragMove(d, d.latestX, bypass);
+  });
   const down = (event: import('react').PointerEvent<HTMLButtonElement>) => {
     if (event.button !== 0 || !props.editable || item.members.length > 1) return;
     event.stopPropagation();
@@ -384,6 +461,8 @@ function ReviewHistoryItem({
       node: event.currentTarget,
       pointerId: event.pointerId,
       x: event.clientX,
+      latestX: event.clientX,
+      bypass: event.altKey,
       width: event.currentTarget
         .closest('[data-ui="gallery.videoReview.historyStrip"]')!
         .getBoundingClientRect().width,
@@ -439,42 +518,18 @@ function ReviewHistoryItem({
         if (!d || event.pointerId !== d.pointerId) return;
         event.stopPropagation();
         if (!updateReviewRangeDrag(d, event.clientX, d.edge === 'move' ? 'move' : 'resize')) return;
-        const delta = ((event.clientX - d.x) / d.width) * props.duration;
-        const length = Math.max(0, marker.end - marker.start);
-        let start =
-          d.edge === 'end'
-            ? marker.start
-            : Math.max(
-                0,
-                Math.min(props.duration - (d.edge === 'move' ? length : 0.05), marker.start + delta)
-              );
-        let end =
-          d.edge === 'start'
-            ? marker.end
-            : d.edge === 'move'
-              ? start + length
-              : Math.max(start + 0.05, Math.min(props.duration, marker.end + delta));
-        if (!event.altKey) {
-          const v = snap(d.edge === 'end' ? end : start, [], (8 / d.width) * props.duration, {
-            start: 0,
-            end: props.duration,
-          }).time;
-          if (d.edge === 'move') {
-            end += v - start;
-            start = v;
-          } else if (d.edge === 'end') end = v;
-          else start = v;
-        }
-        if (end < start + (d.edge === 'move' ? 0 : 0.05) || start < 0 || end > props.duration)
-          return;
-        skipClick.current = true;
-        d.after = { start, end };
-        setDraft(d.after);
+        applyDragMove(d, event.clientX, event.altKey);
       }}
       onPointerUp={(event) => {
         const d = drag.current;
         if (!d || event.pointerId !== d.pointerId) return;
+        if (d.moved) {
+          if (event.clientX !== d.latestX || event.altKey !== d.bypass) {
+            applyDragMove(d, event.clientX, event.altKey, false);
+          }
+        }
         drag.current = null;
+        magnet.highlight(null);
         if (event.currentTarget.hasPointerCapture(event.pointerId))
           event.currentTarget.releasePointerCapture(event.pointerId);
         if (d.after) props.update(marker, d.after.start, d.after.end);
@@ -483,11 +538,13 @@ function ReviewHistoryItem({
       onLostPointerCapture={(event) => {
         if (!drag.current || drag.current.pointerId !== event.pointerId) return;
         drag.current = null;
+        magnet.highlight(null);
         setDraft(undefined);
       }}
       onPointerCancel={(event) => {
         if (!drag.current || drag.current.pointerId !== event.pointerId) return;
         drag.current = null;
+        magnet.highlight(null);
         setDraft(undefined);
       }}
       data-review-action-key={`telemetry:${marker.ref.kind}:${marker.ref.id}`}

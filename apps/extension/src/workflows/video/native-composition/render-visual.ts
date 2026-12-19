@@ -175,6 +175,7 @@ export async function drawPreviewVisualPasses(params: {
   project: VideoProject;
   previewRasterSize?: VideoEditorPreviewRasterSize;
   sceneOutput?: CameraOutputViewport;
+  skipBackground?: boolean;
   stage: HTMLDivElement | null;
 }) {
   const prepared = resolvePreparedPreviewSceneCanvas({
@@ -189,6 +190,7 @@ export async function drawPreviewVisualPasses(params: {
     ...(params.sceneOutput ? { sceneOutput: params.sceneOutput } : {}),
     ...(params.previewRasterSize ? { previewRasterSize: params.previewRasterSize } : {}),
     shouldClearCanvas: true,
+    ...(params.skipBackground ? { skipBackground: true } : {}),
     stage: params.stage,
   });
   if (!prepared) {

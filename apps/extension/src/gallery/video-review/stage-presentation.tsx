@@ -400,7 +400,7 @@ export function ReviewStagePresentationFeedback({
 }: {
   presentation: Omit<
     ReturnType<typeof useReviewPreviewPresentation>,
-    'frameStatistics' | 'status'
+    'frameStatistics' | 'status' | 'onClickPreview' | 'clickPreviews'
   > & {
     frameStatistics?: ReviewPreviewFrameStatisticsSource | undefined;
     status: ReturnType<typeof useReviewPreviewPresentation>['status'] &

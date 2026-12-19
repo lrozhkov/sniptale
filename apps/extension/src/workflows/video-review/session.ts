@@ -1,4 +1,3 @@
-import { reviewLockableTracks } from '../../features/video/review/advanced/types';
 import { rebaseReviewContent } from './content-merge';
 import type { SyncCheckpointReceipt } from '../../composition/persistence/sync-capture/contracts';
 import { parseSyncCheckpointReceipt } from '../../composition/persistence/sync-capture/guards';
@@ -7,7 +6,7 @@ import {
   lockedReviewChange,
   ReviewTrackLocked,
   withReviewTrackEnabled,
-  reviewTrackEnabled,
+  withReviewTrackOutputVisible,
 } from '../../features/video/review/advanced/track-controls';
 import type {
   QuickEditAdvancedState,
@@ -1721,13 +1720,16 @@ class VideoReviewSession {
   /** Callers drain accepted field captures before enqueueing a lane control transition. */
   private setTrackControl(
     track: QuickEditTrack | 'audio',
-    control: { enabled: boolean } | { locked: boolean }
+    control: { enabled: boolean } | { locked: boolean } | { outputVisible: boolean }
   ) {
-    return this.setTrackControls([[track, 'locked' in control ? control : control.enabled]]);
+    return this.setTrackControls([[track, 'enabled' in control ? control.enabled : control]]);
   }
 
   private setTrackControls(
-    changes: readonly (readonly [QuickEditTrack | 'audio', boolean | { locked: boolean }])[],
+    changes: readonly (readonly [
+      QuickEditTrack | 'audio',
+      boolean | { locked: boolean } | { outputVisible: boolean },
+    ])[],
     available?: () => boolean
   ) {
     return this.enqueueLocal(async () => {
@@ -1743,9 +1745,15 @@ class VideoReviewSession {
       let next = this.state.snapshot;
       let advanced = { ...next.workspace.advanced, ...this.state.document.advancedContent };
       const initialUi = advanced.ui;
+      const initialAdvanced = advanced;
       for (const [track, control] of changes) {
         if (typeof control === 'boolean') {
           if (track !== 'source') advanced = withReviewTrackEnabled(advanced, track, control);
+          continue;
+        }
+        if ('outputVisible' in control) {
+          if (track === 'audio') throw Error('invalid-track');
+          advanced = withReviewTrackOutputVisible(advanced, track, control.outputVisible);
           continue;
         }
         if (track === 'audio' || track === 'actions') throw Error('invalid-track');
@@ -1754,15 +1762,8 @@ class VideoReviewSession {
         else delete locks[track];
         advanced = { ...advanced, ui: { ...advanced.ui, lockedTracks: locks } };
       }
-      if (advanced.ui === initialUi) return next;
+      if (advanced === initialAdvanced) return next;
       if (initialUi.lockedTracks) {
-        for (const track of reviewLockableTracks) {
-          if (
-            initialUi.lockedTracks[track] &&
-            reviewTrackEnabled(initialUi, track) !== reviewTrackEnabled(advanced.ui, track)
-          )
-            throw new ReviewTrackLocked(track);
-        }
         const blocked = lockedReviewChange(
           initialUi,
           this.state.document.advancedContent,
@@ -1778,6 +1779,7 @@ class VideoReviewSession {
         before: this.state.document.advancedContent,
         after: content,
       });
+      if (!operation && advanced.ui === initialUi) return next;
       let canonicalOp: ReviewOperation | undefined;
       if (operation) {
         next = applyLocalReviewChange(next, { kind: 'commit', operation, consumeDraft: false });
@@ -1786,13 +1788,15 @@ class VideoReviewSession {
             ? next.workspace.history[next.workspace.cursor - 1]!
             : operation;
       }
-      next = {
-        ...next,
-        workspace: {
-          ...next.workspace,
-          advanced: { ...next.workspace.advanced, ui: advanced.ui },
-        },
-      };
+      if (advanced.ui !== initialUi) {
+        next = {
+          ...next,
+          workspace: {
+            ...next.workspace,
+            advanced: { ...next.workspace.advanced, ui: advanced.ui },
+          },
+        };
+      }
 
       const accepted = this.acceptLocalSnapshot(next);
       if (canonicalOp)
@@ -1802,11 +1806,12 @@ class VideoReviewSession {
           operation: canonicalOp,
           consumeDraft: false,
         });
-      this.pendingDeltaLog.push({
-        version: this.bufferVersion,
-        kind: 'ui',
-        ui: accepted.workspace.advanced.ui,
-      });
+      if (advanced.ui !== initialUi)
+        this.pendingDeltaLog.push({
+          version: this.bufferVersion,
+          kind: 'ui',
+          ui: accepted.workspace.advanced.ui,
+        });
       return accepted;
     });
   }
@@ -1819,6 +1824,7 @@ class VideoReviewSession {
     const {
       lockedTracks: _capturedLocks,
       independentGraphics: _capturedGraphics,
+      outputVisibility: _capturedOutputVisibility,
       review: _capturedReview,
       ...ui
     } = advanced.ui;
@@ -1833,6 +1839,7 @@ class VideoReviewSession {
           ? { independentGraphics: current.independentGraphics }
           : {}),
         ...(current.lockedTracks ? { lockedTracks: current.lockedTracks } : {}),
+        ...(current.outputVisibility ? { outputVisibility: current.outputVisibility } : {}),
         tracks: firstEntry ? advanced.ui.tracks : current.tracks,
       },
     };

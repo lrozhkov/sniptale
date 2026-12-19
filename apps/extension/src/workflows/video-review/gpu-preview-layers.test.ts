@@ -9,7 +9,13 @@ import {
   reviewGpuFinishLayers,
 } from './gpu-preview-layers';
 import { reviewPresentedGeometry, reviewGpuSourcePlane } from './gpu-preview-geometry';
-import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
+import { cameraSplitScreenInverse } from '../../features/video/composition/camera-split';
+import {
+  createQuickEditWebcam,
+  quickEditWebcamScreenPlacementAt,
+} from '../../features/video/review/advanced/webcam';
+import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
+import { createQuickEditSpotlight } from '../../features/video/project/scene/focus-appearance';
 import type { RenderResources } from '../../features/video/composition/canvas/render-resources';
 import type {
   GpuPreviewGroup,
@@ -727,7 +733,7 @@ it.each([1, 0.5])(
   }
 );
 
-it('keeps split-screen background uniform while zero fade adds no layer or geometry change', () => {
+it('places stationary background under warped split foreground without dark fill and keeps zero fade a no-op', () => {
   const f = fixture();
   const webcam = createQuickEditWebcam('camera', size, size);
   webcam.split = 'left';
@@ -736,10 +742,17 @@ it('keeps split-screen background uniform while zero fade adds no layer or geome
     placement: webcam.placement,
     drawable: { videoFrame: () => ({}) as VideoFrame },
   };
+  const background: GpuPreviewLayer = {
+    source: { width: 320, height: 180 } as HTMLCanvasElement,
+    rect: { x: 0, y: 0, ...size },
+    inverse: identity,
+    cache: { key: 'background', revision: 1 },
+  };
   const layers = reviewGpuFinishLayers({
     scene: { ...scene, webcam },
     dimensions,
     main: f.main,
+    background,
     camera,
     sourceTime: 0,
     resultTime: 0,
@@ -748,10 +761,197 @@ it('keeps split-screen background uniform while zero fade adds no layer or geome
     watermark: null,
     blackout: { opacity: 0, color: '#000000' },
   });
-  expectUniformFillSupport(layers[0]!);
+  expect(
+    vi.mocked(f.resources.canvas).mock.calls.some(([role]) => role === 'preview-gpu-split-fill')
+  ).toBe(false);
+  expect(layers[0]).toBe(background);
+  const screen = quickEditWebcamScreenPlacementAt(webcam, 0, 0)!;
+  expect(layers[1]).toEqual({
+    source: f.main,
+    rect: { x: 0, y: 0, ...size },
+    inverse: cameraSplitScreenInverse(screen, size),
+  });
   expect(layers.at(-1)).toBe(f.caption);
-  expect(layers.some((layer) => layer.source === f.main)).toBe(true);
   f.primitives.dispose();
+});
+
+it.each(['shrink', 'shift', 'overlay', 'interpolated'] as const)(
+  'handles stationary background and foreground split composition for %s mode',
+  (mode) => {
+    const f = fixture();
+    const webcam = createQuickEditWebcam('camera', size, size);
+    if (mode === 'interpolated') {
+      webcam.split = undefined;
+      webcam.positions = [
+        {
+          id: 'split-in',
+          time: 1,
+          placement: webcam.placement,
+          split: 'right',
+          screenBehavior: 'shrink',
+          transition: { type: 'ease-in-out', duration: 1 },
+        },
+      ];
+    } else {
+      webcam.split = 'right';
+      webcam.screenBehavior = mode;
+      if (mode === 'shift') webcam.splitFraming = { ratio: '1/2', screenPan: { x: 0.4, y: 0 } };
+    }
+    const time = mode === 'interpolated' ? 1.5 : 0;
+    const camera = {
+      source: size,
+      placement: webcam.placement,
+      drawable: { videoFrame: () => ({}) as VideoFrame },
+    };
+    const background: GpuPreviewLayer = {
+      source: { width: 320, height: 180 } as HTMLCanvasElement,
+      rect: { x: 0, y: 0, ...size },
+      inverse: [0.9, 0, 12, 0, 0.9, 8, 0, 0, 1],
+      cache: { key: 'background', revision: 7 },
+    };
+    const layers = reviewGpuFinishLayers({
+      scene: { ...scene, webcam },
+      dimensions,
+      main: f.main,
+      background,
+      camera,
+      sourceTime: time,
+      resultTime: time,
+      primitives: f.primitives,
+      watermark: null,
+    });
+    expect(
+      vi.mocked(f.resources.canvas).mock.calls.some(([role]) => role === 'preview-gpu-split-fill')
+    ).toBe(false);
+    const screen = quickEditWebcamScreenPlacementAt(webcam, time, time)!;
+    if (mode === 'overlay') {
+      expect(layers[0]).toEqual({
+        source: f.main,
+        rect: { x: 0, y: 0, ...size },
+        inverse: identity,
+      });
+      expect(layers).toHaveLength(2);
+    } else if (mode === 'shift') {
+      expect(layers[0]).toBe(background);
+      const masked = layers[1]!.source;
+      if (!('kind' in masked) || masked.kind !== 'group')
+        throw new Error('Expected clip-masked shift group.');
+      expect(masked.layers[0]).toEqual({
+        source: f.main,
+        rect: { x: 0, y: 0, ...size },
+        inverse: cameraSplitScreenInverse(screen, size),
+      });
+      expect(masked.layers[1]!.blend).toBe('mask');
+    } else {
+      expect(layers[0]).toBe(background);
+      expect(layers[1]).toEqual({
+        source: f.main,
+        rect: { x: 0, y: 0, ...size },
+        inverse: cameraSplitScreenInverse(screen, size),
+      });
+    }
+    f.primitives.dispose();
+  }
+);
+
+it('projects deferred spotlights over stationary background and split foreground before webcam', () => {
+  const f = fixture();
+  const dimSource = { width: size.width, height: size.height } as HTMLCanvasElement;
+  const dispose = vi.fn();
+  const acquire = vi.fn(() => ({
+    dim: dimSource,
+    blur: dimSource,
+    radius: 0,
+    dispose,
+  }));
+  const primitives = createReviewGpuPrimitives(f.resources, undefined, acquire);
+  const webcam = createQuickEditWebcam('camera', size, size);
+  webcam.split = 'right';
+  webcam.screenBehavior = 'shrink';
+  const zoom = createQuickEditZoomRegion({ id: 'spot', at: 0, duration: 4 });
+  zoom.spotlight = { ...createQuickEditSpotlight(), effect: 'dim', strength: 0.6 };
+  const current: PreviewScene = { ...scene, webcam, zoomRegions: [zoom] };
+  const geometry = reviewPresentedGeometry(current, dimensions, 2);
+  const background: GpuPreviewLayer = {
+    source: { width: 320, height: 180 } as HTMLCanvasElement,
+    rect: { x: 0, y: 0, ...size },
+    inverse: identity,
+  };
+  const styleFade: GpuPreviewLayer = {
+    source: { width: 2, height: 2 } as HTMLCanvasElement,
+    rect: { x: 0, y: 0, ...size },
+    inverse: identity,
+  };
+  const styleViewport: GpuPreviewLayer = {
+    source: { width: 100, height: 40 } as HTMLCanvasElement,
+    rect: { x: 10, y: 10, width: 100, height: 40 },
+    inverse: identity,
+  };
+  const camFrame = {} as VideoFrame;
+  const layers = reviewGpuFinishLayers({
+    scene: current,
+    dimensions,
+    main: f.main,
+    background,
+    spotlight: { scene: current, dimensions, geometry, projection: identity },
+    styleFade,
+    styleViewportLayers: [styleViewport],
+    preparedWindow: true,
+    camera: {
+      source: size,
+      placement: webcam.placement,
+      drawable: { videoFrame: () => camFrame },
+    },
+    sourceTime: 2,
+    resultTime: 2,
+    primitives,
+    watermark: null,
+  });
+  const screen = quickEditWebcamScreenPlacementAt(webcam, 2, 2)!;
+  expect(layers).toHaveLength(6);
+  expect(layers[0]).toBe(background);
+  expect(layers[1]!.source).toBe(f.main);
+  expect(layers[2]!.source).toBe(dimSource);
+  expect(layers[3]).toBe(styleFade);
+  expect(layers[4]!.rect).toEqual({ x: 0, y: 0, ...size });
+  expect(layers[4]!.inverse).toEqual(cameraSplitScreenInverse(screen, size));
+  const projectedStyleViewport = layers[4]!.source;
+  if (!('kind' in projectedStyleViewport) || projectedStyleViewport.kind !== 'group')
+    throw new Error('Expected split-projected style viewport group.');
+  expect(projectedStyleViewport.layers).toHaveLength(1);
+  expect(projectedStyleViewport.layers[0]).toBe(styleViewport);
+  expect(layers[5]!.source).toBe(camFrame);
+  const [, frames] = acquire.mock.calls[0]! as unknown as [
+    unknown,
+    readonly {
+      opening: { x: number; y: number; width: number; height: number };
+      dim: number;
+      clip?: { rect: { x: number; y: number; width: number; height: number }; radius: number };
+    }[],
+  ];
+  expect(frames[0]!.dim).toBeCloseTo(0.6, 5);
+  expect(frames[0]!.opening.x).toBeCloseTo(
+    (screen.x + zoom.spotlight.area.x * screen.width) * size.width,
+    1
+  );
+  expect(frames[0]!.opening.y).toBeCloseTo(
+    (screen.y + zoom.spotlight.area.y * screen.height) * size.height,
+    1
+  );
+  expect(frames[0]!.opening.width).toBeCloseTo(
+    size.width * zoom.spotlight.area.width * screen.width,
+    1
+  );
+  expect(frames[0]!.opening.height).toBeCloseTo(
+    size.height * zoom.spotlight.area.height * screen.height,
+    1
+  );
+  expect(frames[0]!.clip?.rect.x).toBeCloseTo(screen.x * size.width, 1);
+  expect(frames[0]!.clip?.rect.y).toBeCloseTo(screen.y * size.height, 1);
+  expect(frames[0]!.clip?.rect.width).toBeCloseTo(size.width * screen.width, 1);
+  expect(frames[0]!.clip?.rect.height).toBeCloseTo(size.height * screen.height, 1);
+  primitives.dispose();
+  expect(dispose).toHaveBeenCalledOnce();
 });
 
 it('retains a magnifier outside the canonical source plane for later camera projection', async () => {
@@ -1025,5 +1225,117 @@ it('emits 2x2 premultiplied rgba-data without a 2D canvas for blackout and outer
     vi.mocked(f.resources.canvas).mock.calls.some(([role]) => role === 'preview-gpu-final-fades')
   ).toBe(true);
   expectUniformFillSupport(fallback.at(-1)!);
+  f.primitives.dispose();
+});
+
+it('warps split finalAnnotationText and styleViewportLayers while keeping background stationary', () => {
+  const f = fixture();
+  const background = {
+    source: {} as HTMLCanvasElement,
+    rect: { x: 0, y: 0, ...size },
+    inverse: [1, 0, 0, 0, 1, 0, 0, 0, 1] as const,
+  };
+  const styleViewport = {
+    source: {} as HTMLCanvasElement,
+    rect: { x: 0, y: 0, ...size },
+    inverse: [1, 0, 0, 0, 1, 0, 0, 0, 1] as const,
+  };
+  const styleFade = {
+    source: {} as HTMLCanvasElement,
+    rect: { x: 0, y: 0, ...size },
+    inverse: [1, 0, 0, 0, 1, 0, 0, 0, 1] as const,
+  };
+  const shape = createReviewRectangle(0, 4, 0);
+  const finalGraphic = {
+    kind: shape.kind,
+    attachment: 'viewport' as const,
+    id: shape.id,
+    order: 0,
+    frame: shape,
+  };
+  const webcam = createQuickEditWebcam('camera', { width: 640, height: 360 }, size);
+  webcam.split = 'right';
+  webcam.screenBehavior = 'shrink';
+  const camera = {
+    source: { width: 640, height: 360 },
+    placement: webcam.placement,
+    drawable: { videoFrame: () => ({}) as VideoFrame },
+  };
+  const shrinkScreen = quickEditWebcamScreenPlacementAt(webcam, 1, 1)!;
+  const shrinkInverse = cameraSplitScreenInverse(shrinkScreen, size);
+  const splitScene: PreviewScene = { ...scene, webcam };
+
+  // 1. GL + shrink split: finalAnnotationText is wrapped inside the warped split pane, not top-level.
+  const glLayers = reviewGpuFinishLayers({
+    scene: splitScene,
+    dimensions,
+    main: f.main,
+    background,
+    finalAnnotationText: [finalGraphic],
+    camera,
+    sourceTime: 1,
+    resultTime: 1,
+    primitives: f.primitives,
+    watermark: null,
+  });
+  expect(glLayers[0]).toBe(background);
+  expect(glLayers[1]!.inverse).toEqual(shrinkInverse);
+  const glMain = glLayers[1]!.source;
+  if (!('kind' in glMain) || glMain.kind !== 'group')
+    throw new Error('Expected warped split group.');
+  expect(glMain.layers[0]!.source).toBe(f.main);
+  expect(glMain.layers).toHaveLength(2);
+  // No untransformed top-level annotation-text layer after the split pane.
+  expect(glLayers.slice(2).every((layer) => layer.source !== glMain.layers[1]!.source)).toBe(true);
+
+  // 2. Style dissolve + shrink split: styleViewportLayers sit inside the warped split pane.
+  const dissolveLayers = reviewGpuFinishLayers({
+    scene: splitScene,
+    dimensions,
+    main: f.main,
+    background,
+    styleViewportLayers: [styleViewport],
+    camera,
+    sourceTime: 1,
+    resultTime: 1,
+    primitives: f.primitives,
+    watermark: null,
+  });
+  expect(dissolveLayers[0]).toBe(background);
+  expect(dissolveLayers[1]!.inverse).toEqual(shrinkInverse);
+  const dissolveMain = dissolveLayers[1]!.source;
+  if (!('kind' in dissolveMain) || dissolveMain.kind !== 'group')
+    throw new Error('Expected warped split group.');
+  expect(dissolveMain.layers.map((layer) => layer.source)).toEqual([f.main, styleViewport.source]);
+  expect(dissolveLayers.slice(2).some((layer) => layer.source === styleViewport.source)).toBe(
+    false
+  );
+
+  // 3. Style fade-black + shift split: styleFade covers full canvas, then styleViewportLayers are warped & clipped.
+  const shiftWebcam = createQuickEditWebcam('camera', { width: 640, height: 360 }, size);
+  shiftWebcam.split = 'right';
+  shiftWebcam.screenBehavior = 'shift';
+  const shiftScreen = quickEditWebcamScreenPlacementAt(shiftWebcam, 1, 1)!;
+  const shiftInverse = cameraSplitScreenInverse(shiftScreen, size);
+  const fadeLayers = reviewGpuFinishLayers({
+    scene: { ...scene, webcam: shiftWebcam },
+    dimensions,
+    main: f.main,
+    background,
+    styleFade,
+    styleViewportLayers: [styleViewport],
+    camera,
+    sourceTime: 1,
+    resultTime: 1,
+    primitives: f.primitives,
+    watermark: null,
+  });
+  expect(fadeLayers[0]).toBe(background);
+  expect(fadeLayers[2]).toBe(styleFade);
+  const postFadeViewport = fadeLayers[3]!.source;
+  if (!('kind' in postFadeViewport) || postFadeViewport.kind !== 'group')
+    throw new Error('Expected clipped split viewport group after fade.');
+  expect(postFadeViewport.layers[0]!.inverse).toEqual(shiftInverse);
+  expect(postFadeViewport.layers[1]!.blend).toBe('mask');
   f.primitives.dispose();
 });

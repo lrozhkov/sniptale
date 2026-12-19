@@ -5,7 +5,12 @@ import {
   reviewVisualAnchorDuration,
 } from '../../features/video/review/visual-anchor';
 import { reviewTimelineHint } from './timeline-hints';
-import { useReviewTimelineSnap, type ReviewTimelineSnap } from './timeline-magnets';
+import {
+  useReviewTimelineMagnet,
+  useReviewTimelineMagnetModifier,
+  type ReviewMagnetHighlight,
+  type ReviewTimelineMagnet,
+} from './timeline-magnets';
 import { revealSelectedTrackItem, ReviewTrackVisibilityButton } from './track-row';
 import { reviewTrackMetrics, ReviewTrackRow, ReviewTrackCuts } from './track-row';
 import { useReviewGestureGuide, useReviewResizeBoundary } from './timeline-resize-guide';
@@ -32,11 +37,7 @@ import {
   moveQuickEditZoomRegion,
   trimQuickEditZoomRegion,
 } from '../../features/video/review/advanced/zoom';
-import {
-  SNAP_THRESHOLD_PX,
-  getSnapCandidates,
-  snapTimelineTime,
-} from '../../features/video/review/snap';
+import { SNAP_THRESHOLD_PX, getSnapCandidates } from '../../features/video/review/snap';
 import { reviewTrackStatusButtonClassName, reviewTimeLabel } from './controls';
 import { reviewTimelinePointerSource, type ReviewTrackProjection } from './track-projection';
 import {
@@ -117,6 +118,8 @@ type ZoomDragState =
       admission: ReturnType<typeof deferReviewGesture>;
       id: string;
       x: number;
+      latestX: number;
+      bypass: boolean;
       sourceAtPointer: number;
       width: number;
       edge: 'start' | 'end' | 'move';
@@ -133,6 +136,8 @@ type ZoomDragState =
       id: string;
       keyId: string;
       x: number;
+      latestX: number;
+      bypass: boolean;
       width: number;
       laneLeft: number;
       initialAt: number;
@@ -158,70 +163,99 @@ function zoomDragRange(args: {
   region: QuickEditZoomRegion;
   duration: number;
   widthPx: number;
-  snap?: ReviewTimelineSnap | undefined;
+  magnet: ReviewTimelineMagnet;
   bypass: boolean;
   /** Result-time candidates: projected edit/boundary edges plus the playhead. */
   snapEdges: readonly number[];
   regions: readonly QuickEditZoomRegion[];
   projection?: FocusAxis | undefined;
-}): { start: number; end: number; guide: number | null } {
+}): { start: number; end: number; guide: number | null; target: ReviewMagnetHighlight | null } {
   const { region, duration } = args;
-  const snap = args.snap ?? snapTimelineTime;
-  const threshold = args.bypass ? 0 : (SNAP_THRESHOLD_PX * duration) / args.widthPx;
-  const candidates = args.bypass
-    ? []
-    : getSnapCandidates({
-        edits: [],
-        playhead: null,
-        zoomRegions: args.regions.filter((item) => item.id !== region.id && !item.dormant),
-        boundaries: args.snapEdges,
-      });
+  const threshold = (SNAP_THRESHOLD_PX * duration) / args.widthPx;
+  const candidates = getSnapCandidates({
+    edits: [],
+    playhead: null,
+    zoomRegions: args.regions.filter((item) => item.id !== region.id && !item.dormant),
+    boundaries: args.snapEdges,
+  });
   if (args.edge === 'move') {
     const freeStart = Math.max(0, Math.min(duration - args.length, region.start + args.delta));
-    const snappedStart = snap(freeStart, candidates, threshold);
-    const snappedEnd = snap(freeStart + args.length, candidates, threshold);
-    const startDistance =
-      snappedStart.candidate === null ? Infinity : Math.abs(snappedStart.time - freeStart);
-    const endDistance =
-      snappedEnd.candidate === null
-        ? Infinity
-        : Math.abs(snappedEnd.time - (freeStart + args.length));
+    const match = args.magnet.range({
+      edge: 'move',
+      start: freeStart,
+      end: freeStart + args.length,
+      candidates,
+      threshold,
+      bypass: args.bypass,
+    });
     const guidedStart =
-      startDistance <= endDistance ? snappedStart.time : snappedEnd.time - args.length;
+      match.candidate === null
+        ? freeStart
+        : match.edge === 'start'
+          ? match.time
+          : match.time - args.length;
     const moved = moveQuickEditZoomRegion({
       regions: args.regions,
       id: region.id,
       requestedStart: guidedStart,
       timelineDuration: duration,
     });
+    const accepted =
+      match.candidate !== null &&
+      Math.abs((match.edge === 'start' ? moved.start : moved.end) - match.time) <= 1e-6;
     return {
       start: moved.start,
       end: moved.end,
-      guide: startDistance <= endDistance ? snappedStart.candidate : snappedEnd.candidate,
+      guide: accepted ? match.candidate : null,
+      target: accepted ? match.target : null,
     };
   }
   if (args.edge === 'start') {
     const requested = region.start + args.delta;
-    const snapped = snap(requested, candidates, threshold);
+    const match = args.magnet.range({
+      edge: 'start',
+      start: requested,
+      end: region.end,
+      candidates,
+      threshold,
+      bypass: args.bypass,
+    });
     const range = trimQuickEditZoomRegion({
       regions: args.regions,
       id: region.id,
       edge: 'start',
-      time: Math.min(snapped.time, region.end - zoomTrimMinimum(args, 'start')),
+      time: Math.min(match.time, region.end - zoomTrimMinimum(args, 'start')),
       timelineDuration: duration,
     });
-    return { ...range, guide: snapped.candidate === range.start ? snapped.candidate : null };
+    const accepted = match.candidate !== null && Math.abs(range.start - match.time) <= 1e-6;
+    return {
+      ...range,
+      guide: accepted ? match.candidate : null,
+      target: accepted ? match.target : null,
+    };
   }
   const requestedEnd = region.end + args.delta;
-  const snapEnd = snap(requestedEnd, candidates, threshold);
+  const match = args.magnet.range({
+    edge: 'end',
+    start: region.start,
+    end: requestedEnd,
+    candidates,
+    threshold,
+    bypass: args.bypass,
+  });
   const rangeEnd = trimQuickEditZoomRegion({
     regions: args.regions,
     id: region.id,
     edge: 'end',
-    time: Math.max(snapEnd.time, region.start + zoomTrimMinimum(args, 'end')),
+    time: Math.max(match.time, region.start + zoomTrimMinimum(args, 'end')),
     timelineDuration: duration,
   });
-  return { ...rangeEnd, guide: snapEnd.candidate === rangeEnd.end ? snapEnd.candidate : null };
+  const accepted = match.candidate !== null && Math.abs(rangeEnd.end - match.time) <= 1e-6;
+  return {
+    ...rangeEnd,
+    guide: accepted ? match.candidate : null,
+    target: accepted ? match.target : null,
+  };
 }
 
 /** Keep both grips usable without extending an already shorter authored region. */
@@ -405,9 +439,9 @@ const ReviewZoomTrackPresentation = memo(function ReviewZoomTrackPresentation({
       }
     : incoming;
   const sourceDuration = props.projection?.duration ?? props.duration;
-  const snap = useReviewTimelineSnap(
-    display ? { output: display.sourceToDisplay, fromDisplay: (time) => time } : undefined
-  );
+  const magnet = useReviewTimelineMagnet({
+    domain: display ? 'display' : 'source',
+  });
   const [guide, setGuide] = useState<number | null>(null);
   const [preview, setPreview] = useState<(FocusRange & { id: string }) | null>(null);
   const sharedLayoutRef = useRef(sharedLayout);
@@ -429,6 +463,7 @@ const ReviewZoomTrackPresentation = memo(function ReviewZoomTrackPresentation({
   );
   const drag = useRef<ZoomDragState | null>(null);
   useReviewDragEscape(drag, () => {
+    magnet.highlight(null);
     updatePreview(null);
     setGuide(null);
     setKeyDraft(null);
@@ -581,7 +616,7 @@ const ReviewZoomTrackPresentation = memo(function ReviewZoomTrackPresentation({
           sourceSnapEdges={sourceSnapEdges}
           row={rows.get(region.id) ?? 0}
           region={region}
-          snap={snap}
+          magnet={magnet}
           range={shownRange(region)}
           selected={props.selectedId === region.id}
           dragging={
@@ -755,7 +790,6 @@ function reviewZoomBlockPresentation(
   props: ZoomTrackProps & {
     region: QuickEditZoomRegion;
     range: FocusRange;
-    snap?: ReviewTimelineSnap | undefined;
   }
 ) {
   const { region, range, projection, duration } = props;
@@ -803,12 +837,12 @@ function projectFocusDrag(
     region: QuickEditZoomRegion;
     snapEdges: readonly number[];
     sourceSnapEdges: readonly number[];
-    snap?: ReviewTimelineSnap | undefined;
+    magnet: ReviewTimelineMagnet;
   },
   current: Extract<ZoomDragState, { kind: 'region' }>,
   pixels: number,
   bypass: boolean
-): FocusRange & { guide: number | null } {
+): FocusRange & { guide: number | null; target: ReviewMagnetHighlight | null } {
   const projection = props.projection;
   const axis = projection?.focus;
   const anchored = (region: QuickEditZoomRegion) => {
@@ -829,7 +863,7 @@ function projectFocusDrag(
       : [...edges, playhead].sort((a, b) => a - b);
   const next = zoomDragRange({
     edge: current.edge,
-    snap: props.snap,
+    magnet: props.magnet,
     delta:
       axis?.delta(current.sourceAtPointer, pixels, current.width) ??
       (pixels / current.width) * props.duration,
@@ -843,7 +877,7 @@ function projectFocusDrag(
     regions: props.regions.map(anchored),
   });
   const guide = next.guide;
-  if (!projection) return { start: next.start, end: next.end, guide };
+  if (!projection) return { start: next.start, end: next.end, guide, target: next.target };
   const sourceAnchor = {
     start: next.start,
     end: next.end,
@@ -854,6 +888,7 @@ function projectFocusDrag(
     ...(start < end ? { start, end } : { start: props.region.start, end: props.region.end }),
     sourceAnchor,
     guide,
+    target: start < end ? next.target : null,
   };
 }
 
@@ -867,7 +902,7 @@ function ReviewZoomRegionBlock(
     keyDraft: { regionId: string; keyId: string; at: number } | null;
     onKeyDraft(draft: { regionId: string; keyId: string; at: number } | null): void;
     range: FocusRange;
-    snap?: ReviewTimelineSnap | undefined;
+    magnet: ReviewTimelineMagnet;
     selected: boolean;
     dragging: boolean;
     conflict: boolean;
@@ -928,6 +963,7 @@ function ReviewZoomRegionBlock(
     suppressMarkerClickId.current = null;
     if (current.node.hasPointerCapture(current.pointerId))
       current.node.releasePointerCapture(current.pointerId);
+    props.magnet.highlight(null);
     current.admission.cancel();
     onPreview(null);
     onGuide(null);
@@ -965,6 +1001,8 @@ function ReviewZoomRegionBlock(
         id: region.id,
         keyId,
         x: event.clientX,
+        latestX: event.clientX,
+        bypass: event.altKey,
         width: laneBounds.width,
         laneLeft: laneBounds.left,
         initialAt: key.at,
@@ -996,6 +1034,8 @@ function ReviewZoomRegionBlock(
       admission,
       id: region.id,
       x: event.clientX,
+      latestX: event.clientX,
+      bypass: event.altKey,
       sourceAtPointer: reviewTimelinePointerSource(
         event.clientX,
         laneBounds,
@@ -1017,6 +1057,82 @@ function ReviewZoomRegionBlock(
     if (mode !== 'move') onPreview(props.range);
     event.currentTarget.setPointerCapture(event.pointerId);
   };
+  const applyKeyMove = (
+    current: Extract<ZoomDragState, { kind: 'key' }>,
+    clientX: number,
+    bypass: boolean,
+    commitUi = true
+  ) => {
+    current.latestX = clientX;
+    current.bypass = bypass;
+    if (current.minAt > current.maxAt) {
+      if (commitUi) props.magnet.highlight(null);
+      return;
+    }
+    const deltaDisplay = ((clientX - current.x) / current.width) * duration;
+    const rawDisplayTime = Math.max(0, Math.min(duration, current.initialDisplay + deltaDisplay));
+    const match = props.magnet.point({
+      time: rawDisplayTime,
+      threshold: (SNAP_THRESHOLD_PX * duration) / current.width,
+      bounds: { start: region.start, end: region.end },
+      bypass,
+    });
+    const resolveKeyAt = (displayTime: number) => {
+      const resultTime = displayMap ? displayMap.displayToResult(displayTime) : displayTime;
+      const resolved = resolveQuickEditFocusPhaseAtResultTime(authoredRegion, resultTime, segments);
+      if (resolved === null) return null;
+      const clamped = Math.max(current.minAt, Math.min(current.maxAt, resolved));
+      const presented = resolveQuickEditFocusKeyPresentedTime(authoredRegion, clamped, segments);
+      if (presented === null) return null;
+      return {
+        at: clamped,
+        clamped: Math.abs(clamped - resolved) > 1e-6,
+        displayTime: keyDisplayTime(clamped, presented),
+      };
+    };
+    let chosen = match.candidate !== null ? resolveKeyAt(match.time) : null;
+    let acceptedTarget: ReviewMagnetHighlight | null = null;
+    if (
+      chosen &&
+      match.candidate !== null &&
+      !chosen.clamped &&
+      Math.abs(chosen.displayTime - match.time) <= 1e-6
+    ) {
+      acceptedTarget = match.target;
+    } else {
+      chosen = resolveKeyAt(rawDisplayTime);
+    }
+    if (commitUi) props.magnet.highlight(acceptedTarget);
+    if (!chosen) return;
+    current.draftAt = chosen.at;
+    if (commitUi) onKeyDraft({ regionId: region.id, keyId: current.keyId, at: chosen.at });
+  };
+  const applyRegionMove = (
+    current: Extract<ZoomDragState, { kind: 'region' }>,
+    clientX: number,
+    bypass: boolean,
+    commitUi = true
+  ) => {
+    current.latestX = clientX;
+    current.bypass = bypass;
+    const next = projectFocusDrag(props, current, clientX - current.x, bypass);
+    const valid = next.start < next.end;
+    if (commitUi) {
+      props.magnet.highlight(valid ? next.target : null);
+      onGuide(valid && current.edge === 'move' ? next.guide : null);
+    }
+    if (valid) {
+      const { guide: _guide, target: _target, ...range } = next;
+      current.range = range;
+      if (commitUi) onPreview(range);
+    }
+  };
+  useReviewTimelineMagnetModifier(props.magnet, (bypass) => {
+    const current = props.drag.current;
+    if (!current || !current.moved || current.id !== region.id) return;
+    if (current.kind === 'key') applyKeyMove(current, current.latestX, bypass);
+    else applyRegionMove(current, current.latestX, bypass);
+  });
   let draftKeyDisplayTime: number | null = null;
   const keyMarkers = (authoredRegion.keys ?? []).map((key, index) => {
     const draft = props.keyDraft && props.keyDraft.keyId === key.id ? props.keyDraft : null;
@@ -1086,6 +1202,9 @@ function ReviewZoomRegionBlock(
       data-review-dragging={props.dragging ? 'true' : undefined}
       data-cut-suppressed={cutOverlap ? 'true' : 'false'}
       data-review-removal-key={`focus:${region.id}`}
+      data-review-snap-domain={
+        !props.range.sourceAnchor && props.displayClock ? 'display' : undefined
+      }
       data-review-snap-start={
         props.range.sourceAnchor?.start ??
         props.projection?.source(props.range.start) ??
@@ -1163,38 +1282,22 @@ function ReviewZoomRegionBlock(
           return;
         }
         if (current.kind === 'key') {
-          if (current.minAt > current.maxAt) return;
-          const deltaDisplay = ((event.clientX - current.x) / current.width) * duration;
-          const displayTime = Math.max(
-            0,
-            Math.min(duration, current.initialDisplay + deltaDisplay)
-          );
-          const resultTime = displayMap ? displayMap.displayToResult(displayTime) : displayTime;
-          const resolved = resolveQuickEditFocusPhaseAtResultTime(
-            authoredRegion,
-            resultTime,
-            segments
-          );
-          if (resolved === null) return;
-          const clamped = Math.max(current.minAt, Math.min(current.maxAt, resolved));
-          if (resolveQuickEditFocusKeyPresentedTime(authoredRegion, clamped, segments) === null)
-            return;
-          current.draftAt = clamped;
-          onKeyDraft({ regionId: region.id, keyId: current.keyId, at: clamped });
+          applyKeyMove(current, event.clientX, event.altKey);
           return;
         }
-        const next = projectFocusDrag(props, current, event.clientX - current.x, event.altKey);
-        onGuide(current.edge === 'move' ? next.guide : null);
-        if (next.start < next.end) {
-          const { guide: _guide, ...range } = next;
-          current.range = range;
-          onPreview(range);
-        }
+        applyRegionMove(current, event.clientX, event.altKey);
       }}
       onPointerUp={(event) => {
         const current = props.drag.current;
         if (!isOwnedDrag(current, event)) return;
+        if (current.moved) {
+          if (event.clientX !== current.latestX || event.altKey !== current.bypass) {
+            if (current.kind === 'key') applyKeyMove(current, event.clientX, event.altKey, false);
+            else applyRegionMove(current, event.clientX, event.altKey, false);
+          }
+        }
         props.drag.current = null;
+        props.magnet.highlight(null);
         onPreview(null);
         onGuide(null);
         onKeyDraft(null);

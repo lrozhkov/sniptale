@@ -1,4 +1,8 @@
-import { usesPreviousGraphicsSwitch } from './advanced/track-controls';
+import {
+  reviewTrackEnabled,
+  reviewTrackOutputVisible,
+  usesPreviousGraphicsSwitch,
+} from './advanced/track-controls';
 import {
   motionRegionFamily,
   usesCameraLens,
@@ -10,7 +14,6 @@ import {
   usesCameraSplitFraming,
 } from '../project/camera/split';
 import { projectReviewInteractionTimeline } from './interaction-timeline';
-import { reviewTrackEnabled } from './advanced/track-controls';
 import {
   hasAnchoredSourceInteractionContent,
   usesExtendedCursor,
@@ -464,12 +467,25 @@ export function planReviewProjectConversion(args: {
     : { presses: [], overrides: [] };
   if (projectedInteractionTimeline === null)
     return blocked({ kind: 'unmapped-content', field: 'interactionTimeline' });
+  const keyboardEnabled =
+    args.ui.mode === 'advanced' &&
+    reviewTrackEnabled(args.ui, 'keyboard') &&
+    reviewTrackOutputVisible(advanced, 'keyboard');
+  const mouseEnabled =
+    args.ui.mode === 'advanced' &&
+    reviewTrackEnabled(args.ui, 'mouse') &&
+    reviewTrackOutputVisible(advanced, 'mouse');
+  const hasRecordedFeedback = Boolean(
+    recordingId &&
+    (hasFeedback || args.seed.actionEvents.length || args.seed.actionFeedback?.length)
+  );
   const sourceInteractionDocuments: VideoProjectSourceInteractionDocument[] =
     authored.cursorAppearance !== undefined ||
     authored.cursorMotions !== undefined ||
     authored.cursorMotionEnabled !== undefined ||
     authored.interactionTimeline !== undefined ||
-    (!recordingId && hasFeedback)
+    (!recordingId && hasFeedback) ||
+    (hasRecordedFeedback && keyboardEnabled !== mouseEnabled)
       ? [
           {
             id: `${args.seed.id}:source-input`,
@@ -501,8 +517,8 @@ export function planReviewProjectConversion(args: {
               authored.cursorMotionEnabled !== false &&
               args.ui.tracks.cursorMotion !== false,
             timeline: structuredClone(projectedInteractionTimeline),
-            keyboardEnabled: args.ui.mode === 'advanced' && reviewTrackEnabled(args.ui, 'keyboard'),
-            mouseEnabled: args.ui.mode === 'advanced' && reviewTrackEnabled(args.ui, 'mouse'),
+            keyboardEnabled,
+            mouseEnabled,
           },
         ]
       : [];

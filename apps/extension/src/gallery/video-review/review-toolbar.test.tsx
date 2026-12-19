@@ -1656,3 +1656,123 @@ it('keeps focus on body when a reopened + menu is dismissed on a blank element b
     vi.unstubAllGlobals();
   }
 });
+
+it('anchors the + track menu on first open, reopen, and resize without flashing to left=8', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('innerWidth', 1280);
+  vi.stubGlobal('innerHeight', 900);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  const { Captions, Sticker } = await import('lucide-react');
+  const host = document.createElement('dialog');
+  host.open = true;
+  document.body.append(host);
+  const root = createRoot(host);
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  const originalGetBoundingClientRect = Element.prototype.getBoundingClientRect;
+  let anchor: HTMLElement | null = null;
+  const rectSpy = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: Element
+  ) {
+    if (this === anchor) {
+      return {
+        x: 112,
+        y: 500,
+        top: 500,
+        bottom: 524,
+        left: 112,
+        right: 136,
+        width: 24,
+        height: 24,
+        toJSON: () => ({}),
+      } as DOMRect;
+    }
+    if (this instanceof HTMLElement && this.dataset['floatingUiRoot'] === 'true') {
+      const constrainedWidth =
+        this.style.position === 'fixed' ? Number.parseFloat(this.style.width) : Number.NaN;
+      const width =
+        Number.isFinite(constrainedWidth) && constrainedWidth > 0 ? constrainedWidth : 1280;
+      const height = width < 300 ? 120 : 80;
+      return {
+        x: 0,
+        y: 0,
+        top: 0,
+        bottom: height,
+        left: 0,
+        right: width,
+        width,
+        height,
+        toJSON: () => ({}),
+      } as DOMRect;
+    }
+    return originalGetBoundingClientRect.call(this);
+  });
+  try {
+    await act(async () =>
+      root.render(
+        <ReviewTrackControls
+          advanced={advanced}
+          busy={false}
+          telemetryAvailable
+          setMode={vi.fn()}
+          setTrackVisibility={vi.fn()}
+          width={{ compact: false, onToggle: vi.fn() }}
+          density={{ compact: false, onToggle: vi.fn() }}
+          disclosure={{ collapsed: false, toggle: vi.fn() }}
+          settings={{ active: false, toggle: vi.fn() }}
+          excludedTracks={[
+            { label: 'Annotations', icon: Sticker, run: vi.fn() },
+            { label: 'Captions', icon: Captions, run: vi.fn() },
+          ]}
+        />
+      )
+    );
+    const plus = host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.trackControlsAdd"]'
+    )!;
+    anchor = plus.parentElement;
+    expect(anchor).not.toBeNull();
+
+    // First open must anchor immediately without waiting for ResizeObserver.
+    await act(async () => plus.click());
+    const firstPortal = host.querySelector<HTMLElement>('[data-floating-ui-root="true"]')!;
+    expect(firstPortal).not.toBeNull();
+    expect(firstPortal.style.position).toBe('fixed');
+    expect(firstPortal.style.width).toBe('268px');
+    expect(firstPortal.style.left).toBe('112px');
+    expect(firstPortal.style.top).toBe('532px');
+
+    // Close and reopen: stays anchored with no left-edge flash.
+    await act(async () => {
+      firstPortal.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(host.querySelector('[data-floating-ui-root="true"]')).toBeNull();
+
+    await act(async () => plus.click());
+    const reopenedPortal = host.querySelector<HTMLElement>('[data-floating-ui-root="true"]')!;
+    expect(reopenedPortal.style.position).toBe('fixed');
+    expect(reopenedPortal.style.width).toBe('268px');
+    expect(reopenedPortal.style.left).toBe('112px');
+    expect(reopenedPortal.style.top).toBe('532px');
+
+    // Narrow viewport resize clamps width and horizontal position properly.
+    vi.stubGlobal('innerWidth', 240);
+    await act(async () => {
+      window.dispatchEvent(new Event('resize'));
+    });
+    expect(reopenedPortal.style.width).toBe('224px');
+    expect(reopenedPortal.style.left).toBe('8px');
+  } finally {
+    rectSpy.mockRestore();
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});

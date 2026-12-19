@@ -1234,3 +1234,157 @@ it('seeks canonical result midpoint when selecting fullscreen focus inside a Fre
   expect(seekResult).not.toHaveBeenCalled();
   expect(state.seek).not.toHaveBeenCalled();
 });
+
+it('forwards annotationMagnetEnabled to stage annotationEditing without mutating workspace', async () => {
+  const instance: import('../../features/video/review/annotation-effects/types').ReviewAnnotationEffect =
+    {
+      id: 'selected',
+      snapshotId: 'immutable',
+      enabled: true,
+      start: 0,
+      end: 14,
+      attachment: 'viewport',
+      transform: { x: 0.1, y: 0.1, width: 0.4, height: 0.2, rotation: 0 },
+      controls: {},
+      order: 0,
+    };
+  const lane = { enabled: true, instances: [instance] };
+  state.features.annotationEffects = lane;
+  state.annotationEffects = {
+    lane,
+    previewLane: lane,
+    geometry: { read: () => null, subscribe: () => () => undefined },
+    gestureId: null,
+    placementGestureActive: false,
+    setGeometry: vi.fn(),
+    pending: false,
+    failure: null,
+    add: vi.fn(),
+    addText: vi.fn(),
+    changeShape: vi.fn(),
+    splitShape: vi.fn(),
+    copyGroup: vi.fn(),
+    orderShape: vi.fn(),
+    liveTool: createLiveTool(),
+    solo: { read: () => null, subscribe: () => () => {}, show: () => () => {} },
+    curveSelection: { read: () => null, subscribe: () => () => {}, show: () => () => {} },
+    changeText: vi.fn(),
+    change: vi.fn(),
+    enabled: vi.fn(),
+    remove: vi.fn(),
+    duplicate: vi.fn(),
+    beginGesture: vi.fn(() => true),
+    bodyMeasurements: new Map(),
+    refreshBodyGeometry: vi.fn(),
+    movement: { subscribe: vi.fn(() => () => undefined) },
+    previewMovement: vi.fn(() => false),
+    previewGesture: vi.fn(),
+    cancelGesture: vi.fn(),
+    commitGesture: vi.fn(async () => true),
+    hasPending: vi.fn(() => false),
+    flush: vi.fn(async () => undefined),
+    retry: vi.fn(),
+  };
+  const revisionBefore = session.getSnapshot().snapshot.workspace.revision;
+
+  await act(async () =>
+    root.render(
+      <ReviewPreviewBinding
+        state={state}
+        sceneActive
+        annotationMagnetEnabled={false}
+        resource={{ file: mediaFile, url: 'blob:video', session, telemetry: null }}
+      />
+    )
+  );
+  expect(stage().annotationEditing?.magnetEnabled).toBe(false);
+
+  await act(async () =>
+    root.render(
+      <ReviewPreviewBinding
+        state={state}
+        sceneActive
+        annotationMagnetEnabled={true}
+        resource={{ file: mediaFile, url: 'blob:video', session, telemetry: null }}
+      />
+    )
+  );
+  expect(stage().annotationEditing?.magnetEnabled).toBe(true);
+  expect(session.getSnapshot().snapshot.workspace.revision).toBe(revisionBefore);
+});
+
+it('wires clickEditing with preserve selection, mouse track lock, and pauses/overlays visibility guards', async () => {
+  const { REVIEW_CLICK_DEFAULT } =
+    await import('../../features/video/review/advanced/click-animation');
+  const setActiveSelection = vi.fn();
+  const setInteractionTimeline = vi.fn();
+  const setClickAnimations = vi.fn();
+  state.setActiveSelection = setActiveSelection;
+  state.setInteractionTimeline = setInteractionTimeline;
+  state.setClickAnimations = setClickAnimations;
+  state.canStart = () => true;
+  state.setMode = vi.fn();
+  state.projected = {
+    markers: [
+      {
+        ref: { kind: 'action', id: 'click-1' },
+        eventType: 'CLICK',
+        start: 1,
+        end: 1.2,
+        focusPoint: { x: 0.2, y: 0.3 },
+      },
+    ],
+  };
+  state.activeSelection = { kind: 'telemetry', ref: { kind: 'action', id: 'click-1' } };
+  state.clickCues = [
+    {
+      id: 'click-1',
+      settings: { ...REVIEW_CLICK_DEFAULT, effect: 'ripple' },
+      point: { x: 0.2, y: 0.3 },
+      anchor: 1,
+      start: 0.8,
+      end: 1.4,
+    },
+  ];
+  state.advanced = {
+    ...state.advanced,
+    ui: { ...state.advanced.ui, mode: 'advanced', lockedTracks: { mouse: false } },
+    clickAnimations: [{ ...REVIEW_CLICK_DEFAULT, id: 'click-1', effect: 'ripple' }],
+  };
+
+  await render(true);
+  expect(stage().clickEditing).toBeDefined();
+  expect(stage().clickEditing?.selectedId).toBe('click-1');
+  expect(stage().clickEditing?.disabled).toBe(false);
+
+  // Selecting a click from the stage uses preserve intent so playhead/anchor time never shifts.
+  stage().clickEditing?.onSelect('click-1');
+  expect(setActiveSelection).toHaveBeenCalledWith(
+    { kind: 'telemetry', ref: { kind: 'action', id: 'click-1' } },
+    undefined,
+    { kind: 'preserve' }
+  );
+
+  // Moving a recorded click patches clickAnimations offset without touching interactionTimeline.
+  stage().clickEditing?.onMove('click-1', { x: 0.7, y: 0.8 });
+  expect(setClickAnimations).toHaveBeenCalledOnce();
+  expect(setInteractionTimeline).not.toHaveBeenCalled();
+
+  // Locking the mouse track marks clickEditing disabled.
+  state.advanced = {
+    ...state.advanced,
+    ui: { ...state.advanced.ui, lockedTracks: { mouse: true } },
+  };
+  await render(true);
+  expect(stage().clickEditing?.disabled).toBe(true);
+
+  // Playing or hiding overlays omits clickEditing.
+  state.playing = true;
+  await render(true);
+  expect(stage().clickEditing).toBeUndefined();
+
+  state.playing = false;
+  state.features = { ...state.features, overlaysVisible: false };
+  await render(true);
+  expect(stage().clickEditing).toBeUndefined();
+});

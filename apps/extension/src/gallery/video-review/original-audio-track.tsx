@@ -1,7 +1,7 @@
 import { reviewTimelineHint } from './timeline-hints';
-import { useReviewTimelineSnap, type ReviewTimelineSnap } from './timeline-magnets';
+import { useReviewTimelineMagnet, useReviewTimelineMagnetModifier } from './timeline-magnets';
 import { ReviewTrackVisibilityButton } from './track-row';
-import { SNAP_THRESHOLD_PX, snapTimelineTime } from '../../features/video/review/snap';
+import { SNAP_THRESHOLD_PX } from '../../features/video/review/snap';
 import { reviewTrackMetrics, ReviewTrackRow, ReviewTrackCuts } from './track-row';
 import {
   advanceReviewTimelineDragIntent,
@@ -57,6 +57,8 @@ type Drag = {
   at: number;
   authoredOnly: boolean;
   x: number;
+  latestX: number;
+  bypass: boolean;
   moved: boolean;
   dragIntent: ReviewTimelineDragIntent;
   start: number;
@@ -404,53 +406,82 @@ function ReviewOriginalGainBlock(props: {
   );
 }
 
-/** Resolve optional edge magnets on the same source axis as the audio lane. */
-function originalAudioPointerTime(
-  event: PointerEvent<HTMLDivElement>,
+/** Resolve pointer coordinates and fallback candidates on the active audio axis. */
+function originalAudioPointerCoord(
+  node: HTMLDivElement,
+  clientX: number,
   duration: number,
-  props: OriginalAudioPresentationProps,
-  drag: Drag | null,
-  snap: ReviewTimelineSnap = snapTimelineTime,
-  authoredOnly = false
+  projection: ReviewTrackProjection | undefined
 ) {
-  const rect = event.currentTarget.getBoundingClientRect();
-  const displayTime =
-    ((event.clientX - rect.left) / Math.max(1, rect.width)) *
-    (props.projection?.display.duration ?? duration);
-  const projection = props.projection;
+  const rect = node.getBoundingClientRect();
+  const width = Math.max(1, rect.width);
+  const axisDuration = projection?.display.duration ?? duration;
+  return {
+    coord: ((clientX - rect.left) / width) * axisDuration,
+    threshold: (SNAP_THRESHOLD_PX * axisDuration) / width,
+  };
+}
+
+function originalAudioSourceFromCoord(
+  coord: number,
+  duration: number,
+  projection: ReviewTrackProjection | undefined,
+  authoredOnly: boolean
+) {
   const sourceTime = projection
     ? authoredOnly
-      ? projection.display.displayToSource(displayTime)
-      : reviewOriginalAudioSourceTime(projection, displayTime)
-    : displayTime;
-  const time = Math.max(0, Math.min(duration, sourceTime));
-  if (event.altKey || drag?.edge === 'move') return time;
-  const candidates = [
+      ? projection.display.displayToSource(coord)
+      : reviewOriginalAudioSourceTime(projection, coord)
+    : coord;
+  return Math.max(0, Math.min(duration, sourceTime));
+}
+
+function originalAudioRangeCoords(
+  range: { start: number; end: number },
+  projection: ReviewTrackProjection | undefined,
+  authoredOnly: boolean
+) {
+  if (!projection) return range;
+  if (authoredOnly) {
+    return {
+      start: projection.display.sourceToDisplay(range.start),
+      end: projection.display.sourceToDisplay(range.end, 'end'),
+    };
+  }
+  return reviewOriginalAudioDisplayRange(projection, range);
+}
+
+function originalAudioSnapCandidates(
+  props: OriginalAudioPresentationProps,
+  duration: number,
+  excludeId?: string
+) {
+  const projection = props.projection;
+  const axisDuration = projection?.display.duration ?? duration;
+  return [
     0,
-    duration,
-    ...(props.edits ?? []).flatMap((edit) => [edit.start, edit.end]),
+    axisDuration,
+    ...(props.edits ?? []).flatMap((edit) =>
+      projection
+        ? [
+            projection.display.sourceToDisplay(edit.start),
+            projection.display.sourceToDisplay(edit.end, 'end'),
+          ]
+        : [edit.start, edit.end]
+    ),
     ...(props.editor?.originalRanges ?? props.original.ranges ?? [])
-      .filter((range) => range.id !== drag?.id)
-      .flatMap((range) => [range.start, range.end]),
+      .filter((range) => range.id !== excludeId)
+      .flatMap((range) => {
+        const coords = reviewOriginalAudioDisplayRange(projection, range);
+        return [coords.start, coords.end];
+      }),
   ];
-  return snap(time, candidates, (SNAP_THRESHOLD_PX * duration) / Math.max(1, rect.width)).time;
 }
 
 /** One pointer transaction for range drawing/resize, with Escape and capture-loss cancellation. */
 function useOriginalAudioGesture(props: OriginalAudioPresentationProps, duration: number) {
   const projection = props.projection;
-  const snap = useReviewTimelineSnap(
-    projection?.audioTimeline
-      ? {
-          fromDisplay: (time) => reviewOriginalAudioSourceTime(projection, time),
-          fromSource: (time, edge) =>
-            reviewOriginalAudioSourceTime(
-              projection,
-              projection.display.sourceToDisplay(time, edge)
-            ),
-        }
-      : undefined
-  );
+  const magnet = useReviewTimelineMagnet({ domain: projection ? 'display' : 'source' });
   const drag = useRef<Drag | null>(null);
   const [preview, setPreview] = useState<Drag | null>(null);
   const boundary = preview;
@@ -468,10 +499,158 @@ function useOriginalAudioGesture(props: OriginalAudioPresentationProps, duration
     boundary,
     boundary ? { start: boundary.from, end: boundary.to } : null
   );
+  const resetPreview = useCallback(() => {
+    magnet.highlight(null);
+    setPreview(null);
+  }, [magnet]);
   const lifetime = useOriginalAudioGestureLifetime({
     drag,
     drawing: !!props.editor?.originalTool,
-    resetPreview: () => setPreview(null),
+    resetPreview,
+  });
+  const applyDragMove = (current: Drag, clientX: number, bypass: boolean, commitUi = true) => {
+    const pointer = originalAudioPointerCoord(current.node, clientX, duration, projection);
+    const length = current.end - current.start;
+    const base = { ...current, latestX: clientX, bypass };
+    if (current.edge === 'move') {
+      const at = originalAudioSourceFromCoord(
+        pointer.coord,
+        duration,
+        projection,
+        current.authoredOnly
+      );
+      const free = current.start + at - current.at;
+      const freeCoords = originalAudioRangeCoords(
+        { start: free, end: free + length },
+        projection,
+        current.authoredOnly
+      );
+      const match = magnet.range({
+        edge: 'move',
+        start: freeCoords.start,
+        end: freeCoords.end,
+        candidates: [],
+        threshold: pointer.threshold,
+        bypass,
+      });
+      const moved =
+        match.candidate !== null
+          ? originalAudioSourceFromCoord(match.time, duration, projection, current.authoredOnly) -
+            (match.edge === 'end' ? length : 0)
+          : free;
+      const from = Math.max(current.min, Math.min(current.max - length, moved));
+      const to = from + length;
+      const acceptedCoords = originalAudioRangeCoords(
+        { start: from, end: to },
+        projection,
+        current.authoredOnly
+      );
+      const accepted =
+        match.candidate !== null &&
+        Math.abs((match.edge === 'end' ? acceptedCoords.end : acceptedCoords.start) - match.time) <=
+          1e-4;
+      if (commitUi) magnet.highlight(accepted ? match.target : null);
+      drag.current = { ...base, from, to };
+    } else if (current.edge === 'start') {
+      const currentCoords = originalAudioRangeCoords(
+        { start: current.start, end: current.end },
+        projection,
+        current.authoredOnly
+      );
+      const match = magnet.range({
+        edge: 'start',
+        start: pointer.coord,
+        end: currentCoords.end,
+        candidates: originalAudioSnapCandidates(props, duration, current.id),
+        threshold: pointer.threshold,
+        bypass,
+      });
+      const snapped = originalAudioSourceFromCoord(
+        match.time,
+        duration,
+        projection,
+        current.authoredOnly
+      );
+      const from = Math.max(current.min, Math.min(current.end - 0.001, snapped));
+      const acceptedCoords = originalAudioRangeCoords(
+        { start: from, end: current.end },
+        projection,
+        current.authoredOnly
+      );
+      const accepted =
+        match.candidate !== null && Math.abs(acceptedCoords.start - match.time) <= 1e-4;
+      if (commitUi) magnet.highlight(accepted ? match.target : null);
+      drag.current = { ...base, from };
+    } else if (current.edge === 'end') {
+      const currentCoords = originalAudioRangeCoords(
+        { start: current.start, end: current.end },
+        projection,
+        current.authoredOnly
+      );
+      const match = magnet.range({
+        edge: 'end',
+        start: currentCoords.start,
+        end: pointer.coord,
+        candidates: originalAudioSnapCandidates(props, duration, current.id),
+        threshold: pointer.threshold,
+        bypass,
+      });
+      const snapped = originalAudioSourceFromCoord(
+        match.time,
+        duration,
+        projection,
+        current.authoredOnly
+      );
+      const to = Math.max(current.start + 0.001, Math.min(current.max, snapped));
+      const acceptedCoords = originalAudioRangeCoords(
+        { start: current.start, end: to },
+        projection,
+        current.authoredOnly
+      );
+      const accepted =
+        match.candidate !== null && Math.abs(acceptedCoords.end - match.time) <= 1e-4;
+      if (commitUi) magnet.highlight(accepted ? match.target : null);
+      drag.current = { ...base, to };
+    } else {
+      const match = magnet.point({
+        time: pointer.coord,
+        candidates: originalAudioSnapCandidates(props, duration),
+        threshold: pointer.threshold,
+        bypass,
+      });
+      const to = originalAudioSourceFromCoord(
+        match.time,
+        duration,
+        projection,
+        current.authoredOnly
+      );
+      const axisDuration = projection?.display.duration ?? duration;
+      const accepted =
+        match.candidate !== null &&
+        (to === current.from
+          ? match.time >= 0 && match.time <= axisDuration
+          : Math.abs(
+              (to >= current.from
+                ? originalAudioRangeCoords(
+                    { start: current.from, end: to },
+                    projection,
+                    current.authoredOnly
+                  ).end
+                : originalAudioRangeCoords(
+                    { start: to, end: current.from },
+                    projection,
+                    current.authoredOnly
+                  ).start) - match.time
+            ) <= 1e-4);
+      if (commitUi) magnet.highlight(accepted ? match.target : null);
+      drag.current = { ...base, to };
+    }
+    if (commitUi) setPreview(drag.current);
+  };
+  useReviewTimelineMagnetModifier(magnet, (bypass) => {
+    const current = drag.current;
+    if (!current || !current.moved) return;
+    applyDragMove(current, current.latestX, bypass);
   });
   return {
     preview,
@@ -494,7 +673,28 @@ function useOriginalAudioGesture(props: OriginalAudioPresentationProps, duration
           range &&
           !reviewOriginalAudioResultRange(projection.audioTimeline, range)
         );
-        const at = originalAudioPointerTime(event, duration, props, null, snap, authoredOnly);
+        const pointer = originalAudioPointerCoord(
+          event.currentTarget,
+          event.clientX,
+          duration,
+          projection
+        );
+        let at: number;
+        if (id) {
+          at = originalAudioSourceFromCoord(pointer.coord, duration, projection, authoredOnly);
+        } else {
+          const match = magnet.point({
+            time: pointer.coord,
+            candidates: originalAudioSnapCandidates(props, duration),
+            threshold: pointer.threshold,
+            bypass: event.altKey,
+          });
+          at = originalAudioSourceFromCoord(match.time, duration, projection, authoredOnly);
+          const axisDuration = projection?.display.duration ?? duration;
+          const accepted =
+            match.candidate !== null && match.time >= 0 && match.time <= axisDuration;
+          magnet.highlight(accepted ? match.target : null);
+        }
         const overlay = range && 'origin' in range && range.origin !== 'manual';
         const neighbors = overlay
           ? []
@@ -511,6 +711,8 @@ function useOriginalAudioGesture(props: OriginalAudioPresentationProps, duration
           admission,
           node: event.currentTarget,
           x: event.clientX,
+          latestX: event.clientX,
+          bypass: event.altKey,
           moved: false,
           dragIntent: createReviewTimelineDragIntent(
             event.clientX,
@@ -546,13 +748,17 @@ function useOriginalAudioGesture(props: OriginalAudioPresentationProps, duration
         if (!current.moved) {
           if (!advanceReviewTimelineDragIntent(current.dragIntent, event.clientX)) {
             if (!current.dragIntent.armed) {
-              current.x = current.dragIntent.anchorX;
-              current.at = originalAudioPointerTime(
-                event,
+              const pointer = originalAudioPointerCoord(
+                current.node,
+                event.clientX,
                 duration,
-                props,
-                current,
-                snap,
+                projection
+              );
+              current.x = current.dragIntent.anchorX;
+              current.at = originalAudioSourceFromCoord(
+                pointer.coord,
+                duration,
+                projection,
                 current.authoredOnly
               );
             }
@@ -560,45 +766,19 @@ function useOriginalAudioGesture(props: OriginalAudioPresentationProps, duration
           }
           current.moved = true;
         }
-        const at = originalAudioPointerTime(
-          event,
-          duration,
-          props,
-          current,
-          snap,
-          current.authoredOnly
-        );
-        const length = current.end - current.start;
-        if (current.edge === 'move') {
-          const free = current.start + at - current.at;
-          const threshold = event.altKey
-            ? 0
-            : (SNAP_THRESHOLD_PX * duration) /
-              Math.max(1, event.currentTarget.getBoundingClientRect().width);
-          const start = snap(free, [], threshold),
-            end = snap(free + length, [], threshold);
-          const a = start.candidate === null ? Infinity : Math.abs(start.time - free);
-          const b = end.candidate === null ? Infinity : Math.abs(end.time - free - length);
-          const moved = a <= b ? start.time : end.time - length;
-          const from = Math.max(current.min, Math.min(current.max - length, moved));
-          drag.current = { ...current, from, to: from + length };
-        } else if (current.edge === 'start') {
-          drag.current = {
-            ...current,
-            from: Math.max(current.min, Math.min(current.end - 0.001, at)),
-          };
-        } else if (current.edge === 'end') {
-          drag.current = {
-            ...current,
-            to: Math.max(current.start + 0.001, Math.min(current.max, at)),
-          };
-        } else drag.current = { ...current, to: at };
-        setPreview(drag.current);
+        applyDragMove(current, event.clientX, event.altKey);
       },
       onPointerUp: (event: PointerEvent<HTMLDivElement>) => {
-        const current = drag.current;
-        if (!current || event.pointerId !== current.pointerId) return;
+        const pending = drag.current;
+        if (!pending || event.pointerId !== pending.pointerId) return;
+        if (pending.moved) {
+          if (event.clientX !== pending.latestX || event.altKey !== pending.bypass) {
+            applyDragMove(pending, event.clientX, event.altKey, false);
+          }
+        }
+        const current = drag.current!;
         drag.current = null;
+        magnet.highlight(null);
         setPreview(null);
         event.currentTarget.releasePointerCapture(event.pointerId);
         event.stopPropagation();
@@ -634,11 +814,13 @@ function useOriginalAudioGesture(props: OriginalAudioPresentationProps, duration
       onPointerCancel: () => {
         drag.current?.admission.cancel();
         drag.current = null;
+        magnet.highlight(null);
         setPreview(null);
       },
       onLostPointerCapture: () => {
         drag.current?.admission.cancel();
         drag.current = null;
+        magnet.highlight(null);
         setPreview(null);
       },
     },

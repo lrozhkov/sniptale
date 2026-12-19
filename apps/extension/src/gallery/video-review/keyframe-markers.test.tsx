@@ -267,12 +267,12 @@ describe('ReviewKeyframeMarkers', () => {
       ...createReviewRectangle(2, 6, 0),
       keys: {
         opacity: [
-          { id: 'op-0', at: 0, value: 1 },
-          { id: 'op-2', at: 2, value: 0.5 },
+          { id: 'op-0', at: 0, value: 1, transition: 'linear' as const },
+          { id: 'op-2', at: 2, value: 0.5, transition: 'linear' as const },
         ],
         width: [
-          { id: 'w-0', at: 0.0004, value: 0.4 },
-          { id: 'w-4', at: 4, value: 0.6 },
+          { id: 'w-0', at: 0.0004, value: 0.4, transition: 'linear' as const },
+          { id: 'w-4', at: 4, value: 0.6, transition: 'linear' as const },
         ],
       },
     };

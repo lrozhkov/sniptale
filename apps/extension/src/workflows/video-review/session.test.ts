@@ -720,7 +720,7 @@ it('refuses a durable lane edit with track locks until the owner unlocks it', as
     at: 2,
     target: 'sourceAudio',
     before: { muted: false, volume: 1 },
-    after: { muted: true, volume: 1 },
+    after: { muted: false, volume: 0.5 },
   };
   const committed = structuredClone(snapshot);
   committed.workspace.history = [operation];
@@ -740,7 +740,8 @@ it('refuses a durable lane edit with track locks until the owner unlocks it', as
     'track-locked:original-audio'
   );
   expect(admitted).not.toHaveBeenCalled();
-  expect(session.getSnapshot().document.advancedContent.audio.original.muted).toBe(false);
+  expect(session.getSnapshot().document.advancedContent.audio.original.volume).toBe(1);
+  expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(0);
   expect(write).not.toHaveBeenCalled();
 });
 
@@ -794,7 +795,7 @@ it('rejects a locked track edit atomically and accepts a retry after unlocking',
     at: 1,
     target: 'sourceAudio',
     before: { muted: false, volume: 1 },
-    after: { muted: true, volume: 1 },
+    after: { muted: false, volume: 0.5 },
   };
   const before = session.getSnapshot();
   await expect(session.commit(operation)).rejects.toThrow('track-locked:original-audio');
@@ -802,7 +803,7 @@ it('rejects a locked track edit atomically and accepts a retry after unlocking',
   expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(0);
   await session.setTrackControl('originalAudio', { locked: false });
   await session.commit(operation);
-  expect(session.getSnapshot().document.advancedContent.audio.original.muted).toBe(true);
+  expect(session.getSnapshot().document.advancedContent.audio.original.volume).toBe(0.5);
   expect(session.getSnapshot().snapshot.workspace.advanced.ui.lockedTracks).toMatchObject({
     source: true,
   });
@@ -1198,11 +1199,11 @@ it('protects a locked track from reset and history, then accepts an explicit unl
   const session = createVideoReviewSession(snapshot);
   session.setAutosaveEnabled(false);
   await session.commit({
-    id: 'mute',
+    id: 'volume',
     at: 1,
     target: 'sourceAudio',
     before: { muted: false, volume: 1 },
-    after: { muted: true, volume: 1 },
+    after: { muted: false, volume: 0.5 },
   });
   await session.setTrackControl('originalAudio', { locked: true });
   const saved = session.getSnapshot();
@@ -1212,7 +1213,7 @@ it('protects a locked track from reset and history, then accepts an explicit unl
   expect(session.getSnapshot().error).toBeNull();
   await session.setTrackControl('originalAudio', { locked: false });
   await session.reset();
-  expect(session.getSnapshot().document.advancedContent.audio.original.muted).toBe(false);
+  expect(session.getSnapshot().document.advancedContent.audio.original.volume).toBe(1);
 });
 
 it('keeps graphics ownership when a delayed settings capture predates a switch', async () => {
@@ -1225,3 +1226,129 @@ it('keeps graphics ownership when a delayed settings capture predates a switch',
   await session.saveAdvanced(advanced);
   expect(session.getSnapshot().snapshot.workspace.advanced.ui.independentGraphics).toBe(true);
 });
+
+it('allows output visibility on locked tracks and preserves it across delayed chrome saves', async () => {
+  const snapshot = initial();
+  snapshot.workspace.advanced.ui.mode = 'advanced';
+  snapshot.workspace.advanced.ui.tracks = {
+    ...snapshot.workspace.advanced.ui.tracks,
+    zoom: true,
+    mouse: true,
+    voiceover: true,
+    originalAudio: true,
+  };
+  snapshot.workspace.advanced.zoom.enabled = true;
+  const staleAdvanced = structuredClone(snapshot.workspace.advanced);
+  const session = createVideoReviewSession(snapshot);
+  session.setAutosaveEnabled(false);
+
+  await Promise.all([
+    session.setTrackControl('zoom', { locked: true }),
+    session.setTrackControl('mouse', { locked: true }),
+    session.setTrackControl('voiceover', { locked: true }),
+    session.setTrackControl('originalAudio', { locked: true }),
+  ]);
+
+  // Track inclusion and output visibility remain allowed on locked tracks.
+  await Promise.all([
+    session.setTrackControl('zoom', { enabled: false }),
+    session.setTrackControl('mouse', { outputVisible: false }),
+    session.setTrackControl('voiceover', { outputVisible: false }),
+    session.setTrackControl('originalAudio', { outputVisible: false }),
+  ]);
+
+  const after = session.getSnapshot();
+  expect(after.snapshot.workspace.advanced.ui.tracks.zoom).toBe(false);
+  expect(after.document.advancedContent.zoom.enabled).toBe(true);
+  expect(after.snapshot.workspace.advanced.ui.outputVisibility).toEqual({
+    mouse: false,
+    voiceover: false,
+  });
+  expect(after.document.advancedContent.audio.original.muted).toBe(true);
+
+  // Delayed chrome autosave cannot overwrite ordered outputVisibility state.
+  await session.saveAdvanced(staleAdvanced);
+  expect(session.getSnapshot().snapshot.workspace.advanced.ui.outputVisibility).toEqual({
+    mouse: false,
+    voiceover: false,
+  });
+
+  // Authored content mutations on locked tracks remain blocked.
+  await expect(
+    session.commit({
+      id: 'locked-volume',
+      at: 2,
+      target: 'sourceAudio',
+      before: { muted: true, volume: 1 },
+      after: { muted: true, volume: 0.4 },
+    })
+  ).rejects.toThrow('track-locked:original-audio');
+
+  await session.dispose();
+});
+
+it(
+  'establishes independentGraphics on Graphics output visibility including locked rows, ' +
+    'delayed chrome saves, and undo',
+  async () => {
+    const { createReviewRectangle } =
+      await import('../../features/video/review/annotation-effects/shape');
+    const { resolveQuickEditEffectiveState } =
+      await import('../../features/video/review/advanced/effective');
+    const { usesPreviousGraphicsSwitch } =
+      await import('../../features/video/review/advanced/track-controls');
+    const snapshot = initial();
+    snapshot.workspace.advanced.ui.mode = 'advanced';
+    snapshot.workspace.advanced.ui.tracks = {
+      ...snapshot.workspace.advanced.ui.tracks,
+      zoom: true,
+      annotationEffects: true,
+    };
+    snapshot.workspace.advanced.zoom.enabled = false;
+    delete snapshot.workspace.advanced.ui.independentGraphics;
+    snapshot.workspace.advanced.annotationEffects = {
+      enabled: true,
+      instances: [],
+      shapeClips: [createReviewRectangle(0, 3, 0, true)],
+    };
+    const staleChrome = structuredClone(snapshot.workspace.advanced);
+    const session = createVideoReviewSession(snapshot);
+    session.setAutosaveEnabled(false);
+
+    const readEffective = () => {
+      const current = session.getSnapshot();
+      return {
+        advanced: { ...current.snapshot.workspace.advanced, ...current.document.advancedContent },
+      };
+    };
+
+    expect(usesPreviousGraphicsSwitch(readEffective().advanced)).toBe(true);
+    expect(
+      resolveQuickEditEffectiveState(readEffective().advanced).annotationEffects
+    ).toBeUndefined();
+
+    await session.setTrackControl('annotationEffects', { locked: true });
+    await session.setTrackControl('annotationEffects', { outputVisible: false });
+    await session.setTrackControl('zoom', { outputVisible: true });
+
+    const afterDisable = readEffective().advanced;
+    expect(afterDisable.ui.independentGraphics).toBe(true);
+    expect(afterDisable.annotationEffects?.enabled).toBe(false);
+    expect(usesPreviousGraphicsSwitch(afterDisable)).toBe(false);
+    expect(resolveQuickEditEffectiveState(afterDisable).annotationEffects).toBeUndefined();
+
+    // Delayed chrome save predating the switch cannot clear independentGraphics.
+    await session.saveAdvanced(staleChrome);
+    expect(session.getSnapshot().snapshot.workspace.advanced.ui.independentGraphics).toBe(true);
+
+    // Undo restores enabled while preserving independentGraphics.
+    await session.history('undo');
+    await session.history('undo');
+    const afterUndo = readEffective().advanced;
+    expect(afterUndo.annotationEffects?.enabled).toBe(true);
+    expect(afterUndo.ui.independentGraphics).toBe(true);
+    expect(resolveQuickEditEffectiveState(afterUndo).annotationEffects?.shapeClips).toHaveLength(1);
+
+    await session.dispose();
+  }
+);

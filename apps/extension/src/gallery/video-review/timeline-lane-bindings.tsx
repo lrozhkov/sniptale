@@ -110,6 +110,9 @@ export function ReviewAudioLane(props: {
   onSelectSpeed(edit: ReviewEdit): void;
   hasOriginalAudio: boolean;
   showAddedAudio: boolean;
+  voiceoverOutputVisible?: boolean | undefined;
+  musicOutputVisible?: boolean | undefined;
+  onToggleOutput?: ((lane: ReviewAudioLane, visible: boolean) => void) | undefined;
   snapTimes: readonly number[];
   audioState: QuickEditAudioState;
   waveforms?: ReadonlyMap<string, ReviewWaveform> | undefined;
@@ -153,7 +156,9 @@ export function ReviewAudioLane(props: {
       projection={props.projection}
       waveforms={props.waveforms}
       assets={props.audio.assets}
-      onMuteLane={props.audio.toggleLaneMute}
+      voiceoverOutputVisible={props.voiceoverOutputVisible}
+      musicOutputVisible={props.musicOutputVisible}
+      onToggleOutput={props.onToggleOutput}
       snapTimes={props.snapTimes}
       audio={props.audioState}
       duration={props.resultDuration}

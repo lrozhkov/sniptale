@@ -12,7 +12,11 @@ import {
 } from '../annotation-effects/timing';
 import { hasSourceImageFilters } from '../../../image-filters/contract';
 import { withCursorMotionPath } from '../../project/cursor-motion';
-import { usesPreviousGraphicsSwitch, reviewTrackEnabled } from './track-controls';
+import {
+  usesPreviousGraphicsSwitch,
+  reviewTrackEnabled,
+  reviewTrackOutputVisible,
+} from './track-controls';
 import { resolveCameraFollowPolicy } from '../../project/camera/cursor-policy';
 import { windowHeaderGeometry } from '@sniptale/runtime-contracts/window-header';
 import {
@@ -93,11 +97,13 @@ function projectedMix(state: QuickEditAdvancedState) {
   const timeline = state.audioTimeline ?? state.audio.voiceoverSegments;
   const last = state.audio.voiceoverSegments?.at(-1);
   const voiceover =
-    advanced && reviewTrackEnabled(state.ui, 'voiceover')
+    advanced &&
+    reviewTrackEnabled(state.ui, 'voiceover') &&
+    reviewTrackOutputVisible(state, 'voiceover')
       ? projectReviewVoiceover(state.audio.voiceover, timeline).filter((clip) => !clip.dormant)
       : [];
   const music =
-    advanced && reviewTrackEnabled(state.ui, 'music')
+    advanced && reviewTrackEnabled(state.ui, 'music') && reviewTrackOutputVisible(state, 'music')
       ? projectReviewVoiceover(state.audio.music, timeline, 'fill').filter(
           (clip) => !clip.dormant && (!last || clip.timelineStart < last.resultEnd)
         )
@@ -122,7 +128,8 @@ function effectiveFeatures(
   const actionsApplied =
     advanced &&
     state.actionsEnabled !== false &&
-    (reviewTrackEnabled(state.ui, 'keyboard') || reviewTrackEnabled(state.ui, 'mouse'));
+    ((reviewTrackEnabled(state.ui, 'keyboard') && reviewTrackOutputVisible(state, 'keyboard')) ||
+      (reviewTrackEnabled(state.ui, 'mouse') && reviewTrackOutputVisible(state, 'mouse')));
   const modes = state.audio.roleModes;
   let hasAudioSolo = false;
   if (advanced && modes && Object.values(modes).includes('solo')) {
@@ -167,8 +174,12 @@ function effectiveFeatures(
     zoomApplied,
     backgroundApplied: advanced && state.background.enabled,
     originalAudioApplied: reviewTrackEnabled(state.ui, 'originalAudio'),
-    voiceoverApplied: advanced && reviewTrackEnabled(state.ui, 'voiceover'),
-    musicApplied: advanced && reviewTrackEnabled(state.ui, 'music'),
+    voiceoverApplied:
+      advanced &&
+      reviewTrackEnabled(state.ui, 'voiceover') &&
+      reviewTrackOutputVisible(state, 'voiceover'),
+    musicApplied:
+      advanced && reviewTrackEnabled(state.ui, 'music') && reviewTrackOutputVisible(state, 'music'),
   };
 }
 
@@ -895,12 +906,17 @@ export function resolveQuickEditExportPlan(args: {
     )
   )
     audio.push('original-audio');
-  if (
+  const mouseApplied =
     features.actionsApplied &&
-    args.advanced.clickAnimations?.some((item) => item.effect !== 'off')
-  )
+    reviewTrackEnabled(args.advanced.ui, 'mouse') &&
+    reviewTrackOutputVisible(args.advanced, 'mouse');
+  const keyboardApplied =
+    features.actionsApplied &&
+    reviewTrackEnabled(args.advanced.ui, 'keyboard') &&
+    reviewTrackOutputVisible(args.advanced, 'keyboard');
+  if (mouseApplied && args.advanced.clickAnimations?.some((item) => item.effect !== 'off'))
     visual.push('click-animations');
-  if (features.actionsApplied && args.advanced.keyAnimations?.some((item) => item.enabled))
+  if (keyboardApplied && args.advanced.keyAnimations?.some((item) => item.enabled))
     visual.push('key-animations');
   if (effective.sourceFilters && hasSourceImageFilters(effective.sourceFilters))
     visual.push('source-filters');

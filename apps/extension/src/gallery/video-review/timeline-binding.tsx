@@ -4,7 +4,10 @@ import { appliedReviewMotion } from '../../features/video/review/advanced/effect
 import { KeySpeedGraph } from '../../ui/key-speed';
 import { liveLayout } from './live-region-edit';
 import { reviewCommandInsertion, type ReviewCommandPort } from './command-context';
-import { reviewTrackEnabled } from '../../features/video/review/advanced/track-controls';
+import {
+  reviewTrackEnabled,
+  reviewTrackOutputVisible,
+} from '../../features/video/review/advanced/track-controls';
 import { ReviewInteractionAdd } from './interaction-editor';
 import type { ReviewCursorMotionEditor } from './cursor-motion-editor';
 import {
@@ -72,6 +75,7 @@ import type { TrackMenuCommand } from './track-controls-menu';
 import { ReviewButton, reviewTextButtonClassName } from './controls';
 import { createTrackProjection, type ReviewTrackProjection } from './track-projection';
 import { ReviewTimeline, type ReviewTimelineZoomAnchor } from './timeline';
+import type { ReviewHoveredAnnotationSource } from './timeline-comment-markers';
 import type { ReviewKeyDragDraft, ReviewKeyDropHandle } from './timeline-resize-guide';
 import type { ReviewAuthoredSelectionDisplay } from './use-review-selection';
 import type { ReviewWaveform } from '../../workflows/video-review/waveform';
@@ -143,6 +147,7 @@ type TimelineBindingProps = {
   webcam?: ReturnType<typeof useReviewWebcamEditor>;
   fillHeight?: boolean;
   playbackRange?: ReviewPlaybackRange | null | undefined;
+  noteRangeSelection?: boolean | undefined;
   onPlaybackRange?: ((range: ReviewPlaybackRange | null) => void) | undefined;
   zoomAnchor?: ReviewTimelineZoomAnchor | undefined;
   authoredSelectionDisplay?: ReviewAuthoredSelectionDisplay | undefined;
@@ -164,6 +169,8 @@ type TimelineBindingProps = {
   toOutputTime(source: number): number | null;
   onCutPlacement(): void;
   annotations: readonly ReviewAnnotation[];
+  selectedAnnotationId?: string | null | undefined;
+  hoveredAnnotation?: ReviewHoveredAnnotationSource | null | undefined;
   busy: boolean;
   composerBusy: boolean;
   historyControls?: ReactNode;
@@ -177,6 +184,10 @@ type TimelineBindingProps = {
   setTrackLocked?(track: QuickEditTrack, locked: boolean): void | Promise<void>;
   setTrackVisibility(
     track: Exclude<QuickEditTrack, 'source'> | 'audio',
+    visible: boolean
+  ): void | Promise<void>;
+  setTrackOutputVisibility?(
+    track: 'keyboard' | 'mouse' | 'voiceover' | 'music',
     visible: boolean
   ): void | Promise<void>;
   setMode(mode: 'basic' | 'advanced'): void;
@@ -470,7 +481,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
       if (cancelAnnotationTool.current === clearAnnotation) cancelAnnotationTool.current = null;
     };
   }, [cancelAnnotationTool, clearAnnotation]);
-  const selectable = reviewSelectableTracks(props, features, configurationVisible);
+  const selectable = reviewSelectableTracks(props, features);
   const trackCommands = reviewTrackCommands(props);
   const clearTools = () => {
     cancelReviewTimelineGestures();
@@ -561,8 +572,13 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
     onOpenAudio: props.onOpenMusic,
   });
   return (
-    <ReviewTimelineMagnets sourceTime={projection.display.displayToSource}>
-      {features.mode === 'advanced' ? <ReviewTrackReveal layout={trackOrder} /> : null}
+    <ReviewTimelineMagnets
+      display={projection.display}
+      enabled={features.mode !== 'advanced' || props.advanced.ui.annotationMagnetEnabled !== false}
+    >
+      {features.mode === 'advanced' ? (
+        <ReviewTrackReveal layout={trackOrder} ui={props.advanced.ui} />
+      ) : null}
       <ReviewTrackControlsProvider
         value={{
           ui: props.advanced.ui,
@@ -575,8 +591,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
           busy: blocked,
           unavailable: {
             webcam: !props.webcam?.available,
-            originalAudio:
-              props.editing.exporter.index !== null && !props.editing.exporter.index.audioCodec,
+            originalAudio: !isReviewTrackAvailable(props, 'originalAudio'),
           },
           ...(props.setTrackLocked ? { setLocked: trackCommands.setLocked } : {}),
           setEnabled: trackCommands.setEnabled,
@@ -640,6 +655,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
           sourceCompact={compact}
           compactTrackList={compactTrackList}
           playbackRange={props.playbackRange}
+          noteRangeSelection={props.noteRangeSelection}
           onPlaybackRange={props.onPlaybackRange}
           sourceRangeTool={!!props.editing.mode}
           sourceRangeKind={props.editing.mode ?? undefined}
@@ -874,6 +890,8 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
           onSelectSourceStyle={props.sourceStyles?.select}
           onChangeSourceStyle={props.sourceStyles?.moveOrResize}
           annotations={props.annotations}
+          selectedAnnotationId={props.selectedAnnotationId}
+          hoveredAnnotation={props.hoveredAnnotation}
           {...reviewTimelineHistoryBinding(props)}
           onSeek={props.onSeek}
           onSelect={(range) => {
@@ -892,31 +910,29 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
   );
 }
 
-/** Selection follows supported visible rows, excluding settings-only placeholders. */
+/** Selection follows supported enabled lanes uniformly through the shared availability helper. */
 function reviewSelectableTracks(
   props: TimelineBindingProps,
-  features: ReturnType<typeof resolveQuickEditEffectiveFeatures>,
-  configuring: boolean
+  features: ReturnType<typeof resolveQuickEditEffectiveFeatures>
 ): Record<QuickEditTrack, boolean> {
+  const advanced = features.mode === 'advanced';
+  const selectable = (track: Exclude<QuickEditTrack, 'source' | 'actions'>) =>
+    (track === 'originalAudio' || advanced) &&
+    isReviewTrackAvailable(props, track) &&
+    reviewTrackEnabled(props.advanced.ui, track);
   return {
     source: true,
-    cursorMotion: features.mode === 'advanced' && !!props.cursorMotion,
+    cursorMotion: selectable('cursorMotion'),
     actions: false,
-    keyboard: features.actionsTrackVisible,
-    mouse: features.actionsTrackVisible,
-    zoom: features.zoomTrackVisible,
-    originalAudio:
-      features.originalAudioTrackVisible &&
-      (props.editing.exporter.index === null || !!props.editing.exporter.index.audioCodec),
-    annotationEffects: features.annotationEffectsTrackVisible && !!props.annotationEffects,
-    text:
-      (features.textTrackVisible || configuring) &&
-      !!props.text &&
-      !!props.onOpenText &&
-      !!props.onSelectText,
-    voiceover: features.voiceoverTrackVisible || configuring,
-    music: features.musicTrackVisible || configuring,
-    webcam: features.webcamTrackVisible && !!props.webcam?.camera,
+    keyboard: selectable('keyboard'),
+    mouse: selectable('mouse'),
+    zoom: selectable('zoom'),
+    originalAudio: selectable('originalAudio'),
+    annotationEffects: selectable('annotationEffects'),
+    text: selectable('text'),
+    voiceover: selectable('voiceover'),
+    music: selectable('music'),
+    webcam: selectable('webcam'),
   };
 }
 
@@ -1255,7 +1271,7 @@ const EXCLUDED_TRACK_PRESENTATION: Record<
   music: { label: 'gallery.videoReview.musicTrackName', icon: Music },
 };
 
-function isExcludedTrackAvailable(
+function isReviewTrackAvailable(
   props: TimelineBindingProps,
   track: Exclude<QuickEditTrack, 'source' | 'actions'>
 ): boolean {
@@ -1302,7 +1318,7 @@ function ReviewTimelineTrackControls({
   for (const track of trackOrder) {
     if (track === 'source' || track === 'actions') continue;
     if (reviewTrackEnabled(props.advanced.ui, track)) continue;
-    if (!isExcludedTrackAvailable(props, track)) continue;
+    if (!isReviewTrackAvailable(props, track)) continue;
     const presentation = EXCLUDED_TRACK_PRESENTATION[track];
     excludedTracks.push({
       label: translate(presentation.label),
@@ -1407,8 +1423,13 @@ function reviewTimelineAudioTrack(
               }}
               onSelectSpeed={props.editing.select}
               showAddedAudio={features.mode === 'advanced'}
-              hasOriginalAudio={
-                props.editing.exporter.index === null || !!props.editing.exporter.index.audioCodec
+              hasOriginalAudio={isReviewTrackAvailable(props, 'originalAudio')}
+              voiceoverOutputVisible={reviewTrackOutputVisible(props.advanced, 'voiceover')}
+              musicOutputVisible={reviewTrackOutputVisible(props.advanced, 'music')}
+              onToggleOutput={
+                props.setTrackOutputVisibility
+                  ? (audioLane, visible) => props.setTrackOutputVisibility?.(audioLane, visible)
+                  : undefined
               }
               projection={projection}
               snapTimes={snapTimes}
@@ -1426,14 +1447,16 @@ function reviewTimelineAudioTrack(
 }
 
 function reviewTimelineHistoryBinding(props: TimelineBindingProps) {
-  const enabled = (family: 'keyboard' | 'mouse') =>
-    props.advanced.actionsEnabled !== false && reviewTrackEnabled(props.advanced.ui, family);
+  const outputVisible = (family: 'keyboard' | 'mouse') =>
+    reviewTrackOutputVisible(props.advanced, family);
   return {
     interactionEditor: props.interactionEditor,
-    keyboardEnabled: enabled('keyboard'),
-    mouseEnabled: enabled('mouse'),
+    keyboardEnabled: outputVisible('keyboard'),
+    mouseEnabled: outputVisible('mouse'),
     onToggleFamily: (family: 'keyboard' | 'mouse') =>
-      props.setTrackVisibility(family, !enabled(family)),
+      (props.beforeAction ?? ((action) => action()))(() =>
+        props.setTrackOutputVisibility?.(family, !outputVisible(family))
+      ),
     actionsEnabled: props.advanced.actionsEnabled !== false,
     onToggleActions: props.onToggleActions,
     keyAnimations: props.advanced.keyAnimations,

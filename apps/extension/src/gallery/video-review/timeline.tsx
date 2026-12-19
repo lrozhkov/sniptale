@@ -123,6 +123,7 @@ type TimelineProps = ReviewCursorTimelineInteractions &
     beforeAction?: ReviewBeforeAction | undefined;
     busy?: boolean;
     playbackRange?: ReviewPlaybackRange | null | undefined;
+    noteRangeSelection?: boolean | undefined;
     onPlaybackRange?: ((range: ReviewPlaybackRange | null) => void) | undefined;
     onPause?: (() => void) | undefined;
     annotationTool?: boolean;
@@ -421,6 +422,9 @@ function ReviewTimelineSurface(
         previewSource={plane.previewSource}
         selection={props.selection}
         annotations={props.annotations}
+        selectedAnnotationId={props.selectedAnnotationId}
+        hoveredAnnotation={props.hoveredAnnotation}
+        hoveredAnnotationId={props.hoveredAnnotationId}
         edits={props.sourceLaneEdits ?? props.edits ?? EMPTY_EDITS}
         selectedEditId={props.selectedEditId}
         sourceStyles={props.sourceStyles}
@@ -457,11 +461,31 @@ function ReviewTimelineSurface(
     annotationEffects: props.annotationEffectsTrack,
     ...props.audioTracks,
   };
+  const displayedRange =
+    ruler.range ??
+    (props.selection.kind === 'range' ? props.authoredSelectionDisplay?.range : null) ??
+    null;
+  const isRulerDraft = ruler.range !== null && ruler.range !== (props.playbackRange ?? null);
+  const selectedAnnotation =
+    props.selectedAnnotationId != null
+      ? (props.annotations.find((item) => item.id === props.selectedAnnotationId) ?? null)
+      : null;
+  const matchesSelectedAnnotationRange =
+    !isRulerDraft &&
+    displayedRange !== null &&
+    selectedAnnotation?.anchor.kind === 'range' &&
+    Math.abs(displayedRange.start - selectedAnnotation.anchor.start) <= 1e-3 &&
+    Math.abs(displayedRange.end - selectedAnnotation.anchor.end) <= 1e-3;
+  const noteRangeSelection =
+    !isRulerDraft &&
+    displayedRange !== null &&
+    (matchesSelectedAnnotationRange || !!props.noteRangeSelection);
   return (
     <section
       ref={wheelTarget}
       data-ui="gallery.videoReview.timeline"
       data-active-tool-lane={activeLane ?? undefined}
+      data-review-note-range={noteRangeSelection ? 'true' : undefined}
       className={`@container flex min-h-0 ${reviewTimelineHeightClass(props)} min-w-0 max-w-full shrink-0 flex-col
         overflow-hidden border-t border-[var(--sniptale-color-border-soft)]`}
     >
@@ -642,11 +666,7 @@ function ReviewTimelineSurface(
           >
             <ReviewPlanePlaybackRangeOverlay
               previewSource={plane.previewSource}
-              fallbackRange={
-                ruler.range ??
-                (props.selection.kind === 'range' ? props.authoredSelectionDisplay?.range : null) ??
-                null
-              }
+              fallbackRange={displayedRange}
               duration={props.duration}
               gutter={gutter}
               width={Math.max(1, width * zoom)}

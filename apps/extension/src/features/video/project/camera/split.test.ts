@@ -1,5 +1,12 @@
 import { expect, it } from 'vitest';
-import { CAMERA_SPLIT_RATIOS, cameraSplitPanels, FULL_CAMERA_PANEL } from './split';
+import {
+  CAMERA_SPLIT_RATIOS,
+  cameraSplitPanels,
+  FULL_CAMERA_PANEL,
+  hasCameraSplitScreenTransform,
+  interpolateCameraScreen,
+  isCameraSplitActive,
+} from './split';
 
 it.each(['left', 'right', 'top', 'bottom'] as const)(
   'keeps camera and screen separate within the frame for %s split',
@@ -64,3 +71,37 @@ it.each(['left', 'right', 'top', 'bottom'] as const)(
     }
   }
 );
+
+it('distinguishes screen-transforming splits from overlay and docked panels', () => {
+  expect(hasCameraSplitScreenTransform(null)).toBe(false);
+  expect(hasCameraSplitScreenTransform(undefined)).toBe(false);
+  expect(hasCameraSplitScreenTransform(FULL_CAMERA_PANEL)).toBe(false);
+  expect(isCameraSplitActive(null)).toBe(false);
+  expect(isCameraSplitActive(FULL_CAMERA_PANEL)).toBe(false);
+
+  const overlay = cameraSplitPanels('right', 'overlay').screen;
+  expect(hasCameraSplitScreenTransform(overlay)).toBe(false);
+  expect(isCameraSplitActive(overlay)).toBe(true);
+
+  const midOverlay = interpolateCameraScreen(FULL_CAMERA_PANEL, overlay, 0.5);
+  expect(hasCameraSplitScreenTransform(midOverlay)).toBe(false);
+  expect(isCameraSplitActive(midOverlay)).toBe(true);
+
+  const shrink = cameraSplitPanels('right', 'shrink').screen;
+  expect(hasCameraSplitScreenTransform(shrink)).toBe(true);
+  expect(isCameraSplitActive(shrink)).toBe(true);
+  expect(
+    hasCameraSplitScreenTransform(interpolateCameraScreen(FULL_CAMERA_PANEL, shrink, 0.5))
+  ).toBe(true);
+
+  const shiftZeroOffset = cameraSplitPanels('right', 'shift', {
+    ratio: '1/2',
+    screenPan: { x: 1, y: 1 },
+  }).screen;
+  expect(shiftZeroOffset).toMatchObject({ x: 0, y: 0, width: 1, height: 1 });
+  expect(hasCameraSplitScreenTransform(shiftZeroOffset)).toBe(true);
+  expect(isCameraSplitActive(shiftZeroOffset)).toBe(true);
+  expect(
+    hasCameraSplitScreenTransform(interpolateCameraScreen(FULL_CAMERA_PANEL, shiftZeroOffset, 0.5))
+  ).toBe(true);
+});

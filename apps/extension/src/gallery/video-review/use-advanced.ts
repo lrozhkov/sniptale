@@ -1,6 +1,7 @@
 import {
   ReviewTrackLocked,
   lockedReviewChange,
+  withReviewTrackOutputVisible,
 } from '../../features/video/review/advanced/track-controls';
 import {
   buildReviewAudioTimeMap,
@@ -8,7 +9,7 @@ import {
   buildReviewTimeMap,
 } from '../../features/video/review/timeline';
 import type { ReviewDocument } from '../../features/video/review/types';
-import { useTrackControlRequests } from './use-track-control-requests';
+import { useTrackControlRequests, type TrackControlRequest } from './use-track-control-requests';
 import { useRecoveryLifecycle } from './use-recovery-lifecycle';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
@@ -180,11 +181,14 @@ export function useReviewAdvanced(
   );
   const previousAdvanced = useRef<{ session: Session; value: QuickEditAdvancedState } | null>(null);
   const advanced = useMemo<QuickEditAdvancedState>(() => {
-    const next = composeReviewAdvanced(persisted, content, ui, edits, duration, {
-      focusTimeline,
-      audioTimeline,
-      cameraTimeline,
-    });
+    const next = projectTrackControlRequests(
+      composeReviewAdvanced(persisted, content, ui, edits, duration, {
+        focusTimeline,
+        audioTimeline,
+        cameraTimeline,
+      }),
+      controls.queued
+    );
     const previous =
       previousAdvanced.current?.session === session ? previousAdvanced.current.value : undefined;
     if (previous) {
@@ -215,19 +219,24 @@ export function useReviewAdvanced(
     focusTimeline,
     audioTimeline,
     cameraTimeline,
+    controls.queued,
   ]);
   const readCurrentContent = contentState.readCurrent;
+  const { readQueued } = controls;
   const readCurrent = useCallback(() => {
     const current = session.getSnapshot();
     const workspace = current.snapshot.workspace;
-    return composeReviewAdvanced(
-      workspace.advanced,
-      readCurrentContent(),
-      pending.current?.value.ui ?? workspace.advanced.ui,
-      current.document.edits,
-      workspace.source.duration
+    return projectTrackControlRequests(
+      composeReviewAdvanced(
+        workspace.advanced,
+        readCurrentContent(),
+        pending.current?.value.ui ?? workspace.advanced.ui,
+        current.document.edits,
+        workspace.source.duration
+      ),
+      readQueued()
     );
-  }, [session, readCurrentContent]);
+  }, [session, readCurrentContent, readQueued]);
   return {
     ...contentState.commands,
     advanced,
@@ -255,6 +264,8 @@ export function useReviewAdvanced(
     setTrackLocked: (track: QuickEditTrack, locked: boolean) => controls.change(track, { locked }),
     setTrackVisibility: (track: Exclude<QuickEditTrack, 'source'> | 'audio', enabled: boolean) =>
       controls.change(track, { enabled }),
+    setTrackOutputVisibility: (track: QuickEditTrack, visible: boolean) =>
+      controls.change(track, { outputVisible: visible }),
     drainLocal: async () => {
       await controls.drain();
       contentState.endTyping();
@@ -268,6 +279,24 @@ export function useReviewAdvanced(
     },
     reset,
   };
+}
+
+/** Projects in-flight output-visibility requests onto the view without altering unsettled inclusion or lock state. */
+function projectTrackControlRequests(
+  state: QuickEditAdvancedState,
+  queued: readonly { request: TrackControlRequest }[]
+): QuickEditAdvancedState {
+  if (!queued.length) return state;
+  let next = state;
+  for (const {
+    request: [track, control],
+  } of queued) {
+    if (!('outputVisible' in control) || track === 'audio') continue;
+    const candidate = withReviewTrackOutputVisible(next, track, control.outputVisible);
+    if (candidate !== next && lockedReviewChange(next.ui, next, candidate, candidate.ui)) continue;
+    next = candidate;
+  }
+  return next;
 }
 
 function composeReviewAdvanced(

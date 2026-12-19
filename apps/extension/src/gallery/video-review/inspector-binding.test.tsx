@@ -1510,7 +1510,12 @@ it('seeks canonical result time for focus preview interactions and recorded-acti
       seekResult,
       timeline: {
         ...base.state.timeline,
-        timeMap: { getSegments: () => [], timelineToSource },
+        timeMap: {
+          getSegments: () => [],
+          timelineToSource,
+          sourceToTimeline: (source: number) => source,
+          getDuration: () => 0,
+        },
       },
     },
   };

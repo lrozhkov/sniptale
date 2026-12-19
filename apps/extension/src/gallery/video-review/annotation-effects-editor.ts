@@ -62,7 +62,9 @@ interface ReviewAnnotationGeometrySource {
 type Session = ReturnType<typeof createVideoReviewSession>;
 type Patch = Partial<Omit<ReviewAnnotationEffect, 'id' | 'snapshotId' | 'order'>>;
 type Clip = ReviewAnnotationEffect | ReviewAnnotationTextClip | ReviewShapeClip;
-type GesturePatch = Patch & Partial<Omit<ReviewAnnotationTextClip, 'id' | 'order'>>;
+type GesturePatch = Patch &
+  Partial<Omit<ReviewAnnotationTextClip, 'id' | 'order'>> &
+  Partial<Omit<ReviewShapeClip, 'id' | 'order'>>;
 type Gesture = {
   session: Session;
   kind: 'field' | 'placement';
@@ -332,6 +334,7 @@ export function useReviewAnnotationEffects(
       update: (lane: ReviewAnnotationEffects | undefined) => ReviewAnnotationEffects | undefined,
       discrete?: boolean
     ): ReviewContentCapture | void;
+    setOutputVisible?: (enabled: boolean) => void | Promise<void>;
     readContentCapture?: () => ReviewContentCapture;
     readPendingContentCaptures?: () => readonly ReviewContentCapture[];
     readContentBaseline?: () => string;
@@ -1050,7 +1053,8 @@ export function useReviewAnnotationEffects(
     enabled: (enabled: boolean) => {
       if (draft.current || completion.current) return;
       const owner = args;
-      // A lane flag uses the same buffered content path as Zoom, without global operation busy.
+      // Route Graphics output through the session track output owner so independentGraphics
+      // is established and locked rows remain permitted without per-editor duplicate state.
       (owner.beforeAction ?? ((action) => action()))(() => {
         if (
           !mounted.current ||
@@ -1062,7 +1066,11 @@ export function useReviewAnnotationEffects(
         )
           return;
         owner.pause();
-        owner.setLane((lane) => lane && { ...lane, enabled });
+        void Promise.resolve(
+          owner.setOutputVisible
+            ? owner.setOutputVisible(enabled)
+            : owner.session.setTrackControl('annotationEffects', { outputVisible: enabled })
+        ).catch(() => undefined);
         setFailure(null);
       });
     },

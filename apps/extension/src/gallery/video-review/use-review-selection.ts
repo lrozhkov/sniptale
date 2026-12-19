@@ -1067,7 +1067,7 @@ function selectionTrackVisible(
       return selection.kind === 'zoom' ? features.zoomTrackVisible : features.zoomApplied;
     }
     case 'audio':
-      return features.audioTrackVisible;
+      return features.mode === 'advanced' && reviewTrackEnabled(advanced.ui, selection.lane);
     case 'telemetry': {
       const marker = markers.find(
         (item) => item.ref.kind === selection.ref.kind && item.ref.id === selection.ref.id

@@ -130,16 +130,50 @@ it('applies deferred camera spotlight masks after painting the split camera in e
     camera: { x: 0, y: 0, width: 0.49, height: 1 },
   };
   cameraSplitMock.mockReturnValueOnce(split as never).mockReturnValueOnce(split as never);
+  cameraSplitPaintMock.mockImplementationOnce(
+    (
+      target: CanvasRenderingContext2D,
+      _viewport: unknown,
+      _screen: unknown,
+      paintBackground: (ctx: CanvasRenderingContext2D) => void
+    ) => {
+      expect(drawExportSceneBackgroundMock).not.toHaveBeenCalled();
+      paintBackground(target);
+    }
+  );
   resolveVideoCompositionRenderPassesMock.mockReturnValue({
     overlayFrame: frame,
     visualPasses: [{ alpha: 1, frame, time: 0, transitionOverlays: [] }],
   });
   await drawProjectFrame(context, project, { width: 200, height: 100 } as never, 1, {}, new Map());
   expect(cameraSplitPaintMock).toHaveBeenCalledOnce();
+  expect(drawExportSceneBackgroundMock).toHaveBeenCalledOnce();
   expect(deferredSpotlightMock).toHaveBeenCalledWith(expect.objectContaining({ context, split }));
   expect(drawCompositionLayerMock.mock.invocationCallOrder.at(-1)!).toBeLessThan(
     deferredSpotlightMock.mock.invocationCallOrder[0]!
   );
+});
+
+it('keeps overlay split on the ordinary background path without warping the screen in export', async () => {
+  const { drawProjectFrame } = await import('./frame');
+  const context = createContext();
+  const { frame, project } = createRenderedFrame();
+  const camera = frame.visualLayers[0]!;
+  const split = {
+    clipId: camera.clipId,
+    layer: camera,
+    screen: { x: 0, y: 0, width: 1, height: 1, cameraOverlay: true },
+    camera: { x: 0.51, y: 0, width: 0.49, height: 1 },
+  };
+  cameraSplitMock.mockReturnValueOnce(split as never).mockReturnValueOnce(split as never);
+  resolveVideoCompositionRenderPassesMock.mockReturnValue({
+    overlayFrame: frame,
+    visualPasses: [{ alpha: 1, frame, time: 0, transitionOverlays: [] }],
+  });
+  await drawProjectFrame(context, project, { width: 200, height: 100 } as never, 1, {}, new Map());
+  expect(drawExportSceneBackgroundMock).toHaveBeenCalledOnce();
+  expect(cameraSplitPaintMock).not.toHaveBeenCalled();
+  expect(deferredSpotlightMock).toHaveBeenCalledWith(expect.objectContaining({ context, split }));
 });
 
 function createTransformTrackingContext() {

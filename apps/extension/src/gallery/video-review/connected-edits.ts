@@ -156,7 +156,7 @@ export function connectedEdits(
     setTrackControl(track, control) {
       return command({
         kind: 'tracks',
-        changes: [[track, 'locked' in control ? control : control.enabled]],
+        changes: [[track, 'enabled' in control ? control.enabled : control]],
       });
     },
     setTrackControls(changes, available) {

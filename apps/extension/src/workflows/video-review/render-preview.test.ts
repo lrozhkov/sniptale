@@ -19,7 +19,10 @@ import type { RenderResources } from '../../features/video/composition/canvas/re
 import { createReviewPreviewRenderer } from './render-preview';
 import { createReviewFramePreparationScheduler } from '../video/preview-frame-preparation';
 import * as previewScene from './preview-scene';
-import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
+import {
+  createQuickEditWebcam,
+  quickEditWebcamScreenPlacementAt,
+} from '../../features/video/review/advanced/webcam';
 import { reviewCutTransitionAt } from '../../features/video/review/cuts';
 import { DEFAULT_CAMERA_DEPTH as DEFAULT_QUICK_EDIT_DEPTH } from '../../features/video/project/motion/spatial';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
@@ -36,6 +39,12 @@ import { ReviewGpuPreviewOverlapError } from './gpu-preview';
 import { createReviewExportDiagnostics } from './export-diagnostics';
 import { EffectRuntimeFrameError } from '../../features/video/composition/effect-runtime/runtime/frame-error';
 import { createReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/text-animation';
+import {
+  createReviewRectangle,
+  switchReviewShape,
+} from '../../features/video/review/annotation-effects/shape';
+import { shapeParent } from '../../features/video/project/motion/shape-parent';
+import * as annotationGraphics from '../../features/video/composition/draw/annotation-graphics';
 import { legacyReviewTextAppearance } from '../../features/video/review/annotation-effects/text-appearance';
 import { reviewAnnotationLayers } from '../../features/video/composition/draw/annotation-text';
 import {
@@ -59,6 +68,7 @@ const io = vi.hoisted(() => ({
   order: [] as string[],
   gl: vi.fn(),
   frame: vi.fn(),
+  sceneBackground: vi.fn(),
   overlays: vi.fn(),
   webcam: vi.fn(),
   keys: vi.fn(),
@@ -94,7 +104,10 @@ vi.mock('./render-captions', async (original) => {
     },
   };
 });
-vi.mock('./scene-frame', () => ({ drawReviewSceneFrame: io.frame }));
+vi.mock('./scene-frame', () => ({
+  drawReviewSceneFrame: io.frame,
+  drawReviewSceneBackground: io.sceneBackground,
+}));
 vi.mock('./render-scene-overlays', () => ({ drawReviewSceneOverlays: io.overlays }));
 vi.mock('./render-webcam', () => ({ drawReviewWebcam: io.webcam }));
 vi.mock('./render-key-animation', () => ({ drawReviewKeys: io.keys }));
@@ -410,6 +423,7 @@ beforeEach(() => {
     io.order.push('scene');
     request.drawOverlays?.(null);
   });
+  io.sceneBackground.mockImplementation(() => {});
   io.overlays.mockImplementation(() => io.order.push('overlays'));
   io.webcam.mockImplementation(() => io.order.push('webcam'));
   io.keys.mockImplementation(() => io.order.push('keys'));
@@ -8877,4 +8891,1102 @@ it('retains the active annotation executor and readmits paint during shadow drag
     renderer.dispose();
   }
   expect(f.executor.dispose).toHaveBeenCalledOnce();
+});
+
+it('keeps stationary background separate from split foreground across shrink, shift, and overlay', async () => {
+  const { resources, leases } = setup();
+  const renderer = createReviewPreviewRenderer({ resources, renderer: 'legacy' });
+  const camera = createQuickEditWebcam('project-asset:camera', { width: 640, height: 480 }, size);
+  camera.split = 'right';
+  camera.screenBehavior = 'shrink';
+  camera.positions = [
+    {
+      id: 'shift',
+      time: 2,
+      split: 'right',
+      screenBehavior: 'shift',
+      splitFraming: { ratio: '1/2', screenPan: { x: 0.4, y: 0 } },
+      placement: camera.placement,
+      transition: { type: 'ease-in-out', duration: 1 },
+    },
+    {
+      id: 'overlay',
+      time: 4,
+      split: 'right',
+      screenBehavior: 'overlay',
+      placement: camera.placement,
+      transition: { type: 'none', duration: 0 },
+    },
+  ];
+  const input = scene();
+  input.background = {
+    enabled: true,
+    type: 'solid',
+    color: '#1e3a5f',
+    layout: { padding: 40, cornerRadius: 16 },
+  };
+  input.webcam = camera;
+  const cameraFrame = {
+    representedMediaTime: 1,
+    generation: 1,
+    source: { width: 640, height: 480 },
+    placement: camera.placement,
+    drawable: { draw: vi.fn() },
+  };
+  const signal = new AbortController().signal;
+  const prepared = await renderer.prepare(input, dimensions, signal);
+  try {
+    // 1. Settled shrink (t = 1)
+    io.order.length = 0;
+    io.frame.mockClear();
+    io.sceneBackground.mockClear();
+    vi.mocked(resources.canvas).mockClear();
+    io.sceneBackground.mockImplementation(() => io.order.push('scene-background'));
+    const shrinkOut = await renderer.render(prepared, {
+      ...frame(),
+      sourceTime: 1,
+      resultTime: 1,
+      camera: cameraFrame,
+    });
+    expect(resources.canvas).toHaveBeenCalledWith('preview-publication', dimensions.backing);
+    expect(io.frame.mock.calls[0]![1].planeOnly).toBe(true);
+    expect(io.sceneBackground).toHaveBeenCalledOnce();
+    expect(io.sceneBackground.mock.calls[0]![1].canvas).toEqual(dimensions.backing);
+    expect(io.order.indexOf('scene')).toBeLessThan(io.order.indexOf('scene-background'));
+    expect(io.order.indexOf('scene-background')).toBeLessThan(io.order.indexOf('webcam'));
+    shrinkOut.release();
+
+    // 2. Mid-transition shrink -> shift (t = 2.5) and settled shift (t = 3.5)
+    for (const time of [2.5, 3.5]) {
+      io.order.length = 0;
+      io.frame.mockClear();
+      io.sceneBackground.mockClear();
+      vi.mocked(resources.canvas).mockClear();
+      const out = await renderer.render(prepared, {
+        ...frame(),
+        sourceTime: time,
+        resultTime: time,
+        camera: cameraFrame,
+      });
+      expect(resources.canvas).toHaveBeenCalledWith('preview-publication', dimensions.backing);
+      expect(io.frame.mock.calls[0]![1].planeOnly).toBe(true);
+      expect(io.sceneBackground).toHaveBeenCalledOnce();
+      expect(out.context.clip).toHaveBeenCalled();
+      expect(io.order.indexOf('scene')).toBeLessThan(io.order.indexOf('scene-background'));
+      expect(io.order.indexOf('scene-background')).toBeLessThan(io.order.indexOf('webcam'));
+      out.release();
+    }
+
+    // 3. Settled overlay (t = 4.5) preserves no-transform fast path
+    io.frame.mockClear();
+    io.sceneBackground.mockClear();
+    vi.mocked(resources.canvas).mockClear();
+    const overlayOut = await renderer.render(prepared, {
+      ...frame(),
+      sourceTime: 4.5,
+      resultTime: 4.5,
+      camera: cameraFrame,
+    });
+    expect(resources.canvas).toHaveBeenCalledWith('preview-publication', dimensions.backing, {
+      alpha: false,
+    });
+    expect(io.frame.mock.calls[0]![1].planeOnly).toBeUndefined();
+    expect(io.sceneBackground).not.toHaveBeenCalled();
+    expect(
+      vi.mocked(resources.canvas).mock.calls.some(([role]) => role === 'camera-split-source')
+    ).toBe(false);
+    overlayOut.release();
+  } finally {
+    prepared.release();
+    renderer.dispose();
+  }
+  expect(leases.every((lease) => lease.release.mock.calls.length === 1)).toBe(true);
+});
+
+it('dissolves stationary full-canvas backgrounds across style transitions during camera split', async () => {
+  const { resources, leases } = setup();
+  const renderer = createReviewPreviewRenderer({ resources, renderer: 'legacy' });
+  const camera = createQuickEditWebcam('project-asset:camera', { width: 640, height: 480 }, size);
+  camera.split = 'right';
+  camera.screenBehavior = 'shrink';
+  const input = scene();
+  input.webcam = camera;
+  const styleA = createQuickEditSourceStyle({
+    id: 'style-a',
+    placement: { start: 0, end: 2, visualAnchor: anchorReviewVisualSource({ start: 0, end: 2 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'solid',
+        color: '#112233',
+        layout: { padding: 40, cornerRadius: 12 },
+      },
+    },
+  })!;
+  const styleB = createQuickEditSourceStyle({
+    id: 'style-b',
+    placement: { start: 2, end: 6, visualAnchor: anchorReviewVisualSource({ start: 2, end: 6 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'solid',
+        color: '#445566',
+        layout: { padding: 40, cornerRadius: 12 },
+      },
+    },
+    enter: { type: 'dissolve', duration: 1 },
+  })!;
+  input.sourceStyles = projectQuickEditSourceStyles([styleA, styleB], buildReviewTimeMap(6, []), {
+    background: input.background,
+  });
+  const prepared = await renderer.prepare(input, dimensions, new AbortController().signal);
+  try {
+    io.frame.mockClear();
+    io.sceneBackground.mockClear();
+    const out = await renderer.render(prepared, {
+      ...frame(),
+      sourceTime: 2.5,
+      resultTime: 2.5,
+      camera: {
+        representedMediaTime: 2.5,
+        generation: 1,
+        source: { width: 640, height: 480 },
+        placement: camera.placement,
+        drawable: { draw: vi.fn() },
+      },
+    });
+    expect(io.frame).toHaveBeenCalledTimes(2);
+    expect(io.frame.mock.calls[0]![1].planeOnly).toBe(true);
+    expect(io.frame.mock.calls[1]![1].planeOnly).toBe(true);
+    expect(io.sceneBackground).toHaveBeenCalledTimes(2);
+    expect(io.sceneBackground.mock.calls[0]![1].background.color).toBe('#112233');
+    expect(io.sceneBackground.mock.calls[1]![1].background.color).toBe('#445566');
+    out.release();
+  } finally {
+    prepared.release();
+    renderer.dispose();
+  }
+  expect(leases.every((lease) => lease.release.mock.calls.length === 1)).toBe(true);
+});
+
+it('keeps shapes and primary-scene graphics inside split foreground across split transitions', async () => {
+  const { resources, leases } = setup();
+  const renderer = createReviewPreviewRenderer({ resources, renderer: 'legacy' });
+  const camera = createQuickEditWebcam('project-asset:camera', { width: 640, height: 480 }, size);
+  camera.split = 'right';
+  camera.screenBehavior = 'shrink';
+  camera.positions = [
+    {
+      id: 't-shift',
+      time: 1.7,
+      placement: camera.placement,
+      split: 'right',
+      screenBehavior: 'shift',
+      splitFraming: { ratio: '1/2', screenPan: { x: 0.3, y: 0 } },
+      transition: { type: 'ease-in-out', duration: 0.6 },
+    },
+  ];
+  const rectShape = { ...createReviewRectangle(0, 6, 0), id: 'shape-rect' };
+  const ellipseShape = {
+    ...switchReviewShape(createReviewRectangle(0, 6, 1), 'ellipse'),
+    id: 'shape-ellipse',
+  };
+  const lineShape = {
+    ...switchReviewShape(createReviewRectangle(0, 6, 2), 'line'),
+    id: 'shape-line',
+  };
+  const arrowShape = {
+    ...switchReviewShape(createReviewRectangle(0, 6, 3), 'arrow'),
+    id: 'shape-arrow',
+  };
+  const liveShape = { ...createReviewRectangle(0, 6, 4, true), id: 'shape-live' };
+  const parentedTitle = {
+    ...createReviewAnnotationTextClip('title-parented', 'Attached', 0, 6, 5),
+    parent: shapeParent(rectShape.id, rectShape),
+  };
+  const contentText = {
+    ...createReviewAnnotationTextClip('title-content', 'Content', 0, 6, 6),
+    attachment: 'content' as const,
+  };
+  const input = scene();
+  input.webcam = camera;
+  input.background = {
+    enabled: true,
+    type: 'solid',
+    color: '#1b2640',
+    layout: { padding: 32, cornerRadius: 12 },
+  };
+  input.annotationEffects = {
+    lane: {
+      enabled: true,
+      instances: [],
+      shapeClips: [rectShape, ellipseShape, lineShape, arrowShape, liveShape],
+      textClips: [parentedTitle, contentText],
+    },
+    segments: [],
+    snapshots: [],
+  };
+  const drawGraphicSpy = vi
+    .spyOn(annotationGraphics, 'drawReviewGraphic')
+    .mockImplementation((_ctx, clip) => {
+      io.order.push(`graphic:${clip.id}`);
+    });
+  io.frame.mockImplementation((_context, request) => {
+    io.order.push('scene');
+    request.drawOverlays(null);
+  });
+  io.sceneBackground.mockImplementation(() => {
+    io.order.push('scene-background');
+  });
+  io.webcam.mockImplementation(() => {
+    io.order.push('webcam');
+  });
+  const cameraFrame = {
+    representedMediaTime: 1,
+    generation: 1,
+    source: { width: 640, height: 480 },
+    placement: camera.placement,
+    drawable: { draw: vi.fn() },
+  };
+  const prepared = await renderer.prepare(input, dimensions, new AbortController().signal);
+  try {
+    // 1. Settled shrink (t = 1), mid-transition shrink -> shift (t = 2.0), settled shift (t = 3.0):
+    //    all shape kinds + parented title stay inside drawReviewSceneOverlays (before split background).
+    const midScreen = quickEditWebcamScreenPlacementAt(camera, 2.0, 2.0)!;
+    expect(midScreen.width).toBeGreaterThan(0.49);
+    expect(midScreen.width).toBeLessThan(1);
+    expect(midScreen.clip).toBeDefined();
+    for (const t of [1, 2.0, 3.0]) {
+      io.order.length = 0;
+      io.overlays.mockClear();
+      drawGraphicSpy.mockClear();
+      const out = await renderer.render(prepared, {
+        ...frame(),
+        sourceTime: t,
+        resultTime: t,
+        camera: { ...cameraFrame, representedMediaTime: t },
+      });
+      expect(io.overlays).toHaveBeenCalledOnce();
+      const overlayArgs = io.overlays.mock.calls[0]![0];
+      expect(overlayArgs.annotationText.includeViewport).toBe(true);
+      expect(overlayArgs.annotationText.clips.map((c: { id: string }) => c.id)).toEqual(
+        expect.arrayContaining([
+          'shape-rect',
+          'shape-ellipse',
+          'shape-line',
+          'shape-arrow',
+          'shape-live',
+          'title-parented',
+          'title-content',
+        ])
+      );
+      expect(drawGraphicSpy).not.toHaveBeenCalled();
+      expect(io.order.indexOf('scene')).toBeLessThan(io.order.indexOf('scene-background'));
+      expect(io.order.indexOf('scene-background')).toBeLessThan(io.order.indexOf('webcam'));
+      out.release();
+    }
+
+    // 2. Simultaneous style dissolve + shrink split: deferred graphics paint BEFORE split composition.
+    const segments = buildReviewTimeMap(6, []);
+    const styleDissolve = createQuickEditSourceStyle({
+      id: 'style-dissolve-split',
+      placement: { start: 1, end: 5, visualAnchor: anchorReviewVisualSource({ start: 1, end: 5 }) },
+      appearance: {
+        background: {
+          enabled: true,
+          type: 'solid',
+          color: '#223344',
+          layout: { padding: 32, cornerRadius: 12 },
+        },
+      },
+      enter: { type: 'dissolve', duration: 1 },
+    })!;
+    const dissolveScene = {
+      ...input,
+      sourceStyles: projectQuickEditSourceStyles([styleDissolve], segments, {
+        background: input.background,
+      }),
+    };
+    const dissolvePrepared = await renderer.prepare(
+      dissolveScene,
+      dimensions,
+      new AbortController().signal
+    );
+    try {
+      io.order.length = 0;
+      io.overlays.mockClear();
+      drawGraphicSpy.mockClear();
+      const out = await renderer.render(dissolvePrepared, {
+        ...frame(),
+        sourceTime: 1.25,
+        resultTime: 1.25,
+        camera: { ...cameraFrame, representedMediaTime: 1.25 },
+      });
+      expect(io.overlays).toHaveBeenCalledTimes(2);
+      expect(io.overlays.mock.calls[0]![0].annotationText.includeViewport).toBe(false);
+      expect(io.overlays.mock.calls[1]![0].annotationText.includeViewport).toBe(false);
+      expect(io.order.indexOf('graphic:shape-arrow')).toBeGreaterThan(-1);
+      expect(io.order.indexOf('graphic:title-parented')).toBeGreaterThan(-1);
+      expect(io.order.indexOf('graphic:shape-arrow')).toBeLessThan(
+        io.order.indexOf('scene-background')
+      );
+      expect(io.order.indexOf('graphic:title-parented')).toBeLessThan(
+        io.order.indexOf('scene-background')
+      );
+      out.release();
+    } finally {
+      dissolvePrepared.release();
+    }
+
+    // 3. Simultaneous style fade-black + shrink split: deferred graphics paint AFTER fade, scaled by split.
+    const styleFade = createQuickEditSourceStyle({
+      id: 'style-fade-split',
+      placement: { start: 1, end: 5, visualAnchor: anchorReviewVisualSource({ start: 1, end: 5 }) },
+      appearance: {
+        background: {
+          enabled: true,
+          type: 'solid',
+          color: '#334455',
+          layout: { padding: 32, cornerRadius: 12 },
+        },
+      },
+      enter: { type: 'fade-black', duration: 1, color: '#000000' },
+    })!;
+    const fadeScene = {
+      ...input,
+      sourceStyles: projectQuickEditSourceStyles([styleFade], segments, {
+        background: input.background,
+      }),
+    };
+    const fadePrepared = await renderer.prepare(
+      fadeScene,
+      dimensions,
+      new AbortController().signal
+    );
+    try {
+      io.order.length = 0;
+      drawGraphicSpy.mockClear();
+      const out = await renderer.render(fadePrepared, {
+        ...frame(),
+        sourceTime: 1.25,
+        resultTime: 1.25,
+        camera: { ...cameraFrame, representedMediaTime: 1.25 },
+      });
+      expect(io.order.indexOf('scene-background')).toBeLessThan(
+        io.order.indexOf('graphic:shape-arrow')
+      );
+      expect(io.order.indexOf('scene-background')).toBeLessThan(
+        io.order.indexOf('graphic:title-parented')
+      );
+      expect(io.order.indexOf('graphic:shape-arrow')).toBeLessThan(io.order.indexOf('webcam'));
+      expect(io.order.indexOf('graphic:title-parented')).toBeLessThan(io.order.indexOf('webcam'));
+      const expectedScreen = quickEditWebcamScreenPlacementAt(camera, 1.25, 1.25)!;
+      expect(out.context.translate).toHaveBeenCalledWith(
+        expectedScreen.x * dimensions.backing.width,
+        expectedScreen.y * dimensions.backing.height
+      );
+      expect(out.context.scale).toHaveBeenCalledWith(expectedScreen.width, expectedScreen.height);
+      out.release();
+    } finally {
+      fadePrepared.release();
+    }
+  } finally {
+    drawGraphicSpy.mockRestore();
+    prepared.release();
+    renderer.dispose();
+  }
+  expect(leases.every((lease) => lease.release.mock.calls.length === 1)).toBe(true);
+});
+
+it('interpolates transparent split dissolve foregrounds in premultiplied alpha for cut and style', async () => {
+  type Pixel = [number, number, number, number];
+  const surfaces = new WeakMap<
+    HTMLCanvasElement,
+    { width: number; height: number; pixels: Pixel[] }
+  >();
+  const parseHex = (color: string): Pixel => [
+    parseInt(color.slice(1, 3), 16) / 255,
+    parseInt(color.slice(3, 5), 16) / 255,
+    parseInt(color.slice(5, 7), 16) / 255,
+    1,
+  ];
+  const blendPixel = (dst: Pixel, src: Pixel, op: string, alpha: number): Pixel => {
+    if (op === 'copy') return [src[0] * alpha, src[1] * alpha, src[2] * alpha, src[3] * alpha];
+    const sr = src[0] * alpha;
+    const sg = src[1] * alpha;
+    const sb = src[2] * alpha;
+    const sa = src[3] * alpha;
+    if (op === 'destination-in') return [dst[0] * sa, dst[1] * sa, dst[2] * sa, dst[3] * sa];
+    if (op === 'lighter') {
+      return [
+        Math.min(1, dst[0] + sr),
+        Math.min(1, dst[1] + sg),
+        Math.min(1, dst[2] + sb),
+        Math.min(1, dst[3] + sa),
+      ];
+    }
+    const inv = 1 - sa;
+    return [sr + dst[0] * inv, sg + dst[1] * inv, sb + dst[2] * inv, sa + dst[3] * inv];
+  };
+  const smallDims = { canonical: size, backing: { width: 16, height: 4 } };
+  const leases: { release: ReturnType<typeof vi.fn>; ops: string[] }[] = [];
+  const resources: RenderResources = {
+    canvas: vi.fn((_role, bounds) => {
+      const { width, height } = bounds;
+      const pixels: Pixel[] = Array.from({ length: width * height }, () => [0, 0, 0, 0]);
+      const canvas = Object.defineProperty({ width, height }, 'ownerDocument', {
+        value: document,
+        configurable: true,
+      }) as unknown as HTMLCanvasElement;
+      surfaces.set(canvas, { width, height, pixels });
+      const ops: string[] = [];
+      const stack: { alpha: number; op: string; fill: string }[] = [];
+      let state = { alpha: 1, op: 'source-over', fill: '#000000' };
+      const context = Object.defineProperty(
+        {
+          get globalAlpha() {
+            return state.alpha;
+          },
+          set globalAlpha(value: number) {
+            state.alpha = value;
+          },
+          get globalCompositeOperation() {
+            return state.op;
+          },
+          set globalCompositeOperation(value: string) {
+            state.op = value;
+          },
+          get fillStyle() {
+            return state.fill;
+          },
+          set fillStyle(value: string) {
+            state.fill = value;
+          },
+          save: () => stack.push({ ...state }),
+          restore: () => {
+            state = stack.pop() ?? state;
+          },
+          setTransform: vi.fn(),
+          scale: vi.fn(),
+          translate: vi.fn(),
+          beginPath: vi.fn(),
+          rect: vi.fn(),
+          clip: vi.fn(),
+          clearRect: (x: number, y: number, w: number, h: number) => {
+            for (
+              let py = Math.max(0, Math.floor(y));
+              py < Math.min(height, Math.ceil(y + h));
+              py++
+            ) {
+              for (
+                let px = Math.max(0, Math.floor(x));
+                px < Math.min(width, Math.ceil(x + w));
+                px++
+              ) {
+                pixels[py * width + px] = [0, 0, 0, 0];
+              }
+            }
+          },
+          fillRect: (x: number, y: number, w: number, h: number) => {
+            ops.push(state.op);
+            const src = parseHex(state.fill);
+            for (
+              let py = Math.max(0, Math.floor(y));
+              py < Math.min(height, Math.ceil(y + h));
+              py++
+            ) {
+              for (
+                let px = Math.max(0, Math.floor(x));
+                px < Math.min(width, Math.ceil(x + w));
+                px++
+              ) {
+                const idx = py * width + px;
+                pixels[idx] = blendPixel(pixels[idx]!, src, state.op, state.alpha);
+              }
+            }
+          },
+          drawImage: (source: HTMLCanvasElement, dx = 0, dy = 0, dw?: number, dh?: number) => {
+            ops.push(state.op);
+            const src = surfaces.get(source);
+            if (!src) return;
+            const targetW = dw ?? src.width;
+            const targetH = dh ?? src.height;
+            if (targetW <= 0 || targetH <= 0) return;
+            const x0 = Math.max(0, Math.floor(dx));
+            const y0 = Math.max(0, Math.floor(dy));
+            const x1 = Math.min(width, Math.ceil(dx + targetW));
+            const y1 = Math.min(height, Math.ceil(dy + targetH));
+            for (let py = y0; py < y1; py++) {
+              const sy = Math.floor(((py + 0.5 - dy) / targetH) * src.height);
+              for (let px = x0; px < x1; px++) {
+                const sx = Math.floor(((px + 0.5 - dx) / targetW) * src.width);
+                const srcPixel: Pixel =
+                  sx >= 0 && sx < src.width && sy >= 0 && sy < src.height
+                    ? src.pixels[sy * src.width + sx]!
+                    : [0, 0, 0, 0];
+                const idx = py * width + px;
+                pixels[idx] = blendPixel(pixels[idx]!, srcPixel, state.op, state.alpha);
+              }
+            }
+          },
+        },
+        'canvas',
+        { value: canvas, configurable: true }
+      ) as unknown as CanvasRenderingContext2D;
+      const release = vi.fn();
+      leases.push({ release, ops });
+      return { canvas, context, release };
+    }),
+    bytes: vi.fn(() => ({ release: vi.fn() })),
+  };
+  const renderer = createReviewPreviewRenderer({ resources, renderer: 'legacy' });
+  const camera = createQuickEditWebcam('project-asset:camera', { width: 640, height: 480 }, size);
+  camera.split = 'right';
+  camera.screenBehavior = 'shrink';
+  const cameraFrame = {
+    representedMediaTime: 2,
+    generation: 1,
+    source: { width: 640, height: 480 },
+    placement: camera.placement,
+    drawable: { draw: vi.fn() },
+  };
+  const bgColor = '#142850';
+  const bgPixel = parseHex(bgColor);
+  const expectPixel = (actual: Pixel, expected: Pixel) => {
+    for (let c = 0; c < 4; c++) expect(actual[c]).toBeCloseTo(expected[c]!, 4);
+  };
+  let drawSide = 0;
+  io.frame.mockImplementation((ctx: CanvasRenderingContext2D) => {
+    const side = drawSide++ % 2;
+    if (side === 0) {
+      // Outgoing-only x=[0..4), overlap x=[4..8), transparent x=[8..16)
+      ctx.fillStyle = '#ff0000';
+      ctx.fillRect(0, 0, 8, 4);
+    } else {
+      // Transparent x=[0..4), overlap x=[4..8), incoming-only x=[8..12)
+      ctx.fillStyle = '#0000ff';
+      ctx.fillRect(4, 0, 4, 4);
+      ctx.fillStyle = '#00ff00';
+      ctx.fillRect(8, 0, 4, 4);
+    }
+  });
+  io.sceneBackground.mockImplementation((ctx: CanvasRenderingContext2D) => {
+    ctx.fillStyle = bgColor;
+    ctx.fillRect(0, 0, 16, 4);
+  });
+
+  const input = {
+    ...scene(),
+    webcam: camera,
+    background: {
+      enabled: true as const,
+      type: 'solid' as const,
+      color: bgColor,
+      layout: { padding: 40, cornerRadius: 8 },
+    },
+  };
+  const cutPrepared = await renderer.prepare(input, smallDims, new AbortController().signal);
+  const cutPlan = {
+    id: 'cut-dissolve',
+    type: 'dissolve' as const,
+    seam: 2,
+    before: 0.5,
+    after: 0.5,
+    left: { start: 0, end: 2 },
+    right: { start: 4, end: 6 },
+  };
+  const left = { timestamp: 1.9, draw: vi.fn(), close: vi.fn() };
+  const right = { timestamp: 4, draw: vi.fn(), close: vi.fn() };
+  const screen = quickEditWebcamScreenPlacementAt(camera, 2, 2)!;
+  const sampleX = (srcX: number) =>
+    Math.floor(
+      screen.x * smallDims.backing.width +
+        (srcX / smallDims.backing.width) * (screen.width * smallDims.backing.width)
+    );
+  const sampleY = Math.floor((screen.y + screen.height / 2) * smallDims.backing.height);
+
+  try {
+    for (const progress of [0, 0.5, 1] as const) {
+      drawSide = 0;
+      const out = await renderer.render(cutPrepared, {
+        ...frame(),
+        sourceTime: 1.8,
+        resultTime: 1.8,
+        source: { timestamp: 1.8, backing: smallDims.backing, draw: vi.fn() },
+        camera: cameraFrame,
+        transition: {
+          blend: { plan: cutPlan, incoming: progress, beforeSeam: true, black: 0 },
+          frames: { left, right },
+        },
+      });
+      const buf = surfaces.get(out.canvas)!;
+      const outWeight = 1 - progress;
+      const inWeight = progress;
+      const outgoingOnly = buf.pixels[sampleY * smallDims.backing.width + sampleX(2)]!;
+      const overlap = buf.pixels[sampleY * smallDims.backing.width + sampleX(6)]!;
+      const incomingOnly = buf.pixels[sampleY * smallDims.backing.width + sampleX(10)]!;
+      expectPixel(outgoingOnly, [
+        outWeight + bgPixel[0] * inWeight,
+        bgPixel[1] * inWeight,
+        bgPixel[2] * inWeight,
+        1,
+      ]);
+      expectPixel(overlap, [outWeight, 0, inWeight, 1]);
+      expectPixel(incomingOnly, [
+        bgPixel[0] * outWeight,
+        inWeight + bgPixel[1] * outWeight,
+        bgPixel[2] * outWeight,
+        1,
+      ]);
+      out.release();
+    }
+
+    // Style dissolve at midpoint (p = 0.5) uses the same weighted premultiplied foreground blend.
+    const styleA = createQuickEditSourceStyle({
+      id: 'style-a',
+      placement: { start: 0, end: 2, visualAnchor: anchorReviewVisualSource({ start: 0, end: 2 }) },
+      appearance: {
+        background: {
+          enabled: true,
+          type: 'solid',
+          color: bgColor,
+          layout: { padding: 16, cornerRadius: 8 },
+        },
+      },
+    })!;
+    const styleB = createQuickEditSourceStyle({
+      id: 'style-b',
+      placement: { start: 2, end: 6, visualAnchor: anchorReviewVisualSource({ start: 2, end: 6 }) },
+      appearance: {
+        background: {
+          enabled: true,
+          type: 'solid',
+          color: bgColor,
+          layout: { padding: 48, cornerRadius: 8 },
+        },
+      },
+      enter: { type: 'dissolve', duration: 1 },
+    })!;
+    const stylePrepared = await renderer.prepare(
+      {
+        ...input,
+        sourceStyles: projectQuickEditSourceStyles([styleA, styleB], buildReviewTimeMap(6, []), {
+          background: input.background,
+        }),
+      },
+      smallDims,
+      new AbortController().signal
+    );
+    try {
+      drawSide = 0;
+      const out = await renderer.render(stylePrepared, {
+        ...frame(),
+        sourceTime: 2.5,
+        resultTime: 2.5,
+        source: { timestamp: 2.5, backing: smallDims.backing, draw: vi.fn() },
+        camera: cameraFrame,
+      });
+      const buf = surfaces.get(out.canvas)!;
+      expectPixel(buf.pixels[sampleY * smallDims.backing.width + sampleX(2)]!, [
+        0.5 + bgPixel[0] * 0.5,
+        bgPixel[1] * 0.5,
+        bgPixel[2] * 0.5,
+        1,
+      ]);
+      expectPixel(buf.pixels[sampleY * smallDims.backing.width + sampleX(10)]!, [
+        bgPixel[0] * 0.5,
+        0.5 + bgPixel[1] * 0.5,
+        bgPixel[2] * 0.5,
+        1,
+      ]);
+      out.release();
+    } finally {
+      stylePrepared.release();
+    }
+
+    // Ordinary non-split dissolve keeps opaque source-over fast path without destination-in/lighter.
+    const ordinaryPrepared = await renderer.prepare(
+      { ...scene(), background: input.background },
+      smallDims,
+      new AbortController().signal
+    );
+    try {
+      const leaseCountBefore = leases.length;
+      drawSide = 0;
+      const out = await renderer.render(ordinaryPrepared, {
+        ...frame(),
+        sourceTime: 1.8,
+        resultTime: 1.8,
+        source: { timestamp: 1.8, backing: smallDims.backing, draw: vi.fn() },
+        transition: {
+          blend: { plan: cutPlan, incoming: 0.5, beforeSeam: true, black: 0 },
+          frames: { left, right },
+        },
+      });
+      const newLeases = leases.slice(leaseCountBefore);
+      expect(newLeases.some((entry) => entry.ops.includes('destination-in'))).toBe(false);
+      expect(newLeases.some((entry) => entry.ops.includes('lighter'))).toBe(false);
+      out.release();
+    } finally {
+      ordinaryPrepared.release();
+    }
+  } finally {
+    cutPrepared.release();
+    renderer.dispose();
+  }
+  expect(leases.every((lease) => lease.release.mock.calls.length === 1)).toBe(true);
+});
+
+it('runs authored GL transition on stationary split backgrounds for cut and style at midpoint', async () => {
+  type Pixel = [number, number, number, number];
+  const surfaces = new WeakMap<
+    HTMLCanvasElement,
+    { width: number; height: number; pixels: Pixel[] }
+  >();
+  const parseHex = (color: string): Pixel => [
+    parseInt(color.slice(1, 3), 16) / 255,
+    parseInt(color.slice(3, 5), 16) / 255,
+    parseInt(color.slice(5, 7), 16) / 255,
+    1,
+  ];
+  const smallDims = { canonical: size, backing: { width: 8, height: 2 } };
+  const glPixels: Pixel[] = Array.from({ length: 16 }, () => [0, 0, 0, 0]);
+  const glCanvas = {
+    width: 8,
+    height: 2,
+    getContext: vi.fn(() => ({
+      getExtension: () => ({ loseContext: vi.fn() }),
+    })),
+  } as unknown as HTMLCanvasElement;
+  surfaces.set(glCanvas, { width: 8, height: 2, pixels: glPixels });
+  vi.stubGlobal('document', {
+    fonts: { ready: Promise.resolve(), load: vi.fn(async () => [{ status: 'loaded' }]) },
+    createElement: vi.fn(() => glCanvas),
+  });
+  const glCalls: {
+    selectionName: string;
+    progress: number;
+    from: HTMLCanvasElement;
+    to: HTMLCanvasElement;
+  }[] = [];
+  let failNextGl = false;
+  const glRender = vi.fn(
+    async (req: {
+      selection: { name: string };
+      progress: number;
+      from: HTMLCanvasElement;
+      to: HTMLCanvasElement;
+    }) => {
+      glCalls.push({
+        selectionName: req.selection.name,
+        progress: req.progress,
+        from: req.from,
+        to: req.to,
+      });
+      if (failNextGl) {
+        failNextGl = false;
+        throw new DOMException('Aborted', 'AbortError');
+      }
+      const fromBuf = surfaces.get(req.from)!;
+      const toBuf = surfaces.get(req.to)!;
+      const splitCol = Math.round(fromBuf.width * req.progress);
+      for (let py = 0; py < fromBuf.height; py++) {
+        for (let px = 0; px < fromBuf.width; px++) {
+          const idx = py * fromBuf.width + px;
+          // Wipe: left columns keep outgoing pixels, right columns show incoming pixels.
+          glPixels[idx] = px < splitCol ? [...fromBuf.pixels[idx]!] : [...toBuf.pixels[idx]!];
+        }
+      }
+    }
+  );
+  io.gl.mockImplementation(() => ({
+    render: glRender,
+    dispose: vi.fn(async () => {}),
+  }));
+  const leases: { release: ReturnType<typeof vi.fn> }[] = [];
+  const resources: RenderResources = {
+    canvas: vi.fn((_role, bounds) => {
+      const { width, height } = bounds;
+      const pixels: Pixel[] = Array.from({ length: width * height }, () => [0, 0, 0, 0]);
+      const canvas = Object.defineProperty({ width, height }, 'ownerDocument', {
+        value: document,
+        configurable: true,
+      }) as unknown as HTMLCanvasElement;
+      surfaces.set(canvas, { width, height, pixels });
+      const stack: { alpha: number; op: string; fill: string }[] = [];
+      let state = { alpha: 1, op: 'source-over', fill: '#000000' };
+      const context = Object.defineProperty(
+        {
+          get globalAlpha() {
+            return state.alpha;
+          },
+          set globalAlpha(value: number) {
+            state.alpha = value;
+          },
+          get globalCompositeOperation() {
+            return state.op;
+          },
+          set globalCompositeOperation(value: string) {
+            state.op = value;
+          },
+          get fillStyle() {
+            return state.fill;
+          },
+          set fillStyle(value: string) {
+            state.fill = value;
+          },
+          save: () => stack.push({ ...state }),
+          restore: () => {
+            state = stack.pop() ?? state;
+          },
+          setTransform: vi.fn(),
+          scale: vi.fn(),
+          translate: vi.fn(),
+          beginPath: vi.fn(),
+          rect: vi.fn(),
+          clip: vi.fn(),
+          clearRect: () => {
+            for (let i = 0; i < pixels.length; i++) pixels[i] = [0, 0, 0, 0];
+          },
+          fillRect: (x: number, y: number, w: number, h: number) => {
+            const src = parseHex(state.fill);
+            for (
+              let py = Math.max(0, Math.floor(y));
+              py < Math.min(height, Math.ceil(y + h));
+              py++
+            ) {
+              for (
+                let px = Math.max(0, Math.floor(x));
+                px < Math.min(width, Math.ceil(x + w));
+                px++
+              ) {
+                pixels[py * width + px] = [...src];
+              }
+            }
+          },
+          drawImage: (source: HTMLCanvasElement, dx = 0, dy = 0, dw?: number, dh?: number) => {
+            const src = surfaces.get(source);
+            if (!src) return;
+            const targetW = dw ?? src.width;
+            const targetH = dh ?? src.height;
+            if (targetW <= 0 || targetH <= 0) return;
+            for (
+              let py = Math.max(0, Math.floor(dy));
+              py < Math.min(height, Math.ceil(dy + targetH));
+              py++
+            ) {
+              const sy = Math.floor(((py + 0.5 - dy) / targetH) * src.height);
+              for (
+                let px = Math.max(0, Math.floor(dx));
+                px < Math.min(width, Math.ceil(dx + targetW));
+                px++
+              ) {
+                const sx = Math.floor(((px + 0.5 - dx) / targetW) * src.width);
+                const p: Pixel =
+                  sx >= 0 && sx < src.width && sy >= 0 && sy < src.height
+                    ? src.pixels[sy * src.width + sx]!
+                    : [0, 0, 0, 0];
+                const idx = py * width + px;
+                if (state.op === 'copy') {
+                  pixels[idx] = [...p];
+                } else {
+                  const sa = p[3] * state.alpha;
+                  const inv = 1 - sa;
+                  const dst = pixels[idx]!;
+                  pixels[idx] = [
+                    p[0] * state.alpha + dst[0] * inv,
+                    p[1] * state.alpha + dst[1] * inv,
+                    p[2] * state.alpha + dst[2] * inv,
+                    sa + dst[3] * inv,
+                  ];
+                }
+              }
+            }
+          },
+        },
+        'canvas',
+        { value: canvas, configurable: true }
+      ) as unknown as CanvasRenderingContext2D;
+      const release = vi.fn();
+      leases.push({ release });
+      return { canvas, context, release };
+    }),
+    bytes: vi.fn(() => ({ release: vi.fn() })),
+  };
+  const renderer = createReviewPreviewRenderer({ resources, renderer: 'legacy' });
+  const camera = createQuickEditWebcam('project-asset:camera', { width: 640, height: 480 }, size);
+  camera.split = 'right';
+  camera.screenBehavior = 'shrink';
+  const cameraFrame = {
+    representedMediaTime: 2.5,
+    generation: 1,
+    source: { width: 640, height: 480 },
+    placement: camera.placement,
+    drawable: { draw: vi.fn() },
+  };
+  const selection = createGlTransitionSelection('BowTie')!;
+  const leftColor = '#112233';
+  const rightColor = '#445566';
+  const expectPixel = (actual: Pixel, expected: Pixel) => {
+    for (let c = 0; c < 4; c++) expect(actual[c]).toBeCloseTo(expected[c]!, 4);
+  };
+  // Keep foreground transparent so stationary background pixels are directly observable across full width.
+  io.frame.mockImplementation(() => {});
+  io.sceneBackground.mockImplementation(
+    (ctx: CanvasRenderingContext2D, req: { background: { color?: string } }) => {
+      ctx.fillStyle = req.background.color ?? '#000000';
+      ctx.fillRect(0, 0, 8, 2);
+    }
+  );
+  const styleA = createQuickEditSourceStyle({
+    id: 'style-gl-a',
+    placement: { start: 0, end: 2, visualAnchor: anchorReviewVisualSource({ start: 0, end: 2 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'solid',
+        color: leftColor,
+        layout: { padding: 40, cornerRadius: 12 },
+      },
+    },
+  })!;
+  const styleB = createQuickEditSourceStyle({
+    id: 'style-gl-b',
+    placement: { start: 2, end: 6, visualAnchor: anchorReviewVisualSource({ start: 2, end: 6 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'solid',
+        color: rightColor,
+        layout: { padding: 40, cornerRadius: 12 },
+      },
+    },
+    enter: { type: 'gl', selection, easing: 'LINEAR', duration: 1 },
+  })!;
+  const styleScene = {
+    ...scene(),
+    webcam: camera,
+    sourceStyles: projectQuickEditSourceStyles([styleA, styleB], buildReviewTimeMap(6, []), {
+      background: scene().background,
+    }),
+  };
+  let stylePrepared: Awaited<ReturnType<typeof renderer.prepare>> | undefined =
+    await renderer.prepare(styleScene, smallDims, new AbortController().signal);
+  const cutScene = {
+    ...scene(),
+    webcam: camera,
+    background: {
+      enabled: true as const,
+      type: 'solid' as const,
+      color: leftColor,
+      layout: { padding: 40, cornerRadius: 12 },
+    },
+    sourceStyles: projectQuickEditSourceStyles(
+      [
+        createQuickEditSourceStyle({
+          id: 'style-cut-right',
+          placement: {
+            start: 2,
+            end: 6,
+            visualAnchor: anchorReviewVisualSource({ start: 2, end: 6 }),
+          },
+          appearance: {
+            background: {
+              enabled: true,
+              type: 'solid',
+              color: rightColor,
+              layout: { padding: 40, cornerRadius: 12 },
+            },
+          },
+        })!,
+      ],
+      buildReviewTimeMap(6, []),
+      { background: scene().background }
+    ),
+  };
+  let cutPrepared: Awaited<ReturnType<typeof renderer.prepare>> | undefined;
+
+  try {
+    // 1. Style GL at midpoint (progress = 0.5): foreground AND stationary background use authored GL.
+    glCalls.length = 0;
+    const styleOut = await renderer.render(stylePrepared, {
+      ...frame(),
+      sourceTime: 2.5,
+      resultTime: 2.5,
+      source: { timestamp: 2.5, backing: smallDims.backing, draw: vi.fn() },
+      camera: cameraFrame,
+    });
+    expect(glCalls).toHaveLength(2);
+    expect(glCalls.map((c) => [c.selectionName, c.progress])).toEqual([
+      [selection.name, 0.5],
+      [selection.name, 0.5],
+    ]);
+    const styleBuf = surfaces.get(styleOut.canvas)!;
+    // Left half has outgoing solid background, right half has incoming solid background (authored wipe).
+    expectPixel(styleBuf.pixels[0]!, parseHex(leftColor));
+    expectPixel(styleBuf.pixels[7]!, parseHex(rightColor));
+    styleOut.release();
+
+    // 2. Background GL failure/abort releases both bgScratch and camera-split-source leases.
+    glCalls.length = 0;
+    let calls = 0;
+    glRender.mockImplementationOnce(async () => {
+      calls++;
+    });
+    failNextGl = true;
+    await expect(
+      renderer.render(stylePrepared, {
+        ...frame(),
+        sourceTime: 2.5,
+        resultTime: 2.5,
+        source: { timestamp: 2.5, backing: smallDims.backing, draw: vi.fn() },
+        camera: cameraFrame,
+      })
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(calls).toBe(1);
+    stylePrepared.release();
+    stylePrepared = undefined;
+
+    // 3. Cut GL at midpoint (progress = 0.5): foreground AND stationary background use authored GL.
+    cutPrepared = await renderer.prepare(cutScene, smallDims, new AbortController().signal);
+    glCalls.length = 0;
+    const cutGlPlan = {
+      id: 'cut-gl',
+      type: 'gl' as const,
+      selection,
+      easing: 'LINEAR' as const,
+      seam: 2,
+      before: 0.5,
+      after: 0.5,
+      left: { start: 0, end: 2 },
+      right: { start: 4, end: 6 },
+    };
+    const left = { timestamp: 1.9, draw: vi.fn(), close: vi.fn() };
+    const right = { timestamp: 4, draw: vi.fn(), close: vi.fn() };
+    const cutOut = await renderer.render(cutPrepared, {
+      ...frame(),
+      sourceTime: 1.75,
+      resultTime: 1.75,
+      source: { timestamp: 1.75, backing: smallDims.backing, draw: vi.fn() },
+      camera: cameraFrame,
+      transition: {
+        blend: { plan: cutGlPlan, incoming: 0.5, beforeSeam: true, black: 0 },
+        frames: { left, right },
+      },
+    });
+    expect(glCalls).toHaveLength(2);
+    expect(glCalls.map((c) => [c.selectionName, c.progress])).toEqual([
+      [selection.name, 0.5],
+      [selection.name, 0.5],
+    ]);
+    const cutBuf = surfaces.get(cutOut.canvas)!;
+    expectPixel(cutBuf.pixels[0]!, parseHex(leftColor));
+    expectPixel(cutBuf.pixels[7]!, parseHex(rightColor));
+    cutOut.release();
+  } finally {
+    stylePrepared?.release();
+    cutPrepared?.release();
+    renderer.dispose();
+  }
+  expect(leases.every((lease) => lease.release.mock.calls.length === 1)).toBe(true);
 });

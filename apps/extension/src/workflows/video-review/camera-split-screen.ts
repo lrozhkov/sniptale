@@ -1,4 +1,8 @@
-import type { CameraScreenPanel } from '../../features/video/project/camera/split';
+import {
+  hasCameraSplitScreenTransform,
+  isCameraSplitActive,
+  type CameraScreenPanel,
+} from '../../features/video/project/camera/split';
 import type { RenderResources } from '../../features/video/composition/canvas/render-resources';
 import {
   quickEditWebcamScreenPlacementAt,
@@ -29,18 +33,14 @@ export function reviewSplitRasterAt(
   resultTime = sourceTime
 ) {
   const screen = reviewSplitScreenAt(webcam, sourceTime, hasCamera, resultTime);
-  return screen && (screen.width < 1 || screen.height < 1 || screen.clip) ? backing : null;
+  return hasCameraSplitScreenTransform(screen) ? backing : null;
 }
 
 export function reviewSplitCameraStyle(
   webcam: QuickEditWebcam,
   screen: CameraScreenPanel | null
 ): QuickEditWebcam {
-  if (
-    !screen ||
-    (screen.width === 1 && screen.height === 1 && !screen.clip && !screen.cameraOverlay)
-  )
-    return webcam;
+  if (!isCameraSplitActive(screen)) return webcam;
   return {
     ...webcam,
     appearance: { ...webcam.appearance, shape: 'rounded', roundness: 0 },
@@ -48,46 +48,117 @@ export function reviewSplitCameraStyle(
   };
 }
 
-/** Compose the existing scene raster into its screen pane; camera painting follows this step. */
+function isPromiseLike(value: unknown): value is PromiseLike<void> {
+  return (
+    (typeof value === 'object' || typeof value === 'function') &&
+    value !== null &&
+    typeof (value as { then?: unknown }).then === 'function'
+  );
+}
+
+/** Compose the foreground raster into its screen pane over the stationary background. */
 export function paintReviewCameraSplitScreen(
   context: CanvasRenderingContext2D,
   canvas: HTMLCanvasElement,
   backing: { width: number; height: number },
   screen: CameraScreenPanel | null,
-  resources: RenderResources
-): void {
-  if (!screen || (screen.width === 1 && screen.height === 1 && !screen.clip)) return;
+  resources: RenderResources,
+  paintBackground?: (target: CanvasRenderingContext2D) => void
+): void;
+export function paintReviewCameraSplitScreen(
+  context: CanvasRenderingContext2D,
+  canvas: HTMLCanvasElement,
+  backing: { width: number; height: number },
+  screen: CameraScreenPanel | null,
+  resources: RenderResources,
+  paintBackground: (target: CanvasRenderingContext2D) => Promise<void>
+): Promise<void>;
+export function paintReviewCameraSplitScreen(
+  context: CanvasRenderingContext2D,
+  canvas: HTMLCanvasElement,
+  backing: { width: number; height: number },
+  screen: CameraScreenPanel | null,
+  resources: RenderResources,
+  paintBackground?: (target: CanvasRenderingContext2D) => void | Promise<void>
+): void | Promise<void>;
+export function paintReviewCameraSplitScreen(
+  context: CanvasRenderingContext2D,
+  canvas: HTMLCanvasElement,
+  backing: { width: number; height: number },
+  screen: CameraScreenPanel | null,
+  resources: RenderResources,
+  paintBackground?: (target: CanvasRenderingContext2D) => void | Promise<void>
+): void | Promise<void> {
+  if (!hasCameraSplitScreenTransform(screen)) return;
   const scratch = resources.canvas('camera-split-source', backing);
+  const finish = () => {
+    try {
+      context.save();
+      try {
+        context.setTransform?.(1, 0, 0, 1, 0, 0);
+        context.globalCompositeOperation = 'source-over';
+        context.globalAlpha = 1;
+        if (screen.clip) {
+          context.beginPath();
+          context.rect(
+            screen.clip.x * canvas.width,
+            screen.clip.y * canvas.height,
+            screen.clip.width * canvas.width,
+            screen.clip.height * canvas.height
+          );
+          context.clip();
+        }
+        context.drawImage(
+          scratch.canvas,
+          screen.x * canvas.width,
+          screen.y * canvas.height,
+          screen.width * canvas.width,
+          screen.height * canvas.height
+        );
+      } finally {
+        context.restore();
+      }
+    } finally {
+      scratch.release();
+    }
+  };
+  let backgroundPending: PromiseLike<void> | null = null;
   try {
+    scratch.context.clearRect?.(0, 0, scratch.canvas.width, scratch.canvas.height);
     scratch.context.drawImage(canvas, 0, 0);
     context.clearRect(0, 0, canvas.width, canvas.height);
-    context.fillStyle = '#101014';
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.save();
-    try {
-      if (screen.clip) {
-        context.beginPath();
-        context.rect(
-          screen.clip.x * canvas.width,
-          screen.clip.y * canvas.height,
-          screen.clip.width * canvas.width,
-          screen.clip.height * canvas.height
-        );
-        context.clip();
+    if (paintBackground) {
+      context.save();
+      try {
+        context.setTransform?.(1, 0, 0, 1, 0, 0);
+        context.globalCompositeOperation = 'source-over';
+        context.globalAlpha = 1;
+        const result: unknown = paintBackground(context);
+        if (isPromiseLike(result)) backgroundPending = result;
+      } catch (error) {
+        context.restore();
+        throw error;
       }
-      context.drawImage(
-        scratch.canvas,
-        screen.x * canvas.width,
-        screen.y * canvas.height,
-        screen.width * canvas.width,
-        screen.height * canvas.height
-      );
-    } finally {
-      context.restore();
+      if (!backgroundPending) context.restore();
     }
-  } finally {
+  } catch (error) {
     scratch.release();
+    throw error;
   }
+  if (backgroundPending) {
+    return Promise.resolve(backgroundPending).then(
+      () => {
+        context.restore();
+        finish();
+      },
+      (error: unknown) => {
+        context.restore();
+        scratch.release();
+        throw error;
+      }
+    );
+  }
+  finish();
 }
 
 /** Final backing-space fill, outside camera, watermark and transition transforms. */

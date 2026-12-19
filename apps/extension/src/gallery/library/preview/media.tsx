@@ -35,7 +35,7 @@ function PreviewNavigationControls({
   }
 
   return (
-    <div className="flex items-center gap-1.5">
+    <div className="flex items-center gap-1">
       <PreviewFloatingControl
         ariaLabel={translate('gallery.preview.previous')}
         disabled={!navigation.hasPrevious}
@@ -44,8 +44,8 @@ function PreviewNavigationControls({
         <ChevronLeft className="h-[18px] w-[18px]" />
       </PreviewFloatingControl>
       <span
-        className="min-w-14 px-2 py-2 text-center text-xs font-medium
-          tabular-nums text-[var(--sniptale-color-text-primary)]"
+        className="min-w-12 px-1.5 py-1 text-center text-[13px] leading-5 font-medium
+          tabular-nums text-[var(--sniptale-color-text-secondary)]"
       >
         {navigation.current} / {navigation.total}
       </span>
@@ -71,8 +71,8 @@ function PreviewMediaControls(
   return (
     <div
       data-ui="gallery.preview.toolbar"
-      className={`relative z-10 flex min-h-14 shrink-0 flex-wrap items-start justify-between gap-2
-        pl-3 pb-2 pt-3 ${props.inspectorCollapsed ? 'pr-24' : 'pr-3'}`}
+      className={`relative z-10 flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2
+        pl-4 py-1.5 ${props.inspectorCollapsed ? 'pr-24' : 'pr-4'}`}
     >
       <div className="shrink-0">
         <PreviewNavigationControls navigation={props.navigation} />
@@ -94,6 +94,7 @@ function PreviewMediaSurface(props: {
   containerRef: ReturnType<typeof usePreviewImageZoom>['viewport']['containerRef'];
   imageZoom: ReturnType<typeof usePreviewImageZoom>;
   isImagePreview: boolean;
+  isVideoPreview: boolean;
   transitionRef: RefObject<HTMLDivElement | null>;
 }) {
   return (
@@ -106,7 +107,8 @@ function PreviewMediaSurface(props: {
       onPointerMove={props.imageZoom.viewport.handlePointerMove}
       onPointerUp={props.imageZoom.viewport.handlePointerEnd}
       onPointerCancel={props.imageZoom.viewport.handlePointerEnd}
-      className={`min-h-0 min-w-0 flex-1 overscroll-contain p-4
+      className={`min-h-0 min-w-0 flex-1 overscroll-contain
+        ${props.isVideoPreview ? 'p-0' : 'p-4'}
         ${props.isImagePreview ? 'touch-none overflow-auto' : 'overflow-hidden'}
         ${
           props.imageZoom.controls.isZoomedFromFit
@@ -331,6 +333,9 @@ export function PreviewMedia(
   });
   const frame = transition.frame;
   const isImagePreview = Boolean(frame?.previewUrl && isImagePreviewItem(frame.item));
+  const isVideoPreview = Boolean(
+    frame?.previewUrl && isGalleryMediaItem(frame.item) && isVideoKind(frame.item.kind)
+  );
   const imageZoom = usePreviewImageZoom(
     isImagePreview,
     frame?.previewUrl ?? null,
@@ -352,29 +357,8 @@ export function PreviewMedia(
   return (
     <div
       className="gallery-preview-media @container/preview-media relative flex min-w-0 flex-1 flex-col overflow-hidden
-        bg-[radial-gradient(
-          circle_at_top,
-          color-mix(in_srgb,var(--sniptale-color-accent-soft)_80%,transparent),
-          color-mix(in_srgb,var(--sniptale-color-surface-panel)_38%,var(--sniptale-color-surface-canvas)_62%)_40%,
-          var(--sniptale-color-surface-canvas)_100%
-        )]"
+        bg-[var(--sniptale-color-surface-canvas)]"
     >
-      {props.navigation ? (
-        <>
-          <div
-            aria-hidden="true"
-            data-ui="gallery.preview.navigationRail.previous"
-            className="pointer-events-none absolute inset-y-0 left-0 w-6
-              bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-panel)_35%,transparent)]"
-          />
-          <div
-            aria-hidden="true"
-            data-ui="gallery.preview.navigationRail.next"
-            className="pointer-events-none absolute inset-y-0 right-0 w-6
-              bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-panel)_35%,transparent)]"
-          />
-        </>
-      ) : null}
       <PreviewMediaControls
         inspectorCollapsed={props.inspectorCollapsed}
         isImagePreview={isImageTarget}
@@ -395,6 +379,7 @@ export function PreviewMedia(
           containerRef={imageZoom.viewport.containerRef}
           imageZoom={imageZoom}
           isImagePreview={isImagePreview}
+          isVideoPreview={isVideoPreview}
           transitionRef={transitionRef}
         >
           <PreviewMediaFrames

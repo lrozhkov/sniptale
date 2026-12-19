@@ -1,4 +1,8 @@
-import { reviewLockableTracks } from './types';
+import {
+  reviewLockableTracks,
+  reviewUiOutputVisibilityTracks,
+  type ReviewUiOutputVisibilityTrack,
+} from './types';
 import {
   validCameraMode,
   usesCameraLens,
@@ -245,12 +249,30 @@ function parseLockedTracks(value: unknown): QuickEditUiState['lockedTracks'] | n
   return locks;
 }
 
+function parseOutputVisibility(value: unknown): QuickEditUiState['outputVisibility'] | null {
+  if (value === undefined) return {};
+  if (!isRecord(value) || Array.isArray(value)) return null;
+  for (const key of Object.keys(value)) {
+    if (!reviewUiOutputVisibilityTracks.includes(key as ReviewUiOutputVisibilityTrack)) return null;
+  }
+  const visibility: NonNullable<QuickEditUiState['outputVisibility']> = {};
+  for (const track of reviewUiOutputVisibilityTracks) {
+    const visible = value[track];
+    if (visible === undefined) continue;
+    if (typeof visible !== 'boolean') return null;
+    visibility[track] = visible;
+  }
+  return visibility;
+}
+
 function parseUiState(value: unknown): QuickEditUiState | null {
   if (!isRecord(value) || (value['mode'] !== 'basic' && value['mode'] !== 'advanced')) return null;
   const review = reviewLedgerSchema.optional().safeParse(value['review']);
   if (!review.success) return null;
   const lockedTracks = parseLockedTracks(value['lockedTracks']);
   if (!lockedTracks) return null;
+  const outputVisibility = parseOutputVisibility(value['outputVisibility']);
+  if (!outputVisibility) return null;
   const initialized = value['advancedTracksInitialized'];
   if (initialized !== undefined && typeof initialized !== 'boolean') return null;
   const modeSelectionPending = value['modeSelectionPending'];
@@ -267,6 +289,7 @@ function parseUiState(value: unknown): QuickEditUiState | null {
     ...(value['workspaceColors'] === undefined ? {} : { workspaceColors }),
     ...(value['independentGraphics'] === true ? { independentGraphics: true } : {}),
     ...(value['lockedTracks'] === undefined ? {} : { lockedTracks }),
+    ...(value['outputVisibility'] === undefined ? {} : { outputVisibility }),
     mode: value['mode'],
     ...(typeof value['liveSeekEnabled'] === 'boolean'
       ? { liveSeekEnabled: value['liveSeekEnabled'] }

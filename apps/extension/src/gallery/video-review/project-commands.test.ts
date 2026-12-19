@@ -4,7 +4,7 @@ import { createVideoReviewSession } from '../../workflows/video-review/session';
 import { editingLease, projectCommands } from './project-commands';
 import { projectEvents } from './project-events';
 
-function open() {
+function open(allow?: (owner?: string) => boolean) {
   const session = createVideoReviewSession({
     workspace: {
       aggregateId: 'recording:r',
@@ -23,7 +23,11 @@ function open() {
   session.setAutosaveEnabled(false);
   const events = projectEvents(session, vi.fn());
   let active = true;
-  const apply = projectCommands(session, events, () => active);
+  const apply = projectCommands(
+    session,
+    events,
+    (owner) => active && (allow ? allow(owner) : true)
+  );
   const close = async () => {
     active = false;
     events.unsubscribe();
@@ -235,6 +239,92 @@ it('rejects mixed, missing and stale presentation inputs before admission', asyn
       'stale'
     );
     expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(0);
+  } finally {
+    await close();
+  }
+});
+
+it('admits track outputVisible, inclusion, and lock with validation and ownership', async () => {
+  const { session, events, apply, close, detach } = open((owner) => owner === 'editor');
+  try {
+    const base = events.version();
+    await expect(
+      apply(base, { kind: 'tracks', changes: [['zoom', { outputVisible: 'no' }]] }, 'editor')
+    ).rejects.toThrow();
+    await expect(
+      apply(
+        base,
+        { kind: 'tracks', changes: [['zoom', { outputVisible: false, locked: true }]] },
+        'editor'
+      )
+    ).rejects.toThrow();
+    await expect(
+      apply(
+        base,
+        { kind: 'tracks', changes: [['zoom', { outputVisible: false, extra: true }]] },
+        'editor'
+      )
+    ).rejects.toThrow();
+    await expect(
+      apply(base, { kind: 'tracks', changes: [['zoom', { outputVisible: true }]] }, 'other')
+    ).rejects.toThrow('stale');
+    await expect(
+      apply(base, { kind: 'tracks', changes: [['audio', { outputVisible: false }]] }, 'editor')
+    ).rejects.toThrow('invalid-track');
+    expect(session.getSnapshot().error).toBeNull();
+    expect(session.getSnapshot().document.advancedContent.zoom.enabled).toBe(false);
+
+    const first = await apply(
+      events.version(),
+      {
+        kind: 'tracks',
+        changes: [
+          ['zoom', true],
+          ['zoom', { locked: true }],
+          ['zoom', { outputVisible: true }],
+          ['mouse', { outputVisible: false }],
+        ],
+      },
+      'editor'
+    );
+    expect(first.checkpoint).toBe(session.getSnapshot().snapshot.workspace.history[0]?.id);
+    expect(session.getSnapshot().snapshot.workspace.advanced.ui.tracks.zoom).toBe(true);
+    expect(session.getSnapshot().snapshot.workspace.advanced.ui.lockedTracks).toEqual({
+      zoom: true,
+    });
+    expect(session.getSnapshot().document.advancedContent.zoom.enabled).toBe(true);
+    expect(session.getSnapshot().snapshot.workspace.advanced.ui.outputVisibility).toEqual({
+      mouse: false,
+    });
+
+    await expect(
+      apply(base, { kind: 'tracks', changes: [['mouse', { outputVisible: true }]] }, 'editor')
+    ).rejects.toThrow('stale');
+
+    await apply(
+      first.version,
+      {
+        kind: 'tracks',
+        changes: [
+          ['zoom', { outputVisible: false }],
+          ['mouse', { outputVisible: true }],
+        ],
+      },
+      'editor'
+    );
+    expect(session.getSnapshot().document.advancedContent.zoom.enabled).toBe(false);
+    expect(session.getSnapshot().snapshot.workspace.advanced.ui.outputVisibility).toBeUndefined();
+    expect(session.getSnapshot().snapshot.workspace.advanced.ui.tracks.zoom).toBe(true);
+    expect(session.getSnapshot().snapshot.workspace.advanced.ui.lockedTracks).toEqual({
+      zoom: true,
+    });
+
+    const latest = events.version();
+    detach();
+    await expect(
+      apply(latest, { kind: 'tracks', changes: [['mouse', { outputVisible: false }]] }, 'editor')
+    ).rejects.toThrow('stale');
+    expect(session.getSnapshot().snapshot.workspace.advanced.ui.outputVisibility).toBeUndefined();
   } finally {
     await close();
   }

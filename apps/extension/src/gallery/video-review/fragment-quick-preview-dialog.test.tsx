@@ -74,12 +74,14 @@ function setupDialog(
   const origClose = HTMLDialogElement.prototype.close;
   const origPause = HTMLMediaElement.prototype.pause;
   const origPlay = HTMLMediaElement.prototype.play;
+  const origLoad = HTMLMediaElement.prototype.load;
   HTMLDialogElement.prototype.showModal = showModal;
   HTMLDialogElement.prototype.close = closeDialog;
   const pauseSpy = vi.fn();
   const playSpy = vi.fn(async () => undefined);
   HTMLMediaElement.prototype.pause = pauseSpy;
   HTMLMediaElement.prototype.play = playSpy;
+  HTMLMediaElement.prototype.load = vi.fn();
 
   const anchor = document.createElement('button');
   document.body.appendChild(anchor);
@@ -126,6 +128,7 @@ function setupDialog(
       HTMLDialogElement.prototype.close = origClose;
       HTMLMediaElement.prototype.pause = origPause;
       HTMLMediaElement.prototype.play = origPlay;
+      HTMLMediaElement.prototype.load = origLoad;
       vi.unstubAllGlobals();
     },
   };
@@ -176,12 +179,23 @@ it('renders pending progress, transitions to ready video, and isolates keyboard 
       downloadState: 'idle',
     });
 
+    const player = f.dialog()!.querySelector<HTMLElement>('[data-ui="gallery.preview.player"]')!;
     const video = f
       .dialog()!
       .querySelector<HTMLVideoElement>('[data-ui="gallery.videoReview.quickPreviewVideo"]')!;
+    expect(player.getAttribute('data-surface')).toBe('modal');
+    expect(
+      f.dialog()!.querySelector('[data-ui="gallery.videoReview.quickPreviewInterval"]')?.textContent
+    ).toBe('2.0 – 4.0');
     expect(video.getAttribute('src')).toBe('blob:ready-1');
-    expect(video.controls).toBe(true);
-    expect(video.getAttribute('controlslist')).toBe('nodownload nofullscreen');
+    expect(video.controls).toBe(false);
+    expect(video.getAttribute('controlslist')).toBe('nodownload');
+    expect(
+      f.dialog()!.querySelector(`[aria-label="${translate('gallery.preview.player.scale')}"]`)
+    ).not.toBeNull();
+    expect(
+      f.dialog()!.querySelector('[data-ui="gallery.videoReview.quickPreviewFullscreen"]')
+    ).toBeNull();
 
     // Space on dialog chrome toggles playback and does not bubble to parent document.
     act(() => {
@@ -211,108 +225,127 @@ it('renders pending progress, transitions to ready video, and isolates keyboard 
   }
 });
 
-it('keeps video mounted across fullscreen, exits fullscreen first on Escape, and restores focus', async () => {
-  const readyState = (anchor: HTMLElement): OpenState => ({
-    status: 'ready',
-    selection: { kind: 'range', start: 2, end: 4 },
-    displayRange: { start: 2, end: 4 },
-    anchor,
-    file: new File(['v'], 'part.webm', { type: 'video/webm' }),
-    receipt: {
-      videoPackets: 10,
-      audioPackets: 5,
-      resultDuration: 2,
-      audioRanges: [],
-      revision: 1,
-      mediaId: null,
-      filename: 'part.webm',
-      createdAt: 1,
-    },
-    url: 'blob:ready-fs',
-    downloadState: 'idle',
-    outputDimensions: { width: 640, height: 360 },
-  });
+it(
+  'keeps video mounted across fullscreen, exits fullscreen on Escape without closing the modal, ' +
+    'and restores focus',
+  async () => {
+    const readyState = (anchor: HTMLElement): OpenState => ({
+      status: 'ready',
+      selection: { kind: 'range', start: 2, end: 4 },
+      displayRange: { start: 2, end: 4 },
+      anchor,
+      file: new File(['v'], 'part.webm', { type: 'video/webm' }),
+      receipt: {
+        videoPackets: 10,
+        audioPackets: 5,
+        resultDuration: 2,
+        audioRanges: [],
+        revision: 1,
+        mediaId: null,
+        filename: 'part.webm',
+        createdAt: 1,
+      },
+      url: 'blob:ready-fs',
+      downloadState: 'idle',
+      outputDimensions: { width: 640, height: 360 },
+    });
 
-  setViewport(1280, 720);
-  const anchor = document.createElement('button');
-  document.body.appendChild(anchor);
-  let fullscreenEl: Element | null = null;
-  const origFsEl = Object.getOwnPropertyDescriptor(document, 'fullscreenElement');
-  const origFsEnabled = Object.getOwnPropertyDescriptor(document, 'fullscreenEnabled');
-  const origExitFs = document.exitFullscreen;
-  Object.defineProperty(document, 'fullscreenElement', {
-    configurable: true,
-    get: () => fullscreenEl,
-  });
-  Object.defineProperty(document, 'fullscreenEnabled', {
-    configurable: true,
-    get: () => true,
-  });
-  document.exitFullscreen = vi.fn(async () => {
-    fullscreenEl = null;
-    document.dispatchEvent(new Event('fullscreenchange'));
-  });
-
-  const f = setupDialog(readyState(anchor));
-  try {
-    const stage = f
-      .dialog()!
-      .querySelector<HTMLElement>('[data-ui="gallery.videoReview.quickPreviewStage"]')!;
-    const videoBefore = f
-      .dialog()!
-      .querySelector<HTMLVideoElement>('[data-ui="gallery.videoReview.quickPreviewVideo"]')!;
-    stage.requestFullscreen = vi.fn(async () => {
-      fullscreenEl = stage;
+    setViewport(1280, 720);
+    const anchor = document.createElement('button');
+    document.body.appendChild(anchor);
+    let fullscreenEl: Element | null = null;
+    const origFsEl = Object.getOwnPropertyDescriptor(document, 'fullscreenElement');
+    const origFsEnabled = Object.getOwnPropertyDescriptor(document, 'fullscreenEnabled');
+    const origExitFs = document.exitFullscreen;
+    Object.defineProperty(document, 'fullscreenElement', {
+      configurable: true,
+      get: () => fullscreenEl,
+    });
+    Object.defineProperty(document, 'fullscreenEnabled', {
+      configurable: true,
+      get: () => true,
+    });
+    document.exitFullscreen = vi.fn(async () => {
+      fullscreenEl = null;
       document.dispatchEvent(new Event('fullscreenchange'));
     });
 
-    const enterFsBtn = f
-      .dialog()!
-      .querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.quickPreviewFullscreen"]')!;
-    expect(videoBefore.style.width).toBe('640px');
-    expect(videoBefore.style.height).toBe('360px');
-    await act(async () => enterFsBtn.click());
-    expect(stage.requestFullscreen).toHaveBeenCalledOnce();
-    expect(f.dialog()!.querySelector('[data-ui="gallery.videoReview.quickPreviewVideo"]')).toBe(
-      videoBefore
-    );
-    // Fullscreen clears the windowed inline size and lets the stage contain the footage.
-    expect(videoBefore.style.width).toBe('');
-    expect(videoBefore.style.height).toBe('');
-    expect(videoBefore.className).toContain('h-full');
-    expect(videoBefore.className).toContain('object-contain');
+    const f = setupDialog(readyState(anchor));
+    try {
+      const player = f.dialog()!.querySelector<HTMLElement>('[data-ui="gallery.preview.player"]')!;
+      const videoBefore = f
+        .dialog()!
+        .querySelector<HTMLVideoElement>('[data-ui="gallery.videoReview.quickPreviewVideo"]')!;
+      player.requestFullscreen = vi.fn(async () => {
+        fullscreenEl = player;
+        document.dispatchEvent(new Event('fullscreenchange'));
+      });
 
-    // First Escape exits fullscreen ONLY; modal stays open.
-    await act(async () => {
-      f.dialog()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    });
-    expect(document.exitFullscreen).toHaveBeenCalledOnce();
-    expect(f.callbacks.onClose).not.toHaveBeenCalled();
-    expect(f.dialog()!.querySelector('[data-ui="gallery.videoReview.quickPreviewVideo"]')).toBe(
-      videoBefore
-    );
-    // Restored windowed geometry is identical to the geometry before fullscreen.
-    expect(videoBefore.style.width).toBe('640px');
-    expect(videoBefore.style.height).toBe('360px');
-    expect(document.activeElement).toBe(enterFsBtn);
+      const enterFsBtn = f
+        .dialog()!
+        .querySelector<HTMLButtonElement>(
+          `[aria-label="${translate('gallery.preview.player.fullscreen')}"]`
+        )!;
+      expect(videoBefore.style.width).toBe('640px');
+      expect(videoBefore.style.height).toBe('360px');
+      await act(async () => enterFsBtn.click());
+      expect(player.requestFullscreen).toHaveBeenCalledOnce();
+      expect(f.dialog()!.querySelector('[data-ui="gallery.videoReview.quickPreviewVideo"]')).toBe(
+        videoBefore
+      );
+      expect(
+        f.dialog()!.querySelector('[data-ui="gallery.videoReview.quickPreviewExitFullscreen"]')
+      ).toBeNull();
+      // Fullscreen clears the windowed inline size and lets the stage contain the footage.
+      expect(videoBefore.style.width).toBe('');
+      expect(videoBefore.style.height).toBe('');
+      expect(videoBefore.className).toContain('h-full');
+      expect(videoBefore.className).toContain('object-contain');
 
-    // Second Escape closes the Quick Preview modal.
-    await act(async () => {
-      f.dialog()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    });
-    expect(f.callbacks.onClose).toHaveBeenCalledOnce();
-  } finally {
-    f.cleanup();
-    expect(document.activeElement).toBe(anchor);
-    anchor.remove();
-    if (origFsEl) Object.defineProperty(document, 'fullscreenElement', origFsEl);
-    else delete (document as { fullscreenElement?: unknown }).fullscreenElement;
-    if (origFsEnabled) Object.defineProperty(document, 'fullscreenEnabled', origFsEnabled);
-    else delete (document as { fullscreenEnabled?: unknown }).fullscreenEnabled;
-    document.exitFullscreen = origExitFs;
-    restoreViewport();
+      // First Escape exits fullscreen ONLY; modal stays open.
+      await act(async () => {
+        f.dialog()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      });
+      expect(document.exitFullscreen).toHaveBeenCalledOnce();
+      expect(f.callbacks.onClose).not.toHaveBeenCalled();
+      expect(f.dialog()!.querySelector('[data-ui="gallery.videoReview.quickPreviewVideo"]')).toBe(
+        videoBefore
+      );
+      // Restored windowed geometry is identical to the geometry before fullscreen.
+      expect(videoBefore.style.width).toBe('640px');
+      expect(videoBefore.style.height).toBe('360px');
+      expect(document.activeElement).toBe(enterFsBtn);
+
+      // Second Escape does NOT close the Quick Preview modal.
+      const secondEscape = new KeyboardEvent('keydown', {
+        key: 'Escape',
+        bubbles: true,
+        cancelable: true,
+      });
+      await act(async () => {
+        f.dialog()!.dispatchEvent(secondEscape);
+      });
+      expect(secondEscape.defaultPrevented).toBe(true);
+      expect(f.callbacks.onClose).not.toHaveBeenCalled();
+
+      // Explicit header close (X) button closes the modal.
+      const closeBtn = f.dialog()!.querySelector<HTMLButtonElement>('.sniptale-modal-close')!;
+      expect(closeBtn.title).toBe(translate('common.actions.close'));
+      act(() => closeBtn.click());
+      expect(f.callbacks.onClose).toHaveBeenCalledOnce();
+    } finally {
+      f.cleanup();
+      expect(document.activeElement).toBe(anchor);
+      anchor.remove();
+      if (origFsEl) Object.defineProperty(document, 'fullscreenElement', origFsEl);
+      else delete (document as { fullscreenElement?: unknown }).fullscreenElement;
+      if (origFsEnabled) Object.defineProperty(document, 'fullscreenEnabled', origFsEnabled);
+      else delete (document as { fullscreenEnabled?: unknown }).fullscreenEnabled;
+      document.exitFullscreen = origExitFs;
+      restoreViewport();
+    }
   }
-});
+);
 
 it('shows localized retryable failure and playback error alerts', () => {
   const anchor = document.createElement('button');
@@ -585,10 +618,13 @@ it('keeps small outputs at 100% and shows one action set per state without a dup
     expect(
       f.dialog()!.querySelector('[data-ui="gallery.videoReview.quickPreviewMeta"]')?.textContent
     ).toBe('160×90');
-    expect(footerButtons()).toEqual([
-      translate('videoEditor.stage.enterFullscreen'),
-      translate('gallery.videoReview.quickPreviewDownload'),
-    ]);
+    expect(footerButtons()).toEqual([translate('gallery.videoReview.quickPreviewDownload')]);
+    expect(
+      f.dialog()!.querySelector('[data-ui="gallery.videoReview.quickPreviewFullscreen"]')
+    ).toBeNull();
+    expect(
+      f.dialog()!.querySelector(`[aria-label="${translate('gallery.preview.player.fullscreen')}"]`)
+    ).not.toBeNull();
 
     f.render({ ...base, status: 'pending', progress: 10, timeEstimate: null });
     expect(footerButtons()).toEqual([translate('gallery.videoReview.quickPreviewCancel')]);
@@ -604,8 +640,12 @@ it('keeps small outputs at 100% and shows one action set per state without a dup
     expect(footerButtons()).toEqual([translate('gallery.videoReview.retry')]);
 
     f.render({ ...base, status: 'blocked', reasons: ['camera-follow'], cameraConflicts: [] });
-    expect(footerButtons()).toEqual([translate('common.actions.close')]);
-    const close = footerButtonElements()[0]!;
+    expect(footerButtons()).toEqual([]);
+    expect(
+      f.dialog()!.querySelector('[data-ui="gallery.videoReview.quickPreviewFooter"]')
+    ).toBeNull();
+    const close = f.dialog()!.querySelector<HTMLButtonElement>('.sniptale-modal-close')!;
+    expect(close.title).toBe(translate('common.actions.close'));
     act(() => close.click());
     expect(f.callbacks.onClose).toHaveBeenCalledOnce();
   } finally {
@@ -614,3 +654,188 @@ it('keeps small outputs at 100% and shows one action set per state without a dup
     anchor.remove();
   }
 });
+
+it('toggles Fit / Original (1:1) with stable modal width and lets menu Escape close only the menu', () => {
+  setViewport(1280, 560);
+  const anchor = document.createElement('button');
+  document.body.appendChild(anchor);
+  const f = setupDialog({
+    status: 'ready',
+    selection: { kind: 'range', start: 0, end: 2 },
+    displayRange: { start: 0, end: 2 },
+    anchor,
+    file: new File(['v'], 'part.webm', { type: 'video/webm' }),
+    receipt: READY_RECEIPT,
+    url: 'blob:ready-scale-escape',
+    downloadState: 'idle',
+    outputDimensions: { width: 1920, height: 1080 },
+  });
+  try {
+    const dialog = f.dialog()!;
+    const body = dialog.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.quickPreviewBody"]'
+    )!;
+    const modal = body.parentElement!;
+    const viewport = dialog.querySelector<HTMLElement>(
+      '[data-ui="gallery.preview.player.viewport"]'
+    )!;
+    const video = dialog.querySelector<HTMLVideoElement>(
+      '[data-ui="gallery.videoReview.quickPreviewVideo"]'
+    )!;
+    const modalWidthBefore = modal.style.width;
+    expect(viewport.getAttribute('data-scale')).toBe('fit');
+    expect([video.style.width, video.style.height]).toEqual(['952px', '536px']);
+
+    // Open speed menu and press Escape: menu closes, modal remains open.
+    const speedBtn = dialog.querySelector<HTMLButtonElement>(
+      `[aria-label="${translate('gallery.preview.player.speed')}"]`
+    )!;
+    act(() => speedBtn.click());
+    const speedMenu = dialog.querySelector<HTMLElement>('[role="listbox"]');
+    expect(speedMenu).not.toBeNull();
+    const speedOption = speedMenu?.querySelector<HTMLButtonElement>('[role="option"]');
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    act(() => speedOption?.dispatchEvent(escape));
+    expect(escape.defaultPrevented).toBe(true);
+    expect(dialog.querySelector('[role="listbox"]')).toBeNull();
+    expect(f.callbacks.onClose).not.toHaveBeenCalled();
+
+    const followUpEscape = new KeyboardEvent('keydown', {
+      key: 'Escape',
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => dialog.dispatchEvent(followUpEscape));
+    expect(followUpEscape.defaultPrevented).toBe(true);
+    expect(f.callbacks.onClose).not.toHaveBeenCalled();
+
+    // Switch to Original (1:1): modal width stays stable, viewport locks height and scrolls, video uses intrinsic size.
+    const scaleBtn = dialog.querySelector<HTMLButtonElement>(
+      `[aria-label="${translate('gallery.preview.player.scale')}"]`
+    )!;
+    act(() => scaleBtn.click());
+    const originalOption = [
+      ...dialog.querySelectorAll<HTMLButtonElement>('[role="listbox"] [role="option"]'),
+    ].find((item) => item.textContent?.includes(translate('gallery.preview.player.original')))!;
+    act(() => originalOption.click());
+    expect(modal.style.width).toBe(modalWidthBefore);
+    expect(viewport.getAttribute('data-scale')).toBe('original');
+    expect(viewport.style.height).toBe('536px');
+    expect([video.style.width, video.style.height]).toEqual(['', '']);
+
+    // Switch back to Fit: restores contained videoSize without altering modal width.
+    act(() => scaleBtn.click());
+    const fitOption = [
+      ...dialog.querySelectorAll<HTMLButtonElement>('[role="listbox"] [role="option"]'),
+    ].find((item) => item.textContent?.includes(translate('gallery.preview.player.fit')))!;
+    act(() => fitOption.click());
+    expect(modal.style.width).toBe(modalWidthBefore);
+    expect(viewport.getAttribute('data-scale')).toBe('fit');
+    expect([video.style.width, video.style.height]).toEqual(['952px', '536px']);
+  } finally {
+    f.cleanup();
+    restoreViewport();
+    anchor.remove();
+  }
+});
+
+it(
+  'closes only via the explicit header X button across states, blocking backdrop click, ' +
+    'Escape, and native cancel',
+  () => {
+    setViewport(1280, 560);
+    const anchor = document.createElement('button');
+    document.body.appendChild(anchor);
+    const base = {
+      selection: { kind: 'range' as const, start: 0, end: 2 },
+      displayRange: { start: 0, end: 2 },
+      anchor,
+    };
+    const states: OpenState[] = [
+      { ...base, status: 'pending', progress: 42, timeEstimate: null },
+      {
+        ...base,
+        status: 'ready',
+        file: new File(['v'], 'part.webm', { type: 'video/webm' }),
+        receipt: READY_RECEIPT,
+        url: 'blob:ready-explicit-close',
+        downloadState: 'idle',
+        outputDimensions: { width: 1280, height: 720 },
+      },
+      { ...base, status: 'cancelled' },
+      { ...base, status: 'failed', failureCode: null },
+      { ...base, status: 'blocked', reasons: ['camera-follow'], cameraConflicts: [] },
+    ];
+    const f = setupDialog(states[0]!);
+    const parentClick = vi.fn();
+    const parentKeydown = vi.fn();
+    document.addEventListener('click', parentClick);
+    document.addEventListener('keydown', parentKeydown);
+    try {
+      for (const state of states) {
+        f.render(state);
+        const dialog = f.dialog()!;
+        const backdrop = dialog.querySelector<HTMLElement>('.sniptale-modal-backdrop')!;
+        expect(backdrop).not.toBeNull();
+
+        act(() => backdrop.click());
+        act(() => dialog.click());
+
+        const escapeEvent = new KeyboardEvent('keydown', {
+          key: 'Escape',
+          bubbles: true,
+          cancelable: true,
+        });
+        act(() => dialog.dispatchEvent(escapeEvent));
+        expect(escapeEvent.defaultPrevented).toBe(true);
+
+        const cancelEvent = new Event('cancel', { cancelable: true });
+        act(() => dialog.dispatchEvent(cancelEvent));
+        expect(cancelEvent.defaultPrevented).toBe(true);
+
+        if (state.status === 'ready') {
+          const scaleBtn = dialog.querySelector<HTMLButtonElement>(
+            `[aria-label="${translate('gallery.preview.player.scale')}"]`
+          )!;
+          act(() => scaleBtn.click());
+          const scaleOption = dialog.querySelector<HTMLButtonElement>(
+            '[role="listbox"] [role="option"]'
+          )!;
+          const menuEscape = new KeyboardEvent('keydown', {
+            key: 'Escape',
+            bubbles: true,
+            cancelable: true,
+          });
+          act(() => scaleOption.dispatchEvent(menuEscape));
+          expect(menuEscape.defaultPrevented).toBe(true);
+          expect(dialog.querySelector('[role="listbox"]')).toBeNull();
+
+          const afterMenuEscape = new KeyboardEvent('keydown', {
+            key: 'Escape',
+            bubbles: true,
+            cancelable: true,
+          });
+          act(() => dialog.dispatchEvent(afterMenuEscape));
+          expect(afterMenuEscape.defaultPrevented).toBe(true);
+        }
+
+        expect(f.callbacks.onClose).not.toHaveBeenCalled();
+      }
+
+      expect(parentClick).not.toHaveBeenCalled();
+      expect(parentKeydown).not.toHaveBeenCalled();
+
+      const closeBtn = f.dialog()!.querySelector<HTMLButtonElement>('.sniptale-modal-close')!;
+      expect(closeBtn.title).toBe(translate('common.actions.close'));
+      act(() => closeBtn.click());
+      expect(f.callbacks.onClose).toHaveBeenCalledOnce();
+    } finally {
+      document.removeEventListener('click', parentClick);
+      document.removeEventListener('keydown', parentKeydown);
+      f.cleanup();
+      expect(document.activeElement).toBe(anchor);
+      restoreViewport();
+      anchor.remove();
+    }
+  }
+);

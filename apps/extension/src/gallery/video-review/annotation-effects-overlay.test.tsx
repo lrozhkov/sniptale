@@ -17,10 +17,25 @@ vi.mock('../../workflows/video-review/annotation-body-bounds', () => ({
 import { resolveEffectControlDefault } from '@sniptale/runtime-contracts/effect-controls';
 import { readReviewAnnotationEffectDocument } from '../../features/video/review/annotation-effects/validation';
 import { initializeReviewAnnotationEffectAnchors } from '../../features/video/review/annotation-effects/layout';
-import type { ReviewAnnotationEffect } from '../../features/video/review/annotation-effects/types';
+import { graphicKinds, type GraphicKind } from '@sniptale/runtime-contracts/video/rectangle';
+import {
+  createReviewRectangle,
+  editRectangleKeys,
+  switchReviewShape,
+} from '../../features/video/review/annotation-effects/shape';
+import type {
+  ReviewAnnotationEffect,
+  ReviewShapeClip,
+} from '../../features/video/review/annotation-effects/types';
+import {
+  cameraSplitPanels,
+  interpolateCameraScreen,
+  type CameraScreenPanel,
+} from '../../features/video/project/camera/split';
 import {
   createReviewAnnotationGeometry,
   reviewAnnotationBodyGeometry,
+  reviewAnnotationSplitScreenTransform,
 } from './annotation-effects-geometry';
 import {
   ReviewAnnotationOverlay,
@@ -128,13 +143,14 @@ function fixture(name = 'callout', attachment: ReviewAnnotationEffect['attachmen
   };
   return { binding, instance, document };
 }
-function render(binding: ReviewAnnotationEditing) {
+function render(binding: ReviewAnnotationEditing, splitScreen?: CameraScreenPanel | null) {
   act(() =>
     root.render(
       <ReviewAnnotationOverlay
         binding={binding}
         geometry={geometry}
         size={{ width: 320, height: 100 }}
+        splitScreen={splitScreen}
       />
     )
   );
@@ -152,8 +168,8 @@ function render(binding: ReviewAnnotationEditing) {
   });
   return svg;
 }
-function pointer(node: Element, type: string, x: number, y: number) {
-  const event = new MouseEvent(type, { bubbles: true, button: 0, clientX: x, clientY: y });
+function pointer(node: Element, type: string, x: number, y: number, altKey = false) {
+  const event = new MouseEvent(type, { bubbles: true, button: 0, clientX: x, clientY: y, altKey });
   Object.defineProperty(event, 'pointerId', { value: 7 });
   act(() => node.dispatchEvent(event));
 }
@@ -394,6 +410,76 @@ it('selects near a magnet without changing placement when the pointer has not mo
   ).toHaveLength(0);
 });
 
+it('activates Alt snapping when magnet is off, handles toggle flips, and keeps keyboard unsnapped', () => {
+  const { binding, instance } = fixture('title', 'viewport');
+  instance.transform = { x: 0.295, y: 0.3, width: 0.4, height: 0.2, rotation: 0 };
+  binding.magnetEnabled = false;
+  const svg = render(binding);
+  const body = host.querySelector('[data-annotation-id]')!;
+  const patch = () => vi.mocked(binding.editor.previewGesture).mock.lastCall?.[0];
+  const guideCount = () =>
+    host.querySelectorAll('[data-ui="gallery.videoReview.annotationMagnetGuides"] line').length;
+
+  // Keyboard nudge stays unsnapped even when magnetEnabled is OFF and Alt is held.
+  act(() =>
+    body.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, bubbles: true })
+    )
+  );
+  expect(patch()?.transform?.x).toBeCloseTo(0.295 + 1 / 1280, 10);
+  expect(guideCount()).toBe(0);
+  vi.mocked(binding.editor.previewGesture).mockClear();
+
+  // Drag with magnetEnabled=false and no Alt -> unsnapped, no guides.
+  pointer(body, 'pointerdown', 100, 30, false);
+  pointer(svg, 'pointermove', 101, 30, false);
+  expect(patch()?.transform?.x).toBeCloseTo(0.295 + 1 / 320, 10);
+  expect(guideCount()).toBe(0);
+
+  // Press Alt mid-drag -> temporarily inverts OFF -> ON (normal snap + guide), toggle stays false.
+  act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' })));
+  expect(patch()?.transform?.x).toBeCloseTo(0.3, 10);
+  expect(guideCount()).toBeGreaterThan(0);
+  expect(binding.magnetEnabled).toBe(false);
+
+  // Release Alt -> immediately returns to OFF and clears guide without mutating toggle.
+  act(() => window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt' })));
+  expect(patch()?.transform?.x).toBeCloseTo(0.295 + 1 / 320, 10);
+  expect(guideCount()).toBe(0);
+  expect(binding.magnetEnabled).toBe(false);
+
+  // Press Alt again (ON with guide), then flip global toggle ON while Alt is still held:
+  // effective state becomes OFF and immediately clears guide and unsnaps.
+  act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' })));
+  expect(patch()?.transform?.x).toBeCloseTo(0.3, 10);
+  expect(guideCount()).toBeGreaterThan(0);
+
+  render({ ...binding, magnetEnabled: true });
+  expect(patch()?.transform?.x).toBeCloseTo(0.295 + 1 / 320, 10);
+  expect(guideCount()).toBe(0);
+
+  // Release Alt while global toggle is ON -> snaps again; flipping global toggle OFF clears guide.
+  act(() => window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt' })));
+  expect(patch()?.transform?.x).toBeCloseTo(0.3, 10);
+  expect(guideCount()).toBeGreaterThan(0);
+
+  render({ ...binding, magnetEnabled: false });
+  expect(patch()?.transform?.x).toBeCloseTo(0.295 + 1 / 320, 10);
+  expect(guideCount()).toBe(0);
+
+  // Subsequent pointermove with altKey=true activates snap, altKey=false clears guide.
+  pointer(svg, 'pointermove', 101, 30, true);
+  expect(patch()?.transform?.x).toBeCloseTo(0.3, 10);
+  expect(guideCount()).toBeGreaterThan(0);
+
+  pointer(svg, 'pointermove', 101, 30, false);
+  expect(patch()?.transform?.x).toBeCloseTo(0.295 + 1 / 320, 10);
+  expect(guideCount()).toBe(0);
+
+  pointer(svg, 'pointerup', 101, 30, false);
+  expect(guideCount()).toBe(0);
+});
+
 it('reuses sandbox executor across rapid commits and skips refresh when bounds are unchanged', async () => {
   vi.useFakeTimers();
   vi.stubGlobal('OffscreenCanvas', class {});
@@ -606,4 +692,307 @@ it('aborts stale body measurements on newer edits, deselection, and unmount, app
   } finally {
     vi.useRealTimers();
   }
+});
+
+function shapeFixture(kind: GraphicKind, overrides: Partial<ReviewShapeClip> = {}) {
+  const { binding } = fixture('title', 'viewport');
+  const clip: ReviewShapeClip = {
+    ...switchReviewShape(createReviewRectangle(0, 4, 0), kind),
+    ...overrides,
+  };
+  const lane = { enabled: true, instances: [], shapeClips: [clip] };
+  binding.editor = { ...binding.editor, lane, previewLane: lane };
+  binding.selectedId = null;
+  binding.time = 1;
+  return { binding, clip };
+}
+
+it.each(graphicKinds)(
+  'selects and drags %s shape by its visible body with grab/grabbing cursors and commits once',
+  (kind) => {
+    const { binding, clip } = shapeFixture(kind, { x: 0.2, y: 0.3 });
+    const svg = render(binding);
+    const target = host.querySelector<SVGElement>(`[data-shape-id="${clip.id}"]`)!;
+    expect(target).not.toBeNull();
+    expect(target.getAttribute('data-shape-kind')).toBe(kind);
+    expect(target.style.cursor).toBe('grab');
+
+    pointer(target, 'pointerdown', 100, 30);
+    expect(host.querySelector<SVGElement>(`[data-shape-id="${clip.id}"]`)!.style.cursor).toBe(
+      'grabbing'
+    );
+    expect(svg.style.cursor).toBe('grabbing');
+
+    pointer(svg, 'pointermove', 132, 40);
+    const patch = vi.mocked(binding.editor.previewGesture).mock.lastCall?.[0];
+    expect(patch?.x).toBeCloseTo(0.2 + 32 / 320, 8);
+    expect(patch?.y).toBeCloseTo(0.3 + 10 / 100, 8);
+    expect(patch?.start).toBe(clip.start);
+    expect(patch?.end).toBe(clip.end);
+
+    pointer(svg, 'pointerup', 132, 40);
+    expect(binding.onSelect).toHaveBeenCalledWith(clip.id);
+    expect(binding.editor.beginGesture).toHaveBeenCalledWith(clip.id);
+    expect(binding.editor.commitGesture).toHaveBeenCalledOnce();
+    expect(host.querySelector<SVGElement>(`[data-shape-id="${clip.id}"]`)!.style.cursor).toBe(
+      'grab'
+    );
+  }
+);
+
+it('uses comfortable non-scaling hit targets for thin lines and arrows without a full-box rect', () => {
+  const lineCase = shapeFixture('line', { strokeWidth: 1 });
+  render(lineCase.binding);
+  const lineGroup = host.querySelector(`[data-shape-id="${lineCase.clip.id}"]`)!;
+  const lineShaft = lineGroup.querySelector('line[data-shape-hit="shaft"]')!;
+  expect(lineGroup.querySelector('rect')).toBeNull();
+  expect(Number(lineShaft.getAttribute('stroke-width'))).toBeGreaterThanOrEqual(14);
+  expect(lineShaft.getAttribute('vector-effect')).toBe('non-scaling-stroke');
+
+  const arrowCase = shapeFixture('arrow', { strokeWidth: 1 });
+  render(arrowCase.binding);
+  const arrowGroup = host.querySelector(`[data-shape-id="${arrowCase.clip.id}"]`)!;
+  const arrowShaft = arrowGroup.querySelector('line[data-shape-hit="shaft"]')!;
+  const arrowHead = arrowGroup.querySelector('polygon[data-shape-hit="head"]')!;
+  expect(arrowGroup.querySelector('rect')).toBeNull();
+  expect(Number(arrowShaft.getAttribute('stroke-width'))).toBeGreaterThanOrEqual(14);
+  expect(arrowHead).not.toBeNull();
+});
+
+it('selects a shape on click or sub-threshold jitter without changing geometry or committing', () => {
+  const { binding, clip } = shapeFixture('ellipse');
+  const svg = render(binding);
+  const target = host.querySelector(`[data-shape-id="${clip.id}"]`)!;
+
+  pointer(target, 'pointerdown', 100, 30);
+  pointer(svg, 'pointermove', 101, 31);
+  pointer(svg, 'pointerup', 101, 31);
+
+  expect(binding.onSelect).toHaveBeenCalledWith(clip.id);
+  expect(binding.editor.previewGesture).not.toHaveBeenCalled();
+  expect(binding.editor.commitGesture).not.toHaveBeenCalled();
+  expect(binding.editor.cancelGesture).toHaveBeenCalledOnce();
+});
+
+it('snaps shape drags with magnetEnabled, supports temporary Alt inversion, and cancels on Escape', () => {
+  const { binding, clip } = shapeFixture('rectangle', {
+    x: 0.2,
+    y: 0.2,
+    width: 0.5,
+    height: 0.25,
+  });
+  binding.magnetEnabled = true;
+  const svg = render(binding);
+  const target = host.querySelector(`[data-shape-id="${clip.id}"]`)!;
+  const lastPatch = () => vi.mocked(binding.editor.previewGesture).mock.lastCall?.[0];
+  const guideCount = () =>
+    host.querySelectorAll('[data-ui="gallery.videoReview.annotationMagnetGuides"] line').length;
+
+  // Move x near 0.25 (centered horizontally: x + width/2 = 0.5). 0.047 * 320 ≈ 15px.
+  pointer(target, 'pointerdown', 100, 30);
+  pointer(svg, 'pointermove', 115, 30);
+  expect(lastPatch()?.x).toBeCloseTo(0.25, 8);
+  expect(guideCount()).toBeGreaterThan(0);
+
+  // Hold Alt -> temporarily bypass snapping and clear guides.
+  act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' })));
+  expect(lastPatch()?.x).toBeCloseTo(0.2 + 15 / 320, 8);
+  expect(guideCount()).toBe(0);
+
+  // Release Alt -> re-snap.
+  act(() => window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt' })));
+  expect(lastPatch()?.x).toBeCloseTo(0.25, 8);
+  expect(guideCount()).toBeGreaterThan(0);
+
+  // Escape cancels drag without commit.
+  act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+  expect(binding.editor.cancelGesture).toHaveBeenCalled();
+  expect(binding.editor.commitGesture).not.toHaveBeenCalled();
+  expect(guideCount()).toBe(0);
+});
+
+it('updates keyframes on key and inserts between keys when dragging a keyframed shape', () => {
+  const base = createReviewRectangle(1, 5, 0);
+  const keyed = editRectangleKeys(base, [
+    { property: 'x', at: 0, value: 0.1 },
+    { property: 'x', at: 2, value: 0.5 },
+  ]);
+  const { binding } = shapeFixture('rectangle', keyed);
+  // Playhead at result time 2 -> clip-local elapsed = 1 (between keys 0 and 2, interpolated x = 0.3).
+  binding.time = 2;
+  const svg = render(binding);
+  const target = host.querySelector(`[data-shape-id="${keyed.id}"]`)!;
+
+  pointer(target, 'pointerdown', 100, 30);
+  pointer(svg, 'pointermove', 132, 40);
+  const between = vi.mocked(binding.editor.previewGesture).mock.lastCall?.[0];
+  expect(between?.keys?.x).toHaveLength(3);
+  expect(between?.keys?.x?.[1]?.at).toBe(1);
+  expect(between?.keys?.x?.[1]?.value).toBeCloseTo(0.3 + 32 / 320, 8);
+  expect(between?.y).toBeCloseTo(keyed.y + 10 / 100, 8);
+  pointer(svg, 'pointerup', 132, 40);
+
+  // Playhead at result time 3 -> clip-local elapsed = 2 (exact existing key).
+  vi.mocked(binding.editor.previewGesture).mockClear();
+  binding.time = 3;
+  render(binding);
+  const targetAtKey = host.querySelector(`[data-shape-id="${keyed.id}"]`)!;
+  pointer(targetAtKey, 'pointerdown', 100, 30);
+  pointer(svg, 'pointermove', 116, 30);
+  const onKey = vi.mocked(binding.editor.previewGesture).mock.lastCall?.[0];
+  expect(onKey?.keys?.x).toHaveLength(2);
+  expect(onKey?.keys?.x?.[1]?.at).toBe(2);
+  expect(onKey?.keys?.x?.[1]?.value).toBeCloseTo(0.5 + 16 / 320, 8);
+  pointer(svg, 'pointerup', 116, 30);
+});
+
+it('omits hit targets for full-frame, out-of-interval, disabled, or active live-region source modes', () => {
+  const { binding, clip } = shapeFixture('rectangle', { fullFrame: true });
+  render(binding);
+  expect(host.querySelector(`[data-shape-id="${clip.id}"]`)).toBeNull();
+
+  // Disabling fullFrame restores a draggable hit target.
+  const unlocked = { ...clip, fullFrame: false };
+  binding.editor = {
+    ...binding.editor,
+    lane: { enabled: true, instances: [], shapeClips: [unlocked] },
+    previewLane: { enabled: true, instances: [], shapeClips: [unlocked] },
+  };
+  render(binding);
+  expect(host.querySelector(`[data-shape-id="${clip.id}"]`)).not.toBeNull();
+
+  // Out of clip interval suppresses hit target.
+  binding.time = 5;
+  render(binding);
+  expect(host.querySelector(`[data-shape-id="${clip.id}"]`)).toBeNull();
+
+  // Active live-region source picker hides shape hit targets so source picking is unobstructed.
+  binding.time = 1;
+  binding.liveView = { source: true, blocked: false };
+  render(binding);
+  expect(host.querySelector(`[data-shape-id="${clip.id}"]`)).toBeNull();
+});
+
+it.each(graphicKinds)(
+  'projects %s hit targets in split panes, unprojects drag deltas, and blocks webcam hits',
+  (kind) => {
+    const shrink = cameraSplitPanels('right', 'shrink').screen;
+    const shift = cameraSplitPanels('right', 'shift', {
+      ratio: '1/2',
+      screenPan: { x: 0.2, y: 0 },
+    }).screen;
+    const interpolated = interpolateCameraScreen(shrink, shift, 0.5);
+
+    for (const split of [shrink, shift, interpolated]) {
+      const { binding, clip } = shapeFixture(kind, { x: 0.2, y: 0.3 });
+      const svg = render(binding, split);
+      const expected = reviewAnnotationSplitScreenTransform(geometry.viewport, split)!;
+      const pane = host.querySelector('[data-ui="gallery.videoReview.annotationSplitPane"]');
+      const group = host.querySelector('[data-ui="gallery.videoReview.annotationSplitTransform"]');
+      expect(pane?.getAttribute('clip-path')).toMatch(/^url\(#.+-split\)$/);
+      expect(group?.getAttribute('transform')).toBe(expected.svgTransform);
+      const clipRect = host.querySelector('clipPath[id$="-split"] rect')!;
+      expect(Number(clipRect.getAttribute('x'))).toBeCloseTo(expected.clipRect.x, 6);
+      expect(Number(clipRect.getAttribute('y'))).toBeCloseTo(expected.clipRect.y, 6);
+      expect(Number(clipRect.getAttribute('width'))).toBeCloseTo(expected.clipRect.width, 6);
+      expect(Number(clipRect.getAttribute('height'))).toBeCloseTo(expected.clipRect.height, 6);
+
+      const target = host.querySelector<SVGElement>(`[data-shape-id="${clip.id}"]`)!;
+
+      // Pointer inside the webcam pane (right half, outside screen clip) must not start a drag or select.
+      pointer(target, 'pointerdown', 280, 50);
+      pointer(svg, 'pointermove', 300, 60);
+      pointer(svg, 'pointerup', 300, 60);
+      expect(binding.onSelect).not.toHaveBeenCalled();
+      expect(binding.editor.beginGesture).not.toHaveBeenCalled();
+      expect(binding.editor.previewGesture).not.toHaveBeenCalled();
+      expect(binding.editor.commitGesture).not.toHaveBeenCalled();
+
+      // Drag inside the screen pane maps screen delta back through the split inverse into canonical video space.
+      const startX = (expected.clipRect.x / geometry.viewport.width) * 320 + 40;
+      const startY = (expected.clipRect.y / geometry.viewport.height) * 100 + 20;
+      pointer(target, 'pointerdown', startX, startY);
+      pointer(svg, 'pointermove', startX + 32, startY + 10);
+      const patch = vi.mocked(binding.editor.previewGesture).mock.lastCall?.[0];
+      expect(patch?.x).toBeCloseTo(0.2 + 32 / (320 * split.width), 8);
+      expect(patch?.y).toBeCloseTo(0.3 + 10 / (100 * split.height), 8);
+      expect(patch?.start).toBe(clip.start);
+      expect(patch?.end).toBe(clip.end);
+      pointer(svg, 'pointerup', startX + 32, startY + 10);
+      expect(binding.editor.commitGesture).toHaveBeenCalledOnce();
+    }
+  }
+);
+
+it('keeps overlay split untransformed and preserves thin connector hit targets under shrink split', () => {
+  const overlaySplit = cameraSplitPanels('right', 'overlay').screen;
+  const { binding, clip } = shapeFixture('rectangle', { x: 0.2, y: 0.3 });
+  const svg = render(binding, overlaySplit);
+  expect(host.querySelector('[data-ui="gallery.videoReview.annotationSplitPane"]')).toBeNull();
+  const target = host.querySelector<SVGElement>(`[data-shape-id="${clip.id}"]`)!;
+  pointer(target, 'pointerdown', 100, 30);
+  pointer(svg, 'pointermove', 132, 40);
+  expect(vi.mocked(binding.editor.previewGesture).mock.lastCall?.[0]?.x).toBeCloseTo(
+    0.2 + 32 / 320,
+    8
+  );
+  pointer(svg, 'pointerup', 132, 40);
+
+  const shrink = cameraSplitPanels('right', 'shrink').screen;
+  const thinArrow = shapeFixture('arrow', { strokeWidth: 1, x: 0.2, y: 0.3 });
+  const arrowSvg = render(thinArrow.binding, shrink);
+  const arrowGroup = host.querySelector(`[data-shape-id="${thinArrow.clip.id}"]`)!;
+  const arrowShaft = arrowGroup.querySelector('line[data-shape-hit="shaft"]')!;
+  const arrowHead = arrowGroup.querySelector('polygon[data-shape-hit="head"]')!;
+  expect(arrowGroup.querySelector('rect')).toBeNull();
+  expect(Number(arrowShaft.getAttribute('stroke-width'))).toBeGreaterThanOrEqual(14);
+  expect(arrowShaft.getAttribute('vector-effect')).toBe('non-scaling-stroke');
+  expect(arrowHead).not.toBeNull();
+
+  // Dragging the thin arrow inside the shrunk pane still maps delta through the split inverse.
+  pointer(arrowShaft, 'pointerdown', 40, 50);
+  pointer(arrowSvg, 'pointermove', 40 + 16, 50 + 5);
+  const arrowPatch = vi.mocked(thinArrow.binding.editor.previewGesture).mock.lastCall?.[0];
+  expect(arrowPatch?.x).toBeCloseTo(0.2 + 16 / (320 * shrink.width), 8);
+  expect(arrowPatch?.y).toBeCloseTo(0.3 + 5 / (100 * shrink.height), 8);
+  pointer(arrowSvg, 'pointerup', 40 + 16, 50 + 5);
+  expect(thinArrow.binding.editor.commitGesture).toHaveBeenCalledOnce();
+});
+
+it('keeps magnet snapping, Alt bypass, and Escape cancel working in screen CSS pixels during shrink split', () => {
+  const shrink = cameraSplitPanels('right', 'shrink').screen;
+  const { binding, clip } = shapeFixture('rectangle', {
+    x: 0.2,
+    y: 0.2,
+    width: 0.5,
+    height: 0.25,
+  });
+  binding.magnetEnabled = true;
+  const svg = render(binding, shrink);
+  const target = host.querySelector(`[data-shape-id="${clip.id}"]`)!;
+  const lastPatch = () => vi.mocked(binding.editor.previewGesture).mock.lastCall?.[0];
+  const splitGuides = () => {
+    const transform = host.querySelector(
+      '[data-ui="gallery.videoReview.annotationSplitTransform"]'
+    );
+    return transform
+      ? transform.querySelectorAll('[data-ui="gallery.videoReview.annotationMagnetGuides"] line')
+          .length
+      : 0;
+  };
+
+  // 0.047 canonical delta corresponds to 0.047 * 320 * shrink.width ≈ 7.37 CSS px on the shrunk pane.
+  const screenMoveX = 0.047 * 320 * shrink.width;
+  pointer(target, 'pointerdown', 40, 50);
+  pointer(svg, 'pointermove', 40 + screenMoveX, 50);
+  expect(lastPatch()?.x).toBeCloseTo(0.25, 8);
+  expect(splitGuides()).toBeGreaterThan(0);
+
+  act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' })));
+  expect(lastPatch()?.x).toBeCloseTo(0.2 + screenMoveX / (320 * shrink.width), 8);
+  expect(splitGuides()).toBe(0);
+
+  act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+  expect(binding.editor.cancelGesture).toHaveBeenCalled();
+  expect(binding.editor.commitGesture).not.toHaveBeenCalled();
 });

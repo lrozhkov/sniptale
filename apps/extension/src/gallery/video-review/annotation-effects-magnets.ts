@@ -56,6 +56,11 @@ export function reviewAnnotationMagnetTargets(
   return targets;
 }
 
+/** Alt temporarily inverts the shared magnet toggle without mutating persisted state. */
+export function isReviewAnnotationMagnetActive(enabled: boolean, invertModifier = false): boolean {
+  return enabled !== invertModifier;
+}
+
 /** Snap translation in CSS pixels, while storing placement and drawing guides on the shared plane. */
 export function snapReviewAnnotation(
   args: Body & {
@@ -63,6 +68,9 @@ export function snapReviewAnnotation(
     size: { width: number; height: number };
     targets: Targets;
     locks: AnnotationMagnetLocks;
+    /** Shared magnet toggle state; defaults to true when omitted. */
+    enabled?: boolean;
+    /** Temporary modifier (Alt) that inverts `enabled` without mutating persisted state. */
     bypass?: boolean;
   }
 ) {
@@ -76,8 +84,8 @@ export function snapReviewAnnotation(
     instance.attachment === 'content'
       ? projectQuickEditPoint(geometry.contentToViewport, point)
       : point;
-  if (args.bypass || !box || !(size.width > 0 && size.height > 0))
-    return { transform, locks, guides };
+  const active = isReviewAnnotationMagnetActive(args.enabled ?? true, Boolean(args.bypass));
+  if (!active || !box || !(size.width > 0 && size.height > 0)) return { transform, locks, guides };
   for (const axis of ['x', 'y'] as const) {
     const other = axis === 'x' ? 'y' : 'x';
     const center = box[other][1];

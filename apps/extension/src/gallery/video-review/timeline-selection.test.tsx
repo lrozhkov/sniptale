@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { ReviewTimelineResizeGuide } from './timeline-resize-guide';
+import { ReviewTimelineMagnets } from './timeline-magnets';
 import { act, memo } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -211,7 +212,7 @@ it('snaps boundary drags to candidates inside the pixel threshold with a Alt byp
   // Shift temporarily disables the magnet.
   await lane.event(lane.end, 'pointerdown', 400);
   await lane.event(lane.block, 'pointermove', 605, { altKey: true });
-  await lane.event(lane.block, 'pointerup', 605);
+  await lane.event(lane.block, 'pointerup', 605, { altKey: true });
   expect(change).toHaveBeenLastCalledWith(edit, { kind: 'range', start: 2, end: 6.05 });
 });
 
@@ -234,7 +235,7 @@ it('keeps a whole source edit at its original width when only one edge meets a m
   await lane.event(lane.block, 'pointerdown', 200);
   await lane.event(lane.block, 'pointermove', 305, { altKey: true });
   expect(parseFloat(lane.block.style.width)).toBeCloseTo(20);
-  await lane.event(lane.block, 'pointerup', 305);
+  await lane.event(lane.block, 'pointerup', 305, { altKey: true });
   expect(change).toHaveBeenLastCalledWith(edit, { kind: 'range', start: 3.05, end: 5.05 });
 });
 
@@ -322,7 +323,7 @@ it('keeps resize geometry while a deferred commit is pending and restores it on 
   await lane.event(lane.end, 'pointerdown', 400);
   await lane.event(lane.block, 'pointermove', 600, { altKey: true });
   expect(lane.block.style.width).toBe('40%');
-  await lane.event(lane.block, 'pointerup', 600);
+  await lane.event(lane.block, 'pointerup', 600, { altKey: true });
   expect(lane.block.style.width).toBe('40%');
   await act(async () => settle());
   expect(lane.block.style.width).toBe('20%');
@@ -372,10 +373,11 @@ it('keeps compact range notes above source content without changing authored anc
   const lane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.sourceLane"]')!;
   const marker = lane.querySelector<HTMLButtonElement>('button')!;
   expect(Number.parseFloat(marker.style.top) + 16).toBeLessThanOrEqual(0);
-  expect(marker.style.height).toBe('16px');
+  expect(marker.className).toContain('review-task-marker');
+  expect(marker.dataset['markerKind']).toBe('range');
   expect(marker.style.left).toBe('20%');
   expect(marker.style.width).toBe('40%');
-  expect(marker.title).toBe(note.text);
+  expect(marker.title).toBe(note.text.trim());
   await act(async () => marker.click());
   expect(onComment).toHaveBeenCalledExactlyOnceWith(note);
   expect(note.anchor).toEqual({ kind: 'range', start: 2, end: 6 });
@@ -448,7 +450,7 @@ it('snaps both source edges to disposable range boundaries and retains Alt bypas
   expect(change).toHaveBeenLastCalledWith(edit, { kind: 'range', start: 1.5, end: 4 });
   await lane.event(lane.end, 'pointerdown', 400);
   await lane.event(lane.block, 'pointermove', 655, { altKey: true });
-  await lane.event(lane.block, 'pointerup', 655);
+  await lane.event(lane.block, 'pointerup', 655, { altKey: true });
   expect(change).toHaveBeenLastCalledWith(edit, { kind: 'range', start: 2, end: 6.55 });
 });
 
@@ -576,7 +578,7 @@ it('moves a transition block and its displayed split together in keyframe editin
   await event(block, 'pointerdown', 270);
   await event(block, 'pointermove', 405, { altKey: true });
   expect(block.querySelector('[role="slider"]')?.getAttribute('aria-valuenow')).toBe('4.1');
-  await event(block, 'pointerup', 405);
+  await event(block, 'pointerup', 405, { altKey: true });
   expect(change).toHaveBeenCalledWith(edit, {
     kind: 'range',
     start: expect.closeTo(3.35),
@@ -2083,3 +2085,156 @@ it('activates cut transition handle resize at 4px inclusive and ignores 3px jitt
   await send('pointerup', 246);
   expect(onChangeCutTransition).toHaveBeenCalledTimes(1);
 });
+
+it(
+  're-evaluates mounted cut drag draft, guide, highlight, and release on stationary Alt' +
+    ' for both global magnet states',
+  async () => {
+    const change = vi.fn();
+    const seek = vi.fn();
+    const edit = cut(2, 4);
+    const display = createReviewDisplayMap(10, [edit]);
+    let magnetEnabled = true;
+
+    const mount = () =>
+      act(() => {
+        root.render(
+          <ReviewTimelineMagnets display={display} enabled={magnetEnabled}>
+            <div data-ui="gallery.videoReview.timePlane">
+              <div data-testid="snap-target" data-review-snap-start="5" data-review-snap-end="6" />
+              <ReviewSourceLane
+                duration={10}
+                time={0}
+                selection={{ kind: 'point', time: 0 }}
+                annotations={[]}
+                edits={[edit]}
+                boundaries={[0, 10]}
+                onEdit={vi.fn()}
+                onChangeEdit={change}
+                onSeek={seek}
+                onSelect={vi.fn()}
+                onComment={vi.fn()}
+              />
+            </div>
+          </ReviewTimelineMagnets>
+        );
+      });
+
+    mount();
+    const plane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.timePlane"]')!;
+    const lane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.sourceLane"]')!;
+    const target = host.querySelector<HTMLElement>('[data-testid="snap-target"]')!;
+    const block = lane.querySelector<HTMLButtonElement>('button')!.parentElement!;
+    vi.spyOn(plane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 120));
+    vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 48));
+    vi.spyOn(target, 'getBoundingClientRect').mockReturnValue(new DOMRect(500, 0, 100, 24));
+    vi.spyOn(block, 'getBoundingClientRect').mockReturnValue(new DOMRect(200, 0, 200, 24));
+    Object.assign(block, {
+      setPointerCapture: vi.fn(),
+      hasPointerCapture: () => true,
+      releasePointerCapture: vi.fn(),
+    });
+
+    const guideNode = () =>
+      lane.querySelector<HTMLElement>('.pointer-events-none.absolute.inset-y-0.z-20.w-px');
+    const dispatch = async (type: string, x: number, pointerId: number, altKey = false) =>
+      act(async () => {
+        if (type === 'pointermove') now += REVIEW_TIMELINE_DRAG_HOLD_MS;
+        const event = new MouseEvent(type, { bubbles: true, clientX: x, button: 0, altKey });
+        Object.defineProperty(event, 'pointerId', { value: pointerId });
+        block.dispatchEvent(event);
+      });
+
+    // Global magnet ON: stationary Alt keydown disables snap, clears guide/highlight, and commits unsnapped.
+    await dispatch('pointerdown', 200, 1);
+    await dispatch('pointermove', 305, 1);
+    expect(block.style.left).toBe('30%');
+    expect(guideNode()?.style.left).toBe('50%');
+    expect(target.dataset['reviewMagnetEdge']).toBe('start');
+
+    act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' })));
+    expect(parseFloat(block.style.left)).toBeCloseTo(30.5, 5);
+    expect(guideNode()).toBeNull();
+    expect(target.dataset['reviewMagnetEdge']).toBeUndefined();
+
+    await dispatch('pointerup', 305, 1, true);
+    expect(change).toHaveBeenLastCalledWith(edit, {
+      kind: 'range',
+      start: expect.closeTo(3.05, 6),
+      end: expect.closeTo(5.05, 6),
+    });
+
+    // Global magnet ON: stationary Alt keydown then keyup restores snap, guide/highlight, and commits snapped.
+    change.mockClear();
+    await dispatch('pointerdown', 200, 2);
+    await dispatch('pointermove', 305, 2);
+    expect(block.style.left).toBe('30%');
+    act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' })));
+    expect(parseFloat(block.style.left)).toBeCloseTo(30.5, 5);
+    expect(guideNode()).toBeNull();
+    act(() => window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt' })));
+    expect(block.style.left).toBe('30%');
+    expect(guideNode()?.style.left).toBe('50%');
+    expect(target.dataset['reviewMagnetEdge']).toBe('start');
+    await dispatch('pointerup', 305, 2, false);
+    expect(change).toHaveBeenLastCalledWith(edit, { kind: 'range', start: 3, end: 5 });
+
+    // Global magnet OFF: stationary Alt keydown enables snap, shows guide/highlight, and commits snapped.
+    change.mockClear();
+    magnetEnabled = false;
+    mount();
+    await dispatch('pointerdown', 200, 3);
+    await dispatch('pointermove', 305, 3);
+    expect(parseFloat(block.style.left)).toBeCloseTo(30.5, 5);
+    expect(guideNode()).toBeNull();
+    expect(target.dataset['reviewMagnetEdge']).toBeUndefined();
+
+    act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' })));
+    expect(block.style.left).toBe('30%');
+    expect(guideNode()?.style.left).toBe('50%');
+    expect(target.dataset['reviewMagnetEdge']).toBe('start');
+
+    await dispatch('pointerup', 305, 3, true);
+    expect(change).toHaveBeenLastCalledWith(edit, { kind: 'range', start: 3, end: 5 });
+
+    // Global magnet OFF: stationary Alt keydown then keyup reverses back to unsnapped and commits unsnapped.
+    change.mockClear();
+    await dispatch('pointerdown', 200, 4);
+    await dispatch('pointermove', 305, 4);
+    act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' })));
+    expect(block.style.left).toBe('30%');
+    expect(target.dataset['reviewMagnetEdge']).toBe('start');
+    act(() => window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt' })));
+    expect(parseFloat(block.style.left)).toBeCloseTo(30.5, 5);
+    expect(guideNode()).toBeNull();
+    expect(target.dataset['reviewMagnetEdge']).toBeUndefined();
+    await dispatch('pointerup', 305, 4, false);
+    expect(change).toHaveBeenLastCalledWith(edit, {
+      kind: 'range',
+      start: expect.closeTo(3.05, 6),
+      end: expect.closeTo(5.05, 6),
+    });
+
+    // Release with altKey=false overrides stored Alt bypass without a prior keyup and commits once.
+    change.mockClear();
+    magnetEnabled = true;
+    mount();
+    await dispatch('pointerdown', 200, 5);
+    await dispatch('pointermove', 305, 5, true);
+    expect(parseFloat(block.style.left)).toBeCloseTo(30.5, 5);
+    await dispatch('pointerup', 305, 5, false);
+    expect(change).toHaveBeenCalledTimes(1);
+    expect(change).toHaveBeenLastCalledWith(edit, { kind: 'range', start: 3, end: 5 });
+
+    // Alt pressed before drag intent activates does not start a drag or trigger a timeline seek.
+    change.mockClear();
+    await dispatch('pointerdown', 200, 6);
+    act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt' })));
+    expect(block.style.left).toBe('20%');
+    expect(target.dataset['reviewMagnetEdge']).toBeUndefined();
+    act(() => window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt' })));
+    await dispatch('pointerup', 200, 6);
+    expect(change).not.toHaveBeenCalled();
+    expect(seek).not.toHaveBeenCalled();
+  }
+);

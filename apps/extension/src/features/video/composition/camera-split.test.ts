@@ -10,6 +10,7 @@ vi.mock('./canvas/buffer-pool', () => ({ acquireVideoCompositionBuffer: scratch.
 vi.mock('./draw/project-spotlight', () => ({ drawCompositionSceneSpotlights: scratch.spotlight }));
 
 import {
+  cameraSplitScreenInverse,
   drawDeferredCameraSplitSpotlights,
   paintCameraSplitScreen,
   resolveActiveCameraSplit,
@@ -54,51 +55,95 @@ it('selects only a visible split camera layer', () => {
   }
 });
 
-it('copies the composed screen into its pane and preserves the output canvas state', () => {
+it('copies transparent foreground over a stationary background painter without #101014 fills', () => {
   const source = { clearRect: vi.fn(), drawImage: vi.fn() };
   const buffer = { getContext: vi.fn(() => source), width: 1920, height: 1080 };
   const release = vi.fn();
   scratch.acquire.mockReturnValue({ canvas: buffer, release });
   const canvas = { width: 1920, height: 1080 };
+  const calls: string[] = [];
   const context = {
     canvas,
+    fillStyle: '',
     save: vi.fn(),
     restore: vi.fn(),
     setTransform: vi.fn(),
-    fillRect: vi.fn(),
-    drawImage: vi.fn(),
+    clearRect: vi.fn(() => calls.push('clearRect')),
+    fillRect: vi.fn(() => calls.push('fillRect')),
+    beginPath: vi.fn(() => calls.push('beginPath')),
+    rect: vi.fn(() => calls.push('rect')),
+    clip: vi.fn(() => calls.push('clip')),
+    drawImage: vi.fn(() => calls.push('drawImage')),
   };
+  const paintBackground = vi.fn((target: CanvasRenderingContext2D) => {
+    calls.push('paintBackground');
+    target.setTransform(2, 0, 0, 2, 0, 0);
+  });
   paintCameraSplitScreen(
     context as unknown as CanvasRenderingContext2D,
     { x: 0, y: 0, width: 1920, height: 1080 },
-    { x: 0.51, y: 0, width: 0.49, height: 1 }
+    { x: -0.255, y: 0, width: 1, height: 1, clip: { x: 0, y: 0, width: 0.49, height: 1 } },
+    paintBackground
   );
   expect(source.drawImage).toHaveBeenCalledExactlyOnceWith(canvas, 0, 0);
-  expect(context.fillRect).toHaveBeenCalledExactlyOnceWith(0, 0, 1920, 1080);
+  expect(context.clearRect).toHaveBeenCalledExactlyOnceWith(0, 0, 1920, 1080);
+  expect(paintBackground).toHaveBeenCalledExactlyOnceWith(context);
+  expect(context.fillRect).not.toHaveBeenCalled();
+  expect(context.fillStyle).not.toBe('#101014');
+  expect(calls).toEqual(['clearRect', 'paintBackground', 'beginPath', 'rect', 'clip', 'drawImage']);
+  expect(context.rect).toHaveBeenCalledExactlyOnceWith(0, 0, 940.8, 1080);
   expect(context.drawImage).toHaveBeenCalledExactlyOnceWith(
     buffer,
     0,
     0,
     1920,
     1080,
-    979.2,
+    -489.6,
     0,
-    940.8,
+    1920,
     1080
   );
-  expect(context.restore).toHaveBeenCalledOnce();
+  expect(context.restore).toHaveBeenCalledTimes(2);
   expect(release).toHaveBeenCalledOnce();
+});
+
+it('computes canonical split screen inverse homography for shrink, shift, and degenerate panels', () => {
+  const shrinkInverse = cameraSplitScreenInverse(
+    { x: 0, y: 0.255, width: 0.49, height: 0.49 },
+    { width: 1000, height: 500 }
+  );
+  expect(shrinkInverse[0]).toBeCloseTo(1 / 0.49, 8);
+  expect(shrinkInverse[2]).toBeCloseTo(0, 8);
+  expect(shrinkInverse[4]).toBeCloseTo(1 / 0.49, 8);
+  expect(shrinkInverse[5]).toBeCloseTo((-0.255 * 500) / 0.49, 8);
+
+  const shiftInverse = cameraSplitScreenInverse(
+    { x: -0.255, y: 0, width: 1, height: 1, clip: { x: 0, y: 0, width: 0.49, height: 1 } },
+    { width: 1000, height: 500 }
+  );
+  for (const [index, expected] of [1, 0, 255, 0, 1, 0, 0, 0, 1].entries()) {
+    expect(shiftInverse[index]).toBeCloseTo(expected, 8);
+  }
+
+  expect(() =>
+    cameraSplitScreenInverse({ x: 0, y: 0, width: 0, height: 1 }, { width: 1000, height: 500 })
+  ).toThrow('Camera split projection is unavailable.');
 });
 
 it('fails clearly when the split scratch cannot be acquired or painted', () => {
   const context = { canvas: { width: 100, height: 50 } } as CanvasRenderingContext2D;
   const viewport = { x: 0, y: 0, width: 100, height: 50 };
   const screen = { x: 0.51, y: 0, width: 0.49, height: 1 };
+  const paintBackground = vi.fn();
   scratch.acquire.mockReturnValue(null);
-  expect(() => paintCameraSplitScreen(context, viewport, screen)).toThrow('buffer is unavailable');
+  expect(() => paintCameraSplitScreen(context, viewport, screen, paintBackground)).toThrow(
+    'buffer is unavailable'
+  );
   const release = vi.fn();
   scratch.acquire.mockReturnValue({ canvas: { getContext: () => null }, release });
-  expect(() => paintCameraSplitScreen(context, viewport, screen)).toThrow('context is unavailable');
+  expect(() => paintCameraSplitScreen(context, viewport, screen, paintBackground)).toThrow(
+    'context is unavailable'
+  );
   expect(release).toHaveBeenCalledOnce();
 });
 

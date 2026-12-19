@@ -50,9 +50,18 @@ import {
   evaluateSceneBackgroundMotion,
   sceneBackgroundDriftRect,
 } from '../../features/video/project/scene/background-motion';
-import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
+import { cameraSplitScreenInverse } from '../../features/video/composition/camera-split';
+import {
+  createQuickEditWebcam,
+  quickEditWebcamScreenPlacementAt,
+} from '../../features/video/review/advanced/webcam';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import { createReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/text-animation';
+import {
+  createReviewRectangle,
+  switchReviewShape,
+} from '../../features/video/review/annotation-effects/shape';
+import { shapeParent } from '../../features/video/project/motion/shape-parent';
 import * as annotationText from '../../features/video/composition/draw/annotation-text';
 import * as preparedText from './prepared-annotation-text';
 import {
@@ -94,7 +103,11 @@ function fixture(maximumInFlight: 1 | 2 = 1, preparedScene = false, managedScene
   const ctx = () => ({
     translate: vi.fn(),
     arc: vi.fn(),
+    ellipse: vi.fn(),
     moveTo: vi.fn(),
+    lineTo: vi.fn(),
+    quadraticCurveTo: vi.fn(),
+    closePath: vi.fn(),
     stroke: vi.fn(),
     beginPath: vi.fn(),
     roundRect: vi.fn(),
@@ -105,6 +118,7 @@ function fixture(maximumInFlight: 1 | 2 = 1, preparedScene = false, managedScene
     measureText: (text: string) => ({ width: text.length * 12 }),
     rotate: vi.fn(),
     fillText: vi.fn(),
+    strokeText: vi.fn(),
     clearRect: vi.fn(),
     save: vi.fn(),
     restore: vi.fn(),
@@ -9835,5 +9849,783 @@ it('holds GL working raster across held frames and delayed GPU timing, then resu
   } finally {
     now.mockRestore();
     f.owner.dispose();
+  }
+});
+
+it.each(['shrink', 'shift', 'overlay'] as const)(
+  'keeps configured background stationary across Gallery WebGPU preview and export for %s split',
+  async (mode) => {
+    const snapshotLayers = (layers: readonly GpuPreviewLayer[]): GpuPreviewLayer[] =>
+      layers.map((layer) => ({
+        ...layer,
+        source:
+          'kind' in layer.source && layer.source.kind === 'group'
+            ? { ...layer.source, layers: snapshotLayers(layer.source.layers) }
+            : layer.source,
+      }));
+    const visitLayers = (
+      layers: readonly GpuPreviewLayer[],
+      result: GpuPreviewLayer[] = []
+    ): GpuPreviewLayer[] => {
+      for (const layer of layers) {
+        result.push(layer);
+        if ('kind' in layer.source && layer.source.kind === 'group')
+          visitLayers(layer.source.layers, result);
+      }
+      return result;
+    };
+    const webcam = createQuickEditWebcam('camera', scene.source, scene.source);
+    webcam.split = 'right';
+    webcam.screenBehavior = mode;
+    if (mode === 'shift') webcam.splitFraming = { ratio: '1/2', screenPan: { x: 0.3, y: 0 } };
+    const background = updateQuickEditBackground(scene.background, { enabled: true });
+    const splitScene: PreviewScene = {
+      ...scene,
+      background,
+      windowHeader: DEFAULT_WINDOW_HEADER,
+      webcam,
+    };
+    const camFrame = { close: vi.fn() } as unknown as VideoFrame;
+    const camera = {
+      source: scene.source,
+      placement: webcam.placement,
+      drawable: { videoFrame: () => camFrame },
+    };
+    const screen = quickEditWebcamScreenPlacementAt(webcam, 2, 2)!;
+
+    for (const preparedScene of [false, true] as const) {
+      const f = fixture(1, preparedScene);
+      let capturedPresent: Parameters<GpuPreviewRenderer['render']>[0] | undefined;
+      const present = vi.fn(async (request: Parameters<GpuPreviewRenderer['render']>[0]) => {
+        capturedPresent = { ...request, layers: snapshotLayers(request.layers) };
+      });
+      const canvas = {} as HTMLCanvasElement;
+      const surface = { canvas, present, dispose: vi.fn() };
+      io.create.mockResolvedValue({
+        render: io.render,
+        dispose: io.dispose,
+        allocatedBytes: 0,
+        createSurface: () => surface,
+      });
+      try {
+        const geometry = reviewPresentedGeometry(splitScene, dimensions, 2);
+        let drawn: Parameters<GpuPreviewRenderer['render']>[0];
+        if (preparedScene) {
+          const presented = await f.owner.renderPresentation({
+            ...f.input,
+            scene: splitScene,
+            geometry,
+            camera,
+            playback: true,
+            acquireOutput: () => ({ canvas, surface, release: vi.fn() }),
+          });
+          expect(presented).not.toBe(false);
+          if (presented) {
+            expect(presented.preparedWindow).toBe(true);
+            presented.release();
+          }
+          drawn = capturedPresent!;
+        } else {
+          expect(await f.owner.render({ ...f.input, scene: splitScene, geometry, camera })).toBe(
+            true
+          );
+          drawn = io.render.mock.lastCall![0] as Parameters<GpuPreviewRenderer['render']>[0];
+        }
+        expect(f.allocate.mock.calls.some(([role]) => role === 'preview-gpu-split-fill')).toBe(
+          false
+        );
+        const bgIndex = f.allocate.mock.calls.findIndex(
+          ([role]) => role === 'preview-gpu-background'
+        );
+        const bgCanvas = f.allocate.mock.results[bgIndex]!.value.canvas;
+        if (mode === 'overlay') {
+          const root = drawn.layers[0]!.source;
+          if (!('kind' in root) || root.kind !== 'group') throw new Error('Expected scene group.');
+          expect(drawn.layers[0]!.inverse).toEqual([1, 0, 0, 0, 1, 0, 0, 0, 1]);
+          expect(visitLayers(root.layers).some((layer) => layer.source === bgCanvas)).toBe(true);
+          expect(visitLayers(root.layers).some((layer) => layer.source === f.frame)).toBe(true);
+          expect(drawn.layers.some((layer) => layer.source === camFrame)).toBe(true);
+        } else {
+          expect(drawn.layers[0]!.source).toBe(bgCanvas);
+          expect(drawn.layers[0]!.rect).toEqual({ x: 0, y: 0, ...dimensions.canonical });
+          expect(drawn.layers[0]!.inverse).toEqual([1, 0, 0, 0, 1, 0, 0, 0, 1]);
+          const paneLayer = drawn.layers[1]!;
+          const fgNode =
+            mode === 'shift' && 'kind' in paneLayer.source && paneLayer.source.kind === 'group'
+              ? paneLayer.source.layers[0]!
+              : paneLayer;
+          expect(fgNode.inverse).toEqual(cameraSplitScreenInverse(screen, dimensions.canonical));
+          const fgLayers = visitLayers([fgNode]);
+          expect(fgLayers.some((layer) => layer.source === f.frame)).toBe(true);
+          expect(fgLayers.some((layer) => layer.source === bgCanvas)).toBe(false);
+          expect(drawn.layers.some((layer) => layer.source === camFrame)).toBe(true);
+        }
+      } finally {
+        f.owner.dispose();
+      }
+    }
+  }
+);
+
+it('keeps cut and style transitions on stationary background during camera split', async () => {
+  const visitLayers = (
+    layers: readonly GpuPreviewLayer[],
+    result: GpuPreviewLayer[] = []
+  ): GpuPreviewLayer[] => {
+    for (const layer of layers) {
+      result.push(layer);
+      if ('kind' in layer.source && layer.source.kind === 'group')
+        visitLayers(layer.source.layers, result);
+    }
+    return result;
+  };
+  const webcam = createQuickEditWebcam('camera', scene.source, scene.source);
+  webcam.split = 'right';
+  webcam.screenBehavior = 'shrink';
+  const baseBackground = updateQuickEditBackground(scene.background, {
+    enabled: true,
+    type: 'solid',
+    color: '#112233',
+  });
+  const altBackground = updateQuickEditBackground(scene.background, {
+    enabled: true,
+    type: 'solid',
+    color: '#445566',
+  });
+  const camFrame = { close: vi.fn() } as unknown as VideoFrame;
+  const camera = {
+    source: scene.source,
+    placement: webcam.placement,
+    drawable: { videoFrame: () => camFrame },
+  };
+  const screen = quickEditWebcamScreenPlacementAt(webcam, 2, 2)!;
+
+  // 1. Cut dissolve with unchanged background: single stationary background + warped foreground dissolve.
+  {
+    const f = fixture(1, false);
+    try {
+      const base = await dissolveInput(f);
+      const cutScene: PreviewScene = { ...scene, background: baseBackground, webcam };
+      const geometry = reviewPresentedGeometry(cutScene, dimensions, 2);
+      expect(
+        await f.owner.render({
+          ...base,
+          scene: cutScene,
+          geometry,
+          camera,
+          sourceTime: 2,
+        })
+      ).toBe(true);
+      const drawn = io.render.mock.lastCall![0] as Parameters<GpuPreviewRenderer['render']>[0];
+      expect(f.allocate.mock.calls.some(([role]) => role === 'preview-gpu-split-fill')).toBe(false);
+      const bgIndex = f.allocate.mock.calls.findIndex(
+        ([role]) => role === 'preview-gpu-background'
+      );
+      const bgCanvas = f.allocate.mock.results[bgIndex]!.value.canvas;
+      expect(drawn.layers[0]!.source).toBe(bgCanvas);
+      expect(drawn.layers[1]!.inverse).toEqual(
+        cameraSplitScreenInverse(screen, dimensions.canonical)
+      );
+      expect(visitLayers([drawn.layers[1]!]).some((layer) => layer.source === bgCanvas)).toBe(
+        false
+      );
+    } finally {
+      f.owner.dispose();
+    }
+  }
+
+  // 2. Style dissolve changing background: full-canvas background transition + warped foreground dissolve.
+  {
+    const f = fixture(1, false);
+    try {
+      const segments = buildReviewTimeMap(6, []);
+      const style = createQuickEditSourceStyle({
+        id: 'style-dissolve',
+        placement: {
+          start: 1.5,
+          end: 5,
+          visualAnchor: [{ start: 1.5, end: 5, offset: 0, rate: 1 }],
+        },
+        appearance: { background: altBackground },
+        enter: { type: 'dissolve', duration: 1 },
+      })!;
+      const styleScene: PreviewScene = {
+        ...scene,
+        background: baseBackground,
+        webcam,
+        sourceStyles: projectQuickEditSourceStyles([style], segments, {
+          background: baseBackground,
+        }),
+      };
+      const geometry = reviewPresentedGeometry(styleScene, dimensions, 1.75);
+      expect(
+        await f.owner.render({ ...f.input, scene: styleScene, geometry, sourceTime: 1.75, camera })
+      ).toBe(true);
+      const drawn = io.render.mock.lastCall![0] as Parameters<GpuPreviewRenderer['render']>[0];
+      expect(f.allocate.mock.calls.some(([role]) => role === 'preview-gpu-split-fill')).toBe(false);
+      const bgTransition = drawn.layers[0]!.source;
+      if (!('kind' in bgTransition) || bgTransition.kind !== 'group')
+        throw new Error('Expected full-canvas background transition group.');
+      expect(drawn.layers[0]!.inverse).toEqual([1, 0, 0, 0, 1, 0, 0, 0, 1]);
+      expect(bgTransition.layers).toHaveLength(2);
+      expect(drawn.layers[1]!.inverse).toEqual(
+        cameraSplitScreenInverse(screen, dimensions.canonical)
+      );
+      const bgIndex = f.allocate.mock.calls.findIndex(
+        ([role]) => role === 'preview-gpu-background'
+      );
+      const bgCanvas = f.allocate.mock.results[bgIndex]!.value.canvas;
+      expect(visitLayers([drawn.layers[1]!]).some((layer) => layer.source === bgCanvas)).toBe(
+        false
+      );
+    } finally {
+      f.owner.dispose();
+    }
+  }
+
+  // 3. Style fade-black during split: fade covers stationary background and warped foreground before webcam.
+  {
+    const f = fixture(1, false);
+    try {
+      const segments = buildReviewTimeMap(6, []);
+      const style = createQuickEditSourceStyle({
+        id: 'style-fade',
+        placement: {
+          start: 1.5,
+          end: 5,
+          visualAnchor: [{ start: 1.5, end: 5, offset: 0, rate: 1 }],
+        },
+        appearance: { background: altBackground },
+        enter: { type: 'fade-black', duration: 1, color: '#000000' },
+      })!;
+      const styleScene: PreviewScene = {
+        ...scene,
+        background: baseBackground,
+        webcam,
+        sourceStyles: projectQuickEditSourceStyles([style], segments, {
+          background: baseBackground,
+        }),
+      };
+      const geometry = reviewPresentedGeometry(styleScene, dimensions, 1.75);
+      expect(
+        await f.owner.render({ ...f.input, scene: styleScene, geometry, sourceTime: 1.75, camera })
+      ).toBe(true);
+      const drawn = io.render.mock.lastCall![0] as Parameters<GpuPreviewRenderer['render']>[0];
+      expect(f.allocate.mock.calls.some(([role]) => role === 'preview-gpu-split-fill')).toBe(false);
+      expect(drawn.layers[1]!.inverse).toEqual(
+        cameraSplitScreenInverse(screen, dimensions.canonical)
+      );
+      expect(drawn.layers[2]!.cache?.key).toBe('preview-gpu-style-fade');
+      expect(drawn.layers.findIndex((layer) => layer.source === camFrame)).toBeGreaterThan(2);
+    } finally {
+      f.owner.dispose();
+    }
+  }
+});
+
+it.each(['shrink', 'shift', 'interpolated'] as const)(
+  'keeps shapes and attached text inside the warped split foreground while background stays stationary (%s)',
+  async (mode) => {
+    const snapshotLayers = (layers: readonly GpuPreviewLayer[]): GpuPreviewLayer[] =>
+      layers.map((layer) => ({
+        ...layer,
+        source:
+          'kind' in layer.source && layer.source.kind === 'group'
+            ? { ...layer.source, layers: snapshotLayers(layer.source.layers) }
+            : layer.source,
+      }));
+    const visitLayers = (
+      layers: readonly GpuPreviewLayer[],
+      result: GpuPreviewLayer[] = []
+    ): GpuPreviewLayer[] => {
+      for (const layer of layers) {
+        result.push(layer);
+        if ('kind' in layer.source && layer.source.kind === 'group')
+          visitLayers(layer.source.layers, result);
+      }
+      return result;
+    };
+    const webcam = createQuickEditWebcam('camera', scene.source, scene.source);
+    webcam.split = 'right';
+    webcam.screenBehavior = mode === 'shift' ? 'shift' : 'shrink';
+    if (mode === 'shift') webcam.splitFraming = { ratio: '1/2', screenPan: { x: 0.3, y: 0 } };
+    if (mode === 'interpolated') {
+      webcam.positions = [
+        {
+          id: 'to-shift',
+          time: 1.7,
+          placement: webcam.placement,
+          split: 'right',
+          screenBehavior: 'shift',
+          splitFraming: { ratio: '1/2', screenPan: { x: 0.3, y: 0 } },
+          transition: { type: 'ease-in-out', duration: 0.6 },
+        },
+      ];
+    }
+    const rectShape = { ...createReviewRectangle(0, 6, 0), id: 'gpu-rect' };
+    const ellipseShape = {
+      ...switchReviewShape(createReviewRectangle(0, 6, 1), 'ellipse'),
+      id: 'gpu-ellipse',
+    };
+    const lineShape = {
+      ...switchReviewShape(createReviewRectangle(0, 6, 2), 'line'),
+      id: 'gpu-line',
+    };
+    const arrowShape = {
+      ...switchReviewShape(createReviewRectangle(0, 6, 3), 'arrow'),
+      id: 'gpu-arrow',
+    };
+    const parentedTitle = {
+      ...createReviewAnnotationTextClip('gpu-parented', 'Label', 0, 6, 4),
+      parent: shapeParent(rectShape.id, rectShape),
+    };
+    const background = updateQuickEditBackground(scene.background, { enabled: true });
+    const splitScene: PreviewScene = {
+      ...scene,
+      background,
+      windowHeader: DEFAULT_WINDOW_HEADER,
+      webcam,
+      annotationEffects: {
+        lane: {
+          enabled: true,
+          instances: [],
+          shapeClips: [rectShape, ellipseShape, lineShape, arrowShape],
+          textClips: [parentedTitle],
+        },
+        segments: [],
+        snapshots: [],
+      },
+    };
+    const camFrame = { close: vi.fn() } as unknown as VideoFrame;
+    const camera = {
+      source: scene.source,
+      placement: webcam.placement,
+      drawable: { videoFrame: () => camFrame },
+    };
+    const time = 2;
+    const screen = quickEditWebcamScreenPlacementAt(webcam, time, time)!;
+    if (mode === 'interpolated') {
+      expect(screen.width).toBeGreaterThan(0.49);
+      expect(screen.width).toBeLessThan(1);
+      expect(screen.clip).toBeDefined();
+    }
+
+    for (const preparedScene of [false, true] as const) {
+      const f = fixture(1, preparedScene);
+      let capturedPresent: Parameters<GpuPreviewRenderer['render']>[0] | undefined;
+      const present = vi.fn(async (request: Parameters<GpuPreviewRenderer['render']>[0]) => {
+        capturedPresent = { ...request, layers: snapshotLayers(request.layers) };
+      });
+      const canvas = {} as HTMLCanvasElement;
+      const surface = { canvas, present, dispose: vi.fn() };
+      io.create.mockResolvedValue({
+        render: io.render,
+        dispose: io.dispose,
+        allocatedBytes: 0,
+        createSurface: () => surface,
+      });
+      try {
+        const geometry = reviewPresentedGeometry(splitScene, dimensions, time);
+        let drawn: Parameters<GpuPreviewRenderer['render']>[0];
+        if (preparedScene) {
+          const presented = await f.owner.renderPresentation({
+            ...f.input,
+            scene: splitScene,
+            geometry,
+            sourceTime: time,
+            camera,
+            playback: true,
+            acquireOutput: () => ({ canvas, surface, release: vi.fn() }),
+          });
+          expect(presented).not.toBe(false);
+          if (presented) presented.release();
+          drawn = capturedPresent!;
+        } else {
+          expect(
+            await f.owner.render({
+              ...f.input,
+              scene: splitScene,
+              geometry,
+              sourceTime: time,
+              camera,
+            })
+          ).toBe(true);
+          drawn = io.render.mock.lastCall![0] as Parameters<GpuPreviewRenderer['render']>[0];
+        }
+        const bgIndex = f.allocate.mock.calls.findIndex(
+          ([role]) => role === 'preview-gpu-background'
+        );
+        const bgCanvas = f.allocate.mock.results[bgIndex]!.value.canvas;
+        const graphicCanvases = f.allocate.mock.calls
+          .map(([role], index) =>
+            role === 'preview-gpu-annotation-text'
+              ? f.allocate.mock.results[index]!.value.canvas
+              : null
+          )
+          .filter((item): item is HTMLCanvasElement => item !== null);
+        expect(graphicCanvases.length).toBeGreaterThan(0);
+
+        expect(drawn.layers[0]!.source).toBe(bgCanvas);
+        expect(drawn.layers[0]!.inverse).toEqual([1, 0, 0, 0, 1, 0, 0, 0, 1]);
+        const paneLayer = drawn.layers[1]!;
+        const fgNode =
+          screen.clip && 'kind' in paneLayer.source && paneLayer.source.kind === 'group'
+            ? paneLayer.source.layers[0]!
+            : paneLayer;
+        expect(fgNode.inverse).toEqual(cameraSplitScreenInverse(screen, dimensions.canonical));
+        const fgLayers = visitLayers([fgNode]);
+        expect(fgLayers.some((layer) => layer.source === f.frame)).toBe(true);
+        expect(fgLayers.some((layer) => layer.source === bgCanvas)).toBe(false);
+        for (const graphicCanvas of graphicCanvases) {
+          expect(fgLayers.some((layer) => layer.source === graphicCanvas)).toBe(true);
+          expect(
+            visitLayers(drawn.layers.slice(2)).some((layer) => layer.source === graphicCanvas)
+          ).toBe(false);
+        }
+        expect(drawn.layers.some((layer) => layer.source === camFrame)).toBe(true);
+      } finally {
+        f.owner.dispose();
+      }
+    }
+  }
+);
+
+it('uses premultiplied weighted alpha interpolation for split dissolve in GPU preview and export', async () => {
+  type Pixel = [number, number, number, number];
+  const evalGroup = (group: GpuPreviewGroup, sides: readonly [Pixel, Pixel]): Pixel => {
+    let dst: Pixel = [0, 0, 0, 0];
+    for (const [index, layer] of group.layers.entries()) {
+      const src = sides[index]!;
+      const opacity = layer.opacity ?? 1;
+      const sr = src[0] * opacity;
+      const sg = src[1] * opacity;
+      const sb = src[2] * opacity;
+      const sa = src[3] * opacity;
+      if (layer.blend === 'add') {
+        dst = [
+          Math.min(1, dst[0] + sr),
+          Math.min(1, dst[1] + sg),
+          Math.min(1, dst[2] + sb),
+          Math.min(1, dst[3] + sa),
+        ];
+      } else {
+        const inv = 1 - sa;
+        dst = [sr + dst[0] * inv, sg + dst[1] * inv, sb + dst[2] * inv, sa + dst[3] * inv];
+      }
+    }
+    return dst;
+  };
+  const overBg = (fg: Pixel, bg: Pixel): Pixel => {
+    const inv = 1 - fg[3];
+    return [fg[0] + bg[0] * inv, fg[1] + bg[1] * inv, fg[2] + bg[2] * inv, fg[3] + bg[3] * inv];
+  };
+  const expectPixel = (actual: Pixel, expected: Pixel) => {
+    for (let c = 0; c < 4; c++) expect(actual[c]).toBeCloseTo(expected[c]!, 5);
+  };
+  const snapshotLayers = (layers: readonly GpuPreviewLayer[]): GpuPreviewLayer[] =>
+    layers.map((layer) => ({
+      ...layer,
+      source:
+        'kind' in layer.source && layer.source.kind === 'group'
+          ? { ...layer.source, layers: snapshotLayers(layer.source.layers) }
+          : layer.source,
+    }));
+
+  const webcam = createQuickEditWebcam('camera', scene.source, scene.source);
+  webcam.split = 'right';
+  webcam.screenBehavior = 'shrink';
+  const baseBackground = updateQuickEditBackground(scene.background, {
+    enabled: true,
+    type: 'solid',
+    color: '#142850',
+  });
+  const altBackground = updateQuickEditBackground(scene.background, {
+    enabled: true,
+    type: 'solid',
+    color: '#142850',
+    layout: { padding: 64, cornerRadius: 12 },
+  });
+  const camFrame = { close: vi.fn() } as unknown as VideoFrame;
+  const camera = {
+    source: scene.source,
+    placement: webcam.placement,
+    drawable: { videoFrame: () => camFrame },
+  };
+  const bg: Pixel = [20 / 255, 40 / 255, 80 / 255, 1];
+  const red: Pixel = [1, 0, 0, 1];
+  const blue: Pixel = [0, 0, 1, 1];
+  const green: Pixel = [0, 1, 0, 1];
+  const clear: Pixel = [0, 0, 0, 0];
+
+  for (const preparedScene of [false, true] as const) {
+    const f = fixture(1, preparedScene);
+    let capturedPresent: Parameters<GpuPreviewRenderer['render']>[0] | undefined;
+    const present = vi.fn(async (request: Parameters<GpuPreviewRenderer['render']>[0]) => {
+      capturedPresent = { ...request, layers: snapshotLayers(request.layers) };
+    });
+    const canvas = {} as HTMLCanvasElement;
+    const surface = { canvas, present, dispose: vi.fn() };
+    io.create.mockResolvedValue({
+      render: io.render,
+      dispose: io.dispose,
+      allocatedBytes: 0,
+      createSurface: () => surface,
+    });
+    const runFrame = async (
+      input: Omit<Parameters<typeof f.owner.render>[0], 'context'>
+    ): Promise<Parameters<GpuPreviewRenderer['render']>[0]> => {
+      if (preparedScene) {
+        const out = await f.owner.renderPresentation({
+          ...input,
+          playback: true,
+          acquireOutput: () => ({ canvas, surface, release: vi.fn() }),
+        });
+        expect(out).not.toBe(false);
+        if (out) out.release();
+        return capturedPresent!;
+      }
+      expect(await f.owner.render({ ...input, context: f.input.context })).toBe(true);
+      return io.render.mock.lastCall![0] as Parameters<GpuPreviewRenderer['render']>[0];
+    };
+
+    try {
+      const base = await dissolveInput(f);
+      const cutScene: PreviewScene = { ...scene, background: baseBackground, webcam };
+      const geometry = reviewPresentedGeometry(cutScene, dimensions, 2);
+
+      // 1. Cut dissolve at p=0, p=0.5, p=1 on transparent split foreground endpoints.
+      for (const progress of [0, 0.5, 1] as const) {
+        const drawn = await runFrame({
+          ...base,
+          scene: cutScene,
+          geometry,
+          camera,
+          sourceTime: 2,
+          transition: {
+            ...base.transition,
+            blend: { ...base.transition.blend, incoming: progress },
+          },
+        });
+        const fgGroup = drawn.layers[1]!.source;
+        if (!('kind' in fgGroup) || fgGroup.kind !== 'group')
+          throw new Error('Expected foreground dissolve group.');
+        expect(fgGroup.layers).toHaveLength(2);
+        expect(fgGroup.layers[0]!.opacity).toBeCloseTo(1 - progress, 5);
+        expect(fgGroup.layers[0]!.blend).toBeUndefined();
+        expect(fgGroup.layers[1]!.opacity).toBeCloseTo(progress, 5);
+        expect(fgGroup.layers[1]!.blend).toBe('add');
+        const outW = 1 - progress;
+        const inW = progress;
+        expectPixel(overBg(evalGroup(fgGroup, [red, clear]), bg), [
+          outW + bg[0] * inW,
+          bg[1] * inW,
+          bg[2] * inW,
+          1,
+        ]);
+        expectPixel(evalGroup(fgGroup, [red, blue]), [outW, 0, inW, 1]);
+        expectPixel(overBg(evalGroup(fgGroup, [clear, green]), bg), [
+          bg[0] * outW,
+          inW + bg[1] * outW,
+          bg[2] * outW,
+          1,
+        ]);
+      }
+
+      // 2. Style dissolve at midpoint (p=0.5) on transparent split foreground endpoints.
+      const segments = buildReviewTimeMap(6, []);
+      const style = createQuickEditSourceStyle({
+        id: 'style-split-dissolve',
+        placement: {
+          start: 1.5,
+          end: 5,
+          visualAnchor: anchorReviewVisualSource({ start: 1.5, end: 5 }),
+        },
+        appearance: { background: altBackground },
+        enter: { type: 'dissolve', duration: 1 },
+      })!;
+      const styleScene: PreviewScene = {
+        ...scene,
+        background: baseBackground,
+        webcam,
+        sourceStyles: projectQuickEditSourceStyles([style], segments, {
+          background: baseBackground,
+        }),
+      };
+      const styleDrawn = await runFrame({
+        ...f.input,
+        scene: styleScene,
+        geometry: reviewPresentedGeometry(styleScene, dimensions, 2),
+        sourceTime: 2,
+        camera,
+      });
+      const styleFg = styleDrawn.layers[1]!.source;
+      if (!('kind' in styleFg) || styleFg.kind !== 'group')
+        throw new Error('Expected style foreground dissolve group.');
+      expect(styleFg.layers[0]!.opacity).toBeCloseTo(0.5, 5);
+      expect(styleFg.layers[0]!.blend).toBeUndefined();
+      expect(styleFg.layers[1]!.opacity).toBeCloseTo(0.5, 5);
+      expect(styleFg.layers[1]!.blend).toBe('add');
+      expectPixel(overBg(evalGroup(styleFg, [red, clear]), bg), [
+        0.5 + bg[0] * 0.5,
+        bg[1] * 0.5,
+        bg[2] * 0.5,
+        1,
+      ]);
+
+      // 3. Ordinary non-split dissolve preserves opaque source-over fast path.
+      const ordinaryScene: PreviewScene = { ...scene, background: baseBackground };
+      const ordinaryDrawn = await runFrame({
+        ...base,
+        scene: ordinaryScene,
+        geometry: reviewPresentedGeometry(ordinaryScene, dimensions, 2),
+        sourceTime: 2,
+        transition: {
+          ...base.transition,
+          blend: { ...base.transition.blend, incoming: 0.5 },
+        },
+      });
+      const ordinaryGroup = ordinaryDrawn.layers[0]!.source;
+      if (!('kind' in ordinaryGroup) || ordinaryGroup.kind !== 'group')
+        throw new Error('Expected ordinary dissolve group.');
+      expect(ordinaryGroup.layers[0]!.opacity).toBe(1);
+      expect(ordinaryGroup.layers[0]!.blend).toBeUndefined();
+      expect(ordinaryGroup.layers[1]!.opacity).toBe(0.5);
+      expect(ordinaryGroup.layers[1]!.blend).toBeUndefined();
+    } finally {
+      f.owner.dispose();
+    }
+  }
+});
+
+it('applies authored GL transition to distinct solid split backgrounds at midpoint for cut and style', async () => {
+  const webcam = createQuickEditWebcam('camera', scene.source, scene.source);
+  webcam.split = 'right';
+  webcam.screenBehavior = 'shrink';
+  const leftBg = updateQuickEditBackground(scene.background, {
+    enabled: true,
+    type: 'solid',
+    color: '#112233',
+  });
+  const rightBg = updateQuickEditBackground(scene.background, {
+    enabled: true,
+    type: 'solid',
+    color: '#445566',
+  });
+  const selection = createGlTransitionSelection('BowTie')!;
+  const camFrame = { close: vi.fn() } as unknown as VideoFrame;
+  const camera = {
+    source: scene.source,
+    placement: webcam.placement,
+    drawable: { videoFrame: () => camFrame },
+  };
+  const screen = quickEditWebcamScreenPlacementAt(webcam, 2, 2)!;
+
+  // 1. Style GL transition at midpoint (p=0.5): stationary background uses authored GL transition.
+  {
+    const f = fixture(1, false);
+    try {
+      const segments = buildReviewTimeMap(6, []);
+      const style = createQuickEditSourceStyle({
+        id: 'style-gl-split',
+        placement: {
+          start: 1.5,
+          end: 5,
+          visualAnchor: anchorReviewVisualSource({ start: 1.5, end: 5 }),
+        },
+        appearance: { background: rightBg },
+        enter: { type: 'gl', selection, easing: 'LINEAR', duration: 1 },
+      })!;
+      const styleScene: PreviewScene = {
+        ...scene,
+        background: leftBg,
+        webcam,
+        sourceStyles: projectQuickEditSourceStyles([style], segments, { background: leftBg }),
+      };
+      expect(
+        await f.owner.render({
+          ...f.input,
+          scene: styleScene,
+          geometry: reviewPresentedGeometry(styleScene, dimensions, 2),
+          sourceTime: 2,
+          camera,
+        })
+      ).toBe(true);
+      const drawn = io.render.mock.lastCall![0] as Parameters<GpuPreviewRenderer['render']>[0];
+      const bgGroup = drawn.layers[0]!.source;
+      if (!('kind' in bgGroup) || bgGroup.kind !== 'group')
+        throw new Error('Expected GL background transition group.');
+      expect(drawn.layers[0]!.inverse).toEqual([1, 0, 0, 0, 1, 0, 0, 0, 1]);
+      expect(bgGroup.composition).toEqual({ kind: 'gl-transition', selection, progress: 0.5 });
+      expect(bgGroup.layers).toHaveLength(2);
+      expect(bgGroup.layers.map((layer) => layer.opacity)).toEqual([1, 1]);
+      expect(bgGroup.layers[0]!.source).not.toBe(bgGroup.layers[1]!.source);
+      const fgGroup = drawn.layers[1]!.source;
+      if (!('kind' in fgGroup) || fgGroup.kind !== 'group')
+        throw new Error('Expected GL foreground group.');
+      expect(drawn.layers[1]!.inverse).toEqual(
+        cameraSplitScreenInverse(screen, dimensions.canonical)
+      );
+      expect(fgGroup.composition).toEqual({ kind: 'gl-transition', selection, progress: 0.5 });
+    } finally {
+      f.owner.dispose();
+    }
+  }
+
+  // 2. Cut GL transition at midpoint (p=0.5) and endpoints (p=0, p=1) with distinct backgrounds.
+  {
+    const f = fixture(1, false);
+    try {
+      const base = await dissolveInput(f);
+      const { color: _color, ...timing } = base.transition.blend.plan;
+      const glPlan = { ...timing, type: 'gl' as const, selection, easing: 'LINEAR' as const };
+      const segments = buildReviewTimeMap(6, []);
+      const rightStyle = createQuickEditSourceStyle({
+        id: 'cut-gl-right',
+        placement: {
+          start: 2,
+          end: 6,
+          visualAnchor: anchorReviewVisualSource({ start: 2, end: 6 }),
+        },
+        appearance: { background: rightBg },
+      })!;
+      const cutScene: PreviewScene = {
+        ...scene,
+        background: leftBg,
+        webcam,
+        sourceStyles: projectQuickEditSourceStyles([rightStyle], segments, { background: leftBg }),
+      };
+      const renderCut = async (progress: number) => {
+        expect(
+          await f.owner.render({
+            ...base,
+            scene: cutScene,
+            geometry: reviewPresentedGeometry(cutScene, dimensions, 1.75),
+            sourceTime: 1.75,
+            camera,
+            transition: {
+              ...base.transition,
+              blend: { ...base.transition.blend, plan: glPlan, incoming: progress },
+            },
+          })
+        ).toBe(true);
+        return io.render.mock.lastCall![0] as Parameters<GpuPreviewRenderer['render']>[0];
+      };
+      const midDrawn = await renderCut(0.5);
+      const midBg = midDrawn.layers[0]!.source;
+      if (!('kind' in midBg) || midBg.kind !== 'group')
+        throw new Error('Expected cut GL background transition group.');
+      expect(midBg.composition).toEqual({ kind: 'gl-transition', selection, progress: 0.5 });
+      expect(midBg.layers.map((layer) => layer.opacity)).toEqual([1, 1]);
+      expect(midBg.layers[0]!.source).not.toBe(midBg.layers[1]!.source);
+
+      // Exact endpoints short-circuit to outgoing / incoming background without redundant GL group.
+      const p0Drawn = await renderCut(0);
+      const p1Drawn = await renderCut(1);
+      expect('kind' in p0Drawn.layers[0]!.source).toBe(false);
+      expect('kind' in p1Drawn.layers[0]!.source).toBe(false);
+      expect(p0Drawn.layers[0]!.source).not.toBe(p1Drawn.layers[0]!.source);
+    } finally {
+      f.owner.dispose();
+    }
   }
 });

@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { act, Suspense, startTransition, useRef } from 'react';
 import { ReviewPlaybackPresentationClockContext } from './playback-presentation-clock';
 import { createReviewPlaybackPresentationClock } from './playback-presentation-clock.test-support';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { ReviewAnchor } from '../../features/video/review/types';
+import type { ReviewAnchor, ReviewAnnotation } from '../../features/video/review/types';
 import { ReviewTimelineHoverGuide } from './timeline-hover';
 import { ReviewTimeline } from './timeline';
 import { ReviewTimelinePointerCaptureContext } from './use-review-selection';
@@ -2568,4 +2570,252 @@ it('waits for async edit and cut-transition settlement before resize release han
   expect(onResizePreviewRelease).toHaveBeenCalledTimes(2);
   expect(onResizePreviewRelease).toHaveBeenLastCalledWith(2.5);
   expect(events).toEqual(['preview:3.5', 'preview:2.5', 'release:2.5', 'preview:null']);
+});
+
+it(
+  'renders distinct point and range task markers without redundant labels' +
+    ' and preserves selection, hover, group cycling, and cut states',
+  () => {
+    const annotations: ReviewAnnotation[] = [
+      { id: 'p1', text: 'First point', anchor: { kind: 'point', time: 1 } },
+      { id: 'p2', text: 'Second point', anchor: { kind: 'point', time: 1 } },
+      { id: 'r1', text: 'Span task', anchor: { kind: 'range', start: 2, end: 3.5 } },
+      { id: 'proj', text: 'Project note', anchor: { kind: 'project' } },
+    ];
+    const edits = [
+      {
+        id: 'cut-1',
+        kind: 'cut' as const,
+        start: 2.5,
+        end: 3,
+        requestedStart: 2.5,
+        requestedEnd: 3,
+      },
+      {
+        id: 'cut-2',
+        kind: 'cut' as const,
+        start: 0.5,
+        end: 1.5,
+        requestedStart: 0.5,
+        requestedEnd: 1.5,
+      },
+    ];
+    let hovered: ReviewAnnotation | null = null;
+    const listeners = new Set<() => void>();
+    const hoveredAnnotation = {
+      read: () => hovered,
+      subscribe: (listener: () => void) => {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+      set: (next: ReviewAnnotation | null) => {
+        hovered = next;
+        for (const listener of listeners) listener();
+      },
+    };
+
+    const { host, props } = renderTimeline({
+      duration: 4,
+      time: 0,
+      annotations,
+      edits,
+      selectedAnnotationId: 'r1',
+      hoveredAnnotation,
+    });
+
+    const lane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.sourceLane"]')!;
+    expect(lane.className).toContain('mt-6');
+
+    const markers = [...host.querySelectorAll<HTMLButtonElement>('[data-review-markers]')];
+    expect(markers).toHaveLength(2);
+
+    const pointMarker = markers.find((node) => node.dataset['markerKind'] === 'point')!;
+    const rangeMarker = markers.find((node) => node.dataset['markerKind'] === 'range')!;
+    expect(pointMarker.className).toContain('review-task-marker');
+    expect(rangeMarker.className).toContain('review-task-marker');
+
+    // Range marker omits redundant "Task" label text while keeping aria/title/hint metadata.
+    expect(rangeMarker.textContent).toBe('');
+    expect(rangeMarker.querySelector('[data-ui="gallery.videoReview.timelineLabel"]')).toBeNull();
+    expect(rangeMarker.getAttribute('aria-label')).toContain('Span task');
+    expect(rangeMarker.dataset['reviewHint']).toContain('Span task');
+    expect(rangeMarker.style.left).toBe('50%');
+    expect(rangeMarker.style.width).toBe('37.5%');
+
+    // Coincident point group shows tabular count and cycles through records on click.
+    expect(pointMarker.querySelector('.review-task-marker-count')?.textContent).toBe('2');
+    expect(pointMarker.dataset['reviewMarkers']).toBe(JSON.stringify(['p1', 'p2']));
+    expect(pointMarker.dataset['selected']).toBe('false');
+    expect(pointMarker.getAttribute('aria-pressed')).toBe('false');
+    expect(pointMarker.dataset['cutSuppressed']).toBe('true');
+
+    // Selected state applies only to the selected marker; cut mask renders inside range marker.
+    expect(rangeMarker.dataset['selected']).toBe('true');
+    expect(rangeMarker.getAttribute('aria-pressed')).toBe('true');
+    expect(rangeMarker.dataset['cutSuppressed']).toBe('true');
+    expect(rangeMarker.querySelectorAll('.review-task-marker-cut-mask')).toHaveLength(1);
+
+    // External hover store updates only marker hover state without parent rerender.
+    expect(pointMarker.dataset['hovered']).toBe('false');
+    act(() => hoveredAnnotation.set(annotations[1]!));
+    expect(pointMarker.dataset['hovered']).toBe('true');
+    expect(rangeMarker.dataset['hovered']).toBe('false');
+    act(() => hoveredAnnotation.set(null));
+    expect(pointMarker.dataset['hovered']).toBe('false');
+
+    // Clicking coincident point marker cycles across both records.
+    act(() => pointMarker.click());
+    expect(props.onComment).toHaveBeenNthCalledWith(1, annotations[0]);
+    act(() => pointMarker.click());
+    expect(props.onComment).toHaveBeenNthCalledWith(2, annotations[1]);
+  }
+);
+
+it('omits the task marker rail when annotations only contain project or element notes', () => {
+  const { host } = renderTimeline({
+    annotations: [
+      { id: 'proj', text: 'General note', anchor: { kind: 'project' } },
+      {
+        id: 'elem',
+        text: 'Element note',
+        anchor: { kind: 'element', type: 'edit', id: 'edit-1' },
+      },
+    ],
+  });
+  const lane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.sourceLane"]')!;
+  expect(lane.className).toContain('mt-1');
+  expect(lane.className).not.toContain('mt-6');
+  expect(host.querySelectorAll('[data-review-markers]')).toHaveLength(0);
+});
+
+it('styles note-owned range selection neutral without affecting ordinary timeline ranges or task marker tokens', () => {
+  const annotations: ReviewAnnotation[] = [
+    { id: 'p1', text: 'Point task', anchor: { kind: 'point', time: 1 } },
+    { id: 'r1', text: 'Range task', anchor: { kind: 'range', start: 2, end: 3.5 } },
+  ];
+
+  // 1. Ordinary playback range without a matching selected range note stays unflagged.
+  const { host } = renderTimeline({
+    duration: 4,
+    time: 2,
+    annotations,
+    playbackRange: { start: 2, end: 3.5 },
+    selectedAnnotationId: null,
+  });
+  const timeline = () =>
+    host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.timeline"]')!;
+  expect(timeline().dataset['reviewNoteRange']).toBeUndefined();
+
+  // 2. Selecting a point note does not turn an unrelated playback range neutral.
+  renderTimeline({
+    duration: 4,
+    time: 1,
+    annotations,
+    playbackRange: { start: 2, end: 3.5 },
+    selectedAnnotationId: 'p1',
+  });
+  expect(timeline().dataset['reviewNoteRange']).toBeUndefined();
+
+  // 3. Selecting the matching range note flags the timeline for neutral note-range styling.
+  renderTimeline({
+    duration: 4,
+    time: 2,
+    annotations,
+    playbackRange: { start: 2, end: 3.5 },
+    selectedAnnotationId: 'r1',
+  });
+  expect(timeline().dataset['reviewNoteRange']).toBe('true');
+
+  // 4. A different playback range while a range note is selected reverts to ordinary accent.
+  renderTimeline({
+    duration: 4,
+    time: 0.5,
+    annotations,
+    playbackRange: { start: 0.5, end: 1.5 },
+    selectedAnnotationId: 'r1',
+  });
+  expect(timeline().dataset['reviewNoteRange']).toBeUndefined();
+
+  // 5. Unsaved range draft flagged explicitly via noteRangeSelection also stays neutral.
+  renderTimeline({
+    duration: 4,
+    time: 2,
+    annotations,
+    playbackRange: { start: 2, end: 3.5 },
+    selectedAnnotationId: 'draft-new',
+    noteRangeSelection: true,
+  });
+  expect(timeline().dataset['reviewNoteRange']).toBe('true');
+
+  // 6. Task marker and note-range CSS rules use neutral theme tokens with no orange accent.
+  const css = readFileSync(
+    resolve(process.cwd(), 'apps/extension/src/gallery/video-review/track-row.css'),
+    'utf8'
+  );
+  const markerSection = css.slice(css.indexOf('.review-task-marker {'));
+  expect(markerSection).not.toContain('--sniptale-color-accent');
+  expect(markerSection).toContain('--sniptale-color-field-selected');
+  expect(markerSection).toContain('--sniptale-color-field-hover');
+  expect(markerSection).toContain('--sniptale-color-text-primary-strong');
+  expect(markerSection).toContain("[data-review-note-range='true']");
+});
+
+it('formats timeline task marker hints for point, range, grouped, and multiline text without expanding markers', () => {
+  const longMultiline =
+    'First line of a very long task description that should stay inside the tooltip\nSecond line with details';
+  const annotations: ReviewAnnotation[] = [
+    { id: 'p1', text: longMultiline, anchor: { kind: 'point', time: 1 } },
+    { id: 'p2', text: 'Second grouped task', anchor: { kind: 'point', time: 1 } },
+    { id: 'r1', text: 'Range line 1\nRange line 2', anchor: { kind: 'range', start: 2, end: 3.5 } },
+  ];
+
+  const { host, props } = renderTimeline({
+    duration: 4,
+    time: 0,
+    annotations,
+    edits: [
+      {
+        id: 'cut-1',
+        kind: 'cut',
+        requestedStart: 0.5,
+        requestedEnd: 1.5,
+        start: 0.5,
+        end: 1.5,
+      },
+    ],
+  });
+
+  const markers = [...host.querySelectorAll<HTMLButtonElement>('[data-review-markers]')];
+  const pointMarker = markers.find((node) => node.dataset['markerKind'] === 'point')!;
+  const rangeMarker = markers.find((node) => node.dataset['markerKind'] === 'range')!;
+
+  // Grouped point marker preserves multiline text as numbered entries plus cut overlap hint.
+  expect(pointMarker.dataset['reviewHint']).toBe(
+    [
+      '1.0',
+      `1. ${longMultiline}`,
+      '2. Second grouped task',
+      'gallery.videoReview.cutOverlapHint',
+    ].join('\n')
+  );
+  expect(pointMarker.dataset['reviewHint']).not.toContain('gallery.videoReview.commentText');
+  expect(pointMarker.getAttribute('aria-label')).toContain('gallery.videoReview.commentText');
+  expect(pointMarker.textContent).toBe('2');
+
+  // Range marker preserves multiline text without expanding marker chrome or redundant heading.
+  expect(rangeMarker.dataset['reviewHint']).toBe(
+    ['2.0 – 3.5 · 1.5', 'Range line 1\nRange line 2'].join('\n')
+  );
+  expect(rangeMarker.dataset['reviewHint']).not.toContain('gallery.videoReview.commentText');
+  expect(rangeMarker.textContent).toBe('');
+  expect(rangeMarker.getAttribute('aria-label')).toContain('gallery.videoReview.commentText');
+  expect(rangeMarker.getAttribute('aria-label')).toContain('Range line 1 Range line 2');
+
+  // Click navigation remains intact on grouped markers.
+  act(() => pointMarker.click());
+  expect(props.onComment).toHaveBeenNthCalledWith(1, annotations[0]);
+  act(() => pointMarker.click());
+  expect(props.onComment).toHaveBeenNthCalledWith(2, annotations[1]);
 });

@@ -262,3 +262,24 @@ it('snaps fractional visible crop bounds before recovering the source rectangle'
     height: visible.height / crop.height,
   });
 });
+
+it('uses logical scene size for original display scale without changing canonical export geometry', async () => {
+  const scene = { background: { enabled: false as const }, camera };
+  await render({ source, scene, displayScale: 'fit' });
+  const canonicalWatermark = observed.watermarkOutput;
+  const canonicalAnnotation = observed.annotationGeometry;
+  expect(observed.size.width).toBeLessThanOrEqual(800);
+  expect(observed.size.height).toBe(450);
+
+  // Larger than viewport: 1:1 logical size anchored at (0, 0) for scrollable pan.
+  await render({ source, scene, displayScale: 'original' });
+  expect(observed.size).toEqual({ x: 0, y: 0, width: 1921, height: 1081 });
+  expect(observed.watermarkOutput).toEqual(canonicalWatermark);
+  expect(observed.annotationGeometry).toEqual(canonicalAnnotation);
+
+  // Smaller than viewport: 1:1 logical size centered inside the viewport without upscaling.
+  const smallSource = { ...source, width: 320, height: 180 };
+  await render({ source: smallSource, scene, displayScale: 'original' });
+  expect(observed.size).toEqual({ x: 240, y: 135, width: 320, height: 180 });
+  expect(observed.watermarkOutput).toEqual({ width: 320, height: 180 });
+});

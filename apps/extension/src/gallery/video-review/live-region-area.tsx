@@ -18,7 +18,11 @@ import {
 import { translate } from '../../platform/i18n';
 import type { useReviewAnnotationEffects } from './annotation-effects-editor';
 import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
-import type { ReviewAnnotationGeometry } from './annotation-effects-geometry';
+import type { CameraScreenPanel } from '../../features/video/project/camera/split';
+import {
+  reviewAnnotationSplitScreenTransform,
+  type ReviewAnnotationGeometry,
+} from './annotation-effects-geometry';
 import type { FocusCorner } from './focus-area-frame';
 import { ReviewFocusArea } from './focus-area';
 
@@ -110,6 +114,7 @@ export function LiveRegionArea({
   binding,
   geometry,
   size,
+  splitScreen,
 }: {
   binding: {
     editor: Pick<
@@ -124,6 +129,7 @@ export function LiveRegionArea({
   };
   geometry: ReviewAnnotationGeometry;
   size: Size;
+  splitScreen?: CameraScreenPanel | null | undefined;
 }) {
   const view = binding.liveView;
   if (!view) return null;
@@ -148,7 +154,7 @@ export function LiveRegionArea({
   const locked = view.locked !== false;
   function commit(area: Area) {
     if (!clip) return;
-    binding.editor.changeShape(clip.id, (current) =>
+    void binding.editor.changeShape(clip.id, (current) =>
       current !== clip && JSON.stringify(current) !== JSON.stringify(clip)
         ? current
         : applyLiveArea(current, at, area, source, layout, locked)
@@ -156,12 +162,18 @@ export function LiveRegionArea({
   }
   const label = (sample: boolean) =>
     translate(sample ? 'gallery.videoReview.sourceRegion' : 'gallery.videoReview.regionBox');
-  return (
+  const split = !source ? reviewAnnotationSplitScreenTransform(size, splitScreen) : null;
+  const activeProjection: QuickEditHomography = source
+    ? matrix
+    : (split?.matrix ?? [1, 0, 0, 0, 1, 0, 0, 0, 1]);
+  const content = (
     <div
       className="pointer-events-none absolute inset-0"
       data-live-source={source}
       style={
-        source ? { transformOrigin: '0 0', transform: quickEditProjectionCss(matrix) } : undefined
+        source || split
+          ? { transformOrigin: '0 0', transform: quickEditProjectionCss(activeProjection) }
+          : undefined
       }
     >
       {(source || !clip.fullFrame) && (
@@ -169,7 +181,7 @@ export function LiveRegionArea({
           key={String(source)}
           area={source ? sample! : box}
           rotation={source ? 0 : frame.rotation}
-          projection={source ? matrix : [1, 0, 0, 0, 1, 0, 0, 0, 1]}
+          projection={activeProjection}
           constrainArea={(value) =>
             source ? (constrainSample(value, layout) ?? sample!) : restrict(value)
           }
@@ -194,6 +206,20 @@ export function LiveRegionArea({
           onChange={commit}
         />
       )}
+    </div>
+  );
+  if (!split) return content;
+  const clipTop = split.clipRect.y;
+  const clipRight = Math.max(0, size.width - (split.clipRect.x + split.clipRect.width));
+  const clipBottom = Math.max(0, size.height - (split.clipRect.y + split.clipRect.height));
+  const clipLeft = split.clipRect.x;
+  return (
+    <div
+      className="pointer-events-none absolute inset-0"
+      data-ui="gallery.videoReview.liveRegionSplitClip"
+      style={{ clipPath: `inset(${clipTop}px ${clipRight}px ${clipBottom}px ${clipLeft}px)` }}
+    >
+      {content}
     </div>
   );
 }

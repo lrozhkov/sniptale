@@ -26,7 +26,8 @@ import {
   List,
 } from 'lucide-react';
 import { reviewTrackTitleKeys } from './track-items';
-import type { QuickEditTrack } from '../../features/video/review/advanced/types';
+import { reviewTrackEnabled } from '../../features/video/review/advanced/track-controls';
+import type { QuickEditTrack, QuickEditUiState } from '../../features/video/review/advanced/types';
 import { useOverflowTitle } from '../../ui/compact-inspector-controls/overflow-hint';
 import { translate } from '../../platform/i18n';
 
@@ -58,11 +59,18 @@ export function ReviewTrackRevealSlot({ track }: { track: QuickEditTrack }) {
 
 export function ReviewTrackReveal({
   layout,
+  ui,
 }: {
   layout: ReturnType<typeof import('./track-order').useReviewTrackOrder>;
+  ui?: QuickEditUiState | undefined;
 }) {
   const slot = useContext(RevealTarget);
-  if (!slot || !layout.order.includes(slot.track) || layout.visible.includes(slot.track))
+  if (
+    !slot ||
+    (ui && !reviewTrackEnabled(ui, slot.track)) ||
+    !layout.order.includes(slot.track) ||
+    layout.visible.includes(slot.track)
+  )
     return null;
   const track = slot.track;
   return createPortal(

@@ -1,8 +1,11 @@
 import { createGlTransitionSelection, GL_TRANSITIONS } from '../../project/transition/gl-catalog';
 import {
   lockedReviewChange,
+  reviewTrackEnabled,
+  reviewTrackOutputVisible,
   usesPreviousGraphicsSwitch,
   withReviewTrackEnabled,
+  withReviewTrackOutputVisible,
 } from './track-controls';
 import { resolveQuickEditEffectiveFeatures } from './effective';
 import { createSourceImageFilter } from '../../../image-filters/contract';
@@ -1274,10 +1277,46 @@ it('protects authored changes only on the owning lane, including independent sou
     'webcam',
   ]);
   expect(owners({ text: { version: 1, fragments: [] } })).toEqual(['text']);
-  expect(owners({ cursorMotionEnabled: false })).toEqual(['cursorMotion']);
-  expect(owners({ audio: { ...state.audio, original: { muted: true, volume: 1 } } })).toEqual([
+  expect(
+    owners({
+      cursorAppearance: {
+        mode: 'fixed',
+        set: 'apple',
+        shape: 'arrow',
+        size: 1,
+        color: '#ffffffff',
+        outline: '#000000ff',
+        shadow: true,
+      },
+    })
+  ).toEqual(['cursorMotion']);
+  expect(owners({ audio: { ...state.audio, original: { muted: false, volume: 0.5 } } })).toEqual([
     'originalAudio',
   ]);
+  // Lane-level output visibility/mute toggles remain permitted while tracks are locked.
+  expect(owners({ zoom: { ...state.zoom, enabled: !state.zoom.enabled } })).toEqual([]);
+  expect(owners({ annotationEffects: { enabled: false, instances: [] } })).toEqual([]);
+  expect(owners({ cursorMotionEnabled: false })).toEqual([]);
+  expect(owners({ audio: { ...state.audio, original: { muted: true, volume: 1 } } })).toEqual([]);
+  expect(owners({ actionsEnabled: false })).toEqual([]);
+  const withCamera = {
+    ...state,
+    webcam: createQuickEditWebcam('project-asset:camera', size, size),
+  };
+  expect(
+    lockedReviewChange(
+      { ...withCamera.ui, lockedTracks: { webcam: true } },
+      withCamera,
+      withReviewTrackOutputVisible(withCamera, 'webcam', false)
+    )
+  ).toBeUndefined();
+  expect(
+    lockedReviewChange(
+      { ...state.ui, lockedTracks: { text: true } },
+      state,
+      withReviewTrackOutputVisible(state, 'text', true)
+    )
+  ).toBeUndefined();
   expect(owners({ audio: { ...state.audio, roleModes: { sfx: 'mute' } } })).toEqual(['music']);
   const laneVolumes = { voiceover: 0.4, music: 1 };
   expect(owners({ audio: { ...state.audio, laneVolumes } })).toEqual(['voiceover']);
@@ -1314,6 +1353,9 @@ it('protects authored changes only on the owning lane, including independent sou
 it('retains the old visibility rule for a lone lifted region until Graphics is switched', async () => {
   const { createReviewRectangle } = await import('../annotation-effects/shape');
   const state = createQuickEditAdvancedState();
+  state.ui.mode = 'advanced';
+  state.ui.tracks.zoom = true;
+  state.zoom.enabled = false;
   delete state.ui.independentGraphics;
   state.annotationEffects = {
     enabled: true,
@@ -1324,4 +1366,118 @@ it('retains the old visibility rule for a lone lifted region until Graphics is s
   expect(usesPreviousGraphicsSwitch(withReviewTrackEnabled(state, 'annotationEffects', true))).toBe(
     false
   );
+
+  // Explicit Graphics output off establishes independentGraphics and stops View fallback.
+  const disabled = withReviewTrackOutputVisible(state, 'annotationEffects', false);
+  expect(disabled.ui.independentGraphics).toBe(true);
+  expect(disabled.annotationEffects?.enabled).toBe(false);
+  expect(usesPreviousGraphicsSwitch(disabled)).toBe(false);
+  const viewOnAfterDisable = withReviewTrackOutputVisible(disabled, 'zoom', true);
+  expect(viewOnAfterDisable.zoom.enabled).toBe(true);
+  expect(usesPreviousGraphicsSwitch(viewOnAfterDisable)).toBe(false);
+  expect(
+    lockedReviewChange({ ...state.ui, lockedTracks: { annotationEffects: true } }, state, disabled)
+  ).toBeUndefined();
+
+  // Explicit Graphics output on also establishes independentGraphics even while View is off.
+  const enabled = withReviewTrackOutputVisible(state, 'annotationEffects', true);
+  expect(enabled.ui.independentGraphics).toBe(true);
+  expect(enabled.annotationEffects?.enabled).toBe(true);
+  expect(usesPreviousGraphicsSwitch(enabled)).toBe(false);
 });
+
+it('preserves existing lane output flags when track inclusion is disabled and re-enabled', async () => {
+  const { createQuickEditWebcam } = await import('./webcam');
+  const size = { width: 160, height: 90 };
+  const state = createQuickEditAdvancedState();
+  state.ui.mode = 'advanced';
+  state.ui.tracks = {
+    ...state.ui.tracks,
+    zoom: true,
+    annotationEffects: true,
+    webcam: true,
+  };
+  state.zoom.enabled = false;
+  state.annotationEffects = { enabled: false, instances: [] };
+  state.webcam = { ...createQuickEditWebcam('project-asset:camera', size, size), enabled: false };
+
+  const disabledZoom = withReviewTrackEnabled(state, 'zoom', false);
+  expect(disabledZoom.zoom.enabled).toBe(false);
+  expect(withReviewTrackEnabled(disabledZoom, 'zoom', true).zoom.enabled).toBe(false);
+
+  const enabledZoom = withReviewTrackOutputVisible(state, 'zoom', true);
+  const reenabledZoom = withReviewTrackEnabled(
+    withReviewTrackEnabled(enabledZoom, 'zoom', false),
+    'zoom',
+    true
+  );
+  expect(reenabledZoom.zoom.enabled).toBe(true);
+
+  const reenabledGraphics = withReviewTrackEnabled(
+    withReviewTrackEnabled(state, 'annotationEffects', false),
+    'annotationEffects',
+    true
+  );
+  expect(reenabledGraphics.annotationEffects?.enabled).toBe(false);
+
+  const reenabledCamera = withReviewTrackEnabled(
+    withReviewTrackEnabled(state, 'webcam', false),
+    'webcam',
+    true
+  );
+  expect(reenabledCamera.webcam?.enabled).toBe(false);
+});
+
+it(
+  'keeps output visibility independent of inclusion, preserves per-clip mute,' +
+    ' and restores legacy actionsEnabled',
+  () => {
+    const state = createQuickEditAdvancedState();
+    state.ui.mode = 'advanced';
+    state.ui.tracks = {
+      ...state.ui.tracks,
+      mouse: true,
+      keyboard: true,
+      voiceover: true,
+      music: true,
+    };
+    state.audio.voiceover = [
+      { ...audioClip('v1'), muted: true },
+      { ...audioClip('v2'), muted: false },
+    ];
+    state.audio.music = [{ ...audioClip('m1'), muted: false }];
+
+    expect(reviewTrackOutputVisible(state, 'mouse')).toBe(true);
+    expect(reviewTrackOutputVisible(state, 'keyboard')).toBe(true);
+    expect(reviewTrackOutputVisible(state, 'voiceover')).toBe(true);
+    expect(reviewTrackOutputVisible(state, 'music')).toBe(true);
+
+    const hiddenMouse = withReviewTrackOutputVisible(state, 'mouse', false);
+    expect(reviewTrackEnabled(hiddenMouse.ui, 'mouse')).toBe(true);
+    expect(reviewTrackOutputVisible(hiddenMouse, 'mouse')).toBe(false);
+    expect(reviewTrackOutputVisible(hiddenMouse, 'keyboard')).toBe(true);
+    expect(hiddenMouse.ui.outputVisibility).toEqual({ mouse: false });
+
+    const restoredMouse = withReviewTrackOutputVisible(hiddenMouse, 'mouse', true);
+    expect(reviewTrackOutputVisible(restoredMouse, 'mouse')).toBe(true);
+    expect(restoredMouse.ui.outputVisibility).toBeUndefined();
+
+    const mutedVoiceover = withReviewTrackOutputVisible(state, 'voiceover', false);
+    expect(reviewTrackEnabled(mutedVoiceover.ui, 'voiceover')).toBe(true);
+    expect(reviewTrackOutputVisible(mutedVoiceover, 'voiceover')).toBe(false);
+    expect(mutedVoiceover.audio.voiceover.map((clip) => clip.muted)).toEqual([true, false]);
+
+    const legacyDisabled: QuickEditAdvancedState = {
+      ...state,
+      actionsEnabled: false,
+    };
+    expect(reviewTrackOutputVisible(legacyDisabled, 'mouse')).toBe(false);
+    expect(reviewTrackOutputVisible(legacyDisabled, 'keyboard')).toBe(false);
+    const restoredSingle = withReviewTrackOutputVisible(legacyDisabled, 'mouse', true);
+    expect(restoredSingle.actionsEnabled).toBe(true);
+    expect(reviewTrackEnabled(restoredSingle.ui, 'mouse')).toBe(true);
+    expect(reviewTrackEnabled(restoredSingle.ui, 'keyboard')).toBe(true);
+    expect(reviewTrackOutputVisible(restoredSingle, 'mouse')).toBe(true);
+    expect(reviewTrackOutputVisible(restoredSingle, 'keyboard')).toBe(false);
+  }
+);

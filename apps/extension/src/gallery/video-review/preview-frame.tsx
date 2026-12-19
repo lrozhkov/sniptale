@@ -1,15 +1,32 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { EditorSettingsButton } from './standalone-settings';
-import { Maximize, Minimize, Pause, Play, Settings, X } from 'lucide-react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react';
+import { Maximize, Settings, X } from 'lucide-react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
-import { ProductRange } from '@sniptale/ui/product-form-controls';
+import { EditorSettingsButton } from './standalone-settings';
 import { useLibraryFullscreen } from '../../composition/library-preview/viewport';
+import { VideoControls } from '../../composition/library-preview/video-controls';
+import { useVideoControlsVisibility } from '../../composition/library-preview/video-controls-visibility';
+import type {
+  PlayerControlsModel,
+  PlayerLiveClock,
+  PlayerScaleMode,
+} from '../../composition/library-preview/video-player-controller';
+import '../../composition/library-preview/video-player.css';
+import '../../composition/library-preview/video-timeline.css';
 import { translate } from '../../platform/i18n';
 import { reviewTimeLabel } from './controls';
 import {
   REVIEW_PLAYBACK_UI_INTERVAL_MS,
   type ReviewPlaybackPresentationClock,
 } from './playback-presentation-clock';
+import { ReviewStageDisplayScaleProvider } from './stage';
 import type { ReviewTransportPosition } from './transport';
 
 /** Native fullscreen retains the mounted scene and its one transport/resource owner. */
@@ -64,19 +81,56 @@ const previewOverlayButtonClassName = [
   'disabled:!cursor-default disabled:!opacity-40',
 ].join(' ');
 
+const FULLSCREEN_CONTROLS_SELECTOR =
+  '[data-ui="gallery.preview.player.controls"], [data-floating-ui-root="true"]';
+
 export function ReviewPreviewFrame(props: PreviewFrameProps) {
   const { fullscreen, failed, setFailed, openSettings } = usePreviewFullscreen(
     props.onOpenPreviewSettings
   );
+  const [displayScale, setDisplayScale] = useState<PlayerScaleMode>('fit');
+  const pointerFullscreenEntry = useRef(false);
+  const keyboardFullscreenEntry = useRef(false);
+  const previousFullscreen = useRef(false);
+  useLayoutEffect(() => {
+    if (previousFullscreen.current !== fullscreen.fullscreen) {
+      previousFullscreen.current = fullscreen.fullscreen;
+      if (fullscreen.fullscreen && pointerFullscreenEntry.current) {
+        pointerFullscreenEntry.current = false;
+        keyboardFullscreenEntry.current = false;
+        fullscreen.frame.current?.focus({ preventScroll: true });
+      } else {
+        pointerFullscreenEntry.current = false;
+        if (!fullscreen.fullscreen) {
+          keyboardFullscreenEntry.current = false;
+          setDisplayScale('fit');
+        }
+      }
+    }
+  }, [fullscreen.fullscreen, fullscreen.frame]);
   const label = translate(
     fullscreen.fullscreen ? 'videoEditor.stage.exitFullscreen' : 'videoEditor.stage.enterFullscreen'
   );
   return (
     <div
       ref={fullscreen.frame}
+      tabIndex={fullscreen.fullscreen ? -1 : undefined}
       data-ui="gallery.videoReview.previewFrame"
-      className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden
-        bg-[var(--sniptale-color-surface-panel)] text-[var(--sniptale-color-text-primary)]"
+      data-fullscreen={fullscreen.fullscreen}
+      data-theme={fullscreen.fullscreen ? 'dark' : undefined}
+      className={`@container/player relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden
+        text-[var(--sniptale-color-text-primary)] focus:outline-none ${
+          fullscreen.fullscreen ? 'bg-black' : 'bg-[var(--sniptale-color-surface-panel)]'
+        }`}
+      onPointerDown={(event) => {
+        if (!fullscreen.fullscreen) return;
+        const target = event.target;
+        if (target instanceof Element && target.closest(FULLSCREEN_CONTROLS_SELECTOR)) return;
+        const focused = document.activeElement;
+        if (focused instanceof Element && focused.closest(FULLSCREEN_CONTROLS_SELECTOR)) {
+          fullscreen.frame.current?.focus({ preventScroll: true });
+        }
+      }}
       onKeyDown={(event) => {
         if (event.defaultPrevented) return;
         if (event.key === 'Escape' && fullscreen.fullscreen) {
@@ -95,11 +149,13 @@ export function ReviewPreviewFrame(props: PreviewFrameProps) {
       }}
     >
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-        {props.children(fullscreen.fullscreen)}
-        {import.meta.env.MODE === 'standalone' && (
+        <ReviewStageDisplayScaleProvider value={fullscreen.fullscreen ? displayScale : 'fit'}>
+          {props.children(fullscreen.fullscreen)}
+        </ReviewStageDisplayScaleProvider>
+        {!fullscreen.fullscreen && import.meta.env.MODE === 'standalone' && (
           <EditorSettingsButton className={previewOverlayButtonClassName + ' left-2'} />
         )}
-        {props.onOpenPreviewSettings ? (
+        {!fullscreen.fullscreen && props.onOpenPreviewSettings ? (
           <ContentToolbarButton
             dataUi="gallery.videoReview.previewSettings"
             className={`${previewOverlayButtonClassName} right-12`}
@@ -111,25 +167,34 @@ export function ReviewPreviewFrame(props: PreviewFrameProps) {
             <Settings size={18} aria-hidden />
           </ContentToolbarButton>
         ) : null}
-        <ContentToolbarButton
-          ref={fullscreen.fullscreenButton}
-          dataUi="gallery.videoReview.fullscreen"
-          className={`${previewOverlayButtonClassName} right-2`}
-          title={label}
-          aria-label={label}
-          disabled={!fullscreen.fullscreen && (props.disabled || !document.fullscreenEnabled)}
-          onClick={() => {
-            setFailed(false);
-            if (fullscreen.fullscreen) void fullscreen.exitFullscreen();
-            else fullscreen.enterFullscreen();
-          }}
-        >
-          {fullscreen.fullscreen ? (
-            <Minimize size={18} aria-hidden />
-          ) : (
+        {!fullscreen.fullscreen ? (
+          <ContentToolbarButton
+            ref={fullscreen.fullscreenButton}
+            dataUi="gallery.videoReview.fullscreen"
+            className={`${previewOverlayButtonClassName} right-2`}
+            title={label}
+            aria-label={label}
+            disabled={props.disabled || !document.fullscreenEnabled}
+            onPointerDown={() => {
+              pointerFullscreenEntry.current = true;
+              keyboardFullscreenEntry.current = false;
+            }}
+            onKeyDown={() => {
+              pointerFullscreenEntry.current = false;
+              keyboardFullscreenEntry.current = true;
+            }}
+            onClick={(event) => {
+              if (event.detail > 0) {
+                pointerFullscreenEntry.current = true;
+                keyboardFullscreenEntry.current = false;
+              }
+              setFailed(false);
+              fullscreen.enterFullscreen();
+            }}
+          >
             <Maximize size={18} aria-hidden />
-          )}
-        </ContentToolbarButton>
+          </ContentToolbarButton>
+        ) : null}
       </div>
       {failed ? (
         <div role="alert" className="flex items-center gap-2 px-3 py-1 text-xs">
@@ -143,7 +208,12 @@ export function ReviewPreviewFrame(props: PreviewFrameProps) {
         </div>
       ) : null}
       {fullscreen.fullscreen ? (
-        <ReviewFullscreenTransport
+        <ReviewFullscreenControls
+          frameRef={fullscreen.frame}
+          exitButtonRef={fullscreen.fullscreenButton}
+          initialKeyboard={keyboardFullscreenEntry.current}
+          displayScale={displayScale}
+          onDisplayScaleChange={setDisplayScale}
           time={props.time}
           clock={props.clock}
           readPosition={props.readPosition}
@@ -152,98 +222,90 @@ export function ReviewPreviewFrame(props: PreviewFrameProps) {
           disabled={props.disabled}
           onPlay={props.onPlay}
           onSeek={props.onSeek}
-          onExit={fullscreen.exitFullscreen}
+          onExit={() => void fullscreen.exitFullscreen()}
         />
       ) : null}
     </div>
   );
 }
 
-/** The fullscreen rail displays transport time without scheduling a React update. */
-function ReviewFullscreenTransport(
+/** Narrow editor adapter feeding the shared VideoControls deck via an imperative playback clock. */
+function ReviewFullscreenControls(
   props: Pick<
     PreviewFrameProps,
     'time' | 'duration' | 'playing' | 'disabled' | 'clock' | 'readPosition' | 'onPlay' | 'onSeek'
-  > & { onExit(): void }
+  > & {
+    frameRef: RefObject<HTMLDivElement | null>;
+    exitButtonRef: RefObject<HTMLButtonElement | null>;
+    initialKeyboard: boolean;
+    displayScale: PlayerScaleMode;
+    onDisplayScaleChange(mode: PlayerScaleMode): void;
+    onExit(): void;
+  }
 ) {
-  const { clock, readPosition, time, duration, playing } = props;
-  const lastTime = useRef(time);
-  const seek = useRef<HTMLInputElement>(null);
-  const readout = useRef<HTMLSpanElement>(null);
-  useLayoutEffect(() => {
-    let pending: ReturnType<typeof setTimeout> | undefined;
-    const publish = () => {
-      const current = readPosition ? (readPosition().resultTime ?? lastTime.current) : time;
-      lastTime.current = current;
-      if (seek.current) {
-        const clamped = Math.min(duration, Math.max(0, current));
-        const value = Math.min(duration, Math.round(clamped * 100) / 100);
-        // Keep React's input change tracking synchronized with the native slider.
-        if (seek.current.valueAsNumber !== value) seek.current.value = String(value);
-        const fill = `${duration > 0 ? Math.round((clamped / duration) * 1000) / 10 : 0}%`;
-        if (seek.current.style.getPropertyValue('--sniptale-range-fill-ratio') !== fill)
-          seek.current.style.setProperty('--sniptale-range-fill-ratio', fill);
-      }
-      const text = readout.current?.firstChild;
-      const label = `${reviewTimeLabel(current)} / ${reviewTimeLabel(duration)}`;
-      if (text instanceof Text && text.nodeValue !== label) text.nodeValue = label;
-    };
-    const observe = () => {
-      if (!clock?.isPlaying()) {
-        clearTimeout(pending);
-        pending = undefined;
-        publish();
-      } else if (pending === undefined) {
-        pending = setTimeout(() => {
-          pending = undefined;
-          publish();
-        }, REVIEW_PLAYBACK_UI_INTERVAL_MS);
-      }
-    };
-    const unsubscribe = clock?.subscribe(observe);
-    publish();
-    return () => {
-      clearTimeout(pending);
-      unsubscribe?.();
-    };
-  }, [clock, readPosition, time, duration, playing]);
-  return (
-    <div
-      data-ui="gallery.videoReview.fullscreenTransport"
-      className="flex min-h-10 shrink-0 items-center gap-2 border-t
-            border-[var(--sniptale-color-border-soft)] px-3 py-2"
-    >
-      <ContentToolbarButton
-        disabled={props.disabled}
-        onClick={props.onPlay}
-        aria-label={translate(playing ? 'gallery.videoReview.pause' : 'gallery.videoReview.play')}
-      >
-        {playing ? <Pause size={16} aria-hidden /> : <Play size={16} aria-hidden />}
-      </ContentToolbarButton>
-      <ProductRange
-        ref={seek}
-        className="min-w-12 flex-1"
-        min={0}
-        max={duration}
-        step={0.01}
-        defaultValue={Math.min(duration, Math.max(0, time))}
-        disabled={props.disabled || duration <= 0}
-        aria-label={translate('videoEditor.stage.fullscreenSeek')}
-        onChange={(event) => props.onSeek(Number(event.currentTarget.value))}
-      />
-      <span
-        ref={readout}
-        className="whitespace-nowrap text-xs tabular-nums text-[var(--sniptale-color-text-secondary)]"
-      >
-        {`${reviewTimeLabel(time)} / ${reviewTimeLabel(duration)}`}
-      </span>
-      <ContentToolbarButton
-        tone="close"
-        onClick={props.onExit}
-        aria-label={translate('videoEditor.stage.exitFullscreen')}
-      >
-        <X size={16} aria-hidden />
-      </ContentToolbarButton>
-    </div>
+  const {
+    clock,
+    readPosition,
+    time,
+    duration,
+    playing,
+    disabled,
+    frameRef,
+    exitButtonRef,
+    initialKeyboard,
+    displayScale,
+    onDisplayScaleChange,
+    onPlay,
+    onSeek,
+    onExit,
+  } = props;
+  const visibility = useVideoControlsVisibility({
+    container: frameRef,
+    src: 'review-fullscreen',
+    fullscreen: true,
+    canHide: playing && !disabled,
+    initialKeyboard,
+  });
+  const liveClock = useMemo<PlayerLiveClock>(
+    () => ({
+      subscribe: (listener) => clock?.subscribe(listener) ?? (() => {}),
+      isPlaying: () => clock?.isPlaying() ?? false,
+      readTime: () => (readPosition ? readPosition().resultTime : time),
+      intervalMs: REVIEW_PLAYBACK_UI_INTERVAL_MS,
+      formatTime: reviewTimeLabel,
+    }),
+    [clock, readPosition, time]
   );
+  const model: PlayerControlsModel = {
+    surface: 'editor-fullscreen',
+    fullscreen: true,
+    ready: true,
+    playing,
+    pending: false,
+    disabled,
+    timeSource: {
+      time,
+      duration,
+      formatTime: reviewTimeLabel,
+      liveClock,
+    },
+    onTogglePlayback: onPlay,
+    onSeek,
+    onToggleFullscreen: onExit,
+    scale: {
+      mode: displayScale,
+      onChange: onDisplayScaleChange,
+    },
+    labels: {
+      play: translate('gallery.videoReview.play'),
+      pause: translate('gallery.videoReview.pause'),
+      seek: translate('videoEditor.stage.fullscreenSeek'),
+      exitFullscreen: translate('videoEditor.stage.exitFullscreen'),
+    },
+    dataUi: {
+      fullscreenButton: 'gallery.videoReview.fullscreen',
+    },
+    fullscreenButtonRef: exitButtonRef,
+  };
+  return <VideoControls model={model} visibility={visibility} />;
 }

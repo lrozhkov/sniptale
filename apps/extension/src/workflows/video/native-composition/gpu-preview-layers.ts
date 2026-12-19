@@ -90,7 +90,11 @@ import {
 } from '../../../features/video/composition/draw/effects/cursor';
 import { resolveCompositionPaintBounds } from '../../../features/video/composition/draw/paint-bounds';
 
-import { resolveActiveCameraSplit } from '../../../features/video/composition/camera-split';
+import {
+  cameraSplitScreenInverse,
+  resolveActiveCameraSplit,
+} from '../../../features/video/composition/camera-split';
+import { hasCameraSplitScreenTransform } from '../../../features/video/project/camera/split';
 import type { resolveVideoCompositionRenderPasses } from '../../../features/video/composition/timeline/render';
 import type { PreviewSceneRenderInput as Input } from './types';
 import { resolvePreviewCompositionFrameSize } from './canvas';
@@ -734,12 +738,14 @@ export async function buildNativeGpuPreviewLayers(args: {
         }
       return { layers: dense(result), release };
     }
-    let layers: GpuPreviewLayer[] = args.background ? [args.background] : [];
     const split = resolveActiveCameraSplit(
       input.project,
       input.currentTime,
       passes.overlayFrame.visualLayers
     );
+    const splitTransformsScreen = hasCameraSplitScreenTransform(split?.screen);
+    let layers: GpuPreviewLayer[] =
+      !splitTransformsScreen && args.background ? [args.background] : [];
     const orderedLayers = resolveEffectRuntimeVisualLayers(
       passes.overlayFrame.visualLayers.filter((layer) => layer.clipId !== split?.clipId),
       args.effects?.overlayFrames
@@ -961,57 +967,49 @@ export async function buildNativeGpuPreviewLayers(args: {
         )
       );
     if (split) {
-      const screen = split.screen;
-      const projection: QuickEditHomography = [
-        screen.width,
-        0,
-        screen.x * logical.width,
-        0,
-        screen.height,
-        screen.y * logical.height,
-        0,
-        0,
-        1,
-      ];
-      const inverse = invertQuickEditProjection(projection);
-      if (!inverse) throw new Error('Camera split projection is unavailable.');
-      const screenLayer: GpuPreviewLayer = { ...groupLayer(layers), inverse };
-      const clippedScreen = screen.clip
-        ? groupLayer([
-            screenLayer,
-            {
-              ...raster((context) => {
-                context.fillStyle = '#fff';
-                context.fillRect(
-                  screen.clip!.x * logical.width,
-                  screen.clip!.y * logical.height,
-                  screen.clip!.width * logical.width,
-                  screen.clip!.height * logical.height
-                );
-              }),
-              blend: 'mask',
-            },
-          ])
-        : screenLayer;
-      layers = [
-        raster((context) => {
-          context.fillStyle = '#101014';
-          context.fillRect(0, 0, logical.width, logical.height);
-        }),
-        clippedScreen,
-        ...mergeSharp(paintLayers([split.layer], args.effects?.overlayFrames)),
-      ];
-      const masked = sceneMasks(sceneMasks(layers), split.clipId);
-      const cameraMask = raster((context) => {
-        context.fillStyle = '#fff';
-        context.fillRect(
-          split.camera.x * logical.width,
-          split.camera.y * logical.height,
-          split.camera.width * logical.width,
-          split.camera.height * logical.height
-        );
-      });
-      layers.push(groupLayer([...masked, { ...cameraMask, blend: 'mask' }]));
+      const cameraLayers = mergeSharp(paintLayers([split.layer], args.effects?.overlayFrames));
+      if (splitTransformsScreen) {
+        const screen = split.screen;
+        const inverse = cameraSplitScreenInverse(screen, logical);
+        const screenLayer: GpuPreviewLayer = { ...groupLayer(layers), inverse };
+        const clippedScreen = screen.clip
+          ? groupLayer([
+              screenLayer,
+              {
+                ...raster((context) => {
+                  context.fillStyle = '#fff';
+                  context.fillRect(
+                    screen.clip!.x * logical.width,
+                    screen.clip!.y * logical.height,
+                    screen.clip!.width * logical.width,
+                    screen.clip!.height * logical.height
+                  );
+                }),
+                blend: 'mask',
+              },
+            ])
+          : screenLayer;
+        layers = [...(args.background ? [args.background] : []), clippedScreen, ...cameraLayers];
+      } else {
+        layers = [...layers, ...cameraLayers];
+      }
+      if (
+        passes.overlayFrame.sceneSpotlights?.some(
+          (state) => state.afterClipId === undefined || state.afterClipId === split.clipId
+        )
+      ) {
+        const masked = sceneMasks(sceneMasks(layers), split.clipId);
+        const cameraMask = raster((context) => {
+          context.fillStyle = '#fff';
+          context.fillRect(
+            split.camera.x * logical.width,
+            split.camera.y * logical.height,
+            split.camera.width * logical.width,
+            split.camera.height * logical.height
+          );
+        });
+        layers.push(groupLayer([...masked, { ...cameraMask, blend: 'mask' }]));
+      }
     }
     return { layers: dense(layers), release };
   } catch (error) {

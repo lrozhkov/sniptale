@@ -100,29 +100,36 @@ vi.mock('./use-annotation-effects-catalog', () => ({
   }),
 }));
 
+const timelineMockState = vi.hoisted(() => ({
+  lastProps: null as Parameters<typeof import('./timeline').ReviewTimeline>[0] | null,
+}));
+
 // The timeline scroll chrome is outside this source-replacement proof; the real binding and lane remain mounted.
 vi.mock('./timeline', () => ({
-  ReviewTimeline: (props: Parameters<typeof import('./timeline').ReviewTimeline>[0]) => (
-    <>
-      {props.trackControls}
-      {props.tools}
-      {(['keyboard', 'mouse'] as const).map((family) => (
-        <button
-          key={family}
-          data-test-family={family}
-          aria-pressed={family === 'keyboard' ? props.keyboardEnabled : props.mouseEnabled}
-          onClick={() => props.onToggleFamily?.(family)}
-        >
-          {family}
-        </button>
-      ))}
-      {props.annotationEffectsTrack}
-      {props.zoomTrack}
-      {Object.entries(props.audioTracks ?? {}).map(([key, lane]) => (
-        <div key={key}>{lane}</div>
-      ))}
-    </>
-  ),
+  ReviewTimeline: (props: Parameters<typeof import('./timeline').ReviewTimeline>[0]) => {
+    timelineMockState.lastProps = props;
+    return (
+      <>
+        {props.trackControls}
+        {props.tools}
+        {(['keyboard', 'mouse'] as const).map((family) => (
+          <button
+            key={family}
+            data-test-family={family}
+            aria-pressed={family === 'keyboard' ? props.keyboardEnabled : props.mouseEnabled}
+            onClick={() => props.onToggleFamily?.(family)}
+          >
+            {family}
+          </button>
+        ))}
+        {props.annotationEffectsTrack}
+        {props.zoomTrack}
+        {Object.entries(props.audioTracks ?? {}).map(([key, lane]) => (
+          <div key={key}>{lane}</div>
+        ))}
+      </>
+    );
+  },
 }));
 vi.mock('../../workflows/video-review/media-index', async (original) => ({
   ...(await original<typeof import('../../workflows/video-review/media-index')>()),
@@ -215,6 +222,7 @@ function BindingHarness({
   failure,
   clock,
   commands,
+  noteRangeSelection,
 }: {
   loaded: LoadedReview;
   beforeAction?: (action: () => void) => void;
@@ -224,6 +232,7 @@ function BindingHarness({
   failure?: ReturnType<typeof useReviewEditorState>['annotationEffects']['failure'];
   clock?: ReviewPlaybackPresentationClock;
   commands?: ReviewCommandPort;
+  noteRangeSelection?: boolean;
 }) {
   const state = useReviewEditorState(loaded);
   onState(state);
@@ -254,6 +263,9 @@ function BindingHarness({
         editing={state.editing}
         edits={state.snapshot.document.edits}
         annotations={state.snapshot.document.annotations}
+        selectedAnnotationId={state.composer.annotation?.id ?? state.selected?.id ?? null}
+        hoveredAnnotation={state.hoveredAnnotation}
+        noteRangeSelection={noteRangeSelection}
         source={state.source}
         busy={state.busy}
         composerBusy={false}
@@ -264,7 +276,9 @@ function BindingHarness({
         outputTime={state.timeline.outputTime}
         toOutputTime={state.timeline.toOutputTime}
         onCutPlacement={vi.fn()}
+        setTrackLocked={state.setTrackLocked}
         setTrackVisibility={state.setTrackVisibility}
+        setTrackOutputVisibility={state.advancedState.setTrackOutputVisibility}
         setMode={state.setMode}
         telemetryAvailable={false}
         time={state.time}
@@ -800,7 +814,8 @@ it('admits track changes and falls back after disabling or replacing the source'
 });
 
 it.each(['keyboard', 'mouse'] as const)(
-  'first %s eye click restores a retained disabled lane and Undo',
+  're-enabling a retained disabled %s lane restores actionsEnabled and Undo' +
+    ' while output toggle stays independent of track inclusion',
   async (family) => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.stubGlobal(
@@ -826,10 +841,19 @@ it.each(['keyboard', 'mouse'] as const)(
       inspectVideoWorkspace({ ...loaded.snapshot.workspace, history: [operation], cursor: 1 })
         .failure
     ).toBeNull();
-    const host = document.createElement('div');
-    const root = createRoot(host);
+    const dialog = document.createElement('dialog');
+    dialog.open = true;
+    dialog.dataset['ui'] = 'gallery.videoReview.dialog';
+    document.body.append(dialog);
+    const root = createRoot(dialog);
     let current: ReturnType<typeof useReviewEditorState> | undefined;
-    const button = () => host.querySelector<HTMLButtonElement>(`[data-test-family="${family}"]`)!;
+    const button = () => dialog.querySelector<HTMLButtonElement>(`[data-test-family="${family}"]`)!;
+    const plus = () =>
+      dialog.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.trackControlsAdd"]');
+    const labelKey =
+      family === 'keyboard'
+        ? 'gallery.videoReview.historyKeyboard'
+        : 'gallery.videoReview.historyMouse';
     try {
       await act(async () =>
         root.render(
@@ -842,13 +866,36 @@ it.each(['keyboard', 'mouse'] as const)(
         )
       );
       expect(button().getAttribute('aria-pressed')).toBe('false');
+      await act(async () => plus()!.click());
+      const item = Array.from(
+        dialog.querySelectorAll<HTMLButtonElement>(
+          '[data-ui="gallery.videoReview.trackControlsAddMenu"] [role="menuitem"]'
+        )
+      ).find((node) => node.textContent === translate(labelKey))!;
+      expect(item).toBeDefined();
+      await act(async () => {
+        item.click();
+        await current!.flushAdvanced();
+      });
+      expect(button().getAttribute('aria-pressed')).toBe('true');
+      expect(current!.advanced.actionsEnabled).toBe(true);
+      expect(current!.advanced.ui.tracks[family]).toBe(true);
+      expect(current!.advanced.ui.tracks[family === 'keyboard' ? 'mouse' : 'keyboard']).toBe(false);
+
+      // Toggling the eye button suppresses output visibility without disabling ui.tracks[family].
+      await act(async () => {
+        button().click();
+        await current!.flushAdvanced();
+      });
+      expect(button().getAttribute('aria-pressed')).toBe('false');
+      expect(current!.advanced.ui.tracks[family]).toBe(true);
       await act(async () => {
         button().click();
         await current!.flushAdvanced();
       });
       expect(button().getAttribute('aria-pressed')).toBe('true');
-      expect(current!.advanced.actionsEnabled).toBe(true);
-      expect(current!.advanced.ui.tracks[family === 'keyboard' ? 'mouse' : 'keyboard']).toBe(false);
+      expect(current!.advanced.ui.tracks[family]).toBe(true);
+
       await act(async () => current!.flushAdvanced());
       await act(async () => loaded.session.history('undo'));
       expect(button().getAttribute('aria-pressed')).toBe('false');
@@ -857,6 +904,7 @@ it.each(['keyboard', 'mouse'] as const)(
     } finally {
       await act(async () => root.unmount());
       await loaded.session.dispose();
+      dialog.remove();
       vi.unstubAllGlobals();
     }
   }
@@ -1142,6 +1190,8 @@ it('gates excluded-track + menu items by availability, preserves order, and re-e
         }}
         edits={state.snapshot.document.edits}
         annotations={state.snapshot.document.annotations}
+        selectedAnnotationId={state.composer.annotation?.id ?? state.selected?.id ?? null}
+        hoveredAnnotation={state.hoveredAnnotation}
         source={state.source}
         busy={false}
         composerBusy={false}
@@ -1756,6 +1806,313 @@ it('hands off to trackSettings after Tab dismiss and return to closed + during h
     barrier.releaseAll();
     await act(async () => root.unmount());
     await loaded.session.dispose();
+    dialog.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it(
+  'keeps disabled tracks hidden outside settings, re-enableable when locked,' +
+    ' and preserves audio per-clip mute flags',
+  async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      }
+    );
+    const dialog = document.createElement('dialog');
+    dialog.open = true;
+    dialog.dataset['ui'] = 'gallery.videoReview.dialog';
+    document.body.append(dialog);
+    const root = createRoot(dialog);
+    const loaded = resource('unified-track-model', true);
+    await loaded.session.setTrackControl('audio', { enabled: true });
+    await loaded.session.setTrackControl('zoom', { locked: true });
+    let current: ReturnType<typeof useReviewEditorState> | undefined;
+    const settings = () =>
+      dialog.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.trackSettings"]')!;
+    const plus = () =>
+      dialog.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.trackControlsAdd"]');
+    try {
+      await act(async () =>
+        root.render(
+          <BindingHarness
+            loaded={loaded}
+            onState={(state) => {
+              current = state;
+            }}
+          />
+        )
+      );
+      await act(async () => {
+        current!.audio.addImported(
+          {
+            id: 'v-muted',
+            assetId: 'asset:1',
+            timelineStart: 0,
+            sourceOffset: 0,
+            duration: 1,
+            volume: 1,
+            muted: true,
+            fadeIn: 0,
+            fadeOut: 0,
+          },
+          'voiceover'
+        );
+        current!.audio.addImported(
+          {
+            id: 'v-open',
+            assetId: 'asset:2',
+            timelineStart: 2,
+            sourceOffset: 0,
+            duration: 1,
+            volume: 1,
+            muted: false,
+            fadeIn: 0,
+            fadeOut: 0,
+          },
+          'voiceover'
+        );
+        await current!.flushAdvanced();
+      });
+      expect(dialog.querySelector('[data-review-track="zoom"]')).not.toBeNull();
+
+      // Enter settings, disable locked zoom track, exit settings: row is hidden and listed in +.
+      await act(async () => settings().click());
+      const zoomSwitch = () =>
+        dialog.querySelector<HTMLButtonElement>(
+          '[data-review-header-track="zoom"] [role="switch"]'
+        )!;
+      expect(zoomSwitch().disabled).toBe(false);
+      await act(async () => {
+        zoomSwitch().click();
+        await current!.flushAdvanced();
+      });
+      expect(current!.advanced.ui.tracks.zoom).toBe(false);
+      await act(async () => settings().click());
+      expect(dialog.querySelector('[data-review-track="zoom"]')).toBeNull();
+      expect(plus()).not.toBeNull();
+
+      // Voiceover lane mute toggles lane output without mutating per-clip muted flags or ui.tracks.voiceover.
+      const voiceMute = dialog.querySelector<HTMLButtonElement>(
+        '[data-review-header-track="voiceover"] [data-track-controls] button'
+      )!;
+      expect(voiceMute.getAttribute('aria-pressed')).toBe('true');
+      await act(async () => {
+        voiceMute.click();
+        await current!.flushAdvanced();
+      });
+      expect(voiceMute.getAttribute('aria-pressed')).toBe('false');
+      expect(current!.advanced.ui.tracks.voiceover).toBe(true);
+      expect(current!.advanced.audio.voiceover.map((clip) => clip.muted)).toEqual([true, false]);
+    } finally {
+      await act(async () => root.unmount());
+      await loaded.session.dispose();
+      dialog.remove();
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
+  }
+);
+
+it('forwards selectedAnnotationId and the stable hoveredAnnotation store to ReviewTimeline', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  const dialog = document.createElement('dialog');
+  dialog.open = true;
+  dialog.dataset['ui'] = 'gallery.videoReview.dialog';
+  document.body.append(dialog);
+  const root = createRoot(dialog);
+  const loaded = resource('task-marker-state');
+  let current: ReturnType<typeof useReviewEditorState> | undefined;
+  try {
+    await act(async () =>
+      root.render(
+        <BindingHarness
+          loaded={loaded}
+          onState={(state) => {
+            current = state;
+          }}
+        />
+      )
+    );
+    const initialHovered = timelineMockState.lastProps?.hoveredAnnotation;
+    expect(timelineMockState.lastProps?.selectedAnnotationId).toBeNull();
+    expect(initialHovered).toBe(current!.hoveredAnnotation);
+
+    const note = { id: 'note-1', text: 'Check frame', anchor: { kind: 'point' as const, time: 1 } };
+    await act(async () => {
+      current!.setSelected(note);
+    });
+    expect(timelineMockState.lastProps?.selectedAnnotationId).toBe('note-1');
+    expect(timelineMockState.lastProps?.hoveredAnnotation).toBe(initialHovered);
+    expect(timelineMockState.lastProps?.noteRangeSelection).toBeUndefined();
+
+    await act(async () =>
+      root.render(
+        <BindingHarness
+          loaded={loaded}
+          noteRangeSelection
+          onState={(state) => {
+            current = state;
+          }}
+        />
+      )
+    );
+    expect(timelineMockState.lastProps?.noteRangeSelection).toBe(true);
+  } finally {
+    await act(async () => root.unmount());
+    await loaded.session.dispose();
+    dialog.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('routes the mounted Graphics eye through canonical output visibility on a locked legacy fixture', async () => {
+  const { createReviewRectangle } =
+    await import('../../features/video/review/annotation-effects/shape');
+  const { usesPreviousGraphicsSwitch } =
+    await import('../../features/video/review/advanced/track-controls');
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  const dialog = document.createElement('dialog');
+  dialog.open = true;
+  dialog.dataset['ui'] = 'gallery.videoReview.dialog';
+  document.body.append(dialog);
+  const root = createRoot(dialog);
+  const legacy = createQuickEditAdvancedState();
+  legacy.ui.mode = 'advanced';
+  legacy.ui.tracks = { ...legacy.ui.tracks, zoom: true, annotationEffects: true };
+  legacy.ui.lockedTracks = { annotationEffects: true };
+  delete legacy.ui.independentGraphics;
+  legacy.zoom.enabled = false;
+  legacy.annotationEffects = {
+    enabled: true,
+    instances: [],
+    shapeClips: [createReviewRectangle(0, 3, 0, true)],
+  };
+  const snapshot: VideoWorkspaceSnapshot = {
+    workspace: {
+      aggregateId: 'recording:legacy-graphics-eye',
+      sourceAssetId: 'legacy-graphics-eye',
+      formatVersion: 1,
+      source: { duration: 4, width: 640, height: 360, mimeType: 'video/webm', size: 5 },
+      revision: 1,
+      cursor: 0,
+      history: [],
+      advanced: legacy,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+    draft: null,
+  };
+  const read = vi.fn(async () => structuredClone(snapshot));
+  const session = createVideoReviewSession(snapshot, {
+    readVideoWorkspace: read,
+    moveVideoWorkspaceHistory: read,
+    saveVideoWorkspaceAdvanced: read,
+    saveVideoWorkspaceDraft: read,
+    commitVideoWorkspace: read,
+    saveVideoWorkspaceSnapshot: read,
+  });
+  session.setAutosaveEnabled(false);
+  const loaded: LoadedReview = {
+    source: snapshot.workspace.source,
+    snapshot,
+    session,
+    file: new File(['video'], 'video.webm'),
+    filename: 'video.webm',
+    url: 'blob:legacy-graphics-eye',
+    telemetry: null,
+  };
+  let current: ReturnType<typeof useReviewEditorState> | undefined;
+  const graphicsEye = () =>
+    dialog.querySelector<HTMLButtonElement>(
+      '[data-review-header-track="annotationEffects"] [data-track-controls] button'
+    )!;
+  try {
+    await act(async () =>
+      root.render(
+        <BindingHarness
+          loaded={loaded}
+          onState={(state) => {
+            current = state;
+          }}
+        />
+      )
+    );
+
+    // Before explicit user switch, legacy compatibility follows View (off).
+    expect(usesPreviousGraphicsSwitch(current!.advanced)).toBe(true);
+    expect(current!.features.annotationEffectsApplied).toBe(false);
+    expect(current!.features.annotationEffects).toBeUndefined();
+    expect(graphicsEye().getAttribute('aria-pressed')).toBe('true');
+
+    // Explicit Graphics eye off on a locked row establishes independentGraphics.
+    await act(async () => {
+      graphicsEye().click();
+      await current!.flushAdvanced();
+    });
+    expect(graphicsEye().getAttribute('aria-pressed')).toBe('false');
+    expect(current!.advanced.annotationEffects?.enabled).toBe(false);
+    expect(session.getSnapshot().snapshot.workspace.advanced.ui.independentGraphics).toBe(true);
+    expect(usesPreviousGraphicsSwitch(current!.advanced)).toBe(false);
+
+    // Turning View on thereafter does not reactivate moved graphics.
+    await act(async () => {
+      await session.setTrackControl('zoom', { outputVisible: true });
+    });
+    expect(current!.features.zoomApplied).toBe(true);
+    expect(current!.features.annotationEffectsApplied).toBe(false);
+    expect(current!.features.annotationEffects).toBeUndefined();
+
+    // Explicit Graphics eye on keeps moved graphics active even when View is turned off.
+    await act(async () => {
+      graphicsEye().click();
+      await current!.flushAdvanced();
+    });
+    expect(graphicsEye().getAttribute('aria-pressed')).toBe('true');
+    expect(current!.advanced.annotationEffects?.enabled).toBe(true);
+    expect(current!.features.annotationEffectsApplied).toBe(true);
+    expect(current!.features.annotationEffects?.shapeClips).toHaveLength(1);
+
+    await act(async () => {
+      await session.setTrackControl('zoom', { outputVisible: false });
+    });
+    expect(current!.features.zoomApplied).toBe(false);
+    expect(current!.features.annotationEffectsApplied).toBe(true);
+    expect(current!.features.annotationEffects?.shapeClips).toHaveLength(1);
+
+    // Undo reverts the canonical Graphics output command while keeping independentGraphics.
+    await act(async () => {
+      await session.history('undo');
+      await session.history('undo');
+    });
+    expect(current!.advanced.annotationEffects?.enabled).toBe(false);
+    expect(session.getSnapshot().snapshot.workspace.advanced.ui.independentGraphics).toBe(true);
+  } finally {
+    await act(async () => root.unmount());
+    await session.dispose();
     dialog.remove();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();

@@ -913,6 +913,7 @@ it.each([
     'keyframe-markers.tsx',
     [
       'cursor-motion-editor.test.tsx',
+      'keyframe-markers.test.tsx',
       'review-selection.integration.test.tsx',
       'use-review-selection.test.ts',
       'zoom-track.test.tsx',
@@ -953,4 +954,29 @@ it('routes live tracking and source access to the inspector and protected frame 
   expect(tests(`${workflow}/source-access.ts`)).toEqual(
     expect.arrayContaining([tracking, `${gallery}/agent-output.test.ts`])
   );
+});
+
+it('keeps track control request queue changes on exact mounted and persistence proof', async () => {
+  const module = await importOwnerMap();
+  const { resolveLocalFocusedCoverageOwnerTests } =
+    await import('./focused-coverage-owner-tests.mjs');
+  const gallery = 'apps/extension/src/gallery/video-review';
+  const workflow = 'apps/extension/src/workflows/video-review';
+  const expected = [
+    `${gallery}/annotation-effects-editor.test.tsx`,
+    `${gallery}/connected-edits.test.ts`,
+    `${gallery}/review-selection.integration.test.tsx`,
+    `${gallery}/timeline-binding.test.tsx`,
+    `${gallery}/track-row.test.tsx`,
+    `${gallery}/use-advanced.autosave.test.tsx`,
+    `${gallery}/use-advanced.test.tsx`,
+    `${workflow}/session-buffer-autosave.test.ts`,
+    `${workflow}/session.autosave.test.ts`,
+    `${workflow}/session.project-purge.test.ts`,
+    `${workflow}/session.test.ts`,
+  ];
+
+  const file = `${gallery}/use-track-control-requests.ts`;
+  expect(module.resolveMappedCoverageOwnerTests(file)).toEqual(expected);
+  expect(resolveLocalFocusedCoverageOwnerTests(file)).toEqual(expected);
 });

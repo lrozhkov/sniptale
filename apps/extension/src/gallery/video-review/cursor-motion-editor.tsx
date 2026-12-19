@@ -78,7 +78,11 @@ import type { ReviewTrackProjection } from './track-projection';
 import { ReviewInspectorSections, reviewInspectorActions } from './inspector-sections';
 import { SegmentedRow } from '../../ui/compact-inspector-controls';
 import { DraftNumericRow } from '../../ui/compact-inspector-controls/numeric-preview';
-import { useReviewTimelineSnap } from './timeline-magnets';
+import {
+  useReviewTimelineMagnet,
+  useReviewTimelineMagnetModifier,
+  type ReviewMagnetHighlight,
+} from './timeline-magnets';
 import { useReviewGestureGuide } from './timeline-resize-guide';
 import {
   advanceReviewTimelineDragIntent,
@@ -867,15 +871,29 @@ function CursorMotionPill({
   compact: boolean;
   activeDrag: RefObject<{ node: HTMLDivElement; pointerId: number } | null>;
 }) {
-  const snap = useReviewTimelineSnap(
-    m.visualAnchor
-      ? { output: projection.display.sourceToDisplay, fromDisplay: (time) => time }
-      : { output: projection.output, fromDisplay: projection.display.displayToResult }
-  );
+  const display = projection.display;
+  const displayClock = !!m.visualAnchor;
+  const clipMagnet = useReviewTimelineMagnet({
+    domain: displayClock ? 'display' : 'result',
+    filterDisplay: displayClock
+      ? undefined
+      : (displayTime) =>
+          !display.parts.some(
+            (part) =>
+              part.segment.kind === 'cut' &&
+              displayTime > part.start + 1e-6 &&
+              displayTime < part.end - 1e-6
+          ),
+  });
+  const pointMagnet = useReviewTimelineMagnet({
+    domain: 'display',
+  });
   const [draft, setDraft] = useState<{ start: number; end: number }>();
   const [pointDraft, setPointDraft] = useState<{ id: string; at: number } | null>(null);
   const drag = useRef<{
     x: number;
+    latestX: number;
+    bypass: boolean;
     width: number;
     laneLeft: number;
     edge: 'start' | 'end' | 'move';
@@ -913,14 +931,13 @@ function CursorMotionPill({
   const suppressMarkerClickId = useRef<string | null>(null);
   useReviewDragEscape(drag, () => {
     activeDrag.current = null;
+    clipMagnet.highlight(null);
     suppressPillClick.current = true;
     suppressMarkerClickId.current = null;
     setDraft(undefined);
     setPointDraft(null);
   });
-  const display = projection.display;
   const segments = useMemo(() => display.parts.map((part) => part.segment), [display]);
-  const displayClock = !!m.visualAnchor;
   const displayStart = displayReviewVisualAnchor(m, display);
   const displayEnd = displayReviewVisualAnchor(m, display, m.end - m.start);
   const range = draft
@@ -953,6 +970,7 @@ function CursorMotionPill({
     suppressPillClick.current = false;
     suppressMarkerClickId.current = null;
     if (d.node.hasPointerCapture(d.pointerId)) d.node.releasePointerCapture(d.pointerId);
+    clipMagnet.highlight(null);
     setDraft(undefined);
     setPointDraft(null);
   };
@@ -975,6 +993,8 @@ function CursorMotionPill({
       if (resolveCursorMotionPointPresentedTime(m, item.at, segments) === null) return;
       drag.current = {
         x: event.clientX,
+        latestX: event.clientX,
+        bypass: event.altKey,
         width: laneBounds.width,
         laneLeft: laneBounds.left,
         edge: 'move',
@@ -999,6 +1019,8 @@ function CursorMotionPill({
     const mode = edge === 'start' || edge === 'end' ? edge : 'move';
     drag.current = {
       x: event.clientX,
+      latestX: event.clientX,
+      bypass: event.altKey,
       width: laneBounds.width,
       laneLeft: laneBounds.left,
       edge: mode,
@@ -1017,6 +1039,145 @@ function CursorMotionPill({
   };
   const pointDisplayTime = (at: number) =>
     displayReviewVisualAnchor(m, display, at * (m.end - m.start));
+  const applyPointMove = (
+    d: NonNullable<typeof drag.current>,
+    clientX: number,
+    bypass: boolean,
+    commitUi = true
+  ) => {
+    d.latestX = clientX;
+    d.bypass = bypass;
+    if (!d.point || d.minAt === undefined || d.maxAt === undefined || d.minAt > d.maxAt) {
+      if (commitUi) pointMagnet.highlight(null);
+      return;
+    }
+    const deltaDisplay = ((clientX - d.x) / Math.max(1, d.width)) * display.duration;
+    const rawDisplayTime = Math.max(
+      0,
+      Math.min(display.duration, (d.initialDisplay ?? 0) + deltaDisplay)
+    );
+    const match = pointMagnet.point({
+      time: rawDisplayTime,
+      bounds: { start: displayStart, end: displayEnd },
+      bypass,
+    });
+    const resolvePointAt = (displayTime: number) => {
+      const resultTime = display.displayToResult(displayTime);
+      const resolved = resolveCursorMotionPhaseAtResultTime(m, resultTime, segments);
+      if (resolved === null) return null;
+      const at = Math.max(d.minAt!, Math.min(d.maxAt!, resolved));
+      const presented = resolveCursorMotionPointPresentedTime(m, at, segments);
+      if (presented === null) return null;
+      return {
+        at,
+        clamped: Math.abs(at - resolved) > 1e-6,
+        displayTime: pointDisplayTime(at),
+      };
+    };
+    let chosen = match.candidate !== null ? resolvePointAt(match.time) : null;
+    let acceptedTarget: ReviewMagnetHighlight | null = null;
+    if (
+      chosen &&
+      match.candidate !== null &&
+      !chosen.clamped &&
+      Math.abs(chosen.displayTime - match.time) <= 1e-6
+    ) {
+      acceptedTarget = match.target;
+    } else {
+      chosen = resolvePointAt(rawDisplayTime);
+    }
+    if (commitUi) pointMagnet.highlight(acceptedTarget);
+    if (!chosen) return;
+    d.draftAt = chosen.at;
+    if (commitUi) setPointDraft({ id: d.point, at: chosen.at });
+  };
+  const applyClipMove = (
+    d: NonNullable<typeof drag.current>,
+    clientX: number,
+    bypass: boolean,
+    commitUi = true
+  ) => {
+    d.latestX = clientX;
+    d.bypass = bypass;
+    const anchor = d.edge === 'end' ? d.end : d.start;
+    const displacement = ((clientX - d.x) / d.width) * display.duration;
+    const delta = displayClock
+      ? displacement
+      : display.displayToResult(display.resultToDisplay(anchor) + displacement) - anchor;
+    let start = d.edge === 'end' ? d.start : Math.max(0, Math.min(limit - 0.1, d.start + delta));
+    let end =
+      d.edge === 'start'
+        ? d.end
+        : d.edge === 'move'
+          ? start + d.end - d.start
+          : Math.max(start + 0.1, Math.min(limit, d.end + delta));
+    if (d.edge === 'move' && end > limit) {
+      start -= end - limit;
+      end = limit;
+    }
+    const length = d.end - d.start;
+    const startBounds =
+      d.edge === 'start'
+        ? { start: 0, end: Math.max(0, end - 0.1) }
+        : d.edge === 'move'
+          ? { start: 0, end: Math.max(0, limit - length) }
+          : undefined;
+    const endBounds =
+      d.edge === 'end'
+        ? { start: Math.min(limit, start + 0.1), end: limit }
+        : d.edge === 'move'
+          ? { start: Math.min(limit, length), end: limit }
+          : undefined;
+    const match = clipMagnet.range({
+      edge: d.edge,
+      start,
+      end,
+      startBounds,
+      endBounds,
+      bypass,
+    });
+    let acceptedTarget: ReviewMagnetHighlight | null = null;
+    if (match.candidate !== null) {
+      let nextStart = start;
+      let nextEnd = end;
+      if (d.edge === 'end') {
+        nextEnd = match.time;
+      } else if (d.edge === 'start') {
+        nextStart = match.time;
+      } else if (match.edge === 'end') {
+        nextEnd = match.time;
+        nextStart = nextEnd - length;
+      } else {
+        nextStart = match.time;
+        nextEnd = nextStart + length;
+      }
+      if (nextStart >= -1e-6 && nextEnd <= limit + 1e-6 && nextEnd - nextStart >= 0.1 - 1e-6) {
+        const clampedStart = Math.max(0, nextStart);
+        const clampedEnd = Math.min(limit, nextEnd);
+        const acceptedEdgeValue = match.edge === 'end' ? clampedEnd : clampedStart;
+        if (
+          clampedEnd - clampedStart >= 0.1 - 1e-6 &&
+          Math.abs(acceptedEdgeValue - match.time) <= 1e-6
+        ) {
+          start = clampedStart;
+          end = clampedEnd;
+          acceptedTarget = match.target;
+        }
+      }
+    }
+    const valid = end - start >= 0.1 - 1e-6;
+    if (commitUi) clipMagnet.highlight(valid ? acceptedTarget : null);
+    if (valid) {
+      d.after = { start, end };
+      if (commitUi) setDraft(d.after);
+    }
+  };
+  useReviewTimelineMagnetModifier(clipMagnet, (bypass) => {
+    const d = drag.current;
+    if (!d || !d.moved) return;
+    if (d.point) applyPointMove(d, d.latestX, bypass);
+    else applyClipMove(d, d.latestX, bypass);
+  });
   const pathInherited = isQuickEditCursorMotionPathInherited(m);
   const isKeyed = !pathInherited && hasCursorMotionInteriorPoints(m);
   let draftPointDisplayTime: number | null = null;
@@ -1148,57 +1309,23 @@ function CursorMotionPill({
           d.moved = true;
         }
         if (d.point) {
-          if (d.minAt === undefined || d.maxAt === undefined || d.minAt > d.maxAt) return;
-          const deltaDisplay = ((e.clientX - d.x) / Math.max(1, d.width)) * display.duration;
-          const displayTime = Math.max(
-            0,
-            Math.min(display.duration, (d.initialDisplay ?? 0) + deltaDisplay)
-          );
-          const resultTime = display.displayToResult(displayTime);
-          const resolved = resolveCursorMotionPhaseAtResultTime(m, resultTime, segments);
-          if (resolved === null) return;
-          const at = Math.max(d.minAt, Math.min(d.maxAt, resolved));
-          if (resolveCursorMotionPointPresentedTime(m, at, segments) === null) return;
-          d.draftAt = at;
-          setPointDraft({ id: d.point, at });
+          applyPointMove(d, e.clientX, e.altKey);
           return;
         }
-        const anchor = d.edge === 'end' ? d.end : d.start;
-        const displacement = ((e.clientX - d.x) / d.width) * display.duration;
-        const delta = displayClock
-          ? displacement
-          : display.displayToResult(display.resultToDisplay(anchor) + displacement) - anchor;
-        let start =
-          d.edge === 'end' ? d.start : Math.max(0, Math.min(limit - 0.1, d.start + delta));
-        let end =
-          d.edge === 'start'
-            ? d.end
-            : d.edge === 'move'
-              ? start + d.end - d.start
-              : Math.max(start + 0.1, Math.min(limit, d.end + delta));
-        if (d.edge === 'move' && end > limit) {
-          start -= end - limit;
-          end = limit;
-        }
-        if (!e.altKey) {
-          const threshold = (8 / d.width) * limit;
-          if (d.edge === 'end') end = snap(end, [], threshold).time;
-          else {
-            const next = snap(start, [], threshold).time;
-            if (d.edge === 'move') end += next - start;
-            start = next;
-          }
-        }
-        if (end - start >= 0.1) {
-          d.after = { start, end };
-          setDraft(d.after);
-        }
+        applyClipMove(d, e.clientX, e.altKey);
       }}
       onPointerUp={(e) => {
         const d = drag.current;
         if (!isOwnedDrag(d, e)) return;
+        if (d.moved) {
+          if (e.clientX !== d.latestX || e.altKey !== d.bypass) {
+            if (d.point) applyPointMove(d, e.clientX, e.altKey, false);
+            else applyClipMove(d, e.clientX, e.altKey, false);
+          }
+        }
         drag.current = null;
         clearActiveDrag(d);
+        clipMagnet.highlight(null);
         lastDragMoved.current = d.moved;
         if (e.currentTarget.hasPointerCapture(e.pointerId))
           e.currentTarget.releasePointerCapture(e.pointerId);

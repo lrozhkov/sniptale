@@ -4,7 +4,7 @@ import { SOURCE_STYLE_EDGE_EPSILON } from '../../features/video/review/advanced/
 import type { QuickEditSourceStyle } from '../../features/video/review/advanced/types';
 import { createReviewDisplayMap } from '../../features/video/review/timeline';
 import { reviewTimelineHint } from './timeline-hints';
-import { useReviewTimelineSnap } from './timeline-magnets';
+import { useReviewTimelineMagnet, useReviewTimelineMagnetModifier } from './timeline-magnets';
 import { useReviewResizeBoundary } from './timeline-resize-guide';
 import { deferReviewGesture, type ReviewBeforeAction } from './note-transitions';
 import { ReviewTimelineLabel } from './timeline-label';
@@ -20,7 +20,10 @@ import type {
 } from '../../features/video/review/types';
 import { reviewTimeLabel } from './controls';
 import { ReviewTrackRow } from './track-row';
-import { ReviewCommentMarkers } from './timeline-comment-markers';
+import {
+  ReviewCommentMarkers,
+  type ReviewHoveredAnnotationSource,
+} from './timeline-comment-markers';
 import {
   finishReviewRangeDrag,
   reviewRangeDragHandle,
@@ -42,6 +45,9 @@ import { sourceStyleDisplayRange, type SourceStyleDisplayEditEdge } from './use-
 export type ReviewSourceLaneContentProps = {
   selection: ReviewAnchor;
   annotations: readonly ReviewAnnotation[];
+  selectedAnnotationId?: string | null | undefined;
+  hoveredAnnotation?: ReviewHoveredAnnotationSource | null | undefined;
+  hoveredAnnotationId?: string | null | undefined;
   edits?: readonly ReviewEdit[];
   selectedEditId?: string | undefined;
   sourceStyles?: readonly QuickEditSourceStyle[] | undefined;
@@ -140,6 +146,13 @@ export function ReviewSourceLane(props: SelectionProps) {
       ),
     [edits, transitionDraft, styleItems]
   );
+  const hasTimedAnnotations = useMemo(
+    () =>
+      props.annotations.some(
+        (annotation) => annotation.anchor.kind === 'point' || annotation.anchor.kind === 'range'
+      ),
+    [props.annotations]
+  );
   const height =
     packing.count > 3
       ? 'h-[116px]'
@@ -160,7 +173,7 @@ export function ReviewSourceLane(props: SelectionProps) {
             : undefined
         }
         className={`relative ${height} rounded bg-[var(--sniptale-color-surface-hover)]
-          ${props.annotations.length ? 'mt-6' : 'mt-1'}`}
+          ${hasTimedAnnotations ? 'mt-6' : 'mt-1'}`}
       >
         {guide !== null ? (
           <div
@@ -246,7 +259,17 @@ export function ReviewSourceLane(props: SelectionProps) {
             onSnap={setGuide}
           />
         ))}
-        <ReviewCommentMarkers {...props} />
+        {hasTimedAnnotations ? (
+          <ReviewCommentMarkers
+            annotations={props.annotations}
+            duration={props.duration}
+            edits={props.edits}
+            selectedAnnotationId={props.selectedAnnotationId}
+            hoveredAnnotation={props.hoveredAnnotation}
+            hoveredAnnotationId={props.hoveredAnnotationId}
+            onComment={props.onComment}
+          />
+        ) : null}
       </div>
     </ReviewTrackRow>
   );
@@ -288,6 +311,8 @@ function packReviewSourceRows(
 type EditDrag = {
   admission: ReturnType<typeof deferReviewGesture>;
   x: number;
+  latestX: number;
+  bypass: boolean;
   width: number;
   edge: 'start' | 'end' | 'move' | 'split';
   split?: number;
@@ -310,18 +335,73 @@ function ReviewEditBlock(
   const { edit, duration, onSnap, onPreview, onDragStateChange } = props;
   const isFreeze = edit.kind === 'freeze';
   const keyframeEdges = edit.kind === 'cut' || edit.kind === 'speed';
-  const snap = useReviewTimelineSnap(props.snapClock);
+  const magnet = useReviewTimelineMagnet({ domain: 'display', clock: props.snapClock });
   const [preview, setPreview] = useState<{ start: number; end: number } | null>(null);
   const [dragEdge, setDragEdge] = useState<EditDrag['edge'] | null>(null);
   const [splitPreview, setSplitPreview] = useState<number | null>(null);
   const drag = useRef<EditDrag | null>(null);
   useReviewDragEscape(drag, () => {
+    magnet.highlight(null);
     setPreview(null);
     onPreview?.(null);
     setSplitPreview(null);
     setDragEdge(null);
     onDragStateChange?.(false);
     onSnap(null);
+  });
+  const applyDragMove = (current: EditDrag, clientX: number, bypass: boolean, commitUi = true) => {
+    if (current.edge === 'split') return;
+    current.latestX = clientX;
+    current.bypass = bypass;
+    const deltaPx = clientX - current.x;
+    const next = snapReviewEditDrag({
+      magnet,
+      edge: current.edge,
+      deltaPx,
+      duration,
+      widthPx: current.width,
+      bypass,
+      edits: isFreeze ? props.edits?.filter((item) => item.kind !== 'freeze') : props.edits,
+      boundaries: keyframeEdges ? props.boundaries : undefined,
+      snapTimes: isFreeze ? undefined : props.snapTimes,
+      playhead: typeof props.time === 'number' ? props.time : props.time(),
+      current: edit,
+      keyframeMove: keyframeEdges && !!props.snapToKeyframes,
+    });
+    const snappedStart = next.start;
+    const snappedEnd = next.end;
+    let start = snappedStart;
+    let end = snappedEnd;
+    if (edit.kind === 'transition') {
+      if (current.edge === 'start')
+        start = Math.min(start, edit.split - REVIEW_TRANSITION_MIN_SIDE);
+      if (current.edge === 'end') end = Math.max(end, edit.split + REVIEW_TRANSITION_MIN_SIDE);
+    }
+    const valid = start < end;
+    const acceptedSnap =
+      valid &&
+      next.guide !== null &&
+      (current.edge === 'start'
+        ? Math.abs(start - snappedStart) < 1e-7
+        : current.edge === 'end'
+          ? Math.abs(end - snappedEnd) < 1e-7
+          : Math.abs(start - snappedStart) < 1e-7 && Math.abs(end - snappedEnd) < 1e-7);
+    if (commitUi) {
+      magnet.highlight(acceptedSnap ? next.target : null);
+      onSnap(current.edge === 'move' && acceptedSnap ? next.guide : null);
+    }
+    if (valid) {
+      current.range = { start, end };
+      if (commitUi) {
+        setPreview({ start, end });
+        onPreview?.({ id: edit.id, start, end });
+      }
+    }
+  };
+  useReviewTimelineMagnetModifier(magnet, (bypass) => {
+    const current = drag.current;
+    if (!current || !current.moved || current.edge === 'split') return;
+    applyDragMove(current, current.latestX, bypass);
   });
   const boundary = drag.current;
   const commitResize = useReviewResizeBoundary(
@@ -335,6 +415,7 @@ function ReviewEditBlock(
   const committing = useRef(false);
   const cancel = () => {
     if (!drag.current) return;
+    magnet.highlight(null);
     drag.current.admission.cancel();
     drag.current = null;
     setDragEdge(null);
@@ -435,36 +516,20 @@ function ReviewEditBlock(
           return;
         }
         if (current.edge === 'split') return;
-        const deltaPx = event.clientX - current.x;
-        const next = snapReviewEditDrag({
-          snap,
-          edge: current.edge,
-          deltaPx,
-          duration,
-          widthPx: current.width,
-          bypass: event.altKey,
-          edits: isFreeze ? props.edits?.filter((item) => item.kind !== 'freeze') : props.edits,
-          boundaries: keyframeEdges ? props.boundaries : undefined,
-          snapTimes: isFreeze ? undefined : props.snapTimes,
-          playhead: typeof props.time === 'number' ? props.time : props.time(),
-          current: edit,
-          keyframeMove: keyframeEdges && !!props.snapToKeyframes,
-        });
-        onSnap(current.edge === 'move' ? next.guide : null);
-        if (edit.kind === 'transition') {
-          if (current.edge === 'start')
-            next.start = Math.min(next.start, edit.split - REVIEW_TRANSITION_MIN_SIDE);
-          if (current.edge === 'end')
-            next.end = Math.max(next.end, edit.split + REVIEW_TRANSITION_MIN_SIDE);
-        }
-        if (next.start < next.end) {
-          current.range = { start: next.start, end: next.end };
-          setPreview(next);
-          onPreview?.({ id: edit.id, start: next.start, end: next.end });
-        }
+        applyDragMove(current, event.clientX, event.altKey);
       }}
       onPointerUp={async (event) => {
+        const pending = drag.current;
+        if (pending && pending.pointerId === event.pointerId && pending.moved) {
+          if (
+            pending.edge !== 'split' &&
+            (event.clientX !== pending.latestX || event.altKey !== pending.bypass)
+          ) {
+            applyDragMove(pending, event.clientX, event.altKey, false);
+          }
+        }
         const current = finishReviewRangeDrag(drag, event, () => {
+          magnet.highlight(null);
           setDragEdge(null);
           onDragStateChange?.(false);
           onSnap(null);

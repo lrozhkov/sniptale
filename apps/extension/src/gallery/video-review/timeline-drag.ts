@@ -108,6 +108,8 @@ export function startReviewRangeDrag(
 ) {
   return {
     x: event.clientX,
+    latestX: event.clientX,
+    bypass: event.altKey,
     width: event.currentTarget.parentElement!.getBoundingClientRect().width,
     range: { start: range.start, end: range.end },
     moved: false,

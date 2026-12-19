@@ -80,7 +80,7 @@ function PreviewPanelHeader(props: Pick<PreviewPanelProps, 'item' | 'onPromote' 
   return (
     <div className="shrink-0" data-ui="gallery.preview.inspectorHeader">
       <div className="min-w-0">
-        <h2 className="flex min-h-9 items-center gap-2 pr-20 text-[14px] leading-5 font-medium">
+        <h2 className="flex min-h-8 items-center gap-2 pr-20 text-[14px] leading-5 font-medium">
           <CategoryIcon aria-hidden="true" className="h-4 w-4 shrink-0" />
           {props.item.type === 'image-project'
             ? translate('gallery.preview.imageProject')
@@ -590,7 +590,7 @@ function PreviewPanelSurface(props: PreviewPanelProps & { onReview(projectId?: s
           )}
           <div
             data-ui="gallery.preview.windowControls"
-            className="absolute right-3 top-3 z-20 flex items-center gap-1"
+            className="absolute right-3 top-1.5 z-20 flex items-center gap-1"
           >
             <PreviewInspectorControls {...panel} inspectorCollapsed={inspectorCollapsed} />
           </div>

@@ -288,11 +288,6 @@ function createReviewAudioClipActions(
       }));
       args.onRemoved(id);
     },
-    toggleLaneMute: (lane: ReviewAudioLane) =>
-      patchLane(lane, (clips) => {
-        const muted = !clips.every((clip) => clip.muted);
-        return clips.map((clip) => ({ ...clip, muted }));
-      }),
     setRoleProcessing: (
       role: ReviewAudioRole,
       value: import('@sniptale/runtime-contracts/audio-effects').AudioProcessing | undefined

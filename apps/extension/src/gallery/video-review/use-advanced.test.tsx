@@ -733,6 +733,14 @@ it('keeps disabled lanes visible, preserves settings, and top-level hide/show re
     expect(advanced.advanced.ui.tracks[track]).toBe(true);
   }
   expect(advanced.advanced.actionsEnabled).toBe(true);
+  expect(advanced.advanced.zoom.enabled).toBe(false);
+  expect(advanced.advanced.webcam).toMatchObject({
+    enabled: false,
+    assetId: 'project-asset:camera',
+  });
+  await act(async () => advanced.setTrackOutputVisibility('zoom', true));
+  await act(async () => advanced.setTrackOutputVisibility('webcam', true));
+  await act(async () => advanced.flush());
   expect(advanced.advanced.zoom.enabled).toBe(true);
   expect(advanced.advanced.webcam).toMatchObject({
     enabled: true,
@@ -1186,4 +1194,299 @@ it('does not resume conflicting writes or bypass disabled autosave on advanced.r
   await act(async () => advanced.retry());
   expect(deps.saveVideoWorkspaceSnapshot).not.toHaveBeenCalled();
   expect(session.getSnapshot()).toMatchObject({ dirty: true, error: 'conflict' });
+});
+
+it('projects queued output visibility while keeping unsettled inclusion and lock requests unprojected', async () => {
+  const initial = createQuickEditAdvancedState();
+  initial.ui.mode = 'advanced';
+  initial.ui.tracks.zoom = false;
+  initial.annotationEffects = { enabled: true, instances: [] };
+  const { session } = setup(initial);
+  const original = session.setTrackControl;
+  const gates: Array<() => void> = [];
+  const spy = vi.spyOn(session, 'setTrackControl').mockImplementation(async (...args) => {
+    await new Promise<void>((resolve) => {
+      gates.push(resolve);
+    });
+    return original(...args);
+  });
+  try {
+    act(() => {
+      void advanced.setTrackOutputVisibility('annotationEffects', false);
+      void advanced.setTrackVisibility('zoom', true);
+      void advanced.setTrackLocked('zoom', true);
+    });
+    expect(advanced.pending).toBe(true);
+    expect(advanced.advanced.annotationEffects?.enabled).toBe(false);
+    expect(advanced.readCurrent().annotationEffects?.enabled).toBe(false);
+    expect(advanced.advanced.ui.tracks.zoom).toBe(false);
+    expect(advanced.readCurrent().ui.tracks.zoom).toBe(false);
+    expect(advanced.advanced.ui.lockedTracks?.zoom).toBeUndefined();
+    expect(advanced.readCurrent().ui.lockedTracks?.zoom).toBeUndefined();
+
+    await act(async () => {
+      const drain = advanced.drainLocal();
+      for (let i = 0; i < 3; i += 1) {
+        await vi.waitFor(() => expect(gates.length).toBeGreaterThan(0));
+        gates.shift()!();
+      }
+      await drain;
+    });
+    expect(advanced.pending).toBe(false);
+    expect(advanced.advanced.annotationEffects?.enabled).toBe(false);
+    expect(advanced.advanced.ui.tracks.zoom).toBe(true);
+    expect(advanced.advanced.ui.lockedTracks?.zoom).toBe(true);
+    expect(session.getSnapshot().document.advancedContent.annotationEffects?.enabled).toBe(false);
+    expect(session.getSnapshot().snapshot.workspace.advanced.ui.tracks.zoom).toBe(true);
+    expect(session.getSnapshot().snapshot.workspace.advanced.ui.lockedTracks?.zoom).toBe(true);
+  } finally {
+    while (gates.length > 0) gates.shift()?.();
+    spy.mockRestore();
+  }
+});
+
+it('reverts a failed projected output visibility change and replays it on retry', async () => {
+  const initial = createQuickEditAdvancedState();
+  initial.ui.mode = 'advanced';
+  initial.annotationEffects = { enabled: true, instances: [] };
+  const { session } = setup(initial);
+  const original = session.setTrackControl;
+  let rejectControl!: (error: Error) => void;
+  const spy = vi
+    .spyOn(session, 'setTrackControl')
+    .mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectControl = reject;
+        })
+    )
+    .mockImplementation((...args) => original(...args));
+  try {
+    let pendingRequest!: Promise<void>;
+    act(() => {
+      pendingRequest = advanced.setTrackOutputVisibility('annotationEffects', false);
+    });
+    expect(advanced.pending).toBe(true);
+    expect(advanced.advanced.annotationEffects?.enabled).toBe(false);
+    expect(advanced.readCurrent().annotationEffects?.enabled).toBe(false);
+
+    await act(async () => {
+      await vi.waitFor(() => expect(rejectControl).toBeTypeOf('function'));
+      rejectControl(new Error('Track control failed'));
+      await pendingRequest;
+    });
+    expect(advanced.saveFailed).toBe(true);
+    expect(advanced.pending).toBe(false);
+    expect(advanced.advanced.annotationEffects?.enabled).toBe(true);
+    expect(advanced.readCurrent().annotationEffects?.enabled).toBe(true);
+
+    await act(async () => advanced.retry());
+    expect(advanced.saveFailed).toBe(false);
+    expect(advanced.pending).toBe(false);
+    expect(advanced.advanced.annotationEffects?.enabled).toBe(false);
+    expect(session.getSnapshot().document.advancedContent.annotationEffects?.enabled).toBe(false);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it('clears track projection on reset and preserves a newer request when stale work settles', async () => {
+  const initial = createQuickEditAdvancedState();
+  initial.ui.mode = 'advanced';
+  initial.ui.tracks.zoom = true;
+  initial.zoom.enabled = true;
+  initial.annotationEffects = { enabled: true, instances: [] };
+  const { session } = setup(initial);
+  const original = session.setTrackControl;
+  let releaseStale: (() => void) | undefined;
+  let releaseFresh: (() => void) | undefined;
+  const spy = vi
+    .spyOn(session, 'setTrackControl')
+    .mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => {
+        releaseStale = resolve;
+      });
+      return session.getSnapshot().snapshot;
+    })
+    .mockImplementation(async (...args) => {
+      await new Promise<void>((resolve) => {
+        releaseFresh = resolve;
+      });
+      return original(...args);
+    });
+  try {
+    let staleInFlight!: Promise<void>;
+    let staleQueued!: Promise<void>;
+    act(() => {
+      staleInFlight = advanced.setTrackOutputVisibility('annotationEffects', false);
+      staleQueued = advanced.setTrackVisibility('zoom', false);
+    });
+    await act(async () => {
+      await vi.waitFor(() => expect(releaseStale).toBeTypeOf('function'));
+    });
+    expect(advanced.pending).toBe(true);
+    expect(advanced.advanced.annotationEffects?.enabled).toBe(false);
+    expect(advanced.readCurrent().annotationEffects?.enabled).toBe(false);
+
+    act(() => advanced.reset());
+    expect(advanced.pending).toBe(false);
+    expect(advanced.advanced.annotationEffects?.enabled).toBe(true);
+    expect(advanced.readCurrent().annotationEffects?.enabled).toBe(true);
+
+    let freshRequest!: Promise<void>;
+    act(() => {
+      freshRequest = advanced.setTrackOutputVisibility('zoom', false);
+    });
+    expect(advanced.pending).toBe(true);
+    expect(advanced.advanced.zoom.enabled).toBe(false);
+    expect(advanced.readCurrent().zoom.enabled).toBe(false);
+    expect(advanced.advanced.annotationEffects?.enabled).toBe(true);
+
+    await act(async () => {
+      releaseStale!();
+      await staleInFlight;
+      await staleQueued;
+      await vi.waitFor(() => expect(releaseFresh).toBeTypeOf('function'));
+    });
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(spy).toHaveBeenNthCalledWith(1, 'annotationEffects', { outputVisible: false });
+    expect(spy).toHaveBeenNthCalledWith(2, 'zoom', { outputVisible: false });
+    expect(advanced.pending).toBe(true);
+    expect(advanced.advanced.zoom.enabled).toBe(false);
+    expect(advanced.readCurrent().zoom.enabled).toBe(false);
+    expect(advanced.advanced.annotationEffects?.enabled).toBe(true);
+
+    await act(async () => {
+      releaseFresh!();
+      await freshRequest;
+    });
+    expect(advanced.pending).toBe(false);
+    expect(advanced.saveFailed).toBe(false);
+    expect(advanced.advanced.zoom.enabled).toBe(false);
+    expect(advanced.advanced.annotationEffects?.enabled).toBe(true);
+    expect(session.getSnapshot().document.advancedContent.zoom.enabled).toBe(false);
+    expect(session.getSnapshot().document.advancedContent.annotationEffects?.enabled).toBe(true);
+    expect(session.getSnapshot().snapshot.workspace.advanced.ui.tracks.zoom).toBe(true);
+  } finally {
+    releaseStale?.();
+    releaseFresh?.();
+    spy.mockRestore();
+  }
+});
+
+it('aborts a queued track control when reset occurs while draining staged edits before execution', async () => {
+  const initial = createQuickEditAdvancedState();
+  initial.ui.mode = 'advanced';
+  initial.annotationEffects = { enabled: true, instances: [] };
+  const { session } = setup(initial);
+  const drain = session.drainAutosave;
+  let releasePrepare: (() => void) | undefined;
+  const drainSpy = vi.spyOn(session, 'drainAutosave').mockImplementationOnce(async (keys) => {
+    await new Promise<void>((resolve) => {
+      releasePrepare = resolve;
+    });
+    return drain(keys);
+  });
+  const spy = vi.spyOn(session, 'setTrackControl');
+  try {
+    let pendingControl!: Promise<void>;
+    act(() => {
+      advanced.setOverlaysVisible(false);
+      pendingControl = advanced.setTrackOutputVisibility('annotationEffects', false);
+    });
+    await act(async () => {
+      await vi.waitFor(() => expect(releasePrepare).toBeTypeOf('function'));
+    });
+    expect(advanced.pending).toBe(true);
+    expect(advanced.advanced.annotationEffects?.enabled).toBe(false);
+    expect(spy).not.toHaveBeenCalled();
+
+    act(() => advanced.reset());
+    expect(advanced.pending).toBe(false);
+    expect(advanced.advanced.annotationEffects?.enabled).toBe(true);
+
+    await act(async () => {
+      releasePrepare!();
+      await pendingControl;
+    });
+    expect(spy).not.toHaveBeenCalled();
+    expect(advanced.pending).toBe(false);
+    expect(advanced.saveFailed).toBe(false);
+    expect(advanced.advanced.annotationEffects?.enabled).toBe(true);
+    expect(session.getSnapshot().document.advancedContent.annotationEffects?.enabled).toBe(true);
+  } finally {
+    releasePrepare?.();
+    drainSpy.mockRestore();
+    spy.mockRestore();
+  }
+});
+
+it('ignores a stale track control failure after reset and reports an active failure until retry', async () => {
+  const initial = createQuickEditAdvancedState();
+  initial.ui.mode = 'advanced';
+  initial.annotationEffects = { enabled: true, instances: [] };
+  const { session } = setup(initial);
+  const original = session.setTrackControl;
+  let rejectStale: ((error: Error) => void) | undefined;
+  let rejectActive: ((error: Error) => void) | undefined;
+  const spy = vi
+    .spyOn(session, 'setTrackControl')
+    .mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectStale = reject;
+        })
+    )
+    .mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectActive = reject;
+        })
+    )
+    .mockImplementation((...args) => original(...args));
+  try {
+    let staleRequest!: Promise<void>;
+    act(() => {
+      staleRequest = advanced.setTrackOutputVisibility('annotationEffects', false);
+    });
+    await act(async () => {
+      await vi.waitFor(() => expect(rejectStale).toBeTypeOf('function'));
+    });
+    act(() => advanced.reset());
+
+    await act(async () => {
+      rejectStale!(new Error('Stale control failed'));
+      await staleRequest;
+    });
+    expect(advanced.saveFailed).toBe(false);
+    expect(advanced.pending).toBe(false);
+    expect(advanced.advanced.annotationEffects?.enabled).toBe(true);
+    await act(async () => {
+      await expect(advanced.drainLocal()).resolves.toBeUndefined();
+    });
+
+    let activeRequest!: Promise<void>;
+    act(() => {
+      activeRequest = advanced.setTrackOutputVisibility('annotationEffects', false);
+    });
+    await act(async () => {
+      await vi.waitFor(() => expect(rejectActive).toBeTypeOf('function'));
+      rejectActive!(new Error('Active control failed'));
+      await activeRequest;
+    });
+    expect(advanced.saveFailed).toBe(true);
+    expect(advanced.pending).toBe(false);
+    expect(advanced.advanced.annotationEffects?.enabled).toBe(true);
+    await act(async () => {
+      await expect(advanced.drainLocal()).rejects.toThrow('Active control failed');
+    });
+
+    await act(async () => advanced.retry());
+    expect(advanced.saveFailed).toBe(false);
+    expect(advanced.pending).toBe(false);
+    expect(advanced.advanced.annotationEffects?.enabled).toBe(false);
+    expect(session.getSnapshot().document.advancedContent.annotationEffects?.enabled).toBe(false);
+  } finally {
+    spy.mockRestore();
+  }
 });

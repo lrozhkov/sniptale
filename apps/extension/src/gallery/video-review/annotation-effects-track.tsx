@@ -22,7 +22,11 @@ import {
 } from '../../features/video/review/visual-anchor';
 import { reviewTimelineHint } from './timeline-hints';
 import { ReviewPlaybackPresentationClockContext } from './playback-presentation-clock';
-import { useReviewTimelineSnap } from './timeline-magnets';
+import {
+  useReviewTimelineMagnet,
+  useReviewTimelineMagnetModifier,
+  type ReviewMagnetHighlight,
+} from './timeline-magnets';
 import { revealSelectedTrackItem, ReviewTrackVisibilityButton } from './track-row';
 import { reviewTrackMetrics, ReviewTrackCuts, ReviewTrackRow } from './track-row';
 import {
@@ -90,6 +94,8 @@ type Drag = {
   moved?: boolean;
   dragIntent?: ReviewTimelineDragIntent;
   x: number;
+  latestX: number;
+  bypass: boolean;
   width: number;
   node: HTMLDivElement;
   pointerId: number;
@@ -477,9 +483,9 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
   props: AnnotationTrackVisual & AnnotationTrackCommands
 ) {
   const display = props.projection?.display;
-  const snapTimelineTime = useReviewTimelineSnap(
-    display ? { output: display.sourceToDisplay, fromDisplay: (time) => time } : undefined
-  );
+  const magnet = useReviewTimelineMagnet({
+    domain: display ? 'display' : 'source',
+  });
   const locale = useAppLocale();
   const drag = useRef<Drag | null>(null);
   const doubleClickArmed = useRef<string | null>(null);
@@ -529,6 +535,7 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
   );
   const reset = () => {
     doubleClickArmed.current = null;
+    magnet.highlight(null);
     setPreview(null);
     setGuide(null);
     latest.current.onCancel();
@@ -539,13 +546,14 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
       const current = drag.current;
       if (!current) return;
       doubleClickArmed.current = null;
+      magnet.highlight(null);
       current.admission?.cancel();
       latest.current.onCancel();
       if (current.node.hasPointerCapture(current.pointerId))
         current.node.releasePointerCapture(current.pointerId);
       drag.current = null;
     },
-    []
+    [magnet]
   );
   const acceptedLayout = useMemo(
     () => packGraphicLaneRows(props.instances, props.focusRegions),
@@ -607,13 +615,152 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
 
   const metrics = reviewTrackMetrics(props.compact);
   const height = metrics.step;
-  const finish = (cancel: boolean) => {
+  const applyDrawMove = (current: Drag, clientX: number, bypass: boolean, commitUi = true) => {
+    current.latestX = clientX;
+    current.bypass = bypass;
+    const candidates = [
+      0,
+      props.duration,
+      props.readTime(),
+      ...props.readSnapTimes(),
+      ...props.instances.filter((item) => item.enabled).flatMap((item) => [item.start, item.end]),
+    ];
+    const rawEnd = Math.max(
+      0,
+      Math.min(
+        props.duration,
+        current.before.start + ((clientX - current.x) / current.width) * props.duration
+      )
+    );
+    const match = magnet.point({
+      time: rawEnd,
+      candidates,
+      threshold: (SNAP_THRESHOLD_PX / current.width) * props.duration,
+      bounds: { start: 0, end: props.duration },
+      bypass,
+    });
+    const snappedTime = Math.max(0, Math.min(props.duration, match.time));
+    const accepted = match.candidate !== null && Math.abs(snappedTime - match.time) <= 1e-6;
+    current.after = {
+      start: Math.min(current.before.start, snappedTime),
+      end: Math.max(current.before.start, snappedTime),
+    };
+    if (commitUi) {
+      magnet.highlight(accepted ? match.target : null);
+      setPreview({ id: null, ...current.after });
+      setGuide(accepted ? match.candidate : null);
+    }
+  };
+  const applyClipMove = (
+    current: Drag,
+    instance: TimelineClip,
+    clientX: number,
+    bypass: boolean,
+    commitUi = true
+  ) => {
+    if (current.edge === 'draw') return;
+    current.latestX = clientX;
+    current.bypass = bypass;
+    const boundaryKey = current.edge === 'end' ? 'end' : 'start';
+    const target =
+      current.before[boundaryKey] + ((clientX - current.x) / current.width) * props.duration;
+    let next = proposeAnnotationRange(
+      current.before,
+      current.edge,
+      target,
+      props.duration,
+      props.projection
+    );
+    if (!next) {
+      if (commitUi) magnet.highlight(null);
+      if (current.moved) {
+        current.moved = false;
+        current.after = current.before;
+        if (commitUi) {
+          setPreview(null);
+          setGuide(null);
+        }
+      }
+      return;
+    }
+    current.moved = true;
+    const candidates = [
+      0,
+      props.duration,
+      props.readTime(),
+      ...props.readSnapTimes(),
+      ...props.instances
+        .filter((item) => item.id !== instance.id && item.enabled)
+        .flatMap((item) => [item.start, item.end]),
+    ];
+    const threshold = (SNAP_THRESHOLD_PX / current.width) * props.duration;
+    const visibleResultEnd = props.projection?.resultDuration ?? props.duration;
+    const clippedTail = Boolean(
+      current.edge === 'move' && next.result && next.result.end > visibleResultEnd
+    );
+    const match = magnet.range({
+      edge: current.edge,
+      start: next.start,
+      end: next.end,
+      candidates,
+      threshold,
+      skipEnd: clippedTail,
+      bypass,
+    });
+    const anchor = match.edge;
+    let nextGuide: number | null = null;
+    let acceptedTarget: ReviewMagnetHighlight | null = null;
+    if (match.candidate !== null) {
+      const snapped = proposeAnnotationRange(
+        current.before,
+        current.edge,
+        match.time,
+        props.duration,
+        props.projection,
+        anchor
+      );
+      if (snapped && Math.abs(snapped[anchor] - match.time) <= 0.000001) {
+        next = snapped;
+        nextGuide = match.candidate;
+        acceptedTarget = match.target;
+      }
+    }
+    current.after = next;
+    if (commitUi) {
+      magnet.highlight(acceptedTarget);
+      setPreview({ id: instance.id, ...next });
+      setGuide(current.edge === 'move' ? nextGuide : null);
+      if (current.ready) props.onPreview(next);
+    }
+  };
+  useReviewTimelineMagnetModifier(magnet, (bypass) => {
+    const current = drag.current;
+    if (!current || current.ended || !current.moved) return;
+    if (current.edge === 'draw') {
+      applyDrawMove(current, current.latestX, bypass);
+      return;
+    }
+    const instance = props.instances.find((item) => item.id === current.id);
+    if (instance) applyClipMove(current, instance, current.latestX, bypass);
+  });
+  const finish = (cancel: boolean, release?: { clientX: number; altKey: boolean }) => {
     const current = drag.current;
     if (!current) return;
+    if (!cancel && release && current.moved) {
+      if (release.clientX !== current.latestX || release.altKey !== current.bypass) {
+        if (current.edge === 'draw') {
+          applyDrawMove(current, release.clientX, release.altKey, false);
+        } else {
+          const instance = props.instances.find((item) => item.id === current.id);
+          if (instance) applyClipMove(current, instance, release.clientX, release.altKey, false);
+        }
+      }
+    }
     current.ended = true;
     lastDragMoved.current = Boolean(current.moved);
     if (current.node.hasPointerCapture(current.pointerId))
       current.node.releasePointerCapture(current.pointerId);
+    magnet.highlight(null);
     setPreview(null);
     setGuide(null);
     if (cancel) {
@@ -671,7 +818,7 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
           const time = ((event.clientX - bounds.left) / bounds.width) * props.duration;
           openPicker({ anchor, time, x: event.clientX, y: event.clientY });
         }}
-        data-review-snap-domain="display"
+        data-review-snap-domain={display ? 'display' : undefined}
         tabIndex={props.drawing && !props.busy ? 0 : undefined}
         aria-label={
           props.drawing ? translate('gallery.videoReview.annotationEffectsDraw') : undefined
@@ -708,32 +855,32 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
           event.stopPropagation();
           const bounds = event.currentTarget.getBoundingClientRect();
           const width = Math.max(1, bounds.width);
-          const candidates = event.altKey
-            ? []
-            : [
-                0,
-                props.duration,
-                props.readTime(),
-                ...props.readSnapTimes(),
-                ...props.instances.flatMap((item) => [item.start, item.end]),
-              ];
-          const time = Math.max(
+          const candidates = [
             0,
-            Math.min(
-              props.duration - 0.001,
-              snapTimelineTime(
-                ((event.clientX - bounds.left) / width) * props.duration,
-                candidates,
-                event.altKey ? 0 : (SNAP_THRESHOLD_PX / width) * props.duration
-              ).time
-            )
-          );
+            props.duration,
+            props.readTime(),
+            ...props.readSnapTimes(),
+            ...props.instances
+              .filter((item) => item.enabled)
+              .flatMap((item) => [item.start, item.end]),
+          ];
+          const match = magnet.point({
+            time: ((event.clientX - bounds.left) / width) * props.duration,
+            candidates,
+            threshold: (SNAP_THRESHOLD_PX / width) * props.duration,
+            bypass: event.altKey,
+          });
+          const time = Math.max(0, Math.min(props.duration - 0.001, match.time));
+          const accepted = match.candidate !== null && Math.abs(time - match.time) <= 1e-6;
+          magnet.highlight(accepted ? match.target : null);
           const current: Drag = {
             id: null,
             before: { start: time, end: time },
             after: { start: time, end: time },
             edge: 'draw',
             x: event.clientX,
+            latestX: event.clientX,
+            bypass: event.altKey,
             width,
             node: event.currentTarget,
             pointerId: event.pointerId,
@@ -758,38 +905,12 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
           event.stopPropagation();
           const moved = Math.abs(event.clientX - current.x) >= 4;
           current.moved ||= moved;
-          const candidates = event.altKey
-            ? []
-            : [
-                0,
-                props.duration,
-                props.readTime(),
-                ...props.readSnapTimes(),
-                ...props.instances.flatMap((item) => [item.start, item.end]),
-              ];
-          const snap = snapTimelineTime(
-            Math.max(
-              0,
-              Math.min(
-                props.duration,
-                current.before.start +
-                  ((event.clientX - current.x) / current.width) * props.duration
-              )
-            ),
-            candidates,
-            event.altKey ? 0 : (SNAP_THRESHOLD_PX / current.width) * props.duration
-          );
-          current.after = {
-            start: Math.min(current.before.start, snap.time),
-            end: Math.max(current.before.start, snap.time),
-          };
-          setPreview({ id: null, ...current.after });
-          setGuide(snap.candidate);
+          applyDrawMove(current, event.clientX, event.altKey);
         }}
         onPointerUp={(event) => {
           if (drag.current?.edge !== 'draw' || drag.current.pointerId !== event.pointerId) return;
           event.stopPropagation();
-          finish(false);
+          finish(false, { clientX: event.clientX, altKey: event.altKey });
         }}
         onPointerCancel={() => {
           if (drag.current?.edge === 'draw') finish(true);
@@ -982,6 +1103,8 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
                     mode === 'move' ? 'move' : 'resize'
                   ),
                   x: event.clientX,
+                  latestX: event.clientX,
+                  bypass: event.altKey,
                   width: Math.max(
                     1,
                     event.currentTarget.parentElement?.getBoundingClientRect().width ?? 1
@@ -1036,93 +1159,12 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
                   }
                 }
                 doubleClickArmed.current = null;
-                const boundary = current.edge === 'end' ? 'end' : 'start';
-                const target =
-                  current.before[boundary] +
-                  ((event.clientX - current.x) / current.width) * props.duration;
-                let next = proposeAnnotationRange(
-                  current.before,
-                  current.edge,
-                  target,
-                  props.duration,
-                  props.projection
-                );
-                if (!next) {
-                  if (current.moved) {
-                    current.moved = false;
-                    current.after = current.before;
-                    setPreview(null);
-                    setGuide(null);
-                  }
-                  return;
-                }
-                current.moved = true;
-                const candidates = event.altKey
-                  ? []
-                  : [
-                      0,
-                      props.duration,
-                      props.readTime(),
-                      ...props.readSnapTimes(),
-                      ...props.instances
-                        .filter((item) => item.id !== instance.id)
-                        .flatMap((item) => [item.start, item.end]),
-                    ];
-                const threshold = event.altKey
-                  ? 0
-                  : (SNAP_THRESHOLD_PX / current.width) * props.duration;
-                const start = snapTimelineTime(next.start, candidates, threshold);
-                const visibleResultEnd = props.projection?.resultDuration ?? props.duration;
-                const clippedTail =
-                  current.edge === 'move' && next.result && next.result.end > visibleResultEnd;
-                const end = clippedTail
-                  ? { time: next.end, candidate: null }
-                  : snapTimelineTime(next.end, candidates, threshold);
-                const startDistance =
-                  start.candidate === null ? Infinity : Math.abs(start.time - next.start);
-                const endDistance =
-                  end.candidate === null ? Infinity : Math.abs(end.time - next.end);
-                const snap =
-                  current.edge === 'start'
-                    ? start
-                    : current.edge === 'end'
-                      ? end
-                      : startDistance <= endDistance
-                        ? start
-                        : end;
-                const anchor = snap === start ? 'start' : 'end';
-                let guide = snap.candidate;
-                if (guide !== null) {
-                  const snapped = proposeAnnotationRange(
-                    current.before,
-                    current.edge,
-                    snap.time,
-                    props.duration,
-                    props.projection,
-                    anchor
-                  );
-                  const strictAnchor = Boolean(
-                    current.before.result ||
-                    (current.edge === 'move' &&
-                      current.before.isText &&
-                      current.before.authoredDuration !== undefined &&
-                      props.projection)
-                  );
-                  if (
-                    snapped &&
-                    (!strictAnchor || Math.abs(snapped[anchor] - snap.time) <= 0.000001)
-                  )
-                    next = snapped;
-                  else guide = null;
-                }
-                current.after = next;
-                setPreview({ id: instance.id, ...next });
-                setGuide(current.edge === 'move' ? guide : null);
-                if (current.ready) props.onPreview(next);
+                applyClipMove(current, instance, event.clientX, event.altKey);
               }}
               onPointerUp={(event) => {
                 event.stopPropagation();
-                if (drag.current?.pointerId === event.pointerId) finish(false);
+                if (drag.current?.pointerId === event.pointerId)
+                  finish(false, { clientX: event.clientX, altKey: event.altKey });
               }}
               onPointerCancel={() => finish(true)}
               onLostPointerCapture={() => {
@@ -1271,6 +1313,8 @@ type KeyDrag = {
   node: HTMLButtonElement;
   pointerId: number;
   x: number;
+  latestX: number;
+  bypass: boolean;
   width: number;
   dragIntent: ReviewTimelineDragIntent;
   admission?: ReturnType<typeof deferReviewGesture>;
@@ -1305,6 +1349,9 @@ function PropertyKeyRow(
     return () => cancelAnimationFrame(frame);
   }, [expanded, curve.selectedId]);
   const display = props.projection?.display;
+  const magnet = useReviewTimelineMagnet({
+    domain: display ? 'display' : 'source',
+  });
   const drag = useRef<KeyDrag | null>(null);
   const suppress = useRef<string | null>(null);
   const [preview, setPreview] = useState<{
@@ -1313,33 +1360,105 @@ function PropertyKeyRow(
     at: number;
     draft?: ReviewKeyDragDraft | undefined;
   } | null>(null);
-  useReviewDragEscape(drag, () => setPreview(null));
+  useReviewDragEscape(drag, () => {
+    magnet.highlight(null);
+    setPreview(null);
+  });
   function cancel() {
     const d = drag.current;
     drag.current = null;
     d?.admission?.cancel();
     if (d?.node.hasPointerCapture(d.pointerId)) d.node.releasePointerCapture(d.pointerId);
+    magnet.highlight(null);
     setPreview(null);
   }
+  const cancelRef = useRef(cancel);
+  cancelRef.current = cancel;
   useLayoutEffect(() => {
-    window.addEventListener('blur', cancel);
+    const onBlur = () => cancelRef.current();
+    window.addEventListener('blur', onBlur);
     return () => {
-      window.removeEventListener('blur', cancel);
-      cancel();
+      window.removeEventListener('blur', onBlur);
+      cancelRef.current();
     };
   }, [curve.points, display, props.start, props.duration, props.busy]);
   function lost(event: React.PointerEvent) {
     const d = drag.current;
     if (d && !d.ended && event.pointerId === d.pointerId) cancel();
   }
-  function project(d: KeyDrag, x: number) {
+  function project(d: KeyDrag, x: number, bypass: boolean) {
     const start = display?.resultToDisplay(d.point.target) ?? d.point.target;
-    const pos = start + ((x - d.x) / d.width) * props.duration;
-    if (pos < props.start || pos > props.start + props.duration) return null;
-    const target = display?.displayToResult(pos) ?? pos;
-    const update = d.point.project?.(target);
-    return update ? { ...update, draft: readKeyDragDraft(update), target } : null;
+    const rawPos = start + ((x - d.x) / d.width) * props.duration;
+    if (rawPos < props.start || rawPos > props.start + props.duration) {
+      return { update: null, targetHighlight: null as ReviewMagnetHighlight | null };
+    }
+    const index = curve.points.findIndex((item) => item.id === d.point.id);
+    const prev = index > 0 ? curve.points[index - 1] : undefined;
+    const nextPoint =
+      index >= 0 && index < curve.points.length - 1 ? curve.points[index + 1] : undefined;
+    const minBound = prev
+      ? Math.max(props.start, (display?.resultToDisplay(prev.target) ?? prev.target) + 1e-6)
+      : props.start;
+    const maxBound = nextPoint
+      ? Math.min(
+          props.start + props.duration,
+          (display?.resultToDisplay(nextPoint.target) ?? nextPoint.target) - 1e-6
+        )
+      : props.start + props.duration;
+    const match =
+      minBound <= maxBound
+        ? magnet.point({
+            time: rawPos,
+            threshold: (SNAP_THRESHOLD_PX / d.width) * props.duration,
+            bounds: { start: minBound, end: maxBound },
+            bypass,
+          })
+        : { time: rawPos, candidate: null, distance: Infinity, target: null };
+    if (match.candidate !== null) {
+      const snappedTarget = display?.displayToResult(match.time) ?? match.time;
+      const snappedUpdate = d.point.project?.(snappedTarget);
+      if (snappedUpdate) {
+        return {
+          update: {
+            ...snappedUpdate,
+            draft: readKeyDragDraft(snappedUpdate),
+            target: snappedTarget,
+          },
+          targetHighlight: match.target,
+        };
+      }
+    }
+    const rawTarget = display?.displayToResult(rawPos) ?? rawPos;
+    const rawUpdate = d.point.project?.(rawTarget);
+    return {
+      update: rawUpdate
+        ? { ...rawUpdate, draft: readKeyDragDraft(rawUpdate), target: rawTarget }
+        : null,
+      targetHighlight: null as ReviewMagnetHighlight | null,
+    };
   }
+  const applyKeyMove = (d: KeyDrag, clientX: number, bypass: boolean) => {
+    d.latestX = clientX;
+    d.bypass = bypass;
+    const projected = project(d, clientX, bypass);
+    const next = projected.update;
+    magnet.highlight(next ? projected.targetHighlight : null);
+    setPreview((current) =>
+      next
+        ? current &&
+          current.id === d.point.id &&
+          current.target === next.target &&
+          current.at === next.at
+          ? current
+          : { id: d.point.id, target: next.target, at: next.at, draft: next.draft }
+        : null
+    );
+  };
+  useReviewTimelineMagnetModifier(magnet, (bypass) => {
+    const d = drag.current;
+    if (!d || d.ended || !d.admission) return;
+    applyKeyMove(d, d.latestX, bypass);
+  });
   let draftDisplayTime: number | null = null;
   const markers = [
     ...curve.points.map((item) => {
@@ -1403,6 +1522,8 @@ function PropertyKeyRow(
           node,
           pointerId: event.pointerId,
           x: event.clientX,
+          latestX: event.clientX,
+          bypass: event.altKey,
           width,
           dragIntent: createReviewTimelineDragIntent(event.clientX, 'key'),
           point,
@@ -1419,17 +1540,7 @@ function PropertyKeyRow(
         }
         d.admission ??= deferReviewGesture(props.beforeAction, () => {});
         suppress.current = d.point.id;
-        const next = project(d, event.clientX);
-        setPreview((current) =>
-          next
-            ? current &&
-              current.id === d.point.id &&
-              current.target === next.target &&
-              current.at === next.at
-              ? current
-              : { id: d.point.id, target: next.target, at: next.at, draft: next.draft }
-            : null
-        );
+        applyKeyMove(d, event.clientX, event.altKey);
       }}
       onPointerUp={(event) => {
         const d = drag.current;
@@ -1437,7 +1548,8 @@ function PropertyKeyRow(
         event.stopPropagation();
         d.ended = true;
         setPreview(null);
-        const next = d.admission ? project(d, event.clientX) : null;
+        magnet.highlight(null);
+        const next = d.admission ? project(d, event.clientX, event.altKey).update : null;
         if (!next || !d.admission) {
           cancel();
           return;

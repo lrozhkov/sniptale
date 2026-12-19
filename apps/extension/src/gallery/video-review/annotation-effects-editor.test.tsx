@@ -17,6 +17,7 @@ import { createReviewCommandFixture } from './editor-fixture.test-support';
 import { useReviewAnnotationEffects } from './annotation-effects-editor';
 import { AnnotationNumeric } from './annotation-effects-numeric';
 import { ReviewAnnotationInspector } from './annotation-effects-inspector';
+import { REVIEW_TIMELINE_DRAG_HOLD_MS } from './timeline-drag';
 import { translate } from '../../platform/i18n';
 import { readReviewAnnotationEffectDocument } from '../../features/video/review/annotation-effects/validation';
 import {
@@ -142,6 +143,8 @@ function setup(
         lane: content.advanced.annotationEffects,
         readLane: () => content.readCurrentContent().annotationEffects,
         setLane: content.setAnnotationEffects,
+        setOutputVisible: (visible) =>
+          content.setTrackOutputVisibility('annotationEffects', visible),
         readContentCapture: content.readContentCapture,
         readPendingContentCaptures: content.readPendingContentCaptures,
         flush: async () => {
@@ -325,6 +328,7 @@ it('buffers lane toggles without a blocking flush or invalidating unrelated trac
   }
   await act(async () => advanced.flush());
   expect(session.getSnapshot().document.advancedContent.annotationEffects?.enabled).toBe(false);
+  expect(session.getSnapshot().snapshot.workspace.advanced.ui.independentGraphics).toBe(true);
   await act(async () => session.history('undo'));
   expect(editor.lane?.enabled).toBe(true);
   await act(async () => session.history('redo'));
@@ -1555,6 +1559,8 @@ it('keeps annotation timeline drag pointermove previews out of parent editor rer
   const laneHost = document.createElement('div');
   document.body.append(laneHost);
   const laneRoot = createRoot(laneHost);
+  let now = 1000;
+  const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => now);
   try {
     act(() => {
       laneRoot.render(
@@ -1603,6 +1609,7 @@ it('keeps annotation timeline drag pointermove previews out of parent editor rer
       item.dispatchEvent(pointer('pointerdown', 100));
     });
     renders.mockClear();
+    now += REVIEW_TIMELINE_DRAG_HOLD_MS;
 
     // Baseline before fix: each pointermove calls onPreview -> editor.previewGesture({ start, end })
     // which calls setGesture(next) in useReviewAnnotationEffects, triggering 1 parent editor render per move (6 total).
@@ -1621,6 +1628,7 @@ it('keeps annotation timeline drag pointermove previews out of parent editor rer
     expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(1);
     expect(moveRenders).toBe(0);
   } finally {
+    nowSpy.mockRestore();
     await act(async () => laneRoot.unmount());
     laneHost.remove();
   }
@@ -1634,6 +1642,8 @@ it.each(['escape', 'pointercancel'] as const)(
     const laneHost = document.createElement('div');
     document.body.append(laneHost);
     const laneRoot = createRoot(laneHost);
+    let now = 1000;
+    const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => now);
     try {
       act(() => {
         laneRoot.render(
@@ -1684,6 +1694,7 @@ it.each(['escape', 'pointercancel'] as const)(
         item.dispatchEvent(pointer('pointerdown', 100));
       });
       renders.mockClear();
+      now += REVIEW_TIMELINE_DRAG_HOLD_MS;
 
       for (const x of [120, 140, 160]) {
         act(() => {
@@ -1712,6 +1723,7 @@ it.each(['escape', 'pointercancel'] as const)(
       expect(editor.lane?.instances[0]?.end).toBe(3);
       expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(0);
     } finally {
+      nowSpy.mockRestore();
       await act(async () => laneRoot.unmount());
       laneHost.remove();
     }

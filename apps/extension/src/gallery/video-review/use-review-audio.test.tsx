@@ -471,9 +471,9 @@ it('keeps lane gains and mute independent of clip samples and enforces the sourc
     run(() => hook.setRoleMode('voiceover', 'solo'));
     expect(audio.roleModes).toEqual({ sfx: 'mute', voiceover: 'solo' });
     expect(audio.laneVolumes).toEqual({ voiceover: 2, music: 0, sfx: 0.6, ambience: 0.25 });
-    run(() => hook.toggleLaneMute('voiceover'));
+    run(() => hook.patchClip('voiceover', 'voice', { muted: true }));
     expect(audio.voiceover[0]).toEqual({ ...clip, muted: true });
-    run(() => hook.toggleLaneMute('voiceover'));
+    run(() => hook.patchClip('voiceover', 'voice', { muted: false }));
     expect(audio.voiceover[0]).toEqual(clip);
     run(() => hook.markImported(clip, 5, 'take.wav'));
     expect(hook.assets.get('voice-asset')).toEqual({ duration: 5, filename: 'take.wav' });

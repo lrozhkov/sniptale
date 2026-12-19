@@ -17,28 +17,41 @@ import { translate, useAppLocale } from '../../platform/i18n';
 import type {
   ReviewAnnotationEffect,
   ReviewAnnotationEffectSnapshot,
+  ReviewShapeClip,
 } from '../../features/video/review/annotation-effects/types';
 import type { ReviewTimeSegment } from '../../features/video/review/timeline';
 import { readReviewAnnotationEffectDocument } from '../../features/video/review/annotation-effects/validation';
 import {
   projectReviewAnnotationEffect,
+  resolveReviewAnnotationTextTime,
   sampleReviewAnnotationEffect,
 } from '../../features/video/review/annotation-effects/timing';
+import { sampleRectangle } from '../../features/video/project/motion/rectangle';
+import { graphicName } from './graphic-kind';
 import { deferReviewGesture, type ReviewBeforeAction } from './note-transitions';
+import type { CameraScreenPanel } from '../../features/video/project/camera/split';
 import {
+  applyReviewShapeMove,
+  isPointInReviewAnnotationSplitClip,
   reviewAnnotationCanonicalPointer,
   reviewAnnotationBodyGeometry,
   reviewAnnotationClipPolygons,
+  reviewAnnotationSplitScreenTransform,
+  reviewShapeBodyBounds,
+  reviewShapeMagnetTargets,
   setReviewAnnotationBodyBounds,
   reviewAnnotationBodyMeasurementKey,
   previewReviewAnnotationDrag,
   reviewAnnotationPlanePoint,
+  snapReviewShapeMove,
+  unprojectReviewAnnotationSplitPoint,
   type ReviewAnnotationGeometry,
 } from './annotation-effects-geometry';
 import { LiveRegionArea, type LiveAreaView } from './live-region-area';
 import type { useReviewAnnotationEffects } from './annotation-effects-editor';
 
 import {
+  isReviewAnnotationMagnetActive,
   reviewAnnotationMagnetTargets,
   snapReviewAnnotation,
   type AnnotationMagnetGuide,
@@ -59,10 +72,12 @@ export type ReviewAnnotationEditing = {
   beforeAction?: ReviewBeforeAction | undefined;
   onSelect(id: string): void;
 };
-type Drag = {
+type InstanceDrag = {
+  target: 'instance';
   instance: ReviewAnnotationEffect;
   document: AnimationTemplate;
   geometry: ReviewAnnotationGeometry;
+  splitScreen?: CameraScreenPanel | null | undefined;
   start: Point;
   point: Point;
   kind: Parameters<typeof previewReviewAnnotationDrag>[0]['kind'];
@@ -73,9 +88,36 @@ type Drag = {
   ready: boolean;
   moved: boolean;
   bypass: boolean;
+  disableSnap?: boolean;
   targets: ReturnType<typeof reviewAnnotationMagnetTargets>;
   locks: AnnotationMagnetLocks;
 };
+
+type ShapeDrag = {
+  target: 'shape';
+  clip: ReviewShapeClip;
+  at: number;
+  geometry: ReviewAnnotationGeometry;
+  splitScreen?: CameraScreenPanel | null | undefined;
+  start: Point;
+  startClient: Point;
+  point: Point;
+  kind: 'move';
+  node: SVGSVGElement;
+  pointerId: number;
+  admission: ReturnType<typeof deferReviewGesture> | null;
+  ended: boolean;
+  ready: boolean;
+  moved: boolean;
+  bypass: boolean;
+  disableSnap?: boolean;
+  targets: { x: number[]; y: number[] };
+  locks: AnnotationMagnetLocks;
+};
+
+type Drag = InstanceDrag | ShapeDrag;
+
+const SHAPE_DRAG_THRESHOLD_PX = 3;
 
 type BodyBounds = { x: number; y: number; width: number; height: number };
 
@@ -95,10 +137,12 @@ export function ReviewAnnotationOverlay({
   binding,
   geometry,
   size,
+  splitScreen,
 }: {
   binding: ReviewAnnotationEditing;
   geometry: ReviewAnnotationGeometry;
   size: { width: number; height: number };
+  splitScreen?: CameraScreenPanel | null | undefined;
 }) {
   const locale = useAppLocale();
   const clipId = useId();
@@ -115,6 +159,7 @@ export function ReviewAnnotationOverlay({
     [channel]
   );
   const [guides, setGuides] = useState<AnnotationMagnetGuide[]>([]);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
   const previewLatest = useRef<(current: Drag) => void>(() => undefined);
   const parsedDocuments = useRef(
     new Map<string, { source: string; document: AnimationTemplate | null }>()
@@ -247,6 +292,7 @@ export function ReviewAnnotationOverlay({
   const cancel = () => {
     const current = drag.current;
     drag.current = null;
+    setDraggingId(null);
     setGuides([]);
     current?.admission?.cancel();
     latest.current.editor.cancelGesture();
@@ -273,8 +319,52 @@ export function ReviewAnnotationOverlay({
       cancel();
     };
   }, []);
+  const magnetEnabled = Boolean(binding.magnetEnabled);
+  useEffect(() => {
+    const current = drag.current;
+    if (!current || !current.ready || current.ended || current.kind !== 'move') return;
+    previewLatest.current(current);
+  }, [magnetEnabled]);
   const preview = (current: Drag) => {
     if (!current.ready) return;
+    const dragSplit = reviewAnnotationSplitScreenTransform(
+      current.geometry.viewport,
+      current.splitScreen
+    );
+    const effectiveSize = dragSplit
+      ? { width: size.width * dragSplit.sx, height: size.height * dragSplit.sy }
+      : size;
+    if (current.target === 'shape') {
+      if (!current.moved) return;
+      const dx = (current.point.x - current.start.x) / current.geometry.viewport.width;
+      const dy = (current.point.y - current.start.y) / current.geometry.viewport.height;
+      if (!current.disableSnap) {
+        const snapped = snapReviewShapeMove({
+          clip: current.clip,
+          at: current.at,
+          dx,
+          dy,
+          geometry: current.geometry,
+          size: effectiveSize,
+          targets: current.targets,
+          locks: current.locks,
+          active: isReviewAnnotationMagnetActive(
+            Boolean(latest.current.magnetEnabled),
+            current.bypass
+          ),
+        });
+        current.locks = snapped.locks;
+        setGuides((previous) =>
+          previous.length === 0 && snapped.guides.length === 0 ? previous : snapped.guides
+        );
+        latest.current.editor.previewGesture(snapped.clip);
+      } else {
+        latest.current.editor.previewGesture(
+          applyReviewShapeMove(current.clip, current.at, dx, dy)
+        );
+      }
+      return;
+    }
     const movement = previewReviewAnnotationDrag(current);
     if (movement) current.moved = true;
     const patch =
@@ -282,18 +372,21 @@ export function ReviewAnnotationOverlay({
       (current.moved && current.kind === 'move'
         ? { transform: current.instance.transform }
         : undefined);
-    if (patch?.transform && current.kind === 'move' && latest.current.magnetEnabled) {
+    if (patch?.transform && current.kind === 'move' && !current.disableSnap) {
       const snapped = snapReviewAnnotation({
         instance: { ...current.instance, transform: patch.transform },
         document: current.document,
         geometry: current.geometry,
-        size,
+        size: effectiveSize,
         targets: current.targets,
         locks: current.locks,
+        enabled: Boolean(latest.current.magnetEnabled),
         bypass: current.bypass,
       });
       current.locks = snapped.locks;
-      setGuides(snapped.guides);
+      setGuides((previous) =>
+        previous.length === 0 && snapped.guides.length === 0 ? previous : snapped.guides
+      );
       patch.transform = snapped.transform;
     }
     if (patch) {
@@ -307,19 +400,24 @@ export function ReviewAnnotationOverlay({
     event: PointerEvent<SVGElement>,
     instance: ReviewAnnotationEffect,
     document: AnimationTemplate,
-    kind: Drag['kind']
+    kind: InstanceDrag['kind']
   ) => {
     if (event.button !== 0 || binding.busy || binding.editor.pending || drag.current) return;
     const node = event.currentTarget.ownerSVGElement;
-    const canonical = node && reviewAnnotationCanonicalPointer(node, geometry, event);
+    const raw = node && reviewAnnotationCanonicalPointer(node, geometry, event);
+    if (!node || !raw || !isPointInReviewAnnotationSplitClip(geometry.viewport, splitScreen, raw))
+      return;
+    const canonical = unprojectReviewAnnotationSplitPoint(geometry.viewport, splitScreen, raw);
     const start = canonical && reviewAnnotationPlanePoint(geometry, instance.attachment, canonical);
-    if (!node || !start) return;
+    if (!start) return;
     event.preventDefault();
     event.stopPropagation();
-    const current: Drag = {
+    const current: InstanceDrag = {
+      target: 'instance',
       instance: structuredClone(instance),
       document,
       geometry,
+      splitScreen,
       start,
       point: start,
       kind,
@@ -348,6 +446,7 @@ export function ReviewAnnotationOverlay({
       ),
     };
     drag.current = current;
+    if (kind === 'move') setDraggingId(instance.id);
     node.setPointerCapture(event.pointerId);
     current.admission = deferReviewGesture(binding.beforeAction, () => {
       if (drag.current !== current) return;
@@ -360,11 +459,80 @@ export function ReviewAnnotationOverlay({
       preview(current);
     });
   };
+  const beginShape = (event: PointerEvent<SVGElement>, clip: ReviewShapeClip, at: number) => {
+    if (
+      event.button !== 0 ||
+      binding.busy ||
+      binding.editor.pending ||
+      drag.current ||
+      clip.fullFrame
+    )
+      return;
+    const node = event.currentTarget.ownerSVGElement;
+    const raw = node && reviewAnnotationCanonicalPointer(node, geometry, event);
+    if (!node || !raw || !isPointInReviewAnnotationSplitClip(geometry.viewport, splitScreen, raw))
+      return;
+    const start = unprojectReviewAnnotationSplitPoint(geometry.viewport, splitScreen, raw);
+    if (!start) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const activeShapes = (binding.editor.previewLane?.shapeClips ?? []).flatMap((peer) => {
+      if (!peer.enabled || peer.fullFrame) return [];
+      const clock = resolveReviewAnnotationTextTime(peer, binding.time, binding.segments);
+      if (!clock) return [];
+      const frame = sampleRectangle(peer, peer, clock.elapsed);
+      return frame.opacity > 0 ? [{ clip: peer, frame }] : [];
+    });
+    const activeInstances = (binding.editor.previewLane?.instances ?? []).flatMap((peer) => {
+      const doc = documents.get(peer.snapshotId);
+      return doc &&
+        sampleReviewAnnotationEffect(
+          projectReviewAnnotationEffect(peer, binding.segments),
+          animationRuntimeDuration(doc),
+          binding.time
+        )
+        ? [{ instance: peer, document: doc }]
+        : [];
+    });
+    const current: ShapeDrag = {
+      target: 'shape',
+      clip: structuredClone(clip),
+      at,
+      geometry,
+      splitScreen,
+      start,
+      startClient: { x: event.clientX, y: event.clientY },
+      point: start,
+      kind: 'move',
+      node,
+      pointerId: event.pointerId,
+      admission: null,
+      ended: false,
+      ready: false,
+      moved: false,
+      bypass: event.altKey,
+      locks: {},
+      targets: reviewShapeMagnetTargets(clip.id, activeShapes, activeInstances, geometry),
+    };
+    drag.current = current;
+    setDraggingId(clip.id);
+    node.setPointerCapture(event.pointerId);
+    current.admission = deferReviewGesture(binding.beforeAction, () => {
+      if (drag.current !== current) return;
+      latest.current.onSelect(clip.id);
+      if (!latest.current.editor.beginGesture(clip.id)) {
+        cancel();
+        return;
+      }
+      current.ready = true;
+      preview(current);
+    });
+  };
   const keyboard = (
     event: ReactKeyboardEvent<SVGElement>,
     instance: ReviewAnnotationEffect,
     document: AnimationTemplate,
-    kind: Drag['kind'],
+    kind: InstanceDrag['kind'],
     point: Point
   ) => {
     if (binding.busy || binding.editor.pending) return;
@@ -399,7 +567,8 @@ export function ReviewAnnotationOverlay({
         y: cy + dx * Math.sin(angle) + dy * Math.cos(angle),
       };
     }
-    const current: Drag = {
+    const current: InstanceDrag = {
+      target: 'instance',
       instance: structuredClone(instance),
       document,
       geometry,
@@ -412,7 +581,8 @@ export function ReviewAnnotationOverlay({
       ended: true,
       ready: true,
       moved: true,
-      bypass: true,
+      bypass: false,
+      disableSnap: true,
       locks: {},
       targets: { x: [], y: [] },
     };
@@ -424,82 +594,237 @@ export function ReviewAnnotationOverlay({
     };
     (binding.beforeAction ?? ((action) => action()))(edit);
   };
+  const keyboardShape = (
+    event: ReactKeyboardEvent<SVGElement>,
+    clip: ReviewShapeClip,
+    at: number
+  ) => {
+    if (binding.busy || binding.editor.pending) return;
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      if (binding.beforeAction) binding.beforeAction(() => binding.onSelect(clip.id));
+      else binding.onSelect(clip.id);
+      return;
+    }
+    if (clip.fullFrame || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key))
+      return;
+    event.preventDefault();
+    event.stopPropagation();
+    const step = event.shiftKey ? 10 : 1;
+    const dx =
+      (event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0) /
+      geometry.viewport.width;
+    const dy =
+      (event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0) /
+      geometry.viewport.height;
+    const nextClip = applyReviewShapeMove(clip, at, dx, dy);
+    const edit = () => {
+      if (!latest.current.editor.beginGesture(clip.id)) return;
+      latest.current.onSelect(clip.id);
+      latest.current.editor.previewGesture(nextClip);
+      void latest.current.editor.commitGesture();
+    };
+    (binding.beforeAction ?? ((action) => action()))(edit);
+  };
   const finish = () => {
     const current = drag.current;
     if (!current || current.ended) return;
     current.ended = true;
+    setDraggingId(null);
     setGuides([]);
     if (current.node.hasPointerCapture(current.pointerId))
       current.node.releasePointerCapture(current.pointerId);
     current.admission?.commit(() => {
       if (drag.current !== current) return;
       drag.current = null;
-      void latest.current.editor.commitGesture();
+      if (current.target === 'shape' && !current.moved) latest.current.editor.cancelGesture();
+      else void latest.current.editor.commitGesture();
     });
   };
   const { window: clip, crop: cropClip } = useMemo(
     () => reviewAnnotationClipPolygons(geometry),
     [geometry]
   );
-  const rx = (5 * geometry.viewport.width) / Math.max(1, size.width),
-    ry = (5 * geometry.viewport.height) / Math.max(1, size.height);
-  return (
+  const splitTransform = reviewAnnotationSplitScreenTransform(geometry.viewport, splitScreen);
+  const displayWidth = Math.max(1, size.width * (splitTransform?.sx ?? 1));
+  const displayHeight = Math.max(1, size.height * (splitTransform?.sy ?? 1));
+  const rx = (5 * geometry.viewport.width) / displayWidth,
+    ry = (5 * geometry.viewport.height) / displayHeight;
+  const overlayBody = (
     <>
-      {' '}
-      <svg
-        data-ui="gallery.videoReview.annotationOverlay"
-        className="pointer-events-none absolute inset-0 h-full w-full"
-        viewBox={`0 0 ${geometry.viewport.width} ${geometry.viewport.height}`}
-        preserveAspectRatio="none"
-        onPointerMove={(event) => {
-          const current = drag.current;
-          if (!current || current.ended || current.pointerId !== event.pointerId) return;
-          const canonical = reviewAnnotationCanonicalPointer(current.node, current.geometry, event);
-          const point =
-            canonical &&
-            reviewAnnotationPlanePoint(current.geometry, current.instance.attachment, canonical);
-          if (point) {
-            current.point = point;
-            current.bypass = event.altKey;
-            preview(current);
-          }
-        }}
-        onPointerUp={(event) => {
-          if (drag.current?.pointerId === event.pointerId) finish();
-        }}
-        onPointerCancel={cancel}
-        onLostPointerCapture={() => {
-          if (drag.current && !drag.current.ended) cancel();
-        }}
+      <g
+        data-ui="gallery.videoReview.annotationMagnetGuides"
+        stroke="var(--sniptale-color-accent)"
+        strokeWidth={1}
+        strokeDasharray="4 3"
       >
-        <defs>
-          <clipPath id={clipId}>
-            <polygon points={clip} />
-          </clipPath>
-          {cropClip ? (
-            <clipPath id={`${clipId}-crop`}>
-              <polygon points={cropClip} clipPath={`url(#${clipId})`} />
-            </clipPath>
-          ) : null}
-        </defs>
-        <g
-          data-ui="gallery.videoReview.annotationMagnetGuides"
-          stroke="var(--sniptale-color-accent)"
-          strokeWidth={1}
-          strokeDasharray="4 3"
-        >
-          {guides.map((guide, index) => (
-            <line
-              key={index}
-              x1={guide.start.x}
-              y1={guide.start.y}
-              x2={guide.end.x}
-              y2={guide.end.y}
-              vectorEffect="non-scaling-stroke"
-            />
-          ))}
-        </g>
-        {binding.editor.previewLane?.instances.map((entry) => {
+        {guides.map((guide, index) => (
+          <line
+            key={index}
+            x1={guide.start.x}
+            y1={guide.start.y}
+            x2={guide.end.x}
+            y2={guide.end.y}
+            vectorEffect="non-scaling-stroke"
+          />
+        ))}
+      </g>
+      {(() => {
+        const disabled = binding.busy || binding.editor.pending;
+        const items: Array<
+          | { kind: 'instance'; order: number; entry: ReviewAnnotationEffect }
+          | {
+              kind: 'shape';
+              order: number;
+              clip: ReviewShapeClip;
+              at: number;
+              frame: ReturnType<typeof sampleRectangle>;
+            }
+        > = [];
+        for (const entry of binding.editor.previewLane?.instances ?? []) {
+          items.push({ kind: 'instance', order: entry.order, entry });
+        }
+        if (binding.editor.previewLane?.enabled && !binding.liveView?.source) {
+          for (const entry of binding.editor.previewLane.shapeClips ?? []) {
+            if (
+              !entry.enabled ||
+              entry.fullFrame ||
+              (entry.sourceX !== undefined && binding.selectedId === entry.id && binding.liveView)
+            )
+              continue;
+            const clock = resolveReviewAnnotationTextTime(entry, binding.time, binding.segments);
+            if (!clock) continue;
+            const frame = sampleRectangle(entry, entry, clock.elapsed);
+            if (frame.opacity <= 0) continue;
+            items.push({
+              kind: 'shape',
+              order: entry.order,
+              clip: entry,
+              at: clock.elapsed,
+              frame,
+            });
+          }
+        }
+        items.sort((a, b) => a.order - b.order);
+        return items.map((item) => {
+          if (item.kind === 'shape') {
+            const { clip: shapeClip, at, frame } = item;
+            const shapeBounds = reviewShapeBodyBounds(shapeClip, frame, geometry.viewport);
+            const { box, center, arrowSize, radius, strokeWidth } = shapeBounds;
+            const selected = binding.selectedId === shapeClip.id;
+            const cursor = disabled ? 'default' : draggingId === shapeClip.id ? 'grabbing' : 'grab';
+            const sharedProps = {
+              'data-shape-id': shapeClip.id,
+              'data-shape-kind': shapeClip.kind,
+              role: 'button' as const,
+              tabIndex: binding.busy ? -1 : 0,
+              'aria-label': graphicName(shapeClip.kind),
+              'aria-pressed': selected,
+              'aria-disabled': disabled,
+              style: { cursor },
+              onPointerDown: (event: PointerEvent<SVGElement>) => beginShape(event, shapeClip, at),
+              onKeyDown: (event: ReactKeyboardEvent<SVGElement>) =>
+                keyboardShape(event, shapeClip, at),
+            };
+            const halfW = box.width / 2;
+            const halfH = box.height / 2;
+            const connectorHitWidth = Math.max(
+              14,
+              (strokeWidth * displayHeight) / Math.max(1, geometry.viewport.height) + 8
+            );
+            const arrowTailX = halfW - arrowSize;
+            const arrowPoints = `${halfW},0 ${arrowTailX},${-arrowSize / 2} ${arrowTailX},${arrowSize / 2}`;
+            const shaftEnd =
+              shapeClip.kind === 'arrow' ? Math.max(-halfW, halfW - arrowSize * 0.65) : halfW;
+            return (
+              <g
+                key={shapeClip.id}
+                transform={`translate(${center.x} ${center.y}) rotate(${box.rotation})`}
+              >
+                {shapeClip.kind === 'ellipse' ? (
+                  <ellipse
+                    {...sharedProps}
+                    cx={0}
+                    cy={0}
+                    rx={halfW}
+                    ry={halfH}
+                    fill="transparent"
+                    stroke={selected ? 'var(--sniptale-color-accent)' : 'transparent'}
+                    strokeWidth={1.5}
+                    vectorEffect="non-scaling-stroke"
+                    className="pointer-events-auto"
+                  />
+                ) : shapeClip.kind === 'line' || shapeClip.kind === 'arrow' ? (
+                  <g {...sharedProps}>
+                    <line
+                      data-shape-hit="shaft"
+                      x1={-halfW}
+                      y1={0}
+                      x2={halfW}
+                      y2={0}
+                      stroke="transparent"
+                      strokeLinecap="round"
+                      strokeWidth={connectorHitWidth}
+                      vectorEffect="non-scaling-stroke"
+                      className="pointer-events-auto"
+                    />
+                    {shapeClip.kind === 'arrow' ? (
+                      <polygon
+                        data-shape-hit="head"
+                        points={arrowPoints}
+                        fill="transparent"
+                        stroke="transparent"
+                        strokeWidth={8}
+                        strokeLinejoin="round"
+                        vectorEffect="non-scaling-stroke"
+                        className="pointer-events-auto"
+                      />
+                    ) : null}
+                    {selected ? (
+                      <>
+                        <line
+                          x1={-halfW}
+                          y1={0}
+                          x2={shaftEnd}
+                          y2={0}
+                          stroke="var(--sniptale-color-accent)"
+                          strokeWidth={1.5}
+                          vectorEffect="non-scaling-stroke"
+                          className="pointer-events-none"
+                        />
+                        {shapeClip.kind === 'arrow' ? (
+                          <polygon
+                            points={arrowPoints}
+                            fill="none"
+                            stroke="var(--sniptale-color-accent)"
+                            strokeWidth={1.5}
+                            vectorEffect="non-scaling-stroke"
+                            className="pointer-events-none"
+                          />
+                        ) : null}
+                      </>
+                    ) : null}
+                  </g>
+                ) : (
+                  <rect
+                    {...sharedProps}
+                    x={-halfW}
+                    y={-halfH}
+                    width={box.width}
+                    height={box.height}
+                    rx={radius}
+                    ry={radius}
+                    fill="transparent"
+                    stroke={selected ? 'var(--sniptale-color-accent)' : 'transparent'}
+                    strokeWidth={1.5}
+                    vectorEffect="non-scaling-stroke"
+                    className="pointer-events-auto"
+                  />
+                )}
+              </g>
+            );
+          }
+          const entry = item.entry;
           const instance = movement?.id === entry.id ? movement : entry;
           const document = documents.get(instance.snapshotId);
           if (
@@ -519,7 +844,7 @@ export function ReviewAnnotationOverlay({
           const rotate =
             top && right ? { x: (top.x + right.x) / 2, y: (top.y + right.y) / 2 - ry * 4 } : null;
           const label = resolveEffectLocaleText(document.label, locale);
-          const handle = (point: Point, kind: Drag['kind'], name: string, key: string) => {
+          const handle = (point: Point, kind: InstanceDrag['kind'], name: string, key: string) => {
             const resizing = kind === 'resize' || (typeof kind === 'object' && 'resize' in kind);
             const anchor = typeof kind === 'object' && 'anchor' in kind;
             let display = point;
@@ -528,13 +853,13 @@ export function ReviewAnnotationOverlay({
                 x: body.corners.reduce((sum, p) => sum + p.x, 0) / 4,
                 y: body.corners.reduce((sum, p) => sum + p.y, 0) / 4,
               };
-              const dx = ((point.x - center.x) * size.width) / geometry.viewport.width;
-              const dy = ((point.y - center.y) * size.height) / geometry.viewport.height;
+              const dx = ((point.x - center.x) * displayWidth) / geometry.viewport.width;
+              const dy = ((point.y - center.y) * displayHeight) / geometry.viewport.height;
               const length = Math.hypot(dx, dy);
               if (length > 0)
                 display = {
-                  x: point.x + ((dx / length) * 6 * geometry.viewport.width) / size.width,
-                  y: point.y + ((dy / length) * 6 * geometry.viewport.height) / size.height,
+                  x: point.x + ((dx / length) * 6 * geometry.viewport.width) / displayWidth,
+                  y: point.y + ((dy / length) * 6 * geometry.viewport.height) / displayHeight,
                 };
             }
             const Tag = resizing ? 'rect' : 'ellipse';
@@ -545,7 +870,7 @@ export function ReviewAnnotationOverlay({
                 role="button"
                 tabIndex={binding.busy ? -1 : 0}
                 aria-label={name}
-                aria-disabled={binding.busy || binding.editor.pending}
+                aria-disabled={disabled}
                 {...(resizing
                   ? {
                       x: display.x - rx * 0.8,
@@ -596,13 +921,16 @@ export function ReviewAnnotationOverlay({
                 tabIndex={binding.busy ? -1 : 0}
                 aria-label={label}
                 aria-pressed={selected}
-                aria-disabled={binding.busy || binding.editor.pending}
+                aria-disabled={disabled}
                 points={body.corners.map((point) => `${point.x},${point.y}`).join(' ')}
                 fill="transparent"
                 stroke={selected ? 'var(--sniptale-color-accent)' : 'transparent'}
                 strokeWidth={1.5}
                 vectorEffect="non-scaling-stroke"
-                className="pointer-events-auto cursor-move"
+                className="pointer-events-auto"
+                style={{
+                  cursor: disabled ? 'default' : draggingId === instance.id ? 'grabbing' : 'grab',
+                }}
                 onPointerDown={(event) => begin(event, instance, document, 'move')}
                 onKeyDown={(event) => {
                   const point = body.corners[0];
@@ -657,7 +985,96 @@ export function ReviewAnnotationOverlay({
                 )}
             </g>
           );
-        })}
+        });
+      })()}
+    </>
+  );
+  return (
+    <>
+      {' '}
+      <svg
+        data-ui="gallery.videoReview.annotationOverlay"
+        className="pointer-events-none absolute inset-0 h-full w-full"
+        style={draggingId ? { cursor: 'grabbing' } : undefined}
+        viewBox={`0 0 ${geometry.viewport.width} ${geometry.viewport.height}`}
+        preserveAspectRatio="none"
+        onPointerMove={(event) => {
+          const current = drag.current;
+          if (!current || current.ended || current.pointerId !== event.pointerId) return;
+          const raw = reviewAnnotationCanonicalPointer(current.node, current.geometry, event);
+          const canonical =
+            raw &&
+            unprojectReviewAnnotationSplitPoint(
+              current.geometry.viewport,
+              current.splitScreen,
+              raw
+            );
+          if (!canonical) return;
+          if (current.target === 'shape') {
+            current.point = canonical;
+            current.bypass = event.altKey;
+            if (
+              !current.moved &&
+              Math.hypot(
+                event.clientX - current.startClient.x,
+                event.clientY - current.startClient.y
+              ) >= SHAPE_DRAG_THRESHOLD_PX
+            )
+              current.moved = true;
+            preview(current);
+            return;
+          }
+          const point = reviewAnnotationPlanePoint(
+            current.geometry,
+            current.instance.attachment,
+            canonical
+          );
+          if (point) {
+            current.point = point;
+            current.bypass = event.altKey;
+            preview(current);
+          }
+        }}
+        onPointerUp={(event) => {
+          if (drag.current?.pointerId === event.pointerId) finish();
+        }}
+        onPointerCancel={cancel}
+        onLostPointerCapture={() => {
+          if (drag.current && !drag.current.ended) cancel();
+        }}
+      >
+        <defs>
+          <clipPath id={clipId}>
+            <polygon points={clip} />
+          </clipPath>
+          {cropClip ? (
+            <clipPath id={`${clipId}-crop`}>
+              <polygon points={cropClip} clipPath={`url(#${clipId})`} />
+            </clipPath>
+          ) : null}
+          {splitTransform ? (
+            <clipPath id={`${clipId}-split`}>
+              <rect
+                x={splitTransform.clipRect.x}
+                y={splitTransform.clipRect.y}
+                width={splitTransform.clipRect.width}
+                height={splitTransform.clipRect.height}
+              />
+            </clipPath>
+          ) : null}
+        </defs>
+        {splitTransform ? (
+          <g data-ui="gallery.videoReview.annotationSplitPane" clipPath={`url(#${clipId}-split)`}>
+            <g
+              data-ui="gallery.videoReview.annotationSplitTransform"
+              transform={splitTransform.svgTransform}
+            >
+              {overlayBody}
+            </g>
+          </g>
+        ) : (
+          overlayBody
+        )}
       </svg>
       {binding.selectedId && binding.editor.previewLane?.shapeClips?.length ? (
         <LiveRegionArea
@@ -665,6 +1082,7 @@ export function ReviewAnnotationOverlay({
           binding={binding}
           geometry={geometry}
           size={size}
+          splitScreen={splitScreen}
         />
       ) : null}
     </>

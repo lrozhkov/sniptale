@@ -1,5 +1,5 @@
 import { reviewTimelineHint } from './timeline-hints';
-import { useReviewTimelineSnap } from './timeline-magnets';
+import { useReviewTimelineMagnet, useReviewTimelineMagnetModifier } from './timeline-magnets';
 import { SNAP_THRESHOLD_PX } from '../../features/video/review/snap';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Scissors } from 'lucide-react';
@@ -16,6 +16,8 @@ type Drag = {
   node: HTMLButtonElement;
   pointerId: number;
   x: number;
+  latestX: number;
+  bypass: boolean;
   width: number;
   moved: boolean;
   edge: Edge;
@@ -36,7 +38,7 @@ export function ReviewWebcamHiddenMarker(props: {
   compact: boolean;
 }) {
   const { commands, ranges, selected, enabled, id, duration, admit } = props;
-  const snap = useReviewTimelineSnap();
+  const magnet = useReviewTimelineMagnet({ domain: 'display' });
   const range = ranges.find((item) => item.id === id)!;
   const drag = useRef<Drag | null>(null);
   const pending = useRef<ReturnType<typeof deferReviewGesture> | null>(null);
@@ -44,12 +46,13 @@ export function ReviewWebcamHiddenMarker(props: {
   const cancel = useCallback(() => {
     const current = drag.current;
     drag.current = null;
+    magnet.highlight(null);
     pending.current?.cancel();
     pending.current = null;
     if (current?.node.hasPointerCapture(current.pointerId))
       current.node.releasePointerCapture(current.pointerId);
     setPreview(null);
-  }, []);
+  }, [magnet]);
   useReviewGestureCancellation(cancel);
   useEffect(() => {
     if (!enabled) cancel();
@@ -74,7 +77,7 @@ export function ReviewWebcamHiddenMarker(props: {
         current.node.releasePointerCapture(current.pointerId);
     };
   }, [cancel]);
-  const bounded = (original: Range, edge: Edge, time: number): Range => {
+  const edgeBounds = (original: Range, edge: Edge) => {
     const others = ranges.filter((item) => item.id !== id);
     const left = Math.max(
       0,
@@ -87,20 +90,40 @@ export function ReviewWebcamHiddenMarker(props: {
     // Keep the parser's minimum span despite binary subtraction at a fractional endpoint.
     const minimum = 0.001 + Number.EPSILON * Math.max(1, duration);
     return edge === 'start'
-      ? { start: Math.max(left, Math.min(original.end - minimum, time)), end: original.end }
-      : { start: original.start, end: Math.max(original.start + minimum, Math.min(right, time)) };
+      ? { start: left, end: original.end - minimum }
+      : { start: original.start + minimum, end: right };
   };
-  const dragPosition = (current: Drag, clientX: number, bypass = false) =>
-    bounded(
-      current.range,
-      current.edge,
-      snap(
-        current.range[current.edge] +
-          ((clientX - current.x) / Math.max(1, current.width)) * duration,
-        [],
-        bypass ? 0 : (SNAP_THRESHOLD_PX * duration) / Math.max(1, current.width)
-      ).time
-    );
+  const bounded = (original: Range, edge: Edge, time: number): Range => {
+    const limits = edgeBounds(original, edge);
+    return edge === 'start'
+      ? { start: Math.max(limits.start, Math.min(limits.end, time)), end: original.end }
+      : { start: original.start, end: Math.max(limits.start, Math.min(limits.end, time)) };
+  };
+  const dragPosition = (current: Drag, clientX: number, bypass = false, commitHighlight = true) => {
+    const raw =
+      current.range[current.edge] + ((clientX - current.x) / Math.max(1, current.width)) * duration;
+    const limits = edgeBounds(current.range, current.edge);
+    const match = magnet.range({
+      edge: current.edge,
+      start: current.edge === 'start' ? raw : current.range.start,
+      end: current.edge === 'end' ? raw : current.range.end,
+      candidates: [],
+      threshold: (SNAP_THRESHOLD_PX * duration) / Math.max(1, current.width),
+      ...(current.edge === 'start' ? { startBounds: limits } : { endBounds: limits }),
+      bypass,
+    });
+    const next = bounded(current.range, current.edge, match.time);
+    const accepted = match.candidate !== null && Math.abs(next[current.edge] - match.time) <= 1e-7;
+    if (commitHighlight) magnet.highlight(accepted ? match.target : null);
+    return next;
+  };
+  useReviewTimelineMagnetModifier(magnet, (bypass) => {
+    const current = drag.current;
+    if (!current || !current.moved) return;
+    current.bypass = bypass;
+    current.next = dragPosition(current, current.latestX, bypass);
+    setPreview(current.next);
+  });
   const metrics = reviewTrackMetrics(props.compact);
   const visible = preview ?? range;
   return (
@@ -162,6 +185,8 @@ export function ReviewWebcamHiddenMarker(props: {
               node: event.currentTarget,
               pointerId: event.pointerId,
               x: event.clientX,
+              latestX: event.clientX,
+              bypass: event.altKey,
               width:
                 event.currentTarget.parentElement!.parentElement!.getBoundingClientRect().width,
               moved: false,
@@ -178,6 +203,8 @@ export function ReviewWebcamHiddenMarker(props: {
             const current = drag.current;
             if (!current || current.pointerId !== event.pointerId) return;
             if (!updateReviewRangeDrag(current, event.clientX, 'resize')) return;
+            current.latestX = event.clientX;
+            current.bypass = event.altKey;
             current.next = dragPosition(current, event.clientX, event.altKey);
             setPreview(current.next);
           }}
@@ -190,11 +217,13 @@ export function ReviewWebcamHiddenMarker(props: {
               current.node.releasePointerCapture(current.pointerId);
             setPreview(null);
             if (!current.moved) {
+              magnet.highlight(null);
               current.admission.cancel();
               if (pending.current === current.admission) pending.current = null;
               return;
             }
-            current.next = dragPosition(current, event.clientX, event.altKey);
+            current.next = dragPosition(current, event.clientX, event.altKey, false);
+            magnet.highlight(null);
             if (
               current.next.start !== current.range.start ||
               current.next.end !== current.range.end

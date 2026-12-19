@@ -1,5 +1,5 @@
 import { reviewTimelineHint } from './timeline-hints';
-import { useReviewTimelineSnap } from './timeline-magnets';
+import { useReviewTimelineMagnet, useReviewTimelineMagnetModifier } from './timeline-magnets';
 import { SNAP_THRESHOLD_PX } from '../../features/video/review/snap';
 import {
   reviewTrackMetrics,
@@ -148,8 +148,9 @@ const ReviewTextLane = memo(function ReviewTextLane(props: TextLaneProps) {
             data-review-hint={reviewTimelineHint(textLabel, range.start, range.end, fragment.text)}
             data-text-id={fragment.id}
             data-review-removal-key={`text:${fragment.id}`}
-            data-review-snap-start={range.start}
-            data-review-snap-end={range.end}
+            data-review-snap-domain={resultClock ? 'display' : undefined}
+            data-review-snap-start={resultClock ? left : range.start}
+            data-review-snap-end={resultClock ? right : range.end}
             data-dragging={gesture.draggingId === fragment.id ? 'true' : undefined}
             data-review-draggable={!props.busy ? 'true' : undefined}
             data-review-dragging={gesture.activeDragId === fragment.id ? 'true' : undefined}
@@ -243,15 +244,14 @@ const ReviewTextLane = memo(function ReviewTextLane(props: TextLaneProps) {
 
 /** One pointer capture owns the disposable preview, admission, Escape and final timing commit. */
 function useReviewTextTrackGesture(props: TextLaneProps) {
-  const snap = useReviewTimelineSnap({
-    output: props.projection.display.sourceToDisplay,
-    fromDisplay: (time) => time,
-  });
+  const magnet = useReviewTimelineMagnet({ domain: 'display' });
   const drag = useRef<{
     base: ReviewTextFragment;
     moved: boolean;
     dragIntent: ReviewTimelineDragIntent;
     x: number;
+    latestX: number;
+    bypass: boolean;
     width: number;
     edge: 'start' | 'end' | 'move';
     node: HTMLElement;
@@ -274,6 +274,7 @@ function useReviewTextTrackGesture(props: TextLaneProps) {
     preview
   );
   const clearPreview = () => {
+    magnet.highlight(null);
     previewRef.current = null;
     setPreview(null);
   };
@@ -314,6 +315,8 @@ function useReviewTextTrackGesture(props: TextLaneProps) {
         mode === 'move' ? 'move' : 'resize'
       ),
       x: event.clientX,
+      latestX: event.clientX,
+      bypass: event.altKey,
       width: bounds.width,
       edge: mode,
       node: event.currentTarget,
@@ -322,21 +325,38 @@ function useReviewTextTrackGesture(props: TextLaneProps) {
     };
     event.currentTarget.setPointerCapture(event.pointerId);
   };
-  const move = (event: React.PointerEvent<HTMLDivElement>) => {
-    const current = drag.current;
-    if (!current || event.pointerId !== current.pointerId) return;
-    if (!updateReviewRangeDrag(current, event.clientX, current.edge === 'move' ? 'move' : 'resize'))
-      return;
+  const applyDragMove = (
+    current: NonNullable<typeof drag.current>,
+    clientX: number,
+    bypass: boolean,
+    commitUi = true
+  ) => {
+    current.latestX = clientX;
+    current.bypass = bypass;
     const base = current.base;
     const limit = base.timeDomain === 'source' ? duration : props.projection.resultDuration;
     const display = props.projection.display;
-    const edge = current.edge === 'end' ? 'end' : 'start';
-    const displayed = display.resultToDisplay(base[edge], edge);
-    const deltaPixels = event.clientX - current.x;
-    const requested = Math.max(
+    const deltaPixels = clientX - current.x;
+    const deltaDisplay = (deltaPixels * display.duration) / current.width;
+    const baseStartDisplay = display.resultToDisplay(base.start);
+    const baseEndDisplay = display.resultToDisplay(base.end, 'end');
+    const requestedStartDisplay = Math.max(
       0,
-      Math.min(display.duration, displayed + (deltaPixels * display.duration) / current.width)
+      Math.min(display.duration, baseStartDisplay + deltaDisplay)
     );
+    const requestedEndDisplay =
+      current.edge === 'move'
+        ? (() => {
+            const rawShift = Math.max(
+              -base.start,
+              Math.min(
+                limit - base.end,
+                display.displayToResult(requestedStartDisplay) - base.start
+              )
+            );
+            return display.resultToDisplay(base.end + rawShift, 'end');
+          })()
+        : Math.max(0, Math.min(display.duration, baseEndDisplay + deltaDisplay));
     const candidates = [
       0,
       display.duration,
@@ -352,10 +372,21 @@ function useReviewTextTrackGesture(props: TextLaneProps) {
           return [display.sourceToDisplay(range.start), display.sourceToDisplay(range.end, 'end')];
         }),
     ];
-    const snapped = event.altKey
-      ? requested
-      : snap(requested, candidates, (SNAP_THRESHOLD_PX * display.duration) / current.width).time;
-    const delta = display.displayToResult(snapped) - base[edge];
+    const match = magnet.range({
+      edge: current.edge,
+      start: requestedStartDisplay,
+      end: requestedEndDisplay,
+      candidates,
+      threshold: (SNAP_THRESHOLD_PX * display.duration) / current.width,
+      bypass,
+    });
+    const matchedEdge = match.edge;
+    const delta =
+      match.candidate !== null
+        ? display.displayToResult(match.time) - base[matchedEdge]
+        : display.displayToResult(
+            current.edge === 'end' ? requestedEndDisplay : requestedStartDisplay
+          ) - base[current.edge === 'end' ? 'end' : 'start'];
     const shift = Math.max(-base.start, Math.min(limit - base.end, delta));
     const start =
       current.edge === 'move'
@@ -369,14 +400,39 @@ function useReviewTextTrackGesture(props: TextLaneProps) {
         : current.edge === 'end'
           ? Math.min(limit, Math.max(base.start + 0.01, base.end + delta))
           : base.end;
+    const acceptedDisplay = display.resultToDisplay(
+      matchedEdge === 'end' ? end : start,
+      matchedEdge
+    );
+    const accepted = match.candidate !== null && Math.abs(acceptedDisplay - match.time) <= 1e-4;
     const next = { ...base, start, end };
     delete next.sourceAnchor;
     previewRef.current = next;
-    setPreview(next);
+    if (commitUi) {
+      magnet.highlight(accepted ? match.target : null);
+      setPreview(next);
+    }
+  };
+  useReviewTimelineMagnetModifier(magnet, (bypass) => {
+    const current = drag.current;
+    if (!current || !current.moved) return;
+    applyDragMove(current, current.latestX, bypass);
+  });
+  const move = (event: React.PointerEvent<HTMLDivElement>) => {
+    const current = drag.current;
+    if (!current || event.pointerId !== current.pointerId) return;
+    if (!updateReviewRangeDrag(current, event.clientX, current.edge === 'move' ? 'move' : 'resize'))
+      return;
+    applyDragMove(current, event.clientX, event.altKey);
   };
   const finish = (event: React.PointerEvent<HTMLDivElement>) => {
     const current = drag.current;
     if (!current || event.pointerId !== current.pointerId) return;
+    if (current.moved) {
+      if (event.clientX !== current.latestX || event.altKey !== current.bypass) {
+        applyDragMove(current, event.clientX, event.altKey, false);
+      }
+    }
     drag.current = null;
     const next = previewRef.current;
     clearPreview();

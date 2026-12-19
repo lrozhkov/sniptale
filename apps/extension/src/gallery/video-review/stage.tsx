@@ -25,12 +25,14 @@ import {
   ReviewHeaderFailure,
 } from './stage-presentation';
 import type { QuickPreviewPreferences } from '../../features/video/preview/quick-preferences';
+import { useViewportPanGesture } from '@sniptale/ui/viewport-pan';
 import {
   type useReviewStageGeometry,
   reviewStageCommentGeometry,
   useReviewStageViewport,
   resolveReviewStageGeometry,
   resolveReviewClickRaster,
+  type ReviewStageDisplayScale,
   type ReviewStageScene,
   type ReviewStageCommentGeometry,
 } from './stage-geometry';
@@ -43,10 +45,17 @@ import {
   invertQuickEditProjection,
 } from '../../features/video/composition/motion/spatial-geometry';
 import { ReviewClickOverlay } from './click-animation-overlay';
+import { ReviewClickPositionOverlay, type ReviewClickEditing } from './click-position-overlay';
 import type { ReviewClickCue } from '../../features/video/review/click-animation';
 import { ReviewMotionBlurPreview } from './motion-blur-preview';
 import { ReviewBorderOverlay } from './border-overlay';
-import { ReviewWebcamOverlay, type ReviewWebcamStageBinding } from './webcam-overlay';
+import { reviewSplitScreenAt } from '../../workflows/video-review/camera-split-screen';
+import { quickEditWebcamFrameAt } from '../../features/video/review/advanced/webcam';
+import {
+  ReviewWebcamOverlay,
+  type ReviewWebcamManualBinding,
+  type ReviewWebcamStageBinding,
+} from './webcam-overlay';
 import { useReviewWindowHeader } from './use-window-header';
 import {
   ReviewCutBlackout,
@@ -61,13 +70,16 @@ import {
 } from './stage-focus';
 import { ReviewSpotlightOverlay } from './spotlight-overlay';
 import {
+  createContext,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
   useSyncExternalStore,
   useRef,
   useState,
+  type PointerEvent as ReactPointerEvent,
   type RefObject,
   type ReactNode,
 } from 'react';
@@ -120,7 +132,24 @@ type ReviewStageCommentBinding = {
   onGeometry?(geometry: ReviewStageCommentGeometry): void;
 };
 
+/** Presentation-only scale mode provided by fullscreen hosts without altering export geometry. */
+const ReviewStageDisplayScaleContext = createContext<ReviewStageDisplayScale>('fit');
+
+export const ReviewStageDisplayScaleProvider = ReviewStageDisplayScaleContext.Provider;
+
+const STAGE_PAN_INTERACTIVE_SELECTOR = [
+  'button',
+  'input',
+  'textarea',
+  'select',
+  '[role="button"]',
+  '[data-focus-frame]',
+  '[data-ui="gallery.videoReview.focusPick"]',
+  '[data-ui="gallery.videoReview.zoomTarget"]',
+].join(',');
+
 type ReviewStageProps = {
+  displayScale?: ReviewStageDisplayScale | undefined;
   previewOverlay?: ReactNode;
   cursorAppearance?: Parameters<typeof useStagePresentation>[0]['cursorAppearance'];
   cursorMotions?: Parameters<typeof useStagePresentation>[0]['cursorMotions'];
@@ -180,6 +209,7 @@ type ReviewStageProps = {
     | undefined;
   keyCues?: readonly import('../../features/video/review/key-animation').ReviewKeyCue[] | undefined;
   clickCues?: readonly ReviewClickCue[] | undefined;
+  clickEditing?: ReviewClickEditing | undefined;
   webcam?: ReviewWebcamStageBinding | undefined;
   backgroundImageUrl?: string | undefined;
   backgroundPending?: boolean | undefined;
@@ -386,9 +416,28 @@ function representedStageProps(props: ReviewStageProps, presented: ReviewPresent
 }
 
 /** One stage binding: the applied scene, drawing plane, and overlay comment stack. */
-export function ReviewStage(props: ReviewStageProps) {
+export function ReviewStage(inputProps: ReviewStageProps) {
+  const inheritedDisplayScale = useContext(ReviewStageDisplayScaleContext);
+  const displayScale: ReviewStageDisplayScale = inputProps.displayScale ?? inheritedDisplayScale;
+  const props =
+    displayScale === 'original' && inputProps.displayScale !== 'original'
+      ? { ...inputProps, displayScale }
+      : inputProps;
   const host = useRef<HTMLDivElement>(null);
   const publication = useRef<HTMLDivElement>(null);
+  const panEnabled = displayScale === 'original' && !props.drawing;
+  const pan = useViewportPanGesture(host);
+  const finishPan = pan.finish;
+  useEffect(() => {
+    if (!panEnabled) finishPan();
+    return finishPan;
+  }, [panEnabled, finishPan]);
+  useEffect(() => {
+    if (displayScale !== 'original' && host.current) {
+      host.current.scrollLeft = 0;
+      host.current.scrollTop = 0;
+    }
+  }, [displayScale]);
   const geometrySource = useMemo(() => createStageGeometrySource(props.url), [props.url]);
   useLayoutEffect(() => {
     geometrySource.activate();
@@ -607,17 +656,31 @@ export function ReviewStage(props: ReviewStageProps) {
       getFrame={getFrame}
     />
   );
+  const handleHostPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!panEnabled) return;
+    if (event.target instanceof Element && event.target.closest(STAGE_PAN_INTERACTIVE_SELECTOR))
+      return;
+    pan.start(event);
+  };
   return (
     <div
       ref={host}
       data-ui="gallery.videoReview.workspaceSurface"
+      data-display-scale={displayScale === 'original' ? 'original' : undefined}
+      tabIndex={displayScale === 'original' ? 0 : undefined}
       style={{
         backgroundColor:
           'var(--sniptale-review-workspace-color, var(--sniptale-color-surface-canvas))',
       }}
       onPointerDownCapture={beginInteraction}
+      onPointerDown={handleHostPointerDown}
+      onPointerMove={panEnabled ? pan.move : undefined}
+      onPointerUp={panEnabled ? pan.end : undefined}
+      onPointerCancel={panEnabled ? pan.end : undefined}
+      onLostPointerCapture={panEnabled ? pan.end : undefined}
       className={[
-        'relative min-h-36 flex-1 overflow-hidden rounded-[var(--sniptale-radius-sm)]',
+        'relative min-h-36 flex-1 rounded-[var(--sniptale-radius-sm)]',
+        displayScale === 'original' ? 'overflow-auto' : 'overflow-hidden',
         'bg-[var(--sniptale-color-surface-canvas)]',
       ].join(' ')}
     >
@@ -630,7 +693,13 @@ export function ReviewStage(props: ReviewStageProps) {
           top: size.y,
           width: size.width,
           height: size.height,
-          cursor: props.drawing ? 'crosshair' : 'default',
+          cursor: props.drawing
+            ? 'crosshair'
+            : panEnabled
+              ? pan.dragging
+                ? 'grabbing'
+                : 'grab'
+              : 'default',
           touchAction: props.drawing ? 'none' : 'auto',
         }}
         onPointerDown={(event) => drawingHandlers.current?.onPointerDown(event)}
@@ -651,6 +720,9 @@ export function ReviewStage(props: ReviewStageProps) {
           onCutRaster={setCutRaster}
           getFrame={getFrame}
           onCommentPreview={presentation.onCommentPreview}
+          onClickPreview={presentation.onClickPreview}
+          clickPreviews={presentation.clickPreviews}
+          webcamManual={presentation.active ? presentation.webcamManual : undefined}
           beforeAnnotation={
             <>
               {props.webcam ? (
@@ -716,6 +788,9 @@ function ReviewStageGeometryLayers({
   onCutRaster,
   getFrame,
   onCommentPreview,
+  onClickPreview,
+  clickPreviews,
+  webcamManual,
   beforeAnnotation,
   afterAnnotation,
 }: {
@@ -731,6 +806,13 @@ function ReviewStageGeometryLayers({
   onCutRaster(value: ReviewCutPreviewRaster): void;
   getFrame(): CanvasImageSource | null;
   onCommentPreview: ReturnType<typeof useStagePresentation>['presentation']['onCommentPreview'];
+  onClickPreview?:
+    | ReturnType<typeof useStagePresentation>['presentation']['onClickPreview']
+    | undefined;
+  clickPreviews?:
+    | ReturnType<typeof useStagePresentation>['presentation']['clickPreviews']
+    | undefined;
+  webcamManual: ReviewWebcamManualBinding | undefined;
   beforeAnnotation: ReactNode;
   afterAnnotation: ReactNode;
 }) {
@@ -741,6 +823,7 @@ function ReviewStageGeometryLayers({
     props.focusPicker ||
     props.cursorPath ||
     props.annotationEditing ||
+    props.clickEditing ||
     props.comments?.items.length
   );
   const receipt = useSyncExternalStore(
@@ -772,6 +855,34 @@ function ReviewStageGeometryLayers({
     overlayClip,
   } = geometry;
   const annotationGeometry = geometry.annotationGeometry;
+  const splitResultTime =
+    presented?.resultTime ??
+    receipt?.resultTime ??
+    representedProps.scene?.focus?.time ??
+    props.annotationEditing?.time ??
+    props.webcam?.editor.time ??
+    0;
+  const splitSourceTime =
+    receipt?.sourceTime ??
+    props.webcam?.editor.sourceTime ??
+    representedProps.comments?.time ??
+    splitResultTime;
+  const splitHasCamera = Boolean(
+    props.webcam &&
+    webcamManual?.ready &&
+    quickEditWebcamFrameAt(
+      props.webcam.settings,
+      splitSourceTime,
+      webcamManual.duration,
+      splitResultTime
+    )
+  );
+  const splitScreen = reviewSplitScreenAt(
+    props.webcam?.settings,
+    splitSourceTime,
+    splitHasCamera,
+    splitResultTime
+  );
   const { motion, projection, windowProjection, plane, projected } = useStageInteractionGeometry(
     representedProps,
     { sceneLayout, content },
@@ -814,6 +925,7 @@ function ReviewStageGeometryLayers({
         manual={manual}
         headerImage={header.image}
         onCommentPreview={onCommentPreview}
+        clickPreviews={clickPreviews}
         getFrame={getFrame}
         props={representedProps}
         geometry={{ size, sceneLayout, zoomLayout, borders, overlayClip }}
@@ -830,6 +942,23 @@ function ReviewStageGeometryLayers({
         source={props.source}
         layout={sceneLayout}
       />
+      {props.clickEditing &&
+      !props.drawing &&
+      !props.preview?.playing &&
+      props.clickCues?.length ? (
+        <ReviewClickPositionOverlay
+          cues={props.clickCues}
+          time={splitResultTime}
+          output={size}
+          video={sceneLayout?.videoTransform ?? content}
+          sourceCrop={sceneLayout?.sourceCrop}
+          windowClip={overlayClip?.rect}
+          projection={projection}
+          splitScreen={splitScreen}
+          editing={props.clickEditing}
+          onPreviewPosition={onClickPreview}
+        />
+      ) : null}
       {beforeAnnotation}
       {props.annotationEditing && annotationGeometry && (
         <>
@@ -837,11 +966,13 @@ function ReviewStageGeometryLayers({
             binding={props.annotationEditing}
             geometry={annotationGeometry}
             size={size}
+            splitScreen={splitScreen}
           />
           <ReviewAnnotationTextOverlay
             binding={props.annotationEditing}
             geometry={annotationGeometry}
             size={size}
+            splitScreen={splitScreen}
           />
         </>
       )}
@@ -1001,6 +1132,7 @@ function ReviewStageContent({
   manual,
   headerImage,
   onCommentPreview,
+  clickPreviews,
   getFrame,
   props,
   geometry,
@@ -1011,6 +1143,9 @@ function ReviewStageContent({
   manual: boolean;
   headerImage: ReturnType<typeof useReviewWindowHeader>['image'];
   onCommentPreview: ReturnType<typeof useStagePresentation>['presentation']['onCommentPreview'];
+  clickPreviews?:
+    | ReturnType<typeof useStagePresentation>['presentation']['clickPreviews']
+    | undefined;
   getFrame(): CanvasImageSource | null;
   props: ReviewStageProps;
   geometry: Pick<
@@ -1024,6 +1159,14 @@ function ReviewStageContent({
   projected: ReturnType<typeof projectVideoRegion> | null;
 }) {
   const { size, sceneLayout, zoomLayout, borders, overlayClip } = geometry;
+  const effectiveClickCues =
+    clickPreviews && Object.keys(clickPreviews).length > 0 && props.clickCues
+      ? props.clickCues.map((cue) => {
+          if (cue.gesture || !cue.id) return cue;
+          const override = clickPreviews[cue.id];
+          return override ? { ...cue, point: override } : cue;
+        })
+      : props.clickCues;
   const clickRaster =
     sceneLayout && props.scene && overlayClip
       ? resolveReviewClickRaster(sceneLayout, props.scene.background, overlayClip)
@@ -1067,7 +1210,7 @@ function ReviewStageContent({
         {!manual ? (
           <ReviewClickOverlay
             getFrame={getFrame}
-            cues={props.clickCues}
+            cues={effectiveClickCues}
             time={props.scene?.focus?.time ?? 0}
             output={size}
             video={clickRaster?.video}

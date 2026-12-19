@@ -556,14 +556,16 @@ export function paintReviewCutDissolve(
     canvas: HTMLCanvasElement,
     side: 0 | 1
   ) => Promise<void>,
-  canvas: HTMLCanvasElement
+  canvas: HTMLCanvasElement,
+  transparentEndpoints?: boolean
 ): Promise<void>;
 export function paintReviewCutDissolve(
   target: CanvasRenderingContext2D,
   scratch: { canvas: HTMLCanvasElement; context: CanvasRenderingContext2D },
   incoming: number,
   draw: (context: CanvasRenderingContext2D, canvas: HTMLCanvasElement, side: 0 | 1) => void,
-  canvas: HTMLCanvasElement
+  canvas: HTMLCanvasElement,
+  transparentEndpoints?: boolean
 ): void;
 export function paintReviewCutDissolve(
   target: CanvasRenderingContext2D,
@@ -574,14 +576,35 @@ export function paintReviewCutDissolve(
     canvas: HTMLCanvasElement,
     side: 0 | 1
   ) => void | Promise<void>,
-  canvas: HTMLCanvasElement
+  canvas: HTMLCanvasElement,
+  transparentEndpoints = false
 ) {
   const blend = () => {
     target.save();
     try {
-      target.globalCompositeOperation = 'source-over';
-      target.globalAlpha = incoming;
-      target.drawImage(scratch.canvas, 0, 0);
+      if (transparentEndpoints) {
+        const progress = Math.min(1, Math.max(0, incoming));
+        target.setTransform?.(1, 0, 0, 1, 0, 0);
+        if (progress >= 1) {
+          target.clearRect(0, 0, canvas.width, canvas.height);
+          target.globalCompositeOperation = 'source-over';
+          target.globalAlpha = 1;
+          target.drawImage(scratch.canvas, 0, 0);
+        } else if (progress > 0) {
+          // Premultiplied weighted interpolation: (1 - p) * outgoing + p * incoming.
+          target.globalCompositeOperation = 'destination-in';
+          target.globalAlpha = 1 - progress;
+          target.fillStyle = '#000000';
+          target.fillRect(0, 0, canvas.width, canvas.height);
+          target.globalCompositeOperation = 'lighter';
+          target.globalAlpha = progress;
+          target.drawImage(scratch.canvas, 0, 0);
+        }
+      } else {
+        target.globalCompositeOperation = 'source-over';
+        target.globalAlpha = incoming;
+        target.drawImage(scratch.canvas, 0, 0);
+      }
     } finally {
       target.restore();
     }

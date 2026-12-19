@@ -28,7 +28,11 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { translate, useAppLocale } from '../../platform/i18n';
-import { ReviewButton, reviewCompactTrackButtonClassName } from './controls';
+import {
+  ReviewButton,
+  reviewCompactTrackButtonClassName,
+  reviewNeutralCompactTrackButtonClassName,
+} from './controls';
 import type { useReviewTrackOrder } from './track-order';
 import './track-row.css';
 
@@ -209,10 +213,7 @@ type TrackVisibilityProps = {
 /** Visibility actions cannot bypass an off lane master; commands use committed receivers. */
 export function ReviewTrackVisibilityButton({ track, onToggle, ...props }: TrackVisibilityProps) {
   const controls = useTrackControls(track);
-  const masterControlled = track === 'keyboard' || track === 'mouse';
-  const unavailable =
-    controls &&
-    ((!masterControlled && !controls.enabled) || controls.unavailable || controls.locked);
+  const unavailable = controls && (!controls.enabled || controls.unavailable);
   const receiver = useRef(onToggle);
   useLayoutEffect(() => {
     receiver.current = onToggle;
@@ -297,7 +298,7 @@ export function ReviewTrackRow(props: TrackRowProps) {
   const muted = !!props.muted || !!(track && controls && !enabled);
   const visible =
     !(props.placeholder && !controls?.configuring) &&
-    !(track && controls && !controls.configuring && unavailable);
+    !(track && controls && !controls.configuring && (unavailable || !controls.enabled));
   const placement = useReviewTrackHeader(visible, !!props.ruler);
   if (!visible) return null;
   const header = (
@@ -491,7 +492,7 @@ const ReviewTrackHeaderIdentity = memo(function ReviewTrackHeaderIdentity({
           role="switch"
           aria-checked={enabled}
           on={enabled}
-          disabled={unavailable || controls.busy || controls.locked}
+          disabled={unavailable || controls.busy}
           aria-label={`${translate('gallery.videoReview.trackEnabled')}: ${props.label}`}
           data-review-hint={trackStatusHint(track, unavailable, enabled)}
           onClick={() => {
@@ -620,7 +621,7 @@ export function ReviewTrackHeightButton(props: { compact: boolean; onToggle(): v
           : 'gallery.videoReview.compactTrackHeight'
       )}
       aria-pressed={props.compact}
-      className={`${reviewCompactTrackButtonClassName} !h-6 !min-h-6 !w-6 !px-1`}
+      className={`${reviewNeutralCompactTrackButtonClassName} !h-6 !min-h-6 !w-6 !px-1`}
       onClick={props.onToggle}
     >
       {props.compact ? (

@@ -76,16 +76,92 @@ it('applies deferred camera spotlight masks after painting the split camera in p
   };
   splitProof.resolve.mockReturnValueOnce(split as never);
   vi.mocked(drawPreviewVisualPasses).mockResolvedValueOnce({
+    bounds: { width: 1280, height: 720 },
     context,
     dpr: 1,
     viewport: { offsetX: 0, offsetY: 0, width: 1280, height: 720, scale: 1 },
   } as Awaited<ReturnType<typeof drawPreviewVisualPasses>>);
   await renderPreviewScene(job);
   expect(splitProof.paint).toHaveBeenCalledOnce();
+  expect(typeof splitProof.paint.mock.calls[0]![3]).toBe('function');
   expect(splitProof.spotlight).toHaveBeenCalledWith(expect.objectContaining({ context, split }));
   expect(splitProof.camera.mock.invocationCallOrder[0]!).toBeLessThan(
     splitProof.spotlight.mock.invocationCallOrder[0]!
   );
+});
+
+it('skips initial background clear during split transform and keeps overlay split unwarped', async () => {
+  const { resolvePreparedPreviewSceneCanvas } =
+    await import('../../../../workflows/video/native-composition/canvas');
+  const bgModule = await import('../../../../features/video/project/scene/background');
+  const drawBg = vi.spyOn(bgModule, 'drawSceneBackground').mockImplementation(() => {});
+  try {
+    const { job } = setup();
+    Object.defineProperties(job.canvas, {
+      clientWidth: { value: 1280, configurable: true },
+      clientHeight: { value: 720, configurable: true },
+    });
+    const shrinkSplit = {
+      clipId: 'camera',
+      layer: { kind: 'video', clipId: 'camera' },
+      screen: { x: 0, y: 0.255, width: 0.49, height: 0.49 },
+      camera: { x: 0.51, y: 0, width: 0.49, height: 1 },
+    };
+    splitProof.resolve.mockReturnValueOnce(shrinkSplit as never);
+    vi.mocked(drawPreviewVisualPasses).mockImplementationOnce(async (args) => {
+      expect(args.skipBackground).toBe(true);
+      return resolvePreparedPreviewSceneCanvas({
+        canvas: args.canvas,
+        currentTime: args.currentTime ?? 0,
+        imageBank: args.imageBank,
+        project: args.project,
+        shouldClearCanvas: true,
+        ...(args.skipBackground ? { skipBackground: true } : {}),
+        stage: args.stage,
+      });
+    });
+    splitProof.paint.mockImplementationOnce(
+      (
+        target: CanvasRenderingContext2D,
+        _viewport: unknown,
+        _screen: unknown,
+        paintBackground: (ctx: CanvasRenderingContext2D) => void
+      ) => {
+        expect(drawBg).not.toHaveBeenCalled();
+        paintBackground(target);
+      }
+    );
+    await renderPreviewScene(job);
+    expect(splitProof.paint).toHaveBeenCalledOnce();
+    expect(drawBg).toHaveBeenCalledOnce();
+
+    drawBg.mockClear();
+    splitProof.paint.mockClear();
+    const overlaySplit = {
+      clipId: 'camera',
+      layer: { kind: 'video', clipId: 'camera' },
+      screen: { x: 0, y: 0, width: 1, height: 1, cameraOverlay: true },
+      camera: { x: 0.51, y: 0, width: 0.49, height: 1 },
+    };
+    splitProof.resolve.mockReturnValueOnce(overlaySplit as never);
+    vi.mocked(drawPreviewVisualPasses).mockImplementationOnce(async (args) => {
+      expect(args.skipBackground).toBeUndefined();
+      return resolvePreparedPreviewSceneCanvas({
+        canvas: args.canvas,
+        currentTime: args.currentTime ?? 0,
+        imageBank: args.imageBank,
+        project: args.project,
+        shouldClearCanvas: true,
+        ...(args.skipBackground ? { skipBackground: true } : {}),
+        stage: args.stage,
+      });
+    });
+    await renderPreviewScene(job);
+    expect(drawBg).toHaveBeenCalledOnce();
+    expect(splitProof.paint).not.toHaveBeenCalled();
+  } finally {
+    drawBg.mockRestore();
+  }
 });
 it('retains the presented canvas when a seek loses video readiness between enqueue and drawing', async () => {
   const { video, job } = setup();

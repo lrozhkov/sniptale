@@ -211,9 +211,7 @@ export function useReviewTimelineHover(options: HoverOptions) {
     }
     if (
       event.target instanceof Element &&
-      event.target.closest(
-        '[data-ui="gallery.videoReview.webcamTrack"],[data-ui="gallery.videoReview.historyTrack"]'
-      )
+      event.target.closest('[data-ui="gallery.videoReview.historyTrack"]')
     ) {
       publish(null);
       emitPreview(
@@ -302,9 +300,7 @@ export function useReviewTimelineHover(options: HoverOptions) {
     );
     if (
       effectiveTarget instanceof Element &&
-      effectiveTarget.closest(
-        '[data-ui="gallery.videoReview.webcamTrack"],[data-ui="gallery.videoReview.historyTrack"]'
-      )
+      effectiveTarget.closest('[data-ui="gallery.videoReview.historyTrack"]')
     )
       return { time: pointerTime, hover: null };
     const hit = reviewPlaneLane(

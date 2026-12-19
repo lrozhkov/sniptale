@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ReviewAudioTrack } from './audio-track';
+import { REVIEW_TIMELINE_DRAG_HOLD_MS } from './timeline-drag';
 import { createTrackProjection } from './track-projection';
 import { anchorReviewVoiceoverAtSource } from '../../features/video/review/voiceover-edits';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
@@ -17,9 +18,12 @@ vi.mock('../../platform/i18n', async (importOriginal) => ({
 
 let root: Root;
 let host: HTMLDivElement;
+let now = 1000;
 const onMoveClip = vi.fn();
 const onImportFile = vi.fn();
 beforeEach(() => {
+  now = 1000;
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -98,13 +102,13 @@ it('moves a long retained tail without snapping its clipped visible end back to 
   vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1200, 32));
   const block = lane.querySelector<HTMLDivElement>('[role="button"]')!;
   Object.assign(block, { setPointerCapture: vi.fn() });
-  for (const [type, clientX] of [
-    ['pointerdown', 900],
-    ['pointermove', 1000],
-    ['pointerup', 1000],
-  ] as const)
+  await act(async () =>
+    block.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 900, button: 0 }))
+  );
+  now += REVIEW_TIMELINE_DRAG_HOLD_MS;
+  for (const type of ['pointermove', 'pointerup'] as const)
     await act(async () =>
-      block.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX, button: 0 }))
+      block.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: 1000, button: 0 }))
     );
   expect(onMoveClip).toHaveBeenLastCalledWith('voiceover', 'long', 10);
 });

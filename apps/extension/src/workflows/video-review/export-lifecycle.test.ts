@@ -2,8 +2,13 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { parseAnimationTemplateSource } from '@sniptale/runtime-contracts/animation-template';
 import * as recordingRender from './recording-render';
+import * as recordingActionAudio from './recording-action-audio';
 import * as exportTimeHistory from '../../composition/persistence/export-time-history';
 import { createVideoProjectFromRecording } from '../../features/video/project/factories/creation';
+import { normalizeVideoProjectCursorSkin } from '../../features/video/project/cursor';
+import { REVIEW_CLICK_DEFAULT } from '../../features/video/project/action-feedback/validation';
+import { REVIEW_KEY_DEFAULT } from '../../features/video/project/action-feedback/key-animation';
+import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import eventsFixture from '../../features/video/project/recording-events/fixtures.json';
 import { isRecordingEventsDescriptor } from '../../features/video/project/recording-events/records';
 import * as sceneCamera from '../../features/video/review/advanced/scene';
@@ -11,7 +16,11 @@ import { quickEditAudioSourceKey } from '../../features/video/review/advanced/au
 import { createReviewExportFixture as fixture } from './export-lifecycle.test-support';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
 import { expect, it, vi } from 'vitest';
-import { exportReviewedVideo, type ReviewExportClipPlan } from './export-lifecycle';
+import {
+  exportReviewedVideo,
+  reviewExportPresentations,
+  type ReviewExportClipPlan,
+} from './export-lifecycle';
 
 import { createCanvasComment } from '../../features/video/review/comments';
 import { anchorReviewVoiceover } from '../../features/video/review/voiceover-edits';
@@ -1282,3 +1291,292 @@ it.each([false, true])(
     }
   }
 );
+
+it('filters hidden mouse/keyboard output in reviewExportPresentations', () => {
+  const telemetry = {
+    recordingId: 'recording',
+    createdAt: 1,
+    updatedAt: 1,
+    captureMode: null,
+    viewport: null,
+    cursorTrack: null,
+    signals: [],
+    actionEvents: [
+      {
+        id: 'click-1',
+        kind: 'CLICK' as const,
+        time: 1,
+        duration: 0.2,
+        point: { x: 0.5, y: 0.5 },
+        recordingPoint: { x: 0.5, y: 0.5 },
+        label: 'Submit',
+        data: { button: 0, clickCount: 1 },
+        preset: 'CLICK_RIPPLE' as const,
+      },
+      {
+        id: 'key-1',
+        kind: 'KEY' as const,
+        time: 1.5,
+        duration: 0.2,
+        point: null,
+        label: 'Cmd+K',
+        data: { combo: 'Meta+K' },
+        preset: 'NONE' as const,
+      },
+    ],
+  };
+  const makeAdvanced = () => {
+    const advanced = createQuickEditAdvancedState();
+    advanced.ui.mode = 'advanced';
+    advanced.ui.tracks = { ...advanced.ui.tracks, actions: true, keyboard: true, mouse: true };
+    advanced.clickAnimations = [
+      { ...REVIEW_CLICK_DEFAULT, id: 'click-1', effect: 'ripple', x: 0.5, y: 0.5 },
+    ];
+    advanced.keyAnimations = [{ ...REVIEW_KEY_DEFAULT, id: 'key-1', enabled: true }];
+    return advanced;
+  };
+
+  const normal = makeAdvanced();
+  expect(reviewExportPresentations(telemetry, normal, 6, [])).toMatchObject({
+    clickCues: [expect.objectContaining({ id: 'click-1' })],
+    keyCues: [
+      expect.objectContaining({
+        label: 'Cmd+K',
+        start: 1.5,
+        end: 2.7,
+        settings: expect.objectContaining({ id: 'key-1' }),
+      }),
+    ],
+  });
+
+  const mouseHidden = makeAdvanced();
+  mouseHidden.ui.outputVisibility = { mouse: false };
+  const mouseBefore = structuredClone(mouseHidden);
+  expect(reviewExportPresentations(telemetry, mouseHidden, 6, [])).toMatchObject({
+    clickCues: [],
+    keyCues: [
+      expect.objectContaining({
+        label: 'Cmd+K',
+        start: 1.5,
+        end: 2.7,
+        settings: expect.objectContaining({ id: 'key-1' }),
+      }),
+    ],
+  });
+  expect(mouseHidden).toEqual(mouseBefore);
+
+  const keyboardHidden = makeAdvanced();
+  keyboardHidden.ui.outputVisibility = { keyboard: false };
+  expect(reviewExportPresentations(telemetry, keyboardHidden, 6, [])).toMatchObject({
+    clickCues: [expect.objectContaining({ id: 'click-1' })],
+    keyCues: [],
+  });
+
+  const legacyActionsDisabled = makeAdvanced();
+  legacyActionsDisabled.actionsEnabled = false;
+  expect(reviewExportPresentations(telemetry, legacyActionsDisabled, 6, [])).toEqual({
+    clickCues: [],
+    keyCues: [],
+  });
+
+  const legacyTracksDisabled = makeAdvanced();
+  legacyTracksDisabled.ui.tracks = { ...legacyTracksDisabled.ui.tracks, actions: false };
+  delete legacyTracksDisabled.ui.tracks.keyboard;
+  delete legacyTracksDisabled.ui.tracks.mouse;
+  expect(reviewExportPresentations(telemetry, legacyTracksDisabled, 6, [])).toEqual({
+    clickCues: [],
+    keyCues: [],
+  });
+});
+
+it('filters hidden mouse output from export cues and action audio without mutating state', async () => {
+  if (!isRecordingEventsDescriptor(eventsFixture.descriptor)) throw new Error('Invalid fixture.');
+  const { args, deps } = fixture();
+  const advanced = args.snapshot.workspace.advanced;
+  advanced.ui.mode = 'advanced';
+  advanced.ui.tracks = { ...advanced.ui.tracks, actions: true, keyboard: true, mouse: true };
+  advanced.ui.outputVisibility = { mouse: false };
+  advanced.clickAnimations = [
+    { ...REVIEW_CLICK_DEFAULT, id: 'click-1', effect: 'ripple', x: 0.5, y: 0.5 },
+  ];
+  advanced.keyAnimations = [{ ...REVIEW_KEY_DEFAULT, id: 'key-1', enabled: true }];
+  advanced.actionAudio = [
+    {
+      ref: { kind: 'action', id: 'click-1' },
+      enabled: true,
+      presetId: 'mouse-classic-v1',
+      volume: 0.5,
+      offset: 0,
+    },
+    {
+      ref: { kind: 'action', id: 'key-1' },
+      enabled: true,
+      presetId: 'keyboard-v1',
+      volume: 0.5,
+      offset: 0,
+    },
+  ];
+  args.index = {
+    ...args.index,
+    processedVideoCodec: 'vp9',
+    processedAudioCodec: 'opus',
+    outputAudioCodecs: { webm: 'opus', mp4: null },
+  };
+  const original = await deps.loadVideoReviewSource();
+  const cursorTrack = {
+    captureMode: 'separate' as const,
+    skin: normalizeVideoProjectCursorSkin(undefined),
+    samples: [
+      {
+        id: 'cursor-1',
+        time: 1,
+        x: 0.5,
+        y: 0.5,
+        visible: true,
+        recordingPoint: { x: 0.5, y: 0.5 },
+        captureSegment: 0,
+      },
+    ],
+  };
+  const telemetry = {
+    recordingId: eventsFixture.recordingId,
+    createdAt: 1,
+    updatedAt: 1,
+    captureMode: 'TAB' as const,
+    viewport: null,
+    cursorTrack,
+    signals: [],
+    actionEvents: [
+      {
+        id: 'click-1',
+        kind: 'CLICK' as const,
+        time: 1,
+        duration: 0.2,
+        point: { x: 0.5, y: 0.5 },
+        recordingPoint: { x: 0.5, y: 0.5 },
+        label: 'Submit',
+        data: { button: 0, clickCount: 1 },
+        preset: 'CLICK_RIPPLE' as const,
+      },
+      {
+        id: 'key-1',
+        kind: 'KEY' as const,
+        time: 1.5,
+        duration: 0.2,
+        point: null,
+        label: 'Cmd+K',
+        data: { combo: 'Meta+K' },
+        preset: 'NONE' as const,
+      },
+    ],
+  };
+  const historyProject = createVideoProjectFromRecording({
+    ...original.source,
+    recordingId: eventsFixture.recordingId,
+    filename: 'source.webm',
+    recordingEvents: eventsFixture.descriptor,
+  });
+  deps.loadVideoReviewSource.mockResolvedValue({
+    ...original,
+    telemetry,
+    historyProject,
+  });
+  const recordingAudioSpy = vi
+    .spyOn(recordingActionAudio, 'createReviewRecordingActionAudioSource')
+    .mockReturnValue(null);
+  const recordingRenderSpy = vi
+    .spyOn(recordingRender, 'createReviewRecordingRenderSource')
+    .mockReturnValue({
+      read: vi.fn(async () => {
+        throw new Error('unused');
+      }),
+      dispose: vi.fn(),
+    });
+  const render = vi.fn<NonNullable<Parameters<typeof exportReviewedVideo>[1]>['writeReviewFrames']>(
+    async () => ({ videoPackets: 10, audioPackets: 10, resultDuration: 4, audioRanges: [] })
+  );
+  const before = structuredClone(args.snapshot);
+  try {
+    await exportReviewedVideo(args, { ...deps, writeReviewFrames: render });
+    expect(recordingAudioSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        interactionEnabled: { keyboard: true, mouse: false },
+      })
+    );
+    expect(render).toHaveBeenCalledWith(
+      expect.objectContaining({
+        clickCues: [],
+        keyCues: [
+          expect.objectContaining({
+            label: 'Cmd+K',
+            start: 1.5,
+            end: 2,
+            settings: expect.objectContaining({ id: 'key-1' }),
+          }),
+        ],
+        cursorFacts: expect.objectContaining({
+          facts: expect.objectContaining({ cursorTrack }),
+        }),
+      })
+    );
+    expect(args.snapshot).toEqual(before);
+  } finally {
+    recordingAudioSpy.mockRestore();
+    recordingRenderSpy.mockRestore();
+  }
+});
+
+it('routes export to packet copy when the only action audio family is hidden by outputVisibility', async () => {
+  const { args, deps } = fixture();
+  const advanced = args.snapshot.workspace.advanced;
+  advanced.ui.mode = 'advanced';
+  advanced.ui.tracks = { ...advanced.ui.tracks, actions: true, keyboard: true, mouse: true };
+  advanced.ui.outputVisibility = { mouse: false };
+  advanced.actionAudio = [
+    {
+      ref: { kind: 'action', id: 'click-1' },
+      enabled: true,
+      presetId: 'mouse-classic-v1',
+      volume: 0.5,
+      offset: 0,
+    },
+  ];
+  args.index = {
+    ...args.index,
+    processedVideoCodec: 'vp9',
+    processedAudioCodec: 'opus',
+    outputAudioCodecs: { webm: 'opus', mp4: null },
+  };
+  const original = await deps.loadVideoReviewSource();
+  deps.loadVideoReviewSource.mockResolvedValue({
+    ...original,
+    telemetry: {
+      recordingId: 'recording',
+      createdAt: 1,
+      updatedAt: 1,
+      captureMode: null,
+      viewport: null,
+      cursorTrack: null,
+      signals: [],
+      actionEvents: [
+        {
+          id: 'click-1',
+          kind: 'CLICK',
+          time: 1,
+          duration: 0.2,
+          point: { x: 0.5, y: 0.5 },
+          recordingPoint: { x: 0.5, y: 0.5 },
+          label: 'Submit',
+          data: { button: 0, clickCount: 1 },
+          preset: 'CLICK_RIPPLE',
+        },
+      ],
+    },
+  });
+  await exportReviewedVideo(args, deps);
+  expect(deps.writeReviewFrames).not.toHaveBeenCalled();
+  expect(deps.writeReviewPackets).toHaveBeenCalledOnce();
+  expect(deps.writeReviewPackets).toHaveBeenCalledWith(
+    expect.not.objectContaining({ exportAudio: expect.anything() })
+  );
+});

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, Profiler } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { PreviewVideo } from './video-player';
@@ -45,14 +45,55 @@ it('uses app menus for speed and size while retaining their current values', () 
   expect(button('scale').textContent).toContain('gallery.preview.player.fit');
 });
 
-it('keeps transport, seek and settings in one responsive control row', () => {
+it('places a full-width neutral seek bar above a single compact control row', () => {
   mount();
+  const controls = host.querySelector('[data-ui="gallery.preview.player.controls"]');
+  const seekRow = host.querySelector('[data-ui="gallery.preview.player.seek-row"]');
   const row = host.querySelector('[data-ui="gallery.preview.player.controls-row"]');
   const seek = host.querySelector<HTMLInputElement>('[aria-label="gallery.preview.player.seek"]');
+  const volume = host.querySelector<HTMLInputElement>(
+    'input[aria-label="gallery.preview.player.volume"]'
+  );
+  expect(controls?.firstElementChild).toBe(seekRow);
+  expect(controls?.lastElementChild).toBe(row);
+  expect(seekRow?.contains(seek ?? null)).toBe(true);
   expect(row?.contains(button('play'))).toBe(true);
-  expect(row?.contains(seek ?? null)).toBe(true);
+  expect(row?.querySelector('[data-ui="gallery.preview.player.transportGroup"]')).not.toBeNull();
+  expect(row?.querySelector('[data-ui="gallery.preview.player.seekBack"]')).not.toBeNull();
+  expect(row?.querySelector('[data-ui="gallery.preview.player.seekForward"]')).not.toBeNull();
   expect(row?.contains(button('speed'))).toBe(true);
+  expect(row?.contains(button('scale'))).toBe(true);
+  expect(row?.contains(button('fullscreen'))).toBe(true);
   expect(seek?.className).toContain('sniptale-video-seek');
+  expect(volume?.className).toContain('sniptale-video-volume');
+});
+
+it('seeks backward and forward through the transport jump controls and clamps to duration', () => {
+  const video = mount();
+  const seekBack = host.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.preview.player.seekBack"]'
+  )!;
+  const seekForward = host.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.preview.player.seekForward"]'
+  )!;
+  act(() => seekForward.click());
+  expect(video.currentTime).toBe(5);
+  act(() => seekForward.click());
+  expect(video.currentTime).toBe(10);
+  act(() => seekBack.click());
+  expect(video.currentTime).toBe(5);
+  act(() => {
+    video.currentTime = 2;
+    video.dispatchEvent(new Event('timeupdate'));
+  });
+  act(() => seekBack.click());
+  expect(video.currentTime).toBe(0);
+  act(() => {
+    video.currentTime = 28;
+    video.dispatchEvent(new Event('timeupdate'));
+  });
+  act(() => seekForward.click());
+  expect(video.currentTime).toBe(30);
 });
 
 it('keeps menus in fullscreen and lets menu Escape close only the menu', async () => {
@@ -249,6 +290,171 @@ it('owns fullscreen Escape and restores focus after fullscreenchange', async () 
   Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: null });
   act(() => document.dispatchEvent(new Event('fullscreenchange')));
   expect(document.activeElement).toBe(button('fullscreen'));
+});
+
+function setupDeferredFullscreen() {
+  const player = host.querySelector<HTMLElement>('[data-ui="gallery.preview.player"]')!;
+  let activeFullscreen: Element | null = null;
+  const pendingExits: Array<() => void> = [];
+  const exit = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        pendingExits.push(resolve);
+      })
+  );
+  Object.defineProperty(document, 'fullscreenElement', {
+    configurable: true,
+    get: () => activeFullscreen,
+  });
+  Object.defineProperty(document, 'exitFullscreen', { configurable: true, value: exit });
+  return {
+    exit,
+    enter: () => {
+      activeFullscreen = player;
+      act(() => document.dispatchEvent(new Event('fullscreenchange')));
+    },
+    leave: (blurDisabled = false) => {
+      act(() => {
+        // jsdom ignores blur() on a disabled button; focus documentElement to model browser blur.
+        if (blurDisabled) document.documentElement.focus();
+        activeFullscreen = null;
+        document.dispatchEvent(new Event('fullscreenchange'));
+      });
+    },
+    resolveExit: () =>
+      act(async () => {
+        pendingExits.shift()?.();
+      }),
+    cleanup: () => {
+      Reflect.deleteProperty(document, 'fullscreenElement');
+      Reflect.deleteProperty(document, 'exitFullscreen');
+    },
+  };
+}
+
+it('restores fullscreen button focus after deferred exitFullscreen clears pending on Escape and click', async () => {
+  const video = mount();
+  const fs = setupDeferredFullscreen();
+  try {
+    // Escape path: fullscreenchange arrives while exitFullscreen is still pending (button disabled).
+    fs.enter();
+    act(() => button('exitFullscreen').focus());
+    expect(document.activeElement).toBe(button('exitFullscreen'));
+    const escape = new KeyboardEvent('keydown', {
+      key: 'Escape',
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => button('exitFullscreen').dispatchEvent(escape));
+    expect(escape.defaultPrevented).toBe(true);
+    expect(fs.exit).toHaveBeenCalledTimes(1);
+    expect(button('exitFullscreen').disabled).toBe(true);
+    fs.leave(true);
+    expect(button('fullscreen').disabled).toBe(true);
+    expect(document.activeElement).toBe(document.body);
+    await fs.resolveExit();
+    expect(button('fullscreen').disabled).toBe(false);
+    expect(document.activeElement).toBe(button('fullscreen'));
+
+    // Subsequent focus moves and re-renders do not steal focus back.
+    const mute = button('mute');
+    act(() => {
+      mute.focus();
+      video.dispatchEvent(new Event('play'));
+    });
+    expect(document.activeElement).toBe(mute);
+
+    // Click path: fullscreenchange arrives while exitFullscreen is still pending.
+    fs.enter();
+    act(() => button('exitFullscreen').focus());
+    act(() => button('exitFullscreen').click());
+    expect(fs.exit).toHaveBeenCalledTimes(2);
+    expect(button('exitFullscreen').disabled).toBe(true);
+    fs.leave(true);
+    expect(button('fullscreen').disabled).toBe(true);
+    expect(document.activeElement).toBe(document.body);
+    await fs.resolveExit();
+    expect(button('fullscreen').disabled).toBe(false);
+    expect(document.activeElement).toBe(button('fullscreen'));
+  } finally {
+    fs.cleanup();
+  }
+});
+
+it('restores focus on native fullscreenchange Escape and preserves user focus while exit is pending', async () => {
+  mount();
+  const fs = setupDeferredFullscreen();
+  try {
+    // Ordinary native Escape: browser exits fullscreen directly without calling toggleFullscreen.
+    fs.enter();
+    fs.leave();
+    expect(fs.exit).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(button('fullscreen'));
+
+    // User focus moved to another control while deferred exitFullscreen is pending is preserved.
+    fs.enter();
+    act(() => button('exitFullscreen').click());
+    expect(fs.exit).toHaveBeenCalledOnce();
+    fs.leave(true);
+    expect(button('fullscreen').disabled).toBe(true);
+    expect(document.activeElement).toBe(document.body);
+    const mute = button('mute');
+    act(() => mute.focus());
+    expect(document.activeElement).toBe(mute);
+    await fs.resolveExit();
+    expect(button('fullscreen').disabled).toBe(false);
+    expect(document.activeElement).toBe(mute);
+  } finally {
+    fs.cleanup();
+  }
+});
+
+it('restores focus from ancestor dialog fallback without stealing other control or dialog focus', async () => {
+  act(() =>
+    root.render(
+      <>
+        <dialog open tabIndex={-1} data-ui="test.ownerDialog">
+          <button type="button" data-ui="test.dialogClose">
+            Close
+          </button>
+          <PreviewVideo src="blob:clip" surface="modal" />
+        </dialog>
+        <dialog open tabIndex={-1} data-ui="test.otherDialog" />
+      </>
+    )
+  );
+  const ownerDialog = host.querySelector<HTMLDialogElement>('[data-ui="test.ownerDialog"]')!;
+  const dialogClose = host.querySelector<HTMLButtonElement>('[data-ui="test.dialogClose"]')!;
+  const otherDialog = host.querySelector<HTMLDialogElement>('[data-ui="test.otherDialog"]')!;
+  const fs = setupDeferredFullscreen();
+  try {
+    // Ancestor dialog fallback focus (including focusin during pending exit) restores to button.
+    fs.enter();
+    act(() => button('exitFullscreen').click());
+    fs.leave();
+    act(() => ownerDialog.focus());
+    expect(document.activeElement).toBe(ownerDialog);
+    await fs.resolveExit();
+    expect(document.activeElement).toBe(button('fullscreen'));
+
+    // Focus moved to a sibling control inside the same dialog is preserved.
+    fs.enter();
+    act(() => button('exitFullscreen').click());
+    fs.leave(true);
+    act(() => dialogClose.focus());
+    expect(document.activeElement).toBe(dialogClose);
+    await fs.resolveExit();
+    expect(document.activeElement).toBe(dialogClose);
+
+    // Focus on another dialog before native exit is preserved.
+    fs.enter();
+    act(() => otherDialog.focus());
+    expect(document.activeElement).toBe(otherDialog);
+    fs.leave();
+    expect(document.activeElement).toBe(otherDialog);
+  } finally {
+    fs.cleanup();
+  }
 });
 
 it('labels the displayed frame with its own sampled time and keeps feedback dimensions stable', () => {
@@ -577,23 +783,69 @@ it('tracks actual playback position between sparse timeupdate events', () => {
   expect(range.valueAsNumber).toBeCloseTo(0.12, 3);
 });
 
-it('places a stable duration after seek and switches only playing state to remaining time', () => {
+it('shows current and total time in the control row across play, seek and pause', () => {
   const video = mount();
   const clock = host.querySelector<HTMLElement>('[data-ui="gallery.preview.player.time"]')!;
-  const seekRow = host.querySelector<HTMLElement>('[data-ui="gallery.preview.player.seek-row"]')!;
-  expect(seekRow.lastElementChild).toBe(clock);
-  expect(clock.textContent).toBe('0:30');
+  const row = host.querySelector<HTMLElement>('[data-ui="gallery.preview.player.controls-row"]')!;
+  expect(row.contains(clock)).toBe(true);
+  expect(clock.textContent).toBe('0:00 / 0:30');
   act(() => {
     video.currentTime = 12;
     video.dispatchEvent(new Event('timeupdate'));
     video.dispatchEvent(new Event('play'));
   });
-  expect(clock.textContent).toBe('−0:18');
-  expect(clock.getAttribute('aria-label')).toBe('gallery.preview.player.remaining');
+  expect(clock.textContent).toBe('0:12 / 0:30');
   act(() => video.dispatchEvent(new Event('pause')));
-  expect(clock.textContent).toBe('0:30');
+  expect(clock.textContent).toBe('0:12 / 0:30');
   act(() => root.render(<PreviewVideo src="blob:unknown" />));
   expect(host.querySelector('[data-ui="gallery.preview.player.time"]')?.textContent).toBe('—');
+});
+
+it('supports modal surface sizing, intrinsic size reporting, and omitting the scale toggle', () => {
+  const onIntrinsicSize = vi.fn();
+  const onFullscreenChange = vi.fn();
+  const onRegisterPlayback = vi.fn();
+  act(() =>
+    root.render(
+      <PreviewVideo
+        src="blob:fragment"
+        surface="modal"
+        showScaleToggle={false}
+        videoSize={{ width: 320, height: 180 }}
+        videoDataUi="gallery.videoReview.quickPreviewVideo"
+        onIntrinsicSize={onIntrinsicSize}
+        onFullscreenChange={onFullscreenChange}
+        onRegisterPlayback={onRegisterPlayback}
+      />
+    )
+  );
+  const player = host.querySelector<HTMLElement>('[data-ui="gallery.preview.player"]')!;
+  const video = host.querySelector<HTMLVideoElement>(
+    '[data-ui="gallery.videoReview.quickPreviewVideo"]'
+  )!;
+  expect(player.getAttribute('data-surface')).toBe('modal');
+  expect(host.querySelector('[aria-label="gallery.preview.player.scale"]')).toBeNull();
+  expect(video.getAttribute('controlslist')).toBe('nodownload');
+  expect([video.style.width, video.style.height]).toEqual(['320px', '180px']);
+  expect(onRegisterPlayback).toHaveBeenCalledWith(
+    expect.objectContaining({ pause: expect.any(Function), exitFullscreen: expect.any(Function) })
+  );
+
+  Object.defineProperty(video, 'videoWidth', { configurable: true, value: 640 });
+  Object.defineProperty(video, 'videoHeight', { configurable: true, value: 360 });
+  Object.defineProperty(video, 'duration', { configurable: true, value: 4 });
+  act(() => video.dispatchEvent(new Event('loadedmetadata')));
+  expect(onIntrinsicSize).toHaveBeenCalledWith('blob:fragment', 640, 360);
+  // Modal surface keeps the frame unobstructed without a central play overlay.
+  expect(host.querySelector('[data-ui="gallery.preview.player.centralPlay"]')).toBeNull();
+
+  fullscreenPlayer();
+  expect(onFullscreenChange).toHaveBeenLastCalledWith(true);
+  expect([video.style.width, video.style.height]).toEqual(['', '']);
+  Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: null });
+  act(() => document.dispatchEvent(new Event('fullscreenchange')));
+  expect(onFullscreenChange).toHaveBeenLastCalledWith(false);
+  expect([video.style.width, video.style.height]).toEqual(['320px', '180px']);
 });
 
 it('plays through the central keyboard control or fitted free area without bubbling twice', async () => {
@@ -713,4 +965,284 @@ it('stops frame updates on buffering/pause/end and reads seek/rate directly with
   act(() => root.render(null));
   act(() => vi.advanceTimersByTime(64));
   expect(host.querySelector('video')).toBeNull();
+});
+
+it('auto-hides after pointer fullscreen entry and stays pinned after keyboard fullscreen entry', async () => {
+  vi.useFakeTimers();
+  const video = mount();
+  const player = host.querySelector<HTMLElement>('[data-ui="gallery.preview.player"]')!;
+  let activeFullscreen: Element | null = null;
+  Object.defineProperty(document, 'fullscreenElement', {
+    configurable: true,
+    get: () => activeFullscreen,
+  });
+  Object.defineProperty(document, 'exitFullscreen', {
+    configurable: true,
+    value: vi.fn(() => {
+      activeFullscreen = null;
+      document.dispatchEvent(new Event('fullscreenchange'));
+      return Promise.resolve();
+    }),
+  });
+  Object.defineProperty(player, 'requestFullscreen', {
+    configurable: true,
+    value: vi.fn(() => {
+      activeFullscreen = player;
+      document.dispatchEvent(new Event('fullscreenchange'));
+      return Promise.resolve();
+    }),
+  });
+  try {
+    act(() => video.dispatchEvent(new Event('play')));
+
+    const enter = button('fullscreen');
+    // jsdom always treats programmatic focus as keyboard focus; emulate Chrome pointer focus.
+    const nativeMatches = enter.matches.bind(enter);
+    const focusVisibleSpy = vi
+      .spyOn(enter, 'matches')
+      .mockImplementation((selector) =>
+        selector === ':focus-visible' ? false : nativeMatches(selector)
+      );
+    await act(async () => {
+      enter.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+      enter.focus();
+      enter.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
+      enter.click();
+    });
+    expect(document.activeElement).toBe(button('exitFullscreen'));
+    // While the pointer remains over the controls, the bar stays visible.
+    advance(2100);
+    expect(controlsVisible()).toBe('true');
+    // Moving the pointer onto the media outside the controls starts the 2000ms auto-hide timer.
+    pointer(video, 'pointermove');
+    advance(1999);
+    expect(controlsVisible()).toBe('true');
+    advance(1);
+    expect(controlsVisible()).toBe('false');
+    focusVisibleSpy.mockRestore();
+
+    await act(async () => {
+      const exitButton = button('exitFullscreen');
+      exitButton.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+      exitButton.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
+      exitButton.click();
+    });
+    expect(activeFullscreen).toBeNull();
+    expect(document.activeElement).toBe(button('fullscreen'));
+
+    const restored = button('fullscreen');
+    await act(async () => {
+      restored.focus();
+      restored.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      restored.click();
+    });
+    expect(document.activeElement).toBe(button('exitFullscreen'));
+    advance(3000);
+    expect(controlsVisible()).toBe('true');
+
+    await act(async () => {
+      video.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+      button('exitFullscreen').blur();
+      video.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
+    });
+    advance(1999);
+    expect(controlsVisible()).toBe('true');
+    advance(1);
+    expect(controlsVisible()).toBe('false');
+  } finally {
+    Reflect.deleteProperty(document, 'fullscreenElement');
+    Reflect.deleteProperty(document, 'exitFullscreen');
+  }
+});
+
+it('supports Fit / Original (1:1) and drag-pan in modal windowed and fullscreen surfaces', () => {
+  act(() =>
+    root.render(
+      <PreviewVideo
+        src="blob:fragment-scale"
+        surface="modal"
+        videoSize={{ width: 640, height: 360 }}
+        videoDataUi="gallery.videoReview.quickPreviewVideo"
+      />
+    )
+  );
+  const player = host.querySelector<HTMLElement>('[data-ui="gallery.preview.player"]')!;
+  const viewport = host.querySelector<HTMLElement>('[data-ui="gallery.preview.player.viewport"]')!;
+  const video = host.querySelector<HTMLVideoElement>(
+    '[data-ui="gallery.videoReview.quickPreviewVideo"]'
+  )!;
+  Object.defineProperty(video, 'duration', { configurable: true, value: 10 });
+  act(() => video.dispatchEvent(new Event('loadedmetadata')));
+
+  // Default modal windowed state is Fit with contained videoSize.
+  expect(viewport.getAttribute('data-scale')).toBe('fit');
+  expect([video.style.width, video.style.height]).toEqual(['640px', '360px']);
+  expect(player.getAttribute('data-theme')).toBeNull();
+
+  // Switch to Original (1:1) in windowed modal: viewport locks height, video uses intrinsic size, drag-pan works.
+  act(() => button('scale').click());
+  const originalOption = [
+    ...document.querySelectorAll<HTMLButtonElement>('[role="listbox"] [role="option"]'),
+  ].find((item) => item.textContent?.includes('gallery.preview.player.original'))!;
+  act(() => originalOption.click());
+  expect(viewport.getAttribute('data-scale')).toBe('original');
+  expect(viewport.style.height).toBe('360px');
+  expect(viewport.className).toContain('overflow-auto');
+  expect([video.style.width, video.style.height]).toEqual(['', '']);
+  expect(video.className).toContain('max-w-none');
+
+  act(() => {
+    viewport.dispatchEvent(
+      new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 120, clientY: 90 })
+    );
+    viewport.dispatchEvent(
+      new MouseEvent('pointermove', { bubbles: true, clientX: 70, clientY: 50 })
+    );
+    viewport.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
+  });
+  expect(viewport.scrollLeft).toBe(50);
+  expect(viewport.scrollTop).toBe(40);
+
+  // Enter fullscreen while in Original (1:1): dark theme applies and 1:1 mode persists in fullscreen.
+  fullscreenPlayer();
+  expect(player.getAttribute('data-theme')).toBe('dark');
+  expect(viewport.getAttribute('data-scale')).toBe('original');
+  expect(viewport.style.height).toBe('');
+  expect(video.className).toContain('max-w-none');
+
+  // Switch back to Fit in fullscreen.
+  act(() => button('scale').click());
+  const fitOption = [
+    ...player.querySelectorAll<HTMLButtonElement>('[role="listbox"] [role="option"]'),
+  ].find((item) => item.textContent?.includes('gallery.preview.player.fit'))!;
+  act(() => fitOption.click());
+  expect(viewport.getAttribute('data-scale')).toBe('fit');
+  expect(video.className).toContain('object-contain');
+
+  Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: null });
+  act(() => document.dispatchEvent(new Event('fullscreenchange')));
+  expect(player.getAttribute('data-theme')).toBeNull();
+  expect([video.style.width, video.style.height]).toEqual(['640px', '360px']);
+});
+
+it('opens speed and scale portaled menus with independent non-wrapping width and viewport clamping', () => {
+  const originalWidth = window.innerWidth;
+  const originalHeight = window.innerHeight;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
+  Object.defineProperty(window, 'innerHeight', { configurable: true, value: 720 });
+  try {
+    mount();
+    const speedButton = button('speed');
+    const scaleButton = button('scale');
+    const speedShell = speedButton.closest<HTMLElement>('.sniptale-select-shell')!;
+    const scaleShell = scaleButton.closest<HTMLElement>('.sniptale-select-shell')!;
+    vi.spyOn(speedShell, 'getBoundingClientRect').mockReturnValue(new DOMRect(1180, 660, 60, 40));
+    vi.spyOn(scaleShell, 'getBoundingClientRect').mockReturnValue(new DOMRect(1160, 660, 76, 40));
+
+    act(() => speedButton.click());
+    const speedMenu = document.querySelector<HTMLElement>('[role="listbox"]')!;
+    expect(speedMenu).not.toBeNull();
+    expect(speedMenu.className).toContain('sniptale-video-select-menu');
+    expect(speedMenu.className).toContain('sniptale-video-select-menu-speed');
+    expect(speedMenu.style.width).toBe('128px');
+    expect(parseFloat(speedMenu.style.left) + 128).toBeLessThanOrEqual(1272);
+    expect(parseFloat(speedMenu.style.top)).toBeLessThan(660);
+    const speedLabels = [...speedMenu.querySelectorAll('[role="option"]')].map((node) =>
+      node.textContent?.trim()
+    );
+    expect(speedLabels).toEqual(['0.5×', '0.75×', '1×', '1.25×', '1.5×', '2×']);
+    expect(
+      speedMenu.querySelector('[role="option"][aria-selected="true"] .sniptale-select-option-check')
+    ).not.toBeNull();
+    act(() => {
+      speedMenu
+        .querySelector<HTMLButtonElement>('[role="option"]')
+        ?.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+        );
+    });
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
+
+    act(() => scaleButton.click());
+    const scaleMenu = document.querySelector<HTMLElement>('[role="listbox"]')!;
+    expect(scaleMenu).not.toBeNull();
+    expect(scaleMenu.className).toContain('sniptale-video-select-menu');
+    expect(scaleMenu.className).toContain('sniptale-video-select-menu-scale');
+    const scaleMenuWidth = parseFloat(scaleMenu.style.width);
+    expect(scaleMenuWidth).toBeGreaterThanOrEqual(184);
+    expect(parseFloat(scaleMenu.style.left) + scaleMenuWidth).toBeLessThanOrEqual(1272);
+    expect(parseFloat(scaleMenu.style.top)).toBeLessThan(660);
+    act(() => {
+      scaleMenu
+        .querySelector<HTMLButtonElement>('[role="option"]')
+        ?.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+        );
+    });
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
+  } finally {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalHeight });
+  }
+});
+
+it('advances native playback seek fill and time readout on rAF without React commits and syncs pause and seek', () => {
+  vi.useFakeTimers();
+  const commits = vi.fn();
+  act(() =>
+    root.render(
+      <Profiler id="native-player" onRender={commits}>
+        <PreviewVideo src="blob:clip" />
+      </Profiler>
+    )
+  );
+  const video = host.querySelector('video')!;
+  Object.defineProperty(video, 'duration', { configurable: true, value: 30 });
+  Object.defineProperty(video, 'paused', { configurable: true, writable: true, value: false });
+  act(() => video.dispatchEvent(new Event('loadedmetadata')));
+  act(() => video.dispatchEvent(new Event('play')));
+  const seek = host.querySelector<HTMLInputElement>('[aria-label="gallery.preview.player.seek"]')!;
+  const readout = host.querySelector<HTMLElement>('[data-ui="gallery.preview.player.time"]')!;
+  commits.mockClear();
+
+  for (const [seconds, expectedFill, expectedReadout] of [
+    [1.5, '5%', '0:01 / 0:30'],
+    [3.75, '12.5%', '0:03 / 0:30'],
+    [12.5, '41.67%', '0:12 / 0:30'],
+  ] as const) {
+    video.currentTime = seconds;
+    act(() => vi.advanceTimersByTime(16));
+    expect(seek.valueAsNumber).toBeCloseTo(seconds, 3);
+    expect(seek.style.getPropertyValue('--sniptale-range-fill-ratio')).toBe(expectedFill);
+    expect(seek.getAttribute('aria-valuetext')).toBe(expectedReadout);
+    expect(readout.textContent).toBe(expectedReadout);
+  }
+  expect(commits).not.toHaveBeenCalled();
+
+  act(() => {
+    video.currentTime = 15;
+    video.dispatchEvent(new Event('timeupdate'));
+  });
+  expect(seek.valueAsNumber).toBe(15);
+  expect(seek.style.getPropertyValue('--sniptale-range-fill-ratio')).toBe('50%');
+  expect(readout.textContent).toBe('0:15 / 0:30');
+  expect(commits).not.toHaveBeenCalled();
+
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(seek, '21');
+    seek.dispatchEvent(new Event('input', { bubbles: true }));
+    seek.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(video.currentTime).toBe(21);
+  expect(seek.style.getPropertyValue('--sniptale-range-fill-ratio')).toBe('70%');
+  expect(readout.textContent).toBe('0:21 / 0:30');
+  expect(commits).not.toHaveBeenCalled();
+
+  video.currentTime = 21.5;
+  act(() => video.dispatchEvent(new Event('pause')));
+  expect(seek.valueAsNumber).toBe(21.5);
+  expect(readout.textContent).toBe('0:21 / 0:30');
+  video.currentTime = 24;
+  act(() => vi.advanceTimersByTime(64));
+  expect(seek.valueAsNumber).toBe(21.5);
 });

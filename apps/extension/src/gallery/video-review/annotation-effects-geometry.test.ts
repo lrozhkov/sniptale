@@ -25,10 +25,30 @@ import {
 import { createReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/text-animation';
 import type { ReviewAnnotationEffect } from '../../features/video/review/annotation-effects/types';
 import type { QuickEditBackgroundSettings } from '../../features/video/review/advanced/types';
+import { graphicKinds } from '@sniptale/runtime-contracts/video/rectangle';
 import {
+  createReviewRectangle,
+  editRectangleKeys,
+  switchReviewShape,
+} from '../../features/video/review/annotation-effects/shape';
+import { sampleRectangle } from '../../features/video/project/motion/rectangle';
+import {
+  cameraSplitPanels,
+  FULL_CAMERA_PANEL,
+  interpolateCameraScreen,
+} from '../../features/video/project/camera/split';
+import {
+  applyReviewShapeMove,
   createReviewAnnotationGeometry,
+  isPointInReviewAnnotationSplitClip,
+  projectReviewAnnotationSplitPoint,
   reviewAnnotationPlanePoint,
   reviewAnnotationBodyGeometry,
+  reviewAnnotationSplitScreenTransform,
+  reviewShapeBodyBounds,
+  reviewShapeMagnetTargets,
+  snapReviewShapeMove,
+  unprojectReviewAnnotationSplitPoint,
   convertReviewAnnotationAttachment,
   convertReviewAnnotationTextAttachment,
   reviewAnnotationTextAttachment,
@@ -446,4 +466,168 @@ it('round-trips native text attachment on flat zoom preserving center, apparent 
   expect(
     reviewAnnotationTextSelectionCorners(toContent.transform, bounds, 'content', behind)
   ).toBeNull();
+});
+
+it.each(graphicKinds)(
+  'moves %s clips on the viewport plane while preserving timing, dimensions, and keyframe semantics',
+  (kind) => {
+    const base = switchReviewShape(createReviewRectangle(1, 5, 0), kind);
+    const moved = applyReviewShapeMove(base, 1.5, 0.1, -0.05);
+    expect(moved.x).toBeCloseTo(base.x + 0.1, 10);
+    expect(moved.y).toBeCloseTo(base.y - 0.05, 10);
+    expect(moved.start).toBe(base.start);
+    expect(moved.end).toBe(base.end);
+    expect(moved.width).toBe(base.width);
+    expect(moved.height).toBe(base.height);
+    expect(moved.strokeWidth).toBe(base.strokeWidth);
+
+    // Keyframed x at an existing key updates in place; unkeyed y updates static property.
+    const keyed = editRectangleKeys(base, [
+      { property: 'x', at: 0, value: 0.2 },
+      { property: 'x', at: 2, value: 0.4 },
+    ]);
+    const onKey = applyReviewShapeMove(keyed, 2, 0.05, 0.02);
+    expect(onKey.keys?.x).toHaveLength(2);
+    expect(onKey.keys?.x?.[1]?.at).toBe(2);
+    expect(onKey.keys?.x?.[1]?.value).toBeCloseTo(0.45, 10);
+    expect(onKey.y).toBeCloseTo(base.y + 0.02, 10);
+
+    // Between keys inserts a new key at clip-local time without altering neighbour keys.
+    const between = applyReviewShapeMove(keyed, 1, 0.05, -0.02);
+    expect(between.keys?.x).toHaveLength(3);
+    expect(between.keys?.x?.[0]?.value).toBeCloseTo(0.2, 10);
+    expect(between.keys?.x?.[1]?.at).toBe(1);
+    expect(between.keys?.x?.[1]?.value).toBeCloseTo(0.35, 10);
+    expect(between.keys?.x?.[2]?.value).toBeCloseTo(0.4, 10);
+  }
+);
+
+it('locks full-frame shapes from moving, clamps bounds, and snaps connectors using visible stroke height', () => {
+  const fullFrame = { ...createReviewRectangle(0, 4, 0), fullFrame: true };
+  expect(applyReviewShapeMove(fullFrame, 1, 0.1, 0.1)).toBe(fullFrame);
+
+  const unlocked = { ...fullFrame, fullFrame: false };
+  expect(applyReviewShapeMove(unlocked, 1, 0.1, 0.1).x).toBeCloseTo(unlocked.x + 0.1, 10);
+  expect(applyReviewShapeMove(unlocked, 1, 10, -10)).toMatchObject({ x: 4, y: -4 });
+
+  const geometry = createReviewAnnotationGeometry({
+    source,
+    output,
+    camera: { scale: 1, centerX: 0.5, centerY: 0.5 },
+    background: { enabled: false },
+  })!;
+  const thinLine = {
+    ...switchReviewShape(createReviewRectangle(0, 4, 0), 'line'),
+    strokeWidth: 2,
+    x: 0.245,
+    y: 0.375,
+    width: 0.5,
+    height: 0.25,
+  };
+  const lineBounds = reviewShapeBodyBounds(
+    thinLine,
+    sampleRectangle(thinLine, thinLine, 1),
+    output
+  );
+  // Visible line vertical bounds match strokeWidth (2px), not nominal height (0.25 * 720 = 180px).
+  expect(lineBounds.anchors.y[2]! - lineBounds.anchors.y[0]!).toBeCloseTo(2, 8);
+
+  const targets = reviewShapeMagnetTargets(thinLine.id, [], [], geometry);
+  const snapped = snapReviewShapeMove({
+    clip: thinLine,
+    at: 1,
+    dx: 0,
+    dy: 0,
+    geometry,
+    size: { width: 640, height: 360 },
+    targets,
+    locks: {},
+    active: true,
+  });
+  expect(snapped.clip.x).toBeCloseTo(0.25, 10);
+  expect(snapped.guides).toHaveLength(2);
+
+  const inactive = snapReviewShapeMove({
+    clip: thinLine,
+    at: 1,
+    dx: 0,
+    dy: 0,
+    geometry,
+    size: { width: 640, height: 360 },
+    targets,
+    locks: snapped.locks,
+    active: false,
+  });
+  expect(inactive.clip.x).toBeCloseTo(0.245, 10);
+  expect(inactive.guides).toHaveLength(0);
+  expect(inactive.locks).toEqual({});
+});
+
+it('projects, unprojects, and clips split-screen coordinates across split modes', () => {
+  const viewport = { width: 1280, height: 720 };
+  const overlaySplit = cameraSplitPanels('right', 'overlay').screen;
+
+  // Ordinary and overlay modes keep the identity plane without clipping.
+  for (const inactive of [null, undefined, FULL_CAMERA_PANEL, overlaySplit]) {
+    expect(reviewAnnotationSplitScreenTransform(viewport, inactive)).toBeNull();
+    expect(projectReviewAnnotationSplitPoint(viewport, inactive, { x: 400, y: 200 })).toEqual({
+      x: 400,
+      y: 200,
+    });
+    expect(unprojectReviewAnnotationSplitPoint(viewport, inactive, { x: 400, y: 200 })).toEqual({
+      x: 400,
+      y: 200,
+    });
+    expect(isPointInReviewAnnotationSplitClip(viewport, inactive, { x: 1100, y: 360 })).toBe(true);
+  }
+
+  // Shrink split scales uniformly into the screen pane and rejects the webcam pane.
+  const shrink = cameraSplitPanels('right', 'shrink').screen;
+  const shrinkTransform = reviewAnnotationSplitScreenTransform(viewport, shrink)!;
+  expect(shrinkTransform).not.toBeNull();
+  expect(shrinkTransform.sx).toBeCloseTo(shrink.width, 10);
+  expect(shrinkTransform.sy).toBeCloseTo(shrink.height, 10);
+  expect(shrinkTransform.tx).toBeCloseTo(shrink.x * viewport.width, 10);
+  expect(shrinkTransform.ty).toBeCloseTo(shrink.y * viewport.height, 10);
+  expect(shrinkTransform.clipRect).toEqual({
+    x: expect.closeTo(shrink.x * viewport.width, 6),
+    y: expect.closeTo(shrink.y * viewport.height, 6),
+    width: expect.closeTo(shrink.width * viewport.width, 6),
+    height: expect.closeTo(shrink.height * viewport.height, 6),
+  });
+  const canonicalPoint = { x: 640, y: 360 };
+  const projectedShrink = projectReviewAnnotationSplitPoint(viewport, shrink, canonicalPoint);
+  expect(projectedShrink.x).toBeCloseTo(shrink.x * viewport.width + 640 * shrink.width, 8);
+  expect(projectedShrink.y).toBeCloseTo(shrink.y * viewport.height + 360 * shrink.height, 8);
+  const unprojectedShrink = unprojectReviewAnnotationSplitPoint(viewport, shrink, projectedShrink)!;
+  expect(unprojectedShrink.x).toBeCloseTo(canonicalPoint.x, 8);
+  expect(unprojectedShrink.y).toBeCloseTo(canonicalPoint.y, 8);
+  expect(isPointInReviewAnnotationSplitClip(viewport, shrink, projectedShrink)).toBe(true);
+  expect(isPointInReviewAnnotationSplitClip(viewport, shrink, { x: 1000, y: 360 })).toBe(false);
+
+  // Shift split preserves 1:1 scale, shifts the origin, and clips strictly to the screen pane.
+  const shift = cameraSplitPanels('right', 'shift', {
+    ratio: '1/2',
+    screenPan: { x: 0.25, y: 0 },
+  }).screen;
+  const shiftTransform = reviewAnnotationSplitScreenTransform(viewport, shift)!;
+  expect(shiftTransform.sx).toBe(1);
+  expect(shiftTransform.sy).toBe(1);
+  expect(shiftTransform.clipRect.x).toBeCloseTo(0, 8);
+  expect(shiftTransform.clipRect.width).toBeCloseTo(shift.clip!.width * viewport.width, 8);
+  const projectedShift = projectReviewAnnotationSplitPoint(viewport, shift, canonicalPoint);
+  expect(unprojectReviewAnnotationSplitPoint(viewport, shift, projectedShift)).toEqual({
+    x: expect.closeTo(canonicalPoint.x, 8),
+    y: expect.closeTo(canonicalPoint.y, 8),
+  });
+  expect(isPointInReviewAnnotationSplitClip(viewport, shift, { x: 200, y: 360 })).toBe(true);
+  expect(isPointInReviewAnnotationSplitClip(viewport, shift, { x: 800, y: 360 })).toBe(false);
+
+  // Interpolated split between shrink and shift round-trips accurately.
+  const mid = interpolateCameraScreen(shrink, shift, 0.5);
+  const projectedMid = projectReviewAnnotationSplitPoint(viewport, mid, canonicalPoint);
+  const unprojectedMid = unprojectReviewAnnotationSplitPoint(viewport, mid, projectedMid)!;
+  expect(unprojectedMid.x).toBeCloseTo(canonicalPoint.x, 8);
+  expect(unprojectedMid.y).toBeCloseTo(canonicalPoint.y, 8);
+  expect(isPointInReviewAnnotationSplitClip(viewport, mid, { x: 1000, y: 360 })).toBe(false);
 });

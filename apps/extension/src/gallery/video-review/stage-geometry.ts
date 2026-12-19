@@ -55,9 +55,12 @@ export type ReviewStageCommentGeometry = {
   videoTransform: { x: number; y: number; width: number; height: number } | null;
 };
 
+export type ReviewStageDisplayScale = 'fit' | 'original';
+
 type ReviewStageGeometryInput = {
   source: ReviewSource;
   scene?: ReviewStageScene;
+  displayScale?: ReviewStageDisplayScale | undefined;
   zoom?: { region: QuickEditZoomRegion };
   comments?: { onGeometry?(geometry: ReviewStageCommentGeometry): void };
 };
@@ -178,13 +181,21 @@ export function resolveReviewStageGeometry(
       : appearanceScene;
   const resolvedProps: ReviewStageGeometryInput =
     resolvedScene && resolvedScene !== props.scene ? { ...props, scene: resolvedScene } : props;
-  const fitted = fitVideoRect(viewport, sceneSize);
-  const size = snapPreviewRect(fitted);
+  const displayRect =
+    props.displayScale === 'original'
+      ? {
+          x: Math.max(0, (viewport.width - sceneSize.width) / 2),
+          y: Math.max(0, (viewport.height - sceneSize.height) / 2),
+          width: sceneSize.width,
+          height: sceneSize.height,
+        }
+      : fitVideoRect(viewport, sceneSize);
+  const size = snapPreviewRect(displayRect);
   const sceneLayout = presented
     ? scalePresentedLayout(presented, size)
     : resolvedScene
       ? previewSceneLayout({
-          output: fitted,
+          output: displayRect,
           canvas: resolvedScene.canvas,
           windowHeader: resolvedScene.windowHeader,
           source: props.source,
@@ -194,7 +205,7 @@ export function resolveReviewStageGeometry(
       : null;
   const zoomLayout = props.zoom
     ? previewSceneLayout({
-        output: fitted,
+        output: displayRect,
         canvas: resolvedScene?.canvas,
         windowHeader: resolvedScene?.windowHeader,
         source: props.source,

@@ -87,6 +87,8 @@ it('loads the selected recording into a playable and zoomable preview', async ()
   const video = container.querySelector('video');
   expect(video?.getAttribute('src')).toBe('blob:recording-preview');
   expect(video?.hasAttribute('controls')).toBe(false);
+  expect(container.querySelector('[data-ui="gallery.preview.player.seek-row"]')).not.toBeNull();
+  expect(container.querySelector('[data-ui="gallery.preview.player.controls-row"]')).not.toBeNull();
   expect(container.querySelector('[aria-label="gallery.preview.player.play"]')).not.toBeNull();
   expect(container.querySelector('[aria-label="gallery.preview.player.scale"]')).not.toBeNull();
   expect(

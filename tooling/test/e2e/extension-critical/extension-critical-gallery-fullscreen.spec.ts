@@ -44,9 +44,7 @@ test('Gallery fullscreen skips rendering the editor panels behind the preview', 
     await expect.poll(backgroundVisibility).toEqual(['visible', 'visible']);
     await fullscreen.click();
     await expect.poll(backgroundVisibility).toEqual(['hidden', 'hidden']);
-    await expect(
-      frame.locator('[data-ui="gallery.videoReview.fullscreenTransport"]')
-    ).toBeVisible();
+    await expect(frame.locator('[data-ui="gallery.preview.player.controls"]')).toBeVisible();
     await fullscreen.click();
     await expect.poll(backgroundVisibility).toEqual(['visible', 'visible']);
     await expect(fullscreen).toBeFocused();
@@ -114,25 +112,55 @@ for (const variant of [
           .toBe(true);
         await expect(toggle).toBeFocused();
         await button('gallery.videoReview.advancedEditing').click();
-        await button('gallery.videoReview.scene').click();
+        const inspectorNav = '[data-ui="gallery.videoReview.inspectorSectionNavigation"]';
         await dialog
-          .locator('[data-ui="window-header-settings"]')
-          .getByRole('button', { name: label('windowHeader.browser'), exact: true })
+          .locator(`[data-ui="gallery.videoReview.trackWorkspace"] > ${inspectorNav}`)
+          .getByRole('tab', { name: label('videoEditor.sidebar.inspectorGroupStyle'), exact: true })
           .click();
-        await addReviewFocus(page);
-        await button('gallery.videoReview.focusRangeTool').click();
-        const tools = dialog.locator('[data-ui="gallery.videoReview.editingTools"]');
-        await tools
-          .getByRole('button', { name: label('gallery.videoReview.focusType'), exact: true })
+        await dialog
+          .locator(`[data-ui="gallery.videoReview.sourceStyleInspector"] > ${inspectorNav}`)
+          .getByRole('tab', { name: label('gallery.videoReview.styleHeader'), exact: true })
           .click();
-        await page
-          .getByRole('option', { name: label('gallery.videoReview.focusBorder'), exact: true })
+        const headerSettings = dialog.locator('[data-ui="window-header-settings"]');
+        await expect(headerSettings).toBeVisible();
+        const browserHeader = headerSettings.getByRole('button', {
+          name: label('windowHeader.browser'),
+          exact: true,
+        });
+        if (await browserHeader.count()) await browserHeader.click();
+        else {
+          await headerSettings
+            .getByRole('button', { name: label('windowHeader.type'), exact: true })
+            .click();
+          await page
+            .getByRole('option', { name: label('windowHeader.browser'), exact: true })
+            .click();
+        }
+        await addReviewFocus(page, variant.locale);
+        await dialog
+          .locator('[data-review-header-track="annotationEffects"] [data-review-track-select]')
           .click();
-        await addReviewFocus(page);
+        const plane = dialog.locator('[data-ui="gallery.videoReview.timePlane"]');
+        const duration = Number(await plane.getAttribute('aria-valuemax'));
+        const ruler = dialog.locator('[data-ui="gallery.videoReview.ruler"]');
+        await ruler.scrollIntoViewIfNeeded();
+        const rulerBox = (await ruler.boundingBox())!;
+        const x = (time: number) => rulerBox.x + (rulerBox.width * time) / duration;
+        await page.mouse.move(x(0) + 0.1, rulerBox.y + 15);
+        await page.mouse.down();
+        await page.mouse.move(x(2), rulerBox.y + 15, { steps: 8 });
+        await page.mouse.up();
+        const borderTool = dialog
+          .locator('[data-ui="gallery.videoReview.focusTools"]')
+          .getByRole('button', { name: label('gallery.videoReview.focusBorder'), exact: true });
+        await borderTool.click();
         await expect.poll(async () => !!(await persistedFocus(page))?.border).toBe(true);
+        const clearLoop = dialog.locator('[data-ui="gallery.videoReview.loopSummary"] button');
+        if (await clearLoop.isVisible()) await clearLoop.click();
+        if ((await borderTool.getAttribute('aria-pressed')) === 'true') await borderTool.click();
         await page.screenshot({ path: info.outputPath('normal-preview.png'), fullPage: false });
         await toggle.click();
-        const transport = dialog.locator('[data-ui="gallery.videoReview.fullscreenTransport"]');
+        const transport = dialog.locator('[data-ui="gallery.preview.player.controls"]');
         await expect(transport).toBeVisible();
         await expect(video).toHaveAttribute('data-identity-proof', 'original');
         await expect(video).toHaveCount(1);

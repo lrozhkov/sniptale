@@ -174,8 +174,10 @@ export function resolvePresentationDescription(
   comments: Record<string, { x: number; y: number }>,
   placement: QuickEditWebcamPlacement | null,
   interacting: boolean,
-  previous: StableDescription | null
+  previous: StableDescription | null,
+  clicks: Record<string, { x: number; y: number }> = {}
 ): StableDescription {
+  const hasClickOverrides = Object.keys(clicks).length > 0;
   const scene: Scene = {
     ...input.scene,
     // Live overlays retain burn-in authority so caption admission ignores editor-only comments.
@@ -184,6 +186,15 @@ export function resolvePresentationDescription(
       ...comment,
       position: comments[comment.id] ?? comment.position,
     })),
+    ...(hasClickOverrides
+      ? {
+          clicks: input.scene.clicks.map((cue) => {
+            if (cue.gesture || !cue.id) return cue;
+            const override = clicks[cue.id];
+            return override ? { ...cue, point: override } : cue;
+          }),
+        }
+      : {}),
   };
   const playingIntent = input.playing || (!!input.registerVisualStart && !!input.preparingPlayback);
   const position = input.readPosition?.();

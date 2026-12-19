@@ -20,13 +20,17 @@ import {
   prepareReviewAnnotationTextLayout,
   reviewAnnotationTextSelectionBounds,
 } from '../../features/video/composition/draw/annotation-text-layout';
+import type { CameraScreenPanel } from '../../features/video/project/camera/split';
 import {
+  isPointInReviewAnnotationSplitClip,
   reviewAnnotationCanonicalPointer,
   reviewAnnotationClipPolygons,
   reviewAnnotationPlanePoint,
+  reviewAnnotationSplitScreenTransform,
   reviewAnnotationTextAttachment,
   reviewTitlePlacement,
   reviewAnnotationTextSelectionCorners,
+  unprojectReviewAnnotationSplitPoint,
   type ReviewAnnotationGeometry,
 } from './annotation-effects-geometry';
 import type { ReviewAnnotationEditing } from './annotation-effects-overlay';
@@ -41,6 +45,7 @@ type Drag = {
   delta: Point;
   transform: ReviewAnnotationEffectTransform;
   size: Size;
+  splitScreen?: CameraScreenPanel | null | undefined;
   content?: {
     geometry: ReviewAnnotationGeometry;
     startPlane: Point;
@@ -66,10 +71,12 @@ export function ReviewAnnotationTextOverlay({
   binding,
   geometry,
   size,
+  splitScreen,
 }: {
   binding: ReviewAnnotationEditing;
   geometry: ReviewAnnotationGeometry;
   size: Size;
+  splitScreen?: CameraScreenPanel | null | undefined;
 }) {
   const clipPathId = useId();
   const drag = useRef<Drag | null>(null);
@@ -140,6 +147,7 @@ export function ReviewAnnotationTextOverlay({
   const placement = clip.parent ? { parent: clip.parent, fontSize: clip.fontSize } : {};
   const attachment = reviewAnnotationTextAttachment(clip);
   const { viewport } = geometry;
+  const splitTransform = reviewAnnotationSplitScreenTransform(viewport, splitScreen);
   const textPlane = geometry[attachment];
   const { transform } = clip;
   const centerX = (transform.x + transform.width / 2) * textPlane.width;
@@ -195,8 +203,14 @@ export function ReviewAnnotationTextOverlay({
     current.delta = { x, y };
     if (current.content) {
       const svg = current.node.ownerSVGElement;
+      const raw = svg && reviewAnnotationCanonicalPointer(svg, current.content.geometry, event);
       const canonical =
-        svg && reviewAnnotationCanonicalPointer(svg, current.content.geometry, event);
+        raw &&
+        unprojectReviewAnnotationSplitPoint(
+          current.content.geometry.viewport,
+          current.splitScreen,
+          raw
+        );
       const projected =
         canonical && reviewAnnotationPlanePoint(current.content.geometry, 'content', canonical);
       if (!projected) {
@@ -249,10 +263,13 @@ export function ReviewAnnotationTextOverlay({
       const svg = node.ownerSVGElement;
       const rectBounds = svg?.getBoundingClientRect();
       if (!svg || !rectBounds?.width || !rectBounds.height) return;
+      const raw = reviewAnnotationCanonicalPointer(svg, geometry, event);
+      if (!raw || !isPointInReviewAnnotationSplitClip(geometry.viewport, splitScreen, raw)) return;
+      const canonical = unprojectReviewAnnotationSplitPoint(geometry.viewport, splitScreen, raw);
+      if (!canonical) return;
       let content: Drag['content'];
       if (attachment === 'content') {
-        const canonical = reviewAnnotationCanonicalPointer(svg, geometry, event);
-        const startPlane = canonical && reviewAnnotationPlanePoint(geometry, 'content', canonical);
+        const startPlane = reviewAnnotationPlanePoint(geometry, 'content', canonical);
         if (!startPlane) return;
         content = { geometry, startPlane, point: startPlane, valid: true };
       }
@@ -263,7 +280,11 @@ export function ReviewAnnotationTextOverlay({
         start: { x: event.clientX, y: event.clientY },
         delta: { x: 0, y: 0 },
         transform,
-        size: { width: rectBounds.width, height: rectBounds.height },
+        size: {
+          width: rectBounds.width * (splitTransform?.sx ?? 1),
+          height: rectBounds.height * (splitTransform?.sy ?? 1),
+        },
+        splitScreen,
         ...(content ? { content } : {}),
         ready: false,
         ended: false,
@@ -333,6 +354,24 @@ export function ReviewAnnotationTextOverlay({
       else apply();
     },
   };
+  const textBody =
+    attachment === 'content' && corners ? (
+      <g clipPath={windowClip ? `url(#${clipPathId}${cropClip ? '-crop' : ''})` : undefined}>
+        <polygon
+          points={corners.map((point) => `${point.x},${point.y}`).join(' ')}
+          {...interactiveProps}
+        />
+      </g>
+    ) : (
+      <rect
+        x={centerX + bounds.x}
+        y={centerY + bounds.y}
+        width={bounds.width}
+        height={bounds.height}
+        transform={`rotate(${(transform.rotation * 180) / Math.PI} ${centerX} ${centerY})`}
+        {...interactiveProps}
+      />
+    );
   return (
     <svg
       className="pointer-events-none absolute inset-0 h-full w-full"
@@ -340,34 +379,46 @@ export function ReviewAnnotationTextOverlay({
       preserveAspectRatio="none"
       data-ui="gallery.videoReview.annotationTextOverlay"
     >
-      {attachment === 'content' && windowClip && (
+      {(attachment === 'content' && windowClip) || splitTransform ? (
         <defs>
-          <clipPath id={clipPathId}>
-            <polygon points={windowClip} />
-          </clipPath>
-          {cropClip ? (
-            <clipPath id={`${clipPathId}-crop`}>
-              <polygon points={cropClip} clipPath={`url(#${clipPathId})`} />
+          {attachment === 'content' && windowClip ? (
+            <>
+              <clipPath id={clipPathId}>
+                <polygon points={windowClip} />
+              </clipPath>
+              {cropClip ? (
+                <clipPath id={`${clipPathId}-crop`}>
+                  <polygon points={cropClip} clipPath={`url(#${clipPathId})`} />
+                </clipPath>
+              ) : null}
+            </>
+          ) : null}
+          {splitTransform ? (
+            <clipPath id={`${clipPathId}-split`}>
+              <rect
+                x={splitTransform.clipRect.x}
+                y={splitTransform.clipRect.y}
+                width={splitTransform.clipRect.width}
+                height={splitTransform.clipRect.height}
+              />
             </clipPath>
           ) : null}
         </defs>
-      )}
-      {attachment === 'content' && corners ? (
-        <g clipPath={windowClip ? `url(#${clipPathId}${cropClip ? '-crop' : ''})` : undefined}>
-          <polygon
-            points={corners.map((point) => `${point.x},${point.y}`).join(' ')}
-            {...interactiveProps}
-          />
+      ) : null}
+      {splitTransform ? (
+        <g
+          data-ui="gallery.videoReview.annotationTextSplitPane"
+          clipPath={`url(#${clipPathId}-split)`}
+        >
+          <g
+            data-ui="gallery.videoReview.annotationTextSplitTransform"
+            transform={splitTransform.svgTransform}
+          >
+            {textBody}
+          </g>
         </g>
       ) : (
-        <rect
-          x={centerX + bounds.x}
-          y={centerY + bounds.y}
-          width={bounds.width}
-          height={bounds.height}
-          transform={`rotate(${(transform.rotation * 180) / Math.PI} ${centerX} ${centerY})`}
-          {...interactiveProps}
-        />
+        textBody
       )}
     </svg>
   );

@@ -45,6 +45,16 @@
     padding-inline: 4px !important;
   }
 
+  :is([data-ui='gallery.videoReview.trackHeader'], [data-ui='gallery.videoReview.trackControls'])
+    button.review-track-compact-neutral {
+    --sniptale-command-selected-foreground: var(--sniptale-color-text-secondary);
+  }
+
+  :is([data-ui='gallery.videoReview.trackHeader'], [data-ui='gallery.videoReview.trackControls'])
+    button.review-track-compact-neutral:enabled:hover {
+    --sniptale-command-selected-foreground: var(--sniptale-color-text-primary);
+  }
+
   :is(
       [data-ui='gallery.videoReview.trackHeader'] [data-track-controls],
       [data-ui='gallery.videoReview.trackControls']
@@ -59,9 +69,9 @@
     :is(
       .review-timeline-item:not(:has(.review-timeline-item)),
       .review-interaction-item:not(:has(.review-timeline-item)),
-      button:not(.review-timeline-item):not(:has(.review-timeline-item)):not(
-          .review-timeline-item *
-        ),
+      button:not(.review-timeline-item):not(.review-task-marker):not(
+          :has(.review-timeline-item)
+        ):not(.review-timeline-item *),
       [role='button']:not(.review-timeline-item):not(:has(.review-timeline-item)):not(
           .review-timeline-item *
         )
@@ -147,7 +157,9 @@
   :is(
     .review-timeline-item:not(:has(.review-timeline-item)),
     .review-interaction-item:not(:has(.review-timeline-item)),
-    button:not(.review-timeline-item):not(:has(.review-timeline-item)):not(.review-timeline-item *),
+    button:not(.review-timeline-item):not(.review-task-marker):not(:has(.review-timeline-item)):not(
+        .review-timeline-item *
+      ),
     [role='button']:not(.review-timeline-item):not(:has(.review-timeline-item)):not(
         .review-timeline-item *
       )
@@ -160,7 +172,9 @@
   :is(
     .review-timeline-item:not(:has(.review-timeline-item)),
     .review-interaction-item:not(:has(.review-timeline-item)),
-    button:not(.review-timeline-item):not(:has(.review-timeline-item)):not(.review-timeline-item *),
+    button:not(.review-timeline-item):not(.review-task-marker):not(:has(.review-timeline-item)):not(
+        .review-timeline-item *
+      ),
     [role='button']:not(.review-timeline-item):not(:has(.review-timeline-item)):not(
         .review-timeline-item *
       )
@@ -248,10 +262,21 @@
 }
 .review-track-reorder {
   touch-action: none;
+}
+.review-track-reorder:where(:not(:disabled):not([aria-disabled='true'])) {
   cursor: grab;
 }
-.review-track-reorder:active {
+.review-track-reorder:where(:not(:disabled):not([aria-disabled='true'])) * {
+  cursor: inherit;
+}
+.review-track-reorder:where(:not(:disabled):not([aria-disabled='true'])):active {
   cursor: grabbing;
+}
+.review-track-reorder:is(:disabled, [aria-disabled='true'], [inert]),
+.review-track-reorder:is(:disabled, [aria-disabled='true'], [inert]) *,
+[inert] .review-track-reorder,
+[inert] .review-track-reorder * {
+  cursor: default;
 }
 
 .review-track-reordering,
@@ -618,4 +643,200 @@
 [data-review-header-hidden] [data-track-label] {
   text-decoration: line-through;
   color: var(--sniptale-color-text-secondary);
+}
+
+/* Task markers sit on a dedicated rail above the source lane, distinct from editable effect clips. */
+.review-task-marker {
+  --review-task-marker-bg: color-mix(
+    in srgb,
+    var(--sniptale-color-surface-hover) 65%,
+    var(--sniptale-color-surface-panel)
+  );
+  --review-task-marker-border: var(--sniptale-color-border-strong);
+  --review-task-marker-fg: var(--sniptale-color-text-secondary);
+  --review-task-marker-stem: var(--sniptale-color-border-strong);
+  position: absolute;
+  z-index: 10;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  overflow: visible;
+  padding: 0 4px;
+  border: 1px solid var(--review-task-marker-border);
+  border-radius: var(--sniptale-radius-sm, 4px);
+  background-color: var(--review-task-marker-bg);
+  color: var(--review-task-marker-fg);
+  font-size: 10px;
+  line-height: 1;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+
+.review-task-marker[data-marker-kind='point'] {
+  height: 18px;
+  min-width: 18px;
+  transform: translateX(-50%);
+}
+
+.review-task-marker[data-marker-kind='point']::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  width: 1px;
+  height: 4px;
+  transform: translateX(-50%);
+  background-color: var(--review-task-marker-stem);
+  pointer-events: none;
+}
+
+.review-task-marker[data-marker-kind='range'] {
+  height: 16px;
+  min-width: 8px;
+  padding-inline: 3px;
+}
+
+.review-task-marker[data-marker-kind='range']::before,
+.review-task-marker[data-marker-kind='range']::after {
+  content: '';
+  position: absolute;
+  top: calc(100% - 1px);
+  width: 1px;
+  height: 5px;
+  background-color: var(--review-task-marker-stem);
+  pointer-events: none;
+}
+
+.review-task-marker[data-marker-kind='range']::before {
+  left: -1px;
+}
+
+.review-task-marker[data-marker-kind='range']::after {
+  right: -1px;
+}
+
+.review-task-marker-hit {
+  position: absolute;
+  inset: -3px -4px -5px -4px;
+}
+
+.review-task-marker[data-marker-kind='range'] .review-task-marker-hit {
+  inset: -4px 0;
+}
+
+.review-task-marker-content {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  max-width: 100%;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.review-task-marker-count {
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  line-height: 1;
+  font-weight: 600;
+}
+
+.review-task-marker-cut-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.review-task-marker-cut-mask {
+  position: absolute;
+  inset-block: 0;
+  border-inline: 1px dashed var(--sniptale-color-border-soft);
+  background: color-mix(in srgb, var(--sniptale-color-surface-panel) 65%, transparent);
+}
+
+.review-task-marker[data-cut-suppressed='true'] {
+  border-style: dashed;
+  --review-task-marker-fg: var(--sniptale-color-text-muted);
+  --review-task-marker-stem: var(--sniptale-color-text-muted);
+}
+
+.review-task-marker:is(:hover, [data-hovered='true'], [data-review-highlight='true']) {
+  z-index: 20;
+  --review-task-marker-bg: var(--sniptale-color-field-hover);
+  --review-task-marker-border: var(--sniptale-color-field-focus);
+  --review-task-marker-fg: var(--sniptale-color-text-primary);
+  --review-task-marker-stem: var(--sniptale-color-text-secondary);
+}
+
+[data-ui='gallery.videoReview.workspace']
+  .review-task-marker[data-review-highlight='true']:not(:focus-visible) {
+  outline: none;
+}
+
+.review-task-marker[data-selected='true'] {
+  z-index: 21;
+  --review-task-marker-bg: var(--sniptale-color-field-selected);
+  --review-task-marker-border: var(--sniptale-color-text-secondary);
+  --review-task-marker-fg: var(--sniptale-color-text-primary-strong);
+  --review-task-marker-stem: var(--sniptale-color-text-secondary);
+}
+
+.review-task-marker[data-selected='true']:is(
+    :hover,
+    [data-hovered='true'],
+    [data-review-highlight='true']
+  ) {
+  --review-task-marker-bg: color-mix(
+    in srgb,
+    var(--sniptale-color-text-primary) 12%,
+    var(--sniptale-color-field-selected)
+  );
+  --review-task-marker-border: var(--sniptale-color-text-primary);
+  --review-task-marker-fg: var(--sniptale-color-text-primary-strong);
+  --review-task-marker-stem: var(--sniptale-color-text-primary);
+}
+
+.review-task-marker:focus-visible {
+  z-index: 22;
+  outline: 1px solid var(--sniptale-color-text-primary);
+  outline-offset: 1px;
+}
+
+/* Note-owned interval selection stays neutral without recoloring ordinary timeline ranges or the playhead. */
+[data-ui='gallery.videoReview.timeline'][data-review-note-range='true']
+  :is(
+    [data-ui='gallery.videoReview.playbackRangeOverlay'],
+    [data-ui='gallery.videoReview.rulerRangeOverlay']
+  ) {
+  border-color: var(--sniptale-color-field-focus);
+  background-color: color-mix(in srgb, var(--sniptale-color-text-primary) 6%, transparent);
+}
+
+[data-ui='gallery.videoReview.timeline'][data-review-note-range='true']
+  [data-ui='gallery.videoReview.rulerRangeOverlay']
+  [data-range-edge],
+[data-ui='gallery.videoReview.timeline'][data-review-note-range='true']
+  [data-ui='gallery.videoReview.loopSummary'] {
+  color: var(--sniptale-color-text-primary);
+}
+
+@media (forced-colors: active) {
+  .review-task-marker[data-selected='true'] {
+    border-color: Highlight;
+    color: Highlight;
+  }
+
+  .review-task-marker:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
+  }
 }

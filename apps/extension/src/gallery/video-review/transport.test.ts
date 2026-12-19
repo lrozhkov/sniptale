@@ -2599,14 +2599,14 @@ describe('Gallery transport diagnostic clock snapshot', () => {
     slowVisual.resolve();
     slowAudio.resolve(true);
     await abortedPlay;
-    expect(recorded.filter((entry) => entry.attemptId === 1).at(-1)).toMatchObject({
+    expect(recorded.filter((entry) => entry['attemptId'] === 1).at(-1)).toMatchObject({
       attemptId: 1,
       stage: 'attempt-end',
       outcome: 'aborted',
       reason: 'paused',
       retry: false,
     });
-    expect(recorded.some((entry) => entry.stage === 'audio-admit-end')).toBe(false);
+    expect(recorded.some((entry) => entry['stage'] === 'audio-admit-end')).toBe(false);
 
     // 2. Refusal (audio.prepare -> false) marks retry: true after previous abort.
     recorded.length = 0;

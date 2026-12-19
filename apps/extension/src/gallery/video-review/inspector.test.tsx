@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { act, useLayoutEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
@@ -167,7 +169,11 @@ it('hover highlights without seeking; comment selection and edit are distinct ex
         .click()
     );
     expect(onEdit).toHaveBeenCalledWith(annotation);
-    expect(host.querySelector('[aria-label="gallery.videoReview.deleteSelected"]')).toBeNull();
+    const unselectedRemove = host.querySelector<HTMLButtonElement>(
+      '[aria-label="gallery.videoReview.deleteSelected"]'
+    )!;
+    expect(unselectedRemove).not.toBeNull();
+    expect(unselectedRemove.disabled).toBe(false);
     act(() =>
       root.render(
         <ReviewInspector
@@ -218,6 +224,79 @@ it('hover highlights without seeking; comment selection and edit are distinct ex
     vi.unstubAllGlobals();
   }
 });
+
+it(
+  'mounts Edit and Delete for every task card including unselected,' +
+    ' reveals both on hover/focus, and targets that exact task',
+  () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    const first = { id: 'n1', text: 'First task', anchor: { kind: 'point' as const, time: 1 } };
+    const second = { id: 'n2', text: 'Second task', anchor: { kind: 'point' as const, time: 2 } };
+    const onDelete = vi.fn();
+    const render = (busy = false) =>
+      root.render(
+        <ReviewInspector
+          filename="clip.webm"
+          annotations={[first, second]}
+          selectedId={first.id}
+          busy={busy}
+          message={null}
+          onBack={vi.fn()}
+          onAdd={vi.fn()}
+          onSelect={vi.fn()}
+          onHover={vi.fn()}
+          onEdit={vi.fn()}
+          onDelete={onDelete}
+          onReport={vi.fn()}
+        >
+          {null}
+        </ReviewInspector>
+      );
+    try {
+      act(() => render(false));
+      const cards = [...host.querySelectorAll<HTMLLIElement>('.review-inspector-list > li')];
+      expect(cards).toHaveLength(2);
+      expect(cards[0]!.getAttribute('data-selected')).toBe('true');
+      expect(cards[1]!.getAttribute('data-selected')).toBe('false');
+      const firstEdit = cards[0]!.querySelector<HTMLButtonElement>(
+        '[aria-label="gallery.videoReview.editComment"]'
+      )!;
+      const secondEdit = cards[1]!.querySelector<HTMLButtonElement>(
+        '[aria-label="gallery.videoReview.editComment"]'
+      )!;
+      const firstDelete = cards[0]!.querySelector<HTMLButtonElement>('[data-note-delete]')!;
+      const secondDelete = cards[1]!.querySelector<HTMLButtonElement>('[data-note-delete]')!;
+      expect(firstEdit).not.toBeNull();
+      expect(secondEdit).not.toBeNull();
+      expect(firstDelete).not.toBeNull();
+      expect(secondDelete).not.toBeNull();
+      expect(secondDelete.disabled).toBe(false);
+
+      act(() => secondDelete.click());
+      expect(onDelete).toHaveBeenCalledTimes(1);
+      expect(onDelete).toHaveBeenCalledWith(second);
+
+      act(() => render(true));
+      expect(cards[0]!.querySelector<HTMLButtonElement>('[data-note-delete]')!.disabled).toBe(true);
+      expect(cards[1]!.querySelector<HTMLButtonElement>('[data-note-delete]')!.disabled).toBe(true);
+
+      const css = readFileSync(
+        resolve(process.cwd(), 'apps/extension/src/gallery/video-review/inspector.css'),
+        'utf8'
+      );
+      expect(css).toContain(
+        '.review-inspector-list > li:not(:hover):not(:focus-within) .review-inspector-row-actions button {'
+      );
+      expect(css).not.toContain('button:not([data-note-delete])');
+      expect(css).not.toContain('.review-composer-tools .sniptale-field-clear');
+    } finally {
+      act(() => root.unmount());
+      vi.unstubAllGlobals();
+    }
+  }
+);
 
 it.each([false, true])(
   'restores a removed note action locally unless focus moved elsewhere=%s',
@@ -2493,3 +2572,118 @@ it('defers pointer list-open focus past layout without stealing or losing focus'
     vi.unstubAllGlobals();
   }
 });
+
+it(
+  'keeps note card structure and header actions separate from full-width text' +
+    ' across selection, edit, and new-note states',
+  () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      }
+    );
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const note = {
+      id: 'n1',
+      text: 'First line\nSecond line',
+      anchor: { kind: 'range' as const, start: 1, end: 3.5 },
+    };
+    const render = (options: {
+      selectedId: string | null;
+      editingId?: string;
+      composer?: ReactNode;
+    }) =>
+      root.render(
+        <ReviewInspector
+          filename="clip.webm"
+          annotations={[note]}
+          selectedId={options.selectedId}
+          editingId={options.editingId}
+          composer={options.composer}
+          busy={false}
+          message={null}
+          onBack={vi.fn()}
+          onAdd={vi.fn()}
+          onSelect={vi.fn()}
+          onHover={vi.fn()}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+          onReport={vi.fn()}
+        >
+          {null}
+        </ReviewInspector>
+      );
+    try {
+      act(() => render({ selectedId: null }));
+      const item = host.querySelector<HTMLLIElement>('.review-inspector-list > li')!;
+      expect(item.className).toContain('review-note-card');
+      expect(item.getAttribute('data-editing')).toBe('false');
+      const header = item.querySelector('.review-note-header')!;
+      expect(
+        header.querySelector('[data-ui="gallery.videoReview.noteTimestamp"]')?.textContent
+      ).toBe('1.0–3.5');
+      expect(header.querySelector('.review-inspector-row-actions')).not.toBeNull();
+      const body = item.querySelector<HTMLButtonElement>('button[data-note-row="n1"]')!;
+      expect(body.closest('.review-note-header')).toBeNull();
+      expect(body.querySelector('.review-note-text')?.textContent).toBe('First line\nSecond line');
+
+      // Delete is always rendered inside the header regardless of selection without altering the text body container.
+      expect(
+        item.querySelector('.review-note-header .review-inspector-row-actions [data-note-delete]')
+      ).not.toBeNull();
+      act(() => render({ selectedId: 'n1' }));
+      expect(item.getAttribute('data-selected')).toBe('true');
+      expect(
+        item.querySelector('.review-note-header .review-inspector-row-actions [data-note-delete]')
+      ).not.toBeNull();
+      expect(
+        item.querySelector('button[data-note-row="n1"] > .review-note-text')?.textContent
+      ).toBe('First line\nSecond line');
+
+      // Inline editing retains the same li.review-note-card shell.
+      act(() =>
+        render({
+          selectedId: 'n1',
+          editingId: 'n1',
+          composer: (
+            <section data-ui="gallery.videoReview.commentComposer" className="review-composer">
+              <textarea className="review-note-editor" defaultValue={note.text} />
+            </section>
+          ),
+        })
+      );
+      expect(item.className).toContain('review-note-card');
+      expect(item.getAttribute('data-editing')).toBe('true');
+      expect(item.querySelector('textarea.review-note-editor')).not.toBeNull();
+
+      // New-note composition uses the shared review-note-card shell with data-new-note="true".
+      act(() =>
+        render({
+          selectedId: null,
+          editingId: 'draft-new',
+          composer: (
+            <section data-ui="gallery.videoReview.commentComposer" className="review-composer">
+              <textarea className="review-note-editor" defaultValue="" />
+            </section>
+          ),
+        })
+      );
+      const newCard = host.querySelector<HTMLDivElement>(
+        '.review-note-card[data-editing="true"][data-new-note="true"]'
+      );
+      expect(newCard).not.toBeNull();
+      expect(
+        newCard!.querySelector('[data-ui="gallery.videoReview.commentComposer"]')
+      ).not.toBeNull();
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+      vi.unstubAllGlobals();
+    }
+  }
+);
