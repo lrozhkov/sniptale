@@ -1,5 +1,5 @@
 import { createLogger } from '@sniptale/platform/observability/logger';
-import { openDeliveryLog } from './standalone-settings';
+import { ReviewHostContext } from './review-host';
 import { VoiceInputButton } from '../../composition/voice-input/button';
 import { getVoiceInputProviderErrorKey } from '../../composition/voice-input/provider-error-copy';
 import { useReviewVoice } from './voice';
@@ -45,7 +45,7 @@ import type {
   ReviewSelection,
   ReviewDocument,
 } from '../../features/video/review/types';
-import type { ReviewControls as ReviewAgent } from './project-review';
+import type { ReviewControls as ReviewAgent } from './review-agent';
 import type { ReviewInput } from './review-write';
 import type { LoadedReview } from './use-session';
 import type { ReviewInspectorNavigation } from './inspector-navigation';
@@ -369,6 +369,7 @@ type InboxProps = {
   onSeek?: ((note: ReviewAnnotation) => void) | undefined;
 };
 export function ReviewInbox({ exit, value, selectedId, onHover, onSelect, onSeek }: InboxProps) {
+  const { openDeliveryLog } = useContext(ReviewHostContext);
   const { agent, connection, session, document: doc, navigation } = value;
   const workspace = session.getSnapshot().snapshot.workspace;
   const ledger = workspace.advanced.ui.review;
@@ -905,9 +906,7 @@ export function ReviewInbox({ exit, value, selectedId, onHover, onSelect, onSeek
                 run={() => agent.configure({ retry: connection.retry + 1 })}
               />
             )}
-            {import.meta.env.MODE === 'standalone' && (
-              <Action actionKey="openLog" run={openDeliveryLog} />
-            )}
+            {openDeliveryLog && <Action actionKey="openLog" run={openDeliveryLog} />}
           </div>
         </div>
       )}

@@ -1,4 +1,5 @@
 import {
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -9,7 +10,7 @@ import {
 } from 'react';
 import { Maximize, Settings, X } from 'lucide-react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
-import { EditorSettingsButton } from './standalone-settings';
+import { ReviewHostContext } from './review-host';
 import { useLibraryFullscreen } from '../../composition/library-preview/viewport';
 import { VideoControls } from '../../composition/library-preview/video-controls';
 import { useVideoControlsVisibility } from '../../composition/library-preview/video-controls-visibility';
@@ -85,6 +86,7 @@ const FULLSCREEN_CONTROLS_SELECTOR =
   '[data-ui="gallery.preview.player.controls"], [data-floating-ui-root="true"]';
 
 export function ReviewPreviewFrame(props: PreviewFrameProps) {
+  const { SettingsButton } = useContext(ReviewHostContext);
   const { fullscreen, failed, setFailed, openSettings } = usePreviewFullscreen(
     props.onOpenPreviewSettings
   );
@@ -152,8 +154,8 @@ export function ReviewPreviewFrame(props: PreviewFrameProps) {
         <ReviewStageDisplayScaleProvider value={fullscreen.fullscreen ? displayScale : 'fit'}>
           {props.children(fullscreen.fullscreen)}
         </ReviewStageDisplayScaleProvider>
-        {!fullscreen.fullscreen && import.meta.env.MODE === 'standalone' && (
-          <EditorSettingsButton className={previewOverlayButtonClassName + ' left-2'} />
+        {!fullscreen.fullscreen && SettingsButton && (
+          <SettingsButton className={previewOverlayButtonClassName + ' left-2'} />
         )}
         {!fullscreen.fullscreen && props.onOpenPreviewSettings ? (
           <ContentToolbarButton

@@ -4,11 +4,39 @@ import { StandaloneSettings } from '../video-review/standalone-settings';
 import { GalleryApp } from './app-shell';
 import { translate } from '../../platform/i18n';
 import { ReviewFeedback } from '../video-review/feedback';
-import { useEffect, useCallback, useLayoutEffect, useState, useSyncExternalStore } from 'react';
+import { backupConnection, downloadArchive } from '../library/actions/connected-backup';
+import {
+  ReviewAudioContext,
+  ReviewPresentationContext,
+  ReviewBackupContext,
+  ReviewCatalogContext,
+  type ReviewAudioSource,
+  type ReviewPresentationSource,
+  type DownloadReviewBackup,
+} from '../video-review/review-resources';
+import type { connectedResources } from '../video-review/project-resources';
+import {
+  useMemo,
+  useEffect,
+  useCallback,
+  useLayoutEffect,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { VideoReview } from '../video-review';
 import type { connectedReview, ConnectedProject } from '../video-review/connected-session';
 
-export interface GalleryConnection {
+export interface GalleryConnection extends Pick<
+  ReturnType<typeof connectedResources>,
+  'catalog' | 'waveform'
+> {
+  read(query: { kind: 'presentation-library' }): ReturnType<ReviewPresentationSource['list']>;
+  read(query: {
+    kind: 'presentation-thumbnail';
+    id: string;
+  }): ReturnType<ReviewPresentationSource['thumbnail']>;
+  read(query: { kind: 'audio-assets' }): ReturnType<ReviewAudioSource['assets']>;
+  read(query: { kind: 'audio-preview'; id: string }): ReturnType<ReviewAudioSource['preview']>;
   newProject(generation: string, version: string): Promise<void>;
   create(id: string): Promise<unknown>;
   navigate(id: string | null): Promise<unknown>;
@@ -16,11 +44,41 @@ export interface GalleryConnection {
   read(query: unknown): Promise<unknown>;
   subscribe(listener: () => void): () => void;
   install(factory: typeof connectedReview): void;
-  current(): (Omit<ConnectedProject, 'view'> & ReturnType<typeof connectedReview>) | null;
+  current():
+    | (Omit<ConnectedProject, 'view'> & {
+        view: Pick<ConnectedProject['view'], 'audioAssets'>;
+      } & ReturnType<typeof connectedReview>)
+    | null;
 }
 
 export function ConnectedReview({ connection }: { connection: GalleryConnection }) {
   const current = useSyncExternalStore(connection.subscribe, connection.current);
+  const presentation = useMemo<ReviewPresentationSource>(
+    () => ({
+      list: () => connection.read({ kind: 'presentation-library' }),
+      thumbnail: (id) => connection.read({ kind: 'presentation-thumbnail', id }),
+    }),
+    [connection]
+  );
+  const audio = useMemo<ReviewAudioSource | null>(
+    () =>
+      current && {
+        initial: current.view.audioAssets,
+        assets: () => connection.read({ kind: 'audio-assets' }),
+        preview: (id) => connection.read({ kind: 'audio-preview', id }),
+        waveform: () => connection.waveform(),
+      },
+    [current, connection]
+  );
+  const catalog = useCallback(() => connection.catalog(), [connection]);
+  const downloadReview = useCallback<DownloadReviewBackup>(
+    async (options, revision) => {
+      const active = backupConnection();
+      if (!active || !Object.is(active, connection)) throw Error('closed');
+      await downloadArchive(active, options, 'review', undefined, revision);
+    },
+    [connection]
+  );
   const [message, setMessage] = useState<string | null>(null);
   const [backup, setBackup] = useState<{ ticket: string; name: string } | null>(null);
   useEffect(() => {
@@ -138,13 +196,21 @@ export function ConnectedReview({ connection }: { connection: GalleryConnection 
         </div>
       )}
       {current ? (
-        <VideoReview
-          key={current.generation}
-          aggregateId={current.projectId}
-          connected={current.resource}
-          onNewProject={() => connection.newProject(current.generation, current.version())}
-          onBack={close}
-        />
+        <ReviewBackupContext value={downloadReview}>
+          <ReviewAudioContext value={audio}>
+            <ReviewPresentationContext value={presentation}>
+              <ReviewCatalogContext value={catalog}>
+                <VideoReview
+                  key={current.generation}
+                  aggregateId={current.projectId}
+                  connected={current.resource}
+                  onNewProject={() => connection.newProject(current.generation, current.version())}
+                  onBack={close}
+                />
+              </ReviewCatalogContext>
+            </ReviewPresentationContext>
+          </ReviewAudioContext>
+        </ReviewBackupContext>
       ) : (
         <GalleryApp />
       )}

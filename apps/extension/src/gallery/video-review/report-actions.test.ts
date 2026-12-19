@@ -2,16 +2,16 @@
 import { Blob as NodeBlob } from 'node:buffer';
 import { afterEach, expect, it, vi, beforeAll } from 'vitest';
 import {
-  loadGalleryCatalogFixture,
-  prepareGalleryTranslations,
-} from '../test-support/translations.test-support';
+  loadCompositionCatalogFixture,
+  prepareCompositionTranslations,
+} from '../../composition/catalog-fixture.test-support';
 
 vi.mock('../../platform/i18n/catalog-transport', () => ({
-  loadCatalogMessages: (locale: Parameters<typeof loadGalleryCatalogFixture>[0]) =>
-    loadGalleryCatalogFixture(locale),
+  loadCatalogMessages: (locale: Parameters<typeof loadCompositionCatalogFixture>[0]) =>
+    loadCompositionCatalogFixture(locale),
 }));
 
-beforeAll(() => prepareGalleryTranslations('ru'));
+beforeAll(() => prepareCompositionTranslations('gallery', 'ru'));
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import { createVideoProjectCursorTrack } from '../../features/video/project/defaults';
 import { createVideoReviewSession } from '../../workflows/video-review/session';

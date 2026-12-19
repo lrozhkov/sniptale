@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { ReviewCatalogContext } from './review-resources';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -124,12 +125,17 @@ it('reads the catalog from the connected session without local admission', async
     return null;
   }
   const catalog = vi.fn(async () => []);
-  vi.stubGlobal('sniptaleConnectedGallery', { catalog });
-  await act(async () => root.render(<Connected />));
+  await act(async () =>
+    root.render(
+      <ReviewCatalogContext value={catalog}>
+        <Connected />
+      </ReviewCatalogContext>
+    )
+  );
   expect(catalog).toHaveBeenCalledOnce();
   expect(current.phase).toBe('ready');
   await act(async () => {
-    vi.stubGlobal('sniptaleConnectedGallery', {});
+    catalog.mockRejectedValueOnce(Error('closed'));
     await current.reload();
   });
   expect(current.phase).toBe('failed');

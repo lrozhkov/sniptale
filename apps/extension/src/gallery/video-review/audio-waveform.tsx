@@ -1,3 +1,4 @@
+import { ReviewAudioContext } from './review-resources';
 import { BeatTicks } from '../../ui/audio/beat-fields';
 import { visibleBeats } from '../../features/video/audio/rhythm';
 import { audioGainAt, sampleGainContour } from '../../features/video/audio/source-envelope';
@@ -6,7 +7,7 @@ import { type ReviewOriginal } from '../../workflows/video-review/original-sourc
 import { useWaveformViewport } from './use-waveform-viewport';
 import type { ReviewWaveformWindow } from '../../workflows/video-review/waveform';
 import type { ReviewTrackProjection } from './track-projection';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   loadReviewWaveformWindow,
   loadReviewWaveform,
@@ -24,6 +25,7 @@ export function useReviewWaveforms(
   enabled: boolean,
   hasOriginalAudio = true
 ) {
+  const connection = useContext(ReviewAudioContext);
   const [waveforms, setWaveforms] = useState<ReadonlyMap<string, ReviewWaveform>>(new Map());
   const [revision, setRevision] = useState(0);
   const cache = useRef(new Map<string, Promise<ReviewWaveform | null>>());
@@ -61,9 +63,6 @@ export function useReviewWaveforms(
     if (hasOriginalAudio)
       read('original', async () => {
         if (!('url' in source)) return loadReviewWaveform(source, duration);
-        const connection = Reflect.get(globalThis, 'sniptaleConnectedGallery') as
-          | { waveform(): Promise<number[] | null> }
-          | undefined;
         const peaks = await connection?.waveform();
         if (!peaks?.length) return null;
         return {
@@ -81,7 +80,7 @@ export function useReviewWaveforms(
     return () => {
       active = false;
     };
-  }, [source, duration, ids, enabled, hasOriginalAudio, revision]);
+  }, [source, duration, ids, enabled, hasOriginalAudio, revision, connection]);
   return waveforms;
 }
 

@@ -1,3 +1,8 @@
+import type { ReviewTextVoicePreview } from '../../workflows/video-review/text-voice';
+import type {
+  ReviewRecognitionJob,
+  ReviewRecognitionProposal,
+} from '../../workflows/video-review/recognition';
 import { equalAdvancedContentValue } from '../../features/video/review/document';
 import { type ReviewOriginal } from '../../workflows/video-review/original-source';
 import { useRecoveryLifecycle } from './use-recovery-lifecycle';
@@ -30,14 +35,48 @@ import { ensureNativeEditingRootAvailable } from '../../workflows/sync-transfer/
 
 const logger = createLogger({ namespace: 'gallery:video-review' });
 
+export type RemoteTake = Pick<
+  ReviewTextVoicePreview,
+  'clipId' | 'textSnapshot' | 'duration' | 'url'
+> & {
+  remote: true;
+  accepted: boolean;
+  filename?: string;
+  library?: boolean;
+};
+
+export type RecognitionView = {
+  remote: true;
+  job: Pick<ReviewRecognitionJob, 'id' | 'relatedIds' | 'target'>;
+  document: ReviewRecognitionProposal['document'];
+  receipt: boolean;
+  accepted: boolean;
+} | null;
+
 type Session = ReturnType<typeof createVideoReviewSession> & {
-  voice?: ReturnType<typeof import('./connected-voice').connectedVoice>;
-  uploadAudio?: (input: import('./project-audio').AudioAction) => Promise<number>;
+  voice?: {
+    recognition(
+      input: unknown,
+      signal: AbortSignal,
+      progress: (value: number, total: number) => void
+    ): Promise<RecognitionView>;
+    cancel(): void;
+    discard(ids: string[]): Promise<unknown>;
+    run(
+      input: Record<string, unknown> | null,
+      signal: AbortSignal,
+      ids: readonly string[],
+      remember: (take: RemoteTake) => void,
+      progress: (value: number) => void,
+      file?: File
+    ): Promise<void>;
+  };
+  uploadAudio?: (input: import('./music-import').AudioAction) => Promise<number>;
 };
 export type LoadedReview = Omit<Awaited<ReturnType<typeof loadVideoReviewSource>>, 'file'> & {
   file: ReviewOriginal;
   video?: import('./export-contract').VideoClient;
-  review?: import('./project-review').ReviewControls;
+  review?: import('./review-agent').ReviewControls;
   upload?: (
     action: import('./project-images').ImageAction | import('./project-images').PresentationAction
   ) => Promise<void>;

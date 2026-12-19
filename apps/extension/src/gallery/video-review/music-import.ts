@@ -1,3 +1,4 @@
+import { ReviewAudioContext } from './review-resources';
 import { reviewInsertionTarget } from './range-placement';
 import {
   reviewCommandInsertion,
@@ -9,7 +10,7 @@ import {
   projectReviewVoiceover,
 } from '../../features/video/review/voiceover-edits';
 import type { ReviewAudioLane, useReviewAudio } from './use-review-audio';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useContext, useCallback, useEffect, useRef, useState } from 'react';
 import { readLibraryAudioBindingSource } from '../../composition/persistence/projects/library-asset-binding';
 import { readVideoWorkspace } from '../../composition/persistence/review-workspaces/store';
 import { reviewWorkspaceHasAudioClip } from '../../composition/persistence/review-workspaces/asset-refs';
@@ -410,6 +411,7 @@ function useMusicLibraryPreview(args: {
   pauseMain(): void;
   setError(message: string | null): void;
 }) {
+  const connection = useContext(ReviewAudioContext);
   const preview = useRef<{ node: HTMLAudioElement; url: string } | null>(null);
   const previewGeneration = useRef(0);
   const [playingId, setPlayingId] = useState<string | null>(null);
@@ -439,11 +441,8 @@ function useMusicLibraryPreview(args: {
     setLoadingId(id);
     args.setError(null);
     try {
-      const connection = Reflect.get(globalThis, 'sniptaleConnectedGallery') as
-        | { read(input: unknown): Promise<{ url: string; type: string; size: number }> }
-        | undefined;
       const source = connection
-        ? await connection.read({ kind: 'audio-preview', id })
+        ? await connection.preview(id)
         : (await readLibraryAudioBindingSource(id)).file;
       if (generation !== previewGeneration.current || args.target() !== target) return;
       args.assertCurrent(target);

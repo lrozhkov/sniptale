@@ -404,3 +404,10 @@ export function createReviewAgent(session: Session) {
   };
 }
 export type ReviewAgent = ReturnType<typeof createReviewAgent>;
+
+export type ReviewControls = Pick<
+  ReviewAgent,
+  'onIntent' | 'target' | 'subscribe' | 'configure' | 'detach' | 'change'
+> & {
+  getSnapshot(): Omit<Connection, 'requestId'> | null;
+};

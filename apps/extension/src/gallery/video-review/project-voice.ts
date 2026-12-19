@@ -357,5 +357,4 @@ export function projectVoice(
     },
   };
 }
-export type VoiceSummary = ReturnType<ReturnType<typeof projectVoice>['summary']>;
 export type VoiceJob = Job;

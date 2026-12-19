@@ -272,7 +272,7 @@ type ReviewEditActionProps = {
   hasResult: boolean;
   retained?: { filename: string; download: () => void } | undefined;
   completion?: ReturnType<typeof import('./use-export').useReviewExport>['completion'];
-  onOpenResult?: (mediaId: string) => void;
+  onOpenResult?: ((mediaId: string) => void) | undefined;
   settings?: ReactNode;
   fragmentAction?: ReactNode;
   audioUnavailable?: boolean;
@@ -743,7 +743,7 @@ export function ReviewInspectorActions({
   busy: boolean;
   composerBusy: boolean;
   onExport(): void;
-  onOpenResult(mediaId: string): void;
+  onOpenResult: ((mediaId: string) => void) | undefined;
   toolKey: string;
   fragmentAction?: ReactNode;
   fragment?: { selection: ReviewFragmentSelection; edits: readonly ReviewEdit[] } | undefined;

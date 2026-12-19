@@ -1,25 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { ReviewPresentationContext, type PresentationCard } from './review-resources';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { listMediaLibrary, getMediaThumbnail } from '../../composition/persistence/media-library';
-import type { MediaLibraryItem } from '../../composition/persistence/media-library/contracts';
 import {
   listGallerySavedViews,
   type GallerySavedView,
 } from '../../composition/persistence/gallery-saved-views';
 import { dataUrlToBlob } from '../../platform/media-utils/data-url';
-import {
-  matchesLibraryFilters,
-  type LibraryFilterItem,
-} from '../../features/media-hub/library-filters';
-
-type Card = LibraryFilterItem & Pick<MediaLibraryItem, 'kind' | 'id' | 'lifecycle'>;
-function connectedLibrary() {
-  return Reflect.get(globalThis, 'sniptaleConnectedGallery') as
-    | {
-        read(query: { kind: 'presentation-library' }): Promise<[Card[], GallerySavedView[]]>;
-        read(query: { kind: 'presentation-thumbnail'; id: string }): Promise<string | null>;
-      }
-    | undefined;
-}
+import { matchesLibraryFilters } from '../../features/media-hub/library-filters';
 
 /** One cancellable listing attempt owns rows/views; filter choices remain caller-owned. */
 export function usePresentationLibrary(
@@ -27,16 +14,16 @@ export function usePresentationLibrary(
   appliedQuery: string,
   viewId: string
 ) {
-  const [items, setItems] = useState<Card[]>([]);
+  const connection = useContext(ReviewPresentationContext);
+  const [items, setItems] = useState<PresentationCard[]>([]);
   const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [attempt, setAttempt] = useState(0);
   const [views, setViews] = useState<GallerySavedView[]>([]);
   useEffect(() => {
     let active = true;
     setStatus('loading');
-    const connection = connectedLibrary();
     const listing = connection
-      ? connection.read({ kind: 'presentation-library' })
+      ? connection.list()
       : Promise.all([listMediaLibrary(), listGallerySavedViews()]);
     void listing
       .then(([rows, savedViews]) => {
@@ -68,7 +55,7 @@ export function usePresentationLibrary(
     return () => {
       active = false;
     };
-  }, [attempt, kind]);
+  }, [attempt, kind, connection]);
   const selected = viewId.startsWith('view:')
     ? views.find((view) => view.id === viewId.slice(5))
     : undefined;
@@ -108,6 +95,7 @@ export function usePresentationLibrary(
 
 /** Visible tiles hold one disposable thumbnail URL, released on replacement or unmount. */
 export function usePresentationLibraryThumbnail(mediaId: string) {
+  const connection = useContext(ReviewPresentationContext);
   const anchor = useRef<HTMLSpanElement>(null);
   const [url, setUrl] = useState<string>();
   useEffect(() => {
@@ -117,8 +105,7 @@ export function usePresentationLibraryThumbnail(mediaId: string) {
       if (!entries.some((item) => item.isIntersecting)) return;
       observer.disconnect();
       void (async () => {
-        const connection = connectedLibrary();
-        const data = await connection?.read({ kind: 'presentation-thumbnail', id: mediaId });
+        const data = await connection?.thumbnail(mediaId);
         if (!active) return;
         const blob = connection
           ? data
@@ -136,6 +123,6 @@ export function usePresentationLibraryThumbnail(mediaId: string) {
       observer.disconnect();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [mediaId]);
+  }, [mediaId, connection]);
   return { anchor, url };
 }

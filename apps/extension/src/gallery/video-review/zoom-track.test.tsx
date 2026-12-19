@@ -6,9 +6,9 @@ import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi, beforeAll } from 'vitest';
 import {
-  loadGalleryCatalogFixture,
-  prepareGalleryTranslations,
-} from '../test-support/translations.test-support';
+  loadCompositionCatalogFixture,
+  prepareCompositionTranslations,
+} from '../../composition/catalog-fixture.test-support';
 
 const gestureGuideSpy = vi.hoisted(() =>
   vi.fn<
@@ -41,11 +41,11 @@ vi.mock('./timeline-resize-guide', async (importOriginal) => {
 });
 
 vi.mock('../../platform/i18n/catalog-transport', () => ({
-  loadCatalogMessages: (locale: Parameters<typeof loadGalleryCatalogFixture>[0]) =>
-    loadGalleryCatalogFixture(locale),
+  loadCatalogMessages: (locale: Parameters<typeof loadCompositionCatalogFixture>[0]) =>
+    loadCompositionCatalogFixture(locale),
 }));
 
-beforeAll(() => prepareGalleryTranslations('ru'));
+beforeAll(() => prepareCompositionTranslations('gallery', 'ru'));
 import { REVIEW_TIMELINE_DRAG_HOLD_MS } from './timeline-drag';
 import { ReviewZoomTrack } from './zoom-track';
 import { useReviewZoomEditor } from './zoom-editor';

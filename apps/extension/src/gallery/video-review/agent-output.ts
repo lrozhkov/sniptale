@@ -22,7 +22,7 @@ import { writeReviewFrames } from '../../workflows/video-review/render-export';
 import { resolveReviewOutputProfile } from '../../workflows/video-review/render-settings';
 import { withReviewProbe } from './use-size-estimate';
 export type OutputContext = PreviewContext & {
-  audioAssets?: ReadonlyMap<string, import('./use-review-audio').ReviewAudioAsset>;
+  audioAssets?: ReadonlyMap<string, import('./review-resources').ReviewAudioAsset>;
 };
 
 /** Full frame probes include the bookends. Editing coordinates stay relative to the main video. */

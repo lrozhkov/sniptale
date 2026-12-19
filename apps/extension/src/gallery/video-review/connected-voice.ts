@@ -1,11 +1,7 @@
-import type { RecognitionView } from './project-recognition';
+import type { RecognitionView, RemoteTake } from './use-session';
 import { AudioJobProviderError } from '../../workflows/audio-jobs/failure';
-import type { VoiceJob, VoiceSummary } from './project-voice';
+import type { VoiceJob } from './project-voice';
 
-export type RemoteTake = Omit<VoiceSummary['previews'][number], 'attachment'> & {
-  remote: true;
-  url: string;
-};
 export type VoiceTransport = (
   generation: string,
   version: string,

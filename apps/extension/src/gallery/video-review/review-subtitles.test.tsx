@@ -15,11 +15,7 @@ const integration = vi.hoisted(() => ({
   advanced: vi.fn(),
   download: vi.fn(),
   export: vi.fn(),
-  openGallery: vi.fn(async () => undefined),
   subtitles: vi.fn(),
-}));
-vi.mock('../../platform/navigation/extension-pages', () => ({
-  openGalleryPage: integration.openGallery,
 }));
 vi.mock('../../platform/i18n', async (original) => ({
   ...(await original<typeof import('../../platform/i18n')>()),
@@ -169,11 +165,11 @@ it('shares caption visibility between the text eye and scene without disabling t
         '[data-review-header-track="text"] [aria-label="gallery.videoReview.captionsEnabled"]'
       )!;
     expect(eye().getAttribute('aria-pressed')).toBe('false');
-    expect(
+    const muted = () =>
       fixture.host
         .querySelector('[data-review-track="text"]')
-        ?.getAttribute('data-review-track-muted')
-    ).toBe('false');
+        ?.getAttribute('data-review-track-muted');
+    expect(muted()).toBe('true');
     await act(async () =>
       fixture.host
         .querySelector<HTMLButtonElement>(
@@ -191,6 +187,7 @@ it('shares caption visibility between the text eye and scene without disabling t
     ).toBe(false);
     await act(async () => eye().click());
     expect(eye().getAttribute('aria-pressed')).toBe('true');
+    expect(muted()).toBe('false');
     await fixture.section('captions');
     const toggle = fixture.host.querySelector<HTMLElement>(
       '[data-ui="gallery.videoReview.captionScene"] [role="radiogroup"]'
@@ -199,7 +196,7 @@ it('shares caption visibility between the text eye and scene without disabling t
     expect(on!.getAttribute('aria-checked')).toBe('true');
     await act(async () => off!.click());
     expect(eye().getAttribute('aria-pressed')).toBe('false');
-    expect(fixture.host.querySelector('[data-review-track="text"]')).not.toBeNull();
+    expect(muted()).toBe('true');
     expect(fixture.snapshot.workspace.advanced.audio.voiceover).toEqual([]);
   } finally {
     await fixture.cleanup();

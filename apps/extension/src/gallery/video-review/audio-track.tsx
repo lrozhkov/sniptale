@@ -77,7 +77,8 @@ import {
   heldAudioDisplayRange,
   heldAudioPhaseAtDisplay,
 } from '../../features/video/review/held-audio-edit';
-import type { ReviewAudioLane, ReviewAudioAsset } from './use-review-audio';
+import type { ReviewAudioAsset } from './review-resources';
+import type { ReviewAudioLane } from './use-review-audio';
 
 function audioLaneHoldPolicy(lane: ReviewAudioLane): 'fill' | 'continue' {
   return lane === 'music' ? 'fill' : 'continue';

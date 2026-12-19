@@ -9,6 +9,8 @@ import { CommandPressScope } from '@sniptale/ui/control-language/press';
 import '../ui/compact-inspector-controls/inspector-surface.css';
 import './library/library-surface.css';
 import { StandaloneReview } from './shell/standalone';
+import { ReviewHostContext } from './video-review/review-host';
+import { galleryReviewHost } from './shell/review-host';
 import { GalleryApp } from './shell/app-shell';
 import { GalleryPersistenceAdmission } from './shell/app-shell/persistence-admission';
 
@@ -32,22 +34,28 @@ if (connection) {
   installSettingsBridge((message, _settings, frame) => connection.settingsMessage(message, frame));
   connection.install(connectedReview);
 }
+const standalone = import.meta.env.MODE === 'standalone';
+const mode = connection
+  ? 'connected'
+  : !standalone
+    ? 'extension'
+    : location.search === '?managed'
+      ? 'managed'
+      : 'local';
 renderPageShell({
   element: (
     <CommandPressScope.Provider value={true}>
-      <div className="sniptale-compact-workspace sniptale-library-workspace">
-        {connection ? (
-          <ConnectedReview connection={connection} />
-        ) : (
-          <GalleryPersistenceAdmission>
-            {import.meta.env.MODE === 'standalone' && location.search === '?managed' ? (
-              <StandaloneReview />
-            ) : (
-              <GalleryApp />
-            )}
-          </GalleryPersistenceAdmission>
-        )}
-      </div>
+      <ReviewHostContext value={galleryReviewHost(mode)}>
+        <div className="sniptale-compact-workspace sniptale-library-workspace">
+          {connection ? (
+            <ConnectedReview connection={connection} />
+          ) : (
+            <GalleryPersistenceAdmission>
+              {mode === 'managed' ? <StandaloneReview /> : <GalleryApp />}
+            </GalleryPersistenceAdmission>
+          )}
+        </div>
+      </ReviewHostContext>
     </CommandPressScope.Provider>
   ),
   captureRuntimeLog: !connection,

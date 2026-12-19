@@ -3,16 +3,16 @@ import { act, type ComponentProps } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi, beforeAll } from 'vitest';
 import {
-  loadGalleryCatalogFixture,
-  prepareGalleryTranslations,
-} from '../test-support/translations.test-support';
+  loadCompositionCatalogFixture,
+  prepareCompositionTranslations,
+} from '../../composition/catalog-fixture.test-support';
 
 vi.mock('../../platform/i18n/catalog-transport', () => ({
-  loadCatalogMessages: (locale: Parameters<typeof loadGalleryCatalogFixture>[0]) =>
-    loadGalleryCatalogFixture(locale),
+  loadCatalogMessages: (locale: Parameters<typeof loadCompositionCatalogFixture>[0]) =>
+    loadCompositionCatalogFixture(locale),
 }));
 
-beforeAll(() => prepareGalleryTranslations('en'));
+beforeAll(() => prepareCompositionTranslations('gallery', 'en'));
 import { ReviewPresentationBinding } from './presentation-binding';
 import { createNeutralPresentationSettings } from '../../features/video/review/advanced/presentation';
 

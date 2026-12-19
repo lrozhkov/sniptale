@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { ReviewHostContext } from './review-host';
 
 import { useZoomPreviewSource } from './use-zoom-preview-source';
 import { createReviewTransportController } from './transport';
@@ -49,10 +50,6 @@ const backupExport = vi.hoisted(() => vi.fn());
 const prepareLibraryBackup = vi.hoisted(() => vi.fn(async () => false));
 vi.mock('../../workflows/sync-transfer/retained-library', () => ({ prepareLibraryBackup }));
 const openFullEditor = vi.hoisted(() => vi.fn());
-vi.mock('../../platform/navigation/extension-pages', async (original) => ({
-  ...(await original<typeof import('../../platform/navigation/extension-pages')>()),
-  openVideoEditorPage: openFullEditor,
-}));
 vi.mock('../../workflows/media-hub-backup', async (original) => ({
   ...(await original<typeof import('../../workflows/media-hub-backup')>()),
   exportMediaHubBackup: backupExport,
@@ -492,6 +489,7 @@ it('joins every editor buffer for either recognition source and guards related-t
       ...props,
       state: {
         ...props.state,
+        setMessage: vi.fn(),
         composer: { ...props.state.composer, endCheckpointEditAfterFlush: () => true },
         session: {
           ...props.state.session,
@@ -508,7 +506,13 @@ it('joins every editor buffer for either recognition source and guards related-t
         },
       },
     };
-    await act(async () => root.render(<ReviewInspectorBinding {...backupProps} />));
+    await act(async () =>
+      root.render(
+        <ReviewHostContext value={{ openMontage: openFullEditor }}>
+          <ReviewInspectorBinding {...backupProps} />
+        </ReviewHostContext>
+      )
+    );
     let finishPreparation!: (prepared: boolean) => void;
     let enterPreparation!: () => void;
     const preparing = new Promise<void>((resolve) => {
@@ -556,12 +560,20 @@ it('joins every editor buffer for either recognition source and guards related-t
       backupProps.state.run(() => backupReview(backupProps.state, backupProps.canvasComments))
     );
     expect(backupExport).toHaveBeenCalledTimes(2);
+    const download = vi.fn().mockRejectedValueOnce(Error('closed'));
+    await act(async () => backupReview(backupProps.state, backupProps.canvasComments, download));
+    expect(backupProps.state.setMessage).toHaveBeenCalledWith(expect.any(String));
+    expect(download).toHaveBeenCalledWith(
+      expect.objectContaining({ scope: 'selected' }),
+      workspace.revision
+    );
+    expect(backupExport).toHaveBeenCalledTimes(2);
     openFullEditor.mockImplementationOnce(async () => {
       order.push('navigate');
     });
     await click('Continue in full editor');
     expect(order.slice(-5)).toEqual(['notes', 'advanced', 'canvas', 'save', 'navigate']);
-    expect(openFullEditor).toHaveBeenCalledWith(null, null, {
+    expect(openFullEditor).toHaveBeenCalledWith({
       aggregateId: workspace.aggregateId,
       revision: workspace.revision,
       createdAt: workspace.createdAt,
@@ -1293,7 +1305,13 @@ it.each([
       },
     };
     try {
-      await act(async () => root.render(<ReviewInspectorBinding {...leaving} />));
+      await act(async () =>
+        root.render(
+          <ReviewHostContext value={{ openMontage: openFullEditor }}>
+            <ReviewInspectorBinding {...leaving} />
+          </ReviewHostContext>
+        )
+      );
       order.length = 0;
       await act(async () => {
         [...host.querySelectorAll('button')]

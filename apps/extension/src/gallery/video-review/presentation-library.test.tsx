@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { ReviewPresentationContext } from './review-resources';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -320,7 +321,7 @@ it('falls back to all supported media when a saved filter no longer exists, pres
 
 it('uses the connected presentation catalog instead of opening the local database', async () => {
   const read = vi.fn().mockResolvedValue([[{ kind: 'video', filename: 'card.mp4' }], []]);
-  vi.stubGlobal('sniptaleConnectedGallery', { read });
+  const source = { list: read, thumbnail: vi.fn() };
   function Listing() {
     const { status, visibleItems } = usePresentationLibrary('media', '', 'section:all');
     return (
@@ -329,7 +330,22 @@ it('uses the connected presentation catalog instead of opening the local databas
       </>
     );
   }
-  await act(async () => root.render(<Listing />));
-  expect(read).toHaveBeenCalledWith({ kind: 'presentation-library' });
+  await act(async () =>
+    root.render(
+      <ReviewPresentationContext value={source}>
+        <Listing />
+      </ReviewPresentationContext>
+    )
+  );
+  expect(read).toHaveBeenCalledOnce();
   expect(host.textContent).toBe('ready:card.mp4');
+  read.mockRejectedValueOnce(Error('closed'));
+  await act(async () =>
+    root.render(
+      <ReviewPresentationContext value={{ ...source }}>
+        <Listing />
+      </ReviewPresentationContext>
+    )
+  );
+  expect(host.textContent).toContain('failed:');
 });

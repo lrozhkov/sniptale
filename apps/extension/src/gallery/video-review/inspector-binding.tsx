@@ -1,6 +1,7 @@
 import { liveLayout } from './live-region-edit';
 import { ReviewShapeInspector } from './annotation-shape-inspector';
-import { backupConnection, downloadArchive } from '../library/actions/connected-backup';
+import { ReviewHostContext, type OpenMontage } from './review-host';
+import type { DownloadReviewBackup } from './review-resources';
 import { type ReviewOriginal } from '../../workflows/video-review/original-source';
 import type { ReviewCommandPort, ReviewCommandContext } from './command-context';
 import type { ReviewSelectionSeekIntent } from './use-review-selection';
@@ -54,7 +55,6 @@ import {
   auditionRecordedActionAudio,
 } from './action-presentation';
 import { ReviewActionHistory } from './action-history';
-import { openVideoEditorPage } from '../../platform/navigation/extension-pages';
 import { ReviewIntervalMap } from './interval-timing';
 import { evaluateQuickEditCameraAtTime } from '../../features/video/review/advanced/scene';
 import {
@@ -359,6 +359,7 @@ export function ReviewInspectorBinding({
     session: resource.session,
     toSourceTime: media.toSourceTime,
   };
+  const { openMontage } = useContext(ReviewHostContext);
   const locale = useAppLocale();
   const { busy } = model;
   const { composer } = editors;
@@ -761,15 +762,18 @@ export function ReviewInspectorBinding({
           }
           onSeek={(annotation) => state.commands.selectComment(annotation, { seek: true })}
           onHover={state.commands.setHovered}
-          onOpenVideoEditor={() => {
-            state.media.pause();
-            openReviewInspectorInVideoEditor(
-              inspectorExit(state),
-              canvasComments,
-              isCurrent,
-              resource
-            );
-          }}
+          {...(openMontage && {
+            onOpenVideoEditor: () => {
+              state.media.pause();
+              openReviewInspectorInVideoEditor(
+                inspectorExit(state),
+                canvasComments,
+                isCurrent,
+                resource,
+                openMontage
+              );
+            },
+          })}
           {...reviewInspectorNoteActions(state, resource)}
         >
           <ReviewDeferredSelection
@@ -977,7 +981,8 @@ function ReviewRecordedHistory({
 /** Backup joins accepted edits and recovery before reading the exact saved snapshot. */
 export async function backupReview(
   state: ReviewInspectorBuffers & { session: Session; setMessage(value: string | null): void },
-  canvasComments: Pick<ReturnType<typeof useCanvasComments>, 'flushTexts'>
+  canvasComments: Pick<ReturnType<typeof useCanvasComments>, 'flushTexts'>,
+  download?: DownloadReviewBackup | null
 ) {
   await flushReviewTextVoiceBuffers(state, canvasComments);
   const expectedReview = await state.session.saveBuffered();
@@ -991,15 +996,8 @@ export async function backupReview(
         videoProjectIds: [],
       },
     });
-    const connection = backupConnection();
-    if (connection) {
-      await downloadArchive(
-        connection,
-        options,
-        'review',
-        undefined,
-        expectedReview.workspace.revision
-      );
+    if (download) {
+      await download(options, expectedReview.workspace.revision);
       return;
     }
     const prepared = await prepareLibraryBackup(options);
@@ -1601,7 +1599,8 @@ export function openReviewInspectorInVideoEditor(
   state: ReviewInspectorBuffers & Pick<ReviewInspectorExit, 'run' | 'session'>,
   canvasComments: Pick<ReturnType<typeof useCanvasComments>, 'flushTexts'>,
   isCurrent: () => boolean,
-  resource: Pick<LoadedReview, 'original' | 'snapshot'>
+  resource: Pick<LoadedReview, 'original' | 'snapshot'>,
+  openMontage: OpenMontage
 ) {
   if (pendingTransfers.has(state.session)) return;
   void state.run(async () => {
@@ -1617,7 +1616,7 @@ export function openReviewInspectorInVideoEditor(
         resource.original && saved.workspace.revision === resource.snapshot.workspace.revision
           ? resource.original
           : undefined;
-      await openVideoEditorPage(null, null, {
+      await openMontage({
         aggregateId: saved.workspace.aggregateId,
         revision: saved.workspace.revision,
         createdAt: saved.workspace.createdAt,

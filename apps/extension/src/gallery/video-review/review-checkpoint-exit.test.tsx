@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { ReviewHostContext } from './review-host';
 import { act } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { VideoReview } from './index';
@@ -41,10 +42,6 @@ vi.mock('./use-zoom-preview-source', async (original) => ({
 vi.mock('../../platform/runtime-messaging/sync-product-client', async (original) => ({
   ...(await original<typeof import('../../platform/runtime-messaging/sync-product-client')>()),
   createSyncProductClient: () => ({ requestCheckpointExit: sync.exit, wakeCheckpoints: sync.wake }),
-}));
-vi.mock('../../platform/navigation/extension-pages', async (original) => ({
-  ...(await original<typeof import('../../platform/navigation/extension-pages')>()),
-  openVideoEditorPage: sync.open,
 }));
 vi.mock('../../workflows/video-review/session', async (original) => {
   const actual = await original<typeof import('../../workflows/video-review/session')>();
@@ -176,10 +173,12 @@ async function mount(withReceipt = true, archived = false) {
   }
   await act(async () =>
     fixture.root.render(
-      <VideoReview
-        aggregateId={archived ? 'recording:editor-a' : 'recording:r'}
-        onBack={fixture.back}
-      />
+      <ReviewHostContext value={{ openMontage: sync.open }}>
+        <VideoReview
+          aggregateId={archived ? 'recording:editor-a' : 'recording:r'}
+          onBack={fixture.back}
+        />
+      </ReviewHostContext>
     )
   );
   return fixture;

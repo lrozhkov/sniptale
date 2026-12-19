@@ -24,8 +24,7 @@ import {
   reviewSpeechTextSignature,
   type ReviewSpeechProfile,
 } from '../../features/video/review/speech-transcript';
-import type { LoadedReview } from './use-session';
-import type { RemoteTake } from './connected-voice';
+import type { LoadedReview, RemoteTake } from './use-session';
 import {
   applyReviewTextVoice,
   applyReviewTextVoiceBatch,

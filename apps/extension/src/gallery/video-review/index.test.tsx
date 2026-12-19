@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { ReviewHostContext } from './review-host';
 import { readFileSync } from 'node:fs';
 import { act, useEffect, type ComponentProps, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -252,6 +253,27 @@ beforeEach(() => {
   root = createRoot(host);
 });
 
+it('binds only the mounted session and releases its agent on exit', async () => {
+  setup();
+  const release = vi.fn();
+  const bindAgent = vi.fn(() => release);
+  await act(async () =>
+    root.render(
+      <ReviewHostContext value={{ managed: true, bindAgent }}>
+        <VideoReview aggregateId="recording:r" onBack={vi.fn()} />
+      </ReviewHostContext>
+    )
+  );
+  expect(bindAgent).toHaveBeenCalledExactlyOnceWith(
+    loaded.session,
+    expect.any(Function),
+    expect.any(Function),
+    expect.anything()
+  );
+  await act(async () => root.render(null));
+  expect(release).toHaveBeenCalledOnce();
+});
+
 it('leaves the host address alone without a route binding', async () => {
   setup();
   const replace = vi.spyOn(window.history, 'replaceState');
@@ -469,7 +491,13 @@ it('does not split a content group for a non-primary root pointer', async () => 
 
 it('routes rare commands into one More menu in Basic and Advanced without permanent project actions', async () => {
   setup();
-  await act(async () => root.render(<VideoReview aggregateId="recording:r" onBack={vi.fn()} />));
+  await act(async () =>
+    root.render(
+      <ReviewHostContext value={{ openMontage: vi.fn() }}>
+        <VideoReview aggregateId="recording:r" onBack={vi.fn()} />
+      </ReviewHostContext>
+    )
+  );
   for (const mode of ['basic', 'advanced'] as const) {
     await act(async () => state().setMode(mode));
     expect(host.querySelector('[data-ui="gallery.videoReview.newProject"]')).toBeNull();

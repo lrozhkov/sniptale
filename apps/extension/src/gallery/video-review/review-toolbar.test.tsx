@@ -13,7 +13,9 @@ import { translate } from '../../platform/i18n';
 
 vi.mock('../../platform/i18n/catalog-transport', () => ({
   loadCatalogMessages: async (locale: 'en' | 'ru') =>
-    (await import('../test-support/translations.test-support')).loadGalleryCatalogFixture(locale),
+    (await import('../../composition/catalog-fixture.test-support')).loadCompositionCatalogFixture(
+      locale
+    ),
 }));
 
 const buttonRenders = vi.hoisted(() => ({ count: 0 }));
@@ -598,8 +600,9 @@ it('keeps compact track commands in the dialog and restores focus when settings 
 });
 
 it('retains three unchanged focus buttons and dispatches only the latest committed receiver', async () => {
-  const { prepareGalleryTranslations } = await import('../test-support/translations.test-support');
-  await prepareGalleryTranslations('en');
+  const { prepareCompositionTranslations } =
+    await import('../../composition/catalog-fixture.test-support');
+  await prepareCompositionTranslations('gallery', 'en');
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const rootHost = document.createElement('div');
   const root = createRoot(rootHost);
@@ -681,13 +684,13 @@ it('retains three unchanged focus buttons and dispatches only the latest committ
     expect(lens().disabled).toBe(true);
     expect(buttonRenders.count).toBe(9);
     const englishLabel = lens().getAttribute('aria-label');
-    await act(async () => prepareGalleryTranslations('ru'));
+    await act(async () => prepareCompositionTranslations('gallery', 'ru'));
     expect(lens().getAttribute('aria-label')).not.toBe(englishLabel);
     expect(buttonRenders.count).toBe(12);
   } finally {
     await act(async () => root.unmount());
     vi.unstubAllGlobals();
-    await prepareGalleryTranslations('en');
+    await prepareCompositionTranslations('gallery', 'en');
   }
 });
 

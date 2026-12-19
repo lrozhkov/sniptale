@@ -910,7 +910,7 @@ try {
         tap.getFloatTimeDomainData(samples);
         return samples.some((value) => Math.abs(value) > 0.001);
       });
-    await tab.mouse.click(579, 408);
+    await tab.locator('[data-ui="gallery.videoReview.toolbar"] [data-play-toggle]').click();
     await tab.waitForFunction(audible);
     await tab.waitForFunction(() => globalThis.document.querySelector('video').currentTime > 0.3);
     assert.equal(await other.evaluate(audible), false);

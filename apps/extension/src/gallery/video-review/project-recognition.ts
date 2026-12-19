@@ -41,7 +41,7 @@ export function projectRecognition(
   let previous: ReviewRecognitionJob | undefined;
   let proposal: ReviewRecognitionProposal | undefined;
   let accepted = false;
-  function view() {
+  function view(): import('./use-session').RecognitionView {
     if (!proposal) return null;
     const {
       job: { id, relatedIds, target },
@@ -120,4 +120,3 @@ export function projectRecognition(
   }
   return { run, view };
 }
-export type RecognitionView = ReturnType<ReturnType<typeof projectRecognition>['view']>;

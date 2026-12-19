@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { ReviewAgent } from './review-agent';
+import type { ReviewAgent, ReviewControls } from './review-agent';
 import { reviewInput } from './review-write';
 type Connection = NonNullable<ReturnType<ReviewAgent['getSnapshot']>>;
 export type ReviewPresence = Omit<Connection, 'requestId'>;
@@ -48,13 +48,6 @@ export function projectReview(agent: ReviewAgent) {
   }
   return { presence, apply };
 }
-
-export type ReviewControls = Pick<
-  ReviewAgent,
-  'onIntent' | 'target' | 'subscribe' | 'configure' | 'detach' | 'change'
-> & {
-  getSnapshot(): ReviewPresence | null;
-};
 
 export function connectedReviewControls(
   initial: ReviewPresence | null,

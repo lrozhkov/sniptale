@@ -8,7 +8,8 @@ import { createReviewAgent } from './review-agent';
 import { ReviewInboxContext } from './review-inbox';
 import { visibleReviewNotes } from '../../features/video/review/jobs';
 import { resolveGalleryPreviewRollout } from './preview-rollout';
-import { openGalleryPage } from '../../platform/navigation/extension-pages';
+import { ReviewHostContext } from './review-host';
+import { ReviewBackupContext } from './review-resources';
 import { ReviewPresetDrawerProvider } from './preset-drawer';
 import { moveReviewClickPosition } from './action-presentation';
 import { ReviewInspectorActions } from './edit-actions';
@@ -82,6 +83,7 @@ import { ReviewHistoryControls } from './timeline-chrome';
 import { ReviewEditHistory } from './edit-history';
 import { reviewSelectionLabel, createReviewInspectorEditCommands } from './selected-properties';
 import {
+  useContext,
   memo,
   useCallback,
   useEffect,
@@ -770,14 +772,11 @@ function ReviewEditor({
     previewPreferences.preferences.renderer === 'gpu' &&
       previewRendererStatus?.decodedSourceIdentity === resource.url
   );
+  const { openResult, openMontage, managed, bindAgent } = useContext(ReviewHostContext);
+  const downloadBackup = useContext(ReviewBackupContext);
   const managedSession = useRef<LoadedReview['session'] | null>(null);
   useEffect(() => {
-    if (
-      import.meta.env.MODE !== 'standalone' ||
-      managedSession.current === resource.session ||
-      !Reflect.get(window, 'sniptaleOpenReview')
-    )
-      return;
+    if (!managed || managedSession.current === resource.session) return;
     managedSession.current = resource.session;
     if (state.advanced.ui.modeSelectionPending || state.advanced.ui.mode !== 'advanced')
       state.setMode('advanced');
@@ -795,7 +794,7 @@ function ReviewEditor({
     audioAssets: state.audio.assets,
   });
   useLayoutEffect(() => {
-    if (import.meta.env.MODE !== 'standalone') return;
+    if (!resource.editing && !bindAgent) return;
     resource.editing?.(
       Boolean(
         state.annotationEffects.gestureId ||
@@ -811,7 +810,6 @@ function ReviewEditor({
     };
     agentAvailable.current = () =>
       !state.busy &&
-      !document.querySelector('iframe[data-editor-settings]') &&
       !state.playing &&
       !state.hasActiveTimelinePointer() &&
       !state.advancedState.pending &&
@@ -824,23 +822,14 @@ function ReviewEditor({
       !state.editing.exporter.previewActive;
   });
   useLayoutEffect(() => {
-    if (import.meta.env.MODE !== 'standalone' || !hostAgent) return;
-    let closed = false;
-    let unbind: (() => void) | undefined;
-    void import('./agent-session').then(({ bindGalleryAgentSession }) => {
-      if (!closed)
-        unbind = bindGalleryAgentSession(
-          resource.session,
-          () => agentAvailable.current(),
-          () => agentContext.current,
-          hostAgent
-        );
-    });
-    return () => {
-      closed = true;
-      unbind?.();
-    };
-  }, [resource.session, hostAgent]);
+    if (!bindAgent || !hostAgent) return;
+    return bindAgent(
+      resource.session,
+      () => agentAvailable.current(),
+      () => agentContext.current,
+      hostAgent
+    );
+  }, [resource.session, hostAgent, bindAgent]);
   const interruptParameterPlayback = (target: EventTarget | null) => {
     if (target instanceof Element && target.closest('.review-inbox')) return;
     if (
@@ -1356,9 +1345,9 @@ function ReviewEditor({
           inspectorFragment ? { selection: inspectorFragment, edits: effectiveEdits } : undefined
         }
         toolKey={`${editing.mode}:${zoom.drawing}:${zoom.insertionType}:${audio.originalTool}`}
-        onOpenResult={(mediaId) => {
-          void state.run(() => openGalleryPage({ mediaId }));
-        }}
+        onOpenResult={
+          openResult ? (mediaId) => void state.run(() => openResult(mediaId)) : undefined
+        }
         advanced={advanced.ui.mode === 'advanced'}
         hasEdits={effectiveEdits.length > 0}
         busy={busy}
@@ -1611,6 +1600,7 @@ function ReviewEditor({
       onCloseEditor: () => latestTimelineHandlers.current.leaveEditor(),
       onNewProject: () => latestTimelineHandlers.current.projectCommands.newProject?.(),
       onOpenVideoEditor: () => {
+        if (!openMontage) return;
         const { state: current, canvasComments: comments } = latestTimelineHandlers.current;
         const source = exitOwner.current.resource;
         current.pause();
@@ -1621,16 +1611,17 @@ function ReviewEditor({
             exitOwner.current.active &&
             exitOwner.current.resource === source &&
             exitOwner.current.session === current.session,
-          source
+          source,
+          openMontage
         );
       },
       onBackup: () => {
         const { state: currentState, canvasComments: currentComments } =
           latestTimelineHandlers.current;
-        void currentState.run(() => backupReview(currentState, currentComments));
+        void currentState.run(() => backupReview(currentState, currentComments, downloadBackup));
       },
     }),
-    [reviewAgent]
+    [reviewAgent, openMontage, downloadBackup]
   );
   const historyBusy = busy || !!composer.before || editing.exporter.phase !== 'idle';
   const historyCursor = snapshot.snapshot.workspace.cursor;
@@ -1782,9 +1773,7 @@ function ReviewEditor({
         onBasicMode={features.mode === 'advanced' ? timelineCommands.onBasicMode : undefined}
         busy={busy || editing.exporter.phase !== 'idle'}
         onClose={panelsEnabled ? timelineCommands.onCloseEditor : undefined}
-        onOpenVideoEditor={
-          import.meta.env.MODE === 'standalone' ? undefined : timelineCommands.onOpenVideoEditor
-        }
+        onOpenVideoEditor={openMontage ? timelineCommands.onOpenVideoEditor : undefined}
         onNewProject={timelineCanNewProject ? timelineCommands.onNewProject : undefined}
         onBackup={timelineCanBackup ? timelineCommands.onBackup : undefined}
       />

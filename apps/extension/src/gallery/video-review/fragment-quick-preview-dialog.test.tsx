@@ -3,16 +3,16 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { beforeAll, expect, it, vi } from 'vitest';
 import {
-  loadGalleryCatalogFixture,
-  prepareGalleryTranslations,
-} from '../test-support/translations.test-support';
+  loadCompositionCatalogFixture,
+  prepareCompositionTranslations,
+} from '../../composition/catalog-fixture.test-support';
 
 vi.mock('../../platform/i18n/catalog-transport', () => ({
-  loadCatalogMessages: (locale: Parameters<typeof loadGalleryCatalogFixture>[0]) =>
-    loadGalleryCatalogFixture(locale),
+  loadCatalogMessages: (locale: Parameters<typeof loadCompositionCatalogFixture>[0]) =>
+    loadCompositionCatalogFixture(locale),
 }));
 
-beforeAll(() => prepareGalleryTranslations('en'));
+beforeAll(() => prepareCompositionTranslations('gallery', 'en'));
 
 import { translate } from '../../platform/i18n';
 import {
@@ -386,12 +386,12 @@ it('translates a typed enhancement failure code in the current locale across liv
     const enText = translate('videoEditor.exportDialog.detailEnhancementDeviceLost', 'en');
     expect(f.dialog()!.querySelector('[role="alert"]')?.textContent).toBe(enText);
 
-    await act(async () => prepareGalleryTranslations('ru'));
+    await act(async () => prepareCompositionTranslations('gallery', 'ru'));
     const ruText = translate('videoEditor.exportDialog.detailEnhancementDeviceLost', 'ru');
     expect(ruText).not.toBe(enText);
     expect(f.dialog()!.querySelector('[role="alert"]')?.textContent).toBe(ruText);
   } finally {
-    await act(async () => prepareGalleryTranslations('en'));
+    await act(async () => prepareCompositionTranslations('gallery', 'en'));
     f.cleanup();
     anchor.remove();
   }

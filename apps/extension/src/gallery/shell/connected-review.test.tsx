@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import { it, expect, vi } from 'vitest';
-import { act } from 'react';
+import { act, useContext } from 'react';
+import {
+  ReviewAudioContext,
+  ReviewPresentationContext,
+  ReviewBackupContext,
+  ReviewCatalogContext,
+} from '../video-review/review-resources';
 import { createRoot } from 'react-dom/client';
 import { ConnectedReview } from './connected-review';
 vi.mock('./app-shell', () => ({ GalleryApp: () => 'library' }));
@@ -9,8 +15,20 @@ vi.mock('../../platform/i18n', () => ({ translate: (s: string) => s }));
 vi.mock('../video-review/feedback', () => ({
   ReviewFeedback: ({ message }: { message: string }) => message,
 }));
+function useSources() {
+  return {
+    audio: useContext(ReviewAudioContext)!,
+    presentation: useContext(ReviewPresentationContext)!,
+    backup: useContext(ReviewBackupContext)!,
+    catalog: useContext(ReviewCatalogContext)!,
+  };
+}
+let sources: ReturnType<typeof useSources>;
 vi.mock('../video-review', () => ({
-  VideoReview: ({ onBack }: { onBack: () => void }) => <button onClick={onBack}>back</button>,
+  VideoReview({ onBack }: { onBack: () => void }) {
+    sources = useSources();
+    return <button onClick={onBack}>back</button>;
+  },
 }));
 it('recovers the archive, reports blocked navigation and releases a captured pointer', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -18,6 +36,9 @@ it('recovers the archive, reports blocked navigation and releases a captured poi
   const root = createRoot(node);
   const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
   const connection = {
+    catalog: vi.fn(),
+    waveform: vi.fn(),
+    archive: vi.fn().mockResolvedValue({ id: 'download', omitted: 0 }),
     current: vi.fn().mockReturnValue(null),
     subscribe: vi.fn(() => () => {}),
     install: vi.fn(),
@@ -44,8 +65,43 @@ it('recovers the archive, reports blocked navigation and releases a captured poi
     expect(connection.create).toHaveBeenCalledWith('p');
     expect(node.textContent).toContain('gallery.videoReview.saveFailed');
     const pointer = vi.fn();
-    connection.current.mockReturnValue({ pointer, generation: 'g', projectId: 'p' });
+    const audioAssets = [['id', { filename: 'sound.mp3' }]];
+    connection.current.mockReturnValue({
+      view: { audioAssets },
+      pointer,
+      generation: 'g',
+      projectId: 'p',
+    });
     await render();
+    expect(sources.audio.initial).toEqual(audioAssets);
+    await sources.audio.assets();
+    await sources.audio.preview('sound');
+    await sources.audio.waveform();
+    await sources.catalog();
+    await sources.presentation.list();
+    await sources.presentation.thumbnail('image');
+    expect(connection.read.mock.calls.slice(-4)).toEqual([
+      [{ kind: 'audio-assets' }],
+      [{ kind: 'audio-preview', id: 'sound' }],
+      [{ kind: 'presentation-library' }],
+      [{ kind: 'presentation-thumbnail', id: 'image' }],
+    ]);
+    expect(connection.catalog).toHaveBeenCalledOnce();
+    expect(connection.waveform).toHaveBeenCalledOnce();
+    const options = {
+      scope: 'selected' as const,
+      selected: { mediaAssetIds: ['p'], scenarioProjectIds: [], videoProjectIds: [] },
+      includeDrafts: true,
+      includeSourceMetadata: false,
+      includeTelemetry: false,
+      includeWebSnapshots: false,
+    };
+    await expect(sources.backup(options, 27)).rejects.toThrow('closed');
+    vi.stubGlobal('sniptaleConnectedGallery', connection);
+    await sources.backup(options, 27);
+    expect(connection.archive).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ options, revision: 27, mode: 'review' })
+    );
     for (const kind of ['pointerdown', 'pointerup'])
       await act(async () => {
         window.dispatchEvent(Object.assign(new Event(kind), { isPrimary: true }));

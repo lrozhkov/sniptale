@@ -1,3 +1,4 @@
+import { ReviewAudioContext, type ReviewAudioAsset } from './review-resources';
 import { heldVoiceoverDisplay } from '../../features/video/review/held-audio-edit';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
@@ -15,7 +16,7 @@ import {
   anchorReviewVoiceover,
   isReviewVoiceoverCut,
 } from '../../features/video/review/voiceover-edits';
-import { useEffect, useState, useMemo } from 'react';
+import { useContext, useEffect, useState, useMemo } from 'react';
 import type {
   QuickEditAudioClip,
   QuickEditAudioState,
@@ -32,8 +33,6 @@ import {
 import { listMediaLibrary } from '../../composition/persistence/media-library';
 import type { ReviewCommandContext } from './command-context';
 import type { ReviewSelectionSeekIntent } from './use-review-selection';
-
-export type ReviewAudioAsset = { filename: string; duration?: number };
 
 export type ReviewAudioLane = 'voiceover' | 'music';
 
@@ -341,11 +340,9 @@ function updateOriginalAudio(
 
 /** Resolves library metadata independently of selection and timeline mutations. */
 export function useReviewAudioAssets(audio?: QuickEditAudioState) {
+  const connection = useContext(ReviewAudioContext);
   const [assets, setAssets] = useState<ReadonlyMap<string, ReviewAudioAsset>>(new Map());
   useEffect(() => {
-    const connection = Reflect.get(globalThis, 'sniptaleConnectedGallery') as
-      | { read(input: unknown): Promise<[string, ReviewAudioAsset][]> }
-      | undefined;
     if (
       !audio ||
       !connection ||
@@ -354,7 +351,7 @@ export function useReviewAudioAssets(audio?: QuickEditAudioState) {
       return;
     let active = true;
     void connection
-      .read({ kind: 'audio-assets' })
+      .assets()
       .then((items) => {
         if (active && items.some(([id]) => !assets.has(id)))
           setAssets((current) => new Map([...current, ...items]));
@@ -363,14 +360,11 @@ export function useReviewAudioAssets(audio?: QuickEditAudioState) {
     return () => {
       active = false;
     };
-  }, [audio, assets]);
+  }, [audio, assets, connection]);
   useEffect(() => {
     let active = true;
-    const connection = Reflect.get(globalThis, 'sniptaleConnectedGallery') as
-      | { current(): { view: { audioAssets: [string, ReviewAudioAsset][] } } | null }
-      | undefined;
     if (connection) {
-      setAssets(new Map(connection.current()?.view.audioAssets));
+      setAssets(new Map(connection.initial));
       return;
     }
     void listMediaLibrary({ includeProjectRetained: true })
@@ -394,7 +388,7 @@ export function useReviewAudioAssets(audio?: QuickEditAudioState) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [connection]);
   return [assets, setAssets] as const;
 }
 

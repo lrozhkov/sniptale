@@ -17,13 +17,13 @@ import { parseVideoWorkspace } from '../../composition/persistence/review-worksp
 import { reviewSessionPersistence } from '../../workflows/video-review/session-durable-access';
 import { setLocalePreference, translate } from '../../platform/i18n';
 import {
-  loadGalleryCatalogFixture,
-  prepareGalleryTranslations,
-} from '../test-support/translations.test-support';
+  loadCompositionCatalogFixture,
+  prepareCompositionTranslations,
+} from '../../composition/catalog-fixture.test-support';
 
 vi.mock('../../platform/i18n/catalog-transport', () => ({
-  loadCatalogMessages: (locale: Parameters<typeof loadGalleryCatalogFixture>[0]) =>
-    loadGalleryCatalogFixture(locale),
+  loadCatalogMessages: (locale: Parameters<typeof loadCompositionCatalogFixture>[0]) =>
+    loadCompositionCatalogFixture(locale),
 }));
 
 vi.mock('../../platform/i18n', async (importOriginal) => {
@@ -3933,7 +3933,7 @@ it('updates preview settings and fullscreen labels on live locale change on a pa
   const fixture = createEditorFixture(integration);
   integration.useRealTranslations = true;
   try {
-    await prepareGalleryTranslations('en');
+    await prepareCompositionTranslations('gallery', 'en');
     await act(async () =>
       fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
     );

@@ -1,4 +1,4 @@
-import type { RecognitionView } from './project-recognition';
+import type { RecognitionView } from './use-session';
 import { useStandaloneNavigationBlock } from './standalone-navigation';
 import type { AIConnectionReason } from '../../contracts/settings/ai-catalog';
 import { AudioJobProviderError } from '../../workflows/audio-jobs/failure';

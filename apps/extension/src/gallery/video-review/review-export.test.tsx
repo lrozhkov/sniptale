@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { ReviewHostContext } from './review-host';
 import { act } from 'react';
 import { expect, it, vi } from 'vitest';
 import * as zoomPreviewSource from './use-zoom-preview-source';
@@ -20,9 +21,6 @@ const integration = vi.hoisted(() => ({
   download: vi.fn(),
   export: vi.fn(),
   openGallery: vi.fn(async () => undefined),
-}));
-vi.mock('../../platform/navigation/extension-pages', () => ({
-  openGalleryPage: integration.openGallery,
 }));
 vi.mock('../../platform/i18n', async (original) => ({
   ...(await original<typeof import('../../platform/i18n')>()),
@@ -236,14 +234,18 @@ it('opens the completed copy and dismisses feedback on tool or inspector changes
   const progress = () => fixture.host.querySelector('[role="progressbar"]');
   try {
     await act(async () =>
-      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+      fixture.root.render(
+        <ReviewHostContext value={{ openResult: integration.openGallery }}>
+          <VideoReview aggregateId="recording:r" onBack={fixture.back} />
+        </ReviewHostContext>
+      )
     );
     await fixture.click('advancedEditing');
     await fixture.click('exportSection');
     await fixture.click('exportVideo');
     expect(progress()?.getAttribute('aria-valuenow')).toBe('100');
     await fixture.click('openExportInLibrary');
-    expect(integration.openGallery).toHaveBeenCalledWith({ mediaId: 'recording:exported-copy' });
+    expect(integration.openGallery).toHaveBeenCalledWith('recording:exported-copy');
     expect(progress()).not.toBeNull();
     await fixture.click('cutMode');
     expect(progress()).toBeNull();
