@@ -269,7 +269,10 @@ test('popup, group, review, inspector and separate tabs keep the second screen a
       .getByRole('button', { name: /^(Video editor|Редактор видео)$/u })
       .click(),
   ]);
-  await expect(editor.locator('[data-ui="editor.start"]')).toBeVisible();
+  const start = editor.locator('[data-ui="editor.start"]');
+  await expect(start).toBeVisible();
+  await snap(editor, 'welcome');
+  await expect.soft(start.locator('section')).toHaveCSS('margin-block-start', '32px');
   await expect(editor.locator('[data-ui="gallery.page.root"]')).toHaveCount(0);
   const startTitle = label('videoEditor.app.documentTitle');
   expect.soft(await editor.title()).toBe(startTitle);
@@ -304,6 +307,13 @@ test('popup, group, review, inspector and separate tabs keep the second screen a
   expect(workspaceId).not.toEqual(secondId);
   await expect(review.locator('canvas[data-preview-front=true]').first()).toBeVisible();
   await expect(review.locator('[data-ui="gallery.videoReview.webcamOverlay"]')).toBeVisible();
+  await expect
+    .soft(review.locator('[data-ui="gallery.videoReview.inspector"]'))
+    .toHaveCSS('padding-inline-start', '12px');
+  await expect(review.locator('[data-review-header-track="source"]')).toHaveCSS(
+    'padding-inline-start',
+    '8px'
+  );
   await review
     .getByRole('button', { name: label('gallery.videoReview.cutMode'), exact: true })
     .click();
