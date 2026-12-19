@@ -252,6 +252,14 @@ beforeEach(() => {
   root = createRoot(host);
 });
 
+it('leaves the host address alone without a route binding', async () => {
+  setup();
+  const replace = vi.spyOn(window.history, 'replaceState');
+  await act(async () => root.render(<VideoReview aggregateId="recording:r" onBack={vi.fn()} />));
+  await act(async () => root.render(null));
+  expect(replace).not.toHaveBeenCalled();
+});
+
 it('keeps first lane settings and local subsection navigation inside the actual inspector owner', async () => {
   setup();
   observed.actualInspector = true;

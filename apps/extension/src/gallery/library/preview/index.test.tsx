@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act } from 'react';
+import { act, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
@@ -28,9 +28,20 @@ vi.mock('../ui', async (importOriginal) => ({
 }));
 
 vi.mock('../../video-review', () => ({
-  VideoReview: (props: { aggregateId: string }) => (
-    <div data-ui="preview.videoReview">{props.aggregateId}</div>
-  ),
+  VideoReview({
+    aggregateId,
+    route,
+  }: {
+    aggregateId: string;
+    route?: { publish(id: string): void; clear(id: string): void };
+  }) {
+    useEffect(() => {
+      if (!route) return;
+      route.publish(aggregateId);
+      return () => route.clear(aggregateId);
+    }, [route, aggregateId]);
+    return <div data-ui="preview.videoReview">{aggregateId}</div>;
+  },
 }));
 
 vi.mock('./media', () => ({
@@ -657,6 +668,24 @@ it('closes a focused whitespace-only file stem without saving its extension alon
   act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
   expect(document.activeElement).toBe(input);
   expect(onClose).toHaveReturnedWith('');
+});
+
+it.each(['?managed', '?theme=dark'])('preserves standalone navigation for %s', (search) => {
+  vi.stubEnv('MODE', 'standalone');
+  const previous = location.href;
+  const item = createMediaItem({ kind: 'recording', mimeType: 'video/webm' });
+  try {
+    history.replaceState(null, '', search);
+    render(createProps({ item, initialMode: 'edit' }));
+    expect(container?.querySelector('[data-ui="preview.videoReview"]')).not.toBeNull();
+    if (search === '?managed') expect(location.search).toBe(search);
+    else expect(new URLSearchParams(location.search).get('mode')).toBe('edit');
+    act(() => root?.render(null));
+    expect(location.search).toBe(search);
+  } finally {
+    history.replaceState(null, '', previous);
+    vi.unstubAllEnvs();
+  }
 });
 
 it('protects unsaved Gallery metadata while a nested review is open', () => {

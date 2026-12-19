@@ -48,10 +48,29 @@ for (const locale of ['en', 'ru'] as const) {
       const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
       const video = dialog.locator('video').first();
       await expect(video).toBeVisible();
+      const readProjectId = () => new URL(page.url()).searchParams.get('mediaId');
+      await expect.poll(readProjectId).toContain('beta-v1-recording');
+      expect(await dialog.boundingBox()).toEqual({ x: 0, y: 0, ...page.viewportSize() });
+      await page.screenshot({ path: info.outputPath('editor.png'), fullPage: false });
+      if (locale === 'ru') {
+        const scroll = dialog.locator('[data-ui="gallery.videoReview.workspaceScroll"]');
+        for (const width of [1253, 1254, 1255, 1279, 1280, 1281, 1100]) {
+          await page.setViewportSize({ width, height: 560 });
+          expect(await dialog.boundingBox()).toEqual({ x: 0, y: 0, width, height: 560 });
+          const offset = await scroll.evaluate((node) => {
+            node.scrollLeft = node.scrollWidth;
+            return node.scrollLeft;
+          });
+          expect(offset).toBe(Math.max(0, 1254 - width));
+        }
+        await expect(
+          dialog.getByRole('button', { name: label('common.actions.close'), exact: true })
+        ).toBeInViewport();
+        await page.setViewportSize({ width: 1280, height: 560 });
+      }
       await dialog
         .getByRole('button', { name: label('gallery.videoReview.speedMode'), exact: true })
         .click();
-      const readProjectId = () => new URL(page.url()).searchParams.get('mediaId');
       await expect.poll(readProjectId).toMatch(/^recording:quick-project:/);
       const projectId = readProjectId()!;
       const editUrl = page.url();
@@ -66,6 +85,8 @@ for (const locale of ['en', 'ru'] as const) {
         exact: true,
       });
       await close.click();
+      await expect(dialog).toHaveCount(0);
+      expect(readProjectId()).toBeNull();
       await page.goto(editUrl);
       await expect(video).toBeVisible();
       await close.click();

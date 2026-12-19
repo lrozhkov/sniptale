@@ -8,6 +8,7 @@ import { BadgeCheck, ChevronDown, Info } from 'lucide-react';
 import { InspectorFieldClear } from '../../../ui/compact-inspector-controls/text-field';
 import { hasGalleryKeyboardLayer } from '../keyboard/context';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { clearGalleryQuickEditUrl, setGalleryQuickEditUrl } from '../../platform/browser-driver';
 import { VideoReview } from '../../video-review';
 import { translate } from '../../../platform/i18n';
 import { PreviewSourceField } from './source-field';
@@ -318,6 +319,11 @@ function handlePreviewKeyDown(
   }
 }
 
+const reviewRoute = {
+  publish: setGalleryQuickEditUrl,
+  clear: clearGalleryQuickEditUrl,
+};
+
 export function PreviewPanel(props: PreviewPanelProps) {
   const { item, navigation, onClose } = props;
   const connected = !!Reflect.get(globalThis, 'sniptaleConnectedGallery');
@@ -379,10 +385,13 @@ export function PreviewPanel(props: PreviewPanelProps) {
   // The pending filename and tags belong to Gallery even while VideoReview replaces its preview.
   useStandaloneNavigationBlock(!!props.hasChanges || !!props.tagDraft.trim());
 
-  if (review && !props.trashMode)
+  if (review && !props.trashMode) {
+    // The managed viewer requires the exact query string to reconnect after reload.
+    const managed = import.meta.env.MODE === 'standalone' && location.search === '?managed';
     return (
       <VideoReview
         {...review}
+        {...(managed ? {} : { route: reviewRoute })}
         onClose={onClose}
         onBack={() => {
           setReviewState({ itemId: item.id, target: null });
@@ -395,6 +404,7 @@ export function PreviewPanel(props: PreviewPanelProps) {
         }}
       />
     );
+  }
 
   return (
     <PreviewPanelSurface

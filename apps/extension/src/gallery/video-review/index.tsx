@@ -28,7 +28,6 @@ import {
   ReviewTimelinePointerCaptureContext,
 } from './use-review-selection';
 import { ReviewTimelineFragment } from './selection-fragment';
-import { setGalleryQuickEditUrl, clearGalleryQuickEditUrl } from '../platform/browser-driver';
 import { useReviewWorkspaceColor } from './workspace-color';
 import {
   useReviewInspectorNavigation,
@@ -2281,6 +2280,7 @@ function ReviewEditor({
 
 /** Native modal owns focus/inert; Escape cancels drawing, header navigation exits after recovery flush. */
 export function VideoReview({
+  route,
   connected,
   aggregateId,
   sourceMediaId,
@@ -2289,6 +2289,7 @@ export function VideoReview({
   onNewProject,
   onJoinPreview,
 }: {
+  route?: { publish(id: string): void; clear(id: string): void };
   connected?: LoadedReview;
   onNewProject?: () => Promise<void>;
   onJoinPreview?: ((slot: 'intro' | 'outro', target?: 'fade' | 'join') => void) | undefined;
@@ -2306,12 +2307,7 @@ export function VideoReview({
     connected
   );
   useEffect(() => {
-    // Managed navigation has no extension tab route to restore on library remount.
-    if (
-      import.meta.env.MODE === 'standalone' &&
-      (connected || Reflect.has(window, 'sniptaleOpenReview'))
-    )
-      return;
+    if (!route) return;
     let routeId: string | undefined;
     const loaded =
       resource &&
@@ -2326,16 +2322,16 @@ export function VideoReview({
       }
       if (proposed === routeId) return;
       routeId = proposed;
-      setGalleryQuickEditUrl(routeId);
+      route.publish(routeId);
     };
     publishRoute();
     const unsubscribe =
       loaded && resource.original ? resource.session.subscribe(publishRoute) : null;
     return () => {
       unsubscribe?.();
-      if (routeId !== undefined) clearGalleryQuickEditUrl(routeId);
+      if (routeId !== undefined) route.clear(routeId);
     };
-  }, [active, resource, connected]);
+  }, [active, resource, route]);
   return (
     <ReviewDialog>
       {resource ? (

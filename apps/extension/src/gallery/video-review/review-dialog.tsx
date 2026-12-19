@@ -123,11 +123,8 @@ export function ReviewDialog({ children }: { children: ReactNode }) {
           backgroundImage:
             'linear-gradient(var(--sniptale-color-surface-panel), var(--sniptale-color-surface-panel))',
         }}
-        className="sniptale-compact-workspace fixed inset-0 m-auto h-[calc(100dvh-24px)] max-h-none
-          w-[calc(100vw-24px)] max-w-none
-          overflow-hidden rounded-[var(--sniptale-radius-lg)] border outline-none
-        border-[var(--sniptale-color-border-soft)] bg-[var(--sniptale-color-surface-panel)]
-        p-0 text-[var(--sniptale-color-text-primary)] backdrop:bg-black/60"
+        className="sniptale-compact-workspace fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none
+          overflow-hidden border-0 p-0 text-[var(--sniptale-color-text-primary)] outline-none"
       >
         <NativeHints excludeSelector={'[data-ui="gallery.videoReview.timeline"]'} />
         {children}
