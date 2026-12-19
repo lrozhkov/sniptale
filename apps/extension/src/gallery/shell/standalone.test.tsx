@@ -22,7 +22,7 @@ vi.mock('../../workflows/media-hub-backup/v6/inspect', () => ({
 }));
 vi.mock('../library/actions/media-file-import', () => ({ importMediaFile: io.media }));
 vi.mock('./app-shell', () => ({ GalleryApp: () => 'Library' }));
-vi.mock('../video-review', () => ({
+vi.mock('../../composition/video-review', () => ({
   VideoReview: ({ aggregateId, onBack }: { aggregateId: string; onBack: () => void }) => (
     <button onClick={onBack}>{aggregateId}</button>
   ),

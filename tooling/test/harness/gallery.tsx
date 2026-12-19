@@ -9,7 +9,7 @@ import { initializeAppTheme } from '../../../apps/extension/src/ui/theme/index';
 import { installPcmSpeechFixture } from './pcm-speech';
 import { GalleryApp } from '../../../apps/extension/src/gallery/shell/app-shell';
 import { galleryReviewHost } from '../../../apps/extension/src/gallery/shell/review-host';
-import { ReviewHostContext } from '../../../apps/extension/src/gallery/video-review/review-host';
+import { ReviewHostContext } from '../../../apps/extension/src/composition/video-review/review-host';
 import { prepareTranslations } from '../../../apps/extension/src/platform/i18n';
 
 initializeAppTheme(new URLSearchParams(location.search).get('theme') === 'dark' ? 'dark' : 'light');

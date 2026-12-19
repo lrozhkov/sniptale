@@ -26,7 +26,7 @@ import {
 } from '../../features/video/review/document';
 import { trackRegion } from '../../workflows/video-review/track-region';
 import { address, planObjectEdit } from '../../features/video/review/agent-objects';
-import { createReviewAgent } from './review-agent';
+import { createReviewAgent } from '../../composition/video-review/review-agent';
 import { projectReviewTextFragment } from '../../features/video/review/text-projection';
 import { projectReviewVoiceover } from '../../features/video/review/voiceover-edits';
 import { buildReviewAudioTimeMap, buildReviewTimeMap } from '../../features/video/review/timeline';
@@ -53,7 +53,7 @@ import {
   type EditingRequest,
 } from '@sniptale/runtime-contracts/video/editing';
 import { planReviewInsertion, planReviewBatch } from '../../features/video/review/editing-commands';
-import type { LoadedReview } from './use-session';
+import type { LoadedReview } from '../../composition/video-review/use-session';
 
 type ReviewSession = LoadedReview['session'];
 

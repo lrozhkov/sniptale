@@ -9,7 +9,7 @@ import { CommandPressScope } from '@sniptale/ui/control-language/press';
 import '../ui/compact-inspector-controls/inspector-surface.css';
 import './library/library-surface.css';
 import { StandaloneReview } from './shell/standalone';
-import { ReviewHostContext } from './video-review/review-host';
+import { ReviewHostContext } from '../composition/video-review/review-host';
 import { galleryReviewHost } from './shell/review-host';
 import { GalleryApp } from './shell/app-shell';
 import { GalleryPersistenceAdmission } from './shell/app-shell/persistence-admission';

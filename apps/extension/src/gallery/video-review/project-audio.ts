@@ -1,12 +1,12 @@
 import type { ReviewMusicRole } from '../../features/video/review/advanced/types';
 import { updateQuickEditAudioClip } from '../../features/video/review/advanced/audio';
 import { createReviewMusicAttachment } from '../../workflows/video-review/music-library';
-import { commitMusicClip } from './music-import';
-import type { AudioAction } from './music-import';
-export { audioCommand, type AudioAction } from './music-import';
+import { commitMusicClip } from '../../composition/video-review/music-import';
+import type { AudioAction } from '../../composition/video-review/music-import';
+export { audioCommand, type AudioAction } from '../../composition/video-review/music-import';
 import { buildReviewAudioTimeMap, buildReviewTimeMap } from '../../features/video/review/timeline';
 import { importReviewAudio, importedAudioClip } from '../../workflows/video-review/audio-import';
-import { appendReviewAudioClip } from './use-review-audio';
+import { appendReviewAudioClip } from '../../composition/video-review/use-review-audio';
 
 type Placement = Omit<AudioAction, 'file' | 'signal' | 'assertCurrent'>;
 export async function attachProjectAudio(

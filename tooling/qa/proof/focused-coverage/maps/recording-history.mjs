@@ -109,14 +109,14 @@ recording controller suites.`,
   },
   {
     owner: 'review-transport-audio-consumers',
-    productionFile: 'apps/extension/src/gallery/video-review/use-review-transport.ts',
+    productionFile: 'apps/extension/src/composition/video-review/use-review-transport.ts',
     exclusive: true,
     reason:
       'The real editor integration and audio runtime suites cover transport, source ownership and playback admission.',
     testFiles: [
-      'apps/extension/src/gallery/video-review/index.test.tsx',
-      'apps/extension/src/gallery/video-review/use-review-action-audio-runtime.test.tsx',
-      'apps/extension/src/gallery/video-review/use-review-audio-runtime.test.tsx',
+      'apps/extension/src/composition/video-review/index.test.tsx',
+      'apps/extension/src/composition/video-review/use-review-action-audio-runtime.test.tsx',
+      'apps/extension/src/composition/video-review/use-review-audio-runtime.test.tsx',
     ],
   },
   {

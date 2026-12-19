@@ -10,11 +10,15 @@ const owner = vi.hoisted(() => ({
   advanced: vi.fn(),
   output: vi.fn(),
 }));
-vi.mock('../video-review/use-session', () => ({ useLoadedReview: owner.load }));
-vi.mock('../video-review/use-advanced', () => ({ useReviewAdvanced: owner.advanced }));
-vi.mock('../video-review/use-export', () => ({ useReviewSourceIndex: owner.index }));
-vi.mock('../video-review/use-review-audio', () => ({ useReviewAudioAssets: () => [[]] }));
-vi.mock('../video-review/use-review-export-settings', () => ({
+vi.mock('../../composition/video-review/use-session', () => ({ useLoadedReview: owner.load }));
+vi.mock('../../composition/video-review/use-advanced', () => ({
+  useReviewAdvanced: owner.advanced,
+}));
+vi.mock('../../composition/video-review/use-export', () => ({ useReviewSourceIndex: owner.index }));
+vi.mock('../../composition/video-review/use-review-audio', () => ({
+  useReviewAudioAssets: () => [[]],
+}));
+vi.mock('../../composition/video-review/use-review-export-settings', () => ({
   useReviewExportSettings: owner.output,
 }));
 vi.mock('../video-review/agent-session', () => ({ bindGalleryAgentSession: owner.bind }));

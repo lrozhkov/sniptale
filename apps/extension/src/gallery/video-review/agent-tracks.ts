@@ -32,7 +32,7 @@ import { projectReviewTelemetry } from '../../features/video/review/telemetry';
 import { reviewActionAudioTarget } from '../../features/video/review/action-audio';
 import { isReviewClick } from '../../features/video/review/click-animation';
 import { isReviewKey } from '../../features/video/review/key-animation';
-import type { LoadedReview } from './use-session';
+import type { LoadedReview } from '../../composition/video-review/use-session';
 
 type Read = Extract<EditingRequest, { type: 'tracks.read' }>;
 type Session = LoadedReview['session'];

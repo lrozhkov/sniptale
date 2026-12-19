@@ -20,9 +20,12 @@ import { createReviewExportDiagnostics } from '../../workflows/video-review/expo
 import { exportReviewedVideo } from '../../workflows/video-review/export-lifecycle';
 import { writeReviewFrames } from '../../workflows/video-review/render-export';
 import { resolveReviewOutputProfile } from '../../workflows/video-review/render-settings';
-import { withReviewProbe } from './use-size-estimate';
+import { withReviewProbe } from '../../composition/video-review/use-size-estimate';
 export type OutputContext = PreviewContext & {
-  audioAssets?: ReadonlyMap<string, import('./review-resources').ReviewAudioAsset>;
+  audioAssets?: ReadonlyMap<
+    string,
+    import('../../composition/video-review/review-resources').ReviewAudioAsset
+  >;
 };
 
 /** Full frame probes include the bookends. Editing coordinates stay relative to the main video. */

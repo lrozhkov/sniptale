@@ -90,7 +90,7 @@ test('magnify joins native-density header and video in both live and scene rende
         import React from 'react';
         import {createRoot} from 'react-dom/client';
         import {flushSync} from 'react-dom';
-        import {ReviewClickOverlay} from './apps/extension/src/gallery/video-review/click-animation-overlay';
+        import {ReviewClickOverlay} from './apps/extension/src/composition/video-review/click-animation-overlay';
         import {drawReviewClicks} from './apps/extension/src/workflows/video-review/render-click-animation';
         import {drawReviewSceneFrame} from './apps/extension/src/workflows/video-review/scene-frame';
         import {evaluateReviewClicks} from './apps/extension/src/features/video/review/click-animation';
@@ -176,7 +176,7 @@ test('opaque lens live pixels match export, with identity endpoints and moving s
       contents:
         "\n import React from 'react';import {createRoot} from 'react-dom/client';impo" +
         "rt {flushSync} from 'react-dom';\n import {ReviewClickOverlay} from './apps/e" +
-        "xtension/src/gallery/video-review/click-animation-overlay';\n import {drawRev" +
+        "xtension/src/composition/video-review/click-animation-overlay';\n import {drawRev" +
         "iewClicks} from './apps/extension/src/workflows/video-review/render-click-an" +
         "imation';\n import {evaluateReviewClicks} from './apps/extension/src/features" +
         "/video/review/click-animation';\n import {REVIEW_CLICK_DEFAULT} from './apps/" +
@@ -414,8 +414,8 @@ for (const size of [
             import React from 'react';
             import {createRoot} from 'react-dom/client';
             import {flushSync} from 'react-dom';
-            import {ReviewSpotlightPreview} from './apps/extension/src/gallery/video-review/spotlight-preview';
-            import {ReviewStageFocusControl} from './apps/extension/src/gallery/video-review/stage-focus';
+            import {ReviewSpotlightPreview} from './apps/extension/src/composition/video-review/spotlight-preview';
+            import {ReviewStageFocusControl} from './apps/extension/src/composition/video-review/stage-focus';
             import {createQuickEditSpotlight} from './apps/extension/src/features/video/project/scene/focus-appearance';
             import {createQuickEditZoomRegion} from './apps/extension/src/features/video/review/advanced/zoom';
             export function mount() {

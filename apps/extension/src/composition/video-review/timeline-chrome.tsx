@@ -1,0 +1,790 @@
+import { createPortal } from 'react-dom';
+import { ReviewSelectionActionsToolbar } from './selection-actions';
+import {
+  REVIEW_PLAYBACK_UI_INTERVAL_MS,
+  ReviewPlaybackPresentationClockContext,
+} from './playback-presentation-clock';
+import { documentAutosaveLabels } from '../../ui/document-autosave-labels';
+import { ReviewTrackRow } from './track-row';
+import { ReviewKeyboardHelp } from './keyboard-help';
+import { reviewWheelZoom } from './timeline-geometry';
+import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
+import { ProductDropdownMenu } from '@sniptale/ui/product-menus/dropdown';
+import { useGlassSelectLayout } from '@sniptale/ui/glass-select/layout';
+import {
+  resolveThemeSafePortalTarget,
+  useResolvedPortalTheme,
+} from '@sniptale/ui/theme/safe-portal';
+import { watchReviewTimelineMenu } from './timeline-menu';
+import type { ReviewPlaybackRange } from './playback-range';
+import { ReviewPlaybackRangeOverlay } from './ruler-range';
+import { AutosaveControl } from '@sniptale/ui/autosave-control';
+import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
+import { ProductConfirmDialog } from '@sniptale/ui/product-feedback/confirm-dialog';
+import './timeline-toolbar.css';
+import { useReviewToolbarLayout } from './use-toolbar-layout';
+import { formatPreciseTime } from '../library-preview/time-format';
+import {
+  X,
+  Repeat2,
+  Play,
+  Pause,
+  SkipBack,
+  SkipForward,
+  BetweenHorizontalStart,
+  Undo2,
+  Redo2,
+  FileVideo,
+  SlidersHorizontal,
+} from 'lucide-react';
+import {
+  memo,
+  useCallback,
+  useContext,
+  useLayoutEffect,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+  type HTMLAttributes,
+} from 'react';
+import { CompactRange } from '../../ui/compact-inspector-controls';
+import { translate } from '../../platform/i18n';
+import { reviewIconButtonClassName, ReviewButton, reviewTimeLabel } from './controls';
+
+/** Useful ruler units at the current zoom; labels do not contribute to canvas width. */
+export function ReviewRuler({
+  duration,
+  width,
+  interaction,
+  range,
+}: {
+  duration: number;
+  width: number;
+  interaction?: HTMLAttributes<HTMLDivElement>;
+  range?: ReviewPlaybackRange | null | undefined;
+}) {
+  return (
+    <div
+      data-ui="gallery.videoReview.ruler"
+      aria-hidden={interaction ? undefined : true}
+      {...interaction}
+      className="relative h-7 select-none overflow-hidden outline-none focus-visible:ring-1
+        focus-visible:ring-inset focus-visible:ring-[var(--sniptale-color-accent)] touch-none"
+    >
+      <ReviewPlaybackRangeOverlay
+        ruler
+        range={range ?? null}
+        duration={duration}
+        gutter={0}
+        width={width}
+      />
+      <ReviewRulerTicks duration={duration} width={width} />
+    </div>
+  );
+}
+
+/** Ruler marks depend on axis geometry, not playback time or gesture callbacks. */
+const ReviewRulerTicks = memo(function ReviewRulerTicks({
+  duration,
+  width,
+}: {
+  duration: number;
+  width: number;
+}) {
+  const required = duration / Math.max(1, width / 80);
+  const magnitude = 10 ** Math.floor(Math.log10(required));
+  const major =
+    [1, 2, 5, 10].map((value) => value * magnitude).find((value) => value >= required) ??
+    magnitude * 10;
+  const minor = major / 5;
+  const count = Math.min(2000, Math.floor(duration / minor));
+  return (
+    <>
+      {Array.from({ length: count + 1 }, (_, index) => {
+        const time = index * minor;
+        const labelled = index % 5 === 0;
+        return (
+          <div
+            key={index}
+            className="absolute bottom-0 border-l border-[var(--sniptale-color-border-soft)]"
+            style={{ left: `${(time / duration) * 100}%`, height: labelled ? 9 : 4 }}
+          >
+            {labelled ? (
+              <span
+                className="absolute -top-4 left-1 whitespace-nowrap text-[10px] tabular-nums
+                  text-[var(--sniptale-color-text-muted)]"
+              >
+                {major >= 1 ? reviewTimeLabel(time).replace(/\.0$/, '') : reviewTimeLabel(time)}
+              </span>
+            ) : null}
+          </div>
+        );
+      })}
+    </>
+  );
+});
+
+/** Sticky ruler chrome shares the track coordinate system and keeps its marker above scrolled lanes. */
+export function ReviewRulerRow(props: {
+  time: number;
+  duration: number;
+  gutter: number;
+  width: number;
+  controls: ReactNode;
+  interaction: HTMLAttributes<HTMLDivElement>;
+  range?: ReviewPlaybackRange | null | undefined;
+}) {
+  return (
+    <div
+      data-ui="gallery.videoReview.rulerRow"
+      className="sticky top-0 z-40 bg-[var(--sniptale-color-surface-panel)]"
+    >
+      <ReviewTrackRow ruler label="" rulerContent={props.controls}>
+        <ReviewRuler
+          duration={props.duration}
+          width={props.width}
+          interaction={props.interaction}
+          range={props.range}
+        />
+      </ReviewTrackRow>
+      <ReviewPlayhead
+        ruler
+        time={props.time}
+        duration={props.duration}
+        gutter={props.gutter}
+        width={props.width}
+      />
+    </div>
+  );
+}
+
+const plain = reviewIconButtonClassName;
+
+function playbackTime(value: number): string {
+  return formatPreciseTime(Math.round(value * 100) / 100).slice(0, -1);
+}
+
+function movePlaybackClockDigits(target: HTMLSpanElement, elapsed: string) {
+  // Only a change in the width of the minute field needs new glyphs.
+  if (target.childElementCount !== elapsed.length) {
+    const document = target.ownerDocument;
+    const slots = Array.from(elapsed, (character) => {
+      const slot = document.createElement('span');
+      if (character === ':' || character === '.') {
+        slot.textContent = character;
+        return slot;
+      }
+      slot.className = 'review-playback-clock-digit';
+      const strip = document.createElement('span');
+      for (const digit of '0123456789') {
+        const glyph = document.createElement('span');
+        glyph.textContent = digit;
+        strip.append(glyph);
+      }
+      slot.append(strip);
+      return slot;
+    });
+    target.replaceChildren(...slots);
+  }
+  for (let index = 0; index < elapsed.length; index++) {
+    const strip = target.children[index]?.firstElementChild;
+    if (!(strip instanceof HTMLElement)) continue;
+    const transform = `translateY(${-10 * Number(elapsed[index])}%)`;
+    if (strip.style.transform !== transform) strip.style.transform = transform;
+  }
+}
+
+/** The maximum source-clock format reserves space without changing the live readout. */
+function ReviewPlaybackClock(props: { time: number; duration: number; playing: boolean }) {
+  const clock = useContext(ReviewPlaybackPresentationClockContext);
+  const readout = useRef<HTMLSpanElement>(null);
+  const digits = useRef<HTMLSpanElement>(null);
+  const duration = playbackTime(props.duration);
+  const update = useCallback(
+    (time: number) => {
+      const elapsed = playbackTime(time);
+      const value = `${elapsed} / ${duration}`;
+      const timer = readout.current;
+      if (timer && timer.getAttribute('aria-label') !== value)
+        timer.setAttribute('aria-label', value);
+      if (digits.current) movePlaybackClockDigits(digits.current, elapsed);
+    },
+    [duration]
+  );
+  useLayoutEffect(() => {
+    let nextUpdate = -Infinity;
+    return clock?.subscribe(() => {
+      if (!clock.isPlaying()) {
+        nextUpdate = -Infinity;
+        return;
+      }
+      const now = performance.now();
+      if (now < nextUpdate) return;
+      nextUpdate = now + REVIEW_PLAYBACK_UI_INTERVAL_MS;
+      update(clock.read());
+    });
+  }, [clock, update]);
+  // A late root commit must not replace the time of an already displayed frame.
+  const time = clock?.isPlaying() ? clock.read() : props.time;
+  useLayoutEffect(() => update(clock?.isPlaying() ? clock.read() : props.time));
+  const sample = duration.replace(/\d/g, '8');
+  const showDigits = props.playing && clock !== null;
+  const label = `${playbackTime(time)} / ${duration}`;
+  return (
+    <span
+      ref={readout}
+      role="timer"
+      aria-label={label}
+      className="review-playback-clock whitespace-nowrap font-medium tabular-nums"
+    >
+      <span aria-hidden="true" className="invisible block">
+        {sample} / {duration}
+      </span>
+      <span aria-hidden="true" className="review-playback-clock-value">
+        {showDigits ? (
+          <>
+            <span ref={digits} className="review-playback-clock-digits items-center" />
+            <span className="whitespace-pre">{` / ${duration}`}</span>
+          </>
+        ) : (
+          label
+        )}
+      </span>
+    </span>
+  );
+}
+
+/** Disposable loop readout and reset beside the transport clock. */
+function ReviewLoopSummary(props: {
+  range?: ReviewPlaybackRange | null | undefined;
+  busy?: boolean | undefined;
+  onClear?: (() => void) | undefined;
+}) {
+  return props.range ? (
+    <div
+      data-ui="gallery.videoReview.loopSummary"
+      className="flex items-center justify-center gap-1 text-xs font-semibold tabular-nums
+                text-[var(--sniptale-color-accent-emphasis)] whitespace-nowrap"
+      title={[
+        translate('gallery.videoReview.playbackRange'),
+        `${formatPreciseTime(props.range.start)} – ${formatPreciseTime(props.range.end)}`,
+      ].join(': ')}
+    >
+      <Repeat2 size={12} aria-hidden="true" />
+      <span>
+        {playbackTime(props.range.start)} – {playbackTime(props.range.end)}
+      </span>
+      <ContentToolbarButton
+        disabled={props.busy}
+        title={translate('gallery.videoReview.clearPlaybackRange')}
+        tone="utility"
+        size="compact"
+        onKeyDown={(event) => {
+          if (event.key === ' ') event.stopPropagation();
+        }}
+        onClick={props.onClear}
+      >
+        <X size={12} aria-hidden="true" />
+      </ContentToolbarButton>
+    </div>
+  ) : null;
+}
+
+/** Source-time cursor shared by all timeline lanes. */
+export function ReviewPlayhead(props: {
+  ruler?: boolean;
+  time: number;
+  duration: number;
+  gutter: number;
+  width: number;
+}) {
+  const clock = useContext(ReviewPlaybackPresentationClockContext);
+  const node = useRef<HTMLDivElement>(null);
+  const position = useCallback(
+    (time: number) =>
+      props.gutter + Math.max(0, Math.min(1, time / props.duration)) * props.width - 5,
+    [props.gutter, props.duration, props.width]
+  );
+  const update = useCallback(() => {
+    if (clock?.isPlaying() && node.current) {
+      const scale = window.devicePixelRatio || 1;
+      // Avoid new composition damage while the playing marker is in the same device pixel.
+      const left = Math.round(position(clock.read()) * scale) / scale;
+      const displayed = Number.parseFloat(node.current.style.transform.slice('translateX('.length));
+      // CSS serializes fractional pixels; sub-millipixel roundoff is not a new position.
+      if (!Number.isFinite(displayed) || Math.abs(displayed - left) > 0.001)
+        node.current.style.transform = `translateX(${left}px)`;
+    }
+  }, [clock, position]);
+  useLayoutEffect(() => clock?.subscribe(update), [clock, update]);
+  // A delayed React commit cannot restore an older playhead position over a published frame.
+  useLayoutEffect(update);
+  return (
+    <div
+      aria-hidden="true"
+      ref={node}
+      data-ui={props.ruler ? 'gallery.videoReview.rulerPlayhead' : 'gallery.videoReview.playhead'}
+      className={`pointer-events-none absolute ${props.ruler ? 'bottom-0' : 'bottom-2'} top-0 z-20
+        bg-[var(--sniptale-color-accent-emphasis)] group-focus-visible/plane:brightness-125`}
+      style={{
+        left: 0,
+        transform: `translateX(${position(clock?.isPlaying() ? clock.read() : props.time)}px)`,
+        willChange: 'transform',
+        width: 10,
+        clipPath: 'polygon(0 0, 100% 0, 55% 8px, 55% 100%, 45% 100%, 45% 8px)',
+      }}
+    />
+  );
+}
+
+/** Editing tools, centered transport and viewport controls share one quiet toolbar. */
+export function ReviewToolbar(props: {
+  busy?: boolean;
+  playbackRange?: ReviewPlaybackRange | null | undefined;
+  onClearPlaybackRange?(): void;
+  duration: number;
+  time: number;
+  playing: boolean;
+  resultDuration?: number;
+  historyControls?: ReactNode;
+  utilityControls?: ReactNode;
+  navigationControls?: ReactNode;
+  modeControl?: ReactNode;
+  inspectorControls?: ReactNode;
+  tools?: ReactNode;
+  expandedTools?: boolean;
+  onPlay(): void;
+  onOpenExport?: (() => void) | undefined;
+  exportActive?: boolean | undefined;
+  navigation: { start: number; end: number };
+  onNavigate(time: number): void;
+  zoom: number;
+  onZoom(value: number): void;
+}) {
+  const [viewportFolded, setViewportFolded] = useState(false);
+  const [viewportMenuOpen, setViewportMenuOpen] = useState(false);
+  const [inlineClockHidden, setInlineClockHidden] = useState(false);
+  const handleViewportFoldedChange = useCallback((folded: boolean) => {
+    setViewportFolded(folded);
+    if (!folded) setViewportMenuOpen(false);
+  }, []);
+  const toolbar = useReviewToolbarLayout({
+    onViewportFoldedChange: handleViewportFoldedChange,
+    onInlineClockHiddenChange: setInlineClockHidden,
+  });
+  const menuOpen = viewportFolded && viewportMenuOpen;
+  const playLabel = translate(
+    props.playing ? 'gallery.videoReview.pause' : 'gallery.videoReview.play'
+  );
+  const playHint =
+    inlineClockHidden && !props.playing && !props.playbackRange
+      ? `${playLabel}\n${playbackTime(props.time)} / ${playbackTime(props.duration)}`
+      : playLabel;
+  return (
+    <div
+      ref={toolbar}
+      data-ui="gallery.videoReview.toolbar"
+      data-viewport-menu-open={menuOpen ? 'true' : undefined}
+      className="review-timeline-toolbar"
+    >
+      <div data-toolbar-side="leading" className="flex min-w-0 items-center">
+        {props.modeControl}
+        {props.tools}
+      </div>
+      <div data-toolbar-transport className="flex shrink-0 items-center justify-center gap-1.5">
+        <ReviewButton
+          label={translate('gallery.videoReview.timelineStart')}
+          data-transport-nav="start"
+          className={plain}
+          disabled={Math.abs(props.time - props.navigation.start) < 0.0001}
+          onClick={() => props.onNavigate(props.navigation.start)}
+        >
+          <SkipBack size={16} aria-hidden="true" />
+        </ReviewButton>
+        <ReviewButton
+          label={playLabel}
+          title={playHint}
+          data-play-toggle=""
+          data-playing={props.playing ? 'true' : 'false'}
+          onClick={props.onPlay}
+          disabled={props.busy}
+          className={`${plain} review-play-toggle`}
+        >
+          {props.playing ? (
+            <Pause size={16} aria-hidden="true" />
+          ) : (
+            <Play size={16} aria-hidden="true" />
+          )}
+        </ReviewButton>
+        <ReviewButton
+          label={translate('gallery.videoReview.timelineEnd')}
+          data-transport-nav="end"
+          className={plain}
+          disabled={Math.abs(props.time - props.navigation.end) < 0.0001}
+          onClick={() => props.onNavigate(props.navigation.end)}
+        >
+          <SkipForward size={16} aria-hidden="true" />
+        </ReviewButton>
+        <div
+          data-transport-clock={props.playbackRange ? undefined : ''}
+          className="flex h-8 min-w-0 items-center justify-center text-center"
+        >
+          {props.playbackRange ? (
+            <ReviewLoopSummary
+              range={props.playbackRange}
+              busy={props.busy}
+              onClear={props.onClearPlaybackRange}
+            />
+          ) : (
+            <ReviewPlaybackClock
+              time={props.time}
+              duration={props.duration}
+              playing={props.playing}
+            />
+          )}
+        </div>
+        {!props.playbackRange &&
+        props.resultDuration !== undefined &&
+        Math.abs(props.resultDuration - props.duration) > 0.05 ? (
+          <output
+            title={translate('gallery.videoReview.resultDuration')}
+            className="review-result-duration"
+          >
+            → {reviewTimeLabel(props.resultDuration)}
+          </output>
+        ) : null}
+      </div>
+      <div data-toolbar-side="trailing" className="flex min-w-0 items-center justify-end gap-0.5">
+        <ReviewSelectionActionsToolbar />
+        <div
+          data-ui="gallery.videoReview.noteHistoryTools"
+          className="flex shrink-0 items-center gap-0.5"
+        >
+          {props.historyControls}
+        </div>
+        <div data-toolbar-viewport className="flex min-w-0 items-center gap-0.5">
+          {!menuOpen ? (
+            <>
+              {props.navigationControls}
+              <ReviewZoomSlider value={props.zoom} onChange={props.onZoom} />
+              <ReviewButton
+                label={translate('gallery.videoReview.fit')}
+                className={plain}
+                onClick={() => props.onZoom(1)}
+              >
+                <BetweenHorizontalStart size={16} aria-hidden="true" />
+              </ReviewButton>
+            </>
+          ) : null}
+        </div>
+        <ReviewViewportPopover
+          open={menuOpen}
+          onOpenChange={setViewportMenuOpen}
+          navigationControls={props.navigationControls}
+          zoom={props.zoom}
+          onZoom={props.onZoom}
+        />
+        <div data-toolbar-utilities className="flex shrink-0 items-center gap-0.5">
+          {props.onOpenExport ? (
+            <>
+              <ReviewToolbarSeparator />
+              {props.inspectorControls}
+              <ReviewButton
+                data-ui="gallery.videoReview.openExport"
+                label={translate('gallery.videoReview.exportSection')}
+                toolbarLabel={translate('gallery.videoReview.exportSection')}
+                toolbarPriority={4}
+                aria-pressed={!!props.exportActive}
+                className={plain}
+                onClick={props.onOpenExport}
+              >
+                <FileVideo size={16} aria-hidden="true" />
+              </ReviewButton>
+            </>
+          ) : null}
+          {props.utilityControls ?? <ReviewKeyboardHelp />}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Folded viewport controls reuse the shared portal menu layout, dismissal, and focus return. */
+function ReviewViewportPopover(props: {
+  open: boolean;
+  onOpenChange(open: boolean): void;
+  navigationControls?: ReactNode;
+  zoom: number;
+  onZoom(value: number): void;
+}) {
+  const { open, onOpenChange } = props;
+  const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const { portalStyle } = useGlassSelectLayout({
+    portal: true,
+    isOpen: open,
+    containerRef: root,
+    menuRef: menu,
+    menuWidth: 248,
+  });
+  const theme = useResolvedPortalTheme(trigger.current);
+  const close = useCallback(
+    (restore = true) => {
+      onOpenChange(false);
+      if (restore && trigger.current?.isConnected) trigger.current.focus({ preventScroll: true });
+    },
+    [onOpenChange]
+  );
+  useEffect(() => {
+    if (!open) return;
+    const focusables = () => [
+      ...(menu.current?.querySelectorAll<HTMLElement>(
+        'button:not(:disabled), input:not(:disabled)'
+      ) ?? []),
+    ];
+    focusables()[0]?.focus({ preventScroll: true });
+    return watchReviewTimelineMenu(root, menu, close, (event) => {
+      if (event.key === 'Tab') {
+        const items = focusables();
+        if (items.length === 0) {
+          close(true);
+          return;
+        }
+        const rootNode = menu.current?.getRootNode();
+        const active =
+          rootNode instanceof Document || rootNode instanceof ShadowRoot
+            ? rootNode.activeElement
+            : document.activeElement;
+        const index = items.indexOf(active as HTMLElement);
+        if (
+          index === -1 ||
+          (event.shiftKey && index === 0) ||
+          (!event.shiftKey && index === items.length - 1)
+        ) {
+          close(true);
+        }
+      }
+    });
+  }, [open, close]);
+  const label = translate('gallery.videoReview.timelineZoom');
+  return (
+    <div ref={root} data-toolbar-viewport-trigger="" className="shrink-0">
+      <ContentToolbarButton
+        ref={trigger}
+        tone="utility"
+        size="compact"
+        title={label}
+        aria-label={label}
+        className={plain}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        dataUi="gallery.videoReview.viewportMenuTrigger"
+        data-local-space-activation="true"
+        onClick={() => onOpenChange(!open)}
+        onKeyDown={(event) => {
+          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+          event.preventDefault();
+          event.stopPropagation();
+          onOpenChange(true);
+        }}
+      >
+        <SlidersHorizontal size={16} aria-hidden="true" />
+      </ContentToolbarButton>
+      {open
+        ? createPortal(
+            <div ref={menu} style={portalStyle} data-theme={theme ?? undefined}>
+              <ProductDropdownMenu
+                className="review-viewport-popover"
+                role="dialog"
+                aria-label={label}
+                data-ui="gallery.videoReview.viewportPopover"
+                style={{ position: 'relative', top: 'auto', left: 'auto', width: '100%' }}
+              >
+                <div className="review-viewport-popover-zoom">
+                  <span className="review-viewport-popover-zoom-label">
+                    {translate('videoEditor.timeline.zoom')}
+                  </span>
+                  <ReviewZoomSlider value={props.zoom} onChange={props.onZoom} fluid />
+                </div>
+                <div className="review-viewport-popover-actions">
+                  <ReviewButton
+                    label={translate('gallery.videoReview.fit')}
+                    className={plain}
+                    onClick={() => props.onZoom(1)}
+                  >
+                    <BetweenHorizontalStart size={16} aria-hidden="true" />
+                  </ReviewButton>
+                  {props.navigationControls}
+                </div>
+              </ProductDropdownMenu>
+            </div>,
+            resolveThemeSafePortalTarget(trigger.current)
+          )
+        : null}
+    </div>
+  );
+}
+
+/** Native non-passive wheel handling keeps zoom gestures out of parent scroll containers. */
+function ReviewZoomSlider(props: {
+  value: number;
+  onChange(value: number): void;
+  fluid?: boolean;
+}) {
+  const { value, onChange, fluid = false } = props;
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const wheel = (event: WheelEvent) => {
+      if (event.ctrlKey || event.metaKey || node.disabled) return;
+      const next = reviewWheelZoom(value, event);
+      if (next === null) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (next !== value) onChange(next);
+    };
+    node.addEventListener('wheel', wheel, { passive: false });
+    return () => node.removeEventListener('wheel', wheel);
+  }, [value, onChange]);
+  const rangeStyle = {
+    '--sniptale-range-shell-height': 'var(--review-zoom-shell-height, 32px)',
+    '--sniptale-range-track-height': 'var(--review-zoom-track-height, 3px)',
+    '--sniptale-range-thumb-size': 'var(--review-zoom-thumb-size, 14px)',
+    '--sniptale-range-thumb-inner-inset': 'var(--review-zoom-thumb-inner-inset, 3px)',
+    '--sniptale-range-thumb-hover-inset': 'var(--review-zoom-thumb-hover-inset, 2px)',
+    '--sniptale-color-accent': 'var(--sniptale-color-text-dim)',
+  } as CSSProperties;
+  return (
+    <CompactRange
+      ref={ref}
+      className="review-zoom-slider"
+      data-zoom-presentation={fluid ? 'menu' : 'inline'}
+      aria-label={translate('videoEditor.timeline.zoom')}
+      title={translate('videoEditor.timeline.zoom')}
+      min={0}
+      max={100}
+      step={0.1}
+      value={Math.log2(props.value) * 25}
+      onChange={(event) => props.onChange(2 ** (event.currentTarget.valueAsNumber / 25))}
+      style={rangeStyle}
+    />
+  );
+}
+
+/** History commands share the session transaction path used by keyboard shortcuts. */
+export function ReviewHistoryControls(props: {
+  busy: boolean;
+  cursor: number;
+  length: number;
+  onHistory(direction: 'undo' | 'redo'): void | Promise<unknown>;
+  autosave?: {
+    enabled: boolean;
+    error: string | null;
+    errorMessage: string | null;
+    dirty: boolean;
+    saving: boolean;
+    busy: boolean;
+    onReload(): Promise<void>;
+    onChange(enabled: boolean): void;
+  };
+}) {
+  return (
+    <>
+      {(['undo', 'redo'] as const).map((direction) => (
+        <ReviewButton
+          key={direction}
+          chrome
+          label={translate(`gallery.videoReview.${direction}`)}
+          className={plain}
+          disabled={
+            props.busy || (direction === 'undo' ? props.cursor === 0 : props.cursor >= props.length)
+          }
+          onClick={() => props.onHistory(direction)}
+        >
+          {direction === 'undo' ? <Undo2 size={16} /> : <Redo2 size={16} />}
+        </ReviewButton>
+      ))}
+      {props.autosave && (
+        <>
+          <ReviewToolbarSeparator />
+          <ReviewAutosaveControl {...props.autosave} />
+          <ReviewToolbarSeparator compactOnly />
+        </>
+      )}
+    </>
+  );
+}
+
+function ReviewToolbarSeparator({ compactOnly = false }: { compactOnly?: boolean }) {
+  return (
+    <span
+      data-ui="gallery.videoReview.toolbar.separator"
+      data-compact-only={compactOnly || undefined}
+      aria-hidden="true"
+      className="mx-1 h-4 w-px shrink-0 self-center bg-[var(--sniptale-color-border-soft)]"
+    />
+  );
+}
+
+function ReviewAutosaveControl(props: {
+  enabled: boolean;
+  error: string | null;
+  errorMessage: string | null;
+  dirty: boolean;
+  saving: boolean;
+  busy: boolean;
+  onReload(): Promise<void>;
+  onChange(enabled: boolean): void;
+}) {
+  const [confirmReload, setConfirmReload] = useState(false);
+  let state: 'saved' | 'dirty' | 'saving' | 'error' | 'conflict' = 'saved';
+  if (props.dirty) state = 'dirty';
+  if (props.saving) state = 'saving';
+  if (props.error) state = props.error === 'conflict' ? 'conflict' : 'error';
+  return (
+    <>
+      <AutosaveControl
+        enabled={props.enabled}
+        onChange={props.onChange}
+        state={state}
+        openOnError
+        actions={
+          props.error ? (
+            <ProductActionButton
+              compact
+              tone="secondary"
+              disabled={props.busy}
+              onClick={() => setConfirmReload(true)}
+            >
+              {translate('gallery.videoReview.reload')}
+            </ProductActionButton>
+          ) : null
+        }
+        labels={{
+          ...documentAutosaveLabels(),
+          errorDescription:
+            props.errorMessage ?? translate('editor.documentActions.autosaveErrorDescription'),
+          conflict: translate('editor.documentActions.autosaveConflict'),
+        }}
+      />
+      <ProductConfirmDialog
+        dialogClassName="sniptale-compact-workspace"
+        isOpen={confirmReload}
+        isLoading={props.busy}
+        title={translate('gallery.videoReview.reload')}
+        message={translate('editor.documentActions.autosaveReloadWarning')}
+        confirmText={translate('gallery.videoReview.reload')}
+        cancelText={translate('common.actions.cancel')}
+        onCancel={() => setConfirmReload(false)}
+        onConfirm={async () => {
+          await props.onReload();
+          setConfirmReload(false);
+        }}
+      />
+    </>
+  );
+}

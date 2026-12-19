@@ -1,7 +1,7 @@
 import { readGlTransitionCatalog } from '../../composition/gl-transition-presets/catalog';
 import { readBackgroundCatalog } from '../../composition/background-resources/catalog';
 import { z } from 'zod';
-import { presentationLibraryEntry } from './presentation-selection';
+import { presentationLibraryEntry } from '../../composition/video-review/presentation-selection';
 import { getLibraryFacetValue } from '../../features/media-hub/library-filters';
 import { blobToDataUrl } from '../../platform/media-utils/data-url';
 import { getEffectBundle, listEffectBundles } from '../../composition/persistence/effect-bundles';
@@ -12,7 +12,7 @@ import type {
 } from '../../features/video/project/effect-bundle/catalog';
 import { resolveCatalogDocument } from '../../features/video/project/effect-bundle/catalog/resolution';
 import { resolveReviewAssetBytes } from '../../workflows/video-review/asset-bytes';
-import type { LoadedReview } from './use-session';
+import type { LoadedReview } from '../../composition/video-review/use-session';
 
 const id = z.string().min(1).max(512);
 const query = z.discriminatedUnion('kind', [

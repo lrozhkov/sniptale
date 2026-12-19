@@ -5,7 +5,7 @@ import {
   attachProjectVisual,
   type PresentationAction,
   type ImageAction,
-} from './project-images';
+} from '../../composition/video-review/project-images';
 import { getEffectBundle } from '../../composition/persistence/effect-bundles';
 import { applyReviewAnnotationCatalogDocument } from '../../workflows/video-review/annotation-acquisition';
 import { z } from 'zod';
@@ -19,7 +19,7 @@ import {
   parseReviewOperation,
 } from '../../features/video/review/validation';
 import type { ReviewEditorChange } from '../../workflows/video-review/session-types';
-import type { LoadedReview } from './use-session';
+import type { LoadedReview } from '../../composition/video-review/use-session';
 import type { projectEvents } from './project-events';
 
 type Session = LoadedReview['session'];

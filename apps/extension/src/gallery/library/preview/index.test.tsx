@@ -27,7 +27,7 @@ vi.mock('../ui', async (importOriginal) => ({
   formatDate: formatDateMock,
 }));
 
-vi.mock('../../video-review', () => ({
+vi.mock('../../../composition/video-review', () => ({
   VideoReview({
     aggregateId,
     route,

@@ -37,7 +37,7 @@ vi.mock('../../../composition/persistence/image-workspaces/read', async (origina
   listImageProjectsForEditing: async () => [],
 }));
 
-vi.mock('../../video-review', () => ({
+vi.mock('../../../composition/video-review', () => ({
   VideoReview: (props: { aggregateId: string; onBack(): void }) => (
     <button data-test-review={props.aggregateId} onClick={props.onBack}>
       Back

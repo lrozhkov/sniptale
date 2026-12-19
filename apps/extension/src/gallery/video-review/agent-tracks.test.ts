@@ -90,7 +90,9 @@ it('exposes only captured feedback references in the requested source window', a
     const state = session.getSnapshot();
     const request = { type: 'tracks.read', catalog: { kind: 'captured', start: 0 } } as const;
     const signal = new AbortController().signal;
-    const telemetry: NonNullable<import('./use-session').LoadedReview['telemetry']> = {
+    const telemetry: NonNullable<
+      import('../../composition/video-review/use-session').LoadedReview['telemetry']
+    > = {
       recordingId: 'r',
       createdAt: 1,
       updatedAt: 1,

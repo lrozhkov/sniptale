@@ -12,7 +12,7 @@ export const PRODUCT_TEST_GLOBS = [
 
 export const JSDOM_VM_THREADS_COMPATIBILITY_FILES = [
   {
-    file: 'apps/extension/src/gallery/video-review/review.test.tsx',
+    file: 'apps/extension/src/composition/video-review/review.test.tsx',
     reason: 'validates host-realm structured-cloned records; exact threads proof passes',
   },
   {

@@ -7,7 +7,10 @@ import type {
 } from '../../features/video/review/types';
 import { REVIEW_SPEED_RATES } from '../../features/video/review/speed';
 import type { EditingBatchIssue } from '@sniptale/runtime-contracts/video/editing';
-import { attachProjectImage, attachProjectVisual } from './project-images';
+import {
+  attachProjectImage,
+  attachProjectVisual,
+} from '../../composition/video-review/project-images';
 import { AUDIO_OUTPUT_MAX_BYTES } from '../../contracts/ai/audio';
 import { probeStoredBackgroundRaster } from '../../workflows/background-images/intake';
 import { requestAIScenarioModelSelection } from '../../workflows/ai-settings/query';

@@ -4,6 +4,24 @@
   "description": "Complete exact-finding jscpd tool-noise baseline after repository-wide triage and justified consolidation.",
   "allowances": [
     {
+      "id": "00b2c6249e83c9b490540474883f3c1dbb20c5b519f042da3cf04219359d9a01",
+      "classification": "tool-noise",
+      "owner": "content/overlay/design-review/settings <-> composition/video-review",
+      "reason": "Independent host stylesheets: design-review settings CSS is inlined into the content-script Shadow DOM overlay (.sniptale-design-review-chrome / :host) and gallery inspector CSS runs on the extension page ([data-ui='gallery.videoReview.inspector']). The match straddles the tail of the neutral input focus border rule (excluding each host scope selector) and the opening @media (forced-colors: active) header whose bodies set different host-scoped custom properties.",
+      "removalCondition": "Remove when an accepted cross-host focus contract replaces both host stylesheets or when this exact detector pair disappears.",
+      "reviewBy": "2027-09-21",
+      "firstFile": {
+        "path": "apps/extension/src/composition/video-review/inspector.css",
+        "start": 96,
+        "end": 101
+      },
+      "secondFile": {
+        "path": "apps/extension/src/content/overlay/design-review/settings/styles.css",
+        "start": 109,
+        "end": 114
+      }
+    },
+    {
       "id": "02148ac7b09762f19e9f9f74869f8e4d007e24685cf15a1ba5eaa9cf2e6b8df8",
       "classification": "tool-noise",
       "owner": "apps/extension/src/composition/persistence/assets/resource-sessions.ts",
@@ -58,6 +76,24 @@
       }
     },
     {
+      "id": "0871d0b89a9ec9f6d09470346229c7bc3d7ecdaab6ffbffbb6973d8394c63b53",
+      "classification": "tool-noise",
+      "owner": "Gallery and Native camera layout controls",
+      "reason": "The optional legacy item and shrink/shift/overlay choices project the same compatibility contract. Gallery writes editor.setScreenBehavior; Native issues an exact clip camera-position edit. They retain different mutation authorities.",
+      "removalCondition": "Remove this record if screen-layout geometry or mutation authority is duplicated.",
+      "reviewBy": "2027-04-15",
+      "firstFile": {
+        "path": "apps/extension/src/composition/video-review/webcam-inspector.tsx",
+        "start": 258,
+        "end": 271
+      },
+      "secondFile": {
+        "path": "apps/extension/src/video-editor/workspace/sidebar/selection/inputs/camera-layout.tsx",
+        "start": 183,
+        "end": 196
+      }
+    },
+    {
       "id": "0bbce45b2c9848bfd72db46c879ddc5d79bc0a895ad509edef708f84d9d5d34b",
       "classification": "tool-noise",
       "owner": "background-design-review-session and background-page-recovery",
@@ -109,6 +145,24 @@
         "path": "apps/extension/src/ui/compact-inspector-controls/inspector-surface.css",
         "start": 830,
         "end": 838
+      }
+    },
+    {
+      "id": "0c01093fa9c1e3b286ef1a9b1866262bb9e8374ce8fd319ee48203b1cb997877",
+      "classification": "tool-noise",
+      "owner": "apps/extension/src/composition/video-review/cursor-path-overlay.tsx",
+      "reason": "Gesture cleanup clears distinct local drafts; review commits directly, editor through guarded history.",
+      "removalCondition": "Remove when gesture lifetime/commit contract converges or exact pair disappears.",
+      "reviewBy": "2027-09-01",
+      "firstFile": {
+        "path": "apps/extension/src/composition/video-review/cursor-path-overlay.tsx",
+        "start": 343,
+        "end": 356
+      },
+      "secondFile": {
+        "path": "apps/extension/src/video-editor/preview/stage/point-overlay/cursor-path.tsx",
+        "start": 347,
+        "end": 360
       }
     },
     {
@@ -235,42 +289,6 @@
         "path": "apps/extension/src/ui/compact-inspector-controls/inspector-surface.css",
         "start": 842,
         "end": 848
-      }
-    },
-    {
-      "id": "163cd19776e9e23bc7a2f0845a6dfa03024ed2468af2e8603eec4a4cea66695e",
-      "classification": "tool-noise",
-      "owner": "apps/extension/src/gallery/video-review/speech-panel.tsx",
-      "reason": "Gallery uses SelectField and its recognition command. Montage uses OptionButtonsField and inspector callbacks. Shared option literals do not unify field controls.",
-      "removalCondition": "Remove when this exact match disappears or an accepted common owner replaces the stated contract distinction.",
-      "reviewBy": "2027-04-28",
-      "firstFile": {
-        "path": "apps/extension/src/gallery/video-review/speech-panel.tsx",
-        "start": 646,
-        "end": 653
-      },
-      "secondFile": {
-        "path": "apps/extension/src/video-editor/workspace/sidebar/selection/inspection/recognition.tsx",
-        "start": 216,
-        "end": 223
-      }
-    },
-    {
-      "id": "16bd736a9bf01eb1dfa3b748742414433f646eb2962effe9c286610fef03bb42",
-      "classification": "tool-noise",
-      "owner": "apps/extension/src/gallery/video-review/text-voice-panel.tsx",
-      "reason": "Gallery changeProfile invalidates disposable takes. Scenario reset can refuse while it owns selected targets and previews. Equal profile reset flags retain separate operation lifetimes.",
-      "removalCondition": "Remove when this exact match disappears or an accepted common owner replaces the stated contract distinction.",
-      "reviewBy": "2027-04-28",
-      "firstFile": {
-        "path": "apps/extension/src/gallery/video-review/text-voice-panel.tsx",
-        "start": 183,
-        "end": 189
-      },
-      "secondFile": {
-        "path": "apps/extension/src/scenario-editor/page-shell/tour/narration-ai.tsx",
-        "start": 63,
-        "end": 69
       }
     },
     {
@@ -433,6 +451,24 @@
         "path": "apps/extension/src/background/media/video/runtime/handlers/state/recording-state.ts",
         "start": 238,
         "end": 246
+      }
+    },
+    {
+      "id": "2001072f75a3711ec6f02aba92b435b2f8891d0c82f3894439a1e7ef95ca9051",
+      "classification": "tool-noise",
+      "owner": "editor/image-surface <-> composition/video-review",
+      "reason": "Independent extension-page hosts with separate CSS bundles and custom properties (--sniptale-editor-focus-outline-offset nested across nine image-editor workspace/portal containers versus --review-inspector-focus-outline-offset on [data-ui='gallery.videoReview.inspector']). The match starts mid-declaration after the differing custom property name, spans an explanatory comment, and stops at the next host-scoped selector.",
+      "removalCondition": "Remove when an accepted cross-host focus contract replaces both host stylesheets or when this exact detector pair disappears.",
+      "reviewBy": "2027-09-21",
+      "firstFile": {
+        "path": "apps/extension/src/composition/video-review/inspector.css",
+        "start": 27,
+        "end": 32
+      },
+      "secondFile": {
+        "path": "apps/extension/src/editor/image-surface.css",
+        "start": 35,
+        "end": 40
       }
     },
     {
@@ -616,42 +652,6 @@
       }
     },
     {
-      "id": "28b800992c9649204d5569e71497c1e6fd83cf26819dc564eb81c42c1fd1bc36",
-      "classification": "tool-noise",
-      "owner": "apps/extension/src/gallery/video-review/use-text-rewrite.ts",
-      "reason": "Gallery prepares a review workspace operation with its source guard and Apply receipt. Video prepares a project history operation. Equal selection assembly retains separate source authority.",
-      "removalCondition": "Remove when this exact match disappears or an accepted common owner replaces the stated contract distinction.",
-      "reviewBy": "2027-04-28",
-      "firstFile": {
-        "path": "apps/extension/src/gallery/video-review/use-text-rewrite.ts",
-        "start": 175,
-        "end": 185
-      },
-      "secondFile": {
-        "path": "apps/extension/src/video-editor/runtime/session/text-rewrite.ts",
-        "start": 329,
-        "end": 339
-      }
-    },
-    {
-      "id": "2c51df10850ef84a6b406a867db20a11e37832151d999693e22694dccae5a518",
-      "classification": "tool-noise",
-      "owner": "Gallery and Native camera-follow inspectors",
-      "reason": "The matched fields describe CameraFollowSettings and its scalar conversions. Gallery binds ReviewNumberRow with explicit precision and resets through onReset. Native binds DraftNumericRow and clears inherited values through onChange(undefined). Zone and movement interactions already share their control owners.",
-      "removalCondition": "Remove this record if a common fine-tune component can represent both interactions without renderer slots or changing precision/reset behavior.",
-      "reviewBy": "2027-04-15",
-      "firstFile": {
-        "path": "apps/extension/src/gallery/video-review/cursor-path-editor.tsx",
-        "start": 361,
-        "end": 380
-      },
-      "secondFile": {
-        "path": "apps/extension/src/video-editor/workspace/sidebar/selection/inspection/cursor-path.tsx",
-        "start": 416,
-        "end": 435
-      }
-    },
-    {
       "id": "2fa914cd0dbb992c0a6f8d1b58aeb457ed8e55f19e7bff2c02cf0c4a355d7c09",
       "classification": "tool-noise",
       "owner": "offscreen-runtime-routing",
@@ -703,6 +703,24 @@
         "path": "packages/ui/src/styles/toolbar/legacy-actions.css",
         "start": 41,
         "end": 52
+      }
+    },
+    {
+      "id": "3230fe488bd74534662970490ca0d222bcc6de6ce33958c2c1646c10a3ea697b",
+      "classification": "tool-noise",
+      "owner": "apps/extension/src/composition/video-review/speech-panel.tsx",
+      "reason": "Gallery uses SelectField and its recognition command. Montage uses OptionButtonsField and inspector callbacks. Shared option literals do not unify field controls.",
+      "removalCondition": "Remove when this exact match disappears or an accepted common owner replaces the stated contract distinction.",
+      "reviewBy": "2027-04-28",
+      "firstFile": {
+        "path": "apps/extension/src/composition/video-review/speech-panel.tsx",
+        "start": 646,
+        "end": 653
+      },
+      "secondFile": {
+        "path": "apps/extension/src/video-editor/workspace/sidebar/selection/inspection/recognition.tsx",
+        "start": 216,
+        "end": 223
       }
     },
     {
@@ -814,24 +832,6 @@
       }
     },
     {
-      "id": "38368a21c22b6e41e1eca2b5595e79eb523ed9f5ee2b7cc542117a280fc6405c",
-      "classification": "tool-noise",
-      "owner": "apps/extension/src/gallery/video-review/cursor-path-overlay.tsx",
-      "reason": "Review circles use review dimensions; editor ellipses use stage transforms and validated editor commits.",
-      "removalCondition": "Remove when coordinate and commit contracts converge or exact pair disappears.",
-      "reviewBy": "2027-09-01",
-      "firstFile": {
-        "path": "apps/extension/src/gallery/video-review/cursor-path-overlay.tsx",
-        "start": 194,
-        "end": 207
-      },
-      "secondFile": {
-        "path": "apps/extension/src/video-editor/preview/stage/point-overlay/cursor-path.tsx",
-        "start": 425,
-        "end": 438
-      }
-    },
-    {
       "id": "3a67daefe8aff6c92f9cef8dfde2a2196870b696efceca19e24654e713c8e282",
       "classification": "tool-noise",
       "owner": "apps/extension/src/composition/persistence",
@@ -883,42 +883,6 @@
         "path": "apps/extension/src/offscreen/project-export/renderer/source-sampling-plan.ts",
         "start": 130,
         "end": 136
-      }
-    },
-    {
-      "id": "3c57c58ff692095476e2d8e57c85c770b9d0318fb8bff0d1a62b5fa3c44c86b7",
-      "classification": "tool-noise",
-      "owner": "apps/extension/src/composition/background-resources and gallery/video-review",
-      "reason": "Exact configuration calls connect shared header/list views to different listing owners. Query state, status and cards already have common presentation operations; available views, retry, media admission and thumbnail lifetime remain owner-local. Another container would only forward a props bag.",
-      "removalCondition": "Remove when this exact pair disappears; reassess if executable acquisition, filtering, lifecycle or rendering is duplicated, or one owner legitimately owns both compositions.",
-      "reviewBy": "2027-09-01",
-      "firstFile": {
-        "path": "apps/extension/src/composition/background-resources/library.tsx",
-        "start": 128,
-        "end": 140
-      },
-      "secondFile": {
-        "path": "apps/extension/src/gallery/video-review/presentation-library.tsx",
-        "start": 76,
-        "end": 88
-      }
-    },
-    {
-      "id": "3d9b1e48f63f93f99678220f885f646d739e9c4c5fb0ea80f001370e8026df2d",
-      "classification": "tool-noise",
-      "owner": "apps/extension/src/gallery/video-review/timeline-toolbar.css",
-      "reason": "A hovered pressed destination toggle and any hovered enabled Play button use the same field color tokens. The destination selector requires a pressed state. The transport selector applies while playing or paused.",
-      "removalCondition": "Remove when one hover selector covers these control states or the exact pair disappears.",
-      "reviewBy": "2027-04-15",
-      "firstFile": {
-        "path": "apps/extension/src/gallery/video-review/timeline-toolbar.css",
-        "start": 201,
-        "end": 206
-      },
-      "secondFile": {
-        "path": "apps/extension/src/gallery/video-review/timeline-toolbar.css",
-        "start": 341,
-        "end": 346
       }
     },
     {
@@ -1030,24 +994,6 @@
       }
     },
     {
-      "id": "4778bf30921da45274c3a85a33af76e806ea00239dfe062662348e307543a2ef",
-      "classification": "tool-noise",
-      "owner": "Gallery and Native camera appearance controls",
-      "reason": "The four camera shape labels are shared enum metadata. Gallery performs its own shape admission/update while Native calls its camera appearance patch owner and applies disabled policy. Both reuse their existing select control; shape geometry is not copied.",
-      "removalCondition": "Remove this record if camera silhouette/crop computation is duplicated in the inspectors.",
-      "reviewBy": "2027-04-15",
-      "firstFile": {
-        "path": "apps/extension/src/gallery/video-review/webcam-inspector.tsx",
-        "start": 444,
-        "end": 451
-      },
-      "secondFile": {
-        "path": "apps/extension/src/video-editor/workspace/sidebar/selection/inputs/camera-appearance.tsx",
-        "start": 72,
-        "end": 79
-      }
-    },
-    {
       "id": "47d29325d2c4f87c5a5476ac2e043e0dc203de0ae6037da601093ab04c5864e6",
       "classification": "tool-noise",
       "owner": "packages/ui/src/styles/ai-modal/shell.css",
@@ -1081,6 +1027,24 @@
         "path": "packages/ui/src/styles/overlays/countdown.css",
         "start": 43,
         "end": 48
+      }
+    },
+    {
+      "id": "4a64ff1eb933e186745071560eb9f24008e24f0088fc70ca18ae5878297570c1",
+      "classification": "tool-noise",
+      "owner": "apps/extension/src/composition/video-review/cursor-path-overlay.tsx",
+      "reason": "Review circles use review dimensions; editor ellipses use stage transforms and validated editor commits.",
+      "removalCondition": "Remove when coordinate and commit contracts converge or exact pair disappears.",
+      "reviewBy": "2027-09-01",
+      "firstFile": {
+        "path": "apps/extension/src/composition/video-review/cursor-path-overlay.tsx",
+        "start": 194,
+        "end": 207
+      },
+      "secondFile": {
+        "path": "apps/extension/src/video-editor/preview/stage/point-overlay/cursor-path.tsx",
+        "start": 425,
+        "end": 438
       }
     },
     {
@@ -1192,24 +1156,6 @@
       }
     },
     {
-      "id": "50bcf947badfa6d46fa5b133ac12b8ee7360b1d3392be69516e9c641dfc7a3bc",
-      "classification": "tool-noise",
-      "owner": "Gallery and Native camera-follow inspectors",
-      "reason": "The matched field names, ranges, and conversions describe CameraFollowSettings. Both hosts use DraftNumericRow for zone size. Gallery resets through onReset. Native clears inherited values through onChange(undefined). The fragment adds no rendering or source authority.",
-      "removalCondition": "Remove this record if a directly reusable existing fine-tune control can replace both without renderer factories.",
-      "reviewBy": "2027-04-15",
-      "firstFile": {
-        "path": "apps/extension/src/gallery/video-review/cursor-path-editor.tsx",
-        "start": 430,
-        "end": 452
-      },
-      "secondFile": {
-        "path": "apps/extension/src/video-editor/workspace/sidebar/selection/inspection/cursor-path.tsx",
-        "start": 485,
-        "end": 507
-      }
-    },
-    {
       "id": "52732c12cd52c3ae0efc32fa3650b18de507a63b188e45b7196fd6e7985391f3",
       "classification": "tool-noise",
       "owner": "background-design-review-session and background-page-recovery",
@@ -1261,42 +1207,6 @@
         "path": "apps/extension/src/content/parser/export-manager/diagnostics/extended-evidence.ts",
         "start": 42,
         "end": 48
-      }
-    },
-    {
-      "id": "55c9650fe27556e3128c6bd0390aaa4b58de111313ce37fa8381f092b2829d8d",
-      "classification": "tool-noise",
-      "owner": "apps/extension/src/gallery/video-review/field-surfaces.css",
-      "reason": "Compact inspector text toggles and text label truncation target the same five panels. The first selector sets the compact row grid. The second targets a nested label span in every layout.",
-      "removalCondition": "Remove when one panel class owns both selectors or the exact pair disappears.",
-      "reviewBy": "2027-04-15",
-      "firstFile": {
-        "path": "apps/extension/src/gallery/video-review/field-surfaces.css",
-        "start": 112,
-        "end": 120
-      },
-      "secondFile": {
-        "path": "apps/extension/src/gallery/video-review/field-surfaces.css",
-        "start": 85,
-        "end": 93
-      }
-    },
-    {
-      "id": "5688f87d673fb526196a63c6b081c56978f5dec677aeb142e210d5592705f77c",
-      "classification": "tool-noise",
-      "owner": "apps/extension/src/gallery/video-review/cursor-path-overlay.tsx",
-      "reason": "Gesture cleanup clears distinct local drafts; review commits directly, editor through guarded history.",
-      "removalCondition": "Remove when gesture lifetime/commit contract converges or exact pair disappears.",
-      "reviewBy": "2027-09-01",
-      "firstFile": {
-        "path": "apps/extension/src/gallery/video-review/cursor-path-overlay.tsx",
-        "start": 343,
-        "end": 356
-      },
-      "secondFile": {
-        "path": "apps/extension/src/video-editor/preview/stage/point-overlay/cursor-path.tsx",
-        "start": 347,
-        "end": 360
       }
     },
     {
@@ -1372,6 +1282,24 @@
       }
     },
     {
+      "id": "5e9f1237eefc45e676bb2a05c472f2686873b00304a7182edc3a8be07525a8d5",
+      "classification": "tool-noise",
+      "owner": "apps/extension/src/composition/video-review/cursor-path-overlay.tsx",
+      "reason": "Event listener binding surrounds distinct draft shapes, coordinate adapters, commit gates and selection callbacks.",
+      "removalCondition": "Remove when a common gesture-session owner covers both or exact pair disappears.",
+      "reviewBy": "2027-09-01",
+      "firstFile": {
+        "path": "apps/extension/src/composition/video-review/cursor-path-overlay.tsx",
+        "start": 361,
+        "end": 378
+      },
+      "secondFile": {
+        "path": "apps/extension/src/video-editor/preview/stage/point-overlay/cursor-path.tsx",
+        "start": 364,
+        "end": 381
+      }
+    },
+    {
       "id": "5ec5d10b74fa99875aad952c6fee3348251d51fd7cd307bc4dc817cf96d7b885",
       "classification": "tool-noise",
       "owner": "apps/extension/src/video-editor/workspace/sidebar/selection/effect-controls/panels",
@@ -1408,6 +1336,24 @@
       }
     },
     {
+      "id": "5fce0bf7655ff721efbc2c2447c076de55645f11e0f671b0bf94bd8d19ac66bd",
+      "classification": "tool-noise",
+      "owner": "Gallery and Native camera-follow inspectors",
+      "reason": "The matched fields project CameraFollowSettings into host adapters. Gallery binds ReviewNumberRow with explicit precision and a segmented ToggleField. Native binds DraftNumericRow and a checked ToggleField. Reset and inheritance policies remain local.",
+      "removalCondition": "Remove this record if shared field behavior can be reused directly without generic renderer-slot infrastructure or changing precision.",
+      "reviewBy": "2027-04-15",
+      "firstFile": {
+        "path": "apps/extension/src/composition/video-review/cursor-path-editor.tsx",
+        "start": 387,
+        "end": 398
+      },
+      "secondFile": {
+        "path": "apps/extension/src/video-editor/workspace/sidebar/selection/inspection/cursor-path.tsx",
+        "start": 441,
+        "end": 452
+      }
+    },
+    {
       "id": "617db21d37a5b0390187490e3b027e69a62ca30bf76fbcb2bbbfdccd762b9941",
       "classification": "tool-noise",
       "owner": "apps/extension/src/ui/preset-drawer/preset-drawer.css",
@@ -1423,24 +1369,6 @@
         "path": "apps/extension/src/ui/preset-drawer/preset-drawer.css",
         "start": 890,
         "end": 895
-      }
-    },
-    {
-      "id": "6192c4d4e812564be1b61835456e5c367c9b7e5ec7dfc20f250344e40533c48d",
-      "classification": "tool-noise",
-      "owner": "Gallery video-review inspector and shared compact inspector",
-      "reason": "The matched range includes unrelated preceding declaration tails, an identical explanatory comment, and @layer utilities. Subsequent selectors target Gallery row action buttons versus shared select/color field construction. No complete CSS rule or behavior matches.",
-      "removalCondition": "Remove this finding when comment/token changes make these exact lexical endpoints disappear.",
-      "reviewBy": "2027-04-15",
-      "firstFile": {
-        "path": "apps/extension/src/gallery/video-review/inspector.css",
-        "start": 248,
-        "end": 253
-      },
-      "secondFile": {
-        "path": "apps/extension/src/ui/compact-inspector-controls/inspector-surface.css",
-        "start": 259,
-        "end": 264
       }
     },
     {
@@ -1462,24 +1390,6 @@
       }
     },
     {
-      "id": "632f5aa816c137ba158bd5169b098681b902064cb76246003eacc2f3df07cd47",
-      "classification": "tool-noise",
-      "owner": "editor/image-surface <-> gallery/video-review",
-      "reason": "Independent extension-page hosts with separate CSS bundles and custom properties (--sniptale-editor-focus-outline-offset nested across nine image-editor workspace/portal containers versus --review-inspector-focus-outline-offset on [data-ui='gallery.videoReview.inspector']). The match starts mid-declaration after the differing custom property name, spans an explanatory comment, and stops at the next host-scoped selector.",
-      "removalCondition": "Remove when an accepted cross-host focus contract replaces both host stylesheets or when this exact detector pair disappears.",
-      "reviewBy": "2027-09-21",
-      "firstFile": {
-        "path": "apps/extension/src/editor/image-surface.css",
-        "start": 35,
-        "end": 40
-      },
-      "secondFile": {
-        "path": "apps/extension/src/gallery/video-review/inspector.css",
-        "start": 27,
-        "end": 32
-      }
-    },
-    {
       "id": "633782ebf4a500f9c1ce0b76b6a39d58ee1619d395b17206b3a966718c56c05f",
       "classification": "tool-noise",
       "owner": "packages/ui/src/styles/content-popover <-> packages/ui/src/styles/toolbar/transient",
@@ -1495,24 +1405,6 @@
         "path": "packages/ui/src/styles/toolbar/transient/feedback.css",
         "start": 58,
         "end": 63
-      }
-    },
-    {
-      "id": "64ce424f47cf8df91c013da4e87d6d82f05937c64d56553e1504d516fab06e99",
-      "classification": "tool-noise",
-      "owner": "apps/extension/src/gallery/video-review/voiceover-inspector.css",
-      "reason": "The input setup caption and the duration option label use the same secondary text tokens. The setup caption is a flex descendant. The duration label occupies its own grid cell.",
-      "removalCondition": "Remove when the recorder owns a common caption style for these slots or the exact pair disappears.",
-      "reviewBy": "2027-04-15",
-      "firstFile": {
-        "path": "apps/extension/src/gallery/video-review/voiceover-inspector.css",
-        "start": 31,
-        "end": 36
-      },
-      "secondFile": {
-        "path": "apps/extension/src/gallery/video-review/voiceover-inspector.css",
-        "start": 56,
-        "end": 61
       }
     },
     {
@@ -1642,6 +1534,24 @@
       }
     },
     {
+      "id": "6a0c081451c7036ee00142a5e2f63a2e2c03076ff9c55994575aee3e1d8a58a2",
+      "classification": "tool-noise",
+      "owner": "apps/extension/src/composition/background-resources and composition/video-review",
+      "reason": "Exact configuration calls connect shared header/list views to different listing owners. Query state, status and cards already have common presentation operations; available views, retry, media admission and thumbnail lifetime remain owner-local. Another container would only forward a props bag.",
+      "removalCondition": "Remove when this exact pair disappears; reassess if executable acquisition, filtering, lifecycle or rendering is duplicated, or one owner legitimately owns both compositions.",
+      "reviewBy": "2027-09-01",
+      "firstFile": {
+        "path": "apps/extension/src/composition/background-resources/library.tsx",
+        "start": 128,
+        "end": 140
+      },
+      "secondFile": {
+        "path": "apps/extension/src/composition/video-review/presentation-library.tsx",
+        "start": 76,
+        "end": 88
+      }
+    },
+    {
       "id": "6e1384ef94b9fc327263ed7a99568290be8c66bbdbacb0c09ab042527b75d23b",
       "classification": "tool-noise",
       "owner": "apps/extension/src/features/video/project/factories/project-recording.ts",
@@ -1693,24 +1603,6 @@
         "path": "packages/ui/src/product-feedback/confirm-dialog/index.tsx",
         "start": 201,
         "end": 209
-      }
-    },
-    {
-      "id": "714cd9b39eb079edf92da665004784999f8ad642f6e81589816763a172213ef4",
-      "classification": "tool-noise",
-      "owner": "Gallery and Native camera appearance controls",
-      "reason": "The classic/angle/center/nearest-edge labels and icons are declarative enum metadata for the camera shadow contract. Gallery writes camera state; Native adds disabled policy and writes clip edits. No shadow direction calculation or rendering is duplicated.",
-      "removalCondition": "Remove this record if shadow vector or geometry calculation appears in either inspector.",
-      "reviewBy": "2027-04-15",
-      "firstFile": {
-        "path": "apps/extension/src/gallery/video-review/webcam-inspector.tsx",
-        "start": 502,
-        "end": 515
-      },
-      "secondFile": {
-        "path": "apps/extension/src/video-editor/workspace/sidebar/selection/inputs/camera-appearance.tsx",
-        "start": 141,
-        "end": 154
       }
     },
     {
@@ -1783,6 +1675,24 @@
         "path": "apps/extension/src/content/overlay/design-review/feedback-panel/resize.ts",
         "start": 126,
         "end": 135
+      }
+    },
+    {
+      "id": "7553b286193df86253ed4a01f31472dd63cb1bdde38658de940e0b2f3a14b0da",
+      "classification": "tool-noise",
+      "owner": "Gallery and Native camera-follow inspectors",
+      "reason": "The matched field names, ranges, and conversions describe CameraFollowSettings. Both hosts use DraftNumericRow for zone size. Gallery resets through onReset. Native clears inherited values through onChange(undefined). The fragment adds no rendering or source authority.",
+      "removalCondition": "Remove this record if a directly reusable existing fine-tune control can replace both without renderer factories.",
+      "reviewBy": "2027-04-15",
+      "firstFile": {
+        "path": "apps/extension/src/composition/video-review/cursor-path-editor.tsx",
+        "start": 430,
+        "end": 452
+      },
+      "secondFile": {
+        "path": "apps/extension/src/video-editor/workspace/sidebar/selection/inspection/cursor-path.tsx",
+        "start": 485,
+        "end": 507
       }
     },
     {
@@ -1876,21 +1786,21 @@
       }
     },
     {
-      "id": "7b877a5f64cd3fbd2826bad4ad3fefca7d3b3364ee5bf899d403ae2b29f82509",
+      "id": "7cac5eb457903e13dc023b048d5c4db30b8b39fe2324f545693de47f3ae1341b",
       "classification": "tool-noise",
-      "owner": "apps/extension/src/gallery/video-review/cursor-path-overlay.tsx",
-      "reason": "Event listener binding surrounds distinct draft shapes, coordinate adapters, commit gates and selection callbacks.",
-      "removalCondition": "Remove when a common gesture-session owner covers both or exact pair disappears.",
-      "reviewBy": "2027-09-01",
+      "owner": "apps/extension/src/composition/video-review/voiceover-inspector.css",
+      "reason": "The input setup caption and the duration option label use the same secondary text tokens. The setup caption is a flex descendant. The duration label occupies its own grid cell.",
+      "removalCondition": "Remove when the recorder owns a common caption style for these slots or the exact pair disappears.",
+      "reviewBy": "2027-04-15",
       "firstFile": {
-        "path": "apps/extension/src/gallery/video-review/cursor-path-overlay.tsx",
-        "start": 361,
-        "end": 378
+        "path": "apps/extension/src/composition/video-review/voiceover-inspector.css",
+        "start": 31,
+        "end": 36
       },
       "secondFile": {
-        "path": "apps/extension/src/video-editor/preview/stage/point-overlay/cursor-path.tsx",
-        "start": 364,
-        "end": 381
+        "path": "apps/extension/src/composition/video-review/voiceover-inspector.css",
+        "start": 56,
+        "end": 61
       }
     },
     {
@@ -2002,24 +1912,6 @@
       }
     },
     {
-      "id": "85d0df816d062963e7a9adb72f2c1c054f18cb28abb520e5f191754d719076ec",
-      "classification": "tool-noise",
-      "owner": "editor/image-surface <-> gallery/video-review",
-      "reason": "Independent extension-page hosts with separate CSS bundles. Both suppress pointer-active focus rings on shared color-selector value triggers, but exclude their distinct outer host scope selectors (:is(.sniptale-image-workspace, .sniptale-content-popover) versus [data-ui='gallery.videoReview.inspector']) and include the trailing comment for the following text-field rule.",
-      "removalCondition": "Remove when an accepted cross-host focus contract replaces both host stylesheets or when this exact detector pair disappears.",
-      "reviewBy": "2027-09-21",
-      "firstFile": {
-        "path": "apps/extension/src/editor/image-surface.css",
-        "start": 112,
-        "end": 120
-      },
-      "secondFile": {
-        "path": "apps/extension/src/gallery/video-review/inspector.css",
-        "start": 86,
-        "end": 94
-      }
-    },
-    {
       "id": "88dc6ad10d1acff30967185af3e4143ce7e7a9b01c992e6977db305afcec353c",
       "classification": "tool-noise",
       "owner": "packages/ui/src/styles/product-form-controls/range.css",
@@ -2038,21 +1930,21 @@
       }
     },
     {
-      "id": "88e4d81e47e538645b64a91df881d7fb0deb44b2cdab17804fe10d77fd65d04d",
+      "id": "894196e7c91e9b0791f43a08364c1ba9d9b8a56b22dd7f011f2602a8dd491349",
       "classification": "tool-noise",
-      "owner": "apps/extension/src/gallery/video-review/field-surfaces.css <-> apps/extension/src/ui/compact-inspector-controls/inspector-surface.css",
-      "reason": "The Gallery definition-list row and the shared editor parameter row use the same sizing tokens for label and value alignment. The metadata row uses baseline alignment and fixed vertical padding. The field row has stacked and control-specific overrides.",
-      "removalCondition": "Remove when one sizing rule serves both metadata and form rows or the exact pair disappears.",
+      "owner": "Gallery and Native camera-follow inspectors",
+      "reason": "The matched fields describe CameraFollowSettings and its scalar conversions. Gallery binds ReviewNumberRow with explicit precision and resets through onReset. Native binds DraftNumericRow and clears inherited values through onChange(undefined). Zone and movement interactions already share their control owners.",
+      "removalCondition": "Remove this record if a common fine-tune component can represent both interactions without renderer slots or changing precision/reset behavior.",
       "reviewBy": "2027-04-15",
       "firstFile": {
-        "path": "apps/extension/src/gallery/video-review/field-surfaces.css",
-        "start": 42,
-        "end": 59
+        "path": "apps/extension/src/composition/video-review/cursor-path-editor.tsx",
+        "start": 361,
+        "end": 380
       },
       "secondFile": {
-        "path": "apps/extension/src/ui/compact-inspector-controls/inspector-surface.css",
-        "start": 406,
-        "end": 423
+        "path": "apps/extension/src/video-editor/workspace/sidebar/selection/inspection/cursor-path.tsx",
+        "start": 416,
+        "end": 435
       }
     },
     {
@@ -2107,24 +1999,6 @@
         "path": "apps/extension/src/features/simplify/engine/structure-topology.mjs",
         "start": 343,
         "end": 351
-      }
-    },
-    {
-      "id": "90a0b94c9804a5bcc4649171523ccfe758661cb1dadba0b02b77122e28d488b4",
-      "classification": "tool-noise",
-      "owner": "editor/image-surface <-> gallery/video-review",
-      "reason": "Independent extension-page hosts enumerate the same shared composite-control selectors inside distinct host-scoped focus contracts (six image-editor workspace/dialog/portal surfaces using --sniptale-editor-focus-outline versus [data-ui='gallery.videoReview.inspector'] using --review-inspector-focus-outline). The match stops at outline: var( before the host-specific custom property.",
-      "removalCondition": "Remove when an accepted cross-host focus contract replaces both host stylesheets or when this exact detector pair disappears.",
-      "reviewBy": "2027-09-21",
-      "firstFile": {
-        "path": "apps/extension/src/editor/image-surface.css",
-        "start": 60,
-        "end": 71
-      },
-      "secondFile": {
-        "path": "apps/extension/src/gallery/video-review/inspector.css",
-        "start": 39,
-        "end": 50
       }
     },
     {
@@ -2251,24 +2125,6 @@
         "path": "packages/ui/src/styles/glass/popover-controls.css",
         "start": 62,
         "end": 73
-      }
-    },
-    {
-      "id": "95f244ac8a8ba4b4751e4072ae92507a3b551e690568d9e770ae44aa4046ca81",
-      "classification": "tool-noise",
-      "owner": "Gallery and Native camera layout controls",
-      "reason": "The optional legacy item and shrink/shift/overlay choices project the same compatibility contract. Gallery writes editor.setScreenBehavior; Native issues an exact clip camera-position edit. They retain different mutation authorities.",
-      "removalCondition": "Remove this record if screen-layout geometry or mutation authority is duplicated.",
-      "reviewBy": "2027-04-15",
-      "firstFile": {
-        "path": "apps/extension/src/gallery/video-review/webcam-inspector.tsx",
-        "start": 258,
-        "end": 271
-      },
-      "secondFile": {
-        "path": "apps/extension/src/video-editor/workspace/sidebar/selection/inputs/camera-layout.tsx",
-        "start": 183,
-        "end": 196
       }
     },
     {
@@ -2434,21 +2290,21 @@
       }
     },
     {
-      "id": "9f3f646953aa2d728a7f5d7c18a21ebea2430a6352cb97dca3f7e416d7d016b3",
+      "id": "9f7f8ca0d76e0b1bdcbf01623b935ff289925d5426041aa73e6e55bf9d82a306",
       "classification": "tool-noise",
-      "owner": "Gallery and Native inspector paint transaction owners",
-      "reason": "The fragment schedules independent inspector paint transactions and completes their cleanup. Retirement, source acquisition, acceptance, failure, cancellation, reset, and resource ownership remain local. Matching scheduling syntax does not establish shared lifecycle authority.",
-      "removalCondition": "Remove if this exact match disappears or an accepted common transaction owner replaces the distinct lifecycle policies.",
-      "reviewBy": "2027-06-10",
+      "owner": "editor/image-surface <-> composition/video-review",
+      "reason": "Independent extension-page hosts with separate CSS bundles. Both suppress pointer-active focus rings on shared color-selector value triggers, but exclude their distinct outer host scope selectors (:is(.sniptale-image-workspace, .sniptale-content-popover) versus [data-ui='gallery.videoReview.inspector']) and include the trailing comment for the following text-field rule.",
+      "removalCondition": "Remove when an accepted cross-host focus contract replaces both host stylesheets or when this exact detector pair disappears.",
+      "reviewBy": "2027-09-21",
       "firstFile": {
-        "path": "apps/extension/src/gallery/video-review/presentation-media-paint.ts",
-        "start": 184,
-        "end": 203
+        "path": "apps/extension/src/composition/video-review/inspector.css",
+        "start": 86,
+        "end": 94
       },
       "secondFile": {
-        "path": "apps/extension/src/video-editor/workspace/sidebar/selection/inspection/scene-bookend-preview-render.ts",
-        "start": 336,
-        "end": 355
+        "path": "apps/extension/src/editor/image-surface.css",
+        "start": 112,
+        "end": 120
       }
     },
     {
@@ -2740,24 +2596,6 @@
       }
     },
     {
-      "id": "af682bbc6fb9c07a8af977a63fba8b5a06becd56dbd11ab90934fdc662681386",
-      "classification": "tool-noise",
-      "owner": "apps/extension/src/gallery/video-review/timeline-toolbar.css",
-      "reason": "An open viewport toggle and an active transport button share neutral selected colors. The toggle thickens its pressed icon stroke. The transport translates the play icon in its paused state.",
-      "removalCondition": "Remove when one selected-state style owns both viewport and transport states or the exact pair disappears.",
-      "reviewBy": "2027-04-15",
-      "firstFile": {
-        "path": "apps/extension/src/gallery/video-review/timeline-toolbar.css",
-        "start": 174,
-        "end": 179
-      },
-      "secondFile": {
-        "path": "apps/extension/src/gallery/video-review/timeline-toolbar.css",
-        "start": 346,
-        "end": 351
-      }
-    },
-    {
       "id": "b07219f2e5af149f429fb7410de2f9d0a3a0aad276c90a83a758646d13147236",
       "classification": "tool-noise",
       "owner": "tooling/design-reference example entry pages",
@@ -3046,6 +2884,24 @@
       }
     },
     {
+      "id": "c55c08d615cf28c03f497e32f0a80d14b268772517c75dd4741a285b1f80c233",
+      "classification": "tool-noise",
+      "owner": "editor/image-surface <-> composition/video-review",
+      "reason": "Independent extension-page hosts enumerate the same shared composite-control selectors inside distinct host-scoped focus contracts (six image-editor workspace/dialog/portal surfaces using --sniptale-editor-focus-outline versus [data-ui='gallery.videoReview.inspector'] using --review-inspector-focus-outline). The match stops at outline: var( before the host-specific custom property.",
+      "removalCondition": "Remove when an accepted cross-host focus contract replaces both host stylesheets or when this exact detector pair disappears.",
+      "reviewBy": "2027-09-21",
+      "firstFile": {
+        "path": "apps/extension/src/composition/video-review/inspector.css",
+        "start": 39,
+        "end": 50
+      },
+      "secondFile": {
+        "path": "apps/extension/src/editor/image-surface.css",
+        "start": 60,
+        "end": 71
+      }
+    },
+    {
       "id": "c643afa1b617676931b7b000cdca46809025981c237f46cb5eddeaa8bacc7f54",
       "classification": "tool-noise",
       "owner": "Scenario Tour Player range thumb styles",
@@ -3100,21 +2956,21 @@
       }
     },
     {
-      "id": "c9921a2ef9d658966e4179ca5bb67ba4350da637125e84c647330ec8073092ed",
+      "id": "c90f8445a9fda8ee42a7e9810be5c318eaae8bfb25d3d1422b9a04b22a2ed498",
       "classification": "tool-noise",
-      "owner": "apps/extension/src/gallery/video-review/timeline-chrome.tsx <-> apps/extension/src/video-editor/timeline/project/toolbar/project-menu.tsx",
-      "reason": "Gallery accepts controlled open state and lays out a 248 px viewport popup with zoom inputs. Montage owns its project menu state and a 240 px command popup. Both call the shared portal layout hook.",
-      "removalCondition": "Remove when the shared popup control owns both interfaces or the exact pair disappears.",
-      "reviewBy": "2027-04-15",
+      "owner": "apps/extension/src/composition/video-review/use-text-rewrite.ts",
+      "reason": "Gallery prepares a review workspace operation with its source guard and Apply receipt. Video prepares a project history operation. Equal selection assembly retains separate source authority.",
+      "removalCondition": "Remove when this exact match disappears or an accepted common owner replaces the stated contract distinction.",
+      "reviewBy": "2027-04-28",
       "firstFile": {
-        "path": "apps/extension/src/gallery/video-review/timeline-chrome.tsx",
-        "start": 451,
-        "end": 460
+        "path": "apps/extension/src/composition/video-review/use-text-rewrite.ts",
+        "start": 175,
+        "end": 185
       },
       "secondFile": {
-        "path": "apps/extension/src/video-editor/timeline/project/toolbar/project-menu.tsx",
-        "start": 95,
-        "end": 104
+        "path": "apps/extension/src/video-editor/runtime/session/text-rewrite.ts",
+        "start": 329,
+        "end": 339
       }
     },
     {
@@ -3169,6 +3025,24 @@
         "path": "packages/ui/src/styles/glass/input-controls.css",
         "start": 163,
         "end": 176
+      }
+    },
+    {
+      "id": "cc7842d5e24cee61f550d939348c510df7f43edf50397d8fdc7f9197ba792cc5",
+      "classification": "tool-noise",
+      "owner": "Gallery and Native camera appearance controls",
+      "reason": "The four camera shape labels are shared enum metadata. Gallery performs its own shape admission/update while Native calls its camera appearance patch owner and applies disabled policy. Both reuse their existing select control; shape geometry is not copied.",
+      "removalCondition": "Remove this record if camera silhouette/crop computation is duplicated in the inspectors.",
+      "reviewBy": "2027-04-15",
+      "firstFile": {
+        "path": "apps/extension/src/composition/video-review/webcam-inspector.tsx",
+        "start": 444,
+        "end": 451
+      },
+      "secondFile": {
+        "path": "apps/extension/src/video-editor/workspace/sidebar/selection/inputs/camera-appearance.tsx",
+        "start": 72,
+        "end": 79
       }
     },
     {
@@ -3280,21 +3154,21 @@
       }
     },
     {
-      "id": "d379f9ec0b1e6be3fe697a1dce28eeab417c829fa049b23f07e61b14ae8b87fa",
+      "id": "d22031288d07adad5357f4fd292ad91409322a24db20e4bc123e3c850937abeb",
       "classification": "tool-noise",
-      "owner": "Gallery and Native background inspector adapters",
-      "reason": "The fragment declares background motion enum labels and configures the existing SegmentedRow. Gallery submits a patch. Native commits scene settings and resets its preview. Selection behavior already belongs to the shared control.",
-      "removalCondition": "Remove if this exact match disappears or both hosts acquire the same settings update and preview lifecycle contract.",
+      "owner": "Gallery and Native inspector paint transaction owners",
+      "reason": "The fragment schedules independent inspector paint transactions and completes their cleanup. Retirement, source acquisition, acceptance, failure, cancellation, reset, and resource ownership remain local. Matching scheduling syntax does not establish shared lifecycle authority.",
+      "removalCondition": "Remove if this exact match disappears or an accepted common transaction owner replaces the distinct lifecycle policies.",
       "reviewBy": "2027-06-10",
       "firstFile": {
-        "path": "apps/extension/src/gallery/video-review/background-inspector.tsx",
-        "start": 134,
-        "end": 148
+        "path": "apps/extension/src/composition/video-review/presentation-media-paint.ts",
+        "start": 184,
+        "end": 203
       },
       "secondFile": {
-        "path": "apps/extension/src/video-editor/workspace/sidebar/selection/scene-background/fields.tsx",
-        "start": 114,
-        "end": 128
+        "path": "apps/extension/src/video-editor/workspace/sidebar/selection/inspection/scene-bookend-preview-render.ts",
+        "start": 336,
+        "end": 355
       }
     },
     {
@@ -3442,24 +3316,6 @@
       }
     },
     {
-      "id": "daa47a82c697056623cc9c0adf08e8752541ca3e0d773b6988be1b493b016d49",
-      "classification": "tool-noise",
-      "owner": "Gallery and Native camera-follow inspectors",
-      "reason": "The matched fields project CameraFollowSettings into host adapters. Gallery binds ReviewNumberRow with explicit precision and a segmented ToggleField. Native binds DraftNumericRow and a checked ToggleField. Reset and inheritance policies remain local.",
-      "removalCondition": "Remove this record if shared field behavior can be reused directly without generic renderer-slot infrastructure or changing precision.",
-      "reviewBy": "2027-04-15",
-      "firstFile": {
-        "path": "apps/extension/src/gallery/video-review/cursor-path-editor.tsx",
-        "start": 387,
-        "end": 398
-      },
-      "secondFile": {
-        "path": "apps/extension/src/video-editor/workspace/sidebar/selection/inspection/cursor-path.tsx",
-        "start": 441,
-        "end": 452
-      }
-    },
-    {
       "id": "dc4c4676fdbed71d9c743d74111462ca7cc5cca84418632990a869075f180a41",
       "classification": "tool-noise",
       "owner": "packages/ui/src/styles/overlays/ai-modal-overrides/actions.css",
@@ -3475,24 +3331,6 @@
         "path": "packages/ui/src/styles/overlays/ai-modal-overrides/actions.css",
         "start": 36,
         "end": 41
-      }
-    },
-    {
-      "id": "dc9609fe50783d439077048c508751237a7087104c60f870fb05a24f9bae3c0b",
-      "classification": "tool-noise",
-      "owner": "apps/extension/src/gallery/video-review/use-recognition.ts",
-      "reason": "Recognition owns Apply state and one accepted transcript. Speech owns multiple takes, completion and propagation. Equal controller setup does not define one publication lifetime.",
-      "removalCondition": "Remove when this exact match disappears or an accepted common owner replaces the stated contract distinction.",
-      "reviewBy": "2027-04-28",
-      "firstFile": {
-        "path": "apps/extension/src/gallery/video-review/use-recognition.ts",
-        "start": 108,
-        "end": 118
-      },
-      "secondFile": {
-        "path": "apps/extension/src/gallery/video-review/use-text-voice.ts",
-        "start": 135,
-        "end": 145
       }
     },
     {
@@ -3601,24 +3439,6 @@
         "path": "apps/extension/src/features/simplify/engine/media-components.mjs",
         "start": 137,
         "end": 146
-      }
-    },
-    {
-      "id": "f06707dcfc6b4591d5e61ef71749aff1a3cbcfe278fab8325ada45da88a592e9",
-      "classification": "tool-noise",
-      "owner": "content/overlay/design-review/settings <-> gallery/video-review",
-      "reason": "Independent host stylesheets: design-review settings CSS is inlined into the content-script Shadow DOM overlay (.sniptale-design-review-chrome / :host) and gallery inspector CSS runs on the extension page ([data-ui='gallery.videoReview.inspector']). The match straddles the tail of the neutral input focus border rule (excluding each host scope selector) and the opening @media (forced-colors: active) header whose bodies set different host-scoped custom properties.",
-      "removalCondition": "Remove when an accepted cross-host focus contract replaces both host stylesheets or when this exact detector pair disappears.",
-      "reviewBy": "2027-09-21",
-      "firstFile": {
-        "path": "apps/extension/src/content/overlay/design-review/settings/styles.css",
-        "start": 109,
-        "end": 114
-      },
-      "secondFile": {
-        "path": "apps/extension/src/gallery/video-review/inspector.css",
-        "start": 96,
-        "end": 101
       }
     },
     {
@@ -3766,6 +3586,24 @@
       }
     },
     {
+      "id": "fd98fc3cf4945be004c79c4854099534e183d725b438efedf0f8f9b42b218c79",
+      "classification": "tool-noise",
+      "owner": "Gallery and Native camera appearance controls",
+      "reason": "The classic/angle/center/nearest-edge labels and icons are declarative enum metadata for the camera shadow contract. Gallery writes camera state; Native adds disabled policy and writes clip edits. No shadow direction calculation or rendering is duplicated.",
+      "removalCondition": "Remove this record if shadow vector or geometry calculation appears in either inspector.",
+      "reviewBy": "2027-04-15",
+      "firstFile": {
+        "path": "apps/extension/src/composition/video-review/webcam-inspector.tsx",
+        "start": 502,
+        "end": 515
+      },
+      "secondFile": {
+        "path": "apps/extension/src/video-editor/workspace/sidebar/selection/inputs/camera-appearance.tsx",
+        "start": 141,
+        "end": 154
+      }
+    },
+    {
       "id": "ff05f3de76d6125840096aaaf2688118443c29837b02ed5949642bfdd6ee4d30",
       "classification": "tool-noise",
       "owner": "features/video/project/cursor-motion/apple pinned source artwork",
@@ -3781,24 +3619,6 @@
         "path": "apps/extension/src/features/video/project/cursor-motion/apple/hand1.svg",
         "start": 10,
         "end": 16
-      }
-    },
-    {
-      "id": "ffe461a656d5f63d34f46e44da59eebdd79ee799c68bcc5e829a378a512be01e",
-      "classification": "tool-noise",
-      "owner": "apps/extension/src/gallery/video-review/timeline-toolbar.css",
-      "reason": "The pressed notes and export buttons in toolbar utilities use the same tokens as pressed view controls inside the folded viewport popover. The controls have separate toolbar and popover states and hover scopes.",
-      "removalCondition": "Remove when one pressed-state style covers both surfaces or the exact pair disappears.",
-      "reviewBy": "2027-04-15",
-      "firstFile": {
-        "path": "apps/extension/src/gallery/video-review/timeline-toolbar.css",
-        "start": 190,
-        "end": 196
-      },
-      "secondFile": {
-        "path": "apps/extension/src/gallery/video-review/timeline-toolbar.css",
-        "start": 551,
-        "end": 557
       }
     }
   ]

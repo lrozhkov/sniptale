@@ -169,7 +169,7 @@ test('keyboard preview pixels match the export painter and latest command replac
       contents:
         "\n    import React from 'react';import {createRoot} from 'react-dom/client';i" +
         "mport {flushSync} from 'react-dom';\n    import {ReviewKeyOverlay} from './ap" +
-        "ps/extension/src/gallery/video-review/key-animation-overlay';\n    import {dr" +
+        "ps/extension/src/composition/video-review/key-animation-overlay';\n    import {dr" +
         "awReviewKeys} from './apps/extension/src/workflows/video-review/render-key-a" +
         "nimation';\n    import {REVIEW_KEY_DEFAULT} from './apps/extension/src/featur" +
         "es/video/project/action-feedback/key-animation';\n    export async function probe(){\n" +

@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { createReviewAgent } from './review-agent';
+import { createReviewAgent } from '../../composition/video-review/review-agent';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 

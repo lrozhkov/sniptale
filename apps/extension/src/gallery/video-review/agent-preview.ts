@@ -8,8 +8,8 @@ import { exportReviewedVideo } from '../../workflows/video-review/export-lifecyc
 import { probeReviewVideo } from '../../workflows/video-review/freeze-frame';
 import { extractReviewSpeechWav } from '../../workflows/video-review/speech-audio';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
-import type { LoadedReview } from './use-session';
-import type { useReviewExport } from './use-export';
+import type { LoadedReview } from '../../composition/video-review/use-session';
+import type { useReviewExport } from '../../composition/video-review/use-export';
 
 export type PreviewContext = {
   resource: LoadedReview;

@@ -10,7 +10,7 @@ import { MediaLibraryDeleteError } from '../../../composition/persistence/media-
 import { isMediaHubStorageError } from '../../../features/media-hub/storage-errors';
 import { writeBrowserClipboardItems } from '@sniptale/platform/browser/clipboard';
 import { translate } from '../../../platform/i18n';
-import { downloadGalleryBlob } from '../../shared/download';
+import { downloadGalleryBlob } from '../../../platform/media-utils/blob-download';
 import type { GallerySurfaceController } from './controller-types';
 import { MediaBackupFailure } from '../../../workflows/media-hub-backup/index';
 

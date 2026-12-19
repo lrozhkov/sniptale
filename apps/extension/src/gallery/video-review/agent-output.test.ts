@@ -33,7 +33,7 @@ vi.mock('../../workflows/media-hub-backup', () => ({
   exportMediaHubBackup: io.backup,
   createMediaHubBackupExportOptions: (value: unknown) => value,
 }));
-vi.mock('./use-size-estimate', () => ({
+vi.mock('../../composition/video-review/use-size-estimate', () => ({
   withReviewProbe: (
     _resource: unknown,
     _index: unknown,

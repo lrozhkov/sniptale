@@ -1,4 +1,4 @@
-import type { RecognitionView, RemoteTake } from './use-session';
+import type { RecognitionView, RemoteTake } from '../../composition/video-review/use-session';
 import { AudioJobProviderError } from '../../workflows/audio-jobs/failure';
 import type { VoiceJob } from './project-voice';
 

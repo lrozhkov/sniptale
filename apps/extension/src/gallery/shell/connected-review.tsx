@@ -1,9 +1,9 @@
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
-import { observeNavigation } from '../video-review/standalone-navigation';
+import { observeNavigation } from '../../composition/video-review/standalone-navigation';
 import { StandaloneSettings } from '../video-review/standalone-settings';
 import { GalleryApp } from './app-shell';
 import { translate } from '../../platform/i18n';
-import { ReviewFeedback } from '../video-review/feedback';
+import { ReviewFeedback } from '../../composition/video-review/feedback';
 import { backupConnection, downloadArchive } from '../library/actions/connected-backup';
 import {
   ReviewAudioContext,
@@ -13,7 +13,7 @@ import {
   type ReviewAudioSource,
   type ReviewPresentationSource,
   type DownloadReviewBackup,
-} from '../video-review/review-resources';
+} from '../../composition/video-review/review-resources';
 import type { connectedResources } from '../video-review/project-resources';
 import {
   useMemo,
@@ -23,7 +23,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { VideoReview } from '../video-review';
+import { VideoReview } from '../../composition/video-review';
 import type { connectedReview, ConnectedProject } from '../video-review/connected-session';
 
 export interface GalleryConnection extends Pick<

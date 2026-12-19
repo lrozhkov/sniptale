@@ -518,12 +518,14 @@ it('retains existing authorization policy proof when mapping editor catalog call
 it('retains pending-opening, cancellation and disposal proof for the Gallery reader owner', async () => {
   const module = await importOwnerMap();
   expect(
-    module.resolveMappedCoverageOwnerTests('apps/extension/src/gallery/video-review/use-session.ts')
+    module.resolveMappedCoverageOwnerTests(
+      'apps/extension/src/composition/video-review/use-session.ts'
+    )
   ).toEqual(
     expect.arrayContaining([
-      'apps/extension/src/gallery/video-review/use-session.purge.test.tsx',
-      'apps/extension/src/gallery/video-review/use-session.loaded.test.tsx',
-      'apps/extension/src/gallery/video-review/use-session.resources.test.tsx',
+      'apps/extension/src/composition/video-review/use-session.purge.test.tsx',
+      'apps/extension/src/composition/video-review/use-session.loaded.test.tsx',
+      'apps/extension/src/composition/video-review/use-session.resources.test.tsx',
     ])
   );
 });
@@ -893,7 +895,7 @@ it('keeps source-style timeline changes on exact mounted gesture and commit proo
   const module = await importOwnerMap();
   const { resolveLocalFocusedCoverageOwnerTests } =
     await import('./focused-coverage-owner-tests.mjs');
-  const root = 'apps/extension/src/gallery/video-review';
+  const root = 'apps/extension/src/composition/video-review';
   const expected = [`${root}/timeline-selection.test.tsx`, `${root}/use-source-styles.test.tsx`];
 
   expect(module.resolveMappedCoverageOwnerTests(`${root}/source-style-timeline.tsx`)).toEqual(
@@ -922,7 +924,7 @@ it.each([
 ] as const)('selects exact Gallery proof for %s', async (file, tests) => {
   const { resolveLocalFocusedCoverageOwnerTests } =
     await import('./focused-coverage-owner-tests.mjs');
-  const root = 'apps/extension/src/gallery/video-review';
+  const root = 'apps/extension/src/composition/video-review';
   expect(resolveLocalFocusedCoverageOwnerTests(`${root}/${file}`)).toEqual(
     tests.map((test) => `${root}/${test}`)
   );
@@ -945,14 +947,17 @@ it('selects source-style retained-byte, retry and future-version admission proof
 
 it('routes live tracking and source access to the inspector and protected frame tests', async () => {
   const { resolveMappedCoverageOwnerTests: tests } = await importOwnerMap();
-  const gallery = 'apps/extension/src/gallery/video-review';
+  const review = 'apps/extension/src/composition/video-review';
   const workflow = 'apps/extension/src/workflows/video-review';
   const tracking = `${workflow}/track-region.test.ts`;
-  expect(tests(`${gallery}/live-region-follow.tsx`)).toEqual(
-    expect.arrayContaining([tracking, `${gallery}/annotation-shape-inspector.test.tsx`])
+  expect(tests(`${review}/live-region-follow.tsx`)).toEqual(
+    expect.arrayContaining([tracking, `${review}/annotation-shape-inspector.test.tsx`])
   );
   expect(tests(`${workflow}/source-access.ts`)).toEqual(
-    expect.arrayContaining([tracking, `${gallery}/agent-output.test.ts`])
+    expect.arrayContaining([
+      tracking,
+      'apps/extension/src/gallery/video-review/agent-output.test.ts',
+    ])
   );
 });
 
@@ -960,23 +965,23 @@ it('keeps track control request queue changes on exact mounted and persistence p
   const module = await importOwnerMap();
   const { resolveLocalFocusedCoverageOwnerTests } =
     await import('./focused-coverage-owner-tests.mjs');
-  const gallery = 'apps/extension/src/gallery/video-review';
+  const review = 'apps/extension/src/composition/video-review';
   const workflow = 'apps/extension/src/workflows/video-review';
   const expected = [
-    `${gallery}/annotation-effects-editor.test.tsx`,
-    `${gallery}/connected-edits.test.ts`,
-    `${gallery}/review-selection.integration.test.tsx`,
-    `${gallery}/timeline-binding.test.tsx`,
-    `${gallery}/track-row.test.tsx`,
-    `${gallery}/use-advanced.autosave.test.tsx`,
-    `${gallery}/use-advanced.test.tsx`,
+    `${review}/annotation-effects-editor.test.tsx`,
+    `${review}/review-selection.integration.test.tsx`,
+    `${review}/timeline-binding.test.tsx`,
+    `${review}/track-row.test.tsx`,
+    `${review}/use-advanced.autosave.test.tsx`,
+    `${review}/use-advanced.test.tsx`,
+    'apps/extension/src/gallery/video-review/connected-edits.test.ts',
     `${workflow}/session-buffer-autosave.test.ts`,
     `${workflow}/session.autosave.test.ts`,
     `${workflow}/session.project-purge.test.ts`,
     `${workflow}/session.test.ts`,
   ];
 
-  const file = `${gallery}/use-track-control-requests.ts`;
+  const file = `${review}/use-track-control-requests.ts`;
   expect(module.resolveMappedCoverageOwnerTests(file)).toEqual(expected);
   expect(resolveLocalFocusedCoverageOwnerTests(file)).toEqual(expected);
 });

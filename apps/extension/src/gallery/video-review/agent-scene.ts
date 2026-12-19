@@ -54,7 +54,7 @@ import {
   reviewAnnotationTextAttachment,
   reviewAnnotationTextSelectionCorners,
   type ReviewAnnotationGeometry,
-} from './annotation-effects-geometry';
+} from '../../composition/video-review/annotation-effects-geometry';
 import type { OutputContext } from './agent-output';
 
 type State = ReturnType<OutputContext['resource']['session']['getSnapshot']>;

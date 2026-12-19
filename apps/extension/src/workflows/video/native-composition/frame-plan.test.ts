@@ -1,6 +1,6 @@
+// @vitest-environment jsdom
 import { DEFAULT_CAMERA_DEPTH } from '../../../features/video/project/motion/spatial';
 import { createDefaultCameraState } from '../../../features/video/composition/motion/defaults';
-// @vitest-environment jsdom
 import { createHash } from 'node:crypto';
 import { animationRuntimeDuration } from '../../../contracts/effect-runtime/animation';
 import { createEffectRuntimeFailure } from '../../../contracts/effect-runtime/identity';

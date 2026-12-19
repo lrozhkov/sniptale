@@ -1,6 +1,6 @@
+// @vitest-environment jsdom
 import { defaultVirtualCamera } from '../../project/motion/virtual-camera';
 import { DEFAULT_CAMERA_PERSPECTIVE, interpolateCameraSpatial } from '../../project/motion/spatial';
-// @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
 import { createReviewSpatialTextures } from './spatial-textures';
 import { createReviewSpatialRenderer } from './spatial-renderer';

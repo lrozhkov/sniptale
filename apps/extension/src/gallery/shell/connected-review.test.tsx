@@ -6,13 +6,13 @@ import {
   ReviewPresentationContext,
   ReviewBackupContext,
   ReviewCatalogContext,
-} from '../video-review/review-resources';
+} from '../../composition/video-review/review-resources';
 import { createRoot } from 'react-dom/client';
 import { ConnectedReview } from './connected-review';
 vi.mock('./app-shell', () => ({ GalleryApp: () => 'library' }));
 vi.mock('../video-review/standalone-settings', () => ({ StandaloneSettings: () => null }));
 vi.mock('../../platform/i18n', () => ({ translate: (s: string) => s }));
-vi.mock('../video-review/feedback', () => ({
+vi.mock('../../composition/video-review/feedback', () => ({
   ReviewFeedback: ({ message }: { message: string }) => message,
 }));
 function useSources() {
@@ -24,7 +24,7 @@ function useSources() {
   };
 }
 let sources: ReturnType<typeof useSources>;
-vi.mock('../video-review', () => ({
+vi.mock('../../composition/video-review', () => ({
   VideoReview({ onBack }: { onBack: () => void }) {
     sources = useSources();
     return <button onClick={onBack}>back</button>;

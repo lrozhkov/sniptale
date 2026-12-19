@@ -2,7 +2,7 @@ import type { ReviewPresence } from './project-review';
 import { replayReviewHistory } from '../../features/video/review/document';
 import { projectReviewWorkspace } from '../../workflows/video-review/session-durable-access';
 import type { ReviewSessionState } from '../../workflows/video-review/session-types';
-import type { LoadedReview } from './use-session';
+import type { LoadedReview } from '../../composition/video-review/use-session';
 
 type Workspace = ReviewSessionState['snapshot']['workspace'];
 type Session = LoadedReview['session'];

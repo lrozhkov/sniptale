@@ -1,4 +1,4 @@
-import { reviewSelectionSeekTarget } from './use-review-selection';
+import { reviewSelectionSeekTarget } from '../../composition/video-review/use-review-selection';
 import { reviewTargets } from '../../features/video/review/jobs';
 import type { projectView } from './connected-session';
 import { applyProjectUpdate, projectEvents } from './project-events';
@@ -1575,7 +1575,10 @@ it('binds captured pages to the window, telemetry generation and document versio
   await expect(unavailable.execute(request)).rejects.toThrow('history-unavailable');
   unavailable.close();
   await unavailable.session.dispose();
-  const resource: Pick<import('./use-session').LoadedReview, 'telemetry'> = {
+  const resource: Pick<
+    import('../../composition/video-review/use-session').LoadedReview,
+    'telemetry'
+  > = {
     telemetry: {
       recordingId: 'r',
       createdAt: 1,

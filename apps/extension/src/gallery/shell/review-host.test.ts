@@ -2,7 +2,7 @@
 import { expect, it, vi } from 'vitest';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
-import { createReviewAgent } from '../video-review/review-agent';
+import { createReviewAgent } from '../../composition/video-review/review-agent';
 import { galleryReviewHost } from './review-host';
 
 const pages = vi.hoisted(() => ({ openGalleryPage: vi.fn(), openVideoEditorPage: vi.fn() }));

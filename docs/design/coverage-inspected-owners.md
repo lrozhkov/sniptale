@@ -11,7 +11,7 @@ Rules cover Collections, Selection, Buttons, Properties, Fields, Layers, Navigat
 
 Inspected source paths use `apps/extension/src/`:
 
-- `gallery/video-review/{inspector,inspector-sections,scene-inspector,background-inspector,presentation-inspector}.tsx`
+- `composition/video-review/{inspector,inspector-sections,scene-inspector,background-inspector,presentation-inspector}.tsx`
 - `ui/watermark/inspector.tsx`
 - `ui/action-audio/fields.tsx`
 - `ui/presentation-join-fields.tsx`: Both editors share measured transition choices, duration, color and exact timing fields. Local adapters retain clocks, preview and history.

@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import type { ReviewAgent, ReviewControls } from './review-agent';
-import { reviewInput } from './review-write';
+import type { ReviewAgent, ReviewControls } from '../../composition/video-review/review-agent';
+import { reviewInput } from '../../composition/video-review/review-write';
 type Connection = NonNullable<ReturnType<ReviewAgent['getSnapshot']>>;
 export type ReviewPresence = Omit<Connection, 'requestId'>;
 export const reviewCommand = z.strictObject({

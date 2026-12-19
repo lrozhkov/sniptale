@@ -1,5 +1,5 @@
 import { originalTarget } from './original';
-import { useStandaloneNavigationBlock } from '../../video-review/standalone-navigation';
+import { useStandaloneNavigationBlock } from '../../../composition/video-review/standalone-navigation';
 import { ProductInput } from '@sniptale/ui/product-form-controls';
 import { RemoteProjectActions } from './remote-project-actions';
 import { NativeCacheActions } from './native-cache-actions';
@@ -9,7 +9,7 @@ import { InspectorFieldClear } from '../../../ui/compact-inspector-controls/text
 import { hasGalleryKeyboardLayer } from '../keyboard/context';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { clearGalleryQuickEditUrl, setGalleryQuickEditUrl } from '../../platform/browser-driver';
-import { VideoReview } from '../../video-review';
+import { VideoReview } from '../../../composition/video-review';
 import { translate } from '../../../platform/i18n';
 import { PreviewSourceField } from './source-field';
 import {

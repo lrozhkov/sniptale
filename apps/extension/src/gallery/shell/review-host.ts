@@ -1,6 +1,10 @@
 import { openGalleryPage, openVideoEditorPage } from '../../platform/navigation/extension-pages';
 import type { ContextType } from 'react';
-import type { ReviewHostContext, BindReviewAgent, OpenMontage } from '../video-review/review-host';
+import type {
+  ReviewHostContext,
+  BindReviewAgent,
+  OpenMontage,
+} from '../../composition/video-review/review-host';
 import { EditorSettingsButton, openDeliveryLog } from '../video-review/standalone-settings';
 
 /** A late import must not register the previous session over its replacement. */

@@ -22,7 +22,7 @@ import { createQuickEditBorder } from '../../../../apps/extension/src/features/v
 import {
   createReviewAnnotationGeometry,
   convertReviewAnnotationAttachment,
-} from '../../../../apps/extension/src/gallery/video-review/annotation-effects-geometry';
+} from '../../../../apps/extension/src/composition/video-review/annotation-effects-geometry';
 import { createQuickEditZoomRegion } from '../../../../apps/extension/src/features/video/review/advanced/zoom';
 import { quickEditSpatialTargetCamera } from '../../../../apps/extension/src/features/video/review/advanced/spatial';
 import { DEFAULT_CAMERA_PERSPECTIVE as DEFAULT_QUICK_EDIT_PERSPECTIVE } from '../../../../apps/extension/src/features/video/project/motion/spatial';

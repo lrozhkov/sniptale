@@ -1,6 +1,6 @@
 import type { AutosaveCapture, AutosaveKey } from '../../workflows/video-review/session-types';
 import type { EditorAction, EditorReceipt } from './project-commands';
-import type { LoadedReview } from './use-session';
+import type { LoadedReview } from '../../composition/video-review/use-session';
 
 type Session = LoadedReview['session'];
 type Staged = { capture: () => AutosaveCapture; version: string; started: number };

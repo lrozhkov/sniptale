@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { settings, request, type ExportStatus } from './export-contract';
+import {
+  settings,
+  request,
+  type ExportStatus,
+} from '../../composition/video-review/export-contract';
 import {
   exportReviewedVideo,
   snapshotPreviewFile,
@@ -11,7 +15,7 @@ import {
   type ReviewRenderSettings,
 } from '../../workflows/video-review/media-index';
 import type { OutputContext } from './agent-output';
-import { withReviewProbe } from './use-size-estimate';
+import { withReviewProbe } from '../../composition/video-review/use-size-estimate';
 import { estimateReviewExportSize } from '../../workflows/video-review/estimate-size';
 
 async function exportCodecs(dimensions: Parameters<typeof supportedReviewVideoCodecs>[1]) {

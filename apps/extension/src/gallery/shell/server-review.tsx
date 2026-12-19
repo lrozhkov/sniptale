@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { bindGalleryAgentSession } from '../video-review/agent-session';
-import { useReviewAdvanced } from '../video-review/use-advanced';
-import { useReviewSourceIndex } from '../video-review/use-export';
-import { useReviewAudioAssets } from '../video-review/use-review-audio';
-import { useReviewExportSettings } from '../video-review/use-review-export-settings';
-import { useLoadedReview, type LoadedReview } from '../video-review/use-session';
+import { useReviewAdvanced } from '../../composition/video-review/use-advanced';
+import { useReviewSourceIndex } from '../../composition/video-review/use-export';
+import { useReviewAudioAssets } from '../../composition/video-review/use-review-audio';
+import { useReviewExportSettings } from '../../composition/video-review/use-review-export-settings';
+import { useLoadedReview, type LoadedReview } from '../../composition/video-review/use-session';
 
 /** One project owner. Rendering is demand-driven via the output commands. */
 type Admission = { resolve(): void; reject(reason: unknown): void };

@@ -111,6 +111,7 @@ This inventory is projected from the live source tree. It is navigation data, no
 - `apps/extension/src/composition/persistence/web-snapshots`
 - `apps/extension/src/composition/picker-preferences`
 - `apps/extension/src/composition/surface-style-preset-resources`
+- `apps/extension/src/composition/video-review`
 - `apps/extension/src/composition/voice-input`
 - `apps/extension/src/contracts/aggregate-promotion.ts`
 - `apps/extension/src/contracts/ai`

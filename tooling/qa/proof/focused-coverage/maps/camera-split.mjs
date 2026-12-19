@@ -20,10 +20,10 @@ export const CAMERA_SPLIT_OWNER_MAPPINGS = [
   },
   {
     owner: 'review-camera-split-inspector',
-    productionFile: 'apps/extension/src/gallery/video-review/webcam-inspector.tsx',
+    productionFile: 'apps/extension/src/composition/video-review/webcam-inspector.tsx',
     reason:
       'The Gallery inspector persists split layout and returns to the authored dock placement.',
-    testFiles: ['apps/extension/src/gallery/video-review/webcam-ui.test.tsx'],
+    testFiles: ['apps/extension/src/composition/video-review/webcam-ui.test.tsx'],
   },
   {
     owner: 'native-camera-split-layout-buttons',

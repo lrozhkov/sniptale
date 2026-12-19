@@ -24,7 +24,7 @@ import { inspectMediaFileConflicts } from '../library/actions/media-file-conflic
 import { ensureGalleryItemThumbnail } from '../library/items/thumbnails';
 import { blobToDataUrl } from '../../platform/media-utils/data-url';
 import { canOpenGalleryProject, type GalleryItem } from '../library/items/types';
-import { canNavigateStandalone } from '../video-review/standalone-navigation';
+import { canNavigateStandalone } from '../../composition/video-review/standalone-navigation';
 import { flushSync } from 'react-dom';
 import { loadGalleryLibrarySnapshot } from '../library/snapshot';
 import { StandaloneSettings } from '../video-review/standalone-settings';
@@ -37,7 +37,7 @@ import { importMediaHubBackup, inspectMediaHubBackup } from '../../workflows/med
 import { inspectMediaHubBackupV6 } from '../../workflows/media-hub-backup/v6/inspect';
 import { importMediaFile } from '../library/actions/media-file-import';
 import { ServerReview } from './server-review';
-import { VideoReview } from '../video-review';
+import { VideoReview } from '../../composition/video-review';
 import { GalleryApp } from './app-shell';
 
 type Target = { aggregateId: string; sourceMediaId?: string };
@@ -356,7 +356,7 @@ export function StandaloneReview() {
             savedSnapshot(
               version: string
             ): ReturnType<
-              import('../video-review/use-session').LoadedReview['session']['getSnapshot']
+              import('../../composition/video-review/use-session').LoadedReview['session']['getSnapshot']
             >['snapshot'];
           }
         | undefined;

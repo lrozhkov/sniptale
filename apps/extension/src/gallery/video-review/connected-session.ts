@@ -3,7 +3,7 @@ import { projectReviewWorkspace } from '../../workflows/video-review/session-dur
 import { connectedReviewControls, type ReviewPresence } from './project-review';
 import { connectedEdits, type Submit } from './connected-edits';
 import { applyProjectUpdate, type ProjectUpdate } from './project-events';
-import type { LoadedReview } from './use-session';
+import type { LoadedReview } from '../../composition/video-review/use-session';
 import type { OutputContext } from './agent-output';
 import type { ConnectedOriginal } from '../../workflows/video-review/original-source';
 

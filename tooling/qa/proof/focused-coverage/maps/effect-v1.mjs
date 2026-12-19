@@ -43,15 +43,15 @@ export const EFFECT_V1_OWNER_MAPPINGS = [
   {
     exclusive: true,
     owner: 'source-filter-zoom-preview-preparation',
-    productionFile: 'apps/extension/src/gallery/video-review/zoom-preview-camera.ts',
+    productionFile: 'apps/extension/src/composition/video-review/zoom-preview-camera.ts',
     reason:
       'Prepared camera forwards source filters to the existing Canvas/GPU inspector paths without stale revisions.',
     testFiles: [
-      'apps/extension/src/gallery/video-review/zoom-preview-preparation.test.tsx',
-      'apps/extension/src/gallery/video-review/zoom-preview-canvas.test.tsx',
-      'apps/extension/src/gallery/video-review/zoom-preview-gpu.test.ts',
-      'apps/extension/src/gallery/video-review/zoom-preview-paint.test.ts',
-      'apps/extension/src/gallery/video-review/zoom-preview-follow.test.tsx',
+      'apps/extension/src/composition/video-review/zoom-preview-preparation.test.tsx',
+      'apps/extension/src/composition/video-review/zoom-preview-canvas.test.tsx',
+      'apps/extension/src/composition/video-review/zoom-preview-gpu.test.ts',
+      'apps/extension/src/composition/video-review/zoom-preview-paint.test.ts',
+      'apps/extension/src/composition/video-review/zoom-preview-follow.test.tsx',
     ],
   },
   {
@@ -96,8 +96,8 @@ export const EFFECT_V1_OWNER_MAPPINGS = [
     reason: 'Controlled filter fields preserve each editor command and history owner.',
     testFiles: [
       'apps/extension/src/ui/source-image-filter-fields.test.tsx',
-      'apps/extension/src/gallery/video-review/advanced-panels.test.tsx',
-      'apps/extension/src/gallery/video-review/use-advanced.test.tsx',
+      'apps/extension/src/composition/video-review/advanced-panels.test.tsx',
+      'apps/extension/src/composition/video-review/use-advanced.test.tsx',
       'apps/extension/src/video-editor/workspace/sidebar/selection/inputs/source-filters.test.tsx',
       'apps/extension/src/video-editor/project/state/clip-property/source-filters.test.ts',
     ],
@@ -129,8 +129,8 @@ export const EFFECT_V1_OWNER_MAPPINGS = [
       'apps/extension/src/composition/gl-transition-presets/catalog.test.tsx',
       'apps/extension/src/ui/gl-transition-choices.test.ts',
       'apps/extension/src/settings/sections/styles/video-effects/gl-catalog.test.tsx',
-      'apps/extension/src/gallery/video-review/selected-properties.test.tsx',
-      'apps/extension/src/gallery/video-review/presentation-inspector.test.tsx',
+      'apps/extension/src/composition/video-review/selected-properties.test.tsx',
+      'apps/extension/src/composition/video-review/presentation-inspector.test.tsx',
       'apps/extension/src/video-editor/workspace/sidebar/selection/effect-controls/panels/transition-panel.test.tsx',
       'apps/extension/src/video-editor/workspace/sidebar/selection/inspection/scene-joins.test.tsx',
       'apps/extension/src/video-editor/workspace/sidebar/selection/inspection/scene-bookend-preset.test.tsx',
@@ -149,12 +149,12 @@ export const EFFECT_V1_OWNER_MAPPINGS = [
   {
     exclusive: true,
     owner: 'gallery-transition-preset-fields',
-    productionFile: 'apps/extension/src/gallery/video-review/transition-preset-fields.tsx',
+    productionFile: 'apps/extension/src/composition/video-review/transition-preset-fields.tsx',
     reason:
       'Mounted Cut and Style inspectors exercise the shared transition catalog and selection.',
     testFiles: [
-      'apps/extension/src/gallery/video-review/selected-properties.test.tsx',
-      'apps/extension/src/gallery/video-review/source-style-inspector.test.tsx',
+      'apps/extension/src/composition/video-review/selected-properties.test.tsx',
+      'apps/extension/src/composition/video-review/source-style-inspector.test.tsx',
     ],
   },
   {

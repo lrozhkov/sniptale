@@ -52,7 +52,7 @@ vi.mock('../ui', async (importOriginal) => ({
   MediaThumb: () => <div data-ui="remote-thumbnail" />,
 }));
 
-vi.mock('../../video-review', () => ({
+vi.mock('../../../composition/video-review', () => ({
   VideoReview: (props: { aggregateId: string }) => (
     <div data-ui="preview.videoReview">{props.aggregateId}</div>
   ),

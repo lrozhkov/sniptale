@@ -41,7 +41,7 @@ export function projectRecognition(
   let previous: ReviewRecognitionJob | undefined;
   let proposal: ReviewRecognitionProposal | undefined;
   let accepted = false;
-  function view(): import('./use-session').RecognitionView {
+  function view(): import('../../composition/video-review/use-session').RecognitionView {
     if (!proposal) return null;
     const {
       job: { id, relatedIds, target },

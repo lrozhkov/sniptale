@@ -58,7 +58,7 @@ Paths in the following table are relative to `apps/extension/src/`.
 
 | Behavior | Shared owner | Gallery adapter | Native adapter |
 | --- | --- | --- | --- |
-| Text documents and accepted snapshots | `features/video/review/text-document.ts`, `text-validation.ts`, `speech-validation.ts` | `gallery/video-review/use-review-text.ts` and the review history writer | `features/video/project/text/` and `video-editor/runtime/session/text-voice.ts` |
+| Text documents and accepted snapshots | `features/video/review/text-document.ts`, `text-validation.ts`, `speech-validation.ts` | `composition/video-review/use-review-text.ts` and the review history writer | `features/video/project/text/` and `video-editor/runtime/session/text-voice.ts` |
 | Recognition, rewrite, and voice requests | `workflows/audio-jobs/`, `workflows/video-review/speech-audio.ts`, `recognition-text.ts`, `text-rewrite-client.ts` | `workflows/video-review/recognition.ts`, `text-rewrite.ts`, `text-voice.ts`, `speech-publication.ts` | `workflows/video/project-recognition.ts`, `project-text-rewrite.ts`, `project-text-voice.ts`, `project-voice-take.ts` |
 | Scene, motion, and spatial rendering | `features/video/composition/` and `features/video/project/scene/` | `features/video/review/advanced/` and review timeline projection | Project scene fields and the composition timeline |
 | Lottie annotation sources, resources, and execution | `features/video/project/effect-bundle/`, `effect-instance/`, `features/video/composition/effect-runtime/` | `features/video/review/annotation-effects/` | Project EFFECT clips and standalone scene instances |
@@ -83,7 +83,7 @@ Gallery and Native use the same preparation, execution and publication contracts
 | Bounded execution and GPU submission leases | `workflows/video/preview-frame-execution.ts` |
 | Ready output selection, clock and publication | `workflows/video/preview-presentation.ts` |
 | Gallery scene and dependency projection | `workflows/video-review/preview-frame-inputs.ts`, `prepared-gpu-scene.ts`, `gpu-preview.ts` |
-| Gallery playback and hover adapters | `gallery/video-review/preview-presentation-session.ts`, `use-live-seek.ts` |
+| Gallery playback and hover adapters | `composition/video-review/preview-presentation-session.ts`, `use-live-seek.ts` |
 | Native scene and output tree | `workflows/video/native-composition/frame-plan.ts`, `materializer-join-plan.ts`, `materializer.ts` |
 | Native mounted transport and composition session | `video-editor/preview/stage/scene/render-scheduler.ts`, `joins.ts` |
 | Native visual archive facts | `workflows/video/native-composition/materializer-history.ts` |

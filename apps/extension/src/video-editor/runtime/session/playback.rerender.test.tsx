@@ -1,5 +1,5 @@
-import type { VideoEditorSplitTarget } from '../../contracts/selection';
 // @vitest-environment jsdom
+import type { VideoEditorSplitTarget } from '../../contracts/selection';
 
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';

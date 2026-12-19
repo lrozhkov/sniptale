@@ -3,7 +3,7 @@ import { runWithAssetResourceRead } from '../../composition/persistence/assets/r
 import { prepareLibraryBackup } from '../../workflows/sync-transfer/retained-library';
 import { exportMediaHubBackup, inspectLocalMediaHubBackup } from '../../workflows/media-hub-backup';
 import { createOutputFilename } from '../../workflows/file-naming';
-import type { LoadedReview } from '../video-review/use-session';
+import type { LoadedReview } from '../../composition/video-review/use-session';
 
 import type { ArchiveTransferProgress } from '../../composition/archive-transfer';
 import { MAX_MEDIA_ARCHIVE_BYTES } from '../../composition/archive-transfer/contracts';

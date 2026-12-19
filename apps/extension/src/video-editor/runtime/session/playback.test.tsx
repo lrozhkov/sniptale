@@ -1,5 +1,5 @@
-import type { VideoEditorSplitTarget } from '../../contracts/selection';
 // @vitest-environment jsdom
+import type { VideoEditorSplitTarget } from '../../contracts/selection';
 import { type VideoProjectActionOccurrence } from '../../../features/video/project/action-occurrences';
 
 import { act } from 'react';
