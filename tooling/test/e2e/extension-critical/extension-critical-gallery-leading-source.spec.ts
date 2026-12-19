@@ -1,3 +1,4 @@
+import { builtAudioRuntimes } from '../support/quick-review-annotation-bundle';
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -171,6 +172,19 @@ async function firstColors(
   ]);
 }
 
+function buildProbe(origin: string) {
+  return build({
+    stdin: { contents: entry, resolveDir: process.cwd(), loader: 'ts' },
+    bundle: true,
+    plugins: [builtAudioRuntimes(origin)],
+    format: 'esm',
+    platform: 'browser',
+    write: false,
+    loader: { '.svg': 'text', '.woff2': 'dataurl', '.bin': 'dataurl' },
+    define: { 'process.env.NODE_ENV': '"production"' },
+  });
+}
+
 // Source metadata differs across prefix/full-file reads; encode only eight output frames per route.
 test('Gallery ordered exports preserve bounded first PTS with VFR metadata', async ({
   page,
@@ -212,17 +226,9 @@ test('Gallery ordered exports preserve bounded first PTS with VFR metadata', asy
     ]);
   const bytes = await readFile(sourcePath);
   const expected = await firstColors(sourcePath);
-  const bundle = await build({
-    stdin: { contents: entry, resolveDir: process.cwd(), loader: 'ts' },
-    bundle: true,
-    format: 'esm',
-    platform: 'browser',
-    write: false,
-    loader: { '.svg': 'text', '.woff2': 'dataurl', '.bin': 'dataurl' },
-    define: { 'process.env.NODE_ENV': '"production"' },
-  });
   const host = await startHostServer();
   try {
+    const bundle = await buildProbe(host.origin);
     await applyHarnessBootstrap(page, {});
     await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}`);
     await page.locator('[data-ui="gallery.page.root"]').waitFor();
@@ -349,17 +355,9 @@ test('Gallery camera first PTS agrees across ordinary and presentation exports i
   ]);
   const camera = await readFile(cameraPath);
   const expected = (await firstColors(cameraPath, [[80, 45]]))[0]!;
-  const bundle = await build({
-    stdin: { contents: entry, resolveDir: process.cwd(), loader: 'ts' },
-    bundle: true,
-    format: 'esm',
-    platform: 'browser',
-    write: false,
-    loader: { '.svg': 'text', '.woff2': 'dataurl', '.bin': 'dataurl' },
-    define: { 'process.env.NODE_ENV': '"production"' },
-  });
   const host = await startHostServer();
   try {
+    const bundle = await buildProbe(host.origin);
     await applyHarnessBootstrap(page, {});
     await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}`);
     await page.locator('[data-ui="gallery.page.root"]').waitFor();

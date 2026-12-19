@@ -8,6 +8,8 @@ import '@sniptale/ui/styles/overlays';
 import { initializeAppTheme } from '../../../apps/extension/src/ui/theme/index';
 import { installPcmSpeechFixture } from './pcm-speech';
 import { GalleryApp } from '../../../apps/extension/src/gallery/shell/app-shell';
+import { galleryReviewHost } from '../../../apps/extension/src/gallery/shell/review-host';
+import { ReviewHostContext } from '../../../apps/extension/src/gallery/video-review/review-host';
 import { prepareTranslations } from '../../../apps/extension/src/platform/i18n';
 
 initializeAppTheme(new URLSearchParams(location.search).get('theme') === 'dark' ? 'dark' : 'light');
@@ -26,5 +28,9 @@ void harnessReady.then(async () => {
   }
   if (new URLSearchParams(location.search).get('pcmSpeechFixture') === '1')
     installPcmSpeechFixture();
-  createRoot(document.getElementById('root')!).render(<GalleryApp />);
+  createRoot(document.getElementById('root')!).render(
+    <ReviewHostContext value={galleryReviewHost('extension')}>
+      <GalleryApp />
+    </ReviewHostContext>
+  );
 });

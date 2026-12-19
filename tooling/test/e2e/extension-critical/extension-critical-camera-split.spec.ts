@@ -33,11 +33,31 @@ async function pixel(canvas: ReturnType<Page['locator']>, x: number, y: number) 
 }
 
 async function readSavedCamera(page: Page) {
-  const workspace = await readNativeReviewWorkspace(page, 'recording:beta-v1-recording');
+  const id = new URL(page.url()).searchParams.get('mediaId');
+  if (!id?.startsWith('recording:quick-project:')) return;
+  const workspace = await readNativeReviewWorkspace(page, id);
   const operation = workspace?.history
     .slice(0, workspace.cursor)
     .findLast((item) => item.target === 'advancedContent');
   return operation?.target === 'advancedContent' ? operation.after.webcam : undefined;
+}
+
+async function openCameraPosition(dialog: ReturnType<Page['locator']>, locale: 'ru' | 'en') {
+  const label = (key: Parameters<typeof translate>[0]) => translate(key, locale);
+  await dialog.locator('[data-review-header-track="webcam"] [data-review-track-select]').click();
+  const settings = dialog.getByRole('button', {
+    name: label('gallery.videoReview.webcamSettings'),
+    exact: true,
+  });
+  if (await settings.isVisible()) await settings.click();
+  const inspector = dialog.locator('[data-ui="gallery.videoReview.webcamInspector"]');
+  const position = inspector.getByRole('tab', {
+    name: label('gallery.videoReview.spatialToolPosition'),
+    exact: true,
+  });
+  if (await position.isVisible()) await position.click();
+  await expect(inspector).toBeVisible();
+  return inspector;
 }
 
 for (const { size } of PRIMARY_BROWSER_VIEWPORTS) {
@@ -62,20 +82,7 @@ for (const { size } of PRIMARY_BROWSER_VIEWPORTS) {
       await dialog
         .getByRole('button', { name: label('gallery.videoReview.advancedEditing') })
         .click();
-      await dialog
-        .locator('[data-review-header-track="webcam"] [data-review-track-select]')
-        .click();
-      const settings = dialog.getByRole('button', {
-        name: label('gallery.videoReview.webcamSettings'),
-        exact: true,
-      });
-      if (await settings.isVisible()) await settings.click();
-      const inspector = dialog.locator('[data-ui="gallery.videoReview.webcamInspector"]');
-      const position = inspector.getByRole('tab', {
-        name: label('gallery.videoReview.spatialToolPosition'),
-        exact: true,
-      });
-      if (await position.isVisible()) await position.click();
+      const inspector = await openCameraPosition(dialog, locale);
       const fieldName = label('gallery.videoReview.webcamSplit');
       const layout = inspector.getByRole('button', { name: fieldName, exact: true });
       const layoutLabel = inspector.getByText(fieldName, { exact: true });
@@ -154,11 +161,7 @@ for (const { size } of PRIMARY_BROWSER_VIEWPORTS) {
         .getByRole('button', { name: label('gallery.videoReview.advancedEditing') })
         .click();
       await expect(dialog.locator('[data-ui="gallery.videoReview.webcamTrack"]')).toBeVisible();
-      await dialog
-        .getByRole('button', { name: label('gallery.videoReview.webcamSettings'), exact: true })
-        .click();
-      const inspector = dialog.locator('[data-ui="gallery.videoReview.webcamInspector"]');
-      await expect(inspector).toBeVisible();
+      const inspector = await openCameraPosition(dialog, locale);
       const layout = inspector.getByRole('button', {
         name: label('gallery.videoReview.webcamSplit'),
         exact: true,
@@ -178,8 +181,10 @@ for (const { size } of PRIMARY_BROWSER_VIEWPORTS) {
         .evaluate((video) => {
           video.currentTime = 1;
         });
-      await expect.poll(() => pixel(composition, 0.5, 0.5)).toEqual([16, 16, 20, 255]);
-      await expect.poll(() => pixel(composition, 0.25, 0.5)).not.toEqual([16, 16, 20, 255]);
+      // Split preserves the scene background. This fixture has no authored background.
+      const background = [0, 0, 0, 255];
+      await expect.poll(() => pixel(composition, 0.5, 0.5)).toEqual(background);
+      await expect.poll(() => pixel(composition, 0.25, 0.5)).not.toEqual(background);
       const behavior = inspector.getByRole('button', {
         name: label('gallery.videoReview.webcamScreenBehavior'),
         exact: true,
@@ -187,7 +192,7 @@ for (const { size } of PRIMARY_BROWSER_VIEWPORTS) {
       await expect(behavior).toContainText(
         label('gallery.videoReview.webcamScreenBehavior_shrink')
       );
-      await expect.poll(() => pixel(composition, 0.75, 0.1)).toEqual([16, 16, 20, 255]);
+      await expect.poll(() => pixel(composition, 0.75, 0.1)).toEqual(background);
       await expect.poll(() => readSavedCamera(page)).toMatchObject({ screenBehavior: 'shrink' });
       const cameraColor = await pixel(composition, 0.25, 0.5);
       await page.screenshot({ path: info.outputPath('gallery-split.png'), fullPage: false });
@@ -198,30 +203,20 @@ for (const { size } of PRIMARY_BROWSER_VIEWPORTS) {
           exact: true,
         })
         .click();
-      await expect.poll(() => pixel(composition, 0.75, 0.1)).not.toEqual([16, 16, 20, 255]);
+      await expect.poll(() => pixel(composition, 0.75, 0.1)).not.toEqual(background);
       await expect.poll(() => pixel(composition, 0.25, 0.5)).toEqual(cameraColor);
       await page.screenshot({ path: info.outputPath('gallery-shift.png'), fullPage: false });
       await dialog
         .getByRole('button', { name: label('gallery.videoReview.undo'), exact: true })
         .click();
-      await dialog
-        .getByRole('button', {
-          name: label('gallery.videoReview.webcamSettings'),
-          exact: true,
-        })
-        .click();
+      await openCameraPosition(dialog, locale);
       await expect(behavior).toContainText(
         label('gallery.videoReview.webcamScreenBehavior_shrink')
       );
       await dialog
         .getByRole('button', { name: label('gallery.videoReview.redo'), exact: true })
         .click();
-      await dialog
-        .getByRole('button', {
-          name: label('gallery.videoReview.webcamSettings'),
-          exact: true,
-        })
-        .click();
+      await openCameraPosition(dialog, locale);
       await expect(behavior).toContainText(label('gallery.videoReview.webcamScreenBehavior_shift'));
       await behavior.click();
       await page
@@ -230,7 +225,7 @@ for (const { size } of PRIMARY_BROWSER_VIEWPORTS) {
           exact: true,
         })
         .click();
-      await expect.poll(() => pixel(composition, 0.5, 0.5)).not.toEqual([16, 16, 20, 255]);
+      await expect.poll(() => pixel(composition, 0.5, 0.5)).not.toEqual(background);
       await expect.poll(() => pixel(composition, 0.25, 0.5)).toEqual(cameraColor);
       await page.screenshot({ path: info.outputPath('gallery-overlay.png'), fullPage: false });
       await behavior.click();
@@ -262,22 +257,45 @@ for (const { size } of PRIMARY_BROWSER_VIEWPORTS) {
       await zoom.press('Enter');
       await crop.focus();
       await crop.press('ArrowLeft');
-      if (size.width === 1920) {
-        await dialog
-          .getByRole('button', {
-            name: label('scenario.editor.inspectorShowSections'),
-            exact: true,
-          })
-          .click();
-        await inspector
-          .getByRole('button', {
-            name: label('gallery.videoReview.webcamLayout'),
-            exact: true,
-          })
-          .click();
-        const columns = inspector.locator(
-          '[data-section="webcam-layout"] .review-inspector-columns'
+      await page.screenshot({ path: info.outputPath('gallery-split-crop.png'), fullPage: false });
+      if (size.width === 1280) {
+        await page.setViewportSize({ width: 1100, height: size.height });
+        await expect(crop).toBeVisible();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+          true
         );
+        await page.screenshot({
+          path: info.outputPath('gallery-narrow-crop.png'),
+          fullPage: false,
+        });
+        await page.setViewportSize(size);
+      }
+      await expect
+        .poll(() => readSavedCamera(page))
+        .toMatchObject({ screenBehavior: 'shrink', appearance: { zoom: 2, panX: 0.1 } });
+      await page.reload();
+      await expect(dialog).toBeVisible();
+      await openCameraPosition(dialog, locale);
+      await expect(behavior).toContainText(
+        label('gallery.videoReview.webcamScreenBehavior_shrink')
+      );
+      await expect(zoom).toHaveValue('2');
+      await dialog
+        .locator('video')
+        .first()
+        .evaluate((video) => {
+          video.currentTime = 1;
+        });
+      await layout.click();
+      await page
+        .getByRole('option', { name: label('gallery.videoReview.webcamSplit_docked'), exact: true })
+        .click();
+      await expect(layout).toContainText(label('gallery.videoReview.webcamSplit_docked'));
+      await expect.poll(() => pixel(composition, 0.75, 0.1)).not.toEqual(background);
+      await expect.poll(() => pixel(composition, 0.85, 0.85)).toEqual(cameraColor);
+      await page.screenshot({ path: info.outputPath('gallery-docked.png'), fullPage: false });
+      if (size.width === 1920) {
+        const columns = inspector.locator('.review-inspector-columns');
         const originalWidth = Math.round((await columns.boundingBox())!.width);
         const handle = dialog.getByRole('separator', {
           name: label('videoEditor.sidebar.resizeInspector'),
@@ -300,63 +318,20 @@ for (const { size } of PRIMARY_BROWSER_VIEWPORTS) {
               )
             )
             .toBe(width < 524 ? 1 : 2);
-          await expect(behavior).toBeVisible();
+          await expect(layout).toBeVisible();
           await expect(crop).toBeVisible();
         }
       }
-      await page.screenshot({ path: info.outputPath('gallery-split-crop.png'), fullPage: false });
       if (size.width === 1280) {
-        await page.setViewportSize({ width: 1100, height: size.height });
-        await expect(crop).toBeVisible();
-        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
-          true
-        );
-        await page.screenshot({
-          path: info.outputPath('gallery-narrow-crop.png'),
-          fullPage: false,
-        });
-        await page.setViewportSize(size);
-      }
-      await expect
-        .poll(() => readSavedCamera(page))
-        .toMatchObject({ screenBehavior: 'shrink', appearance: { zoom: 2, panX: 0.1 } });
-      await page.reload();
-      await expect(dialog).toBeVisible();
-      await dialog
-        .getByRole('button', {
-          name: label('gallery.videoReview.webcamSettings'),
+        const appearance = inspector.getByRole('tab', {
+          name: label('videoEditor.effectsLibrary.objectAppearance'),
           exact: true,
-        })
-        .click();
-      await expect(behavior).toContainText(
-        label('gallery.videoReview.webcamScreenBehavior_shrink')
-      );
-      await expect(zoom).toHaveValue('2');
-      await dialog
-        .locator('video')
-        .first()
-        .evaluate((video) => {
-          video.currentTime = 1;
         });
-      await layout.click();
-      await page
-        .getByRole('option', { name: label('gallery.videoReview.webcamSplit_docked'), exact: true })
-        .click();
-      await expect.poll(() => composition.count()).toBe(0);
-      await page.screenshot({ path: info.outputPath('gallery-docked.png'), fullPage: false });
-      if (size.width === 1280) {
-        await dialog
-          .getByRole('button', {
-            name: label('scenario.editor.inspectorShowSections'),
-            exact: true,
-          })
-          .click();
-        await inspector
-          .getByRole('button', {
-            name: label('gallery.videoReview.webcamAppearance'),
-            exact: true,
-          })
-          .click();
+        const position = inspector.getByRole('tab', {
+          name: label('gallery.videoReview.spatialToolPosition'),
+          exact: true,
+        });
+        await appearance.click();
         const shape = inspector.getByRole('button', {
           name: label('videoEditor.sidebar.cameraShape'),
           exact: true,
@@ -368,12 +343,7 @@ for (const { size } of PRIMARY_BROWSER_VIEWPORTS) {
             exact: true,
           })
           .click();
-        await inspector
-          .getByRole('button', {
-            name: label('gallery.videoReview.webcamLayout'),
-            exact: true,
-          })
-          .click();
+        await position.click();
         await (
           await openNumericControl(inspector, label('videoEditor.sidebar.cameraCropZoom'))
         ).fill('1');
@@ -406,12 +376,7 @@ for (const { size } of PRIMARY_BROWSER_VIEWPORTS) {
         await zoom.press('Enter');
         await pan.fill('10');
         await pan.press('Enter');
-        await inspector
-          .getByRole('button', {
-            name: label('gallery.videoReview.webcamAppearance'),
-            exact: true,
-          })
-          .click();
+        await appearance.click();
         await shape.click();
         await page
           .getByRole('option', {
@@ -419,27 +384,15 @@ for (const { size } of PRIMARY_BROWSER_VIEWPORTS) {
             exact: true,
           })
           .click();
-        await inspector
-          .getByRole('button', {
-            name: label('gallery.videoReview.webcamLayout'),
-            exact: true,
-          })
-          .click();
-        await dialog
-          .getByRole('button', {
-            name: label('scenario.editor.inspectorShowAll'),
-            exact: true,
-          })
-          .click();
+        await position.click();
       }
       await layout.click();
       await page
         .getByRole('option', { name: label('gallery.videoReview.webcamSplit_left'), exact: true })
         .click();
-      const addPosition = inspector.getByRole('button', {
-        name: label('gallery.videoReview.webcamAddPosition'),
-        exact: true,
-      });
+      const addPosition = dialog
+        .getByRole('button', { name: label('gallery.videoReview.webcamAddPosition'), exact: true })
+        .and(dialog.locator('[data-review-track-tool]'));
       await addPosition.click();
       await layout.click();
       await page
@@ -482,8 +435,8 @@ for (const { size } of PRIMARY_BROWSER_VIEWPORTS) {
         path: info.outputPath('gallery-added-docked-position.png'),
         fullPage: false,
       });
-      await dialog.locator('[data-ui="gallery.videoReview.openExport"]').click();
-      await dialog.locator('[data-ui="gallery.videoReview.openVideoEditor"]').click();
+      await dialog.locator('[data-ui="gallery.videoReview.moreActions"]').click();
+      await page.locator('[data-ui="gallery.videoReview.createNativeCopy"]').click();
       await expect
         .poll(
           async () =>
