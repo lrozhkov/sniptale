@@ -23,6 +23,8 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
+import { ReviewStart } from '../../composition/video-review/start';
+import { connectedStart } from './connected-start';
 import { VideoReview } from '../../composition/video-review';
 import type { connectedReview, ConnectedProject } from '../video-review/connected-session';
 
@@ -30,6 +32,9 @@ export interface GalleryConnection extends Pick<
   ReturnType<typeof connectedResources>,
   'catalog' | 'waveform'
 > {
+  editorOnly?: boolean;
+  idleGeneration(): string | null;
+  libraryFile(file: File, action: 'inspect' | 'import', signal: AbortSignal): Promise<unknown>;
   read(query: { kind: 'presentation-library' }): ReturnType<ReviewPresentationSource['list']>;
   read(query: {
     kind: 'presentation-thumbnail';
@@ -53,6 +58,7 @@ export interface GalleryConnection extends Pick<
 
 export function ConnectedReview({ connection }: { connection: GalleryConnection }) {
   const current = useSyncExternalStore(connection.subscribe, connection.current);
+  const start = useMemo(() => connectedStart(connection), [connection]);
   const presentation = useMemo<ReviewPresentationSource>(
     () => ({
       list: () => connection.read({ kind: 'presentation-library' }),
@@ -211,6 +217,8 @@ export function ConnectedReview({ connection }: { connection: GalleryConnection 
             </ReviewPresentationContext>
           </ReviewAudioContext>
         </ReviewBackupContext>
+      ) : connection.editorOnly ? (
+        <ReviewStart source={start} />
       ) : (
         <GalleryApp />
       )}

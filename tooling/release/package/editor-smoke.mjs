@@ -81,6 +81,9 @@ try {
   const offline = (...args) =>
     execFileSync(bin, args, { cwd, env, encoding: 'utf8', stdio: 'pipe' });
   assert.throws(() => offline('serve', '--managed', '--port', '51847'), /omit --port/);
+  for (const mode of ['--managed', '--browser-storage'])
+    assert.throws(() => offline('serve', '--editor-only', mode), /invalid-input/);
+  assert.throws(() => offline('doctor', '--editor-only'), /invalid-input/);
   assert.throws(() => offline('fields', 'zoom.unknown'), /available: .*regions/);
   assert.deepEqual(
     JSON.parse(offline('fields', 'focus')),
@@ -925,6 +928,83 @@ try {
     assert.equal((await call('project.inspect')).projectId, demo.projectId);
   } finally {
     await proof.close();
+  }
+  await stop();
+  await start('--editor-only', '--no-open');
+  const editor = await require('playwright').chromium.launch({ channel: 'chromium' });
+  try {
+    const page = await editor.newPage({ viewport: { width: 1280, height: 560 } });
+    const address = offline('url').trim();
+    assert.ok(new URL(address).searchParams.has('editor-only'));
+    await page.addInitScript(() => {
+      globalThis.WebSocket = class extends globalThis.WebSocket {
+        constructor(...args) {
+          super(...args);
+          globalThis.viewerSocket = this;
+        }
+      };
+    });
+    await page.goto(address);
+    const startPage = page.locator('[data-ui="editor.start"]');
+    const card = startPage.locator('[data-ui="editor.start.project"]:enabled').first();
+    const canvas = page.locator('canvas[data-preview-front=true]').first();
+    const assertEditor = async () => {
+      assert.ok(new URL(page.url()).searchParams.has('editor-only'));
+      assert.equal(await page.locator('[data-ui="gallery.page.root"]').count(), 0);
+    };
+    await card.waitFor();
+    await assertEditor();
+    assert.equal((await call('project.list')).active, null);
+    await startPage.locator('[data-ui="gallery.videoReview.editorSettings"]').click();
+    await page.locator('iframe[data-editor-settings]').waitFor();
+    await page.reload();
+    await card.waitFor();
+    const reconnect = page.waitForEvent('websocket');
+    await page.evaluate(() => {
+      globalThis.history.replaceState(null, '', '?managed' + globalThis.location.hash);
+      globalThis.viewerSocket.close();
+    });
+    await reconnect;
+    await page.waitForFunction(() =>
+      new URL(globalThis.location.href).searchParams.has('editor-only')
+    );
+    await card.click();
+    await canvas.waitFor();
+    const opened = await call('project.inspect');
+    assert.equal(new URL(page.url()).searchParams.get('mediaId'), opened.projectId);
+    await page.reload();
+    await canvas.waitFor();
+    await assertEditor();
+    assert.equal((await call('project.inspect')).projectId, opened.projectId);
+    await navigate();
+    await card.waitFor();
+    await assertEditor();
+    await startPage.locator('[data-ui="editor.start.actions"] button').first().click();
+    await page.locator('[data-ui="video.start.picker"] input[type=file]').setInputFiles({
+      name: 'new-source.webm',
+      mimeType: 'video/webm',
+      buffer: await readFile(video),
+    });
+    await canvas.waitFor();
+    assert.notEqual((await call('project.inspect')).projectId, opened.projectId);
+    await assertEditor();
+    await navigate();
+    await card.waitFor();
+    await page.reload();
+    await card.waitFor();
+    await startPage.locator('[data-ui="editor.start.actions"] button').first().click();
+    const picker = page.locator('[data-ui="video.start.picker"]');
+    await picker.locator('button[title="new-source.webm"]').click();
+    await picker.locator('button').filter({ hasText: 'new-source.webm' }).first().click();
+    await canvas.waitFor();
+    await navigate();
+    await card.waitFor();
+    await navigate(demo.projectId);
+    await canvas.waitFor();
+    await assertEditor();
+    assert.equal((await call('project.inspect')).projectId, demo.projectId);
+  } finally {
+    await editor.close();
   }
   console.log(
     'Installed editor, MCP catalog, replay, stale requests, batch history, frames and save passed.'

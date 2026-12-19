@@ -250,3 +250,27 @@ it('keeps unavailable and pending projects inert in the migrated start surface',
   expect(onSelect).not.toHaveBeenCalled();
   expect(onCreate).not.toHaveBeenCalled();
 });
+
+it('places optional host actions after the two editor commands', () => {
+  const settings = vi.fn();
+  act(() =>
+    root.render(
+      <EditorStart
+        {...labels}
+        items={[]}
+        status="ready"
+        onOpen={vi.fn()}
+        onCreate={vi.fn()}
+        onSelect={vi.fn()}
+        onRetry={vi.fn()}
+        extraActions={<button onClick={settings}>Settings</button>}
+      />
+    )
+  );
+  const buttons = container.querySelectorAll<HTMLButtonElement>(
+    '[data-ui="editor.start.actions"] button'
+  );
+  expect([...buttons].map((button) => button.textContent)).toEqual(['Create', 'Open', 'Settings']);
+  act(() => buttons[2]?.click());
+  expect(settings).toHaveBeenCalledOnce();
+});

@@ -194,6 +194,7 @@ export async function serveSession(options) {
     editor = await openEditor({ ...options, headless: true, projectHost: true });
     const dispatch = options.dispatch(editor);
     screen = await connectSession(editor, dispatch, server, host, access, viewers);
+    const viewerUrl = async () => (await screen.url()) + (options.editorOnly ? '&editor-only' : '');
     journal.connected(true);
     editor.context.once('close', () => {
       journal.connected(false);
@@ -210,10 +211,10 @@ export async function serveSession(options) {
       onEngineClose(callback) {
         engineClosed = callback;
       },
-      ticket: async () => (await screen.url()) + '#' + access.ticket(),
-      link: async () => (await screen.url()) + '#' + access.key,
+      ticket: async () => (await viewerUrl()) + '#' + access.ticket(),
+      link: async () => (await viewerUrl()) + '#' + access.key,
       async present(settings) {
-        await access.present((await screen.url()) + (settings ? '&settings' : ''));
+        await access.present((await viewerUrl()) + (settings ? '&settings' : ''));
       },
     };
   } catch (error) {

@@ -9,6 +9,7 @@ import {
 } from '../../composition/video-review/review-resources';
 import { createRoot } from 'react-dom/client';
 import { ConnectedReview } from './connected-review';
+vi.mock('../../composition/video-review/start', () => ({ ReviewStart: () => 'start' }));
 vi.mock('./app-shell', () => ({ GalleryApp: () => 'library' }));
 vi.mock('../video-review/standalone-settings', () => ({ StandaloneSettings: () => null }));
 vi.mock('../../platform/i18n', () => ({ translate: (s: string) => s }));
@@ -36,6 +37,9 @@ it('recovers the archive, reports blocked navigation and releases a captured poi
   const root = createRoot(node);
   const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
   const connection = {
+    editorOnly: false,
+    idleGeneration: () => 'idle',
+    libraryFile: vi.fn(),
     catalog: vi.fn(),
     waveform: vi.fn(),
     archive: vi.fn().mockResolvedValue({ id: 'download', omitted: 0 }),
@@ -58,6 +62,10 @@ it('recovers the archive, reports blocked navigation and releases a captured poi
     expect(node.textContent).toContain('file.zip');
     await act(async () => node.querySelector('button')!.click());
     expect(click).toHaveBeenCalledOnce();
+    expect(node.textContent).toBe('library');
+    connection.editorOnly = true;
+    await render();
+    expect(node.textContent).toBe('start');
     for (const kind of ['create', 'open'])
       await act(async () => {
         window.dispatchEvent(new CustomEvent('sniptale-' + kind + '-project', { detail: 'p' }));
@@ -109,6 +117,9 @@ it('recovers the archive, reports blocked navigation and releases a captured poi
     expect(pointer.mock.calls).toEqual([[true], [false]]);
     node.querySelector('button')!.click();
     expect(connection.navigate).toHaveBeenLastCalledWith(null);
+    connection.current.mockReturnValue(null);
+    await render();
+    expect(node.textContent).toBe('start');
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();

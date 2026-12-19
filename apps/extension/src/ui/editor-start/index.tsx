@@ -38,6 +38,7 @@ export interface EditorStartProps {
   actionError?: string | null;
   pending?: boolean;
   icon: ReactNode;
+  extraActions?: ReactNode;
   browseOnOpen?: boolean;
   onCreate: () => void;
   onOpen: () => void;
@@ -97,6 +98,7 @@ function EditorStartActions(props: EditorStartProps & { onBrowse: () => void }) 
         <FolderOpen size={18} aria-hidden="true" />
         {props.openLabel}
       </ProductActionButton>
+      {props.extraActions}
     </div>
   );
 }

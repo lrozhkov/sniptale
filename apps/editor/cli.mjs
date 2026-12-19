@@ -114,6 +114,7 @@ async function serve(options, socket, values) {
   const binding = await browserPort(options.directory, values.profile, values.port);
   const host = await (values['browser-storage'] ? serveBrowser : serveSession)({
     ...options,
+    editorOnly: values['editor-only'] === true,
     profile: values.profile,
     port: binding.port,
     dispatch: dispatcher,
@@ -262,6 +263,7 @@ async function main() {
       profile: { type: 'string', default: 'default' },
       background: { type: 'boolean' },
       'browser-storage': { type: 'boolean' },
+      'editor-only': { type: 'boolean' },
       headless: { type: 'boolean' },
       managed: { type: 'boolean' },
       desktop: { type: 'boolean' },
@@ -284,6 +286,7 @@ async function main() {
         'sniptale-editor serve|call|sequence|mcp [--media FILE] [--audio FILE]    Grant files by basename.\n' +
         'sniptale-editor serve --restore BACKUP.zip [--restore OTHER.zip] [--project ID]\n' +
         'sniptale-editor serve --headless    Keep the project active without a browser tab.\n' +
+        'sniptale-editor serve --editor-only    Show the video editor start page when no project is open.\n' +
         'sniptale-editor serve --browser-storage    Access legacy browser projects for migration.\n' +
         'sniptale-editor mcp --desktop    Trust Codex Desktop for viewer access and thread identity.\n' +
         'sniptale-editor session.open    Get a single-use viewer URL for the active session (60 seconds).\n' +
@@ -326,6 +329,8 @@ async function main() {
     return;
   }
   if (values.desktop && action !== 'mcp') throw Error('expected-desktop-mcp');
+  if (values['editor-only'] && (action !== 'serve' || values.managed || values['browser-storage']))
+    throw Error('invalid-input');
   if (values.background) {
     if (action !== 'serve') throw new Error('invalid-input');
     if (!process.send) return startBackground();

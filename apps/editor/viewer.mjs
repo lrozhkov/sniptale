@@ -98,6 +98,8 @@ function connect(token) {
     }
   }
   connection.openSettings = address.searchParams.has('settings');
+  connection.idleGeneration = () => (current ? null : opening);
+  connection.editorOnly = address.searchParams.has('editor-only');
   const preferences = new Set();
   connection.onPreference = (listener) => {
     preferences.add(listener);
@@ -512,7 +514,8 @@ function connect(token) {
       const query = message.projectId
         ? '?mediaId=' + encodeURIComponent(message.projectId) + '&mode=edit'
         : '?managed';
-      history.replaceState(null, '', location.pathname + query + '#' + token);
+      const view = connection.editorOnly ? '&editor-only' : '';
+      history.replaceState(null, '', location.pathname + query + view + '#' + token);
       delete message.key;
       try {
         publish(message);
