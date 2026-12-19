@@ -1,4 +1,4 @@
-import { GalleryLoadingPanel } from './loading';
+import { LibraryLoadingPanel } from '../../../composition/library-loading';
 import { useRef, type Ref } from 'react';
 import { useGalleryLibraryShortcuts } from '../../library/keyboard/use-library-shortcuts';
 import { isGalleryListInteractionEnabled } from './list-interaction';
@@ -8,7 +8,7 @@ import { GalleryOverlays } from './overlays';
 import { GallerySidebar } from '../../library/sidebar';
 import { GalleryImportProgressCard } from '../../library/import-progress-card';
 import type { GalleryAppLayoutProps } from './types';
-import { GALLERY_MEDIA_IMPORT_ACCEPT } from '../../library/media-import-profile';
+import { MEDIA_IMPORT_ACCEPT } from '../../../features/media-hub/media-import-profile';
 import { GalleryImportDropTarget } from './import-drop-target';
 import { GalleryRecordingRecovery } from '../../recording-recovery';
 
@@ -29,7 +29,7 @@ function GalleryMediaImportInput(props: GalleryAppLayoutProps) {
     <input
       ref={props.mediaImportInputRef as Ref<HTMLInputElement>}
       type="file"
-      accept={GALLERY_MEDIA_IMPORT_ACCEPT}
+      accept={MEDIA_IMPORT_ACCEPT}
       multiple
       className="hidden"
       onChange={(event) => props.onMediaImportFileChange(Array.from(event.target.files ?? []))}
@@ -162,7 +162,7 @@ export function GalleryAppLayout(props: GalleryAppLayoutProps) {
     onClearSelection: props.onClearSelection,
   });
   if (!props.state.storage.hasLoadedLibrarySnapshot && props.state.storage.isLoading) {
-    return <GalleryLoadingPanel />;
+    return <LibraryLoadingPanel />;
   }
   return (
     <GalleryImportDropTarget

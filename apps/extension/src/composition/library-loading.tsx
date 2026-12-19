@@ -1,7 +1,7 @@
 import { Library, LoaderCircle } from 'lucide-react';
-import { translate } from '../../../platform/i18n';
+import { translate } from '../platform/i18n';
 
-export function GalleryLoadingPanel({ checking = false }: { checking?: boolean }) {
+export function LibraryLoadingPanel({ checking = false }: { checking?: boolean }) {
   return (
     <main
       data-ui="gallery.loading"

@@ -9,7 +9,7 @@ import type { EditorStartItem } from '../../ui/editor-start';
 import { EditorStartThumbnail } from '../../ui/editor-start/thumbnail';
 import { DebouncedMediaLibraryHeader } from '../../ui/media-library-header';
 import { MediaLibraryList } from '../../ui/media-library-list';
-import type { ReviewStartSource, StartCatalog, StartVideo } from './start';
+import type { ReviewStartSource, StartCatalog, StartVideo } from './start-source';
 
 interface VideoPickerProps {
   anchor: HTMLElement | null;

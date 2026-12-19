@@ -1,3 +1,5 @@
+import { assertSafeProjectAssetStorageInput } from './project-assets';
+
 const IMPORT_MIME_BY_EXTENSION: Readonly<Record<string, string>> = {
   avif: 'image/avif',
   flac: 'audio/flac',
@@ -24,19 +26,26 @@ const IMPORT_MEDIA_MIME_TYPES = [
   'audio/x-flac',
 ];
 
-export const GALLERY_MEDIA_IMPORT_ACCEPT = Array.from(IMPORT_MEDIA_MIME_TYPES).join(',');
+export const MEDIA_IMPORT_ACCEPT = Array.from(IMPORT_MEDIA_MIME_TYPES).join(',');
 
-export function resolveGalleryMediaImportCreatedAt(file: File, now = Date.now()): number {
+export function resolveMediaImportCreatedAt(file: File, now = Date.now()): number {
   const lastModified = file.lastModified;
   return Number.isSafeInteger(lastModified) && lastModified > 0 && lastModified <= now
     ? lastModified
     : now;
 }
 
-export function resolveGalleryMediaImportMimeType(file: File): string | null {
+export function resolveMediaImportMimeType(file: File): string | null {
   const declared = file.type.toLowerCase().split(';', 1)[0]?.trim() ?? '';
   if (IMPORT_MEDIA_MIME_TYPES.includes(declared)) return declared;
   if (declared !== '') return null;
   const extension = file.name.split('.').pop()?.toLowerCase() ?? '';
   return IMPORT_MIME_BY_EXTENSION[extension] ?? null;
+}
+
+export function requireMediaImportMimeType(file: File): string {
+  const mimeType = resolveMediaImportMimeType(file);
+  if (!mimeType) throw new Error('Unsupported media file.');
+  assertSafeProjectAssetStorageInput(file, mimeType);
+  return mimeType;
 }

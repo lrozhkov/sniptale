@@ -2,7 +2,8 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { ReviewStart, type StartProject, type StartVideo } from './start';
+import { ReviewStart } from './start';
+import type { StartProject, StartVideo } from './start-source';
 vi.mock('../../platform/i18n', () => ({
   translate: (key: string) => key,
   useAppLocale: () => 'en',

@@ -665,15 +665,15 @@ for (const [theme, viewport] of [
           sample.style.backgroundColor = `var(${token})`;
           return getComputedStyle(sample).backgroundColor;
         };
-        const resting = resolve('--sniptale-color-surface-input');
-        const hover = resolve('--sniptale-color-surface-hover');
+        const resting = resolve('--sniptale-color-field');
+        const hover = resolve('--sniptale-color-field-hover');
         sample.remove();
         return { resting, hover };
       });
       await expect.soft(trigger).toHaveCSS('background-color', tokens.resting, { timeout: 1000 });
       await expect
         .soft(trigger.locator('svg.lucide-chevron-down'))
-        .toHaveCSS('width', '12px', { timeout: 1000 });
+        .toHaveCSS('width', '16px', { timeout: 1000 });
       await trigger.hover();
       await expect.soft(trigger).toHaveCSS('background-color', tokens.hover, { timeout: 1000 });
       await trigger.click();

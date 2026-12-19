@@ -12,8 +12,8 @@ vi.mock('./video-review/project-resources', () => ({
 vi.mock('../platform/runtime-messaging/standalone', () => ({ installSettingsBridge: vi.fn() }));
 vi.mock('./shell/standalone', () => ({ StandaloneReview: () => 'Managed editor' }));
 vi.mock('./shell/app-shell', () => ({ GalleryApp: () => 'Library' }));
-vi.mock('./shell/app-shell/persistence-admission', () => ({
-  GalleryPersistenceAdmission: ({ children }: { children: ReactNode }) => <main>{children}</main>,
+vi.mock('../composition/library-admission', () => ({
+  LibraryAdmission: ({ children }: { children: ReactNode }) => <main>{children}</main>,
 }));
 
 afterEach(() => {

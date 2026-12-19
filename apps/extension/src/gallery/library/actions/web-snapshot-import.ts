@@ -7,7 +7,7 @@ import {
 import type { GalleryImportController } from './controller-types';
 import type { GalleryBusyAction } from './shared';
 import { createGalleryUserFacingActionError } from './shared';
-import { resolveGalleryMediaImportMimeType } from '../media-import-profile';
+import { resolveMediaImportMimeType } from '../../../features/media-hub/media-import-profile';
 
 function importErrorMessage(error: unknown): string {
   const message = error instanceof Error ? error.message : '';
@@ -47,7 +47,7 @@ export function createImportDroppedLibraryFilesAction(
 ) {
   return async (files: File[]): Promise<void> => {
     if (files.length === 0) return;
-    if (files.every((file) => resolveGalleryMediaImportMimeType(file) !== null)) {
+    if (files.every((file) => resolveMediaImportMimeType(file) !== null)) {
       await importMediaFiles(files);
       return;
     }

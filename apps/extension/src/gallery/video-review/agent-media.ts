@@ -21,7 +21,7 @@ import {
 } from '../../workflows/video-review/text-voice';
 import { AudioJobProviderError } from '../../workflows/audio-jobs/failure';
 import { fetchEditorResource } from '../../platform/runtime-messaging/standalone';
-import { resolveGalleryMediaImportMimeType } from '../library/media-import-profile';
+import { resolveMediaImportMimeType } from '../../features/media-hub/media-import-profile';
 import {
   type EditingRequest,
   videoPartBytes,
@@ -471,7 +471,7 @@ export function createVoiceAttachment() {
 }
 
 async function readGrantedVideo(name: string, signal: AbortSignal, assertCurrent: () => void) {
-  const type = resolveGalleryMediaImportMimeType(new File([], name));
+  const type = resolveMediaImportMimeType(new File([], name));
   if (!type?.startsWith('video/')) throw Error('invalid-video');
   const parts: Blob[] = [];
   let total = 0;
@@ -554,10 +554,7 @@ export async function agentAudioFile(
   });
   if (!response.ok) throw new Error(failure);
   const blob = await response.blob();
-  const type = resolveGalleryMediaImportMimeType(new File([], name))?.replace(
-    'video/webm',
-    'audio/webm'
-  );
+  const type = resolveMediaImportMimeType(new File([], name))?.replace('video/webm', 'audio/webm');
   if (!type?.startsWith('audio/')) throw new Error('unsupported-audio');
   return new File([blob], name, { type });
 }

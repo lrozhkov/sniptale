@@ -1,17 +1,17 @@
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
-import { GalleryLoadingPanel } from './loading';
+import { LibraryLoadingPanel } from './library-loading';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { ProductConfirmDialog } from '@sniptale/ui/product-feedback/confirm-dialog';
 import {
   prepareDatabaseForRecovery,
   resetDatabaseFromRecovery,
-} from '../../../composition/persistence/infrastructure/indexed-db/core';
-import type { DatabaseAdmissionStatus } from '../../../composition/persistence/infrastructure/indexed-db/admission';
-import { translate } from '../../../platform/i18n';
-import { formatBytes } from '../../../platform/i18n/format-bytes';
+} from './persistence/infrastructure/indexed-db/core';
+import type { DatabaseAdmissionStatus } from './persistence/infrastructure/indexed-db/admission';
+import { translate } from '../platform/i18n';
+import { formatBytes } from '../platform/i18n/format-bytes';
 
-interface GalleryPersistenceAdmissionProps {
+interface LibraryAdmissionProps {
   children: ReactNode;
   prepare?: () => Promise<DatabaseAdmissionStatus>;
   reset?: () => Promise<DatabaseAdmissionStatus>;
@@ -130,11 +130,11 @@ function AdmissionPanel(props: {
   );
 }
 
-export function GalleryPersistenceAdmission({
+export function LibraryAdmission({
   children,
   prepare = prepareDatabaseForRecovery,
   reset = resetDatabaseFromRecovery,
-}: GalleryPersistenceAdmissionProps) {
+}: LibraryAdmissionProps) {
   const [status, setStatus] = useState<DatabaseAdmissionStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -157,7 +157,7 @@ export function GalleryPersistenceAdmission({
   }, [runPreparation]);
 
   if (status?.status === 'ready') return children;
-  if (!status) return <GalleryLoadingPanel checking />;
+  if (!status) return <LibraryLoadingPanel checking />;
   return (
     <>
       <AdmissionPanel

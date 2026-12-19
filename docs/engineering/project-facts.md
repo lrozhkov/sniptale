@@ -50,6 +50,9 @@ This inventory is projected from the live source tree. It is navigation data, no
 - `apps/extension/src/composition/gl-transition-presets`
 - `apps/extension/src/composition/gradient-preset-resources`
 - `apps/extension/src/composition/inspector-disclosures`
+- `apps/extension/src/composition/library-admission.test.tsx`
+- `apps/extension/src/composition/library-admission.tsx`
+- `apps/extension/src/composition/library-loading.tsx`
 - `apps/extension/src/composition/library-preview`
 - `apps/extension/src/composition/persistence/aggregate-presentations`
 - `apps/extension/src/composition/persistence/ai-settings`

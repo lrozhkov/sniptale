@@ -12,7 +12,7 @@ import { StandaloneReview } from './shell/standalone';
 import { ReviewHostContext } from '../composition/video-review/review-host';
 import { galleryReviewHost } from './shell/review-host';
 import { GalleryApp } from './shell/app-shell';
-import { GalleryPersistenceAdmission } from './shell/app-shell/persistence-admission';
+import { LibraryAdmission } from '../composition/library-admission';
 
 import { connectedResources } from './video-review/project-resources';
 import { connectedReview } from './video-review/connected-session';
@@ -50,9 +50,9 @@ renderPageShell({
           {connection ? (
             <ConnectedReview connection={connection} />
           ) : (
-            <GalleryPersistenceAdmission>
+            <LibraryAdmission>
               {mode === 'managed' ? <StandaloneReview /> : <GalleryApp />}
-            </GalleryPersistenceAdmission>
+            </LibraryAdmission>
           )}
         </div>
       </ReviewHostContext>

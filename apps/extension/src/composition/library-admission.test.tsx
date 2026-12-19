@@ -4,20 +4,20 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi, beforeAll } from 'vitest';
 import {
-  loadGalleryCatalogFixture,
-  prepareGalleryTranslations,
-} from '../../test-support/translations.test-support';
+  loadCompositionCatalogFixture,
+  prepareCompositionTranslations,
+} from './catalog-fixture.test-support';
 
-vi.mock('../../../platform/i18n/catalog-transport', () => ({
-  loadCatalogMessages: (locale: Parameters<typeof loadGalleryCatalogFixture>[0]) =>
-    loadGalleryCatalogFixture(locale),
+vi.mock('../platform/i18n/catalog-transport', () => ({
+  loadCatalogMessages: (locale: Parameters<typeof loadCompositionCatalogFixture>[0]) =>
+    loadCompositionCatalogFixture(locale),
 }));
 
-beforeAll(() => prepareGalleryTranslations('en'));
-import type { DatabaseAdmissionStatus } from '../../../composition/persistence/infrastructure/indexed-db/admission';
-import { translate } from '../../../platform/i18n';
-import { formatBytes } from '../../../platform/i18n/format-bytes';
-import { GalleryPersistenceAdmission } from './persistence-admission';
+beforeAll(() => prepareCompositionTranslations('gallery', 'en'));
+import type { DatabaseAdmissionStatus } from './persistence/infrastructure/indexed-db/admission';
+import { translate } from '../platform/i18n';
+import { formatBytes } from '../platform/i18n/format-bytes';
+import { LibraryAdmission } from './library-admission';
 
 let container: HTMLDivElement;
 let root: Root;
@@ -36,9 +36,9 @@ afterEach(() => {
 async function renderWithStatus(status: DatabaseAdmissionStatus) {
   await act(async () => {
     root.render(
-      <GalleryPersistenceAdmission prepare={vi.fn(async () => status)}>
+      <LibraryAdmission prepare={vi.fn(async () => status)}>
         <div>library-ready</div>
-      </GalleryPersistenceAdmission>
+      </LibraryAdmission>
     );
   });
 }
@@ -50,9 +50,9 @@ it('holds the library behind checking and renders it only after ready admission'
   );
   await act(async () => {
     root.render(
-      <GalleryPersistenceAdmission prepare={prepare}>
+      <LibraryAdmission prepare={prepare}>
         <div>library-ready</div>
-      </GalleryPersistenceAdmission>
+      </LibraryAdmission>
     );
   });
   expect(container.textContent).toContain(translate('gallery.recovery.checkingTitle'));
@@ -112,7 +112,7 @@ it('requires confirmation before an explicit corrupt-data reset and restores the
   const reset = vi.fn(async () => ({ databaseVersion: 1, status: 'ready' as const }));
   await act(async () => {
     root.render(
-      <GalleryPersistenceAdmission
+      <LibraryAdmission
         prepare={vi.fn(async () => ({
           databaseVersion: 1,
           reason: 'domain-contracts' as const,
@@ -121,7 +121,7 @@ it('requires confirmation before an explicit corrupt-data reset and restores the
         reset={reset}
       >
         <div>library-ready</div>
-      </GalleryPersistenceAdmission>
+      </LibraryAdmission>
     );
   });
   const resetButton = [...container.querySelectorAll('button')].find(
@@ -142,7 +142,7 @@ it('surfaces a failed destructive reset and keeps recovery actions operable', as
   const reset = vi.fn(async () => Promise.reject(new Error('partial cleanup')));
   await act(async () => {
     root.render(
-      <GalleryPersistenceAdmission
+      <LibraryAdmission
         prepare={vi.fn(async () => ({
           databaseVersion: 1,
           reason: 'domain-contracts' as const,
@@ -151,7 +151,7 @@ it('surfaces a failed destructive reset and keeps recovery actions operable', as
         reset={reset}
       >
         <div>library-ready</div>
-      </GalleryPersistenceAdmission>
+      </LibraryAdmission>
     );
   });
   const resetButton = [...container.querySelectorAll('button')].find(

@@ -3,13 +3,13 @@ import type {
   StartCatalog,
   StartOperation,
   StartVideo,
-} from '../../composition/video-review/start';
+} from '../../composition/video-review/start-source';
 import { createRecordingMediaId } from '../../features/media-hub/media-id';
 import { assertSafeProjectAssetStorageInput } from '../../features/media-hub/project-assets';
 import { dataUrlToBlob } from '../../platform/media-utils/data-url';
 import { hasPotentialMediaFileConflicts } from '../library/actions/media-file-conflicts';
 import type { GalleryItem } from '../library/items/types';
-import { resolveGalleryMediaImportMimeType } from '../library/media-import-profile';
+import { resolveMediaImportMimeType } from '../../features/media-hub/media-import-profile';
 
 interface StartConnection {
   idleGeneration(): string | null;
@@ -118,7 +118,7 @@ export function connectedStart(connection: StartConnection): ReviewStartSource {
       await create(current, operation);
     },
     async importVideo(file, signal, asCopy) {
-      const type = resolveGalleryMediaImportMimeType(file);
+      const type = resolveMediaImportMimeType(file);
       if (!type?.startsWith('video/')) throw Error('video-required');
       assertSafeProjectAssetStorageInput(file, type);
       const generation = connection.idleGeneration();
