@@ -54,13 +54,6 @@ vi.mock('../recording/controller', () => ({
   updateViewportCrop: vi.fn(),
 }));
 
-vi.mock('../project-export/index', () => ({
-  cancelProjectExport: vi.fn(),
-  getProjectExportCapabilities: vi.fn(),
-  reconcileProjectExportJobs: vi.fn(),
-  startProjectExport: vi.fn(),
-}));
-
 type SubscriptionListener = (
   message: unknown,
   sender?: chrome.runtime.MessageSender,

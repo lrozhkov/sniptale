@@ -2,11 +2,7 @@ import { isBoundedNumber, MAX_VIDEO_PROJECT_DURATION_SECONDS } from '../validati
 import { resolveClipLogicalLaneId } from '../timeline/logical-lanes';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import type { VideoProject } from '../types/model';
-import {
-  parseCompositionJoinSettings,
-  fitCompositionJoinPortions,
-  evaluateCompositionJoin,
-} from './composition-join';
+import { parseCompositionJoinSettings, fitCompositionJoinPortions } from './composition-join';
 import type { VideoProjectCompositionJoin, VideoProjectCompositionJoinPlan } from './joins-types';
 
 function identity(value: unknown): value is string {
@@ -186,7 +182,7 @@ export function hasValidVideoProjectCompositionJoinReferences(project: VideoProj
 }
 
 /** Map a continuous seam without rounding to a preview or export cadence. */
-export function compositionJoinSeam(
+function compositionJoinSeam(
   boundary: VideoProjectCompositionJoin,
   clip: VideoProject['clips'][number]
 ) {
@@ -406,19 +402,6 @@ export function resolveVideoProjectCompositionJoinPlans(
     }
   }
   return plans.filter((plan) => plan.before + plan.after > 0);
-}
-
-/** Presentation joins wrap the main composition, including its independently allocated source cuts. */
-export function resolveActiveVideoProjectCompositionJoinPlan(
-  plans: readonly VideoProjectCompositionJoinPlan[],
-  time: number
-): VideoProjectCompositionJoinPlan | undefined {
-  const active = (plan: VideoProjectCompositionJoinPlan) =>
-    evaluateCompositionJoin(time, plan.seam, plan.before, plan.after) !== null;
-  return (
-    plans.find((plan) => plan.boundary.sampling !== 'cut' && active(plan)) ??
-    plans.find((plan) => plan.boundary.sampling === 'cut' && active(plan))
-  );
 }
 
 /** Selects held frames only when sampled; other valid preview positions remain available. */

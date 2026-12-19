@@ -66,7 +66,7 @@ export const RUNTIME_JOB_STATE_AUTHORITY_MAP = [
     readPathPolicy: 'loadActiveProjectExportJobLedgerEntry parses only; handlers own writes',
     reconciliationOwner: {
       ownerModule: 'apps/extension/src/background/media/video/runtime/handlers/export/reconcile.ts',
-      trigger: 'offscreen document creation after service-worker restart',
+      trigger: 'service-worker startup maintenance',
     },
   },
   {

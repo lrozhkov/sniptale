@@ -99,15 +99,6 @@ export const SHARED_DESIGN_SYSTEM_COMMANDS_REGISTRY: DesignSystemRegistryEntry[]
           'apps/extension/src/editor/shell/page/index.tsx',
         ]
       ),
-      usage(
-        'video-editor.command-palette',
-        'Видео-редактор > Command Palette',
-        'Video editor > Command palette',
-        [
-          'apps/extension/src/video-editor/shell/command-palette/index.tsx',
-          'apps/extension/src/video-editor/shell/app/index.tsx',
-        ]
-      ),
     ],
     status: 'active',
     previewFidelity: 'canonical',

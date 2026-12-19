@@ -1,13 +1,8 @@
-import { createEmptyVideoProject } from '../../../../apps/extension/src/features/video/project/factories/creation';
 import { expect, test } from '@playwright/test';
 import { translate } from '../support/catalog-fixture';
 import { startHostServer } from '../support/host-server';
 import { seedReviewVideo } from '../support/quick-editor-media-fixture';
-import {
-  applyHarnessBootstrap,
-  GALLERY_HARNESS_PATH,
-  VIDEO_EDITOR_HARNESS_PATH,
-} from '../extension-critical.helpers';
+import { applyHarnessBootstrap, GALLERY_HARNESS_PATH } from '../extension-critical.helpers';
 
 for (const variant of [
   { locale: 'en' as const, theme: 'dark' as const, width: 1280, height: 560 },
@@ -17,27 +12,11 @@ for (const variant of [
   test(`adaptive export controls ${variant.locale} ${variant.width}`, async ({ page }, info) => {
     const host = await startHostServer();
     const label = (key: Parameters<typeof translate>[0]) => translate(key, variant.locale);
-    const project = createEmptyVideoProject('Adaptive export');
-    project.duration = 2;
     await page.setViewportSize({ width: variant.width, height: variant.height });
     await page.emulateMedia({ colorScheme: variant.theme });
     try {
       await applyHarnessBootstrap(page, {
         preserveMediaLibrary: true,
-        videoProjects: [project],
-        runtimeResponses: {
-          GET_PROJECT_EXPORT_CAPABILITIES: {
-            success: true,
-            capabilities: {
-              formats: [
-                { format: 'MP4', available: true },
-                { format: 'WEBM', available: true },
-              ],
-              mp4Codecs: [{ codec: 'AVC', available: true }],
-              defaultMp4VideoCodec: 'AVC',
-            },
-          },
-        },
         apiBehavior: { runtimeFallback: 'typed-success' },
         storage: {
           'sniptale-locale-preference': variant.locale,
@@ -97,46 +76,6 @@ for (const variant of [
       await fps.click();
       await page.getByRole('option', { name: '30', exact: true }).click();
       await expect(fps).toContainText('30');
-      await page.goto(
-        `${host.origin}${VIDEO_EDITOR_HARNESS_PATH}?project=${project.id}&theme=${variant.theme}`
-      );
-      await page.locator('[data-ui="video-editor.timeline.toolbar.project-menu"]').click();
-      await page
-        .getByRole('button', { name: label('videoEditor.app.exportButton'), exact: true })
-        .click();
-      const mode = page.getByRole('button', {
-        name: label('videoEditor.exportDialog.frameRateMode'),
-        exact: true,
-      });
-      await mode.focus();
-      await page.keyboard.press('Enter');
-      await page
-        .getByRole('option', {
-          name: label('videoEditor.exportDialog.frameRateAdaptive'),
-        })
-        .click();
-      await expect(mode).toContainText(label('videoEditor.exportDialog.frameRateAdaptive'));
-      await expect(
-        page.getByRole('textbox', { name: label('videoEditor.exportDialog.fpsLabel'), exact: true })
-      ).toHaveCount(0);
-      await expect(page.locator('[data-ui="video.exportSizeEstimate"]')).toHaveCount(0);
-      const submit = page.getByRole('button', {
-        name: label('videoEditor.exportDialog.submit'),
-        exact: true,
-      });
-      await expect(submit).toBeInViewport();
-      await expect(submit).toBeEnabled();
-      await page.screenshot({ path: info.outputPath('full-adaptive.png'), fullPage: false });
-      await mode.click();
-      await page
-        .getByRole('option', {
-          name: label('videoEditor.exportDialog.frameRateConstant'),
-          exact: true,
-        })
-        .click();
-      await expect(
-        page.getByRole('textbox', { name: label('videoEditor.exportDialog.fpsLabel'), exact: true })
-      ).toHaveValue('60');
     } finally {
       host.server.closeAllConnections();
       await new Promise<void>((resolve, reject) =>

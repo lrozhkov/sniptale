@@ -27,7 +27,6 @@ const mocks = vi.hoisted(() => ({
   completeRasterJob: vi.fn(),
   deleteRasterJob: vi.fn(),
   disposeDesktopMedia: vi.fn(),
-  handleProjectExport: vi.fn(),
   listMediaDevices: vi.fn(),
   pause: vi.fn(),
   rasterize: vi.fn(),
@@ -90,10 +89,6 @@ vi.mock('../media/desktop-frame', async (importOriginal) => ({
   reserveDesktopFrame: mocks.reserveDesktopFrame,
   writeDesktopFrameClipboard: mocks.setClipboard,
 }));
-vi.mock('./routing.project-export', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./routing.project-export')>()),
-  handleProjectExportRuntimeMessage: mocks.handleProjectExport,
-}));
 
 import { MessageType } from '@sniptale/runtime-contracts/messaging/message-types';
 import { VideoMessageType } from '@sniptale/runtime-contracts/video/messages';
@@ -104,7 +99,6 @@ import {
   resolveOffscreenErrorPhase,
   resolveOffscreenRuntimeResponseMode,
 } from './routing';
-import { createExportSettings } from './test-support';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -123,6 +117,9 @@ beforeEach(() => {
 });
 
 it('classifies the remaining recording command phases and response modes', () => {
+  expect(resolveOffscreenRuntimeResponseMode(VideoMessageType.OFFSCREEN_READINESS_PROBE)).toBe(
+    'deferred-ack'
+  );
   expect(resolveOffscreenErrorPhase(VideoMessageType.OFFSCREEN_STOP_RECORDING)).toBe('stop');
   expect(resolveOffscreenErrorPhase(VideoMessageType.OFFSCREEN_BEGIN_RECORDING)).toBe('runtime');
   expect(resolveOffscreenRuntimeResponseMode(VideoMessageType.OFFSCREEN_START_RECORDING)).toBe(
@@ -294,7 +291,7 @@ it('routes camera and desktop utilities even while data admission is stalled', a
   expect(readiness.ensureAssets).not.toHaveBeenCalled();
 });
 
-it('routes frame raster, settings update, and project export commands', async () => {
+it('routes frame raster and settings update commands', async () => {
   const rasterReference = { inputSha256: 'sha256-1', jobId: 'job-1', revision: 1 };
   await expect(
     handleOffscreenRuntimeMessage({
@@ -313,17 +310,6 @@ it('routes frame raster, settings update, and project export commands', async ()
       type: VideoMessageType.OFFSCREEN_UPDATE_SETTINGS,
     })
   ).resolves.toBeUndefined();
-  const sendResponse = vi.fn();
-  await expect(
-    handleOffscreenRuntimeMessage(
-      {
-        capabilityToken: 'capability-1',
-        settings: createExportSettings(),
-        type: VideoMessageType.OFFSCREEN_GET_PROJECT_EXPORT_CAPABILITIES,
-      },
-      sendResponse
-    )
-  ).resolves.toBeUndefined();
 
   expect(mocks.cleanupRasterJobs).toHaveBeenCalledOnce();
   expect(mocks.acquireRasterInput).toHaveBeenCalledWith(rasterReference);
@@ -334,14 +320,6 @@ it('routes frame raster, settings update, and project export commands', async ()
   expect(mocks.update).toHaveBeenCalledWith(
     { generation: 1, recordingId: 'recording-1', streamInstanceId: 'instance-1' },
     DEFAULT_VIDEO_SETTINGS
-  );
-  expect(mocks.handleProjectExport).toHaveBeenCalledWith(
-    {
-      capabilityToken: 'capability-1',
-      settings: createExportSettings(),
-      type: VideoMessageType.OFFSCREEN_GET_PROJECT_EXPORT_CAPABILITIES,
-    },
-    sendResponse
   );
 });
 
@@ -375,6 +353,14 @@ it('opens recording only after the correlated begin authority is accepted', asyn
     throw new Error('stale binding');
   });
   await expect(handleOffscreenRuntimeMessage(message)).rejects.toThrow('stale binding');
+  expect(mocks.cancelBegin).not.toHaveBeenCalled();
+
+  const failed = new Error('recording gate closed');
+  mocks.allowBegin.mockImplementationOnce(() => {
+    throw failed;
+  });
+  await expect(handleOffscreenRuntimeMessage(message)).rejects.toBe(failed);
+  expect(mocks.cancelBegin).toHaveBeenCalledExactlyOnceWith(failed.message);
 });
 
 it('refuses a terminated data connection without waiting or touching staged input', async () => {

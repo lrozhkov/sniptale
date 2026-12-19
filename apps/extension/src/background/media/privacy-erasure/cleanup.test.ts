@@ -1,6 +1,7 @@
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   createRunningExportLedger as runningExport,
+  installExportSession,
   recordingLease as lease,
 } from './cleanup.test-support';
 
@@ -12,13 +13,11 @@ const {
   finishVideoRecordingStopMock,
   forgetCameraRecorderControlGrantMock,
   getCurrentRecordingIdMock,
-  inspectActiveProjectExportJobLedgerEntryMock,
   inspectPersistedLeaseMock,
   hasOwnerLeaseMock,
   readCaptureSurfaceJournalMock,
   releaseVideoRecordingSurfaceMock,
   releaseOwnersMock,
-  requestProjectExportJobCancelMock,
   resetRecordingIdMock,
   resetRecordingTabIdMock,
   resetVideoRecordingRuntimeStateMock,
@@ -34,13 +33,11 @@ const {
   finishVideoRecordingStopMock: vi.fn(),
   forgetCameraRecorderControlGrantMock: vi.fn(),
   getCurrentRecordingIdMock: vi.fn(),
-  inspectActiveProjectExportJobLedgerEntryMock: vi.fn(),
   inspectPersistedLeaseMock: vi.fn(),
   hasOwnerLeaseMock: vi.fn(),
   readCaptureSurfaceJournalMock: vi.fn(),
   releaseVideoRecordingSurfaceMock: vi.fn(),
   releaseOwnersMock: vi.fn(),
-  requestProjectExportJobCancelMock: vi.fn(),
   resetRecordingIdMock: vi.fn(),
   resetRecordingTabIdMock: vi.fn(),
   resetVideoRecordingRuntimeStateMock: vi.fn(),
@@ -87,10 +84,8 @@ vi.mock('../video/session-state', async (importOriginal) => ({
   finishVideoRecordingStop: finishVideoRecordingStopMock,
   resetVideoRecordingStartSession: resetVideoRecordingStartSessionMock,
 }));
-vi.mock('../../../composition/persistence/export-ledger', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../../composition/persistence/export-ledger')>()),
-  inspectActiveProjectExportJobLedgerEntry: inspectActiveProjectExportJobLedgerEntryMock,
-  requestProjectExportJobCancel: requestProjectExportJobCancelMock,
+vi.mock('../../../composition/persistence/project-export-inputs', () => ({
+  deleteProjectExportInput: vi.fn(),
 }));
 vi.mock('../../storage/video/recording-control-lease', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../storage/video/recording-control-lease')>()),
@@ -116,24 +111,29 @@ vi.mock('../../voice-input/coordinator', async (importOriginal) => ({
   cleanupVoiceInputForPrivacyErasure: cleanupVoiceInputForPrivacyErasureMock,
 }));
 
-import { VideoMessageType } from '@sniptale/runtime-contracts/video/messages';
+import { reconcileRetiredProjectExport } from '../video/runtime/handlers/export/reconcile';
 import { mediaPrivacyErasureCleanupAdapter } from './cleanup';
 
+let session: ReturnType<typeof installExportSession>;
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 beforeEach(() => {
+  session = installExportSession();
   vi.clearAllMocks();
   clearActiveVideoRecordingLeaseMock.mockResolvedValue(undefined);
   cleanupVoiceInputForPrivacyErasureMock.mockResolvedValue(true);
   closeOffscreenDocumentForPrivacyErasureMock.mockResolvedValue(undefined);
   ensureActiveVideoRecordingLeaseHydratedMock.mockResolvedValue(null);
   getCurrentRecordingIdMock.mockReturnValue(null);
-  inspectActiveProjectExportJobLedgerEntryMock.mockResolvedValue({ status: 'absent' });
   inspectPersistedLeaseMock.mockResolvedValue({ status: 'absent' });
   hasOwnerLeaseMock.mockReturnValue(false);
   readCaptureSurfaceJournalMock.mockResolvedValue([]);
   releaseVideoRecordingSurfaceMock.mockResolvedValue(false);
   releaseOwnersMock.mockResolvedValue(undefined);
-  requestProjectExportJobCancelMock.mockResolvedValue(null);
-  sendRuntimeMessageMock.mockResolvedValue({ success: true, result: 'accepted' });
+  sendRuntimeMessageMock.mockResolvedValue(undefined);
   stopRecordingForPrivacyErasureMock.mockResolvedValue({ result: 'no-active-recording' });
   waitForStopSideEffectsMock.mockResolvedValue(undefined);
 });
@@ -181,34 +181,41 @@ it('closes detached offscreen persistence without a lease and stays idempotent',
   );
 });
 
-it('durably requests export cancellation and verifies the terminal ledger', async () => {
-  inspectActiveProjectExportJobLedgerEntryMock
-    .mockResolvedValueOnce({ entry: runningExport(), status: 'entry' })
-    .mockResolvedValueOnce({
-      entry: { ...runningExport(), cancelRequested: true, status: 'cancelled' },
-      status: 'entry',
-    });
-  requestProjectExportJobCancelMock.mockResolvedValueOnce({
-    ...runningExport(),
-    cancelRequested: true,
-  });
+it('retries erasure after startup and offscreen failures without a retired command', async () => {
+  session.replace(runningExport());
+  session.write.mockRejectedValueOnce(new Error('session failed'));
+  await expect(reconcileRetiredProjectExport()).rejects.toThrow('session failed');
+  closeOffscreenDocumentForPrivacyErasureMock.mockRejectedValueOnce(new Error('close failed'));
+
+  const refused = await mediaPrivacyErasureCleanupAdapter.cleanup();
+  expect(refused).toContainEqual(
+    expect.objectContaining({ id: 'offscreen-export-runtime-state', status: 'failed' })
+  );
+  expect(session.read()).toEqual(runningExport());
+
+  session.write.mockRejectedValueOnce(new Error('secret-bearing failure'));
+  const failed = await mediaPrivacyErasureCleanupAdapter.cleanup();
+  expect(failed).toContainEqual(
+    expect.objectContaining({ id: 'project-export-runtime-state', status: 'failed' })
+  );
+  expect(JSON.stringify(failed)).not.toContain('secret-bearing');
+  expect(session.read()).toEqual(runningExport());
+
+  const retry = await mediaPrivacyErasureCleanupAdapter.cleanup();
+  expect(retry.every((participant) => participant.status === 'verified-empty')).toBe(true);
+  expect(session.read()).toMatchObject({ jobId: 'job-1', status: 'cancelled' });
+  expect(sendRuntimeMessageMock).not.toHaveBeenCalled();
+});
+
+it('preserves the first terminal status when startup wins during closure', async () => {
+  session.replace(runningExport());
+  closeOffscreenDocumentForPrivacyErasureMock.mockImplementationOnce(reconcileRetiredProjectExport);
 
   const result = await mediaPrivacyErasureCleanupAdapter.cleanup();
 
-  expect(requestProjectExportJobCancelMock).toHaveBeenCalledWith('job-1');
-  expect(sendRuntimeMessageMock).toHaveBeenCalledWith(
-    expect.objectContaining({
-      capabilityToken: expect.any(String),
-      jobId: 'job-1',
-      type: VideoMessageType.OFFSCREEN_CANCEL_PROJECT_EXPORT,
-    })
-  );
-  expect(result).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({ id: 'project-export-runtime-state', status: 'verified-empty' }),
-      expect.objectContaining({ id: 'offscreen-export-runtime-state', status: 'verified-empty' }),
-    ])
-  );
+  expect(result.every((participant) => participant.status === 'verified-empty')).toBe(true);
+  expect(session.write).toHaveBeenCalledOnce();
+  expect(session.read()).toMatchObject({ jobId: 'job-1', status: 'failed' });
 });
 
 it('returns retryable failures for in-progress or inconsistent recording state', async () => {
@@ -256,46 +263,25 @@ it('does not claim recording cleanup when required lease removal fails', async (
   expect(resetRecordingIdMock).not.toHaveBeenCalled();
 });
 
-it('returns a fixed partial failure when offscreen export cancellation fails', async () => {
-  inspectActiveProjectExportJobLedgerEntryMock.mockResolvedValueOnce({
-    entry: runningExport(),
-    status: 'entry',
-  });
-  requestProjectExportJobCancelMock.mockResolvedValueOnce({
-    ...runningExport(),
-    cancelRequested: true,
-  });
-  sendRuntimeMessageMock.mockRejectedValueOnce(new Error('secret-bearing failure'));
-
-  const result = await mediaPrivacyErasureCleanupAdapter.cleanup();
-
-  expect(result).toContainEqual({
-    id: 'project-export-runtime-state',
-    remainingCount: 0,
-    severity: 'required',
-    status: 'verified-empty',
-  });
-  expect(result).toContainEqual(
-    expect.objectContaining({
-      error: 'offscreen-export-cancel-failed',
-      id: 'offscreen-export-runtime-state',
-      status: 'failed',
-    })
-  );
-  expect(JSON.stringify(result)).not.toContain('secret-bearing');
-});
+it.each([undefined, { ...runningExport(), jobId: 'other' }])(
+  'refuses a missing or superseded job after closure (%o)',
+  async (replacement) => {
+    session.replace(runningExport());
+    closeOffscreenDocumentForPrivacyErasureMock.mockImplementationOnce(async () => {
+      session.replace(replacement);
+    });
+    const result = await mediaPrivacyErasureCleanupAdapter.cleanup();
+    expect(result).toContainEqual(
+      expect.objectContaining({ id: 'project-export-runtime-state', status: 'failed' })
+    );
+    expect(session.write).not.toHaveBeenCalled();
+    expect(session.read()).toEqual(replacement);
+  }
+);
 
 it('requires a terminal export ledger before reporting media cleanup success', async () => {
-  inspectActiveProjectExportJobLedgerEntryMock
-    .mockResolvedValueOnce({ entry: runningExport(), status: 'entry' })
-    .mockResolvedValueOnce({
-      entry: { ...runningExport(), cancelRequested: true },
-      status: 'entry',
-    });
-  requestProjectExportJobCancelMock.mockResolvedValueOnce({
-    ...runningExport(),
-    cancelRequested: true,
-  });
+  session.replace(runningExport());
+  session.write.mockResolvedValueOnce(undefined);
 
   const result = await mediaPrivacyErasureCleanupAdapter.cleanup();
 
@@ -317,7 +303,7 @@ it('requires a terminal export ledger before reporting media cleanup success', a
 
 it('fails closed when durable media storage is unavailable', async () => {
   inspectPersistedLeaseMock.mockResolvedValueOnce({ status: 'unavailable' });
-  inspectActiveProjectExportJobLedgerEntryMock.mockResolvedValueOnce({ status: 'unavailable' });
+  session.available.mockReturnValueOnce(false);
 
   const result = await mediaPrivacyErasureCleanupAdapter.cleanup();
 

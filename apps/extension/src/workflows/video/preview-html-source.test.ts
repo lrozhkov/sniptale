@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { createVideoClip } from '../../features/video/project/timeline/project-meta.test.helpers';
-import { scaleClipPlaybackWindow } from '../../features/video/project/timeline/rate';
-import { createNativePreviewSourceDemand } from './native-composition/source-frames';
+import {
+  resolveVideoClipSourceSample,
+  scaleClipPlaybackWindow,
+} from '../../features/video/project/timeline/rate';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createPreviewHtmlSourceProvider } from './preview-html-source';
 import { EFFECT_RUNTIME_RESOURCE_LIMITS } from '../../features/video/composition/effect-runtime/runtime/resource-limits';
@@ -639,9 +641,9 @@ it.each([
   }
 );
 
-it.each([undefined, 'first'] as const)(
-  'uses the last retained picture after retiming a 1.5-second hold to 1.25x (%s)',
-  async (fallback) => {
+it.each([{ endpoint: 'retained-end' }, { rangeFallback: 'last' }] as const)(
+  'uses the last retained picture after retiming a 1.5-second hold to 1.25x (%j)',
+  async (selection) => {
     const clip = createVideoClip({
       startTime: 0,
       sourceStart: 0,
@@ -650,7 +652,9 @@ it.each([undefined, 'first'] as const)(
       playbackRate: 1.25,
       playbackWindow: scaleClipPlaybackWindow({ offset: 0, holdAt: 1.5 }, 1 / 1.25),
     });
-    const request = createNativePreviewSourceDemand(clip, 2, 'terminal', 'blob:source', fallback);
+    const { held, ...sample } = resolveVideoClipSourceSample(clip, 2);
+    expect(held).toBe(true);
+    const request = { id: 'terminal', url: 'blob:source', ...sample, ...selection };
     metadata.floor.mockImplementation(async (time) => ({
       timestamp: [0, 0.9, 1.4, 1.5, 1.9].findLast((value) => value <= time) ?? -1,
     }));

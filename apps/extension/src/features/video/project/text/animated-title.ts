@@ -7,9 +7,7 @@ import {
   textWorkFitsUnanchored,
 } from '../../review/annotation-effects/validation';
 import { animationElapsed } from '../effect-instance/timing';
-import { nativeRectangleValues } from '../motion/rectangle';
-import { shapeParent } from '../motion/shape-parent';
-import type { VideoProject, VideoProjectClip, VideoProjectTextClip } from '../types';
+import type { VideoProjectClip, VideoProjectTextClip } from '../types';
 import { isRecord, isBoundedNumber } from '../validation/primitives';
 
 const fields = new Set([
@@ -129,7 +127,7 @@ export function animatedTitleSample(
   };
 }
 
-export function animatedTitleDocument(
+function animatedTitleDocument(
   clip: VideoProjectTextClip,
   title: AnimatedTitle,
   plane: { width: number; height: number }
@@ -152,80 +150,4 @@ export function animatedTitleDocument(
     },
   };
   return document;
-}
-
-type TitleSettings = Pick<
-  ReviewAnnotationTextClip,
-  'enabled' | 'fontSize' | 'color' | 'appearance' | 'entrance' | 'exit' | 'loop'
->;
-export function titleSettings({
-  enabled,
-  fontSize,
-  color,
-  appearance,
-  entrance,
-  exit,
-  loop,
-}: TitleSettings): TitleSettings {
-  return { enabled, fontSize, color, ...(appearance ? { appearance } : {}), entrance, exit, loop };
-}
-export interface AnimatedTitleEdit {
-  previous: AnimatedTitle | undefined;
-  settings: TitleSettings;
-  parentId?: string | null;
-}
-
-export function titleParentAt(project: VideoProject, clip: VideoProjectClip, time: number) {
-  if (
-    clip.type !== 'SHAPE' ||
-    !clip.rectangle?.enabled ||
-    clip.rectangle.dormant ||
-    time < clip.startTime ||
-    time >= clip.startTime + clip.duration
-  )
-    return null;
-  const phase = animationElapsed(clip, time);
-  if (phase === null) return null;
-  const frame = nativeRectangleValues(clip, project, phase);
-  return frame.opacity > 0 ? shapeParent(clip.id, frame) : null;
-}
-
-export function linkAnimatedTitle(
-  project: VideoProject,
-  clip: VideoProjectTextClip,
-  parentId: string | null,
-  time: number
-): VideoProjectTextClip | null {
-  if (!clip.title || clip.attachment?.kind !== 'viewport' || !Number.isFinite(time)) return null;
-  const sample = animatedTitleSample(clip, time, project);
-  if (!sample) return null;
-  const lookup = (id: string) => {
-    const target = project.clips.find((c) => c.id === id);
-    return target && project.tracks.some((t) => t.id === target.trackId && t.visible)
-      ? titleParentAt(project, target, time)
-      : null;
-  };
-  const parent = parentId === null ? null : lookup(parentId);
-  if (parentId !== null && !parent) return null;
-  const previous = clip.title.parent && lookup(clip.title.parent.id);
-  const frame = reparentTitle(sample.document, parent, previous?.pose, project);
-  if (!frame) return null;
-  const { parent: _, clipToBox: __, ...title } = clip.title;
-  const { x, y, width, height, rotation } = frame.transform;
-  return {
-    ...clip,
-    title: {
-      ...title,
-      fontSize: frame.fontSize,
-      ...(parent ? { parent } : frame.clipToBox ? { clipToBox: true } : {}),
-    },
-    transform: {
-      ...clip.transform,
-      x: x * project.width,
-      y: y * project.height,
-      width: width * project.width,
-      height: height * project.height,
-      rotation: (rotation * 180) / Math.PI,
-    },
-  };
 }

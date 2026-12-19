@@ -9,12 +9,10 @@ import { createReviewCut } from '../../../apps/extension/src/features/video/revi
 import type { ReviewEdit } from '../../../apps/extension/src/features/video/review/types';
 import { computeQuickEditSceneSize } from '../../../apps/extension/src/features/video/review/advanced/scene';
 import {
-  openFullPerformanceEditor,
   previewPerformanceTest as test,
   browserConnection,
   performanceModes,
-  nativePerformancePreferences,
-  measureFullEditorPlayback,
+  performancePreferences,
   measurePerformanceDrag,
 } from './support/preview-performance-editors';
 import { replaceNativeReviewWorkspace } from './support/native-review-workspace';
@@ -127,13 +125,9 @@ const sourceProfile = sourceProfiles.find(
 );
 if (!sourceProfile) throw new Error('Unsupported SNIPTALE_PREVIEW_PERFORMANCE_SOURCE');
 
-const requestedEditors = (process.env['SNIPTALE_PREVIEW_PERFORMANCE_EDITORS'] ?? 'gallery').split(
-  ','
-);
-const editors = ['gallery', 'native'] as const;
-if (requestedEditors.some((name) => !editors.some((editor) => editor === name)))
-  throw new Error('SNIPTALE_PREVIEW_PERFORMANCE_EDITORS must contain gallery or native');
-const selectedEditors = editors.filter((editor) => requestedEditors.includes(editor));
+const requestedEditor = process.env['SNIPTALE_PREVIEW_PERFORMANCE_EDITORS'] ?? 'gallery';
+if (requestedEditor !== 'gallery')
+  throw new Error('SNIPTALE_PREVIEW_PERFORMANCE_EDITORS must be gallery');
 
 const qualification = process.env['SNIPTALE_PREVIEW_PERFORMANCE_PROTOCOL'] === 'qualification';
 if (
@@ -146,11 +140,7 @@ const focusSetting = process.env['SNIPTALE_PREVIEW_PERFORMANCE_FOCUS_SECONDS'];
 const focusSeconds = focusSetting === undefined ? undefined : Number(focusSetting);
 if (
   focusSeconds !== undefined &&
-  (!Number.isInteger(focusSeconds) ||
-    focusSeconds < 1 ||
-    focusSeconds > 29 ||
-    qualification ||
-    selectedEditors.some((editor) => editor !== 'gallery'))
+  (!Number.isInteger(focusSeconds) || focusSeconds < 1 || focusSeconds > 29 || qualification)
 )
   throw new Error('Focus requires 1–29 whole seconds in Gallery measurement mode.');
 const sampleMs = focusSeconds === undefined ? (qualification ? 3000 : 30000) : focusSeconds * 1000;
@@ -578,1028 +568,966 @@ async function selectPreviewMode(page: Page, mode: (typeof modeNames)[number]) {
   await gear.click();
 }
 
-for (const editor of selectedEditors)
-  for (const recipe of selected)
-    for (const mode of selectedModes)
-      test(`${editor === 'gallery' ? 'quick preview' : 'full editor'} ${mode}: ${recipe}`, async ({
-        page,
-      }, info) => {
-        const releaseScenario =
-          performanceScenario(recipe).release ||
-          recipe.startsWith('two-zooms-') ||
-          recipe === 'mixed-cut-freeze-mask' ||
-          recipe === 'everyday-screencast';
-        if (focusSeconds !== undefined && !releaseScenario)
-          throw new Error('Focus requires a Gallery case with a release cadence check.');
-        const repetitions = qualification ? 1 : releaseScenario ? 2 : 3;
-        const sound = performanceScenario(recipe).audio;
-        // The default 16:9 fixture covers the entire image from frame 55 through frame 59.
-        const blockCover =
-          recipe === 'gl-single-block-cover' && sourceProfile.fps === 30
-            ? { start: 55 / 30, resume: 59 / 30, end: 60 / 30 }
-            : undefined;
-        const measureFades = recipe === 'sound-staggered-fades';
-        const measureShortSource = recipe === 'source-short-between-cuts';
-        const cadenceResults: string[] = [];
-        const shortSourceResults: string[] = [];
-        test.skip(
-          editor === 'gallery' &&
-            mode === 'native' &&
-            performanceScenario(recipe).operation === 'drag',
-          'Canvas drag measurements require a manual composition preview'
+for (const recipe of selected)
+  for (const mode of selectedModes)
+    test(`quick preview ${mode}: ${recipe}`, async ({ page }, info) => {
+      const releaseScenario =
+        performanceScenario(recipe).release ||
+        recipe.startsWith('two-zooms-') ||
+        recipe === 'mixed-cut-freeze-mask' ||
+        recipe === 'everyday-screencast';
+      if (focusSeconds !== undefined && !releaseScenario)
+        throw new Error('Focus requires a Gallery case with a release cadence check.');
+      const repetitions = qualification ? 1 : releaseScenario ? 2 : 3;
+      const sound = performanceScenario(recipe).audio;
+      // The default 16:9 fixture covers the entire image from frame 55 through frame 59.
+      const blockCover =
+        recipe === 'gl-single-block-cover' && sourceProfile.fps === 30
+          ? { start: 55 / 30, resume: 59 / 30, end: 60 / 30 }
+          : undefined;
+      const measureFades = recipe === 'sound-staggered-fades';
+      const measureShortSource = recipe === 'source-short-between-cuts';
+      const cadenceResults: string[] = [];
+      const shortSourceResults: string[] = [];
+      test.skip(
+        mode === 'native' && performanceScenario(recipe).operation === 'drag',
+        'Canvas drag measurements require a manual composition preview'
+      );
+      test.setTimeout(5 * 60_000);
+      page.setDefaultTimeout(15_000);
+      const host = await startHostServer();
+      if (sound) await installPreviewAudioProbe(page, measureFades);
+      if (process.env['SNIPTALE_PREVIEW_PERFORMANCE_VISIBLE'] === '1')
+        await witnessPreviewGraphics(page);
+      let visibleCapture: Awaited<ReturnType<typeof captureVisiblePreview>> | undefined;
+      let mediaDiagnostic:
+        | Awaited<ReturnType<typeof installQuickPreviewMediaDiagnostic>>
+        | undefined;
+      let consoleErrorCount = 0;
+      const pageErrorNames: string[] = [];
+      let pageErrorOverflow = false;
+      const onConsole = (message: ConsoleMessage) => {
+        if (message.type() === 'error') consoleErrorCount++;
+      };
+      const onPageError = (error: Error) => {
+        if (pageErrorNames.length >= 100) {
+          pageErrorOverflow = true;
+          return;
+        }
+        const allowed = [
+          'Error',
+          'TypeError',
+          'RangeError',
+          'ReferenceError',
+          'SyntaxError',
+          'AbortError',
+          'NotSupportedError',
+          'InvalidStateError',
+          'SecurityError',
+        ];
+        pageErrorNames.push(allowed.includes(error.name) ? error.name : 'OtherError');
+      };
+      page.on('console', onConsole);
+      page.on('pageerror', onPageError);
+      const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
+      const control = (key: Parameters<typeof translate>[0]) =>
+        dialog.getByRole('button', { name: label(key), exact: true });
+      try {
+        await applyHarnessBootstrap(page, {
+          preserveMediaLibrary: true,
+          storage: {
+            'sniptale-locale-preference': 'en',
+            'sniptale-theme-preference': 'dark',
+            ...(mode === 'native'
+              ? {}
+              : {
+                  sniptale_video_editor_preview_preferences: performancePreferences(mode),
+                }),
+          },
+        });
+        await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?theme=dark`);
+        await page.locator('[data-ui="gallery.page.root"]').waitFor();
+        if (needsCamera(recipe))
+          await seedCameraSource(
+            page,
+            fixture,
+            usesSeparateCamera(recipe) ? cameraFixture! : fixture
+          );
+        else
+          await seedReviewVideo(
+            page,
+            `${sourceProfile.name}.webm`,
+            { width: fixture.width, height: fixture.height, duration: fixture.duration },
+            false,
+            false,
+            { bytes: fixture.bytes, mimeType: 'video/webm' }
+          );
+        await seedPerformanceFeedback(page, recipe, sourceProfile);
+        await page.removeLocatorHandler(page.locator('[data-ui="gallery.videoReview.modeChoice"]'));
+        await page.goto(
+          `${host.origin}${GALLERY_HARNESS_PATH}` +
+            `?mediaId=${encodeURIComponent('recording:beta-v1-recording')}&mode=edit&theme=dark`
         );
-        test.setTimeout(5 * 60_000);
-        page.setDefaultTimeout(15_000);
-        const host = await startHostServer();
-        if (sound && editor === 'gallery') await installPreviewAudioProbe(page, measureFades);
-        if (process.env['SNIPTALE_PREVIEW_PERFORMANCE_VISIBLE'] === '1')
-          await witnessPreviewGraphics(page);
-        let visibleCapture: Awaited<ReturnType<typeof captureVisiblePreview>> | undefined;
-        let mediaDiagnostic:
-          | Awaited<ReturnType<typeof installQuickPreviewMediaDiagnostic>>
-          | undefined;
-        let consoleErrorCount = 0;
-        const pageErrorNames: string[] = [];
-        let pageErrorOverflow = false;
-        const onConsole = (message: ConsoleMessage) => {
-          if (message.type() === 'error') consoleErrorCount++;
-        };
-        const onPageError = (error: Error) => {
-          if (pageErrorNames.length >= 100) {
-            pageErrorOverflow = true;
-            return;
-          }
-          const allowed = [
-            'Error',
-            'TypeError',
-            'RangeError',
-            'ReferenceError',
-            'SyntaxError',
-            'AbortError',
-            'NotSupportedError',
-            'InvalidStateError',
-            'SecurityError',
-          ];
-          pageErrorNames.push(allowed.includes(error.name) ? error.name : 'OtherError');
-        };
-        page.on('console', onConsole);
-        page.on('pageerror', onPageError);
-        const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
-        const control = (key: Parameters<typeof translate>[0]) =>
-          dialog.getByRole('button', { name: label(key), exact: true });
-        try {
-          await applyHarnessBootstrap(page, {
-            preserveMediaLibrary: true,
-            storage: {
-              'sniptale-locale-preference': 'en',
-              'sniptale-theme-preference': 'dark',
-              ...(mode === 'native'
-                ? {}
-                : {
-                    sniptale_video_editor_preview_preferences: nativePerformancePreferences(mode),
-                  }),
-            },
-          });
-          await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?theme=dark`);
-          await page.locator('[data-ui="gallery.page.root"]').waitFor();
-          if (needsCamera(recipe))
-            await seedCameraSource(
-              page,
-              fixture,
-              usesSeparateCamera(recipe) ? cameraFixture! : fixture
-            );
-          else
-            await seedReviewVideo(
-              page,
-              `${sourceProfile.name}.webm`,
-              { width: fixture.width, height: fixture.height, duration: fixture.duration },
-              false,
-              false,
-              { bytes: fixture.bytes, mimeType: 'video/webm' }
-            );
-          await seedPerformanceFeedback(page, recipe, sourceProfile);
-          await page.removeLocatorHandler(
-            page.locator('[data-ui="gallery.videoReview.modeChoice"]')
-          );
-          await page.goto(
-            `${host.origin}${GALLERY_HARNESS_PATH}` +
-              `?mediaId=${encodeURIComponent('recording:beta-v1-recording')}&mode=edit&theme=dark`
-          );
-          if (cameraDiagnostic && recipe === 'plain')
-            mediaDiagnostic = await installQuickPreviewMediaDiagnostic(page);
-          await openEditor(page);
-          if (recipe !== 'plain') await control('gallery.videoReview.advancedEditing').click();
-          if (needsCamera(recipe)) {
-            await control('gallery.videoReview.webcam').click();
-            await expect(
-              dialog
-                .locator(
-                  '[data-ui="gallery.videoReview.webcamOverlay"] canvas:visible, ' +
-                    '[data-ui="gallery.videoReview.manualPreview"] canvas[data-preview-front="true"]:visible'
-                )
-                .first()
-            ).toBeVisible();
+        if (cameraDiagnostic && recipe === 'plain')
+          mediaDiagnostic = await installQuickPreviewMediaDiagnostic(page);
+        await openEditor(page);
+        if (recipe !== 'plain') await control('gallery.videoReview.advancedEditing').click();
+        if (needsCamera(recipe)) {
+          await control('gallery.videoReview.webcam').click();
+          await expect(
+            dialog
+              .locator(
+                '[data-ui="gallery.videoReview.webcamOverlay"] canvas:visible, ' +
+                  '[data-ui="gallery.videoReview.manualPreview"] canvas[data-preview-front="true"]:visible'
+              )
+              .first()
+          ).toBeVisible();
+          await expect
+            .poll(async () => {
+              const row = await readFixtureReviewWorkspace(page);
+              return (
+                !!row &&
+                !!replayReviewHistory(
+                  row.history,
+                  row.cursor,
+                  row.source,
+                  reviewAdvancedContentBaseline(row.advanced)
+                ).advancedContent.webcam?.enabled
+              );
+            })
+            .toBe(true);
+        }
+        let recipeEvidence: unknown = { recipe, mode: 'basic' };
+        let effectWindows: PreviewEffectWindow[] = [];
+        let displayMap = createReviewDisplayMap(fixture.duration, []);
+        let admittedEdits: readonly ReviewEdit[] = [];
+        let sceneSize = { width: fixture.width, height: fixture.height };
+        if (recipe !== 'plain') {
+          await expect
+            .poll(async () => (await readFixtureReviewWorkspace(page))?.advanced.ui.mode)
+            .toBe('advanced');
+          const projectUrl = page.url();
+          if (sound) await importPreviewAudio(page, dialog, sound, measureFades);
+          if (performanceScenario(recipe).backgroundImageFit) {
+            const background = await openGalleryPreviewBackgroundInspector(dialog);
+            const imageLabel = label('gallery.videoReview.backgroundImage');
+            const imageMode = background.getByRole('button', { name: imageLabel, exact: true });
+            if (await imageMode.count()) await imageMode.click();
+            else {
+              await background
+                .getByRole('button', {
+                  name: label('gallery.videoReview.background'),
+                  exact: true,
+                })
+                .click();
+              await page.getByRole('option', { name: imageLabel, exact: true }).click();
+            }
+            await background
+              .locator('[data-ui="background.image.picker"] input[type="file"]')
+              .setInputFiles({
+                name: 'portrait-background.svg',
+                mimeType: 'image/svg+xml',
+                buffer: Buffer.from(
+                  '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="160"><rect width="96" height="160" fill="#d06135"/><path fill="#363987" d="M0 0h38v160H0z"/><circle cx="70" cy="50" r="24" fill="#76b52b"/></svg>'
+                ),
+              });
             await expect
               .poll(async () => {
                 const row = await readFixtureReviewWorkspace(page);
                 return (
-                  !!row &&
-                  !!replayReviewHistory(
+                  row &&
+                  replayReviewHistory(
                     row.history,
                     row.cursor,
                     row.source,
                     reviewAdvancedContentBaseline(row.advanced)
-                  ).advancedContent.webcam?.enabled
+                  ).advancedContent.background
                 );
               })
-              .toBe(true);
-          }
-          let recipeEvidence: unknown = { recipe, mode: 'basic' };
-          let effectWindows: PreviewEffectWindow[] = [];
-          let displayMap = createReviewDisplayMap(fixture.duration, []);
-          let admittedEdits: readonly ReviewEdit[] = [];
-          let sceneSize = { width: fixture.width, height: fixture.height };
-          if (recipe !== 'plain') {
-            await expect
-              .poll(async () => (await readFixtureReviewWorkspace(page))?.advanced.ui.mode)
-              .toBe('advanced');
-            const projectUrl = page.url();
-            if (sound) await importPreviewAudio(page, dialog, sound, measureFades);
-            if (performanceScenario(recipe).backgroundImageFit) {
-              const background = await openGalleryPreviewBackgroundInspector(dialog);
-              const imageLabel = label('gallery.videoReview.backgroundImage');
-              const imageMode = background.getByRole('button', { name: imageLabel, exact: true });
-              if (await imageMode.count()) await imageMode.click();
-              else {
-                await background
-                  .getByRole('button', {
-                    name: label('gallery.videoReview.background'),
-                    exact: true,
-                  })
-                  .click();
-                await page.getByRole('option', { name: imageLabel, exact: true }).click();
-              }
-              await background
-                .locator('[data-ui="background.image.picker"] input[type="file"]')
-                .setInputFiles({
-                  name: 'portrait-background.svg',
-                  mimeType: 'image/svg+xml',
-                  buffer: Buffer.from(
-                    '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="160"><rect width="96" height="160" fill="#d06135"/><path fill="#363987" d="M0 0h38v160H0z"/><circle cx="70" cy="50" r="24" fill="#76b52b"/></svg>'
-                  ),
-                });
-              await expect
-                .poll(async () => {
-                  const row = await readFixtureReviewWorkspace(page);
-                  return (
-                    row &&
-                    replayReviewHistory(
-                      row.history,
-                      row.cursor,
-                      row.source,
-                      reviewAdvancedContentBaseline(row.advanced)
-                    ).advancedContent.background
-                  );
-                })
-                .toMatchObject({
-                  enabled: true,
-                  type: 'image',
-                  assetId: expect.stringMatching(/^project-asset:/),
-                });
-            }
-            if (performanceScenario(recipe).watermark?.startsWith('image-')) {
-              await dialog
-                .locator('[data-review-header-track="source"] [data-review-track-select]')
-                .click();
-              const watermarkLabel = label('gallery.videoReview.watermark');
-              await dialog.getByRole('tab', { name: watermarkLabel, exact: true }).click();
-              const fields = dialog.locator('[data-ui="gallery.videoReview.watermarkInspector"]');
-              await expect(fields).toBeVisible();
-              const imageLabel = label('gallery.videoReview.watermarkImage');
-              const imageMode = fields.getByRole('button', { name: imageLabel, exact: true });
-              if (await imageMode.isVisible()) await imageMode.click();
-              else {
-                await fields.getByRole('button', { name: watermarkLabel, exact: true }).click();
-                await page.getByRole('option', { name: imageLabel, exact: true }).click();
-              }
-              await fields.locator('input[type="file"]').setInputFiles({
-                name: 'overlapping-colors.svg',
-                mimeType: 'image/svg+xml',
-                buffer: Buffer.from(
-                  '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="96"><rect width="160" height="96" fill="#ff7120"/><circle cx="107" cy="48" r="37" fill="#2346d6"/></svg>'
-                ),
+              .toMatchObject({
+                enabled: true,
+                type: 'image',
+                assetId: expect.stringMatching(/^project-asset:/),
               });
-              await expect
-                .poll(async () => {
-                  const row = await readFixtureReviewWorkspace(page);
-                  return (
-                    row &&
-                    replayReviewHistory(
-                      row.history,
-                      row.cursor,
-                      row.source,
-                      reviewAdvancedContentBaseline(row.advanced)
-                    ).advancedContent.watermark?.image
-                  );
-                })
-                .toMatchObject({
-                  assetId: expect.stringMatching(/^project-asset:/),
-                  width: 4096,
-                  height: 2457,
-                });
+          }
+          if (performanceScenario(recipe).watermark?.startsWith('image-')) {
+            await dialog
+              .locator('[data-review-header-track="source"] [data-review-track-select]')
+              .click();
+            const watermarkLabel = label('gallery.videoReview.watermark');
+            await dialog.getByRole('tab', { name: watermarkLabel, exact: true }).click();
+            const fields = dialog.locator('[data-ui="gallery.videoReview.watermarkInspector"]');
+            await expect(fields).toBeVisible();
+            const imageLabel = label('gallery.videoReview.watermarkImage');
+            const imageMode = fields.getByRole('button', { name: imageLabel, exact: true });
+            if (await imageMode.isVisible()) await imageMode.click();
+            else {
+              await fields.getByRole('button', { name: watermarkLabel, exact: true }).click();
+              await page.getByRole('option', { name: imageLabel, exact: true }).click();
             }
-            const installed = await installRecipe(page, recipe);
-            recipeEvidence = installed;
-            effectWindows = installed.windows;
-            admittedEdits = installed.edits;
-            displayMap = createReviewDisplayMap(fixture.duration, admittedEdits);
-            sceneSize = installed.sceneSize;
-            await page.goto(projectUrl);
-            if (cameraDiagnostic) mediaDiagnostic = await installQuickPreviewMediaDiagnostic(page);
-            await expect(page.locator(stageVideo)).toHaveCount(1);
+            await fields.locator('input[type="file"]').setInputFiles({
+              name: 'overlapping-colors.svg',
+              mimeType: 'image/svg+xml',
+              buffer: Buffer.from(
+                '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="96"><rect width="160" height="96" fill="#ff7120"/><circle cx="107" cy="48" r="37" fill="#2346d6"/></svg>'
+              ),
+            });
+            await expect
+              .poll(async () => {
+                const row = await readFixtureReviewWorkspace(page);
+                return (
+                  row &&
+                  replayReviewHistory(
+                    row.history,
+                    row.cursor,
+                    row.source,
+                    reviewAdvancedContentBaseline(row.advanced)
+                  ).advancedContent.watermark?.image
+                );
+              })
+              .toMatchObject({
+                assetId: expect.stringMatching(/^project-asset:/),
+                width: 4096,
+                height: 2457,
+              });
+          }
+          const installed = await installRecipe(page, recipe);
+          recipeEvidence = installed;
+          effectWindows = installed.windows;
+          admittedEdits = installed.edits;
+          displayMap = createReviewDisplayMap(fixture.duration, admittedEdits);
+          sceneSize = installed.sceneSize;
+          await page.goto(projectUrl);
+          if (cameraDiagnostic) mediaDiagnostic = await installQuickPreviewMediaDiagnostic(page);
+          await expect(page.locator(stageVideo)).toHaveCount(1);
+          await expect
+            .poll(() =>
+              page.locator(stageVideo).evaluate((node: HTMLVideoElement) => node.readyState)
+            )
+            .toBeGreaterThanOrEqual(2);
+        }
+        if (mediaDiagnostic) {
+          await mediaDiagnostic.start();
+          try {
+            await selectPreviewMode(page, mode);
+          } finally {
+            const startup = await mediaDiagnostic.end();
+            await writeFile(
+              info.outputPath('camera-startup-diagnostic.json'),
+              JSON.stringify(startup, null, 2)
+            );
+          }
+        } else await selectPreviewMode(page, mode);
+        if (recipe === 'everyday-screencast' || recipe === 'webcam-text-captions')
+          await expect(
+            dialog.locator('[data-ui="gallery.videoReview.captionConflicts"]')
+          ).toHaveCount(0);
+        const video = page.locator(stageVideo);
+        expect(
+          await video.evaluate((node: HTMLVideoElement) => [node.videoWidth, node.videoHeight])
+        ).toEqual([fixture.width, fixture.height]);
+        const playbackWarmupMs = !qualification && releaseScenario ? 0 : warmupMs;
+        if (performanceScenario(recipe).operation === 'drag') {
+          await measurePerformanceDrag(page, info, {
+            recipe,
+            sourceProfile,
+            composition: sceneSize,
+            fixtureManifest: fixture.manifest,
+            purpose: qualification ? 'qualification' : 'measurement',
+            runtimeErrors: () => ({
+              consoleErrorCount,
+              pageErrorNames: [...pageErrorNames],
+              pageErrorOverflow,
+            }),
+            target: performanceScenario(recipe).annotations
+              ? 'annotation'
+              : recipe === 'border-drag'
+                ? 'border'
+                : 'lens',
+          });
+          return;
+        }
+        if (fullscreenMeasurement) {
+          const source = await video.elementHandle();
+          if (!source) throw new Error('Fullscreen source video unavailable');
+          try {
+            await page.locator('[data-ui="gallery.videoReview.fullscreen"]').click();
             await expect
               .poll(() =>
-                page.locator(stageVideo).evaluate((node: HTMLVideoElement) => node.readyState)
+                source.evaluate(
+                  (node) => !!document.fullscreenElement?.contains(node) && node.isConnected
+                )
               )
-              .toBeGreaterThanOrEqual(2);
+              .toBe(true);
+            await expect(video).toHaveCount(1);
+            if (mode !== 'native')
+              await expect(
+                page.locator(
+                  '[data-ui="gallery.videoReview.manualPreview"] canvas[data-preview-front="true"]'
+                )
+              ).toBeVisible();
+          } finally {
+            await source.dispose();
           }
-          if (mediaDiagnostic) {
-            await mediaDiagnostic.start();
-            try {
-              await selectPreviewMode(page, mode);
-            } finally {
-              const startup = await mediaDiagnostic.end();
-              await writeFile(
-                info.outputPath('camera-startup-diagnostic.json'),
-                JSON.stringify(startup, null, 2)
-              );
-            }
-          } else await selectPreviewMode(page, mode);
-          if (recipe === 'everyday-screencast' || recipe === 'webcam-text-captions')
-            await expect(
-              dialog.locator('[data-ui="gallery.videoReview.captionConflicts"]')
-            ).toHaveCount(0);
-          const video = page.locator(stageVideo);
-          expect(
-            await video.evaluate((node: HTMLVideoElement) => [node.videoWidth, node.videoHeight])
-          ).toEqual([fixture.width, fixture.height]);
-          const playbackWarmupMs = !qualification && releaseScenario ? 0 : warmupMs;
-          if (editor === 'native') {
-            const project = await openFullPerformanceEditor(page, host.origin);
-            expect([project.width, project.height]).toEqual([sceneSize.width, sceneSize.height]);
-            const { cursor, recordedFeedback } = performanceScenario(recipe);
-            if (cursor) {
-              expect(project.cursorSamples).toBeGreaterThan(0);
-              expect(project.interaction?.cursorAppearance?.mode).toBe(cursor.mode);
-              expect(project.interaction?.cursorEnabled).toBe(cursor.enabled ?? true);
-              if (cursor.authored)
-                expect(project.interaction?.cursorMotions.length).toBeGreaterThan(0);
-            }
-            if (recordedFeedback) expect(project.actions).toBeGreaterThan(0);
-            if (performanceScenario(recipe).operation === 'drag') {
-              await measurePerformanceDrag(page, info, {
-                editor,
-                recipe,
-                sourceProfile,
-                composition: sceneSize,
-                fixtureManifest: fixture.manifest,
-                purpose: qualification ? 'qualification' : 'measurement',
-                runtimeErrors: () => ({
-                  consoleErrorCount,
-                  pageErrorNames: [...pageErrorNames],
-                  pageErrorOverflow,
-                }),
-                target: performanceScenario(recipe).annotations
-                  ? 'annotation'
-                  : recipe === 'border-drag'
-                    ? 'border'
-                    : 'lens',
-              });
-              return;
-            }
-            await measureFullEditorPlayback(page, info, {
-              windows: effectWindows,
-              recipe,
+        }
+        const presentationViewport = await page.evaluate(() => {
+          const stage = document.querySelector('[data-ui="gallery.videoReview.stage"]');
+          const canvas = stage?.querySelector<HTMLCanvasElement>(
+            '[data-ui="gallery.videoReview.manualPreview"] canvas[data-preview-front="true"]'
+          );
+          const bounds = stage?.getBoundingClientRect();
+          const output = canvas?.getBoundingClientRect();
+          return {
+            cssViewport: { width: window.innerWidth, height: window.innerHeight },
+            dpr: window.devicePixelRatio,
+            fullscreen: !!document.fullscreenElement,
+            fullscreenOwnsStage: !!stage && !!document.fullscreenElement?.contains(stage),
+            stage: bounds ? { width: bounds.width, height: bounds.height } : null,
+            output: output ? { width: output.width, height: output.height } : null,
+            backing: canvas ? { width: canvas.width, height: canvas.height } : null,
+          };
+        });
+        if (fullscreenMeasurement)
+          await page.screenshot({
+            path: info.outputPath('fullscreen-ready.png'),
+            fullPage: false,
+          });
+        const environment = await captureQuickPreviewPerformanceEnvironment(page);
+        const audioGroup = JSON.stringify([
+          mode,
+          sourceProfile,
+          fixture.manifest.sha256,
+          environment.browser,
+          environment.browserEnvironment.platform,
+          environment.graphics,
+        ]);
+        await writeFile(
+          info.outputPath('environment.json'),
+          JSON.stringify(
+            {
+              environment,
+              browserConnection,
+              fixture: fixture.manifest,
+              recipe: recipeEvidence,
+              selectedRecipes: selected,
+              mode,
+              sourceProfile,
+              preferences:
+                mode === 'native'
+                  ? { raster: 'current', frameRate: 'current' }
+                  : {
+                      raster: mode === 'manual720p30' ? '720p' : '1080p',
+                      frameRate: mode === 'manual1080pCurrent' ? 'current' : 30,
+                    },
               repetitions,
               warmupMs: playbackWarmupMs,
               sampleMs,
-              projectFps: project.fps,
-              sourceProfile,
-              mode,
-              runtimeErrors: () => ({
-                consoleErrorCount,
-                pageErrorNames: [...pageErrorNames],
-                pageErrorOverflow,
-              }),
-              composition: sceneSize,
-              fixtureManifest: fixture.manifest,
-            });
-            return;
+              detailed,
+              cameraDiagnostic,
+              fullscreenMeasurement,
+              presentationViewport,
+              viewport: { ...previewViewport, dpr: 1 },
+              limitations: [
+                'Native video FPS is not composed-overlay FPS.',
+                'Manual cadence observes canvas DOM publication, not GPU scanout; observer may ' +
+                  'coalesce synchronous swaps.',
+                ...(needsCamera(recipe) && !usesSeparateCamera(recipe)
+                  ? ['Same-file camera provides workload evidence only.']
+                  : []),
+              ],
+            },
+            null,
+            2
+          )
+        );
+        let fadePlateaus: PreviewAudioPlateaus | undefined;
+        const fadeResults: string[] = [];
+        const plays: { name: string; target?: number; duration: number; clipStart?: number }[] =
+          Array.from({ length: repetitions }, (_, i) => ({
+            name: String(i + 1),
+            duration: sampleMs,
+          }));
+        if (sound && sound !== 'calibration' && !qualification && !fullscreenMeasurement) {
+          if (measureFades) {
+            plays.push(
+              {
+                name: 'forward-music-fade',
+                target: 28.1,
+                duration: 3200,
+                clipStart: previewFadeClips.music.timelineStart,
+              },
+              {
+                name: 'backward-voice-fade',
+                target: 4.35,
+                duration: 3200,
+                clipStart: previewFadeClips.voiceover.timelineStart,
+              }
+            );
+          } else {
+            for (const [name, target] of [
+              ['backward-cut', 8.5],
+              ['forward-freeze', 18.25],
+              ['backward-speed', 12.25],
+            ] as const)
+              plays.push({ name, target, duration: 4500 });
           }
-          if (performanceScenario(recipe).operation === 'drag') {
-            await measurePerformanceDrag(page, info, {
-              editor,
-              recipe,
-              sourceProfile,
-              composition: sceneSize,
-              fixtureManifest: fixture.manifest,
-              purpose: qualification ? 'qualification' : 'measurement',
-              runtimeErrors: () => ({
-                consoleErrorCount,
-                pageErrorNames: [...pageErrorNames],
-                pageErrorOverflow,
-              }),
-              target: performanceScenario(recipe).annotations
-                ? 'annotation'
-                : recipe === 'border-drag'
-                  ? 'border'
-                  : 'lens',
+        }
+        for (const [repeat, play] of plays.entries()) {
+          if (play.target !== undefined) {
+            await seekPreviewWithRuler(
+              page,
+              dialog.locator('[data-ui="gallery.videoReview.ruler"]'),
+              dialog.locator('[data-ui="gallery.videoReview.manualPreview"]'),
+              displayMap,
+              play.target,
+              sourceProfile.fps
+            );
+          } else if (fullscreenMeasurement) {
+            await video.evaluate((node: HTMLVideoElement) => {
+              node.pause();
+              node.currentTime = 0;
             });
-            return;
+          } else {
+            const start = control('gallery.videoReview.timelineStart');
+            if (await start.isEnabled()) await start.click();
           }
-          if (fullscreenMeasurement) {
-            const source = await video.elementHandle();
-            if (!source) throw new Error('Fullscreen source video unavailable');
-            try {
-              await page.locator('[data-ui="gallery.videoReview.fullscreen"]').click();
+          if (play.target === undefined) {
+            if (recipe === 'source-trim-head') {
+              const ruler = dialog.locator('[data-ui="gallery.videoReview.ruler"]');
+              await expect
+                .poll(async () =>
+                  Math.abs(
+                    displayMap.displayToResult(Number(await ruler.getAttribute('aria-valuenow')))
+                  )
+                )
+                .toBeLessThan(0.05);
+            } else {
               await expect
                 .poll(() =>
-                  source.evaluate(
-                    (node) => !!document.fullscreenElement?.contains(node) && node.isConnected
+                  video.evaluate(
+                    (node: HTMLVideoElement) => !node.seeking && node.currentTime < 0.05
                   )
                 )
                 .toBe(true);
-              await expect(video).toHaveCount(1);
-              if (mode !== 'native')
-                await expect(
-                  page.locator(
-                    '[data-ui="gallery.videoReview.manualPreview"] canvas[data-preview-front="true"]'
-                  )
-                ).toBeVisible();
-            } finally {
-              await source.dispose();
             }
           }
-          const presentationViewport = await page.evaluate(() => {
-            const stage = document.querySelector('[data-ui="gallery.videoReview.stage"]');
-            const canvas = stage?.querySelector<HTMLCanvasElement>(
-              '[data-ui="gallery.videoReview.manualPreview"] canvas[data-preview-front="true"]'
+          if (process.env['SNIPTALE_PREVIEW_PERFORMANCE_VISIBLE'] === '1') {
+            const front = dialog.locator('canvas[data-preview-front="true"]');
+            if (releaseScenario) await expect(front).toBeVisible();
+            visibleCapture = await captureVisiblePreview(
+              page,
+              (await front.count())
+                ? front
+                : dialog.locator('[data-ui="gallery.videoReview.stage"]'),
+              sound || measureShortSource ? sourceProfile : undefined
             );
-            const bounds = stage?.getBoundingClientRect();
-            const output = canvas?.getBoundingClientRect();
-            return {
-              cssViewport: { width: window.innerWidth, height: window.innerHeight },
-              dpr: window.devicePixelRatio,
-              fullscreen: !!document.fullscreenElement,
-              fullscreenOwnsStage: !!stage && !!document.fullscreenElement?.contains(stage),
-              stage: bounds ? { width: bounds.width, height: bounds.height } : null,
-              output: output ? { width: output.width, height: output.height } : null,
-              backing: canvas ? { width: canvas.width, height: canvas.height } : null,
-            };
-          });
+            if (releaseScenario) {
+              const requestedAt = performance.now();
+              await expect
+                .poll(() => visibleCapture?.received ?? 0, { intervals: [16, 33, 66] })
+                .toBeGreaterThan(0);
+              await writeFile(
+                info.outputPath(`capture-ready-${play.name}.json`),
+                JSON.stringify({
+                  waitMs: performance.now() - requestedAt,
+                  framesBeforePlay: visibleCapture.received,
+                })
+              );
+            }
+          }
+          if (sound) await startPreviewAudioProbe(page);
           if (fullscreenMeasurement)
-            await page.screenshot({
-              path: info.outputPath('fullscreen-ready.png'),
-              fullPage: false,
+            await page
+              .locator('[data-ui="gallery.videoReview.fullscreenTransport"]')
+              .getByRole('button', { name: label('gallery.videoReview.play'), exact: true })
+              .click();
+          else await control('gallery.videoReview.play').click();
+          if (playbackWarmupMs) await page.waitForTimeout(playbackWarmupMs);
+          if (fullscreenMeasurement)
+            await expect(
+              page
+                .locator('[data-ui="gallery.videoReview.fullscreenTransport"]')
+                .getByRole('button', { name: label('gallery.videoReview.pause'), exact: true })
+            ).toBeVisible();
+          else
+            await expect(dialog.locator('[data-play-toggle]')).toHaveAttribute(
+              'data-playing',
+              'true'
+            );
+          consoleErrorCount = 0;
+          pageErrorNames.length = 0;
+          pageErrorOverflow = false;
+          await mediaDiagnostic?.start();
+          const probe = await startQuickPreviewPerformanceProbe(page, {
+            sampleId: `${mode}-${recipe}-${play.name}`,
+            detailed,
+            labels: {
+              pause: label('gallery.videoReview.pause'),
+              loading: label('gallery.videoReview.previewLoading'),
+              failed: label('gallery.videoReview.previewFailed'),
+              retry: label('gallery.videoReview.retry'),
+              gpuFailed: label('editor.scene.previewRendererFailed'),
+              gpuUnavailable: label('editor.scene.previewRendererUnavailable'),
+            },
+          });
+          const measureVisibleMotion =
+            !!visibleCapture && releaseScenario && !qualification && play.target === undefined;
+          // Preserve the requested optical window when Play takes time to show its first frame.
+          const observationMs = play.duration + (measureVisibleMotion ? 750 : 0);
+          // External CDP can run on a host with a different wall clock. Time the sample on the observed page.
+          await page.evaluate(
+            (ms) => new Promise<void>((done) => setTimeout(done, ms)),
+            observationMs
+          );
+          const metrics = await probe.end();
+          const started = metrics.playbackStart;
+          // Use the measurement boundary: report serialization can outlast the source tail.
+          const ended = {
+            time: metrics.playbackEnd,
+            ended: metrics.ended,
+            paused: !metrics.playing,
+          };
+          const pause = fullscreenMeasurement
+            ? page
+                .locator('[data-ui="gallery.videoReview.fullscreenTransport"]')
+                .getByRole('button', { name: label('gallery.videoReview.pause'), exact: true })
+            : control('gallery.videoReview.pause');
+          // The result can reach its natural end while the probe returns the captured samples.
+          // Preserve those samples; the recorded transport state below checks premature stops.
+          let audioOutput: Awaited<ReturnType<typeof endPreviewAudioProbe>> | undefined;
+          const stopPlayback = async () => {
+            await pause.evaluateAll((buttons) => {
+              const button = buttons[0];
+              if (button instanceof HTMLButtonElement) button.click();
             });
-          const environment = await captureQuickPreviewPerformanceEnvironment(page);
-          const audioGroup = JSON.stringify([
-            mode,
-            sourceProfile,
-            fixture.manifest.sha256,
-            environment.browser,
-            environment.browserEnvironment.platform,
-            environment.graphics,
-          ]);
+            if (sound) audioOutput = await endPreviewAudioProbe(page);
+          };
+          const pixels = await visibleCapture?.finish(metrics.clockWindow, stopPlayback);
+          const resultClock = metrics.displayClock.map((sample) => ({
+            elapsedMs: sample.elapsedMs,
+            time: displayMap.displayToResult(sample.time),
+          }));
+          const measuredWindows =
+            pixels && visibleEffectWindows(pixels, resultClock, effectWindows);
+          const nominalRate =
+            (mode === 'native' || mode === 'manual1080pCurrent') && sourceProfile.fps === 60
+              ? 60
+              : 30;
+          const audioHold =
+            pixels &&
+            sound &&
+            sound !== 'calibration' &&
+            (play.target === undefined || play.name === 'forward-freeze')
+              ? editedAudioHoldOnScreen(
+                  resultClock,
+                  pixels.flashesMs ?? [],
+                  metrics.clockWindow.start,
+                  nominalRate
+                )
+              : undefined;
+          const covered =
+            pixels &&
+            blockCover &&
+            visibleEffectWindows(pixels, resultClock, [
+              { name: 'block-cover-solid', start: blockCover.start, end: blockCover.end },
+            ])[0];
+          const expectedHold = blockCover
+            ? covered?.measured
+              ? { startMs: covered.elapsedStartMs, endMs: covered.elapsedEndMs }
+              : null
+            : audioHold;
+          const firstChange = pixels?.firstChangeOffsetMs;
+          const motionStart = firstChange == null ? null : Math.max(0, firstChange);
+          const motionWindow = measureVisibleMotion
+            ? motionStart === null
+              ? null
+              : { start: motionStart, end: motionStart + play.duration }
+            : undefined;
+          const cadence =
+            pixels && measuredWindows && releaseScenario && !qualification
+              ? visiblePlaybackCadence(
+                  pixels,
+                  measuredWindows,
+                  nominalRate,
+                  expectedHold,
+                  motionWindow
+                )
+              : undefined;
+          if (cadence && play.target === undefined) cadenceResults.push(cadence.status);
+          const shortWindow =
+            measureShortSource &&
+            measuredWindows?.find((window) => window.name === 'short-retained-source-flash');
+          const shortSource =
+            shortWindow && shortWindow.measured && pixels
+              ? {
+                  window: shortWindow,
+                  flashesMs:
+                    pixels.flashesMs?.filter((stamp) => {
+                      const elapsedMs = stamp - metrics.clockWindow.start;
+                      return (
+                        elapsedMs >= shortWindow.elapsedStartMs &&
+                        elapsedMs <= shortWindow.elapsedEndMs
+                      );
+                    }) ?? [],
+                }
+              : undefined;
+          // A capture gap longer than half the source flash cannot rule out a missed observation.
+          if (measureShortSource && play.target === undefined)
+            shortSourceResults.push(
+              !shortSource || !pixels?.valid || shortSource.window.longestCaptureGapMs > 25
+                ? 'inconclusive'
+                : shortSource.flashesMs.length === 1
+                  ? 'passed'
+                  : 'failed'
+            );
+          const visibleFrames = pixels && {
+            ...pixels,
+            effectWindows: measuredWindows,
+            cadence,
+            shortSource,
+          };
+          if (!visibleCapture) await stopPlayback();
+          visibleCapture = undefined;
+          if (sound) {
+            const observation = {
+              scene: sound,
+              command: play,
+              output: audioOutput ?? [],
+              flashesMs: pixels?.flashesMs ?? [],
+              window: metrics.clockWindow,
+              displayClock: resultClock,
+            };
+            await writeFile(
+              info.outputPath(`audio-${play.name}.json`),
+              JSON.stringify(observation)
+            );
+            if (measureFades) {
+              const output = audioOutput?.length === 1 ? audioOutput[0] : undefined;
+              const levels =
+                output?.missingFrames === 0 && !metrics.graphicsOutput.failedDevice
+                  ? (output.levels ?? [])
+                  : [];
+              const evidence = measurePreviewAudioLevels({
+                levels,
+                displayClock: resultClock,
+                startMs: metrics.clockWindow.start,
+                full: play.target === undefined,
+                ...(play.clipStart !== undefined ? { clipStart: play.clipStart } : {}),
+                ...(fadePlateaus && play.target !== undefined ? { plateaus: fadePlateaus } : {}),
+              });
+              if (evidence.status === 'passed' && play.target === undefined)
+                fadePlateaus = evidence.plateaus;
+              fadeResults.push(evidence.status);
+              await writeFile(
+                info.outputPath(`audio-levels-${play.name}.json`),
+                JSON.stringify(evidence, null, 2)
+              );
+            } else {
+              const alignment: AudioAlignmentSample = {
+                group: audioGroup,
+                recipe,
+                play: play.name,
+                fps: sourceProfile.fps,
+                observation: observePreviewAudioAlignment(
+                  observation,
+                  !!pixels?.valid && !metrics.graphicsOutput.failedDevice,
+                  pixels && { samplesMs: pixels.captureTimesMs, frameMs: 1000 / nominalRate }
+                ),
+              };
+              await info.attach('preview-audio-alignment', {
+                contentType: 'application/json',
+                body: Buffer.from(JSON.stringify(alignment)),
+              });
+            }
+          }
+          const composed =
+            mode !== 'native' ||
+            metrics.previewStatus.start.canvasVisible ||
+            metrics.previewStatus.end.canvasVisible ||
+            recipe.startsWith('two-zooms-');
+          const expectedHeight =
+            mode === 'native'
+              ? metrics.previewStatus.start.backing?.height
+              : mode === 'manual720p30'
+                ? 720
+                : 1080;
+          const rasterValid = !composed
+            ? metrics.composedPublication.samples.length === 0
+            : metrics.previewStatus.start.canvasVisible &&
+              metrics.previewStatus.end.canvasVisible &&
+              metrics.composedPublication.samples.every(
+                (sample) => sample.width > 0 && sample.height === expectedHeight
+              );
+          await info.attach(
+            play.target === undefined ? 'preview-performance-sample' : 'preview-performance-seek',
+            {
+              contentType: 'application/json',
+              body: Buffer.from(
+                JSON.stringify({
+                  editor: 'gallery',
+                  recipe,
+                  mode,
+                  repeat: repeat + 1,
+                  sourceProfile,
+                  composition: sceneSize,
+                  protocol: {
+                    repetitions,
+                    warmupMs: playbackWarmupMs,
+                    sampleMs: play.duration,
+                    purpose: qualification ? 'qualification' : 'measurement',
+                  },
+                  environment,
+                  presentationViewport,
+                  ...previewPerformanceSummary(metrics, composed),
+                  graphicsOutput: metrics.graphicsOutput,
+                  ...(visibleFrames ? { visibleFrames } : {}),
+                  valid:
+                    previewPerformanceSummary(metrics, composed).valid &&
+                    (visibleFrames?.valid ?? true) &&
+                    !metrics.graphicsOutput.failedDevice &&
+                    pageErrorNames.length === 0 &&
+                    !pageErrorOverflow &&
+                    metrics.visibility === 'visible' &&
+                    metrics.playing &&
+                    !metrics.ended &&
+                    metrics.playbackEnd > started &&
+                    metrics.durationMs >= play.duration - 50 &&
+                    rasterValid &&
+                    metrics.frames.every(
+                      (frame, index, frames) =>
+                        index === 0 || frame.mediaTime >= frames[index - 1]!.mediaTime
+                    ),
+                  errors: {
+                    consoleErrorCount,
+                    pageErrorNames: [...pageErrorNames],
+                    pageErrorOverflow,
+                  },
+                })
+              ),
+            }
+          );
+          const mediaDiagnosticResult = await mediaDiagnostic?.end();
           await writeFile(
-            info.outputPath('environment.json'),
+            info.outputPath(`sample-${play.name}.json`),
             JSON.stringify(
               {
-                environment,
-                browserConnection,
-                fixture: fixture.manifest,
-                recipe: recipeEvidence,
-                selectedRecipes: selected,
-                mode,
-                sourceProfile,
-                preferences:
-                  mode === 'native'
-                    ? { raster: 'current', frameRate: 'current' }
-                    : {
-                        raster: mode === 'manual720p30' ? '720p' : '1080p',
-                        frameRate: mode === 'manual1080pCurrent' ? 'current' : 30,
-                      },
-                repetitions,
-                warmupMs: playbackWarmupMs,
-                sampleMs,
-                detailed,
-                cameraDiagnostic,
-                fullscreenMeasurement,
-                presentationViewport,
-                viewport: { ...previewViewport, dpr: 1 },
-                limitations: [
-                  'Native video FPS is not composed-overlay FPS.',
-                  'Manual cadence observes canvas DOM publication, not GPU scanout; observer may ' +
-                    'coalesce synchronous swaps.',
-                  ...(needsCamera(recipe) && !usesSeparateCamera(recipe)
-                    ? ['Same-file camera provides workload evidence only.']
-                    : []),
-                ],
+                started,
+                ended,
+                metrics,
+                ...(visibleFrames ? { visibleFrames } : {}),
+                errors: { consoleErrorCount, pageErrorNames, pageErrorOverflow },
+                ...(mediaDiagnosticResult ? { mediaDiagnostic: mediaDiagnosticResult } : {}),
+                nativeCallbackIntervalMs: percentiles(
+                  metrics.frames
+                    .slice(1)
+                    .map((frame, index) => frame.now - metrics.frames[index]!.now)
+                ),
+                rafJankIntervalMs: percentiles(metrics.rafIntervals),
+                composedPublicationIntervalMs: percentiles(
+                  metrics.composedPublication.samples
+                    .slice(1)
+                    .map(
+                      (sample, index) =>
+                        sample.now - metrics.composedPublication.samples[index]!.now
+                    )
+                ),
               },
               null,
               2
             )
           );
-          let fadePlateaus: PreviewAudioPlateaus | undefined;
-          const fadeResults: string[] = [];
-          const plays: { name: string; target?: number; duration: number; clipStart?: number }[] =
-            Array.from({ length: repetitions }, (_, i) => ({
-              name: String(i + 1),
-              duration: sampleMs,
-            }));
-          if (sound && sound !== 'calibration' && !qualification && !fullscreenMeasurement) {
-            if (measureFades) {
-              plays.push(
-                {
-                  name: 'forward-music-fade',
-                  target: 28.1,
-                  duration: 3200,
-                  clipStart: previewFadeClips.music.timelineStart,
-                },
-                {
-                  name: 'backward-voice-fade',
-                  target: 4.35,
-                  duration: 3200,
-                  clipStart: previewFadeClips.voiceover.timelineStart,
-                }
-              );
-            } else {
-              for (const [name, target] of [
-                ['backward-cut', 8.5],
-                ['forward-freeze', 18.25],
-                ['backward-speed', 12.25],
-              ] as const)
-                plays.push({ name, target, duration: 4500 });
-            }
-          }
-          for (const [repeat, play] of plays.entries()) {
-            if (play.target !== undefined) {
-              await seekPreviewWithRuler(
-                page,
-                dialog.locator('[data-ui="gallery.videoReview.ruler"]'),
-                dialog.locator('[data-ui="gallery.videoReview.manualPreview"]'),
-                displayMap,
-                play.target,
-                sourceProfile.fps
-              );
-            } else if (fullscreenMeasurement) {
-              await video.evaluate((node: HTMLVideoElement) => {
-                node.pause();
-                node.currentTime = 0;
-              });
-            } else {
-              const start = control('gallery.videoReview.timelineStart');
-              if (await start.isEnabled()) await start.click();
-            }
-            if (play.target === undefined) {
-              if (recipe === 'source-trim-head') {
-                const ruler = dialog.locator('[data-ui="gallery.videoReview.ruler"]');
-                await expect
-                  .poll(async () =>
-                    Math.abs(
-                      displayMap.displayToResult(Number(await ruler.getAttribute('aria-valuenow')))
-                    )
-                  )
-                  .toBeLessThan(0.05);
-              } else {
-                await expect
-                  .poll(() =>
-                    video.evaluate(
-                      (node: HTMLVideoElement) => !node.seeking && node.currentTime < 0.05
-                    )
-                  )
-                  .toBe(true);
-              }
-            }
-            if (process.env['SNIPTALE_PREVIEW_PERFORMANCE_VISIBLE'] === '1') {
-              const front = dialog.locator('canvas[data-preview-front="true"]');
-              if (releaseScenario) await expect(front).toBeVisible();
-              visibleCapture = await captureVisiblePreview(
-                page,
-                (await front.count())
-                  ? front
-                  : dialog.locator('[data-ui="gallery.videoReview.stage"]'),
-                sound || measureShortSource ? sourceProfile : undefined
-              );
-              if (releaseScenario) {
-                const requestedAt = performance.now();
-                await expect
-                  .poll(() => visibleCapture?.received ?? 0, { intervals: [16, 33, 66] })
-                  .toBeGreaterThan(0);
-                await writeFile(
-                  info.outputPath(`capture-ready-${play.name}.json`),
-                  JSON.stringify({
-                    waitMs: performance.now() - requestedAt,
-                    framesBeforePlay: visibleCapture.received,
-                  })
-                );
-              }
-            }
-            if (sound) await startPreviewAudioProbe(page);
-            if (fullscreenMeasurement)
-              await page
-                .locator('[data-ui="gallery.videoReview.fullscreenTransport"]')
-                .getByRole('button', { name: label('gallery.videoReview.play'), exact: true })
-                .click();
-            else await control('gallery.videoReview.play').click();
-            if (playbackWarmupMs) await page.waitForTimeout(playbackWarmupMs);
-            if (fullscreenMeasurement)
-              await expect(
-                page
-                  .locator('[data-ui="gallery.videoReview.fullscreenTransport"]')
-                  .getByRole('button', { name: label('gallery.videoReview.pause'), exact: true })
-              ).toBeVisible();
-            else
-              await expect(dialog.locator('[data-play-toggle]')).toHaveAttribute(
-                'data-playing',
-                'true'
-              );
-            consoleErrorCount = 0;
-            pageErrorNames.length = 0;
-            pageErrorOverflow = false;
-            await mediaDiagnostic?.start();
-            const probe = await startQuickPreviewPerformanceProbe(page, {
-              sampleId: `${mode}-${recipe}-${play.name}`,
-              detailed,
-              labels: {
-                pause: label('gallery.videoReview.pause'),
-                loading: label('gallery.videoReview.previewLoading'),
-                failed: label('gallery.videoReview.previewFailed'),
-                retry: label('gallery.videoReview.retry'),
-                gpuFailed: label('editor.scene.previewRendererFailed'),
-                gpuUnavailable: label('editor.scene.previewRendererUnavailable'),
-              },
-            });
-            const measureVisibleMotion =
-              !!visibleCapture && releaseScenario && !qualification && play.target === undefined;
-            // Preserve the requested optical window when Play takes time to show its first frame.
-            const observationMs = play.duration + (measureVisibleMotion ? 750 : 0);
-            // External CDP can run on a host with a different wall clock. Time the sample on the observed page.
-            await page.evaluate(
-              (ms) => new Promise<void>((done) => setTimeout(done, ms)),
-              observationMs
-            );
-            const metrics = await probe.end();
-            const started = metrics.playbackStart;
-            // Use the measurement boundary: report serialization can outlast the source tail.
-            const ended = {
-              time: metrics.playbackEnd,
-              ended: metrics.ended,
-              paused: !metrics.playing,
-            };
-            const pause = fullscreenMeasurement
-              ? page
-                  .locator('[data-ui="gallery.videoReview.fullscreenTransport"]')
-                  .getByRole('button', { name: label('gallery.videoReview.pause'), exact: true })
-              : control('gallery.videoReview.pause');
-            // The result can reach its natural end while the probe returns the captured samples.
-            // Preserve those samples; the recorded transport state below checks premature stops.
-            let audioOutput: Awaited<ReturnType<typeof endPreviewAudioProbe>> | undefined;
-            const stopPlayback = async () => {
-              await pause.evaluateAll((buttons) => {
-                const button = buttons[0];
-                if (button instanceof HTMLButtonElement) button.click();
-              });
-              if (sound) audioOutput = await endPreviewAudioProbe(page);
-            };
-            const pixels = await visibleCapture?.finish(metrics.clockWindow, stopPlayback);
-            const resultClock = metrics.displayClock.map((sample) => ({
-              elapsedMs: sample.elapsedMs,
-              time: displayMap.displayToResult(sample.time),
-            }));
-            const measuredWindows =
-              pixels && visibleEffectWindows(pixels, resultClock, effectWindows);
-            const nominalRate =
-              (mode === 'native' || mode === 'manual1080pCurrent') && sourceProfile.fps === 60
-                ? 60
-                : 30;
-            const audioHold =
-              pixels &&
-              sound &&
-              sound !== 'calibration' &&
-              (play.target === undefined || play.name === 'forward-freeze')
-                ? editedAudioHoldOnScreen(
-                    resultClock,
-                    pixels.flashesMs ?? [],
-                    metrics.clockWindow.start,
-                    nominalRate
-                  )
-                : undefined;
-            const covered =
-              pixels &&
-              blockCover &&
-              visibleEffectWindows(pixels, resultClock, [
-                { name: 'block-cover-solid', start: blockCover.start, end: blockCover.end },
-              ])[0];
-            const expectedHold = blockCover
-              ? covered?.measured
-                ? { startMs: covered.elapsedStartMs, endMs: covered.elapsedEndMs }
-                : null
-              : audioHold;
-            const firstChange = pixels?.firstChangeOffsetMs;
-            const motionStart = firstChange == null ? null : Math.max(0, firstChange);
-            const motionWindow = measureVisibleMotion
-              ? motionStart === null
-                ? null
-                : { start: motionStart, end: motionStart + play.duration }
-              : undefined;
-            const cadence =
-              pixels && measuredWindows && releaseScenario && !qualification
-                ? visiblePlaybackCadence(
-                    pixels,
-                    measuredWindows,
-                    nominalRate,
-                    expectedHold,
-                    motionWindow
-                  )
-                : undefined;
-            if (cadence && play.target === undefined) cadenceResults.push(cadence.status);
-            const shortWindow =
-              measureShortSource &&
-              measuredWindows?.find((window) => window.name === 'short-retained-source-flash');
-            const shortSource =
-              shortWindow && shortWindow.measured && pixels
-                ? {
-                    window: shortWindow,
-                    flashesMs:
-                      pixels.flashesMs?.filter((stamp) => {
-                        const elapsedMs = stamp - metrics.clockWindow.start;
-                        return (
-                          elapsedMs >= shortWindow.elapsedStartMs &&
-                          elapsedMs <= shortWindow.elapsedEndMs
-                        );
-                      }) ?? [],
-                  }
-                : undefined;
-            // A capture gap longer than half the source flash cannot rule out a missed observation.
-            if (measureShortSource && play.target === undefined)
-              shortSourceResults.push(
-                !shortSource || !pixels?.valid || shortSource.window.longestCaptureGapMs > 25
-                  ? 'inconclusive'
-                  : shortSource.flashesMs.length === 1
-                    ? 'passed'
-                    : 'failed'
-              );
-            const visibleFrames = pixels && {
-              ...pixels,
-              effectWindows: measuredWindows,
-              cadence,
-              shortSource,
-            };
-            if (!visibleCapture) await stopPlayback();
-            visibleCapture = undefined;
-            if (sound) {
-              const observation = {
-                scene: sound,
-                command: play,
-                output: audioOutput ?? [],
-                flashesMs: pixels?.flashesMs ?? [],
-                window: metrics.clockWindow,
-                displayClock: resultClock,
-              };
-              await writeFile(
-                info.outputPath(`audio-${play.name}.json`),
-                JSON.stringify(observation)
-              );
-              if (measureFades) {
-                const output = audioOutput?.length === 1 ? audioOutput[0] : undefined;
-                const levels =
-                  output?.missingFrames === 0 && !metrics.graphicsOutput.failedDevice
-                    ? (output.levels ?? [])
-                    : [];
-                const evidence = measurePreviewAudioLevels({
-                  levels,
-                  displayClock: resultClock,
-                  startMs: metrics.clockWindow.start,
-                  full: play.target === undefined,
-                  ...(play.clipStart !== undefined ? { clipStart: play.clipStart } : {}),
-                  ...(fadePlateaus && play.target !== undefined ? { plateaus: fadePlateaus } : {}),
-                });
-                if (evidence.status === 'passed' && play.target === undefined)
-                  fadePlateaus = evidence.plateaus;
-                fadeResults.push(evidence.status);
-                await writeFile(
-                  info.outputPath(`audio-levels-${play.name}.json`),
-                  JSON.stringify(evidence, null, 2)
-                );
-              } else {
-                const alignment: AudioAlignmentSample = {
-                  group: audioGroup,
-                  recipe,
-                  play: play.name,
-                  fps: sourceProfile.fps,
-                  observation: observePreviewAudioAlignment(
-                    observation,
-                    !!pixels?.valid && !metrics.graphicsOutput.failedDevice,
-                    pixels && { samplesMs: pixels.captureTimesMs, frameMs: 1000 / nominalRate }
-                  ),
-                };
-                await info.attach('preview-audio-alignment', {
-                  contentType: 'application/json',
-                  body: Buffer.from(JSON.stringify(alignment)),
-                });
-              }
-            }
-            const composed =
-              mode !== 'native' ||
-              metrics.previewStatus.start.canvasVisible ||
-              metrics.previewStatus.end.canvasVisible ||
-              recipe.startsWith('two-zooms-');
-            const expectedHeight =
-              mode === 'native'
-                ? metrics.previewStatus.start.backing?.height
-                : mode === 'manual720p30'
-                  ? 720
-                  : 1080;
-            const rasterValid = !composed
-              ? metrics.composedPublication.samples.length === 0
-              : metrics.previewStatus.start.canvasVisible &&
-                metrics.previewStatus.end.canvasVisible &&
-                metrics.composedPublication.samples.every(
-                  (sample) => sample.width > 0 && sample.height === expectedHeight
-                );
-            await info.attach(
-              play.target === undefined ? 'preview-performance-sample' : 'preview-performance-seek',
-              {
-                contentType: 'application/json',
-                body: Buffer.from(
-                  JSON.stringify({
-                    editor: 'gallery',
-                    recipe,
-                    mode,
-                    repeat: repeat + 1,
-                    sourceProfile,
-                    composition: sceneSize,
-                    protocol: {
-                      repetitions,
-                      warmupMs: playbackWarmupMs,
-                      sampleMs: play.duration,
-                      purpose: qualification ? 'qualification' : 'measurement',
-                    },
-                    environment,
-                    presentationViewport,
-                    ...previewPerformanceSummary(metrics, composed),
-                    graphicsOutput: metrics.graphicsOutput,
-                    ...(visibleFrames ? { visibleFrames } : {}),
-                    valid:
-                      previewPerformanceSummary(metrics, composed).valid &&
-                      (visibleFrames?.valid ?? true) &&
-                      !metrics.graphicsOutput.failedDevice &&
-                      pageErrorNames.length === 0 &&
-                      !pageErrorOverflow &&
-                      metrics.visibility === 'visible' &&
-                      metrics.playing &&
-                      !metrics.ended &&
-                      metrics.playbackEnd > started &&
-                      metrics.durationMs >= play.duration - 50 &&
-                      rasterValid &&
-                      metrics.frames.every(
-                        (frame, index, frames) =>
-                          index === 0 || frame.mediaTime >= frames[index - 1]!.mediaTime
-                      ),
-                    errors: {
-                      consoleErrorCount,
-                      pageErrorNames: [...pageErrorNames],
-                      pageErrorOverflow,
-                    },
-                  })
-                ),
-              }
-            );
-            const mediaDiagnosticResult = await mediaDiagnostic?.end();
-            await writeFile(
-              info.outputPath(`sample-${play.name}.json`),
-              JSON.stringify(
-                {
-                  started,
-                  ended,
-                  metrics,
-                  ...(visibleFrames ? { visibleFrames } : {}),
-                  errors: { consoleErrorCount, pageErrorNames, pageErrorOverflow },
-                  ...(mediaDiagnosticResult ? { mediaDiagnostic: mediaDiagnosticResult } : {}),
-                  nativeCallbackIntervalMs: percentiles(
-                    metrics.frames
-                      .slice(1)
-                      .map((frame, index) => frame.now - metrics.frames[index]!.now)
-                  ),
-                  rafJankIntervalMs: percentiles(metrics.rafIntervals),
-                  composedPublicationIntervalMs: percentiles(
-                    metrics.composedPublication.samples
-                      .slice(1)
-                      .map(
-                        (sample, index) =>
-                          sample.now - metrics.composedPublication.samples[index]!.now
-                      )
-                  ),
-                },
-                null,
-                2
+          expect(
+            pageErrorNames,
+            'Uncaught application errors invalidate performance measurements'
+          ).toEqual([]);
+          expect(
+            metrics.measurementIdentity.valid,
+            'Measurement stage/video/publication host identity changed'
+          ).toBe(true);
+          if (composed)
+            expect
+              .soft(
+                metrics.graphicsOutput.failedDevice,
+                'WebGPU device failed during Gallery playback'
               )
+              .toBe(false);
+          if (visibleFrames)
+            expect(visibleFrames.valid, 'Visible-frame capture did not cover the preview').toBe(
+              true
             );
+          if (composed) {
             expect(
-              pageErrorNames,
-              'Uncaught application errors invalidate performance measurements'
-            ).toEqual([]);
+              metrics.previewStatus.start.phase,
+              'Preview failed before the measurement window'
+            ).not.toBe('failed');
             expect(
-              metrics.measurementIdentity.valid,
-              'Measurement stage/video/publication host identity changed'
-            ).toBe(true);
-            if (composed)
-              expect
-                .soft(
-                  metrics.graphicsOutput.failedDevice,
-                  'WebGPU device failed during Gallery playback'
-                )
-                .toBe(false);
-            if (visibleFrames)
-              expect(visibleFrames.valid, 'Visible-frame capture did not cover the preview').toBe(
-                true
-              );
-            if (composed) {
-              expect(
-                metrics.previewStatus.start.phase,
-                'Preview failed before the measurement window'
-              ).not.toBe('failed');
-              expect(
-                metrics.previewStatus.end.phase,
-                'Preview failed during the measurement window'
-              ).not.toBe('failed');
-              expect(metrics.previewStatus.start.canvasVisible).toBe(true);
-              expect(metrics.previewStatus.end.canvasVisible).toBe(true);
-              expect(
-                metrics.composedPublication.samples.every(
-                  (sample) =>
-                    sample.width > 0 && sample.height > 0 && sample.height === expectedHeight
-                )
-              ).toBe(true);
-            } else expect(metrics.composedPublication.samples).toHaveLength(0);
-            expect(metrics.expired).toBe(false);
-            expect(metrics.overflow).toBe(false);
-            expect(metrics.durationMs).toBeGreaterThanOrEqual(play.duration - 50);
+              metrics.previewStatus.end.phase,
+              'Preview failed during the measurement window'
+            ).not.toBe('failed');
+            expect(metrics.previewStatus.start.canvasVisible).toBe(true);
+            expect(metrics.previewStatus.end.canvasVisible).toBe(true);
             expect(
-              metrics.frames.every(
-                (frame, index, frames) =>
-                  index === 0 || frame.mediaTime >= frames[index - 1]!.mediaTime
+              metrics.composedPublication.samples.every(
+                (sample) =>
+                  sample.width > 0 && sample.height > 0 && sample.height === expectedHeight
               )
             ).toBe(true);
-            expect(ended.ended).toBe(false);
-            expect(ended.paused).toBe(false);
-            expect(ended.time).toBeGreaterThan(started);
-            await page.screenshot({
-              path: info.outputPath(`sample-${play.name}.png`),
-              fullPage: false,
-            });
-          }
-          if (
-            sound === 'calibration' &&
-            !qualification &&
-            process.env['SNIPTALE_PREVIEW_PERFORMANCE_VISIBLE'] === '1'
-          ) {
-            const reference = await nativePreviewAudioReference(
-              page,
-              video,
-              dialog.locator('canvas[data-preview-front="true"]'),
-              sourceProfile,
-              sampleMs
-            );
-            for (const result of reference) {
-              await writeFile(
-                info.outputPath('native-reference-' + result.play + '.json'),
-                JSON.stringify(result.observation)
-              );
-              const sample: AudioAlignmentSample = {
-                group: audioGroup,
-                recipe: 'native-video-reference',
-                play: result.play,
-                fps: sourceProfile.fps,
-                nativeReference: true,
-                observation: result.alignment,
-              };
-              await info.attach('preview-audio-alignment', {
-                contentType: 'application/json',
-                body: Buffer.from(JSON.stringify(sample)),
-              });
-            }
-          }
-          if (process.env['SNIPTALE_PREVIEW_PERFORMANCE_CONTROLS'] === '1') {
-            if (mode === 'native')
-              throw new Error('Export controls require a composed Gallery preview.');
-            const staticText = recipe === 'static-text-attachment-order';
-            const text = staticText
-              ? performanceTextClips(recipe).find((clip) => clip.id === 'static-text-viewport')
-              : performanceScenario(recipe).textAnimation
-                ? performanceTextClips(recipe)[0]
-                : undefined;
-            const {
-              cameraHold,
-              cameraVariant,
-              cursor,
-              recordedFeedback: feedback,
-            } = performanceScenario(recipe);
-            await inspectPreviewExportControls({
-              page,
-              info,
-              map: displayMap,
-              windows: effectWindows,
-              fps: sourceProfile.fps,
-              sourceDuration: fixture.duration,
-              edits: admittedEdits,
-              ...(focusedResultEnd === undefined
-                ? {}
-                : { expectedResultDuration: focusedResultEnd }),
-              ...(recipe === 'captions-only' ? { captionToggleTime: 20 } : {}),
-              ...(recipe === 'source-trim-tail' ? { tailTrimAt: 31 } : {}),
-              ...(cameraHold
-                ? {
-                    cameraMirrorEditTime: 11.7,
-                    cameraHold: { times: cameraHoldControlTimes, mode: cameraHold },
-                  }
-                : cameraVariant
-                  ? { cameraMirrorEditTime: 11 }
-                  : {}),
-              ...(cursor
-                ? {
-                    cursorToggle: {
-                      time: cursor.authored ? 5 : cursor.follow ? 10 : 7,
-                      changesPixels: cursor.mode !== 'inherit',
-                    },
-                  }
-                : {}),
-              ...(feedback
-                ? {
-                    feedbackEdit: {
-                      track: feedback === 'keyboard' ? 'keyboard' : 'mouse',
-                      windows: effectWindows.filter(
-                        (window) => window.name.endsWith('-middle') || window.name.endsWith('-off')
-                      ),
-                    },
-                  }
-                : {}),
-              ...(text
-                ? { annotationTextEdit: { clipId: text.id, time: (text.start + text.end) / 2 } }
-                : {}),
-              ...(staticText ? { staticText: staticTextControls } : {}),
-              ...(sound && sound !== 'calibration'
-                ? { staticHold: { start: 19, resume: 20 } }
-                : blockCover
-                  ? {
-                      staticHold: {
-                        start: blockCover.start,
-                        resume: blockCover.resume,
-                        minimumEdgeDifference: 0.5,
-                      },
-                    }
-                  : {}),
-            });
-          }
-          if (process.env['SNIPTALE_PREVIEW_PERFORMANCE_GATE'] === '1' && releaseScenario) {
-            expect(cadenceResults, 'Visible cadence for each Gallery Play').toEqual(
-              Array(repetitions).fill('passed')
-            );
-            if (measureShortSource)
-              expect(shortSourceResults, 'The retained source flash is shown between cuts').toEqual(
-                Array(repetitions).fill('passed')
-              );
-            if (measureFades)
-              expect(fadeResults, 'Audible envelope after Play and both seek directions').toEqual(
-                Array(plays.length).fill('passed')
-              );
-          }
-        } catch (error) {
-          await page
-            .screenshot({ path: info.outputPath('scenario-failed.png'), fullPage: false })
-            .catch(() => undefined);
-          await writeFile(
-            info.outputPath('scenario-errors.json'),
-            JSON.stringify({ consoleErrorCount, pageErrorNames, pageErrorOverflow }, null, 2)
-          ).catch(() => undefined);
-          throw error;
-        } finally {
-          await visibleCapture?.dispose();
-          page.off('console', onConsole);
-          page.off('pageerror', onPageError);
-          try {
-            await mediaDiagnostic?.dispose();
-          } finally {
-            await page.close();
-          }
-          await new Promise<void>((resolve) => {
-            host.server.close(() => resolve());
-            // External Chromium can keep a speculative socket open after both observed tabs close.
-            host.server.closeAllConnections();
+          } else expect(metrics.composedPublication.samples).toHaveLength(0);
+          expect(metrics.expired).toBe(false);
+          expect(metrics.overflow).toBe(false);
+          expect(metrics.durationMs).toBeGreaterThanOrEqual(play.duration - 50);
+          expect(
+            metrics.frames.every(
+              (frame, index, frames) =>
+                index === 0 || frame.mediaTime >= frames[index - 1]!.mediaTime
+            )
+          ).toBe(true);
+          expect(ended.ended).toBe(false);
+          expect(ended.paused).toBe(false);
+          expect(ended.time).toBeGreaterThan(started);
+          await page.screenshot({
+            path: info.outputPath(`sample-${play.name}.png`),
+            fullPage: false,
           });
         }
-      });
+        if (
+          sound === 'calibration' &&
+          !qualification &&
+          process.env['SNIPTALE_PREVIEW_PERFORMANCE_VISIBLE'] === '1'
+        ) {
+          const reference = await nativePreviewAudioReference(
+            page,
+            video,
+            dialog.locator('canvas[data-preview-front="true"]'),
+            sourceProfile,
+            sampleMs
+          );
+          for (const result of reference) {
+            await writeFile(
+              info.outputPath('native-reference-' + result.play + '.json'),
+              JSON.stringify(result.observation)
+            );
+            const sample: AudioAlignmentSample = {
+              group: audioGroup,
+              recipe: 'native-video-reference',
+              play: result.play,
+              fps: sourceProfile.fps,
+              nativeReference: true,
+              observation: result.alignment,
+            };
+            await info.attach('preview-audio-alignment', {
+              contentType: 'application/json',
+              body: Buffer.from(JSON.stringify(sample)),
+            });
+          }
+        }
+        if (process.env['SNIPTALE_PREVIEW_PERFORMANCE_CONTROLS'] === '1') {
+          if (mode === 'native')
+            throw new Error('Export controls require a composed Gallery preview.');
+          const staticText = recipe === 'static-text-attachment-order';
+          const text = staticText
+            ? performanceTextClips(recipe).find((clip) => clip.id === 'static-text-viewport')
+            : performanceScenario(recipe).textAnimation
+              ? performanceTextClips(recipe)[0]
+              : undefined;
+          const {
+            cameraHold,
+            cameraVariant,
+            cursor,
+            recordedFeedback: feedback,
+          } = performanceScenario(recipe);
+          await inspectPreviewExportControls({
+            page,
+            info,
+            map: displayMap,
+            windows: effectWindows,
+            fps: sourceProfile.fps,
+            sourceDuration: fixture.duration,
+            edits: admittedEdits,
+            ...(focusedResultEnd === undefined ? {} : { expectedResultDuration: focusedResultEnd }),
+            ...(recipe === 'captions-only' ? { captionToggleTime: 20 } : {}),
+            ...(recipe === 'source-trim-tail' ? { tailTrimAt: 31 } : {}),
+            ...(cameraHold
+              ? {
+                  cameraMirrorEditTime: 11.7,
+                  cameraHold: { times: cameraHoldControlTimes, mode: cameraHold },
+                }
+              : cameraVariant
+                ? { cameraMirrorEditTime: 11 }
+                : {}),
+            ...(cursor
+              ? {
+                  cursorToggle: {
+                    time: cursor.authored ? 5 : cursor.follow ? 10 : 7,
+                    changesPixels: cursor.mode !== 'inherit',
+                  },
+                }
+              : {}),
+            ...(feedback
+              ? {
+                  feedbackEdit: {
+                    track: feedback === 'keyboard' ? 'keyboard' : 'mouse',
+                    windows: effectWindows.filter(
+                      (window) => window.name.endsWith('-middle') || window.name.endsWith('-off')
+                    ),
+                  },
+                }
+              : {}),
+            ...(text
+              ? { annotationTextEdit: { clipId: text.id, time: (text.start + text.end) / 2 } }
+              : {}),
+            ...(staticText ? { staticText: staticTextControls } : {}),
+            ...(sound && sound !== 'calibration'
+              ? { staticHold: { start: 19, resume: 20 } }
+              : blockCover
+                ? {
+                    staticHold: {
+                      start: blockCover.start,
+                      resume: blockCover.resume,
+                      minimumEdgeDifference: 0.5,
+                    },
+                  }
+                : {}),
+          });
+        }
+        if (process.env['SNIPTALE_PREVIEW_PERFORMANCE_GATE'] === '1' && releaseScenario) {
+          expect(cadenceResults, 'Visible cadence for each Gallery Play').toEqual(
+            Array(repetitions).fill('passed')
+          );
+          if (measureShortSource)
+            expect(shortSourceResults, 'The retained source flash is shown between cuts').toEqual(
+              Array(repetitions).fill('passed')
+            );
+          if (measureFades)
+            expect(fadeResults, 'Audible envelope after Play and both seek directions').toEqual(
+              Array(plays.length).fill('passed')
+            );
+        }
+      } catch (error) {
+        await page
+          .screenshot({ path: info.outputPath('scenario-failed.png'), fullPage: false })
+          .catch(() => undefined);
+        await writeFile(
+          info.outputPath('scenario-errors.json'),
+          JSON.stringify({ consoleErrorCount, pageErrorNames, pageErrorOverflow }, null, 2)
+        ).catch(() => undefined);
+        throw error;
+      } finally {
+        await visibleCapture?.dispose();
+        page.off('console', onConsole);
+        page.off('pageerror', onPageError);
+        try {
+          await mediaDiagnostic?.dispose();
+        } finally {
+          await page.close();
+        }
+        await new Promise<void>((resolve) => {
+          host.server.close(() => resolve());
+          // External Chromium can keep a speculative socket open after both observed tabs close.
+          host.server.closeAllConnections();
+        });
+      }
+    });
 
 test('ruler seeks observe exact bitmap updates on one Gallery front', async ({ page }) => {
   await page.setContent(

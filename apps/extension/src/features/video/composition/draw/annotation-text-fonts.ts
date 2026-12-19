@@ -73,23 +73,3 @@ export function reviewAnnotationTextFont(appearance: ReviewTextAppearance, size:
   const available = fonts && loaded.get(fonts)?.get(fontKey(family, weight))?.available;
   return `${weight} ${size}px ${available ? families[family] : families.legacy}`;
 }
-
-type ProjectClips = readonly import('../../project/types').VideoProjectClip[];
-const projectFaces = new WeakMap<
-  ProjectClips,
-  NonNullable<Parameters<typeof prepareReviewAnnotationTextFonts>[0]>
->();
-export function prepareProjectTitleFonts(clips: ProjectClips, signal?: AbortSignal) {
-  let faces = projectFaces.get(clips);
-  if (!faces) {
-    faces = clips.flatMap((clip) =>
-      clip.type === 'TEXT' && clip.title && !clip.title.dormant
-        ? [{ ...clip.title, text: clip.text }]
-        : []
-    );
-    projectFaces.set(clips, faces);
-  }
-  return faces.length
-    ? prepareReviewAnnotationTextFonts(faces, signal ?? new AbortController().signal)
-    : undefined;
-}

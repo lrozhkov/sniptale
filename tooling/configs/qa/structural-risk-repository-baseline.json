@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "controlId": "qa.rule.structural-risk",
-  "findingCount": 107,
-  "findingDigest": "sha256:3e29e89f54c18ec983480d7f01185a1f5203f39632507b24c67a4591acc9c6ef",
+  "findingCount": 106,
+  "findingDigest": "sha256:ceced6a0e751e620485f76db26de715521a89591cc0b96b6f0e4d51e6e4eac30",
   "findings": [
     {
       "delta": 1,
@@ -827,21 +827,6 @@
       "score": 5,
       "severity": "attention",
       "symbol": "PopupIconStateButton",
-      "noiseId": "noise.structural-risk.cohesive-reviewed-owners"
-    },
-    {
-      "delta": 5,
-      "file": "apps/extension/src/video-editor/timeline/project/interaction-state/drag.test.tsx",
-      "id": "structural-file-risk.f2b683118104",
-      "line": 1,
-      "message": "<file>: score=5, delta=5, delta-kind=new, lines=578, owners=8, effects=1, state=17, clusters=0, cohesion=1.00",
-      "profile": "test",
-      "reason": "score=5, delta=5, delta-kind=new, lines=578, owners=8, effects=1, state=17, clusters=0, cohesion=1.00",
-      "remediationHint": "Narrow cross-owner edges or the exported surface. Prove which state signals share one receiver; otherwise consolidate mutation behind one state owner. Extract only independently changing behavior, not line-count fragments. Keep cohesive transaction and orchestration boundaries intact.",
-      "rule": "structural-file-risk",
-      "score": 5,
-      "severity": "attention",
-      "symbol": "<file>",
       "noiseId": "noise.structural-risk.cohesive-reviewed-owners"
     },
     {

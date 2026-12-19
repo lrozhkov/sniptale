@@ -1,7 +1,7 @@
 import { translate } from '../support/catalog-fixture';
 import { test, expect } from '../support/extension-fixture';
 import { createGuideProject } from '../../../../apps/extension/src/features/scenario/project/factories';
-import { createVideoProject } from '../../../../apps/extension/src/composition/persistence/projects/index.test-support';
+import { readFile } from 'node:fs/promises';
 
 for (const variant of [
   { locale: 'ru', theme: 'light' },
@@ -39,7 +39,7 @@ for (const variant of [
         editor === 'editor'
           ? 'media_library'
           : editor === 'video-editor'
-            ? 'video_projects'
+            ? 'video_workspaces'
             : 'scenario_projects';
       await page.evaluate(async (storeName) => {
         const db = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -63,104 +63,118 @@ for (const variant of [
           editor === 'editor'
             ? 'editor.page.documentTitle'
             : editor === 'video-editor'
-              ? 'videoEditor.app.documentTitle'
+              ? 'gallery.videoReview.editorTitle'
               : 'scenario.editor.documentTitle',
           variant.locale
         )
       );
       await expect(start.locator('[role="status"]')).toHaveCount(0);
-      await page.screenshot({ path: info.outputPath(`${editor}-empty.png`) });
-      await start.getByRole('button').first().click();
-      await expect(start).toBeHidden();
+      await page.screenshot({ path: info.outputPath(`${editor}-empty.png`), fullPage: false });
       const title =
         variant.locale === 'ru'
           ? 'Обучение команды — подробная демонстрация возможностей и новых рабочих процессов'
           : 'Team onboarding — a detailed demonstration of features and new working practices';
-      const projects = Array.from({ length: 3 }, (_, index) =>
-        editor === 'video-editor'
-          ? createVideoProject({ id: `composition-video-${index}`, name: `${title} ${index + 1}` })
-          : createGuideProject(`${title} ${index + 1}`, `composition-scenario-${index}`, 1000)
-      );
-      await page.evaluate(
-        async ({ storeName, projects, title }) => {
-          const db = await new Promise<IDBDatabase>((resolve, reject) => {
-            const request = indexedDB.open('sniptale-db');
-            request.onsuccess = () => resolve(request.result);
-            request.onerror = () => reject(request.error);
+      if (editor === 'video-editor') {
+        const buffer = await readFile('tooling/test/e2e/fixtures/review-vp8-opus.webm');
+        for (let index = 1; index <= 3; index++) {
+          await start.locator('[data-ui="editor.start.actions"] button').first().click();
+          await page.locator('[data-ui="video.start.picker"] input[type=file]').setInputFiles({
+            name: `${title} ${index}.webm`,
+            mimeType: 'video/webm',
+            buffer,
           });
-          const canvas = document.createElement('canvas');
-          canvas.width = 640;
-          canvas.height = 360;
-          const ctx = canvas.getContext('2d')!;
-          ctx.fillStyle = '#31569c';
-          ctx.fillRect(0, 0, 640, 360);
-          ctx.fillStyle = '#eef2fa';
-          ctx.fillRect(50, 45, 540, 45);
-          ctx.fillRect(50, 115, 250, 190);
-          const blob = await new Promise<Blob>((resolve, reject) =>
-            canvas.toBlob(
-              (blob) => (blob ? resolve(blob) : reject(new Error('PNG failed'))),
-              'image/png'
-            )
-          );
-          const tx = db.transaction(
-            storeName === 'media_library' ? [storeName, 'thumbnails'] : [storeName],
-            'readwrite'
-          );
-          if (storeName === 'media_library')
-            tx.objectStore('thumbnails').put({
-              assetId: 'composition-image-0',
-              blob,
-              createdAt: 1000,
-              updatedAt: 1000,
-              width: 640,
-              height: 360,
+          await expect(start).toBeHidden();
+          await page.locator('[data-ui="gallery.videoReview.modeChoice.advanced"]').click();
+          await expect(page).toHaveURL((url) => url.searchParams.has('workspaceId'));
+          await page.goto(url);
+        }
+      } else {
+        await start.getByRole('button').first().click();
+        await expect(start).toBeHidden();
+        const projects = Array.from({ length: 3 }, (_, index) =>
+          createGuideProject(`${title} ${index + 1}`, `composition-scenario-${index}`, 1000)
+        );
+        await page.evaluate(
+          async ({ storeName, projects, title }) => {
+            const db = await new Promise<IDBDatabase>((resolve, reject) => {
+              const request = indexedDB.open('sniptale-db');
+              request.onsuccess = () => resolve(request.result);
+              request.onerror = () => reject(request.error);
             });
-          const store = tx.objectStore(storeName);
-          store.clear();
-          const lifecycle = { savedAt: 1000, storageClass: 'library', updatedAt: 1000 };
-          projects.forEach((project, index) =>
-            store.put(
-              storeName === 'media_library'
-                ? {
-                    id: `composition-image-${index}`,
-                    kind: 'screenshot',
-                    source: { kind: 'screenshot' },
-                    filename: `${title} ${index + 1}.png`,
-                    originalFilename: 'source.png',
-                    createdAt: 1000,
-                    updatedAt: 1000,
-                    size: blob.size,
-                    mimeType: blob.type,
-                    width: 640,
-                    height: 360,
-                    duration: null,
-                    sourceUrl: null,
-                    sourceTitle: null,
-                    sourceFavicon: null,
-                    tags: [],
-                    lifecycle,
-                    blob,
-                  }
-                : {
-                    id: project.id,
-                    project,
-                    createdAt: project.createdAt,
-                    updatedAt: project.updatedAt,
-                    workspaceRevision: 1,
-                    lifecycle,
-                  }
-            )
-          );
-          await new Promise<void>((resolve, reject) => {
-            tx.oncomplete = () => resolve();
-            tx.onerror = () => reject(tx.error);
-          });
-          db.close();
-        },
-        { storeName, projects, title }
-      );
-      await page.goto(url);
+            const canvas = document.createElement('canvas');
+            canvas.width = 640;
+            canvas.height = 360;
+            const ctx = canvas.getContext('2d')!;
+            ctx.fillStyle = '#31569c';
+            ctx.fillRect(0, 0, 640, 360);
+            ctx.fillStyle = '#eef2fa';
+            ctx.fillRect(50, 45, 540, 45);
+            ctx.fillRect(50, 115, 250, 190);
+            const blob = await new Promise<Blob>((resolve, reject) =>
+              canvas.toBlob(
+                (blob) => (blob ? resolve(blob) : reject(new Error('PNG failed'))),
+                'image/png'
+              )
+            );
+            const tx = db.transaction(
+              storeName === 'media_library' ? [storeName, 'thumbnails'] : [storeName],
+              'readwrite'
+            );
+            if (storeName === 'media_library')
+              tx.objectStore('thumbnails').put({
+                assetId: 'composition-image-0',
+                blob,
+                createdAt: 1000,
+                updatedAt: 1000,
+                width: 640,
+                height: 360,
+              });
+            const store = tx.objectStore(storeName);
+            store.clear();
+            const lifecycle = { savedAt: 1000, storageClass: 'library', updatedAt: 1000 };
+            projects.forEach((project, index) =>
+              store.put(
+                storeName === 'media_library'
+                  ? {
+                      id: `composition-image-${index}`,
+                      kind: 'screenshot',
+                      source: { kind: 'screenshot' },
+                      filename: `${title} ${index + 1}.png`,
+                      originalFilename: 'source.png',
+                      createdAt: 1000,
+                      updatedAt: 1000,
+                      size: blob.size,
+                      mimeType: blob.type,
+                      width: 640,
+                      height: 360,
+                      duration: null,
+                      sourceUrl: null,
+                      sourceTitle: null,
+                      sourceFavicon: null,
+                      tags: [],
+                      lifecycle,
+                      blob,
+                    }
+                  : {
+                      id: project.id,
+                      project,
+                      createdAt: project.createdAt,
+                      updatedAt: project.updatedAt,
+                      workspaceRevision: 1,
+                      lifecycle,
+                    }
+              )
+            );
+            await new Promise<void>((resolve, reject) => {
+              tx.oncomplete = () => resolve();
+              tx.onerror = () => reject(tx.error);
+            });
+            db.close();
+          },
+          { storeName, projects, title }
+        );
+        await page.goto(url);
+      }
       const cards = start.locator('[data-ui="editor.start.project"]').filter({ hasText: title });
       await expect(cards).toHaveCount(3);
       await expect
@@ -173,7 +187,7 @@ for (const variant of [
         await expect.poll(() => card.getAttribute('title')).toContain(title);
       }
       if (editor === 'editor') await expect(start.locator('section img').first()).toBeVisible();
-      await page.screenshot({ path: info.outputPath(`${editor}-projects.png`) });
+      await page.screenshot({ path: info.outputPath(`${editor}-projects.png`), fullPage: false });
       expect(await start.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
         true
       );
@@ -181,6 +195,10 @@ for (const variant of [
       await card.focus();
       await page.keyboard.press('Enter');
       await expect(start).toBeHidden();
+      if (editor === 'video-editor') {
+        await expect(page).toHaveURL((url) => url.searchParams.has('workspaceId'));
+        await expect(page.locator('[data-ui="gallery.videoReview.dialog"]')).toBeVisible();
+      }
       await expect(page.locator('[data-ui="editor.page.open-error"]')).toHaveCount(0);
     }
     await page.close();

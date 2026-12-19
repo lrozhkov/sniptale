@@ -4,7 +4,7 @@ import type { VideoProject } from './types/model';
 import { projectSourceVoiceoverPlacement } from './voiceover-placement';
 
 /** Disposable occurrence views retain their whole authored document identity. */
-export interface VideoProjectSourceVoiceoverView {
+interface VideoProjectSourceVoiceoverView {
   documentId: string;
   trackId: string;
   sourceClipId: string;

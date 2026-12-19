@@ -20,7 +20,7 @@ import { parseReviewProvenance } from '../../features/video/review/provenance';
 import type { ReviewSource } from '../../features/video/review/types';
 
 /** Immutable recording identity used for later history publication. */
-export interface ReviewRecordingHistorySource {
+interface ReviewRecordingHistorySource {
   recordingId: string;
   assetId: string;
   filename: string;

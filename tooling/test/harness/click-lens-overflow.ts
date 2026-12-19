@@ -8,10 +8,9 @@ import { projectQuickEditPoint } from '../../../apps/extension/src/features/vide
 import { DEFAULT_WINDOW_HEADER } from '../../../packages/runtime-contracts/src/window-header';
 import type { PreviewScene } from '../../../apps/extension/src/workflows/video-review/preview-scene';
 import type { RenderResources } from '../../../apps/extension/src/features/video/composition/canvas/render-resources';
-import { runNativeClickLensOverflow } from './native-click-lens-overflow';
 
 interface OverflowRow {
-  editor: 'Gallery' | 'Native';
+  editor: 'Gallery';
   backend: 'gpu' | 'legacy';
   variant: string;
   samples: number;
@@ -344,7 +343,6 @@ export function installClickLensOverflowFixture() {
       for (const backend of ['legacy', 'gpu'] as const)
         for (const variant of ['edge', 'projected-overflow', 'cropped-header'])
           rows.push(await gallery(backend, variant));
-      rows.push(...(await runNativeClickLensOverflow()));
       return { rows };
     },
   };

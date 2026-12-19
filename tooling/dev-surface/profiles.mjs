@@ -2,8 +2,10 @@
 export const SURFACE_PROFILES = Object.freeze({
   'video-editor': {
     route: '/apps/extension/src/video-editor/index.html',
-    readySelector: '#root > *',
-    timeSelector: '[data-ui="video-editor.timeline.playhead-handle"]',
+    readySelector: '[data-ui="gallery.videoReview.timeline"]',
+    timeSelector: '[data-ui="gallery.videoReview.timePlane"]',
+    toolSelector: '[data-ui="gallery.videoReview.editingTools"]',
+    inspectorSelector: '[data-ui="gallery.videoReview.inspector"]',
   },
   'image-editor': {
     route: '/apps/extension/src/editor/index.html',
@@ -38,10 +40,6 @@ export const SURFACE_PROFILES = Object.freeze({
   'content-preparation': {
     route: '/tooling/test/harness/content-preparation.html',
     readySelector: '#sniptale-root',
-  },
-  'audio-preview': {
-    route: '/tooling/test/harness/preview-audio-diagnostic.html',
-    readySelector: '#root > *',
   },
 });
 

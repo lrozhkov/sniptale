@@ -1,19 +1,12 @@
 import { test, expect, type Page } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
 import { resourcePresetBundle } from './extension-critical-video-editor-resource-bundle.fixture';
-import {
-  chooseInspectorValue,
-  checkInspectorLabels,
-  checkInspectorPaintedFont,
-} from '../support/inspector-utilities';
-import { readNativeVideoProject } from '../support/native-video-project';
-import { encodedNativeVideoSamples } from '../support/native-video-export-proof';
 import { translate } from '../support/catalog-fixture';
 import { startHostServer } from '../support/host-server';
 import {
   applyHarnessBootstrap,
   GALLERY_HARNESS_PATH,
-  VIDEO_EDITOR_HARNESS_PATH,
+  SETTINGS_HARNESS_PATH,
 } from '../extension-critical.helpers';
 
 const variants: readonly {
@@ -23,7 +16,7 @@ const variants: readonly {
   theme: 'light' | 'dark';
 }[] = [{ width: 1920, height: 900, locale: 'ru', theme: 'dark' }];
 for (const variant of variants) {
-  test(`resource catalog and personal preset survive backup, editing, reopening and WEBM and MP4 export`, async ({
+  test('Settings catalog and embedded resources survive a Gallery backup in a clean profile', async ({
     page: source,
     browser,
   }, info) => {
@@ -40,29 +33,21 @@ for (const variant of variants) {
     await page.setViewportSize({ width, height });
     const host = await startHostServer();
     const label = (key: Parameters<typeof translate>[0]) => translate(key, locale);
+    const labelTitle = locale === 'en' ? 'Resource proof' : 'Проверка ресурсов';
     try {
       await applyHarnessBootstrap(page, {
         preserveMediaLibrary: true,
         storage: { 'sniptale-locale-preference': locale, 'sniptale-theme-preference': theme },
       });
-      await page.goto(`${host.origin}${VIDEO_EDITOR_HARNESS_PATH}?theme=${theme}`);
+      await page.goto(
+        `${host.origin}${SETTINGS_HARNESS_PATH}?section=video-effects&theme=${theme}`
+      );
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-      await page
-        .getByRole('button', { name: label('videoEditor.app.newProjectAction'), exact: true })
-        .click();
-      await expect(page.locator('[data-ui="video-editor.timeline.surface"]')).toBeVisible();
-      await page
-        .locator(
-          '[data-ui="video-editor.viewer.open-effects"], [data-ui="video-editor.library-tab.effects"]'
-        )
-        .first()
-        .click();
-      const dock = page.locator('[data-ui="video-editor.effects-library.dock"]');
+      const dock = page.locator('[data-ui="settings.video-effects"]');
       await expect(dock).toBeVisible();
-      await page.locator('[data-ui="video-editor.library-tab.annotations"]').click();
       const chooser = page.waitForEvent('filechooser');
       await dock
-        .getByRole('button', { name: label('videoEditor.effectsLibrary.importPack'), exact: true })
+        .getByRole('button', { name: label('videoEditor.effectsLibrary.importMany'), exact: true })
         .click();
       await (
         await chooser
@@ -71,65 +56,10 @@ for (const variant of variants) {
         mimeType: 'application/zip',
         buffer: await resourcePresetBundle(),
       });
-      await page.locator('[data-ui="video-editor.library-tab.annotations"]').click();
-      await chooseInspectorValue(
-        page,
-        dock,
-        label('videoEditor.effectsLibrary.theme'),
-        locale === 'en' ? 'Resource theme' : 'Ресурсная тема'
-      );
-      const document = page
-        .locator('[data-effect-document="neutral-runtime-conformance"]')
-        .filter({ hasText: locale === 'en' ? 'Bright' : 'Светлый' });
-      await expect(document).toBeVisible();
-      await document.hover();
-      await document
-        .getByRole('button', {
-          name: label('videoEditor.effectsLibrary.applyToScene'),
-          exact: true,
-        })
-        .click();
-      await page.locator('[data-ui="video-editor.materials.close"]').click();
-      const panel = page.locator('[data-ui="video-editor.inspector.content"]');
-      if (!(await panel.locator('[data-presentation="all"]').isVisible())) {
-        await page.locator('[data-ui="video-editor.inspector.presentation-toggle"]').click();
-      }
-      const presets = panel.locator('[data-ui="video-editor.effect-presets"]');
-      await chooseInspectorValue(
-        page,
-        presets,
-        label('videoEditor.effectsLibrary.visualPreset'),
-        locale === 'en' ? 'Deep' : 'Глубокий'
-      );
-      await presets
-        .getByRole('button', { name: label('videoEditor.effectsLibrary.savePreset'), exact: true })
-        .click();
-      await presets
-        .getByRole('textbox', { name: label('videoEditor.effectsLibrary.presetName'), exact: true })
-        .fill('Resource personal');
-      await presets
-        .getByRole('button', { name: label('common.actions.save'), exact: true })
-        .click();
-      await expect(
-        presets.getByRole('textbox', {
-          name: label('videoEditor.effectsLibrary.presetName'),
-          exact: true,
-        })
-      ).toHaveCount(0);
-      await chooseInspectorValue(
-        page,
-        presets,
-        label('videoEditor.effectsLibrary.defaultPreset'),
-        'Resource personal'
-      );
-      await expect
-        .poll(
-          async () =>
-            (await readNativeVideoProject(page))?.effectInstances?.[0]?.controls['intensity']
-        )
-        .toBe(50);
-      const sourceProject = (await readNativeVideoProject(page))!;
-      // Harness pages reset chrome.storage on navigation; carry the UI-authored value forward.
+      const resource = dock
+        .locator('[data-settings-collection-item]')
+        .filter({ hasText: labelTitle });
+      await expect(resource.first()).toBeVisible();
       const storage = await page.evaluate(() => chrome.storage.local.get(null));
       await applyHarnessBootstrap(page, { preserveMediaLibrary: true, storage });
       const sourceHashes = await readCatalogResourceHashes(page);
@@ -190,130 +120,15 @@ for (const variant of variants) {
       expect(hashes).toHaveLength(1);
       await page.screenshot({ path: info.outputPath('catalog-restored.png'), fullPage: false });
       await writeFile(info.outputPath('catalog-resources.json'), JSON.stringify({ hashes }));
-      await page.goto(`${host.origin}${VIDEO_EDITOR_HARNESS_PATH}?theme=${theme}`);
+      await page.goto(
+        `${host.origin}${SETTINGS_HARNESS_PATH}?section=video-effects&theme=${theme}`
+      );
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-      await page
-        .getByRole('button', { name: label('videoEditor.app.newProjectAction'), exact: true })
-        .click();
-      await page
-        .locator(
-          '[data-ui="video-editor.viewer.open-effects"], [data-ui="video-editor.library-tab.effects"]'
-        )
-        .first()
-        .click();
-      await page.locator('[data-ui="video-editor.library-tab.annotations"]').click();
-      const restoredDock = page.locator('[data-ui="video-editor.effects-library.dock"]');
-      await chooseInspectorValue(
-        page,
-        restoredDock,
-        label('videoEditor.effectsLibrary.theme'),
-        locale === 'en' ? 'Resource theme' : 'Ресурсная тема'
-      );
-      const personal = page
-        .locator('[data-effect-document="neutral-runtime-conformance"]')
-        .filter({ hasText: 'Resource personal' });
-      await expect(personal).toBeVisible();
-      await page.evaluate(() => document.fonts.ready);
-      await page.screenshot({
-        path: info.outputPath('catalog-personal-restored-library.png'),
-        fullPage: false,
-      });
-      await personal.hover();
-      await personal
-        .getByRole('button', {
-          name: label('videoEditor.effectsLibrary.applyToScene'),
-          exact: true,
-        })
-        .click();
-      await page.locator('[data-ui="video-editor.materials.close"]').click();
-      await expect
-        .poll(async () => (await readNativeVideoProject(page))?.effectInstances?.[0]?.controls)
-        .toEqual({ accent: '#e020b0', intensity: 50 });
-      const restoredPanel = page.locator('[data-ui="video-editor.inspector.content"]');
-      if (!(await restoredPanel.locator('[data-presentation="all"]').isVisible()))
-        await page.locator('[data-ui="video-editor.inspector.presentation-toggle"]').click();
-      await expect(
-        restoredPanel.getByRole('button', {
-          name: label('videoEditor.effectsLibrary.defaultPreset'),
-          exact: true,
-        })
-      ).toContainText('Resource personal');
-      const intensity = restoredPanel.getByRole('textbox', {
-        name: locale === 'en' ? 'Intensity' : 'Интенсивность',
-        exact: true,
-      });
-      await intensity.fill('65');
-      await intensity.press('Enter');
-      await expect
-        .poll(
-          async () =>
-            (await readNativeVideoProject(page))?.effectInstances?.[0]?.controls['intensity']
-        )
-        .toBe(65);
-      const edited = (await readNativeVideoProject(page))!;
-      expect(edited.id).not.toBe(sourceProject.id);
-      expect(await readNativeVideoProject(page, sourceProject.id)).toEqual(sourceProject);
-      await checkInspectorLabels(restoredPanel);
-      await checkInspectorPaintedFont(page, intensity, 'catalog-personal-intensity');
-      await expect
-        .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
-        .toBe(true);
-      await page.screenshot({
-        path: info.outputPath('catalog-personal-inspector.png'),
-        fullPage: false,
-      });
-      await page.reload();
-      await expect(page.locator('[data-ui="video-editor.timeline.surface"]')).toBeVisible();
-      expect(await readNativeVideoProject(page, edited.id)).toEqual(edited);
-      const clip = edited.clips.find((item) => item.type === 'EFFECT');
-      if (!clip) throw new Error('Missing personal effect host');
-      await page.locator(`[data-project-timeline-clip="${clip.id}"]`).click();
-      const playhead = page.locator('[data-ui="video-editor.timeline.playhead-handle"]');
-      await playhead.press('Home');
-      for (let index = 0; index < 30; index++) await playhead.press('ArrowRight');
-      const point = (x: number, y: number) => ({
-        x: Math.round(clip.transform.x + (x * clip.transform.width) / 1280),
-        y: Math.round(clip.transform.y + (y * clip.transform.height) / 720),
-      });
-      const resourcePoint = point(680, 360);
-      const appearancePoint = point(60, 60);
-      const pixel = (position: { x: number; y: number }) =>
-        page.locator('[data-preview-stage-canvas]').evaluate(
-          (node: HTMLCanvasElement, p) => {
-            const scale = Math.min(node.width / p.width, node.height / p.height);
-            return [
-              ...node
-                .getContext('2d')!
-                .getImageData(
-                  Math.round((node.width - p.width * scale) / 2 + p.x * scale),
-                  Math.round((node.height - p.height * scale) / 2 + p.y * scale),
-                  1,
-                  1
-                ).data,
-            ];
-          },
-          { ...position, width: edited.width, height: edited.height }
-        );
-      await expect.poll(() => pixel(resourcePoint)).toEqual([255, 134, 24, 255]);
-      await page.screenshot({
-        path: info.outputPath('catalog-personal-reopened.png'),
-        fullPage: false,
-      });
-      const outputs = [];
-      for (const format of ['WEBM', 'MP4'] as const) {
-        const output = await encodedNativeVideoSamples(page, host.origin, edited, format, [
-          { time: 0.5, ...resourcePoint, expected: [255, 134, 24] },
-          { time: 0.5, ...appearancePoint, expected: [151, 29, 126] },
-        ]);
-        expect(output.samples).toHaveLength(2);
-        for (const sample of output.samples) expect(sample.error).toBeLessThan(12);
-        expect(await readNativeVideoProject(page, sourceProject.id)).toEqual(sourceProject);
-        outputs.push({ format, output });
-      }
-      await writeFile(
-        info.outputPath('catalog-personal-proof.json'),
-        JSON.stringify({ sourceProjectId: sourceProject.id, edited, outputs })
-      );
+      const restored = page
+        .locator('[data-settings-collection-item]')
+        .filter({ hasText: labelTitle });
+      await expect(restored.first()).toBeVisible();
+      await expect(restored.first().getByRole('switch')).toBeChecked();
     } finally {
       await restoredContext?.close();
       host.server.closeAllConnections();

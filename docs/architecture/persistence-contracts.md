@@ -1,5 +1,7 @@
 # Persistence contracts
 
+The Montage sections describe the stored project format and how the former editor used it. Video Review does not open Montage projects.
+
 Explicit media backup v6 writes `library-folders-v4` when the admitted inventory includes quick-edit project metadata. Readers retain layouts `library-folders-v1`, `library-folders-v2` and `library-folders-v3`. V4 uses the V3 shared-object profile and resource limits. Legacy layouts cannot carry project metadata.
 
 Payload envelopes reference one declared JSON payload and bounded PNG objects for authored video-review and montage window-header favicons. Review history, including redo, and opaque legacy recovery keep their logical formats. Check JSON and favicon transport objects directly from ZIP.
@@ -98,11 +100,11 @@ Formats 1 and 2 remain readable without project metadata. Their physical formats
 
 Project metadata stays outside content Undo/Redo history. Content saves preserve metadata from the currently admitted workspace, including buffered saves. Canonical workspace writers and portable restore preserve it. Admission rejects missing or invalid metadata and mixed logical/physical envelopes. Additive admission preserves existing heads, operations, recovery and source bytes. The [generated project facts](../engineering/project-facts.md) identify the current database version. Earlier writers cannot admit this database. The archive layout provides a separate admission fence.
 
-Document autosave adapters in Gallery, Scenario, Montage and standalone Image consume the data-only `features/autosave/policy.ts`: 1000 ms idle delay and 5000 ms maximum pending age. These are request deadlines while the page runtime is available. An acquired write, suspension, conflict or browser termination can delay or prevent completion. Timer publication does not seal an Undo action. Existing document owners retain serialized writes, latest-version acknowledgements, CAS and explicit save/discard authority.
+Document autosave adapters in Review, Scenario and standalone Image consume the data-only `features/autosave/policy.ts`: 1000 ms idle delay and 5000 ms maximum pending age. These are request deadlines while the page runtime is available. An acquired write, suspension, conflict or browser termination can delay or prevent completion. Timer publication does not seal an Undo action. Existing document owners retain serialized writes, latest-version acknowledgements, CAS and explicit save/discard authority.
 
 Hidden/pagehide requests are advisory. Beforeunload guards dirty state and never disposes the writer. Pageshow and visibility restoration recheck the live generation.
 
-Montage controlled transitions lease the mounted writer's latest barrier through the existing save-readiness owner and synchronously ingest its current controller-store project before waiting. Image automatic capture and presentation remain closed during document hydration. Only the current opening lease can perform the initial explicit save. Ordinary rename/promotion saves refuse while loading. A page-local hydration epoch also refuses queued explicit captures from a previous load of the same aggregate.
+Image automatic capture and presentation remain closed during document hydration. Only the current opening lease can perform the initial explicit save. Ordinary rename/promotion saves refuse while loading. A page-local hydration epoch also refuses queued explicit captures from a previous load of the same aggregate.
 
 Embedded Image retains Scenario as the sole durable Apply owner.
 

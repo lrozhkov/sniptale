@@ -68,17 +68,11 @@ vi.mock('../recording/controller', () => ({
   updateRecordingSettings: vi.fn(),
 }));
 
-vi.mock('../project-export/index', () => ({
-  cancelProjectExport: vi.fn(),
-  getProjectExportCapabilities: vi.fn(),
-  reconcileProjectExportJobs: vi.fn(),
-  startProjectExport: vi.fn(),
-}));
 import { CaptureMode } from '@sniptale/runtime-contracts/video/types/types';
 import { VideoMessageType } from '@sniptale/runtime-contracts/video/messages';
 import { attachOffscreenCommandCapability } from '@sniptale/platform/security/offscreen-command-capability';
 import { attachRuntimeMessageFreshness } from '@sniptale/platform/security/runtime-message-freshness';
-import { createExportSettings } from './test-support';
+import { DEFAULT_VIDEO_SETTINGS } from '@sniptale/runtime-contracts/video/types/defaults';
 import { registerOffscreenRuntimeMessageListener } from './index';
 
 type SubscriptionListener = (
@@ -104,10 +98,8 @@ function emitTrustedRuntimeMessage(
   );
 }
 
-function emitValidatedRecordingMessages(
-  listener: SubscriptionListener,
-  settings: ReturnType<typeof createExportSettings>
-) {
+function emitValidatedRecordingMessages(listener: SubscriptionListener) {
+  const settings = DEFAULT_VIDEO_SETTINGS;
   emitTrustedRuntimeMessage(listener, {
     type: VideoMessageType.GET_DESKTOP_MEDIA,
     captureMode: CaptureMode.TAB,
@@ -146,7 +138,8 @@ function emitValidatedRecordingMessages(
   });
 }
 
-function expectValidatedRecordingRoutes(settings: ReturnType<typeof createExportSettings>) {
+function expectValidatedRecordingRoutes() {
+  const settings = DEFAULT_VIDEO_SETTINGS;
   expect(requestDesktopMediaMock).toHaveBeenCalledWith(CaptureMode.TAB, true, {
     desktopMediaRequestGeneration: 'generation-1',
     desktopMediaRequestId: 'request-1',
@@ -215,7 +208,7 @@ function resetOffscreenRuntimeMocks() {
 async function verifiesCameraOfferReturnsDeferredSdpAnswer() {
   const listener = await captureSubscriptionListener();
   const sendResponse = vi.fn();
-  const settings = createExportSettings();
+  const settings = DEFAULT_VIDEO_SETTINGS;
   parseOffscreenRuntimeMessageMock.mockImplementation((message: unknown) => message);
 
   const keepChannelOpen = emitTrustedRuntimeMessage(
@@ -263,13 +256,12 @@ async function verifiesCameraSwitchKeepsTheExistingPeer() {
 
 async function verifiesValidatedMessageRouting() {
   const listener = await captureSubscriptionListener();
-  const settings = createExportSettings();
   parseOffscreenRuntimeMessageMock.mockImplementation((message: unknown) => message);
 
-  emitValidatedRecordingMessages(listener, settings);
+  emitValidatedRecordingMessages(listener);
   await flushRuntimeRouting();
 
-  expectValidatedRecordingRoutes(settings);
+  expectValidatedRecordingRoutes();
 }
 
 async function verifiesInvalidParseIgnored() {
@@ -303,7 +295,7 @@ async function verifiesOptionalRuntimeFieldsStayOmittedWhenAbsent() {
     recordingId: 'recording-minimal',
     streamId: 'stream-minimal',
     streamInstanceId: 'stream-instance-minimal',
-    settings: createExportSettings(),
+    settings: DEFAULT_VIDEO_SETTINGS,
   });
   emitTrustedRuntimeMessage(listener, {
     type: VideoMessageType.OFFSCREEN_STOP_RECORDING,
@@ -318,7 +310,7 @@ async function verifiesOptionalRuntimeFieldsStayOmittedWhenAbsent() {
     {
       generation: 1,
       recordingId: 'recording-minimal',
-      settings: createExportSettings(),
+      settings: DEFAULT_VIDEO_SETTINGS,
       streamId: 'stream-minimal',
       streamInstanceId: 'stream-instance-minimal',
     },
@@ -348,7 +340,7 @@ async function verifiesStartRecordingAcknowledgesAcceptedCommandImmediately() {
       recordingId: 'recording-ack',
       streamId: 'stream-ack',
       streamInstanceId: 'stream-instance-ack',
-      settings: createExportSettings(),
+      settings: DEFAULT_VIDEO_SETTINGS,
     },
     sendResponse
   );

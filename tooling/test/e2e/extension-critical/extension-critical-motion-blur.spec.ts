@@ -3,31 +3,6 @@ import { build } from 'esbuild';
 import { writeFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 
-test('motion blur preserves overlapping layer occlusion in full editor preview and export', async ({
-  page,
-}, info) => {
-  await page.route('https://motion-blur.test/**', (route) =>
-    route.fulfill({ contentType: 'text/html', body: '<!doctype html><html><body></body></html>' })
-  );
-  await page.goto('https://motion-blur.test/');
-  const bundle = await build({
-    entryPoints: ['tooling/test/e2e/support/motion-blur-probe.tsx'],
-    bundle: true,
-    format: 'esm',
-    platform: 'browser',
-    write: false,
-    loader: { '.svg': 'text', '.css': 'empty', '.woff2': 'dataurl' },
-    define: { 'process.env.NODE_ENV': '"production"' },
-  });
-  const result = await page.evaluate(async (text) => {
-    const url = URL.createObjectURL(new Blob([text], { type: 'text/javascript' }));
-    return (await import(url)).fullEditorOcclusion();
-  }, bundle.outputFiles[0]!.text);
-  await page.screenshot({ path: info.outputPath('layer-occlusion.png'), fullPage: false });
-  for (const sample of result)
-    expect.soft(sample.pixel, JSON.stringify(sample)).toEqual([255, 0, 0, 255]);
-});
-
 test('quick scene exposure changes only moving phases and preserves opacity with header, corners and shadow', async ({
   page,
 }, info) => {

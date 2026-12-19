@@ -1,11 +1,8 @@
-import { cameraForSource } from './layer-camera';
 import {
   projectCursorSpatialSettings,
   projectCursorActivationPlan,
   evaluateCursorActivation,
 } from './cursor-orientation';
-import { resolveEffectSourceClip } from '../../project/effect-instance/placement';
-import type { VideoProjectClip } from '../../project/types';
 import { resolveCameraWindowWeight } from '../../project/motion/spatial';
 import {
   invertQuickEditProjection,
@@ -14,12 +11,7 @@ import {
 } from './spatial-geometry';
 import type { VideoCompositionCameraState } from '../types';
 import type { QuickEditHomography } from './spatial-geometry';
-import { motionFocusAreaPoint, isMotionFocusArea } from '../../project/motion/focus-area';
-import type {
-  VideoProject,
-  VideoProjectMotionRegion,
-  VideoProjectMotionArea,
-} from '../../project/types';
+import type { VideoProject, VideoProjectMotionRegion } from '../../project/types';
 import {
   getFittedMediaContentFrame,
   getFittedMediaOriginalWindowFrame,
@@ -27,10 +19,7 @@ import {
   mapWindowNormalizedPointToVisualLayer,
   mapVisualLayerPointToWindowNormalized,
 } from '../draw/fitted-media';
-import {
-  resolveCursorSourcePointMapping,
-  mapCursorFocusControlPoint,
-} from '../timeline/frame/cursor';
+import { resolveCursorSourcePointMapping } from '../timeline/frame/cursor';
 import { evaluateMotionSpatial } from './spatial';
 
 /** The original decorated plane retains authoring coordinates when the visible crop changes. */
@@ -222,48 +211,6 @@ export function resolveSourceWindowCamera(
   };
 }
 
-/** Rebase all edges through the existing clip affine mapping without losing their orientation. */
-export function motionWindowAreaToComposition(
-  project: VideoProject,
-  region: VideoProjectMotionRegion,
-  area: VideoProjectMotionArea,
-  time: number,
-  inverse = false
-): VideoProjectMotionArea | null {
-  const map = (x: number, y: number) =>
-    motionWindowFocusToComposition(
-      project,
-      region,
-      motionFocusAreaPoint(area, x, y),
-      time,
-      inverse
-    );
-  const start = map(0, 0),
-    right = map(1, 0),
-    bottom = map(0, 1);
-  const width = Math.hypot(right.x - start.x, right.y - start.y);
-  const height = Math.hypot(bottom.x - start.x, bottom.y - start.y);
-  if (!(width > 0) || !(height > 0)) return null;
-  const axes = {
-    x: { x: (right.x - start.x) / width, y: (right.y - start.y) / width },
-    y: { x: (bottom.x - start.x) / height, y: (bottom.y - start.y) / height },
-  };
-  const result = { ...start, width, height, axes };
-  return isMotionFocusArea(result) ? result : null;
-}
-
-/** Project each authored rectangle corner without replacing its orientation by a bounding box. */
-export function motionWindowAreaPoints(
-  project: VideoProject,
-  region: VideoProjectMotionRegion,
-  area: VideoProjectMotionArea,
-  time: number
-) {
-  const point = (x: number, y: number) =>
-    motionWindowFocusToComposition(project, region, motionFocusAreaPoint(area, x, y), time);
-  return { nw: point(0, 0), ne: point(1, 0), se: point(1, 1), sw: point(0, 1) };
-}
-
 /** Split one source exposure into the authored window and its inner source raster. */
 export function applySourceWindowCameraMode(
   project: VideoProject,
@@ -389,42 +336,4 @@ export function projectSourceContentRect(
       height: (end.y - start.y) * rasterScale,
     },
   };
-}
-
-/** Disposable affine source projection shared by hit testing, body gestures and handles. */
-export function resolveEffectSourceProjection(
-  project: VideoProject,
-  clip: VideoProjectClip,
-  camera: VideoCompositionCameraState,
-  time: number
-): QuickEditHomography | null {
-  if (clip.type !== 'EFFECT' || clip.attachment?.kind !== 'source') return null;
-  const source = resolveEffectSourceClip(project, clip, time);
-  const mapping = source && resolveCursorSourcePointMapping(project, source.id, time);
-  if (!source || !mapping) return null;
-  camera = cameraForSource(camera, source.id);
-  const map = (x: number, y: number) => {
-    const point = mapCursorFocusControlPoint(mapping, {
-      x: x / mapping.sourceWidth,
-      y: y / mapping.sourceHeight,
-    });
-    return camera.sourceClipId === source.id
-      ? mapCompositionPointThroughSourceContent(project, camera, time, point)
-      : point;
-  };
-  const origin = map(0, 0),
-    x = map(1, 0),
-    y = map(0, 1);
-  const matrix: QuickEditHomography = [
-    x.x - origin.x,
-    y.x - origin.x,
-    origin.x,
-    x.y - origin.y,
-    y.y - origin.y,
-    origin.y,
-    0,
-    0,
-    1,
-  ];
-  return matrix.every(Number.isFinite) && invertQuickEditProjection(matrix) ? matrix : null;
 }

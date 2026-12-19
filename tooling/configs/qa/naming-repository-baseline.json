@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "controlId": "qa.rule.naming",
-  "findingCount": 19,
-  "findingDigest": "sha256:a6e91a16e7e2c87b8396ed057d6cb9417e8b75e6262f6147dca6999623d684df",
+  "findingCount": 18,
+  "findingDigest": "sha256:f5216bc9131b98ff57105f4a413d525888b59e65eeca86dc2e84a0b9f368795a",
   "rationales": [
     {
       "id": "noise.naming.reviewed-owner-context",
@@ -65,11 +65,6 @@
     },
     {
       "file": "apps/extension/src/editor/inspector/sidebar/hidden-inputs.tsx",
-      "rule": "repeated-child-prefix-topology",
-      "noiseId": "noise.naming.reviewed-owner-context"
-    },
-    {
-      "file": "apps/extension/src/offscreen/project-export/media/audio.ts",
       "rule": "repeated-child-prefix-topology",
       "noiseId": "noise.naming.reviewed-owner-context"
     },

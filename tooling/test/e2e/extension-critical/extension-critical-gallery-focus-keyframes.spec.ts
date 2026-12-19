@@ -1,5 +1,3 @@
-import { openNumericControl } from '../support/inspector-numeric';
-import { readNativeVideoProject } from '../support/native-video-project';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import {
@@ -7,11 +5,7 @@ import {
   reviewDocumentBaseline,
 } from '../../../../apps/extension/src/features/video/review/document';
 import { reviewVisualAnchorSourceRange } from '../../../../apps/extension/src/features/video/review/visual-anchor';
-import {
-  applyHarnessBootstrap,
-  GALLERY_HARNESS_PATH,
-  VIDEO_EDITOR_HARNESS_PATH,
-} from '../extension-critical.helpers';
+import { applyHarnessBootstrap, GALLERY_HARNESS_PATH } from '../extension-critical.helpers';
 import { PRIMARY_BROWSER_VIEWPORTS } from '../support/browser-viewport';
 import { translate } from '../support/catalog-fixture';
 import { startHostServer } from '../support/host-server';
@@ -2227,9 +2221,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
 }
 
 for (const family of ['3d', 'zoom', 'spotlight', 'lens', 'border'] as const) {
-  test(`opens Gallery keyed ${family} as editable Native clip motion through the saved copy`, async ({
-    page,
-  }, info) => {
+  test(`reopens Gallery keyed ${family} with both stored keys`, async ({ page }, info) => {
     await page.setViewportSize({ width: 1920, height: 900 });
     const host = await startHostServer();
     try {
@@ -2244,231 +2236,14 @@ for (const family of ['3d', 'zoom', 'spotlight', 'lens', 'border'] as const) {
         family === 'border' ? 1.5 : 0.9,
         1.8
       );
-      const mediaId = new URL(page.url()).searchParams.get('mediaId')!;
-      await dialog.locator('[data-ui="gallery.videoReview.openExport"]').click();
-      await dialog.locator('[data-ui="gallery.videoReview.openVideoEditor"]').click();
-      await expect
-        .poll(() => page.evaluate(() => window.__sniptaleHarness?.getCreatedTabs().length))
-        .toBe(1);
-      const tab = await page.evaluate(() => window.__sniptaleHarness!.getCreatedTabs()[0]!);
-      const source = await readNativeReviewWorkspace(page, mediaId);
-      expect(source).toBeDefined();
-      await page.goto(host.origin + VIDEO_EDITOR_HARNESS_PATH + new URL(tab.url!).search);
-      const timeline = page.locator('[data-ui="video-editor.timeline.surface"]');
-      await expect(timeline).toBeVisible();
-      // The test source contains saturated colour bars. Wait for the accepted frame after reload.
-      const picture = () =>
-        expect
-          .poll(() =>
-            page.locator('[data-preview-stage-canvas]').evaluate((node: HTMLCanvasElement) => {
-              const sample = document.createElement('canvas');
-              sample.width = 16;
-              sample.height = 9;
-              const ctx = sample.getContext('2d')!;
-              ctx.drawImage(node, 0, 0, 16, 9);
-              const pixels = ctx.getImageData(0, 0, 16, 9).data;
-              let bars = 0;
-              for (let i = 0; i < pixels.length; i += 4) {
-                if (Math.abs(pixels[i]! - pixels[i + 1]!) > 90) bars++;
-              }
-              return bars;
-            })
-          )
-          .toBeGreaterThan(10);
-      const project = (await readNativeVideoProject(page))!;
-      const part = project.motionRegions!.find((item) => item.keys?.[0]?.family === family)!;
-      expect(part.keys).toEqual(region.keys);
-      expect(project.clips.find((clip) => clip.id === part.sourceBinding?.clipId)?.type).toBe(
-        'VIDEO'
-      );
       await page.reload();
-      await expect(timeline).toBeVisible();
-      expect((await readNativeVideoProject(page))?.motionRegions).toEqual(project.motionRegions);
-      await page.locator(`[data-timeline-effect-segment="${part.id}"]`).click();
-      const keys = page.locator('[data-ui="video-editor.motion.keys"]');
-      await keys
-        .getByRole('button', { name: translate('gallery.videoReview.focusKeyNext', 'en') })
-        .click();
-      const framing = page.locator(
-        '[data-ui="video-editor.framing-preview"] button[data-video-editor-local-navigation="true"]'
-      );
-      if (family === 'zoom' || family === '3d') await expect(framing).toBeEnabled();
-      if (family !== '3d') {
-        const { label, value, expected } = (
-          {
-            zoom: {
-              label: 'videoEditor.sidebar.motionScaleLabel',
-              value: '235',
-              expected: { transform: { scale: 2.35 } },
-            },
-            lens: {
-              label: 'gallery.videoReview.focusLensMagnification',
-              value: '3',
-              expected: { spotlight: { magnification: 3 } },
-            },
-            border: {
-              label: 'gallery.videoReview.borderWidth',
-              value: '12',
-              expected: { border: { width: 12 } },
-            },
-            spotlight: {
-              label: 'gallery.videoReview.focusStrength',
-              value: '39',
-              expected: { spotlight: { strength: 0.39 } },
-            },
-          } as const
-        )[family];
-        const field = await openNumericControl(
-          family === 'lens' ? page.locator('[data-ui="video-editor.motion.spotlight"]') : page,
-          translate(label, 'en')
-        );
-        await field.fill(value);
-        await field.press('Enter');
-        const readKeys = async () =>
-          (await readNativeVideoProject(page))?.motionRegions?.find((item) => item.id === part.id)
-            ?.keys;
-        await expect
-          .poll(async () => (await readKeys())?.[1])
-          .toMatchObject({ family, ...expected });
-        const nextKeys = (await readKeys())!;
-        expect(nextKeys[0]).toEqual(region.keys![0]);
-        expect(nextKeys.slice(2)).toEqual(region.keys!.slice(2));
-        await field.scrollIntoViewIfNeeded();
-        await picture();
-        if (family === 'border') {
-          // Count orange stroke rows on the video surface, excluding the SVG selection.
-          await expect
-            .poll(() =>
-              page.locator('[data-preview-stage-canvas]').evaluate((node: HTMLCanvasElement) => {
-                const canvas = document.createElement('canvas');
-                canvas.width = 320;
-                canvas.height = 180;
-                const ctx = canvas.getContext('2d')!;
-                ctx.drawImage(node, 0, 0, 320, 180);
-                const pixels = ctx.getImageData(140, 32, 40, 26).data;
-                let orange = 0;
-                for (let i = 0; i < pixels.length; i += 4)
-                  if (
-                    pixels[i]! > 220 &&
-                    Math.abs(pixels[i + 1]! - 136) < 26 &&
-                    pixels[i + 2]! < 40
-                  )
-                    orange++;
-                return orange;
-              })
-            )
-            .toBeGreaterThan(40);
-        }
-        await page.screenshot({
-          path: info.outputPath(`native-${family}-key.png`),
-          fullPage: false,
-        });
-        await page.locator('[data-ui="video-editor.timeline.toolbar.undo"]').click();
-        await expect.poll(readKeys).toEqual(region.keys);
-        await page.locator('[data-ui="video-editor.timeline.toolbar.redo"]').click();
-        await expect.poll(readKeys).toEqual(nextKeys);
-        if (family !== 'zoom') {
-          const area = page.locator('[data-preview-stage-focus-area]');
-          await expect(area).toBeVisible();
-          const rect = (await area.boundingBox())!;
-          const x = rect.x + rect.width / 2,
-            y = rect.y + rect.height / 2;
-          await page.mouse.move(x, y);
-          await page.mouse.down();
-          await page.mouse.move(x + 42, y + 10, { steps: 4 });
-          await page.mouse.up();
-          const left = (items: typeof nextKeys) => {
-            const key = items[1]!;
-            if (key.family === 'border') return key.border.area.x;
-            if (key.family === 'spotlight' || key.family === 'lens') return key.spotlight.area.x;
-            throw new Error('Missing focus area');
-          };
-          await expect
-            .poll(async () => left((await readKeys())!))
-            .toBeGreaterThan(left(nextKeys) + 0.03);
-          await expect.poll(async () => (await area.boundingBox())?.x).toBeGreaterThan(rect.x + 30);
-          const moved = (await readKeys())!;
-          expect(moved[0]).toEqual(nextKeys[0]);
-          expect(moved.slice(2)).toEqual(nextKeys.slice(2));
-          await page.locator('[data-ui="video-editor.timeline.toolbar.undo"]').click();
-          await expect.poll(readKeys).toEqual(nextKeys);
-        }
-        await page.reload();
-        await expect(timeline).toBeVisible();
-        expect(await readKeys()).toEqual(nextKeys);
-        expect(await readNativeReviewWorkspace(page, mediaId)).toEqual(source);
-        return;
-      }
-      await page.screenshot({ path: info.outputPath('picked-gallery-3d.png'), fullPage: false });
-      await keys
-        .getByRole('button', { name: translate('gallery.videoReview.focusDeleteKey', 'en') })
-        .click();
+      await expect(dialog).toBeVisible();
       await expect
-        .poll(async () =>
-          (await readNativeVideoProject(page))?.motionRegions
-            ?.find((item) => item.id === part.id)
-            ?.keys?.map((key) => key.id)
-        )
-        .toEqual(region.keys!.filter((_, i) => i !== 1).map((key) => key.id));
-      await page.screenshot({ path: info.outputPath('opened-gallery-3d.png'), fullPage: false });
-      const owner = project.clips.find((clip) => clip.id === part.sourceBinding?.clipId)!;
-      if (owner.type !== 'VIDEO') throw Error('Missing recording placement');
-      await page.locator(`[data-material-id="${owner.assetId}"] button[draggable="true"]`).click();
-      await page
-        .getByRole('button', {
-          name: translate('videoEditor.app.sourceOverlay', 'en'),
-          exact: true,
-        })
-        .click();
-      const overlay = async () =>
-        (await readNativeVideoProject(page))?.clips.find(
-          (clip) => clip.type === 'VIDEO' && clip.trackId !== owner.trackId
-        );
-      await expect.poll(overlay).toBeDefined();
-      const second = (await overlay())!;
-      expect(second.startTime).toBeCloseTo(0.9, 1);
-      const zooms = async () =>
-        (await readNativeVideoProject(page))?.motionRegions?.filter((item) => !item.effect);
-      for (const clip of [second, owner]) {
-        await page
-          .locator(`[data-project-timeline-clip="${clip.id}"]`)
-          .click({ position: { x: 18, y: 12 } });
-        await page.locator('[data-ui="video-editor.timeline.toolbar.add-effect"]').press('Enter');
-        await page.locator('[data-ui="video-editor.effects-library.add-zoom"]').press('Enter');
-        await page.locator('[data-ui="video-editor.materials.close"]').click();
-        await expect
-          .poll(async () => (await zooms())?.some((item) => item.sourceBinding?.clipId === clip.id))
-          .toBe(true);
-      }
-      await picture();
-      const beforeReload = (await readNativeVideoProject(page))!;
-
-      const pair = (await zooms())!;
-      expect(pair).toHaveLength(2);
-      expect(pair[0]!.startTime).toBeCloseTo(pair[1]!.startTime, 6);
-      await page.reload();
-      await expect(timeline).toBeVisible();
-      expect((await readNativeVideoProject(page))?.motionRegions).toEqual(
-        beforeReload.motionRegions
-      );
-      expect(beforeReload.sceneEdges?.intro).toMatchObject({ enabled: true, duration: 0.4 });
-      // Time zero is deliberately black. Seek into both zooms, beyond the Gallery fade-in.
-      const ruler = page.locator('[data-ui="video-editor.timeline.ruler"]');
-      const trackBounds = (await page
-        .locator(`[data-project-timeline-clip="${second.id}"]`)
-        .boundingBox())!;
-      const rulerBounds = (await ruler.boundingBox())!;
-      await page.mouse.click(
-        trackBounds.x + (trackBounds.width * 0.5) / second.duration,
-        rulerBounds.y + 10
-      );
-      const handle = page.locator('[data-ui="video-editor.timeline.playhead-handle"]');
-      await expect
-        .poll(async () => Number(await handle.getAttribute('aria-valuenow')))
-        .toBeCloseTo(second.startTime + 0.5, 1);
-      await picture();
-      await page.screenshot({ path: info.outputPath('overlap-native.png'), fullPage: false });
-      expect(await readNativeReviewWorkspace(page, mediaId)).toEqual(source);
+        .poll(async () => (await persistedRegionById(page, id))?.keys)
+        .toEqual(region.keys);
+      await expect(dialog.locator(`[data-review-removal-key="focus:${id}"]`).first()).toBeVisible();
+      await expect(dialog.locator('canvas[data-preview-front="true"]').first()).toBeVisible();
+      await page.screenshot({ path: info.outputPath('focus-reopened.png'), fullPage: false });
     } finally {
       await new Promise<void>((resolve, reject) =>
         host.server.close((error) => (error ? reject(error) : resolve()))
@@ -2477,9 +2252,7 @@ for (const family of ['3d', 'zoom', 'spotlight', 'lens', 'border'] as const) {
   });
 }
 
-test('reactivates a suppressed Gallery zoom copy after moving it on the Native timeline', async ({
-  page,
-}, info) => {
+test('preserves a suppressed Gallery zoom copy on reload', async ({ page }, info) => {
   await page.setViewportSize({ width: 1920, height: 900 });
   const host = await startHostServer();
   try {
@@ -2498,60 +2271,14 @@ test('reactivates a suppressed Gallery zoom copy after moving it on the Native t
       );
     await expect.poll(readCopy).toBeDefined();
     const copy = (await readCopy())!;
-    const mediaId = new URL(page.url()).searchParams.get('mediaId')!;
-    await dialog.locator('[data-ui="gallery.videoReview.openExport"]').click();
-    await dialog.locator('[data-ui="gallery.videoReview.openVideoEditor"]').click();
-    await expect
-      .poll(() => page.evaluate(() => window.__sniptaleHarness?.getCreatedTabs().length))
-      .toBe(1);
-    const tab = await page.evaluate(() => window.__sniptaleHarness!.getCreatedTabs()[0]!);
-    const source = await readNativeReviewWorkspace(page, mediaId);
-    await page.goto(host.origin + VIDEO_EDITOR_HARNESS_PATH + new URL(tab.url!).search);
-    const timeline = page.locator('[data-ui="video-editor.timeline.surface"]');
-    await expect(timeline).toBeVisible();
-    const read = async () =>
-      (await readNativeVideoProject(page))?.motionRegions?.find((part) =>
-        part.id.includes(copy.id)
-      );
-    const before = (await read())!;
-    expect(before.overlapPolicy).toBe('suppress');
-    const segment = page.locator(
-      `[data-timeline-effect-segment="${before.id}"] button[data-timeline-item-muted]`
-    );
-    await expect(segment).toHaveAttribute('data-timeline-item-muted', 'true');
-    await expect(segment).toHaveAttribute(
-      'title',
-      translate('gallery.videoReview.focusOverlapConflict', 'en')
-    );
-    await segment.scrollIntoViewIfNeeded();
-    const box = (await segment.boundingBox())!;
-    const x = box.x + box.width / 2,
-      y = box.y + box.height / 2;
-    await page.mouse.move(x, y);
-    await page.mouse.down();
-    await page.mouse.move(x + box.width * 1.6, y, { steps: 10 });
-    await page.mouse.up();
-    await expect
-      .poll(async () => (await read())?.startTime)
-      .toBeGreaterThan(before.startTime + before.duration);
-    await expect(segment).toHaveAttribute('data-timeline-item-muted', 'false');
-    const moved = await read();
-    await page.screenshot({ path: info.outputPath('zoom-reactivated.png'), fullPage: false });
-    await page.locator('[data-ui="video-editor.timeline.toolbar.undo"]').click();
-    await expect.poll(read).toEqual({
-      ...before,
-      focusArea: null,
-      motionBlurAmount: 0,
-      overlayZoomMode: 'LOCK_OVERLAYS',
-    });
-    await expect(segment).toHaveAttribute('data-timeline-item-muted', 'true');
-    await page.locator('[data-ui="video-editor.timeline.toolbar.redo"]').click();
-    await expect.poll(read).toEqual(moved);
     await page.reload();
-    await timeline.waitFor();
-    expect(await read()).toEqual(moved);
-    await expect(segment).toHaveAttribute('data-timeline-item-muted', 'false');
-    expect(await readNativeReviewWorkspace(page, mediaId)).toEqual(source);
+    await expect(dialog).toBeVisible();
+    await expect.poll(readCopy).toEqual(copy);
+    await expect(
+      dialog.locator(`[data-review-removal-key="focus:${copy.id}"]`).first()
+    ).toBeVisible();
+    await expect(dialog.locator('canvas[data-preview-front="true"]').first()).toBeVisible();
+    await page.screenshot({ path: info.outputPath('suppressed-copy.png'), fullPage: false });
   } finally {
     await new Promise<void>((resolve, reject) =>
       host.server.close((error) => (error ? reject(error) : resolve()))

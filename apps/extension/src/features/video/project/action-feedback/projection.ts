@@ -58,7 +58,7 @@ export function patchVideoProjectActionFeedback(
 }
 
 /** Captured holds and incomplete presses keep their observed source trajectory. */
-export function isCapturedVideoProjectGesture(event: VideoProjectActionEvent): boolean {
+function isCapturedVideoProjectGesture(event: VideoProjectActionEvent): boolean {
   return (
     event.anchor.kind === 'recording-source' &&
     event.kind === 'CLICK' &&

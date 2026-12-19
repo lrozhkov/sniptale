@@ -1,16 +1,5 @@
 export const RECORDING_HISTORY_OWNER_MAPPINGS = [
   {
-    owner: 'recording-history-editor-selection-consumers',
-    productionFile: 'apps/extension/src/video-editor/state/selection-actions.ts',
-    reason:
-      'The editor store suites exercise selection transitions, stale targets and track ownership.',
-    testFiles: [
-      'apps/extension/src/video-editor/state/root-state.test.ts',
-      'apps/extension/src/video-editor/state/root-state.branches.test.ts',
-      'apps/extension/src/video-editor/state/root-state.selection.test.ts',
-    ],
-  },
-  {
     owner: 'recording-session-boundary-consumers',
     productionFile: 'apps/extension/src/contracts/messaging/contracts/runtime/video/session.ts',
     reason:
@@ -124,16 +113,11 @@ recording controller suites.`,
     productionFile: 'apps/extension/src/workflows/video-review/cursor-trajectory.ts',
     exclusive: true,
     allowCrossOwner: true,
-    reason:
-      'Archive and Native consumers cover bounded reads, interval availability, cancellation and camera geometry.',
+    reason: 'Review recording and rendering tests cover cursor availability and camera geometry.',
     testFiles: [
       'apps/extension/src/workflows/video-review/recording-review.test.ts',
       'apps/extension/src/workflows/video-review/recording-render.test.ts',
       'apps/extension/src/workflows/video-review/cursor-trajectory.test.ts',
-      'apps/extension/src/video-editor/runtime/cursor-availability.test.tsx',
-      'apps/extension/src/video-editor/preview/stage/runtime/cursor-trajectory.test.tsx',
-      'apps/extension/src/video-editor/workspace/sidebar/selection/motion/fields.test.tsx',
-      'apps/extension/src/video-editor/workspace/sidebar/selection/motion/framing-preview.test.tsx',
     ],
   },
   {
@@ -143,23 +127,5 @@ recording controller suites.`,
     reason:
       'Review conversion exercises legacy and compact cursor bindings, source identity and reopen.',
     testFiles: ['apps/extension/src/features/video/review/project-conversion.cursor.test.ts'],
-  },
-  {
-    owner: 'recording-selection-session-contract',
-    productionFile: 'apps/extension/src/video-editor/contracts/commands/session.ts',
-    reason: 'Observed action selection is consumed by project operations and effect commands.',
-    testFiles: [
-      'apps/extension/src/video-editor/project/operations/recording-events-selection.test.ts',
-      'apps/extension/src/video-editor/project/state/effects.recording-events.test.ts',
-    ],
-  },
-  {
-    owner: 'recording-selection-timeline-contract',
-    productionFile: 'apps/extension/src/video-editor/contracts/commands/timeline.ts',
-    reason: 'Observed signal selection is consumed by project operations and effect commands.',
-    testFiles: [
-      'apps/extension/src/video-editor/project/operations/recording-events-selection.test.ts',
-      'apps/extension/src/video-editor/project/state/effects.recording-events.test.ts',
-    ],
   },
 ];

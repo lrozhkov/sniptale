@@ -5,12 +5,8 @@ export const PROJECT_ASSET_IMAGE_MIME_TYPES = [
   'image/webp',
   'image/avif',
 ] as const;
-export const PROJECT_ASSET_VIDEO_MIME_TYPES = [
-  'video/webm',
-  'video/mp4',
-  'video/quicktime',
-] as const;
-export const PROJECT_ASSET_AUDIO_MIME_TYPES = [
+const PROJECT_ASSET_VIDEO_MIME_TYPES = ['video/webm', 'video/mp4', 'video/quicktime'] as const;
+const PROJECT_ASSET_AUDIO_MIME_TYPES = [
   'audio/webm',
   'audio/mp4',
   'audio/ogg',

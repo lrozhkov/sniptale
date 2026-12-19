@@ -25,7 +25,7 @@ interface SourceTimedProjectPoint {
   time: number;
 }
 
-export interface SourceTimedProjectSpan {
+interface SourceTimedProjectSpan {
   clipId: string;
   endTime: number;
   sourceEnd: number;

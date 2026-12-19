@@ -773,105 +773,6 @@
     },
     {
       "rule": "structural-file-risk",
-      "file": "apps/extension/src/video-editor/preview/cache/materializer.test.ts",
-      "symbol": "<file>",
-      "owner": "extension:video-editor:preview",
-      "reason": "tool-noise: One existing materializer fixture proves composition sampling, Canvas compatibility and provider configuration. Updated assertions distinguish private endpoint acquisition from final frontend output. GPU route proof has its separate connected test file. Independent read-only structural diagnosis confirmed Keep. Fresh candidate architecture review must validate this exact binding.",
-      "removalCondition": "Remove when the AST or signature changes. Reassess any independent source, queue, publication, resource, authoring or persistence authority. Remove when the analyzer models this cohesive transaction.",
-      "reviewDate": "2026-11-10",
-      "astHash": "288e08179d817de7fba730d5eb33a10e0c6e2ab0027d956db1937fffa0151d37",
-      "signatureHash": "48a398438a808731f53b84aa01927a6ad2be00deb69f8e4aaab9ffad68e307ef"
-    },
-    {
-      "rule": "structural-file-risk",
-      "file": "apps/extension/src/video-editor/project/operations/assets.test.ts",
-      "symbol": "<file>",
-      "owner": "extension:video-editor:project",
-      "reason": "tool-noise: This suite proves one acquisition boundary through existing recording, Library, and import fixtures. Mock receivers are dependency observations, not product state authorities. The new case verifies pending transfer acquisition without publication. Splitting this case would duplicate the same acquisition fixture. Main and independent structural diagnosis inspected this exact implementation. Final architecture review must assess this classification.",
-      "removalCondition": "Remove when the exact AST or signature changes. Reassess any independent owner, state authority, writer, resource lifetime, recovery operation, or public contract. Remove when the analyzer models this cohesive operation or its test observations.",
-      "reviewDate": "2026-10-23",
-      "astHash": "514016bbd4bd152a0efa63a1e19773e60c96d400e69bd303d0bf0e1f2ea39955",
-      "signatureHash": "65db8947592046ea0204fa32f520b703b3644746aa27ccfcaf8aa14c040262e1"
-    },
-    {
-      "rule": "structural-file-risk",
-      "file": "apps/extension/src/video-editor/project/operations/workspace.review-transfer.test.ts",
-      "symbol": "<file>",
-      "owner": "extension:video-editor:project",
-      "reason": "tool-noise: One location-driven Gallery-to-Native transfer fixture proves source preservation, destination publication, refusal and reload. C adds an editing-admission mock and verifies the saved native project identity on reload. No new fixture, writer or recovery lifetime appears. Main inspection and independent read-only diagnosis support Keep. Fresh final architecture review must inspect this exact classification.",
-      "removalCondition": "Remove when the exact AST or signature changes. Reassess any independent owner, state authority, writer, resource lifetime, recovery operation, or public contract. Remove when the analyzer models this cohesive operation or its test observations.",
-      "reviewDate": "2026-10-29",
-      "astHash": "133c5789c833b08410a4a01ed0b23a46ad80445c834195340ea71ca1515627cb",
-      "signatureHash": "3945c9c609bb72de6c6661c873250ad62b091a9b5afd6e0ef927f1b774b2c43a"
-    },
-    {
-      "rule": "structural-file-risk",
-      "file": "apps/extension/src/video-editor/project/state/effects.focus.test.ts",
-      "symbol": "<file>",
-      "owner": "video-editor:project:proof",
-      "reason": "tool-noise: This suite owns motion editing through the public store and history commands. The concrete ACTION split, rate, duplicate, trim and Undo matrix moved here from the domain test to restore dependency direction. Each case creates a fresh store. Fixture aliases do not create shared authorities or production effects. Main inspected this exact implementation. Independent architecture review must check this classification.",
-      "removalCondition": "Remove when this exact AST or signature changes. Reassess any new owner, state authority, effect or recovery lifetime. Remove when the analyzer models this cohesive receiver. Independent architecture review must check this classification.",
-      "reviewDate": "2026-10-22",
-      "astHash": "e8730621205e9c1babd4b3a399c45ab1efb29f5d2d3deb8bc6ee40fb7d15c68a",
-      "signatureHash": "e793fcf86b23edc5f4b0102e46783ea7e230ed0db5639849eecc85cad7ae0bba"
-    },
-    {
-      "rule": "structural-file-risk",
-      "file": "apps/extension/src/video-editor/runtime/commands/assets.test.tsx",
-      "symbol": "<file>",
-      "owner": "extension:video-editor:runtime",
-      "reason": "tool-noise: This suite proves the existing asset intake transaction. The candidate adds a disabled watermark variant to the same controlled preparation, commit, Undo and Redo test. Mocks represent dependencies of one receiver. The suite adds no production state authority. Score 4 and delta 0 are unchanged. Cohesion is 1.00. Splitting the fixture would distribute its controlled ordering. Independent architecture review must check this exact classification.",
-      "removalCondition": "Remove when this exact AST or signature changes. Reassess any independent owner, state authority, effect, resource, recovery or shared fixture lifetime. Remove when the analyzer models this cohesive operation. Independent architecture review must check this classification.",
-      "reviewDate": "2026-10-22",
-      "astHash": "a8f83c72fcfbd1b9faf6a1d7357c7affd30632d087c2adc0f3e09b3320a87a57",
-      "signatureHash": "a89e62e3299cef3ba81fda423d2c1f99cd3cdd76af8310ccc2ee744323172742"
-    },
-    {
-      "rule": "structural-file-risk",
-      "file": "apps/extension/src/video-editor/runtime/session/auto-save.test.tsx",
-      "symbol": "<file>",
-      "owner": "extension:video-editor:runtime",
-      "reason": "tool-noise: Montage fixture controls store/save promises/timers/history gesture. ACK omission, synchronous replacement, retired context and exit-intent-gap tests cover same autosave session. The inspected operation or proof fixture has one cohesive authority/lifetime. Scale, branch or owner-import metrics do not establish a second authority; exact tool-noise is supported for this inspected shape. Fresh complete-candidate architecture review must validate this exact classification.",
-      "removalCondition": "Remove when this exact body or signature changes. Reassess a new independent writer, state receiver, transport, recovery or resource lifetime, or independent fixture setup/cleanup. Remove when the analyzer models this cohesive owner. Final AST/signature binding and independent architecture review are required; this report does not renew an allowance.",
-      "reviewDate": "2026-11-02",
-      "astHash": "793bf31e57c1695355da20a5409ba2362b5dfa8e7e0b795d9f4300e4d52cde64",
-      "signatureHash": "3e1fcaa86731fab28df7c7e3dd4c0e5b038059473c5451db6cf9ebca8f3cedf6"
-    },
-    {
-      "rule": "structural-file-risk",
-      "file": "apps/extension/src/video-editor/workspace/sidebar/selection/effect-controls/action-feedback-fields.test.tsx",
-      "symbol": "<file>",
-      "owner": "extension:video-editor:workspace",
-      "reason": "tool-noise: The inspector validates streamed selection before authored updates. Its existing audition session acquires and disposes a bounded sound source. Mounted proof covers stale selection and disposal. Independent read-only topology diagnosis inspected this owner and change reason. Fresh complete-candidate architecture review must validate this exact binding.",
-      "removalCondition": "Remove when the exact AST or signature changes. Reassess a new independent subject, state authority, writer, transaction, privileged effect, resource lifetime or recovery contract. Remove when the analyzer models this cohesive boundary.",
-      "reviewDate": "2026-11-01",
-      "astHash": "2441b0915b27bb5a9badb6ed3e2915346cfd75521cd156206ded9ca2193f1b85",
-      "signatureHash": "14ad149426d36d2363f65a2ee55aa5551f8d6d16c8ea565e77c100c3b8bd1380"
-    },
-    {
-      "rule": "structural-file-risk",
-      "file": "apps/extension/src/video-editor/workspace/sidebar/selection/inspection/cursor-path.tsx",
-      "symbol": "<file>",
-      "owner": "extension:video-editor:workspace",
-      "reason": "tool-noise: Existing editing, playback, and selection ports retain authority. Policy controls use existing callbacks. SegmentedRow adds a UI import owner, not an authority. Path and camera locks remain independent, with deterministic disabled-inheritance proof. Independent read-only scene_structural_blocker investigation confirmed this classification. Final architecture review must validate the complete candidate.",
-      "removalCondition": "Remove when the exact body or signature changes. Reassess any new independent state, effect, writer, recovery, dependency authority, or fixture lifetime. Remove when the analyzer models this cohesive shape.",
-      "reviewDate": "2026-10-14",
-      "astHash": "853c774b9077405f6dfbbd52e6fb1b017a32219b15a073bd578609e8115a35e2",
-      "signatureHash": "6a731b079f4e31277952ca58b4119d51f93d29e1e7a280b367531ff6f4b4bd23"
-    },
-    {
-      "rule": "structural-file-risk",
-      "file": "apps/extension/src/video-editor/workspace/surface/materials.tsx",
-      "symbol": "<file>",
-      "owner": "extension:video-editor:workspace",
-      "reason": "tool-noise: This existing file implements one material-library UI. Its filters, rows, import menu and rename drafts delegate project commands through props. The candidate adds a retained cut use and its interval label. It adds no persistence, resource or recovery authority. The unchanged score exceeds the line budget after readable formatting. Splitting these local views would not isolate another owner.",
-      "removalCondition": "Remove when this exact file AST or signature changes. Reassess any new authority, resource lifetime, writer or recovery. Remove when analysis models this UI owner. Independent architecture review must assess this exact classification.",
-      "reviewDate": "2026-10-22",
-      "astHash": "84290317dc0afc7346173d5c3c6ae56ae40a28dc7f9522e506be3011856d98e3",
-      "signatureHash": "9363d88940764326f650e04a20c1097cbe0cd2a8980d51588308f2481e321c63"
-    },
-    {
-      "rule": "structural-file-risk",
       "file": "apps/extension/src/workflows/media-hub-backup/v6/cursor-trajectory.test.ts",
       "symbol": "<file>",
       "owner": "extension:app-core:workflows",
@@ -1345,17 +1246,6 @@
     },
     {
       "rule": "structural-file-risk",
-      "file": "tooling/test/e2e/extension-critical/extension-critical-video-editor-background-blur.spec.ts",
-      "symbol": "<file>",
-      "owner": "tooling:test:e2e",
-      "astHash": "ec79310224725c8beaf7597e44dbbe5bf63d871039e728a309f78830e3aadf42",
-      "signatureHash": "f882d4520aaaec5e8c7fb747934697bb85fa7d08270983f062c38aab855ef250",
-      "reviewDate": "2026-10-22",
-      "reason": "tool-noise: This file proves the existing background inspector and its shared renderer. The candidate compares real Gallery and Native pixels for the same camera modes and source effects. Each test owns local canvases and one browser page. Host cleanup remains in finally. Reported state and effect signals belong to isolated fixtures, not shared product authorities. Main inspected this exact body. Independent architecture review must validate this classification.",
-      "removalCondition": "Remove when this exact AST or signature changes. Reassess any independent owner, state, resource or recovery authority. Remove when the analyzer models this cohesive contract. Independent architecture review must inspect this classification."
-    },
-    {
-      "rule": "structural-file-risk",
       "file": "tooling/test/e2e/extension-critical/extension-critical-video-editor-materials.spec.ts",
       "symbol": "<file>",
       "owner": "tooling:test:e2e",
@@ -1364,39 +1254,6 @@
       "reviewDate": "2026-10-22",
       "astHash": "8225fec1bba4227ed669485ab4e74f77d3da695f7ecac9fdf59905573b345eca",
       "signatureHash": "7af14566b0bd9b1a096a8c8df9428695653a402e5bc8199ed74fa3ebbaecc5ac"
-    },
-    {
-      "rule": "structural-file-risk",
-      "file": "tooling/test/e2e/extension-critical/extension-critical-video-editor-spotlight.spec.ts",
-      "symbol": "<file>",
-      "owner": "tooling:test:e2e",
-      "reason": "tool-noise: Existing separate spotlight pixel, inspector and encoded-export tests retain their boundaries. The added overshoot-and-undo case extends the same spotlight contract without shared product authority. Independent readonly topology diagnosis inspected this exact scope against original main and both parents.",
-      "removalCondition": "Remove when the bound AST or signature changes. Reassess a new independent subject, state receiver, writer, transaction, privileged effect, recovery contract or resource lifetime. Remove when the analyzer models this cohesive boundary.",
-      "reviewDate": "2026-11-02",
-      "astHash": "31071c1c393b64c12854930baee506ba2e15800a8c4a686f6be5cec6d18525f0",
-      "signatureHash": "cf2ef5d5bb05de5bd23b4c5f1f4297dcbe0da8f3b69bf03f3e162efc5aafc511"
-    },
-    {
-      "rule": "structural-file-risk",
-      "file": "tooling/test/e2e/extension-critical/extension-critical-video-inspector-audit.spec.ts",
-      "symbol": "<file>",
-      "owner": "tooling:test:e2e",
-      "reason": "tool-noise: Each audit uses a fresh fixture and browser lifetime. Note and source voiceover preparation uses existing domain admission owners before bootstrap; imported effects use existing UI helpers. Local selection and capture helpers serve the same inspector audit owner. Main inspection and independent read-only diagnosis support Keep for this exact scope.",
-      "removalCondition": "Remove when this exact AST or signature changes. Reassess independent live state, unrelated fixture lifetimes, production effect boundaries or loss of authored-state continuity. Reassess if fixture decoration gains unrelated consumers. Remove when the analyzer models this cohesive test boundary.",
-      "reviewDate": "2026-10-26",
-      "astHash": "44279cdf2a63f65c1218261119337cf4c77b067824d2490b0c9fd946e7ea2158",
-      "signatureHash": "e334f60762c5cd84fd18aa0402084a7fdff701dfec12d1adcc97957992db825f"
-    },
-    {
-      "rule": "structural-file-risk",
-      "file": "tooling/test/e2e/extension-critical/extension-critical-video.spec.ts",
-      "symbol": "<file>",
-      "owner": "tooling:test:e2e",
-      "astHash": "23f676ba3f3fb48df60ca293ad11966fe282c7c847f7522788acc2aa9c732ab2",
-      "signatureHash": "43eaf7da415d48806cdd489029a4fdb974525f5cd11172b359b8365c53df7c61",
-      "reviewDate": "2026-10-18",
-      "reason": "tool-noise: Existing full-editor fixture integrates save/export/completion/failure/reopen. Independently inspected by pr_structural_wrapper_diagnosis. This correction leaves the existing fixture sequence and cleanup unchanged; no product authority moves. Complete-candidate architecture review remains required.",
-      "removalCondition": "Remove when this exact AST or signature changes. Reassess any independent state receiver, writer, resource, recovery or fixture lifecycle. Remove when the analyzer models this cohesive owner. Fresh complete-candidate architecture review must validate this classification."
     },
     {
       "rule": "structural-file-risk",
@@ -3226,248 +3083,6 @@
     },
     {
       "rule": "structural-function-risk",
-      "file": "apps/extension/src/video-editor/preview/stage/area-overlay/index.tsx",
-      "symbol": "PreviewStageMotionAreaOverlay",
-      "owner": "video-editor:preview",
-      "reason": "tool-noise: This view renders one selected area with its polygon, handles and center. Conditional JSX selects source-window or legacy scene geometry. Pointer mutation remains in the existing drag owner. It has no state or effects. Score5 and delta minus1 reflect the same view responsibility. Main inspected this exact implementation. Independent architecture review must check this classification.",
-      "removalCondition": "Remove when this exact AST or signature changes. Reassess any new owner, state authority, effect or recovery lifetime. Remove when the analyzer models this cohesive receiver. Independent architecture review must check this classification.",
-      "reviewDate": "2026-10-22",
-      "astHash": "c01bb67a8b5040fb487b1be0573d23ae2c8c62923a519db2aa1e546c5138af39",
-      "signatureHash": "5a0a019fe3f052d9178e16ac02f9ef19782018ec364ce150a155e767d9f8ead4"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/video-editor/project/operations/workspace.ts",
-      "symbol": "prepareReviewResources",
-      "owner": "extension:video-editor:project",
-      "reason": "tool-noise: One immutable resource bundle feeds conversion. Local maps deduplicate identities and reject incompatible roles. Existing media owners admit the bytes. The new map derives maximum retained audio endpoints for metadata admission. This operation publishes no durable ownership and adds no independent state or recovery authority. Main and independent structural diagnosis inspected this exact implementation. Final architecture review must assess this classification.",
-      "removalCondition": "Remove when the exact AST or signature changes. Reassess any independent owner, state authority, writer, resource lifetime, recovery operation, or public contract. Remove when the analyzer models this cohesive operation or its test observations.",
-      "reviewDate": "2026-10-23",
-      "astHash": "278204fe43e4c7cbc1d7cdda674092dad5f5e464f2e50eb502cae93725fd2f6f",
-      "signatureHash": "61d42269b9a47647c3d55d69c5f2ee4589db4306015f090645afaf7e51c79c33"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/video-editor/project/state/clip-timeline/split.ts",
-      "symbol": "duplicateProjectClipsWithResult",
-      "owner": "extension:video-editor:project",
-      "reason": "tool-noise: The function owns one clip-copy operation. Source, action, cursor, and clip maps share the same copy result. The new ephemeral clip lineage preserves controls during cursor materialization before the existing placement decision. It adds no state authority, writer, resource lifetime, or recovery operation. Main inspected the exact diff. Final independent architecture review must validate this classification.",
-      "removalCondition": "Remove when this exact AST or signature changes. Reassess any independent result, writer, state authority, resource lifetime, recovery, or mutable shared receiver. Remove when the analyzer models this cohesive operation.",
-      "astHash": "15a613608dc352809230f00465bb657695ed99065b7f0e65130c9c845391d885",
-      "signatureHash": "2abd97726f02c737e2c12169636897aa31d5b4841dc800499a98ed5eff07a40d",
-      "reviewDate": "2026-10-21"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/video-editor/project/state/effects.effect-instance.ts",
-      "symbol": "planEffectAttachmentChange",
-      "owner": "extension:video-editor",
-      "reason": "tool-noise: One Native edit plans an attachment change for a selected host. Its geometry and anchor projections must validate together. Existing composition helpers own the matrix operations. The state owner applies one accepted history transaction. This function returns a detached result and performs no write.",
-      "removalCondition": "Remove when this AST or signature changes. Reassess any new owner, writer, resource lifetime, result, or recovery. Remove when analysis models this cohesive operation. Independent architecture review must assess this classification.",
-      "reviewDate": "2026-10-22",
-      "astHash": "6fbe9573c43c9ea317ecf2f4987bf535031923d495f368d944c0896235d760fc",
-      "signatureHash": "2fd32e793052d46c0fba9f498b4402fdd73a31cc3e50b203470582cfe39f0def"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/video-editor/project/state/effects.ts",
-      "symbol": "createActionDetailsUpdater",
-      "owner": "extension:video-editor:project",
-      "reason": "tool-noise: Nested wrappers describe the same immutable project update. The existing action mutation changes authored presentation for an admitted source occurrence and never writes captured facts. Independent read-only topology diagnosis inspected this owner and change reason. Fresh complete-candidate architecture review must validate this exact binding.",
-      "removalCondition": "Remove when the exact AST or signature changes. Reassess a new independent subject, state authority, writer, transaction, privileged effect, resource lifetime or recovery contract. Remove when the analyzer models this cohesive boundary.",
-      "reviewDate": "2026-11-01",
-      "astHash": "0801cd723b4d607f1308f2c4f55e4517cbf62a232cb0322354bc62de1b7749e7",
-      "signatureHash": "19dd7a080148ee01e1a5fa4060de0356cf1a3bd6183b2b63a909ca928eb7f998"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/video-editor/project/state/effects.ts",
-      "symbol": "createActionDetailsUpdater.<anonymous>",
-      "owner": "extension:video-editor:project",
-      "reason": "tool-noise: Nested wrappers describe the same immutable project update. The existing action mutation changes authored presentation for an admitted source occurrence and never writes captured facts. Independent read-only topology diagnosis inspected this owner and change reason. Fresh complete-candidate architecture review must validate this exact binding.",
-      "removalCondition": "Remove when the exact AST or signature changes. Reassess a new independent subject, state authority, writer, transaction, privileged effect, resource lifetime or recovery contract. Remove when the analyzer models this cohesive boundary.",
-      "reviewDate": "2026-11-01",
-      "astHash": "2b11b7dbfd12eb2870f48b076926856c742f7d39bf25b9c587740db4a2fe26a0",
-      "signatureHash": "0f30173fc6f60873f027c811aca8d870633dd51419c35c127922dcb105547558"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/video-editor/project/state/effects.ts",
-      "symbol": "createActionDetailsUpdater.<anonymous>.set callback",
-      "owner": "extension:video-editor:project",
-      "reason": "tool-noise: Nested wrappers describe the same immutable project update. The existing action mutation changes authored presentation for an admitted source occurrence and never writes captured facts. Independent read-only topology diagnosis inspected this owner and change reason. Fresh complete-candidate architecture review must validate this exact binding.",
-      "removalCondition": "Remove when the exact AST or signature changes. Reassess a new independent subject, state authority, writer, transaction, privileged effect, resource lifetime or recovery contract. Remove when the analyzer models this cohesive boundary.",
-      "reviewDate": "2026-11-01",
-      "astHash": "9efa073c1b01317144e5a2a514c8a5f0c2bc138b9e1dba12e773911abc9d7093",
-      "signatureHash": "ff3b6ec721db0d1482696ecafab2c94440a08f867e4962843fee3d65ff09946b"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/video-editor/project/state/effects.ts",
-      "symbol": "createActionDetailsUpdater.<anonymous>.set callback.applyProjectUpdate callback",
-      "owner": "extension:video-editor:project",
-      "reason": "tool-noise: Nested wrappers describe the same immutable project update. The existing action mutation changes authored presentation for an admitted source occurrence and never writes captured facts. Independent read-only topology diagnosis inspected this owner and change reason. Fresh complete-candidate architecture review must validate this exact binding.",
-      "removalCondition": "Remove when the exact AST or signature changes. Reassess a new independent subject, state authority, writer, transaction, privileged effect, resource lifetime or recovery contract. Remove when the analyzer models this cohesive boundary.",
-      "reviewDate": "2026-11-01",
-      "astHash": "5fd3fa722d4846de90732a60f9a8e5c85c431658bdec484b35a97c1c9f842eb8",
-      "signatureHash": "52238c612402f86eb20a19c660c3006a7c4ab32dde1c1717e10fee5123ddd835"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/video-editor/runtime/session/auto-save.ts",
-      "symbol": "createVideoEditorAutosave",
-      "owner": "extension:video-editor:runtime",
-      "reason": "tool-noise: One project context/coordinator/active commit/history protection owner. Receipt/current witness binds same context/version; retire/dispose release context rather than transfer lease or receipt. The inspected operation or proof fixture has one cohesive authority/lifetime. Scale, branch or owner-import metrics do not establish a second authority; exact tool-noise is supported for this inspected shape. Fresh complete-candidate architecture review must validate this exact classification.",
-      "removalCondition": "Remove when this exact body or signature changes. Reassess a new independent writer, state receiver, transport, recovery or resource lifetime, or independent fixture setup/cleanup. Remove when the analyzer models this cohesive owner. Final AST/signature binding and independent architecture review are required; this report does not renew an allowance.",
-      "reviewDate": "2026-11-02",
-      "astHash": "8af1f419e7b1972176ec47f95e1d0d28d0022d8ae3674bb8e893d65f5fb1df02",
-      "signatureHash": "ce2dc8bfc15a5ba293396cfb771faa48dfd92de7001e623dcda3e03ddde01130"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/video-editor/runtime/session/recognition.ts",
-      "symbol": "useVideoProjectRecognition",
-      "owner": "extension:video-editor:runtime",
-      "reason": "tool-noise: This existing Video coordinator retains one project lifetime for recognition source admission, cancellation, proposal and explicit acceptance. Stage 33 adds only a returned presentation field from the existing scenario selection hook. State, effects, statements and owner groups remain unchanged. The hook retains choice identity and name authority. Existing workflows retain provider admission, persistence, byte publication and history authority. Splitting these closures for one returned field would distribute the same project lifetime. Main inspection, 449 receiving tests and native retained-source recovery proof support Keep. Fresh independent architecture review must assess this exact classification.",
-      "removalCondition": "Remove when this exact AST or signature changes. Reassess any new independent state receiver, request controller, persistence writer, consent, retry, history or publication authority. Remove when the analyzer models this cohesive coordinator.",
-      "reviewDate": "2026-10-28",
-      "astHash": "42d0540ee873cfb1d53434457ed2c335e56d3756a1c60a5962c1ad7e4213d08c",
-      "signatureHash": "244a6f71f8761ae14a154a5611135a3a0a58bd0e2d84eca6c943ce77b68d4c48"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/video-editor/runtime/session/text-rewrite.ts",
-      "symbol": "useVideoProjectTextRewrite",
-      "owner": "extension:video-editor:runtime",
-      "reason": "tool-noise: This existing Video coordinator retains one project lifetime for text rewrite draft, cancellation, proposal and explicit Apply. Stage 33 adds only a returned presentation field from the existing scenario selection hook. State, effects, statements and owner groups remain unchanged. The hook retains choice identity and name authority. Existing workflows retain provider admission, persistence, byte publication and history authority. Splitting these closures for one returned field would distribute the same project lifetime. Main inspection, 449 receiving tests and native retained-source recovery proof support Keep. Fresh independent architecture review must assess this exact classification.",
-      "removalCondition": "Remove when this exact AST or signature changes. Reassess any new independent state receiver, writer, resource, consent, cancellation or recovery authority. Remove when the analyzer models this cohesive project text operation.",
-      "reviewDate": "2026-10-28",
-      "astHash": "474a5f79ffa28b471e345c29d923ac2702f4a31873996913b21362329b44dccf",
-      "signatureHash": "a5862144e94f8138df1a63d57fe224b924d30f6e9ba423e165911b926efaaad4"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/video-editor/runtime/session/text-voice.ts",
-      "symbol": "useVideoProjectTextVoice",
-      "owner": "extension:video-editor:runtime",
-      "reason": "tool-noise: This existing Video coordinator retains one project lifetime for speech consent, audition, placement and explicit acceptance. Stage 33 adds only a returned presentation field from the existing scenario selection hook. State, effects, statements and owner groups remain unchanged. The hook retains choice identity and name authority. Existing workflows retain provider admission, persistence, byte publication and history authority. Splitting these closures for one returned field would distribute the same project lifetime. Main inspection, 449 receiving tests and native retained-source recovery proof support Keep. Fresh independent architecture review must assess this exact classification.",
-      "removalCondition": "Remove when this exact AST or signature changes. Reassess any new state receiver, writer, resource, consent, cancellation or recovery authority. Remove when the analyzer models this cohesive project-operation coordinator. Independent architecture review must assess this classification.",
-      "reviewDate": "2026-10-28",
-      "astHash": "c040d4ef8b856dd7fc136dccadf561cd5d26af8a3ac5cdac56dd5f5193352978",
-      "signatureHash": "3d132dfa67d78dcd46b3165ccd760a4a9e28bc02659d1cc11292861bb070a33e"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/video-editor/timeline/project/effect-lanes/telemetry-lane.tsx",
-      "symbol": "ProjectTimelineTelemetryLane",
-      "owner": "extension:video-editor:timeline",
-      "reason": "tool-noise: Memoized layout, presentations and groups are derived values for one lane. Selection and drag remain caller callbacks. This lane creates no persistent reader or writer. Independent wrapper diagnosis supports this classification. Final architecture review must check this binding.",
-      "removalCondition": "Remove this record when its AST or signature changes. Reassess any separate writer, queue, publication, recovery or resource lifetime. Remove it when the analyzer models this cohesive owner.",
-      "reviewDate": "2026-11-04",
-      "astHash": "68ec6637a94335f8eef109d2883edb298ffda7c25d7a040bf96fc6136def8948",
-      "signatureHash": "080e06d784fb1489c3dc70a331fee6e3ec10175babb16f5e8ee78921f7f79437"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/video-editor/workspace/sidebar/selection/effect-controls/action-feedback-fields.tsx",
-      "symbol": "ActionFeedbackFields",
-      "owner": "extension:video-editor:workspace",
-      "reason": "tool-noise: The inspector validates streamed selection before authored updates. Its existing audition session acquires and disposes a bounded sound source. Mounted proof covers stale selection and disposal. Independent read-only topology diagnosis inspected this owner and change reason. Fresh complete-candidate architecture review must validate this exact binding.",
-      "removalCondition": "Remove when the exact AST or signature changes. Reassess a new independent subject, state authority, writer, transaction, privileged effect, resource lifetime or recovery contract. Remove when the analyzer models this cohesive boundary.",
-      "reviewDate": "2026-11-01",
-      "astHash": "e5728039b5adca1f42b153ddae52928c2e5172d460e349e0d2564a0a5b85f5fb",
-      "signatureHash": "cf1c1c00b6f941b8e6363415c02031ea7cc9be6873e045f2d67f8c401516bc97"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/video-editor/workspace/sidebar/selection/inputs/camera-appearance.tsx",
-      "symbol": "CameraAppearanceControls",
-      "owner": "extension:video-editor:workspace",
-      "reason": "tool-noise: The existing camera projection and injected edit commands remain authoritative. Four direct icon options retain per-option admission and the same mode and angle validation. No local state, writer or effect is added. Main inspection and independent read-only diagnosis support Keep. Fresh complete-candidate architecture review must inspect this exact classification.",
-      "removalCondition": "Remove when this exact AST or signature changes. Reassess any independent state, command, gesture, writer, resource or recovery lifetime, or loss of authored-state continuity. Remove when the analyzer models this cohesive boundary.",
-      "reviewDate": "2026-10-25",
-      "astHash": "a349b4840ac1c4d5928ad7499e101ca5681b8e274ca4c90e4616ed58525bd15f",
-      "signatureHash": "591d614e802661d9ef88d4cc9af17f2efc62dd7eb11dfe68ab902c917960aecb"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/video-editor/workspace/sidebar/selection/inspection/cursor-path.tsx",
-      "symbol": "useCursorInspector",
-      "owner": "extension:video-editor:workspace",
-      "reason": "tool-noise: This body is unchanged against HEAD. It coordinates selected-key navigation, authoring, and existing history admission. Mutation refusal precedes override selection. Its collaborators implement one cursor operation without competing ownership. Independent read-only scene_structural_blocker investigation confirmed this classification. Final architecture review must validate the complete candidate.",
-      "removalCondition": "Remove when the exact body or signature changes. Reassess any new independent state, effect, writer, recovery, dependency authority, or fixture lifetime. Remove when the analyzer models this cohesive shape.",
-      "reviewDate": "2026-10-14",
-      "astHash": "54139137938fd7d1dda459a12e8a0b47661cc36e7f1d06958ad9f6933f19eada",
-      "signatureHash": "7b093ca8674fcf934f6533a94cc38154b607d0bd19b619253aafb0f6b69857f1"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/video-editor/workspace/sidebar/selection/inspection/text-phrase.tsx",
-      "symbol": "ProjectTextPhrase",
-      "owner": "extension:video-editor:workspace",
-      "reason": "tool-noise: One keyed Native phrase receiver retains accepted text, invalid draft and caret. Views preserve its React identity; focus targets its textarea and writes use ProjectTextEditor. Splitting would distribute one refused-draft lifetime. Main and independent read-only diagnosis inspected this exact boundary and classified Keep. Final architecture review must assess it.",
-      "removalCondition": "Remove on exact AST or signature change. Reassess selection reconciliation, keyed receivers, command admission, resource, transport, writer or recovery lifetimes. Remove when analyzer support recognizes this cohesive boundary.",
-      "reviewDate": "2026-10-25",
-      "astHash": "53b4f1a76579fd42ce8fd5914a60f0f8443b63b713939a4ce978763fa6ddb2de",
-      "signatureHash": "d85565f2f5bd5f5be7005b13cf3999d12bf225f32360c4594e0f572caf73d1fc"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/video-editor/workspace/sidebar/selection/inspection/text.tsx",
-      "symbol": "InspectProjectTextPanel",
-      "owner": "extension:video-editor:workspace",
-      "reason": "tool-noise: One Native text inspector owns document choice, selected IDs, keyed edit receivers and operation triggers. Its local RAF schedules only the pre-handoff seek. It clears pendingPlay before the existing runtime accepts preparation and subsequent playback. Cleanup cancels only the local RAF; it does not cancel accepted runtime work. Voice/rewrite retain their controllers, and currentPlayback is a store snapshot, not another playback authority. Controlled text tests cover navigation, selection, failure, unmount and successor playback. Main and independent read-only diagnosis inspected the actual checkpoint violation and classify Keep. Fresh complete-candidate architecture review must assess this exact boundary.",
-      "removalCondition": "Remove on exact AST or signature change. Reassess local cancellation of accepted runtime work, duplicate playback state, new transport contracts, keyed receivers, resource or writer lifetime. Remove when analyzer support recognizes this cohesive boundary.",
-      "reviewDate": "2026-10-26",
-      "astHash": "8d0feaacd65fb777966e423a20bc4e3b5d9aec35d34bf82ce6d39736dca4f746",
-      "signatureHash": "d85a8e534e372df5a8d404fd783e1512c4213663c92a7e7dab1359613ec64152"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/video-editor/workspace/sidebar/selection/motion/framing-preview-interaction.ts",
-      "symbol": "useFramingInteraction",
-      "owner": "video-editor:inspector",
-      "reason": "tool-noise: This hook owns one pointer gesture with draft point or area and a frozen overview transform. Its single effect resets that gesture when the source changes. Commit uses existing callbacks and cancellation clears only the draft. It owns no persistence, transport or resource lifetime. The handler closures share one gesture receiver. Main inspected this exact implementation. Independent architecture review must check this classification.",
-      "removalCondition": "Remove when this exact AST or signature changes. Reassess any new owner, state authority, effect or recovery lifetime. Remove when the analyzer models this cohesive receiver. Independent architecture review must check this classification.",
-      "reviewDate": "2026-10-22",
-      "astHash": "ea64f387a6d998fb1dbc1108b4cf8902b462af59223d8628e1e38a641211806e",
-      "signatureHash": "ca934abc5a93fb947fcb553636f5e311bcc7a84786cfd0c7eb7f4ae5bcfd8f0b"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/video-editor/workspace/surface/canvas.tsx",
-      "symbol": "VideoEditorWorkspaceUpper",
-      "owner": "extension:video-editor:workspace",
-      "reason": "tool-noise: This existing view coordinates one source viewer and material selection. The candidate routes retained cut uses to the existing scene inspector. It adds no state receiver, resource lifetime, writer or recovery. Its structural score remains unchanged. A forwarding component would not isolate another authority.",
-      "removalCondition": "Remove when this exact body or signature changes. Reassess any new authority, result, resource lifetime or recovery. Remove when analysis models this operation. Independent architecture review must assess this exact classification.",
-      "reviewDate": "2026-10-22",
-      "astHash": "d354012870f1cb8041bc6b1b57cda5941b7e9038bde180dbc24d22499056e968",
-      "signatureHash": "fef3b232c7fdd60cfe6a04bd98e9a1cb6af50c7c9b3d38387f5668b79ec744c9"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/video-editor/workspace/surface/main.tsx",
-      "symbol": "VideoEditorWorkspaceMain",
-      "owner": "extension:video-editor:workspace",
-      "reason": "tool-noise: This component composes existing workspace surfaces. The bookend and watermark callbacks update the same local inspector focus intent. They add no runtime, resource or persistence authority. Score6 has delta0. Independent read-only diagnosis checked this exact scope. Final architecture review must check this classification.",
-      "removalCondition": "Remove when the body or signature changes. Reassess independent runtime, resource or persistence authority, or a forbidden dependency. Remove when the analyzer recognizes this workspace composition.",
-      "astHash": "4d7b21a4969995cab9adc4e96f1beb7ff177962f7ff07b5232d9d6f603f60bb7",
-      "signatureHash": "297761bc2d02931ed4e6d8ee529f9c71c03f92a2346c4ab962e388ae47a8c779",
-      "reviewDate": "2026-10-21"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/video-editor/workspace/surface/materials.tsx",
-      "symbol": "MaterialRow",
-      "owner": "extension:video-editor:workspace",
-      "reason": "tool-noise: This existing row renders one material and its use menu. The candidate adds a retained cut interval and its existing navigation callback. Project data remains borrowed and commands remain outside this row. The structural score remains unchanged. Extracting the passive label would not isolate another owner.",
-      "removalCondition": "Remove when this exact body or signature changes. Reassess any new authority, result, resource lifetime or recovery. Remove when analysis models this operation. Independent architecture review must assess this exact classification.",
-      "reviewDate": "2026-10-22",
-      "astHash": "0e1d08ba7e49440351c6e7d7cdc0bb0c060af5e76d0dd6ec4aba655d2c91c5c2",
-      "signatureHash": "6f59e703b7e56b6f4e9ae6e444a997847e9a709607992ac7c49371647c780536"
-    },
-    {
-      "rule": "structural-function-risk",
       "file": "apps/extension/src/workflows/media-hub-backup/v6/inventory/index.ts",
       "symbol": "buildMediaHubBackupExportPlanFromLibraryV6",
       "owner": "extension:app-core:workflows",
@@ -4062,17 +3677,6 @@
     },
     {
       "rule": "structural-function-risk",
-      "file": "tooling/test/e2e/extension-critical/extension-critical-video-editor-background-blur.spec.ts",
-      "symbol": "test callback#4",
-      "owner": "tooling:test:e2e",
-      "reason": "tool-noise: This callback owns one browser acceptance transaction for Gallery and Native camera receivers. Its inline browser module accounts for most recorded lines. Localhost and spatial renderer cleanup remain in their existing finally blocks. Pixel samples prove camera modes, source effects, joined headers and cursor rendering. It introduces no shared product state or resource authority. Main inspected this exact body. Independent architecture review must validate this classification.",
-      "astHash": "d87ed15dbf6102ca0a4eefcd5f82fa1a649ce6b58425f3b1864f36cc5b4f05fe",
-      "signatureHash": "480c383de4d54124b252e87aeeae440ec69297310f81967b969b50363797a5f6",
-      "reviewDate": "2026-10-22",
-      "removalCondition": "Remove when this exact AST or signature changes. Reassess any independent owner, state, resource or recovery authority. Remove when the analyzer models this cohesive contract. Independent architecture review must inspect this classification."
-    },
-    {
-      "rule": "structural-function-risk",
       "file": "tooling/test/e2e/extension-critical/extension-critical-video-editor-materials.spec.ts",
       "symbol": "test callback#2",
       "owner": "tooling:test:e2e",
@@ -4092,17 +3696,6 @@
       "reviewDate": "2026-10-22",
       "astHash": "62cd6fd3b8be023d245dda53c146cea80c99645afb52c7f0e46aa32d5e4bcaeb",
       "signatureHash": "480c383de4d54124b252e87aeeae440ec69297310f81967b969b50363797a5f6"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "tooling/test/e2e/extension-critical/extension-critical-video-editor-spotlight.spec.ts",
-      "symbol": "test callback#3",
-      "owner": "tooling:test:e2e",
-      "reason": "tool-noise: One project, inspector, command history and persistence readback check successive spotlight edits. The overshoot case undoes to the prior lens state before subsequent operations. Independent readonly topology diagnosis inspected this exact scope against original main and both parents.",
-      "removalCondition": "Remove when the bound AST or signature changes. Reassess a new independent subject, state receiver, writer, transaction, privileged effect, recovery contract or resource lifetime. Remove when the analyzer models this cohesive boundary.",
-      "reviewDate": "2026-11-02",
-      "astHash": "5fd49fa96ab7fa3c91371dee7c33a03b79f9a9e429c6f44f5fb189fd9c0744cd",
-      "signatureHash": "8ce7fbe82a9ac3169f4e857873f03fe064522448e787f418923e9ccafaf643b1"
     },
     {
       "rule": "structural-function-risk",
@@ -4381,28 +3974,6 @@
     },
     {
       "rule": "structural-file-risk",
-      "file": "tooling/test/e2e/extension-critical/extension-critical-video-editor-spatial.spec.ts",
-      "symbol": "<file>",
-      "owner": "tooling:test:e2e",
-      "reason": "tool-noise: One spatial editor fixture checks displayed geometry and authoring. Published canvas readers now use a temporary full-size image copy. Their coordinates, thresholds and digest assertions remain unchanged. The moving transition case opens the outer disclosure before the detailed controls, including after reload. Fresh independent architecture review must check this exact binding.",
-      "removalCondition": "Remove when the AST or signature changes. Reassess independent source, resource, queue, publication or state owners. Remove when the analyzer models this cohesive transaction.",
-      "reviewDate": "2026-11-06",
-      "astHash": "37b5780eb63cdef225e8ff1007b24d5ac384db9674fd3f11867b71851f62f949",
-      "signatureHash": "c306629cfc7abde9beb40d5c2f9cacb233e96ba2212ae2ef6386fa0b2c957134"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "tooling/test/e2e/extension-critical/extension-critical-video-editor-spatial.spec.ts",
-      "symbol": "openFixture",
-      "owner": "tooling:test:e2e",
-      "reason": "tool-noise: One Native fixture builds the project and initializes its existing harness. Branches describe source window, cursor, action, transition and FX variants. The chain adds another authored instance within that fixture.",
-      "removalCondition": "Remove when the AST or signature changes. Remove if a new authority changes harness initialization or media identity. Remove when the analyzer models this cohesive boundary.",
-      "reviewDate": "2026-11-04",
-      "astHash": "5679859d4de46106ae4ef921717bb58302f493e4bd535d16e283746b5bfe13fe",
-      "signatureHash": "d8ff8b3cbd8dd08194707a84b336ae8181e3648ec31debcc6a7309795cb6645f"
-    },
-    {
-      "rule": "structural-file-risk",
       "file": "apps/extension/src/workflows/video-review/gpu-preview-layers.ts",
       "symbol": "<file>",
       "owner": "extension:app-core:workflows",
@@ -4477,17 +4048,6 @@
       "reviewDate": "2026-11-10",
       "astHash": "aab4ab1ffb8717d13ecd218ee0fdd84c6d68ef078bcdf7e655ad81d28de443f8",
       "signatureHash": "5928effb6b5453427010c7032f2a46a605803fddca94076660f1d3c35821f22e"
-    },
-    {
-      "rule": "structural-file-risk",
-      "file": "apps/extension/src/video-editor/workspace/sidebar/selection/motion/framing-preview.test.tsx",
-      "symbol": "<file>",
-      "owner": "extension:video-editor:workspace",
-      "reason": "tool-noise: One mounted inspector fixture controls source reuse, camera readiness and publication. Controlled completions check pending edits and obsolete frames. Existing gesture and Undo assertions use the same fixture. Fresh independent architecture review must check this exact binding.",
-      "removalCondition": "Remove when the AST or signature changes. Reassess independent source, resource, queue, publication or authoring owners. Remove when the analyzer models this cohesive lifecycle.",
-      "reviewDate": "2026-11-08",
-      "astHash": "78e1d88bef1a201705003862fa86e70b4792eb67bf26f32e2dc478d362393756",
-      "signatureHash": "767f462faf2e54d9e5c7b99f9077b4e5895a6644467990f410af4aca6017f058"
     },
     {
       "rule": "structural-file-risk",
@@ -4633,116 +4193,6 @@
       "signatureHash": "f1e326e1eb7f051da76fa492e6d0c806809eba2cbc3069f12f5d07c01ced6f2e"
     },
     {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/offscreen/project-export/composition-joins.ts",
-      "symbol": "createProjectExportCompositionJoinRenderer",
-      "owner": "extension:offscreen:project-export",
-      "reason": "tool-noise: One endpoint renderer retains its cache, cancellation, resources, nested renderer and teardown. Managed sources bypass nominal synchronization. Explicit first/last policy applies only to cutPlan. No additional lifetime or authority enters this operation. Independent source inspection supports this exact operation. Final architecture review must assess this binding.",
-      "removalCondition": "Remove when the AST or signature changes. Reassess independent source selection, scheduling, lifecycle, state, geometry, publication, recovery or resource release. Remove when the analyzer models this cohesive operation.",
-      "reviewDate": "2026-11-09",
-      "astHash": "92d20c2d0abe35bcd4919a53e40df944da3c46a2cfc9a0118c11dad4aeb360de",
-      "signatureHash": "3e3aac676fafdc23b6a94224f2aea7ccf3955812b51827e6a6018f6f0e1b0775"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/offscreen/project-export/renderer/frame.ts",
-      "symbol": "drawVisualPasses",
-      "owner": "extension:offscreen:project-export",
-      "reason": "tool-noise: One ordered frame operation segments visual passes and publishes lens output at the required fences. Separate ordinary and stage FX maps enforce exposure deduplication. The maps serve the same frame publication contract. Metrics remain advisory. Source inspection found no concrete ownership or topology blocker.",
-      "removalCondition": "Remove when the AST or signature changes. Reassess if an independent lifecycle, state authority, geometry contract or publication owner enters this operation.",
-      "reviewDate": "2026-11-04",
-      "astHash": "2c72acddb9107249c271c8868a43bd9e31e6737a70df098ca2669ba5a1625763",
-      "signatureHash": "e2b85277de2dbd367442d6a9bfa42932b31332782221b35ef44e08e0a2ece0aa"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/offscreen/project-export/renderer/frame.ts",
-      "symbol": "paintExportVisualSample",
-      "owner": "extension:offscreen:project-export",
-      "reason": "tool-noise: One synchronous pixel painter applies affine or spatial projection to the same target sample. Its counted state is the drawing context. The pass owner retains decoder, budget, queue and resource cleanup. Metrics remain advisory. Source inspection found no concrete ownership or topology blocker.",
-      "removalCondition": "Remove when the AST or signature changes. Reassess if an independent lifecycle, state authority, geometry contract or publication owner enters this operation.",
-      "reviewDate": "2026-11-04",
-      "astHash": "7e45efb545b7fd3235cb24af50b49a60534944bdb4b2b74dc0b3c84853e6b4cd",
-      "signatureHash": "121a8c269afa66d9fa304e0f599094606fbce606d0505dd5c579cbcecc9c9af8"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/offscreen/project-export/renderer/frame.ts",
-      "symbol": "drawUnlockedOverlayGroup",
-      "owner": "extension:offscreen:project-export",
-      "reason": "tool-noise: One overlay transaction owns shutter buffer acquisition, rollback, exposure weighting, flush and disposal. The synchronous pixel calculation has its private helper. Resource cleanup remains adjacent to acquisition. Metrics remain advisory. Source inspection found no concrete ownership or topology blocker.",
-      "removalCondition": "Remove when the AST or signature changes. Reassess if an independent lifecycle, state authority, geometry contract or publication owner enters this operation.",
-      "reviewDate": "2026-11-04",
-      "astHash": "62339ce19457ae70d322f8b60256d4c592e5495cebe0d20e5cff9d1fff3e705b",
-      "signatureHash": "7326532c90c25af273e79a33ba3303f12b1f706b8445d079a47024e09a29dbf7"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/offscreen/project-export/renderer/frame.ts",
-      "symbol": "drawProjectFrame",
-      "owner": "extension:offscreen:project-export",
-      "reason": "tool-noise: One frame operation retains composition order, shared context, sharp stages and final disposal. The candidate accepts resolved passes so preparation and drawing use the same physical source context. No new authority enters this operation. Independent source inspection supports this exact operation. Final architecture review must assess this binding.",
-      "removalCondition": "Remove when the AST or signature changes. Reassess independent source selection, scheduling, lifecycle, state, geometry, publication, recovery or resource release. Remove when the analyzer models this cohesive operation.",
-      "reviewDate": "2026-11-09",
-      "astHash": "17a6ffd6a7fc9fe6c729085e93485a7dbc55b195296b1046e1ca58f90968de25",
-      "signatureHash": "6f4b71983f259fb128a6b0bc2f1e369d4a7c6a69ac311b8292a86ef47a5460fa"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/offscreen/project-export/renderer/source-sampling-plan.ts",
-      "symbol": "resolveNativeSourceSamplingDemands",
-      "owner": "extension:offscreen:project-export",
-      "reason": "tool-noise: The per-demand source scale records the existing fitted-window density beside its source demand. It adds no independent planner. Independent structural diagnosis confirmed this exact owner. Final architecture review must check the completed candidate.",
-      "removalCondition": "Remove when this AST or signature changes. Reassess source identity, demand density, resource retention, GPU completion or cleanup changes. Remove if an independent planner, scheduler, resource lifetime, publication owner or fixture owner enters this seam. Remove when the analyzer models this cohesive boundary.",
-      "reviewDate": "2026-11-10",
-      "astHash": "7c63478e080df0d44b4b40ce2770f36a5ca037dea074d9c4b7088ca62dfd2a35",
-      "signatureHash": "91fbb130b953a633102179433471700bdb3b3f4f5670cad0d3b0ee1032f338cc"
-    },
-    {
-      "rule": "structural-file-risk",
-      "file": "apps/extension/src/offscreen/project-export/renderer/source-sampling.test.ts",
-      "symbol": "<file>",
-      "owner": "extension:offscreen:project-export",
-      "reason": "tool-noise: Retained-pass tests use the existing sampling fixture and controlled acquisition failures. They add no independent fixture lifetime. Independent structural diagnosis confirmed this exact owner. Final architecture review must check the completed candidate.",
-      "removalCondition": "Remove when this AST or signature changes. Reassess source identity, demand density, resource retention, GPU completion or cleanup changes. Remove if an independent planner, scheduler, resource lifetime, publication owner or fixture owner enters this seam. Remove when the analyzer models this cohesive boundary.",
-      "reviewDate": "2026-11-10",
-      "astHash": "da09d08907ce90be99eaa4219df6ea6e92e374f5b3d86f98e913da3c0c7b2f33",
-      "signatureHash": "c949c5476c3899723953b773450a1d589bb1b473fd607362078199b2f685f436"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/offscreen/project-export/renderer/source-sampling.ts",
-      "symbol": "createProjectExportSourceSampling",
-      "owner": "extension:offscreen:project-export",
-      "reason": "tool-noise: Retained passes use the existing job resource ledger. Admission, decoding, enhancement, adoption and release remain one prepared-pass transaction. Independent structural diagnosis confirmed this exact owner. Final architecture review must check the completed candidate.",
-      "removalCondition": "Remove when this AST or signature changes. Reassess source identity, demand density, resource retention, GPU completion or cleanup changes. Remove if an independent planner, scheduler, resource lifetime, publication owner or fixture owner enters this seam. Remove when the analyzer models this cohesive boundary.",
-      "reviewDate": "2026-11-10",
-      "astHash": "def25eb683fe3d119e171ec0d7121e1cc83db324a4a1ae74d049c12bfe099e4a",
-      "signatureHash": "07234c11246bc362845b80ca75bbc6862359d6164759007caac72725a8f3fdf7"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/offscreen/project-export/renderer/source-sampling.ts",
-      "symbol": "createProjectExportSourceSampling.prepare",
-      "owner": "extension:offscreen:project-export",
-      "reason": "tool-noise: Retained passes use the existing job resource ledger. Admission, decoding, enhancement, adoption and release remain one prepared-pass transaction. Independent structural diagnosis confirmed this exact owner. Final architecture review must check the completed candidate.",
-      "removalCondition": "Remove when this AST or signature changes. Reassess source identity, demand density, resource retention, GPU completion or cleanup changes. Remove if an independent planner, scheduler, resource lifetime, publication owner or fixture owner enters this seam. Remove when the analyzer models this cohesive boundary.",
-      "reviewDate": "2026-11-10",
-      "astHash": "2d4ec99303e311379dade53523a9167013c53447a83e3b1608df66aa15219f67",
-      "signatureHash": "8742661b09c0b6151ef020c9b7d8ca77168a8d581056c85de0c331b45f53c92c"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/offscreen/project-export/renderer/source-sharp-stage.ts",
-      "symbol": "createNativeSharpStages",
-      "owner": "extension:offscreen:project-export",
-      "reason": "tool-noise: One sharp-stage canvas transaction validates geometry, reserves memory, constructs surfaces and publishes them. Partial construction rolls back through the same raster release owner. Geometry and publication use that concrete surface lifetime. Metrics remain advisory. Source inspection found no concrete ownership or topology blocker.",
-      "removalCondition": "Remove when the AST or signature changes. Reassess if an independent lifecycle, state authority, geometry contract or publication owner enters this operation.",
-      "reviewDate": "2026-11-04",
-      "astHash": "5cb6ba7b5636d3b7a39b2a20f50a00251dca2006e53399d08e0b34f235d6690f",
-      "signatureHash": "10d63b347ca4cbe08b1fa5e42a7c4562003bab476faffda1c6ba6f519f62f6fa"
-    },
-    {
       "rule": "structural-file-risk",
       "file": "apps/extension/src/workflows/video-review/render-export.ts",
       "symbol": "<file>",
@@ -4843,50 +4293,6 @@
     },
     {
       "rule": "structural-function-risk",
-      "file": "apps/extension/src/video-editor/export/dialog/select-fields.tsx",
-      "symbol": "ExportDialogSelectFields",
-      "owner": "extension:video-editor:export",
-      "reason": "tool-noise: One settings form derives export choices and calls its existing change callback. The enhancement field creates no runtime authority. Existing helpers own capability decisions. Independent wrapper diagnosis supports this classification. Final architecture review must check this binding.",
-      "removalCondition": "Remove this record when its AST or signature changes. Reassess any separate writer, queue, publication, recovery or resource lifetime. Remove it when the analyzer models this cohesive owner.",
-      "reviewDate": "2026-11-04",
-      "astHash": "707eca9c76fd94fed2d650c9e56e8dfdf9baa8e67e848e276c4c3447c9d55f22",
-      "signatureHash": "b9f6d5326739f8daba53e9e83853f6d107679c57f85ed6d25c82ae657234b565"
-    },
-    {
-      "rule": "structural-file-risk",
-      "file": "apps/extension/src/video-editor/preview/stage/scene/render-preview.test.ts",
-      "symbol": "<file>",
-      "owner": "extension:video-editor:preview",
-      "reason": "tool-noise: One scene-render contract has success, cancellation, prepared-frame and serial-fallback tests. The new case verifies that a GPU-only job cannot enter Canvas drawing. The fixture and product owner remain the same.",
-      "removalCondition": "Remove when the AST or signature changes. Reassess any independent resource, queue, publication or state authority. Remove when the analyzer models this cohesive transaction.",
-      "reviewDate": "2026-11-10",
-      "astHash": "b52d01716af163004b3ca9680a8347545189c6f550078812be66319deb23c1b1",
-      "signatureHash": "996578ef2685ad7695d1ca5fe04eeaf1f0ab68f1c9fe0bc5b5851e6e88d1c6b8"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/video-editor/timeline/project/canvas/index.tsx",
-      "symbol": "ProjectTimelineCanvasContent",
-      "owner": "extension:video-editor:timeline",
-      "reason": "tool-noise: One timeline view composes lanes, feedback and playhead. A local callback adapter forwards committed props. The view creates no new state or publication owner. Independent wrapper diagnosis supports this classification. Final architecture review must check this binding.",
-      "removalCondition": "Remove this record when its AST or signature changes. Reassess any separate writer, queue, publication, recovery or resource lifetime. Remove it when the analyzer models this cohesive owner.",
-      "reviewDate": "2026-11-04",
-      "astHash": "d5dd1a9190951f0b29c353674062038fb6694b17e6356dcc75c075a0be7fc760",
-      "signatureHash": "7a62d9c041a8fffcfc7bf4448526fdb14247c3b76ecd5a10366cafdae674b857"
-    },
-    {
-      "rule": "structural-file-risk",
-      "file": "apps/extension/src/video-editor/timeline/project/effect-lanes/telemetry-lane.test.tsx",
-      "symbol": "<file>",
-      "owner": "extension:video-editor:timeline",
-      "reason": "tool-noise: This suite tests one telemetry lane and its selection contract. Real clock updates reuse derived data. Authored and viewport edits invalidate the same fixture. Independent wrapper diagnosis supports this classification. Final architecture review must check this binding.",
-      "removalCondition": "Remove this record when its AST or signature changes. Reassess any separate writer, queue, publication, recovery or resource lifetime. Remove it when the analyzer models this cohesive owner.",
-      "reviewDate": "2026-11-04",
-      "astHash": "2845151f7fc88424babd70eabf58f2d5f2f8874ea626bfc7f8195ada5ba55490",
-      "signatureHash": "b9e3593219fa55686c08a3616676834a2c87ee65469e7bc2b9539cc37dbdf00d"
-    },
-    {
-      "rule": "structural-function-risk",
       "file": "tooling/test/e2e/extension-critical/extension-critical-export-enhancement.spec.ts",
       "symbol": "test callback",
       "owner": "tooling:test:e2e",
@@ -4906,17 +4312,6 @@
       "reviewDate": "2026-11-04",
       "astHash": "d1d4c727b9896cfc39cfe3e8a83993b8621a35a13646027211b8415788d0d89c",
       "signatureHash": "5480bd18109aad3fb000331a6cac8edaabb2362cd596ee1f072ffb00151ca135"
-    },
-    {
-      "rule": "structural-file-risk",
-      "file": "apps/extension/src/offscreen/project-export/renderer/frame.test.ts",
-      "symbol": "<file>",
-      "owner": "extension:offscreen:project-export",
-      "reason": "tool-noise: This suite tests one export frame composition operation. Locked media selection and sharp resource cleanup use the existing fixture. Graphics buffers and mocks are test data. Independent wrapper diagnosis supports this classification. Final architecture review must check this binding.",
-      "removalCondition": "Remove this record when its AST or signature changes. Reassess any separate writer, queue, publication, recovery or resource lifetime. Remove it when the analyzer models this cohesive owner.",
-      "reviewDate": "2026-11-04",
-      "astHash": "d8cdf41a63f8fe63ce26c7f94349f3165552aac881e89ee83ef6ce48ef6ce6b9",
-      "signatureHash": "993dab7fa1946676fc5e091a22644c5133af8ab650d8fa2349348475d4545a54"
     },
     {
       "rule": "structural-file-risk",
@@ -4974,17 +4369,6 @@
       "removalCondition": "Remove when the AST or signature changes. Reassess any independent resource, queue, publication or state authority. Remove when the analyzer models this cohesive transaction."
     },
     {
-      "file": "tooling/test/e2e/extension-critical/extension-critical-video-editor-spatial.spec.ts",
-      "rule": "structural-function-risk",
-      "symbol": "test callback#6",
-      "owner": "tooling:test:e2e",
-      "astHash": "6daf7ace8a99da7bff9cb06e87b49cefe7b463a49636e7c239c86c31c9606f53",
-      "signatureHash": "480c383de4d54124b252e87aeeae440ec69297310f81967b969b50363797a5f6",
-      "reviewDate": "2026-11-06",
-      "reason": "tool-noise: One spatial inspector transaction compares draft preview, cancellation, accepted values and reopening. Its parameter operations share the same controller and reference frame. The added scratch reads preserve existing image assertions. Fresh independent architecture review must check this exact binding.",
-      "removalCondition": "Remove when the AST or signature changes. Reassess independent source, resource, queue, publication or state owners. Remove when the analyzer models this cohesive transaction."
-    },
-    {
       "rule": "structural-function-risk",
       "file": "apps/extension/src/features/video/composition/canvas/camera-crop-gpu.ts",
       "symbol": "createCameraCropGpuRenderer",
@@ -5005,50 +4389,6 @@
       "reviewDate": "2026-11-06",
       "reason": "tool-noise: One frame transaction checks source readiness, captures one frame and submits one shared compositor request. Completion retains the captured frame and destination. The returned output holds its provider until frontend release. Controlled completions check stale media, cancellation, device failure and ordinary errors. Fresh independent architecture review must check this exact binding.",
       "removalCondition": "Remove when the AST or signature changes. Reassess independent source, device, queue, publication or authoring owners. Remove when the analyzer models this cohesive transaction."
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/video-editor/workspace/sidebar/selection/inputs/camera-crop-preview.tsx",
-      "symbol": "createCameraCropFrameQueue.drain",
-      "owner": "extension:video-editor:workspace",
-      "astHash": "04579b667be53df31fac51a7966edb3859657beb688ed997f1381e30f76e16a3",
-      "signatureHash": "89e2e5ae8b58fd08adeb1290ec6ce42a63fbc6a5042fd96f549b542d48e0e407",
-      "reviewDate": "2026-11-09",
-      "reason": "tool-noise: One request ticket and signal control acquisition, rendering, normalization and publication. Admission checks follow asynchronous boundaries. One final cleanup releases rejected outputs and source leases. Independent diagnosis found no separate acquisition or retirement authority. Fresh architecture review must assess this exact binding.",
-      "removalCondition": "Remove when the AST or signature changes. Reassess an independent state authority, recovery workflow, public contract or reusable test fixture. Reassess independently changing acquisition, publication or retirement. Remove when the analyzer models this cohesive boundary."
-    },
-    {
-      "rule": "structural-file-risk",
-      "file": "tooling/test/e2e/extension-critical/extension-critical-video-editor-camera.spec.ts",
-      "symbol": "<file>",
-      "owner": "tooling:test:e2e",
-      "astHash": "29ee594614acffec5514bff81757e1d9f8d4891493911a8cbbdb93134337dd6b",
-      "signatureHash": "4adf6e1d0c3f281faacf95f8e5773b03949eb7909a3107f4119b5398a0a55d1d",
-      "reviewDate": "2026-11-09",
-      "reason": "tool-noise: One camera fixture checks source selection, color, geometry and existing controls. The Standard comparison uses the same source and retained time. Fixture cleanup remains local. Fresh independent architecture review must check this exact binding.",
-      "removalCondition": "Remove when the AST or signature changes. Reassess an independent fixture, source, project, backend or cleanup authority. Remove when the analyzer models this cohesive proof."
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "tooling/test/e2e/extension-critical/extension-critical-video-editor-camera.spec.ts",
-      "symbol": "test callback",
-      "owner": "tooling:test:e2e",
-      "astHash": "326ca18b97e741cd9b58b2e49ef77d078c3dccf9dd4bc40fa0510bd282d57d01",
-      "signatureHash": "480c383de4d54124b252e87aeeae440ec69297310f81967b969b50363797a5f6",
-      "reviewDate": "2026-11-06",
-      "reason": "tool-noise: One camera transaction shares a seeded project, selected clip, source samples and history across related operations. Each edit checks unchanged source or montage fields. Undo and reload check those same accepted values. GPU publication changes the active canvas reader, without changing the pixel or project oracles. Fresh independent architecture review must check this exact binding.",
-      "removalCondition": "Remove when the AST or signature changes. Reassess independent source, device, queue, publication or authoring owners. Remove when the analyzer models this cohesive transaction."
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/video-editor/workspace/sidebar/selection/motion/framing-preview-frame.ts",
-      "symbol": "useFramingFrame",
-      "owner": "extension:video-editor:workspace",
-      "reason": "tool-noise: One hook owns the mounted framing source, presenter and render queue. Committed request references reject obsolete camera results without recreating media. The gesture owner supplies the requested pose and retains authoring authority. Fresh independent architecture review must check this exact binding.",
-      "removalCondition": "Remove when the AST or signature changes. Reassess independent source, resource, queue, publication or authoring owners. Remove when the analyzer models this cohesive lifecycle.",
-      "reviewDate": "2026-11-06",
-      "astHash": "11b02b0ff479d7d934ce89b929ad8a31b7eaa076e9a56d5048aec462b516c1b1",
-      "signatureHash": "127986f5ba2739ee9762331f6500d12f697af50a68cf0cd5b78c43f3e9075d86"
     },
     {
       "rule": "structural-function-risk",
@@ -5084,28 +4424,6 @@
       "signatureHash": "8dd1169daaa69b060f8fbcfab9f3e17a1732f5504f6f173239638c796f015d62"
     },
     {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/video-editor/preview/stage/scene/render.ts",
-      "symbol": "usePreviewRenderSchedulerRef",
-      "owner": "extension:video-editor:preview",
-      "reason": "tool-noise: One mounted preview session coordinates scheduler dependencies, publication and renderer retirement. Its exact-cache renderer follows the existing error, retry, renderer-change and unmount lifecycle. The injected factory owns GPU composition; the caller retains cache-data ownership. Extracting its reference would distribute this coordinated lifecycle. Independent read-only structural diagnosis confirmed Keep. Fresh candidate architecture review must validate this exact binding.",
-      "removalCondition": "Remove when the AST or signature changes. Reassess any independent queue, resource, publication, state, cache-data or fixture ownership. Remove when the analyzer models this cohesive lifecycle.",
-      "reviewDate": "2026-11-10",
-      "astHash": "4d13123c714d4030edc70a7c0901255d5a370c7a72df4f2360224e77ad85f853",
-      "signatureHash": "2c629f4f939552b210db20350dffa3a44a616b1c0626c2fd6c9dd93d60a95705"
-    },
-    {
-      "rule": "structural-file-risk",
-      "file": "apps/extension/src/video-editor/preview/stage/scene/render-scheduler.test.ts",
-      "symbol": "<file>",
-      "owner": "extension:video-editor:preview",
-      "astHash": "7ac15fd27d29493971773f4ca9f00dc2e30f3837a6a11462196eaeb4681bda25",
-      "signatureHash": "38d918b762e4d1ea8e1c0cd49d984d586285b4343057bda0c8dcee1b3f5858f6",
-      "reviewDate": "2026-11-07",
-      "reason": "tool-noise: One scheduler contract has deterministic tests for preparation, bounded admission, FIFO publication, invalidation and drained retry. The overlap fixture controls promise completion directly. Splitting by line count would separate cases of the same state machine.",
-      "removalCondition": "Remove when the AST or signature changes. Reassess any independent resource, queue, publication or state authority. Remove when the analyzer models this cohesive transaction."
-    },
-    {
       "rule": "structural-file-risk",
       "file": "apps/extension/src/features/video/composition/draw/video.ts",
       "symbol": "<file>",
@@ -5129,17 +4447,6 @@
     },
     {
       "rule": "structural-file-risk",
-      "file": "apps/extension/src/video-editor/preview/stage/scene/render.test.tsx",
-      "symbol": "<file>",
-      "owner": "extension:video-editor:preview",
-      "reason": "tool-noise: One mounted preview hook fixture checks scheduler wiring, publication and cleanup. The exact-cache case reuses its React root, scheduler mock and RenderHarness. It proves dependency reuse and retirement without clearing caller cache data. GPU and bitmap lifetime proof stays beside the cache renderer. Independent read-only structural diagnosis confirmed Keep. Fresh candidate architecture review must validate this exact binding.",
-      "removalCondition": "Remove when the AST or signature changes. Reassess any independent queue, resource, publication, state, cache-data or fixture ownership. Remove when the analyzer models this cohesive lifecycle.",
-      "reviewDate": "2026-11-10",
-      "astHash": "7204856aed7b3ae6bc239086a43bdf0ec30fb5eac682834de9029486b37a7ea0",
-      "signatureHash": "0205459f9e71638c745f649779933b1c3d70693ccc2e92ae2f7f44d6168db8bb"
-    },
-    {
-      "rule": "structural-file-risk",
       "file": "apps/extension/src/workflows/video-review/annotation-renderer.test.ts",
       "symbol": "<file>",
       "owner": "extension:app-core:workflows",
@@ -5148,39 +4455,6 @@
       "reviewDate": "2026-11-07",
       "astHash": "2fa8ba4fb9b9f92dbfef3d600908a70341f3a79531b9506320be9bfb10ed9bfa",
       "signatureHash": "c055a31aea2caeae49f12b6e1ca29ee08ae064218f31b3a5b5be635664af1611"
-    },
-    {
-      "file": "apps/extension/src/video-editor/workspace/sidebar/selection/inspection/scene-bookend-preview-render.ts",
-      "symbol": "createBookendPreviewFrameQueue",
-      "astHash": "ce7156274929c85ee829117f331c67f313aac5d43f816d2ab1972023e3e34138",
-      "signatureHash": "30d680f833a9056543a149734a361f2d085f88b8aec2eb477745eb08de978f66",
-      "rule": "structural-function-risk",
-      "owner": "extension:video-editor:workspace",
-      "reason": "tool-noise: One serial owner controls source acquisition, retained RGB, cancellation, publication and retirement. Stateless normalization and Standard painting already have named boundaries. Independent diagnosis found no separate state authority or change reason. Fresh architecture review must assess this exact binding.",
-      "removalCondition": "Remove when the AST or signature changes. Reassess independent source selection, publication, recovery or resource authority. Remove when the analyzer models this cohesive boundary.",
-      "reviewDate": "2026-11-09"
-    },
-    {
-      "file": "apps/extension/src/video-editor/workspace/sidebar/selection/inspection/scene-bookend-preview.tsx",
-      "symbol": "SceneBookendPreview",
-      "astHash": "b2522f6e939753e484c4b85daad7139b27ef55ff0b1c670816885228a305c9e1",
-      "signatureHash": "c1b179b0a7171c4ce71357d0495e9187860329d5d923cded058167067f8dc925",
-      "rule": "structural-function-risk",
-      "owner": "extension:video-editor:workspace",
-      "reason": "tool-noise: One mounted preview owns its disposable URL, readiness, refs, queue binding and retry controls. The adjacent queue owns rendering and resource policy. Independent diagnosis found no separate project writer or reusable surface authority. Fresh architecture review must assess this exact binding.",
-      "removalCondition": "Remove when the AST or signature changes. Reassess additional authoring, persistence, transport or independent surface authority. Remove when the analyzer models this cohesive boundary.",
-      "reviewDate": "2026-11-09"
-    },
-    {
-      "file": "tooling/test/e2e/extension-critical/extension-critical-video-editor-bookend-preview-gpu.spec.ts",
-      "symbol": "test callback",
-      "astHash": "4b73aac96cc033b7bc29ce049e26869d77e60baab4a6cc1eae74896fecb14bde",
-      "signatureHash": "480c383de4d54124b252e87aeeae440ec69297310f81967b969b50363797a5f6",
-      "rule": "structural-function-risk",
-      "owner": "tooling:test:e2e",
-      "reason": "tool-noise: One Native preset session proves image selection, fit/pan draft, Escape restoration, commit/Undo, replacement with video and private trim. A single seeded project, pinned main transport, saved baseline, inspector surface and cleanup connect these transitions. Splitting fixtures would lose same-session source replacement proof. The synthetic pixel attachment belongs to that comparison. Reported state authorities are viewport and timeout configuration rather than product writers. Independent read-only structural diagnosis confirmed Keep. Fresh candidate review must validate this exact binding. This candidate adds an opaque-output alpha assertion to the same Native preset session. No fixture, transport or cleanup authority changes. Fresh candidate review must verify this updated binding.",
-      "removalCondition": "Remove when AST or signature changes. Reassess independent fixtures, scenario state, transport ownership or cleanup lifetimes. Remove when the analyzer models this cohesive acceptance session.",
-      "reviewDate": "2026-11-08"
     },
     {
       "file": "apps/extension/src/composition/video-review/presentation-media-paint.ts",
@@ -5214,72 +4488,6 @@
       "reviewDate": "2026-11-08",
       "reason": "tool-noise: One endpoint transaction samples immutable pairs, reuses matching times, borrows them through asynchronous completion and retires invalidated pairs. Optional retained samples and existing Canvas copies share this authority. Splitting would distribute pair acquisition and release. Independent read-only structural diagnosis confirmed Keep. Fresh candidate architecture review must validate this exact binding.",
       "removalCondition": "Remove when the AST or signature changes. Reassess any independent source, queue, publication, resource, authoring or persistence authority. Remove when the analyzer models this cohesive transaction."
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/video-editor/preview/stage/runtime/cursor-trajectory.ts",
-      "symbol": "useCursorTrajectoryProject",
-      "owner": "extension:video-editor:preview",
-      "reason": "tool-noise: One mounted preview combines stable camera preparation and bounded frame reads at its admission boundary. Retry keys reject stale preparation. The disposable manual view preserves authored data. Reader, export and persistence authority remain unchanged. Separate hooks would distribute the same decision for the current source and retry. Independent diagnosis supports this Keep classification. Fresh architecture review must check this exact binding.",
-      "removalCondition": "Remove when the AST or signature changes. Reassess any independent source selection, scheduler, retry, publication, resource lifetime, authoring or persistence authority. Remove when the analyzer models this cohesive transaction.",
-      "reviewDate": "2026-11-08",
-      "astHash": "024810ce8146d3683b55e6b5a06b1ca8b1fbd036620f16843bbaaf1a0742c3ea",
-      "signatureHash": "0e798642fe67e11922b8c7a18c66ad4f06efe9e441acfac0bcdbcdc25d2ff5f2"
-    },
-    {
-      "rule": "structural-file-risk",
-      "file": "apps/extension/src/video-editor/workspace/sidebar/selection/inputs/camera-crop-preview.test.tsx",
-      "symbol": "<file>",
-      "owner": "extension:video-editor:workspace",
-      "astHash": "974d32941875fac21aac3ce8cc4abcbf04b35946511ca9390976a56429d1e834",
-      "signatureHash": "572af726207cd482891a809dc7a736ec9e143708603a29e7f34b7ca4d89d6156",
-      "reviewDate": "2026-11-09",
-      "reason": "tool-noise: One mounted camera fixture tests interaction, readiness, geometry and resource lifetime. Controlled GPU completions and source doubles belong to that contract. Independent diagnosis found no separate reusable test infrastructure. Fresh architecture review must assess this exact binding.",
-      "removalCondition": "Remove when the AST or signature changes. Reassess an independent state authority, recovery workflow, public contract or reusable test fixture. Reassess independently changing acquisition, publication or retirement. Remove when the analyzer models this cohesive boundary."
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/video-editor/workspace/sidebar/selection/inputs/camera-crop-preview.tsx",
-      "symbol": "CameraCropPreview",
-      "owner": "extension:video-editor:workspace",
-      "astHash": "ec3ac02a7136529942ddd34bc46bbef3e764ed7f5a4b9502ef31d26b9c99c351",
-      "signatureHash": "b421b074ca9b2b404734ee63a5ab1a878f240f0c2ddbecacf81877eeef20a7dc",
-      "reviewDate": "2026-11-08",
-      "reason": "tool-noise: One crop control owns pointer capture, draft changes, cancellation and one authored commit. Accepted source dimensions feed the same gesture projection. The hook and queue own frame execution. Actual browser proof checks live drafts, Escape, one Undo and retained pixels. Fresh independent architecture review must check this exact binding.",
-      "removalCondition": "Remove when the AST or signature changes. Reassess independent source, decoder, queue, publication, authoring or lifecycle owners. Remove when the analyzer models this cohesive operation."
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/video-editor/workspace/sidebar/selection/inputs/camera-crop-preview.tsx",
-      "symbol": "useCameraCropFrame",
-      "owner": "extension:video-editor:workspace",
-      "astHash": "a86b6e580503238ce2b5dde48e7a2c530139c224f0034d587b12b8f7f01d2390",
-      "signatureHash": "491399e3c87f04438782b32337f1ff18f77033a9c851556a126ba5f19f09f7c4",
-      "reviewDate": "2026-11-09",
-      "reason": "tool-noise: One mounted surface owns refs, readiness, queue binding, resize and retry. Shared workflow owners retain sampling policy. Independent diagnosis found no separate lifecycle or state authority. Fresh architecture review must assess this exact binding.",
-      "removalCondition": "Remove when the AST or signature changes. Reassess an independent state authority, recovery workflow, public contract or reusable test fixture. Reassess independently changing acquisition, publication or retirement. Remove when the analyzer models this cohesive boundary."
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/video-editor/workspace/sidebar/selection/inputs/camera-crop-preview.tsx",
-      "symbol": "createCameraCropFrameQueue",
-      "owner": "extension:video-editor:workspace",
-      "astHash": "741c8fcdc088f1d6c86460f8f68323202e18d1d8b726bd8fabfcb677e9e49742",
-      "signatureHash": "c8f853c27d02004df499d0cfa1dde9c61c03aab47d05ee338bcf232704c453d8",
-      "reviewDate": "2026-11-09",
-      "reason": "tool-noise: One serial request owns provider lifetimes, cancellation, rendering, publication and disposal. Canonical and verified HTML acquisition use the same lease slot. Independent diagnosis supports this transaction boundary. Fresh architecture review must assess this exact binding.",
-      "removalCondition": "Remove when the AST or signature changes. Reassess an independent state authority, recovery workflow, public contract or reusable test fixture. Reassess independently changing acquisition, publication or retirement. Remove when the analyzer models this cohesive boundary."
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "tooling/test/e2e/extension-critical/extension-critical-video-editor-camera.spec.ts",
-      "symbol": "test callback#2",
-      "owner": "tooling:test:e2e",
-      "astHash": "441d6453e522efada565e602d1319489b31b9ead65370ac017a7d034289a2400",
-      "signatureHash": "8ce7fbe82a9ac3169f4e857873f03fe064522448e787f418923e9ccafaf643b1",
-      "reviewDate": "2026-11-09",
-      "reason": "tool-noise: One retained source case freezes a GPU reference, witnesses a different frame and restores that reference with Standard. Its source, timeline and cleanup remain one operation. Fresh independent architecture review must check this exact binding.",
-      "removalCondition": "Remove when the AST or signature changes. Reassess an independent fixture, source, project, backend or cleanup authority. Remove when the analyzer models this cohesive proof."
     },
     {
       "rule": "structural-function-risk",
@@ -5404,17 +4612,6 @@
     },
     {
       "rule": "structural-function-risk",
-      "file": "apps/extension/src/offscreen/project-export/renderer/source-sampling.ts",
-      "symbol": "createProjectExportSourceSampling.acquireSources",
-      "owner": "extension:offscreen:project-export",
-      "reason": "tool-noise: One acquisition transaction binds physical owners to canonical demands or explicit endpoint intent. Only an upfront unsupported result permits HTML acquisition. Thrown failures propagate. Samples and the acquired lease share one idempotent release closure. Failure releases them before rethrow. Independent source inspection supports this exact operation. Final architecture review must assess this binding.",
-      "removalCondition": "Remove when the AST or signature changes. Reassess independent source selection, scheduling, lifecycle, state, geometry, publication, recovery or resource release. Remove when the analyzer models this cohesive operation.",
-      "reviewDate": "2026-11-09",
-      "astHash": "4cb7839681470c1bfd5808960154798f6c79cc749da468f51968217ee762af55",
-      "signatureHash": "1011e11808fff1c207f7134439cca4e638076ea2295a34b86dc5a668e2ba6cb8"
-    },
-    {
-      "rule": "structural-function-risk",
       "file": "tooling/test/e2e/extension-critical/extension-critical-gallery-leading-source.spec.ts",
       "symbol": "test callback#2",
       "owner": "tooling:test:e2e",
@@ -5422,17 +4619,6 @@
       "removalCondition": "Remove when the AST or signature changes. Reassess independent source selection, scheduling, lifecycle, state, geometry, publication, recovery or resource release. Remove when the analyzer models this cohesive operation.",
       "reviewDate": "2026-11-09",
       "astHash": "776a3a08ec3819fbef22cc644a0087cadd46775c696e2b704e1c9499ba929f74",
-      "signatureHash": "480c383de4d54124b252e87aeeae440ec69297310f81967b969b50363797a5f6"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "tooling/test/e2e/extension-critical/extension-critical-video-editor-export-source-contract.spec.ts",
-      "symbol": "test callback",
-      "owner": "tooling:test:e2e",
-      "reason": "tool-noise: One acceptance scenario compares Native ordinary and enhanced exports in both formats against one VFR exposure oracle. It checks raw and encoded output and every output timestamp. Browser, decoder and file effects are proof adapters for the same result. Host teardown remains in finally. Independent source inspection supports this exact operation. Final architecture review must assess this binding.",
-      "removalCondition": "Remove when the AST or signature changes. Reassess independent source selection, scheduling, lifecycle, state, geometry, publication, recovery or resource release. Remove when the analyzer models this cohesive operation.",
-      "reviewDate": "2026-11-10",
-      "astHash": "530ba05eefe108a0f76f54f4e02e50e7158ae3a6dae0ecb4e4de7867e4ff50a2",
       "signatureHash": "480c383de4d54124b252e87aeeae440ec69297310f81967b969b50363797a5f6"
     },
     {
@@ -6052,149 +5238,6 @@
       "signatureHash": "a30ce1583bdefa2916cd1164a75d2b28240c71dde0f15be74742e4642e06b62e"
     },
     {
-      "rule": "structural-file-risk",
-      "file": "apps/extension/src/workflows/video/native-composition/gpu-preview-layers.ts",
-      "symbol": "<file>",
-      "owner": "extension:app-core:workflows",
-      "reason": "tool-noise: Demand graphs and their physical density belong to ordered scene construction. Source acquisition, GPU submission and publication retain their existing owners. Independent structural diagnosis confirmed this exact owner. Final architecture review must check the completed candidate.",
-      "removalCondition": "Remove when this AST or signature changes. Reassess source identity, demand density, resource retention, GPU completion or cleanup changes. Remove if an independent planner, scheduler, resource lifetime, publication owner or fixture owner enters this seam. Remove when the analyzer models this cohesive boundary.",
-      "reviewDate": "2026-11-10",
-      "astHash": "9c57a24732c976b6009f7fb20f7191fc8217278546ba11ad80b82b62ad1f0d9c",
-      "signatureHash": "7de9b2a00f65a27277d953b6a372b01696431159672bf68dcd2ec7bb30326d1c"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/workflows/video/native-composition/gpu-preview-layers.ts",
-      "symbol": "buildNativeGpuPreviewLayers",
-      "owner": "extension:app-core:workflows",
-      "reason": "tool-noise: Demand graphs and their physical density belong to ordered scene construction. Source acquisition, GPU submission and publication retain their existing owners. Independent structural diagnosis confirmed this exact owner. Final architecture review must check the completed candidate.",
-      "removalCondition": "Remove when this AST or signature changes. Reassess source identity, demand density, resource retention, GPU completion or cleanup changes. Remove if an independent planner, scheduler, resource lifetime, publication owner or fixture owner enters this seam. Remove when the analyzer models this cohesive boundary.",
-      "reviewDate": "2026-11-10",
-      "astHash": "ba26e670ac0b3dab1cccf864b5cafac77576b771f9f13e9806576b14850c2bd2",
-      "signatureHash": "baa3091f13dfaf5fea81ea0fddbd59b99c3fe59f3b9f22f3ffdf0f282fd4c8c6"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/workflows/video/native-composition/gpu-preview-video.ts",
-      "symbol": "buildNativeGpuVideoLayers",
-      "owner": "extension:app-core:workflows",
-      "reason": "tool-noise: Source placement, headers, masks and derived lenses describe one source pose. Caller callbacks retain acquisition, raster allocation and source release. Independent structural diagnosis confirmed this exact owner. Final architecture review must check the completed candidate.",
-      "removalCondition": "Remove when this AST or signature changes. Reassess source identity, demand density, resource retention, GPU completion or cleanup changes. Remove if an independent planner, scheduler, resource lifetime, publication owner or fixture owner enters this seam. Remove when the analyzer models this cohesive boundary.",
-      "reviewDate": "2026-11-10",
-      "astHash": "bfe53b5bd2d41e6a13fa50091303497db1be7c587657d4ba86cf07d17bddc301",
-      "signatureHash": "34cb25a3dcb5e0f3dc1357e7bb9f0dbd142f877ee374a4dab11c5ef8d1d4eba3"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/workflows/video/native-composition/gpu-preview.ts",
-      "symbol": "createNativeGpuPreviewRenderer",
-      "owner": "extension:app-core:workflows",
-      "reason": "tool-noise: Prepared source resources enter the existing frame transaction and its cleanup ledger. GPU completion still controls their release. Independent structural diagnosis confirmed this exact owner. Final architecture review must check the completed candidate.",
-      "removalCondition": "Remove when this AST or signature changes. Reassess source identity, demand density, resource retention, GPU completion or cleanup changes. Remove if an independent planner, scheduler, resource lifetime, publication owner or fixture owner enters this seam. Remove when the analyzer models this cohesive boundary.",
-      "reviewDate": "2026-11-10",
-      "astHash": "fbe5049b1d3fe3d2d8950c036bb7253b4002d3c1951c119938efcec6c7cfc2c3",
-      "signatureHash": "ddf536b3b52336eb27c63c1421eec47f8baee8d782886037860f02ea568ec4e0"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/workflows/video/native-composition/gpu-preview.ts",
-      "symbol": "createNativeGpuPreviewRenderer.render",
-      "owner": "extension:app-core:workflows",
-      "reason": "tool-noise: Prepared source resources enter the existing frame transaction and its cleanup ledger. GPU completion still controls their release. Independent structural diagnosis confirmed this exact owner. Final architecture review must check the completed candidate.",
-      "removalCondition": "Remove when this AST or signature changes. Reassess source identity, demand density, resource retention, GPU completion or cleanup changes. Remove if an independent planner, scheduler, resource lifetime, publication owner or fixture owner enters this seam. Remove when the analyzer models this cohesive boundary.",
-      "reviewDate": "2026-11-10",
-      "astHash": "55a226d935acceb93c99a6e13cf1aa90e7b3c776462313c13740e70cc6e8e056",
-      "signatureHash": "7fbf6998a3988df89e02a05370e5486d9adf627b6e933b9dcfaf360518055ae2"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/workflows/video/native-composition/render-scene.ts",
-      "symbol": "drawResolvedPreviewSceneOverlays",
-      "owner": "extension:app-core:workflows",
-      "reason": "tool-noise: One ordered overlay operation selects Canvas rendering or GPU artwork phases. Camera clipping, deferred spotlights, captions and scene edges share one prepared context. Independent topology diagnosis classified this exact operation as Keep. Final architecture review remains required.",
-      "removalCondition": "Remove this entry if the AST or signature changes. Remove it if an independent state, resource or publication authority appears. Remove it when the analyzer models this cohesive operation without this false positive.",
-      "reviewDate": "2026-11-10",
-      "astHash": "980294c747bb66f60d1da4ef04b943a69945951ff58b753adae9463233740929",
-      "signatureHash": "8731da06dff477f76fd43ffa3952d25a8bcaa1b0316bd11c169f638f10d5502a"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/workflows/video/native-composition/gpu-preview-layers.ts",
-      "symbol": "buildNativeGpuPreviewLayers.paintLayers",
-      "owner": "extension:app-core:workflows",
-      "reason": "tool-noise: One visual-layer loop selects, deduplicates and places effects. It retains each GPU frame before graph insertion. The graph release returns the same borrow.",
-      "removalCondition": "Remove when the AST or signature changes. Reassess any new authority or independent operation. Remove when the analyzer models this cohesive boundary.",
-      "reviewDate": "2026-11-10",
-      "astHash": "ef4b9773f168071119358adb53b3a03ba96b11753d40cd2b5364dc16b0f70db3",
-      "signatureHash": "ed1bc5283e291dadbbc36e33c5dec44c0a8e2403f3070b336ae5d4316fa64dc4"
-    },
-    {
-      "rule": "structural-file-risk",
-      "file": "apps/extension/src/workflows/video/native-composition/materializer.ts",
-      "symbol": "<file>",
-      "owner": "extension:app-core:workflows",
-      "reason": "tool-noise: The source adapter receives resolved passes during the existing frame transaction. The same cleanup path releases partial and completed preparation. Independent structural diagnosis confirmed this exact owner. Final architecture review must check the completed candidate.",
-      "removalCondition": "Remove when this AST or signature changes. Reassess source identity, demand density, resource retention, GPU completion or cleanup changes. Remove if an independent planner, scheduler, resource lifetime, publication owner or fixture owner enters this seam. Remove when the analyzer models this cohesive boundary.",
-      "reviewDate": "2026-11-10",
-      "astHash": "6bf45b91fe7d3a150ebea665a964c15aa3fa6c92f06a5d169b7f0643e6980ae0",
-      "signatureHash": "308fca4746ebaafeba2957503ede224c732b37b27b06c50d5f5289e15c22da61"
-    },
-    {
-      "rule": "structural-file-risk",
-      "file": "apps/extension/src/workflows/video/native-composition/gpu-preview-layers.test.ts",
-      "symbol": "<file>",
-      "owner": "extension:app-core:workflows",
-      "reason": "tool-noise: The existing graph fixture now covers exact source demands, source time, density and header joins. It adds no independent fixture owner. Independent structural diagnosis confirmed this exact owner. Final architecture review must check the completed candidate.",
-      "removalCondition": "Remove when this AST or signature changes. Reassess source identity, demand density, resource retention, GPU completion or cleanup changes. Remove if an independent planner, scheduler, resource lifetime, publication owner or fixture owner enters this seam. Remove when the analyzer models this cohesive boundary.",
-      "reviewDate": "2026-11-10",
-      "astHash": "9008268b5efb6ed20d324c4ebb01142fd44a91f316eb95eec925976265319caf",
-      "signatureHash": "73961fddd0bf546e1f139f3a52a75706e71cf82f9e15ad896228c06fd2fa7e91"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/workflows/video/native-composition/render-scene.ts",
-      "symbol": "renderPreparedPreviewScene",
-      "owner": "extension:app-core:workflows",
-      "reason": "tool-noise: One prepared frame transaction selects GPU or Canvas and releases temporary effects and samples. The caller retains the original source lease. Canvas conversion follows the existing capture await. The scheduler retains retry policy. This function adds no source selection, queue or publication authority. Independent diagnosis supports this Keep classification. Fresh architecture review must check this exact binding.",
-      "removalCondition": "Remove when the AST or signature changes. Reassess any independent source selection, scheduler, retry, publication, resource lifetime, authoring or persistence authority. Remove when the analyzer models this cohesive transaction.",
-      "astHash": "1747d9dc37060b0cea7dbcfab936be6721bf6c7a67c6e13f966ae9cbfdaafe96",
-      "signatureHash": "084a1b2312c4568a47f85b4608e3ec489241a489cc4774c140accadc29612e03",
-      "reviewDate": "2026-11-10"
-    },
-    {
-      "file": "apps/extension/src/workflows/video/native-composition/gpu-preview.test.ts",
-      "rule": "structural-file-risk",
-      "symbol": "<file>",
-      "owner": "extension:app-core:workflows",
-      "astHash": "5f3246a1333155b15152adbbcaa1d139f71ac8fb4eeda5555dc3dcdb898bff70",
-      "signatureHash": "9531b31c805e7914399e040c21319376079f8737b1f5bdc34b8f20056c82b124",
-      "reviewDate": "2026-11-10",
-      "reason": "tool-noise: One Native producer fixture checks frame lifetime, publication and optional artwork. Visible-shadow cases use actual shadow intensity. The same fixture proves absent materials and depth background changes. No second fixture authority is present.",
-      "removalCondition": "Remove when the AST or signature changes. Reassess any independent source, queue, publication, resource, authoring or persistence authority. Remove when the analyzer models this cohesive transaction."
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/workflows/video/native-composition/materializer.ts",
-      "symbol": "renderMaterializedFrame",
-      "owner": "extension:app-core:workflows",
-      "reason": "tool-noise: One frame transaction selects endpoint, canonical or compatibility preparation. It prepares resolved bindings, renders and transfers completed output. Source policy and GPU allocation retain external owners. Completion and cleanup retain one authority. Independent inspection accepted the local route consolidation and removal of the obsolete map argument. Fresh architecture review must validate this exact binding.",
-      "removalCondition": "Remove when the AST or signature changes. Reassess independent selection, fixture, scheduling, publication, recovery or resource-lifetime authority. Remove when the analyzer models this cohesive boundary.",
-      "reviewDate": "2026-11-10",
-      "astHash": "d03f50aa1dc603e93a396aec29655c63da48264a4c13621fe2795ef57c343e27",
-      "signatureHash": "a4d6802ffe61f1e26148900fcd32170d76d02f516d6c017b6f9854fc8ef0c793"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/workflows/video/native-composition/frame-plan.ts",
-      "symbol": "prepareNativePreviewSceneFrame",
-      "owner": "extension:app-core:workflows",
-      "reason": "tool-noise: One preparation transaction resolves passes, applies the camera override, acquires sources and prepares capture and effects. The new callback receives those resolved contexts. Its resources join the existing cleanup and release authority. Independent inspection found no separate policy or lifecycle owner. Fresh architecture review must validate this exact binding.",
-      "removalCondition": "Remove when the AST or signature changes. Reassess independent selection, fixture, scheduling, publication, recovery or resource-lifetime authority. Remove when the analyzer models this cohesive boundary.",
-      "reviewDate": "2026-11-10",
-      "astHash": "9e29cada6e79f5fd12731cd4a44b00b08afd79e911a46f6fe4506a6e963a516d",
-      "signatureHash": "f2c2e7fa2938c0934d488fe7a39a43754dac375bd9e754a8d4b201987a958d4d"
-    },
-    {
       "rule": "structural-function-risk",
       "file": "apps/extension/src/features/video/composition/canvas/gpu-preview-plan.ts",
       "symbol": "layerValues",
@@ -6237,94 +5280,6 @@
       "reviewDate": "2026-11-10",
       "astHash": "d811f2ef4f6e641dfbecd69e5985afb65aa197c623b158f90ea427601aada979",
       "signatureHash": "0a5ebd5881965297cea93ef6a32cc1f78a044e27ad3b1b5937f650f28589afe5"
-    },
-    {
-      "rule": "structural-file-risk",
-      "file": "apps/extension/src/workflows/video/native-composition/gpu-preview-materials.ts",
-      "symbol": "<file>",
-      "owner": "extension:app-core:workflows",
-      "reason": "tool-noise: This file owns retained scene materials. One caller controls acquisition and GPU submission. Disposal retires backgrounds, decoration, headers, masks and depth plans together. Raster mutations do not create separate session owners. Independent topology diagnosis confirmed this boundary. Final architecture review must check this exact binding.",
-      "removalCondition": "Remove when the AST or signature changes. Reassess an independent resource owner or scheduling authority. Remove when the analyzer models this cohesive transaction.",
-      "reviewDate": "2026-11-10",
-      "astHash": "e87e0638ad27159426e7cef3de0dc18be9d86329ffecd550a9fa8e9ccd16ef74",
-      "signatureHash": "8a61066b733c18717ca5f4f5f9204b86d73d85b58d799de38100df9912e9e22f"
-    },
-    {
-      "rule": "structural-file-risk",
-      "file": "apps/extension/src/workflows/video/native-composition/gpu-preview-video.ts",
-      "symbol": "<file>",
-      "owner": "extension:app-core:workflows",
-      "reason": "tool-noise: This file constructs materials for one source pose. Caller callbacks control raster allocation and lease retention. Derived draws share that source pose. Local canvas and array mutations do not create separate session owners. Independent topology diagnosis confirmed this boundary. Final architecture review must check this exact binding.",
-      "removalCondition": "Remove when the AST or signature changes. Reassess an independent resource owner or scheduling authority. Remove when the analyzer models this cohesive transaction.",
-      "reviewDate": "2026-11-10",
-      "astHash": "8510f5f9485c86303b71f70d7c8c420979fae0e9436df4ada60a1ee80e535fc1",
-      "signatureHash": "a48e8f90d5cb42091f08273857430f7cd78aaa313558b54c2ed5b07e1bf5dda5"
-    },
-    {
-      "rule": "structural-file-risk",
-      "file": "apps/extension/src/workflows/video/native-composition/gpu-preview.ts",
-      "symbol": "<file>",
-      "owner": "extension:app-core:workflows",
-      "reason": "tool-noise: This file owns GPU slots and completed output. Output artwork follows the requested viewport. Source capture, completion, fallback and retirement retain one transaction owner. Export scheduling, encoding and asset access remain outside this file. Independent topology diagnosis confirmed this boundary. Final architecture review must check this exact binding.",
-      "removalCondition": "Remove when the AST or signature changes. Reassess an independent resource owner or scheduling authority. Remove when the analyzer models this cohesive transaction.",
-      "reviewDate": "2026-11-10",
-      "astHash": "f07122e9e2ca802e511936e798a265d6fdec6681e87b0d7d0af24f3bbf27ddb1",
-      "signatureHash": "03f86176b868c1d3264791da87fcc02755759d1062494a81ee398fc7f3d51950"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/workflows/video/native-composition/materializer.ts",
-      "symbol": "createMaterializedJoinPresentation",
-      "owner": "extension:app-core:workflows",
-      "reason": "tool-noise: This factory owns one composition join. Endpoint resources, the nested cut sampler, the composer and retirement share its lifetime. It forwards output geometry to camera preparation. Separate closures would distribute the same resource owner. Independent topology diagnosis confirmed this boundary. Final architecture review must check this exact binding.",
-      "removalCondition": "Remove when the AST or signature changes. Reassess an independent resource owner or scheduling authority. Remove when the analyzer models this cohesive transaction.",
-      "reviewDate": "2026-11-10",
-      "astHash": "d197ade0b0cd985802724cb159f592729221c85593be9e12493d657d99404946",
-      "signatureHash": "2d5b0f373c075ddba27f8feb85856a6859012f66fa334b0d18ada549fb2c685d"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/workflows/video/native-composition/materializer.ts",
-      "symbol": "createMaterializedJoinPresentation.renderFrameWithPresentation",
-      "owner": "extension:app-core:workflows",
-      "reason": "tool-noise: This method completes one join frame. Busy admission, endpoint selection, backend selection, output handoff and cleanup retain their order. The output viewport changes camera preparation within this transaction. It adds no separate scheduling or storage owner. Independent topology diagnosis confirmed this boundary. Final architecture review must check this exact binding.",
-      "removalCondition": "Remove when the AST or signature changes. Reassess an independent resource owner or scheduling authority. Remove when the analyzer models this cohesive transaction.",
-      "reviewDate": "2026-11-10",
-      "astHash": "c595c76a83c51af682855e014b30874952eeac7a2ae9809b826a7dac0467cf0b",
-      "signatureHash": "f1cad025cef396bf4dd4fe4a735265dc7465d78415fa4acbfb0dcc61851cba00"
-    },
-    {
-      "rule": "structural-file-risk",
-      "file": "apps/extension/src/workflows/video/native-composition/render-scene.ts",
-      "symbol": "<file>",
-      "owner": "extension:app-core:workflows",
-      "reason": "tool-noise: Effect input media and dimensions consume the retained source pass. This adds no independent source interpretation or sampling owner. Independent structural diagnosis confirmed this exact owner. Final architecture review must check the completed candidate.",
-      "removalCondition": "Remove when this AST or signature changes. Reassess source identity, demand density, resource retention, GPU completion or cleanup changes. Remove if an independent planner, scheduler, resource lifetime, publication owner or fixture owner enters this seam. Remove when the analyzer models this cohesive boundary.",
-      "reviewDate": "2026-11-10",
-      "astHash": "4d7df3a1ff248b2ca15835be8d001e94279f3e50b4beee96a198355e8ffa25b6",
-      "signatureHash": "0ca0935c4069535841f4856d8e5b566e802aad9cd1b724697e5acf4bcec410b4"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/offscreen/project-export/shared-composition.ts",
-      "symbol": "createSharedProjectComposition",
-      "owner": "extension:offscreen:project-export",
-      "reason": "tool-noise: The export adapter lends retained sampler passes to one job materializer. Its frame and time map shares the preparation result lifetime. Decoding, enhancement planning, GPU submission and encoding remain outside this adapter. Independent structural diagnosis confirmed this exact owner. Final architecture review must check the completed candidate.",
-      "removalCondition": "Remove when this AST or signature changes. Reassess source identity, demand density, resource retention, GPU completion or cleanup changes. Remove if an independent planner, scheduler, resource lifetime, publication owner or fixture owner enters this seam. Remove when the analyzer models this cohesive boundary.",
-      "reviewDate": "2026-11-10",
-      "astHash": "f6c7382a99ca6076d46f2315a894c6c6ea7ff4743cd5f1a12b157a0c344a3b3f",
-      "signatureHash": "bf539389f293687abda795d5637e7ece9f3d508fa013d4334ddd18e2f22470ab"
-    },
-    {
-      "rule": "structural-function-risk",
-      "file": "apps/extension/src/workflows/video/native-composition/gpu-preview-video.ts",
-      "symbol": "createNativeGpuVideoLayerBuilder",
-      "owner": "extension:app-core:workflows",
-      "reason": "tool-noise: Source placement, headers, masks and derived lenses describe one source pose. Caller callbacks retain acquisition, raster allocation and source release. Independent structural diagnosis confirmed this exact owner. Final architecture review must check the completed candidate.",
-      "removalCondition": "Remove when this AST or signature changes. Reassess source identity, demand density, resource retention, GPU completion or cleanup changes. Remove if an independent planner, scheduler, resource lifetime, publication owner or fixture owner enters this seam. Remove when the analyzer models this cohesive boundary.",
-      "reviewDate": "2026-11-10",
-      "astHash": "d7add3f5ac8cc865700e9ec126de80d17f76955513c24d12228899db7186dc98",
-      "signatureHash": "18e93a45cf20af07d8d0d7931cf51f232cde0cc2f61503f62f91e14488d95d64"
     },
     {
       "rule": "structural-file-risk",

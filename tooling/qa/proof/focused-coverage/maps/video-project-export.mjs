@@ -12,19 +12,6 @@ export const VIDEO_PROJECT_EXPORT_OWNER_MAPPINGS = [
   },
   {
     owner: 'video-project-export-runtime-authority',
-    productionFile:
-      'apps/extension/src/background/media/video/runtime/handlers/export/project-export.ts',
-    reason:
-      'Project export start/cancel capability ownership is covered by focused handler and router retry suites.',
-    testFiles: [
-      'apps/extension/src/background/media/video/runtime/handlers/export/project-export.test.ts',
-      'apps/extension/src/background/media/video/runtime/handlers/export/project-export.capability-reissue.test.ts',
-      'apps/extension/src/background/media/video/runtime/handlers/export/project-export.start-owner.test.ts',
-      'apps/extension/src/background/media/video/runtime/handlers/export/project-export.failure-boundaries.test.ts',
-    ],
-  },
-  {
-    owner: 'video-project-export-runtime-authority',
     productionFile: 'apps/extension/src/background/media/video/runtime/sender-policy.ts',
     reason: 'Video editor sender ownership is covered by sender-policy and router tests.',
     testFiles: [
@@ -94,86 +81,5 @@ export const VIDEO_PROJECT_EXPORT_OWNER_MAPPINGS = [
     productionFile: 'apps/extension/src/composition/persistence/export-ledger/types.ts',
     reason: 'Project export ledger owner fields are covered by focused ledger owner tests.',
     testFiles: ['apps/extension/src/composition/persistence/export-ledger/owner.test.ts'],
-  },
-  {
-    exclusive: true,
-    owner: 'video-project-export-frame-renderer',
-    productionFile: 'apps/extension/src/offscreen/project-export/renderer/frame.ts',
-    reason:
-      'Export frame composition is covered by focused frame, background, overlay, and effect runtime suites.',
-    testFiles: [
-      'apps/extension/src/offscreen/project-export/renderer/background.test.ts',
-      'apps/extension/src/offscreen/project-export/renderer/clip.test.ts',
-      'apps/extension/src/offscreen/project-export/renderer/frame.locked-overlays.motion-blur.test.ts',
-      'apps/extension/src/offscreen/project-export/renderer/frame.locked-overlays.test.ts',
-      'apps/extension/src/offscreen/project-export/render-loop/composite/frame.test.ts',
-      'apps/extension/src/offscreen/project-export/render-loop/frame-driven/render/frame.test.ts',
-      'apps/extension/src/offscreen/project-export/renderer/frame.test.ts',
-    ],
-  },
-  {
-    exclusive: true,
-    owner: 'video-project-export-composite-render-loop',
-    productionFile: 'apps/extension/src/offscreen/project-export/render-loop/composite/run.ts',
-    reason:
-      'Composite timing and lifecycle proof plus the export service suite cover render-loop orchestration.',
-    testFiles: [
-      'apps/extension/src/offscreen/project-export/render-loop/composite/run.lifecycle.test.ts',
-      'apps/extension/src/offscreen/project-export/service/lifecycle.test.ts',
-    ],
-  },
-  {
-    owner: 'video-project-export-editor-cancel',
-    productionFile: 'apps/extension/src/video-editor/project/operations/export.ts',
-    reason:
-      'Editor cancel token reissue and retry behavior is covered by focused export helper tests.',
-    testFiles: ['apps/extension/src/video-editor/project/operations/export.test.ts'],
-  },
-  {
-    owner: 'video-project-export-editor-cancel',
-    productionFile: 'apps/extension/src/video-editor/runtime/commands/export.ts',
-    reason: 'Editor cancel UI state transitions are covered by focused action-handler tests.',
-    testFiles: ['apps/extension/src/video-editor/runtime/commands/export.test.tsx'],
-  },
-  {
-    owner: 'video-project-export-editor-cancel',
-    productionFile: 'apps/extension/src/video-editor/runtime/commands/types.ts',
-    reason: 'Action handler export params are covered by focused action-handler tests.',
-    testFiles: ['apps/extension/src/video-editor/runtime/commands/export.test.tsx'],
-  },
-  {
-    owner: 'video-project-export-editor-cancel',
-    productionFile: 'apps/extension/src/video-editor/state/export-state/actions.ts',
-    reason: 'Non-terminal export cancellation failure state is covered by focused store tests.',
-    testFiles: [
-      'apps/extension/src/video-editor/state/export-state/cancellation.test.ts',
-      'apps/extension/src/video-editor/state/export-state/index.test.ts',
-      'apps/extension/src/video-editor/state/export-state/repeated-export.test.ts',
-    ],
-  },
-  {
-    owner: 'video-project-export-editor-cancel',
-    productionFile: 'apps/extension/src/video-editor/state/export-state/transitions.ts',
-    reason: 'Non-terminal export cancellation failure state is covered by focused store tests.',
-    testFiles: [
-      'apps/extension/src/video-editor/state/export-state/cancellation.test.ts',
-      'apps/extension/src/video-editor/state/export-state/index.test.ts',
-      'apps/extension/src/video-editor/state/export-state/repeated-export.test.ts',
-    ],
-  },
-  {
-    owner: 'video-project-export-editor-cancel',
-    productionFile: 'apps/extension/src/video-editor/state/export-state/index.ts',
-    reason: 'Export state facade wiring is covered by focused store cancellation tests.',
-    testFiles: ['apps/extension/src/video-editor/state/export-state/cancellation.test.ts'],
-  },
-  {
-    owner: 'video-project-export-editor-cancel',
-    productionFile: 'apps/extension/src/video-editor/state/types.ts',
-    reason: 'Export store action surface is covered by focused store and action-handler tests.',
-    testFiles: [
-      'apps/extension/src/video-editor/state/export-state/cancellation.test.ts',
-      'apps/extension/src/video-editor/runtime/commands/export.test.tsx',
-    ],
   },
 ];

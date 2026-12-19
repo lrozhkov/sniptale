@@ -65,12 +65,6 @@ export const SHARED_DESIGN_SYSTEM_FEEDBACK_REGISTRY: DesignSystemRegistryEntry[]
           'apps/extension/src/settings/sections/ai/prompts/templates/content.tsx',
         ]
       ),
-      usage(
-        'video-editor.loading-screen',
-        'Видео-редактор > Loading screen',
-        'Video editor > Loading screen',
-        ['apps/extension/src/video-editor/shell/status-screen/index.tsx']
-      ),
     ],
     status: 'active',
     previewFidelity: 'canonical',

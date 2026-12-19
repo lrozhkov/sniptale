@@ -1,14 +1,8 @@
-import { readNativeVideoProject } from '../support/native-video-project';
-import { encodedNativeVideoSamples } from '../support/native-video-export-proof';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { normalizeVideoProjectCursorSkin } from '../../../../apps/extension/src/features/video/project/cursor';
 import { betaV1Fixture } from '../../../../apps/extension/src/composition/persistence/infrastructure/indexed-db/fixtures/beta-v1';
-import {
-  applyHarnessBootstrap,
-  GALLERY_HARNESS_PATH,
-  VIDEO_EDITOR_HARNESS_PATH,
-} from '../extension-critical.helpers';
+import { applyHarnessBootstrap, GALLERY_HARNESS_PATH } from '../extension-critical.helpers';
 import { PRIMARY_BROWSER_VIEWPORTS } from '../support/browser-viewport';
 import { translate } from '../support/catalog-fixture';
 import { startHostServer } from '../support/host-server';
@@ -457,7 +451,7 @@ for (const viewport of [
   });
 }
 
-test('Native cursor appearance follows recorded coordinates and accepts manual points', async ({
+test('a new cursor motion inherits the recorded track appearance after reload', async ({
   page,
 }, info) => {
   await page.setViewportSize({ width: 1280, height: 560 });
@@ -480,87 +474,16 @@ test('Native cursor appearance follows recorded coordinates and accepts manual p
     await expect
       .poll(async () => (await persistedReviewContent(page))?.cursorMotions?.[0]?.inherit)
       .toEqual({ appearance: true });
-    await dialog.locator('[data-ui="gallery.videoReview.moreActions"]').click();
-    await page
-      .getByRole('menuitem', { name: label('gallery.videoReview.openVideoEditor') })
-      .click();
-    await expect
-      .poll(() => page.evaluate(() => window.__sniptaleHarness?.getCreatedTabs().length))
-      .toBe(1);
-    const tab = await page.evaluate(() => window.__sniptaleHarness!.getCreatedTabs()[0]!);
-    await page.goto(host.origin + VIDEO_EDITOR_HARNESS_PATH + new URL(tab.url!).search);
-    await page.locator('[data-ui="video-editor.timeline.surface"]').waitFor({ timeout: 10000 });
-    const project = (await readNativeVideoProject(page))!;
-    const clip = project.clips.find((item) => item.type === 'VIDEO')!;
-    const item = page.locator(`[data-project-timeline-clip="${clip.id}"]`);
-    await item.click();
-    const saved = async () => (await readNativeVideoProject(page))?.sourceInteractionDocuments?.[0];
-    expect(await saved()).toMatchObject({
-      cursorAppearance: { shape: 'crosshair' },
-      cursorMotions: [{ inherit: { appearance: true } }],
-    });
-    await page
-      .getByText(label('gallery.videoReview.cursorMotionTrack'), { exact: true })
-      .first()
-      .click({ timeout: 5000 });
-    const panel = page.locator('[data-ui="video-editor.source-cursor"]');
-    await panel
-      .getByRole('button', {
-        name: label('gallery.videoReview.cursorAppearanceDynamic'),
-        exact: true,
-      })
-      .click({ timeout: 5000 });
-    await expect.poll(saved).toMatchObject({ cursorAppearance: { mode: 'dynamic' } });
-    await page.keyboard.press('Control+z');
-    await expect.poll(saved).toMatchObject({ cursorAppearance: { mode: 'fixed' } });
-    await panel
-      .getByRole('button', { name: label('gallery.videoReview.focusKeyHold'), exact: true })
-      .click({ timeout: 5000 });
-    await expect
-      .poll(async () => (await saved())?.cursorMotions[0]?.points[0]?.easing)
-      .toBe('hold');
-    await page.screenshot({ path: info.outputPath('cursor-native.png'), fullPage: false });
     await page.reload();
-    const bounds = (await item.boundingBox())!;
-    const ruler = (await page.locator('[data-ui="video-editor.timeline.ruler"]').boundingBox())!;
-    await page.mouse.click(bounds.x + (bounds.width * 2.5) / clip.duration, ruler.y + 10);
+    await expect(dialog).toBeVisible();
     await expect
-      .poll(async () => (await saved())?.cursorMotions[0]?.points[0]?.easing)
-      .toBe('hold');
-    const points = [0.3, 0.32, 0.34, 0.36].flatMap((x) =>
-      [0.47, 0.5, 0.53, 0.56].map((y) => ({ time: 2.5, x, y }))
-    );
-    const baseline = await webcamVideoPixels(
-      page,
-      (await readFile(sourceMedia)).toString('base64'),
-      points
-    );
-    const probes = points.map(({ x, y, time }, i) => ({
-      x: Math.floor(x * project.width),
-      y: Math.floor(y * project.height),
-      time,
-      expected: baseline.pixels[i]!.slice(0, 3),
-    }));
-    await expect
-      .poll(() =>
-        page.locator('[data-preview-stage-canvas]').evaluate((node: HTMLCanvasElement, samples) => {
-          const ctx = document.createElement('canvas').getContext('2d')!;
-          ctx.drawImage(node, 0, 0, 160, 90);
-          return samples.filter(({ x, y, expected }) =>
-            expected.some((v, i) => Math.abs(ctx.getImageData(x, y, 1, 1).data[i]! - v) > 85)
-          ).length;
-        }, probes)
-      )
-      .toBeGreaterThan(1);
-    const exported = await encodedNativeVideoSamples(
-      page,
-      host.origin,
-      (await readNativeVideoProject(page))!,
-      'WEBM',
-      probes,
-      { start: 0, end: 3 }
-    );
-    expect(exported.samples.filter((sample) => sample.error > 28).length).toBeGreaterThan(1);
+      .poll(async () => (await persistedReviewContent(page))?.cursorMotions?.[0]?.inherit)
+      .toEqual({ appearance: true });
+    await expect(
+      dialog.locator('[data-review-removal-key^="cursor-motion:"]').first()
+    ).toBeVisible();
+    await expect(dialog.locator('canvas[data-preview-front="true"]').first()).toBeVisible();
+    await page.screenshot({ path: info.outputPath('cursor-inheritance.png'), fullPage: false });
   } finally {
     await new Promise<void>((resolve, reject) =>
       host.server.close((error) => (error ? reject(error) : resolve()))

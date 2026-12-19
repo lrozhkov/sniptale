@@ -36,9 +36,9 @@ The shared open UI root remains page-readable: its raster host exposes no image,
 
 Extension and editing page runtimes own their page shells and page-local workflows. [Generated project facts](../engineering/project-facts.md) projects the changing inventory from the [machine runtime registry](../../tooling/qa/guards/architecture/runtime-topology/runtime-topology.data.json). Durable state remains in named persistence owners. Apply the [video-editor layering rules](video-editor-layering.md) inside the video-editor runtime.
 
-Private source retirement uses a shared native asset-resource reader gate. Gallery acquires it before source/workspace admission and releases it after ordered session disposal drains. Standalone Montage and Image, including embedded Image, admit their mounted page children only after acquiring a reader. Scenario editing sessions and complete backup reads additionally hold the same gate through their existing project/resource adapters. Gallery export holds a separate reader through preparation and output settlement.
+Private source retirement uses a shared native asset-resource reader gate. Gallery acquires it before source/workspace admission and releases it after ordered session disposal drains. Standalone Review and Image, including embedded Image, admit their mounted page children only after acquiring a reader. Scenario editing sessions and complete backup reads additionally hold the same gate through their existing project/resource adapters. Gallery export holds a separate reader through preparation and output settlement.
 
-Offscreen project export acquires before consuming persisted input and transfers the reader to its detached job until final cleanup. Bounded pending export inputs protect the preceding handoff. Causal maintenance requests an exclusive gate with `ifAvailable` and never waits on mounted readers. Browser termination releases native leases. Canceled beforeunload does not release them.
+Causal maintenance requests an exclusive gate with `ifAvailable` and never waits on mounted readers. Browser termination releases native leases. Canceled beforeunload does not release them.
 
 These leases protect source identity and bytes, and introduce no second document authority.
 
@@ -72,15 +72,15 @@ Real pause/stop still stop observation. The implementation uses no helper tab, f
 
 ## Offscreen
 
-`apps/extension/src/offscreen/offscreen.ts` owns delegated media capture, recording, viewport, export, clipboard image delivery, and voice-input work. `apps/extension/src/background/offscreen-document` owns document lifecycle.
+`apps/extension/src/offscreen/offscreen.ts` owns delegated media capture, recording, viewport, clipboard image delivery, and voice-input work. `apps/extension/src/background/offscreen-document` owns document lifecycle.
 
-Offscreen `READY` and challenge-bound readiness probes attest to installed command listeners. They do not await IndexedDB admission, publication recovery, export reconciliation, or Library maintenance. Each caller owns its readiness timeout and abort. Only a checked runtime failure or an explicit lifecycle close invalidates the document. An inconclusive probe does not authorize closing a potentially active document.
+Offscreen `READY` and challenge-bound readiness probes attest to installed command listeners. They do not await IndexedDB admission, publication recovery, or Library maintenance. Each caller owns its readiness timeout and abort. Only a checked runtime failure or an explicit lifecycle close invalidates the document. An inconclusive probe does not authorize closing a potentially active document.
 
 Page Package downloads explicitly prepare offscreen admission and publication recovery before collecting pages or holding staged/output publication leases. Preparation has a caller-owned deadline and cancellation. It does not cancel shared data readiness. Lease creation requires completed preparation on the current connection and rejects a cold connection or a connection after termination without queuing admission under publication locks.
 
 Storage-backed commands prepare data lazily. Admission and publication recovery coalesce within one database connection. Termination invalidates them. Failed flights can retry. Recording registers its source binding and reserves `BEGIN` before preparation, with a bounded deadline and immediate STOP cancellation.
 
-Export registers its job before preparing data or consuming its input. Cancellation prevents late capture or rendering. It does not cancel a shared database admission. Export capabilities and cancellation use their existing session ledger without IndexedDB readiness. Raster commands clean expired jobs locally rather than clearing all jobs on startup.
+At startup, the background worker marks interrupted Montage exports as failed before it removes their temporary inputs. If a running job remains, the worker verifies offscreen closure during local data erasure. The worker then checks the terminal status of that job in the session ledger. Raster commands clean expired jobs locally rather than clearing all jobs on startup.
 
 Gallery schedules one cancellable maintenance pass after the first successful snapshot of its mounted library. Presentation refreshes, focus and maintenance sync events do not restart or cancel that pass. Unmount cancels it. Orphan discovery reads object IDs, reference keys and active writing/ready claims without parsing domain documents or holding a lifecycle lock. Up to 32 candidates acquire the existing lifecycle and available object locks without waiting.
 
@@ -202,7 +202,7 @@ Action availability remains an independent runtime decision. Section titles and 
 
 ### Audio operations
 
-`background/ai/audio` owns the `sniptale-gallery-audio-job` Port for Gallery, Montage and Scenario pages. The transport retains its existing name. Background checks the exact top-level extension document and binds its consumer for the Port lifetime. Gallery permits transcription and video speech. Montage permits saved project-clip transcription and saved project-text speech. Scenario permits only authored Scenario speech. A trusted sender cannot submit another consumer's scope.
+`background/ai/audio` owns the `sniptale-gallery-audio-job` Port for Gallery, standalone Review and Scenario pages. The transport retains its existing name. Background checks the exact top-level extension document and binds its consumer for the Port lifetime. Both Review hosts permit transcription and video speech. Scenario permits only authored Scenario speech. A trusted sender cannot submit another consumer's scope.
 
 For Gallery, background replays the durable workspace. It checks the workspace revision and discriminated original/voiceover target.
 
@@ -216,7 +216,7 @@ Before the POST, recheck provider configuration, secret availability and optiona
 
 No automatic retry or resumable paid job exists. Ports carry only parsed text, timing data, fixed errors and scoped handles, never audio bytes or credentials.
 
-Scenario speech binds the saved project revision, slide, action and SHA256 of the exact authored text. The canonical gate uses `readScenarioViewingSnapshot`, without publication recovery or editor writes. It checks the source before egress, after response and at temporary staging boundaries. Scenario requires an approved provider identity before permission or secret activation. The shared runtime-neutral client resides under `workflows/audio-jobs`. Gallery, Montage and Scenario retain separate workflow and UI owners.
+Scenario speech binds the saved project revision, slide, action and SHA256 of the exact authored text. The canonical gate uses `readScenarioViewingSnapshot`, without publication recovery or editor writes. It checks the source before egress, after response and at temporary staging boundaries. Scenario requires an approved provider identity before permission or secret activation. The shared runtime-neutral client resides under `workflows/audio-jobs`. Review and Scenario retain separate workflow and UI owners.
 
 The Scenario page explicitly saves the source before generation without changing its autosave preference. The mounted form owns sequential requests, cancellation and disposable preview Blobs. Apply remains unavailable until generation settles. Each explicit Apply uses the current page snapshot and aggregate revision through the existing narration import. It checks frozen source text and expected narration after asynchronous preparation. Serial Apply uses each accepted snapshot for the next import, without another writer or atomic batch operation. Earlier accepted imports survive a later failure. Project replacement or page disposal ends the form lifetime.
 

@@ -1,6 +1,4 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
-import { readNativeVideoProject } from '../support/native-video-project';
-import { encodedNativeVideoSamples } from '../support/native-video-export-proof';
 import { writeFile } from 'node:fs/promises';
 import { PRIMARY_BROWSER_VIEWPORTS } from '../support/browser-viewport';
 import { enableGpuPreviewProof } from '../support/gpu-preview-proof';
@@ -12,11 +10,7 @@ import {
   replaceNativeReviewWorkspace,
 } from '../support/native-review-workspace';
 import { persistedReviewContent } from '../support/voiceover-speech-fixture';
-import {
-  applyHarnessBootstrap,
-  GALLERY_HARNESS_PATH,
-  VIDEO_EDITOR_HARNESS_PATH,
-} from '../extension-critical.helpers';
+import { applyHarnessBootstrap, GALLERY_HARNESS_PATH } from '../extension-critical.helpers';
 import { translate } from '../support/catalog-fixture';
 import { DB_NAME } from '../../../../apps/extension/src/composition/persistence/infrastructure/indexed-db/core.stores';
 import { parseVideoWorkspace } from '../../../../apps/extension/src/composition/persistence/review-workspaces/parser';
@@ -57,13 +51,16 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     const host = await startHostServer();
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
-    const dialog = page.locator('dialog');
+    const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
     const button = (key: Parameters<typeof translate>[0]) =>
       dialog.getByRole('button', { name: translate(key, 'en'), exact: true });
     const close = async () => {
-      await dialog
-        .locator('header')
-        .getByRole('button', { name: translate('common.actions.close', 'en'), exact: true })
+      await dialog.locator('[data-ui="gallery.videoReview.moreActions"]').click();
+      await page
+        .getByRole('menuitem', {
+          name: translate('gallery.videoReview.back', 'en'),
+          exact: true,
+        })
         .click();
       await expect(dialog).toHaveCount(0);
     };
@@ -126,11 +123,10 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
       await page.locator('[data-ui="gallery.videoReview.enter"]').click();
       await button('gallery.videoReview.advancedEditing').click();
-      await expect
-        .poll(() => readNativeReviewWorkspace(page, 'recording:beta-v1-recording'))
-        .not.toBeNull();
+      await expect(page).toHaveURL(/mediaId=recording%3Aquick-project%3A/);
+      const projectId = new URL(page.url()).searchParams.get('mediaId')!;
       await close();
-      const workspace = (await readNativeReviewWorkspace(page, 'recording:beta-v1-recording'))!;
+      const workspace = (await readNativeReviewWorkspace(page, projectId))!;
       const document = replayReviewHistory(
         workspace.history,
         workspace.cursor,
@@ -286,7 +282,8 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
         });
         await close();
       }
-      if (viewport.name === '1920x900') await checkFullEditorTransfer(page, host.origin, info);
+      if (viewport.name === '1920x900')
+        await checkRotatedCombination(page, host.origin, info, projectId);
       await writeFile(
         info.outputPath('combination-playback.json'),
         JSON.stringify(metrics, null, 2)
@@ -299,8 +296,12 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
   });
 }
 
-async function checkFullEditorTransfer(page: Page, origin: string, info: TestInfo) {
-  const aggregateId = 'recording:beta-v1-recording';
+async function checkRotatedCombination(
+  page: Page,
+  origin: string,
+  info: TestInfo,
+  aggregateId: string
+) {
   const saved = (await readNativeReviewWorkspace(page, aggregateId))!;
   const document = replayReviewHistory(
     saved.history,
@@ -346,7 +347,7 @@ async function checkFullEditorTransfer(page: Page, origin: string, info: TestInf
   await page.goto(
     `${origin}${GALLERY_HARNESS_PATH}?mediaId=${encodeURIComponent(aggregateId)}&mode=edit`
   );
-  const dialog = page.locator('dialog');
+  const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
   const galleryVideo = dialog.locator('video').first();
   await galleryVideo.evaluate((node) => {
     node.currentTime = 3;
@@ -359,90 +360,4 @@ async function checkFullEditorTransfer(page: Page, origin: string, info: TestInf
     path: info.outputPath('gallery-rotated-combination.png'),
     fullPage: false,
   });
-  await dialog.locator('[data-ui="gallery.videoReview.openExport"]').click();
-  const before = (await page.evaluate(() => window.__sniptaleHarness?.getCreatedTabs() ?? []))
-    .length;
-  await dialog.locator('[data-ui="gallery.videoReview.openVideoEditor"]').click();
-  await expect
-    .poll(
-      async () =>
-        (await page.evaluate(() => window.__sniptaleHarness?.getCreatedTabs() ?? [])).length
-    )
-    .toBe(before + 1);
-  const created = (await page.evaluate(() => window.__sniptaleHarness?.getCreatedTabs() ?? [])).at(
-    -1
-  );
-  if (!created?.url) throw new Error('Missing full-editor transfer route');
-  const query = new URL(created.url).searchParams;
-  await page.goto(`${origin}${VIDEO_EDITOR_HARNESS_PATH}?${query}`);
-  await page.locator('[data-ui="video-editor.timeline.surface"]').waitFor();
-  await expect
-    .poll(
-      async () =>
-        (await readNativeVideoProject(page))?.motionRegions?.filter((region) => region.border)
-          .length
-    )
-    .toBe(3);
-  const project = (await readNativeVideoProject(page))!;
-  expect(project.motionRegions?.find((region) => region.spotlight)?.spotlight).toEqual(edgeLens);
-  expect(project.width).toBe(1920);
-  expect(project.height).toBe(1080);
-  expect(
-    project.motionRegions?.filter((region) => region.border).map((region) => region.border)
-  ).toEqual(content.zoom.regions.filter((region) => region.border).map((region) => region.border));
-  expect(project.motionRegions?.find((region) => region.perspective?.enabled)?.perspective).toEqual(
-    perspective
-  );
-  expect(project.actionFeedback?.[0]?.keyStyles).toEqual(content.keyAnimations);
-  expect(project.actionFeedback?.[0]?.gestureStyles).toEqual(content.clickAnimations);
-  await page.reload();
-  await page.locator('[data-ui="video-editor.timeline.surface"]').waitFor();
-  expect((await readNativeVideoProject(page))?.motionRegions).toEqual(project.motionRegions);
-  expect((await readNativeVideoProject(page))?.actionFeedback).toEqual(project.actionFeedback);
-  const playhead = page.locator('[data-ui="video-editor.timeline.playhead-handle"]');
-  await playhead.press('Home');
-  const thirdSecond = page
-    .locator('[data-ui="video-editor.timeline.ruler"]')
-    .getByText('0:03', { exact: true })
-    .locator('..');
-  await thirdSecond.click({ position: { x: 1, y: 15 } });
-  await expect
-    .poll(async () => Number(await playhead.getAttribute('aria-valuenow')))
-    .toBeGreaterThan(2.9);
-  expect(Number(await playhead.getAttribute('aria-valuenow'))).toBeLessThan(3.1);
-  const beforePlay = Number(await playhead.getAttribute('aria-valuenow'));
-  const toolbar = page.locator('[data-ui="video-editor.timeline.toolbar"]');
-  await toolbar
-    .getByRole('button', { name: translate('videoEditor.timeline.play', 'en'), exact: true })
-    .click();
-  await expect
-    .poll(async () => Number(await playhead.getAttribute('aria-valuenow')))
-    .toBeGreaterThan(beforePlay + 0.1);
-  await toolbar
-    .getByRole('button', { name: translate('videoEditor.timeline.pause', 'en'), exact: true })
-    .click();
-  await expect(page.locator('[data-preview-stage-canvas]')).toBeVisible();
-  await page.screenshot({
-    path: info.outputPath('transferred-rotated-combination.png'),
-    fullPage: false,
-  });
-  const output = await encodedNativeVideoSamples(
-    page,
-    origin,
-    project,
-    'WEBM',
-    // Exact color parity is covered by the composition proof; this checks native file decode.
-    [{ time: 0.025, x: 0, y: 0, expected: [] }],
-    { start: 2, end: 2.1 }
-  );
-  expect(output.width).toBe(project.width);
-  expect(output.height).toBe(project.height);
-  expect(Math.abs(output.duration - 0.1)).toBeLessThan(0.03);
-  expect(output.size).toBeGreaterThan(1000);
-  expect(output.samples).toHaveLength(1);
-  expect(output.samples[0]!.pixel[3]).toBe(255);
-  await writeFile(
-    info.outputPath('transferred-combination-export.json'),
-    JSON.stringify(output, null, 2)
-  );
 }

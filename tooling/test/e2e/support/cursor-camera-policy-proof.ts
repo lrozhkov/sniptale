@@ -1,13 +1,15 @@
 import { expect, type Page, type TestInfo } from '@playwright/test';
-import { parseCameraFollowSettings } from '../../../../apps/extension/src/features/video/project/camera/cursor-policy';
 import {
   replayReviewHistory,
   reviewAdvancedContentBaseline,
 } from '../../../../apps/extension/src/features/video/review/document';
-import { betaV1Fixture } from '../../../../apps/extension/src/composition/persistence/infrastructure/indexed-db/fixtures/beta-v1';
 import { translate } from './catalog-fixture';
-import { addReviewFocus, installReviewModeChoice } from './quick-editor-media-fixture';
-import { readNativeReviewWorkspace } from './native-review-workspace';
+import {
+  addReviewFocus,
+  installReviewModeChoice,
+  readFixtureReviewWorkspace,
+} from './quick-editor-media-fixture';
+
 import type { applyHarnessBootstrap } from '../extension-critical.helpers';
 
 export async function applyCameraPolicyBootstrap(
@@ -36,8 +38,10 @@ export async function applyCameraPolicyBootstrap(
 export async function openGalleryCursorScene(page: Page, locale: 'ru' | 'en' = 'en') {
   await installReviewModeChoice(page);
   const label = (key: Parameters<typeof translate>[0]) => translate(key, locale);
-  await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
-  await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+  if (!new URL(page.url()).searchParams.get('mediaId')?.startsWith('recording:quick-project:')) {
+    await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+    await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+  }
   const dialog = page.locator('dialog');
   const advanced = dialog.getByRole('button', {
     name: label('gallery.videoReview.advancedEditing'),
@@ -52,7 +56,9 @@ export async function openGalleryCursorScene(page: Page, locale: 'ru' | 'en' = '
 }
 
 export async function readReviewContent(page: Page, recordingId: string) {
-  const workspace = await readNativeReviewWorkspace(page, `recording:${recordingId}`);
+  const workspace = await readFixtureReviewWorkspace(page);
+  if (workspace)
+    expect(workspace.sourceMediaId ?? workspace.aggregateId).toBe(`recording:${recordingId}`);
   return workspace
     ? replayReviewHistory(
         workspace.history,
@@ -61,30 +67,6 @@ export async function readReviewContent(page: Page, recordingId: string) {
         workspace.baseline ?? reviewAdvancedContentBaseline(workspace.advanced)
       ).advancedContent
     : undefined;
-}
-
-async function readProjectPolicy(page: Page, id: string) {
-  const raw = await page.evaluate(
-    async ({ databaseName, id }) => {
-      const db = await new Promise<IDBDatabase>((resolve, reject) => {
-        const request = indexedDB.open(databaseName);
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
-      });
-      try {
-        return await new Promise<unknown>((resolve, reject) => {
-          const transaction = db.transaction('video_projects', 'readonly');
-          const request = transaction.objectStore('video_projects').get(id);
-          request.onsuccess = () => resolve(request.result?.project?.cameraFollowDefaults);
-          request.onerror = () => reject(request.error);
-        });
-      } finally {
-        db.close();
-      }
-    },
-    { databaseName: betaV1Fixture.databaseName, id }
-  );
-  return parseCameraFollowSettings(raw);
 }
 
 export async function verifyGalleryCameraPolicy(page: Page, info: TestInfo, recordingId: string) {
@@ -164,58 +146,6 @@ export async function verifyGalleryCameraPolicy(page: Page, info: TestInfo, reco
     await page.screenshot({
       path: info.outputPath(`gallery-camera-inheritance-${variant.locale}-${variant.theme}.png`),
       fullPage: false,
-    });
-  }
-}
-
-export async function verifyMontageCameraPolicy(page: Page, info: TestInfo, projectId: string) {
-  for (const variant of [
-    { locale: 'en' as const, theme: 'light' },
-    { locale: 'ru' as const, theme: 'dark' },
-  ]) {
-    const url = new URL(page.url());
-    url.searchParams.set('locale', variant.locale);
-    url.searchParams.set('theme', variant.theme);
-    await page.goto(url.href);
-    const policyLabel = (key: Parameters<typeof translate>[0]) => translate(key, variant.locale);
-    await page.locator('[data-ui="video-editor.viewer.scene"]').click();
-    await page
-      .locator('nav')
-      .getByRole('button', {
-        name: policyLabel('videoEditor.sidebar.cursorFocusPathTitle'),
-        exact: true,
-      })
-      .click();
-    const policy = page.locator(
-      '[data-ui="cursorFocusPath.settings"] [data-ui="cameraFollow.settings"]'
-    );
-    const zone = policy.getByRole('textbox', {
-      name: policyLabel('videoEditor.sidebar.cameraZoneSize'),
-      exact: true,
-    });
-    await zone.fill('80');
-    await zone.press('Enter');
-    await policy
-      .getByRole('button', {
-        name: policyLabel('videoEditor.sidebar.cameraMovement'),
-        exact: true,
-      })
-      .click();
-    await page
-      .getByRole('option', { name: policyLabel('videoEditor.sidebar.cameraCalm'), exact: true })
-      .click();
-    await expect
-      .poll(() => readProjectPolicy(page, projectId))
-      .toMatchObject({ zoneSize: 0.8, transitionDuration: 0.65 });
-    await policy.scrollIntoViewIfNeeded();
-    await page.screenshot({
-      path: info.outputPath(`standalone-camera-defaults-${variant.locale}-${variant.theme}.png`),
-      fullPage: false,
-    });
-    await page.reload();
-    expect(await readProjectPolicy(page, projectId)).toMatchObject({
-      zoneSize: 0.8,
-      transitionDuration: 0.65,
     });
   }
 }

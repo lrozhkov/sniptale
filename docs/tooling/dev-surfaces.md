@@ -36,11 +36,11 @@ The launcher prints a localhost URL and the worktree path. Open that URL in your
 
 The settings sandbox in source mode keeps the settings page HTML and styles. It mounts the settings entrypoint after preparing browser adapters. Use the sidebar or a settings deep link to inspect each section. The voice input page shows the browser speech engine as unavailable. Mock settings reset on reload. Use `--theme light` or `--theme dark` and `--locale ru` or `--locale en` to check the interface in a regular browser tab.
 
-The seven main profiles are `video-editor`, `image-editor`, `gallery-editor`, `popup`, `settings`, `library`, and `scenario-editor`. Additional profiles are `components`, `image-inspector`, and `audio-preview`. The main profiles mount production page entries. Additional profiles reuse existing diagnostic pages.
+The seven main profiles are `video-editor`, `image-editor`, `gallery-editor`, `popup`, `settings`, `library`, and `scenario-editor`. Additional profiles are `components`, `image-inspector`, and `content-preparation`. The main profiles mount production page entries. Additional profiles reuse existing diagnostic pages.
 
 `--fixture` selects one supported media backup archive for production import. An extension build ZIP is not a media backup. The launcher retains production archive validation. Successful import retains local edits through reload and navigation. An import failure displays an error and prevents page admission. The browser does not substitute a generated project after an archive failure.
 
-`--id` selects the existing image, media, scenario, or video project for that profile. Without an ID, the browser selects a suitable existing root when one exists. The diagnostic report identifies the selected root. `window.__sniptaleDevSurface` reports preparation status, selected identity, composition dimensions, and errors in a manual browser.
+`--id` selects the existing image, media, scenario, or video project for that profile. The standalone video editor accepts a Review workspace ID. Without an ID, the browser selects a suitable existing root when one exists. The diagnostic report identifies the selected root. `window.__sniptaleDevSurface` reports preparation status, selected identity, composition dimensions, and errors in a manual browser.
 
 ## Source and built modes
 
@@ -66,9 +66,9 @@ Managed diagnostics require the installed Playwright Chromium browser. The brows
 
 `--screenshot`, `--errors`, and `--trace` create requested artifacts under `.tmp/dev-surface/runs/`. Each diagnostic run also writes `summary.json`. Browser profiles retain imported data between managed runs on the same port. Close other managed sessions before another run uses that profile. Managed gallery diagnostics select Advanced editing through the production chooser when it appears. A manual URL retains the production mode choice.
 
-`--time` supports the video and gallery editors. Native video navigation uses the visible playhead control and selects the nearest available frame. Gallery navigation clicks the visible ruler and checks the accepted position within two timeline pixels or 0.05 seconds. These operations use production interactions. They do not write internal project state.
+`--time` supports the video and gallery editors. Both profiles use Review. The diagnostic clicks the visible ruler and checks the accepted position within two timeline pixels or 0.05 seconds. These operations use production interactions. They do not write internal project state.
 
-`--tool` supports the image editor, image inspector, and gallery editor. `--inspector` supports the same profiles. Pass the exact accessible button label in the selected locale. Unavailable, ambiguous, or disabled controls fail explicitly. Other profile combinations refuse these options before browser startup.
+`--tool` supports the image editor, image inspector, gallery editor, and standalone video editor. `--inspector` supports the same profiles. Pass the exact accessible button label in the selected locale. Unavailable, ambiguous, or disabled controls fail explicitly. Other profile combinations refuse these options before browser startup.
 
 ## Inspect and stop
 

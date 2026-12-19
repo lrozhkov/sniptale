@@ -148,13 +148,12 @@ it('records action owner metadata next to each registry entry', () => {
   expect(getActionRouteMetadata(`video-runtime:${VideoMessageType.START_PROJECT_EXPORT}`)).toEqual(
     expect.objectContaining({
       actionKind: 'video-runtime',
-      acceptedSenderClass: 'video editor owner presenting project-export start/cancel authority',
+      acceptedSenderClass: 'no sender for retired project export controls',
       authorityFamily: 'project-export-capability',
       keepChannelBehaviorSource: 'video-runtime-project-export-authority',
-      ownerModule:
-        'apps/extension/src/background/media/video/runtime/handlers/export/project-export.ts',
-      requiredAuthority: 'project export start/cancel preauthorization',
-      responseShape: 'project export start/cancel route response',
+      ownerModule: 'apps/extension/src/background/runtime/routing/action-kernel/handlers.ts',
+      requiredAuthority: 'no available project export authority',
+      responseShape: 'project export refusal',
     })
   );
   expect(getActionRouteMetadata(`tab:${MessageType.SCENARIO_GET_SESSION}`)).toEqual(

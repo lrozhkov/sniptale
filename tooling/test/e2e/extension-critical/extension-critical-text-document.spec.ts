@@ -6,7 +6,6 @@ import {
   reviewDocumentBaseline,
 } from '../../../../apps/extension/src/features/video/review/document';
 import type { ReviewTextFragment } from '../../../../apps/extension/src/features/video/review/text-document';
-import { projectVideoProjectTextFragment } from '../../../../apps/extension/src/features/video/project/text/projection';
 import { buildReviewTimeMap } from '../../../../apps/extension/src/features/video/review/timeline';
 import { parseVideoWorkspace } from '../../../../apps/extension/src/composition/persistence/review-workspaces/parser';
 import { seedReviewVideo } from '../support/quick-editor-media-fixture';
@@ -14,14 +13,8 @@ import {
   readNativeReviewWorkspace,
   replaceNativeReviewWorkspace,
 } from '../support/native-review-workspace';
-import { readNativeVideoProject } from '../support/native-video-project';
 import { startHostServer } from '../support/host-server';
-import { chooseInspectorValue } from '../support/inspector-utilities';
-import {
-  applyHarnessBootstrap,
-  GALLERY_HARNESS_PATH,
-  VIDEO_EDITOR_HARNESS_PATH,
-} from '../extension-critical.helpers';
+import { applyHarnessBootstrap, GALLERY_HARNESS_PATH } from '../extension-critical.helpers';
 
 type Message = Parameters<typeof translate>[0];
 const fragments: ReviewTextFragment[] = Array.from({ length: 56 }, (_, index) => ({
@@ -84,13 +77,6 @@ const galleryTime = (page: Page) =>
   page
     .locator('[data-ui="gallery.videoReview.stage"] video')
     .evaluate((video: HTMLVideoElement) => video.currentTime);
-const nativeTime = async (page: Page) =>
-  Number(
-    await page
-      .locator('[data-ui="video-editor.timeline.playhead-handle"]')
-      .getAttribute('aria-valuenow')
-  );
-
 async function textPoint(node: Locator, end: boolean) {
   return node.evaluate((element, last) => {
     const text = [...element.childNodes].find((child) => child.nodeType === Node.TEXT_NODE);
@@ -441,156 +427,6 @@ for (const variant of [
       await expect(document.locator('[data-ui="text-document"]')).toHaveCount(0);
       await view(document, variant.locale, 'document');
       await expect(document.locator('[data-text-phrase-id]')).toHaveCount(56);
-      await dialog.locator('[data-ui="gallery.videoReview.openExport"]').click();
-      await dialog.locator('[data-ui="gallery.videoReview.openVideoEditor"]').click();
-      await expect
-        .poll(
-          async () =>
-            (await page.evaluate(() => window.__sniptaleHarness?.getCreatedTabs() ?? [])).length
-        )
-        .toBe(1);
-      const [tab] = await page.evaluate(() => window.__sniptaleHarness?.getCreatedTabs() ?? []);
-      const target = new URL(tab!.url!);
-      await page.goto(`${host.origin}${VIDEO_EDITOR_HARNESS_PATH}${target.search}`);
-      await expect(page.locator('[data-ui="video-editor.timeline.surface"]')).toBeVisible();
-      await expect.poll(() => readNativeVideoProject(page)).toBeDefined();
-      await page
-        .getByRole('button', { name: label('videoEditor.sidebar.sceneProperties'), exact: true })
-        .click();
-      await page
-        .getByRole('button', { name: label('videoEditor.sidebar.textDocuments'), exact: true })
-        .click();
-      const native = page.locator('[data-ui="video-editor.text.panel"]');
-      await expect(native.locator('[data-text-phrase-id]')).toHaveCount(56);
-      await expect(
-        actions(native).getByRole('button', {
-          name: label('gallery.videoReview.textCut'),
-          exact: true,
-        })
-      ).toHaveCount(0);
-      await phrase(native, 55).click();
-      await expect(phrase(native, 55)).toBeInViewport();
-      await expect.poll(() => nativeTime(page)).toBeGreaterThan(9);
-      const viewLabel = label('gallery.videoReview.textView');
-      const nativeView = (
-        mode: 'gallery.videoReview.textViewCards' | 'gallery.videoReview.textViewDocument'
-      ) => chooseInspectorValue(page, native, viewLabel, label(mode));
-      await nativeView('gallery.videoReview.textViewCards');
-      await nativeView('gallery.videoReview.textViewDocument');
-      await expect(phrase(native, 55)).toHaveAttribute('aria-pressed', 'true');
-      await page.screenshot({
-        path: info.outputPath('native-document-last-phrase.png'),
-        fullPage: false,
-      });
-      await phrase(native, 10).click();
-      const project = (await readNativeVideoProject(page))!;
-      const entry = project.textDocuments!.find((item) =>
-        item.document.fragments.some((fragment) => fragment.id === fragments[10]!.id)
-      )!;
-      expect(phraseContents(entry.document.fragments)).toEqual(phraseContents(fragments));
-      const importedPhrase = entry.document.fragments.find(
-        (fragment) => fragment.id === fragments[10]!.id
-      )!;
-      const projected = projectVideoProjectTextFragment(project, entry, importedPhrase);
-      await expect.poll(() => nativeTime(page)).toBeCloseTo(projected.ranges[0]!.start, 2);
-      await copyBlock(page, native, () => nativeTime(page), 10);
-      await phrase(native, 12).focus();
-      await phrase(native, 12).press('Space');
-      const importedKeyboardPhrase = entry.document.fragments.find(
-        (fragment) => fragment.id === fragments[12]!.id
-      )!;
-      const keyboardProjection = projectVideoProjectTextFragment(
-        project,
-        entry,
-        importedKeyboardPhrase
-      );
-      await expect.poll(() => nativeTime(page)).toBeCloseTo(keyboardProjection.ranges[0]!.start, 2);
-      await phrase(native, 10).focus();
-      await phrase(native, 10).press('Enter');
-      await expect.poll(() => nativeTime(page)).toBeCloseTo(projected.ranges[0]!.start, 2);
-      await actions(native)
-        .getByRole('button', { name: label('gallery.videoReview.textPlayFromHere'), exact: true })
-        .click();
-      await expect.poll(() => nativeTime(page)).toBeGreaterThan(projected.ranges[0]!.start + 0.03);
-      await page
-        .locator('[data-ui="video-editor.timeline.toolbar"]')
-        .getByRole('button', { name: label('videoEditor.timeline.pause'), exact: true })
-        .click();
-      await actions(native)
-        .getByRole('button', { name: label('gallery.videoReview.textPhraseEdit'), exact: true })
-        .click();
-      const field = native.getByRole('textbox', {
-        name: label('gallery.videoReview.speechText'),
-        exact: true,
-      });
-      const invalid = 'x'.repeat(16_001);
-      await field.fill(invalid);
-      await expect(field).toHaveAttribute('aria-invalid', 'true');
-      await nativeView('gallery.videoReview.textViewCards');
-      await expect(field).toHaveValue(invalid);
-      await nativeView('gallery.videoReview.textViewDocument');
-      await expect(field).toHaveValue(invalid);
-      const repaired = 'Repaired document phrase';
-      await field.fill(repaired);
-      await field.press('Tab');
-      await expect
-        .poll(
-          async () =>
-            (await readNativeVideoProject(page))?.textDocuments
-              ?.find((item) => item.id === entry.id)
-              ?.document.fragments.find((fragment) => fragment.id === fragments[10]!.id)?.text
-        )
-        .toBe(repaired);
-      await expect(field).toHaveAttribute('aria-invalid', 'false');
-      await page.screenshot({
-        path: info.outputPath('native-document-repaired.png'),
-        fullPage: false,
-      });
-      if (variant.width === 1280) {
-        await page.setViewportSize({ width: 1100, height: 560 });
-        await field.scrollIntoViewIfNeeded();
-        await noOverflow(page);
-        await page.screenshot({
-          path: info.outputPath('native-document-narrow.png'),
-          fullPage: false,
-        });
-        await page.setViewportSize({ width: 1280, height: 560 });
-      }
-      if (variant.width === 1920) {
-        const inspector = page.locator('[data-ui="video-editor.floating.context-inspector"]');
-        const handle = page.locator('[data-ui="video-editor.floating.context-inspector.resize"]');
-        for (const width of [359, 360, 361]) {
-          const current = (await inspector.boundingBox())!.width;
-          const box = (await handle.boundingBox())!;
-          await page.mouse.move(box.x + box.width / 2, box.y + 12);
-          await page.mouse.down();
-          await page.mouse.move(box.x + box.width / 2 + current - width, box.y + 12);
-          await page.mouse.up();
-          await expect
-            .poll(async () => Math.round((await inspector.boundingBox())!.width))
-            .toBe(width);
-          await phrase(native, 55).scrollIntoViewIfNeeded();
-          await expect(phrase(native, 55)).toBeInViewport();
-          expect(await inspector.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(
-            true
-          );
-          await page.screenshot({
-            path: info.outputPath(`native-document-${width}.png`),
-            fullPage: false,
-          });
-        }
-      }
-      const saved = (await readNativeVideoProject(page))!;
-      await page.goto(`${host.origin}${VIDEO_EDITOR_HARNESS_PATH}?project=${saved.id}`);
-      await page
-        .getByRole('button', { name: label('videoEditor.sidebar.sceneProperties'), exact: true })
-        .click();
-      await page
-        .getByRole('button', { name: label('videoEditor.sidebar.textDocuments'), exact: true })
-        .click();
-      await expect(phrase(native, 10)).toHaveText(repaired);
-      await expect(native.locator('[data-text-phrase-id]')).toHaveCount(56);
-      expect(errors).toEqual([]);
     } finally {
       await new Promise<void>((resolve, reject) =>
         host.server.close((error) => (error ? reject(error) : resolve()))

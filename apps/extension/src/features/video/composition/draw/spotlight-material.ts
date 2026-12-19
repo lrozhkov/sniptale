@@ -166,10 +166,6 @@ export function createSceneSpotlightMaterialOwner() {
   };
 }
 
-export type SceneSpotlightMaterialSource = ReturnType<
-  typeof createSceneSpotlightMaterialOwner
->['acquire'];
-
 export type SceneSpotlightGpuMaterialSource = ReturnType<
   typeof createSceneSpotlightMaterialOwner
 >['acquireGpuDim'];

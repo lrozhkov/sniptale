@@ -7,26 +7,7 @@ import {
   getOffscreenCommandIdempotencyPolicy,
   markOffscreenSideEffectCommand,
 } from './idempotency';
-import type { HandledOffscreenRuntimeMessageType } from './routing';
-
-const handledCommandTypes = [
-  MessageType.OFFSCREEN_PREPARE_DESKTOP_FRAME,
-  MessageType.OFFSCREEN_CAPTURE_DESKTOP_FRAME,
-  MessageType.OFFSCREEN_CANCEL_DESKTOP_FRAME,
-  MessageType.OFFSCREEN_PREPARE_PAGE_PACKAGE_DOWNLOAD,
-  MessageType.OFFSCREEN_CREATE_PAGE_PACKAGE_DOWNLOAD_LEASE,
-  MessageType.OFFSCREEN_CONFIRM_PAGE_PACKAGE_DOWNLOAD_LEASE,
-  MessageType.OFFSCREEN_RELEASE_PAGE_PACKAGE_DOWNLOAD_LEASE,
-  VideoMessageType.GET_DESKTOP_MEDIA,
-  VideoMessageType.DISPOSE_DESKTOP_MEDIA,
-  VideoMessageType.OFFSCREEN_START_RECORDING,
-  VideoMessageType.OFFSCREEN_STOP_RECORDING,
-  VideoMessageType.OFFSCREEN_PAUSE_RECORDING,
-  VideoMessageType.OFFSCREEN_RESUME_RECORDING,
-  VideoMessageType.OFFSCREEN_START_PROJECT_EXPORT,
-  VideoMessageType.OFFSCREEN_CANCEL_PROJECT_EXPORT,
-  VideoMessageType.OFFSCREEN_GET_PROJECT_EXPORT_CAPABILITIES,
-] as const satisfies readonly HandledOffscreenRuntimeMessageType[];
+import { handledOffscreenRuntimeMessageTypes } from './message-types';
 
 it('declares idempotency policy for every offscreen side-effect route', () => {
   expect(OFFSCREEN_COMMAND_CORRELATION_KEYS).toEqual([
@@ -40,7 +21,7 @@ it('declares idempotency policy for every offscreen side-effect route', () => {
     'runtime',
   ]);
 
-  for (const type of handledCommandTypes) {
+  for (const type of handledOffscreenRuntimeMessageTypes) {
     const policy = getOffscreenCommandIdempotencyPolicy(type);
     expect(policy.reason.length).toBeGreaterThan(0);
   }
@@ -57,12 +38,12 @@ it('declares idempotency policy for every offscreen side-effect route', () => {
   }
 });
 
-it('tracks job-correlated export commands and shares duplicate completion', async () => {
+it('tracks job-correlated raster commands and shares duplicate completion', async () => {
   const first = markOffscreenSideEffectCommand({
     capabilityGeneration: 'generation-1',
     message: {
-      jobId: 'job-1',
-      type: VideoMessageType.OFFSCREEN_START_PROJECT_EXPORT,
+      reference: { jobId: 'job-1' },
+      type: MessageType.OFFSCREEN_FRAME_ANNOTATION_RASTERIZE,
     },
   });
   expect(first).toEqual({ duplicate: false, completeWith: expect.any(Function) });
@@ -70,11 +51,20 @@ it('tracks job-correlated export commands and shares duplicate completion', asyn
   const duplicate = markOffscreenSideEffectCommand({
     capabilityGeneration: 'generation-1',
     message: {
-      jobId: 'job-1',
-      type: VideoMessageType.OFFSCREEN_START_PROJECT_EXPORT,
+      reference: { jobId: 'job-1' },
+      type: MessageType.OFFSCREEN_FRAME_ANNOTATION_RASTERIZE,
     },
   });
   expect(duplicate).toEqual({ duplicate: true, completion: expect.any(Promise) });
+
+  const otherJob = markOffscreenSideEffectCommand({
+    capabilityGeneration: 'generation-1',
+    message: {
+      reference: { jobId: 'job-2' },
+      type: MessageType.OFFSCREEN_FRAME_ANNOTATION_RASTERIZE,
+    },
+  });
+  expect(otherJob.duplicate).toBe(false);
 
   if (!('completeWith' in first) || !('completion' in duplicate)) {
     throw new Error('Expected tracked command and duplicate completion');
@@ -84,29 +74,23 @@ it('tracks job-correlated export commands and shares duplicate completion', asyn
   await expect(duplicate.completion).resolves.toBeUndefined();
 });
 
-it('namespaces project export replay by command, job, and authority generation', () => {
-  const start = markOffscreenSideEffectCommand({
-    capabilityGeneration: 'generation-export-scope',
-    message: { jobId: 'job-export-scope', type: VideoMessageType.OFFSCREEN_START_PROJECT_EXPORT },
+it('namespaces desktop replay by command, request, and authority generation', () => {
+  const prepare = markOffscreenSideEffectCommand({
+    capabilityGeneration: 'generation-desktop-scope',
+    message: { requestId: 'desktop-scope', type: MessageType.OFFSCREEN_PREPARE_DESKTOP_FRAME },
   });
-  const cancel = markOffscreenSideEffectCommand({
-    capabilityGeneration: 'generation-export-scope',
-    message: { jobId: 'job-export-scope', type: VideoMessageType.OFFSCREEN_CANCEL_PROJECT_EXPORT },
+  const capture = markOffscreenSideEffectCommand({
+    capabilityGeneration: 'generation-desktop-scope',
+    message: { requestId: 'desktop-scope', type: MessageType.OFFSCREEN_CAPTURE_DESKTOP_FRAME },
   });
   const nextGeneration = markOffscreenSideEffectCommand({
-    capabilityGeneration: 'generation-export-scope-next',
-    message: { jobId: 'job-export-scope', type: VideoMessageType.OFFSCREEN_START_PROJECT_EXPORT },
+    capabilityGeneration: 'generation-desktop-scope-next',
+    message: { requestId: 'desktop-scope', type: MessageType.OFFSCREEN_PREPARE_DESKTOP_FRAME },
   });
 
-  expect(start).toEqual({ duplicate: false, completeWith: expect.any(Function) });
-  expect(cancel).toEqual({ duplicate: false, completeWith: expect.any(Function) });
+  expect(prepare).toEqual({ duplicate: false, completeWith: expect.any(Function) });
+  expect(capture).toEqual({ duplicate: false, completeWith: expect.any(Function) });
   expect(nextGeneration).toEqual({ duplicate: false, completeWith: expect.any(Function) });
-  expect(() =>
-    markOffscreenSideEffectCommand({
-      capabilityGeneration: 'generation-export-missing-job',
-      message: { type: VideoMessageType.OFFSCREEN_START_PROJECT_EXPORT },
-    })
-  ).toThrow('Missing OFFSCREEN_START_PROJECT_EXPORT job identity');
 });
 
 it('separates countdown generations while retaining duplicate command completion', async () => {
@@ -176,13 +160,13 @@ it('does not mutate idempotency state for commands that are intentionally untrac
   const first = markOffscreenSideEffectCommand({
     capabilityGeneration: 'generation-1',
     message: {
-      type: VideoMessageType.OFFSCREEN_GET_PROJECT_EXPORT_CAPABILITIES,
+      type: VideoMessageType.OFFSCREEN_VIDEO_RECORDING_MEDIA_DEVICES,
     },
   });
   const second = markOffscreenSideEffectCommand({
     capabilityGeneration: 'generation-1',
     message: {
-      type: VideoMessageType.OFFSCREEN_GET_PROJECT_EXPORT_CAPABILITIES,
+      type: VideoMessageType.OFFSCREEN_VIDEO_RECORDING_MEDIA_DEVICES,
     },
   });
 

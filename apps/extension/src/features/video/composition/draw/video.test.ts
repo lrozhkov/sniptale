@@ -5,7 +5,12 @@ import { createVideoProjectMotionRegion } from '../../project/motion';
 import { createQuickEditSpotlight } from '../../project/scene/focus-appearance';
 import { resolveVideoCompositionFrame } from '../timeline/frame';
 import { drawSceneSpotlights } from './spotlight';
-import { drawVideoLayer } from './video';
+import {
+  drawVideoLayer,
+  resolveVideoSourceActionPaintBounds,
+  resolveVideoSourceLensPaintBounds,
+} from './video';
+import { createSourceImageFilter, SourceImageFilterError } from '../../../image-filters/contract';
 import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header';
 import { windowHeaderImageKey } from './window-header';
 import { drawFittedMediaLayer } from './fitted-media';
@@ -293,12 +298,78 @@ function sourceFeedbackAction(clipId: string): VideoCompositionActionState {
   };
 }
 
-function paintFeedback(layer: Parameters<typeof drawVideoLayer>[1]) {
+function feedbackFixture() {
+  const { layer, source } = fixture();
+  const video = { ...layer, x: 0, y: 0, width: 320, height: 180 };
+  const action = sourceFeedbackAction(video.clipId);
+  const click = (
+    x: number,
+    y: number,
+    effect: 'press' | 'magnify'
+  ): VideoCompositionActionState => {
+    const point = { x, y };
+    return {
+      ...action,
+      point,
+      gestureFeedback: { ...action.gestureFeedback!, point, effect, radius: 10 },
+    };
+  };
+  return { video, source, click };
+}
+
+it('unions the visible press artwork after framing and discards a press beyond the clip', () => {
+  const { video, source, click } = feedbackFixture();
+  const bounds = () => resolveVideoSourceActionPaintBounds(video, source, 1, {});
+  const first = click(0.25, 0.5, 'press');
+  const second = click(0.75, 0.25, 'press');
+  video.actions = [first, second];
+  // Ten pixels of radius, half the two-pixel stroke and two pixels of antialiasing.
+  expect(bounds()).toEqual({ x: 67, y: 32, width: 186, height: 71 });
+  video.sourceContentTransform = [1, 0, -98, 0, 1, 0, 0, 0, 1];
+  expect(bounds()).toEqual({ x: 129, y: 32, width: 26, height: 26 });
+  video.actions = [first];
+  expect(bounds()).toBeNull();
+  video.actions = [second, click(0.5, 0.5, 'magnify')];
+  expect(bounds()).toBeUndefined();
+});
+
+it('includes the outlines of both magnifiers without expanding them to ordinary presses', () => {
+  const { video, source, click } = feedbackFixture();
+  const bounds = () => resolveVideoSourceLensPaintBounds(video, source, 1, {});
+  const press = click(0, 0, 'press');
+  video.actions = [press];
+  expect(bounds()).toBeNull();
+  video.actions = [
+    click(0.25, 0.5, 'magnify'),
+    press,
+    { ...press, point: null },
+    click(0.75, 0.25, 'magnify'),
+  ];
+  expect(bounds()).toEqual({ x: 62, y: 27, width: 196, height: 81 });
+});
+
+it('mirrors a lens before scaled translation and rejects corners behind the camera', () => {
+  const { video, source, click } = feedbackFixture();
+  video.trackRole = 'CAMERA';
+  video.clip = { ...video.clip, cameraMirrored: true };
+  video.actions = [click(0.25, 0.5, 'magnify')];
+  video.sourceContentTransform = [1, 0, 3, 0, 1, -2, 0, 0, 1];
+  const bounds = () => resolveVideoSourceLensPaintBounds(video, source, 2, {});
+  expect(bounds()).toEqual({ x: 453, y: 143, width: 66, height: 66 });
+  video.sourceContentTransform = [1, 0, 0, 0, 1, 0, -1 / 480, 0, 1];
+  expect(bounds).toThrow('Perspective source bounds are unavailable.');
+});
+
+function paintFeedback(
+  layer: Parameters<typeof drawVideoLayer>[1],
+  preparedSampling?: PreparedSourceSampling
+) {
   const canvas = document.createElement('canvas');
   canvas.width = 200;
   canvas.height = 120;
   const context = canvas.getContext('2d')!;
   const source: VideoCompositionFrameSource = {
+    ...(preparedSampling ? { preparedSampling } : {}),
     sourceWidth: 320,
     sourceHeight: 180,
     draw(target, x, y, width, height) {
@@ -316,6 +387,118 @@ function paintFeedback(layer: Parameters<typeof drawVideoLayer>[1]) {
   );
   return context;
 }
+
+it('uses the prepared click tile only inside the transformed lens and clips the shifted body', () => {
+  const f = fixture();
+  f.layer.spotlights = [];
+  f.layer.sourceContentTransform = [1, 0, 4, 0, 1, 2, 0, 0, 1];
+  f.layer.actions = [sourceFeedbackAction(f.layer.clipId)];
+  const image = document.createElement('canvas');
+  image.width = image.height = 8;
+  const tile = image.getContext('2d')!;
+  tile.fillStyle = '#00ff00';
+  tile.fillRect(0, 0, 8, 8);
+  const visit = vi.fn<PreparedSourceSampling['visitPreparedTiles']>((id, consume) => {
+    if (id !== 'clickLens:lens:::0') return false;
+    consume({
+      image,
+      originalPixelROI: { x: 0, y: 0, width: 320, height: 180 },
+      physicalSourceRect: { x: 0, y: 0, width: 8, height: 8 },
+    });
+    return true;
+  });
+  const context = paintFeedback(f.layer, {
+    sourceKey: {},
+    sourceTime: 2,
+    passTime: 2,
+    sourceSize: { width: 320, height: 180 },
+    drawPrepared: () => false,
+    visitPreparedTiles: visit,
+  });
+  expect(visit.mock.calls.map(([id]) => id)).toEqual(['body', 'clickLens:lens:::0']);
+  const pixel = (x: number, y: number) => [...context.getImageData(x, y, 1, 1).data];
+  expect(pixel(94, 30)).toEqual([0, 255, 0, 255]);
+  expect(pixel(70, 70)).toEqual([0, 0, 255, 255]);
+  expect(pixel(131, 70)).toEqual([0, 0, 0, 0]);
+});
+
+it('releases the isolated source without publishing when a sharp spotlight sample fails', () => {
+  const f = fixture();
+  f.layer.spotlights = [
+    {
+      id: 'zoom',
+      phase: 'hold',
+      progress: 1,
+      coordinateSpace: 'source-window',
+      spotlight: createQuickEditSpotlight('lens'),
+    },
+  ];
+  const sharp = document.createElement('canvas').getContext('2d')!;
+  const before = sharp.getTransform();
+  vi.mocked(drawSceneSpotlights).mockImplementationOnce((_ctx, _source, _scratch, layers) => {
+    layers[0]!.sharpPaint!(sharp);
+  });
+  const visit = vi.fn<PreparedSourceSampling['visitPreparedTiles']>((id) => {
+    if (id === 'sceneLens:zoom') throw new Error('Missing sharp sample');
+    return false;
+  });
+  f.prepare({
+    sourceKey: {},
+    sourceTime: 2,
+    passTime: 2,
+    sourceSize: { width: 320, height: 180 },
+    drawPrepared: () => false,
+    visitPreparedTiles: visit,
+  });
+  expect(f.paint).toThrow('Missing sharp sample');
+  expect(visit.mock.calls.map(([id]) => id)).toEqual(['body', 'sceneLens:zoom']);
+  expect(sharp.getTransform()).toEqual(before);
+  expect(f.destination.drawImage).not.toHaveBeenCalled();
+  expect(f.surfaces).toMatchObject([{ width: 0, height: 0 }]);
+});
+
+it.each([true, false])('filters a prepared source at tile density, available=%s', (available) => {
+  const f = fixture();
+  f.layer.spotlights = [];
+  const color = createSourceImageFilter('color', 'bright');
+  if (color.kind !== 'color') throw new Error('Expected color filter');
+  color.parameters.brightness = 2;
+  f.layer.clip.sourceFilters = { version: 1, filters: [color] };
+  const target = document.createElement('canvas').getContext('2d')!;
+  const frame = { x: 0, y: 0, width: 4, height: 2 };
+  const raster = { ...frame, width: 8, height: 4 };
+  const drawPrepared = vi.fn<PreparedSourceSampling['drawPrepared']>((_, context) => {
+    context.fillStyle = 'rgb(32,64,96)';
+    context.fillRect(0, 0, 8, 4);
+    return available;
+  });
+  const source: VideoCompositionFrameSource = {
+    sourceWidth: 4,
+    sourceHeight: 2,
+    draw: vi.fn(),
+    preparedSampling: {
+      sourceKey: {},
+      sourceTime: 2,
+      passTime: 2,
+      sourceSize: { width: 4, height: 2 },
+      visitPreparedTiles(_id, consume) {
+        consume({ image: target.canvas, originalPixelROI: frame, physicalSourceRect: raster });
+        return true;
+      },
+      drawPrepared,
+    },
+  };
+  const paint = () =>
+    drawVideoLayer(target, f.layer, frame, 1, new Map([[f.layer.clipId, source]]), {});
+  if (available) paint();
+  else expect(paint).toThrow(SourceImageFilterError);
+  expect(drawPrepared).toHaveBeenCalledExactlyOnceWith('body', expect.anything(), frame, raster);
+  expect(source.draw).not.toHaveBeenCalled();
+  expect([...target.getImageData(1, 1, 1, 1).data]).toEqual(
+    available ? [64, 128, 192, 255] : [0, 0, 0, 0]
+  );
+  expect(drawPrepared.mock.calls[0]![1].canvas).toMatchObject({ width: 0, height: 0 });
+});
 
 it('paints a source magnifier over background while retaining the media edge underneath', () => {
   const f = fixture();

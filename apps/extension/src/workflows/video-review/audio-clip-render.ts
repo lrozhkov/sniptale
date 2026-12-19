@@ -6,7 +6,7 @@ import { createTempoProcessor } from '../../features/video/audio/tempo';
 import type { QuickEditAudioPlanEntry } from '../../features/video/review/advanced/audio-plan';
 
 /** Fixed renderer overlap; consumers skip these padded frames when scheduling output. */
-export const REVIEW_AUDIO_CLIP_PADDING_SECONDS = 0.02;
+const REVIEW_AUDIO_CLIP_PADDING_SECONDS = 0.02;
 
 /** Job-local external audio processing; spans are output seconds relative to the clip. */
 export interface ReviewAudioClipRenderer {

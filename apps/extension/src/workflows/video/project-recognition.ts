@@ -45,7 +45,7 @@ export interface ProjectRecognitionOptions {
   grouping: ReviewRecognitionGrouping;
   recognition?: AudioRecognitionOptions;
 }
-export interface ProjectRecognitionJob {
+interface ProjectRecognitionJob {
   id: string;
   project: VideoProject;
   revision: number;
@@ -56,7 +56,7 @@ export interface ProjectRecognitionJob {
   source: Blob;
   chunks: RecognitionChunk[];
 }
-export interface ProjectRecognitionProposal {
+interface ProjectRecognitionProposal {
   job: ProjectRecognitionJob;
   entry: VideoProjectTextDocument;
   /** An accepted local edit can retry its save acknowledgement without another mutation. */

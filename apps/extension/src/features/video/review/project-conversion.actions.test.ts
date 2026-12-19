@@ -303,9 +303,8 @@ it('maps authored interaction source data without silently dropping it', () => {
   expect(input.document).toEqual(before);
 });
 
-it('retains authored keyboard and mouse source intervals independently from captured facts', () => {
-  const { input } = actionFixture();
-  const timeline = {
+function authoredInteractionTimeline() {
+  return {
     presses: [
       {
         id: 'authored-key',
@@ -333,6 +332,11 @@ it('retains authored keyboard and mouse source intervals independently from capt
       { ref: { kind: 'action' as const, id: 'click' }, start: 2, end: 2.1, enabled: false },
     ],
   };
+}
+
+it('retains authored keyboard and mouse source intervals independently from captured facts', () => {
+  const { input } = actionFixture();
+  const timeline = authoredInteractionTimeline();
   input.document.advancedContent.interactionTimeline = timeline;
   const before = structuredClone(input);
   const result = planReviewProjectConversion(input);
@@ -348,6 +352,67 @@ it('retains authored keyboard and mouse source intervals independently from capt
     }))
   );
   expect(input).toEqual(before);
+});
+
+function convertedSourceInteractions() {
+  const { input } = actionFixture();
+  input.ui.tracks = { ...input.ui.tracks, mouse: true, keyboard: true };
+  input.document.advancedContent.interactionTimeline = authoredInteractionTimeline();
+  const result = planReviewProjectConversion(input);
+  if (result.status !== 'prepared') throw new Error('Expected converted source interactions');
+  const project = result.project;
+  const occurrences = resolveVideoProjectActionOccurrences(project);
+  const click = occurrences.find((row) => row.event.label === 'Click');
+  const key = occurrences.find((row) => row.event.label === 'Cmd+K');
+  if (!click || !key) throw new Error('Expected both authored inputs');
+  return { project, click, key };
+}
+
+it('keeps the edited click position when clearing its presentation after reopen', () => {
+  const { project, click, key } = convertedSourceInteractions();
+  const before = structuredClone(project);
+  const point = { x: 0.75, y: 0.25 };
+  const edited = editProjectSourceInteraction(project, click.eventId, {
+    clipId: click.clipId,
+    presentation: { point, duration: 0.5 },
+  });
+  const reopened = parseHydratableVideoProject(JSON.parse(JSON.stringify(edited)));
+  if (!reopened) throw new Error('Expected the edited project to reopen');
+  const actions = resolveVideoProjectActionOccurrences(reopened);
+  expect(actions.find((row) => row.eventId === click.eventId)?.event).toMatchObject({ point });
+  expect(actions.find((row) => row.eventId === click.eventId)?.event.presentation).toEqual({
+    duration: 0.5,
+  });
+  expect(actions.find((row) => row.eventId === key.eventId)?.event).toEqual(key.event);
+  const reset = editProjectSourceInteraction(reopened, click.eventId, { presentation: null })!;
+  const restored = resolveVideoProjectActionOccurrences(reset).find(
+    (row) => row.eventId === click.eventId
+  );
+  expect(restored?.event.point).toEqual(point);
+  expect(restored?.event.presentation).toBeUndefined();
+  expect(reset.actionEvents).toEqual(before.actionEvents);
+  expect(project).toEqual(before);
+});
+
+it('refuses stale placements and invalid point edits without partially moving an input', () => {
+  const { project, click, key } = convertedSourceInteractions();
+  const before = structuredClone(project);
+  const point = { x: 0.5, y: 0.5 };
+  expect(editProjectSourceInteraction(project, project.actionEvents[0]!.id, { point })).toBeNull();
+  expect(editProjectSourceInteraction(project, key.eventId, { clipId: key.clipId, point })).toBe(
+    project
+  );
+  expect(editProjectSourceInteraction(project, click.eventId, { clipId: key.clipId, point })).toBe(
+    project
+  );
+  const edit = (patch: Parameters<typeof editProjectSourceInteraction>[2]) =>
+    editProjectSourceInteraction(project, click.eventId, { clipId: click.clipId, ...patch });
+  expect(edit({})).toBe(project);
+  expect(edit({ presentation: { duration: -1 } })).toBe(project);
+  expect(edit({ time: Number.NaN })).toBe(project);
+  expect(edit({ time: click.time + 0.25, point: { x: 0.5, y: 1.1 } })).toBe(project);
+  expect(edit({ point: null })).toBe(project);
+  expect(project).toEqual(before);
 });
 
 it.each(['recording', 'imported'] as const)(

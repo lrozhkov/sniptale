@@ -22,12 +22,6 @@ import { createQuickEditAdvancedState } from '../../../../apps/extension/src/fea
 import { createNeutralPresentationSettings } from '../../../../apps/extension/src/features/video/review/advanced/presentation';
 import { writeReviewFrames } from '../../../../apps/extension/src/workflows/video-review/render-export';
 import { inspectReviewMedia } from '../../../../apps/extension/src/workflows/video-review/media-index';
-import { createVideoProjectFromRecording } from '../../../../apps/extension/src/features/video/project/factories/creation';
-import { applyVideoProjectMutationPatch } from '../../../../apps/extension/src/features/video/project/mutation';
-import { createNativeGpuPreviewRenderer } from '../../../../apps/extension/src/workflows/video/native-composition/gpu-preview';
-import { renderNativeCompositionScene } from '../../../../apps/extension/src/workflows/video/native-composition/render-scene';
-import { drawProjectFrame } from '../../../../apps/extension/src/offscreen/project-export/renderer';
-import type { VideoProjectExportSettings } from '../../../../apps/extension/src/features/video/project/types';
 const size = { width: 64, height: 48 },
   time = 0.2;
 function surface() {
@@ -220,90 +214,6 @@ export async function probe() {
       if (resources.counters.managedBytes || resources.counters.canvasCount)
         throw new Error('Gallery resources retained');
     }
-    const base = createVideoProjectFromRecording({
-      recordingId: 'filter-proof',
-      filename: 'source.webm',
-      ...size,
-      duration: 0.4,
-      mimeType: 'video/webm',
-      size: file.size,
-      hasAudio: false,
-    });
-    const project = applyVideoProjectMutationPatch(base, {
-      clips: base.clips.map((clip) =>
-        clip.type === 'VIDEO' ? { ...clip, sourceFilters: stack } : clip
-      ),
-    });
-    const clip = project.clips.find((clip) => clip.type === 'VIDEO');
-    if (!clip) throw new Error('Video clip absent');
-    const media = {
-      sourceWidth: size.width,
-      sourceHeight: size.height,
-      toVideoFrame: () => new VideoFrame(source, { timestamp: 200000, duration: 33333 }),
-      draw: (
-        context: CanvasRenderingContext2D,
-        x: number,
-        y: number,
-        width: number,
-        height: number
-      ) => context.drawImage(source, x, y, width, height),
-    };
-    for (const backend of ['gpu', 'legacy'] as const) {
-      const canvas = surface(),
-        gpu = createNativeGpuPreviewRenderer();
-      try {
-        const result = await renderNativeCompositionScene({
-          project,
-          canvas,
-          sceneOutput: { ...size, includeSubtitles: false },
-          stage: null,
-          imageBank: {},
-          currentTime: time,
-          videoRefs: { current: {} },
-          decodedVideoFrames: new Map([[clip.id, media]]),
-          signal,
-          previewRenderer: backend,
-          gpuPreview: gpu,
-          previewRasterSize: size,
-        });
-        if (!result) throw new Error('Native preview did not complete');
-        try {
-          preview.push({
-            editor: 'native',
-            requested: backend,
-            actual: result.renderer?.backend ?? 'legacy',
-            difference: difference(pixels(canvas), reference),
-          });
-        } finally {
-          result.output?.release();
-        }
-      } finally {
-        gpu.dispose();
-      }
-    }
-    const settings: VideoProjectExportSettings = {
-      format: 'WEBM',
-      webmVideoCodec: 'VP9',
-      fps: 30,
-      width: 64,
-      height: 48,
-      resolution: 'SOURCE',
-      quality: 'HIGH',
-      scope: 'project',
-      burnInSubtitles: false,
-      downloadAfterExport: false,
-      subtitleSidecarFormats: [],
-    };
-    const nativeExport = surface();
-    await drawProjectFrame(
-      nativeExport.getContext('2d')!,
-      project,
-      settings,
-      time,
-      {},
-      new Map([[clip.id, media]]),
-      { signal }
-    );
     const exports = [];
     for (const format of ['mp4', 'webm'] as const) {
       const advanced = createQuickEditAdvancedState();
@@ -345,7 +255,6 @@ export async function probe() {
     rows.push({
       index: indexOfStack,
       preview,
-      nativeExport: difference(pixels(nativeExport), reference),
       exports,
     });
   }

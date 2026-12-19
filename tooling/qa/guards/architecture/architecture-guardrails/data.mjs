@@ -1,26 +1,6 @@
-import fs from 'node:fs';
-
-const architectureDebt = JSON.parse(
-  fs.readFileSync(
-    new URL('../../../../configs/qa/architecture-debt.data.json', import.meta.url),
-    'utf8'
-  )
-);
-
-function architectureBaseline(...rules) {
-  const selected = new Set(rules);
-  return Object.fromEntries(
-    architectureDebt.baselines
-      .filter((entry) => selected.has(entry.rule))
-      .map((entry) => [entry.rule, entry.occurrences])
-  );
-}
-
 export const LAYER_LEAKAGE_BASELINE = {
   'content-logic-imports-content-hooks': [],
-  'video-editor-layer-backedge': [],
-  'video-editor-runtime-imports-store-authority': [],
-  ...architectureBaseline('video-editor-runtime-imports-product-surface'),
+  'content-parser-imports-content-overlay': [],
 };
 
 export const RAW_STORAGE_MUTATION_BASELINE = {
@@ -38,5 +18,4 @@ export const RAW_STORAGE_MUTATION_OWNER_PATHS = [
   { path: 'apps/extension/src/editor/persistence/' },
   { path: 'apps/extension/src/popup/persistence/' },
   { path: 'apps/extension/src/scenario-editor/persistence/' },
-  { path: 'apps/extension/src/video-editor/persistence/' },
 ];

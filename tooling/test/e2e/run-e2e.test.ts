@@ -42,7 +42,7 @@ it('maps e2e suites to canonical Playwright spec sets', () => {
       'tooling/test/e2e/extension-critical/extension-critical-offscreen.spec.ts',
       'tooling/test/e2e/extension-critical/extension-critical-popup.spec.ts',
       'tooling/test/e2e/extension-critical/extension-critical-recording-restart.spec.ts',
-      'tooling/test/e2e/extension-critical/extension-critical-video.spec.ts',
+      'tooling/test/e2e/extension-critical/extension-critical-unified-video-editor.spec.ts',
       'tooling/test/e2e/extension-critical/extension-critical-video-effects.spec.ts',
     ],
     suite: 'critical',
@@ -136,7 +136,7 @@ it('records Playwright result after a green E2E build', () => {
       extensionBuildDir = options.env.SNIPTALE_EXTENSION_BUILD_DIR;
       return {
         status: args.includes(
-          'tooling/test/e2e/extension-critical/extension-critical-video.spec.ts'
+          'tooling/test/e2e/extension-critical/extension-critical-unified-video-editor.spec.ts'
         )
           ? 2
           : 0,
@@ -173,7 +173,7 @@ it('records Playwright result after a green E2E build', () => {
       'tooling/test/e2e/extension-critical/extension-critical-offscreen.spec.ts',
       'tooling/test/e2e/extension-critical/extension-critical-popup.spec.ts',
       'tooling/test/e2e/extension-critical/extension-critical-recording-restart.spec.ts',
-      'tooling/test/e2e/extension-critical/extension-critical-video.spec.ts',
+      'tooling/test/e2e/extension-critical/extension-critical-unified-video-editor.spec.ts',
       'tooling/test/e2e/extension-critical/extension-critical-video-effects.spec.ts',
     ],
   });
@@ -315,7 +315,7 @@ it('lists optional cases without a display server or an artifact build', () => {
 
 it('selects only the named performance case when catalog names overlap', () => {
   let grep = '';
-  const title = 'full editor manual1080p30: annotation';
+  const title = 'quick preview manual1080p30: annotation';
   runE2e({
     argv: ['--suite', 'preview-performance', '--case', title, '--list'],
     commandRunner: (_command, args) => {
@@ -342,7 +342,7 @@ it('selects only the named performance case when catalog names overlap', () => {
           SNIPTALE_PREVIEW_PERFORMANCE_CASES:
             'annotation,annotation-border,annotation-drag,annotation-border-drag',
           SNIPTALE_PREVIEW_PERFORMANCE_MODES: 'manual1080p30',
-          SNIPTALE_PREVIEW_PERFORMANCE_EDITORS: 'native',
+          SNIPTALE_PREVIEW_PERFORMANCE_EDITORS: 'gallery',
         },
       }
     );

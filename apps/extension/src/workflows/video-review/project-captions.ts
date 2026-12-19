@@ -48,6 +48,3 @@ export function createVideoProjectCaptionRenderer() {
     },
   };
 }
-
-/** Concrete rendering dependency shared by montage preview and export runtimes. */
-export type VideoProjectCaptionRenderer = ReturnType<typeof createVideoProjectCaptionRenderer>;

@@ -3,15 +3,11 @@ import { beforeEach, expect, it, vi } from 'vitest';
 const {
   authorizeIPCMessageMock,
   authorizeProjectExportRuntimeMessageMock,
-  handleGetProjectExportCapabilitiesMock,
-  handleStartProjectExportMock,
   isOffscreenOnlyVideoRuntimeMessageMock,
   routeVideoRuntimeMessageMock,
 } = vi.hoisted(() => ({
   authorizeIPCMessageMock: vi.fn(),
   authorizeProjectExportRuntimeMessageMock: vi.fn(),
-  handleGetProjectExportCapabilitiesMock: vi.fn(),
-  handleStartProjectExportMock: vi.fn(),
   isOffscreenOnlyVideoRuntimeMessageMock: vi.fn(),
   routeVideoRuntimeMessageMock: vi.fn(),
 }));
@@ -24,13 +20,6 @@ vi.mock('../authorization/index', async (importOriginal) => ({
 
 vi.mock('../../../media/video/runtime/router', () => ({
   routeVideoRuntimeMessage: routeVideoRuntimeMessageMock,
-}));
-vi.mock('../../../media/video/runtime/handlers/export/project-export', async (importOriginal) => ({
-  ...(await importOriginal<
-    typeof import('../../../media/video/runtime/handlers/export/project-export')
-  >()),
-  handleGetProjectExportCapabilities: handleGetProjectExportCapabilitiesMock,
-  handleStartProjectExport: handleStartProjectExportMock,
 }));
 vi.mock('../../../media/video/runtime/sender-policy', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../media/video/runtime/sender-policy')>()),
@@ -127,7 +116,6 @@ it('does not dispatch Montage even if a stale policy still returns an owner', as
       success: false,
     })
   );
-  expect(handleStartProjectExportMock).not.toHaveBeenCalled();
 });
 
 it('responds when project export authorization rejects before owner side effects', async () => {
@@ -146,7 +134,6 @@ it('responds when project export authorization rejects before owner side effects
       success: false,
     });
   });
-  expect(handleStartProjectExportMock).not.toHaveBeenCalled();
 });
 
 it('responds when project export authorization denies before owner side effects', async () => {
@@ -166,7 +153,6 @@ it('responds when project export authorization denies before owner side effects'
       success: false,
     });
   });
-  expect(handleStartProjectExportMock).not.toHaveBeenCalled();
 });
 
 it('does not issue Montage capabilities to the replacement editor', async () => {
@@ -191,7 +177,6 @@ it('does not issue Montage capabilities to the replacement editor', async () => 
       success: false,
     })
   );
-  expect(handleGetProjectExportCapabilitiesMock).not.toHaveBeenCalled();
 });
 
 it('leaves mismatched export messages unhandled before authorization or dispatch', () => {
@@ -205,8 +190,6 @@ it('leaves mismatched export messages unhandled before authorization or dispatch
   };
   expect(handleProjectExportRuntimeAction(action)).toEqual({ handled: false });
   expect(authorizeProjectExportRuntimeMessageMock).not.toHaveBeenCalled();
-  expect(handleStartProjectExportMock).not.toHaveBeenCalled();
-  expect(handleGetProjectExportCapabilitiesMock).not.toHaveBeenCalled();
   expect(sendResponse).not.toHaveBeenCalled();
 });
 

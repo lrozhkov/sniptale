@@ -1,7 +1,7 @@
 import type { VideoProjectExportTimeEstimate } from '../types/export';
 
 /** A timeline interval with a relative rendering cost; no frames or media are retained. */
-export interface ExportTimeWorkInterval {
+interface ExportTimeWorkInterval {
   start: number;
   end: number;
   cost: number;
@@ -156,5 +156,3 @@ export function createExportTimeEstimator(
     },
   };
 }
-
-export type ExportTimeEstimator = ReturnType<typeof createExportTimeEstimator>;

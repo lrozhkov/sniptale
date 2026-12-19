@@ -14,7 +14,7 @@ import {
 } from './catalog';
 import type { CanonicalAudioSource } from './source';
 
-export interface AudioProcessingWorklet {
+interface AudioProcessingWorklet {
   /** The caller connects its existing gain/fade/mix graph to this output. */
   readonly output: AudioNode;
   prime(startFrame: number): Promise<void>;

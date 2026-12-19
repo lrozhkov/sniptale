@@ -3,10 +3,9 @@ import { expect, test, type Locator } from '@playwright/test';
 import { PRIMARY_BROWSER_VIEWPORTS } from '../support/browser-viewport';
 import { observeEffectGpuPlans } from '../support/gpu-preview-proof';
 import { startHostServer } from '../support/host-server';
-import { SETTINGS_HARNESS_PATH } from '../extension-critical.helpers';
+import { applyHarnessBootstrap, SETTINGS_HARNESS_PATH } from '../extension-critical.helpers';
 import {
   LOTTIE_ANNOTATION_FIXTURE,
-  openEffectVideoEditorHarness,
   readAnimationFixtureSource,
 } from './extension-critical-video-effects.helpers';
 
@@ -108,22 +107,20 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     page.on('pageerror', (error) => errors.push(error.message));
     const host = await startHostServer();
     try {
-      await openEffectVideoEditorHarness(page, host.origin);
-      await page.locator('[data-ui="video-editor.library-tab.annotations"]').click();
-      const dock = page.locator('[data-ui="video-editor.effects-library.dock"]');
+      await applyHarnessBootstrap(page, { preserveMediaLibrary: true });
+      await page.goto(`${host.origin}${SETTINGS_HARNESS_PATH}?section=video-effects`);
+      const dock = page.locator('[data-ui="settings.video-effects"]');
       for (const example of examples) {
         await dock.locator('input[type="file"]').setInputFiles({
           name: `${example.id}.sniptale-animation.json`,
           mimeType: 'application/json',
           buffer: Buffer.from(await readAnimationFixtureSource(example.file, example.id)),
         });
-        await test.step(`Native ${example.id}`, async () => {
-          await scrub(page.locator(`[data-effect-document="${example.id}"] canvas`).first());
-          await expect.poll(completed).toBeGreaterThan(0);
-        });
+        await expect(
+          dock.locator('[data-settings-collection-item]').filter({ hasText: example.title })
+        ).toBeVisible();
       }
-      await page.screenshot({ path: info.outputPath('native-catalog.png'), fullPage: false });
-      await page.goto(`${host.origin}${SETTINGS_HARNESS_PATH}?section=video-effects`);
+      await page.reload();
       for (const example of examples) {
         const card = page
           .locator('[data-settings-collection-item]')

@@ -68,15 +68,6 @@ export const SHARED_DESIGN_SYSTEM_POPUP_SHELL_INSPECTOR_REGISTRY: DesignSystemRe
         'Image editor > Inspector > Shell',
         ['apps/extension/src/editor/inspector/sidebar/index.tsx']
       ),
-      usage(
-        'video-editor.workspace.sidebar-shell',
-        'Видео-редактор > Workspace sidebar > Shell',
-        'Video editor > Workspace sidebar > Shell',
-        [
-          'apps/extension/src/video-editor/workspace/sidebar/index.tsx',
-          'apps/extension/src/video-editor/workspace/sidebar/libraries/index.tsx',
-        ]
-      ),
     ],
     status: 'active',
     previewFidelity: 'canonical',

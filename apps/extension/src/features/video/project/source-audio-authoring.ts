@@ -11,7 +11,7 @@ type SourceAudioMutation =
   | { ok: false; reason: 'stale' | 'locked' | 'invalid' };
 
 /** Every bound placement must permit an edit, including hidden placements. */
-export function isProjectSourceAudioEditable(
+function isProjectSourceAudioEditable(
   project: VideoProject,
   binding: VideoProjectSourceAudioDocument['binding']
 ): boolean {

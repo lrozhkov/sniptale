@@ -17,7 +17,7 @@ import {
   VideoProjectTrackRole,
 } from '../project/types/index';
 
-export function shouldLockVideoClipToViewport(
+function shouldLockVideoClipToViewport(
   clip: Pick<VideoProjectClip, 'type' | 'trackId'>,
   camera: VideoCompositionCameraState,
   project: Pick<VideoProject, 'tracks'>
@@ -50,7 +50,7 @@ export function shouldLockVideoClipToViewport(
 }
 
 /** Direct editing is unavailable for arbitrary effect warps without an inverse mapping. */
-export function canEditVideoActionOccurrence(
+function canEditVideoActionOccurrence(
   project: VideoProject,
   occurrence: VideoProjectActionOccurrence,
   currentTime: number
@@ -77,7 +77,7 @@ export function canEditVideoActionOccurrence(
 }
 
 /** Bind the selected action's effective point once for this project revision. */
-export function prepareVideoActionOccurrencePoint(
+function prepareVideoActionOccurrencePoint(
   project: VideoProject,
   occurrence: VideoProjectActionOccurrence
 ) {

@@ -1,100 +1,63 @@
 import { beforeEach, expect, it, vi } from 'vitest';
+import { reconcileRetiredProjectExport } from './reconcile';
 
-const { loadActiveLedgerMock, loggerWarnMock, markTerminalMock, sendRuntimeMessageMock } =
-  vi.hoisted(() => ({
-    loadActiveLedgerMock: vi.fn(),
-    loggerWarnMock: vi.fn(),
-    markTerminalMock: vi.fn(),
-    sendRuntimeMessageMock: vi.fn(),
-  }));
+const { loadActive, markTerminal, removeInput } = vi.hoisted(() => ({
+  loadActive: vi.fn(),
+  markTerminal: vi.fn(),
+  removeInput: vi.fn(),
+}));
 
-vi.mock('@sniptale/foundation/best-effort', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@sniptale/foundation/best-effort')>()),
-  runBestEffort: vi.fn((promise: Promise<unknown>) => promise),
+vi.mock('../../../../../../platform/i18n', () => ({ translate: (key: string) => key }));
+vi.mock('../../../../../../composition/persistence/export-ledger', () => ({
+  loadActiveProjectExportJobLedgerEntry: loadActive,
+  markProjectExportJobTerminal: markTerminal,
 }));
-vi.mock('../../../../../../platform/i18n', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../../../../../platform/i18n')>()),
-  translate: (key: string) => key,
+vi.mock('../../../../../../composition/persistence/project-export-inputs', () => ({
+  deleteProjectExportInput: removeInput,
 }));
-vi.mock('@sniptale/platform/observability/logger', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@sniptale/platform/observability/logger')>()),
-  createLogger: vi.fn(() => ({ error: vi.fn(), log: vi.fn(), warn: loggerWarnMock })),
-}));
-vi.mock('../../../../../../platform/runtime-messaging', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../../../../../platform/runtime-messaging')>()),
-  sendRuntimeMessage: sendRuntimeMessageMock,
-}));
-vi.mock('../../../../../../composition/persistence/export-ledger', async (importOriginal) => ({
-  ...(await importOriginal<
-    typeof import('../../../../../../composition/persistence/export-ledger')
-  >()),
-  loadActiveProjectExportJobLedgerEntry: loadActiveLedgerMock,
-  markProjectExportJobTerminal: markTerminalMock,
-}));
-import { VideoMessageType } from '@sniptale/runtime-contracts/video/messages';
-import { VideoProjectExportPhase } from '../../../../../../features/video/project/types';
-import { reconcileProjectExportLedgerAfterOffscreenCreation } from './reconcile';
 
-const VIDEO_EDITOR_URL = 'chrome-extension://test/apps/extension/src/video-editor/index.html';
-
-function createRunningLedger(owner: { documentId: string | null; senderUrl: string | null }) {
-  return {
-    cancelRequested: false,
-    jobId: 'job-stale',
-    ownerDocumentId: owner.documentId,
-    ownerSenderUrl: owner.senderUrl,
-    phase: VideoProjectExportPhase.RENDERING,
-    progress: 30,
-    projectId: 'project-1',
-    startedAt: 100,
-    status: 'running',
-    terminalError: null,
-    updatedAt: 200,
-  };
-}
+const running = { jobId: 'stale', status: 'running' };
+const failed = { ...running, status: 'failed' };
 
 beforeEach(() => {
-  vi.clearAllMocks();
-  markTerminalMock.mockResolvedValue(undefined);
-  sendRuntimeMessageMock.mockResolvedValue(undefined);
+  vi.resetAllMocks();
+  loadActive.mockResolvedValue(running);
+  markTerminal.mockResolvedValue(failed);
 });
 
-it('marks interrupted exports failed and notifies the active editor owner', async () => {
-  loadActiveLedgerMock.mockResolvedValueOnce(
-    createRunningLedger({ documentId: 'editor-doc-1', senderUrl: VIDEO_EDITOR_URL })
-  );
+it('does nothing on profiles without a saved export', async () => {
+  loadActive.mockResolvedValue(null);
+  await reconcileRetiredProjectExport();
+  expect(markTerminal).not.toHaveBeenCalled();
+  expect(removeInput).not.toHaveBeenCalled();
+});
 
-  await reconcileProjectExportLedgerAfterOffscreenCreation(true);
-
-  expect(markTerminalMock).toHaveBeenCalledWith(
-    'job-stale',
+it('ends an interrupted export before releasing its temporary input', async () => {
+  await reconcileRetiredProjectExport();
+  expect(markTerminal).toHaveBeenCalledWith(
+    running.jobId,
     'failed',
     'offscreenExport.interruptedByRuntimeRestart'
   );
-  expect(sendRuntimeMessageMock).toHaveBeenCalledWith({
-    type: VideoMessageType.PROJECT_EXPORT_FAILED,
-    jobId: 'job-stale',
-    error: 'offscreenExport.interruptedByRuntimeRestart',
-    targetDocumentId: 'editor-doc-1',
-    targetSenderUrl: VIDEO_EDITOR_URL,
-  });
+  expect(removeInput).toHaveBeenCalledWith(running.jobId);
 });
 
-it('does not broadcast unowned interrupted export failures', async () => {
-  loadActiveLedgerMock.mockResolvedValueOnce(
-    createRunningLedger({ documentId: null, senderUrl: null })
-  );
+it.each([null, running, { ...failed, jobId: 'other' }])(
+  'keeps the input without a matching terminal entry (%o)',
+  async (result) => {
+    markTerminal.mockResolvedValue(result);
+    await reconcileRetiredProjectExport();
+    expect(removeInput).not.toHaveBeenCalled();
+  }
+);
 
-  await reconcileProjectExportLedgerAfterOffscreenCreation(true);
-
-  expect(markTerminalMock).toHaveBeenCalledWith(
-    'job-stale',
-    'failed',
-    'offscreenExport.interruptedByRuntimeRestart'
-  );
-  expect(sendRuntimeMessageMock).not.toHaveBeenCalled();
-  expect(loggerWarnMock).toHaveBeenCalledWith(
-    'Interrupted project export has no active editor owner',
-    { jobId: 'job-stale' }
-  );
+it('retries failed cleanup without changing a completed export', async () => {
+  loadActive.mockResolvedValue({ ...running, status: 'completed' });
+  removeInput.mockRejectedValueOnce(new Error('unavailable'));
+  const first = reconcileRetiredProjectExport();
+  const next = reconcileRetiredProjectExport();
+  await expect(first).rejects.toThrow('unavailable');
+  await next;
+  expect(markTerminal).not.toHaveBeenCalled();
+  expect(removeInput.mock.calls).toEqual([[running.jobId], [running.jobId]]);
 });

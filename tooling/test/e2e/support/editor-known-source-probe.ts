@@ -18,8 +18,11 @@ import {
   readLibraryProjectBindingSource,
   prepareLibraryProjectBinding,
 } from '../../../../apps/extension/src/composition/persistence/projects/library-project-binding';
-import { createEmptyVideoProject } from '../../../../apps/extension/src/features/video/project/factories/creation';
-import { ensureLibraryMediaAssets } from '../../../../apps/extension/src/video-editor/project/operations/assets';
+import {
+  createEmptyVideoProject,
+  createVideoProjectAsset,
+} from '../../../../apps/extension/src/features/video/project/factories/creation';
+import { VideoProjectAssetType } from '../../../../apps/extension/src/features/video/project/types';
 import {
   saveVideoProject,
   getProjectAsset,
@@ -147,25 +150,40 @@ async function objectsState() {
   };
 }
 
-/** The real Montage acquisition and parent writers share bytes across two accepted projects. */
+/** Two projects can share the immutable source while keeping independent asset identities. */
 export async function insertTwice(kind: 'recording' | 'export') {
   const mediaId = kind === 'recording' ? 'recording:mic' : 'export:audio';
   const before = await objectsState();
   const ids: string[] = [];
+  const source = await readLibraryProjectBindingSource(mediaId);
   for (let index = 0; index < 2; index++) {
     const project = createEmptyVideoProject(`Native ${index}`);
-    const acquired = await ensureLibraryMediaAssets(project, mediaId);
-    const asset = acquired[0];
-    if (!asset || asset.source.kind !== 'project-asset') throw new Error('Missing project child');
-    project.assets = acquired;
+    const child = crypto.randomUUID();
+    const prepared = await prepareLibraryProjectBinding(source, child);
+    await prepared.publish();
+    project.assets = [
+      createVideoProjectAsset(
+        source.filename,
+        VideoProjectAssetType.AUDIO,
+        { kind: 'project-asset', projectAssetId: child, originMediaId: mediaId },
+        {
+          width: 0,
+          height: 0,
+          duration: 0.1,
+          hasAudio: true,
+          audioPeaks: null,
+          mimeType: source.file.type,
+          size: source.file.size,
+        }
+      ),
+    ];
     await saveVideoProject(project);
-    if ((await ensureLibraryMediaAssets(project, mediaId))[0]?.id !== asset.id)
-      throw new Error('Repeated insertion did not reuse its child');
-    const stored = await getProjectAsset(asset.source.projectAssetId);
+    await prepared.publish();
+    const stored = await getProjectAsset(child);
     if (stored.status !== 'ready') throw new Error('Private child is unreadable');
-    ids.push(asset.source.projectAssetId);
+    ids.push(child);
   }
-  const source = await readLibraryProjectBindingSource(mediaId);
+
   const cancelled = await prepareLibraryProjectBinding(source, 'never-accepted');
   await cancelled.cancel();
   const after = await objectsState();

@@ -4,12 +4,11 @@ import {
   inspectActiveProjectExportJobLedgerEntry,
   type ProjectExportJobLedgerInspection,
 } from '../../../composition/persistence/export-ledger';
-import { sendRuntimeMessage } from '../../../platform/runtime-messaging';
 import { inspectPersistedLease } from '../../storage/video/recording-control-lease';
 import type { PersistedLeaseInspection } from '../../storage/video/recording-control-lease';
 import { reserveMediaErasureExclusion } from '../../mutation-exclusion/media-activity';
 import { closeOffscreenDocumentForPrivacyErasure } from '../../offscreen-document/service';
-import { cleanupProjectExport } from './project-export';
+import { finishRetiredExportAfterClose } from './project-export';
 import { cleanupRecording } from './recording';
 import { recoverDurableMediaStateForErasure } from './recovery';
 import {
@@ -71,21 +70,19 @@ export const mediaPrivacyErasureCleanupAdapter = {
       return [voiceInputResult, ...(await recoverDurableMediaStateForErasure())];
     }
 
-    const [recording, projectExport] = await Promise.all([
-      cleanupRecording().catch(() => failed(RECORDING_PARTICIPANT_ID, 'recording-stop-failed')),
-      cleanupProjectExport(exportLedger, { sendRuntimeMessage }),
-    ]);
-    const mediaResults = [recording, ...projectExport];
-    const results = [voiceInputResult, ...mediaResults];
+    const recording = await cleanupRecording().catch(() =>
+      failed(RECORDING_PARTICIPANT_ID, 'recording-stop-failed')
+    );
     try {
       await closeOffscreenDocumentForPrivacyErasure();
-      return results;
     } catch {
       return [
         voiceInputResult,
         failed(RECORDING_PARTICIPANT_ID, 'offscreen-media-close-failed'),
-        ...projectExport,
+        ...failedExportParticipants('offscreen-media-close-failed'),
       ];
     }
+    const projectExport = await finishRetiredExportAfterClose(exportLedger);
+    return [voiceInputResult, recording, ...projectExport];
   },
 };

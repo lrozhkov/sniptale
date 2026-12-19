@@ -34,7 +34,7 @@ const CRITICAL_SPECS = [
   'tooling/test/e2e/extension-critical/extension-critical-offscreen.spec.ts',
   'tooling/test/e2e/extension-critical/extension-critical-popup.spec.ts',
   'tooling/test/e2e/extension-critical/extension-critical-recording-restart.spec.ts',
-  'tooling/test/e2e/extension-critical/extension-critical-video.spec.ts',
+  'tooling/test/e2e/extension-critical/extension-critical-unified-video-editor.spec.ts',
   'tooling/test/e2e/extension-critical/extension-critical-video-effects.spec.ts',
 ];
 const E2E_BUILD_DIRS = {
@@ -214,7 +214,7 @@ export function runE2e({
         ...(options.suite === 'preview-performance'
           ? {
               SNIPTALE_PREVIEW_PERFORMANCE_EDITORS:
-                process.env.SNIPTALE_PREVIEW_PERFORMANCE_EDITORS ?? 'gallery,native',
+                process.env.SNIPTALE_PREVIEW_PERFORMANCE_EDITORS ?? 'gallery',
               SNIPTALE_PREVIEW_PERFORMANCE_CASES:
                 process.env.SNIPTALE_PREVIEW_PERFORMANCE_CASES ?? 'all',
               SNIPTALE_PREVIEW_PERFORMANCE_MODES:

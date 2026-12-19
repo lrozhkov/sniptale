@@ -23,7 +23,7 @@ export interface ReviewProjectSceneImageResource {
 }
 
 /** Include retained images independently of their current display mode. */
-export function reviewProjectSceneImageReferences(content: QuickEditAdvancedContent): string[] {
+function reviewProjectSceneImageReferences(content: QuickEditAdvancedContent): string[] {
   const background = content.background;
   return [
     ...new Set([

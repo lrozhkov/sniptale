@@ -48,9 +48,7 @@ export interface EffectRuntimeInputComposition {
   scene?: SourceSceneInput;
   frames: EffectRuntimeRenderedFrameMap;
 }
-export type EffectRuntimeInputComposer = (
-  request: EffectRuntimeInputComposition
-) => Promise<ImageBitmap>;
+type EffectRuntimeInputComposer = (request: EffectRuntimeInputComposition) => Promise<ImageBitmap>;
 
 export function createEffectRuntimeInputMaterializer(args: {
   mediaForPlan?: (plan: EffectRuntimeFramePlan) => ReadonlyMap<string, VideoCompositionMediaSource>;

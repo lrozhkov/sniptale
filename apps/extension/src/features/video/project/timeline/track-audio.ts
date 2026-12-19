@@ -100,11 +100,6 @@ function trackChain(project: VideoProject, trackId: string) {
 }
 
 type Placement = { trackId: string; audioProcessing?: AudioProcessing };
-export function projectClipIsProcessed(project: VideoProject, clip: Placement) {
-  return (
-    hasAudioProcessing(clip.audioProcessing) || trackChain(project, clip.trackId) !== undefined
-  );
-}
 
 export function withTrackProcessing<T extends Placement>(project: VideoProject, clip: T): T {
   const chain = trackChain(project, clip.trackId);

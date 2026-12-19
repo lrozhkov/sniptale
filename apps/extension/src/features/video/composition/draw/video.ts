@@ -317,7 +317,7 @@ function isReadyVideoSource(
 }
 
 /** Resolve the canonical fitted source, header and shadow policy for video consumers. */
-export function resolveVideoWindowMedia(
+function resolveVideoWindowMedia(
   layer: VideoLayer,
   source:
     | HTMLVideoElement

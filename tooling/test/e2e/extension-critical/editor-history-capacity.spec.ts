@@ -9,7 +9,6 @@ import type { CapacityEditor } from '../support/editor-history-capacity-probe';
 import {
   applyHarnessBootstrap,
   EDITOR_HARNESS_PATH,
-  VIDEO_EDITOR_HARNESS_PATH,
   SCENARIO_EDITOR_VISUAL_HARNESS_PATH,
   GALLERY_HARNESS_PATH,
 } from '../extension-critical.helpers';
@@ -32,7 +31,7 @@ async function probe(page: Page, text: string, kind: CapacityEditor, id?: string
 }
 
 for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
-  for (const kind of ['image', 'montage', 'scenario', 'gallery'] as const) {
+  for (const kind of ['image', 'scenario', 'gallery'] as const) {
     test(`default 1000 actions survive native ${kind} navigation and reopening ${viewport.name}`, async ({
       page,
       context,
@@ -74,11 +73,9 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
         const path =
           kind === 'image'
             ? `${EDITOR_HARNESS_PATH}?assetId=${id}`
-            : kind === 'montage'
-              ? `${VIDEO_EDITOR_HARNESS_PATH}?project=${id}`
-              : kind === 'scenario'
-                ? `${SCENARIO_EDITOR_VISUAL_HARNESS_PATH}?projectId=${id}&skipSeed=1&locale=en`
-                : `${GALLERY_HARNESS_PATH}?mediaId=${encodeURIComponent(id)}&mode=edit`;
+            : kind === 'scenario'
+              ? `${SCENARIO_EDITOR_VISUAL_HARNESS_PATH}?projectId=${id}&skipSeed=1&locale=en`
+              : `${GALLERY_HARNESS_PATH}?mediaId=${encodeURIComponent(id)}&mode=edit`;
         const open = async () => {
           await active.goto(`${host.origin}${path}`);
           if (kind === 'gallery') {
@@ -125,21 +122,17 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
         const undo = () =>
           kind === 'image'
             ? active.locator('[data-ui="editor.floating.tool-rail.history.undo"]')
-            : kind === 'montage'
-              ? active.locator('[data-ui="video-editor.timeline.toolbar.undo"]')
-              : active.getByRole('button', {
-                  name: kind === 'gallery' ? 'Undo change' : 'Undo',
-                  exact: true,
-                });
+            : active.getByRole('button', {
+                name: kind === 'gallery' ? 'Undo change' : 'Undo',
+                exact: true,
+              });
         const redo = () =>
           kind === 'image'
             ? active.locator('[data-ui="editor.floating.tool-rail.history.redo"]')
-            : kind === 'montage'
-              ? active.locator('[data-ui="video-editor.timeline.toolbar.redo"]')
-              : active.getByRole('button', {
-                  name: kind === 'gallery' ? 'Redo change' : 'Redo',
-                  exact: true,
-                });
+            : active.getByRole('button', {
+                name: kind === 'gallery' ? 'Redo change' : 'Redo',
+                exact: true,
+              });
         await open();
         await expect(undo()).toBeEnabled();
         await undo().click();
@@ -159,12 +152,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
             });
           } else {
             const field = active.getByRole('textbox', {
-              name:
-                kind === 'montage'
-                  ? translate('videoEditor.app.title', 'en')
-                  : kind === 'scenario'
-                    ? 'Scenario'
-                    : 'Volume',
+              name: kind === 'scenario' ? 'Scenario' : 'Volume',
               exact: true,
             });
             await field.fill(value);

@@ -135,7 +135,7 @@ export function FocusKeyCurve(props: {
   );
 }
 
-export const perspectiveLabels = {
+const perspectiveLabels = {
   rotateX: 'gallery.videoReview.perspectiveX',
   rotateY: 'gallery.videoReview.perspectiveY',
   rotateZ: 'gallery.videoReview.perspectiveZ',

@@ -19,9 +19,6 @@ function toDirectorySegments(filePath) {
 function toOwnerFamily(filePath) {
   const segments = toDirectorySegments(filePath);
   if (segments[0] === 'apps' && segments[1] === 'extension' && segments[2] === 'src') {
-    if (segments[3] === 'offscreen' && segments[4] === 'project-export') {
-      return segments.slice(0, Math.min(5, segments.length)).join('/');
-    }
     return segments.slice(0, Math.min(6, segments.length)).join('/');
   }
   if (segments[0] === 'tooling') return segments.slice(0, Math.min(3, segments.length)).join('/');

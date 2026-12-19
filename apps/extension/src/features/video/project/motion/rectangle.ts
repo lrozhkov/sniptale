@@ -216,7 +216,7 @@ export function setRectanglePoint(
   };
 }
 
-export interface RectanglePointEdit {
+interface RectanglePointEdit {
   previous: NativeRectangleMotion;
   speed?: KeySpeed | undefined;
   moveTo?: number;

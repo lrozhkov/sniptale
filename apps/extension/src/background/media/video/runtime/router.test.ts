@@ -2,10 +2,8 @@ import { beforeEach, expect, it, vi } from 'vitest';
 
 const {
   createUnhandledRouteResultMock,
-  handleCancelProjectExportMock,
   handleDownloadRecordingMock,
   handleDownloadRecordingSidecarMock,
-  handleGetProjectExportCapabilitiesMock,
   handleInternalVideoSignalMock,
   handleOffscreenErrorMock,
   handleOffscreenReadyMock,
@@ -13,14 +11,11 @@ const {
   handleRecordingDurationUpdatedMock,
   handleRecordingStateMock,
   handleRecordingTabIdMock,
-  handleStartProjectExportMock,
   handleVideoSavedToIdbMock,
 } = vi.hoisted(() => ({
   createUnhandledRouteResultMock: vi.fn(),
-  handleCancelProjectExportMock: vi.fn(),
   handleDownloadRecordingMock: vi.fn(),
   handleDownloadRecordingSidecarMock: vi.fn(),
-  handleGetProjectExportCapabilitiesMock: vi.fn(),
   handleInternalVideoSignalMock: vi.fn(),
   handleOffscreenErrorMock: vi.fn(),
   handleOffscreenReadyMock: vi.fn(),
@@ -28,7 +23,6 @@ const {
   handleRecordingDurationUpdatedMock: vi.fn(),
   handleRecordingStateMock: vi.fn(),
   handleRecordingTabIdMock: vi.fn(),
-  handleStartProjectExportMock: vi.fn(),
   handleVideoSavedToIdbMock: vi.fn(),
 }));
 
@@ -45,12 +39,6 @@ vi.mock('./handlers/state/recording-state', async (importOriginal) => ({
 vi.mock('./handlers/state/recording-state-response', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./handlers/state/recording-state-response')>()),
   handleRecordingState: handleRecordingStateMock,
-}));
-vi.mock('./handlers/export/project-export', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./handlers/export/project-export')>()),
-  handleCancelProjectExport: handleCancelProjectExportMock,
-  handleGetProjectExportCapabilities: handleGetProjectExportCapabilitiesMock,
-  handleStartProjectExport: handleStartProjectExportMock,
 }));
 vi.mock('./handlers/state/offscreen-lifecycle', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./handlers/state/offscreen-lifecycle')>()),
@@ -80,11 +68,6 @@ function resetVideoRuntimeRouterMocks() {
   handleVideoSavedToIdbMock.mockReturnValue(createRouteResult('saved'));
   handleDownloadRecordingMock.mockReturnValue(createRouteResult('download-async'));
   handleDownloadRecordingSidecarMock.mockReturnValue(createRouteResult('sidecar-async'));
-  handleStartProjectExportMock.mockReturnValue(createRouteResult('start-export-async'));
-  handleCancelProjectExportMock.mockReturnValue(createRouteResult('cancel-export-async'));
-  handleGetProjectExportCapabilitiesMock.mockReturnValue(
-    createRouteResult('get-export-capabilities-async')
-  );
   handleOffscreenReadyMock.mockReturnValue(createRouteResult('offscreen-ready'));
   handleInternalVideoSignalMock.mockReturnValue(createRouteResult('internal'));
   handleProjectExportLifecycleMessageMock.mockReturnValue(createRouteResult('lifecycle'));

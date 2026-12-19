@@ -1,18 +1,9 @@
 import { configureGpuPreviewProofBrowser } from '../support/gpu-preview-proof';
-import { readFile, writeFile } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { startHostServer } from '../support/host-server';
-import { encodedNativeVideoSamples } from '../support/native-video-export-proof';
-import {
-  applyHarnessBootstrap,
-  getRuntimeMessagesByType,
-  OFFSCREEN_HARNESS_PATH,
-  VideoMessageType,
-} from '../extension-critical.helpers';
-import type {
-  VideoExportDetailMode,
-  VideoProjectExportSettings,
-} from '../../../../apps/extension/src/features/video/project/types';
+import { applyHarnessBootstrap, OFFSCREEN_HARNESS_PATH } from '../extension-critical.helpers';
+import type { VideoExportDetailMode } from '../../../../apps/extension/src/features/video/project/types';
 import type {
   EnhancementFixture,
   EnhancementFixtureVariant,
@@ -30,27 +21,6 @@ const NEURAL_EXPECTED = {
   seeks: [0.9, 0.1, 0.6],
   audioPulses: [0.1],
 };
-function settings(
-  mode: VideoExportDetailMode,
-  mp4 = false,
-  reference = false,
-  interval?: EnhancementProofWindow
-): VideoProjectExportSettings {
-  const range = reference ? { start: 1, end: 1.5 } : interval;
-  return {
-    width: 1920,
-    height: 1080,
-    fps: 30,
-    quality: 'HIGH',
-    resolution: 'SOURCE',
-    detailEnhancement: mode,
-    downloadAfterExport: false,
-    burnInSubtitles: false,
-    scope: range ? 'selected-range' : 'project',
-    ...(range ? { rangeStartSeconds: range.start, rangeEndSeconds: range.end } : {}),
-    ...(mp4 ? { format: 'MP4', mp4VideoCodec: 'AVC' } : { format: 'WEBM', webmVideoCodec: 'VP9' }),
-  };
-}
 async function saveOutput(page: Page, info: TestInfo, name: string) {
   const [download] = await Promise.all([
     page.waitForEvent('download'),
@@ -103,48 +73,6 @@ async function gallery(
     }
     throw error;
   }
-}
-async function native(
-  page: Page,
-  origin: string,
-  fixture: EnhancementFixture,
-  mode: VideoExportDetailMode,
-  mp4 = false,
-  reference = false,
-  interval?: EnhancementProofWindow,
-  inspection?: Pick<InspectionOptions, 'effectRoi'>
-) {
-  const range = reference ? { start: 1, end: 1.5 } : interval;
-  await encodedNativeVideoSamples(
-    page,
-    origin,
-    fixture.project,
-    mp4 ? 'MP4' : 'WEBM',
-    [],
-    range,
-    undefined,
-    settings(mode, mp4, reference, interval),
-    mode === 'clark-x2' ? 480_000 : undefined
-  );
-  const messages = await getRuntimeMessagesByType(page, VideoMessageType.PROJECT_EXPORT_COMPLETED);
-  const last = messages.at(-1);
-  if (!last || !('exportId' in last) || typeof last.exportId !== 'string')
-    throw new Error('Native completion has no export identity.');
-  const options: InspectionOptions = reference
-    ? { duration: 0.5, offset: 1 }
-    : interval
-      ? {
-          duration: interval.end - interval.start,
-          offset: interval.start,
-          probes: NEURAL_EXPECTED.probes,
-          seeks: NEURAL_EXPECTED.seeks,
-        }
-      : { duration: 10, offset: 0 };
-  return page.evaluate(
-    ({ exportId, options }) =>
-      window.__sniptaleOffscreenHarness!.enhancementProof.inspectNative(exportId, options),
-    { exportId: last.exportId, options: { ...options, ...inspection } }
-  );
 }
 function checkFileTransport(
   result: Inspection,
@@ -231,7 +159,7 @@ async function record(info: TestInfo, name: string, result: unknown) {
   await info.attach(`${name}.json`, { body: json, contentType: 'application/json' });
 }
 for (const mode of ['bicubic-sharpen', 'clark-x2'] as const) {
-  test(`encoded enhancement ${mode} preserves both editors, presentation, source clocks and seek indexes`, async ({
+  test(`encoded enhancement ${mode} preserves Gallery, presentation, source clocks and seek indexes`, async ({
     page,
   }, info) => {
     test.setTimeout(900_000);
@@ -254,7 +182,6 @@ for (const mode of ['bicubic-sharpen', 'clark-x2'] as const) {
       const schema = await page.evaluate(() =>
         window.__sniptaleOffscreenHarness!.enhancementProof.schema()
       );
-      expect(schema.nativeClips).toBe(6);
       expect(schema.sceneRegions).toBe(4);
       expect(schema.archivedSamples).toBe(361);
       expect(schema.rejected).toEqual([
@@ -287,24 +214,6 @@ for (const mode of ['bicubic-sharpen', 'clark-x2'] as const) {
         if (selectedMode === 'clark-x2') expect(modelRequests - before).toBeGreaterThan(0);
         else expect(modelRequests).toBe(before);
       };
-      const beforeOffNative = modelRequests;
-      const offNative = await native(page, host.origin, fixture, 'off', false, true);
-      await record(info, 'native-off', offNative);
-      await saveOutput(page, info, `native-off-${mode}.webm`);
-      checkFile(offNative, 0.5);
-      checkModelSelection(beforeOffNative, 'off');
-      const beforeNative = modelRequests;
-      const nativeResult = await native(page, host.origin, fixture, mode, false, false, interval);
-      await record(info, 'native', nativeResult);
-      await saveOutput(page, info, `native-${mode}.webm`);
-      if (interval) {
-        checkFile(nativeResult, 1, NEURAL_EXPECTED);
-        compareDetail(nativeResult, offNative, 0.3);
-      } else {
-        checkFile(nativeResult);
-        compareDetail(nativeResult, offNative);
-      }
-      checkModelSelection(beforeNative, mode);
       for (const presentation of [false, true]) {
         const beforeOff = modelRequests;
         const off = await gallery(page, info, {
@@ -348,20 +257,6 @@ for (const mode of ['bicubic-sharpen', 'clark-x2'] as const) {
         }
         checkModelSelection(beforeGallery, mode);
       }
-      if (fixture.sourceFormat === 'mp4') {
-        const beforeGate = modelRequests;
-        const gate = await native(page, host.origin, fixture, mode, true, true);
-        await record(info, 'native-mp4-gate', gate);
-        await saveOutput(page, info, `native-mp4-gate-${mode}.mp4`);
-        checkFile(gate, 0.5);
-        compareDetail(gate, offNative, 0.2);
-        checkModelSelection(beforeGate, mode);
-      } else
-        test.info().annotations.push({
-          type: 'native-mp4-gate',
-          description:
-            'AVC/AAC source encoding is unavailable. Run the MP4 gate case on the physical target.',
-        });
     } finally {
       host.server.closeAllConnections();
       await new Promise<void>((resolve, reject) =>
@@ -444,17 +339,9 @@ function panelDisplacement(
   return scores[0]!.score - scores[1]!.score <= 1e-9 ? null : scores[0]!.shift;
 }
 
-function compareLateGeometry(
-  enhanced: Inspection,
-  reference: Inspection,
-  control: LateControl,
-  fullNative = false
-) {
+function compareLateGeometry(enhanced: Inspection, reference: Inspection, control: LateControl) {
   for (const probe of LATE_PROBES) {
-    const enhancedTime = fullNative ? control.window.start + probe : probe;
-    const current = enhanced.selected.find(
-      (sample) => Math.abs(sample.timestamp - enhancedTime) < 0.001
-    );
+    const current = enhanced.selected.find((sample) => Math.abs(sample.timestamp - probe) < 0.001);
     const original = reference.selected.find(
       (sample) => Math.abs(sample.timestamp - probe) < 0.001
     );
@@ -466,7 +353,7 @@ function compareLateGeometry(
       original,
       `${control.name} OFF source time${control.window.start + probe}`
     ).toBeDefined();
-    expect(Math.abs(current!.timestamp - enhancedTime)).toBeLessThanOrEqual(0.0005 + 1e-9);
+    expect(Math.abs(current!.timestamp - probe)).toBeLessThanOrEqual(0.0005 + 1e-9);
     expect(Math.abs(original!.timestamp - probe)).toBeLessThanOrEqual(0.0005 + 1e-9);
     for (const sample of [current!, original!]) {
       expect(sample.effectRoi).toBeDefined();
@@ -493,8 +380,7 @@ function compareLateGeometry(
       expect(Math.abs(displacement!)).toBeLessThanOrEqual(2);
     }
     // Existing authored detail improvement remains independent of the placement measurement.
-    if (control.detail)
-      compareDetail(enhanced, { ...reference, selected: [original!] }, enhancedTime);
+    if (control.detail) compareDetail(enhanced, { ...reference, selected: [original!] }, probe);
   }
 }
 
@@ -502,7 +388,7 @@ for (const variant of [undefined, 'overlapping-scene-lenses'] satisfies (
   | EnhancementFixtureVariant
   | undefined
 )[]) {
-  test(`remaining Clark late effect acceptance ${variant ?? 'existing full Native file'}`, async ({
+  test(`remaining Clark late effect acceptance ${variant ?? 'ordinary scene lenses'}`, async ({
     page,
   }, info) => {
     test.setTimeout(900_000);
@@ -510,12 +396,6 @@ for (const variant of [undefined, 'overlapping-scene-lenses'] satisfies (
     expect(panelDisplacement(new Array(32).fill(1), new Array(32).fill(1))).toBeNull();
     const ambiguous = Array.from({ length: 32 }, (_, index) => index % 2);
     expect(panelDisplacement(ambiguous, ambiguous)).toBeNull();
-    const fullFile = process.env['SNIPTALE_ENHANCEMENT_NATIVE_FULL_FILE'];
-    test.skip(
-      !fullFile,
-      'Supply the completed 10-second Native Clark file; do not re-encode it for inspection.'
-    );
-    const fullBytes = variant ? null : await readFile(fullFile!);
     const controls = variant ? [OVERLAP_CONTROL] : LATE_CONTROLS;
     const host = await startHostServer();
     try {
@@ -537,33 +417,12 @@ for (const variant of [undefined, 'overlapping-scene-lenses'] satisfies (
         (variant) => window.__sniptaleOffscreenHarness!.enhancementProof.schema(variant),
         variant
       );
-      expect(schema.nativeClips).toBe(6);
       expect(schema.sceneRegions).toBe(variant ? 5 : 4);
       expect(schema.archivedSamples).toBe(361);
       const fixture = await page.evaluate(
         (variant) => window.__sniptaleOffscreenHarness!.enhancementProof.createFixture(variant),
         variant
       );
-      let full: Inspection | undefined;
-      if (fullBytes) {
-        full = await page.evaluate(
-          ({ bytes, probes }) =>
-            window.__sniptaleOffscreenHarness!.enhancementProof.inspectFile(
-              new Blob([Uint8Array.from(atob(bytes), (character) => character.charCodeAt(0))], {
-                type: 'video/webm',
-              }),
-              { duration: 10, probes, effectRoi: true }
-            ),
-          {
-            bytes: fullBytes.toString('base64'),
-            probes: controls.flatMap((control) =>
-              LATE_PROBES.map((probe) => control.window.start + probe)
-            ),
-          }
-        );
-        checkFileTransport(full);
-        await record(info, 'completed-native-full-late-rois', full);
-      }
       await record(info, 'late-control-scope', {
         variant: variant ?? 'existing',
         controls,
@@ -579,23 +438,6 @@ for (const variant of [undefined, 'overlapping-scene-lenses'] satisfies (
           'geometry, not an independent effect algorithm oracle.',
       });
       for (const control of controls) {
-        const off = await native(page, host.origin, fixture, 'off', false, false, control.window, {
-          effectRoi: true,
-        });
-        checkLateFile(off, control);
-        await record(info, `native-${control.name}-off`, off);
-        await saveOutput(page, info, `native-${control.name}-off.webm`);
-        const enhanced =
-          full ??
-          (await native(page, host.origin, fixture, 'clark-x2', false, false, control.window, {
-            effectRoi: true,
-          }));
-        if (!full) {
-          checkLateFile(enhanced, control);
-          await record(info, `native-${control.name}-clark`, enhanced);
-          await saveOutput(page, info, `native-${control.name}-clark.webm`);
-        }
-        compareLateGeometry(enhanced, off, control, Boolean(full));
         for (const presentation of [false, true]) {
           const route = presentation ? 'presentation' : 'ordinary';
           const reference = await gallery(page, info, {

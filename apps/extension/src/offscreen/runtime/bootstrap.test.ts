@@ -10,7 +10,6 @@ const offscreenMocks = vi.hoisted(() => ({
   },
   sendRuntimeMessage: vi.fn(),
   subscribeToDbTermination: vi.fn(),
-  reconcileProjectExportJobs: vi.fn(),
   recoverAssetPublications: vi.fn(),
   deleteAllFrameAnnotationRasterJobs: vi.fn(),
   reconcileRecordingCompletionOutbox: vi.fn(),
@@ -43,12 +42,6 @@ vi.mock('../../platform/runtime-messaging/index', async (importOriginal) => ({
   sendRuntimeMessage: offscreenMocks.sendRuntimeMessage,
 }));
 
-vi.mock('../project-export', () => ({
-  cancelProjectExport: vi.fn(),
-  getProjectExportCapabilities: vi.fn(),
-  reconcileProjectExportJobs: offscreenMocks.reconcileProjectExportJobs,
-  startProjectExport: vi.fn(),
-}));
 vi.mock('../../composition/persistence/asset-publication-recovery', async (importOriginal) => ({
   ...(await importOriginal<
     typeof import('../../composition/persistence/asset-publication-recovery')
@@ -74,12 +67,10 @@ function resetOffscreenMocks() {
   offscreenMocks.logger.warn.mockReset();
   offscreenMocks.sendRuntimeMessage.mockReset().mockResolvedValue(undefined);
   offscreenMocks.subscribeToDbTermination.mockReset();
-  offscreenMocks.reconcileProjectExportJobs.mockReset();
   offscreenMocks.recoverAssetPublications.mockReset();
   offscreenMocks.deleteAllFrameAnnotationRasterJobs.mockReset();
   offscreenMocks.reconcileRecordingCompletionOutbox.mockReset();
   offscreenMocks.initDB.mockResolvedValue(undefined);
-  offscreenMocks.reconcileProjectExportJobs.mockResolvedValue(undefined);
   offscreenMocks.recoverAssetPublications.mockResolvedValue(0);
   offscreenMocks.deleteAllFrameAnnotationRasterJobs.mockResolvedValue(undefined);
   offscreenMocks.reconcileRecordingCompletionOutbox.mockResolvedValue(false);
@@ -137,7 +128,6 @@ async function verifyPrivacyErasureBootstrapSkipsPersistenceInitialization() {
   await flushBootstrapTasks();
 
   expect(offscreenMocks.initDB).not.toHaveBeenCalled();
-  expect(offscreenMocks.reconcileProjectExportJobs).not.toHaveBeenCalled();
   expect(offscreenMocks.recoverAssetPublications).not.toHaveBeenCalled();
   expect(offscreenMocks.sendRuntimeMessage).toHaveBeenCalledWith({
     type: 'OFFSCREEN_READY',

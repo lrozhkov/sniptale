@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "controlId": "qa.rule.policy-state-descriptor",
-  "findingCount": 333,
-  "findingDigest": "sha256:cab9c01efb52d79c26c59d555e05d4d0fbc8fe4c26dcb68686ce1574bbcb0a39",
+  "findingCount": 323,
+  "findingDigest": "sha256:4076ad2849f205473eebf09b7da425d83be214037c95024e62cf330dd5a85077",
   "rationales": [
     {
       "id": "noise.policy-state-descriptor.non-authority-signals",
@@ -590,12 +590,6 @@
     {
       "file": "apps/extension/src/background/frame-annotation-raster/route.ts",
       "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: mutation-queue-name.",
-      "rule": "policy-state-descriptor-required",
-      "noiseId": "noise.policy-state-descriptor.non-authority-signals"
-    },
-    {
-      "file": "apps/extension/src/background/media/video/application/export/capabilities.ts",
-      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: capability-path.",
       "rule": "policy-state-descriptor-required",
       "noiseId": "noise.policy-state-descriptor.non-authority-signals"
     },
@@ -1992,30 +1986,6 @@
       "noiseId": "noise.policy-state-descriptor.non-authority-signals"
     },
     {
-      "file": "apps/extension/src/offscreen/project-export/capabilities.ts",
-      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: capability-path.",
-      "rule": "policy-state-descriptor-required",
-      "noiseId": "noise.policy-state-descriptor.non-authority-signals"
-    },
-    {
-      "file": "apps/extension/src/offscreen/project-export/render-loop/frame-driven/render/encode.ts",
-      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: mutation-queue-name.",
-      "rule": "policy-state-descriptor-required",
-      "noiseId": "noise.policy-state-descriptor.non-authority-signals"
-    },
-    {
-      "file": "apps/extension/src/offscreen/project-export/render-mp4/hybrid/demux.ts",
-      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: mutation-queue-name.",
-      "rule": "policy-state-descriptor-required",
-      "noiseId": "noise.policy-state-descriptor.non-authority-signals"
-    },
-    {
-      "file": "apps/extension/src/offscreen/project-export/render-mp4/hybrid/webm.ts",
-      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: mutation-queue-name.",
-      "rule": "policy-state-descriptor-required",
-      "noiseId": "noise.policy-state-descriptor.non-authority-signals"
-    },
-    {
       "file": "apps/extension/src/offscreen/recording/camera-source/device-catalog.ts",
       "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
       "rule": "policy-state-descriptor-required",
@@ -2182,36 +2152,6 @@
       "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
       "rule": "policy-state-descriptor-required",
       "noiseId": "noise.policy-state-descriptor.ui.preset-drawer.media-preview"
-    },
-    {
-      "file": "apps/extension/src/video-editor/application/export/use-case.ts",
-      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set, reset-for-tests.",
-      "rule": "policy-state-descriptor-required",
-      "noiseId": "noise.policy-state-descriptor.non-authority-signals"
-    },
-    {
-      "file": "apps/extension/src/video-editor/export/dialog/capability-state.ts",
-      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: capability-path.",
-      "rule": "policy-state-descriptor-required",
-      "noiseId": "noise.policy-state-descriptor.non-authority-signals"
-    },
-    {
-      "file": "apps/extension/src/video-editor/project/operations/export.ts",
-      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: reset-for-tests.",
-      "rule": "policy-state-descriptor-required",
-      "noiseId": "noise.policy-state-descriptor.non-authority-signals"
-    },
-    {
-      "file": "apps/extension/src/video-editor/runtime/app-model/utils.ts",
-      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
-      "rule": "policy-state-descriptor-required",
-      "noiseId": "noise.policy-state-descriptor.non-authority-signals"
-    },
-    {
-      "file": "apps/extension/src/video-editor/runtime/session/timeline-preview-plans.ts",
-      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: mutation-queue-name.",
-      "rule": "policy-state-descriptor-required",
-      "noiseId": "noise.policy-state-descriptor.non-authority-signals"
     },
     {
       "file": "apps/extension/src/web-snapshot-viewer/preparation/capture/render.ts",

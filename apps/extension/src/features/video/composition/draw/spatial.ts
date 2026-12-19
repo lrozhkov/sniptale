@@ -28,7 +28,7 @@ import { drawEffectRuntimeVisualLayer, type EffectRuntimeDrawState } from './eff
 import { resolveCompositionPaintBounds } from './paint-bounds';
 import { resolveVideoSourceLensPaintBounds } from './video';
 
-export interface CompositionSharpOutput {
+interface CompositionSharpOutput {
   /** Maps the existing rasterScale source plane directly into the final ROI raster. */
   projection: QuickEditHomography;
   output: { width: number; height: number };

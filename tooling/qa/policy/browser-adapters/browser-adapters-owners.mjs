@@ -17,7 +17,6 @@ export const HISTORY_OWNER_FILES = new Set([
   'apps/extension/src/popup/platform/browser-driver/index.ts',
   'apps/extension/src/scenario-editor/platform/browser-driver/index.ts',
   'tooling/test/support/content/dom-tree-parser/iframe/context.helpers.ts',
-  'apps/extension/src/video-editor/runtime/browser-driver/index.ts',
 ]);
 
 export const BROADCAST_CHANNEL_OWNER_FILES = new Set([

@@ -51,7 +51,6 @@ Use `--grep 'Scenario text'` to select a scenario. This filter does not change t
 - Scenario text: choose a model, receive a proposal, Apply, autosave, reload, and restore the contextual choice.
 - Gallery speech: play the preview, Apply, reload the accepted audio, and preserve playback after provider disable.
 - Gallery recognition: recognize original and imported voiceover sources, Apply, reload, and preserve content and media.
-- Montage recognition: recognize the selected audible source, Apply, reopen the exact saved project, and preserve playback and drafts.
 
 The selected profile and declared operations appear in the terminal. Results distinguish passed, failed, and skipped scenarios. A provider success proves only the tested operation, model, endpoint, account, and time. Catalog access does not prove generation access. Traces, video, and automatic screenshots are disabled. Tests clear credential fields before cleanup and do not export storage or provider payloads. The suite uses synthetic source content. Results remain under `.tmp/live-e2e/` and must not contain secrets.
 

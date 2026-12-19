@@ -170,7 +170,7 @@ function reserveEffectRuntimeRaster(
   };
 }
 
-export function releaseEffectRuntimeBitmap(bitmap: ImageBitmap): void {
+function releaseEffectRuntimeBitmap(bitmap: ImageBitmap): void {
   const release = bitmapReleases.get(bitmap);
   if (!release) return;
   bitmapReleases.delete(bitmap);

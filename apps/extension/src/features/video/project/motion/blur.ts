@@ -13,7 +13,7 @@ export const defaultMotionBlur: MotionBlurSetting = {
 };
 export type MotionBlurPhases = Partial<Record<MotionBlurPhase, MotionBlurSetting>>;
 /** Scalar edits merge inside the current project updater. */
-export interface MotionBlurPhaseEdit {
+interface MotionBlurPhaseEdit {
   phase: MotionBlurPhase;
   enabled?: boolean;
   strength?: number;

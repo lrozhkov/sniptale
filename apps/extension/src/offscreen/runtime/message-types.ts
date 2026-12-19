@@ -29,9 +29,6 @@ export const handledOffscreenRuntimeMessageTypes = [
   VideoMessageType.OFFSCREEN_VIDEO_RECORDING_CAMERA_CLOSE,
   VideoMessageType.OFFSCREEN_VIDEO_RECORDING_CAMERA_SWITCH,
   VideoMessageType.OFFSCREEN_VIDEO_RECORDING_MEDIA_DEVICES,
-  VideoMessageType.OFFSCREEN_START_PROJECT_EXPORT,
-  VideoMessageType.OFFSCREEN_CANCEL_PROJECT_EXPORT,
-  VideoMessageType.OFFSCREEN_GET_PROJECT_EXPORT_CAPABILITIES,
 ] as const;
 
 export type HandledOffscreenRuntimeMessageType =

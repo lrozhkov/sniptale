@@ -2,7 +2,7 @@ import { resolveClipLogicalLaneId } from '../timeline/logical-lanes';
 import { canCreateTransitionBoundary } from './rules';
 import { type VideoProject, type VideoProjectClip } from '../types/index';
 
-export interface TrackJunction {
+interface TrackJunction {
   duration: number;
   leadingClip: VideoProjectClip;
   overlapEnd: number;
@@ -43,7 +43,7 @@ function dedupeTrackJunctions(junctions: TrackJunction[]): TrackJunction[] {
   });
 }
 
-export function groupTrackClipsByLogicalLane(trackClips: readonly VideoProjectClip[]) {
+function groupTrackClipsByLogicalLane(trackClips: readonly VideoProjectClip[]) {
   const clipsByLaneId = new Map<string, VideoProjectClip[]>();
 
   for (const clip of trackClips) {

@@ -237,7 +237,7 @@ function resolveSourceFeedbackProjection(
   return { clips, windows, renderIntervals, feedbackOccurrence };
 }
 
-export type VideoProjectActionPresentationReason =
+type VideoProjectActionPresentationReason =
   | 'track-disabled'
   | 'event-disabled'
   | 'suppressed'

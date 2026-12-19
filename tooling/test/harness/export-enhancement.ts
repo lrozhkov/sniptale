@@ -101,7 +101,6 @@ const EDITS: ReviewEdit[] = [
 export type EnhancementFixtureVariant = 'overlapping-scene-lenses';
 export interface EnhancementFixture {
   variant?: EnhancementFixtureVariant;
-  project: Omit<VideoProject, 'effectSnapshots'>;
   historyProject: Omit<VideoProject, 'effectSnapshots'>;
   sourceAssetId: string;
   sourceFormat: 'mp4' | 'webm';
@@ -222,7 +221,7 @@ function magnifyingLens(optics: 'flat' | 'optical') {
     lensEdgeWidth: 8,
   };
 }
-function nativeRegions(project: VideoProject, variant?: EnhancementFixtureVariant) {
+function schemaRegions(project: VideoProject, variant?: EnhancementFixtureVariant) {
   const regions = POSES.map((pose) => ({
     ...createVideoProjectMotionRegion(project, pose.start, { enter: 'none', exit: 'none' }),
     duration: pose.end - pose.start,
@@ -464,7 +463,7 @@ export function checkEnhancementFixtureSchema(variant?: EnhancementFixtureVarian
       }
     )
   );
-  const { project, historyProject } = buildEnhancementFixtureProjects(
+  const { schemaProject: project, historyProject } = buildEnhancementFixtureProjects(
     assets,
     recordingId,
     descriptor,
@@ -484,9 +483,7 @@ export function checkEnhancementFixtureSchema(variant?: EnhancementFixtureVarian
   )
     throw new Error('Scene lens fixture has no admitted source binding.');
   return {
-    nativeVersion: project.version,
     historyVersion: historyProject.version,
-    nativeClips: project.clips.length,
     sceneRegions: sceneRegions.length,
     archivedSamples: descriptor.totalSamples,
     rejected: fixtureRefusals(project),
@@ -522,7 +519,7 @@ export function buildEnhancementFixtureProjects(
   trajectory: CursorTrajectoryDescriptor,
   format: 'mp4' | 'webm',
   variant?: EnhancementFixtureVariant
-): EnhancementFixture {
+): EnhancementFixture & { schemaProject: VideoProject } {
   const [a, b, combined] = assets;
   if (!a || !b || !combined || combined.source.kind !== 'project-asset')
     throw new Error('Source assets are incomplete.');
@@ -569,7 +566,7 @@ export function buildEnhancementFixtureProjects(
       transition: { type: 'dissolve', before: 0.1, after: 0.1 },
     },
   ];
-  project.motionRegions = nativeRegions(project, variant);
+  project.motionRegions = schemaRegions(project, variant);
   for (const group of project.actionFeedback ?? [])
     group.gestureStyles = sourceActions().map((event) => ({
       ...REVIEW_CLICK_DEFAULT,
@@ -609,12 +606,12 @@ export function buildEnhancementFixtureProjects(
       recordingPoint: event.point,
     })),
   };
-  const nativeProject = applyVideoProjectMutationPatch(project, {});
+  const schemaProject = applyVideoProjectMutationPatch(project, {});
   const canonicalHistory = applyVideoProjectMutationPatch(historyProject, {});
-  assertFixtureProject(nativeProject, 'Native');
+  assertFixtureProject(schemaProject, 'Schema');
   assertFixtureProject(canonicalHistory, 'History');
   return {
-    project: nativeProject,
+    schemaProject,
     historyProject: canonicalHistory,
     sourceAssetId: combined.source.projectAssetId,
     sourceFormat: format,
@@ -1170,14 +1167,6 @@ export async function inspectEnhancementOutput(file: Blob, options: InspectionOp
     small.canvas.width = 0;
   }
 }
-export async function inspectNativeEnhancement(exportId: string, options?: InspectionOptions) {
-  const { getProjectExport } =
-    await import('../../../apps/extension/src/composition/persistence/projects/index');
-  const entry = await getProjectExport(exportId);
-  if (!entry) throw new Error('Published Native export is unavailable.');
-  retainedOutput = entry.file;
-  return inspectEnhancementOutput(entry.file, options);
-}
 export function downloadEnhancementOutput(name: string) {
   if (!retainedOutput) throw new Error('No completed proof output is retained.');
   const url = URL.createObjectURL(retainedOutput),
@@ -1193,7 +1182,6 @@ export const enhancementProof = {
   createFixture: createEnhancementFixture,
   schema: checkEnhancementFixtureSchema,
   gallery: renderEnhancementGallery,
-  inspectNative: inspectNativeEnhancement,
   inspectFile: inspectEnhancementOutput,
   capabilities: probeEnhancementCapabilities,
   download: downloadEnhancementOutput,

@@ -5,8 +5,11 @@ import { test, expect } from './live-fixture';
 import { registerLiveProvider, configureLiveModel } from './provider-ui.test-support';
 import { PRIMARY_BROWSER_VIEWPORTS } from '../support/browser-viewport';
 import { seedReviewVideo } from '../support/quick-editor-media-fixture';
-import { readNativeVideoProject } from '../support/native-video-project';
-import { chooseInspectorValue } from '../support/inspector-utilities';
+import { readNativeReviewWorkspace } from '../support/native-review-workspace';
+import {
+  replayReviewHistory,
+  reviewDocumentBaseline,
+} from '../../../../apps/extension/src/features/video/review/document';
 import {
   createGuideProject,
   createGuideStep,
@@ -253,31 +256,52 @@ async function expectFailure(
 async function openVideoSource(page: Page, extensionId: string) {
   await page.goto(`chrome-extension://${extensionId}/apps/extension/src/gallery/index.html`);
   await expect(page.locator('[data-ui="gallery.page.root"]')).toBeVisible();
-  await seedReviewVideo(page, 'review-vp8-opus.webm', { width: 160, height: 90, duration: 12 });
+  await seedReviewVideo(
+    page,
+    'review-vp8-opus.webm',
+    { width: 160, height: 90, duration: 12 },
+    false,
+    false,
+    undefined,
+    undefined,
+    { modeChoice: 'manual' }
+  );
   await page.goto(
     `chrome-extension://${extensionId}/apps/extension/src/video-editor/index.html?id=beta-v1-recording`
   );
-  await expect(page.locator('[data-ui="video-editor.timeline.surface"]')).toBeVisible();
-  await expect
-    .poll(async () => (await readNativeVideoProject(page))?.clips.length ?? 0)
-    .toBeGreaterThan(0);
-  const source = await readNativeVideoProject(page);
-  if (!source) throw new Error('Local native video source missing');
-  const url = `chrome-extension://${extensionId}/apps/extension/src/video-editor/index.html?project=${source.id}`;
-  await page.goto(url);
-  await expect(page.locator('[data-ui="video-editor.timeline.surface"]')).toBeVisible();
+  await page.locator('[data-ui="gallery.videoReview.modeChoice.advanced"]').click();
+  await expect(page).toHaveURL((url) => url.searchParams.has('workspaceId'));
+  await expect(page.locator('[data-ui="gallery.videoReview.timePlane"]')).toBeVisible();
+  const url = page.url();
+  const source = await readVideoSource(page);
+  expect(source.sourceMediaId).toBe('recording:beta-v1-recording');
+  await page.reload();
+  await expect(page.locator('[data-ui="gallery.videoReview.timePlane"]')).toBeVisible();
+  await expectVideoSource(page, source);
   return { source, url };
 }
 
-type VideoSource = NonNullable<Awaited<ReturnType<typeof readNativeVideoProject>>>;
+async function readVideoSource(page: Page) {
+  const id = new URL(page.url()).searchParams.get('workspaceId');
+  if (!id) throw new Error('Review identity missing');
+  const workspace = await readNativeReviewWorkspace(page, id);
+  if (!workspace) throw new Error('Local video project missing after operation');
+  return {
+    id,
+    source: workspace.source,
+    sourceMediaId: workspace.sourceMediaId,
+    sourceAssetId: workspace.sourceAssetId,
+    document: replayReviewHistory(
+      workspace.history,
+      workspace.cursor,
+      workspace.source,
+      reviewDocumentBaseline(workspace)
+    ),
+  };
+}
+type VideoSource = Awaited<ReturnType<typeof readVideoSource>>;
 async function expectVideoSource(page: Page, source: VideoSource) {
-  expect(new URL(page.url()).searchParams.get('project')).toBe(source.id);
-  const retained = await readNativeVideoProject(page, source.id);
-  if (!retained) throw new Error('Local video project missing after operation');
-  expect(retained.id).toBe(source.id);
-  expect(retained.clips).toEqual(source.clips);
-  expect(retained.assets).toEqual(source.assets);
-  expect(retained.textDocuments ?? []).toEqual(source.textDocuments ?? []);
+  expect(await readVideoSource(page)).toEqual(source);
 }
 
 async function checkRecognitionFailures(
@@ -286,19 +310,16 @@ async function checkRecognitionFailures(
   source: VideoSource,
   projectUrl: string
 ) {
-  const clip = source.clips.find(
-    (entry) =>
-      (entry.type === 'VIDEO' || entry.type === 'AUDIO') &&
-      source.assets.find((asset) => asset.id === entry.assetId)?.metadata.hasAudio
-  );
-  if (!clip) throw new Error('Committed native audio fixture has no audible clip');
   for (const failure of failures) {
     provider.select(failure);
-    await page.locator(`[data-project-timeline-clip="${clip.id}"]`).click();
-    await click(
-      page.getByRole('button', { name: label('gallery.videoReview.recognitionTitle'), exact: true })
-    );
-    const panel = page.locator('[data-ui="video-editor.recognition.panel"]');
+    const header = page
+      .locator('[data-ui="gallery.videoReview.trackHeader"]')
+      .filter({ hasText: label('gallery.videoReview.audioOriginal') });
+    const panel = page.locator('[data-ui="gallery.videoReview.speechPanel"]');
+    if (!(await panel.isVisible()))
+      await click(
+        header.getByRole('button', { name: label('gallery.videoReview.speechTitle'), exact: true })
+      );
     await panel.locator('.sniptale-ai-model-selector-trigger').click();
     await panel.getByRole('option', { name: ASR_MODEL, exact: true }).click();
     const before = provider.posts.length;
@@ -317,26 +338,18 @@ async function checkRecognitionFailures(
     await expectFailure(panel, failure, provider, before, '/v1/audio/transcriptions');
     await expectVideoSource(page, source);
     await page.goto(projectUrl);
-    await expect(page.locator('[data-ui="video-editor.timeline.surface"]')).toBeVisible();
+    await expect(page.locator('[data-ui="gallery.videoReview.timePlane"]')).toBeVisible();
     await expectVideoSource(page, source);
     expect(provider.posts.length).toBe(before + 1);
   }
 }
 
 async function openSpeechSource(page: Page) {
-  const previous = await readNativeVideoProject(page);
-  const previousFragments =
-    previous?.textDocuments?.flatMap((entry) => entry.document.fragments).length ?? 0;
-  await click(
-    page.getByRole('button', { name: label('videoEditor.sidebar.sceneProperties'), exact: true })
-  );
-  await click(
-    page.getByRole('button', { name: label('videoEditor.sidebar.textDocuments'), exact: true })
-  );
-  const text = page.locator('[data-ui="video-editor.text.panel"]');
-  await click(
-    text.getByRole('button', { name: label('videoEditor.sidebar.newProjectText'), exact: true })
-  );
+  const previous = await readVideoSource(page);
+  const previousFragments = previous.document.advancedContent.text?.fragments.length ?? 0;
+  await click(page.locator('[data-review-header-track="text"] [data-review-track-select]'));
+  await click(page.locator('[data-ui="gallery.videoReview.textDocument"] [data-text-add-trigger]'));
+  const text = page.locator('[data-ui="gallery.videoReview.textPhraseDrawer"]');
   const phrase = text.getByRole('textbox', {
     name: label('gallery.videoReview.speechText'),
     exact: true,
@@ -346,20 +359,24 @@ async function openSpeechSource(page: Page) {
   await expect
     .poll(async () => {
       const fragments =
-        (await readNativeVideoProject(page))?.textDocuments?.flatMap(
-          (entry) => entry.document.fragments
-        ) ?? [];
+        (await readVideoSource(page)).document.advancedContent.text?.fragments ?? [];
       return fragments.length > previousFragments && fragments.at(-1)?.text === SOURCE_TEXT;
     })
     .toBe(true);
-  await click(text.locator('[data-project-text-voice]').last());
-  const voice = page.locator('[data-ui="video-editor.text-voice.panel"]');
+  await click(
+    text.getByRole('button', { name: label('gallery.videoReview.speechGenerate'), exact: true })
+  );
+  const voice = page.locator('[data-ui="gallery.videoReview.textVoice"]');
   await voice.locator('.sniptale-ai-model-selector-trigger').click();
   await voice.getByRole('option', { name: SPEECH_MODEL, exact: true }).click();
   await voice
     .getByRole('textbox', { name: label('gallery.videoReview.speechVoice'), exact: true })
     .fill('alloy');
-  await chooseInspectorValue(page, voice, label('gallery.videoReview.speechFormat'), 'WAV');
+  await click(
+    voice
+      .getByRole('group', { name: label('gallery.videoReview.speechFormat'), exact: true })
+      .getByRole('button', { name: 'WAV', exact: true })
+  );
   return voice;
 }
 
@@ -407,7 +424,7 @@ for (const { name, size } of PRIMARY_BROWSER_VIEWPORTS) {
     }
   });
 
-  test(`local native audio failures preserve source and reopen ${name}`, async ({
+  test(`local recognition and speech failures preserve source and reopen ${name}`, async ({
     page,
     extensionId,
   }) => {
@@ -421,8 +438,7 @@ for (const { name, size } of PRIMARY_BROWSER_VIEWPORTS) {
       const { source, url } = await openVideoSource(page, extensionId);
       await checkRecognitionFailures(page, provider, source, url);
       const voice = await openSpeechSource(page);
-      const authored = await readNativeVideoProject(page, source.id);
-      if (!authored) throw new Error('Local authored speech source missing');
+      const authored = await readVideoSource(page);
       for (const failure of failures) {
         provider.select(failure);
         const before = provider.posts.length;
@@ -447,7 +463,7 @@ for (const { name, size } of PRIMARY_BROWSER_VIEWPORTS) {
       await expect(voice.getByRole('alert')).toHaveCount(0);
       expect(provider.posts.length).toBe(beforeChoice);
       await page.goto(url);
-      await expect(page.locator('[data-ui="video-editor.timeline.surface"]')).toBeVisible();
+      await expect(page.locator('[data-ui="gallery.videoReview.timePlane"]')).toBeVisible();
       await expectVideoSource(page, authored);
       expect(provider.posts.length).toBe(beforeChoice);
     } finally {

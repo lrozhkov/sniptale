@@ -19,7 +19,7 @@ npm run qa:e2e:preview-performance
 Run one named test:
 
 ```sh
-npm run qa:e2e:preview-performance -- --case 'full editor manual1080p30: two-blur-masks'
+npm run qa:e2e:preview-performance -- --case 'quick preview manual1080p30: two-blur-masks'
 ```
 
 Use `--headed` for a visible browser. Linux requires a display for this option. The runner builds the E2E artifact before measurements. It uses one worker and disables retries, traces, and video capture. Check host load and available memory before expensive operations. Do not run builds or other tests during measurements. Use a quiet, visible foreground window for display measurements.
@@ -33,7 +33,7 @@ Ordinary drag cases use sixty pointer movements and a settlement interval. Visib
 ```sh
 SNIPTALE_PREVIEW_PERFORMANCE_PROTOCOL=qualification \
 SNIPTALE_PREVIEW_PERFORMANCE_CASES=annotation-border,zoom-borders-keys-clicks \
-SNIPTALE_PREVIEW_PERFORMANCE_EDITORS=gallery,native \
+SNIPTALE_PREVIEW_PERFORMANCE_EDITORS=gallery \
 npm run qa:e2e:preview-performance
 ```
 
@@ -41,7 +41,7 @@ npm run qa:e2e:preview-performance
 | --- | --- | --- |
 | `SNIPTALE_PREVIEW_PERFORMANCE_PROTOCOL` | `measurement`, `qualification` | `measurement` |
 | `SNIPTALE_PREVIEW_PERFORMANCE_CASES` | Catalog IDs separated by commas, or `all` | `all` through the runner |
-| `SNIPTALE_PREVIEW_PERFORMANCE_EDITORS` | `gallery`, `native`, or both separated by a comma | Both through the runner |
+| `SNIPTALE_PREVIEW_PERFORMANCE_EDITORS` | `gallery` | `gallery` |
 | `SNIPTALE_PREVIEW_PERFORMANCE_SOURCE` | `720p30`, `720p60`, `1080p30`, `1080p60`, `2160p30`, `2160p60` | `1080p60` |
 | `SNIPTALE_E2E_VIEWPORT` | Repository viewport preset, including `1280x560` | `1920x900` |
 | `SNIPTALE_PREVIEW_PERFORMANCE_MODES` | `native`, `manual720p30`, `manual1080p30`, `manual1080pCurrent` | `manual1080p30` through the runner |
@@ -49,7 +49,7 @@ npm run qa:e2e:preview-performance
 | `SNIPTALE_PREVIEW_PERFORMANCE_VISIBLE` | `1` enables browser compositor capture | Unset |
 | `SNIPTALE_PREVIEW_PERFORMANCE_GATE` | `1` checks applicable Gallery release cadence | Unset |
 
-The Gallery mode `native` uses Current settings. Measure composition publication when the scene uses a canvas. Source callbacks alone do not prove overlay publication. Native uses Live in every mode. The manual Current mode selects the 1080p raster without a thirty FPS cap. Use a 60 FPS source to test 60 FPS with that mode.
+The Gallery mode `native` uses Current settings. Measure composition publication when the scene uses a canvas. Source callbacks alone do not prove overlay publication. The manual Current mode selects the 1080p raster without a thirty FPS cap. Use a 60 FPS source to test 60 FPS with that mode.
 
 The fixture generator requires FFmpeg, FFprobe, and DejaVu Sans Mono at the paths in the fixture owner. It generates actual encoded video. It checks dimensions, codec, duration, frame count, and timestamps with FFprobe. It records tool versions and content hashes. It never substitutes metadata for encoded 1080p media.
 
@@ -88,7 +88,7 @@ Select the affected combinations from the existing catalog and real project fixt
 
 Prove exact output pictures at control timestamps against the existing export path. Use a real encoded file for an affected encoder or export claim. Compare phase, positions and layer order at the same timestamps. State the raster and pixel tolerance. Keep comparisons sparse unless denser sampling changes the acceptance decision.
 
-For a changed shared execution contract, exercise the affected Gallery player, hover and Native consumers. Test playback tick ownership, pause, seek in both directions, edit and return to Play when those operations change. Include fullscreen when publication or clock behavior changes. Hover needs movement updates, an exact settled frame and click handoff. Test pointer position separately from image settlement.
+For a changed shared execution contract, exercise the affected Review player and hover consumers. Test playback tick ownership, pause, seek in both directions, edit and return to Play when those operations change. Include fullscreen when publication or clock behavior changes. Hover needs movement updates, an exact settled frame and click handoff. Test pointer position separately from image settlement.
 
 The established moving-picture targets are:
 
@@ -97,7 +97,7 @@ The established moving-picture targets are:
 | 30 FPS | At least 29 | At most 41.7 ms | At most 100 ms |
 | 60 FPS | At least 58 | At most 25 ms | At most 100 ms |
 
-Native gesture response and Gallery hover image response target 200 ms. The Gallery drag target is 50 ms. Sound alignment targets one output frame period. These are acceptance targets for applicable performance work, not default checkpoint gates. Use an independently moving control when the source contains repeated pixels.
+Gallery hover image response targets 200 ms. The Gallery drag target is 50 ms. Sound alignment targets one output frame period. These are acceptance targets for applicable performance work, not default checkpoint gates. Use an independently moving control when the source contains repeated pixels.
 
 Distinguish unavailable inputs, plan compilation, CPU work, GPU submission, completion, ready output selection and display observation. Record resource reuse and React commit counts when those owners change. A completed frame waiting in the queue is not GPU overload. A long GPU completion interval alone does not identify shader time. Use GPU timestamps where supported and control for measurement overhead.
 

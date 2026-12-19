@@ -245,7 +245,7 @@ for (const viewport of [
   { width: 1280, height: 560 },
   { width: 1920, height: 900 },
 ]) {
-  test(`native portable project crosses WebDAV and remains editable after restart ${viewport.width}`, async ({
+  test(`WebDAV keeps project sources and backup after restart ${viewport.width}`, async ({
     lab,
   }, info) => {
     test.setTimeout(180_000);
@@ -359,54 +359,38 @@ for (const viewport of [
         storage: { 'sniptale-locale-preference': 'en' },
       });
       await target.page.goto(
-        `chrome-extension://${target.extensionId}/tooling/test/harness/video-editor.html` +
-          `?project=${sent.projectId}&theme=light`
+        `chrome-extension://${target.extensionId}/tooling/test/harness/gallery.html`
       );
-      await expect(target.page.locator('[data-ui="video-editor.timeline.surface"]')).toBeVisible();
-      await expect
-        .poll(() =>
-          target.page.locator('[data-preview-stage-canvas]').evaluate((node) => {
-            if (!(node instanceof HTMLCanvasElement))
-              throw new Error('Editor preview is not a canvas.');
-            const context = node.getContext('2d');
-            if (!context) throw new Error('Editor preview is unavailable.');
-            const [left, right] = [0.25, 0.75].map(
-              (x) =>
-                context.getImageData(Math.floor(node.width * x), Math.floor(node.height / 2), 1, 1)
-                  .data
-            );
-            return Boolean(
-              left && right && left[0]! > 200 && left[1]! < 120 && right[1]! > 150 && right[0]! < 80
-            );
+      const card = target.page.locator(
+        `[data-gallery-keyboard-id="video-project:${sent.projectId}"]`
+      );
+      await expect(card).toBeVisible();
+      await card.focus();
+      await target.page.keyboard.press('Enter');
+      const preview = target.page.getByRole('dialog');
+      await expect(
+        preview
+          .getByText('The editor for legacy montage projects is no longer available.', {
+            exact: true,
           })
-        )
-        .toBe(true);
+          .first()
+      ).toBeVisible();
+      await expect(
+        preview.getByRole('button', { name: 'Open in editor', exact: true })
+      ).toHaveCount(0);
       await target.page.screenshot({
-        path: info.outputPath('portable-native-editor.png'),
+        path: info.outputPath('portable-library-preview.png'),
         fullPage: false,
       });
-      const clip = target.page.locator(`[data-project-timeline-clip="${sent.clipId}"]`);
-      await clip.click();
-      await target.page.keyboard.press('Delete');
-      await expect(clip).toHaveCount(0);
       const proofPage = await target.context.newPage();
       await proofPage.goto(
         `chrome-extension://${target.extensionId}/tooling/test/harness/webdav-transfer.html`
       );
       await proofPage.waitForFunction(() => Boolean(window.webdavTransferHarness));
-      await expect
-        .poll(async () =>
-          (
-            await proofPage.evaluate(
-              (id) => window.webdavTransferHarness.portable.proof(id),
-              sent.projectId
-            )
-          ).clipIds.includes(sent.clipId)
-        )
-        .toBe(false);
-      // Restore the clip so the saved project still references both editing sources.
-      await target.page.keyboard.press('Control+z');
-      await expect(clip).toHaveCount(1);
+      await proofPage.evaluate(
+        (id) => window.webdavTransferHarness.portable.outgoing.reviseMetadata(id),
+        sent.projectId
+      );
       await expect
         .poll(async () =>
           (
@@ -451,7 +435,7 @@ for (const viewport of [
       expect(persisted.graph).toEqual(sent.graph);
       expect(persisted.exportAbsent).toBe(true);
       expect(persisted.clipIds).toContain(sent.clipId);
-      // The editor created unpublished local changes. An older remote head must refuse admission.
+      // The metadata save created unpublished local changes. An older remote head must refuse admission.
       await expect(
         target.page.evaluate(async (input) => {
           await window.webdavTransferHarness.portable.outgoing.scan(input.spaceId);

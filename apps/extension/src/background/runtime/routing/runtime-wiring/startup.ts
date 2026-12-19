@@ -9,6 +9,7 @@ import {
 import { migrateHighlighterSystemPresetCatalog } from '../../../../composition/persistence/highlighter';
 import { migrateCalloutSystemPresetCatalog } from '../../../../composition/persistence/callout-presets';
 import { migrateStepBadgeSystemPresetCatalog } from '../../../../composition/persistence/step-badge-presets';
+import { reconcileRetiredProjectExport } from '../../../media/video/runtime/handlers/export/reconcile';
 import { cleanupExpiredProjectExportInputs } from '../../../../composition/persistence/project-export-inputs';
 import {
   cleanupCapture,
@@ -54,6 +55,9 @@ export function runStartupMaintenance(
     logger.warn('Draft maintenance scheduling failed', error);
   });
 
+  reconcileRetiredProjectExport().catch((error) => {
+    logger.warn('Retired export reconciliation failed (non-critical)', error);
+  });
   cleanupExpiredProjectExportInputs().catch((error) => {
     logger.warn('Project export input cleanup failed (non-critical)', error);
   });

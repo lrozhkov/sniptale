@@ -283,34 +283,19 @@ it('maps each moved extension UI entrypoint to its app-root smoke proof', async 
   ).toEqual(['apps/extension/src/web-snapshot-viewer/shell/app/index.test.tsx']);
 });
 
-it('limits NH5 contract adapter mappings to the changed contract files', async () => {
+it('keeps direct geometry and Review consumers in the video composition map', async () => {
   const module = await importOwnerMap();
-
-  expect(
-    module.resolveMappedCoverageOwnerTests(
-      'apps/extension/src/video-editor/runtime/controller/contracts/header.ts'
-    )
-  ).not.toEqual([]);
-  expect(
-    module.resolveMappedCoverageOwnerTests(
-      'apps/extension/src/video-editor/runtime/controller/contracts/index.ts'
-    )
-  ).toEqual([]);
-  expect(
-    module.resolveMappedCoverageOwnerTests(
-      'apps/extension/src/video-editor/workspace/sidebar/contracts/props.ts'
-    )
-  ).not.toEqual([]);
-  expect(
-    module.resolveMappedCoverageOwnerTests(
-      'apps/extension/src/video-editor/workspace/sidebar/contracts/index.ts'
-    )
-  ).toEqual([]);
-  expect(
-    module.resolveMappedCoverageOwnerTests(
-      'apps/extension/src/video-editor/workspace/sidebar/contracts/panel-content.ts'
-    )
-  ).toEqual([]);
+  const root = 'apps/extension/src/features/video/composition';
+  expect(module.resolveMappedCoverageOwnerTests(`${root}/action-occurrence-geometry.ts`)).toEqual([
+    `${root}/action-occurrence-geometry.test.ts`,
+  ]);
+  expect(module.resolveMappedCoverageOwnerTests(`${root}/canvas/gpu-preview.ts`)).toEqual(
+    expect.arrayContaining([
+      `${root}/canvas/gpu-preview.test.ts`,
+      'apps/extension/src/workflows/video-review/gpu-preview.test.ts',
+      'apps/extension/src/workflows/video-review/gpu-preview-annotations.test.ts',
+    ])
+  );
 });
 
 it('flags mapped production files that no longer exist', async () => {

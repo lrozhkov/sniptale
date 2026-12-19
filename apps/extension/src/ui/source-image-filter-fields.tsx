@@ -91,7 +91,7 @@ type FilterProps = {
   }): ReactNode;
 };
 
-export function appendSourceFilter(
+function appendSourceFilter(
   value: SourceImageFilterStack | undefined,
   kind: SourceImageFilter['kind']
 ) {
@@ -101,7 +101,7 @@ export function appendSourceFilter(
   return parseSourceImageFilterStack({ version: 1, filters: [...filters, entry] });
 }
 
-export function SourceImageFilterPicker(props: FilterProps) {
+function SourceImageFilterPicker(props: FilterProps) {
   const filters = props.value?.filters ?? [];
   const options = kinds.map((kind) => ({ value: kind, label: translate(addNames[kind]) }));
   const disabled = !!props.disabled || filters.length >= 16;

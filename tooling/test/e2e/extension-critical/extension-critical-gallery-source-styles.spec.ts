@@ -1,5 +1,3 @@
-import { readNativeVideoProject } from '../support/native-video-project';
-import { encodedNativeVideoSamples } from '../support/native-video-export-proof';
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
@@ -16,11 +14,7 @@ import {
   seedReviewVideo,
 } from '../support/quick-editor-media-fixture';
 import { webcamVideoPixels } from '../support/quick-editor-webcam-proof';
-import {
-  applyHarnessBootstrap,
-  GALLERY_HARNESS_PATH,
-  VIDEO_EDITOR_HARNESS_PATH,
-} from '../extension-critical.helpers';
+import { applyHarnessBootstrap, GALLERY_HARNESS_PATH } from '../extension-critical.helpers';
 
 async function openAdvancedReview(
   page: Page,
@@ -1629,100 +1623,3 @@ async function prepareStyleEdges(page: Page, origin: string, size = { width: 192
 
   return { dialog, label, button };
 }
-test('Native style intervals retain both fades on reopen and export', async ({ page }, info) => {
-  test.setTimeout(180000);
-  const host = await startHostServer();
-  try {
-    const { dialog, label } = await prepareStyleEdges(page, host.origin, {
-      width: 1280,
-      height: 560,
-    });
-    await dialog.locator('[data-ui="gallery.videoReview.moreActions"]').click();
-    await page
-      .getByRole('menuitem', { name: label('gallery.videoReview.openVideoEditor') })
-      .click();
-    await expect
-      .poll(() => page.evaluate(() => window.__sniptaleHarness?.getCreatedTabs().length))
-      .toBe(1);
-    const tab = await page.evaluate(() => window.__sniptaleHarness!.getCreatedTabs()[0]!);
-    await page.goto(host.origin + VIDEO_EDITOR_HARNESS_PATH + new URL(tab.url!).search);
-    await page.locator('[data-ui="video-editor.timeline.surface"]').waitFor();
-    const project = (await readNativeVideoProject(page))!;
-    const clip = project.clips.find((item) => item.type === 'VIDEO')!;
-    expect(clip.sourceStyles).toMatchObject([{ enter: { duration: 1 }, exit: { duration: 0.5 } }]);
-    const item = page.locator(`[data-project-timeline-clip="${clip.id}"]`);
-    await item.click();
-    await page
-      .getByText(label('videoEditor.sidebar.sourceStyleIntervals'), { exact: true })
-      .first()
-      .click({ timeout: 5000 });
-    const panel = page.locator('[data-ui="video-editor.source-styles"]');
-    const enabled = panel.getByText(label('videoEditor.sidebar.sourceStyleEnabled'), {
-      exact: true,
-    });
-    const saved = async () =>
-      (await readNativeVideoProject(page))?.clips.find((c) => c.type === 'VIDEO')?.sourceStyles;
-    await enabled.click({ timeout: 5000 });
-    await expect.poll(saved).toMatchObject([{ disabled: true }]);
-    await page.screenshot({ path: info.outputPath('native-style.png'), fullPage: false });
-    await page.keyboard.press('Control+z');
-    await expect.poll(saved).toEqual(clip.sourceStyles);
-    await panel
-      .getByText(label('videoEditor.sidebar.sourceStyleAdd'), { exact: true })
-      .click({ timeout: 5000 });
-    await expect.poll(saved).toHaveLength(2);
-    await panel
-      .getByText(label('videoEditor.sidebar.sourceFiltersTitle'), { exact: true })
-      .click({ timeout: 5000 });
-    await panel
-      .getByText(label('gallery.videoReview.styleModeCustom'), { exact: true })
-      .filter({ visible: true })
-      .click({ timeout: 5000 });
-    await panel
-      .getByRole('button', { name: label('videoEditor.sidebar.sourceFiltersAdd'), exact: true })
-      .click({ timeout: 5000 });
-    await page
-      .getByRole('option', { name: label('videoEditor.sidebar.sourceFiltersAddBlur'), exact: true })
-      .click({ timeout: 5000 });
-    await expect
-      .poll(saved)
-      .toMatchObject([{ sourceFilters: { filters: [{ kind: 'blur' }] } }, clip.sourceStyles![0]]);
-    await panel
-      .getByText(label('videoEditor.sidebar.sourceStyleDelete'), { exact: true })
-      .click({ timeout: 5000 });
-    await expect.poll(saved).toEqual(clip.sourceStyles);
-    await page.reload();
-    const bounds = (await item.boundingBox())!;
-    const ruler = (await page.locator('[data-ui="video-editor.timeline.ruler"]').boundingBox())!;
-    const points = [
-      { time: 1, expected: [30, 85, 204] },
-      { time: 2.5, expected: [117, 60, 119] },
-      { time: 3.25, expected: [204, 34, 34] },
-      { time: 3.75, expected: [117, 60, 119] },
-      { time: 4.5, expected: [30, 85, 204] },
-    ].map((point) => ({ ...point, x: 4, y: project.height / 2 }));
-    for (const point of points) {
-      await page.mouse.click(bounds.x + (bounds.width * point.time) / clip.duration, ruler.y + 10);
-      await expect
-        .poll(async () =>
-          page.locator('[data-preview-stage-canvas]').evaluate((node: HTMLCanvasElement, rgb) => {
-            const ctx = document.createElement('canvas').getContext('2d')!;
-            ctx.drawImage(node, 0, 0, 160, 90);
-            const actual = ctx.getImageData(4, 45, 1, 1).data;
-            return Math.max(...rgb.map((v, i) => Math.abs(v - actual[i]!)));
-          }, point.expected)
-        )
-        .toBeLessThan(28);
-    }
-    const output = await encodedNativeVideoSamples(page, host.origin, project, 'WEBM', points, {
-      start: 0,
-      end: 5,
-    });
-    for (const sample of output.samples)
-      expect(sample.error, JSON.stringify(sample)).toBeLessThan(14);
-  } finally {
-    await new Promise<void>((resolve, reject) =>
-      host.server.close((error) => (error ? reject(error) : resolve()))
-    );
-  }
-});

@@ -1,7 +1,6 @@
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { translate } from '../support/catalog-fixture';
 import type { AppLocale } from '../../../../apps/extension/src/platform/i18n';
-import { isValidVideoProject } from '../../../../apps/extension/src/features/video/project/validation/root';
 import type { QuickEditBorder } from '../../../../apps/extension/src/features/video/project/scene/focus-appearance';
 import { PRIMARY_BROWSER_VIEWPORTS } from '../support/browser-viewport';
 import {
@@ -10,20 +9,12 @@ import {
   seedReviewVideo,
 } from '../support/quick-editor-media-fixture';
 import { chooseInspectorValue } from '../support/inspector-utilities';
-import { readNativeVideoProject } from '../support/native-video-project';
-import { encodedNativeVideoSamples } from '../support/native-video-export-proof';
 import { startHostServer } from '../support/host-server';
-import {
-  applyHarnessBootstrap,
-  GALLERY_HARNESS_PATH,
-  VIDEO_EDITOR_HARNESS_PATH,
-} from '../extension-critical.helpers';
+import { applyHarnessBootstrap, GALLERY_HARNESS_PATH } from '../extension-critical.helpers';
 
-/** Reset the actual Gallery or Native inspector scroll owner before each capture. */
+/** Reset the actual Gallery inspector scroll owner before each capture. */
 async function inspectorTop(page: Page) {
-  const owners = page.locator(
-    '.review-inspector-scroll:visible, [data-ui="video-editor.inspector.body"]:visible'
-  );
+  const owners = page.locator('.review-inspector-scroll:visible');
   await expect.poll(() => owners.count()).toBeGreaterThan(0);
   await owners.evaluateAll((nodes) => {
     for (const node of nodes) node.scrollTop = 0;
@@ -96,47 +87,6 @@ async function seekGallery(page: Page, time: number) {
     .toBe(true);
 }
 
-/** The actual playhead remains authoritative when a ruler click rounds to a frame. */
-async function seekNative(page: Page, seconds: number) {
-  const ruler = page.locator('[data-ui="video-editor.timeline.ruler"]');
-  const point = await ruler.evaluate((node, time) => {
-    const markers = [...node.querySelectorAll('div > span')]
-      .flatMap((span) => {
-        const parts = (span.textContent?.trim() ?? '').split(':');
-        if (
-          parts.length < 2 ||
-          parts.length > 3 ||
-          parts.some((part) => !part || !Number.isFinite(Number(part)))
-        )
-          return [];
-        return [
-          {
-            time: parts.map(Number).reduce((total, part) => total * 60 + part, 0),
-            x: span.parentElement!.getBoundingClientRect().left,
-          },
-        ];
-      })
-      .sort((a, b) => a.time - b.time);
-    const a = markers[0],
-      b = markers.find((marker) => a && marker.time > a.time);
-    if (!a || !b) throw new Error('Native ruler needs two major markers');
-    return {
-      x: a.x + ((time - a.time) * (b.x - a.x)) / (b.time - a.time),
-      y: node.getBoundingClientRect().top + 10,
-    };
-  }, seconds);
-  await page.mouse.click(point.x, point.y);
-  await expect
-    .poll(async () =>
-      Number(
-        await page
-          .locator('[data-ui="video-editor.timeline.playhead-handle"]')
-          .getAttribute('aria-valuenow')
-      )
-    )
-    .toBeCloseTo(seconds, 1);
-}
-
 /** Independent square-corner landmarks distinguish two growing branches from one CW stroke. */
 function landmarks(width: number, height: number, border: QuickEditBorder) {
   const inset = border.width / 2;
@@ -167,40 +117,6 @@ async function galleryStroke(canvas: Locator, border: QuickEditBorder) {
       });
     },
     landmarks(dimensions.width, dimensions.height, border)
-  );
-}
-
-async function nativePixels(
-  canvas: Locator,
-  width: number,
-  height: number,
-  border: QuickEditBorder
-) {
-  return canvas.evaluate(
-    (node: HTMLCanvasElement, args) => {
-      const scale = Math.min(node.width / args.width, node.height / args.height);
-      const ox = (node.width - args.width * scale) / 2,
-        oy = (node.height - args.height * scale) / 2;
-      return args.points.map(({ x, y }) =>
-        [
-          ...node
-            .getContext('2d')!
-            .getImageData(Math.round(ox + x * scale), Math.round(oy + y * scale), 1, 1).data,
-        ].slice(0, 3)
-      );
-    },
-    { width, height, points: landmarks(width, height, border) }
-  );
-}
-
-async function nativeStroke(
-  canvas: Locator,
-  width: number,
-  height: number,
-  border: QuickEditBorder
-) {
-  return (await nativePixels(canvas, width, height, border)).map((pixel) =>
-    pixel.every((channel) => channel >= 245)
   );
 }
 
@@ -429,203 +345,6 @@ for (const { size } of PRIMARY_BROWSER_VIEWPORTS) {
             motion: 'ripple',
           },
         });
-      await dialog.locator('[data-ui="gallery.videoReview.openExport"]').click();
-      await dialog.locator('[data-ui="gallery.videoReview.openVideoEditor"]').click();
-      await expect
-        .poll(
-          async () =>
-            (await page.evaluate(() => window.__sniptaleHarness?.getCreatedTabs() ?? [])).length
-        )
-        .toBe(1);
-      const [tab] = await page.evaluate(() => window.__sniptaleHarness?.getCreatedTabs() ?? []);
-      const target = new URL(tab!.url!);
-      await page.goto(`${host.origin}${VIDEO_EDITOR_HARNESS_PATH}${target.search}`);
-      await expect(page.locator('[data-ui="video-editor.timeline.surface"]')).toBeVisible();
-      await expect.poll(() => readNativeVideoProject(page)).toBeDefined();
-      const transferred = (await readNativeVideoProject(page))!;
-      expect(isValidVideoProject(transferred)).toBe(true);
-      expect(transferred.version).toBeGreaterThanOrEqual(48);
-      const region = transferred.motionRegions!.find((entry) => entry.border)!;
-      expect(region.border).toMatchObject({
-        origin: 'top-left',
-        reveal: 'draw-both',
-        exitReveal: 'erase-both',
-        motion: 'ripple',
-      });
-      // This journey transfers real data; no videoProjects seed can overwrite it on reload.
-      await page.locator(`[data-timeline-effect-segment="${region.id}"] button`).first().click();
-      const nativeInspector = page.locator('[data-ui="video-editor.floating.context-inspector"]');
-      await nativeInspector
-        .getByRole('tab', {
-          name: label('videoEditor.sidebar.inspectorGroupAppearance'),
-          exact: true,
-        })
-        .click();
-      await chooseOrigin(nativeInspector, locale, 'top-right');
-      const read = () => readNativeVideoProject(page);
-      await expect
-        .poll(
-          async () => (await read())?.motionRegions?.find((entry) => entry.id === region.id)?.border
-        )
-        .toMatchObject({ origin: 'top-right' });
-      await page.locator('[data-ui="video-editor.timeline.toolbar.undo"]').click();
-      await expect
-        .poll(
-          async () => (await read())?.motionRegions?.find((entry) => entry.id === region.id)?.border
-        )
-        .toMatchObject({ origin: 'top-left' });
-      await page.locator('[data-ui="video-editor.timeline.toolbar.redo"]').click();
-      await expect
-        .poll(
-          async () => (await read())?.motionRegions?.find((entry) => entry.id === region.id)?.border
-        )
-        .toMatchObject({ origin: 'top-right' });
-      await chooseOrigin(nativeInspector, locale, 'top-left');
-      await nativeInspector
-        .getByRole('tab', {
-          name: label('videoEditor.sidebar.inspectorGroupAnimation'),
-          exact: true,
-        })
-        .click();
-      const nativeEnter = phaseGroup(nativeInspector, locale, 'enter');
-      const nativeExit = phaseGroup(nativeInspector, locale, 'exit');
-      await chooseInspectorValue(
-        page,
-        nativeEnter,
-        label('gallery.videoReview.focusReveal'),
-        label('gallery.videoReview.borderDrawing')
-      );
-      await chooseInspectorValue(
-        page,
-        nativeEnter,
-        label('gallery.videoReview.focusReveal'),
-        label('gallery.videoReview.borderBothSides')
-      );
-      await chooseInspectorValue(
-        page,
-        nativeExit,
-        label('gallery.videoReview.focusReveal'),
-        label('gallery.videoReview.borderErasing')
-      );
-      await chooseInspectorValue(
-        page,
-        nativeExit,
-        label('gallery.videoReview.focusReveal'),
-        label('gallery.videoReview.borderBothSides')
-      );
-      const stage = page.locator('[data-preview-stage-canvas]');
-      const samples: {
-        time: number;
-        x: number;
-        y: number;
-        expected: number[];
-        visible: boolean;
-      }[] = [];
-      for (const [phase, expected] of [
-        ['enter', [true, true, false]],
-        ['hold', [true, true, true]],
-        ['exit', [false, false, true]],
-      ] as const) {
-        await seekNative(page, times[phase]);
-        await expect
-          .poll(() => nativeStroke(stage, transferred.width, transferred.height, border))
-          .toEqual(expected);
-        await inspectorTop(page);
-        await page.screenshot({
-          path: info.outputPath(`native-border-${phase}.png`),
-          fullPage: false,
-        });
-        if (phase !== 'hold') {
-          const pixels = await nativePixels(stage, transferred.width, transferred.height, border);
-          for (const [index, point] of landmarks(
-            transferred.width,
-            transferred.height,
-            border
-          ).entries()) {
-            samples.push({
-              time: times[phase],
-              x: Math.round(point.x),
-              y: Math.round(point.y),
-              expected: pixels[index]!,
-              visible: expected[index],
-            });
-          }
-        }
-      }
-      const resize = page.locator('[data-ui="video-editor.floating.context-inspector.resize"]');
-      if (size.width === 1920) {
-        for (const width of [359, 360, 361]) {
-          const current = (await nativeInspector.boundingBox())!.width;
-          const box = (await resize.boundingBox())!;
-          await page.mouse.move(box.x + box.width / 2, box.y + 12);
-          await page.mouse.down();
-          await page.mouse.move(box.x + box.width / 2 + current - width, box.y + 12);
-          await page.mouse.up();
-          await expect
-            .poll(async () => Math.round((await nativeInspector.boundingBox())!.width))
-            .toBe(width);
-          await nativeEnter.scrollIntoViewIfNeeded();
-          await expect(nativeEnter).toBeVisible();
-          expect(
-            await nativeInspector.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)
-          ).toBe(true);
-          await inspectorTop(page);
-          await page.screenshot({
-            path: info.outputPath(`native-border-width-${width}.png`),
-            fullPage: false,
-          });
-        }
-      } else {
-        await page.setViewportSize({ width: 1100, height: size.height });
-        const workspace = page.locator('[data-ui="video-editor.workspace.root"]');
-        await workspace.evaluate((node) => {
-          node.scrollLeft = node.scrollWidth;
-        });
-        await nativeEnter.scrollIntoViewIfNeeded();
-        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
-          true
-        );
-        await inspectorTop(page);
-        await page.screenshot({
-          path: info.outputPath('native-border-narrow.png'),
-          fullPage: false,
-        });
-        await page.setViewportSize(size);
-      }
-      await expect
-        .poll(
-          async () => (await read())?.motionRegions?.find((entry) => entry.id === region.id)?.border
-        )
-        .toMatchObject({
-          origin: 'top-left',
-          reveal: 'draw-both',
-          exitReveal: 'erase-both',
-          motion: 'ripple',
-        });
-      await page.reload();
-      await expect(page.locator('[data-ui="video-editor.timeline.surface"]')).toBeVisible();
-      await expect
-        .poll(
-          async () => (await read())?.motionRegions?.find((entry) => entry.id === region.id)?.border
-        )
-        .toMatchObject({ origin: 'top-left', reveal: 'draw-both', exitReveal: 'erase-both' });
-      if (size.width === 1280) {
-        const final = (await read())!;
-        const result = await encodedNativeVideoSamples(page, host.origin, final, 'WEBM', samples, {
-          start: 0,
-          end: 3,
-        });
-        await info.attach('encoded-border-origins', {
-          body: JSON.stringify(result.samples),
-          contentType: 'application/json',
-        });
-        expect(result.size).toBeGreaterThan(0);
-        // Absent strokes expose moving source pixels; their RGB is not a border parity target.
-        for (const [index, sample] of result.samples.entries()) {
-          if (samples[index]!.visible) expect(sample.error).toBeLessThanOrEqual(10);
-          else expect(sample.pixel.slice(0, 3).every((channel) => channel >= 245)).toBe(false);
-        }
-      }
     } finally {
       await new Promise<void>((resolve, reject) =>
         host.server.close((error) => (error ? reject(error) : resolve()))

@@ -147,10 +147,10 @@ export const capabilityPolicyStateDescriptors = [
     oneShot: true,
     ownerModule: 'apps/extension/src/background/media/video/runtime/export-capabilities.ts',
     proofModules: [
-      'apps/extension/src/background/media/video/runtime/handlers/export/project-export.capability-reissue.test.ts',
+      'apps/extension/src/background/runtime/routing/action-kernel/handlers.project-export.test.ts',
     ],
     requiresTtl: true,
-    restartBehavior: 'Export jobs reconcile through the ledger and reissue owner-scoped controls.',
+    restartBehavior: 'Startup reconciles the retired export ledger. Controls remain unavailable.',
     restartClass: 'durable-lease',
     stateClass: 'capability',
     storageClass: 'browser-session-storage',

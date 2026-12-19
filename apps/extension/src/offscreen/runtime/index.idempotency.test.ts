@@ -1,15 +1,8 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 
-const {
-  browserRuntimeSubscribeToMessagesMock,
-  consumeProjectExportInputMock,
-  parseOffscreenRuntimeMessageMock,
-  startProjectExportMock,
-} = vi.hoisted(() => ({
+const { browserRuntimeSubscribeToMessagesMock, requestDesktopMediaMock } = vi.hoisted(() => ({
   browserRuntimeSubscribeToMessagesMock: vi.fn(),
-  consumeProjectExportInputMock: vi.fn(),
-  parseOffscreenRuntimeMessageMock: vi.fn(),
-  startProjectExportMock: vi.fn(),
+  requestDesktopMediaMock: vi.fn(),
 }));
 
 vi.mock('@sniptale/platform/browser/runtime', async (importOriginal) => ({
@@ -17,11 +10,6 @@ vi.mock('@sniptale/platform/browser/runtime', async (importOriginal) => ({
   browserRuntime: {
     subscribeToMessages: browserRuntimeSubscribeToMessagesMock,
   },
-}));
-
-vi.mock('../../contracts/messaging/parsers/boundary', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../contracts/messaging/parsers/boundary')>()),
-  parseOffscreenRuntimeMessage: parseOffscreenRuntimeMessageMock,
 }));
 
 vi.mock('@sniptale/platform/observability/logger', async (importOriginal) => ({
@@ -34,7 +22,7 @@ vi.mock('../recording/setup/desktop-media', () => ({
   consumeDesktopStreams: vi.fn(),
   detachCachedPreview: vi.fn(),
   disposeMultiSourceDesktopMedia: vi.fn(),
-  requestDesktopMedia: vi.fn(),
+  requestDesktopMedia: requestDesktopMediaMock,
 }));
 
 vi.mock('../recording/controller', () => ({
@@ -48,26 +36,10 @@ vi.mock('../recording/controller', () => ({
   updateViewportCrop: vi.fn(),
 }));
 
-vi.mock('../project-export/index', () => ({
-  cancelProjectExport: vi.fn(),
-  getProjectExportCapabilities: vi.fn(),
-  reconcileProjectExportJobs: vi.fn(),
-  startProjectExport: startProjectExportMock,
-}));
-
-vi.mock('../../composition/persistence/project-export-inputs', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../composition/persistence/project-export-inputs')>()),
-  consumeProjectExportInput: consumeProjectExportInputMock,
-}));
-
 import { attachOffscreenCommandCapability } from '@sniptale/platform/security/offscreen-command-capability';
 import { attachRuntimeMessageFreshness } from '@sniptale/platform/security/runtime-message-freshness';
 import { VideoMessageType } from '@sniptale/runtime-contracts/video/messages';
-import {
-  createExportSettings,
-  createProject,
-  createProjectExportInputReference,
-} from './test-support';
+import { CaptureMode } from '@sniptale/runtime-contracts/video/types/types';
 
 type SubscriptionListener = (
   message: unknown,
@@ -97,18 +69,18 @@ function createDeferred() {
   };
 }
 
-function createExportCommand() {
+function createDesktopMediaCommand() {
   return attachOffscreenCommandCapability({
-    type: VideoMessageType.OFFSCREEN_START_PROJECT_EXPORT,
-    input: createProjectExportInputReference('job-idempotent'),
-    jobId: 'job-idempotent',
-    settings: createExportSettings(),
+    type: VideoMessageType.GET_DESKTOP_MEDIA,
+    captureMode: CaptureMode.TAB,
+    desktopMediaRequestGeneration: 'generation-1',
+    desktopMediaRequestId: 'request-idempotent',
   });
 }
 
 function emitCommand(
   listener: SubscriptionListener,
-  command: ReturnType<typeof createExportCommand>,
+  command: ReturnType<typeof createDesktopMediaCommand>,
   sendResponse: SendResponse
 ): unknown {
   freshnessNonce += 1;
@@ -143,49 +115,53 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.resetModules();
   freshnessNonce = 0;
-  consumeProjectExportInputMock.mockResolvedValue(createProject());
-  parseOffscreenRuntimeMessageMock.mockImplementation((message: unknown) => message);
 });
 
-it('shares successful duplicate export commands without rerunning side effects', async () => {
+it('opens one desktop media prompt for duplicate requests', async () => {
   const listener = await captureSubscriptionListener();
-  const command = createExportCommand();
+  const command = createDesktopMediaCommand();
   const sendResponse = vi.fn<SendResponse>();
   const started = createDeferred();
-  startProjectExportMock.mockReturnValueOnce(started.promise);
+  requestDesktopMediaMock.mockReturnValueOnce(started.promise);
 
   expect(emitCommand(listener, command, sendResponse)).toBe(true);
   expect(emitCommand(listener, command, sendResponse)).toBe(true);
   started.resolve();
   await vi.waitFor(() => {
-    expect(startProjectExportMock).toHaveBeenCalledTimes(1);
+    expect(requestDesktopMediaMock).toHaveBeenCalledTimes(1);
     expect(sendResponse).toHaveBeenCalledTimes(2);
   });
-  expect(sendResponse).toHaveBeenCalledWith({ success: true, result: 'accepted' });
+  expect(sendResponse.mock.calls).toEqual([
+    [{ success: true, result: 'accepted' }],
+    [{ success: true, result: 'accepted' }],
+  ]);
 }, 10_000);
 
-it('returns the original failure to an in-flight duplicate export command', async () => {
+it('returns the original failure to an in-flight duplicate desktop media command', async () => {
   const listener = await captureSubscriptionListener();
-  const command = createExportCommand();
+  const command = createDesktopMediaCommand();
   const sendResponse = vi.fn<SendResponse>();
   const started = createDeferred();
-  startProjectExportMock.mockReturnValueOnce(started.promise);
+  requestDesktopMediaMock.mockReturnValueOnce(started.promise);
 
   emitCommand(listener, command, sendResponse);
   expect(emitCommand(listener, command, sendResponse)).toBe(true);
-  started.reject(new Error('export failed'));
+  started.reject(new Error('desktop media failed'));
   await vi.waitFor(() => {
-    expect(startProjectExportMock).toHaveBeenCalledTimes(1);
+    expect(requestDesktopMediaMock).toHaveBeenCalledTimes(1);
     expect(sendResponse).toHaveBeenCalledTimes(2);
   });
-  expect(sendResponse).toHaveBeenCalledWith({ success: false, error: 'export failed' });
+  expect(sendResponse.mock.calls).toEqual([
+    [{ success: false, error: 'desktop media failed' }],
+    [{ success: false, error: 'desktop media failed' }],
+  ]);
 });
 
-it('allows retry after a failed export command with the same capability generation', async () => {
+it('retries desktop media after a failure within one capability generation', async () => {
   const listener = await captureSubscriptionListener();
-  const command = createExportCommand();
+  const command = createDesktopMediaCommand();
   const firstResponse = vi.fn<SendResponse>();
-  startProjectExportMock.mockRejectedValueOnce(new Error('first failed'));
+  requestDesktopMediaMock.mockRejectedValueOnce(new Error('first failed'));
 
   emitCommand(listener, command, firstResponse);
   await vi.waitFor(() => {
@@ -193,10 +169,10 @@ it('allows retry after a failed export command with the same capability generati
   });
 
   const retryResponse = vi.fn<SendResponse>();
-  startProjectExportMock.mockResolvedValueOnce(undefined);
+  requestDesktopMediaMock.mockResolvedValueOnce(undefined);
   expect(emitCommand(listener, command, retryResponse)).toBe(true);
   await vi.waitFor(() => {
-    expect(startProjectExportMock).toHaveBeenCalledTimes(2);
+    expect(requestDesktopMediaMock).toHaveBeenCalledTimes(2);
     expect(retryResponse).toHaveBeenCalledWith({ success: true, result: 'accepted' });
   });
 });

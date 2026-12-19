@@ -17,7 +17,7 @@ const gpuTest = test.extend({
   },
 });
 gpuTest(
-  'source filters agree across both main renderers and the production frame exporters',
+  'source filters agree across both Gallery preview backends and encoded exports',
   async ({ page }, info) => {
     test.setTimeout(90_000);
     await page.setViewportSize({ width: 1920, height: 900 });
@@ -55,12 +55,11 @@ gpuTest(
       );
       expect(result.rows).toHaveLength(11);
       for (const row of result.rows) {
-        expect(row.preview).toHaveLength(4);
+        expect(row.preview.map((item) => item.requested)).toEqual(['gpu', 'legacy']);
         for (const preview of row.preview) {
           expect(preview.actual, JSON.stringify(preview)).toBe(preview.requested);
           expect(preview.difference.maximum, JSON.stringify(preview)).toBeLessThanOrEqual(2);
         }
-        expect(row.nativeExport.maximum, JSON.stringify(row)).toBeLessThanOrEqual(2);
         expect(row.exports).toHaveLength(2);
         for (const output of row.exports) {
           expect(output.bytes).toBeGreaterThan(0);

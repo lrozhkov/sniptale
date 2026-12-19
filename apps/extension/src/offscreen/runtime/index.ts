@@ -30,7 +30,7 @@ const logger = createLogger({ namespace: 'OffscreenRuntime' });
 type ParsedOffscreenRuntimeMessage = Parameters<typeof handleOffscreenRuntimeMessage>[0];
 
 /**
- * Registers the offscreen runtime boundary and routes validated messages into recording/export handlers.
+ * Registers the offscreen runtime boundary and dispatches validated commands.
  */
 export function registerOffscreenRuntimeMessageListener(): void {
   browserRuntime.subscribeToMessages((message: unknown, sender, sendResponse) => {

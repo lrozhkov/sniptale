@@ -352,7 +352,6 @@ The ownership, justification, failure behavior, disclosure key, web-accessible r
 - `apps/extension/src/background/frame-annotation-raster/route.ts`
 - `apps/extension/src/background/media/video/content-surface/route.ts`
 - `apps/extension/src/background/media/video/runtime/handlers/export/download.ts`
-- `apps/extension/src/background/media/video/runtime/handlers/export/project-export.ts`
 - `apps/extension/src/background/media/video/runtime/handlers/state/offscreen-lifecycle.ts`
 - `apps/extension/src/background/media/video/runtime/manager/control-route.ts`
 - `apps/extension/src/background/media/video/runtime/router.ts`
@@ -361,6 +360,7 @@ The ownership, justification, failure behavior, disclosure key, web-accessible r
 - `apps/extension/src/background/runtime/native-app/route.ts`
 - `apps/extension/src/background/runtime/page-access/page-launch-preferences.ts`
 - `apps/extension/src/background/runtime/page-access/wakeup-route.ts`
+- `apps/extension/src/background/runtime/routing/action-kernel/handlers.ts`
 - `apps/extension/src/background/runtime/routing/boundary/popup-export-routing.ts`
 - `apps/extension/src/background/runtime/routing/capabilities/popup-tab/route-capabilities.ts`
 - `apps/extension/src/background/runtime/tab-mode-router/router.ts`

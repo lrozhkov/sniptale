@@ -31,7 +31,6 @@ type OffscreenIdempotencyMessage = {
   desktopMediaRequestId?: unknown;
   downloadOperationId?: unknown;
   generation?: unknown;
-  jobId?: unknown;
   peerId?: unknown;
   recordingId?: unknown;
   requestId?: unknown;
@@ -181,18 +180,6 @@ const idempotencyPolicyByType = {
     idempotent: false,
     reason: 'media device enumeration is a read-like command with permission-sensitive results',
   },
-  [VideoMessageType.OFFSCREEN_START_PROJECT_EXPORT]: {
-    idempotent: true,
-    reason: 'project export start is correlated by jobId',
-  },
-  [VideoMessageType.OFFSCREEN_CANCEL_PROJECT_EXPORT]: {
-    idempotent: true,
-    reason: 'project export cancel is correlated by jobId',
-  },
-  [VideoMessageType.OFFSCREEN_GET_PROJECT_EXPORT_CAPABILITIES]: {
-    idempotent: false,
-    reason: 'capability probing is read-like and owns its manual response',
-  },
   [MessageType.OFFSCREEN_VOICE_INPUT_STATUS]: {
     idempotent: true,
     reason: 'status retries must replay the snapshot observed by the signed request',
@@ -226,30 +213,15 @@ export function getOffscreenCommandIdempotencyPolicy(
 }
 
 function readCorrelationId(message: OffscreenIdempotencyMessage): string {
+  const { reference } = message;
   if (
-    message.type === VideoMessageType.OFFSCREEN_START_PROJECT_EXPORT ||
-    message.type === VideoMessageType.OFFSCREEN_CANCEL_PROJECT_EXPORT
+    typeof reference === 'object' &&
+    reference !== null &&
+    !Array.isArray(reference) &&
+    'jobId' in reference &&
+    typeof reference.jobId === 'string'
   ) {
-    if (typeof message.jobId !== 'string' || message.jobId.length === 0) {
-      throw new Error(`Missing ${message.type} job identity`);
-    }
-    return message.jobId;
-  }
-
-  return readLegacyCorrelationId(message);
-}
-
-function readLegacyCorrelationId(message: OffscreenIdempotencyMessage): string {
-  if (
-    typeof message.reference === 'object' &&
-    message.reference !== null &&
-    !Array.isArray(message.reference) &&
-    typeof (message.reference as Record<string, unknown>)['jobId'] === 'string'
-  ) {
-    return (message.reference as Record<string, string>)['jobId']!;
-  }
-  if (typeof message.jobId === 'string' && message.jobId.length > 0) {
-    return message.jobId;
+    return reference.jobId;
   }
   if (typeof message.downloadOperationId === 'string' && message.downloadOperationId.length > 0) {
     return message.downloadOperationId;
