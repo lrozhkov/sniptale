@@ -169,7 +169,9 @@ export function createNativeRecordingHistoryIngestion(deps: HistoryIngestionDepe
         if (before?.phase === 'pending' && after?.phase === 'complete' && owns(lease)) {
           const parent = await getNativeTransferSession(recordingId);
           if (parent?.metadata.openEditor && owns(lease))
-            await openVideoEditorPage(null, recordingId).catch(() => undefined);
+            await openVideoEditorPage({ kind: 'recording', id: recordingId }).catch(
+              () => undefined
+            );
         }
       } catch {
         logger.warn('Native history publication remains pending', { kind });

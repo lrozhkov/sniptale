@@ -678,8 +678,6 @@ through their existing consumer tests.',
     testFiles: [
       'apps/extension/src/background/ai/llm/content-text-job.test.ts',
       'apps/extension/src/background/ai/llm/review-text-job.test.ts',
-      'apps/extension/src/background/ai/llm/review-text-job.project.test.ts',
-      'apps/extension/src/background/ai/llm/review-text-job.project-integrity.test.ts',
       'apps/extension/src/background/application/privacy-erasure/composition.test.ts',
     ],
   },

@@ -187,3 +187,13 @@ it('retries exactly the confirmed copy after a read or create refusal and never 
   expect(connection.create.mock.calls).toEqual([[copy.id], [copy.id]]);
   expect(connection.libraryFile).toHaveBeenCalledOnce();
 });
+
+it('keeps hidden siblings in the group availability check on the connected start page', async () => {
+  const { source } = setup([
+    media,
+    { ...media, id: 'recording:hidden', savedIndependently: false },
+    { ...media, id: 'recording:trashed', lifecycle: { trashedAt: 0 } },
+  ]);
+  const { videos } = await source.list();
+  expect(videos).toEqual([expect.objectContaining({ id: media.id, incompleteGroup: true })]);
+});

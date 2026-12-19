@@ -150,7 +150,13 @@ function useStartAction(source: ReviewStartSource, refresh: () => Promise<void>)
   };
 }
 
-export function ReviewStart({ source }: { source: ReviewStartSource }) {
+export function ReviewStart({
+  source,
+  group,
+}: {
+  source: ReviewStartSource;
+  group?: { id: string; close(): void };
+}) {
   const { SettingsButton } = useContext(ReviewHostContext);
   const { items, status, catalog, refresh } = useStartCatalog(source);
   const action = useStartAction(source, refresh);
@@ -163,6 +169,24 @@ export function ReviewStart({ source }: { source: ReviewStartSource }) {
   };
   const reload = () => void refresh();
   const unavailable = items.some((item) => item.unavailable);
+  const chooser = (group || picker) && (
+    <ReviewStartVideos
+      anchor={picker?.anchor ?? null}
+      {...(group && { groupId: group.id })}
+      catalog={catalog}
+      projects={items}
+      status={status}
+      thumbnail={source.thumbnail}
+      action={action}
+      onRefresh={reload}
+      onClose={() => {
+        if (!action.cancel()) return;
+        if (group) group.close();
+        else setPicker(null);
+      }}
+    />
+  );
+  if (group) return chooser;
   return (
     <div className="h-full [&>main]:!min-h-0">
       <EditorStart
@@ -194,20 +218,7 @@ export function ReviewStart({ source }: { source: ReviewStartSource }) {
         }
         onRecover={action.recover}
       />
-      {picker && (
-        <ReviewStartVideos
-          anchor={picker.anchor}
-          catalog={catalog}
-          projects={items}
-          status={status}
-          thumbnail={source.thumbnail}
-          action={action}
-          onRefresh={reload}
-          onClose={() => {
-            if (action.cancel()) setPicker(null);
-          }}
-        />
-      )}
+      {chooser}
     </div>
   );
 }

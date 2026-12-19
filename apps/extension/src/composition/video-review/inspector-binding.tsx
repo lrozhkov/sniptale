@@ -1,6 +1,5 @@
 import { liveLayout } from './live-region-edit';
 import { ReviewShapeInspector } from './annotation-shape-inspector';
-import { ReviewHostContext, type OpenMontage } from './review-host';
 import type { DownloadReviewBackup } from './review-resources';
 import { type ReviewOriginal } from '../../workflows/video-review/original-source';
 import type { ReviewCommandPort, ReviewCommandContext } from './command-context';
@@ -359,7 +358,6 @@ export function ReviewInspectorBinding({
     session: resource.session,
     toSourceTime: media.toSourceTime,
   };
-  const { openMontage } = useContext(ReviewHostContext);
   const locale = useAppLocale();
   const { busy } = model;
   const { composer } = editors;
@@ -762,18 +760,6 @@ export function ReviewInspectorBinding({
           }
           onSeek={(annotation) => state.commands.selectComment(annotation, { seek: true })}
           onHover={state.commands.setHovered}
-          {...(openMontage && {
-            onOpenVideoEditor: () => {
-              state.media.pause();
-              openReviewInspectorInVideoEditor(
-                inspectorExit(state),
-                canvasComments,
-                isCurrent,
-                resource,
-                openMontage
-              );
-            },
-          })}
           {...reviewInspectorNoteActions(state, resource)}
         >
           <ReviewDeferredSelection
@@ -1505,13 +1491,11 @@ export function leaveReviewInspector(
 /** The continuation rechecks local ownership after advisory IPC, including a rejected request. */
 async function prepareReviewCheckpointExit(
   session: ReviewInspectorAccess['session'],
-  isCurrent: () => boolean,
-  expected?: SessionView['snapshot']
+  isCurrent: () => boolean
 ): Promise<() => boolean> {
   if (!isCurrent()) return () => false;
   const before = session.getSnapshot();
-  if (before.dirty || before.pending || before.error || (expected && before.snapshot !== expected))
-    return () => false;
+  if (before.dirty || before.pending || before.error) return () => false;
   const selected = session.getCheckpointExitReceipt();
   if (selected) {
     try {
@@ -1590,41 +1574,4 @@ function reviewTextCutRange(editor: ReviewInspectorEditors['text'], ids: readonl
     start: Math.min(...intervals.map((range) => range.start)),
     end: Math.max(...intervals.map((range) => range.end)),
   };
-}
-
-const pendingTransfers = new WeakSet<Session>();
-
-/** Transfers only a flushed checkpoint while the originating inspector still owns the session. */
-export function openReviewInspectorInVideoEditor(
-  state: ReviewInspectorBuffers & Pick<ReviewInspectorExit, 'run' | 'session'>,
-  canvasComments: Pick<ReturnType<typeof useCanvasComments>, 'flushTexts'>,
-  isCurrent: () => boolean,
-  resource: Pick<LoadedReview, 'original' | 'snapshot'>,
-  openMontage: OpenMontage
-) {
-  if (pendingTransfers.has(state.session)) return;
-  void state.run(async () => {
-    if (!isCurrent() || pendingTransfers.has(state.session)) return;
-    pendingTransfers.add(state.session);
-    try {
-      await flushReviewTextVoiceBuffers(state, canvasComments);
-      const saved = await state.session.saveBuffered();
-      if (!isCurrent() || !state.composer.endCheckpointEditAfterFlush()) return;
-      const canLeave = await prepareReviewCheckpointExit(state.session, isCurrent, saved);
-      if (!canLeave()) return;
-      const original =
-        resource.original && saved.workspace.revision === resource.snapshot.workspace.revision
-          ? resource.original
-          : undefined;
-      await openMontage({
-        aggregateId: saved.workspace.aggregateId,
-        revision: saved.workspace.revision,
-        createdAt: saved.workspace.createdAt,
-        sourceAssetId: saved.workspace.sourceAssetId,
-        ...(original ? { original } : {}),
-      });
-    } finally {
-      pendingTransfers.delete(state.session);
-    }
-  });
 }

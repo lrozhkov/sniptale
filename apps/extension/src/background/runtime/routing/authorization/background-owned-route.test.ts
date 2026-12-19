@@ -11,6 +11,8 @@ import { authorizeIPCMessage } from './index';
 import { hasPreauthorizedPopupTabRouteCapabilityRequestMessage } from '../capabilities/popup-tab/preauthorization';
 
 const CONTENT_URL = 'https://example.test/page';
+const REVIEW_URL =
+  'chrome-extension://test/apps/extension/src/video-editor/index.html?workspaceId=video';
 const POPUP_URL = 'chrome-extension://test/apps/extension/src/popup/index.html';
 const SETTINGS_URL = 'chrome-extension://test/apps/extension/src/settings/index.html';
 const VALID_CONTENT_HASH =
@@ -334,7 +336,15 @@ it('rejects malformed product commands and untrusted or inactive product documen
   });
 });
 
-it.each([CONTENT_URL, 'chrome-extension://test/apps/extension/src/video-editor/index.html'])(
+function reviewSender(): chrome.runtime.MessageSender {
+  vi.stubGlobal('chrome', { runtime: { id: 'test' } });
+  return {
+    ...sender({ url: REVIEW_URL, frameId: 0, documentId: 'editor', tabId: 41 }),
+    id: 'test',
+  };
+}
+
+it.each([CONTENT_URL, REVIEW_URL])(
   'admits bounded picker maintenance without granting provider-edit authority for %s',
   (url) => {
     const maintenance = {
@@ -346,7 +356,7 @@ it.each([CONTENT_URL, 'chrome-extension://test/apps/extension/src/video-editor/i
       operation: 'refresh-provider-catalog',
       providerId: 'provider',
     };
-    const contentSender = sender({ url, ...(url === CONTENT_URL ? { tabId: 41 } : {}) });
+    const contentSender = url === REVIEW_URL ? reviewSender() : sender({ url, tabId: 41 });
     expect(
       authorizeIPCMessage({ kind: 'background-owned', message: maintenance, sender: contentSender })
     ).toEqual({ authorized: true });
@@ -413,12 +423,12 @@ it.each([
     true,
   ],
   ['chrome-extension://test/apps/extension/src/gallery/index.html', 41, 'page-edit', false],
-  [
-    'chrome-extension://test/apps/extension/src/video-editor/index.html',
-    undefined,
-    'video-transcription',
-    true,
-  ],
+  [REVIEW_URL, 41, 'video-transcription', false],
+  [REVIEW_URL, 41, 'video-speech', false],
+  [REVIEW_URL, 41, 'video-text-edit', false],
+  [REVIEW_URL, 41, 'gallery-transcription', true],
+  [REVIEW_URL, 41, 'gallery-speech', true],
+  [REVIEW_URL, 41, 'gallery-text-edit', true],
   [
     'chrome-extension://test/apps/extension/src/video-editor/index.html',
     41,
@@ -458,7 +468,10 @@ it.each([
       operation: 'read-scenario-selection',
       scenario,
     };
-    const actor = sender({ url, ...(tabId === undefined ? {} : { tabId }) });
+    const actor =
+      url === REVIEW_URL
+        ? reviewSender()
+        : sender({ url, ...(tabId === undefined ? {} : { tabId }) });
     expect(
       authorizeIPCMessage({ kind: 'background-owned', message: mutation, sender: actor }).authorized
     ).toBe(allowed);
@@ -604,4 +617,39 @@ it('keeps whole Library preparation in the Gallery product boundary', () => {
       authorized: false,
       reason: 'Sync product command refused',
     });
+});
+
+it('refuses picker requests from an inactive or embedded editor even with a tab ID', () => {
+  const owner = reviewSender();
+  for (const patch of [
+    { frameId: 1 },
+    { documentId: '' },
+    { documentLifecycle: 'cached' as const },
+    { url: REVIEW_URL.replace('workspaceId', 'project') },
+  ]) {
+    for (const message of [
+      { type: MessageType.AI_SETTINGS_MUTATION, operation: 'refresh-managed-catalogs' },
+      { type: MessageType.AI_SETTINGS_QUERY, operation: 'read-model-selection-bootstrap' },
+    ])
+      expect(
+        authorizeIPCMessage({ kind: 'background-owned', message, sender: { ...owner, ...patch } })
+          .authorized
+      ).toBe(false);
+  }
+});
+
+it('allows model selection in Review without granting access to the page prompt', () => {
+  const sender = reviewSender();
+  const query = (operation: string) =>
+    authorizeIPCMessage({
+      kind: 'background-owned',
+      sender,
+      message: {
+        type: MessageType.AI_SETTINGS_QUERY,
+        operation,
+        ...(operation === 'read-chrome-ai-content-system-prompt' ? { modelId: 'model' } : {}),
+      },
+    }).authorized;
+  expect(query('read-model-selection-bootstrap')).toBe(true);
+  expect(query('read-chrome-ai-content-system-prompt')).toBe(false);
 });

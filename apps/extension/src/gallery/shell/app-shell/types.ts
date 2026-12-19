@@ -110,8 +110,8 @@ export interface GalleryAppLayoutProps {
   onToggleSelection: (assetId: string, options?: GalleryToggleSelectionOptions) => void;
   onSelectRange: (range: GallerySelectionRange) => ReadonlySet<string>;
   onPreviewOpen: (item: GalleryItem, options?: { inspectorCollapsed?: boolean }) => void;
-  onProjectOpen?: (item: GalleryItem) => void;
-  onRecordingGroupOpen?: (item: GalleryItem) => void;
+  onProjectOpen?: import('../../library/review-target').OpenGalleryProject;
+  onRecordingGroupOpen?: import('../../library/review-target').OpenGalleryProject;
   onPreviewNavigate: (item: GalleryItem) => void;
   onScenarioPreviewOpen?: (projectId: string) => void;
 }

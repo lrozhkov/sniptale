@@ -31,7 +31,6 @@ import {
   ArrowLeft,
   List,
   PanelLeft,
-  Clapperboard,
   type LucideIcon,
   ChevronsDownUp,
   ChevronsUpDown,
@@ -123,7 +122,6 @@ export function ReviewInspector(props: {
   onEdit(value: ReviewAnnotation): void;
   onDelete(value: ReviewAnnotation): void;
   onReport(action: 'copy' | 'download'): void;
-  onOpenVideoEditor?(): void;
   children: ReactNode;
   actions?: ReactNode;
   composer?: ReactNode;
@@ -573,7 +571,6 @@ export function ReviewInspector(props: {
                       ) : shown === 'history' ? null : shown === 'export' ? (
                         <section data-ui="gallery.videoReview.exportSection" className="space-y-3">
                           {props.actions}
-                          <ReviewProjectActions {...props} />
                         </section>
                       ) : shown === 'text' ? (
                         props.trackWorkspace ? null : (
@@ -921,33 +918,6 @@ function ReviewAnnotationList(props: {
   );
 }
 
-/** Project actions reuse the inspector's compact export controls. */
-function ReviewProjectActions(
-  props: Pick<Parameters<typeof ReviewInspector>[0], 'onOpenVideoEditor' | 'busy'>
-) {
-  return (
-    <>
-      {props.onOpenVideoEditor && import.meta.env.MODE !== 'standalone' ? (
-        <ReviewButton
-          label={translate('gallery.videoReview.openVideoEditor')}
-          disabled={props.busy}
-          className={`${reviewTextButtonClassName} !h-auto justify-start py-1`}
-          data-ui="gallery.videoReview.openVideoEditor"
-          onClick={props.onOpenVideoEditor}
-        >
-          <Clapperboard size={15} className="shrink-0" aria-hidden="true" />
-          <span className="whitespace-normal text-left">
-            {translate('gallery.videoReview.openVideoEditor')}
-            <span className="block text-xs text-[var(--sniptale-color-text-secondary)]">
-              {translate('gallery.videoReview.nativeCopyHint')}
-            </span>
-          </span>
-        </ReviewButton>
-      ) : null}
-    </>
-  );
-}
-
 /** Note reports use the same header command menu as the selected-object inspectors. */
 function ReviewInspectorFooter(
   props: Parameters<typeof ReviewInspector>[0] & { showReports: boolean; history: () => void }
@@ -1027,7 +997,7 @@ const inspectorSectionLabels = {
   recording: 'gallery.videoReview.recordVoiceover',
 } as const;
 
-/** The header close action returns to the viewer through the existing guarded exit. */
+/** The header close action leaves through the host’s guarded exit. */
 function ReviewInspectorHeader(
   props: Parameters<typeof ReviewInspector>[0] & {
     hintOwner: ReviewIntervalHintOwner;
@@ -1160,7 +1130,7 @@ function ReviewInspectorHeader(
           onPointerDown={(event) => {
             if (event.button === 0) event.preventDefault();
           }}
-          onClick={props.onBack}
+          onClick={props.onClose ?? props.onBack}
         >
           <X size={16} aria-hidden="true" />
         </ContentToolbarButton>

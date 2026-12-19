@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { createRemoteRootGalleryItem } from '../../library/items/adapters';
 import { expect, it, vi } from 'vitest';
 import {
   createController,
@@ -246,4 +247,36 @@ it('does not offer Library folder actions while viewing Trash counts', () => {
   const actions = buildGalleryCommandPaletteActions(controller, createActions());
 
   expect(actions.filter(({ id }) => id.startsWith('gallery-filter-folder-'))).toEqual([]);
+});
+
+it('disables the open command for unreachable remote Review versions', () => {
+  const item = createRemoteRootGalleryItem({
+    source: 'remote',
+    label: 'Remote video',
+    mimeType: 'video/webm',
+    kind: 'video-review',
+    size: 12,
+    tags: [],
+    createdAt: 1,
+    updatedAt: 2,
+    conflict: false,
+    deleted: false,
+    unavailable: false,
+    selection: {
+      rootKind: 'video-review',
+      rootId: 'p',
+      operationId: 'v',
+      sourceDigest: 'a'.repeat(64),
+    },
+  });
+  for (const [status, disabled] of [
+    [{}, false],
+    [{ conflict: true }, true],
+    [{ unavailable: true }, true],
+    [{ deleted: true }, true],
+  ] as const) {
+    const previewItem = createRemoteRootGalleryItem({ ...item.remote, ...status });
+    const { action } = findAction('gallery-preview-open-editor', { previewItem });
+    expect(!!action.disabled).toBe(disabled);
+  }
 });

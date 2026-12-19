@@ -205,12 +205,14 @@ export function createGalleryMediaItem(item: MediaLibraryItem): GalleryMediaItem
 /** Project availability is shared by gallery cards, details and editor actions. */
 export function canOpenGalleryProject(item: GalleryItem): boolean {
   if (isGalleryRemoteItem(item))
-    return !item.remote.conflict && !item.remote.unavailable && !item.remote.deleted;
+    return (
+      item.remote.selection.rootKind !== 'video-project' &&
+      !item.remote.conflict &&
+      !item.remote.unavailable &&
+      !item.remote.deleted
+    );
   if (item.lifecycle?.trashedAt !== undefined) return false;
   if (item.type === 'image-project') return item.sourceAvailable;
   if (item.type === 'scenario') return item.project.availability === 'available';
-  return (
-    (item.type === 'video-project' || item.type === 'quick-edit-project') &&
-    item.unavailableReason === null
-  );
+  return item.type === 'quick-edit-project' && item.unavailableReason === null;
 }

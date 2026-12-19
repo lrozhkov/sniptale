@@ -71,9 +71,9 @@ function fixture(): VideoWorkspaceSnapshot {
     draft: null,
   };
 }
-async function issued() {
+async function issued(identity = sender) {
   const egressAuthority = await createReviewTextEgressAuthority(request);
-  const token = issueLlmSessionToken({ purpose: 'review-text', sender, egressAuthority });
+  const token = issueLlmSessionToken({ purpose: 'review-text', sender: identity, egressAuthority });
   if (!token) throw new Error('fixture token');
   return { ...request, llmSessionToken: token };
 }
@@ -201,4 +201,40 @@ it('refuses fabricated Gallery ranges while preserving omitted legacy ranges', a
   await expect(
     assertReviewTextJobScope(request, new AbortController().signal)
   ).resolves.toBeUndefined();
+});
+
+it('authorizes the saved selection only from its editor document', async () => {
+  const page = sender.url.replace('gallery', 'video-editor');
+  const current = { ...sender, url: page + '?workspaceId=video' };
+  const different = { ...sender, url: page + '?workspaceId=other' };
+  const signal = new AbortController().signal;
+  await expect(authorizeReviewText(await issued(different), different, signal)).rejects.toThrow(
+    'unauthorized'
+  );
+  await expect(
+    authorizeReviewText(await issued(current), { ...current, documentId: 'replaced' }, signal)
+  ).rejects.toThrow('unauthorized');
+  expect(read).not.toHaveBeenCalled();
+  await expect(
+    authorizeReviewText(await issued(current), current, signal)
+  ).resolves.toBeUndefined();
+  expect(read).toHaveBeenCalledExactlyOnceWith('video');
+});
+
+it('refuses a trashed Review even at its current revision, including the final egress check', async () => {
+  const owner = {
+    ...sender,
+    url: sender.url.replace('gallery', 'video-editor') + '?workspaceId=video',
+  };
+  const signal = new AbortController().signal;
+  const start = await issued(owner);
+  await authorizeReviewText(start, owner, signal);
+  const saved = fixture();
+  saved.workspace.project = {
+    name: 'Deleted',
+    lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 2, trashedAt: 2 },
+  };
+  read.mockResolvedValue(saved);
+  await expect(assertReviewTextJobScope(start, signal)).rejects.toThrow('stale');
+  await expect(authorizeReviewText(await issued(owner), owner, signal)).rejects.toThrow('stale');
 });

@@ -245,6 +245,7 @@ it(
     ]);
     expect(await readPublishedNativeHistory(recordingId, 'events')).not.toBeNull();
     expect(navigation.open).toHaveBeenCalledOnce();
+    expect(navigation.open).toHaveBeenCalledWith({ kind: 'recording', id: recordingId });
     expect(await ingestion.resume(recordingId, 'lease')).toEqual([]);
     expect(await ingestion.resume(recordingId, 'lease', true)).toEqual([
       expect.objectContaining({ type: 'extension.recording.events.ack' }),

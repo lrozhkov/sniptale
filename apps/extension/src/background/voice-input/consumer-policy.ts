@@ -1,11 +1,14 @@
 import { VOICE_INPUT_TEST_SESSION_DURATION_MS } from '@sniptale/runtime-contracts/voice-input';
 import { resolveExtensionDocumentSenderUrl } from '../../platform/runtime-messaging/document-sender';
 
+import { resolveVideoEditorDocument } from '../../platform/navigation/extension-pages/video-editor';
+
 export type VoiceInputConsumerId =
   | 'content-page-tools'
   | 'scenario-editor'
   | 'editor-callout'
   | 'gallery-video-review'
+  | 'video-review'
   | 'settings-test';
 
 const voiceInputConsumerPolicies = [
@@ -47,6 +50,9 @@ export function authorizeVoiceInputPortSender(sender: chrome.runtime.MessageSend
   maxDurationMs: typeof VOICE_INPUT_TEST_SESSION_DURATION_MS | null;
 } | null {
   if (!sender?.documentId) return null;
+  const target = resolveVideoEditorDocument(sender)?.target;
+  if (target?.kind === 'workspace' || target?.kind === 'media')
+    return { consumerId: 'video-review', documentId: sender.documentId, maxDurationMs: null };
   const policy = voiceInputConsumerPolicies.find((candidate) =>
     resolveExtensionDocumentSenderUrl(sender, candidate.documentPath)
   );

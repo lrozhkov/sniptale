@@ -648,6 +648,41 @@ it('maps a selected quick-edit and its source to one media root without montage 
   });
 });
 
+it('selects independently saved Review IDs on one display without including siblings or a montage', async () => {
+  const { createQuickEditProjectGalleryItem } = await import('../items/adapters');
+  const { createSelectedBackupExportOptions } = await import('./backup');
+  const original = createMediaItem({
+    id: 'recording:screen-two',
+    kind: 'recording',
+    mimeType: 'video/webm',
+    recordingGroup: { groupId: 'g', order: 1, role: 'display', sourceLabel: 'Two' },
+  });
+  const project = (id: string) =>
+    createQuickEditProjectGalleryItem({
+      aggregateId: 'recording:quick-project:' + id,
+      sourceMediaId: original.id,
+      name: 'Saved edit',
+      createdAt: 1,
+      updatedAt: 2,
+      revision: 1,
+      lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 1 },
+      source: null,
+      unavailableReason: null,
+    });
+  const a = project('a');
+  const b = project('b');
+  expect(createSelectedBackupExportOptions([b])?.selected).toEqual({
+    mediaAssetIds: [b.entityId],
+    scenarioProjectIds: [],
+    videoProjectIds: [],
+  });
+  expect(createSelectedBackupExportOptions([a, original, b, a])?.selected).toEqual({
+    mediaAssetIds: [a.entityId, original.id, b.entityId],
+    scenarioProjectIds: [],
+    videoProjectIds: [],
+  });
+});
+
 it('sends the independent image project ID for backup admission with its selected original', async () => {
   const { createSelectedBackupExportOptions } = await import('./backup');
   const { createImageProjectItem } = await import('../test-support/items');

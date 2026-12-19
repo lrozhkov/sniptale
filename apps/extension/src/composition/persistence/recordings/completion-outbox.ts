@@ -98,30 +98,6 @@ export async function readVideoRecordingCompletionOutbox(): Promise<VideoPostRec
   return parseVideoRecordingCompletionOutboxRecord(value);
 }
 
-export async function updateVideoRecordingCompletionOutbox(
-  result: VideoPostRecordResult
-): Promise<void> {
-  await runWithIndexedDbMutation(async (db) => {
-    const tx = db.transaction(STATE_MANAGER_STORE, 'readwrite');
-    const store = tx.objectStore(STATE_MANAGER_STORE);
-    const current = parseVideoRecordingCompletionOutboxRecord(
-      await store.get([
-        VIDEO_RECORDING_COMPLETION_OUTBOX_DOMAIN,
-        VIDEO_RECORDING_COMPLETION_OUTBOX_KEY,
-      ])
-    );
-    if (
-      !current ||
-      current.recordingId !== result.recordingId ||
-      current.primaryRecordingId !== result.primaryRecordingId
-    ) {
-      throw new Error('The exact video recording completion outbox result is unavailable.');
-    }
-    await store.put(createVideoRecordingCompletionOutboxRecord(result));
-    await tx.done;
-  });
-}
-
 export async function removeVideoRecordingCompletionOutbox(
   result: VideoPostRecordResult
 ): Promise<boolean> {

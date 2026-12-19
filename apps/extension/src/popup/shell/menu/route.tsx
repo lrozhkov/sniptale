@@ -16,7 +16,7 @@ import {
   TextCursorInput,
   UnfoldVertical,
 } from 'lucide-react';
-import { useState, type ComponentType } from 'react';
+import { useRef, useState, type ComponentType } from 'react';
 import type { ScreenshotCaptureConfig } from '@sniptale/runtime-contracts/capture/action';
 import type { ToolbarWorkingMode } from '@sniptale/runtime-contracts/messaging/message-types';
 import { CaptureMode } from '@sniptale/runtime-contracts/video/types/types';
@@ -61,16 +61,17 @@ function buildCaptureConfig(
   };
 }
 
-const workspaceActions = [
-  { icon: Library, labelKey: 'popup.home.libraryLabel', onClick: () => openLibrary() },
-  { icon: ImageEditorIcon, labelKey: 'popup.home.imageEditorLabel', onClick: openImageEditor },
-  { icon: Film, labelKey: 'popup.home.videoEditorLabel', onClick: openVideoEditor },
-  {
-    icon: ScenarioEditorIcon,
-    labelKey: 'popup.home.scenarioEditorLabel',
-    onClick: openScenarioEditor,
-  },
-] as const;
+const workspaceActions = (launchVideoEditor: () => void) =>
+  [
+    { icon: Library, labelKey: 'popup.home.libraryLabel', onClick: () => openLibrary() },
+    { icon: ImageEditorIcon, labelKey: 'popup.home.imageEditorLabel', onClick: openImageEditor },
+    { icon: Film, labelKey: 'popup.home.videoEditorLabel', onClick: launchVideoEditor },
+    {
+      icon: ScenarioEditorIcon,
+      labelKey: 'popup.home.scenarioEditorLabel',
+      onClick: openScenarioEditor,
+    },
+  ] as const;
 
 const pageToolActions = [
   {
@@ -211,6 +212,19 @@ export function MenuRoute({
       setPendingAction(null);
     }
   };
+  const openingEditor = useRef(false);
+  const launchVideoEditor = async () => {
+    if (openingEditor.current) return;
+    openingEditor.current = true;
+    setError(null);
+    try {
+      await openVideoEditor();
+    } catch (openError) {
+      setError(getMenuBrowserActionError(openError, 'popup.home.openVideoEditorError'));
+    } finally {
+      openingEditor.current = false;
+    }
+  };
   const openToolbar = async (workingMode: ToolbarWorkingMode) => {
     setError(null);
     try {
@@ -250,7 +264,7 @@ export function MenuRoute({
             <h2 className={SECTION_HEADING_CLASS_NAME}>{translate('popup.home.toolsLabel')}</h2>
             <MenuPageTools disabledReason={disabledReason} onOpenToolbar={openToolbar} />
           </section>
-          <MenuWorkspace />
+          <MenuWorkspace launchVideoEditor={() => void launchVideoEditor()} />
         </div>
         {error ? (
           <p className="popup-error-message mt-2" role="alert">
@@ -409,12 +423,12 @@ function MenuPageTools({
   );
 }
 
-function MenuWorkspace() {
+function MenuWorkspace({ launchVideoEditor }: { launchVideoEditor(): void }) {
   return (
     <section className={DIVIDED_SECTION_CLASS_NAME} data-ui="popup.menu.workspace">
       <h2 className={SECTION_HEADING_CLASS_NAME}>{translate('popup.home.workspaceTitle')}</h2>
       <div className="grid grid-cols-4 gap-1">
-        {workspaceActions.map(({ icon: Icon, labelKey, onClick }) => (
+        {workspaceActions(launchVideoEditor).map(({ icon: Icon, labelKey, onClick }) => (
           <button
             key={labelKey}
             type="button"

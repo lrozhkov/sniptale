@@ -1,9 +1,8 @@
-import { openGalleryPage, openVideoEditorPage } from '../../platform/navigation/extension-pages';
+import { openGalleryPage } from '../../platform/navigation/extension-pages';
 import type { ContextType } from 'react';
 import type {
   ReviewHostContext,
   BindReviewAgent,
-  OpenMontage,
 } from '../../composition/video-review/review-host';
 import { EditorSettingsButton, openDeliveryLog } from '../video-review/standalone-settings';
 
@@ -26,14 +25,13 @@ const bindAgent: BindReviewAgent = (session, available, current, agent) => {
   };
 };
 
-const openMontage: OpenMontage = (source) => openVideoEditorPage(null, null, source);
 const openResult = (mediaId: string) => openGalleryPage({ mediaId });
 
 /** The connected browser delegates commands to ServerReview instead of binding a second agent. */
 export function galleryReviewHost(
   mode: 'extension' | 'local' | 'managed' | 'connected'
 ): ContextType<typeof ReviewHostContext> {
-  if (mode === 'extension') return { openResult, openMontage };
+  if (mode === 'extension') return { openResult };
   const settings = { SettingsButton: EditorSettingsButton, openDeliveryLog, openResult };
   return mode === 'connected' ? settings : { ...settings, managed: mode === 'managed', bindAgent };
 }

@@ -1,3 +1,4 @@
+import { canEditVideo, canOpenReview } from '../review-target';
 import { connectedLibraryChange } from './connected-library';
 import { readGalleryImagePreview } from '../items/image-preview-source';
 import {
@@ -17,7 +18,6 @@ import { getMediaAssetBlob } from '../../../composition/persistence/media-librar
 import type { MediaLibraryEntry } from '../../../composition/persistence/media-library/contracts';
 import { buildEditorUrl } from '../../../platform/navigation/extension-pages/editor';
 import {
-  openGalleryPage,
   openVideoEditorPage,
   openWebSnapshotViewerPage,
 } from '../../../platform/navigation/extension-pages/index';
@@ -27,8 +27,6 @@ import {
   isGalleryMediaItem,
   isGalleryRemoteItem,
   isGalleryScenarioItem,
-  isGalleryVideoProjectAvailable,
-  isGalleryVideoProjectItem,
   type GalleryItem,
 } from '../items';
 import { isImageKind } from '../ui';
@@ -81,21 +79,16 @@ export function openInEditor(item: GalleryItem) {
     return;
   }
   if (item.type === 'quick-edit-project') {
-    if (canOpenGalleryProject(item))
-      void openGalleryPage({ mediaId: item.entityId, quickEdit: true });
+    if (canOpenReview(item)) return openVideoEditorPage({ kind: 'workspace', id: item.entityId });
     return;
   }
+  if (canEditVideo(item))
+    return openVideoEditorPage({ kind: 'media', id: item.entityId ?? item.id });
 
   if (isGalleryScenarioItem(item)) {
     if (item.lifecycle?.trashedAt !== undefined) return;
     if (canOpenGalleryProject(item) || isGalleryScenarioPending(item))
       return openCommittedScenarioInEditor(item);
-    return;
-  }
-
-  if (isGalleryVideoProjectItem(item)) {
-    if (!isGalleryVideoProjectAvailable(item)) return;
-    void openVideoEditorPage(item.entityId, null);
     return;
   }
 
@@ -107,14 +100,9 @@ async function openCommittedScenarioInEditor(item: GalleryScenarioItem) {
     throw createGalleryUserFacingActionError(translate('gallery.preview.projectUnavailable'));
 }
 
-/** Media routes create recording projects or open the matching asset editor. */
 function openMediaInEditor(item: import('../items').GalleryMediaItem) {
-  if (item.source.kind === 'recording') {
-    void openVideoEditorPage(null, item.source.recordingId);
-  } else if (isImageKind(item.kind)) {
+  if (isImageKind(item.kind)) {
     void browserTabs.create({ url: buildEditorUrl({ assetId: item.entityId ?? item.id }) });
-  } else if (item.recordingGroupView?.projectId) {
-    void openVideoEditorPage(item.recordingGroupView.projectId, null);
   } else if (item.kind === 'web-archive') {
     void openWebSnapshotViewerPage(item.entityId ?? item.id);
   }

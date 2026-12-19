@@ -172,7 +172,9 @@ async function summarizeHead(tx: Transaction, raw: unknown): Promise<VideoWorksp
 }
 
 /** Read project metadata and source locators without history, bytes, recovery or mutation. */
-export async function listVideoWorkspaceSummaries(): Promise<VideoWorkspaceSummary[]> {
+export async function listVideoWorkspaceSummaries(
+  ids?: readonly string[]
+): Promise<VideoWorkspaceSummary[]> {
   const db = await initDB();
   const tx = db.transaction(
     [
@@ -185,7 +187,10 @@ export async function listVideoWorkspaceSummaries(): Promise<VideoWorkspaceSumma
     'readonly'
   );
   return readUntilIndexedDbTransactionEnds(tx, async () => {
-    const heads = await tx.objectStore(VIDEO_WORKSPACES_STORE).getAll();
+    const store = tx.objectStore(VIDEO_WORKSPACES_STORE);
+    const heads = ids
+      ? await Promise.all([...new Set(ids)].map((id) => store.get(id)))
+      : await store.getAll();
     const summaries = await Promise.all(heads.map((head) => summarizeHead(tx, head)));
     return summaries.filter((summary) => summary !== null);
   });

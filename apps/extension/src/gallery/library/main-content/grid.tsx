@@ -6,6 +6,7 @@ import { translate } from '../../../platform/i18n';
 import { GalleryEmptyState } from './empty-state';
 import type { GalleryMainContentProps } from './types';
 import { GalleryGridCanvas, GalleryMediaList } from './grid-cards';
+import { RemoteReviewMenuHost } from './review-menu';
 
 function renderGalleryGridContent(
   props: Pick<
@@ -114,13 +115,15 @@ export function GalleryGrid(
         props.viewMode === 'list' ? 'p-0' : 'p-4',
       ].join(' ')}
     >
-      <GalleryThumbnailProvider snapshot={props.filteredItems}>
-        {renderGalleryGridContent({
-          ...props,
-          navigation: keyboard.navigation,
-          onToggleSelection: keyboard.onPointerToggle,
-        })}
-      </GalleryThumbnailProvider>
+      <RemoteReviewMenuHost {...props}>
+        <GalleryThumbnailProvider snapshot={props.filteredItems}>
+          {renderGalleryGridContent({
+            ...props,
+            navigation: keyboard.navigation,
+            onToggleSelection: keyboard.onPointerToggle,
+          })}
+        </GalleryThumbnailProvider>
+      </RemoteReviewMenuHost>
     </div>
   );
 }

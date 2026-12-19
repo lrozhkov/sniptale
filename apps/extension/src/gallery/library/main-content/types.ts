@@ -45,8 +45,8 @@ export interface GalleryMainContentProps {
   onClearSelection: () => void;
   onDeleteMany: (items: GalleryItem[], opening?: GalleryDeletionOpening) => void;
   onPreviewOpen: (item: GalleryItem, options?: { inspectorCollapsed?: boolean }) => void;
-  onProjectOpen?: (item: GalleryItem) => void;
-  onRecordingGroupOpen?: (item: GalleryItem) => void;
+  onProjectOpen?: import('../review-target').OpenGalleryProject;
+  onRecordingGroupOpen?: import('../review-target').OpenGalleryProject;
   onScenarioPreviewOpen?: (projectId: string) => void;
   onSearchChange: Dispatch<SetStateAction<string>>;
   onScopeChange: Dispatch<SetStateAction<GalleryScope>>;

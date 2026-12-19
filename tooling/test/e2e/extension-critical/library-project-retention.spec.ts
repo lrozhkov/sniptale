@@ -1,32 +1,38 @@
 import { expect, test } from '@playwright/test';
+import { launchExtensionBrowser, closeExtensionBrowser } from '../support/extension-browser-launch';
 import { betaV1Fixture } from '../../../../apps/extension/src/composition/persistence/infrastructure/indexed-db/fixtures/beta-v1';
-import { startHostServer } from '../support/host-server';
-import { addReviewFocus, seedReviewVideo } from '../support/quick-editor-media-fixture';
+import {
+  addReviewFocus,
+  seedReviewVideo,
+  expectReviewColorBars,
+} from '../support/quick-editor-media-fixture';
 import { readNativeReviewWorkspace } from '../support/native-review-workspace';
-import { applyHarnessBootstrap, GALLERY_HARNESS_PATH } from '../extension-critical.helpers';
 
 for (const viewport of [
   { width: 1280, height: 560 },
   { width: 1920, height: 900 },
 ]) {
-  test(`lists and reopens a saved native quick-edit project at ${viewport.width}`, async ({
-    page,
-  }, info) => {
-    await page.setViewportSize(viewport);
-    const host = await startHostServer();
-    const id = betaV1Fixture.records.media_library[0]!.id;
-    const theme = viewport.width === 1920 ? 'dark' : 'light';
-    let editor: typeof page | undefined;
+  test(`retains one video project across menu, Trash and restore at ${viewport.width}`, async ({}, info) => {
+    test.setTimeout(120000);
+    const launched = await launchExtensionBrowser({ viewport });
+    const { context, extensionId } = launched;
     try {
-      await applyHarnessBootstrap(page, {
-        preserveMediaLibrary: true,
-        storage: {
+      const page = await context.newPage();
+      page.setDefaultTimeout(15000);
+      const base = 'chrome-extension://' + extensionId + '/apps/extension/src/';
+      const home = base + 'gallery/index.html';
+      const sourceId = betaV1Fixture.records.media_library[0]!.id;
+      const theme = viewport.width === 1920 ? 'dark' : 'light';
+      await page.goto(home);
+      await page.locator('[data-ui="gallery.page.root"]').waitFor();
+      await page.evaluate(async (theme) => {
+        await chrome.storage.local.set({
           'sniptale-locale-preference': 'en',
           'sniptale-theme-preference': theme,
-        },
-      });
-      await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?locale=en&theme=${theme}`);
-      await page.locator('[data-ui="gallery.page.root"]').waitFor();
+        });
+        localStorage.setItem('sniptale-locale-preference', 'en');
+        localStorage.setItem('sniptale-theme-preference', theme);
+      }, theme);
       await seedReviewVideo(page, 'review-vp8-opus.webm', {
         width: 160,
         height: 90,
@@ -65,25 +71,58 @@ for (const viewport of [
       await expect(
         page.getByRole('button', { name: 'Save to library', exact: true })
       ).toBeVisible();
-      expect(await readNativeReviewWorkspace(page, id)).toBeNull();
+      const keepSource = viewport.width === 1920;
+      const sourceCard = page.locator('[data-gallery-keyboard-id="' + sourceId + '"]');
+      const promote = page.getByRole('button', { name: 'Save to library', exact: true });
+      if (keepSource) {
+        await promote.click();
+        await expect(promote).toHaveCount(0);
+      }
+      expect(await readNativeReviewWorkspace(page, sourceId)).toBeNull();
       await page.locator('[data-ui="gallery.videoReview.enter"]').click();
       const dialog = page.locator('dialog');
       const advanced = dialog.getByRole('button', { name: 'Advanced editing', exact: true });
       await expect(advanced).toBeVisible();
       if ((await advanced.getAttribute('aria-pressed')) !== 'true') await advanced.click();
-      await addReviewFocus(page);
+      await addReviewFocus(page, 'en');
+      const currentId = () => new URL(page.url()).searchParams.get('mediaId');
+      await expect.poll(currentId).toMatch(/^recording:quick-project:/);
+      const id = currentId()!;
+      expect(id).not.toBe(sourceId);
       await expect
         .poll(async () => (await readNativeReviewWorkspace(page, id))?.history.length ?? 0)
         .toBeGreaterThan(0);
-      await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+      await dialog.locator('[data-ui="gallery.videoReview.moreActions"]').click();
+      await page.getByRole('menuitem', { name: 'Close', exact: true }).click();
       await expect(dialog).toBeHidden();
-      await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
-      await expect(page.locator('[data-ui="gallery.preview.inspectorHeader"]')).toContainText(
-        'Stored permanently'
-      );
-      await expect(page.getByRole('button', { name: 'Save to library', exact: true })).toHaveCount(
-        0
-      );
+      if (keepSource) {
+        await sourceCard.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+        await expect(promote).toHaveCount(0);
+      } else {
+        await expect(sourceCard).toHaveCount(0);
+        const source = await page.evaluate(
+          async ({ name, id }) =>
+            new Promise((resolve, reject) => {
+              const request = indexedDB.open(name);
+              request.onerror = () => reject(request.error);
+              request.onsuccess = () => {
+                const db = request.result;
+                const row = db
+                  .transaction('media_library', 'readonly')
+                  .objectStore('media_library')
+                  .get(id);
+                row.onsuccess = () => resolve(row.result);
+                row.onerror = () => reject(row.error);
+                db.close();
+              };
+            }),
+          { name: betaV1Fixture.databaseName, id: sourceId }
+        );
+        expect(source).toMatchObject({
+          lifecycle: { storageClass: 'library' },
+          savedIndependently: false,
+        });
+      }
       await page.screenshot({
         path: info.outputPath('source-promoted-without-reload.png'),
         fullPage: false,
@@ -107,26 +146,47 @@ for (const viewport of [
         fullPage: false,
       });
       const saved = await readNativeReviewWorkspace(page, id);
-      await page.getByRole('button', { name: 'Open in editor', exact: true }).first().click();
-      await expect
-        .poll(
-          async () =>
-            (await page.evaluate(() => window.__sniptaleHarness?.getCreatedTabs() ?? [])).length
-        )
-        .toBe(1);
-      const [tab] = await page.evaluate(() => window.__sniptaleHarness?.getCreatedTabs() ?? []);
-      const target = new URL(tab!.url!);
-      expect(target.searchParams.get('mediaId')).toBe(id);
-      expect(target.searchParams.get('mode')).toBe('edit');
-      await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}${target.search}`);
-      await expect(
-        page.locator('dialog').getByRole('button', { name: 'Advanced editing', exact: true })
-      ).toBeVisible();
+      expect(saved?.sourceMediaId).toBe(sourceId);
+      const card = page.locator('[data-gallery-keyboard-id="quick-edit-project:' + id + '"]');
+      const menu = page.getByRole('menu', { name: 'Video actions', exact: true });
+      await card.click({ button: 'right' });
+      const [tab] = await Promise.all([
+        context.waitForEvent('page', {
+          predicate: async (candidate) => {
+            await candidate.waitForLoadState('domcontentloaded');
+            return candidate.url().startsWith(base + 'video-editor/index.html');
+          },
+        }),
+        menu.getByRole('menuitem', { name: 'Open in new tab', exact: true }).click(),
+      ]);
+      await expect(tab.locator('[data-ui="gallery.videoReview.timePlane"]')).toBeVisible();
+      const target = new URL(tab.url());
+      expect([...target.searchParams]).toEqual([['workspaceId', id]]);
+      if (viewport.width === 1280) {
+        await tab.locator('[data-ui="gallery.videoReview.moreActions"]').click();
+        await tab.locator('[data-ui="gallery.videoReview.newProject"]').click();
+        const choice = tab.locator('[data-ui="gallery.videoReview.modeChoice.basic"]');
+        await expect(choice).toBeVisible();
+        await expect(tab).toHaveURL((url) => url.searchParams.get('mediaId') === sourceId);
+        await tab.reload();
+        await expect(choice).toBeVisible();
+        await tab.screenshot({ path: info.outputPath('new-from-retained.png'), fullPage: false });
+        expect((await readNativeReviewWorkspace(tab, id))?.history).toEqual(saved?.history);
+      }
+      await tab.close();
+      await page.bringToFront();
+      expect(currentId()).toBeNull();
+      await card.locator('[data-ui="gallery.videoReview.menu"]').click();
+      await menu.getByRole('menuitem', { name: 'Open project', exact: true }).click();
+      await expect(dialog.locator('[data-ui="gallery.videoReview.timePlane"]')).toBeVisible();
+      await expect.poll(currentId).toBe(id);
+      expect(new URL(page.url()).searchParams.get('mode')).toBe('edit');
+      await expectReviewColorBars(page);
       expect((await readNativeReviewWorkspace(page, id))?.history).toEqual(saved?.history);
       await page.screenshot({ path: info.outputPath('reopened-quick-edit.png'), fullPage: false });
-      await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?locale=en&theme=${theme}`);
+      await page.goto(home);
       await projects.click();
-      const card = page.locator(`[data-gallery-keyboard-id="quick-edit-project:${id}"]`);
+
       await card.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
       const preview = page.locator('[data-ui="gallery.preview.surface"]');
       await preview.getByLabel('Filename', { exact: true }).fill('Retained edit');
@@ -146,6 +206,25 @@ for (const viewport of [
       await expect
         .poll(async () => (await readNativeReviewWorkspace(page, id))?.project?.lifecycle.trashedAt)
         .toBeGreaterThan(0);
+      async function checkLinkedProject(available: boolean) {
+        await page.goto(home);
+        await sourceCard.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+        const usage = preview.locator('[data-ui="gallery.preview.projectUsage"]');
+        await usage.locator('summary').click();
+        await expect(usage).toContainText('Retained edit');
+        await expect(usage.locator('[data-ui="gallery.videoReview.newTab"]')).toHaveCount(
+          available ? 1 : 0
+        );
+        await expect(usage.locator('button.gallery-preview-related')).toHaveCount(
+          available ? 1 : 0
+        );
+        await page.screenshot({
+          path: info.outputPath(available ? 'link-restored.png' : 'link-trashed.png'),
+          fullPage: false,
+        });
+        await page.keyboard.press('Escape');
+      }
+      if (keepSource) await checkLinkedProject(false);
       await page
         .locator(
           '[data-ui="gallery.sidebar.footer"] button:not([data-ui="gallery.sidebar.toggle"])'
@@ -156,28 +235,26 @@ for (const viewport of [
         path: info.outputPath('quick-edit-project-trash.png'),
         fullPage: false,
       });
+      await expect(preview.locator('[data-ui="gallery.videoReview.enter"]')).toHaveCount(0);
+      await expect(preview.locator('[data-ui="gallery.videoReview.newTab"]')).toHaveCount(0);
       await preview.locator('[data-ui="gallery.preview.restore"]').click();
       await expect
         .poll(async () => (await readNativeReviewWorkspace(page, id))?.project?.lifecycle.trashedAt)
         .toBeUndefined();
       expect((await readNativeReviewWorkspace(page, id))?.history).toEqual(saved?.history);
-      await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?locale=en&theme=${theme}`);
+      if (keepSource) await checkLinkedProject(true);
+      await page.goto(home);
       await projects.click();
       await card.getByRole('button', { name: 'Retained edit', exact: true }).first().click();
       await preview
         .locator('[data-ui="gallery.preview.lifecycle-actions"]')
         .getByRole('button', { name: 'Delete', exact: true })
         .click();
-      editor = await page.context().newPage();
+      const editor = await page.context().newPage();
       await editor.setViewportSize(viewport);
-      await applyHarnessBootstrap(editor, {
-        preserveMediaLibrary: true,
-        storage: { 'sniptale-locale-preference': 'en', 'sniptale-theme-preference': theme },
-      });
-      await editor.goto(`${host.origin}${GALLERY_HARNESS_PATH}${target.search}`);
-      await expect(
-        editor.locator('dialog').getByRole('button', { name: 'Advanced editing', exact: true })
-      ).toBeVisible();
+      await editor.goto(target.href);
+      await expect(editor.locator('[data-ui="gallery.videoReview.timePlane"]')).toBeVisible();
+      await page.bringToFront();
       const deletion = page.locator('[data-ui="gallery.deletion.menu"]');
       await deletion.getByRole('menuitem', { name: 'Delete permanently', exact: true }).click();
       await deletion.getByRole('menuitem', { name: 'Click again to confirm', exact: true }).click();
@@ -194,10 +271,10 @@ for (const viewport of [
       await deletion.getByRole('menuitem', { name: 'Delete permanently', exact: true }).click();
       await deletion.getByRole('menuitem', { name: 'Click again to confirm', exact: true }).click();
       await expect.poll(() => readNativeReviewWorkspace(page, id)).toBeNull();
-      await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?locale=en&theme=${theme}`);
-      await expect(
-        page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first()
-      ).toBeVisible();
+      await page.goto(home);
+      await expect(page.locator('[data-ui="gallery.page.root"]')).toBeVisible();
+      if (keepSource) await expect(sourceCard).toBeVisible();
+      else await expect(sourceCard).toHaveCount(0);
       await expect(
         page.locator(`[data-gallery-keyboard-id="quick-edit-project:${id}"]`)
       ).toHaveCount(0);
@@ -206,9 +283,7 @@ for (const viewport of [
         fullPage: false,
       });
     } finally {
-      await editor?.close();
-      await page.close();
-      await new Promise<void>((resolve) => host.server.close(() => resolve()));
+      await closeExtensionBrowser(launched, { removeUserDataDir: true });
     }
   });
 }

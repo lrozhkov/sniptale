@@ -30,7 +30,6 @@ vi.mock('../../composition/persistence/recordings/completion-outbox', async (imp
   >()),
   readVideoRecordingCompletionOutbox: vi.fn(async () => saveBatchMock.mock.lastCall?.[1]),
   removeVideoRecordingCompletionOutbox: vi.fn().mockResolvedValue(true),
-  updateVideoRecordingCompletionOutbox: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock('./multi-source/messages', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./multi-source/messages')>()),
@@ -43,13 +42,6 @@ vi.mock('../../composition/persistence/projects/index-mutations', async (importO
   >()),
   commitVideoProjectMutation: commitProjectMock,
 }));
-vi.mock('../../features/video/project/factories/multi-source-recording', async (original) => ({
-  ...(await original<
-    typeof import('../../features/video/project/factories/multi-source-recording')
-  >()),
-  createVideoProjectFromMultiSourceRecording: vi.fn(() => ({ id: 'project-integration' })),
-}));
-
 class TerminalMediaRecorder {
   mimeType = 'video/webm';
   ondataavailable: ((event: BlobEvent) => void) | null = null;
@@ -175,6 +167,12 @@ describe('recording staging workflow integration', () => {
     expect(saveBatchMock).toHaveBeenCalledOnce();
     expect(staging.delete).toHaveBeenCalledOnce();
 
+    expect(commitProjectMock).not.toHaveBeenCalled();
+    expect(notifySavedMock).toHaveBeenCalledExactlyOnceWith({
+      recordingId: 'workflow-multi',
+      primaryRecordingId: 'workflow-multi-window-1',
+      projectId: null,
+    });
     const discardStaging = createRecordingStagingCoordinatorTestDouble();
     const discarded = await createStartedArtifact({
       coordinator: discardStaging,

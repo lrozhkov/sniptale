@@ -13,6 +13,7 @@ import type { ReviewStartSource, StartCatalog, StartVideo } from './start-source
 
 interface VideoPickerProps {
   anchor: HTMLElement | null;
+  groupId?: string;
   catalog: StartCatalog;
   projects: EditorStartItem[];
   status: 'loading' | 'ready' | 'error';
@@ -186,7 +187,7 @@ export function ReviewStartVideos(props: VideoPickerProps) {
   const { action, catalog, status } = props;
   const [query, setQuery] = useState('');
   const [view, setView] = useState('all');
-  const [group, setGroup] = useState<string | null>(null);
+  const [group, setGroup] = useState<string | null>(props.groupId ?? null);
   const [selected, setSelected] = useState<StartVideo | null>(null);
   const active =
     selected &&
@@ -199,6 +200,7 @@ export function ReviewStartVideos(props: VideoPickerProps) {
   const back = () => {
     action.clear();
     if (selected) setSelected(null);
+    else if (props.groupId) props.onClose();
     else setGroup(null);
   };
   const select = (id: string) => {
@@ -312,7 +314,11 @@ export function ReviewStartVideos(props: VideoPickerProps) {
         <MediaLibraryList
           label={title}
           items={visibleVideos(catalog.videos, group, query, view)}
-          total={catalog.videos.length}
+          total={
+            group
+              ? catalog.videos.filter((v) => v.recordingGroup?.groupId === group).length
+              : catalog.videos.length
+          }
           status={status === 'error' ? 'failed' : status}
           busy={action.pending}
           onRetry={props.onRefresh}

@@ -233,6 +233,8 @@ export interface SyncRemoteCatalogCard {
   source: 'remote';
   /** Exact native causal receipt exists; this conveys no physical availability authority. */
   materialized?: true;
+  /** A separate camera or microphone recording remains available as a Library source. */
+  auxiliaryRecording?: true;
   selection: SyncRemoteSelection;
   label: string;
   tags: string[];

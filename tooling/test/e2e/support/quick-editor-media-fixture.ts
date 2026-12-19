@@ -275,23 +275,60 @@ export async function persistedFocus(page: Page) {
   return latest?.target === 'advancedContent' ? latest.after.zoom.regions.at(-1) : undefined;
 }
 
-/** Closes the editor and opens the saved project from its original recording card. */
+/** Returns to the source preview and reopens the same saved project. */
 export async function reopenFixtureReview(page: Page, locale: 'en' | 'ru') {
   const review = page.locator('[data-ui="gallery.videoReview.dialog"]');
+  const id = new URL(page.url()).searchParams.get('mediaId');
+  expect(id).toMatch(/^recording:quick-project:/);
   const moreActions = translate('gallery.videoReview.moreActions', locale);
   await review.getByRole('button', { name: moreActions, exact: true }).click();
   await page
     .getByRole('menu', { name: moreActions, exact: true })
-    .getByRole('menuitem', { name: translate('common.actions.close', locale), exact: true })
+    .getByRole('menuitem', { name: translate('gallery.videoReview.back', locale), exact: true })
     .click();
   await expect(review).toHaveCount(0);
   const enter = page.locator('[data-ui="gallery.videoReview.enter"]');
   await enter.click();
-  const project = enter
-    .locator('..')
-    .locator('button.gallery-preview-related[title="beta-v1.webm"]');
-  await project.click();
+  await page
+    .locator(
+      '[data-ui="gallery.preview.inspector"] button.gallery-preview-related[title="beta-v1.webm"]'
+    )
+    .click();
   await expect(review).toBeVisible();
+  await expect(page).toHaveURL((url) => url.searchParams.get('mediaId') === id);
+}
+
+/** Play past the opening fade and verify the red bar on the presented frame. */
+export async function expectReviewColorBars(page: Page) {
+  const dialog = '[data-ui="gallery.videoReview.dialog"]';
+  const front = page.locator(dialog).locator('canvas[data-preview-front=true]').first();
+  await expect(front).toBeVisible();
+  const play = page.locator(dialog).locator('[data-play-toggle]').first();
+  await expect(play).toBeEnabled();
+  const time = await page
+    .locator(dialog)
+    .locator('video')
+    .first()
+    .evaluate((element: HTMLVideoElement) => element.currentTime);
+  await play.click();
+  await page.waitForFunction(
+    (time) =>
+      [...document.querySelectorAll('video')].some((element) => element.currentTime > time + 1.2),
+    time
+  );
+  await play.click();
+  await expect
+    .poll(() =>
+      front.evaluate((canvas: HTMLCanvasElement) => {
+        const ctx = document.createElement('canvas').getContext('2d')!;
+        ctx.drawImage(canvas, 0, 0, 64, 36);
+        const rgba = ctx.getImageData(0, 0, 64, 36).data;
+        return rgba.some(
+          (v, i) => i % 4 === 0 && v > 150 && rgba[i + 1]! < 100 && rgba[i + 2]! < 100
+        );
+      })
+    )
+    .toBe(true);
 }
 
 /** Opens the export section before invoking its chosen destination. */

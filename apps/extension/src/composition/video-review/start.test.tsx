@@ -70,16 +70,20 @@ const type = (input: HTMLInputElement, value: string) =>
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   });
 
-async function render(projects: StartProject[], videos: StartVideo[] = []) {
+async function render(
+  projects: StartProject[],
+  videos: StartVideo[] = [],
+  group?: { id: string; close(): void }
+) {
   const source = {
     list: vi.fn().mockResolvedValue({ projects, videos }),
     thumbnail: vi.fn().mockResolvedValue(undefined),
-    subscribe: vi.fn(() => () => {}),
+    subscribe: vi.fn((_refresh: () => void) => () => {}),
     create: vi.fn(),
     open: vi.fn(),
     importVideo: vi.fn(),
   };
-  await act(async () => root.render(<ReviewStart source={source} />));
+  await act(async () => root.render(<ReviewStart source={source} {...(group && { group })} />));
   return source;
 }
 
@@ -177,6 +181,33 @@ it('keeps an imported video selectable if opening it failed', async () => {
   await click('saved.webm');
   expect(source.importVideo).toHaveBeenCalledOnce();
   expect(source.create).toHaveBeenCalledOnce();
+});
+
+it('opens only the requested group and never substitutes another display after deletion', async () => {
+  const close = vi.fn();
+  const first = screen('first', 0);
+  const other = screen('other', 2);
+  other.recordingGroup!.groupId = 'another';
+  const source = await render([project(0)], [screen('second', 1), first, other], {
+    id: 'g',
+    close,
+  });
+  expect(cards()).toHaveLength(0);
+  const dialog = document.querySelector('dialog')!;
+  expect(dialog.textContent).toContain('startMainScreen');
+  expect(dialog.querySelectorAll('button[title*="Desktop"]')).toHaveLength(2);
+  await click('2 · Desktop');
+  expect(byText('newProjectAction')).toBeTruthy();
+  source.list.mockResolvedValue({ projects: [], videos: [first, other] });
+  await act(async () => source.subscribe.mock.calls[0]![0]());
+  expect(dialog.textContent).toContain('startUnavailable');
+  expect(dialog.textContent).not.toContain('newProjectAction');
+  await click('startBack');
+  expect(dialog.querySelectorAll('button[title*="Desktop"]')).toHaveLength(1);
+  await click('startBack');
+  expect(close).toHaveBeenCalledOnce();
+  expect(source.open).not.toHaveBeenCalled();
+  expect(source.create).not.toHaveBeenCalled();
 });
 
 it('reports a missing member instead of silently choosing the only remaining screen', async () => {

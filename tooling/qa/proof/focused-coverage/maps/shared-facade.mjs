@@ -294,11 +294,15 @@ command locks through the shared numeric control.',
     owner: 'sf-offscreen-multi-source',
     productionPrefix: 'apps/extension/src/offscreen/recording/multi-source/',
     exclusive: true,
-    reason: 'Offscreen multi-source suites.',
+    allowCrossOwner: true,
+    reason:
+      'Group finalization publishes each recording and its completion atomically before replay.',
     testFiles: [
       'apps/extension/src/offscreen/recording/multi-source/finalize.test.ts',
       'apps/extension/src/offscreen/recording/multi-source/index.test.ts',
       'apps/extension/src/offscreen/recording/multi-source/recorders.test.ts',
+      'apps/extension/src/offscreen/recording/post-record-publication.test.ts',
+      'apps/extension/src/composition/persistence/recordings/batch.test.ts',
     ],
   },
   {

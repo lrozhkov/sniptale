@@ -4,8 +4,6 @@ import {
   isOffscreenOnlyVideoRuntimeMessage,
   resolveTrustedCameraRecorderRuntimeSenderUrl,
   resolveTrustedPopupRuntimeSenderUrl,
-  resolveTrustedVideoEditorRuntimeSender,
-  resolveTrustedVideoEditorRuntimeSenderUrl,
 } from './sender-policy';
 
 const RETIRED_CAMERA_RECORDER_URL = 'chrome-extension://test/src/camera-recorder/index.html';
@@ -17,7 +15,7 @@ vi.mock('@sniptale/platform/browser/runtime', async (importOriginal) => ({
   },
 }));
 
-it('accepts only exact popup and video editor extension document senders', () => {
+it('accepts only exact popup extension document senders', () => {
   expect(
     resolveTrustedPopupRuntimeSenderUrl({
       url: 'chrome-extension://test/apps/extension/src/popup/index.html?ignored=true',
@@ -29,25 +27,6 @@ it('accepts only exact popup and video editor extension document senders', () =>
       url: 'chrome-extension://test/apps/extension/src/settings/index.html',
     })
   ).toBeNull();
-  expect(
-    resolveTrustedVideoEditorRuntimeSenderUrl({
-      url: 'chrome-extension://test/apps/extension/src/video-editor/index.html',
-    })
-  ).toBe('chrome-extension://test/apps/extension/src/video-editor/index.html');
-  expect(
-    resolveTrustedVideoEditorRuntimeSender({
-      url: 'chrome-extension://test/apps/extension/src/video-editor/index.html',
-    })
-  ).toBeNull();
-  expect(
-    resolveTrustedVideoEditorRuntimeSender({
-      documentId: 'editor-doc-1',
-      url: 'chrome-extension://test/apps/extension/src/video-editor/index.html',
-    })
-  ).toEqual({
-    documentId: 'editor-doc-1',
-    senderUrl: 'chrome-extension://test/apps/extension/src/video-editor/index.html',
-  });
 });
 
 it('accepts only the moved camera recorder document and rejects retired or spoofed urls', () => {

@@ -19,17 +19,9 @@ export type BindReviewAgent = (
   agent: ReviewAgent
 ) => () => void;
 
-export type OpenMontage = (
-  source: Pick<
-    LoadedReview['snapshot']['workspace'],
-    'aggregateId' | 'revision' | 'createdAt' | 'sourceAssetId'
-  > & { original?: NonNullable<LoadedReview['original']> }
-) => Promise<void>;
-
 /** Actions supplied by the containing page, independent of the selected project. */
 export const ReviewHostContext = createContext<{
   openResult?(mediaId: string): Promise<void>;
-  openMontage?: OpenMontage;
   SettingsButton?: ComponentType<{ className?: string }>;
   openDeliveryLog?(): void;
   bindAgent?: BindReviewAgent;

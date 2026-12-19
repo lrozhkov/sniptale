@@ -26,7 +26,9 @@ function createPageSender(page: 'gallery' | 'video-editor'): chrome.runtime.Mess
     frameId: 0,
     id: 'extension-id',
     tab: { id: 7 } as chrome.tabs.Tab,
-    url: `chrome-extension://extension-id/apps/extension/src/${page}/index.html`,
+    url:
+      `chrome-extension://extension-id/apps/extension/src/${page}/index.html` +
+      (page === 'video-editor' ? '?workspaceId=video' : ''),
   };
 }
 
@@ -92,12 +94,12 @@ it.each(['gallery', 'video-editor'] as const)(
     const record = createRecord('review-text', sender);
     expect(isUnlockRequestOwner({ ...record, purpose: 'content-ai-pick' }, sender)).toBe(false);
     expect(isUnlockRequestOwner({ ...record, purpose: 'scenario-editor' }, sender)).toBe(false);
-    expect(
-      isUnlockRequestOwner(
-        { ...createRecord('content-ai-pick', sender), purpose: 'review-text' },
-        sender
-      )
-    ).toBe(false);
+    const content = createRecord('content-ai-pick', {
+      ...sender,
+      url: 'https://example.test/page',
+    });
+    expect(isUnlockRequestOwner({ ...content, purpose: 'review-text' }, sender)).toBe(false);
+    if (page === 'video-editor') expect(isUnlockRequestOwner(content, sender)).toBe(false);
   }
 );
 

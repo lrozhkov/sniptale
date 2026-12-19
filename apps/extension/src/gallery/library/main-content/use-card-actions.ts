@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef } from 'react';
-import type { GalleryItem } from '../items';
+import type { OpenGalleryProject } from '../review-target';
 import type { GalleryMainContentProps } from './types';
 
 type CardActions = Pick<
@@ -20,12 +20,15 @@ export function useCardActions(props: CardActions): CardActions {
       onPreviewOpen: (...args) => committed.current.onPreviewOpen(...args),
       onToggleSelection: (...args) => committed.current.onToggleSelection(...args),
       ...(hasProject
-        ? { onProjectOpen: (item: GalleryItem) => committed.current.onProjectOpen?.(item) }
+        ? {
+            onProjectOpen: (...args: Parameters<OpenGalleryProject>) =>
+              committed.current.onProjectOpen?.(...args),
+          }
         : {}),
       ...(hasGroup
         ? {
-            onRecordingGroupOpen: (item: GalleryItem) =>
-              committed.current.onRecordingGroupOpen?.(item),
+            onRecordingGroupOpen: (...args: Parameters<OpenGalleryProject>) =>
+              committed.current.onRecordingGroupOpen?.(...args),
           }
         : {}),
     }),

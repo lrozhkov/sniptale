@@ -78,7 +78,9 @@ it.each(['gallery', 'video-editor'])(
     registerReviewTextPorts(service);
     const identity = {
       ...sender,
-      url: `chrome-extension://extension/apps/extension/src/${page}/index.html`,
+      url:
+        `chrome-extension://extension/apps/extension/src/${page}/index.html` +
+        (page === 'video-editor' ? '?workspaceId=video' : ''),
     };
     const port = createRuntimePortFixture({ name: REVIEW_TEXT_PORT_NAME, sender: identity });
     browser.listener?.(port.port);

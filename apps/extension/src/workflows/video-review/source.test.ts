@@ -324,6 +324,15 @@ it('leaves Library notifications to the first save when a read-only opening is c
   expect(mocks.publish).not.toHaveBeenCalled();
 });
 
+it('refuses a vanished explicit project without opening an original of the same name', async () => {
+  await expect(
+    loadVideoReviewSource('recording:r', new AbortController().signal, undefined, true)
+  ).rejects.toMatchObject({ stage: 'library', reason: 'unavailable' });
+  expect(mocks.read).toHaveBeenCalledExactlyOnceWith('recording:r');
+  expect(mocks.media).not.toHaveBeenCalled();
+  expect(mocks.open).not.toHaveBeenCalled();
+});
+
 it('opens an archived quick project from its original media without changing workspace identity', async () => {
   mocks.read.mockResolvedValue({ workspace: { sourceMediaId: 'recording:r' }, draft: null });
   mocks.open.mockResolvedValue({
@@ -520,3 +529,20 @@ it.each([
     }
   }
 );
+
+it('checks an explicit workspace before preparing remote resources with the same ID', async () => {
+  const signal = new AbortController().signal;
+  const load = () => loadVideoReviewSource('recording:r', signal, undefined, true);
+  const workspace = { aggregateId: 'recording:r', project: { lifecycle: { trashedAt: 0 } } };
+  mocks.read.mockResolvedValueOnce(null).mockResolvedValueOnce({ workspace });
+  await expect(load()).rejects.toMatchObject({ reason: 'unavailable' });
+  await expect(load()).rejects.toMatchObject({ reason: 'unavailable' });
+  expect(mocks.prepare).not.toHaveBeenCalled();
+  expect(mocks.media).not.toHaveBeenCalled();
+  mocks.read.mockResolvedValueOnce({ workspace: { aggregateId: 'recording:r' } });
+  await load();
+  expect(mocks.prepare).toHaveBeenCalledExactlyOnceWith({
+    rootKind: 'video-review',
+    rootId: 'recording:r',
+  });
+});

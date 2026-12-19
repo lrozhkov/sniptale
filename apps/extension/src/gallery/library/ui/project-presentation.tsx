@@ -8,7 +8,7 @@ import {
 } from '../items/scenario-document';
 import { canOpenGalleryProject } from '../items/types';
 import { translate } from '../../../platform/i18n';
-import { ArrowUpRight } from 'lucide-react';
+import { ArrowUpRight, Clapperboard } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 
 const PROJECT_ACTION_CLASS_NAME =
@@ -16,29 +16,23 @@ const PROJECT_ACTION_CLASS_NAME =
 
 /** Concise project content and availability, without treating projects as encoded files. */
 export function getGalleryProjectSummary(item: GalleryItem): string | null {
+  if (
+    item.type === 'video-project' ||
+    (isGalleryRemoteItem(item) && item.remote.selection.rootKind === 'video-project')
+  )
+    return translate('gallery.preview.legacyMontage');
   if (isGalleryRemoteItem(item)) {
     if (item.remote.conflict) return translate('gallery.app.remoteConflict');
     if (item.remote.unavailable || item.remote.deleted)
       return translate('gallery.app.remoteUnavailable');
     return translate('gallery.app.remoteOnly');
   }
-  if (
-    item.type !== 'scenario' &&
-    item.type !== 'video-project' &&
-    item.type !== 'quick-edit-project'
-  )
-    return null;
+  if (item.type !== 'scenario' && item.type !== 'quick-edit-project') return null;
   if (item.lifecycle?.trashedAt !== undefined)
     return translate('gallery.preview.restoreProjectFirst');
   if (!canOpenGalleryProject(item) && !isGalleryScenarioPending(item))
     return translate('gallery.preview.projectUnavailable');
-  if (item.type === 'scenario' || item.type === 'quick-edit-project')
-    return formatDate(item.createdAt);
-  return [
-    `${translate('gallery.preview.clips')}: ${item.project.clipCount}`,
-    `${translate('gallery.preview.tracks')}: ${item.project.trackCount}`,
-    `${item.duration.toFixed(1)} ${translate('gallery.preview.durationSuffix')}`,
-  ].join(' · ');
+  return formatDate(item.createdAt);
 }
 
 /** Admits current content for mounted Open controls. Navigation checks the full saved graph. */
@@ -91,17 +85,24 @@ export function GalleryProjectOpenAction(props: {
   const available = useGalleryProjectOpenAvailability(props.item);
   if (
     props.item.type !== 'scenario' &&
-    props.item.type !== 'video-project' &&
     props.item.type !== 'quick-edit-project' &&
     !isGalleryRemoteItem(props.item)
   )
     return null;
-  if (props.item.lifecycle?.trashedAt !== undefined) return null;
+  if (
+    props.item.lifecycle?.trashedAt !== undefined ||
+    (isGalleryRemoteItem(props.item) && props.item.remote.selection.rootKind === 'video-project')
+  )
+    return null;
+  const review = props.item.type === 'quick-edit-project';
+  const Icon = review ? Clapperboard : ArrowUpRight;
   const iconOnly = props.layout === 'grid';
   const openLabel = translate(
     isGalleryRemoteItem(props.item)
       ? 'gallery.app.remoteDownloadOpen'
-      : 'gallery.preview.openInEditor'
+      : review
+        ? 'gallery.preview.openReview'
+        : 'gallery.preview.openInEditor'
   );
   return (
     <ProductActionButton
@@ -129,7 +130,7 @@ export function GalleryProjectOpenAction(props: {
           : `${PROJECT_ACTION_CLASS_NAME} ${props.layout === 'list' ? 'w-full max-w-[180px]' : 'w-full'}`
       }
     >
-      {iconOnly ? <ArrowUpRight className="h-4 w-4" aria-hidden="true" /> : openLabel}
+      {iconOnly ? <Icon className="h-4 w-4" aria-hidden="true" /> : openLabel}
     </ProductActionButton>
   );
 }

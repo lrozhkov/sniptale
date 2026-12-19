@@ -701,6 +701,34 @@ action-feedback-click-fields.test.tsx',
     ],
   },
   {
+    owner: 'review-host-actions',
+    productionFile: 'apps/extension/src/composition/video-review/review-host.ts',
+    reason:
+      'Mounted editors and host adapters exercise settings, delivery, export and managed sessions.',
+    testFiles: [
+      'apps/extension/src/composition/video-review/index.test.tsx',
+      'apps/extension/src/composition/video-review/review-export.test.tsx',
+      'apps/extension/src/composition/video-review/review-inbox.test.tsx',
+      'apps/extension/src/composition/video-review/preview-frame.test.tsx',
+      'apps/extension/src/composition/video-review/start.test.tsx',
+      'apps/extension/src/gallery/shell/review-host.test.ts',
+      'apps/extension/src/video-editor/review-page.test.tsx',
+    ],
+  },
+  {
+    owner: 'review-start-videos',
+    productionFile: 'apps/extension/src/composition/video-review/start-videos.tsx',
+    reason:
+      'Mounted start and catalog tests cover screen selection and project opening in both hosts.',
+    testFiles: [
+      'apps/extension/src/composition/video-review/start.test.tsx',
+      'apps/extension/src/composition/video-review/start-catalog.test.ts',
+      'apps/extension/src/gallery/shell/connected-start.test.ts',
+      'apps/extension/src/video-editor/local-start.test.ts',
+      'apps/extension/src/video-editor/review-page.test.tsx',
+    ],
+  },
+  {
     owner: 'gallery-review-opening-and-feedback',
     productionFile: 'apps/extension/src/composition/video-review/index.tsx',
     reason:

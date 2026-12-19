@@ -948,8 +948,8 @@ it('closes the preview only after saving the note and preserves it when saving f
     expect(onClose).not.toHaveBeenCalled();
     expect(fixture.host.querySelector('textarea')?.value).toBe('Keep this note');
     await act(async () => close.click());
-    expect(fixture.back).toHaveBeenCalledOnce();
-    expect(onClose).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(fixture.back).not.toHaveBeenCalled();
     expect(fixture.persistedSnapshot.draft).toBeNull();
     expect(fixture.persistedSnapshot.workspace.history.at(-1)).toMatchObject({
       target: 'annotation',

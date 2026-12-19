@@ -26,23 +26,18 @@ function downloadBlob(blob: Blob, filename: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export async function openLatestRecordingInGallery(
-  primaryRecordingId: string,
-  quickEdit = false
-): Promise<void> {
-  await openGalleryPage({
-    recordingId: primaryRecordingId,
-    ...(quickEdit ? { quickEdit: true } : {}),
-  });
+export async function openLatestRecordingInGallery(primaryRecordingId: string): Promise<void> {
+  await openGalleryPage({ recordingId: primaryRecordingId });
 }
 
 export async function openSavedRecordingInVideoEditor(
   result: VideoPostRecordResult
 ): Promise<void> {
-  await openVideoEditorPage(
-    result.projectId,
-    result.projectId === null ? result.primaryRecordingId : null
-  );
+  // A grouped recording uses the session ID for the group and a distinct ID per track.
+  await openVideoEditorPage({
+    kind: result.primaryRecordingId === result.recordingId ? 'recording' : 'group',
+    id: result.recordingId,
+  });
 }
 
 export async function deleteVideoPostRecordResult(result: VideoPostRecordResult): Promise<void> {

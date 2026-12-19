@@ -255,6 +255,10 @@ it.each([
       rootKey: captureRootKey(scope.spaceId, 'media', 'unrelated'),
     });
   else f.table('sync_capture').delete(receiptKey);
+  if (change === 'local-basis' || change === 'recreated-generation') {
+    // Successful completion of A still exists after the local head has changed to B.
+    await expect(hasCatalogReplicaReceipt({ scope, ...selection })).resolves.toBe(true);
+  }
   await expect(
     loadMaterializedCatalogSelections({ scope, selections: [selection] })
   ).resolves.toEqual([]);
@@ -886,3 +890,43 @@ it('applies an automatic Image project tombstone through native admission with n
   expect(f.table('image_workspaces').has(rootId)).toBe(false);
   expect(remote.read).not.toHaveBeenCalled();
 });
+
+it.each(['video-review', 'media'] as const)(
+  'keeps the %s receipt for display but refuses opening it during a deferred edit',
+  async (rootKind) => {
+    const f = setup();
+    const root = { rootKind, rootId: 'recording:screen' };
+    const rootKey = captureRootKey(scope.spaceId, rootKind, root.rootId);
+    const selection = { ...root, operationId: 'A', sourceDigest: 'a'.repeat(64) };
+    const common = { version: 1, createdAt: 1, spaceId: scope.spaceId, rootKey, generation: 1 };
+    const stateKey = JSON.stringify(['root-state', rootKey]);
+    const receiptKey = JSON.stringify(['applied-operation', scope.spaceId, selection.operationId]);
+    f.table('sync_capture').set(stateKey, {
+      ...common,
+      ...root,
+      kind: 'root-state',
+      key: stateKey,
+      basis: [selection.operationId],
+    });
+    f.table('sync_capture').set(receiptKey, {
+      ...common,
+      kind: 'applied-operation',
+      key: receiptKey,
+      operationId: selection.operationId,
+      sourceDigest: selection.sourceDigest,
+    });
+    const read = { scope, selections: [selection] };
+    const open = { ...read, forOpening: true as const };
+    await expect(loadMaterializedCatalogSelections(open)).resolves.toEqual([selection]);
+    const tx = f.database.transaction(['sync_capture'], 'readwrite');
+    await deferCheckpointInTransaction(tx, root, 2);
+    await tx.done;
+    const before = structuredClone(f.rows);
+    await expect(hasCatalogReplicaReceipt({ scope, ...selection })).resolves.toBe(true);
+    await expect(loadMaterializedCatalogSelections(read)).resolves.toEqual([selection]);
+    const observe = vi.spyOn(f.database, 'transaction');
+    await expect(loadMaterializedCatalogSelections(open)).resolves.toEqual([]);
+    expect(observe).toHaveBeenCalledExactlyOnceWith(['sync_capture', 'sync_outbox'], 'readonly');
+    expect(f.rows).toEqual(before);
+  }
+);

@@ -3,8 +3,9 @@ export const VIDEO_PROJECT_EXPORT_OWNER_MAPPINGS = [
     owner: 'video-project-export-runtime-authority',
     productionFile: 'apps/extension/src/background/runtime/routing/action-kernel/handlers.ts',
     reason:
-      'Descriptor-bound project export authorization and dispatch are covered by action-kernel tests.',
+      'Action kernel tests cover descriptor matching, refusal of project export and delegation of other actions.',
     testFiles: [
+      'apps/extension/src/background/runtime/routing/action-kernel/handlers.glue.test.ts',
       'apps/extension/src/background/runtime/routing/action-kernel/handlers.project-export.test.ts',
       'apps/extension/src/background/runtime/routing/action-kernel/registry.drift.test.ts',
     ],

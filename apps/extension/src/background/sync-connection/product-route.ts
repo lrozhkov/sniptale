@@ -1,3 +1,8 @@
+import { getMediaLibraryEntry } from '../../composition/persistence/media-library/index.library';
+import {
+  listVideoProjectsForEditing,
+  listVideoWorkspaceSummaries,
+} from '../../composition/persistence/review-workspaces/summaries';
 import {
   readSyncCheckpointInterval,
   requestSyncCheckpointFlush,
@@ -18,6 +23,8 @@ import {
 } from '@sniptale/runtime-contracts/messaging/message-types';
 import { parseSyncProductRequest } from '../../contracts/messaging/contracts/runtime/sync-product';
 import type {
+  SyncLibraryBackupOptions,
+  SyncNativeEditingRoot,
   SyncProductCommand,
   SyncProductResult,
   SyncPopupRuntimeStatus,
@@ -31,7 +38,10 @@ import {
   isScenarioEditorSenderUrl,
   isCanonicalPopupSenderUrl,
 } from '../../platform/navigation/extension-pages/sender-url';
-import { isOwnedExtensionPagePath } from '../../platform/navigation/extension-pages/sender-url';
+import {
+  resolveVideoEditorDocument,
+  type VideoEditorTarget,
+} from '../../platform/navigation/extension-pages/video-editor';
 import type { createSyncConnectionCoordinator } from './coordinator';
 
 type Coordinator = ReturnType<typeof createSyncConnectionCoordinator>;
@@ -55,6 +65,84 @@ function wakeSyncQueue(): void {
     // The durable command survives a missed wakeup; the normal alarm can resume it.
   }
 }
+function matchesReviewRoot(target: VideoEditorTarget, root: SyncNativeEditingRoot): boolean {
+  return (
+    root.rootId === target.id &&
+    ((target.kind === 'workspace' && root.rootKind === 'video-review') ||
+      (target.kind === 'media' && root.rootKind === 'media'))
+  );
+}
+
+function matchesReviewBackup(
+  target: VideoEditorTarget,
+  options: SyncLibraryBackupOptions
+): boolean {
+  const { selected } = options;
+  return (
+    target.kind === 'workspace' &&
+    options.scope === 'selected' &&
+    selected?.mediaAssetIds.length === 1 &&
+    selected.mediaAssetIds[0] === target.id &&
+    !selected.videoProjectIds.length &&
+    !selected.scenarioProjectIds.length
+  );
+}
+
+/** A URL binds an ID but cannot establish whether the named Review or original is still active. */
+async function hasEditingTarget(target: VideoEditorTarget) {
+  if (target.kind === 'workspace') {
+    const [review] = await listVideoWorkspaceSummaries([target.id]);
+    return (
+      review?.aggregateId === target.id &&
+      review.lifecycle.trashedAt === undefined &&
+      review.unavailableReason === null
+    );
+  }
+  if (target.kind !== 'media') return false;
+  const entry = await getMediaLibraryEntry(target.id);
+  if (
+    !entry ||
+    entry.id !== target.id ||
+    entry.lifecycle?.trashedAt !== undefined ||
+    !entry.mimeType.startsWith('video/') ||
+    (entry.recordingGroup && entry.recordingGroup.role !== 'display')
+  )
+    return false;
+  return (
+    entry.savedIndependently !== false || (await listVideoProjectsForEditing(target.id)).length > 0
+  );
+}
+
+function allowsReviewCommand(target: VideoEditorTarget | null, command: SyncProductCommand) {
+  if (command.kind === 'checkpoint-wake') return true;
+  if (target?.kind !== 'media' && target?.kind !== 'workspace') return false;
+  if (command.kind === 'checkpoint-exit') return matchesReviewRoot(target, command.receipt);
+  if (command.kind === 'native-prepare') return matchesReviewRoot(target, command.root);
+  if (command.kind === 'library-backup-prepare')
+    return matchesReviewBackup(target, command.options);
+  return command.kind === 'inspect' && !command.advisory;
+}
+
+/** Completion contains resource identities. Never return another operation's payload. */
+function matchesReviewOperation(
+  target: VideoEditorTarget,
+  id: string,
+  result: SyncProductResult
+): boolean {
+  if (result.kind !== 'operation' || result.job?.requestId !== id) return false;
+  const { job, completion } = result;
+  if (job.kind === 'native-prepare')
+    return (
+      !completion || (completion.kind === 'native' && matchesReviewRoot(target, completion.root))
+    );
+  if (job.kind === 'library-backup-prepare' && target.kind === 'workspace')
+    return (
+      !completion ||
+      (completion.kind === 'library-backup' && matchesReviewBackup(target, completion.options))
+    );
+  return false;
+}
+
 /** Exact product documents receive only their finite verb set. */
 export function isSyncProductSenderAllowed(
   command: SyncProductCommand,
@@ -73,17 +161,14 @@ export function isSyncProductSenderAllowed(
   if (command.kind === 'runtime-status') return false;
   const settings = classifySettingsPageSenderUrl(sender.url) === 'ordinary-settings-page';
   const gallery = isGallerySenderUrl(sender.url);
-  const editor =
-    isImageEditorSenderUrl(sender.url) ||
-    isScenarioEditorSenderUrl(sender.url) ||
-    isOwnedExtensionPagePath(sender.url, 'apps/extension/src/video-editor/index.html');
+  const review = resolveVideoEditorDocument(sender);
+  if (review) return allowsReviewCommand(review.target, command);
+  const editor = isImageEditorSenderUrl(sender.url) || isScenarioEditorSenderUrl(sender.url);
   if (command.kind === 'checkpoint-exit') {
     if (sender.frameId !== 0) return false;
     const kind = command.receipt.rootKind;
     if (isImageEditorSenderUrl(sender.url)) return kind === 'media' || kind === 'image-project';
     if (isScenarioEditorSenderUrl(sender.url)) return kind === 'scenario-project';
-    if (isOwnedExtensionPagePath(sender.url, 'apps/extension/src/video-editor/index.html'))
-      return kind === 'video-project';
     return gallery && (kind === 'video-review' || kind === 'media');
   }
   if (command.kind === 'checkpoint-wake')
@@ -309,12 +394,25 @@ async function execute(
     }
     return { kind: 'enrolled' };
   }
+  const target = resolveVideoEditorDocument(sender)?.target;
+  if (
+    target &&
+    (command.kind === 'native-prepare' || command.kind === 'library-backup-prepare') &&
+    !(await hasEditingTarget(target))
+  )
+    throw new Error('Sync product command refused');
   const response = await sync.productCommand(
     command.kind === 'inspect' || command.kind === 'cancel' ? command.requestId : requestId,
     command,
     classifySettingsPageSenderUrl(sender.url) === 'ordinary-settings-page' ? 'settings' : 'gallery'
   );
   if (!response.success) throw new Error('Sync product command refused');
+  if (
+    target &&
+    command.kind === 'inspect' &&
+    !matchesReviewOperation(target, command.requestId, response.result)
+  )
+    throw new Error('Sync product command refused');
   return response.result;
 }
 /** The kernel authorizes first; the owner repeats exact parsing and verb admission before effects. */

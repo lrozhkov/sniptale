@@ -6,7 +6,15 @@ import { createQuickEditAdvancedState } from '../../features/video/review/advanc
 import { VideoReviewLoadError } from '../../workflows/video-review/source';
 import { useLoadedReview } from './use-session';
 
-const mocks = vi.hoisted(() => ({ load: vi.fn(), acquire: vi.fn(), release: vi.fn() }));
+vi.mock('../../workflows/sync-transfer/editing-admission', () => ({
+  ensureNativeEditingRootAvailable: mocks.prepare,
+}));
+const mocks = vi.hoisted(() => ({
+  prepare: vi.fn(),
+  load: vi.fn(),
+  acquire: vi.fn(),
+  release: vi.fn(),
+}));
 vi.mock('../../workflows/video-review/source', async (load) => ({
   ...(await load<typeof import('../../workflows/video-review/source')>()),
   loadVideoReviewSource: mocks.load,
@@ -43,8 +51,8 @@ function source(id: string) {
 
 let root: ReturnType<typeof createRoot>;
 let current: ReturnType<typeof useLoadedReview>;
-function Owner({ id }: { id: string }) {
-  current = useLoadedReview(id);
+function Owner({ id, existing = false }: { id: string; existing?: boolean }) {
+  current = useLoadedReview(id, undefined, undefined, existing);
   return null;
 }
 beforeEach(() => {
@@ -61,6 +69,19 @@ afterEach(async () => {
   await act(async () => root.unmount());
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it('keeps an explicit workspace target strict through reader admission and retry', async () => {
+  mocks.load.mockRejectedValueOnce(new VideoReviewLoadError('library', 'unavailable'));
+  await act(async () => root.render(<Owner id="recording:r" existing />));
+  expect(current.failed?.reason).toBe('unavailable');
+  await act(async () => current.retry());
+  expect(mocks.prepare).not.toHaveBeenCalled();
+  expect(mocks.load).toHaveBeenCalledTimes(2);
+  for (const args of mocks.load.mock.calls) {
+    expect(args).toEqual(['recording:r', expect.any(AbortSignal), undefined, true]);
+  }
+  expect(current.resource?.snapshot.workspace.aggregateId).toBe('recording:r');
 });
 
 it('releases the old reader and rejects its late source after another recording opens', async () => {
@@ -118,7 +139,3 @@ it('releases a reader acquired after its loading owner unmounts without reading 
   expect(mocks.release).toHaveBeenCalledOnce();
   expect(mocks.load).not.toHaveBeenCalled();
 });
-
-vi.mock('../../workflows/sync-transfer/editing-admission', () => ({
-  ensureNativeEditingRootAvailable: vi.fn(async () => undefined),
-}));

@@ -5,21 +5,19 @@ import { createVideoReviewSession } from '../../workflows/video-review/session';
 import { createReviewAgent } from '../../composition/video-review/review-agent';
 import { galleryReviewHost } from './review-host';
 
-const pages = vi.hoisted(() => ({ openGalleryPage: vi.fn(), openVideoEditorPage: vi.fn() }));
+const pages = vi.hoisted(() => ({ openGalleryPage: vi.fn() }));
 vi.mock('../../platform/navigation/extension-pages', () => pages);
 
 it('keeps extension navigation separate from window settings and command ownership', async () => {
   const extension = galleryReviewHost('extension');
-  const source = { aggregateId: 'p', createdAt: 1, revision: 3, sourceAssetId: 'a' };
-  await extension.openMontage!(source);
   await extension.openResult!('export');
-  expect(pages.openVideoEditorPage).toHaveBeenCalledWith(null, null, source);
+  expect(extension).not.toHaveProperty('openMontage');
   expect(pages.openGalleryPage).toHaveBeenCalledWith({ mediaId: 'export' });
   expect(extension.bindAgent).toBeUndefined();
   expect(extension.SettingsButton).toBeUndefined();
   for (const mode of ['local', 'connected', 'managed'] as const) {
     const host = galleryReviewHost(mode);
-    expect(host.openMontage).toBeUndefined();
+    expect(host).not.toHaveProperty('openMontage');
     expect(host.SettingsButton).toBeTypeOf('function');
     expect(host.openDeliveryLog).toBeTypeOf('function');
     expect(!!host.managed).toBe(mode === 'managed');

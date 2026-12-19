@@ -10,7 +10,7 @@ import {
 import { watchReviewTimelineMenu } from './timeline-menu';
 import {
   Archive,
-  Clapperboard,
+  ArrowLeft,
   FilePlus2,
   History,
   Keyboard,
@@ -112,11 +112,11 @@ function KeyboardHelpDialog({ anchor, onClose }: { anchor: HTMLButtonElement; on
 /** Rare project commands share one menu; help retains its native modal and return target. */
 export function ReviewKeyboardHelp(props: {
   busy?: boolean | undefined;
-  onOpenVideoEditor?: (() => void) | undefined;
   onNewProject?: (() => void) | undefined;
   onOpenEditHistory?: (() => void) | undefined;
   onBackup?: (() => void) | undefined;
   onBasicMode?: (() => void) | undefined;
+  onBackToPreview?: (() => void) | undefined;
   onClose?: (() => void) | undefined;
 }) {
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
@@ -215,28 +215,6 @@ export function ReviewKeyboardHelp(props: {
                     </span>
                   </ProductDropdownItem>
                 ) : null}
-                {props.onOpenVideoEditor ? (
-                  <ProductDropdownItem
-                    role="menuitem"
-                    disabled={Boolean(props.busy)}
-                    aria-label={translate('gallery.videoReview.openVideoEditor')}
-                    onClick={() => {
-                      close();
-                      props.onOpenVideoEditor?.();
-                    }}
-                  >
-                    <Clapperboard size={16} className="shrink-0" aria-hidden="true" />
-                    <span
-                      data-ui="gallery.videoReview.createNativeCopy"
-                      className="min-w-0 whitespace-normal text-left"
-                    >
-                      {translate('gallery.videoReview.openVideoEditor')}
-                      <span className="block text-xs text-[var(--sniptale-color-text-secondary)]">
-                        {translate('gallery.videoReview.nativeCopyHint')}
-                      </span>
-                    </span>
-                  </ProductDropdownItem>
-                ) : null}
                 {props.onOpenEditHistory ? (
                   <ProductDropdownItem
                     role="menuitem"
@@ -284,6 +262,22 @@ export function ReviewKeyboardHelp(props: {
                   >
                     <PanelsTopLeft size={16} aria-hidden="true" />
                     {translate('gallery.videoReview.returnBasicMode')}
+                  </ProductDropdownItem>
+                ) : null}
+                {props.onBackToPreview ? (
+                  <ProductDropdownItem
+                    role="menuitem"
+                    disabled={Boolean(props.busy)}
+                    onMouseDown={(event) => {
+                      if (event.button === 0) event.preventDefault();
+                    }}
+                    onClick={() => {
+                      close();
+                      props.onBackToPreview?.();
+                    }}
+                  >
+                    <ArrowLeft size={16} aria-hidden="true" />
+                    {translate('gallery.videoReview.back')}
                   </ProductDropdownItem>
                 ) : null}
                 {props.onClose ? (

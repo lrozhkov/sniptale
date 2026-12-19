@@ -398,3 +398,24 @@ it('starts Screen or Window with a three-second delay', async () => {
     expect.objectContaining({ screenshotMode: 'desktop', delay: 3 })
   );
 });
+
+it('opens one video editor per attempt and lets the user retry a refused tab', async () => {
+  const opening = Promise.withResolvers<void>();
+  mocks.openVideoEditor.mockReturnValueOnce(opening.promise);
+  act(() => root.render(<MenuRoute navigateToDescriptor={mocks.navigateToDescriptor} />));
+  const editor = [...container.querySelectorAll('button')].find((button) =>
+    button.textContent?.includes('popup.home.videoEditorLabel')
+  )!;
+  act(() => {
+    editor.click();
+    editor.click();
+  });
+  expect(mocks.openVideoEditor).toHaveBeenCalledOnce();
+  await act(async () => opening.reject(new Error('Private browser detail')));
+  const error = container.querySelector('[role="alert"]');
+  expect(error).toBeTruthy();
+  expect(error?.textContent).not.toContain('Private browser detail');
+  await act(async () => editor.click());
+  expect(mocks.openVideoEditor).toHaveBeenCalledTimes(2);
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+});

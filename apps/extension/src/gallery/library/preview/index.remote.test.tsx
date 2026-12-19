@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
-import { createRemoteRootGalleryItem } from '../items/adapters';
+import { createQuickEditProjectGalleryItem, createRemoteRootGalleryItem } from '../items/adapters';
 
+import { GalleryGrid } from '../main-content/grid';
+import { createGridMetricsFixture } from '../test-support/items';
+import type { GalleryItem } from '../items';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -35,6 +38,14 @@ vi.mock('../../../platform/runtime-messaging/sync-product-client', () => ({
     waitForOperation: waitReplicaMock,
     cancel: cancelReplicaMock,
   }),
+}));
+const video = vi.hoisted(() => ({ tab: vi.fn(), projects: vi.fn(), current: vi.fn() }));
+vi.mock('../../../workflows/sync-transfer/catalog-view', () => ({
+  isCurrentCatalogSelection: video.current,
+}));
+vi.mock('../../../platform/navigation/extension-pages', () => ({ openVideoEditorPage: video.tab }));
+vi.mock('../../../composition/persistence/review-workspaces/summaries', () => ({
+  listVideoProjectsForEditing: video.projects,
 }));
 vi.mock('../snapshot', () => ({
   loadGalleryLibrarySnapshot: loadNativeSnapshotMock,
@@ -144,6 +155,9 @@ function render(props: PreviewPanelProps) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  loadNativeSnapshotMock.mockReset();
+  video.projects.mockReset();
+  video.current.mockReset().mockResolvedValue(true);
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   container = document.createElement('div');
   document.body.appendChild(container);
@@ -565,4 +579,311 @@ it('retains the same decision identity when its first acknowledgement is lost', 
   expect(resolveConflictMock).toHaveBeenCalledTimes(2);
   expect(resolveConflictMock.mock.calls[0]?.[2]).toBe(resolveConflictMock.mock.calls[1]?.[2]);
   expect(openNativeEditorMock).not.toHaveBeenCalled();
+});
+
+function remoteReview() {
+  const { remote } = remoteItem();
+  return createRemoteRootGalleryItem({
+    ...remote,
+    kind: 'video-review',
+    selection: { ...remote.selection, rootKind: 'video-review' },
+  });
+}
+
+function prepareVideo(item: ReturnType<typeof remoteItem>, source: unknown) {
+  prepareReplicaMock.mockResolvedValueOnce({ kind: 'accepted', requestId: 'review' });
+  waitReplicaMock.mockResolvedValueOnce({
+    kind: 'operation',
+    job: { state: 'ready' },
+    completion: { kind: 'replica', selection: item.remote.selection },
+  });
+  loadNativeSnapshotMock.mockResolvedValueOnce({ nextItems: [source] });
+}
+
+function localReview() {
+  return createQuickEditProjectGalleryItem({
+    aggregateId: 'remote-root',
+    sourceMediaId: 'recording:other',
+    revision: 1,
+    createdAt: 1,
+    updatedAt: 2,
+    name: 'Remote review',
+    source: null,
+    unavailableReason: null,
+    lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 1 },
+  });
+}
+
+it.each([true, false])(
+  'keeps the selected remote Review destination through preparation, tab=%s',
+  async (tab) => {
+    const item = remoteReview();
+    prepareVideo(item, localReview());
+    render(createProps({ item }));
+    const button = tab
+      ? container!.querySelector<HTMLButtonElement>('[aria-label="gallery.preview.reviewNewTab"]')!
+      : remoteButton('remoteDownloadOpen');
+    await act(async () => button.click());
+    expect(prepareReplicaMock).toHaveBeenCalledExactlyOnceWith(item.remote.selection);
+    if (tab) {
+      expect(video.tab).toHaveBeenCalledExactlyOnceWith({ kind: 'workspace', id: 'remote-root' });
+      expect(container?.querySelector('[data-ui="preview.videoReview"]')).toBeNull();
+    } else {
+      expect(video.tab).not.toHaveBeenCalled();
+      expect(container?.querySelector('[data-ui="preview.videoReview"]')?.textContent).toBe(
+        'remote-root'
+      );
+    }
+    expect(openNativeEditorMock).not.toHaveBeenCalled();
+  }
+);
+
+it('blocks missing source replicas and does not request legacy montage preparation', async () => {
+  const item = remoteReview();
+  prepareVideo(item, { ...localReview(), unavailableReason: 'missing-source' });
+  render(createProps({ item }));
+  await act(async () => remoteButton('remoteDownloadOpen').click());
+  expect(container!.querySelector('[role=alert]')?.textContent).toBe('gallery.app.remoteFailed');
+  const legacy = createRemoteRootGalleryItem({
+    ...item.remote,
+    kind: 'video-project',
+    selection: { ...item.remote.selection, rootKind: 'video-project' },
+  });
+  render(createProps({ item: legacy }));
+  expect(container?.textContent).toContain('gallery.preview.legacyMontage');
+  expect(container?.textContent).not.toContain('gallery.app.remoteDownloadOpen');
+  expect(prepareReplicaMock).toHaveBeenCalledOnce();
+  expect(video.tab).not.toHaveBeenCalled();
+});
+
+it('preserves the tab choice while a remote video resolves its linked projects', async () => {
+  const { remote } = remoteItem();
+  const item = createRemoteRootGalleryItem({ ...remote, kind: 'video', mimeType: 'video/webm' });
+  prepareVideo(item, createMediaItem({ id: 'remote-root', kind: 'video', mimeType: 'video/webm' }));
+  video.projects.mockResolvedValueOnce([
+    { aggregateId: 'review-2', name: 'Second edit', updatedAt: 2 },
+  ]);
+  render(createProps({ item }));
+  await act(async () =>
+    container!
+      .querySelector<HTMLButtonElement>('[aria-label="gallery.preview.reviewNewTab"]')!
+      .click()
+  );
+  expect(video.tab).not.toHaveBeenCalled();
+  const button = [...container!.querySelectorAll('button')].find((button) =>
+    button.textContent?.includes('Second edit')
+  )!;
+  await act(async () => button.click());
+  expect(video.tab).toHaveBeenCalledExactlyOnceWith({ kind: 'workspace', id: 'review-2' });
+});
+
+it('cancels the remote video opening if selection changes during the project lookup', async () => {
+  const { remote } = remoteItem();
+  const item = createRemoteRootGalleryItem({ ...remote, kind: 'video', mimeType: 'video/webm' });
+  prepareVideo(item, createMediaItem({ id: 'remote-root', kind: 'video', mimeType: 'video/webm' }));
+  const pending = Promise.withResolvers<never[]>();
+  video.projects.mockReturnValueOnce(pending.promise);
+  render(createProps({ item }));
+  await act(async () =>
+    container!
+      .querySelector<HTMLButtonElement>('[aria-label="gallery.preview.reviewNewTab"]')!
+      .click()
+  );
+  expect(video.projects).toHaveBeenCalledWith('remote-root');
+  render(createProps({ item: remoteReview() }));
+  await act(async () => pending.resolve([]));
+  expect(video.tab).not.toHaveBeenCalled();
+  expect(openNativeEditorMock).not.toHaveBeenCalled();
+});
+
+it('opens a remote Review from the command palette using the selected version once', async () => {
+  const item = remoteReview();
+  prepareVideo(item, localReview());
+  const props = createProps({ item, reviewRequest: { id: 'palette', target: 'choose' } });
+  await act(async () => root!.render(<PreviewPanel {...props} />));
+  render(props);
+  expect(prepareReplicaMock).toHaveBeenCalledExactlyOnceWith(item.remote.selection);
+  expect(container!.querySelector('[data-ui="preview.videoReview"]')?.textContent).toBe(
+    'remote-root'
+  );
+});
+
+it('keeps focus in the remote menu through replica preparation and Escape', async () => {
+  const { remote } = remoteItem();
+  const item = createRemoteRootGalleryItem({ ...remote, kind: 'video', mimeType: 'video/webm' });
+  prepareVideo(item, createMediaItem({ id: 'remote-root', kind: 'video', mimeType: 'video/webm' }));
+  video.projects.mockResolvedValueOnce([
+    { aggregateId: 'linked', name: 'Linked edit', updatedAt: 2 },
+  ]);
+  const { trigger } = await openGridMenu(item, false);
+  expect(document.activeElement?.getAttribute('role')).toBe('menuitem');
+  expect(document.activeElement?.textContent).toContain('Linked edit');
+  await act(async () => {
+    document.activeElement?.dispatchEvent(
+      new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })
+    );
+  });
+  expect(document.querySelector('[role=menu]')).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+});
+
+it('downloads a remote webcam only on explicit save, never for a Review request', async () => {
+  const item = createRemoteRootGalleryItem({
+    ...remoteItem().remote,
+    kind: 'video',
+    mimeType: 'video/webm',
+    auxiliaryRecording: true,
+  });
+  prepareVideo(
+    item,
+    createMediaItem({
+      id: 'remote-root',
+      kind: 'recording',
+      mimeType: 'video/webm',
+      recordingGroup: { role: 'webcam', order: 2, groupId: 'g', sourceLabel: 'Camera' },
+    })
+  );
+  const props = createProps({ item, reviewRequest: { id: 'palette', target: 'choose' } });
+  await act(async () => root!.render(<PreviewPanel {...props} />));
+  expect(prepareReplicaMock).not.toHaveBeenCalled();
+  expect(container!.querySelector('[aria-label="gallery.preview.reviewNewTab"]')).toBeNull();
+  expect(container!.textContent).not.toContain('gallery.app.remoteDownloadOpen');
+  const save = [...container!.querySelectorAll('button')].find(
+    (button) => button.textContent === 'gallery.preview.saveToLibrary'
+  )!;
+  await act(async () => save.click());
+  expect(prepareReplicaMock).toHaveBeenCalledExactlyOnceWith(item.remote.selection);
+  expect(video.tab).not.toHaveBeenCalled();
+  expect(video.projects).not.toHaveBeenCalled();
+  expect(openNativeEditorMock).not.toHaveBeenCalled();
+  expect(container!.querySelector('[data-ui="preview.videoReview"]')).toBeNull();
+});
+
+async function openGridMenu(item: GalleryItem, tab: boolean) {
+  const open = vi.fn();
+  const gridViewportRef = { current: null };
+  function show(next: GalleryItem, navigationContext = 'grid') {
+    const items = [next];
+    const layout = { items, columnCount: 1, gridWidth: 800, viewMode: 'compact-grid' as const };
+    act(() =>
+      root!.render(
+        <GalleryGrid
+          filteredItems={items}
+          visibleItems={items}
+          folderFilter="all"
+          gridMetrics={createGridMetricsFixture(layout)}
+          gridWidth={layout.gridWidth}
+          gridViewportRef={gridViewportRef}
+          isLoading={false}
+          keyboardEnabled
+          libraryEmpty={false}
+          navigationContext={navigationContext}
+          previewOpen={false}
+          search=""
+          selectedIds={new Set()}
+          viewMode={layout.viewMode}
+          onPreviewOpen={vi.fn()}
+          onProjectOpen={open}
+          onToggleSelection={vi.fn()}
+          onSelectRange={() => new Set<string>()}
+        />
+      )
+    );
+  }
+  show(item);
+  const trigger = container!.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.menu"]'
+  )!;
+  await act(async () => trigger.click());
+  const command = document.querySelectorAll<HTMLButtonElement>('[role=menuitem]')[tab ? 1 : 0]!;
+  await act(async () => command.click());
+  return { trigger, open, show, gridViewportRef };
+}
+
+it.each([true, false])(
+  'continues a pinned Review after the grid replaces its card before ready, tab=%s',
+  async (tab) => {
+    const item = remoteReview();
+    const local = localReview();
+    const done = Promise.withResolvers<void>();
+    prepareReplicaMock.mockResolvedValueOnce({ kind: 'accepted', requestId: 'replica' });
+    waitReplicaMock.mockImplementationOnce(async () => {
+      await done.promise;
+      return {
+        kind: 'operation',
+        job: { state: 'ready' },
+        completion: { kind: 'replica', selection: item.remote.selection },
+      };
+    });
+    loadNativeSnapshotMock.mockResolvedValueOnce({ nextItems: [local] });
+    const { trigger, open, show } = await openGridMenu(item, tab);
+    show(local);
+    expect(trigger.isConnected).toBe(false);
+    await act(async () => done.resolve());
+    expect(cancelReplicaMock).not.toHaveBeenCalled();
+    if (tab) {
+      expect(video.tab).toHaveBeenCalledExactlyOnceWith({ kind: 'workspace', id: local.entityId });
+      expect(open).not.toHaveBeenCalled();
+    } else {
+      expect(open).toHaveBeenCalledExactlyOnceWith(local, { projectId: local.entityId });
+      expect(video.tab).not.toHaveBeenCalled();
+    }
+    expect(document.querySelector('[role=menu]')).toBeNull();
+  }
+);
+
+it.each(['linked', 'escape', 'navigation', 'changed', 'dismiss'])(
+  'keeps the project choice across a refresh after ready and handles %s',
+  async (action) => {
+    const item = createRemoteRootGalleryItem({
+      ...remoteItem().remote,
+      kind: 'video',
+      mimeType: 'video/webm',
+    });
+    const local = createMediaItem({ id: 'remote-root', kind: 'video', mimeType: 'video/webm' });
+    prepareVideo(item, local);
+    video.projects.mockResolvedValueOnce([
+      { aggregateId: 'one', name: 'Linked edit', updatedAt: 2 },
+    ]);
+    const { trigger, show, gridViewportRef } = await openGridMenu(item, true);
+    expect(document.activeElement?.textContent).toContain('Linked edit');
+    show(local);
+    expect(trigger.isConnected).toBe(false);
+    expect(document.activeElement?.textContent).toContain('Linked edit');
+    const choice = document.activeElement as HTMLButtonElement;
+    const escape = () =>
+      act(() => {
+        choice.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
+      });
+    if (action === 'escape') {
+      escape();
+      expect(document.activeElement).toBe(gridViewportRef.current);
+    } else if (action === 'navigation') show(local, 'other');
+    else if (action === 'dismiss') {
+      const current = Promise.withResolvers<boolean>();
+      video.current.mockReturnValueOnce(current.promise);
+      await act(async () => choice.click());
+      escape();
+      await act(async () => current.resolve(true));
+    } else {
+      if (action === 'changed') video.current.mockResolvedValueOnce(false);
+      await act(async () => choice.click());
+    }
+    if (action === 'linked')
+      expect(video.tab).toHaveBeenCalledExactlyOnceWith({ kind: 'workspace', id: 'one' });
+    else expect(video.tab).not.toHaveBeenCalled();
+    if (action === 'changed') expect(document.querySelector('[role=alert]')).not.toBeNull();
+    else expect(document.querySelector('[role=menu]')).toBeNull();
+  }
+);
+
+it('does not open a different local revision for a completed historical receipt', async () => {
+  const item = remoteReview();
+  prepareVideo(item, { ...localReview(), revision: 2 });
+  video.current.mockResolvedValueOnce(false);
+  render(createProps({ item }));
+  await act(async () => remoteButton('remoteDownloadOpen').click());
+  expect(video.current).toHaveBeenCalledExactlyOnceWith(item.remote.selection);
+  expect(container!.querySelector('[data-ui="preview.videoReview"]')).toBeNull();
+  expect(container!.querySelector('[role=alert]')).not.toBeNull();
 });

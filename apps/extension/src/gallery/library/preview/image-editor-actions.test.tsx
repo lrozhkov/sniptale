@@ -3,9 +3,21 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { ImageEditorActions } from './image-editor-actions';
+import { ImageEditorActions, VideoReviewActions } from './image-editor-actions';
 
-const mocks = vi.hoisted(() => ({ list: vi.fn(), createTab: vi.fn(), editorUrl: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  projects: vi.fn(),
+  openTab: vi.fn(),
+  list: vi.fn(),
+  createTab: vi.fn(),
+  editorUrl: vi.fn(),
+}));
+vi.mock('../../../platform/navigation/extension-pages', () => ({
+  openVideoEditorPage: mocks.openTab,
+}));
+vi.mock('../../../composition/persistence/review-workspaces/summaries', () => ({
+  listVideoProjectsForEditing: mocks.projects,
+}));
 vi.mock('../../../composition/persistence/image-workspaces/read', () => ({
   listImageProjectsForEditing: mocks.list,
 }));
@@ -107,4 +119,73 @@ it('shows choices once for a request from another Gallery entry point', async ()
   expect(mocks.list).toHaveBeenCalledTimes(1);
   await click('Saved composition');
   expect(mocks.editorUrl).toHaveBeenCalledExactlyOnceWith({ assetId: 'saved' });
+});
+
+function tabActions() {
+  return [...host.querySelectorAll<HTMLButtonElement>('[data-ui="gallery.videoReview.newTab"]')];
+}
+
+it('opens the chosen project or original in either destination once per request', async () => {
+  const open = vi.fn();
+  const projects = [
+    { aggregateId: 'first', name: 'First', updatedAt: 123 },
+    { aggregateId: 'second', name: 'Second', updatedAt: 234 },
+  ];
+  mocks.projects.mockResolvedValue(projects);
+  await act(async () =>
+    root.render(<VideoReviewActions mediaId="recording:source" onOpen={open} />)
+  );
+  await act(async () => tabActions()[0]!.click());
+  expect(mocks.openTab).not.toHaveBeenCalled();
+  expect(tabActions()).toHaveLength(3);
+  await click('Second');
+  expect(open).toHaveBeenCalledExactlyOnceWith('second');
+  mocks.openTab.mockRejectedValueOnce(Error('tabs'));
+  await act(async () => tabActions()[1]!.click());
+  expect(host.querySelector('[role=alert]')?.textContent).toContain(
+    'gallery.preview.reviewTabFailed'
+  );
+  await act(async () => {
+    tabActions()[1]!.click();
+    tabActions()[1]!.click();
+  });
+  expect(mocks.openTab).toHaveBeenCalledTimes(2);
+  expect(mocks.openTab).toHaveBeenLastCalledWith({ kind: 'workspace', id: 'second' });
+  await act(async () => tabActions()[2]!.click());
+  expect(mocks.openTab).toHaveBeenLastCalledWith({ kind: 'media', id: 'recording:source' });
+  await click('videoEditor.app.newProjectAction');
+  expect(open).toHaveBeenLastCalledWith();
+});
+
+it('does not open a stale source when its empty project list resolves after navigation', async () => {
+  let finish!: (projects: never[]) => void;
+  mocks.projects.mockReturnValueOnce(
+    new Promise<never[]>((resolve) => {
+      finish = resolve;
+    })
+  );
+  const open = vi.fn();
+  await act(async () => root.render(<VideoReviewActions mediaId="recording:old" onOpen={open} />));
+  await act(async () => tabActions()[0]!.click());
+  await act(async () => root.render(<VideoReviewActions mediaId="recording:new" onOpen={open} />));
+  await act(async () => finish([]));
+  expect(mocks.openTab).not.toHaveBeenCalled();
+  expect(open).not.toHaveBeenCalled();
+  mocks.projects.mockResolvedValue([]);
+  await act(async () => tabActions()[0]!.click());
+  expect(mocks.openTab).toHaveBeenCalledExactlyOnceWith({ kind: 'media', id: 'recording:new' });
+});
+
+it('uses the connected client without a second tab', async () => {
+  const read = vi.fn().mockResolvedValue([{ id: 'connected', name: 'Connected', updatedAt: 42 }]);
+  vi.stubGlobal('sniptaleConnectedGallery', { read });
+  const open = vi.fn();
+  await act(async () =>
+    root.render(<VideoReviewActions mediaId="recording:source" onOpen={open} />)
+  );
+  await click('gallery.videoReview.enter');
+  expect(tabActions()).toHaveLength(0);
+  await click('Connected');
+  expect(open).toHaveBeenCalledExactlyOnceWith('connected');
+  expect(read).toHaveBeenCalledWith({ kind: 'projects', id: 'recording:source' });
 });

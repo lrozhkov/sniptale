@@ -179,3 +179,18 @@ it('finds active projects by their primary original and includes its legacy proj
   expect(await listVideoProjectsForEditing('unrelated')).toEqual([]);
   expect(fixture.rows).toEqual(before);
 });
+
+it('checks only named Review targets, independent of the material used to find the link', async () => {
+  const rows = fixture.rows.get('video_workspaces')!;
+  rows.set('linked', { ...head, aggregateId: 'linked', sourceMediaId: id });
+  rows.set('trashed', {
+    ...head,
+    aggregateId: 'trashed',
+    sourceMediaId: id,
+    project: { ...head.project, lifecycle: { ...head.project.lifecycle, trashedAt: 2 } },
+  });
+  const result = await listVideoWorkspaceSummaries(['linked', 'missing', 'trashed']);
+  expect(result.map((entry) => entry.aggregateId)).toEqual(['linked', 'trashed']);
+  expect(result[0]?.unavailableReason).toBeNull();
+  expect(result[1]?.lifecycle.trashedAt).toBe(2);
+});

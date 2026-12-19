@@ -1,3 +1,4 @@
+import { resolveVideoEditorDocument } from '../../../../platform/navigation/extension-pages/video-editor';
 import { isAIScenario, type AIScenario } from '../../../../contracts/settings/ai-catalog';
 import type { AiSettingsQueryMessage } from '../../../../contracts/messaging/ai-settings-runtime';
 import { markPreauthorizedAiSettingsMutationMessage } from '../../../ai/routes';
@@ -20,9 +21,16 @@ import {
   isImageEditorSenderUrl,
 } from '../../../../platform/navigation/extension-pages/sender-url';
 
+function isReviewEditor(sender: chrome.runtime.MessageSender): boolean {
+  const target = resolveVideoEditorDocument(sender)?.target;
+  return target?.kind === 'workspace' || target?.kind === 'media';
+}
+
 export function authorizeAiSettingsMutationRoute(
   request: BackgroundOwnedAuthorizationRequest
 ): IpcAuthorizationResult {
+  if (isVideoEditorSenderUrl(request.sender.url) && !isReviewEditor(request.sender))
+    return reject('Unauthorized video editor document');
   const senderClass = classifySettingsPageSenderUrl(request.sender.url);
   if (senderClass === 'ai-unlock-settings-page') {
     return reject('Unauthorized AI settings mutation sender: unlock mode');
@@ -53,7 +61,14 @@ export function authorizeAiSettingsQueryRoute(
   request: BackgroundOwnedAuthorizationRequest,
   routeEntry: BackgroundOwnedRouteInventoryEntry
 ): IpcAuthorizationResult {
+  if (isVideoEditorSenderUrl(request.sender.url) && !isReviewEditor(request.sender))
+    return reject('Unauthorized video editor document');
   const message = request.message as AiSettingsQueryMessage;
+  if (
+    message.operation === 'read-chrome-ai-content-system-prompt' &&
+    isReviewEditor(request.sender)
+  )
+    return reject('Unauthorized AI settings query sender');
   if (message.operation === 'read-scenario-selection') {
     if (
       classifySettingsPageSenderUrl(request.sender.url) === 'ai-unlock-settings-page' ||
@@ -122,17 +137,11 @@ function isScenarioSelectionSender(
     return scenario === 'image-generation' || scenario === 'image-editing';
   if (isScenarioEditorSenderUrl(sender.url))
     return scenario === 'scenario-edit' || scenario === 'scenario-speech';
-  if (isGallerySenderUrl(sender.url))
+  if (isGallerySenderUrl(sender.url) || isReviewEditor(sender))
     return (
       scenario === 'gallery-text-edit' ||
       scenario === 'gallery-speech' ||
       scenario === 'gallery-transcription'
-    );
-  if (isVideoEditorSenderUrl(sender.url))
-    return (
-      scenario === 'video-text-edit' ||
-      scenario === 'video-speech' ||
-      scenario === 'video-transcription'
     );
   return (
     sender.tab?.id !== undefined &&

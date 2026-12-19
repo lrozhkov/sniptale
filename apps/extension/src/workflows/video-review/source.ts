@@ -159,7 +159,8 @@ export async function inspectReviewVideo(file: File, signal: AbortSignal) {
 export async function loadVideoReviewSource(
   aggregateId: string,
   signal: AbortSignal,
-  newProjectSource?: string
+  newProjectSource?: string,
+  requireExisting = false
 ) {
   let stage: ReviewLoadStage = 'library';
   try {
@@ -167,6 +168,13 @@ export async function loadVideoReviewSource(
     let targetId = aggregateId;
     let existing = await readVideoWorkspace(targetId);
     signal.throwIfAborted();
+    if (
+      requireExisting &&
+      (!existing ||
+        existing.workspace.aggregateId !== aggregateId ||
+        existing.workspace.project?.lifecycle.trashedAt !== undefined)
+    )
+      throw new VideoReviewLoadError('library', 'unavailable');
     const sourceMediaId = existing
       ? (existing.workspace.sourceMediaId ?? aggregateId)
       : (newProjectSource ?? aggregateId);
@@ -174,6 +182,10 @@ export async function loadVideoReviewSource(
     signal.throwIfAborted();
     if (!media?.mimeType.startsWith('video/'))
       throw new VideoReviewLoadError('library', 'unavailable');
+    if (requireExisting) {
+      await ensureNativeEditingRootAvailable({ rootKind: 'video-review', rootId: targetId });
+      signal.throwIfAborted();
+    }
     if (!existing && !newProjectSource) {
       const migratedId = legacyQuickEditProjectId({ id: sourceMediaId, source: media.source });
       const migrated = await readVideoWorkspace(migratedId);

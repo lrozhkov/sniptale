@@ -143,7 +143,7 @@ it('opens a draft recording without narrowing the visible gallery scope', async 
   expect(mocks.openGalleryPage).toHaveBeenCalledWith({ recordingId: 'rec-1' });
 });
 
-it('opens a single recording or grouped project in the internal video editor', async () => {
+it('opens a single recording or a group, ignoring a legacy project ID, in the internal video editor', async () => {
   const close = vi.fn();
   vi.stubGlobal('close', close);
 
@@ -153,13 +153,19 @@ it('opens a single recording or grouped project in the internal video editor', a
     recordingId: 'rec-1',
   });
 
-  expect(mocks.openVideoEditorPage).toHaveBeenCalledWith(null, 'rec-1');
+  expect(mocks.openVideoEditorPage).toHaveBeenCalledWith({ kind: 'recording', id: 'rec-1' });
+  await openSavedRecordingInVideoEditor({
+    primaryRecordingId: 'rec-2-window-1',
+    projectId: null,
+    recordingId: 'rec-2',
+  });
+  expect(mocks.openVideoEditorPage).toHaveBeenLastCalledWith({ kind: 'group', id: 'rec-2' });
   await openSavedRecordingInVideoEditor({
     primaryRecordingId: 'rec-2-window-1',
     projectId: 'project-2',
     recordingId: 'rec-2',
   });
-  expect(mocks.openVideoEditorPage).toHaveBeenLastCalledWith('project-2', null);
+  expect(mocks.openVideoEditorPage).toHaveBeenLastCalledWith({ kind: 'group', id: 'rec-2' });
   expect(close).not.toHaveBeenCalled();
   vi.unstubAllGlobals();
 });
@@ -212,9 +218,4 @@ it('deletes single-source raw tracks without invoking project deletion', async (
 
   expect(mocks.deletePersistedVideoProject).not.toHaveBeenCalled();
   expect(mocks.deleteRecording).toHaveBeenCalledTimes(3);
-});
-
-it('passes explicit quick edit through the gallery navigation owner', async () => {
-  await openLatestRecordingInGallery('rec-1', true);
-  expect(mocks.openGalleryPage).toHaveBeenCalledWith({ recordingId: 'rec-1', quickEdit: true });
 });

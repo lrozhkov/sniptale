@@ -6,7 +6,6 @@ const {
   handleGetProjectExportCapabilitiesMock,
   handleStartProjectExportMock,
   isOffscreenOnlyVideoRuntimeMessageMock,
-  resolveTrustedVideoEditorRuntimeSenderMock,
   routeVideoRuntimeMessageMock,
 } = vi.hoisted(() => ({
   authorizeIPCMessageMock: vi.fn(),
@@ -14,7 +13,6 @@ const {
   handleGetProjectExportCapabilitiesMock: vi.fn(),
   handleStartProjectExportMock: vi.fn(),
   isOffscreenOnlyVideoRuntimeMessageMock: vi.fn(),
-  resolveTrustedVideoEditorRuntimeSenderMock: vi.fn(),
   routeVideoRuntimeMessageMock: vi.fn(),
 }));
 
@@ -37,7 +35,6 @@ vi.mock('../../../media/video/runtime/handlers/export/project-export', async (im
 vi.mock('../../../media/video/runtime/sender-policy', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../media/video/runtime/sender-policy')>()),
   isOffscreenOnlyVideoRuntimeMessage: isOffscreenOnlyVideoRuntimeMessageMock,
-  resolveTrustedVideoEditorRuntimeSender: resolveTrustedVideoEditorRuntimeSenderMock,
 }));
 import {
   VideoExportFormat,
@@ -110,34 +107,27 @@ beforeEach(() => {
   authorizeIPCMessageMock.mockReturnValue({ authorized: true });
   isOffscreenOnlyVideoRuntimeMessageMock.mockReturnValue(false);
   routeVideoRuntimeMessageMock.mockReturnValue({ handled: true, keepChannelOpen: true });
-  handleStartProjectExportMock.mockResolvedValue({ jobId: 'job-1', success: true });
-  handleGetProjectExportCapabilitiesMock.mockResolvedValue({ capabilities: {}, success: true });
-  resolveTrustedVideoEditorRuntimeSenderMock.mockReturnValue({
-    documentId: 'video-doc-1',
-    senderUrl: 'chrome-extension://test/apps/extension/src/video-editor/index.html',
-  });
 });
 
-it('passes descriptor-bound project export preauthorization directly to the owner', async () => {
+it('does not dispatch Montage even if a stale policy still returns an owner', async () => {
   const sendResponse = vi.fn();
-  const owner = {
-    documentId: 'video-doc-1',
-    kind: 'project-export' as const,
-    senderUrl: 'chrome-extension://test/apps/extension/src/video-editor/index.html',
-  };
   authorizeProjectExportRuntimeMessageMock.mockResolvedValueOnce({
     authorized: true,
-    preauthorization: owner,
+    preauthorization: {
+      documentId: 'video-doc-1',
+      kind: 'project-export',
+      senderUrl: 'chrome-extension://test/apps/extension/src/video-editor/index.html',
+    },
   });
-
-  const action = createVideoRuntimeAction(sendResponse);
-  expect(handleProjectExportRuntimeAction(action)).toEqual({
-    handled: true,
-    keepChannelOpen: true,
-  });
-  await vi.waitFor(() => {
-    expect(handleStartProjectExportMock).toHaveBeenCalledWith(action.message, owner);
-  });
+  const result = handleProjectExportRuntimeAction(createVideoRuntimeAction(sendResponse));
+  expect(result).toEqual({ handled: true, keepChannelOpen: true });
+  await vi.waitFor(() =>
+    expect(sendResponse).toHaveBeenCalledWith({
+      error: 'Unauthorized project export capability',
+      success: false,
+    })
+  );
+  expect(handleStartProjectExportMock).not.toHaveBeenCalled();
 });
 
 it('responds when project export authorization rejects before owner side effects', async () => {
@@ -179,22 +169,45 @@ it('responds when project export authorization denies before owner side effects'
   expect(handleStartProjectExportMock).not.toHaveBeenCalled();
 });
 
-it('routes capability queries through the descriptor-bound owner projection', () => {
-  const action = createVideoRuntimeAction();
+it('does not issue Montage capabilities to the replacement editor', async () => {
+  const sendResponse = vi.fn();
+  const action = createVideoRuntimeAction(sendResponse);
   action.message = {
     jobId: 'job-1',
     settings: createExportSettings(),
     type: VideoMessageType.GET_PROJECT_EXPORT_CAPABILITIES,
   };
-
+  authorizeProjectExportRuntimeMessageMock.mockResolvedValueOnce({
+    authorized: false,
+    reason: 'Unauthorized project export capability',
+  });
   expect(handleProjectExportCapabilitiesAction(action)).toEqual({
     handled: true,
     keepChannelOpen: true,
   });
-  expect(handleGetProjectExportCapabilitiesMock).toHaveBeenCalledWith(
-    action.message,
-    expect.objectContaining({ documentId: 'video-doc-1' })
+  await vi.waitFor(() =>
+    expect(sendResponse).toHaveBeenCalledWith({
+      error: 'Unauthorized project export capability',
+      success: false,
+    })
   );
+  expect(handleGetProjectExportCapabilitiesMock).not.toHaveBeenCalled();
+});
+
+it('leaves mismatched export messages unhandled before authorization or dispatch', () => {
+  const sendResponse = vi.fn();
+  const action = createVideoRuntimeAction(sendResponse);
+  expect(handleProjectExportCapabilitiesAction(action)).toEqual({ handled: false });
+  action.message = {
+    jobId: 'job-1',
+    settings: createExportSettings(),
+    type: VideoMessageType.GET_PROJECT_EXPORT_CAPABILITIES,
+  };
+  expect(handleProjectExportRuntimeAction(action)).toEqual({ handled: false });
+  expect(authorizeProjectExportRuntimeMessageMock).not.toHaveBeenCalled();
+  expect(handleStartProjectExportMock).not.toHaveBeenCalled();
+  expect(handleGetProjectExportCapabilitiesMock).not.toHaveBeenCalled();
+  expect(sendResponse).not.toHaveBeenCalled();
 });
 
 it('fails closed when descriptor-bound project export handlers receive another action kind', () => {

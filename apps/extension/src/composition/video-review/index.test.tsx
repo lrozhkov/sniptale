@@ -282,6 +282,31 @@ it('leaves the host address alone without a route binding', async () => {
   expect(replace).not.toHaveBeenCalled();
 });
 
+it('distinguishes the original from a published project in the host route', async () => {
+  setup();
+  const route = { publish: vi.fn(), clear: vi.fn() };
+  const original = { mediaId: 'recording:source', generation: null, createdAt: 1 };
+  observed.loaded = { ...loaded, original };
+  const render = () =>
+    act(async () =>
+      root.render(
+        <VideoReview
+          aggregateId="recording:r"
+          sourceMediaId={original.mediaId}
+          route={route}
+          onBack={vi.fn()}
+        />
+      )
+    );
+  await render();
+  expect(route.publish).toHaveBeenLastCalledWith(original.mediaId, 'media');
+  observed.loaded = { ...loaded };
+  await render();
+  expect(route.publish).toHaveBeenLastCalledWith('recording:r', 'workspace');
+  await act(async () => root.render(null));
+  expect(route.clear).toHaveBeenLastCalledWith('recording:r');
+});
+
 it('keeps first lane settings and local subsection navigation inside the actual inspector owner', async () => {
   setup();
   observed.actualInspector = true;
@@ -491,13 +516,7 @@ it('does not split a content group for a non-primary root pointer', async () => 
 
 it('routes rare commands into one More menu in Basic and Advanced without permanent project actions', async () => {
   setup();
-  await act(async () =>
-    root.render(
-      <ReviewHostContext value={{ openMontage: vi.fn() }}>
-        <VideoReview aggregateId="recording:r" onBack={vi.fn()} />
-      </ReviewHostContext>
-    )
-  );
+  await act(async () => root.render(<VideoReview aggregateId="recording:r" onBack={vi.fn()} />));
   for (const mode of ['basic', 'advanced'] as const) {
     await act(async () => state().setMode(mode));
     expect(host.querySelector('[data-ui="gallery.videoReview.newProject"]')).toBeNull();
@@ -510,8 +529,6 @@ it('routes rare commands into one More menu in Basic and Advanced without perman
     expect([...menu.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)).toEqual(
       [
         translate('videoEditor.app.newProjectAction'),
-        translate('gallery.videoReview.openVideoEditor') +
-          translate('gallery.videoReview.nativeCopyHint'),
         translate('gallery.videoReview.editHistoryTitle'),
         translate('gallery.keyboard.title'),
         translate('gallery.app.selectionBackup'),
@@ -564,8 +581,11 @@ it('makes the live seek toolbar toggle available after metadata and keeps it out
 it('keeps the advanced editor open when its exit checkpoint cannot be saved', async () => {
   setup();
   const onBack = vi.fn();
+  const onClose = vi.fn();
   const flush = vi.spyOn(loaded.session, 'flush');
-  await act(async () => root.render(<VideoReview aggregateId="recording:r" onBack={onBack} />));
+  await act(async () =>
+    root.render(<VideoReview aggregateId="recording:r" onBack={onBack} onClose={onClose} />)
+  );
   await act(async () => state().setMode('advanced'));
   expect(
     host.querySelector('header [aria-label="' + translate('common.actions.close') + '"]')
@@ -580,6 +600,7 @@ it('keeps the advanced editor open when its exit checkpoint cannot be saved', as
   await act(async () => close.click());
   expect(flush).toHaveBeenCalledOnce();
   expect(onBack).not.toHaveBeenCalled();
+  expect(onClose).not.toHaveBeenCalled();
 });
 
 it.each(['exit', 'join-preview'])(

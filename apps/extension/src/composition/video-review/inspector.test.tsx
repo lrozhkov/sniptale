@@ -802,7 +802,7 @@ it('uses a plain recording heading and an enabled Back while retaining the take 
   }
 });
 
-it('offers full editor transfer with the existing export actions and disables it while busy', async () => {
+it('keeps export settings available without any Montage action', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal(
     'ResizeObserver',
@@ -813,7 +813,6 @@ it('offers full editor transfer with the existing export actions and disables it
   );
   const host = document.createElement('div');
   const root = createRoot(host);
-  const open = vi.fn();
   const render = (busy: boolean) =>
     root.render(
       <ReviewInspector
@@ -829,7 +828,6 @@ it('offers full editor transfer with the existing export actions and disables it
         onHover={vi.fn()}
         onDelete={vi.fn()}
         onReport={vi.fn()}
-        onOpenVideoEditor={open}
         actions={<div>Export settings</div>}
         exportRequest={1}
       >
@@ -837,20 +835,11 @@ it('offers full editor transfer with the existing export actions and disables it
       </ReviewInspector>
     );
   try {
-    await act(async () => render(false));
-    const button = host.querySelector<HTMLButtonElement>(
-      '[data-ui="gallery.videoReview.openVideoEditor"]'
-    );
-    expect(button).not.toBeNull();
-    expect(button!.getAttribute('aria-label')).toBe('gallery.videoReview.openVideoEditor');
-    expect(button!.querySelector('svg')).not.toBeNull();
-    act(() => button!.click());
-    expect(open).toHaveBeenCalledOnce();
-    await act(async () => render(true));
-    expect(
-      host.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.openVideoEditor"]')!
-        .disabled
-    ).toBe(true);
+    for (const busy of [false, true]) {
+      await act(async () => render(busy));
+      expect(host.textContent).toContain('Export settings');
+      expect(host.querySelector('[data-ui="gallery.videoReview.openVideoEditor"]')).toBeNull();
+    }
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();

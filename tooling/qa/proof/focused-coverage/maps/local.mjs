@@ -1615,6 +1615,7 @@ unchanged project admission.',
       'apps/extension/src/composition/video-review/use-session.purge.test.tsx',
       'apps/extension/src/composition/video-review/use-session.loaded.test.tsx',
       'apps/extension/src/composition/video-review/use-session.resources.test.tsx',
+      'apps/extension/src/composition/persistence/review-workspaces/store.test.ts',
     ],
   },
   {

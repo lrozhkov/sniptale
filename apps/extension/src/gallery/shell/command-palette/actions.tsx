@@ -1,3 +1,4 @@
+import { canEditVideo, canOpenReview, canOpenRemoteVideo } from '../../library/review-target';
 import {
   Archive,
   Boxes,
@@ -193,8 +194,14 @@ function buildGalleryPreviewActions(
   const previewItem = controller.state.preview.session.item;
   const disabledReason = getCommandPaletteDisabledContextReason();
   const projectUnavailable =
-    (previewItem?.type === 'video-project' || previewItem?.type === 'quick-edit-project') &&
-    previewItem.unavailableReason !== null;
+    previewItem?.type === 'video-project' ||
+    (previewItem?.type === 'quick-edit-project' && !canOpenReview(previewItem)) ||
+    (previewItem?.type === 'remote-root' && !canOpenRemoteVideo(previewItem)) ||
+    (previewItem &&
+      isGalleryMediaItem(previewItem) &&
+      previewItem.mimeType.startsWith('video/') &&
+      !canEditVideo(previewItem)) ||
+    false;
   const imageAggregate =
     previewItem !== null &&
     isGalleryMediaItem(previewItem) &&

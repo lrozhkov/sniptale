@@ -22,10 +22,6 @@ vi.mock('@sniptale/platform/browser/runtime', async (importOriginal) => {
     },
   };
 });
-vi.mock('../../../platform/navigation/extension-pages/sender-url', () => ({
-  isOwnedExtensionPagePath: (url: string, path: string) =>
-    url === `chrome-extension://extension/${path}`,
-}));
 const sender = {
   id: 'extension',
   documentId: 'document',
@@ -34,7 +30,9 @@ const sender = {
 };
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.stubGlobal('chrome', { runtime: { id: 'extension' } });
+  vi.stubGlobal('chrome', {
+    runtime: { id: 'extension', getURL: (path: string) => 'chrome-extension://extension/' + path },
+  });
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -155,10 +153,10 @@ it('admits original targets but refuses legacy and mixed target payloads at the 
   fixture.stop();
 });
 
-it('binds project and Gallery scopes to their own top-level editor documents', () => {
-  const projectSender = {
+it('binds the editor Port to the selected Review and refuses Montage in both hosts', () => {
+  const editorSender = {
     ...sender,
-    url: 'chrome-extension://extension/apps/extension/src/video-editor/index.html',
+    url: 'chrome-extension://extension/apps/extension/src/video-editor/index.html?workspaceId=w',
   };
   const projectScope = {
     projectId: 'project',
@@ -177,8 +175,8 @@ it('binds project and Gallery scopes to their own top-level editor documents', (
     approvedProviderId: 'provider',
     scope: projectScope,
   };
-  expect(isAudioJobSender(projectSender)).toBe(true);
-  expect(isAudioJobSender(projectSender, projectScope)).toBe(true);
+  expect(isAudioJobSender(editorSender)).toBe(true);
+  expect(isAudioJobSender(editorSender, projectScope)).toBe(false);
   expect(isAudioJobSender(sender, projectScope)).toBe(false);
   const galleryScope = {
     workspaceId: 'w',
@@ -188,25 +186,36 @@ it('binds project and Gallery scopes to their own top-level editor documents', (
     nativeStart: 0,
     nativeEnd: 1,
   };
-  expect(isAudioJobSender(projectSender, galleryScope)).toBe(false);
+  expect(isAudioJobSender(editorSender, galleryScope)).toBe(true);
   expect(isAudioJobSender(sender, galleryScope)).toBe(true);
-  const accepted = connectedPort(projectSender);
-  accepted.onMessage.emit(start);
-  expect(accepted.connection.receive).toHaveBeenCalledExactlyOnceWith(start);
+  const accepted = connectedPort(editorSender);
+  const current = { ...start, scope: galleryScope };
+  accepted.onMessage.emit(current);
+  expect(accepted.connection.receive).toHaveBeenCalledExactlyOnceWith(current);
+  expect(accepted.connect.mock.calls[0]?.[1]).toEqual({ workspaceId: 'w' });
+  for (const scope of [projectScope, { ...galleryScope, workspaceId: 'another' }]) {
+    const other = connectedPort(editorSender);
+    other.onMessage.emit({ ...start, scope });
+    expect(other.disconnect).toHaveBeenCalledOnce();
+    expect(other.connection.receive).not.toHaveBeenCalled();
+  }
   const wrongGallery = connectedPort();
   wrongGallery.onMessage.emit(start);
   expect(wrongGallery.disconnect).toHaveBeenCalledOnce();
   expect(wrongGallery.connection.receive).not.toHaveBeenCalled();
-  const wrongProject = connectedPort(projectSender);
-  wrongProject.onMessage.emit({ ...start, scope: galleryScope });
-  expect(wrongProject.disconnect).toHaveBeenCalledOnce();
-  expect(wrongProject.connection.receive).not.toHaveBeenCalled();
+  for (const patch of [
+    { documentLifecycle: 'cached' },
+    { frameId: 1 },
+    { documentId: '' },
+    { url: editorSender.url.replace('workspaceId', 'project') },
+  ])
+    expect(connectedPort({ ...editorSender, ...patch }).connect).not.toHaveBeenCalled();
 });
 
-it('admits project text only from Montage and refuses malformed speech scope at ingress', () => {
-  const projectSender = {
+it('refuses Montage speech and malformed scope at ingress', () => {
+  const editorSender = {
     ...sender,
-    url: 'chrome-extension://extension/apps/extension/src/video-editor/index.html',
+    url: 'chrome-extension://extension/apps/extension/src/video-editor/index.html?workspaceId=w',
   };
   const message = {
     type: 'start',
@@ -226,11 +235,12 @@ it('admits project text only from Montage and refuses malformed speech scope at 
       basisHash: `sha256:${'a'.repeat(64)}`,
     },
   };
-  expect(isAudioJobSender(projectSender, message.scope)).toBe(true);
+  expect(isAudioJobSender(editorSender, message.scope)).toBe(false);
   expect(isAudioJobSender(sender, message.scope)).toBe(false);
-  const accepted = connectedPort(projectSender);
-  accepted.onMessage.emit(message);
-  expect(accepted.connection.receive).toHaveBeenCalledExactlyOnceWith(message);
+  const denied = connectedPort(editorSender);
+  denied.onMessage.emit(message);
+  expect(denied.disconnect).toHaveBeenCalledOnce();
+  expect(denied.connection.receive).not.toHaveBeenCalled();
   const gallery = connectedPort();
   gallery.onMessage.emit(message);
   expect(gallery.disconnect).toHaveBeenCalledOnce();
@@ -240,12 +250,12 @@ it('admits project text only from Montage and refuses malformed speech scope at 
     { ...message.scope, assetId: 'unrelated-bytes' },
     { ...message.scope, target: { ...message.scope.target, documentId: '' } },
   ]) {
-    const malformed = connectedPort(projectSender);
+    const malformed = connectedPort(editorSender);
     malformed.onMessage.emit({ ...message, scope });
     expect(malformed.disconnect).toHaveBeenCalledOnce();
     expect(malformed.connection.receive).not.toHaveBeenCalled();
   }
-  accepted.stop();
+  denied.stop();
   gallery.stop();
 });
 
@@ -289,14 +299,14 @@ it('binds the exact owned top-level Scenario document to its consumer', () => {
   expect(fixture.connection.receive).toHaveBeenCalledExactlyOnceWith(scenarioStart);
 });
 
-it.each(['gallery', 'project'] as const)(
+it.each(['gallery', 'editor'] as const)(
   'refuses Scenario scope from %s before service dispatch',
   (consumer) => {
     const fixture =
-      consumer === 'project'
+      consumer === 'editor'
         ? connectedPort({
             ...sender,
-            url: 'chrome-extension://extension/apps/extension/src/video-editor/index.html',
+            url: 'chrome-extension://extension/apps/extension/src/video-editor/index.html?workspaceId=w',
           })
         : connectedPort();
     fixture.onMessage.emit(scenarioStart);

@@ -31,8 +31,10 @@ vi.mock('../../../composition/video-review', () => ({
   VideoReview({
     aggregateId,
     route,
+    onBack,
   }: {
     aggregateId: string;
+    onBack(): void;
     route?: { publish(id: string): void; clear(id: string): void };
   }) {
     useEffect(() => {
@@ -40,16 +42,24 @@ vi.mock('../../../composition/video-review', () => ({
       route.publish(aggregateId);
       return () => route.clear(aggregateId);
     }, [route, aggregateId]);
-    return <div data-ui="preview.videoReview">{aggregateId}</div>;
+    return (
+      <button type="button" onClick={onBack} data-ui="preview.videoReview">
+        {aggregateId}
+      </button>
+    );
   },
 }));
 
+let present: PreviewPanelProps['onPresented'];
 vi.mock('./media', () => ({
-  PreviewMedia: (props: Pick<PreviewPanelProps, 'item' | 'previewUrl'>) => (
-    <div data-ui="preview.media">
-      {props.item.filename}:{props.previewUrl ?? 'no-preview'}
-    </div>
-  ),
+  PreviewMedia: (props: Pick<PreviewPanelProps, 'item' | 'previewUrl' | 'onPresented'>) => {
+    present = props.onPresented;
+    return (
+      <div data-ui="preview.media">
+        {props.item.filename}:{props.previewUrl ?? 'no-preview'}
+      </div>
+    );
+  },
 }));
 
 vi.mock('./sidebar-sections', () => ({
@@ -66,7 +76,11 @@ vi.mock('./sidebar-sections', () => ({
         </button>
       </section>
     ) : (
-      <div data-ui="preview.actions" />
+      <div data-ui="preview.actions">
+        <button type="button" data-ui="gallery.videoReview.enter">
+          Edit
+        </button>
+      </div>
     ),
   PreviewMetadataCards: (props: Pick<PreviewPanelProps, 'item'>) => (
     <div data-ui="preview.metadata">{props.item.mimeType}</div>
@@ -474,6 +488,37 @@ it('keeps focus on Restore when navigating between Trash previews in one session
     container?.querySelector('[data-ui="gallery.preview.restore"]')
   );
 });
+
+it.each(['ready', 'changed focus', 'collapsed'])(
+  'restores focus on return from review when the inspector is %s',
+  async (scenario) => {
+    const item = createMediaItem({
+      id: 'video-b',
+      filename: 'video.webm',
+      kind: 'recording',
+      mimeType: 'video/webm',
+    });
+    render(
+      createProps({ item, initialMode: 'edit', inspectorCollapsed: scenario === 'collapsed' })
+    );
+    await act(async () =>
+      container!.querySelector<HTMLButtonElement>('[data-ui="preview.videoReview"]')!.click()
+    );
+    const controls = container!.querySelectorAll<HTMLButtonElement>(
+      '[data-ui="gallery.preview.windowControls"] button'
+    );
+    const edit = container!.querySelector('[data-ui="gallery.videoReview.enter"]');
+    if (scenario !== 'collapsed') expect(edit?.closest('[inert]')).not.toBeNull();
+    if (scenario === 'changed focus') controls[1]!.focus();
+    await act(async () =>
+      present!({ requestRevision: 0, url: 'blob:preview', outcome: 'presented' })
+    );
+    expect(edit?.closest('[inert]')).toBeFalsy();
+    expect(document.activeElement).toBe(
+      scenario === 'changed focus' ? controls[1] : scenario === 'collapsed' ? controls[0] : edit
+    );
+  }
+);
 
 it('resets video review mode when the unkeyed preview changes items', () => {
   const video = createMediaItem({

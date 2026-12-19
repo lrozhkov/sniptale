@@ -1,3 +1,5 @@
+import { canOpenReview, canEditVideo, type ReviewDestination } from '../../library/review-target';
+import { createSecureRandomUuid } from '@sniptale/platform/security/secure-random-id';
 import type { GalleryDeletionOpening } from '../../library/deletion/types';
 import type { GalleryPreviewPresentation } from '../../library/types';
 import type { Dispatch, SetStateAction } from 'react';
@@ -103,6 +105,27 @@ function buildGalleryPreviewHandlers(
   controller: GalleryAppStateController,
   messaging: Pick<RuntimeMessagingTransport, 'sendRuntimeMessage'>
 ) {
+  function openProject(item: GalleryItem, destination?: ReviewDestination) {
+    if (controller.state.filters.trashMode || item.lifecycle?.trashedAt !== undefined) return;
+    if (isGalleryRemoteItem(item)) {
+      openRemotePreview(actions, controller, item);
+      return;
+    }
+    if (canOpenReview(item) || canEditVideo(item)) {
+      const target =
+        item.type === 'quick-edit-project'
+          ? { projectId: item.entityId }
+          : (destination ?? 'choose');
+      controller.actions.preview.setPreview({
+        item,
+        inspectorCollapsed: false,
+        url: null,
+        reviewRequest: { id: createSecureRandomUuid(), target },
+      });
+      return;
+    }
+    actions.preview.openInEditor(item);
+  }
   return {
     onPreviewPresented: (presentation: GalleryPreviewPresentation) =>
       controller.actions.preview.acknowledgePresented?.(presentation),
@@ -162,22 +185,8 @@ function buildGalleryPreviewHandlers(
         actions.preview.openInEditor(item);
       }
     },
-    onProjectOpen: (item: GalleryItem) => {
-      if (controller.state.filters.trashMode || item.lifecycle?.trashedAt !== undefined) return;
-      if (isGalleryRemoteItem(item)) {
-        openRemotePreview(actions, controller, item);
-        return;
-      }
-      actions.preview.openInEditor(item);
-    },
-    onRecordingGroupOpen: (item: GalleryItem) => {
-      if (controller.state.filters.trashMode) {
-        if (item.lifecycle?.trashedAt !== undefined)
-          openPreview(controller, item, { inspectorCollapsed: false });
-      } else if (item.lifecycle?.trashedAt === undefined) {
-        void actions.preview.openInEditor(item);
-      }
-    },
+    onProjectOpen: openProject,
+    onRecordingGroupOpen: openProject,
     onPreviewOpenSnapshotScreenshot: () => {
       if (!isReadOnlyTrashPreview(controller)) actions.preview.openSnapshotScreenshotInEditor();
     },

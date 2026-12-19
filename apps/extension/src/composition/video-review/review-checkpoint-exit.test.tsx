@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { ReviewHostContext } from './review-host';
 import { act } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { VideoReview } from './index';
@@ -28,7 +27,6 @@ const integration = vi.hoisted(() => ({
 const sync = vi.hoisted(() => ({
   exit: vi.fn(),
   wake: vi.fn(),
-  open: vi.fn(),
   sessions: [] as ReturnType<typeof createVideoReviewSession>[],
 }));
 vi.mock('../../platform/i18n', async (original) => ({
@@ -103,9 +101,8 @@ beforeEach(() => {
   sync.sessions.length = 0;
   sync.exit.mockReset().mockResolvedValue({ kind: 'checkpoint-exit', outcome: 'requested' });
   sync.wake.mockReset().mockResolvedValue({ kind: 'checkpoint-woken' });
-  sync.open.mockReset().mockResolvedValue(undefined);
 });
-async function mount(withReceipt = true, archived = false) {
+async function mount(withReceipt = true, archived = false, onClose?: () => void) {
   const fixture = createEditorFixture(integration);
   let serial = 1;
   const load = integration.load.getMockImplementation()!;
@@ -173,12 +170,11 @@ async function mount(withReceipt = true, archived = false) {
   }
   await act(async () =>
     fixture.root.render(
-      <ReviewHostContext value={{ openMontage: sync.open }}>
-        <VideoReview
-          aggregateId={archived ? 'recording:editor-a' : 'recording:r'}
-          onBack={fixture.back}
-        />
-      </ReviewHostContext>
+      <VideoReview
+        aggregateId={archived ? 'recording:editor-a' : 'recording:r'}
+        onBack={fixture.back}
+        {...(onClose ? { onClose } : {})}
+      />
     )
   );
   return fixture;
@@ -340,29 +336,6 @@ it('preserves unsaved note text after native failure and requests exit only afte
   }
 });
 
-it.each(['accepted', 'new-edit', 'rejected'] as const)(
-  'guards the actual advanced-to-Montage transition: %s',
-  async (outcome) => {
-    const f = await mount();
-    const rpc = deferred<unknown>();
-    sync.exit.mockReturnValueOnce(rpc.promise);
-    try {
-      await f.click('exportSection');
-      await act(async () => f.button('openVideoEditor').click());
-      expect(sync.exit).toHaveBeenCalledExactlyOnceWith(receipt(1));
-      expect(sync.open).not.toHaveBeenCalled();
-      if (outcome === 'new-edit') await act(async () => sync.sessions[0]!.saveDraft(null, null));
-      await act(async () => {
-        if (outcome === 'rejected') rpc.reject(new Error('Worker unavailable'));
-        else rpc.resolve({ kind: 'checkpoint-exit', outcome: 'requested' });
-      });
-      expect(sync.open).toHaveBeenCalledTimes(outcome === 'new-edit' ? 0 : 1);
-    } finally {
-      await f.cleanup();
-    }
-  }
-);
-
 vi.mock('../../workflows/sync-transfer/editing-admission', () => ({
   ensureNativeEditingRootAvailable: vi.fn(async () => undefined),
 }));
@@ -456,6 +429,36 @@ async function clickNew(fixture: Awaited<ReturnType<typeof mount>>) {
   await act(async () => button.click());
 }
 
+it('offers backup after the first edit with autosave off and skips an untouched source', async () => {
+  const f = await mount();
+  const backup = () =>
+    [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
+      (item) => item.textContent === 'gallery.app.selectionBackup'
+    );
+  try {
+    await f.click('moreActions');
+    expect(backup()?.disabled).toBe(false);
+    await f.click('moreActions');
+    await clickNew(f);
+    const session = sync.sessions.at(-1)!;
+    await act(async () => {
+      await session.setAutosaveEnabled(false);
+    });
+    await f.click('moreActions');
+    expect(backup()).toBeUndefined();
+    await f.click('moreActions');
+    await f.click('addComment');
+    await f.fill('Keep this edit');
+    await f.click('save');
+    expect(session.getSnapshot().dirty).toBe(true);
+    await f.click('moreActions');
+    expect(backup()?.disabled).toBe(false);
+    expect(integration.create).not.toHaveBeenCalled();
+  } finally {
+    await f.cleanup();
+  }
+});
+
 it.each([false, true])(
   'requests the retained receipt before opening an unsaved project on the same source; independent=%s',
   async (archived) => {
@@ -533,27 +536,29 @@ it('preserves new edits and keeps the current project after the advisory New req
   }
 });
 
-it.each(['accepted', 'new-edit'] as const)(
-  'checks the same saved revision from the project menu and coalesces double activation (%s)',
-  async (outcome) => {
-    const f = await mount();
+it.each(['close', 'back'])(
+  'dispatches the selected Gallery %s action after the exit checkpoint',
+  async (action) => {
+    const onClose = vi.fn();
+    const f = await mount(true, false, onClose);
     const rpc = deferred<unknown>();
     sync.exit.mockReturnValueOnce(rpc.promise);
     try {
-      await f.click('moreActions');
-      const action = document
-        .querySelector('[data-ui="gallery.videoReview.createNativeCopy"]')
-        ?.closest<HTMLButtonElement>('button');
-      if (!action) throw new Error('Missing copy action');
-      await act(async () => {
-        action.click();
-        action.click();
-      });
-      expect(sync.exit).toHaveBeenCalledExactlyOnceWith(receipt(1));
-      expect(sync.open).not.toHaveBeenCalled();
-      if (outcome === 'new-edit') await act(async () => sync.sessions[0]!.saveDraft(null, null));
+      if (action === 'close') await act(async () => close(f).click());
+      else {
+        await f.click('moreActions');
+        const back = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
+          (item) => item.textContent === 'gallery.videoReview.back'
+        );
+        expect(back).toBeDefined();
+        await act(async () => back!.click());
+      }
+      expect(sync.exit).toHaveBeenCalledOnce();
+      expect(f.back).not.toHaveBeenCalled();
+      expect(onClose).not.toHaveBeenCalled();
       await act(async () => rpc.resolve({ kind: 'checkpoint-exit', outcome: 'requested' }));
-      expect(sync.open).toHaveBeenCalledTimes(outcome === 'accepted' ? 1 : 0);
+      expect(f.back).toHaveBeenCalledTimes(action === 'back' ? 1 : 0);
+      expect(onClose).toHaveBeenCalledTimes(action === 'close' ? 1 : 0);
     } finally {
       await f.cleanup();
     }

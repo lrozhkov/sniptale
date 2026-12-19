@@ -11,10 +11,7 @@ import {
   issueProjectExportStartCapability,
   resetProjectExportRuntimeCapabilitiesForTests,
 } from '../export-capabilities';
-import {
-  authorizeProjectExportRuntimeMessage,
-  createProjectExportRuntimeMessageAuthorizer,
-} from './project-export';
+import { authorizeProjectExportRuntimeMessage } from './project-export';
 
 const VIDEO_EDITOR_URL = 'chrome-extension://test/apps/extension/src/video-editor/index.html';
 
@@ -97,7 +94,7 @@ it('allows non-project export runtime messages without project capability checks
   ).resolves.toEqual({ authorized: true });
 });
 
-it('authorizes project export start capabilities for the bound editor owner', async () => {
+it('rejects retired project export start capabilities for the bound editor owner', async () => {
   const settings = createExportSettings();
   const token = await issueProjectExportStartCapability({
     documentId: 'video-doc-1',
@@ -119,16 +116,12 @@ it('authorizes project export start capabilities for the bound editor owner', as
       sender: sender({ documentId: 'video-doc-1', url: VIDEO_EDITOR_URL }),
     })
   ).resolves.toEqual({
-    authorized: true,
-    preauthorization: {
-      documentId: 'video-doc-1',
-      kind: 'project-export',
-      senderUrl: VIDEO_EDITOR_URL,
-    },
+    authorized: false,
+    reason: 'Unauthorized project export capability',
   });
 });
 
-it('authorizes project export cancel capabilities for the bound editor owner', async () => {
+it('rejects retired project export cancel capabilities for the bound editor owner', async () => {
   const token = await issueProjectExportCancelCapability({
     documentId: 'video-doc-1',
     jobId: 'job-1',
@@ -147,50 +140,23 @@ it('authorizes project export cancel capabilities for the bound editor owner', a
       sender: sender({ documentId: 'video-doc-1', url: VIDEO_EDITOR_URL }),
     })
   ).resolves.toEqual({
-    authorized: true,
-    preauthorization: {
-      documentId: 'video-doc-1',
-      kind: 'project-export',
-      senderUrl: VIDEO_EDITOR_URL,
-    },
+    authorized: false,
+    reason: 'Unauthorized project export capability',
   });
 });
 
-it('supports injected project export capability consumers', async () => {
-  const consumeProjectExportStartCapability = vi.fn().mockResolvedValue(true);
-  const consumeProjectExportCancelCapability = vi.fn().mockResolvedValue(false);
-  const authorizeWithInjectedCapabilities = createProjectExportRuntimeMessageAuthorizer({
-    consumeProjectExportCancelCapability,
-    consumeProjectExportStartCapability,
-  });
-  const settings = createExportSettings();
-  const message: VideoRuntimeMessage = {
-    capabilityToken: 'injected-token',
-    jobId: 'job-1',
-    input: createInputReference(),
-    settings,
-    type: VideoMessageType.START_PROJECT_EXPORT,
-  };
-
-  await expect(
-    authorizeWithInjectedCapabilities({
-      message,
-      sender: sender({ documentId: 'video-doc-1', url: VIDEO_EDITOR_URL }),
-    })
-  ).resolves.toEqual({
-    authorized: true,
-    preauthorization: {
-      documentId: 'video-doc-1',
-      kind: 'project-export',
-      senderUrl: VIDEO_EDITOR_URL,
-    },
-  });
-  expect(consumeProjectExportStartCapability).toHaveBeenCalledWith({
-    documentId: 'video-doc-1',
-    jobId: 'job-1',
-    senderUrl: VIDEO_EDITOR_URL,
-    settings,
-    token: 'injected-token',
-  });
-  expect(consumeProjectExportCancelCapability).not.toHaveBeenCalled();
-});
+it.each(['', '?project=a', '?workspaceId=a', '?mediaId=recording:a'])(
+  'refuses a capabilities query from the editor%s',
+  async (search) => {
+    await expect(
+      authorizeProjectExportRuntimeMessage({
+        sender: { documentId: 'doc', frameId: 0, id: 'test', url: VIDEO_EDITOR_URL + search },
+        message: {
+          type: VideoMessageType.GET_PROJECT_EXPORT_CAPABILITIES,
+          jobId: 'job-1',
+          settings: createExportSettings(),
+        },
+      })
+    ).resolves.toMatchObject({ authorized: false });
+  }
+);

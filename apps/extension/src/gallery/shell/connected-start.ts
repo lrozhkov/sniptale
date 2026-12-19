@@ -8,7 +8,8 @@ import { createRecordingMediaId } from '../../features/media-hub/media-id';
 import { assertSafeProjectAssetStorageInput } from '../../features/media-hub/project-assets';
 import { dataUrlToBlob } from '../../platform/media-utils/data-url';
 import { hasPotentialMediaFileConflicts } from '../library/actions/media-file-conflicts';
-import type { GalleryItem } from '../library/items/types';
+import { isGalleryMediaItem, type GalleryItem } from '../library/items/types';
+import { requireStartVideo, startVideos } from '../../composition/video-review/start-catalog';
 import { resolveMediaImportMimeType } from '../../features/media-hub/media-import-profile';
 
 interface StartConnection {
@@ -21,52 +22,11 @@ interface StartConnection {
 
 function startCatalog(items: GalleryItem[]): StartCatalog {
   const projects: StartCatalog['projects'] = [];
-  const videos: StartVideo[] = [];
-  const incomplete = new Set(
-    items.flatMap((item) =>
-      item.type === 'media' &&
-      item.recordingGroup?.role === 'display' &&
-      (item.lifecycle?.trashedAt !== undefined || item.savedIndependently === false)
-        ? [item.recordingGroup.groupId]
-        : []
-    )
-  );
   for (const item of items) {
-    if (item.lifecycle?.trashedAt !== undefined) continue;
-    if (item.type === 'quick-edit-project')
+    if (item.type === 'quick-edit-project' && item.lifecycle?.trashedAt === undefined)
       projects.push({ ...item.project, thumbnailId: item.id });
-    if (
-      item.type === 'media' &&
-      item.mimeType.startsWith('video/') &&
-      item.savedIndependently !== false &&
-      (!item.recordingGroup || item.recordingGroup.role === 'display')
-    )
-      videos.push({
-        id: item.id,
-        filename: item.filename,
-        width: item.width,
-        height: item.height,
-        // The transport revision includes the disposable thumbnail cache.
-        revision: JSON.stringify([
-          item.originalSaveId,
-          item.source,
-          item.createdAt,
-          item.updatedAt,
-          item.size,
-          item.mimeType,
-          item.width,
-          item.height,
-          item.duration,
-          item.recordingGroup?.groupId,
-          item.recordingGroup?.order,
-        ]),
-        ...(item.recordingGroup && {
-          recordingGroup: item.recordingGroup,
-          incompleteGroup: incomplete.has(item.recordingGroup.groupId),
-        }),
-      });
   }
-  return { projects, videos };
+  return { projects, videos: startVideos(items.filter(isGalleryMediaItem)) };
 }
 
 /** The server owns the catalogue and creates the workspace in its active idle generation. */
@@ -86,16 +46,9 @@ export function connectedStart(connection: StartConnection): ReviewStartSource {
   }
   async function checkedVideo(id: string, check: () => void, selection?: StartVideo) {
     check();
-    const current = (await list()).videos.find((video) => video.id === id);
+    const { videos } = await list();
     check();
-    if (
-      !current ||
-      (selection &&
-        (current.revision !== selection.revision ||
-          current.recordingGroup?.groupId !== selection.recordingGroup?.groupId))
-    )
-      throw Error('project-unavailable');
-    return current;
+    return requireStartVideo(videos, id, selection);
   }
   async function create(video: StartVideo, operation: StartOperation) {
     operation.opening();

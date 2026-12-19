@@ -90,7 +90,8 @@ export type LoadedReview = Omit<Awaited<ReturnType<typeof loadVideoReviewSource>
 export function useLoadedReview(
   aggregateId: string,
   sourceMediaId?: string,
-  connected?: LoadedReview
+  connected?: LoadedReview,
+  requireExisting = false
 ) {
   const [resource, setResource] = useState<LoadedReview | null>(null);
   const [failed, setFailed] = useState<VideoReviewLoadError | null>(null);
@@ -154,15 +155,18 @@ export function useLoadedReview(
     const loading = (async () => {
       reader = await acquireAssetResourceSession();
       if (controller.signal.aborted) return null;
+      // An explicit workspace must be verified before sync can fall back to a same-ID original.
+      if (requireExisting && !sourceMediaId)
+        return loadVideoReviewSource(aggregateId, controller.signal, undefined, true);
       await ensureNativeEditingRootAvailable(
         sourceMediaId
           ? { rootKind: 'media', rootId: sourceMediaId }
           : { rootKind: 'video-review', rootId: aggregateId }
       );
       if (controller.signal.aborted) return null;
-      return sourceMediaId
-        ? loadVideoReviewSource(aggregateId, controller.signal, sourceMediaId)
-        : loadVideoReviewSource(aggregateId, controller.signal);
+      if (sourceMediaId)
+        return loadVideoReviewSource(aggregateId, controller.signal, sourceMediaId);
+      return loadVideoReviewSource(aggregateId, controller.signal);
     })();
     const release = (): Promise<void> => {
       releasing ??= (async () => {
@@ -206,7 +210,7 @@ export function useLoadedReview(
       void release().catch(() => logger.warn('video-review-resource-cleanup-deferred'));
       if (url) URL.revokeObjectURL(url);
     };
-  }, [aggregateId, attempt, sourceMediaId, connected]);
+  }, [aggregateId, attempt, sourceMediaId, connected, requireExisting]);
   return { resource: connected ?? resource, failed, retry: () => setAttempt((value) => value + 1) };
 }
 

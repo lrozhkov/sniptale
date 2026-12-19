@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { ReviewHostContext } from './review-host';
 
 import { useZoomPreviewSource } from './use-zoom-preview-source';
 import { createReviewTransportController } from './transport';
@@ -49,7 +48,6 @@ const sceneProbe = vi.hoisted(() => ({ enabled: false, captionsLocked: false }))
 const backupExport = vi.hoisted(() => vi.fn());
 const prepareLibraryBackup = vi.hoisted(() => vi.fn(async () => false));
 vi.mock('../../workflows/sync-transfer/retained-library', () => ({ prepareLibraryBackup }));
-const openFullEditor = vi.hoisted(() => vi.fn());
 vi.mock('../../workflows/media-hub-backup', async (original) => ({
   ...(await original<typeof import('../../workflows/media-hub-backup')>()),
   exportMediaHubBackup: backupExport,
@@ -63,7 +61,6 @@ vi.mock('./advanced-panels', () => ({
 }));
 vi.mock('./inspector', () => ({
   ReviewInspector: (props: {
-    onOpenVideoEditor(): void;
     onBack(): void;
     onClose(): void;
     onProject?(): void;
@@ -78,7 +75,6 @@ vi.mock('./inspector', () => ({
       <button onClick={props.onBack}>Back</button>
       <button onClick={props.onClose}>Close</button>
       <button onClick={props.onProject}>Inspector back</button>
-      <button onClick={props.onOpenVideoEditor}>Continue in full editor</button>
       <p role="status">{props.message}</p>
       {sceneProbe.enabled ? props.scene : null}
       {props.speech}
@@ -506,13 +502,7 @@ it('joins every editor buffer for either recognition source and guards related-t
         },
       },
     };
-    await act(async () =>
-      root.render(
-        <ReviewHostContext value={{ openMontage: openFullEditor }}>
-          <ReviewInspectorBinding {...backupProps} />
-        </ReviewHostContext>
-      )
-    );
+    await act(async () => root.render(<ReviewInspectorBinding {...backupProps} />));
     let finishPreparation!: (prepared: boolean) => void;
     let enterPreparation!: () => void;
     const preparing = new Promise<void>((resolve) => {
@@ -568,23 +558,6 @@ it('joins every editor buffer for either recognition source and guards related-t
       workspace.revision
     );
     expect(backupExport).toHaveBeenCalledTimes(2);
-    openFullEditor.mockImplementationOnce(async () => {
-      order.push('navigate');
-    });
-    await click('Continue in full editor');
-    expect(order.slice(-5)).toEqual(['notes', 'advanced', 'canvas', 'save', 'navigate']);
-    expect(openFullEditor).toHaveBeenCalledWith({
-      aggregateId: workspace.aggregateId,
-      revision: workspace.revision,
-      createdAt: workspace.createdAt,
-      sourceAssetId: workspace.sourceAssetId,
-    });
-    save.mockRejectedValueOnce(new Error('Transfer save refused'));
-    await click('Continue in full editor');
-    expect(openFullEditor).toHaveBeenCalledOnce();
-    expect(failure).toHaveBeenCalledTimes(2);
-    await click('Continue in full editor');
-    expect(openFullEditor).toHaveBeenCalledTimes(2);
     pause.mockClear();
 
     await act(async () => root.render(<ReviewInspectorBinding {...props} />));
@@ -1129,7 +1102,6 @@ it('commits selection before suspended properties and admits only the latest pro
 it.each([
   { action: 'Back', failure: false },
   { action: 'Close', failure: false },
-  { action: 'Continue in full editor', failure: false },
   { action: 'Close', failure: true },
 ] as const)(
   'pauses logical hold time before local $action flush (failure=$failure)',
@@ -1231,10 +1203,6 @@ it.each([
     const done = vi.fn(() => {
       order.push('done');
     });
-    openFullEditor.mockReset();
-    openFullEditor.mockImplementation(async () => {
-      order.push('done');
-    });
     const run = (job: () => Promise<unknown>) => {
       const result = job().then(
         () => undefined,
@@ -1305,13 +1273,7 @@ it.each([
       },
     };
     try {
-      await act(async () =>
-        root.render(
-          <ReviewHostContext value={{ openMontage: openFullEditor }}>
-            <ReviewInspectorBinding {...leaving} />
-          </ReviewHostContext>
-        )
-      );
+      await act(async () => root.render(<ReviewInspectorBinding {...leaving} />));
       order.length = 0;
       await act(async () => {
         [...host.querySelectorAll('button')]
@@ -1327,7 +1289,6 @@ it.each([
       controller.tick();
       expect(controller.readPosition().resultTime).toBe(stopped);
       expect(done).not.toHaveBeenCalled();
-      expect(openFullEditor).not.toHaveBeenCalled();
       await act(async () => {
         if (failure) rejectFlush(new Error('Buffered save refused'));
         else resume();
@@ -1344,12 +1305,11 @@ it.each([
           'notes',
           'advanced',
           'canvas',
-          action === 'Continue in full editor' ? 'save' : 'session',
+          'session',
           'end-edit',
           'done',
         ]);
-        if (action === 'Continue in full editor') expect(openFullEditor).toHaveBeenCalledOnce();
-        else expect(done).toHaveBeenCalledOnce();
+        expect(done).toHaveBeenCalledOnce();
       }
     } finally {
       resume();

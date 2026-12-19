@@ -318,6 +318,16 @@ export const FOCUSED_COVERAGE_DB_OWNER_MAPPINGS = [
     ],
   },
   {
+    owner: 'shared-db-review-summaries',
+    productionFile: 'apps/extension/src/composition/persistence/review-workspaces/summaries.ts',
+    reason:
+      'Summary and IndexedDB tests cover project links, source availability and the Trash index.',
+    testFiles: [
+      'apps/extension/src/composition/persistence/review-workspaces/summaries.test.ts',
+      'apps/extension/src/composition/persistence/infrastructure/indexed-db/source-style-admission.test.ts',
+    ],
+  },
+  {
     owner: 'shared-db-review-workspace-storage',
     productionFile: 'apps/extension/src/composition/persistence/review-workspaces/storage.ts',
     reason:

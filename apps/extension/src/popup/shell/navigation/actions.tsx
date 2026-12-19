@@ -4,6 +4,7 @@ import {
   MessageType,
   type ToolbarWorkingMode,
 } from '@sniptale/runtime-contracts/messaging/message-types';
+import { buildVideoEditorUrl } from '../../../platform/navigation/extension-pages/video-editor';
 import { buildEditorUrl } from '../../../platform/navigation/extension-pages/editor';
 import { buildScenarioEditorUrl } from '../../../platform/navigation/extension-pages/scenario-editor';
 import { getPopupResponseErrorMessage } from '../../diagnostics/runtime-errors';
@@ -55,10 +56,8 @@ export function openDesignSystem() {
   window.close();
 }
 
-export function openVideoEditor() {
-  void browserTabs.create({
-    url: runtimeInfo.getURL('apps/extension/src/video-editor/index.html'),
-  });
+export async function openVideoEditor() {
+  await browserTabs.create({ url: buildVideoEditorUrl() });
   window.close();
 }
 

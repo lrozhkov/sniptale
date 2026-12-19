@@ -215,7 +215,7 @@ it('issues review-text editor tokens through the existing route authorization an
     id: 'extension',
     frameId: 0,
     documentId: 'editor-document',
-    url: 'chrome-extension://extension/apps/extension/src/video-editor/index.html',
+    url: 'chrome-extension://extension/apps/extension/src/video-editor/index.html?workspaceId=video',
   };
   expect(authorizeLlmSessionRequestRoute({ message, sender })).toMatchObject({ authorized: true });
   const response = new Promise<unknown>((resolve) => {

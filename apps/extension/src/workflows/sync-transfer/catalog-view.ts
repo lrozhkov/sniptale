@@ -39,6 +39,18 @@ export async function readCheckedPersistedSyncCatalog() {
   };
 }
 
+/** A completed transfer can have a receipt even after the local head has changed. */
+export async function isCurrentCatalogSelection(selection: SyncRemoteCatalogCard['selection']) {
+  const connection = await loadSyncConnection();
+  if (connection?.phase !== 'active') return false;
+  const matches = await loadMaterializedCatalogSelections({
+    scope: connection.binding,
+    selections: [selection],
+    forOpening: true,
+  });
+  return matches.length === 1;
+}
+
 /** Return the existing bounded catalog in one pass; Gallery virtualizes display-only cards. */
 export async function readPersistedSyncCatalogCards(): Promise<SyncRemoteCatalogCard[]> {
   const catalog = await readCheckedPersistedSyncCatalog();
@@ -109,14 +121,24 @@ export async function readPersistedSyncCatalogCards(): Promise<SyncRemoteCatalog
         };
       } else {
         const entry = parsed.metadata.entry;
+        const group = root.rootKind === 'media' && entry.recordingGroup;
+        const video = root.rootKind === 'media' && entry.mimeType.startsWith('video/');
+        // A Review has its own lifecycle, independent of the retained source in its carrier.
+        const lifecycle =
+          parsed.kind === 'video-review'
+            ? parsed.metadata.videoReview?.workspace.project?.lifecycle
+            : root.rootKind === 'image-project' || video || group
+              ? entry.lifecycle
+              : undefined;
         if (
           !root.conflict &&
           ((root.rootKind === 'media' && parsed.metadata.savedIndependently === false) ||
-            (root.rootKind === 'image-project' && entry.lifecycle?.trashedAt !== undefined))
+            lifecycle?.trashedAt !== undefined)
         )
           continue;
         card = {
           ...card,
+          ...(group && group.role !== 'display' ? { auxiliaryRecording: true } : {}),
           label: parsed.metadata.workspace?.document.displayName?.trim() || entry.filename,
           tags: [...entry.tags],
           kind:

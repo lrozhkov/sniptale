@@ -1,4 +1,3 @@
-import { expectVideoEditorPanelLayout } from './video-editor-layout.test-support';
 import { mkdir } from 'node:fs/promises';
 import { CONTENT_APP_CONTAINER_ID, CONTENT_ROOT_ID } from '@sniptale/ui/branding';
 import { translate } from '../support/catalog-fixture';
@@ -28,7 +27,6 @@ const SETTINGS_AI_MODELS_TITLE = translate('settings.aiProviders.modelsTitle', '
 const SETTINGS_AI_SAVED_PROMPTS_LABEL = translate('templates.section.savedLabel', 'ru');
 const POPUP_HARNESS_PATH = '/tooling/test/harness/popup.html';
 const POPUP_HOME_TAB_LABEL = translate('popup.tabs.home', 'ru');
-const POPUP_VIDEO_TAB_LABEL = translate('popup.tabs.video', 'ru');
 const POPUP_EXPORT_TAB_LABEL = translate('popup.tabs.export', 'ru');
 const VIDEO_EDITOR_HARNESS_PATH = '/tooling/test/harness/video-editor.html';
 
@@ -60,7 +58,7 @@ const builtExtensionPages = [
   {
     name: 'video-editor',
     path: '/apps/extension/src/video-editor/index.html',
-    selector: '[data-ui="video-editor.workspace.root"]',
+    selector: '[data-ui="editor.start"]',
     viewport: { width: 1600, height: 1100 },
   },
   {
@@ -85,164 +83,6 @@ async function expectBuiltSurfaceLayout(
   await expect
     .poll(() => page.evaluate(() => document.styleSheets.length))
     .toBeGreaterThanOrEqual(1);
-}
-
-async function expectBuiltVideoEditorGeometry(
-  page: import('@playwright/test').Page,
-  effectsDockScreenshotPath: string
-): Promise<void> {
-  const canvasShell = page.locator('[data-ui="video-editor.workspace.canvas-shell"]');
-  const documentBar = page.locator('[data-ui="video-editor.floating.document-bar"]');
-  const effectsDock = page.locator('[data-ui="video-editor.effects-library.dock"]');
-  const effectsToggle = page.locator('[data-ui="video-editor.library-tab.effects"]');
-  const inspector = page.locator('[data-ui="video-editor.floating.context-inspector"]');
-  const preview = page.locator('[data-ui="video.preview.viewport"]');
-  const timeline = page.locator('[data-ui="video-editor.timeline.surface"]');
-
-  await expect(canvasShell).toBeVisible();
-  await expect(documentBar).toBeVisible();
-  await expect(effectsDock).toHaveCount(0);
-  await expect(effectsToggle).toBeVisible();
-  await expect(inspector).toBeVisible();
-  await expect(preview).toBeVisible();
-  await expect(timeline).toBeVisible();
-
-  await expect
-    .poll(() =>
-      canvasShell.evaluate((element) => {
-        const style = getComputedStyle(element);
-        return {
-          paddingRight: style.paddingRight,
-          paddingTop: style.paddingTop,
-        };
-      })
-    )
-    .toEqual({
-      paddingRight: '12px',
-      paddingTop: '12px',
-    });
-
-  await expectVideoEditorPanelLayout(page);
-
-  const defaultPreviewWidth = await preview.evaluate(
-    (element) => element.getBoundingClientRect().width
-  );
-
-  await effectsToggle.click();
-  await expect(effectsDock).toBeVisible();
-
-  const geometry = await page.evaluate(() => {
-    const getBounds = (selector: string) => {
-      const element = document.querySelector(selector);
-      if (!(element instanceof HTMLElement)) throw new Error(`Missing ${selector}`);
-      const bounds = element.getBoundingClientRect();
-      return {
-        bottom: bounds.bottom,
-        left: bounds.left,
-        right: bounds.right,
-        top: bounds.top,
-      };
-    };
-    return {
-      documentBar: getBounds('[data-ui="video-editor.floating.document-bar"]'),
-      effectsDock: getBounds('[data-ui="video-editor.library.panel"]'),
-      inspector: getBounds('[data-ui="video-editor.floating.context-inspector"]'),
-      preview: getBounds('[data-ui="video.preview.viewport"]'),
-      timeline: getBounds('[data-ui="video-editor.timeline.surface"]'),
-    };
-  });
-
-  expect(geometry.effectsDock.top).toBeLessThan(geometry.documentBar.bottom);
-  expect(geometry.effectsDock.top).toBeCloseTo(geometry.inspector.top, 0);
-  expect(geometry.effectsDock.right - geometry.effectsDock.left).toBeLessThanOrEqual(448);
-  expect(geometry.preview.right).toBeLessThanOrEqual(geometry.inspector.left);
-  expect(geometry.timeline.right).toBeGreaterThanOrEqual(geometry.inspector.right);
-  expect(geometry.inspector.bottom).toBeLessThanOrEqual(geometry.timeline.top);
-  const dock = inspector.locator('[data-ui="video-editor.inspector.dock-toggle"]');
-  await dock.click();
-  await expect(dock).toHaveAttribute('aria-pressed', 'true');
-  const fullInspector = await inspector.boundingBox();
-  const fullTimeline = await page
-    .locator('[data-ui="video-editor.timeline.surface"]')
-    .boundingBox();
-  if (!fullInspector || !fullTimeline) throw new Error('Missing full-height workspace bounds');
-  expect(fullTimeline.x + fullTimeline.width).toBeLessThanOrEqual(fullInspector.x);
-  expect(fullInspector.y + fullInspector.height).toBeCloseTo(
-    fullTimeline.y + fullTimeline.height,
-    0
-  );
-  await dock.click();
-  await expect(dock).toHaveAttribute('aria-pressed', 'false');
-
-  expect(geometry.preview.right - geometry.preview.left).toBeCloseTo(defaultPreviewWidth, 0);
-
-  const divider = page.locator('[data-ui="video-editor.floating.context-inspector.resize"]');
-  await divider.focus();
-  await divider.press('ArrowLeft');
-  await expect(divider).toHaveAttribute('aria-valuenow', '384');
-  await expect
-    .poll(() => preview.evaluate((element) => element.getBoundingClientRect().right))
-    .toBe(geometry.preview.right - 24);
-  await expect
-    .poll(() => timeline.evaluate((element) => element.getBoundingClientRect().right))
-    .toBe(geometry.timeline.right);
-  await divider.press('ArrowRight');
-  await expect(divider).toHaveAttribute('aria-valuenow', '360');
-  const dividerBox = await divider.boundingBox();
-  if (!dividerBox) throw new Error('Missing inspector divider');
-  expect(dividerBox.x).toBeGreaterThanOrEqual(geometry.preview.right);
-  expect(dividerBox.x + dividerBox.width).toBeLessThanOrEqual(geometry.inspector.left);
-  await page.mouse.move(dividerBox.x + dividerBox.width / 2, dividerBox.y + 100);
-  await page.mouse.down();
-  await page.mouse.move(dividerBox.x + dividerBox.width / 2 - 80, dividerBox.y + 100);
-  await page.mouse.up();
-  await expect(divider).toHaveAttribute('aria-valuenow', '440');
-  await expect
-    .poll(() => timeline.evaluate((element) => element.getBoundingClientRect().right))
-    .toBe(geometry.timeline.right);
-
-  await page.screenshot({
-    fullPage: true,
-    path: effectsDockScreenshotPath,
-  });
-
-  await page.evaluate(() => chrome.storage.local.set({ 'sniptale-theme-preference': 'dark' }));
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await page.screenshot({
-    animations: 'disabled',
-    fullPage: true,
-    path: effectsDockScreenshotPath.replace('.png', '-dark.png'),
-  });
-  await page.setViewportSize({ width: 1280, height: 720 });
-  await expect(inspector).toBeVisible();
-  await expect(divider).toBeVisible();
-  await expect(canvasShell).toHaveCSS('padding-right', '12px');
-  await page.screenshot({
-    animations: 'disabled',
-    fullPage: true,
-    path: effectsDockScreenshotPath.replace('.png', '-compact.png'),
-  });
-  await page.setViewportSize({ width: 1600, height: 1100 });
-  await expect(divider).toHaveAttribute('aria-valuenow', '440');
-  await expect
-    .poll(() => timeline.evaluate((element) => element.getBoundingClientRect().right))
-    .toBe(geometry.timeline.right);
-  await page.evaluate(() => chrome.storage.local.set({ 'sniptale-theme-preference': 'light' }));
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-  await divider.focus();
-  const resizedBox = await divider.boundingBox();
-  if (!resizedBox) throw new Error('Missing resized inspector divider');
-  await page.mouse.move(resizedBox.x + resizedBox.width / 2, resizedBox.y + 100);
-  await page.mouse.down();
-  await page.mouse.move(resizedBox.x + resizedBox.width / 2 + 80, resizedBox.y + 100);
-  await page.mouse.up();
-  await expect(divider).toHaveAttribute('aria-valuenow', '360');
-
-  await page.locator('[data-ui="video-editor.library-tab.materials"]').click();
-  await expect(effectsDock).toHaveCount(0);
-  await expect
-    .poll(() => preview.evaluate((element) => element.getBoundingClientRect().width))
-    .toBe(defaultPreviewWidth);
 }
 
 async function verifyVideoEditorAddTrackMenu(
@@ -860,17 +700,15 @@ for (const extensionPage of builtExtensionPages) {
         url.host === extensionId &&
         url.pathname === extensionPage.path
     );
-    if (extensionPage.name === 'video-editor' || extensionPage.name === 'scenario-editor') {
+    if (extensionPage.name === 'scenario-editor') {
       const startPage = page.locator('[data-ui="editor.start"]');
       await startPage.getByRole('button').first().click();
       await expect(startPage).toBeHidden();
     }
     await expectBuiltSurfaceLayout(page, extensionPage.selector, extensionPage.viewport);
     if (extensionPage.name === 'video-editor') {
-      await expectBuiltVideoEditorGeometry(
-        page,
-        testInfo.outputPath('built-video-editor-effects-dock.png')
-      );
+      await expect(page.locator('[data-ui="editor.start.actions"] button')).toHaveCount(2);
+      await expect(page.locator('[data-ui="gallery.videoReview.dialog"]')).toHaveCount(0);
     }
     if (extensionPage.name === 'settings') {
       const layout = page.locator('[data-ui="settings.page.layout"]');
@@ -882,7 +720,7 @@ for (const extensionPage of builtExtensionPages) {
     }
     await mkdir(testInfo.outputDir, { recursive: true });
     await page.screenshot({
-      fullPage: true,
+      fullPage: false,
       path: testInfo.outputPath(`built-${extensionPage.name}.png`),
     });
     await page.close();
@@ -1022,20 +860,18 @@ test('popup page renders an active or loading popup surface', async ({ page, hos
 
 test('popup video tab renders a non-default setup state and captures screenshot', async ({
   page,
-  hostOrigin,
+  extensionId,
 }, testInfo) => {
   await page.setViewportSize({ width: 420, height: 860 });
-  await page.goto(`${hostOrigin}${POPUP_HARNESS_PATH}`, { waitUntil: 'domcontentloaded' });
-  await page.locator('[data-ui="popup.app.root"]').waitFor({ state: 'visible' });
-
-  await page.getByRole('button', { name: POPUP_VIDEO_TAB_LABEL, exact: true }).click();
+  await page.goto(`chrome-extension://${extensionId}/apps/extension/src/popup/index.html`);
+  await page.locator('[data-ui="popup.app.tabs"] button[data-page="video"]').click();
   await expect(page.locator('[data-ui="popup.video-setup.start-recording-button"]')).toBeVisible();
-  await expect(page.locator('[data-ui="popup.video-setup.video-editor-button"]')).toBeVisible();
+  await expect(page.locator('[data-ui="popup.video-setup.video-editor-button"]')).toHaveCount(0);
 
   await mkdir(testInfo.outputDir, { recursive: true });
   await page.screenshot({
     path: testInfo.outputPath('popup-video-setup.png'),
-    fullPage: true,
+    fullPage: false,
   });
 });
 

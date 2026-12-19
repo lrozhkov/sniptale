@@ -395,7 +395,7 @@ it('builds and opens video editor pages through runtime urls', async () => {
   const { openVideoEditorPage } = await import('./index');
 
   await openVideoEditorPage();
-  await openVideoEditorPage('project-7', 'recording-9');
+  await openVideoEditorPage({ kind: 'recording', id: 'recording-9' });
 
   expect(runtimeGetUrlMock).toHaveBeenNthCalledWith(
     1,
@@ -409,7 +409,7 @@ it('builds and opens video editor pages through runtime urls', async () => {
     url: 'chrome-extension://test/apps/extension/src/video-editor/index.html',
   });
   expect(browserTabsCreateMock).toHaveBeenNthCalledWith(2, {
-    url: 'chrome-extension://test/apps/extension/src/video-editor/index.html?project=project-7&id=recording-9',
+    url: 'chrome-extension://test/apps/extension/src/video-editor/index.html?id=recording-9',
   });
 });
 
@@ -508,20 +508,17 @@ it('scopes quick-edit intent to the requested recording route', async () => {
   });
 });
 
-it('opens the selected saved Gallery review generation in the full editor', async () => {
+it('opens exactly the selected workspace, media or group in a new tab', async () => {
   const { openVideoEditorPage } = await import('./index');
-  await openVideoEditorPage(null, null, {
-    aggregateId: 'recording:source-7',
-    revision: 12,
-    createdAt: 100,
-    sourceAssetId: 'source-body-7',
-  });
-  expect(browserTabsCreateMock).toHaveBeenCalledWith({
-    url:
-      'chrome-extension://test/apps/extension/src/video-editor/index.html' +
-      '?review=recording%3Asource-7&reviewRevision=12&reviewCreatedAt=100' +
-      '&reviewSourceAssetId=source-body-7',
-  });
+  const base = 'chrome-extension://test/apps/extension/src/video-editor/index.html';
+  await openVideoEditorPage({ kind: 'workspace', id: 'recording:source-7:quick-project:2' });
+  await openVideoEditorPage({ kind: 'media', id: 'recording:source-7' });
+  await openVideoEditorPage({ kind: 'group', id: 'group:7' });
+  expect(browserTabsCreateMock.mock.calls).toEqual([
+    [{ url: base + '?workspaceId=recording%3Asource-7%3Aquick-project%3A2' }],
+    [{ url: base + '?mediaId=recording%3Asource-7' }],
+    [{ url: base + '?groupId=group%3A7' }],
+  ]);
 });
 
 it('opens the camera companion with teleprompter enabled', async () => {

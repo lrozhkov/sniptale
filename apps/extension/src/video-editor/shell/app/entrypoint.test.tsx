@@ -12,9 +12,8 @@ vi.mock('../../../ui/page-bootstrap', async (importOriginal) => ({
   renderPageShell: renderPageShellMock,
 }));
 
-vi.mock('./', () => ({
-  App: () => null,
-  VideoEditorShellGate: () => null,
+vi.mock('../../review-page', () => ({
+  VideoEditorPage: () => null,
 }));
 
 vi.mock('@sniptale/platform/observability/message-tracer', () => ({

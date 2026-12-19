@@ -1,0 +1,83 @@
+import type { MediaLibraryItem } from '../persistence/media-library/contracts';
+import type { StartVideo } from './start-source';
+
+type VideoCandidate = Pick<
+  MediaLibraryItem,
+  | 'id'
+  | 'filename'
+  | 'width'
+  | 'height'
+  | 'source'
+  | 'createdAt'
+  | 'updatedAt'
+  | 'size'
+  | 'duration'
+  | 'mimeType'
+  | 'lifecycle'
+  | 'recordingGroup'
+> & {
+  originalSaveId?: string | undefined;
+  savedIndependently?: boolean | undefined;
+};
+
+function available(item: VideoCandidate) {
+  return (
+    item.lifecycle?.trashedAt === undefined &&
+    item.savedIndependently !== false &&
+    item.mimeType.startsWith('video/') &&
+    (!item.recordingGroup || item.recordingGroup.role === 'display')
+  );
+}
+
+/** Read the entire group before hiding trashed and project-retained originals. */
+export function startVideos(items: readonly VideoCandidate[]): StartVideo[] {
+  const incomplete = new Set(
+    items.flatMap((item) =>
+      item.recordingGroup?.role === 'display' && !available(item)
+        ? [item.recordingGroup.groupId]
+        : []
+    )
+  );
+  return items.filter(available).map((item) => ({
+    id: item.id,
+    filename: item.filename,
+    width: item.width,
+    height: item.height,
+    // The transport revision includes the disposable thumbnail cache.
+    revision: JSON.stringify([
+      item.originalSaveId,
+      item.source,
+      item.createdAt,
+      item.updatedAt,
+      item.size,
+      item.mimeType,
+      item.width,
+      item.height,
+      item.duration,
+      item.recordingGroup?.groupId,
+      item.recordingGroup?.order,
+    ]),
+    ...(item.recordingGroup && {
+      recordingGroup: item.recordingGroup,
+      incompleteGroup: incomplete.has(item.recordingGroup.groupId),
+    }),
+  }));
+}
+
+/** A missing or replaced source must not silently select another member of its group. */
+export function requireStartVideo(
+  videos: readonly StartVideo[],
+  id: string,
+  selection?: StartVideo
+): StartVideo {
+  const current = videos.find((video) => video.id === id);
+  if (
+    !current ||
+    (selection &&
+      (selection.id !== id ||
+        current.revision !== selection.revision ||
+        current.recordingGroup?.groupId !== selection.recordingGroup?.groupId))
+  )
+    throw Error('project-unavailable');
+  return current;
+}

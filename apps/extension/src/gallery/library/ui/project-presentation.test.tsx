@@ -148,15 +148,15 @@ it('ignores an in-flight pre-restore read at the same revision after restore', a
 });
 
 it.each(['invalid', 'unsupported-engine1'] as const)(
-  'explains and disables %s video projects',
+  'explains the retired editor for %s legacy montages',
   (unavailableReason) => {
     const item = { ...createVideoProjectItem(), unavailableReason };
     const container = document.createElement('div');
     const root = createRoot(container);
     const onOpen = vi.fn();
     act(() => root.render(<GalleryProjectOpenAction item={item} onOpen={onOpen} />));
-    expect(getGalleryProjectSummary(item)).toBe(translate('gallery.preview.projectUnavailable'));
-    expect(container.querySelector('button')?.disabled).toBe(true);
+    expect(getGalleryProjectSummary(item)).toBe(translate('gallery.preview.legacyMontage'));
+    expect(container.querySelector('button')).toBeNull();
     act(() => container.querySelector('button')?.click());
     expect(onOpen).not.toHaveBeenCalled();
     act(() => root.unmount());
@@ -182,7 +182,13 @@ it.each([createVideoProjectItem(), createScenarioItem()])(
     const root = createRoot(container);
     act(() => root.render(<GalleryProjectOpenAction item={item} onOpen={vi.fn()} />));
     expect(container.querySelector('button')).toBeNull();
-    expect(getGalleryProjectSummary(item)).toBe(translate('gallery.preview.restoreProjectFirst'));
+    expect(getGalleryProjectSummary(item)).toBe(
+      translate(
+        item.type === 'video-project'
+          ? 'gallery.preview.legacyMontage'
+          : 'gallery.preview.restoreProjectFirst'
+      )
+    );
     act(() => root.unmount());
   }
 );

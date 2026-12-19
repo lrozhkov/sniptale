@@ -1,5 +1,5 @@
 import { createSyncConnectionCoordinator } from './coordinator';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MessageType } from '@sniptale/runtime-contracts/messaging/message-types';
 import type { SyncProductCommand } from '../../contracts/messaging/contracts/runtime-message/sync-connection.types';
 import { parseSyncProductResponse } from '../../contracts/messaging/contracts/runtime/sync-product';
@@ -8,6 +8,15 @@ import {
   isSyncProductSenderAllowed,
   routeSyncProductCommand,
 } from './product-route';
+const reviews = vi.hoisted(() => ({ summaries: vi.fn(), media: vi.fn(), retained: vi.fn() }));
+vi.mock('../../composition/persistence/review-workspaces/summaries', () => ({
+  listVideoWorkspaceSummaries: reviews.summaries,
+  listVideoProjectsForEditing: reviews.retained,
+}));
+vi.mock('../../composition/persistence/media-library/index.library', () => ({
+  getMediaLibraryEntry: reviews.media,
+}));
+
 const checkpoints = vi.hoisted(() => ({
   read: vi.fn(),
   interval: vi.fn(),
@@ -505,7 +514,7 @@ it('wakes initial capture only after committed enrollment and contains a missed 
 });
 
 it('allows editor preparation and observation but refuses connection and remote commands', () => {
-  for (const page of ['editor', 'video-editor', 'scenario-editor']) {
+  for (const page of ['editor', 'scenario-editor']) {
     const sender = {
       url: `chrome-extension://test/apps/extension/src/${page}/index.html`,
       frameId: 0,
@@ -741,7 +750,7 @@ describe('due-only checkpoint wake admission', () => {
     for (const sender of [
       settings,
       gallery,
-      ...['editor', 'scenario-editor', 'video-editor'].map((page) => ({
+      ...['editor', 'scenario-editor'].map((page) => ({
         url: `chrome-extension://test/apps/extension/src/${page}/index.html`,
         frameId: 0,
       })),
@@ -834,7 +843,7 @@ describe('exact checkpoint exit admission', () => {
           url: 'chrome-extension://test/apps/extension/src/video-editor/index.html',
           frameId: 0,
         },
-        kinds: ['video-project'],
+        kinds: [],
       },
       {
         sender: {
@@ -1211,4 +1220,182 @@ it('limits native connection resume to canonical Settings', () => {
   expect(isSyncProductSenderAllowed(command, settings)).toBe(true);
   expect(isSyncProductSenderAllowed(command, gallery)).toBe(false);
   expect(isSyncProductSenderAllowed(command, { ...settings, frameId: 1 })).toBe(false);
+});
+
+describe('standalone Review sync admission', () => {
+  const page = 'chrome-extension://test/apps/extension/src/video-editor/index.html';
+  const editor = { id: 'test', documentId: 'doc', frameId: 0, url: page + '?workspaceId=a' };
+  const media = { ...editor, url: page + '?mediaId=recording:a' };
+  const root = { rootKind: 'video-review' as const, rootId: 'a' };
+  const original = { rootKind: 'media' as const, rootId: 'recording:a' };
+  const expected = { incarnation: routeRequestId, revision: 1 };
+  const selected = { mediaAssetIds: ['a'], scenarioProjectIds: [], videoProjectIds: [] };
+  const options = {
+    scope: 'selected' as const,
+    selected,
+    includeDrafts: true,
+    includeSourceMetadata: true,
+    includeTelemetry: true,
+    includeWebSnapshots: true,
+  };
+  beforeEach(() => {
+    vi.stubGlobal('chrome', { runtime: { id: 'test' } });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  const project = { aggregateId: 'a', lifecycle: {}, unavailableReason: null };
+  beforeEach(() => {
+    reviews.summaries.mockResolvedValue([project]);
+    reviews.media.mockResolvedValue({ id: original.rootId, mimeType: 'video/webm' });
+  });
+
+  it('requires a current Review before preparing a selected project or its backup', async () => {
+    const coordinator = routeCoordinator();
+    const product = vi.spyOn(coordinator, 'productCommand').mockResolvedValue({
+      success: true,
+      result: { kind: 'accepted', requestId: routeRequestId },
+    });
+    for (const result of [
+      [],
+      [{ ...project, aggregateId: 'b' }],
+      [{ ...project, unavailableReason: 'missing-source' }],
+      [{ ...project, lifecycle: { trashedAt: 0 } }],
+    ]) {
+      reviews.summaries.mockResolvedValue(result);
+      for (const command of [
+        { kind: 'native-prepare', root },
+        { kind: 'library-backup-prepare', expected, options },
+      ] as const) {
+        await expect(productAnswer(coordinator, command, editor)).resolves.toMatchObject({
+          success: false,
+        });
+      }
+    }
+    expect(product).not.toHaveBeenCalled();
+    expect(reviews.media).not.toHaveBeenCalled();
+  });
+
+  it('checks original kind and availability before requesting native preparation', async () => {
+    const coordinator = routeCoordinator();
+    const product = vi.spyOn(coordinator, 'productCommand').mockResolvedValue({
+      success: true,
+      result: { kind: 'accepted', requestId: routeRequestId },
+    });
+    const command = { kind: 'native-prepare' as const, root: original };
+    for (const entry of [
+      null,
+      { mimeType: 'image/png' },
+      { lifecycle: { trashedAt: 0 } },
+      { recordingGroup: { role: 'webcam' } },
+      { savedIndependently: false },
+    ]) {
+      reviews.media.mockResolvedValueOnce(
+        entry && { id: original.rootId, mimeType: 'video/webm', ...entry }
+      );
+      reviews.retained.mockResolvedValue([]);
+      await expect(productAnswer(coordinator, command, media)).resolves.toMatchObject({
+        success: false,
+      });
+    }
+    expect(product).not.toHaveBeenCalled();
+    await expect(productAnswer(coordinator, command, media)).resolves.toMatchObject({
+      success: true,
+    });
+    expect(product).toHaveBeenCalledOnce();
+  });
+
+  it('prepares only the selected source or workspace and binds the exit receipt to it', () => {
+    for (const [owner, target, foreign] of [
+      [editor, root, original],
+      [media, original, root],
+    ] as const) {
+      expect(isSyncProductSenderAllowed({ kind: 'checkpoint-wake' }, owner)).toBe(true);
+      for (const candidate of [
+        target,
+        foreign,
+        { ...target, rootId: 'b' },
+        { ...target, rootKind: 'video-project' as const },
+      ]) {
+        expect(isSyncProductSenderAllowed({ kind: 'native-prepare', root: candidate }, owner)).toBe(
+          candidate === target
+        );
+        const receipt = { ...candidate, revision: routeRequestId };
+        expect(isSyncProductSenderAllowed({ kind: 'checkpoint-exit', receipt }, owner)).toBe(
+          candidate === target
+        );
+      }
+    }
+    for (const patch of [
+      { frameId: 1 },
+      { id: 'other' },
+      { documentId: '' },
+      { documentLifecycle: 'cached' as const },
+      { url: page + '?project=a' },
+      { url: page },
+      { url: page + '?workspaceId=a&id=b' },
+    ])
+      expect(
+        isSyncProductSenderAllowed({ kind: 'native-prepare', root }, { ...editor, ...patch })
+      ).toBe(false);
+  });
+
+  it('admits one saved Review backup and no broader Library or connection commands', async () => {
+    const backup = { kind: 'library-backup-prepare' as const, expected, options };
+    const coordinator = routeCoordinator();
+    const product = vi.spyOn(coordinator, 'productCommand').mockResolvedValue({
+      success: true,
+      result: { kind: 'accepted', requestId: routeRequestId },
+    });
+    await expect(productAnswer(coordinator, backup, editor)).resolves.toMatchObject({
+      success: true,
+    });
+    expect(product).toHaveBeenCalledExactlyOnceWith(routeRequestId, backup, 'gallery');
+    expect(isSyncProductSenderAllowed(backup, media)).toBe(false);
+    for (const selection of [
+      { ...selected, mediaAssetIds: ['b'] },
+      { ...selected, mediaAssetIds: ['a', 'b'] },
+      { ...selected, videoProjectIds: ['a'] },
+      { ...selected, scenarioProjectIds: ['a'] },
+    ])
+      expect(
+        isSyncProductSenderAllowed(
+          { ...backup, options: { ...options, selected: selection } },
+          editor
+        )
+      ).toBe(false);
+    const denied: SyncProductCommand[] = [
+      { ...backup, options: { ...options, scope: 'all' } },
+      { kind: 'status' },
+      { kind: 'backup-prepare', root },
+      { kind: 'native-release', root },
+      { kind: 'catalog-refresh', bypassCache: false },
+      { kind: 'cancel', requestId: routeRequestId },
+    ];
+    for (const command of denied) expect(isSyncProductSenderAllowed(command, editor)).toBe(false);
+  });
+
+  it('withholds operations for other kinds and completion data for other projects', async () => {
+    const coordinator = routeCoordinator();
+    const product = vi.spyOn(coordinator, 'productCommand');
+    const command = { kind: 'inspect' as const, requestId: routeRequestId };
+    const job = { requestId: routeRequestId, state: 'ready' as const, failureCode: null };
+    const library = { kind: 'library-backup' as const, expected, options };
+    const native = { kind: 'native' as const, root };
+    for (const [kind, completion, allowed] of [
+      ['native-prepare', native, true],
+      ['native-prepare', { ...native, root: original }, false],
+      ['native-prepare', null, true],
+      ['library-backup-prepare', library, true],
+      ['library-backup-prepare', { ...library, options: { ...options, scope: 'all' } }, false],
+      ['replica-prepare', null, false],
+    ] as const) {
+      product.mockResolvedValueOnce({
+        success: true,
+        result: { kind: 'operation', job: { ...job, kind }, completion },
+      });
+      await expect(productAnswer(coordinator, command, editor)).resolves.toMatchObject({
+        success: allowed,
+      });
+    }
+  });
 });

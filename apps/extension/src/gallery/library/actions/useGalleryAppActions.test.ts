@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { createRemoteRootGalleryItem } from '../items/adapters';
 import { createElement } from 'react';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -243,6 +244,44 @@ describe('useGalleryAppActions', () => {
     admission.resolve();
     await action;
     expect(complete).toHaveBeenCalledOnce();
+  });
+
+  it('requests the pinned remote target from the active inspector only', () => {
+    vi.clearAllMocks();
+    prepareActionFactoryMocks();
+    const item = createRemoteRootGalleryItem({
+      source: 'remote',
+      label: 'Remote video',
+      mimeType: 'video/webm',
+      kind: 'video-review',
+      size: 12,
+      tags: [],
+      createdAt: 1,
+      updatedAt: 2,
+      conflict: false,
+      deleted: false,
+      unavailable: false,
+      selection: {
+        rootKind: 'video-review',
+        rootId: 'p',
+        operationId: 'v',
+        sourceDigest: 'a'.repeat(64),
+      },
+    });
+    const { controller, getState } = createController({
+      previewItem: item,
+      previewInspectorCollapsed: true,
+    });
+    const actions = renderActions(controller);
+    actions.preview.openInEditor(item);
+    const opened = getState().preview.session;
+    expect(opened).toMatchObject({
+      inspectorCollapsed: false,
+      reviewRequest: { target: 'choose' },
+    });
+    actions.preview.openInEditor({ ...item, id: 'old' });
+    expect(getState().preview.session).toBe(opened);
+    expect(actionMocks.openInEditorMock).not.toHaveBeenCalled();
   });
 
   it('opens the selected original project picker and refuses a stale selection', () => {

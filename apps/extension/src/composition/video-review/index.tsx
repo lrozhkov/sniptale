@@ -42,7 +42,6 @@ import {
   backupReview,
   flushReviewTextVoiceBuffers,
   leaveReviewInspector,
-  openReviewInspectorInVideoEditor,
 } from './inspector-binding';
 import { useReviewProjectCommands } from './project-controls';
 import { ReviewKeyboardHelp } from './keyboard-help';
@@ -772,7 +771,7 @@ function ReviewEditor({
     previewPreferences.preferences.renderer === 'gpu' &&
       previewRendererStatus?.decodedSourceIdentity === resource.url
   );
-  const { openResult, openMontage, managed, bindAgent } = useContext(ReviewHostContext);
+  const { openResult, managed, bindAgent } = useContext(ReviewHostContext);
   const downloadBackup = useContext(ReviewBackupContext);
   const managedSession = useRef<LoadedReview['session'] | null>(null);
   useEffect(() => {
@@ -1106,12 +1105,12 @@ function ReviewEditor({
       owner.active = false;
     };
   }, []);
-  const leaveEditor = () => {
+  const leaveEditor = (destination: 'back' | 'close') => {
     state.pause();
     leaveReviewInspector(
       state,
       canvasComments,
-      onBack,
+      destination === 'back' ? onBack : onClose,
       () =>
         exitOwner.current.active &&
         exitOwner.current.resource === resource &&
@@ -1597,31 +1596,16 @@ function ReviewEditor({
       },
       onOpenEditHistory: () => latestTimelineHandlers.current.navigation.setSection('editHistory'),
       onBasicMode: () => latestTimelineHandlers.current.state.setMode('basic'),
-      onCloseEditor: () => latestTimelineHandlers.current.leaveEditor(),
+      onBackToPreview: () => latestTimelineHandlers.current.leaveEditor('back'),
+      onCloseEditor: () => latestTimelineHandlers.current.leaveEditor('close'),
       onNewProject: () => latestTimelineHandlers.current.projectCommands.newProject?.(),
-      onOpenVideoEditor: () => {
-        if (!openMontage) return;
-        const { state: current, canvasComments: comments } = latestTimelineHandlers.current;
-        const source = exitOwner.current.resource;
-        current.pause();
-        openReviewInspectorInVideoEditor(
-          current,
-          comments,
-          () =>
-            exitOwner.current.active &&
-            exitOwner.current.resource === source &&
-            exitOwner.current.session === current.session,
-          source,
-          openMontage
-        );
-      },
       onBackup: () => {
         const { state: currentState, canvasComments: currentComments } =
           latestTimelineHandlers.current;
         void currentState.run(() => backupReview(currentState, currentComments, downloadBackup));
       },
     }),
-    [reviewAgent, openMontage, downloadBackup]
+    [reviewAgent, downloadBackup]
   );
   const historyBusy = busy || !!composer.before || editing.exporter.phase !== 'idle';
   const historyCursor = snapshot.snapshot.workspace.cursor;
@@ -1654,10 +1638,11 @@ function ReviewEditor({
     ),
     [resource.session, historyControlsStore, timelineCommands.readState]
   );
-  const timelineCanBackup = !(
-    resource.original &&
-    snapshot.snapshot.workspace.revision === resource.snapshot.workspace.revision
-  );
+  // Backup flushes authored changes even when automatic saving is disabled.
+  const timelineCanBackup =
+    !resource.original ||
+    snapshot.dirty ||
+    snapshot.snapshot.workspace.revision !== resource.snapshot.workspace.revision;
   const timelineCanNewProject = Boolean(projectCommands.newProject);
   const rawTimelineEffectSnapshots =
     state.snapshot.snapshot.workspace.effectSnapshots ?? EMPTY_PREVIEW_EFFECT_SNAPSHOTS;
@@ -1772,8 +1757,8 @@ function ReviewEditor({
         onOpenEditHistory={timelineCommands.onOpenEditHistory}
         onBasicMode={features.mode === 'advanced' ? timelineCommands.onBasicMode : undefined}
         busy={busy || editing.exporter.phase !== 'idle'}
+        onBackToPreview={onBack !== onClose ? timelineCommands.onBackToPreview : undefined}
         onClose={panelsEnabled ? timelineCommands.onCloseEditor : undefined}
-        onOpenVideoEditor={openMontage ? timelineCommands.onOpenVideoEditor : undefined}
         onNewProject={timelineCanNewProject ? timelineCommands.onNewProject : undefined}
         onBackup={timelineCanBackup ? timelineCommands.onBackup : undefined}
       />
@@ -2271,6 +2256,7 @@ function ReviewEditor({
 export function VideoReview({
   route,
   connected,
+  requireExisting,
   aggregateId,
   sourceMediaId,
   onBack,
@@ -2278,8 +2264,9 @@ export function VideoReview({
   onNewProject,
   onJoinPreview,
 }: {
-  route?: { publish(id: string): void; clear(id: string): void };
+  route?: { publish(id: string, kind: 'workspace' | 'media'): void; clear(id: string): void };
   connected?: LoadedReview;
+  requireExisting?: boolean;
   onNewProject?: () => Promise<void>;
   onJoinPreview?: ((slot: 'intro' | 'outro', target?: 'fade' | 'join') => void) | undefined;
   aggregateId: string;
@@ -2293,7 +2280,8 @@ export function VideoReview({
   const { resource, failed, retry } = useLoadedReview(
     active.aggregateId,
     active.sourceMediaId,
-    connected
+    connected,
+    requireExisting
   );
   useEffect(() => {
     if (!route) return;
@@ -2311,7 +2299,7 @@ export function VideoReview({
       }
       if (proposed === routeId) return;
       routeId = proposed;
-      route.publish(routeId);
+      route.publish(routeId, proposed === active.sourceMediaId ? 'media' : 'workspace');
     };
     publishRoute();
     const unsubscribe =

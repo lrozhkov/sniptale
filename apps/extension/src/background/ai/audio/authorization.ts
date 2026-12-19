@@ -26,7 +26,9 @@ import type { AudioJobStart } from '../../../contracts/ai/audio';
 import { readVideoWorkspace } from '../../../composition/persistence/review-workspaces/store';
 import { isOwnedExtensionPagePath } from '../../../platform/navigation/extension-pages/sender-url';
 
-export type AudioJobConsumer = 'gallery' | 'scenario' | 'project';
+import { videoEditorWorkspaceId } from '../../../platform/navigation/extension-pages/video-editor';
+
+export type AudioJobConsumer = 'gallery' | 'scenario' | 'project' | { workspaceId: string };
 
 /** Resolves an owned top-level document; its consumer is bound for the Port lifetime. */
 export function getAudioJobSenderConsumer(
@@ -37,9 +39,8 @@ export function getAudioJobSenderConsumer(
     return 'gallery';
   if (isOwnedExtensionPagePath(sender.url, 'apps/extension/src/scenario-editor/index.html'))
     return 'scenario';
-  if (isOwnedExtensionPagePath(sender.url, 'apps/extension/src/video-editor/index.html'))
-    return 'project';
-  return null;
+  const workspaceId = videoEditorWorkspaceId(sender);
+  return workspaceId ? { workspaceId } : null;
 }
 
 export function isAudioJobSender(
@@ -49,11 +50,16 @@ export function isAudioJobSender(
   const consumer = getAudioJobSenderConsumer(sender);
   if (!consumer) return false;
   if (!scope) return true;
-  return isScenarioSpeechScope(scope)
-    ? consumer === 'scenario'
-    : isProjectAudioJobScope(scope)
-      ? consumer === 'project'
-      : consumer === 'gallery';
+  return allowsScope(consumer, scope);
+}
+
+function allowsScope(consumer: AudioJobConsumer, scope: AudioJobScope): boolean {
+  if (isScenarioSpeechScope(scope)) return consumer === 'scenario';
+  if (isProjectAudioJobScope(scope)) return consumer === 'project';
+  return (
+    consumer === 'gallery' ||
+    (typeof consumer === 'object' && scope.workspaceId === consumer.workspaceId)
+  );
 }
 
 /** Sender identity permits only the operation family owned by that document. */
@@ -61,10 +67,10 @@ export function isAudioJobAllowedForConsumer(
   request: AudioJobStart,
   consumer: AudioJobConsumer
 ): boolean {
-  if (consumer === 'scenario')
-    return request.operation === 'speech' && isScenarioSpeechScope(request.scope);
-  if (consumer === 'project') return isProjectAudioJobScope(request.scope);
-  return !isScenarioSpeechScope(request.scope) && !isProjectAudioJobScope(request.scope);
+  return (
+    (consumer !== 'scenario' || request.operation === 'speech') &&
+    allowsScope(consumer, request.scope)
+  );
 }
 
 async function authorizeOriginalSource(workspace: VideoWorkspace, scope: AudioSourceJobScope) {
@@ -111,7 +117,11 @@ export async function authorizeAudioJob(request: AudioJobStart): Promise<void> {
   }
   const snapshot = await readVideoWorkspace(request.scope.workspaceId);
   const workspace = snapshot?.workspace;
-  if (!workspace || workspace.revision !== request.scope.workspaceRevision)
+  if (
+    !workspace ||
+    workspace.project?.lifecycle.trashedAt !== undefined ||
+    workspace.revision !== request.scope.workspaceRevision
+  )
     throw new Error('stale');
   const document = replayReviewHistory(
     workspace.history,
