@@ -45,6 +45,8 @@ export function ReviewWebcamPositionMarker(props: {
     select(target: { kind: 'webcam-position'; id: string }): void;
     navigate(id: string): void;
     movePosition(id: string, time: number): number | null;
+    boundPosition?(time: number, secondsPerPixel: number): number;
+    previewPosition?(time: number | null): void;
   };
   index: number;
   display: ReviewTrackProjection['display'];
@@ -60,7 +62,8 @@ export function ReviewWebcamPositionMarker(props: {
   const fromDisplay = (time: number) =>
     authored ? time : sourceClock ? display.displayToSource(time) : display.displayToResult(time);
   const displayTime = toDisplay(position.time);
-  const boundedTime = (time: number) =>
+  const boundedTime = (time: number, secondsPerPixel = 0) =>
+    commands.boundPosition?.(time, secondsPerPixel) ??
     boundedQuickEditWebcamPositionTime(camera.positions, index, time, cameraDuration) ??
     position.time;
   const acceptsDisplayMagnet = (time: number): boolean => {
@@ -92,7 +95,11 @@ export function ReviewWebcamPositionMarker(props: {
     },
   });
   const drag = useRef<Drag | null>(null);
-  const [preview, setPreview] = useState<number | null>(null);
+  const [preview, setLocalPreview] = useState<number | null>(null);
+  const setPreview = (time: number | null) => {
+    setLocalPreview(time);
+    commands.previewPosition?.(time);
+  };
   const cancel = () => {
     const current = drag.current;
     drag.current = null;
@@ -151,7 +158,11 @@ export function ReviewWebcamPositionMarker(props: {
     draftPatch
   );
   const timeLabel = formatNumber(shownTime, { maximumFractionDigits: 3 });
-  const label = `${translate('gallery.videoReview.webcamPosition')} ${index + 1} · ${timeLabel} s`;
+  const name = translate(
+    props.trackId ? 'gallery.videoReview.sequenceArrangement' : 'gallery.videoReview.webcamPosition'
+  );
+  const title = name + ' ' + (index + 1);
+  const label = `${title} · ${timeLabel} s`;
   return (
     <button
       type="button"
@@ -163,10 +174,7 @@ export function ReviewWebcamPositionMarker(props: {
       data-review-snap-end={displayTime}
       aria-label={label}
       title={label}
-      data-review-hint={reviewTimelineHint(
-        `${translate('gallery.videoReview.webcamPosition')} ${index + 1}`,
-        shownTime
-      )}
+      data-review-hint={reviewTimelineHint(title, shownTime)}
       aria-pressed={selected}
       className={
         'absolute inset-y-0 z-20 flex w-7 -translate-x-1/2 items-center justify-center rounded-sm border ' +
@@ -209,7 +217,7 @@ export function ReviewWebcamPositionMarker(props: {
               bypass: altKey,
             });
             const requested = fromDisplay(match.time);
-            const bounded = boundedTime(requested);
+            const bounded = boundedTime(requested, secondsPerPixel);
             if (commitHighlight) {
               const accepted =
                 match.candidate !== null &&
@@ -268,7 +276,10 @@ export function ReviewWebcamPositionMarker(props: {
         const drop = beginKeyDrop();
         current.admission.commit(
           () => {
-            const target = commands.movePosition(position.id, accepted.requested);
+            const target = commands.movePosition(
+              position.id,
+              commands.boundPosition ? accepted.bounded : accepted.requested
+            );
             if (typeof target === 'number' && Number.isFinite(target)) drop.accept(target);
             else drop.reject();
           },

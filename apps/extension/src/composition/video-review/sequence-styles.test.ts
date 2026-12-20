@@ -1,3 +1,4 @@
+import { compositionTracks } from '../../features/video/review/montage/composition';
 import { it, expect } from 'vitest';
 import { sequenceFixture } from '../../features/video/review/montage/test-support';
 import { editSequence } from '../../features/video/review/montage/commands';
@@ -5,9 +6,8 @@ import { applySequenceChange, planSequenceEdit } from '../../features/video/revi
 import { updateQuickEditBackground } from '../../features/video/review/advanced/background';
 import { parseSequenceOperation } from '../../features/video/review/montage/parser';
 import { resolveAppearance } from '../../features/video/review/montage/appearance';
-import { layerImageOperation, sequenceBackgroundOperation } from './project-images';
+import { layerImageOperation } from './project-images';
 import {
-  clipFamily,
   inheritedAppearance,
   previewSequencePaint,
   styleCommand,
@@ -50,81 +50,47 @@ it('edits the existing inspector interval across two clips, preserving inherit, 
   expect(applySequenceChange(result.after, result.change, 'undo')).toEqual(split);
 });
 
-it('attaches a background only to the same style, refuses removal and restores external intervals', () => {
-  const operation = sequenceBackgroundOperation(one, 's', 'project-image');
-  const changed = applySequenceChange(one, operation.change, 'redo');
-  const replaced = editSequence(
-    changed,
-    {
-      kind: 'style',
-      trackId,
-      style: { id: 'section', start: 3, end: 5, appearance: {} },
-      replace: true,
-    },
-    id
-  );
-  expect(replaced.tracks[0]!.styles.map((item) => [item.start, item.end])).toEqual([
-    [2, 3],
-    [3, 5],
-    [5, 6],
-  ]);
-  for (const item of replaced.tracks[0]!.styles)
-    expect(item.appearance.background).toMatchObject({ assetId: 'project-image' });
-  expect(() => sequenceBackgroundOperation(base, 's', 'late')).toThrow('stale');
-  expect(() => applySequenceChange(base, operation.change, 'redo')).toThrow();
-});
-
-it('inherits a layer independently of the project, restores its clip override and confines the preview', () => {
-  const background = updateQuickEditBackground(
-    { enabled: false },
-    { enabled: true, type: 'solid', color: '#bc3472' }
-  );
-  const updated = editSequence(one, { kind: 'appearance', trackId, value: { background } }, id);
-  const track = updated.tracks[0]!;
+it('refuses private backgrounds and ignores legacy fills even before the first composition edit', () => {
+  const background = updateQuickEditBackground({ enabled: false }, { enabled: true });
+  const track = one.tracks[0]!;
   const clip = track.clips[0]!;
-  expect(inheritedAppearance(track, 1).background).toEqual(background);
-  expect(resolveAppearance(track, clip, 3).appearance.background).toEqual({ enabled: false });
-  const local = editSequence(
-    updated,
-    {
-      kind: 'appearance',
-      trackId,
-      clipId: clip.id,
-      value: { background: { enabled: false }, sourceFilters: null },
-    },
-    id
-  );
-  const owner = local.tracks[0]!;
-  expect(inheritedAppearance(owner, 1).background.enabled).toBe(false);
-  expect(inheritedAppearance(owner, 5).background).toEqual(background);
-  const preview = previewSequencePaint(local, { track: owner, clipId: clip.id, background });
-  expect(preview.tracks[0]!.clips[0]!.appearance?.background).toEqual(background);
-  expect(local.tracks[0]!.clips[0]!.appearance?.background).toEqual({ enabled: false });
-  expect(previewSequencePaint(updated, { track: owner, clipId: clip.id, background })).toBe(
-    updated
-  );
-  const value = clipFamily(owner, owner.clips[0]!, 'background', true);
-  expect(value).toEqual({ sourceFilters: null });
-  const plan = planSequenceEdit(
-    local,
-    { kind: 'appearance', trackId, clipId: clip.id, value },
-    id
-  )!;
-  expect(inheritedAppearance(plan.after.tracks[0]!, 1).background).toEqual(background);
-  expect(applySequenceChange(plan.after, plan.change, 'undo')).toEqual(local);
+  for (const target of [{}, { clipId: clip.id }])
+    expect(() =>
+      editSequence(one, { kind: 'appearance', trackId, ...target, value: { background } }, id)
+    ).toThrow('composition-background');
+  expect(() =>
+    editSequence(
+      one,
+      { kind: 'style', trackId, replace: false, style: { ...style, appearance: { background } } },
+      id
+    )
+  ).toThrow('composition-background');
+  const legacy = { ...track, appearance: { background } };
+  expect(inheritedAppearance(legacy, 1).background.enabled).toBe(false);
+  expect(
+    resolveAppearance(legacy, { ...clip, appearance: { background } }, 1).appearance.background
+      .enabled
+  ).toBe(false);
+  expect(legacy.appearance.background).toBe(background);
 });
 
-it('attaches an image only to its addressed layer, with stored validation and lock admission', () => {
-  const operation = layerImageOperation(one, { trackId }, 'project-image');
-  const parsed = parseSequenceOperation(JSON.parse(JSON.stringify(operation)));
-  expect(parsed).toBeTruthy();
-  const result = applySequenceChange(one, operation.change, 'redo');
-  expect(result.tracks[0]?.appearance.background).toMatchObject({ assetId: 'project-image' });
-  expect(result.tracks[0]?.clips).toEqual(one.tracks[0]!.clips);
-  expect(result.tracks[0]?.styles).toEqual(one.tracks[0]!.styles);
-  expect(() => layerImageOperation(one, { trackId, clipId: 'missing' }, 'image')).toThrow('stale');
-  const locked = editSequence(one, { kind: 'lock', trackId, locked: true }, id);
-  expect(() => layerImageOperation(locked, { trackId }, 'image')).toThrow('track-locked');
+it('attaches an image to a composition point without changing the videos', () => {
+  const point = {
+    id: 'key',
+    time: 3,
+    transition: { type: 'none' as const, duration: 0 },
+    items: [],
+    background: { enabled: false as const },
+  };
+  const sequence = { ...one, composition: { initial: { items: [] }, points: [point] } };
+  const target = { compositionId: point.id };
+  const operation = layerImageOperation(sequence, target, 'project-image');
+  expect(parseSequenceOperation(JSON.parse(JSON.stringify(operation)))).toBeTruthy();
+  const result = applySequenceChange(sequence, operation.change, 'redo');
+  expect(result.composition?.points[0]?.background).toMatchObject({ assetId: 'project-image' });
+  expect(result.tracks).toEqual(sequence.tracks);
+  expect(applySequenceChange(result, operation.change, 'undo')).toEqual(sequence);
+  expect(() => layerImageOperation(one, target, 'late')).toThrow('stale');
 });
 
 it('previews just the requested window until its owner changes, never mutating a saved placement', () => {
@@ -144,22 +110,58 @@ it('previews just the requested window until its owner changes, never mutating a
   expect(track.positions[0]).toBe(key);
 });
 
-it('previews the clip, the track and the style without changing one another', () => {
-  const track = one.tracks[0]!,
-    clip = track.clips[0]!;
-  const background = updateQuickEditBackground(track.appearance.background, { enabled: true });
-  for (const family of ['sourceFilters', 'windowHeader'] as const) {
-    const own = clipFamily(track, clip, family, false);
-    expect(own[family]).toEqual(track.appearance[family] ?? null);
-    expect(clipFamily(track, { ...clip, appearance: own }, family, true)).toEqual({});
-  }
-  const layer = previewSequencePaint(one, { track, background }).tracks[0]!;
-  expect(layer.appearance.background).toEqual(background);
-  expect(layer.clips).toBe(track.clips);
-  const changed = previewSequencePaint(one, { track, clipId: clip.id, background }).tracks[0]!;
-  expect(changed.clips[0]?.appearance?.background).toEqual(background);
-  expect(changed.clips[1]).toBe(track.clips[1]);
-  const styled = previewSequencePaint(one, { track, styleId: 's', background }).tracks[0]!;
-  expect(styled.styles[0]?.appearance.background).toEqual(background);
-  expect(styled.appearance).toBe(track.appearance);
+it('applies track defaults across clips and preserves existing clip overrides', () => {
+  const header = {
+    kind: 'application',
+    style: 'macos',
+    theme: 'dark',
+    title: 'Demo',
+    url: '',
+    faviconEnabled: false,
+  } as const;
+  const configured = editSequence(
+    base,
+    {
+      kind: 'appearance',
+      trackId,
+      value: { background: { enabled: false }, windowHeader: header },
+    },
+    id
+  );
+  const track = configured.tracks[0]!;
+  expect(inheritedAppearance(track, 1).windowHeader).toEqual(header);
+  expect(inheritedAppearance(track, 5).windowHeader).toEqual(header);
+  const legacy = {
+    ...track,
+    clips: track.clips.map((clip, index) =>
+      index ? { ...clip, appearance: { windowHeader: null } } : clip
+    ),
+  };
+  expect(inheritedAppearance(legacy, 1).windowHeader).toEqual(header);
+  expect(inheritedAppearance(legacy, 5).windowHeader).toBeUndefined();
+});
+
+it('previews virtual window geometry only on the captured scene and preserves real tracks', () => {
+  const original = base.tracks[0]!;
+  const placement = { x: 0.1, y: 0.25, width: 0.3, height: 0.4 };
+  const position = { ...original.position, layout: { kind: 'window' as const } };
+  const items = [{ id: 'slot', position }];
+  const points = [
+    { id: 'key', time: 1, items, transition: { type: 'none' as const, duration: 0 } },
+  ];
+  const sequence = { ...base, composition: { slots: ['slot'], initial: { items }, points } };
+  const track = compositionTracks(sequence).at(-1)!;
+  const gesture = { basis: sequence, track, placement };
+  const moved = previewSequencePaint(sequence, gesture);
+  expect(moved.tracks).toBe(sequence.tracks);
+  expect(moved.composition?.initial.items[0]?.position?.placement).toEqual(placement);
+  const keyed = previewSequencePaint(sequence, { ...gesture, keyId: 'key' });
+  expect(keyed.composition?.points[0]?.items[0]?.position?.placement).toEqual(placement);
+  expect(previewSequencePaint(moved, gesture)).toBe(moved);
+  expect(previewSequencePaint(sequence, { ...gesture, keyId: 'missing' })).toBe(sequence);
+  expect(previewSequencePaint(sequence, { track: original, placement })).toBe(sequence);
+  expect(previewSequencePaint(sequence, { track: original, placement, keyId: 'missing' })).toBe(
+    sequence
+  );
+  expect(previewSequencePaint(sequence, undefined)).toBe(sequence);
 });

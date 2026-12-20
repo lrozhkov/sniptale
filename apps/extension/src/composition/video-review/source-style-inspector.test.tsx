@@ -59,7 +59,7 @@ function findButton(container: ParentNode, label: string): HTMLButtonElement {
   return match;
 }
 
-it('groups Background, Header and Filter into one Style section in both Sections and All presentations', async () => {
+it('keeps the background on Canvas and groups Header and Filter in Style in both presentations', async () => {
   const advanced = createQuickEditAdvancedState();
   const renderScene = (presentation: 'sections' | 'all') => (
     <ReviewInspectorPresentation value={presentation} section="scene">
@@ -102,38 +102,31 @@ it('groups Background, Header and Filter into one Style section in both Sections
   expect(host.querySelector('[role="tab"][aria-controls$="-window-header"]')).toBeNull();
   expect(host.querySelector('[role="tab"][aria-controls$="-source-filters"]')).toBeNull();
 
+  expect(host.querySelector('[data-ui="gallery.videoReview.backgroundInspector"]')).not.toBeNull();
   await act(async () => topTabs[1]!.click());
   const nestedTabs = styleTabs(host);
   expect(nestedTabs.map((tab) => tab.getAttribute('aria-label'))).toEqual([
-    'gallery.videoReview.background',
     'gallery.videoReview.styleHeader',
     'videoEditor.sidebar.sourceFiltersEnabled',
   ]);
-  expect(host.querySelector('[data-ui="gallery.videoReview.backgroundInspector"]')).not.toBeNull();
-  expect(host.querySelector('[data-ui="gallery.videoReview.windowHeader"]')).toBeNull();
+  expect(host.querySelector('[data-ui="gallery.videoReview.backgroundInspector"]')).toBeNull();
+  expect(host.querySelector('[data-ui="gallery.videoReview.windowHeader"]')).not.toBeNull();
   expect(host.querySelector('[data-ui="shared.ui.source-image-filter-fields"]')).toBeNull();
 
   const tablist = nestedTabs[0]!.closest<HTMLElement>('[role="tablist"]')!;
-  await act(async () => {
-    nestedTabs[0]!.focus();
-    tablist.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
-  });
-  expect(nestedTabs[1]!.getAttribute('aria-selected')).toBe('true');
-  expect(document.activeElement).toBe(nestedTabs[1]);
-  expect(host.querySelector('[data-ui="gallery.videoReview.windowHeader"]')).not.toBeNull();
-
-  await act(async () => {
-    tablist.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
-  });
-  expect(nestedTabs[2]!.getAttribute('aria-selected')).toBe('true');
-  expect(document.activeElement).toBe(nestedTabs[2]);
+  nestedTabs[0]!.focus();
+  for (const [key, index] of [
+    ['ArrowRight', 1],
+    ['Home', 0],
+    ['End', 1],
+  ] as const) {
+    await act(async () => {
+      tablist.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    });
+    expect(nestedTabs[index]!.getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(nestedTabs[index]);
+  }
   expect(host.querySelector('[data-ui="shared.ui.source-image-filter-fields"]')).not.toBeNull();
-
-  await act(async () => {
-    tablist.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
-  });
-  expect(nestedTabs[0]!.getAttribute('aria-selected')).toBe('true');
-  expect(document.activeElement).toBe(nestedTabs[0]);
 
   await act(async () => root.render(renderScene('all')));
   const disclosures = [
@@ -143,7 +136,7 @@ it('groups Background, Header and Filter into one Style section in both Sections
     'gallery.videoReview.canvas',
     'videoEditor.sidebar.inspectorGroupStyle',
   ]);
-  expect(styleTabs(host)).toHaveLength(3);
+  expect(styleTabs(host)).toHaveLength(2);
   expect(host.querySelector('[data-ui="gallery.videoReview.backgroundInspector"]')).not.toBeNull();
 });
 

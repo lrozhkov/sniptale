@@ -16,9 +16,13 @@ type Selection = {
   clipId?: string;
   leftId?: string;
   positionId?: string | null;
+  styleLane?: boolean;
+  styleId?: string;
   group?: import('./use-sequence-selection').ClipGroup;
 };
-type Landing = { clip: SequenceClip; offset: number; offsetY?: number };
+type Landing =
+  | { clip: SequenceClip; offset: number; offsetY?: number }
+  | { positionTimes: ReadonlyMap<string, number> };
 type ControlInputs = {
   soundRow?: ReactNode;
   selectedLane?: string | undefined;
@@ -37,6 +41,8 @@ type ControlInputs = {
   editing: boolean;
   blocked: boolean;
   selectedObject: boolean;
+  selectedStyleId?: string | null | undefined;
+  selectStyle?: import('./use-source-styles').ReviewSourceStyleEditor['select'] | undefined;
   selectTrack(): void;
   openItem?(): void;
   range?: { start: number; end: number } | null;
@@ -60,6 +66,12 @@ export function useReviewSequenceControls(input: ControlInputs) {
   const [failed, setFailed] = useState(false);
   const [offset, setOffset] = useState(0);
   const [landing, setLanding] = useState<(Landing & { basis: ReviewSequence }) | null>(null);
+  const currentLanding = landing && landing.basis === sequence ? landing : undefined;
+  const clipLanding = currentLanding && 'clip' in currentLanding ? currentLanding : undefined;
+  useEffect(() => {
+    if (landing && 'positionTimes' in landing && landing.basis !== sequence)
+      setLanding((current) => (current === landing ? null : current));
+  }, [landing, sequence]);
   const local = useSequenceSelection(input.focus ? undefined : sequence);
   const focus = input.focus ?? local;
   const track = sequence?.tracks.find((item) => item.id === focus.trackId) ?? sequence?.tracks[0];
@@ -68,24 +80,48 @@ export function useReviewSequenceControls(input: ControlInputs) {
       ? track?.clips.find((item) => item.id === focus.clipId)
       : undefined;
   useEffect(() => {
-    if (!input.inspector && (!input.active || input.selectedObject)) focus.clear();
-  }, [focus, input.active, input.selectedObject, input.inspector]);
+    if (input.inspector) return;
+    if (
+      input.active &&
+      input.selectedStyleId &&
+      track?.styles.some((style) => style.id === input.selectedStyleId)
+    ) {
+      if (!focus.styleLane) focus.selectStyleLane(track.id);
+    } else if (
+      !input.active ||
+      input.selectedObject ||
+      (focus.styleLane && input.cuts?.mode === 'basic')
+    )
+      focus.clear();
+  }, [
+    input.active,
+    input.inspector,
+    input.selectedStyleId,
+    input.selectedObject,
+    input.cuts?.mode,
+    track,
+    focus,
+  ]);
   if (!sequence || !resource) return null;
   function select(selection: Selection, time?: number, fromList?: () => void) {
     if (input.blocked) return;
     const context = commands.capture();
     if (!context || !sameReviewValue(context.document.sequence, sequence)) return;
-    commands.admit(context, () => {
+    commands.admit(context, (captured) => {
       input.selectTrack();
       setFailed(false);
-      focus.select(
-        selection.trackId,
-        selection.clipId,
-        selection.leftId,
-        selection.positionId,
-        selection.group
-      );
+      if (selection.styleLane) focus.selectStyleLane(selection.trackId);
+      else
+        focus.select(
+          selection.trackId,
+          selection.clipId,
+          selection.leftId,
+          selection.positionId,
+          selection.group,
+          input.range ?? undefined
+        );
       if (selection.clipId || selection.positionId !== undefined) (fromList ?? input.openItem)?.();
+      if (selection.styleId) input.selectStyle?.(selection.styleId, captured, { kind: 'preserve' });
       if (time !== undefined) input.seek(time);
       else if (selection.clipId && !selection.group) {
         const time = context.position.resultTime ?? input.time;
@@ -121,10 +157,12 @@ export function useReviewSequenceControls(input: ControlInputs) {
       // Keep the release geometry only on the document it was computed against.
       const windowDraft = draft && 'placement' in draft ? draft : undefined;
       if (windowDraft) paint?.(windowDraft);
-      const pending = draft && 'clip' in draft ? { ...draft, basis: sequence } : undefined;
+      const pending = draft && !('placement' in draft) ? { ...draft, basis: sequence } : undefined;
       if (pending) setLanding(pending);
-      const settle = () => {
+      const settle = (accepted: boolean) => {
         if (windowDraft) paint?.((value) => (value === windowDraft ? undefined : value));
+        // The commit can finish before the timeline receives the new document.
+        if (accepted && pending && 'positionTimes' in pending) return;
         if (pending) setLanding((value) => (value === pending ? null : value));
       };
       void resource.session
@@ -133,11 +171,11 @@ export function useReviewSequenceControls(input: ControlInputs) {
         })
         .then(
           () => {
-            settle();
+            settle(true);
             after?.();
           },
           () => {
-            settle();
+            settle(false);
             setFailed(true);
           }
         );
@@ -156,8 +194,11 @@ export function useReviewSequenceControls(input: ControlInputs) {
     openInsert,
     focus,
     clear: focus.clear,
-    landing: landing?.basis === sequence ? landing : undefined,
-    offset: landing?.basis === sequence ? landing.offset : offset,
+    landing: clipLanding,
+    positionLane: focus.positionLane,
+    positionLanding:
+      currentLanding && 'positionTimes' in currentLanding ? currentLanding : undefined,
+    offset: clipLanding?.offset ?? offset,
     setOffset,
   };
 }

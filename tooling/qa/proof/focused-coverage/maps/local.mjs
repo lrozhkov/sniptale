@@ -214,6 +214,25 @@ export const LOCAL_OWNER_MAPPINGS = [
     ],
   },
   {
+    owner: 'review-carousel-inspector',
+    productionFile: 'apps/extension/src/composition/video-review/sequence-carousel.tsx',
+    reason: 'The mounted inspector selects the carousel mode, generates keys and undoes the group.',
+    testFiles: [
+      'apps/extension/src/composition/video-review/sequence-position.test.tsx',
+      'apps/extension/src/composition/video-review/sequence-controls.test.tsx',
+    ],
+  },
+  {
+    owner: 'review-fragment-inspector',
+    productionFile: 'apps/extension/src/composition/video-review/sequence-fragment.tsx',
+    reason:
+      'The position inspector assigns selections spanning multiple clips and restores the previous scene.',
+    testFiles: [
+      'apps/extension/src/composition/video-review/sequence-position.test.tsx',
+      'apps/extension/src/composition/video-review/sequence-clip.test.tsx',
+    ],
+  },
+  {
     owner: 'review-workspace-source-admission',
     productionFile: 'apps/extension/src/composition/persistence/review-workspaces/parser.ts',
     reason:

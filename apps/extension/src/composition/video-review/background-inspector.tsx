@@ -26,6 +26,7 @@ function backgroundPaint(background: QuickEditBackgroundSettings): Paint {
 
 /** Canvas background owner: kind, paint, and layout belong to the whole frame. */
 export function ReviewBackgroundInspector(props: {
+  composition?: boolean;
   time?: number | undefined;
   pending?: boolean;
   onImportImage?: ((file: File, originMediaId?: string) => void) | undefined;
@@ -44,7 +45,7 @@ export function ReviewBackgroundInspector(props: {
   return (
     <div data-ui="gallery.videoReview.backgroundInspector" className="review-inspector-columns">
       <div className="sniptale-parameter-stack">
-        <ReviewZoomObject background={background} onChange={onChange} />
+        {!props.composition && <ReviewZoomObject background={background} onChange={onChange} />}
         <div className="review-background-kinds">
           <SegmentedRow
             label={translate('gallery.videoReview.backgroundType')}
@@ -114,14 +115,15 @@ export function ReviewBackgroundInspector(props: {
             <BackgroundKeys
               time={props.time}
               motion={background.motion}
-              layout={background.layout}
+              layout={props.composition ? undefined : background.layout}
               paint={background.type === 'image' ? undefined : paint}
               onChange={(motion) => onChange({ motion })}
             />
           )}
       </div>
-      {background.enabled ? (
+      {background.enabled && (!props.composition || background.type !== 'solid') ? (
         <ReviewBackgroundLayoutControls
+          composition={!!props.composition}
           background={background}
           onChange={onChange}
           onPreview={props.onPreview}
@@ -189,10 +191,12 @@ function ReviewBackgroundMotionControls(props: {
 
 /** Frame geometry and camera participation, independent of the selected paint kind. */
 function ReviewBackgroundLayoutControls({
+  composition,
   background,
   onChange,
   onPreview,
 }: {
+  composition: boolean;
   background: Extract<QuickEditBackgroundSettings, { enabled: true }>;
   onChange(patch: QuickEditBackgroundPatch): void;
   onPreview?: ((patch: QuickEditBackgroundPatch | null) => void) | undefined;
@@ -239,53 +243,60 @@ function ReviewBackgroundLayoutControls({
           onChange={(blur) => onChange({ layout: { ...background.layout, blur } })}
         />
       ) : null}
-      {layoutField('padding', translate('gallery.videoReview.backgroundPadding'))}
-      {layoutField('cornerRadius', translate('gallery.videoReview.backgroundCornerRadius'))}
-      <ReviewPreviewNumberRow
-        enterBehavior="blur"
-        label={translate('gallery.videoReview.backgroundShadow')}
-        rangePresentation="field"
-        unit="%"
-        min={0}
-        max={100}
-        step={1}
-        value={background.layout.shadow?.intensity ?? 0}
-        onPreview={(intensity) =>
-          onPreview?.(
-            intensity === null
-              ? null
-              : {
-                  layout: {
-                    ...background.layout,
-                    shadow: { color: background.layout.shadow?.color ?? '#475569ff', intensity },
-                  },
-                }
-          )
-        }
-        onChange={(intensity) =>
-          onChange({
-            layout: {
-              ...background.layout,
-              shadow: { color: background.layout.shadow?.color ?? '#475569ff', intensity },
-            },
-          })
-        }
-      />
-      <ColorField
-        label={translate('gallery.videoReview.backgroundShadowColor')}
-        title={translate('gallery.videoReview.backgroundShadowColor')}
-        value={background.layout.shadow?.color ?? '#475569ff'}
-        onChange={changeShadowColor}
-        onPreviewChange={(color) =>
-          onPreview?.({
-            layout: {
-              ...background.layout,
-              shadow: { intensity: background.layout.shadow?.intensity ?? 0, color },
-            },
-          })
-        }
-        onPreviewReset={() => onPreview?.(null)}
-      />
+      {!composition && (
+        <>
+          {layoutField('padding', translate('gallery.videoReview.backgroundPadding'))}
+          {layoutField('cornerRadius', translate('gallery.videoReview.backgroundCornerRadius'))}
+          <ReviewPreviewNumberRow
+            enterBehavior="blur"
+            label={translate('gallery.videoReview.backgroundShadow')}
+            rangePresentation="field"
+            unit="%"
+            min={0}
+            max={100}
+            step={1}
+            value={background.layout.shadow?.intensity ?? 0}
+            onPreview={(intensity) =>
+              onPreview?.(
+                intensity === null
+                  ? null
+                  : {
+                      layout: {
+                        ...background.layout,
+                        shadow: {
+                          color: background.layout.shadow?.color ?? '#475569ff',
+                          intensity,
+                        },
+                      },
+                    }
+              )
+            }
+            onChange={(intensity) =>
+              onChange({
+                layout: {
+                  ...background.layout,
+                  shadow: { color: background.layout.shadow?.color ?? '#475569ff', intensity },
+                },
+              })
+            }
+          />
+          <ColorField
+            label={translate('gallery.videoReview.backgroundShadowColor')}
+            title={translate('gallery.videoReview.backgroundShadowColor')}
+            value={background.layout.shadow?.color ?? '#475569ff'}
+            onChange={changeShadowColor}
+            onPreviewChange={(color) =>
+              onPreview?.({
+                layout: {
+                  ...background.layout,
+                  shadow: { intensity: background.layout.shadow?.intensity ?? 0, color },
+                },
+              })
+            }
+            onPreviewReset={() => onPreview?.(null)}
+          />
+        </>
+      )}
     </div>
   );
 }

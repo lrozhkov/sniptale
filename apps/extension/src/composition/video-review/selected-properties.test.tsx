@@ -1505,78 +1505,38 @@ it('wires selected Source Style tabs, identity, lock, busy refusal, and mutation
 
   renderStyle({ selected: style1, failed: true });
   expect(host.querySelector('[data-ui="gallery.videoReview.selectedSourceStyle"]')).not.toBeNull();
-  expect(host.querySelector('[role="alert"]')?.textContent).toBe(
-    'gallery.videoReview.backgroundImportFailed'
-  );
+  expect(host.querySelector('[role="alert"]')).toBeNull();
   const styleTab = (id: 'background' | 'header' | 'filter') =>
     host.querySelector<HTMLButtonElement>(
       `[data-ui="gallery.videoReview.sourceStyleInspector"] [role="tab"][aria-controls$="-${id}"]`
     )!;
-  expect(styleTab('background').getAttribute('aria-selected')).toBe('true');
-  const zoomSelect = () =>
-    host.querySelector<HTMLSelectElement>(
-      'select[aria-label="gallery.videoReview.backgroundZoom"]'
-    )!;
+  expect(styleTab('background')).toBeNull();
+  expect(styleTab('header').getAttribute('aria-selected')).toBe('true');
   const deleteButton = () =>
     host.querySelector<HTMLButtonElement>(
       'button[aria-label="gallery.videoReview.deleteSelected"]'
     )!;
-  await act(async () => {
-    zoomSelect().value = 'window';
-    zoomSelect().dispatchEvent(new Event('change', { bubbles: true }));
-  });
-  expect(updateBackground).toHaveBeenCalledExactlyOnceWith('style-1', { zoomBehavior: 'window' });
-  act(() => styleTab('header').click());
-  expect(styleTab('header').getAttribute('aria-selected')).toBe('true');
-
-  // Unrelated rerender with same style ID preserves the active tab without resetting drafts.
+  const browser = () =>
+    [...host.querySelectorAll<HTMLButtonElement>('button')].find(
+      (button) => button.textContent === 'windowHeader.browser'
+    )!;
   renderStyle({ selected: style1, failed: false });
   expect(styleTab('header').getAttribute('aria-selected')).toBe('true');
-
-  // A Video lock permits tab navigation but refuses changes and deletion.
-  renderStyle({ selected: style1, locked: true });
-  expect(
-    host.querySelector<HTMLFieldSetElement>('[data-style-tab="header"] fieldset')!.disabled
-  ).toBe(true);
-  act(() => styleTab('background').click());
-  expect(
-    host.querySelector<HTMLFieldSetElement>('[data-style-tab="background"] fieldset')!.disabled
-  ).toBe(true);
-  await act(async () => {
-    zoomSelect().value = 'content';
-    zoomSelect().dispatchEvent(new Event('change', { bubbles: true }));
-  });
-  expect(updateBackground).toHaveBeenCalledTimes(1);
-  expect(updateBackground).toHaveBeenLastCalledWith('style-1', { zoomBehavior: 'window' });
-  expect(deleteButton().disabled).toBe(true);
-
-  // Actual mutation refusal (busy or active export) disables controls and blocks mutations and Delete.
-  renderStyle({ selected: style1, busy: true });
-  expect(
-    host.querySelector<HTMLFieldSetElement>('[data-style-tab="background"] fieldset')!.disabled
-  ).toBe(true);
-  await act(async () => {
-    zoomSelect().value = 'window';
-    zoomSelect().dispatchEvent(new Event('change', { bubbles: true }));
-  });
-  expect(updateBackground).toHaveBeenCalledTimes(1);
-  expect(deleteButton().disabled).toBe(true);
-  act(() => deleteButton().click());
-  expect(remove).not.toHaveBeenCalled();
-
-  renderStyle({ selected: style1, exporterPhase: 'exporting' });
-  expect(
-    host.querySelector<HTMLFieldSetElement>('[data-style-tab="background"] fieldset')!.disabled
-  ).toBe(true);
-  await act(async () => {
-    zoomSelect().value = 'content';
-    zoomSelect().dispatchEvent(new Event('change', { bubbles: true }));
-  });
-  expect(updateBackground).toHaveBeenCalledTimes(1);
-  expect(deleteButton().disabled).toBe(true);
-  act(() => deleteButton().click());
-  expect(remove).not.toHaveBeenCalled();
-
+  for (const options of [
+    { locked: true },
+    { busy: true },
+    { exporterPhase: 'exporting' as const },
+  ]) {
+    renderStyle({ selected: style1, ...options });
+    expect(
+      host.querySelector<HTMLFieldSetElement>('[data-style-tab="header"] fieldset')!.disabled
+    ).toBe(true);
+    act(() => browser().click());
+    expect(updateWindowHeader).not.toHaveBeenCalled();
+    expect(deleteButton().disabled).toBe(true);
+    act(() => deleteButton().click());
+    expect(remove).not.toHaveBeenCalled();
+  }
   // Switching to style-2 resets identity and targets style-2 on mutations and Delete.
   renderStyle({ selected: style1 });
   expect(styleTab('filter').disabled).toBe(false);
@@ -1584,12 +1544,13 @@ it('wires selected Source Style tabs, identity, lock, busy refusal, and mutation
   expect(styleTab('filter').getAttribute('aria-selected')).toBe('true');
 
   renderStyle({ selected: style2 });
-  expect(styleTab('background').getAttribute('aria-selected')).toBe('true');
-  await act(async () => {
-    zoomSelect().value = 'content';
-    zoomSelect().dispatchEvent(new Event('change', { bubbles: true }));
-  });
-  expect(updateBackground).toHaveBeenLastCalledWith('style-2', { zoomBehavior: 'content' });
+  expect(styleTab('header').getAttribute('aria-selected')).toBe('true');
+  await act(async () => browser().click());
+  expect(updateWindowHeader).toHaveBeenCalledWith(
+    'style-2',
+    expect.objectContaining({ kind: 'browser' })
+  );
+  expect(updateBackground).not.toHaveBeenCalled();
   expect(deleteButton().disabled).toBe(false);
   act(() => deleteButton().click());
   expect(remove).toHaveBeenCalledExactlyOnceWith('style-2');
@@ -1730,9 +1691,9 @@ it('routes selected Style modes and transitions to the style commands', async ()
   } as unknown as ComponentProps<typeof ReviewSelectedProperties>;
   act(() => root.render(<ReviewSelectedProperties {...props} />));
 
-  // Inherited background fieldset is disabled; clicking Custom routes to setFamilyInherited.
+  // The header can inherit the video style. Background belongs to the canvas.
   expect(
-    host.querySelector<HTMLFieldSetElement>('[data-style-tab="background"] fieldset')!.disabled
+    host.querySelector<HTMLFieldSetElement>('[data-style-tab="header"] fieldset')!.disabled
   ).toBe(true);
   const customButton = [...host.querySelectorAll<HTMLButtonElement>('button')].find(
     (node) => node.textContent === 'gallery.videoReview.styleModeCustom'
@@ -1740,7 +1701,7 @@ it('routes selected Style modes and transitions to the style commands', async ()
   act(() => customButton.click());
   expect(setFamilyInherited).toHaveBeenCalledExactlyOnceWith(
     'style-inherit-1',
-    'background',
+    'windowHeader',
     false
   );
   expect(updateBackground).not.toHaveBeenCalled();

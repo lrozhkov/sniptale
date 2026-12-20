@@ -4,13 +4,17 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import { reviewAdvancedContentBaseline } from '../../features/video/review/document';
+import { compositionOf, compositionTrack } from '../../features/video/review/montage/composition';
 import { editSequence } from '../../features/video/review/montage/commands';
 import { sequenceFixture } from '../../features/video/review/montage/test-support';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
 import { createReviewCommandFixture } from './editor-fixture.test-support';
-import { ReviewSequencePositionButton } from './sequence-position';
+import { compositionKeyTime, ReviewSequencePositionButton } from './sequence-position';
 import { ReviewSequencePositionLane } from './sequence-position';
-import { BaseVideoPosition, ReviewSequencePositionInspector } from './sequence-position-inspector';
+import { ReviewToolbar } from './timeline-chrome';
+import { ReviewSelectionActionsSurface } from './selection-actions';
+import { TrackVisibility } from './advanced-panels';
+import { ReviewSequencePositionInspector } from './sequence-position-inspector';
 import { SequenceControlsContext, useReviewSequenceControls } from './sequence-controls';
 import type { LoadedReview } from './use-session';
 import { translate } from '../../platform/i18n';
@@ -21,8 +25,30 @@ vi.mock('../../platform/i18n', async (original) => ({
     .translateCatalogFixture,
 }));
 
-async function mount(portrait = false, bind?: NonNullable<LoadedReview['sequenceMedia']>['bind']) {
+async function mount(
+  portrait = false,
+  bind?: NonNullable<LoadedReview['sequenceMedia']>['bind'],
+  toolbar = false,
+  split: boolean | 'trimmed' = false
+) {
   let sequence = sequenceFixture(20);
+  if (split)
+    sequence = editSequence(
+      sequence,
+      { kind: 'split', trackId: 'screen', clipId: 'a1', time: 6 },
+      () => crypto.randomUUID()
+    );
+  if (split === 'trimmed') {
+    for (const range of [
+      { start: 0, end: 2 },
+      { start: 12, end: 20 },
+    ])
+      sequence = editSequence(
+        sequence,
+        { kind: 'cut', trackId: 'screen', range, mode: 'background' },
+        () => crypto.randomUUID()
+      );
+  }
   for (const id of ['C', 'D']) {
     sequence = editSequence(
       sequence,
@@ -78,6 +104,8 @@ async function mount(portrait = false, bind?: NonNullable<LoadedReview['sequence
   document.body.append(host);
   const root = createRoot(host);
   let time = 5;
+  let range: { start: number; end: number } | null =
+    split === 'trimmed' ? null : { start: 5, end: 7 };
   const commands = createReviewCommandFixture(() => ({
     time,
     session,
@@ -99,15 +127,31 @@ async function mount(portrait = false, bind?: NonNullable<LoadedReview['sequence
       editing: false,
       blocked: !!state.pending,
       selectedObject: false,
-      selectTrack: vi.fn(),
+      selectTrack: () => {
+        if (split) range = null;
+      },
       seek: (value) => {
         time = value;
       },
-      range: { start: 5, end: 7 },
+      range,
     })!;
-    const track = controls.track!;
+    const track = compositionTrack(compositionOf(controls.sequence), controls.track!);
     return (
       <SequenceControlsContext.Provider value={controls}>
+        {toolbar && (
+          <ReviewSelectionActionsSurface selection={{ kind: 'none' }} visible disabled={false}>
+            <ReviewToolbar
+              duration={20}
+              time={time}
+              playing={false}
+              onPlay={vi.fn()}
+              zoom={1}
+              onZoom={vi.fn()}
+              onNavigate={vi.fn()}
+              navigation={{ start: 0, end: 20 }}
+            />
+          </ReviewSelectionActionsSurface>
+        )}
         <ReviewSequencePositionButton controls={controls} blocked={false} />
         {['screen', 'C', 'D'].map((trackId) => (
           <button
@@ -125,11 +169,19 @@ async function mount(portrait = false, bind?: NonNullable<LoadedReview['sequence
             type="button"
             key={id}
             data-base={id}
-            onClick={() => controls.select({ trackId: id })}
+            onClick={() =>
+              controls.select({
+                trackId: id,
+                positionId: track.positions.findLast((entry) => entry.time <= time)?.id ?? null,
+              })
+            }
           />
         ))}
-        <BaseVideoPosition key={track.id} controls={controls} track={track} />
         <ReviewSequencePositionInspector />
+        {controls.focus.positionId === undefined && (
+          <TrackVisibility controls={controls} track={track} />
+        )}
+        <button data-track-time="" onClick={() => controls.select({ trackId: track.id })} />
       </SequenceControlsContext.Provider>
     );
   }
@@ -138,7 +190,8 @@ async function mount(portrait = false, bind?: NonNullable<LoadedReview['sequence
     await act(async () => root.render(<Timeline />));
   };
   await render(5);
-  const tracks = () => session.getSnapshot().document.sequence!.tracks;
+  const raw = () => session.getSnapshot().document.sequence!;
+  const tracks = () => raw().tracks.map((track) => compositionTrack(compositionOf(raw()), track));
   const history = () => session.getSnapshot().snapshot.workspace.history;
   const click = (selector: string) =>
     act(async () => host.querySelector<HTMLButtonElement>(selector)!.click());
@@ -167,6 +220,7 @@ async function mount(portrait = false, bind?: NonNullable<LoadedReview['sequence
   return {
     host,
     session,
+    raw,
     tracks,
     history,
     click,
@@ -216,25 +270,30 @@ it('creates and selects a point from the toolbar without opening a tool first', 
   }
 });
 
-it('rejects competing layouts and accepts a retry without changing private keys', async () => {
+it('changes the frame from another video at the same instant without creating a competing key', async () => {
   const test = await mount();
   try {
     await test.click('[data-layer=C]');
     await test.button('sequencePosition');
     await test.layout(translate('gallery.videoReview.sequenceLayoutPair'));
-    const camera = test.tracks()[1]!;
-    expect(camera.positions).toMatchObject([
+    expect(test.tracks()[1]!.positions).toMatchObject([
       { time: 5, layout: { kind: 'pair', partnerId: 'screen' } },
     ]);
-    await test.click('[data-layer=D]');
-    await test.layout(translate('gallery.videoReview.sequenceLayoutPair'));
-    expect(test.host.querySelector('[role=alert]')?.textContent).toContain('0:05.000');
-    expect(test.history()).toHaveLength(2);
-    expect(test.tracks()[2]?.position.layout.kind).toBe('full');
-    await test.layout(translate('gallery.videoReview.sequenceLayoutWindow'));
+    await test.click('[data-base=D]');
+    await test.layout(translate('gallery.videoReview.sequenceLayoutGrid'));
     expect(test.host.querySelector('[role=alert]')).toBeNull();
+    expect(test.raw().composition?.points).toHaveLength(1);
+    expect(test.raw().tracks.every((entry) => !entry.positions.length)).toBe(true);
+    expect(test.tracks()[1]!.positions[0]!.layout).toEqual({
+      kind: 'grid',
+      partnerIds: ['screen', 'D'],
+    });
+    expect(
+      [...test.host.querySelectorAll('[data-review-cell]')].map((cell) =>
+        cell.getAttribute('data-review-cell')
+      )
+    ).toEqual(['C', 'screen', 'D']);
     expect(test.history()).toHaveLength(3);
-    expect(test.tracks()[1]).toEqual(camera);
   } finally {
     await test.dispose();
   }
@@ -251,7 +310,12 @@ it('navigates and reuses each point, moves one marker and undoes removal in the 
     expect(
       test.host.querySelector('[data-ui="gallery.videoReview.sequencePositionInspector"]')
     ).not.toBeNull();
+    const removePoint = () =>
+      test.host.querySelector<HTMLButtonElement>(
+        '[data-ui="gallery.videoReview.sequencePositionRemove"]'
+      );
     await test.click('[data-layer=C]');
+    expect(removePoint()?.disabled).toBe(true);
     for (const [time, action] of [
       [5, translate('gallery.videoReview.sequenceLayoutPair')],
       [10, translate('gallery.videoReview.webcamPlacement_full')],
@@ -285,6 +349,7 @@ it('navigates and reuses each point, moves one marker and undoes removal in the 
       );
     });
     expect(keys().map((entry) => entry.time)).toEqual([5, 11, 15]);
+    expect(removePoint()?.disabled).toBe(false);
     await test.button('sequencePositionRemove');
     expect(markers()).toHaveLength(2);
     await act(async () => {
@@ -345,7 +410,6 @@ it('changes panel sides and ratios, swaps grid participants and restores the hid
       screenBehavior: 'shift',
     });
     await test.layout(translate('gallery.videoReview.sequenceLayoutGrid'));
-    await test.named(translate('gallery.videoReview.sequenceAddParticipant'));
     expect(test.tracks()[1]?.position.layout).toEqual({
       kind: 'grid',
       partnerIds: ['screen', 'D'],
@@ -357,9 +421,15 @@ it('changes panel sides and ratios, swaps grid participants and restores the hid
     await test.layout(translate('gallery.videoReview.sequenceLayoutColumn'));
     expect(test.tracks()[1]?.position.layout).toEqual({
       kind: 'column',
-      partnerIds: ['D', 'screen'],
+      ownerIndex: 1,
+      partnerIds: ['screen', 'D'],
     });
-    await test.click('[role="tab"][aria-controls$="-sequence-timing"]');
+    await test.click('[role="tab"][aria-controls$="-sequence-video"]');
+    expect(test.host.textContent).not.toContain(translate('gallery.videoReview.webcamHideRange'));
+    expect(test.host.textContent).not.toContain(
+      translate('gallery.videoReview.sequenceShiftTrack')
+    );
+    await test.click('[data-track-time]');
     await test.named(translate('gallery.videoReview.webcamHideRange'));
     expect(test.tracks()[1]?.hidden).toEqual([{ start: 5, end: 7 }]);
     const count = test.history().length;
@@ -421,15 +491,16 @@ it('uses the same placement interval in the track and key inspector without edit
     await test.render(10);
     await test.button('sequencePosition');
     await test.layout(translate('gallery.videoReview.webcamPlacement_full'));
-    await test.click('[data-base=D]');
     await test.render(7);
+    await test.click('[data-base=D]');
     const interval = () => test.host.querySelector('[data-review-position-period]')?.textContent;
     expect(interval()).toContain('0:05');
     expect(interval()).toContain('0:10');
     await test.layout(translate('gallery.videoReview.sequenceLayoutPair'));
     expect(test.tracks()[2]!.position).toEqual(base);
     expect(test.tracks()[2]!.positions.map((entry) => entry.layout.kind)).toEqual(['pair', 'full']);
-    await test.click('[data-review-position-period]');
+    await test.named(translate('gallery.videoReview.sequencePreviousPosition'));
+    await test.named(translate('gallery.videoReview.sequenceNextPosition'));
     expect(test.time()).toBe(5);
     expect(
       test.host.querySelectorAll('[data-ui="gallery.videoReview.sequenceLayout"]')
@@ -448,7 +519,7 @@ it('opens one shared frame from either participant and exchanges sides without t
   try {
     await test.click('[data-base=C]');
     await test.layout(translate('gallery.videoReview.sequenceLayoutPair'));
-    const privateTrack = test.tracks()[0];
+    const privateTrack = test.raw().tracks[0];
     await test.click('[data-base=screen]');
     const slots = () =>
       Array.from(test.host.querySelectorAll('[data-review-cell]'), (el) =>
@@ -457,7 +528,7 @@ it('opens one shared frame from either participant and exchanges sides without t
     expect(slots()).toEqual(['screen', 'C']);
     await test.button('sequenceSwap');
     expect(slots()).toEqual(['C', 'screen']);
-    expect(test.tracks()[0]).toEqual(privateTrack);
+    expect(test.raw().tracks[0]).toEqual(privateTrack);
     expect(test.tracks()[1]!.position.split).toBe('left');
     expect(test.history()).toHaveLength(2);
     await act(async () => {
@@ -466,13 +537,13 @@ it('opens one shared frame from either participant and exchanges sides without t
     expect(slots()).toEqual(['screen', 'C']);
     await test.layout(translate('gallery.videoReview.webcamPlacement_full'));
     expect(slots()).toEqual([]);
-    expect(test.tracks()[0]).toEqual(privateTrack);
+    expect(test.raw().tracks[0]).toEqual(privateTrack);
   } finally {
     await test.dispose();
   }
 });
 
-it('adds a point from the other participant without hiding its private key', async () => {
+it('adds a shared point from the other participant without storing private keys', async () => {
   const test = await mount();
   try {
     await test.click('[data-base=C]');
@@ -480,16 +551,16 @@ it('adds a point from the other participant without hiding its private key', asy
     await test.layout(translate('gallery.videoReview.sequenceLayoutPair'));
     await test.click('[data-base=screen]');
     await test.render(7);
-    const original = test.tracks()[0];
+    const original = test.raw().tracks[0];
     await test.button('sequencePosition');
-    expect(test.tracks()[0]).toEqual(original);
+    expect(test.raw().tracks[0]).toEqual(original);
     expect(test.tracks()[1]!.positions.map((entry) => [entry.time, entry.layout.kind])).toEqual([
       [5, 'pair'],
       [7, 'pair'],
     ]);
     await test.layout(translate('gallery.videoReview.sequenceLayoutWindow'));
-    expect(test.tracks()[1]!.positions[1]!.layout.kind).toBe('window');
-    expect(test.tracks()[0]).toEqual(original);
+    expect(test.tracks()[0]!.positions[1]!.layout.kind).toBe('window');
+    expect(test.raw().tracks[0]).toEqual(original);
     await test.button('sequencePosition');
     expect(test.tracks()[1]!.positions).toHaveLength(2);
   } finally {
@@ -510,8 +581,9 @@ it('edits the shared key at the cursor without moving focus or rewriting the bas
     expect(test.tracks()[1]!.positions).toMatchObject([{ time: 5, split: 'left' }]);
     expect(
       test.host.querySelector('[data-ui="gallery.videoReview.sequencePositionInspector"]')
-    ).toBeNull();
+    ).not.toBeNull();
     await test.render(4);
+    await test.click('[data-base=screen]');
     expect(test.host.querySelectorAll('[data-review-cell]')).toHaveLength(0);
   } finally {
     await test.dispose();
@@ -560,7 +632,7 @@ it('crops the camera with its own media and releases the view on abort', async (
   const test = await mount(false, bind);
   try {
     await test.click('[data-layer=C]');
-    await test.click('[role="tab"][aria-controls$="-sequence-crop"]');
+    await test.click('[role="tab"][aria-controls$="-sequence-video"]');
     const props = preview.mock.calls.at(-1)![0];
     const controller = new AbortController();
     expect(await props.sourceUrl!(controller.signal)).toBe('blob:camera');
@@ -573,6 +645,528 @@ it('crops the camera with its own media and releases the view on abort', async (
     expect(test.tracks()[0]!.position.crop).toBeUndefined();
   } finally {
     preview.mockRestore();
+    await test.dispose();
+  }
+});
+
+it('keeps video selection out of the shared backdrop and shows it only for individual controls', async () => {
+  const test = await mount();
+  try {
+    await test.click('[data-layer=C]');
+    await test.click('[role="tab"][aria-controls$="-sequence-background"]');
+    const inspector = test.host.querySelector(
+      '[data-ui="gallery.videoReview.sequencePositionInspector"]'
+    )!;
+    expect(
+      inspector.querySelector('[data-ui="gallery.videoReview.backgroundInspector"]')
+    ).toBeTruthy();
+    expect(inspector.textContent).not.toContain(translate('gallery.videoReview.sequenceElement'));
+    await test.click('[role="tab"][aria-controls$="-sequence-video"]');
+    expect(
+      inspector.querySelector('[data-ui="gallery.videoReview.backgroundInspector"]')
+    ).toBeNull();
+    expect(inspector.textContent).toContain(translate('gallery.videoReview.sequenceElement'));
+  } finally {
+    await test.dispose();
+  }
+});
+
+it('seeks to empty space on the shared lane and selects the interval under the pointer', async () => {
+  const test = await mount();
+  try {
+    await test.click('[data-layer=C]');
+    await test.button('sequencePosition');
+    const lane = test.host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.sequencePositionLane"]'
+    )!;
+    vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 0, 400, 32));
+    const press = (clientX: number) =>
+      act(async () => {
+        lane.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX }));
+      });
+    const count = test.history().length;
+    await press(140);
+    expect(test.time()).toBeCloseTo(2);
+    expect(lane.querySelector('button')!.getAttribute('aria-pressed')).toBe('false');
+    await press(360);
+    expect(test.time()).toBeCloseTo(13);
+    expect(lane.querySelector('button')!.getAttribute('aria-pressed')).toBe('true');
+    expect(test.history()).toHaveLength(count);
+  } finally {
+    await test.dispose();
+  }
+});
+
+it.each([true, false])(
+  'keeps the released composition marker in place while the move is pending (accepted: %s)',
+  async (accepted) => {
+    const test = await mount();
+    let elapsed = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => elapsed);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    try {
+      await test.button('sequencePosition');
+      const commit = test.session.commitSequence.bind(test.session);
+      const save = vi
+        .spyOn(test.session, 'commitSequence')
+        .mockImplementationOnce(async (...args) => {
+          await gate;
+          if (!accepted) throw new Error('refused');
+          return commit(...args);
+        });
+      const lane = test.host.querySelector<HTMLElement>(
+        '[data-ui="gallery.videoReview.sequencePositionLane"]'
+      )!;
+      vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 32));
+      const marker = () =>
+        lane.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.webcamPosition"]')!;
+      Object.assign(marker(), {
+        setPointerCapture: vi.fn(),
+        hasPointerCapture: () => true,
+        releasePointerCapture: vi.fn(),
+      });
+      const pointer = (type: string, clientX: number) =>
+        act(() => {
+          const event = new MouseEvent(type, { bubbles: true, clientX, button: 0, altKey: true });
+          Object.defineProperty(event, 'pointerId', { value: 1 });
+          marker().dispatchEvent(event);
+        });
+      pointer('pointerdown', 100);
+      elapsed = 150;
+      pointer('pointermove', 140);
+      expect(marker().style.left).toBe('35%');
+      pointer('pointerup', 140);
+      pointer('lostpointercapture', 140);
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(test.raw().composition!.points[0]!.time).toBe(5);
+      expect(marker().style.left).toBe('35%');
+      expect(marker().dataset['reviewSnapStart']).toBe('7');
+      await act(async () => {
+        release();
+      });
+      expect(marker().style.left).toBe(accepted ? '35%' : '25%');
+      expect(test.history()).toHaveLength(accepted ? 2 : 1);
+      if (accepted) {
+        await act(async () => {
+          await test.session.history('undo');
+        });
+        expect(marker().style.left).toBe('25%');
+      }
+    } finally {
+      release();
+      clock.mockRestore();
+      await test.dispose();
+    }
+  }
+);
+
+it('duplicates the entire layout and swaps the selected copy in one undoable move', async () => {
+  const test = await mount(false, undefined, true);
+  const slot =
+    '[data-ui="gallery.videoReview.selectionActions"] [data-selection-slot="duplicate"] button';
+  try {
+    await test.click('[data-layer=C]');
+    expect(test.host.querySelector(slot)).toBeNull();
+    await test.button('sequencePosition');
+    await test.layout(translate('gallery.videoReview.sequenceLayoutPair'));
+    const original = test.raw().composition!.points[0]!;
+    const button = test.host.querySelector(slot);
+    expect(button?.getAttribute('aria-label')).toBe(
+      translate('gallery.videoReview.sequenceDuplicatePoint')
+    );
+    expect(
+      test.host.querySelectorAll(
+        '[aria-label="' + translate('gallery.videoReview.sequenceDuplicatePoint') + '"]'
+      )
+    ).toHaveLength(1);
+    await test.click(slot);
+    const copy = test.raw().composition!.points[1]!;
+    expect(copy).toEqual({ ...original, time: 6, id: expect.any(String) });
+    expect(copy.id).not.toBe(original.id);
+    expect(test.time()).toBe(6);
+    const selected = () =>
+      test.host.querySelector<HTMLButtonElement>(
+        '[data-ui="gallery.videoReview.webcamPosition"][aria-pressed="true"]'
+      )!;
+    const move = (key: string) =>
+      act(async () => {
+        selected().dispatchEvent(
+          new KeyboardEvent('keydown', { bubbles: true, key, shiftKey: true })
+        );
+      });
+    await move('ArrowLeft');
+    expect(test.raw().composition!.points).toEqual([
+      { ...copy, time: 5 },
+      { ...original, time: 6 },
+    ]);
+    expect(test.time()).toBe(5);
+    await act(async () => {
+      await test.session.history('undo');
+    });
+    expect(test.raw().composition!.points).toEqual([original, copy]);
+    await act(async () => {
+      await test.session.history('undo');
+    });
+    expect(test.raw().composition!.points).toEqual([original]);
+  } finally {
+    await test.dispose();
+  }
+});
+
+it('keeps dragged diamonds apart, swaps on contact and allows crossing in either direction', () => {
+  const left = { id: 'left', time: 2 };
+  const right = { id: 'right', time: 5 };
+  const points = [left, right];
+  const move = (time: number) => compositionKeyTime(points, 10, left, time, 0.02);
+  expect(move(4.7)).toBe(4.6);
+  expect(move(4.99)).toBe(5);
+  expect(move(5.3)).toBe(5.4);
+  expect(move(8)).toBe(8);
+  expect(compositionKeyTime(points, 10, right, 1, 0.02)).toBe(1);
+  expect(compositionKeyTime(points, 5.05, right, 6, 0, true)).toBe(4.9);
+  expect(
+    compositionKeyTime([{ ...left, time: 0 }], 0.05, { ...left, time: 0 }, 1, 0, true)
+  ).toBeUndefined();
+});
+
+it('offers independent background timing only for a change in paint', async () => {
+  const test = await mount();
+  try {
+    await test.click('[data-layer=C]');
+    await test.button('sequencePosition');
+    await test.click('[role="tab"][aria-controls$="-sequence-timing"]');
+    const label = translate('gallery.videoReview.sequenceBackgroundTransition');
+    expect(test.host.textContent).not.toContain(label);
+    const value = test.raw().composition!;
+    const background = {
+      enabled: true,
+      type: 'solid',
+      color: '#112233ff',
+      layout: { padding: 0, cornerRadius: 0 },
+    } as const;
+    await act(async () => {
+      await test.session.commitSequence({
+        kind: 'composition',
+        value: { ...value, points: value.points.map((p) => ({ ...p, background })) },
+      });
+    });
+    await test.choose(label, translate('gallery.videoReview.webcamInstant'));
+    expect(test.raw().composition!.points[0]?.backgroundTransition).toEqual({
+      type: 'none',
+      duration: 0.3,
+    });
+    expect(test.raw().composition!.points[0]?.transition).toEqual(value.points[0]?.transition);
+  } finally {
+    await test.dispose();
+  }
+});
+
+it('distinguishes inheriting the composition background from an explicitly disabled fill', async () => {
+  const test = await mount();
+  try {
+    await test.click('[data-layer=C]');
+    await test.button('sequencePosition');
+    await test.click('[role="tab"][aria-controls$="-sequence-background"]');
+    const selector =
+      '[role="switch"][aria-label="' +
+      translate('gallery.videoReview.sequenceBackgroundKey') +
+      '"]';
+    const inherited = () => test.host.querySelector(selector)?.getAttribute('aria-checked');
+    const inspector = () =>
+      test.host.querySelector('[data-ui="gallery.videoReview.backgroundInspector"]');
+    expect(inherited()).toBe('true');
+    expect(inspector()).toBeNull();
+    await test.click(selector);
+    expect(inherited()).toBe('false');
+    expect(test.raw().composition!.points[0]?.background).toEqual({ enabled: false });
+    expect(inspector()).toBeTruthy();
+    await test.click(selector);
+    expect(inherited()).toBe('true');
+    expect(test.raw().composition!.points[0]).not.toHaveProperty('background');
+    expect(inspector()).toBeNull();
+  } finally {
+    await test.dispose();
+  }
+});
+
+it('selects one timeline range containing two clips and undoes the assignment', async () => {
+  const test = await mount(false, undefined, false, true);
+  try {
+    await test.click('[data-base=screen]');
+    await test.click('[role="tab"][aria-controls$="-sequence-fragment"]');
+    const label = translate('gallery.videoReview.fragmentRange');
+    const option =
+      translate('gallery.videoReview.fragmentMontage')
+        .replace('{track}', translate('gallery.videoReview.sequenceTrack').replace('{number}', '1'))
+        .replace('{count}', '2') + ' · 0:05.000 – 0:07.000';
+    await test.choose(label, option);
+    expect(test.raw().composition?.initial.items[0]?.fragment?.montage?.clips).toHaveLength(2);
+    await act(async () => {
+      await test.session.history('undo');
+    });
+    expect(test.raw().composition).toBeUndefined();
+  } finally {
+    await test.dispose();
+  }
+});
+
+it('generates carousel keys for the chosen presentation and undoes them as a group', async () => {
+  const test = await mount(true);
+  try {
+    await test.click('[data-base=screen]');
+    await test.layout(translate('gallery.videoReview.carousel'));
+    await test.choose(
+      translate('gallery.videoReview.carouselMode'),
+      translate('gallery.videoReview.carousel_orbit')
+    );
+    await test.named(translate('gallery.videoReview.carouselSequence'));
+    await test.named(translate('gallery.videoReview.carouselGenerate'));
+    const points = test.raw().composition!.points;
+    expect(points.length).toBeGreaterThan(1);
+    expect(points[0]?.time).toBe(3);
+    expect(points.every((key) => key.carousel?.mode === 'orbit')).toBe(true);
+    await act(async () => {
+      await test.session.history('undo');
+    });
+    expect(test.raw().composition?.points).toEqual([]);
+    expect(test.raw().composition?.initial.carousel?.mode).toBe('orbit');
+  } finally {
+    await test.dispose();
+  }
+});
+
+it.each(['window', 'pair', 'column', 'carousel'] as const)(
+  'adds independent fragments to %s without changing timeline sources',
+  async (layout) => {
+    const test = await mount();
+    try {
+      await test.click('[data-base=screen]');
+      const labels = {
+        window: 'sequenceLayoutWindow',
+        pair: 'sequenceLayoutPair',
+        column: 'sequenceLayoutColumn',
+        carousel: 'carousel',
+      } as const;
+      await test.layout(translate(`gallery.videoReview.${labels[layout]}`));
+      const tracks = test.raw().tracks;
+      await test.click('[role="tab"][aria-controls$="-sequence-fragment"]');
+      await test.choose(
+        translate('gallery.videoReview.fragmentMode'),
+        translate('gallery.videoReview.fragment_fragment')
+      );
+      await test.choose(
+        translate('gallery.videoReview.fragmentPlayback'),
+        translate('gallery.videoReview.fragment_repeat')
+      );
+      await test.named(translate('gallery.videoReview.fragmentAdd'));
+      const composition = test.raw().composition!;
+      const added = composition.slots![0]!;
+      expect(composition.initial.items.find((item) => item.id === added)?.fragment?.mode).toBe(
+        'repeat'
+      );
+      expect(test.raw().tracks).toEqual(tracks);
+      if (layout === 'carousel') expect(composition.initial.carousel?.ids).toContain(added);
+      await test.choose(
+        translate('gallery.videoReview.fragmentMode'),
+        translate('gallery.videoReview.fragment_still')
+      );
+      expect(
+        test.raw().composition!.initial.items.find((item) => item.id === added)?.fragment?.mode
+      ).toBe('still');
+      await test.named(translate('gallery.videoReview.fragmentRemove'));
+      expect(test.raw().composition?.slots ?? []).not.toContain(added);
+      expect(test.raw().tracks).toEqual(tracks);
+    } finally {
+      await test.dispose();
+    }
+  }
+);
+
+it('can switch an individual clip to another file and return to timeline playback', async () => {
+  const test = await mount(true);
+  try {
+    await test.click('[data-base=screen]');
+    await test.click('[role="tab"][aria-controls$="-sequence-fragment"]');
+    await test.choose(
+      translate('gallery.videoReview.fragmentRange'),
+      translate('gallery.videoReview.sequenceTrack').replace('{number}', '1') +
+        ' · 0:05.000 – 0:07.000'
+    );
+    const current = () =>
+      test.raw().composition?.initial.items.find((item) => item.id === 'screen')?.fragment;
+    expect(current()).toMatchObject({ start: 5, end: 7 });
+    await test.named(translate('gallery.videoReview.fragmentFile'));
+    const file = [...document.querySelectorAll<HTMLButtonElement>('[role=option]')].at(-1)!;
+    await act(async () => file.click());
+    expect(current()).toMatchObject({ sourceId: 'D', start: 0, end: 20 });
+    await test.choose(
+      translate('gallery.videoReview.fragmentMode'),
+      translate('gallery.videoReview.fragment_timeline')
+    );
+    expect(current()).toBeFalsy();
+  } finally {
+    await test.dispose();
+  }
+});
+
+it('edits carousel order, membership and direction independently of the timeline', async () => {
+  const test = await mount();
+  try {
+    await test.click('[data-base=screen]');
+    await test.layout(translate('gallery.videoReview.carousel'));
+    const carousel = () => test.raw().composition!.initial.carousel!;
+    const first = translate('gallery.videoReview.sequenceTrack').replace('{number}', '1');
+    await test.named(translate('gallery.videoReview.carouselVertical'));
+    await test.choose(
+      translate('gallery.videoReview.carouselDirection'),
+      translate('gallery.videoReview.carousel_backward')
+    );
+    await test.named(translate('gallery.videoReview.carouselLoop'));
+    expect(carousel()).toMatchObject({ vertical: true, loop: false, direction: 'backward' });
+    await test.named(translate('gallery.videoReview.carouselExtra'));
+    await test.named(translate('gallery.videoReview.carouselPlace') + ' increase');
+    expect(carousel().ids[1]).toBe('screen');
+    await test.named(translate('gallery.videoReview.carouselRemove'));
+    expect(carousel().ids).not.toContain('screen');
+    await test.choose(translate('gallery.videoReview.carouselAdd'), first);
+    await test.choose(translate('gallery.videoReview.carouselCenter'), first);
+    expect(carousel().centerId).toBe('screen');
+    expect(carousel().ids.at(-1)).toBe('screen');
+  } finally {
+    await test.dispose();
+  }
+});
+
+it('changes grid flow, spacing and per-video decoration without replacing the video', async () => {
+  const test = await mount();
+  try {
+    await test.click('[data-base=screen]');
+    await test.layout(translate('gallery.videoReview.sequenceLayoutGrid'));
+    await test.choose(
+      translate('gallery.videoReview.gridLast'),
+      translate('gallery.videoReview.grid_center')
+    );
+    await test.named(translate('gallery.videoReview.gridCount') + ' decrease');
+    expect(test.tracks()[0]!.position).toMatchObject({ lastRow: 'center', gridColumns: 1 });
+    await test.named(translate('gallery.videoReview.sequenceRows'));
+    expect(test.tracks()[0]!.position.gridFlow).toBe('rows');
+    await test.named(translate('gallery.videoReview.sequenceSpacing'));
+    await test.named(translate('gallery.videoReview.sequenceOuterPadding') + ' increase');
+    await test.named(translate('gallery.videoReview.sequenceVideoGap') + ' increase');
+    expect(test.raw().composition?.initial.padding).toBeGreaterThan(0);
+    await test.named(translate('gallery.videoReview.sequenceResetSpacing'));
+    expect(test.raw().composition?.initial.padding).toBeUndefined();
+    await test.click('[role="tab"][aria-controls$="-sequence-video"]');
+    await test.named(translate('gallery.videoReview.sequenceFit'));
+    await test.named(translate('gallery.videoReview.sequenceVideoStyle'));
+    await test.named(translate('gallery.videoReview.sequenceBorder') + ' increase');
+    await test.named(translate('gallery.videoReview.sequenceApplyAll'));
+    const items = () => test.raw().composition!.initial.items;
+    expect(items().filter((item) => item.border?.width === 1)).toHaveLength(3);
+    await test.named(translate('gallery.videoReview.sequenceDecorationReset'));
+    expect(items().find((item) => item.id === 'screen')?.border).toBeUndefined();
+    expect(items().find((item) => item.id === 'C')?.border?.width).toBe(1);
+  } finally {
+    await test.dispose();
+  }
+});
+
+it('adds another window from the underlying track without removing picture-in-picture', async () => {
+  const test = await mount();
+  try {
+    await test.click('[data-base=C]');
+    await test.layout(translate('gallery.videoReview.sequenceLayoutWindow'));
+    await test.click('[data-base=screen]');
+    await test.click('[role="tab"][aria-controls$="-sequence-fragment"]');
+    await test.named(translate('gallery.videoReview.fragmentAdd'));
+    const scene = test.raw().composition!;
+    const item = (id: string) => scene.initial.items.find((entry) => entry.id === id);
+    expect(item(scene.slots![0]!)?.position?.layout.kind).toBe('window');
+    expect(item('C')?.hidden).not.toBe(true);
+  } finally {
+    await test.dispose();
+  }
+});
+
+it('bounds unselected montages by the first and last uncut clips', async () => {
+  const test = await mount(false, undefined, false, 'trimmed');
+  try {
+    await test.click('[data-base=screen]');
+    await test.click('[role="tab"][aria-controls$="-sequence-fragment"]');
+    await test.named(translate('gallery.videoReview.fragmentClip'));
+    const first = document.querySelector<HTMLButtonElement>('[role=option]')!;
+    await act(async () => first.click());
+    expect(test.raw().composition?.initial.items[0]?.fragment).toMatchObject({ start: 2, end: 12 });
+  } finally {
+    await test.dispose();
+  }
+});
+
+it('can pick a still beyond the old out point inside a captured clip', async () => {
+  const test = await mount(false, undefined, false, true);
+  try {
+    await test.click('[data-base=screen]');
+    await test.click('[role="tab"][aria-controls$="-sequence-fragment"]');
+    await test.named(translate('gallery.videoReview.fragmentRange'));
+    const first = document.querySelector<HTMLButtonElement>('[role=option]')!;
+    await act(async () => first.click());
+    await test.choose(
+      translate('gallery.videoReview.fragmentMode'),
+      translate('gallery.videoReview.fragment_still')
+    );
+    await test.named(translate('gallery.videoReview.fragmentIn') + ' increase');
+    expect(test.raw().composition?.initial.items[0]?.fragment).toMatchObject({
+      start: 5.01,
+      end: 20,
+      mode: 'still',
+    });
+  } finally {
+    await test.dispose();
+  }
+});
+
+it('retains the only virtual picture-in-picture window when adding another from the base', async () => {
+  const test = await mount();
+  try {
+    const fragment = { sourceId: 'A', start: 2, end: 6, mode: 'hold' as const };
+    const position = {
+      layout: { kind: 'window' as const },
+      placement: { x: 0.6, y: 0.6, width: 0.36, height: 0.36 },
+    };
+    await act(async () => {
+      for (const trackId of ['C', 'D'])
+        await test.session.commitSequence({ kind: 'delete-track', trackId });
+      await test.session.commitSequence({
+        kind: 'composition',
+        value: {
+          slots: ['slot-1'],
+          initial: { soloId: null, items: [{ id: 'slot-1', hidden: false, position, fragment }] },
+          points: [],
+        },
+      });
+    });
+    const base = test.raw().tracks;
+    expect(base.map((track) => track.id)).toEqual(['screen']);
+    await test.click('[data-base=screen]');
+    await test.click('[role="tab"][aria-controls$="-sequence-fragment"]');
+    await test.named(translate('gallery.videoReview.fragmentAdd'));
+    const next = test.raw().composition!;
+    expect(next.slots).toHaveLength(2);
+    expect(next.initial.items.find((item) => item.id === 'slot-1')).toMatchObject({
+      hidden: false,
+      position,
+      fragment,
+    });
+    expect(next.initial.items.find((item) => item.id === next.slots![1])).toMatchObject({
+      hidden: false,
+      position: { layout: { kind: 'window' } },
+    });
+    expect(test.tracks()[0]!.position.layout.kind).toBe('full');
+    expect(test.raw().tracks).toEqual(base);
+  } finally {
     await test.dispose();
   }
 });

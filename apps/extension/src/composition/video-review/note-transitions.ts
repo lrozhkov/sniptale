@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-export type ReviewBeforeAction = (action: () => void) => void;
+export type ReviewBeforeAction = (action: () => void, refused?: () => void) => void;
 
 export type ReviewNoteSwitchOptions =
   | { targetId: string; mode: 'select'; upgrade(): void }
@@ -133,8 +133,20 @@ export function createReviewNoteTransitions(args: {
       }
     );
   };
-  const beforeAction: ReviewBeforeAction = (action) => {
-    void perform(action);
+  const beforeAction: ReviewBeforeAction = (action, refused) => {
+    if (!refused) {
+      void perform(action);
+      return;
+    }
+    const result = perform(() => {
+      action();
+      return true;
+    });
+    if (result === undefined) refused();
+    else if (result instanceof Promise)
+      void result.then((accepted) => {
+        if (!accepted) refused();
+      });
   };
   return { leave, beforeAction, perform, performNoteSwitch };
 }
@@ -182,6 +194,14 @@ export function deferReviewGesture(
   let cancelled = false;
   let commit: (() => void) | null = null;
   let onCancel: (() => void) | null = null;
+  const cancel = () => {
+    if (cancelled) return;
+    cancelled = true;
+    const cancelAction = onCancel;
+    commit = null;
+    onCancel = null;
+    cancelAction?.();
+  };
   (beforeAction ?? ((action) => action()))(() => {
     if (cancelled) return;
     ready = true;
@@ -190,7 +210,7 @@ export function deferReviewGesture(
     commit = null;
     onCancel = null;
     pending?.();
-  });
+  }, cancel);
   return {
     select() {
       if (cancelled) return;
@@ -211,13 +231,6 @@ export function deferReviewGesture(
         onCancel = cancelAction ?? null;
       }
     },
-    cancel() {
-      if (cancelled) return;
-      cancelled = true;
-      const cancelAction = onCancel;
-      commit = null;
-      onCancel = null;
-      cancelAction?.();
-    },
+    cancel,
   };
 }

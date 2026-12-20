@@ -535,6 +535,8 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
   });
   const sequenceControls = useReviewSequenceControls({
     selectedLane: selectedTrack,
+    selectedStyleId: props.sourceStyles?.selectedId,
+    selectStyle: props.sourceStyles?.select,
     configuring: configurationVisible,
     waveform: props.audio.sequenceAudio
       ? { trackId: props.audio.sequenceAudio.track.id, wave: props.waveforms?.get('original') }

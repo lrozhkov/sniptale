@@ -2,6 +2,7 @@ import type { QuickEditBackgroundSettings } from '../advanced/types';
 import type { SequenceChange } from './history';
 import type {
   ReviewSequence,
+  SequenceComposition,
   SequenceClip,
   SequenceSource,
   SequenceStyle,
@@ -90,7 +91,14 @@ function mapper(lookup: Lookup) {
     const styles = mapped(item.styles, style);
     return clips === item.clips && styles === item.styles ? next : { ...next, clips, styles };
   }
-  return { source, track, properties, clip, style };
+  function composition(value: SequenceComposition): SequenceComposition {
+    const initial = appearance(value.initial);
+    const points = mapped(value.points, (point) => appearance(point));
+    return initial === value.initial && points === value.points
+      ? value
+      : { ...value, initial, points };
+  }
+  return { source, track, properties, clip, style, composition };
 }
 
 /** A read-only inventory reuses the admitted runs without copying every historical clip. */
@@ -112,9 +120,12 @@ function mapSequence(sequence: ReviewSequence, map: Mapper): ReviewSequence {
   const sources = mapped(sequence.sources, map.source);
   const tracks = mapped(sequence.tracks, map.track);
   // Detached sounds address sources through their local sourceId like video clips.
-  return sources === sequence.sources && tracks === sequence.tracks
+  const composition = sequence.composition && map.composition(sequence.composition);
+  return sources === sequence.sources &&
+    tracks === sequence.tracks &&
+    composition === sequence.composition
     ? sequence
-    : { ...sequence, sources, tracks };
+    : { ...sequence, sources, tracks, ...(composition ? { composition } : {}) };
 }
 
 function mapChange(change: SequenceChange, before: Mapper, after: Mapper): SequenceChange {
@@ -132,6 +143,9 @@ function mapChange(change: SequenceChange, before: Mapper, after: Mapper): Seque
   }
   return {
     ...change,
+    ...(change.composition
+      ? { composition: run(change.composition, before.composition, after.composition) }
+      : {}),
     sources: run(change.sources, before.source, after.source),
     removed: change.removed.map(before.track),
     added: change.added.map(after.track),

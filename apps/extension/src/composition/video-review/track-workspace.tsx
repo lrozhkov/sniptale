@@ -11,6 +11,7 @@ import type { ReviewInspectorTrackView } from './inspector-navigation';
 import { ReviewInspectorSectionNavigation } from './inspector-section-navigation';
 import { ReviewInspectorActionTray, type ReviewInspectorSection } from './inspector-sections';
 import {
+  Palette,
   Film,
   Volume2,
   Keyboard,
@@ -98,19 +99,24 @@ export function ReviewTrackWorkspaceHeading({
   id,
   track,
   onSectionSlot,
+  styleLane,
 }: {
+  styleLane?: boolean;
   id: string;
   track: QuickEditTrack;
   onSectionSlot?: ((node: HTMLSpanElement | null) => void) | undefined;
 }) {
   const video = useContext(SequenceControlsContext);
-  const title =
+  const videoTitle =
     video?.track && video.sequence.tracks.length > 1 && track === 'source'
       ? trackName(video, video.track.id)
       : translate(reviewTrackTitleKeys[track]);
+  const title = styleLane
+    ? translate('gallery.videoReview.overlayStyle') + ' · ' + videoTitle
+    : videoTitle;
   const titleOverflow = useOverflowTitle<HTMLSpanElement>(title);
   const Icon = {
-    source: Film,
+    source: styleLane ? Palette : Film,
     originalAudio: Volume2,
     keyboard: Keyboard,
     mouse: Mouse,

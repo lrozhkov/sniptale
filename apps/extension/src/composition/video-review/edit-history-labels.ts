@@ -787,6 +787,7 @@ export function reviewEditHistoryTitle(operation: ReviewOperation, locale: AppLo
   if (operation.target === 'sequence') {
     if (
       operation.action === 'appearance' ||
+      operation.action === 'style-visibility' ||
       operation.action === 'style' ||
       operation.action === 'split-style' ||
       operation.action === 'remove-style'
@@ -800,6 +801,8 @@ export function reviewEditHistoryTitle(operation: ReviewOperation, locale: AppLo
       return translate('gallery.videoReview.sequenceReplaceSource', locale);
     if (operation.action === 'split') return translate('gallery.videoReview.sequenceSplit', locale);
     if (operation.action === 'trim') return translate('gallery.videoReview.sequenceTrim', locale);
+    if (operation.action === 'composition')
+      return translate('gallery.videoReview.sequenceArrangement', locale);
     if (operation.action === 'position' || operation.action === 'remove-position')
       return translate('gallery.videoReview.webcamPosition', locale);
     if (operation.action === 'sync') return translate('gallery.videoReview.sequenceSync', locale);

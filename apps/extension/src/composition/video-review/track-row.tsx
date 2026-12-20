@@ -280,7 +280,7 @@ type TrackRowProps = {
   leading?: ReactNode;
   label: string;
   videoTrack?: { selected: boolean; select(): void } | undefined;
-  track?: QuickEditTrack;
+  track?: QuickEditTrack | 'composition';
   placeholder?: boolean;
   ruler?: boolean;
   /** Muted output remains editable; controls and selection contours stay distinct. */
@@ -294,7 +294,9 @@ type TrackRowProps = {
 
 /** Shared row geometry keeps track controls outside the time-coordinate surface. */
 export function ReviewTrackRow(props: TrackRowProps) {
-  const track = props.track;
+  // Composition opens the source inspector but scrolls after all video groups.
+  const composition = props.track === 'composition';
+  const track = props.track === 'composition' ? 'source' : props.track;
   const scope = useContext(VideoOwnerContext);
   const shared = useTrackControls(track);
   const controls = useMemo(
@@ -302,7 +304,9 @@ export function ReviewTrackRow(props: TrackRowProps) {
       shared && props.videoTrack
         ? {
             ...shared,
-            configuring: scope ? false : shared.configuring,
+            pinned: !composition && shared.pinned,
+            configuring: scope || composition ? false : shared.configuring,
+            locked: !composition && shared.locked,
             selectedTrack: props.videoTrack.selected ? shared.selectedTrack : null,
             selectTrack: props.videoTrack.select,
           }
@@ -320,7 +324,7 @@ export function ReviewTrackRow(props: TrackRowProps) {
               },
             }
           : shared,
-    [shared, props.videoTrack, scope]
+    [shared, props.videoTrack, scope, composition]
   );
   const unavailable = !!(track && controls?.unavailable);
   const enabled = !!(track && controls?.enabled) && !unavailable && !props.placeholder;
@@ -353,7 +357,7 @@ export function ReviewTrackRow(props: TrackRowProps) {
       ref={placement.body}
       data-review-owner={scope?.id}
       data-review-detail={scope?.detail}
-      data-review-track={track}
+      data-review-track={props.track}
       data-review-track-pinned={
         controls?.pinned && (!scope || (scope.single && !scope.detail)) ? '' : undefined
       }
@@ -397,8 +401,10 @@ export function ReviewTrackRow(props: TrackRowProps) {
             )
           )
             return;
+          // The composition lane selects its own result-time interval at the pointer.
+          if (composition) return;
           // Empty-space gestures on the active lane retain its drawing tool and inspector.
-          if (controls?.selectedTrack === track) return;
+          if (controls?.selectedTrack === track && scope?.detail !== 'style') return;
           controls?.selectTrack?.(track);
         }}
       >
@@ -429,13 +435,13 @@ function ReviewTrackHeader({
   enabled: boolean;
   unavailable: boolean;
 }) {
-  const track = props.track;
+  const track = props.track === 'composition' ? 'source' : props.track;
   const owner = useContext(VideoOwnerContext);
   return (
     <div
       data-review-header-owner={owner?.id}
       data-review-header-detail={owner?.detail}
-      data-review-header-track={track}
+      data-review-header-track={props.track}
       data-review-header-hidden={controls?.hidden ? '' : undefined}
       data-review-header-selected={!!track && controls?.selectedTrack === track ? 'true' : 'false'}
       data-review-header-muted={props.muted ? 'true' : 'false'}
@@ -496,7 +502,7 @@ const ReviewTrackHeaderIdentity = memo(function ReviewTrackHeaderIdentity({
   unavailable,
   ...props
 }: {
-  track: TrackRowProps['track'];
+  track: QuickEditTrack | undefined;
   label: TrackRowProps['label'];
   icon: TrackRowProps['icon'];
   muted: TrackRowProps['muted'];

@@ -1,4 +1,7 @@
-import { editSequenceVisuals } from '../../features/video/review/montage/materials';
+import {
+  pendingVisualSequence,
+  editSequenceVisuals,
+} from '../../features/video/review/montage/materials';
 import { lockedReviewChange } from '../../features/video/review/advanced/track-controls';
 import { mergeReviewContent } from '../../workflows/video-review/content-merge';
 import { parseSourceImageFilterStack } from '../../features/image-filters/contract';
@@ -529,8 +532,13 @@ export function useReviewAdvancedContent(
     (mutate: ContentMutation, target?: ReviewTextTypingTarget): ReviewContentCapture => {
       beforeEdit?.();
       const previous = pending.current.at(-1);
-      const base = previous?.value ?? session.getSnapshot().document.advancedContent;
-      const value = editSequenceVisuals(session.getSnapshot().document.sequence, base, mutate);
+      const { sequence, advancedContent } = session.getSnapshot().document;
+      const base = previous?.value ?? advancedContent;
+      const value = editSequenceVisuals(
+        pendingVisualSequence(sequence, advancedContent, base),
+        base,
+        mutate
+      );
       if (lockedReviewChange(session.getSnapshot().snapshot.workspace.advanced.ui, base, value)) {
         onLocked?.();
         return readCurrentCapture();
@@ -616,6 +624,7 @@ export function useReviewAdvancedContent(
     endTyping,
     reset,
     commands: reviewContentCommands(
+      session,
       (mutation, typing) => {
         stage(mutation, typing);
       },
@@ -631,6 +640,7 @@ export function useReviewAdvancedContent(
 
 /** Authored mutations share the debounced history writer, independent of its React lifecycle. */
 function reviewContentCommands(
+  session: Session,
   stage: (mutation: ContentMutation, typing?: ReviewTextTypingTarget) => void,
   stageWithCapture: (
     mutation: ContentMutation,
@@ -791,6 +801,7 @@ function reviewContentCommands(
     },
     setWindowHeader: (windowHeader: QuickEditAdvancedState['windowHeader']) =>
       stage((content) => {
+        if (session.getSnapshot().document.sequence) return content;
         const { windowHeader: _previous, ...rest } = content;
         return windowHeader ? { ...rest, windowHeader } : rest;
       }),

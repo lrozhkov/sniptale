@@ -54,17 +54,6 @@ export function arrangementOrder(
   };
 }
 
-/** The authored frame is still editable while a participant has no sample. */
-export function sharedPositionAt(sequence: ReviewSequence, participant: string, time: number) {
-  for (const track of sequence.tracks) {
-    const key = track.positions.findLast((point) => point.time <= time);
-    const value = key ?? track.position;
-    const ids = partners(value.layout);
-    if (ids.length && (track.id === participant || ids.includes(participant)))
-      return { track, key };
-  }
-}
-
 /** A removal releases shared panels in both directions, including points held under a cut. */
 export function positionPartners(sequence: ReviewSequence, track: SequenceTrack) {
   function linked(item: SequenceTrack) {
@@ -153,7 +142,7 @@ function checkDependencies(before: ReviewSequence, after: ReviewSequence) {
   }
 }
 
-export class SequencePlacementConflict extends RangeError {
+class SequencePlacementConflict extends RangeError {
   constructor(
     readonly targetId: string,
     readonly owners: readonly string[],
@@ -252,7 +241,7 @@ export function removeSequencePosition(
   return replaceTrack(sequence, track, { ...track, positions });
 }
 
-function withoutPartner<T extends SequencePosition>(position: T, id: string): T {
+export function withoutPartner<T extends SequencePosition>(position: T, id: string): T {
   const { layout } = position;
   if (!partners(layout).includes(id)) return position;
   if (layout.kind === 'grid' || layout.kind === 'column') {
@@ -304,7 +293,12 @@ export function releasePlacementTarget(
   return result;
 }
 
-function panels(owner: string, position: SequencePosition, visible: ReadonlySet<string>) {
+function panels(
+  owner: string,
+  position: SequencePosition,
+  visible: ReadonlySet<string>,
+  shared = false
+) {
   const { layout, splitFraming } = position;
   const result = new Map<string, CameraScreenPanel>();
   result.set(owner, layout.kind === 'full' ? FULL_CAMERA_PANEL : position.placement);
@@ -313,34 +307,52 @@ function panels(owner: string, position: SequencePosition, visible: ReadonlySet<
     if (!visible.has(owner) || !visible.has(layout.partnerId)) return result;
     const pair = cameraSplitPanels(
       position.split ?? 'right',
-      position.screenBehavior ?? 'shrink',
-      splitFraming
+      shared && (!position.screenBehavior || position.screenBehavior === 'shrink')
+        ? undefined
+        : (position.screenBehavior ?? 'shrink'),
+      splitFraming,
+      shared ? 0 : undefined
     );
     result.set(owner, pair.camera);
     result.set(layout.partnerId, pair.screen);
   } else if (layout.kind === 'grid') {
     const members = arrangementMembers(owner, layout);
-    const columns = Math.ceil(Math.sqrt(members.length));
+    const columns =
+      position.gridFlow === 'rows'
+        ? 1
+        : position.gridFlow === 'columns'
+          ? members.length
+          : Math.min(members.length, position.gridColumns || Math.ceil(Math.sqrt(members.length)));
     const rows = Math.ceil(members.length / columns);
+    const slack = rows * columns - members.length;
+    const shift =
+      position.lastRow === 'end' ? slack : position.lastRow === 'center' ? slack / 2 : 0;
     members.forEach((id, index) => {
       result.set(id, {
-        x: (index % columns) / columns,
+        x: ((index % columns) + (index >= (rows - 1) * columns ? shift : 0)) / columns,
         y: Math.floor(index / columns) / rows,
         width: 1 / columns,
         height: 1 / rows,
       });
     });
   } else if (layout.kind === 'column') {
+    const side = position.stripSide ?? 'right';
     const { screen, camera } = cameraSplitPanels(
-      'right',
+      side,
       undefined,
-      splitFraming ?? { ratio: '1/3', screenPan: { x: 0, y: 0 } }
+      splitFraming ?? { ratio: '1/3', screenPan: { x: 0, y: 0 } },
+      shared ? 0 : undefined
     );
     const [featured, ...column] = arrangementMembers(owner, layout);
     result.set(featured!, screen);
-    const height = 1 / column.length;
+    const span = 1 / Math.min(column.length, position.columnLimit ?? column.length);
     column.forEach((id, index) => {
-      result.set(id, { ...camera, y: index * height, height });
+      result.set(
+        id,
+        side === 'top' || side === 'bottom'
+          ? { ...camera, x: index * span, width: span }
+          : { ...camera, y: index * span, height: span }
+      );
     });
   }
   return result;
@@ -364,36 +376,39 @@ export function arrangementCells(owner: string, position: SequencePosition) {
   return arrangementMembers(owner, layout).map((id) => ({ id, box: slots.get(id)! }));
 }
 
-function poseAt(track: SequenceTrack, time: number, visible: ReadonlySet<string>) {
+function poseAt(track: SequenceTrack, time: number, visible: ReadonlySet<string>, shared: boolean) {
   const index = track.positions.findLastIndex((point) => point.time <= time);
   const key = track.positions[index];
   const current = key ?? track.position;
+  // Shared composition transitions interpolate the resolved cells in projection.ts.
   const duration =
-    key && key.transition.type !== 'none'
+    !shared && key && key.transition.type !== 'none'
       ? Math.min(key.transition.duration, (track.positions[index + 1]?.time ?? Infinity) - key.time)
       : 0;
   const progress = key && duration > 0 ? Math.min(1, (time - key.time) / duration) : 1;
   const eased = progress * progress * (3 - 2 * progress);
   const previous = progress < 1 ? (track.positions[index - 1] ?? track.position) : current;
-  const to = panels(track.id, current, visible);
-  const from = previous === current ? to : panels(track.id, previous, visible);
+  const to = panels(track.id, current, visible, shared);
+  const from = previous === current ? to : panels(track.id, previous, visible, shared);
   const base = track.position.crop ?? track.decoration?.appearance ?? DEFAULT_CAMERA_APPEARANCE;
   const crop = interpolateCameraCrop(previous.crop ?? base, current.crop ?? base, eased);
   const destination = to.get(track.id)!;
   const panel =
     progress < 1 ? interpolateCameraScreen(from.get(track.id)!, destination, eased) : destination;
-  let placement = panel;
-  if (key?.transition.type === 'shrink' && progress > 0 && progress < 1) {
-    // Match the existing single-camera shrink about the interpolated centre.
-    const scale = 1 - 0.55 * Math.sin(Math.PI * progress) ** 2;
-    placement = {
-      x: panel.x + (panel.width * (1 - scale)) / 2,
-      y: panel.y + (panel.height * (1 - scale)) / 2,
-      width: panel.width * scale,
-      height: panel.height * scale,
-    };
-  }
+  const placement = key?.transition.type === 'shrink' ? shrinkPanel(panel, progress) : panel;
   return { trackId: track.id, start: key?.time ?? 0, placement, crop, from, to, eased };
+}
+
+export function shrinkPanel(panel: CameraScreenPanel, progress: number): CameraScreenPanel {
+  if (progress <= 0 || progress >= 1) return panel;
+  const scale = 1 - 0.55 * Math.sin(Math.PI * progress) ** 2;
+  return {
+    ...panel,
+    x: panel.x + (panel.width * (1 - scale)) / 2,
+    y: panel.y + (panel.height * (1 - scale)) / 2,
+    width: panel.width * scale,
+    height: panel.height * scale,
+  };
 }
 
 interface SequencePlacement {
@@ -420,7 +435,13 @@ export function sequencePlacementsAt(
     )
       visible.add(track.id);
   }
-  const poses = sequence.tracks.map((track) => poseAt(track, time, visible));
+  // Gaps in the shared timeline leave the cell empty, including an absent split partner.
+  const occupied = sequence.composition
+    ? new Set(sequence.tracks.map((track) => track.id))
+    : visible;
+  const poses = sequence.tracks.map((track) =>
+    poseAt(track, time, occupied, !!sequence.composition)
+  );
   const active = new Map<string, ReturnType<typeof poseAt>>();
   const outgoing = new Map<string, ReturnType<typeof poseAt>>();
   for (const pose of poses) {

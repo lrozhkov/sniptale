@@ -333,7 +333,9 @@ function ReviewSelectionActionSlot({
     <span ref={ref} className="review-selection-action-slot" data-selection-slot={action}>
       {command ? (
         <ReviewButton
-          label={action === 'delete' && video ? video.removeLabel : label}
+          label={
+            action === 'delete' && video ? video.removeLabel : (video?.duplicateLabel ?? label)
+          }
           selectionAction={action}
           onClick={command}
         >
@@ -354,6 +356,7 @@ type VideoSelection = {
   ripple?: ReactNode;
   removeLabel: string;
   interval?: (() => void) | undefined;
+  duplicateLabel?: string;
   duplicate?: (() => void) | undefined;
   remove?: (() => void) | undefined;
   clear(): void;

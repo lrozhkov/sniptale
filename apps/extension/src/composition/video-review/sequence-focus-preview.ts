@@ -22,7 +22,10 @@ export function sequenceFocusSample(
   if (!Number.isFinite(time) || time < 0 || !projection.duration) return;
   const tick = Math.round(time * 1e6);
   const instant = time === tick / 1e6 ? (boundaries.get(tick) ?? time) : time;
-  const at = !playing && time === region.end ? previousInstant(instant) : instant;
+  const at =
+    !playing && Math.round(region.end * 1e6) === tick
+      ? previousInstant(Math.min(region.end, instant))
+      : instant;
   if (at < 0 || at >= projection.duration) return;
   const target = visualTarget(sequence, 'focus', region.id, at);
   const { layers } = projection.frameAt(at);

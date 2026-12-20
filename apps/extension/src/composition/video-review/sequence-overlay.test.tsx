@@ -27,7 +27,11 @@ const geometry = createReviewAnnotationGeometry({
   background: { enabled: false },
 })!;
 
-function fixture(header = false, shape: 'rounded' | 'circle' = 'rounded') {
+function fixture(
+  header = false,
+  shape: 'rounded' | 'circle' = 'rounded',
+  fit?: 'contain' | 'cover'
+) {
   const sequence = sequenceFixture();
   const screen = sequence.tracks[0]!;
   const source = {
@@ -68,6 +72,7 @@ function fixture(header = false, shape: 'rounded' | 'circle' = 'rounded') {
     {
       ...sequence,
       tracks: [screen, video],
+      ...(fit ? { composition: { initial: { items: [{ id: video.id, fit }] }, points: [] } } : {}),
       sources: [...sequence.sources, source],
     },
     output,
@@ -115,14 +120,28 @@ it('maps the selected layer through portrait cover, mirror, CSS fitting and the 
 });
 
 it('fits the camera into a styled window without placing controls on its title bar', () => {
-  const { exec, binding } = fixture(true);
+  const { exec, binding } = fixture(true, 'rounded', 'contain');
   const local = selectedSequenceGeometry(exec, binding, geometry, size, 1)!;
-  const topLeft = projectQuickEditPoint(local.layer!.matrix, { x: 540, y: 0 })!;
-  const bottomRight = projectQuickEditPoint(local.layer!.matrix, { x: 0, y: 960 })!;
+  const toStage = (x: number, y: number) =>
+    projectQuickEditPoint(
+      local.layer!.matrix,
+      projectQuickEditPoint(local.contentToViewport, { x, y })!
+    )!;
+  const topLeft = toStage(540, 0);
+  const bottomRight = toStage(0, 960);
+  expect(topLeft.x).toBeLessThan(bottomRight.x);
   expect(topLeft.y).toBeGreaterThan(0);
   expect(topLeft.x).toBeGreaterThan(480);
   expect(bottomRight.x).toBeLessThan(960);
   expect(bottomRight.y).toBeLessThanOrEqual(540.000001);
+});
+
+it('keeps the visible crop below the local title bar when the portrait fills the cell', () => {
+  const { exec, binding } = fixture(true);
+  const local = selectedSequenceGeometry(exec, binding, geometry, size, 1)!;
+  const crop = local.clip.crop!;
+  expect(crop.y).toBeGreaterThan(local.clip.rect.y);
+  expect(crop.y + crop.height).toBeCloseTo(local.clip.rect.y + local.clip.rect.height, 6);
 });
 
 it.each(['rounded', 'circle'] as const)(

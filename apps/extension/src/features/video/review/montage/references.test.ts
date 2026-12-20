@@ -1,3 +1,4 @@
+import { differenceOfSequence } from './change';
 import { expect, it } from 'vitest';
 import type { QuickEditBackgroundSettings } from '../advanced/types';
 import { sequenceDuration } from './clock';
@@ -144,13 +145,18 @@ it('maps active and remembered images including a style only reachable through a
       },
     ],
   };
-  const { edit, history } = author(decorated);
-  const styled = edit({
-    kind: 'style',
-    trackId,
-    replace: false,
-    style: { id: 'poster', start: 3, end: 4, appearance: { background: image('poster') } },
-  });
+  // Legacy projects can still contain private images in history.
+  const styled: ReviewSequence = {
+    ...decorated,
+    tracks: [
+      {
+        ...decorated.tracks[0]!,
+        styles: [{ id: 'poster', start: 3, end: 4, appearance: { background: image('poster') } }],
+      },
+    ],
+  };
+  const { edit, history } = author(styled);
+  history.push(differenceOfSequence(decorated, styled));
   const cut = edit({ kind: 'cut', trackId, range: { start: 2, end: 5 }, mode: 'ripple' });
   expect(cut.tracks[0]!.styles).toEqual([]);
   const refs = collectSequenceReferences(cut, decorated, history);

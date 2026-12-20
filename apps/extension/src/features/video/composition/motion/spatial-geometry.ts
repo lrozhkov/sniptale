@@ -112,7 +112,7 @@ export function quickEditPlaneProjection(
   const g = -focal * r[6]!,
     h = -focal * r[7]!,
     i = 1 - g * cx - h * cy;
-  return [
+  const projection: QuickEditHomography = [
     scale * r[0]! + tx * g,
     scale * r[1]! + tx * h,
     tx * i - scale * (r[0]! * cx + r[1]! * cy),
@@ -123,6 +123,29 @@ export function quickEditPlaneProjection(
     h,
     i,
   ];
+  if (!spatial.fitWindow || !(base.width > 0 && base.height > 0)) return projection;
+  // Keep the cell centre stationary. A single uniform scale preserves perspective
+  // and guarantees the projected edges stay inside the layer raster.
+  const x = base.x + base.width / 2;
+  const y = base.y + base.height / 2;
+  let extent = 1;
+  for (const u of [base.x, base.x + base.width]) {
+    for (const v of [base.y, base.y + base.height]) {
+      const corner = projectQuickEditPoint(projection, { x: u, y: v });
+      if (!corner) return projection;
+      extent = Math.max(
+        extent,
+        (2 * Math.abs(corner.x - x)) / base.width,
+        (2 * Math.abs(corner.y - y)) / base.height
+      );
+    }
+  }
+  if (extent <= 1) return projection;
+  const fit = 1 / extent;
+  return multiplyQuickEditProjections(
+    [fit, 0, x * (1 - fit), 0, fit, y * (1 - fit), 0, 0, 1],
+    projection
+  );
 }
 
 /** Inverse pointer projection; null denotes a degenerate or behind-camera point. */

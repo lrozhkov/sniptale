@@ -1,3 +1,9 @@
+import {
+  compositionTracks,
+  removeCompositionTrack,
+  updateCompositionPosition,
+  validateComposition,
+} from './composition';
 import { sameReviewValue } from '../history-value';
 import { createQuickEditWebcam } from '../advanced/webcam';
 import { isSequenceRate } from '../speed';
@@ -5,7 +11,14 @@ import type { ReviewTransitionSettings } from '../types';
 import { parseSequenceSourceFacts } from '../source-identity';
 import { parkRemovedTargets, retargetVisual, type TargetCommand } from './links';
 import { validateBindingOwners } from './anchors';
-import { overrideAppearance, retainValidJoins, setJoin, setStyle, splitStyle } from './appearance';
+import {
+  validFragmentJoins,
+  overrideAppearance,
+  retainValidJoins,
+  setJoin,
+  setStyle,
+  splitStyle,
+} from './appearance';
 import {
   detachSequenceSound,
   editSequenceSound,
@@ -94,9 +107,11 @@ type TrackCommand =
   | { kind: 'remove-gain'; gainId: string }
   | { kind: 'track-audio'; audio: SequenceAudioSettings }
   | { kind: 'visibility'; visible: boolean }
+  | { kind: 'style-visibility'; visible: boolean }
   | { kind: 'lock'; locked: boolean };
 
 export type SequenceCommand =
+  | { kind: 'composition'; value: NonNullable<ReviewSequence['composition']> }
   | TargetCommand
   | { kind: 'replace-source'; sourceId: string; source: SequenceSource }
   | { kind: 'sound'; soundId: string; edit: SoundEdit }
@@ -280,6 +295,15 @@ function editTrack(track: SequenceTrack, command: TrackCommand, ids: SequenceIds
       return replacement;
     }
     case 'appearance': {
+      const previous =
+        command.clipId === undefined
+          ? track.appearance
+          : requireClip(track, command.clipId).appearance;
+      if (
+        command.value.background?.enabled &&
+        !sameReviewValue(command.value.background, previous?.background)
+      )
+        throw new RangeError('composition-background');
       if (command.clipId === undefined) {
         if (!command.value.background) throw new RangeError('missing-background');
         const appearance = overrideAppearance(
@@ -294,8 +318,18 @@ function editTrack(track: SequenceTrack, command: TrackCommand, ids: SequenceIds
       else delete clip.appearance;
       return sameReviewValue(current, clip) ? track : replaceClip(track, clip);
     }
-    case 'style':
+    case 'style': {
+      const fill = command.style.appearance.background;
+      if (
+        fill?.enabled &&
+        !sameReviewValue(
+          fill,
+          track.styles.find((entry) => entry.id === command.style.id)?.appearance.background
+        )
+      )
+        throw new RangeError('composition-background');
       return setStyle(track, command.style, ids, command.replace);
+    }
     case 'remove-style': {
       const styles = track.styles.filter((item) => item.id !== command.styleId);
       if (styles.length === track.styles.length) throw new RangeError('missing-style');
@@ -314,6 +348,11 @@ function editTrack(track: SequenceTrack, command: TrackCommand, ids: SequenceIds
     }
     case 'track-audio':
       return { ...track, audio: updateSequenceAudio(track.audio, command.audio) };
+    case 'style-visibility': {
+      if (!command.visible) return { ...track, styleHidden: true };
+      const { styleHidden: _hidden, ...shown } = track;
+      return shown;
+    }
     case 'visibility':
       return { ...track, visible: command.visible };
   }
@@ -411,7 +450,52 @@ function replaceSource(
   const sources = existing
     ? sequence.sources.filter((item) => item !== previous)
     : sequence.sources.map((item) => (item === previous ? source : item));
-  return { ...sequence, tracks, sounds, sources };
+  const swapScene = <T extends import('./model').CompositionScene>(scene: T) => ({
+    ...scene,
+    items: scene.items.map((item) => {
+      const fragment = item.fragment;
+      if (!fragment) return item;
+      const montage = fragment.montage;
+      if (
+        fragment.sourceId !== sourceId &&
+        !montage?.clips.some((clip) => clip.sourceId === sourceId)
+      )
+        return item;
+      return {
+        ...item,
+        fragment: {
+          ...fragment,
+          sourceId: fragment.sourceId === sourceId ? source.id : fragment.sourceId,
+          ...(montage
+            ? {
+                montage: {
+                  ...montage,
+                  clips: montage.clips.map((clip) =>
+                    clip.sourceId === sourceId ? { ...clip, sourceId: source.id } : clip
+                  ),
+                },
+              }
+            : {}),
+        },
+      };
+    }),
+  });
+  const composition = sequence.composition;
+  return {
+    ...sequence,
+    tracks,
+    sounds,
+    sources,
+    ...(composition
+      ? {
+          composition: {
+            ...composition,
+            initial: swapScene(composition.initial),
+            points: composition.points.map(swapScene),
+          },
+        }
+      : {}),
+  };
 }
 
 function reduce(
@@ -420,6 +504,12 @@ function reduce(
   ids: SequenceIds,
   lockedAudio: ReadonlySet<SequenceSound['lane']>
 ): ReviewSequence {
+  if (command.kind === 'composition') {
+    const tracks = sequence.tracks.map((track) =>
+      track.positions.length ? { ...track, positions: [] } : track
+    );
+    return { ...sequence, tracks, composition: command.value };
+  }
   if (command.kind === 'target') return retargetVisual(sequence, command, ids);
   if (command.kind === 'sound')
     return editSequenceSound(sequence, command.soundId, command.edit, ids, lockedAudio);
@@ -481,7 +571,19 @@ function reduce(
     }
     case 'delete-track':
       return releasePlacementTarget(
-        { ...sequence, tracks: sequence.tracks.filter((item) => item !== track) },
+        {
+          ...sequence,
+          ...(sequence.composition
+            ? {
+                composition: removeCompositionTrack(
+                  sequence.composition,
+                  track.id,
+                  compositionTracks(sequence)
+                ),
+              }
+            : {}),
+          tracks: sequence.tracks.filter((item) => item !== track),
+        },
         track
       );
     case 'clip-audio': {
@@ -493,8 +595,22 @@ function reduce(
     case 'detach':
       return detachSequenceSound(sequence, track.id, command.clipId, command.lane, ids);
     case 'position':
+      if (sequence.composition) {
+        editable(track);
+        return {
+          ...sequence,
+          composition: updateCompositionPosition(sequence, track.id, command.value),
+        };
+      }
       return setSequencePosition(sequence, track.id, command.value);
     case 'remove-position':
+      if (sequence.composition) {
+        editable(track);
+        const points = sequence.composition.points.filter((point) => point.id !== command.keyId);
+        if (points.length === sequence.composition.points.length)
+          throw new RangeError('placement-key');
+        return { ...sequence, composition: { ...sequence.composition, points } };
+      }
       return removeSequencePosition(sequence, track.id, command.keyId);
     case 'binding':
     case 'split':
@@ -517,6 +633,7 @@ function reduce(
     case 'remove-gain':
     case 'track-audio':
     case 'visibility':
+    case 'style-visibility':
     case 'lock':
       return replaceTrack(sequence, editTrack(track, command, ids));
   }
@@ -595,7 +712,9 @@ export function validateSequence(sequence: ReviewSequence, before?: ReviewSequen
     if (!source.assetId.trim() || !parseSequenceSourceFacts(source))
       throw new RangeError('invalid-source');
   }
-  unique(sequence.tracks);
+  const trackIds = unique(sequence.tracks);
+  if (sequence.composition?.slots?.some((id) => trackIds.has(id)))
+    throw new RangeError('duplicate-identity');
   unique(sequence.tracks.flatMap((track) => track.clips));
   const sounds = unique(sequence.sounds);
   unique(sequence.backgrounds);
@@ -659,6 +778,28 @@ export function validateSequence(sequence: ReviewSequence, before?: ReviewSequen
     checkRanges(sound.gains);
   }
   for (const gap of sequence.backgrounds) checkRanges([gap]);
+  if (sequence.composition)
+    for (const scene of [sequence.composition.initial, ...sequence.composition.points]) {
+      for (const { fragment } of scene.items) {
+        const montage = fragment?.montage;
+        if (!montage) continue;
+        unique(montage.clips);
+        let end = 0;
+        for (const clip of montage.clips) {
+          const source = sources.get(clip.sourceId);
+          checkSpan(clip, source);
+          if (!source?.width || !source.height || clip.start < end - 1e-9)
+            throw new RangeError('fragment-source');
+          end = clipEnd(clip);
+        }
+        if (
+          !validFragmentJoins(montage) ||
+          !montage.clips.some((clip) => clip.start < fragment.end && clipEnd(clip) > fragment.start)
+        )
+          throw new RangeError('fragment-range');
+      }
+    }
+  validateComposition(sequence, before);
   validateSequencePositions(sequence, before);
   validateBindingOwners(sequence);
 }
@@ -676,6 +817,13 @@ export function editSequence(
   const tracks = next.tracks.map((track) => retainValidJoins(retainEmptyGaps(track)));
   const used = new Set(tracks.flatMap((track) => track.clips.map((clip) => clip.sourceId)));
   for (const sound of next.sounds) used.add(sound.sourceId);
+  if (next.composition)
+    for (const scene of [next.composition.initial, ...next.composition.points])
+      for (const { fragment } of scene.items)
+        if (fragment) {
+          used.add(fragment.sourceId);
+          for (const clip of fragment.montage?.clips ?? []) used.add(clip.sourceId);
+        }
   const current = {
     ...next,
     tracks,

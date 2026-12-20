@@ -1,7 +1,8 @@
+import { sequenceFixture } from './montage/test-support';
 import { quickEditFocusConflicts } from './advanced/focus-layout';
 import { createQuickEditSpotlight } from '../project/scene/focus-appearance';
 import { expect, it } from 'vitest';
-import { createQuickEditZoomRegion } from './advanced/zoom';
+import { spatialFocus, createQuickEditZoomRegion } from './advanced/zoom';
 
 import { evaluateQuickEditCameraAtTime } from './advanced/scene';
 import {
@@ -410,4 +411,31 @@ it('protects the gap between linked fixed shots when a third shot moves inside i
   ];
   expect(hasReviewBindingConflict(regions, buildReviewTimeMap(12, []))).toBe(false);
   expect(hasReviewBindingConflict(regions, buildReviewTimeMap(12, [cut(0, 4)]))).toBe(true);
+});
+
+it('checks timeline-bound camera conflicts per video', () => {
+  const sequence = sequenceFixture();
+  const track = sequence.tracks[0]!;
+  const regions = ['a', 'b'].map((id) => ({
+    ...spatialFocus(createQuickEditZoomRegion({ id, at: 1, duration: 3 })),
+    binding: 'timeline' as const,
+  }));
+  const map = buildReviewTimeMap(12, []);
+  expect(hasReviewBindingConflict(regions, map, sequence)).toBe(true);
+  expect(
+    hasReviewBindingConflict(regions, map, {
+      ...sequence,
+      tracks: [
+        track,
+        {
+          ...track,
+          id: 'B',
+          clips: [],
+          bindings: [
+            { id: 'bound', kind: 'focus', itemId: 'b', position: 'layer', time: 'project' },
+          ],
+        },
+      ],
+    })
+  ).toBe(false);
 });

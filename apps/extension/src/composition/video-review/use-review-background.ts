@@ -1,11 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { QuickEditBackgroundSettings } from '../../features/video/review/advanced/types';
-import {
-  type ReviewLayerTarget,
-  layerImageOperation,
-  sequenceBackgroundOperation,
-  withBackgroundImage,
-} from './project-images';
+import { type ReviewLayerTarget, layerImageOperation, withBackgroundImage } from './project-images';
 import type { LoadedReview } from './use-session';
 import { isQuickEditSourceStyleFamilyInherited } from '../../features/video/review/advanced/source-style';
 import { importReviewBackgroundImage } from '../../workflows/video-review/background-image';
@@ -57,6 +52,7 @@ export function useReviewBackgroundImport(args: {
     }
     const sequence =
       target.kind !== 'base' ? args.session.getSnapshot().document.sequence : undefined;
+    if (sequence && target.kind === 'source-style') return;
     const controller = new AbortController();
     running.current = controller;
     setPending(true);
@@ -101,10 +97,6 @@ export function useReviewBackgroundImport(args: {
             await args.session.commit(layerImageOperation(sequence, target.layer, assetId));
             return;
           }
-          if (target.kind === 'source-style' && sequence) {
-            await args.session.commit(sequenceBackgroundOperation(sequence, target.id, assetId));
-            return;
-          }
           await args.session.commit({
             id: crypto.randomUUID(),
             at: Date.now(),
@@ -113,7 +105,8 @@ export function useReviewBackgroundImport(args: {
             after: withBackgroundImage(
               before,
               assetId,
-              target.kind === 'source-style' ? target.id : undefined
+              target.kind === 'source-style' ? target.id : undefined,
+              !!args.session.getSnapshot().document.sequence
             ),
           });
         },

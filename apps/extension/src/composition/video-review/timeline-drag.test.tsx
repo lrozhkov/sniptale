@@ -13,11 +13,12 @@ import {
 } from './timeline-drag';
 import { useReviewNoteTransitions } from './note-transitions';
 
-it.each(['position', 'style'])(
+it.each(['position', 'style', 'composition'])(
   'seeks empty %s rows without stealing marker and grip gestures',
   (detail) => {
     const lane = document.createElement('div');
-    lane.dataset['reviewDetail'] = detail;
+    if (detail === 'composition') lane.dataset['reviewTrack'] = detail;
+    else lane.dataset['reviewDetail'] = detail;
     const blank = lane.appendChild(document.createElement('div'));
     const button = blank.appendChild(document.createElement('button'));
     expect(reviewPlaneLane(blank, false, false, true)).toBe('seek');

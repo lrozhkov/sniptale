@@ -26,7 +26,12 @@ import {
   remapVideoReviewRecordingSource,
 } from './backup-restore';
 import type { VideoWorkspace } from './contracts';
-import { collectReviewAssetReferences, encodePortableReviewAssetRefs } from './asset-refs';
+import {
+  assertPortableReviewAssetRefs,
+  decodePortableReviewAssetRefs,
+  collectReviewAssetReferences,
+  encodePortableReviewAssetRefs,
+} from './asset-refs';
 import {
   createQuickEditAdvancedState,
   createQuickEditAdvancedContent,
@@ -1402,4 +1407,23 @@ it('imports format 4 portable review into physical format 6 without storageForma
   expect(
     fixture.rows.get('video_workspace_history')!.get(JSON.stringify(['recording:imported-f6', 0]))
   ).not.toHaveProperty('effectSnapshots');
+});
+
+it('translates and rejects local composition image keys in the baseline and both history directions', () => {
+  const initial = { background: { assetId: 'image' } };
+  const points = [{ background: { rememberedImage: { assetId: 'previous' } } }];
+  const composition = { initial, points };
+  const change = { composition: { before: composition, after: composition } };
+  const workspace = {
+    advanced: {},
+    baseline: { advancedContent: {}, sequence: { composition } },
+    history: [{ target: 'sequence', change }],
+  };
+  const portable = encodePortableReviewAssetRefs({ workspace }).workspace;
+  expect(JSON.stringify(portable)).not.toContain('"assetId"');
+  expect(JSON.stringify(portable).match(/"assetRef"/g)).toHaveLength(6);
+  assertPortableReviewAssetRefs(portable);
+  expect(decodePortableReviewAssetRefs(portable)).toEqual(workspace);
+  for (const part of [{ baseline: workspace.baseline }, { history: workspace.history }])
+    expect(() => assertPortableReviewAssetRefs(part)).toThrow('local asset id');
 });

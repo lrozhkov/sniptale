@@ -1,3 +1,4 @@
+import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header';
 import { expect, it } from 'vitest';
 import { buildReviewTimeMap, reviewSegmentAtResult, reviewSegmentSourceTime } from '../timeline';
 import { setJoin } from './appearance';
@@ -131,7 +132,12 @@ it('keeps A → B → A repeats independent through random access and history re
       kind: 'style',
       trackId: 'screen',
       replace: false,
-      style: { id: 'last', start: 16, end: 28, appearance: { background: fill } },
+      style: {
+        id: 'last',
+        start: 16,
+        end: 28,
+        appearance: { windowHeader: DEFAULT_WINDOW_HEADER },
+      },
     },
     ids()
   )!;
@@ -143,8 +149,8 @@ it('keeps A → B → A repeats independent through random access and history re
   expect(first.address.sourceTime).toBe(2);
   expect(last.address.sourceTime).toBe(2);
   expect(first.clip.occurrenceId).not.toBe(last.clip.occurrenceId);
-  expect(first.appearance.background).not.toEqual(fill);
-  expect(last.appearance.background).toEqual(fill);
+  expect(first.appearance.windowHeader).toBeUndefined();
+  expect(last.appearance.windowHeader).toEqual(DEFAULT_WINDOW_HEADER);
   expect(view.resultAtAddress(first.address)).toBe(2);
   expect(view.resultAtAddress(last.address)).toBe(18);
   const undo = applySequenceChange(change.after, change.change, 'undo');
@@ -200,7 +206,7 @@ it('keeps moving track properties across a join while sampling both sides and in
   const [main, display, cam] = view.frameAt(5.5).layers;
   expect(main?.join?.left.address.sourceTime).toBe(5.5);
   expect(main?.join?.right.address.sourceTime).toBe(0);
-  expect(main?.join?.left.appearance.background).toEqual(fill);
+  expect(main?.join?.left.appearance.background.enabled).toBe(false);
   expect(main?.join?.right.transition?.progress).toBeCloseTo(1.5 / 4, 9);
   expect(display?.address.sourceTime).toBe(3.5);
   expect(cam?.address.sourceTime).toBe(5.5);

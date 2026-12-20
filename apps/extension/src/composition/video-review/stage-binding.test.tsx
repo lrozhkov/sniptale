@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { createQuickEditAdvancedContent } from '../../features/video/review/advanced/defaults';
 import { createLiveTool } from './live-region-edit';
 import type { QuickEditCanvasSize } from '../../features/video/review/advanced/types';
 import {
@@ -23,7 +24,10 @@ import {
   DEFAULT_CAMERA_PERSPECTIVE,
 } from '../../features/video/project/motion/spatial';
 import type { ReviewStage } from './stage';
-import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
+import { ReviewSequenceContext, useSequenceExecution } from './use-sequence';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
+import { prepareSequenceExecution } from '../../workflows/video-review/sequence-frames';
+import { spatialFocus, createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
 
 import { projectReviewFocus } from '../../features/video/review/focus-edits';
 import {
@@ -55,8 +59,10 @@ let outerFadePlan: Parameters<typeof ReviewStage>[0]['outerFadePlan'];
 let watermark: Parameters<typeof ReviewStage>[0]['watermark'];
 let scene: Parameters<typeof ReviewStage>[0]['scene'];
 let zoom: Parameters<typeof ReviewStage>[0]['zoom'];
+let capturedExecution: ReturnType<typeof useSequenceExecution>;
 vi.mock('./stage', () => ({
   ReviewStage: (props: Parameters<typeof ReviewStage>[0]) => {
+    capturedExecution = useSequenceExecution();
     graphics = props.annotationEffects;
     stageEditing = props.annotationEditing;
     outerFadePlan = props.outerFadePlan;
@@ -354,6 +360,57 @@ it.each(['plain', 'crop', 'spatial', 'spatial-neighbor'] as const)(
       onError: vi.fn(),
     };
     try {
+      if (variant === 'spatial') {
+        const base = sequenceFixture();
+        const track = base.tracks[0]!;
+        const tilt = spatialFocus(selected);
+        const execution = prepareSequenceExecution(
+          {
+            ...base,
+            tracks: [
+              {
+                ...track,
+                bindings: [
+                  {
+                    id: 'bound',
+                    kind: 'focus',
+                    itemId: selected.id,
+                    time: 'project',
+                    position: 'layer',
+                  },
+                ],
+              },
+              { ...track, id: 'B', clips: [] },
+            ],
+          },
+          props.source,
+          { read: vi.fn() },
+          { ...createQuickEditAdvancedContent(), zoom: { enabled: true, regions: [tilt] } }
+        );
+        for (const rotateY of [18, 31]) {
+          const draft = { ...tilt, perspective: { ...tilt.perspective!, rotateY } };
+          act(() =>
+            root.render(
+              <ReviewSequenceContext.Provider value={execution}>
+                <ReviewStageBinding
+                  {...props}
+                  zoomRegions={[tilt]}
+                  zoomOverlay={{
+                    region: draft,
+                    onPreview: vi.fn(),
+                    onChange: vi.fn(),
+                    onInteract: vi.fn(),
+                  }}
+                />
+              </ReviewSequenceContext.Provider>
+            )
+          );
+          expect(capturedExecution?.layerContext?.focusPreview?.perspective?.rotateY).toBe(rotateY);
+          expect(capturedExecution?.projection).toBe(execution.projection);
+          expect(scene?.focus?.regions ?? []).toHaveLength(0);
+        }
+        expect(execution.layerContext?.focusPreview).toBeUndefined();
+      }
       for (const centerX of [0.4, 0.3, 0.2]) {
         const draft = { ...selected, transform: { ...selected.transform, centerX } };
         act(() =>

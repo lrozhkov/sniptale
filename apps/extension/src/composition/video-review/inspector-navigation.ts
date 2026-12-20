@@ -336,6 +336,8 @@ export function reviewTimelineInspectorCommands(args: {
 
 /** Tracks the lane root used by Back; editor commands retain mutation and admission authority. */
 export function useReviewInspectorTrackNavigation(props: {
+  styleLane?: boolean;
+  closeStyleLane?(): void;
   navigation: Pick<ReviewInspectorNavigation, 'shown' | 'setSection'>;
   selection: ReviewSelection;
   beforeAction: ReviewBeforeAction;
@@ -349,9 +351,11 @@ export function useReviewInspectorTrackNavigation(props: {
   const [inspectorTrack, setTrack] = useState<QuickEditTrack>('source');
   const admission = useRef(props.beforeAction);
   admission.current = props.beforeAction;
-  const [view] = useState(() =>
-    createReviewInspectorTrackView((action) => admission.current(action))
-  );
+  const createView = () => createReviewInspectorTrackView((action) => admission.current(action));
+  const [tracks] = useState(createView);
+  const [styles] = useState(createView);
+  const styleLane = inspectorTrack === 'source' && props.styleLane;
+  const view = styleLane ? styles : tracks;
   const navigation = props.navigation;
   const resetSelection = () => {
     props.cancelAnnotation.current?.();
@@ -365,7 +369,8 @@ export function useReviewInspectorTrackNavigation(props: {
     props.beforeAction(() => {
       resetSelection();
       setTrack('source');
-      view.show('source', 'settings');
+      if (props.styleLane) props.closeStyleLane?.();
+      tracks.show('source', 'settings');
       navigation.setSection('track');
     });
   const trackSection =
@@ -380,7 +385,11 @@ export function useReviewInspectorTrackNavigation(props: {
           : 'track';
   const atTrackRoot = navigation.shown === trackSection;
   const backLabel = translate(
-    atTrackRoot ? 'gallery.videoReview.aboutProject' : reviewTrackTitleKeys[inspectorTrack]
+    atTrackRoot
+      ? 'gallery.videoReview.aboutProject'
+      : styleLane
+        ? 'gallery.videoReview.overlayStyle'
+        : reviewTrackTitleKeys[inspectorTrack]
   );
   const backToTrack = () =>
     props.beforeAction(() => {

@@ -35,7 +35,7 @@ import { resolvePresentationSettings } from './presentation';
 import { resolveOriginalSourceAudio, resolveSequenceOriginalAudio } from './original-audio-mutes';
 import { projectReviewVoiceover } from '../voiceover-edits';
 import { projectReviewFocus } from '../focus-edits';
-import { projectQuickEditSourceStyles } from './source-style';
+import { projectQuickEditSourceStyles, sequenceCanvasContent } from './source-style';
 import {
   projectReviewCursorMotions,
   projectReviewCursorPath,
@@ -269,6 +269,7 @@ export function resolveQuickEditEffectiveState(
   cursorFacts?: CursorFactsInput,
   sequence?: ReviewSequence
 ): QuickEditEffectiveState {
+  if (sequence) state = sequenceCanvasContent(state);
   const advanced = state.ui.mode === 'advanced';
   const mix = projectedMix(state);
   const features = effectiveFeatures(state, mix, sequence);

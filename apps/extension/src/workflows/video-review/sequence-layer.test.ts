@@ -1,3 +1,13 @@
+import {
+  projectQuickEditPoint,
+  quickEditPlaneProjection,
+} from '../../features/video/composition/motion/spatial-geometry';
+import {
+  computeCompositionLayout,
+  computeQuickEditSpatialWindow,
+  evaluateQuickEditCameraAtTime,
+} from '../../features/video/review/advanced/scene';
+import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header';
 import { afterEach, expect, it, vi } from 'vitest';
 import * as spatial from '../../features/video/composition/canvas/spatial-renderer';
 import * as spotlight from '../../features/video/composition/draw/spotlight';
@@ -177,3 +187,45 @@ it('respects content and viewport attachment and blocks a live region while a ma
   expect(overlay.mock.calls[1]![0].annotationText!.live?.sample).toBe(source);
   owner.dispose();
 });
+
+it.each(['cover', 'contain'] as const)(
+  'keeps all four rotated corners and the header within a tall %s panel',
+  (fit) => {
+    const output = { width: 482, height: 796 };
+    const geometry = {
+      source: camera,
+      canvas: output,
+      output,
+      background: { enabled: false as const },
+      windowHeader: DEFAULT_WINDOW_HEADER,
+    };
+    const framing = { fit, zoom: 1, panX: 0, panY: 0 };
+    const pose = evaluateQuickEditCameraAtTime(
+      [{ ...orbit, perspective: { ...orbit.perspective!, rotateZ: 6, rotateX: 13 } }],
+      3,
+      geometry
+    );
+    const layout = computeCompositionLayout({ ...geometry, camera: pose }, framing);
+    const base = layout.windowRect;
+    const flat = computeCompositionLayout(
+      { ...geometry, camera: { scale: 1, centerX: 0.5, centerY: 0.5 } },
+      framing
+    );
+    expect(base).toEqual(flat.windowRect);
+    expect(layout.visibleVideoRect!.y).toBeGreaterThan(base.y);
+    const matrix = quickEditPlaneProjection(
+      base,
+      computeQuickEditSpatialWindow(layout, geometry.background),
+      layout.spatial!
+    );
+    for (const x of [base.x, base.x + base.width])
+      for (const y of [base.y, base.y + base.height]) {
+        const point = projectQuickEditPoint(matrix, { x, y })!;
+        expect(point.x).toBeGreaterThanOrEqual(base.x - 1e-6);
+        expect(point.y).toBeGreaterThanOrEqual(base.y - 1e-6);
+        expect(point.x).toBeLessThanOrEqual(base.x + base.width + 1e-6);
+        expect(point.y).toBeLessThanOrEqual(base.y + base.height + 1e-6);
+      }
+    expect(Math.abs(matrix[1])).toBeGreaterThan(0.001);
+  }
+);

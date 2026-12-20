@@ -137,7 +137,7 @@ type TrackProps = {
   onAddKeyAtResultTime?: ((id: string, resultTime: number) => void) | undefined;
   onBegin(id: string): boolean;
   onPreview(range: Range): void;
-  onCommit(): void;
+  onCommit(): void | Promise<boolean>;
   onCancel(): void;
 };
 
@@ -380,7 +380,8 @@ export function ReviewAnnotationEffectsTrack(incoming: TrackProps) {
           ? current.snapTimes.map((time) => display.sourceToDisplay(time))
           : current.snapTimes;
       },
-      beforeAction: (action) => (receiver.current.beforeAction ?? ((next) => next()))(action),
+      beforeAction: (action, refused) =>
+        (receiver.current.beforeAction ?? ((next) => next()))(action, refused),
       onEnabled: (enabled) => receiver.current.onEnabled(enabled),
       onSelect: (id) => receiver.current.onSelect(id),
       onAddKeyAtResultTime: (id, resultTime) =>
@@ -500,7 +501,9 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
   useLayoutEffect(() => {
     latest.current = props;
   });
-  const [preview, setPreview] = useState<(Range & { id: string | null }) | null>(null);
+  const [preview, setPreview] = useState<
+    (Range & { id: string | null; released?: boolean }) | null
+  >(null);
   const [focusPreview, setFocusPreview] = useState<GraphicFocusPreview | null>(null);
   const [point, setPoint] = useState<GraphicsPoint | null>(null);
   useLayoutEffect(() => {
@@ -764,7 +767,15 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
     if (current.node.hasPointerCapture(current.pointerId))
       current.node.releasePointerCapture(current.pointerId);
     magnet.highlight(null);
-    setPreview(null);
+    // Keep the drop and its row packing through admission and history publication.
+    const released =
+      !cancel && current.moved && current.edge !== 'draw'
+        ? { id: current.id, ...current.after, released: true }
+        : null;
+    setPreview(released);
+    const clearDrop = () => {
+      if (released) setPreview((value) => (value === released ? null : value));
+    };
     setGuide(null);
     if (cancel) {
       doubleClickArmed.current = null;
@@ -772,30 +783,38 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
       current.admission?.cancel();
       props.onCancel();
     } else
-      current.admission?.commit(() => {
-        if (drag.current === current) drag.current = null;
-        if (!current.ready) return;
-        if (current.edge === 'draw') {
-          props.onPlace?.(
-            current.moved && current.after.end - current.after.start >= 0.001
-              ? current.after
-              : { start: current.before.start },
-            current.node
-          );
-        } else if (current.moved) {
-          if (
-            (current.edge === 'start' || current.edge === 'end') &&
-            (current.after.start !== current.before.start ||
-              current.after.end !== current.before.end)
-          )
-            commitResize(current);
-          props.onPreview(current.after);
-          props.onCommit();
-        } else {
-          props.onCancel();
-          if (current.id && current.edge === 'move') props.onSelect(current.id);
+      current.admission?.commit(
+        () => {
+          if (drag.current === current) drag.current = null;
+          if (!current.ready) return clearDrop();
+          if (current.edge === 'draw') {
+            props.onPlace?.(
+              current.moved && current.after.end - current.after.start >= 0.001
+                ? current.after
+                : { start: current.before.start },
+              current.node
+            );
+          } else if (current.moved) {
+            if (
+              (current.edge === 'start' || current.edge === 'end') &&
+              (current.after.start !== current.before.start ||
+                current.after.end !== current.before.end)
+            )
+              commitResize(current);
+            props.onPreview(current.after);
+            const completion = props.onCommit();
+            if (completion) void completion.then(clearDrop, clearDrop);
+            else clearDrop();
+          } else {
+            props.onCancel();
+            if (current.id && current.edge === 'move') props.onSelect(current.id);
+          }
+        },
+        () => {
+          if (drag.current === current) drag.current = null;
+          clearDrop();
         }
-      });
+      );
   };
   const latestFinish = useRef(finish);
   useLayoutEffect(() => {
@@ -938,9 +957,10 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
           />
         ) : null}
         {props.instances.map((instance) => {
-          const dragging = preview?.id === instance.id;
-          const range = dragging ? preview : instance;
-          const pieces = sequence && !dragging ? sequenceRanges(instance.visualAnchor) : undefined;
+          const shown = preview?.id === instance.id;
+          const dragging = shown && !preview.released;
+          const range = shown ? preview : instance;
+          const pieces = sequence && !shown ? sequenceRanges(instance.visualAnchor) : undefined;
           const name = instance.snapshotId
             ? (labels.get(instance.snapshotId) ??
               translate('gallery.videoReview.annotationEffects'))
@@ -963,8 +983,8 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
               aria-disabled={props.busy}
               data-annotation-effect-id={instance.id}
               data-review-removal-key={`annotation:${instance.id}`}
-              data-review-snap-start={instance.start}
-              data-review-snap-end={instance.end}
+              data-review-snap-start={hintRange.start}
+              data-review-snap-end={hintRange.end}
               data-annotation-effect-row={rows.get(instance.id)}
               data-review-draggable={!props.busy ? 'true' : undefined}
               data-review-dragging={dragging ? 'true' : undefined}
@@ -1034,7 +1054,7 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
                   );
                   if (!next || !props.onBegin(instance.id)) return;
                   props.onPreview(next);
-                  props.onCommit();
+                  void props.onCommit();
                 });
               }}
               onMouseDown={(event) => {
@@ -1527,6 +1547,7 @@ function PropertyKeyRow(
         const point = curve.points.find((p) => p.id === node?.dataset['propertyKey']);
         const width = event.currentTarget.getBoundingClientRect().width;
         if (!node || !point?.project || !(width > 0)) return;
+        setPreview(null);
         node.setPointerCapture(event.pointerId);
         drag.current = {
           node,
@@ -1557,7 +1578,6 @@ function PropertyKeyRow(
         if (!d || d.ended || event.pointerId !== d.pointerId) return;
         event.stopPropagation();
         d.ended = true;
-        setPreview(null);
         magnet.highlight(null);
         const next = d.admission ? project(d, event.clientX, event.altKey).update : null;
         if (!next || !d.admission) {
@@ -1565,19 +1585,28 @@ function PropertyKeyRow(
           return;
         }
         const drop = beginKeyDrop();
+        const released = { id: d.point.id, target: next.target, at: next.at };
+        setPreview(released);
+        const clearDrop = () => setPreview((value) => (value === released ? null : value));
         d.admission.commit(
           () => {
             if (drag.current !== d) {
+              clearDrop();
               drop.reject();
               return;
             }
             drag.current = null;
             next.commit((accepted) => {
+              clearDrop();
               if (typeof accepted === 'number' && Number.isFinite(accepted)) drop.accept(accepted);
               else drop.reject();
             });
           },
-          () => drop.reject()
+          () => {
+            if (drag.current === d) drag.current = null;
+            clearDrop();
+            drop.reject();
+          }
         );
       }}
       onPointerCancel={lost}

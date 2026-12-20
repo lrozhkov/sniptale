@@ -289,6 +289,7 @@ export function reviewPlaneLane(
   if (
     target.closest(
       [
+        '[data-review-track="composition"]',
         '[data-review-detail="position"]',
         '[data-review-detail="style"]',
         '[data-review-track="keyboard"]',

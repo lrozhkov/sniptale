@@ -1,4 +1,7 @@
-import { projectSequenceVisuals } from '../../features/video/review/montage/materials';
+import {
+  pendingVisualSequence,
+  projectSequenceVisuals,
+} from '../../features/video/review/montage/materials';
 import { canvasClicks, canvasCursorMotions } from '../../features/video/review/montage/events';
 import { useSequenceExecution } from './use-sequence';
 import { useSequenceEvents } from './use-sequence-events';
@@ -77,6 +80,7 @@ import {
   type ReviewTimelinePointerCapture,
 } from './use-review-selection';
 import { useReviewEditorWiring } from './use-review-wiring';
+import { sequenceCanvasContent } from '../../features/video/review/advanced/source-style';
 import { useSequenceStyles } from './use-sequence-styles';
 import { useSequenceAudio } from './use-sequence-audio';
 import { useSequenceSelection } from './use-sequence-selection';
@@ -337,6 +341,7 @@ export function useReviewEditorState(
   });
   return {
     ...state,
+    advanced: core.canvasAdvanced,
     authoredSelectionDisplay:
       !core.playing &&
       advanced.ui.mode === 'advanced' &&
@@ -557,27 +562,35 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
       !base.composer.getCurrent().annotation &&
       base.advanced.ui.mode === 'advanced',
   });
+  // Selection and navigation use the track intervals. Rendering uses the composition only.
+  const canvasAdvanced = useMemo(
+    () => (base.snapshot.document.sequence ? sequenceCanvasContent(base.advanced) : base.advanced),
+    [base.advanced, base.snapshot.document.sequence]
+  );
   const features = useMemo(() => {
-    const effective = resolveQuickEditEffectiveState(base.advanced, {
+    const effective = resolveQuickEditEffectiveState(canvasAdvanced, {
       facts: previewHistory.cameraTelemetry,
       source: resource.source,
     });
     if (eventSequence)
       effective.cursorMotions = canvasCursorMotions(eventSequence, effective.cursorMotions);
     return effective;
-  }, [base.advanced, previewHistory.cameraTelemetry, resource.source, eventSequence]);
+  }, [canvasAdvanced, previewHistory.cameraTelemetry, resource.source, eventSequence]);
   presentationPending.current = presentation.pending;
   const annotationEffects = useReviewAnnotationEffects(
     {
       commands,
       session: base.session,
       lane: base.advanced.annotationEffects,
-      readLane: () =>
-        projectSequenceVisuals(
-          base.session.getSnapshot().document.sequence,
-          base.advancedState.readCurrentContent(),
+      readLane: () => {
+        const { sequence, advancedContent } = base.session.getSnapshot().document;
+        const content = base.advancedState.readCurrentContent();
+        return projectSequenceVisuals(
+          pendingVisualSequence(sequence, advancedContent, content),
+          content,
           true
-        ).annotationEffects,
+        ).annotationEffects;
+      },
       setLane: base.advancedState.setAnnotationEffects,
       setOutputVisible: (visible) =>
         base.advancedState.setTrackOutputVisibility('annotationEffects', visible),
@@ -632,6 +645,7 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
   return {
     ...base,
     ...timeline,
+    canvasAdvanced,
     commands,
     history,
     eventSequence,
@@ -1112,12 +1126,7 @@ function useReviewEditorBase(resource: LoadedReview) {
     isTargetActive(target) {
       if (target.kind === 'base') return true;
       if (target.kind === 'layer')
-        return (
-          activeVideo.current.trackId === target.layer.trackId &&
-          (!target.layer.clipId ||
-            !activeVideo.current.clipId ||
-            activeVideo.current.clipId === target.layer.clipId)
-        );
+        return activeVideo.current.positionId === target.layer.compositionId;
       return (
         activeSelectionRef.current.kind === 'source-style' &&
         activeSelectionRef.current.id === target.id

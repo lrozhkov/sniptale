@@ -1,3 +1,4 @@
+import { videoItemOwner } from '../../features/video/review/montage/links';
 import { graphicName } from './graphic-kind';
 import { TransitionScopeField } from '../../ui/presentation-join-fields';
 import {
@@ -49,7 +50,6 @@ import {
   resolveQuickEditSourceAppearanceAtTime,
 } from '../../features/video/review/advanced/source-style';
 import { SequenceControlsContext } from './sequence-controls';
-import { ReviewSequencePaint } from './use-sequence';
 import { inheritedAppearance } from './sequence-styles';
 import {
   useContext,
@@ -615,8 +615,8 @@ function SelectedFocusPreview({
   const canvas = frame?.canvas ?? advanced.canvas;
   const timeline = frame?.run?.segments ?? segments;
   const regions = useMemo(
-    () => selectedReviewCameraRegions(props, facts, previewing, miniSource, timeline),
-    [props, facts, previewing, miniSource, timeline]
+    () => selectedReviewCameraRegions(props, facts, previewing, miniSource, timeline, region.id),
+    [props, facts, previewing, miniSource, timeline, region.id]
   );
   let playback = props.playback;
   if (playback && (montage || live)) {
@@ -724,12 +724,16 @@ function selectedReviewCameraRegions(
   facts: LoadedReview['telemetry'],
   previewing: boolean,
   source: LoadedReview['source'],
-  focusTimeline: readonly ReviewTimeSegment[]
+  focusTimeline: readonly ReviewTimeSegment[],
+  selectedId: string
 ) {
   const { advanced, zoom } = props;
-  const regions = previewing
-    ? advanced.zoom.regions.map((region) => zoom.previewRegion(region))
+  const sequence = props.resource.session.getSnapshot().document.sequence;
+  const trackId = sequence && videoItemOwner(sequence, 'focus', selectedId);
+  const items = sequence
+    ? advanced.zoom.regions.filter((item) => videoItemOwner(sequence, 'focus', item.id) === trackId)
     : advanced.zoom.regions;
+  const regions = previewing ? items.map((region) => zoom.previewRegion(region)) : items;
   return resolveQuickEditEffectiveState(
     {
       ...advanced,
@@ -784,16 +788,6 @@ function SelectedSourceStyle(props: {
   const styleId = style.id;
   const controls = useContext(SequenceControlsContext);
   const track = controls?.track;
-  const publish = useContext(ReviewSequencePaint);
-  const paint =
-    sourceStyles.backgroundPreview?.styleId === styleId
-      ? sourceStyles.backgroundPreview.value
-      : undefined;
-  useEffect(() => {
-    if (!track || !paint || !publish) return;
-    publish({ track, styleId, background: paint });
-    return () => publish(undefined);
-  }, [track, paint, styleId, publish]);
   const time = controls?.time ?? style.start;
   const base = track
     ? inheritedAppearance(track, time >= style.start && time < style.end ? time : style.start)
@@ -802,9 +796,6 @@ function SelectedSourceStyle(props: {
   const inheritBackground = isQuickEditSourceStyleFamilyInherited(style, 'background');
   const inheritHeader = isQuickEditSourceStyleFamilyInherited(style, 'windowHeader');
   const inheritFilters = isQuickEditSourceStyleFamilyInherited(style, 'sourceFilters');
-  const background = inheritBackground
-    ? base.background
-    : (paint ?? style.background ?? base.background);
   const windowHeader = inheritHeader ? base.windowHeader : style.windowHeader;
   const sourceFilters = inheritFilters ? base.sourceFilters : style.sourceFilters;
   const headerIdentity = `${resource.snapshot?.workspace.aggregateId ?? 'source'}:source-style:${styleId}`;
@@ -812,8 +803,9 @@ function SelectedSourceStyle(props: {
     <div className="space-y-3" data-ui="gallery.videoReview.selectedSourceStyle">
       <ReviewInterval start={style.start} end={style.end} />
       <ReviewSourceStyleInspector
+        videoOnly
         time={props.time}
-        background={background}
+        background={base.background}
         windowHeader={windowHeader}
         headerIdentity={headerIdentity}
         sourceFilters={sourceFilters}
@@ -857,19 +849,7 @@ function SelectedSourceStyle(props: {
           </>
         }
         disabled={disabled}
-        pending={sourceStyles.backgroundImportPending}
-        failed={sourceStyles.backgroundImportFailed}
-        onBackgroundChange={(patch) => {
-          if (!disabled && !inheritBackground) sourceStyles.updateBackground(styleId, patch);
-        }}
-        onBackgroundPreview={(patch) => {
-          if (patch === null || (!disabled && !inheritBackground))
-            sourceStyles.previewBackground(styleId, patch);
-        }}
-        onImportBackgroundImage={(file, originMediaId) => {
-          if (!disabled && !inheritBackground)
-            void sourceStyles.importBackgroundImage(styleId, file, originMediaId);
-        }}
+        pending={false}
         onWindowHeaderChange={(header) => {
           if (!disabled && !inheritHeader) sourceStyles.updateWindowHeader(styleId, header);
         }}

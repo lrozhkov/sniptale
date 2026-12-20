@@ -188,13 +188,26 @@ export function resolveAppearance(
   clip: SequenceClip | undefined,
   time: number
 ) {
+  if (track.styleHidden)
+    return {
+      style: undefined,
+      appearance: { background: { enabled: false } } as QuickEditSourceAppearance,
+      transition: null,
+    };
   const base = overrideAppearance(track.appearance, clip?.appearance);
   const candidate = track.styles[firstEndingAfter(track.styles, time)];
   const style = candidate && candidate.start <= time ? candidate : undefined;
   const transition = style && styleTransition(track.styles, style, time);
+  // Retain legacy paint in the document for history, never on a video surface.
+  const video = (override: AppearanceOverride | undefined) => {
+    const appearance = overrideAppearance(base, override);
+    return appearance.background.enabled
+      ? { ...appearance, background: { enabled: false as const } }
+      : appearance;
+  };
   return {
     style,
-    appearance: overrideAppearance(base, style?.appearance),
+    appearance: video(style?.appearance),
     transition: transition
       ? {
           effect: transition.transition,
@@ -202,8 +215,8 @@ export function resolveAppearance(
           progress: transition.progress,
           fadeOpacity: transition.fadeOpacity,
           beforeMidpoint: transition.beforeMidpoint,
-          from: overrideAppearance(base, transition.fromSlice?.style.appearance),
-          to: overrideAppearance(base, transition.toSlice?.style.appearance),
+          from: video(transition.fromSlice?.style.appearance),
+          to: video(transition.toSlice?.style.appearance),
         }
       : null,
   };
@@ -217,7 +230,7 @@ interface JoinWindow {
   end: number;
 }
 
-function joinWindows(track: SequenceTrack) {
+function joinWindows(track: Pick<SequenceTrack, 'clips' | 'joins'>) {
   const windows: JoinWindow[] = [];
   if (!track.joins.length) return windows;
   const byLeft = new Map(track.joins.map((join) => [join.leftId, join]));
@@ -243,6 +256,10 @@ function joinWindows(track: SequenceTrack) {
     left = right;
   }
   return windows;
+}
+
+export function validFragmentJoins(track: Pick<SequenceTrack, 'clips' | 'joins'>) {
+  return joinWindows(track).length === track.joins.length;
 }
 
 /** Keep only still-adjacent pairs with admissible wings after editing the clips. */
@@ -275,7 +292,10 @@ export function setJoin(
 }
 
 /** Keep the moving side on the track clock and read only the opposite fixed endpoint. */
-export function createTrackJoinSampler(track: SequenceTrack, sample = trackClock(track.clips)) {
+export function createTrackJoinSampler(
+  track: Pick<SequenceTrack, 'clips' | 'joins'>,
+  sample = trackClock(track.clips)
+) {
   const windows = joinWindows(track);
   return function sampleJoin(time: number, current = sample(time)) {
     const window = windows[firstEndingAfter(windows, time)];

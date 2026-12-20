@@ -192,6 +192,7 @@ export function ReviewTimelineToolbar(props: ToolbarProps) {
   const sequence = useContext(SequenceControlsContext);
   const clip = sequence?.clip;
   const position = sequence?.focus.positionId !== undefined;
+  const styleLane = !!sequence?.focus.styleLane && props.advanced.ui.mode === 'advanced';
   const selectingTime = !!sequence?.range && !clip && !position;
   const clipTools =
     sequence && clip && sequence.track && !clip.cut && !sequence.focus.leftId
@@ -200,7 +201,7 @@ export function ReviewTimelineToolbar(props: ToolbarProps) {
   const sound = clipTools?.audioAction;
   const SoundIcon = sound?.icon;
   const hasVideoTrack = !sequence || !!sequence.track;
-  const trackTools = !sequence || (!clip && !position && !selectingTime);
+  const trackTools = !sequence || (!styleLane && !clip && !position && !selectingTime);
 
   const busy = props.busy || props.composerBusy || props.editing.exporter.phase !== 'idle';
   const admit = props.beforeAction ?? ((action: () => void) => action());
@@ -300,7 +301,7 @@ export function ReviewTimelineToolbar(props: ToolbarProps) {
               </ReviewButton>
             )}
             {hasVideoTrack &&
-            (trackTools || selectingTime) &&
+            (styleLane || trackTools || selectingTime) &&
             track === 'source' &&
             advanced.ui.mode === 'advanced' &&
             props.sourceStyleTool ? (
@@ -768,7 +769,11 @@ const ReviewFocusToolPresentation = memo(function ReviewFocusToolPresentation(pr
             trackTool
             label={translate(label)}
             toolbarLabel={translate(label)}
-            title={props.hint ?? translate(label)}
+            title={
+              props[available] && !(props.busy && props.hint)
+                ? translate(label)
+                : (props.hint ?? translate('gallery.videoReview.placement_occupied'))
+            }
             aria-pressed={props.activeType === type}
             className={plain}
             disabled={props.busy || !props[available]}

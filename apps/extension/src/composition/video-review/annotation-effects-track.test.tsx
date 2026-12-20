@@ -692,7 +692,12 @@ it('keeps anchored overlapping, covered and post-cut text plates fixed across Cu
   }
 });
 
-it('clears the local title plate preview on late admission and shows the authored plate after Undo', () => {
+it('keeps the released title through delayed admission and publication, then follows Undo', async () => {
+  let publish!: (value: boolean) => void;
+  const completion = new Promise<boolean>((resolve) => {
+    publish = resolve;
+  });
+  commit.mockReturnValueOnce(completion);
   let admission: (() => void) | undefined;
   const projection = createTrackProjection(10, []);
   const title = createReviewAnnotationTextClip('title', 'Title', 1, 3, 0);
@@ -710,10 +715,13 @@ it('clears the local title plate preview on late admission and shows the authore
   pointer(plate, 'pointermove', 200, true);
   expect(plate.style.left).toBe('20%');
   pointer(plate, 'pointerup', 200, true);
+  expect(plate.style.left).toBe('20%');
+  expect(plate.hasAttribute('data-review-dragging')).toBe(false);
   act(() => admission?.());
   expect(commit).toHaveBeenCalledOnce();
-  expect(plate.style.left).toBe('10%');
+  expect(plate.style.left).toBe('20%');
   render({ ...options, textClips: [{ ...title, start: 2, end: 4 }] });
+  await act(async () => publish(true));
   expect(plate.style.left).toBe('20%');
   render(options);
   expect(plate.style.left).toBe('10%');
@@ -1554,8 +1562,10 @@ it('publishes accepted display time and draft on shape key drag and clears on in
   pointer(mid, 'pointermove', 500);
   expect(onBoundaryTime.mock.calls).toEqual([[5, draftFor(3.5)], [null], [5, draftFor(3.5)]]);
 
-  // Pointer up clears immediately even while admission is still pending.
+  // The guide clears on release, while the key stays put through delayed admission.
+  const releasedLeft = mid.style.left;
   pointer(mid, 'pointerup', 500);
+  expect(mid.style.left).toBe(releasedLeft);
   expect(onBoundaryTime.mock.calls).toEqual([
     [5, draftFor(3.5)],
     [null],
@@ -2551,3 +2561,48 @@ it(
     expect(commitKey.mock.calls[0]![0]).toBeCloseTo(4.08, 4);
   }
 );
+
+it('holds the repacked row at release until an effect move is refused', async () => {
+  let refuse!: (value: boolean) => void;
+  const lane = render({
+    onCommit: () =>
+      new Promise<boolean>((resolve) => {
+        refuse = resolve;
+      }),
+  });
+  const first = lane.querySelector<HTMLElement>('[data-annotation-effect-id="first"]')!;
+  const second = lane.querySelector<HTMLElement>('[data-annotation-effect-id="second"]')!;
+  pointer(first, 'pointerdown', 100);
+  pointer(first, 'pointermove', 500);
+  pointer(first, 'pointerup', 600, true);
+  expect(first.style.left).toBe('60%');
+  expect(second.dataset['annotationEffectRow']).toBe('0');
+  await act(async () => refuse(false));
+  expect(first.style.left).toBe('10%');
+  expect(second.dataset['annotationEffectRow']).toBe('1');
+});
+
+it('restores a released shape when admission is refused and accepts the next gesture', () => {
+  let refuse!: () => void;
+  const shape = createReviewRectangle(1, 4, 0);
+  const lane = render({
+    instances: [],
+    shapeClips: [shape],
+    beforeAction: (action, reject) => {
+      if (!refuse) refuse = reject!;
+      else action();
+    },
+  });
+  const plate = lane.querySelector<HTMLElement>('[data-annotation-effect-id]')!;
+  pointer(plate, 'pointerdown', 100);
+  pointer(plate, 'pointermove', 300, true);
+  pointer(plate, 'pointerup', 300, true);
+  expect(plate.style.left).toBe('30%');
+  act(() => refuse());
+  expect(plate.style.left).toBe('10%');
+  expect(commit).not.toHaveBeenCalled();
+  pointer(plate, 'pointerdown', 100);
+  pointer(plate, 'pointermove', 200, true);
+  pointer(plate, 'pointerup', 200, true);
+  expect(commit).toHaveBeenCalledOnce();
+});

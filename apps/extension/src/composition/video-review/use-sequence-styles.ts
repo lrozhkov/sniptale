@@ -60,10 +60,10 @@ export function useSequenceStyles(
         windowHeader: _header,
         ...rest
       } = base.readCurrentContent();
-      const { background, windowHeader, sourceFilters } = track.appearance;
+      const { windowHeader, sourceFilters } = track.appearance;
       return {
         ...rest,
-        background,
+        background: { enabled: false as const },
         ...(windowHeader ? { windowHeader } : {}),
         ...(sourceFilters ? { sourceFilters } : {}),
         sourceStyles: items,

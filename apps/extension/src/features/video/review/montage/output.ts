@@ -46,6 +46,7 @@ export function sequenceOutput(
     });
   }
   let render = !!(
+    !!sequence.composition ||
     !track.visible ||
     track.hidden.length ||
     track.joins.length ||

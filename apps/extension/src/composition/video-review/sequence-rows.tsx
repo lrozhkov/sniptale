@@ -1,3 +1,4 @@
+import { videoItemOwner } from '../../features/video/review/montage/links';
 import {
   createContext,
   useContext,
@@ -8,6 +9,8 @@ import {
 } from 'react';
 import type { QuickEditTrack } from '../../features/video/review/advanced/types';
 import type { ReviewSequence, SequenceBinding } from '../../features/video/review/montage/model';
+
+export { videoItemOwner };
 
 export const videoDetails = [
   'zoom',
@@ -43,36 +46,6 @@ export const VideoOwnerContext = createContext<{
 
 // The document, not the last click, determines where a saved object is shown.
 type Family = SequenceBinding['kind'];
-const indices = new WeakMap<ReviewSequence, Map<Family, Map<string, string | null>>>();
-function owners(sequence: ReviewSequence) {
-  const prior = indices.get(sequence);
-  if (prior) return prior;
-  const result = new Map<Family, Map<string, string | null>>();
-  for (const track of sequence.tracks) {
-    for (const parent of [track, ...track.clips]) {
-      for (const binding of parent.bindings ?? []) {
-        let items = result.get(binding.kind);
-        if (!items) {
-          items = new Map();
-          result.set(binding.kind, items);
-        }
-        if (!items.has(binding.itemId))
-          items.set(
-            binding.itemId,
-            binding.position === 'layer' ? (binding.positionTrackId ?? track.id) : null
-          );
-      }
-    }
-  }
-  indices.set(sequence, result);
-  return result;
-}
-
-export function videoItemOwner(sequence: ReviewSequence, kind: Family, id: string) {
-  const found = owners(sequence).get(kind)?.get(id);
-  return found ?? sequence.tracks[0]?.id;
-}
-
 export function useVideoItems<T extends { id: string }>(items: readonly T[], kind: Family) {
   const owner = useContext(VideoOwnerContext);
   const sequence = useContext(VideoDocumentContext);

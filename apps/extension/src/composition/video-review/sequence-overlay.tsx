@@ -1,4 +1,6 @@
+import { cardSpatial } from '../../features/video/review/montage/carousel';
 import {
+  quickEditPlaneProjection,
   invertQuickEditProjection,
   multiplyQuickEditProjections as multiply,
   projectQuickEditPoint,
@@ -13,6 +15,7 @@ import {
 import type { CameraScreenPanel } from '../../features/video/project/camera/split';
 import {
   computeQuickEditSceneLayout,
+  computeCompositionLayout,
   evaluateQuickEditCameraAtTime,
   sampleQuickEditWindow,
 } from '../../features/video/review/advanced/scene';
@@ -115,30 +118,45 @@ function sequenceOverlayPlane(
     decoration &&
     frame.layers.find((item) => item.ownerId === layer.trackId && item.trackId !== layer.trackId);
   const screen = layer.ownerId === layer.trackId ? peer?.placement : layer.placement;
-  const camera = decoration && reviewSplitCameraStyle(decoration, screen ?? null);
+  const camera =
+    !layer.element && decoration ? reviewSplitCameraStyle(decoration, screen ?? null) : undefined;
+  const framing = layer.element && { ...layer.crop, fit: layer.element.fit };
   const output = execution.canvas;
   const placement = layer.placement;
-  const panel = {
+  const cell = {
     x: placement.x * output.width,
     y: placement.y * output.height,
     width: placement.width * output.width,
     height: placement.height * output.height,
   };
+  const panel = framing && decoration ? cameraWindowFrame(cell, decoration.appearance.shape) : cell;
   if (!(panel.width > 0 && panel.height > 0)) return;
   // Camera and video-only transitions render local graphics before fitting the material.
   const raw = !!camera || layer.join?.join.settings.scope === 'video';
   const background = sampleQuickEditWindow(appearance.background, frame.time);
   const decorated = raw && (!camera || background.enabled || appearance.windowHeader);
   const fitted =
-    decorated &&
-    computeQuickEditSceneLayout({
-      source,
-      canvas: panel,
-      output: panel,
-      background,
-      windowHeader: appearance.windowHeader,
-      camera: { scale: 1, centerX: 0.5, centerY: 0.5 },
-    }).videoTransform;
+    decorated && framing
+      ? computeCompositionLayout(
+          {
+            source,
+            canvas: panel,
+            output: panel,
+            background,
+            windowHeader: appearance.windowHeader,
+            camera: { scale: 1, centerX: 0.5, centerY: 0.5 },
+          },
+          framing
+        ).videoTransform
+      : decorated &&
+        computeQuickEditSceneLayout({
+          source,
+          canvas: panel,
+          output: panel,
+          background,
+          windowHeader: appearance.windowHeader,
+          camera: { scale: 1, centerX: 0.5, centerY: 0.5 },
+        }).videoTransform;
   const mediaBox = fitted
     ? {
         x: panel.x + fitted.x,
@@ -167,27 +185,32 @@ function sequenceOverlayPlane(
     frame.time,
     scene
   );
-  const local = createReviewAnnotationGeometry({ ...scene, camera: pose });
+  const local = createReviewAnnotationGeometry(
+    { ...scene, camera: pose },
+    raw ? undefined : framing
+  );
   if (!local) return;
-  const image = raw
-    ? cameraContentFrame(
-        box.width,
-        box.height,
-        source.width,
-        source.height,
-        {
-          shape: 'rounded',
-          roundness: 0,
-          ...camera?.appearance,
-          ...layer.crop,
-        },
-        !camera
-      )
-    : { x: 0, y: 0, width: box.width, height: box.height };
-  const mirrored = camera?.mirrored;
+  const image =
+    raw && !framing
+      ? cameraContentFrame(
+          box.width,
+          box.height,
+          source.width,
+          source.height,
+          {
+            shape: 'rounded',
+            roundness: 0,
+            ...camera?.appearance,
+            ...layer.crop,
+          },
+          !camera
+        )
+      : { x: 0, y: 0, width: box.width, height: box.height };
+  const mirrored = framing ? decoration?.mirrored : camera?.mirrored;
   const stageMap = multiply(fit(stage, outer.viewport), outer.contentToViewport);
+  const spatial = cardSpatial(layer.card);
   const matrix = multiply(
-    stageMap,
+    spatial ? multiply(stageMap, quickEditPlaneProjection(panel, panel, spatial)) : stageMap,
     affine(
       ((mirrored ? -1 : 1) * image.width) / viewport.width,
       image.height / viewport.height,
@@ -210,7 +233,11 @@ function sequenceOverlayPlane(
     geometry,
     size,
     transform: quickEditProjectionCss(multiply(matrix, fit(viewport, size))),
-    mask: camera ? cameraClip(box, image, camera, size) : undefined,
+    mask: camera
+      ? cameraClip(box, image, camera, size)
+      : framing && decoration
+        ? cameraClip(box, image, decoration, size)
+        : undefined,
     bounds: clip
       ? projectedClip(stageMap, {
           x: clip.x * output.width,

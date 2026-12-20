@@ -1,3 +1,4 @@
+import * as spatial from '../../features/video/composition/canvas/spatial-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
 import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header';
 import { createSourceImageFilter } from '../../features/image-filters/contract';
@@ -5,7 +6,7 @@ import type { RenderResources } from '../../features/video/composition/canvas/re
 import { DEFAULT_CAMERA_APPEARANCE } from '../../features/video/project/camera/appearance';
 import { createGlTransitionSelection } from '../../features/video/project/transition/gl-catalog';
 import { createQuickEditAdvancedContent } from '../../features/video/review/advanced/defaults';
-import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
+import { spatialFocus, createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
 import { editSequence } from '../../features/video/review/montage/commands';
 import { createSequenceProjection } from '../../features/video/review/montage/projection';
 import { sequenceFixture } from '../../features/video/review/montage/test-support';
@@ -63,6 +64,7 @@ function setup() {
   const surfaces = new WeakMap<HTMLCanvasElement, string>();
   const events: { role: string; op: string; args: unknown[] }[] = [];
   const releases: ReturnType<typeof vi.fn>[] = [];
+  const alpha: number[] = [];
   function allocation() {
     const release = vi.fn();
     releases.push(release);
@@ -94,12 +96,23 @@ function setup() {
           'lineTo',
           'moveTo',
           'closePath',
+          'stroke',
         ].map((op) => [op, log(op)])
       );
+      const stack: number[] = [];
       const context = {
         canvas,
         ...methods,
+        createLinearGradient: () => ({ addColorStop() {} }),
         globalAlpha: 1,
+        save() {
+          stack.push(this.globalAlpha);
+          log('save')();
+        },
+        restore() {
+          this.globalAlpha = stack.pop()!;
+          log('restore')();
+        },
         globalCompositeOperation: 'source-over',
         fillStyle: '',
         fillRect(...args: number[]) {
@@ -114,6 +127,7 @@ function setup() {
           log('filtered')(...image.data.subarray(0, 4));
         },
       };
+      Object.assign(canvas, { getContext: () => context });
       return { canvas, context: context as unknown as CanvasRenderingContext2D, ...allocation() };
     },
   };
@@ -129,6 +143,7 @@ function setup() {
         sourceHeight: size.height,
         draw(ctx, ...args) {
           const role = surfaces.get(ctx.canvas)!;
+          alpha.push(ctx.globalAlpha);
           events.push({ role, op: id, args });
         },
       },
@@ -140,7 +155,7 @@ function setup() {
     drawing.dispose();
     for (const release of releases) expect(release).toHaveBeenCalledOnce();
   }
-  return { drawing, readAsset, events, bindings, releases, close };
+  return { drawing, readAsset, events, bindings, releases, close, alpha, resources };
 }
 
 it('borrows a single unmodified source, clips transparent panes and releases a gap', async () => {
@@ -164,7 +179,7 @@ it('borrows a single unmodified source, clips transparent panes and releases a g
   close();
 });
 
-it('paints only the local background in a cleared window without decoding its video', async () => {
+it('leaves cleared windows transparent without requesting local backgrounds or video', async () => {
   const { drawing, events, bindings, close } = setup();
   const project = editSequence(
     {
@@ -190,13 +205,10 @@ it('paints only the local background in a cleared window without decoding its vi
   const view = createSequenceProjection(project);
   bindings.delete('b1');
   expect(view.frameAt(2).layers.map((layer) => layer.trackId)).toEqual([track.id]);
-  (await drawing.draw(view.frameAt(2), size, bindings, signal)).release();
-  const video = events.findIndex((event) => event.op === 'a1');
-  const fill = events.findIndex((event) => event.op === 'paint' && event.args[0] === paint.color);
-  expect(video).toBeGreaterThanOrEqual(0);
-  expect(fill).toBeGreaterThan(video);
-  expect(events[fill]?.args.slice(-4)).toEqual([0, 0, 160, 90]);
-  expect(events.some((event) => event.op === 'translate' && event.args[0] === 160)).toBe(true);
+  const clear = await drawing.draw(view.frameAt(2), size, bindings, signal);
+  expect(clear.source).toBe(bindings.get('a1')!.source);
+  clear.release();
+  expect(events.some((e) => e.op === 'paint' || e.op === 'b1')).toBe(false);
   events.length = 0;
   const frame = await drawing.draw(view.frameAt(4), size, bindings, signal);
   expect(frame.source).toBe(bindings.get('a1')!.source);
@@ -204,7 +216,7 @@ it('paints only the local background in a cleared window without decoding its vi
   close();
 });
 
-it('applies the local filter to B alone and leaves its background and A unfiltered', async () => {
+it('applies the filter to B alone and ignores its legacy local background', async () => {
   const { drawing, events, bindings, close } = setup();
   const sourceFilters = {
     version: 1 as const,
@@ -227,9 +239,7 @@ it('applies the local filter to B alone and leaves its background and A unfilter
   const rgb = events.find((e) => e.op === 'filtered')!.args.slice(0, 3);
   expect(new Set(rgb).size).toBe(1);
   expect(rgb[0]).toBeGreaterThan(0);
-  expect(events.find((e) => e.op === 'paint' && e.args[0] === paint.color)?.args.slice(-4)).toEqual(
-    [0, 0, 160, 90]
-  );
+  expect(events.some((e) => e.op === 'paint' && e.args[0] === paint.color)).toBe(false);
   events.length = 0;
   (await drawing.draw(edit.frameAt(4), size, bindings, signal)).release();
   expect(events.some((e) => e.op === 'filtered' || e.op === 'paint')).toBe(false);
@@ -378,33 +388,28 @@ function seam(settings: ReviewTransitionSettings) {
   });
 }
 
-it.each([false, true])(
-  'uses the moving appearance once for video-only dissolve=%s',
-  async (video) => {
-    const { drawing, events, bindings, close } = setup();
-    const edit = seam({
-      type: 'dissolve',
-      before: 1,
-      after: 1,
-      ...(video ? { scope: 'video' } : {}),
-    });
-    for (const time of [3.5, 4, 4.5]) {
-      const frame = edit.frameAt(time);
-      (await drawing.draw(frame, size, bindings, signal)).release();
-      const paints = events.filter(
-        (e) => e.op === 'paint' && [paint.color, '#aa88aa'].includes(String(e.args[0]))
-      );
-      expect(paints.map((p) => p.args[0])).toEqual(
-        video ? [time < 4 ? paint.color : '#aa88aa'] : [paint.color, '#aa88aa']
-      );
-      expect(
-        events.find((e) => e.op === 'paint' && e.args[1] === 'destination-in')!.args[2]
-      ).toBeCloseTo(1 - frame.layers[0]!.join!.blend.incoming);
-      events.length = 0;
-    }
-    close();
+it.each([false, true])('ignores legacy clip fills during video-only dissolve=%s', async (video) => {
+  const { drawing, events, bindings, close } = setup();
+  const edit = seam({
+    type: 'dissolve',
+    before: 1,
+    after: 1,
+    ...(video ? { scope: 'video' } : {}),
+  });
+  for (const time of [3.5, 4, 4.5]) {
+    const frame = edit.frameAt(time);
+    (await drawing.draw(frame, size, bindings, signal)).release();
+    const paints = events.filter(
+      (e) => e.op === 'paint' && [paint.color, '#aa88aa'].includes(String(e.args[0]))
+    );
+    expect(paints).toEqual([]);
+    expect(
+      events.find((e) => e.op === 'paint' && e.args[1] === 'destination-in')!.args[2]
+    ).toBeCloseTo(1 - frame.layers[0]!.join!.blend.incoming);
+    events.length = 0;
   }
-);
+  close();
+});
 
 it('keeps style fade on the upper panel and never fills the stage', async () => {
   const { drawing, events, bindings, close } = setup();
@@ -455,17 +460,30 @@ it('calls the GL backend with the agreed phase, retires failed frames and reuses
 
 it('retries missing artwork, reuses both bitmaps and releases them at session end', async () => {
   const { drawing, readAsset, bindings, releases, close } = setup();
-  const edit = projection({
-    ...track,
-    appearance: {
-      windowHeader: DEFAULT_WINDOW_HEADER,
-      background: {
-        enabled: true,
-        type: 'image',
-        assetId: 'fill',
-        imageFit: 'cover',
-        layout: paint.layout,
+  const edit = createSequenceProjection({
+    ...sequence,
+    sources: [a],
+    tracks: [
+      {
+        ...track,
+        appearance: {
+          windowHeader: DEFAULT_WINDOW_HEADER,
+          background: { enabled: false },
+        },
       },
+    ],
+    composition: {
+      initial: {
+        items: [],
+        background: {
+          enabled: true,
+          type: 'image',
+          assetId: 'fill',
+          imageFit: 'cover',
+          layout: paint.layout,
+        },
+      },
+      points: [],
     },
   });
   const header = { width: 240, height: 20, close: vi.fn() };
@@ -491,4 +509,217 @@ it('retries missing artwork, reuses both bitmaps and releases them at session en
   close();
   expect(header.close).toHaveBeenCalledOnce();
   expect(image.close).toHaveBeenCalledOnce();
+});
+
+it('fades only the joining pane and samples the uncropped source directly through the moving clip', async () => {
+  const { drawing, events, bindings, alpha, close } = setup();
+  const view = createSequenceProjection({
+    ...sequence,
+    sources: [a, b],
+    tracks: [track, upper],
+    composition: {
+      initial: { soloId: track.id, items: [] },
+      points: [
+        {
+          id: 'pair',
+          time: 4,
+          soloId: null,
+          transition: { type: 'ease-in-out', duration: 1 },
+          items: [
+            {
+              id: upper.id,
+              position: {
+                ...upper.position,
+                layout: { kind: 'pair', partnerId: track.id },
+                split: 'right',
+              },
+            },
+          ],
+        },
+      ],
+    },
+  });
+  const result = await drawing.draw(view.frameAt(3.5), size, bindings, signal);
+  try {
+    expect(alpha).toEqual([0.5, 1]);
+    expect(events.filter((e) => e.op === 'a1' || e.op === 'b1').map((e) => [e.role, e.op])).toEqual(
+      [
+        ['sequence-composite', 'b1'],
+        ['sequence-composite', 'a1'],
+      ]
+    );
+    expect(events.some((e) => e.op === 'paint')).toBe(false);
+  } finally {
+    result.release();
+    close();
+  }
+});
+
+it('fades a keyed backdrop back to transparent gaps without painting local fills', async () => {
+  const { drawing, events, bindings, close } = setup();
+  const view = createSequenceProjection({
+    ...sequence,
+    sources: [a, b],
+    tracks: [{ ...track, appearance: { background: paint } }, upper],
+    composition: {
+      initial: { items: [] },
+      points: [
+        {
+          id: 'paint',
+          time: 2,
+          items: [],
+          background: paint,
+          transition: { type: 'ease-in-out', duration: 1 },
+        },
+        { id: 'clear', time: 4, items: [], transition: { type: 'ease-in-out', duration: 1 } },
+      ],
+    },
+  });
+  const render = async (time: number) => {
+    events.length = 0;
+    const frame = view.frameAt(time);
+    const result = await drawing.draw(frame, size, bindings, signal);
+    result.release();
+    return frame;
+  };
+  expect((await render(1.85)).backdropTransition?.opacity).toBeCloseTo(0.5);
+  expect(events.some((e) => e.role === 'sequence-backdrop')).toBe(false);
+  expect(events.find((e) => e.op === 'paint' && e.args[0] === paint.color)?.args[2]).toBeCloseTo(
+    0.5
+  );
+  await render(3.85);
+  expect(
+    events.find((e) => e.op === 'paint' && e.args[1] === 'destination-out')?.args[2]
+  ).toBeCloseTo(0.5);
+  await render(4);
+  expect(events.some((e) => e.op === 'paint')).toBe(false);
+  close();
+});
+
+it('reuses each side of a blurred backdrop transition on consecutive frames', async () => {
+  const { drawing, bindings, close, events } = setup();
+  const background = {
+    enabled: true,
+    type: 'gradient',
+    layout: { padding: 0, cornerRadius: 0, blur: 6 },
+    gradient: {
+      type: 'linear',
+      angle: 90,
+      interpolation: 'srgb',
+      repeat: { enabled: false, span: 1 },
+      stops: [
+        { id: 'a', midpoint: 0.5, color: '#000000ff', position: 0 },
+        { id: 'b', midpoint: 0.5, color: '#ffffffff', position: 1 },
+      ],
+    },
+  } as const;
+  const view = createSequenceProjection({
+    ...sequence,
+    sources: [a, b],
+    tracks: [track, upper],
+    composition: {
+      initial: {
+        items: [],
+        background: {
+          ...background,
+          gradient: { ...background.gradient, stops: [...background.gradient.stops] },
+        },
+      },
+      points: [
+        {
+          id: 'fade',
+          time: 2,
+          items: [],
+          background: {
+            ...background,
+            gradient: { ...background.gradient, angle: 45, stops: [...background.gradient.stops] },
+          },
+          transition: { type: 'none', duration: 0 },
+        },
+      ],
+    },
+  });
+  try {
+    for (const time of [1.8, 1.9, 2]) {
+      const result = await drawing.draw(view.frameAt(time), size, bindings, signal);
+      result.release();
+    }
+    expect(events.some((e) => e.role === 'sequence-backdrop')).toBe(false);
+    expect(
+      events.filter(
+        (e) => e.role === 'background-source' && e.op === 'paint' && e.args[0] === '#000000'
+      )
+    ).toHaveLength(2);
+  } finally {
+    close();
+  }
+});
+
+it('clips and strokes a projected composition window instead of its original rectangle', async () => {
+  const { drawing, bindings, events, resources, close } = setup();
+  const surfaces: ReturnType<typeof resources.canvas>[] = [];
+  const renderer = vi.spyOn(spatial, 'createReviewSpatialRenderer').mockImplementation(() => ({
+    allocations: [],
+    resourceCounters: { managedBytes: 0, peakManagedBytes: 0, canvasCount: 0, peakCanvasCount: 0 },
+    draw: vi.fn(),
+    dispose: vi.fn(),
+    validateSizes: vi.fn(),
+    surface: (_role, width, height) => {
+      const surface = resources.canvas('test', { width, height }, { alpha: true });
+      surfaces.push(surface);
+      return surface;
+    },
+  }));
+  const tilt = spatialFocus(createQuickEditZoomRegion({ id: 'turn', at: 1, duration: 4 }));
+  tilt.perspective = { ...tilt.perspective!, rotateZ: 6, rotateX: 13 };
+  const content = { ...createQuickEditAdvancedContent(), zoom: { enabled: true, regions: [tilt] } };
+  const output = { width: 482, height: 796 };
+  const execution = prepareSequenceExecution(
+    {
+      ...sequence,
+      tracks: [
+        {
+          ...track,
+          bindings: [
+            { kind: 'focus', id: 'focus', itemId: tilt.id, time: 'project', position: 'layer' },
+          ],
+        },
+      ],
+      composition: {
+        initial: {
+          items: [{ id: track.id, fit: 'cover', border: { width: 2, color: '#ffffff' } }],
+        },
+        points: [],
+      },
+    },
+    output,
+    { read: vi.fn() },
+    content
+  );
+  try {
+    (
+      await drawing.draw(
+        execution.projection.frameAt(3),
+        output,
+        bindings,
+        signal,
+        execution.layerContext
+      )
+    ).release();
+    const points = events
+      .filter((e) => e.role === 'sequence-composite' && (e.op === 'moveTo' || e.op === 'lineTo'))
+      .map((e) => e.args);
+    expect(points).toHaveLength(8);
+    expect(points.slice(0, 4)).toEqual(points.slice(4));
+    for (const [x, y] of points) {
+      expect(x).toBeGreaterThanOrEqual(-1e-6);
+      expect(y).toBeGreaterThanOrEqual(-1e-6);
+      expect(x).toBeLessThanOrEqual(output.width + 1e-6);
+      expect(y).toBeLessThanOrEqual(output.height + 1e-6);
+    }
+  } finally {
+    renderer.mockRestore();
+    for (const surface of surfaces) surface.release();
+    close();
+  }
 });

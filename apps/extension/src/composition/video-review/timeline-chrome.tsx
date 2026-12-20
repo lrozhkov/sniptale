@@ -1,4 +1,6 @@
+import { compositionOf } from '../../features/video/review/montage/composition';
 import { createPortal } from 'react-dom';
+import { duplicatePositionAction } from './sequence-position';
 import { ReviewSelectionActionsToolbar } from './selection-actions';
 import { SequenceControlsContext, ReviewSequenceSplitButton } from './sequence-controls';
 import { ReviewSequenceIntervalActions } from './sequence-editing';
@@ -384,13 +386,15 @@ export function ReviewToolbar(props: {
   const clip = sequence?.clip;
   const track = sequence?.track;
   const leftId = sequence?.focus.leftId;
-  const point = track?.positions.find((item) => item.id === sequence?.focus.positionId);
+  const composition = sequence && compositionOf(sequence.sequence);
+  const point = composition?.points.find((item) => item.id === sequence?.focus.positionId);
   const join =
     leftId && track?.joins.find((item) => item.leftId === leftId && item.rightId === clip?.id);
   const videoLane = !!sequence?.active && !sequence.selectedObject && !sequence.editing;
   const interval =
     videoLane &&
     !clip &&
+    !sequence.focus.styleLane &&
     sequence.focus.positionId === undefined &&
     sequence.range &&
     sequence.cuts;
@@ -506,6 +510,11 @@ export function ReviewToolbar(props: {
             sequence.cuts?.mode !== 'basic'
               ? {
                   cut: false,
+                  duplicate:
+                    !join && composition && point
+                      ? duplicatePositionAction(sequence, composition, point)
+                      : undefined,
+                  duplicateLabel: translate('gallery.videoReview.sequenceDuplicatePoint'),
                   removeLabel: translate(
                     join
                       ? 'gallery.videoReview.sequenceRemoveJoin'
@@ -521,7 +530,13 @@ export function ReviewToolbar(props: {
                             rightId: join.rightId,
                             settings: null,
                           }
-                        : { kind: 'remove-position', trackId: track.id, keyId: point!.id }
+                        : {
+                            kind: 'composition',
+                            value: {
+                              ...composition!,
+                              points: composition!.points.filter((item) => item !== point),
+                            },
+                          }
                     ),
                   clear: sequence.clear,
                 }

@@ -514,7 +514,70 @@ export function sampleQuickEditWindow(
   };
 }
 
-/** Source coordinates belong to videoRect; decoration and corner clipping belong to windowRect. */
+/** Resolve a video and its header inside a fixed cell, including source-space overlays. */
+export function computeCompositionLayout(
+  input: SceneInput,
+  framing: { fit: 'contain' | 'cover'; zoom: number; panX: number; panY: number }
+): ReturnType<typeof computeQuickEditSceneLayout> {
+  const { source, output, camera, windowHeader } = input;
+  const frame = { x: 0, y: 0, width: output.width, height: output.height };
+  const fit = resolveDecoratedMediaFrame({
+    frame,
+    sourceWidth: source.width,
+    sourceHeight: source.height,
+    contentWidth: source.width,
+    contentHeight: source.height,
+    ...(windowHeader ? { windowHeader } : {}),
+    fit: framing.fit === 'contain' ? 'contain' : 'stretch',
+  });
+  const windowRect = { x: fit.x, y: fit.y, width: fit.width, height: fit.height };
+  const header = Math.min(fit.headerHeight, Math.max(0, fit.height - 1));
+  const visibleVideoRect = {
+    x: fit.x,
+    y: fit.y + header,
+    width: fit.width,
+    height: fit.height - header,
+  };
+  const scale =
+    Math.max(fit.width / source.width, visibleVideoRect.height / source.height) * framing.zoom;
+  const width = scale * source.width;
+  const height = scale * source.height;
+  const videoRect = {
+    x: fit.x + ((fit.width - width) * (1 + framing.panX)) / 2,
+    y: visibleVideoRect.y + ((visibleVideoRect.height - height) * (1 + framing.panY)) / 2,
+    width,
+    height,
+  };
+  const cropped = framing.zoom !== 1 || framing.fit === 'cover';
+  // A toolbar and its video share one exterior outline. Only the image is cropped.
+
+  return {
+    ...(camera.spatial
+      ? { spatial: { ...camera.spatial, fitWindow: true as const, windowMotion: 0 } }
+      : {}),
+    windowRect,
+    videoRect,
+    contentRect: windowRect,
+    ...(windowHeader ? { visibleVideoRect } : {}),
+    ...(cropped
+      ? {
+          visibleVideoRect,
+          sourceCrop: {
+            x: (fit.x - videoRect.x) / width,
+            y: (visibleVideoRect.y - videoRect.y) / height,
+            width: fit.width / width,
+            height: visibleVideoRect.height / height,
+          },
+          sourceHeaderRatio: windowHeader
+            ? windowHeaderGeometry(windowHeader, source).height / source.width
+            : 0,
+        }
+      : {}),
+    videoTransform: computeQuickEditVideoTransform({ videoRect, windowRect, camera }),
+  };
+}
+
+/** Source coordinates belong to videoRect. The header and clipping belong to windowRect. */
 export function computeQuickEditSceneLayout(input: SceneInput) {
   const base = input.canvas ?? input.source;
   const scale = input.output.width / Math.max(1, base.width);

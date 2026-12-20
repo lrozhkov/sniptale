@@ -1,3 +1,4 @@
+import { updateQuickEditBackground } from '../../features/video/review/advanced/background';
 import { expect, it, vi } from 'vitest';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
@@ -635,6 +636,35 @@ it('refuses stale position updates and locked partners', async () => {
     });
     await edit({ kind: 'delete-track', trackId: 'screen' });
     expect(tracks()[0]?.position.layout).toEqual({ kind: 'window' });
+  } finally {
+    await close();
+  }
+});
+
+it('admits scene edits and refuses unbound images in default, key and appearance commands', async () => {
+  const { session, apply, events, close } = open(undefined, async () => second);
+  const edit = (command: unknown) => apply(events.version(), { kind: 'sequence', command });
+  const background = updateQuickEditBackground(
+    { enabled: false },
+    { enabled: true, type: 'image', assetId: 'foreign' }
+  );
+  const initial = { items: [], padding: 0.05 };
+  const point = { id: 'key', time: 1, transition: { type: 'none', duration: 0 }, items: [] };
+  const value = { initial, points: [point] };
+  try {
+    await edit({ kind: 'composition', value });
+    await edit({ kind: 'composition', value: { ...value, initial: { ...initial, padding: 0.1 } } });
+    const snapshot = session.getSnapshot().document.sequence;
+    await expect(
+      edit({ kind: 'composition', value: { ...value, initial: { ...initial, background } } })
+    ).rejects.toThrow('invalid');
+    await expect(
+      edit({ kind: 'composition', value: { ...value, points: [{ ...point, background }] } })
+    ).rejects.toThrow('invalid');
+    await expect(
+      edit({ kind: 'appearance', trackId: 'screen', value: { background } })
+    ).rejects.toThrow('invalid');
+    expect(session.getSnapshot().document.sequence).toEqual(snapshot);
   } finally {
     await close();
   }

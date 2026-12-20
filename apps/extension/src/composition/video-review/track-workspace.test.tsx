@@ -189,8 +189,11 @@ it('restores each lane view and applies Back and Open Project intents without mo
     if (admitted) action();
   });
   const section = vi.fn();
-  function Fixture() {
+  const closeStyleLane = vi.fn();
+  function Fixture({ styleLane = false }: { styleLane?: boolean }) {
     owner = useReviewInspectorTrackNavigation({
+      styleLane,
+      closeStyleLane,
       navigation: { shown: 'track', setSection: section },
       selection: { kind: 'none' },
       beforeAction: guard,
@@ -235,6 +238,13 @@ it('restores each lane view and applies Back and Open Project intents without mo
     expect(tabs()[0]!.getAttribute('aria-selected')).toBe('true');
     await act(async () => tabs()[1]!.click());
     await act(async () => owner.openTrack('source'));
+    expect(tabs()[2]!.getAttribute('aria-selected')).toBe('true');
+    await act(async () => root.render(<Fixture styleLane />));
+    expect(tabs()[0]!.getAttribute('aria-selected')).toBe('true');
+    await act(async () => tabs()[1]!.click());
+    await act(async () => owner.openProject());
+    expect(closeStyleLane).toHaveBeenCalledOnce();
+    await act(async () => root.render(<Fixture />));
     expect(tabs()[2]!.getAttribute('aria-selected')).toBe('true');
     await act(async () => owner.back());
     expect(tabs()[0]!.getAttribute('aria-selected')).toBe('true');

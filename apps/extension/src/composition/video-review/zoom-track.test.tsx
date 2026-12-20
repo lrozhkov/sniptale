@@ -506,27 +506,35 @@ it('keeps a cut-boundary fixed end and speed-projected minimum consistent with t
   expect(host.querySelector('[data-zoom-guide]')).toBeNull();
 });
 
-it('keeps focus selection and final range through delayed note admission', async () => {
-  let admit!: () => void;
-  const commit = vi.fn();
-  const track = renderTrack([zoom('a', 2, 4)], commit, null, {
-    beforeAction: (action) => {
-      admit = action;
-    },
-  });
-  const block = track.blocks[0]!;
-  Object.assign(block, {
-    setPointerCapture: vi.fn(),
-    hasPointerCapture: () => true,
-    releasePointerCapture: vi.fn(),
-  });
-  await track.event(block, 'pointerdown', 200);
-  await track.event(block, 'pointermove', 400);
-  await track.event(block, 'pointerup', 400);
-  expect(commit).not.toHaveBeenCalled();
-  await act(async () => admit());
-  expect(commit).toHaveBeenCalledExactlyOnceWith('a', { start: 4, end: 6 }, 'move');
-});
+it.each([true, false])(
+  'keeps the released focus until delayed note admission (accepted %s)',
+  async (accepted) => {
+    let admit!: () => void;
+    const commit = vi.fn();
+    const track = renderTrack([zoom('a', 2, 4)], commit, null, {
+      beforeAction: (action, refused) => {
+        admit = accepted ? action : refused!;
+      },
+    });
+    const block = track.blocks[0]!;
+    Object.assign(block, {
+      setPointerCapture: vi.fn(),
+      hasPointerCapture: () => true,
+      releasePointerCapture: vi.fn(),
+    });
+    await track.event(block, 'pointerdown', 200);
+    await track.event(block, 'pointermove', 400);
+    await track.event(block, 'pointerup', 400);
+    expect(Number.parseFloat(block.style.left)).toBeCloseTo(40);
+    expect(commit).not.toHaveBeenCalled();
+    await act(async () => admit());
+    if (accepted) expect(commit).toHaveBeenCalledExactlyOnceWith('a', { start: 4, end: 6 }, 'move');
+    else {
+      expect(commit).not.toHaveBeenCalled();
+      expect(Number.parseFloat(block.style.left)).toBeCloseTo(20);
+    }
+  }
+);
 
 it('formats timeline scale and tooltip with one localized decimal without mutating the region', () => {
   const region = zoom('fraction', 2, 4);

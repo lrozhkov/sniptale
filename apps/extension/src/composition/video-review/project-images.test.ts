@@ -1,6 +1,8 @@
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
+import { applySequenceChange } from '../../features/video/review/montage/history';
 import { expect, it, vi } from 'vitest';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
-import { attachProjectImage, withBackgroundImage } from './project-images';
+import { attachProjectImage, withBackgroundImage, layerImageOperation } from './project-images';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
 
 const beforeAttach = vi.hoisted(() => vi.fn());
@@ -115,3 +117,35 @@ vi.mock('../../workflows/video-review/watermark-image', () => ({
   }) => ({ run: () => attach('project-asset:logo') }),
 }));
 vi.mock('../../platform/i18n', () => ({ translate: () => 'Logo' }));
+
+it('keeps composition images flush and preserves blur when replacing a key image', () => {
+  const before = createQuickEditAdvancedState();
+  const content = withBackgroundImage(
+    { ...before, background: { enabled: false } },
+    'image',
+    undefined,
+    true
+  );
+  expect(content.background).toMatchObject({ layout: { padding: 0, cornerRadius: 0 } });
+  if (!content.background.enabled) throw Error('missing background');
+  const background = { ...content.background, layout: { ...content.background.layout, blur: 4 } };
+  const point = {
+    id: 'key',
+    time: 1,
+    transition: { type: 'none' as const, duration: 0 },
+    items: [],
+    background,
+  };
+  const sequence = {
+    ...sequenceFixture(),
+    composition: { initial: { items: [] }, points: [point] },
+  };
+  const target = { compositionId: 'key' };
+  const operation = layerImageOperation(sequence, target, 'next');
+  const result = applySequenceChange(sequence, operation.change, 'redo');
+  expect(result.composition?.points[0]?.background).toMatchObject({
+    assetId: 'next',
+    layout: { blur: 4 },
+  });
+  expect(() => layerImageOperation(result, target, 'next')).toThrow('stale');
+});

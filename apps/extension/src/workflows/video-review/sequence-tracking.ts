@@ -1,3 +1,4 @@
+import { compositionCrops } from '../../features/video/review/montage/composition';
 import type { QuickEditAdvancedContent } from '../../features/video/review/advanced/types';
 import { spanSegments } from '../../features/video/review/montage/clock';
 import { projectSequenceVisuals } from '../../features/video/review/montage/materials';
@@ -43,6 +44,7 @@ function protectedUses(plan: Plan, assetId: string, segments: ReviewTimeSegment[
     // are still handled by trackingWindow in the tracker.
     if (
       [
+        ...compositionCrops(sequence, track.id),
         track.position.crop,
         track.decoration?.appearance,
         ...track.positions.map((key) => key.crop),

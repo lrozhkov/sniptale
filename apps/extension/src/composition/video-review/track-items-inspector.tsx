@@ -41,6 +41,7 @@ type CollectionCommands = {
 /** Track collections share History row/checkbox styling and keep batch choice separate from opening. */
 export function ReviewTrackItemsInspector(props: {
   track: QuickEditTrack;
+  styleLane?: boolean;
   document: ReviewDocument;
   advanced: QuickEditAdvancedState;
   selection: ReviewSelection;
@@ -53,8 +54,9 @@ export function ReviewTrackItemsInspector(props: {
 }) {
   const { document, advanced, selection, snapshots, commands, track, resource, navigation } = props;
   const locale = useAppLocale();
-  const sequence = track === 'source' ? document.sequence : undefined;
+  const sequence = track === 'source' && !props.styleLane ? document.sequence : undefined;
   const controls = useContext(SequenceControlsContext);
+  const styles = props.styleLane ? controls?.track?.styles : undefined;
   const video = controls?.track?.id;
   const selectLabel = translate('gallery.videoReview.trackItemsSelect');
   const [query, setQuery] = useState('');
@@ -62,35 +64,54 @@ export function ReviewTrackItemsInspector(props: {
   const [pending, setPending] = useState(false);
   const [limit, setLimit] = useState(50);
   const list = useRef<HTMLUListElement>(null);
-  const rows = useMemo(
+  const rows = useMemo<ReviewTrackItem[]>(
     () =>
-      reviewTrackItems({
-        track,
-        document: { ...document, advancedContent: advanced },
-        source: resource.source,
-        filename: resource.filename,
-        assets: props.audio.assets,
-        snapshots: snapshots ?? [],
-        locale,
-      }).filter((row) => {
-        if (sequence && row.id === 'source' && !row.removable) return false;
-        if (!document.sequence || !video) return true;
-        const graphics = advanced.annotationEffects;
-        const kind =
-          row.selection.kind === 'zoom'
-            ? 'focus'
-            : row.selection.kind === 'cursor-motion'
-              ? 'cursor'
-              : row.selection.kind === 'annotation-effect'
-                ? graphics?.textClips?.some((item) => item.id === row.id)
-                  ? 'label'
-                  : graphics?.shapeClips?.some((item) => item.id === row.id)
-                    ? 'shape'
-                    : 'effect'
-                : undefined;
-        return !kind || videoItemOwner(document.sequence, kind, row.id) === video;
-      }),
+      styles
+        ? styles.map(({ id, start, end, appearance }, index) => ({
+            id,
+            start,
+            end,
+            removable: false,
+            label: translate('gallery.videoReview.overlayStyle', locale) + ' ' + (index + 1),
+            detail: [
+              appearance.windowHeader !== undefined &&
+                translate('gallery.videoReview.styleHeader', locale),
+              appearance.sourceFilters !== undefined &&
+                translate('videoEditor.sidebar.sourceFiltersEnabled', locale),
+            ]
+              .filter(Boolean)
+              .join(' · '),
+            selection: { kind: 'source-style' as const, id },
+            timelineKey: 'source-style:' + id,
+          }))
+        : reviewTrackItems({
+            track,
+            document: { ...document, advancedContent: advanced },
+            source: resource.source,
+            filename: resource.filename,
+            assets: props.audio.assets,
+            snapshots: snapshots ?? [],
+            locale,
+          }).filter((row) => {
+            if (sequence && row.id === 'source' && !row.removable) return false;
+            if (!document.sequence || !video) return true;
+            const graphics = advanced.annotationEffects;
+            const kind =
+              row.selection.kind === 'zoom'
+                ? 'focus'
+                : row.selection.kind === 'cursor-motion'
+                  ? 'cursor'
+                  : row.selection.kind === 'annotation-effect'
+                    ? graphics?.textClips?.some((item) => item.id === row.id)
+                      ? 'label'
+                      : graphics?.shapeClips?.some((item) => item.id === row.id)
+                        ? 'shape'
+                        : 'effect'
+                    : undefined;
+            return !kind || videoItemOwner(document.sequence, kind, row.id) === video;
+          }),
     [
+      styles,
       video,
       sequence,
       track,

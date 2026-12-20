@@ -17,6 +17,7 @@ import { styleItems } from './sequence-styles';
 import { ReviewSourceLane } from './timeline-selection';
 import type { LucideProps } from 'lucide-react';
 import { VideoRowsContext } from './sequence-rows';
+import { useReviewTrackOrder } from './track-order';
 import { ReviewTrackControlsProvider, ReviewTrackRow } from './track-row';
 import { ReviewPresetDrawerHost, ReviewPresetDrawerProvider } from './preset-drawer';
 import { ReviewButton } from './controls';
@@ -110,6 +111,7 @@ function fixture(
     document: session.getSnapshot().document,
   }));
   function Timeline() {
+    const order = useReviewTrackOrder(true);
     const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
     const duration = sequenceDuration(current());
     const controls = useReviewSequenceControls({
@@ -169,6 +171,7 @@ function fixture(
         <ReviewTrackControlsProvider
           value={{
             ui: advanced.ui,
+            order,
             configuring: false,
             selectedTrack: 'source',
             selectTrack: vi.fn(),
@@ -240,7 +243,11 @@ function fixture(
   const button = (name: string) =>
     host.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.' + name + '"]')!;
   const clips = () => [...host.querySelectorAll<HTMLButtonElement>('[data-review-video-clip]')];
-  const headers = () => [...host.querySelectorAll<HTMLButtonElement>('[data-review-track-select]')];
+  const headers = () => [
+    ...host.querySelectorAll<HTMLButtonElement>(
+      '[data-review-header-owner]:not([data-review-header-detail]) [data-review-track-select]'
+    ),
+  ];
   const select = () =>
     act(async () => document.querySelector<HTMLButtonElement>('button[title="B.webm"]')!.click());
   const confirm = () =>
@@ -1081,3 +1088,68 @@ it.each(['music', 'voiceover'] as const)(
     }
   }
 );
+
+it('keeps composition below the video rows when source is pinned by default', async () => {
+  const test = fixture();
+  try {
+    await test.render();
+    const rows = () => [
+      ...test.host.querySelectorAll<HTMLElement>(
+        '[data-review-track="source"][data-review-owner]:not([data-review-detail]), [data-review-track="composition"]'
+      ),
+    ];
+    const layout = test.host.querySelector<HTMLElement>('[data-review-track="composition"]')!;
+    expect(rows().map((row) => row.dataset['reviewTrack'])).toEqual(['source', 'composition']);
+    expect(rows()[0]!.hasAttribute('data-review-track-pinned')).toBe(true);
+    expect(layout.hasAttribute('data-review-track-pinned')).toBe(false);
+    await act(async () => {
+      await test.session.commitSequence({
+        kind: 'insert',
+        time: 0,
+        newTrack: true,
+        trackId: 'other',
+        source: material,
+        ripple: false,
+      });
+    });
+    expect(rows().map((row) => row.dataset['reviewTrack'])).toEqual([
+      'source',
+      'source',
+      'composition',
+    ]);
+    expect(rows().every((row) => !row.hasAttribute('data-review-track-pinned'))).toBe(true);
+    await act(async () => test.headers()[1]!.click());
+    expect(rows().at(-1)).toBe(layout);
+    expect(test.host.querySelectorAll('[data-review-header-track="composition"]')).toHaveLength(1);
+  } finally {
+    await test.dispose();
+  }
+});
+
+it('selects an empty style lane separately and toggles only its appearance with undo', async () => {
+  const test = fixture();
+  try {
+    await test.render();
+    await act(async () => test.button('sequenceExpand').click());
+    const row = () => test.host.querySelector('[data-review-detail="style"]');
+    expect(row()).toBeTruthy();
+    await act(async () =>
+      test.host
+        .querySelector<HTMLButtonElement>(
+          '[data-review-header-detail="style"] [data-review-track-select]'
+        )!
+        .click()
+    );
+    expect(row()?.getAttribute('data-review-track-selected')).toBe('true');
+    expect(test.headers()[0]?.getAttribute('aria-pressed')).not.toBe('true');
+    const before = test.current().tracks[0]!;
+    await act(async () => test.button('sequenceStyleVisibility').click());
+    expect(test.current().tracks[0]).toEqual({ ...before, styleHidden: true });
+    await act(async () => {
+      await test.session.history('undo');
+    });
+    expect(test.current().tracks[0]).toEqual(before);
+  } finally {
+    await test.dispose();
+  }
+});

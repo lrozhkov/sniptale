@@ -256,3 +256,24 @@ it('does not delay a ready frame or retain stale bitmaps when an earlier request
   owner.dispose();
   for (const release of [...batches, ...disposers]) expect(release).toHaveBeenCalledOnce();
 });
+
+it('uses the paused 3D draft on the owning layer without changing playback or the source clock', () => {
+  const camera = spatialFocus(createQuickEditZoomRegion({ id: 'tilt', at: 2, duration: 4 }));
+  const content = {
+    ...createQuickEditAdvancedContent(),
+    zoom: { enabled: true, regions: [camera] },
+  };
+  const sequence = {
+    ...original,
+    tracks: [{ ...track, bindings: [{ ...link('focus', camera.id), time: 'project' as const }] }],
+  };
+  const sample = createSequenceProjection(sequence, content).frameAt(3).layers[0]!;
+  const focusPreview = { ...camera, perspective: { ...camera.perspective!, rotateY: 31 } };
+  const context = { media, sequence, content, focusPreview };
+  const target = sequenceFocus(sample, 3, context)[0]!;
+  expect(target.perspective?.rotateY).toBe(31);
+  expect(target.spatialClock?.duration).toBe(4);
+  expect(sequenceFocus(sample, 3, { media, sequence, content })[0]?.perspective).toEqual(
+    camera.perspective
+  );
+});

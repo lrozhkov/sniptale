@@ -1,3 +1,5 @@
+import { videoItemOwner } from './montage/links';
+import type { ReviewSequence } from './montage/model';
 import {
   anchorReviewVisual,
   anchorReviewVisualBounded,
@@ -39,7 +41,8 @@ export function reviewFocusSourceRange(
 // Compare on the result clock. An authored recording range can be hidden or split by cuts.
 export function hasReviewBindingConflict(
   regions: readonly QuickEditZoomRegion[],
-  map: readonly ReviewTimeSegment[]
+  map: readonly ReviewTimeSegment[],
+  sequence?: ReviewSequence
 ) {
   const reserved = regions.filter(
     (r) => !r.dormant && !r.overlapPolicy && ['zoom', '3d'].includes(quickEditFocusType(r))
@@ -52,10 +55,18 @@ export function hasReviewBindingConflict(
       last = slices.at(-1);
     return first && last ? [{ ...region, start: first.start, end: last.end }] : [];
   });
-  for (const family of ['zoom', '3d']) {
-    const shots = visible
-      .filter((r) => quickEditFocusType(r) === family)
-      .sort((a, b) => a.start - b.start);
+  const groups = new Map<string, typeof visible>();
+  for (const shot of visible) {
+    const key =
+      shot.effect === '3d'
+        ? '3d:' + (sequence ? videoItemOwner(sequence, 'focus', shot.id) : '')
+        : 'zoom';
+    const group = groups.get(key) ?? [];
+    group.push(shot);
+    groups.set(key, group);
+  }
+  for (const shots of groups.values()) {
+    shots.sort((a, b) => a.start - b.start);
     const indices = new Map(shots.map((shot, index) => [shot.id, index]));
     for (const [index, shot] of shots.entries()) {
       if (!shot.linkTo) continue;

@@ -1,3 +1,5 @@
+import { videoItemOwner } from '../../features/video/review/montage/links';
+import type { ReviewSequence } from '../../features/video/review/montage/model';
 import { reviewFocusTypeTrack } from '../../features/video/review/advanced/focus-layout';
 import type { ReviewAnchor, ReviewEdit } from '../../features/video/review/types';
 import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
@@ -23,6 +25,8 @@ import { projectReviewFocus } from '../../features/video/review/focus-edits';
 import { createTrackProjection } from './track-projection';
 
 type FocusPlacementInput = {
+  sequence?: ReviewSequence | undefined;
+  sequenceSelection?: { trackId: string | undefined } | undefined;
   commands: ReviewCommandPort;
   playbackRange?: ReviewPlaybackRange | null | undefined;
   selection: ReviewAnchor;
@@ -55,30 +59,38 @@ export function useFocusPlacement(props: FocusPlacementInput, projection: Review
     range: selectedRange,
     projection,
   });
-  const regions = (context?: ReviewCommandContext) =>
-    projectReviewFocus(
-      context?.advanced.zoom.regions ?? props.advanced.zoom.regions,
+  let rendered: ReturnType<typeof projectReviewFocus> | undefined;
+  const regions = (context?: ReviewCommandContext) => {
+    if (!context && rendered) return rendered;
+    const sequence = context ? context.document.sequence : props.sequence;
+    const trackId = props.sequenceSelection?.trackId ?? sequence?.tracks[0]?.id;
+    const authored = context?.advanced.zoom.regions ?? props.advanced.zoom.regions;
+    const result = projectReviewFocus(
+      sequence
+        ? authored.filter(
+            (region) =>
+              region.effect !== '3d' || videoItemOwner(sequence, 'focus', region.id) === trackId
+          )
+        : authored,
       buildReviewTimeMap(
         context?.scope.sourceDuration ?? props.source.duration,
         context?.document.edits ?? props.edits
       )
     );
+    if (!context) rendered = result;
+    return result;
+  };
   const targetFor = (type: ReviewFocusType, context?: ReviewCommandContext) => {
     const insertion = context ? reviewCommandInsertion(context, 'result') : renderContext;
     if (!insertion) return null;
-    const currentRegions = regions(context);
+    const currentRegions = type === 'zoom' || type === '3d' ? regions(context) : [];
     return reviewInsertionRange({
       ...insertion,
       seconds: 2,
       minimum: 0.001,
       occupied: [
         ...currentRegions
-          .filter(
-            (region) =>
-              !region.dormant &&
-              (type === 'zoom' || type === '3d') &&
-              quickEditFocusType(region) === type
-          )
+          .filter((region) => !region.dormant && quickEditFocusType(region) === type)
           .map((region) => ({
             start: region.start,
             end: (resolveQuickEditFocusLink(currentRegions, region.id)?.target ?? region).end,
@@ -110,7 +122,7 @@ export function useFocusPlacement(props: FocusPlacementInput, projection: Review
         x: Math.max(0, Math.min(1 - area.area.width, point.x - area.area.width / 2)),
         y: Math.max(0, Math.min(1 - area.area.height, point.y - area.area.height / 2)),
       };
-    return quickEditFocusConflicts(regions(context), region) ? null : region;
+    return type === 'zoom' && quickEditFocusConflicts(regions(context), region) ? null : region;
   };
   const commit = (
     range: Extract<ReviewAnchor, { kind: 'range' }>,
@@ -141,7 +153,11 @@ export function useFocusPlacement(props: FocusPlacementInput, projection: Review
       available: !!targetFor(props.zoom.insertionType) && props.advanced.zoom.regions.length < 512,
       availableFor: (type: ReviewFocusType) => {
         const range = targetFor(type);
-        return !!range && !!candidate(range, type) && props.advanced.zoom.regions.length < 512;
+        return (
+          !!range &&
+          (type !== 'zoom' || !!candidate(range, type)) &&
+          props.advanced.zoom.regions.length < 512
+        );
       },
       hint: targetFor(props.zoom.insertionType)
         ? undefined

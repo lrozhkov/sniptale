@@ -213,6 +213,7 @@ export function connectedEdits(
         case 'visibility':
         case 'order':
         case 'shift':
+        case 'composition':
         case 'position':
         case 'remove-position':
         case 'sync':

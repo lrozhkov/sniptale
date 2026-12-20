@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import type { ReviewSequence } from '../../features/video/review/montage/model';
 import { clipEnd } from '../../features/video/review/montage/clock';
 import type { SequenceClip, SequenceTrack } from '../../features/video/review/montage/model';
@@ -35,16 +35,19 @@ export function resolveGroup(sequence: ReviewSequence, pick: ClipGroup): Group |
 }
 
 type Focus = {
+  fragmentRange?: { start: number; end: number } | undefined;
   trackId: string;
   clipId: string | undefined;
   leftId?: string | undefined;
   /** null opens the base pose. An absent value closes the position editor. */
   positionId?: string | null | undefined;
+  styleLane?: boolean;
   group?: ClipGroup | undefined;
 };
 
 /** A removed target remains dormant for Undo until the user explicitly picks something else. */
 export function useSequenceSelection(sequence: ReviewSequence | undefined) {
+  const positionLane = useRef<HTMLDivElement>(null);
   const [picked, setPicked] = useState<Focus>();
   const select = useCallback(
     (
@@ -52,20 +55,32 @@ export function useSequenceSelection(sequence: ReviewSequence | undefined) {
       clipId?: string,
       leftId?: string,
       positionId?: string | null,
-      group?: ClipGroup
+      group?: ClipGroup,
+      range?: Focus['fragmentRange']
     ) => {
-      setPicked((previous) =>
-        previous?.trackId === trackId &&
-        previous.clipId === clipId &&
-        previous.leftId === leftId &&
-        previous.positionId === positionId &&
-        previous.group === group
+      setPicked((previous) => {
+        const fragmentRange =
+          positionId === undefined ? undefined : (range ?? previous?.fragmentRange);
+        return previous?.fragmentRange === fragmentRange &&
+          previous?.trackId === trackId &&
+          !previous.styleLane &&
+          previous.clipId === clipId &&
+          previous.leftId === leftId &&
+          previous.positionId === positionId &&
+          previous.group === group
           ? previous
-          : { trackId, clipId, leftId, positionId, group }
-      );
+          : { trackId, clipId, leftId, positionId, group, fragmentRange };
+      });
     },
     []
   );
+  const selectStyleLane = useCallback((trackId: string) => {
+    setPicked((previous) =>
+      previous?.styleLane && previous.trackId === trackId
+        ? previous
+        : { trackId, clipId: undefined, styleLane: true }
+    );
+  }, []);
   const selected = picked?.clipId
     ? sequence?.tracks.find((track) => track.clips.some((clip) => clip.id === picked.clipId))
     : undefined;
@@ -81,15 +96,39 @@ export function useSequenceSelection(sequence: ReviewSequence | undefined) {
   const clipId = selected && (!picked?.group || group) ? picked?.clipId : undefined;
   const clear = useCallback(() => {
     setPicked((current) =>
-      (current?.clipId || current?.positionId !== undefined) && trackId
+      (current?.clipId || current?.positionId !== undefined || current?.styleLane) && trackId
         ? { trackId, clipId: undefined }
         : current
     );
   }, [trackId]);
+  const styleLane = !!picked?.styleLane && picked.trackId === trackId;
   const leftId = selected ? picked?.leftId : undefined;
   const positionId = picked?.trackId === trackId ? picked?.positionId : undefined;
   return useMemo(
-    () => ({ trackId, clipId, leftId, positionId, select, clear, group }),
-    [trackId, clipId, leftId, positionId, select, clear, group]
+    () => ({
+      trackId,
+      clipId,
+      leftId,
+      positionId,
+      fragmentRange: picked?.fragmentRange,
+      select,
+      clear,
+      group,
+      positionLane,
+      styleLane,
+      selectStyleLane,
+    }),
+    [
+      trackId,
+      clipId,
+      leftId,
+      positionId,
+      picked?.fragmentRange,
+      select,
+      clear,
+      group,
+      styleLane,
+      selectStyleLane,
+    ]
   );
 }

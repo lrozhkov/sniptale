@@ -767,9 +767,6 @@ export function ReviewStage(inputProps: ReviewStageProps) {
           }
           afterAnnotation={props.previewOverlay}
         />
-        {manual && !props.drawing && !props.preview?.playing && (
-          <SequenceWindowPlane width={size.width} height={size.height} />
-        )}
       </div>
       <ReviewStagePresentationFeedback
         presentation={presentation}
@@ -825,7 +822,10 @@ function ReviewStageGeometryLayers({
   beforeAnnotation: ReactNode;
   afterAnnotation: ReactNode;
 }) {
+  const execution = useSequenceExecution();
+  const showSequencePlane = execution && manual && !props.drawing && !props.preview?.playing;
   const visibleGeometry = !!(
+    showSequencePlane ||
     props.drawing ||
     props.region ||
     props.zoom ||
@@ -979,6 +979,31 @@ function ReviewStageGeometryLayers({
         />
       )}
       {afterAnnotation}
+      {showSequencePlane && (
+        <div
+          className="pointer-events-none absolute inset-0 z-20"
+          style={{
+            transformOrigin: '0 0',
+            transform: projection ? quickEditProjectionCss(projection) : undefined,
+            clipPath: overlayClip
+              ? 'inset(' +
+                [
+                  overlayClip.rect.y,
+                  size.width - overlayClip.rect.x - overlayClip.rect.width,
+                  size.height - overlayClip.rect.y - overlayClip.rect.height,
+                  overlayClip.rect.x,
+                ]
+                  .map((distance) => distance + 'px')
+                  .join(' ') +
+                ' round ' +
+                overlayClip.radius +
+                'px)'
+              : undefined,
+          }}
+        >
+          <SequenceWindowPlane {...content} time={presented?.resultTime} />
+        </div>
+      )}
     </>
   );
 }

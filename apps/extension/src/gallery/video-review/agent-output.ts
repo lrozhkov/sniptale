@@ -1,3 +1,4 @@
+import { compositionCrops } from '../../features/video/review/montage/composition';
 import { resolvePresentationSettings } from '../../features/video/review/advanced/presentation';
 import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
 import { planReviewPresentationSequence } from '../../features/video/review/presentation-sequence';
@@ -250,7 +251,11 @@ async function sourceFrames(
     const resultSlices = sourceFrameSlices(physical, frameTime, frameDuration);
     checkSourceAccess(state.document.advancedContent, segments, masks, resultSlices, requested);
     if (track) {
-      if (track.position.crop || track.positions.some((point) => point.crop))
+      if (
+        (sequence && compositionCrops(sequence, track.id).length) ||
+        track.position.crop ||
+        track.positions.some((point) => point.crop)
+      )
         throw Error('protected-source:crop:ms:' + Math.round(requested * 1000));
       for (const appearance of [
         track.appearance,

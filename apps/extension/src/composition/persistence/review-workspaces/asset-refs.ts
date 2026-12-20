@@ -154,14 +154,16 @@ function portableSequence(mode: 'encode' | 'decode' | 'check') {
   }
   const resource = node({}, true);
   const appearance = node({ background: node({ rememberedImage: resource }, true) });
+  const composition = node({ initial: appearance, points: appearance });
   const style = node({ appearance });
   const clip = node({ appearance, cut: node({ saved: node({ styles: style }) }) });
   const track = node({ appearance, clips: clip, styles: style });
   const run = (item: Transform) => node({ before: item, after: item });
   return {
-    baseline: node({ sources: resource, tracks: track }),
+    baseline: node({ sources: resource, tracks: track, composition }),
     change: node({
       sources: run(resource),
+      composition: run(composition),
       removed: track,
       added: track,
       updates: node({ properties: run(style), clips: run(clip), styles: run(style) }),

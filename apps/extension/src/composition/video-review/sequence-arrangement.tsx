@@ -1,10 +1,11 @@
 import { useRef, useState } from 'react';
 import { ArrowLeftRight, ArrowUpDown, Columns2, Rows2, Plus, Minus } from 'lucide-react';
+import { fragmentClock } from '../../features/video/review/montage/composition-media';
 import { prepareTrackClock } from '../../features/video/review/montage/clock';
 import type { SequencePosition, SequenceTrack } from '../../features/video/review/montage/model';
 import { arrangementCells, arrangementOrder } from '../../features/video/review/montage/placement';
 import { translate } from '../../platform/i18n';
-import { CompactSelect, SegmentedRow } from '../../ui/compact-inspector-controls';
+import { CompactSelect, SelectField, SegmentedRow } from '../../ui/compact-inspector-controls';
 import { ReviewButton, reviewIconButtonClassName } from './controls';
 import type { Controls } from './use-sequence-controls';
 import { trackName } from './sequence-position';
@@ -28,6 +29,9 @@ export function ArrangementBoard({ track, controls, value, change }: Props) {
   const drag = useRef<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
   const tracks = controls.sequence.tracks;
+  const composition = controls.sequence.composition;
+  const index =
+    composition?.points.findIndex((point) => point.id === controls.focus.positionId) ?? -1;
   const pair = layout.kind === 'pair';
   const side = value.split ?? 'right';
   const vertical = side === 'top' || side === 'bottom';
@@ -63,7 +67,7 @@ export function ArrangementBoard({ track, controls, value, change }: Props) {
     setOver(null);
   }
   return (
-    <div className="flex min-w-0 flex-col gap-1 px-2">
+    <div className="sniptale-parameter-stack">
       <div
         role="group"
         aria-label={translate('gallery.videoReview.sequenceArrangement')}
@@ -76,13 +80,25 @@ export function ArrangementBoard({ track, controls, value, change }: Props) {
             : Math.max(
                 100,
                 34 *
-                  (layout.kind === 'column' ? cells.length - 1 : Math.ceil(Math.sqrt(cells.length)))
+                  (layout.kind === 'column'
+                    ? Math.min(value.columnLimit ?? cells.length, cells.length - 1)
+                    : Math.ceil(1 / (cells[0]?.box.height ?? 1)))
               ),
         }}
       >
         {cells.map(({ id, box }) => {
           const item = tracks.find((t) => t.id === id)!;
-          const clip = prepareTrackClock(item.clips).sample(controls.time)?.clip;
+          if (box.x >= 1 || box.y >= 1) return null;
+          const override = fragmentClock(
+            composition,
+            id,
+            controls.duration,
+            new Set()
+          )(index, controls.time);
+          const clip =
+            override === undefined
+              ? prepareTrackClock(item.clips).sample(controls.time)?.clip
+              : override?.clip;
           const live =
             clip &&
             item.visible &&
@@ -134,7 +150,7 @@ export function ArrangementBoard({ track, controls, value, change }: Props) {
                 }
               >
                 {live && <SequencePoster clip={clip} cell />}
-                <span className="relative whitespace-nowrap rounded-sm bg-black/70 px-1.5 py-0.5 text-xs text-white">
+                <span className="relative max-w-full truncate rounded-sm bg-black/70 px-1.5 py-0.5 text-xs text-white">
                   {label}
                 </span>
               </span>
@@ -183,18 +199,12 @@ export function ArrangementBoard({ track, controls, value, change }: Props) {
           />
         )}
         <ReviewButton
-          className={
-            pair
-              ? 'flex min-h-8 items-center justify-center gap-1.5 rounded px-2 text-xs ' +
-                'hover:bg-[var(--sniptale-color-surface-hover)]'
-              : reviewIconButtonClassName
-          }
+          className={reviewIconButtonClassName}
           label={swap}
           data-ui="gallery.videoReview.sequenceSwap"
           onClick={() => exchange(active, other)}
         >
           {pair && vertical ? <ArrowUpDown size={15} /> : <ArrowLeftRight size={15} />}
-          {pair && <span className="whitespace-nowrap">{swap}</span>}
         </ReviewButton>
         {!pair && remaining && (
           <ReviewButton
@@ -219,8 +229,8 @@ export function ArrangementBoard({ track, controls, value, change }: Props) {
         )}
       </div>
       {pair && tracks.length > 2 && (
-        <CompactSelect
-          aria-label={translate('gallery.videoReview.sequencePartner')}
+        <SelectField
+          label={translate('gallery.videoReview.sequencePartner')}
           value={slot}
           onChange={assign}
           options={tracks

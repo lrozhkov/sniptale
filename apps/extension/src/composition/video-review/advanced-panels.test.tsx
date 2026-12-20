@@ -183,7 +183,7 @@ it('edits the background paint and the selected zoom region through the panel ca
   expect(host.querySelector('[role="tab"][aria-controls$="-window-header"]')).toBeNull();
   expect(host.querySelector('[role="tab"][aria-controls$="-source-filters"]')).toBeNull();
   await act(async () =>
-    host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-style"]')!.click()
+    host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-canvas"]')!.click()
   );
   expect(host.querySelector('[data-ui="gallery.videoReview.backgroundInspector"]')).not.toBeNull();
   expect(host.querySelector('[data-ui="gallery.videoReview.zoomInspector"]')).toBeNull();

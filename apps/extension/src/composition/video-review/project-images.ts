@@ -1,3 +1,4 @@
+import { withScene } from '../../features/video/review/montage/composition';
 import { planSequenceEdit } from '../../features/video/review/montage/history';
 import { importReviewBackgroundImage } from '../../workflows/video-review/background-image';
 import { createReviewWatermarkImageAttachment } from '../../workflows/video-review/watermark-image';
@@ -23,7 +24,7 @@ import {
   type ReviewPresentationSelection,
 } from './presentation-selection';
 
-export type ReviewLayerTarget = { trackId: string; clipId?: string };
+export type ReviewLayerTarget = { compositionId: string };
 
 type ImageTarget = {
   layer?: ReviewLayerTarget;
@@ -51,78 +52,51 @@ export function layerImageOperation(
   target: ReviewLayerTarget,
   assetId: string
 ) {
-  const track = sequence.tracks.find((item) => item.id === target.trackId);
-  const clip = target.clipId && track?.clips.find((item) => item.id === target.clipId);
-  const original = target.clipId ? (clip ? clip.appearance : undefined) : track?.appearance;
-  if (!track || !original?.background) throw new Error('stale');
-  const background = updateQuickEditBackground(original.background, {
+  const value = sequence.composition;
+  const point = value?.points.find((entry) => entry.id === target.compositionId);
+  if (!value || !point?.background) throw Error('stale');
+  const background = updateQuickEditBackground(point.background, {
     enabled: true,
     type: 'image',
     assetId,
+    layout: {
+      padding: 0,
+      cornerRadius: 0,
+      blur: point.background.enabled ? (point.background.layout.blur ?? 0) : 0,
+    },
   });
   const plan = planSequenceEdit(
     sequence,
     {
-      kind: 'appearance',
-      ...target,
-      value: {
-        background,
-        ...(original.windowHeader !== undefined ? { windowHeader: original.windowHeader } : {}),
-        ...(original.sourceFilters !== undefined ? { sourceFilters: original.sourceFilters } : {}),
-      },
+      kind: 'composition',
+      value: withScene(value, point.id, { background }),
     },
     () => crypto.randomUUID()
   );
-  if (!plan) throw new Error('stale');
+  if (!plan) throw Error('stale');
   return {
     target: 'sequence' as const,
     id: crypto.randomUUID(),
     at: Date.now(),
-    action: 'appearance' as const,
+    action: 'composition' as const,
     change: plan.change,
-  };
-}
-
-export function sequenceBackgroundOperation(
-  sequence: import('../../features/video/review/montage/model').ReviewSequence,
-  styleId: string,
-  assetId: string
-) {
-  const tracks = sequence.tracks.filter((t) => t.styles.some((style) => style.id === styleId));
-  const track = tracks[0];
-  const style = track?.styles.find((item) => item.id === styleId);
-  if (!track || tracks.length !== 1 || !style?.appearance.background) throw new Error('stale');
-  const background = updateQuickEditBackground(style.appearance.background, {
-    enabled: true,
-    type: 'image',
-    assetId,
-  });
-  const planned = planSequenceEdit(
-    sequence,
-    {
-      kind: 'style',
-      trackId: track.id,
-      replace: false,
-      style: { ...style, appearance: { ...style.appearance, background } },
-    },
-    () => crypto.randomUUID()
-  );
-  if (!planned) throw new Error('stale');
-  return {
-    target: 'sequence' as const,
-    id: crypto.randomUUID(),
-    at: Date.now(),
-    action: 'style' as const,
-    change: planned.change,
   };
 }
 
 export function withBackgroundImage(
   before: QuickEditAdvancedContent,
   assetId: string,
-  styleId?: string
+  styleId?: string,
+  composition = false
 ): QuickEditAdvancedContent {
-  const patch = { enabled: true, type: 'image' as const, assetId };
+  const patch = {
+    enabled: true,
+    type: 'image' as const,
+    assetId,
+    ...(composition && !styleId && !before.background.enabled
+      ? { layout: { padding: 0, cornerRadius: 0 } }
+      : {}),
+  };
   if (!styleId)
     return { ...before, background: updateQuickEditBackground(before.background, patch) };
   const styles = before.sourceStyles ?? [];
@@ -188,6 +162,7 @@ export async function attachProjectVisual(
     document: { advancedContent: before, sequence },
     snapshot: { workspace },
   } = session.getSnapshot();
+  if (sequence && request.target === 'background' && request.styleId) throw Error('invalid');
   let attached: string | undefined;
   async function commit(assetId: string, after: typeof before) {
     assertCurrent();
@@ -237,14 +212,7 @@ export async function attachProjectVisual(
             attached = assetId;
             return;
           }
-          if (!request.styleId || !sequence)
-            return commit(assetId, withBackgroundImage(before, assetId, request.styleId));
-          assertCurrent();
-          await session.commitDurable(
-            sequenceBackgroundOperation(sequence, request.styleId, assetId),
-            assertCurrent
-          );
-          attached = assetId;
+          return commit(assetId, withBackgroundImage(before, assetId, request.styleId, !!sequence));
         },
       });
     } else {

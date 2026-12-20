@@ -6,6 +6,7 @@ import { sequenceFixture } from '../../features/video/review/montage/test-suppor
 import type { SequenceTrack } from '../../features/video/review/montage/model';
 import type { Controls } from './use-sequence-controls';
 import {
+  CompositionTargets,
   SequenceWindowHandles,
   SequenceWindowProvider,
   SequenceWindowPlane,
@@ -71,23 +72,38 @@ it('places handles on the rendered point, preserves other previews and excludes 
     expect(button()).toBeTruthy();
     handle.onChange(area);
     expect(apply).toHaveBeenLastCalledWith(
-      { kind: 'position', trackId: track.id, value: { ...position, placement: area } },
+      {
+        kind: 'composition',
+        value: expect.objectContaining({
+          initial: { items: [{ id: track.id, position: { ...position, placement: area } }] },
+        }),
+      },
       undefined,
-      { track, placement: area }
+      expect.objectContaining({ track, placement: area })
     );
     show(5);
     expect(handle.area).toEqual(area);
     const moved = { ...area, y: 0.4 };
     handle.onPreview?.(moved);
     const draft = paint.mock.lastCall![0];
-    expect(draft).toEqual({ track, keyId: point.id, placement: moved });
+    expect(draft).toMatchObject({ track, keyId: point.id, placement: moved });
     handle.onPreview?.(null);
     const clear = paint.mock.lastCall![0];
     expect(clear(draft)).toBeUndefined();
     expect(clear(area)).toBe(area);
     handle.onChange(moved);
     expect(apply).toHaveBeenLastCalledWith(
-      { kind: 'position', trackId: track.id, value: { ...point, placement: moved } },
+      {
+        kind: 'composition',
+        value: expect.objectContaining({
+          points: [
+            expect.objectContaining({
+              id: point.id,
+              items: [{ id: track.id, position: { ...position, placement: moved } }],
+            }),
+          ],
+        }),
+      },
       undefined,
       draft
     );
@@ -101,6 +117,80 @@ it('places handles on the rendered point, preserves other previews and excludes 
     expect(button()).toBeNull();
     show(16);
     expect(button()).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it('places the interaction plane on the displayed video inside the stage', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    act(() =>
+      root.render(
+        <SequenceWindowProvider>
+          <SequenceWindowPlane x={80} y={45} width={480} height={270} time={2} />
+        </SequenceWindowProvider>
+      )
+    );
+    const plane = host.querySelector<HTMLElement>('[data-review-window-plane]')!;
+    expect([plane.style.left, plane.style.top, plane.style.width, plane.style.height]).toEqual([
+      '80px',
+      '45px',
+      '480px',
+      '270px',
+    ]);
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it('outlines the published circular cell including its offset within the video', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const base = sequenceFixture();
+  const track = base.tracks[0]!;
+  const sequence: typeof base = { ...base, tracks: [track, { ...track, id: 'other' }] };
+  const controls = { sequence, track, time: 7 } as Controls;
+  const frameAt = vi.fn(() => ({
+    layers: [
+      {
+        trackId: track.id,
+        source: base.sources[0],
+        placement: { x: 0.25, y: 0, width: 0.5, height: 0.5 },
+        crop: { zoom: 1, panX: 0, panY: 0 },
+        element: { fit: 'cover' },
+        appearance: track.appearance,
+        decoration: { appearance: { shape: 'circle', roundness: 0 } },
+      },
+    ],
+  }));
+  const execution = {
+    sequence,
+    canvas: { width: 800, height: 400 },
+    projection: { frameAt },
+  } as unknown as ReviewSequenceExecution;
+  try {
+    act(() =>
+      root.render(
+        <ReviewSequenceContext.Provider value={execution}>
+          <SequenceWindowProvider>
+            <SequenceWindowPlane x={80} y={45} width={480} height={240} time={2} />
+            <CompositionTargets controls={controls} />
+          </SequenceWindowProvider>
+        </ReviewSequenceContext.Provider>
+      )
+    );
+    expect(frameAt).toHaveBeenCalledWith(2);
+    const cell = host.querySelector<HTMLButtonElement>('[data-review-window-plane] button')!;
+    expect(cell.style.left).toBe('37.5%');
+    expect(cell.style.width).toBe('25%');
+    expect(cell.style.height).toBe('50%');
+    expect(cell.querySelector('polygon')).not.toBeNull();
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();

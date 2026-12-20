@@ -1,3 +1,5 @@
+import { captureTrackRange } from '../../features/video/review/montage/composition-media';
+import { spatialFocus, createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
 import { expect, it, vi } from 'vitest';
 import { sequenceFixture } from '../../features/video/review/montage/test-support';
 import { editSequence } from '../../features/video/review/montage/commands';
@@ -7,7 +9,7 @@ import {
   prepareSequenceExecution,
 } from './sequence-frames';
 import type { ReviewSequenceMaterial } from './sequence-media';
-import type { PreviewSourceLease } from '../video/preview-source';
+import { resolvePreviewSourceRequest, type PreviewSourceLease } from '../video/preview-source';
 
 const initial = sequenceFixture();
 const a = initial.sources[0]!;
@@ -295,4 +297,94 @@ it('cancels the blend with the missing neighbour only and never extends A past i
   expect((await planSequenceFrame(input, 10, signal)).demands).toMatchObject([
     { url: 'blob:A', time: 6 },
   ]);
+});
+
+it('holds the outgoing frame only for a paused camera endpoint', async () => {
+  const execution = prepareSequenceExecution(sequence, a, media);
+  const focusPreview = spatialFocus(createQuickEditZoomRegion({ id: 'turn', at: 2, duration: 4 }));
+  const paused = {
+    ...execution,
+    live: true,
+    layerContext: { ...execution.layerContext!, focusPreview },
+  };
+  expect((await planSequenceFrame(paused, 6, signal)).demands[0]?.url).toBe('blob:A');
+  expect((await planSequenceFrame(paused, 6.001, signal)).demands[0]?.url).toBe('blob:B');
+  expect((await planSequenceFrame(execution, 6, signal)).demands[0]?.url).toBe('blob:B');
+});
+
+it('plans both sides of a shifted multi-file selection in live preview and export', async () => {
+  const [left, right] = sequence.tracks[0]!.clips;
+  const joined = editSequence(
+    sequence,
+    {
+      kind: 'join',
+      trackId: 'screen',
+      leftId: left!.id,
+      rightId: right!.id,
+      settings: { type: 'dissolve', before: 0.25, after: 0.25 },
+    },
+    id
+  );
+  const fragment = captureTrackRange(joined.tracks[0]!, { start: 5, end: 11 })!;
+  const input = prepareSequenceExecution(
+    { ...joined, composition: { initial: { items: [{ id: 'screen', fragment }] }, points: [] } },
+    a,
+    media
+  );
+  for (const live of [true, false]) {
+    const plan = await planSequenceFrame({ ...input, live }, 1, signal);
+    expect(plan.demands).toMatchObject([
+      { url: 'blob:A', endpoint: 'retained-end', time: 6 },
+      { url: 'blob:B', time: 0 },
+    ]);
+    expect((await planSequenceFrame({ ...input, live }, 5, signal)).demands).toMatchObject([
+      { url: 'blob:A', time: 6 },
+    ]);
+  }
+});
+
+it('holds the last included container tick inside the second clip of a montage', async () => {
+  const track = sequence.tracks[0]!;
+  for (const syncOffset of [0, 0.2]) {
+    const clips = track.clips.map((clip) =>
+      clip.sourceId === b.id ? { ...clip, syncOffset } : clip
+    );
+    const fragment = captureTrackRange({ ...track, clips }, { start: 5, end: 7 })!;
+    const composition = { initial: { items: [{ id: 'screen', fragment }] }, points: [] };
+    const input = prepareSequenceExecution({ ...sequence, composition }, a, media);
+    for (const live of [true, false]) {
+      const plan = await planSequenceFrame({ ...input, live }, 2, signal);
+      const request = resolvePreviewSourceRequest(plan.demands[0]!, b.duration, undefined, 25);
+      expect(request.decodeTime).toBeCloseTo(0.96 - syncOffset, 9);
+      expect(request.retainedEnd).toBe(1 - syncOffset);
+    }
+  }
+});
+
+it('keeps the incoming tick of a fractional seam when a montage moves, loops or stretches', async () => {
+  const edited = editSequence(
+    initial,
+    {
+      kind: 'insert',
+      trackId: 'screen',
+      source: b,
+      time: 6.00000024,
+      ripple: true,
+      newTrack: false,
+    },
+    id
+  );
+  const captured = captureTrackRange(edited.tracks[0]!, { start: 5, end: 13 })!;
+  for (const mode of ['hold', 'repeat', 'fit'] as const) {
+    const fragment = { ...captured, mode };
+    const composition = { initial: { items: [{ id: 'screen', fragment }] }, points: [] };
+    const input = prepareSequenceExecution({ ...edited, composition }, a, media);
+    const seam = mode === 'repeat' ? 9 : mode === 'fit' ? 2 : 1;
+    for (const live of [true, false]) {
+      const at = async (time: number) =>
+        (await planSequenceFrame({ ...input, live }, time, signal)).demands[0]!;
+      expect((await at(seam - 0.000001)).url).toBe('blob:A');
+      expect(await at(seam)).toMatchObject({ url: 'blob:B', time: 0 });
+    }
+  }
 });

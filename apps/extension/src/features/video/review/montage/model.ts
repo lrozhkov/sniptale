@@ -141,6 +141,11 @@ export interface SequencePosition {
   layout: SequenceLayout;
   placement: QuickEditWebcamPosition['placement'];
   crop?: QuickEditWebcamPosition['crop'];
+  gridColumns?: number;
+  lastRow?: 'start' | 'center' | 'end';
+  columnLimit?: number;
+  gridFlow?: 'auto' | 'rows' | 'columns';
+  stripSide?: 'left' | 'right' | 'top' | 'bottom';
   split?: QuickEditWebcamPosition['split'];
   splitFraming?: QuickEditWebcamPosition['splitFraming'];
   screenBehavior?: QuickEditWebcamPosition['screenBehavior'];
@@ -157,6 +162,7 @@ export interface SequenceTrack {
   bindings?: readonly SequenceBinding[];
   locked: boolean;
   visible: boolean;
+  styleHidden?: true;
   clips: readonly SequenceClip[];
   /** Vacant output time that keeps this track's background, including a trailing gap. */
   gaps?: readonly SequenceRange[];
@@ -171,8 +177,77 @@ export interface SequenceTrack {
   gains: readonly SequenceGain[];
 }
 
+/** Items are keyed by video identity, independent of lane order. */
+export interface FragmentMontage {
+  clips: readonly (SequenceMediaSpan & Pick<SequenceClip, 'id' | 'occurrenceId' | 'syncOffset'>)[];
+  joins: readonly SequenceJoin[];
+}
+
+export interface CompositionFragment {
+  /** When present, start and end are on the captured track clock. */
+  montage?: FragmentMontage;
+  sourceId: string;
+  start: number;
+  end: number;
+  mode: 'still' | 'hold' | 'repeat' | 'fit' | 'hide';
+}
+
+export interface CompositionItem {
+  fragment?: CompositionFragment | null;
+  id: string;
+  position?: SequencePosition;
+  decoration?: NonNullable<SequenceTrack['decoration']> | null;
+  hidden?: boolean;
+  fit?: 'contain' | 'cover';
+  border?: { width: number; color: string };
+}
+
+export interface Carousel {
+  visible?: number;
+  mode: 'strip' | 'fan' | 'orbit';
+  ids: readonly string[];
+  centerId: string;
+  direction: 'auto' | 'forward' | 'backward';
+  vertical: boolean;
+  loop: boolean;
+  size: number;
+  spacing: number;
+  depth: number;
+  angle: number;
+  scale: number;
+  dim: number;
+  blur: number;
+  tilt: number;
+}
+
+export interface CompositionScene {
+  carousel?: Carousel;
+  /** An explicit null leaves single-video mode inherited from the project. */
+  soloId?: string | null;
+  items: readonly CompositionItem[];
+  padding?: number;
+  edges?: { left: number; right: number; top: number; bottom: number };
+  gap?: number;
+  rowGap?: number;
+  order?: readonly string[];
+  background?: QuickEditBackgroundSettings;
+}
+
+export type CompositionPoint = CompositionScene &
+  Pick<SequencePositionKey, 'id' | 'time' | 'transition'> & {
+    backgroundTransition?: { type: 'none' | 'ease-in-out'; duration: number };
+  };
+
+export interface SequenceComposition {
+  /** Visual-only participants. They have no timeline clips or audio. */
+  slots?: readonly string[];
+  initial: CompositionScene;
+  points: readonly CompositionPoint[];
+}
+
 /** Authored output clock. Tracks paint in array order, independent of editor row order. */
 export interface ReviewSequence {
+  composition?: SequenceComposition;
   /** Removing the last target does not turn its annotations into global overlays. */
   unplaced?: readonly Pick<SequenceBinding, 'kind' | 'itemId'>[];
   sources: readonly SequenceSource[];
@@ -202,6 +277,7 @@ export const sequenceActions = [
   'join',
   'gain',
   'visibility',
+  'style-visibility',
   'lock',
   'speed',
   'background',
@@ -213,6 +289,7 @@ export const sequenceActions = [
   'delete-track',
   'clip-audio',
   'detach',
+  'composition',
   'position',
   'remove-position',
   'sound',

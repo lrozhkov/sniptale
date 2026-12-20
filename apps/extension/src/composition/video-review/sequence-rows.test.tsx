@@ -1,4 +1,8 @@
 // @vitest-environment jsdom
+import { useFocusPlacement } from './focus-placement';
+import { createTrackProjection } from './track-projection';
+import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
+import { spatialFocus, createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -171,6 +175,72 @@ it('moves only on release, isolates child rows and cancels a stale or interrupte
       expect(target.dataset['videoDrop']).toBeUndefined();
     }
     expect(reorder).toHaveBeenCalledOnce();
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it('reserves 3D time only on the owning video, including retargeted clips', () => {
+  const base = sequenceFixture();
+  const track = base.tracks[0]!;
+  const sequence = {
+    ...base,
+    tracks: [
+      {
+        ...track,
+        clips: track.clips.map((clip) => ({
+          ...clip,
+          bindings: [
+            {
+              id: 'bound',
+              kind: 'focus' as const,
+              itemId: 'tilt',
+              position: 'layer' as const,
+              positionTrackId: 'B',
+              time: 'material' as const,
+            },
+          ],
+        })),
+      },
+      { ...track, id: 'B', clips: [] },
+    ],
+  };
+  const advanced = createQuickEditAdvancedState();
+  advanced.zoom.regions = [
+    spatialFocus(createQuickEditZoomRegion({ id: 'tilt', at: 2, duration: 3 })),
+  ];
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const root = createRoot(document.createElement('div'));
+  const results = new Map<string, boolean>();
+  function Probe({ trackId }: { trackId: string }) {
+    const tool = useFocusPlacement(
+      {
+        advanced,
+        sequence,
+        sequenceSelection: { trackId },
+        zoom: { insertionType: '3d' },
+        time: 3,
+        outputTime: 3,
+        selection: { kind: 'point', time: 3 },
+        source: { duration: 12 },
+        edits: [],
+      } as unknown as Parameters<typeof useFocusPlacement>[0],
+      createTrackProjection(12, [])
+    ).tool;
+    results.set(trackId, tool.availableFor('3d'));
+    return null;
+  }
+  try {
+    act(() =>
+      root.render(
+        <>
+          <Probe trackId="B" />
+          <Probe trackId={track.id} />
+        </>
+      )
+    );
+    expect(results.get('B')).toBe(false);
+    expect(results.get(track.id)).toBe(true);
   } finally {
     act(() => root.unmount());
   }

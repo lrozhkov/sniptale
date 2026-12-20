@@ -137,6 +137,7 @@ function placementConflicts(
   next: QuickEditZoomRegion,
   timeMap?: readonly ReviewTimeSegment[]
 ) {
+  if (next.effect === '3d') return false;
   if (!timeMap) return quickEditFocusConflicts(zoom.regions, next);
   const others = projectReviewFocus(
     zoom.regions.filter((item) => item.id !== next.id),

@@ -5,6 +5,7 @@ import {
 } from '@sniptale/runtime-contracts/animation-template';
 import {
   computeQuickEditSceneLayout,
+  computeCompositionLayout,
   computeQuickEditSceneCamera,
   computeQuickEditSpatialRasterLayout,
   computeQuickEditSpatialWindow,
@@ -107,7 +108,8 @@ export interface ReviewAnnotationGeometry {
 
 /** Same raster-local source affine and projected window as the prepared overlay painter. */
 export function createReviewAnnotationGeometry(
-  input: Parameters<typeof computeQuickEditSceneLayout>[0]
+  input: Parameters<typeof computeQuickEditSceneLayout>[0],
+  framing?: Parameters<typeof computeCompositionLayout>[1]
 ): ReviewAnnotationGeometry | null {
   if (
     ![input.source.width, input.source.height, input.output.width, input.output.height].every(
@@ -115,7 +117,9 @@ export function createReviewAnnotationGeometry(
     )
   )
     return null;
-  const layout = computeQuickEditSceneLayout(input);
+  const layout = framing
+    ? computeCompositionLayout(input, framing)
+    : computeQuickEditSceneLayout(input);
   const raster = layout.spatial
     ? computeQuickEditSpatialRasterLayout(layout, input.background)
     : layout;

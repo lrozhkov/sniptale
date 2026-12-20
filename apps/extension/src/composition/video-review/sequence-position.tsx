@@ -1,26 +1,30 @@
-import { DiamondPlus, EyeOff } from 'lucide-react';
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { boundedQuickEditWebcamPositionTime } from '../../features/video/review/advanced/webcam';
+import { DiamondPlus } from 'lucide-react';
+import { useLayoutEffect, useMemo, useState } from 'react';
 import type {
+  CompositionPoint,
+  SequenceComposition,
   SequencePosition,
   SequencePositionKey,
   SequenceTrack,
 } from '../../features/video/review/montage/model';
 import {
-  removeSequencePosition,
-  sharedPositionAt,
-  SequencePlacementConflict,
-  setSequencePosition,
-} from '../../features/video/review/montage/placement';
+  compositionOf,
+  compositionTrack,
+  updateCompositionPosition,
+  validateComposition,
+} from '../../features/video/review/montage/composition';
 import { translate } from '../../platform/i18n';
-import { formatPreciseTime } from '../library-preview/time-format';
 import { ReviewButton, reviewIconButtonClassName } from './controls';
 import type { Controls } from './use-sequence-controls';
 import { createTrackProjection } from './track-projection';
+import { planeTimeFromBounds } from './timeline-drag';
 import { reviewTrackMetrics } from './track-row';
 import { ReviewWebcamPositionMarker } from './webcam-position-marker';
 
 export function trackName(controls: Controls, id: string) {
+  const slot = controls.sequence.composition?.slots?.indexOf(id) ?? -1;
+  if (slot >= 0)
+    return translate('gallery.videoReview.fragmentSlot').replace('{number}', String(slot + 1));
   const number = controls.sequence.tracks.findIndex((entry) => entry.id === id) + 1;
   return translate('gallery.videoReview.sequenceTrack').replace('{number}', String(number));
 }
@@ -31,8 +35,93 @@ export function pointAt(track: SequenceTrack, time: number) {
   return track.positions.findLast((entry) => entry.time <= time);
 }
 
+export function pointNear(track: SequenceTrack, time: number) {
+  return (
+    track.positions.find((key) => Math.abs(key.time - time) <= 0.5e-6) ??
+    track.positions.find((key) => Math.abs(key.time - time) < keyGap(0) - 1e-9)
+  );
+}
+
 function marker({ id, time, placement, transition }: SequencePositionKey) {
   return { id, time, placement, transition };
+}
+
+// Keep a keyboard step between keys. At low zoom leave room for an 18px diamond.
+const keyGap = (secondsPerPixel: number) => Math.max(0.1, 20 * secondsPerPixel);
+
+export function compositionKeyTime(
+  points: readonly { id: string; time: number }[],
+  duration: number,
+  key: { id: string; time: number },
+  requested: number,
+  secondsPerPixel = 0,
+  duplicate = false
+) {
+  if (!Number.isFinite(requested) || duration <= 0) return;
+  const gap = keyGap(secondsPerPixel);
+  const end = duration - 0.001;
+  const target = Math.max(0, Math.min(end, requested));
+  const others = duplicate ? points : points.filter((entry) => entry.id !== key.id);
+  if (!duplicate) {
+    const closest = points.reduce(
+      (best, entry) =>
+        Math.abs(entry.time - target) < Math.abs(best.time - target) ? entry : best,
+      key
+    );
+    if (
+      closest.id !== key.id &&
+      closest.time < duration &&
+      Math.abs(closest.time - target) < gap / 2
+    )
+      return closest.time;
+  }
+  // Choose only within free intervals. Round their edges inward to whole milliseconds.
+  let start = 0;
+  let best: number | undefined;
+  for (let i = 0; i <= others.length; i++) {
+    const neighbor = others[i];
+    const left = Math.ceil(start * 1000 - 1e-7);
+    const right = Math.floor((neighbor ? Math.min(end, neighbor.time - gap) : end) * 1000 + 1e-7);
+    if (left <= right) {
+      const candidate = Math.max(left, Math.min(right, Math.round(target * 1000))) / 1000;
+      if (duplicate && candidate > key.time) return candidate;
+      if (best === undefined || Math.abs(candidate - target) < Math.abs(best - target))
+        best = candidate;
+    }
+    if (neighbor) start = neighbor.time + gap;
+  }
+  return best;
+}
+
+export function duplicatePositionAction(
+  controls: Controls,
+  composition: SequenceComposition,
+  point: CompositionPoint
+) {
+  const track = controls.track;
+  if (
+    !track ||
+    controls.blocked ||
+    controls.positionLanding ||
+    controls.sequence.tracks.some((entry) => entry.locked)
+  )
+    return;
+  const duplicateTime = (scale: number) =>
+    compositionKeyTime(composition.points, controls.duration, point, point.time + 1, scale, true);
+  const fallback = duplicateTime(0);
+  if (fallback === undefined) return;
+  return () => {
+    const width = controls.positionLane.current?.getBoundingClientRect().width;
+    const time = width
+      ? (duplicateTime((controls.display?.duration ?? controls.duration) / width) ?? fallback)
+      : fallback;
+    const copy = { ...structuredClone(point), id: crypto.randomUUID(), time };
+    const points = [...composition.points, copy].sort((a, b) => a.time - b.time);
+    controls.apply({ kind: 'composition', value: { ...composition, points } }, () => {
+      controls.focus.select(track.id, undefined, undefined, copy.id);
+      controls.seek(time);
+    });
+  };
 }
 
 /** One transient rejection belongs to the inspector or the gesture that attempted the change. */
@@ -47,32 +136,22 @@ export function usePositionCommands({ controls, track }: Target, keepFocus = fal
       entry?.time ?? (track.positions.length ? 0 : undefined)
     );
   }
-  function change(value: SequencePosition | SequencePositionKey | null) {
-    if (controls.blocked || track.locked || (!value && !point)) return false;
+  function save(
+    next: SequenceComposition,
+    key?: { id: string; time: number },
+    positionTimes?: ReadonlyMap<string, number>
+  ) {
+    if (controls.blocked || track.locked || controls.positionLanding) return false;
     try {
-      if (value) setSequencePosition(controls.sequence, trackId, value);
-      else removeSequencePosition(controls.sequence, trackId, point!.id);
-    } catch (error) {
-      if (error instanceof SequencePlacementConflict) {
-        setProblem(
-          translate('gallery.videoReview.sequencePositionConflict')
-            .replace('{owner}', trackName(controls, error.owners[0]!))
-            .replace('{other}', trackName(controls, error.owners[1]!))
-            .replace('{track}', trackName(controls, error.targetId))
-            .replace('{start}', formatPreciseTime(error.start))
-            .replace('{end}', formatPreciseTime(error.end))
-        );
-      } else setProblem(translate('gallery.videoReview.sequencePositionBlocked'));
+      validateComposition({ ...controls.sequence, composition: next }, controls.sequence);
+    } catch {
+      setProblem(translate('gallery.videoReview.sequencePositionBlocked'));
       return false;
     }
     setProblem('');
-    const key = value && 'id' in value ? value : null;
     controls.apply(
-      value
-        ? { kind: 'position', trackId, value }
-        : { kind: 'remove-position', trackId, keyId: point!.id },
+      { kind: 'composition', value: next },
       () => {
-        // A base adjustment does not create or select a timeline key.
         if (!key || keepFocus) return;
         if (!point) {
           controls.selectTrack();
@@ -80,38 +159,62 @@ export function usePositionCommands({ controls, track }: Target, keepFocus = fal
         }
         controls.focus.select(trackId, undefined, undefined, key.id);
         if (key.time !== point?.time) controls.seek(key.time);
-      }
+      },
+      positionTimes ? { positionTimes } : undefined
     );
     return true;
   }
+  const composition = compositionOf(controls.sequence);
+  function change(value: SequencePosition | SequencePositionKey | null, chooseLayout = false) {
+    if (!value && !point) return false;
+    try {
+      const next = value
+        ? updateCompositionPosition(controls.sequence, trackId, value, chooseLayout)
+        : { ...composition, points: composition.points.filter((item) => item.id !== point!.id) };
+      return save(next, value && 'id' in value ? value : undefined);
+    } catch {
+      setProblem(translate('gallery.videoReview.sequencePositionBlocked'));
+      return false;
+    }
+  }
   function move(id: string, requested: number) {
-    const index = track.positions.findIndex((entry) => entry.id === id);
-    const key = track.positions[index];
-    const time = boundedQuickEditWebcamPositionTime(
-      track.positions.map(marker),
-      index,
-      requested,
-      controls.duration
-    );
-    return key && time !== undefined && change({ ...key, time }) ? time : null;
+    const key = composition.points.find((entry) => entry.id === id);
+    if (!key) return null;
+    const time = compositionKeyTime(composition.points, controls.duration, key, requested);
+    if (time === undefined || time === key.time) return null;
+    const times = new Map([[id, time]]);
+    const swap = composition.points.find((entry) => entry.time === time);
+    if (swap) times.set(swap.id, key.time);
+    const points = composition.points
+      .map((entry) => (times.has(entry.id) ? { ...entry, time: times.get(entry.id)! } : entry))
+      .sort((a, b) => a.time - b.time);
+    return save({ ...composition, points }, { id, time }, times) ? time : null;
   }
   function add() {
     const time = controls.commands.capture()?.position.resultTime;
     if (time == null || time < 0 || time >= controls.duration) return;
-    const existing = track.positions.find((entry) => Math.abs(entry.time - time) <= 0.5e-6);
+    const existing = pointNear(track, time);
     if (existing) return open(existing);
     const source = pointAt(track, time) ?? track.position;
+    const scene = composition.points.findLast((entry) => entry.time <= time) ?? composition.initial;
     change({
       ...source,
       time,
       id: crypto.randomUUID(),
-      transition: { type: 'ease-in-out', duration: 0.3 },
+      transition: { type: 'ease-in-out', duration: scene.carousel?.ids.length ? 0.8 : 0.3 },
     });
   }
-  return { point, open, change, move, add, problem };
+  return {
+    point,
+    open,
+    change,
+    move,
+    add,
+    problem,
+  };
 }
 
-/** The selected video owns one collapsible position lane, including its private keys. */
+/** One result-time lane for every video in the composition. */
 export function ReviewSequencePositionLane({
   controls,
   track,
@@ -119,47 +222,54 @@ export function ReviewSequencePositionLane({
 }: Target & { compact?: boolean | undefined }) {
   const commands = usePositionCommands({ controls, track });
   const { duration } = controls;
+  const landing = controls.positionLanding;
+  const [swap, setSwap] = useState<{ id: string; time: number } | null>(null);
   const camera = useMemo(
-    () => ({ timeDomain: 'result' as const, positions: track.positions.map(marker) }),
-    [track.positions]
+    () => ({
+      timeDomain: 'result' as const,
+      positions: track.positions.map((key) => ({
+        ...marker(key),
+        time: landing?.positionTimes.get(key.id) ?? (swap?.id === key.id ? swap.time : key.time),
+      })),
+    }),
+    [track.positions, landing, swap]
   );
   const display = useMemo(
     () => controls.display ?? createTrackProjection(duration, []).display,
     [controls.display, duration]
   );
   const selected = controls.track?.id === track.id ? controls.focus.positionId : undefined;
-  const lane = useRef<HTMLDivElement>(null);
+  const lane = controls.positionLane;
   useLayoutEffect(() => {
     if (selected !== undefined)
       lane.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-  }, [track.id, selected]);
+  }, [track.id, selected, lane]);
   if (!(duration > 0)) return null;
   return (
     <div
       ref={lane}
       data-ui="gallery.videoReview.sequencePositionLane"
-      className="relative mt-1 flex items-center rounded bg-[var(--sniptale-color-surface-hover)]"
+      onPointerDown={(event) => {
+        if (
+          event.button !== 0 ||
+          (event.target instanceof Element && event.target.closest('button'))
+        )
+          return;
+        event.stopPropagation();
+        if (controls.blocked) return;
+        const bounds = event.currentTarget.getBoundingClientRect();
+        const time = display.displayToResult(
+          planeTimeFromBounds(bounds, event.clientX, display.duration, 0)
+        );
+        controls.select({ trackId: track.id, positionId: pointAt(track, time)?.id ?? null }, time);
+      }}
+      className="relative mt-1 flex cursor-pointer items-center rounded bg-[var(--sniptale-color-surface-hover)]"
       style={{ height: reviewTrackMetrics(compact).step }}
     >
-      {track.hidden.map((range) => (
-        <button
-          key={range.start}
-          type="button"
-          className="absolute inset-y-0 overflow-hidden rounded border border-dashed"
-          style={{
-            left: (100 * range.start) / duration + '%',
-            width: (100 * (range.end - range.start)) / duration + '%',
-          }}
-          aria-label={
-            translate('gallery.videoReview.sequenceHiddenVideo') +
-            ' ' +
-            formatPreciseTime(range.start)
-          }
-          onClick={() => controls.select({ trackId: track.id, positionId: null }, range.start)}
-        >
-          <EyeOff size={12} aria-hidden />
-        </button>
-      ))}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-[var(--sniptale-color-border-soft)]"
+      />
       {track.positions.map((key, index) =>
         key.time >= duration ? null : (
           <ReviewWebcamPositionMarker
@@ -177,6 +287,15 @@ export function ReviewSequencePositionLane({
               select: () => commands.open(key),
               navigate: () => commands.open(key),
               movePosition: commands.move,
+              boundPosition: (time, scale) =>
+                compositionKeyTime(track.positions, duration, key, time, scale) ?? key.time,
+              previewPosition: (time) => {
+                const other =
+                  time === null
+                    ? undefined
+                    : track.positions.find((entry) => entry.id !== key.id && entry.time === time);
+                setSwap(other ? { id: other.id, time: key.time } : null);
+              },
             }}
           />
         )
@@ -199,8 +318,7 @@ export function ReviewSequencePositionButton({
 }) {
   const current = controls.track;
   if (!current) return null;
-  // A shared layout has one set of keys. Never create an invisible private key behind it.
-  const owner = sharedPositionAt(controls.sequence, current.id, controls.time)?.track ?? current;
+  const owner = compositionTrack(compositionOf(controls.sequence), current);
   return <AddPosition controls={controls} track={owner} blocked={blocked || current.locked} />;
 }
 

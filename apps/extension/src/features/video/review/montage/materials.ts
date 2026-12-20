@@ -1,10 +1,11 @@
+import { sequenceCanvasContent } from '../advanced/source-style';
 import { projectSpeech } from './material-time';
 import type { QuickEditAdvancedContent } from '../advanced/types';
 
 import type { ReviewVisualPlacement } from '../visual-anchor';
 import { bindingKey, indexSequenceOwners, projectBinding } from './anchors';
 import { spanSegments } from './clock';
-import { unchangedClock, type VisualItem, type VisualKind } from './links';
+import { linkSequenceContent, unchangedClock, type VisualItem, type VisualKind } from './links';
 import type { ReviewSequence } from './model';
 
 type Spans = NonNullable<ReviewVisualPlacement['visualAnchor']>;
@@ -80,12 +81,68 @@ function mapVisuals(
   return next;
 }
 
+/** Only moved items retain an existing binding. Additions and deletions need history admission. */
+function movedItems<T extends VisualItem>(saved: T[], pending: T[] | undefined) {
+  if (!pending || saved === pending) return saved;
+  const byId = new Map(pending.map((item) => [item.id, item]));
+  let changed = false;
+  const items = saved.map((item) => {
+    const next = byId.get(item.id);
+    if (!next || unchangedClock(item, next)) return item;
+    changed = true;
+    return next;
+  });
+  return changed ? items : saved;
+}
+
+export function pendingVisualContent(
+  saved: QuickEditAdvancedContent,
+  pending: Pick<QuickEditAdvancedContent, 'zoom' | 'annotationEffects'>
+) {
+  let content = saved;
+  const regions = movedItems(saved.zoom.regions, pending.zoom.regions);
+  if (regions !== saved.zoom.regions) content = { ...saved, zoom: { ...saved.zoom, regions } };
+  const lane = saved.annotationEffects;
+  const next = pending.annotationEffects;
+  if (!lane || !next || lane === next) return content;
+  const instances = movedItems(lane.instances, next.instances);
+  const textClips = lane.textClips && movedItems(lane.textClips, next.textClips);
+  const shapeClips = lane.shapeClips && movedItems(lane.shapeClips, next.shapeClips);
+  if (
+    instances === lane.instances &&
+    textClips === lane.textClips &&
+    shapeClips === lane.shapeClips
+  )
+    return content;
+  return {
+    ...content,
+    annotationEffects: {
+      ...lane,
+      instances,
+      ...(textClips ? { textClips } : {}),
+      ...(shapeClips ? { shapeClips } : {}),
+    },
+  };
+}
+
+/** Project the new clock before autosave replaces the old material anchors. */
+export function pendingVisualSequence(
+  sequence: ReviewSequence | undefined,
+  saved: QuickEditAdvancedContent,
+  pending: QuickEditAdvancedContent
+) {
+  if (!sequence || saved === pending) return sequence;
+  const content = pendingVisualContent(saved, pending);
+  return content === saved ? sequence : linkSequenceContent(sequence, saved, content);
+}
+
 export function projectSequenceVisuals(
   sequence: ReviewSequence | undefined,
   content: QuickEditAdvancedContent,
   editing = false
 ) {
   if (!sequence) return content;
+  if (!editing) content = sequenceCanvasContent(content);
   if (
     !editing &&
     content.text?.fragments.some(
@@ -147,6 +204,7 @@ function restoreAnchor<T extends VisualItem>(raw: ReviewVisualPlacement, item: T
 export function requiresLayerComposition(sequence: ReviewSequence) {
   const track = sequence.tracks[0];
   return !!(
+    !!sequence.composition ||
     sequence.tracks.length !== 1 ||
     !track ||
     !track.clips.length ||

@@ -3,10 +3,20 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { sequenceFixture } from '../../features/video/review/montage/test-support';
-import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
+import { createReviewRectangle } from '../../features/video/review/annotation-effects/shape';
+import { linkSequenceContent } from '../../features/video/review/montage/links';
+import { spatialFocus, createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
+import {
+  createQuickEditAdvancedContent,
+  createQuickEditAdvancedState,
+} from '../../features/video/review/advanced/defaults';
 import type { LoadedReview } from './use-session';
 import type { useReviewAdvanced } from './use-advanced';
-import { useSequenceResource, ReviewSequenceContext } from './use-sequence';
+import {
+  useSequenceVisualPreview,
+  useSequenceResource,
+  ReviewSequenceContext,
+} from './use-sequence';
 import { SequencePoster } from './sequence-posters';
 import { useSequenceWaveforms } from './sequence-waveform';
 import { useSequenceStyles } from './use-sequence-styles';
@@ -163,6 +173,71 @@ it.each([true, false])(
       expect(fail).toHaveBeenCalledTimes(accepted ? 0 : 1);
     } finally {
       await act(async () => root.unmount());
+      vi.unstubAllGlobals();
+    }
+  }
+);
+
+it.each(['3D', 'shape'])(
+  'projects a pending %s move immediately and restores the saved interval on cancellation',
+  (kind) => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const { loaded, state } = model();
+    state.snapshot.workspace.advanced.ui.tracks.zoom = true;
+    const base = createQuickEditAdvancedContent();
+    const camera = spatialFocus(createQuickEditZoomRegion({ id: 'turn', at: 2, duration: 2 }));
+    state.snapshot.workspace.advanced.ui.tracks.annotationEffects = true;
+    const shape = createReviewRectangle(2, 4, 0);
+    const content = {
+      ...base,
+      zoom: { enabled: true, regions: [camera] },
+      annotationEffects: { enabled: true, instances: [], shapeClips: [shape] },
+    };
+    const track = state.document.sequence.tracks[0]!;
+    Object.assign(state.document, {
+      advancedContent: content,
+      sequence: linkSequenceContent(
+        { ...state.document.sequence, tracks: [track, { ...track, id: 'B', clips: [] }] },
+        base,
+        content,
+        track.id
+      ),
+    });
+    const moved = { ...content.zoom, regions: [{ ...camera, start: 6, end: 8 }] };
+    const graphics = { ...content.annotationEffects, shapeClips: [{ ...shape, start: 6, end: 8 }] };
+    const root = createRoot(document.createElement('div'));
+    let intervals: number[] = [];
+    function Camera({ pending }: { pending: boolean }) {
+      const preview = useSequenceVisualPreview(
+        pending && kind === '3D' ? moved : undefined,
+        pending && kind === 'shape' ? graphics : undefined
+      )!;
+      intervals = [3, 7].filter((t) =>
+        preview.projection
+          .frameAt(t)
+          .layers.some((layer) =>
+            layer.bindings.some(
+              (binding) => binding.owner.id === (kind === '3D' ? camera.id : shape.id)
+            )
+          )
+      );
+      return null;
+    }
+    function Screen({ pending }: { pending: boolean }) {
+      const { montage } = useSequenceResource(loaded);
+      return (
+        <ReviewSequenceContext.Provider value={montage}>
+          <Camera pending={pending} />
+        </ReviewSequenceContext.Provider>
+      );
+    }
+    try {
+      act(() => root.render(<Screen pending />));
+      expect(intervals).toEqual([7]);
+      act(() => root.render(<Screen pending={false} />));
+      expect(intervals).toEqual([3]);
+    } finally {
+      act(() => root.unmount());
       vi.unstubAllGlobals();
     }
   }

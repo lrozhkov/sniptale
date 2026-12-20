@@ -7,7 +7,7 @@ import type { ReviewDocument, ReviewOperation } from '../types';
 import { parseReviewDocumentBaseline, parseReviewOperation } from '../validation';
 import { editSequence } from './commands';
 import { planSequenceEdit, applySequenceChange } from './history';
-import { projectSequenceVisuals, editSequenceVisuals } from './materials';
+import { pendingVisualSequence, projectSequenceVisuals, editSequenceVisuals } from './materials';
 import { parseReviewSequence } from './parser';
 import { createSequenceProjection } from './projection';
 import { sequenceFixture } from './test-support';
@@ -196,4 +196,29 @@ it('switches the position without changing the owner clock, even across a join',
     2.5
   );
   expect(editSequence(timed, { ...target, itemId: title.id, toTrackId: null }, ids)).toEqual(fixed);
+});
+
+it('shows a moved camera before autosave replaces its old material anchor', () => {
+  const moved = { ...after, zoom: { ...after.zoom, regions: [{ ...zoom, start: 6, end: 10 }] } };
+  const shown = projectSequenceVisuals(pendingVisualSequence(added.sequence, after, moved), moved);
+  expect(shown.zoom.regions[0]?.visualAnchor?.[0]?.start).toBe(6);
+  expect(
+    projectSequenceVisuals(added.sequence, after).zoom.regions[0]?.visualAnchor?.[0]?.start
+  ).toBe(4);
+});
+
+it('uses pending graphic positions before material bindings are saved', () => {
+  const moved = {
+    ...after,
+    annotationEffects: {
+      ...after.annotationEffects,
+      textClips: [{ ...label, start: 6, end: 10 }, title],
+    },
+  };
+  const shown = projectSequenceVisuals(pendingVisualSequence(added.sequence, after, moved), moved);
+  expect(shown.annotationEffects?.textClips?.[0]?.visualAnchor?.[0]?.start).toBe(6);
+  expect(
+    projectSequenceVisuals(added.sequence, after).annotationEffects?.textClips?.[0]
+      ?.visualAnchor?.[0]?.start
+  ).toBe(4);
 });

@@ -43,6 +43,7 @@ const sourceFilterGroups = {
 export type ReviewSourceStyleTab = 'background' | 'header' | 'filter' | 'transitions';
 
 type ReviewSourceStyleInspectorProps = {
+  videoOnly?: boolean;
   time?: number | undefined;
   /** Controlled active tab; omit to keep tab selection local to this mounted instance. */
   tab?: ReviewSourceStyleTab | undefined;
@@ -72,7 +73,7 @@ type ReviewSourceStyleInspectorProps = {
     | undefined;
   /** When supplied (selected Style interval), routes sections and terminal commands through ReviewInspectorSections. */
   actions?: ReactNode | undefined;
-  onBackgroundChange(patch: QuickEditBackgroundPatch): void;
+  onBackgroundChange?(patch: QuickEditBackgroundPatch): void;
   onBackgroundPreview?: ((patch: QuickEditBackgroundPatch | null) => void) | undefined;
   onImportBackgroundImage?: ((file: File, originMediaId?: string) => void) | undefined;
   onWindowHeaderChange?: ((header: QuickEditWindowHeader | undefined) => void) | undefined;
@@ -157,7 +158,7 @@ export function ReviewSourceStyleInspector(props: ReviewSourceStyleInspectorProp
               }
             : {})}
           onChange={(patch) => {
-            if (!disabled && !inheritBackground) props.onBackgroundChange(patch);
+            if (!disabled && !inheritBackground) props.onBackgroundChange?.(patch);
           }}
         />
       </fieldset>
@@ -291,6 +292,10 @@ export function ReviewSourceStyleInspector(props: ReviewSourceStyleInspectorProp
       : []),
   ];
 
+  const visible = props.videoOnly
+    ? sections.filter((section) => section.id !== 'background')
+    : sections;
+
   if (props.actions !== undefined) {
     return (
       <div
@@ -301,19 +306,17 @@ export function ReviewSourceStyleInspector(props: ReviewSourceStyleInspectorProp
           <p role="alert">{translate('gallery.videoReview.backgroundImportFailed')}</p>
         ) : null}
         <ReviewInspectorSectionNavigationVariantContext value="track">
-          <ReviewInspectorSections
-            sections={[...sections, reviewInspectorActions(props.actions)]}
-          />
+          <ReviewInspectorSections sections={[...visible, reviewInspectorActions(props.actions)]} />
         </ReviewInspectorSectionNavigationVariantContext>
       </div>
     );
   }
 
   const requestedTab = props.tab ?? localTab;
-  const currentSection = sections.find((section) => section.id === requestedTab) ?? sections[0]!;
+  const currentSection = visible.find((section) => section.id === requestedTab) ?? visible[0]!;
   const activeTab = currentSection.id as ReviewSourceStyleTab;
   const selectTab = (next: string) => {
-    if (!isSourceStyleTab(next) || !sections.some((section) => section.id === next)) return;
+    if (!isSourceStyleTab(next) || !visible.some((section) => section.id === next)) return;
     if (props.tab === undefined) setLocalTab(next);
     props.onTabChange?.(next);
   };
@@ -329,7 +332,7 @@ export function ReviewSourceStyleInspector(props: ReviewSourceStyleInspectorProp
       <ReviewInspectorSectionNavigation
         id={id}
         value={activeTab}
-        items={sections}
+        items={visible}
         onChange={selectTab}
         label={translate('videoEditor.sidebar.inspectorGroupStyle')}
         variant="track"

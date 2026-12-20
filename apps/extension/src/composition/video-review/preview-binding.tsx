@@ -238,6 +238,7 @@ function ReviewPreviewContent(props: SurfaceProps) {
     ...observedZoom,
     previewRegion: (region: Parameters<typeof observedZoom.previewRegion>[0]) => {
       const following =
+        region.effect !== '3d' &&
         !region.border &&
         !region.spotlight &&
         (region.followCursor ?? suppliedOverlays.cursorFollow);

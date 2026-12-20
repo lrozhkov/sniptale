@@ -25,7 +25,6 @@ const clip = track.clips[0]!;
 const sequence = { ...fixture, tracks: [track] };
 const apply = vi.fn(),
   paint = vi.fn(),
-  importLayer = vi.fn(),
   select = vi.fn();
 const canvas = {
   background: track.appearance.background,
@@ -58,56 +57,52 @@ function show(overrides: Partial<Controls> | null = {}, actions = false) {
           {actions ? (
             <SequenceStyleActions id="one" disabled={false} select={select} />
           ) : (
-            <SequenceAppearance {...canvas} importLayer={importLayer} />
+            <SequenceAppearance {...canvas} />
           )}
         </ReviewSequencePaint.Provider>
       </SequenceControlsContext.Provider>
     )
   );
 }
-it('edits the clip under the playhead, clears the preview and falls back to the layer in a gap', () => {
+it('opens the selected video header without writing to the canvas', () => {
+  show();
+  expect(editor.videoOnly).toBe(true);
+  editor.onWindowHeaderChange?.(undefined);
+  expect(apply).toHaveBeenCalledWith(
+    expect.objectContaining({
+      kind: 'appearance',
+      trackId: track.id,
+      value: expect.objectContaining({ windowHeader: null }),
+    })
+  );
+});
+
+it('always edits the video track even over a selected clip or a gap', () => {
   show(null);
   expect(editor.background).toBe(canvas.background);
-  show();
-  const tabs = () => [...host.querySelectorAll<HTMLButtonElement>('fieldset button')];
-  expect(tabs()).toHaveLength(3);
-  act(() => tabs()[2]!.click());
-  expect(editor.inheritance?.background).toBe(true);
-  const file = new File(['a'], 'photo.png');
-  editor.onImportBackgroundImage?.(file, 'origin');
-  expect(importLayer).toHaveBeenCalledWith(file, 'origin', { trackId: track.id, clipId: clip.id });
-  editor.onBackgroundPreview?.({ enabled: true });
-  expect(paint).toHaveBeenCalledWith(expect.objectContaining({ track, clipId: clip.id }));
-  editor.onBackgroundPreview?.(null);
-  expect(paint).toHaveBeenLastCalledWith(undefined);
-  editor.inheritance?.onChange('background', false);
-  expect(apply).toHaveBeenLastCalledWith({
-    kind: 'appearance',
-    trackId: track.id,
-    clipId: clip.id,
-    value: { background: track.appearance.background },
-  });
-  editor.onWindowHeaderChange?.(undefined);
-  expect(apply.mock.lastCall?.[0].value).toEqual({ windowHeader: null });
-  editor.onSourceFiltersChange?.(undefined);
-  expect(apply.mock.lastCall?.[0].value).toEqual({ sourceFilters: null });
-  show({ time: 14 });
-  expect(tabs()).toHaveLength(2);
-  expect(editor.inheritance).toBeUndefined();
-  editor.onBackgroundChange?.({ enabled: true });
-  expect(apply.mock.lastCall?.[0]).toMatchObject({
-    kind: 'appearance',
-    trackId: track.id,
-    value: { background: { enabled: true } },
-  });
-  expect(apply.mock.lastCall?.[0]).not.toHaveProperty('clipId');
-  show({ time: 14, clip });
-  expect(editor.inheritance?.sourceFilters).toBe(true);
+  for (const context of [{ time: 4 }, { time: 14 }, { time: 4, clip }]) {
+    show(context);
+    expect(host.querySelector('fieldset button')).toBeNull();
+    expect(editor.videoOnly).toBe(true);
+    expect(editor.inheritance).toBeUndefined();
+    editor.onWindowHeaderChange?.(undefined);
+    expect(apply.mock.lastCall?.[0]).toEqual({
+      kind: 'appearance',
+      trackId: track.id,
+      value: { ...track.appearance, windowHeader: null },
+    });
+    editor.onSourceFiltersChange?.(undefined);
+    expect(apply.mock.lastCall?.[0]).toEqual({
+      kind: 'appearance',
+      trackId: track.id,
+      value: { ...track.appearance, sourceFilters: null },
+    });
+  }
   show({ clip, blocked: true, failed: true });
   expect(host.querySelector('[role=alert]')).toBeTruthy();
   expect(editor.disabled).toBe(true);
   apply.mockClear();
-  editor.onBackgroundChange?.({ enabled: false });
+  editor.onWindowHeaderChange?.(undefined);
   expect(apply).not.toHaveBeenCalled();
 });
 

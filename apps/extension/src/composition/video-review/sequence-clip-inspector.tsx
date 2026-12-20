@@ -6,7 +6,7 @@ import {
   Clock3,
   Film,
   Layers2,
-  Move,
+  LayoutDashboard,
   Scissors,
   Volume2,
 } from 'lucide-react';
@@ -33,7 +33,7 @@ export function sequenceInspectorItem(
   range?: Controls['range']
 ) {
   const track = sequence?.tracks.find((item) => item.id === focus.trackId);
-  if (!sequence || !track) return;
+  if (!sequence || !track || (mode === 'advanced' && focus.styleLane)) return;
   if (range && !focus.clipId && focus.positionId === undefined)
     return {
       family: 'sequence-interval',
@@ -44,9 +44,9 @@ export function sequenceInspectorItem(
   if (focus.positionId !== undefined && mode === 'advanced')
     return {
       family: 'sequence-position',
-      label: translate('gallery.videoReview.webcamPosition'),
-      icon: Move,
-      key: JSON.stringify(['position', track.id, focus.positionId]),
+      label: translate('gallery.videoReview.sequenceArrangement'),
+      icon: LayoutDashboard,
+      key: JSON.stringify(['composition', focus.positionId]),
     };
   const clip = track.clips.find((item) => item.id === focus.clipId);
   if (!clip) return;

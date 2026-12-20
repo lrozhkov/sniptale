@@ -498,7 +498,7 @@ export function checkTimelinePlacement(
       )
     )
       throw new ReviewHistoryError('focus-outside-timeline');
-    if (map.length && hasReviewBindingConflict(regions, map))
+    if (map.length && hasReviewBindingConflict(regions, map, document.sequence))
       throw new ReviewHistoryError('focus-binding-conflict');
   }
   if (

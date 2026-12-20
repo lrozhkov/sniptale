@@ -124,6 +124,8 @@ export function cameraSpatialMotionPose<
 export type SpatialQuaternion = readonly [number, number, number, number];
 /** Disposable evaluated pose; never admitted from persisted camera objects. */
 export interface CameraSpatialFrame {
+  /** A composition cell reserves its own footprint throughout the rotation. */
+  fitWindow?: true;
   manualFocus?: true;
   camera?: VirtualCamera;
   rotation: SpatialQuaternion;

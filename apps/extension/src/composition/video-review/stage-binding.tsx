@@ -1,3 +1,5 @@
+import { excludeLayerVisuals } from '../../features/video/review/montage/layer-content';
+import { ReviewSequenceContext, useSequenceExecution, useSequenceValue } from './use-sequence';
 import { liveLayout, useLiveTool } from './live-region-edit';
 import {
   reviewGraphicsAt,
@@ -158,6 +160,7 @@ function useReviewStageCamera(
     framing &&
     !props.preview?.playing &&
     selected &&
+    selected.effect !== '3d' &&
     !selected.border &&
     !selected.spotlight &&
     !selected.followCursor &&
@@ -174,7 +177,8 @@ function useReviewStageCamera(
       : undefined;
   const regions = useMemo(
     () =>
-      projected.length === 0
+      projected.length === 0 ||
+      !props.zoomRegions.some((region) => projected.some((target) => target.id === region.id))
         ? props.zoomRegions
         : props.zoomRegions.map((region) => {
             const target = projected.find((item) => item.id === region.id);
@@ -197,6 +201,15 @@ function useReviewStageCamera(
                 ? {
                     phaseClock: {
                       ...target.phaseClock,
+                      enter: { type: 'none' as const, duration: 0 },
+                      exit: { type: 'none' as const, duration: 0 },
+                    },
+                  }
+                : {}),
+              ...(target.spatialClock
+                ? {
+                    spatialClock: {
+                      ...target.spatialClock,
                       enter: { type: 'none' as const, duration: 0 },
                       exit: { type: 'none' as const, duration: 0 },
                     },
@@ -324,6 +337,8 @@ function useReviewStageCamera(
   const retained = !ready && completed?.owner === lifetime ? completed.request : request;
   return {
     camera,
+    framing,
+    selectedKey,
     regions: retained.regions,
     projectedRegionIds,
     sceneInput: retained.input,
@@ -478,8 +493,51 @@ function useGraphicsPreview(input: ReviewStageBindingProps) {
 
 export function ReviewStageBinding(input: ReviewStageBindingProps) {
   const props = useGraphicsPreview(useLiveAreaView(input));
-  const { camera, regions, projectedRegionIds, sceneInput, verifyBackgroundRaster } =
-    useReviewStageCamera(props);
+  const execution = useSequenceExecution();
+  const sequence =
+    execution?.layerContext && !execution.layerContext.eventsOnly ? execution.sequence : undefined;
+  const zoomRegions = useMemo(() => {
+    if (!sequence) return props.zoomRegions;
+    const canvas = excludeLayerVisuals({ zoomRegions: props.zoomRegions }, sequence).zoomRegions;
+    if (canvas === props.zoomRegions) return canvas;
+    const retained = new Set(canvas);
+    return props.zoomRegions.filter((region) => region.effect !== '3d' || retained.has(region));
+  }, [sequence, props.zoomRegions]);
+  const {
+    camera,
+    regions,
+    projectedRegionIds,
+    sceneInput,
+    verifyBackgroundRaster,
+    framing,
+    selectedKey,
+  } = useReviewStageCamera({ ...props, zoomRegions });
+  const selected = props.zoomOverlay?.region;
+  // Only the paused layer consumes the edit. Keep the projection and its media leases intact.
+  const draft = useSequenceValue<QuickEditZoomRegion | undefined>(
+    sequence &&
+      selected?.effect === '3d' &&
+      !props.zoomOverlay?.unreachable &&
+      !props.preview?.playing &&
+      !props.preview?.preparingPlayback &&
+      !excludeLayerVisuals({ zoomRegions: [selected] }, sequence).zoomRegions.length
+      ? framing
+        ? {
+            ...selected,
+            ...(selectedKey ? { keys: [selectedKey] } : {}),
+            enter: { type: 'none', duration: 0 },
+            exit: { type: 'none', duration: 0 },
+          }
+        : selected
+      : undefined
+  );
+  const previewExecution = useMemo(
+    () =>
+      draft && execution?.layerContext
+        ? { ...execution, layerContext: { ...execution.layerContext, focusPreview: draft } }
+        : execution,
+    [execution, draft]
+  );
   const image = useReviewBackgroundImage(sceneInput.background, props.backgroundPending, {
     verifyRaster: verifyBackgroundRaster,
   });
@@ -523,67 +581,69 @@ export function ReviewStageBinding(input: ReviewStageBindingProps) {
           <ReviewButton label={translate('gallery.videoReview.retry')} onClick={image.retry} />
         </div>
       ) : null}
-      <ReviewStage
-        captions={props.captions}
-        annotationEffects={props.annotationEffects}
-        annotationEditing={props.annotationEditing}
-        onAnnotationGeometry={props.onAnnotationGeometry}
-        readAsset={props.readAsset}
-        onCaptionSelect={props.onCaptionSelect}
-        previewOverlay={props.previewOverlay}
-        outerFadePlan={props.outerFadePlan}
-        preview={props.preview}
-        watermark={props.watermark}
-        keyCues={props.keyCues}
-        clickCues={props.clickCues}
-        clickEditing={props.clickEditing}
-        webcam={props.webcam}
-        focusPicker={props.focusPicker}
-        cursorPath={props.cursorPath}
-        cursorAppearance={props.cursorAppearance}
-        cursorMotions={props.cursorMotions}
-        recordedCursor={props.recordedCursor}
-        backgroundImageUrl={image.url}
-        backgroundPending={props.backgroundPending}
-        cutPreview={props.cutPreview}
-        url={props.url}
-        source={props.source}
-        video={props.video}
-        drawing={props.drawing}
-        region={props.region}
-        scene={{
-          sourceFilters: props.sourceFilters,
-          ...(props.sourceStyles?.length ? { sourceStyles: props.sourceStyles } : {}),
-          background: props.background,
-          camera,
-          canvas: sceneInput.canvas,
-          windowHeader: props.windowHeader,
-          focus: { regions, time: props.outputTime },
-        }}
-        {...(props.zoomOverlay ? { zoom: { ...props.zoomOverlay, projectedRegionIds } } : {})}
-        comments={{
-          items: props.overlaysVisible ? props.comments : [],
-          annotations: props.annotations,
-          time: props.time,
-          background: props.background,
-          camera: props.zoomRegions.length ? camera : null,
-          selectedId: props.canvasComments.selectedId,
-          busy: props.busy,
-          onSelect: props.canvasComments.onSelect,
-          onGeometry,
-          onMove: (id, position) => {
-            const comment = props.comments.find((item) => item.id === id);
-            if (comment) void props.canvasComments.onPatch(comment, { position });
-          },
-        }}
-        onRegion={props.onRegion}
-        onReady={props.onReady}
-        onMediaReady={props.onMediaReady}
-        onTime={props.onTime}
-        onPlaying={props.onPlaying}
-        onEnded={props.onEnded}
-        onError={props.onError}
-      />
+      <ReviewSequenceContext.Provider value={previewExecution}>
+        <ReviewStage
+          captions={props.captions}
+          annotationEffects={props.annotationEffects}
+          annotationEditing={props.annotationEditing}
+          onAnnotationGeometry={props.onAnnotationGeometry}
+          readAsset={props.readAsset}
+          onCaptionSelect={props.onCaptionSelect}
+          previewOverlay={props.previewOverlay}
+          outerFadePlan={props.outerFadePlan}
+          preview={props.preview}
+          watermark={props.watermark}
+          keyCues={props.keyCues}
+          clickCues={props.clickCues}
+          clickEditing={props.clickEditing}
+          webcam={props.webcam}
+          focusPicker={props.focusPicker}
+          cursorPath={props.cursorPath}
+          cursorAppearance={props.cursorAppearance}
+          cursorMotions={props.cursorMotions}
+          recordedCursor={props.recordedCursor}
+          backgroundImageUrl={image.url}
+          backgroundPending={props.backgroundPending}
+          cutPreview={props.cutPreview}
+          url={props.url}
+          source={props.source}
+          video={props.video}
+          drawing={props.drawing}
+          region={props.region}
+          scene={{
+            sourceFilters: props.sourceFilters,
+            ...(props.sourceStyles?.length ? { sourceStyles: props.sourceStyles } : {}),
+            background: props.background,
+            camera,
+            canvas: sceneInput.canvas,
+            windowHeader: props.windowHeader,
+            focus: { regions, time: props.outputTime },
+          }}
+          {...(props.zoomOverlay ? { zoom: { ...props.zoomOverlay, projectedRegionIds } } : {})}
+          comments={{
+            items: props.overlaysVisible ? props.comments : [],
+            annotations: props.annotations,
+            time: props.time,
+            background: props.background,
+            camera: zoomRegions.length ? camera : null,
+            selectedId: props.canvasComments.selectedId,
+            busy: props.busy,
+            onSelect: props.canvasComments.onSelect,
+            onGeometry,
+            onMove: (id, position) => {
+              const comment = props.comments.find((item) => item.id === id);
+              if (comment) void props.canvasComments.onPatch(comment, { position });
+            },
+          }}
+          onRegion={props.onRegion}
+          onReady={props.onReady}
+          onMediaReady={props.onMediaReady}
+          onTime={props.onTime}
+          onPlaying={props.onPlaying}
+          onEnded={props.onEnded}
+          onError={props.onError}
+        />
+      </ReviewSequenceContext.Provider>
     </>
   );
 }

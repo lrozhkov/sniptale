@@ -10,6 +10,7 @@ import { quickEditMotionBlurCameras } from '../../features/video/review/advanced
 import type { QuickEditWindowHeader } from '../../features/video/review/advanced/types';
 import {
   computeQuickEditSceneLayout,
+  computeCompositionLayout,
   evaluateQuickEditCameraAtTime,
 } from '../../features/video/review/advanced/scene';
 import { drawReviewSceneOverlays } from './render-scene-overlays';
@@ -33,6 +34,7 @@ type Decoration = Pick<
 > & {
   output: { width: number; height: number };
   windowHeader?: QuickEditWindowHeader | undefined;
+  framing?: Parameters<typeof computeCompositionLayout>[1] | undefined;
   crop: (input: Drawable) => Drawable;
 };
 
@@ -74,7 +76,7 @@ export function createSequenceLayers(
     prepared: ReturnType<typeof plan>,
     signal: AbortSignal,
     filter: (paint: Paint) => void,
-    paint: Paint,
+    paint: (source: Drawable, layout?: ReturnType<typeof computeQuickEditSceneLayout>) => void,
     fps = 30,
     decoration?: Decoration
   ) {
@@ -156,9 +158,14 @@ export function createSequenceLayers(
       ];
     }
     signal.throwIfAborted();
-    const camera = evaluateQuickEditCameraAtTime(regions, time, geometry);
-    const layout = computeQuickEditSceneLayout({ ...geometry, camera });
     const motionBlur = quickEditMotionBlurCameras(regions, time, geometry);
+    const camera =
+      motionBlur.length === 1
+        ? motionBlur[0]!.camera
+        : evaluateQuickEditCameraAtTime(regions, time, geometry);
+    const layout = decoration?.framing
+      ? computeCompositionLayout({ ...geometry, camera }, decoration.framing)
+      : computeQuickEditSceneLayout({ ...geometry, camera });
     const { lane, clips } = context.eventsOnly
       ? { lane: { enabled: true, instances: [] }, clips: [] }
       : sequenceGraphics(sample, size);
@@ -219,7 +226,23 @@ export function createSequenceLayers(
           drawReviewSceneFrame(target, {
             ...scene,
             spatialRenderer: renderer,
-            motionBlur,
+            motionBlur: layout.spatial?.fitWindow
+              ? motionBlur.map((pass) => ({
+                  ...pass,
+                  camera: {
+                    ...pass.camera,
+                    ...(pass.camera.spatial
+                      ? {
+                          spatial: {
+                            ...pass.camera.spatial,
+                            fitWindow: true as const,
+                            windowMotion: 0,
+                          },
+                        }
+                      : {}),
+                  },
+                }))
+              : motionBlur,
             drawOverlays: (windowRaster) =>
               drawReviewSceneOverlays({
                 scene,
@@ -257,7 +280,10 @@ export function createSequenceLayers(
           });
         });
         signal.throwIfAborted();
-        paint({ draw: (ctx, x, y, width, height) => ctx.drawImage(canvas, x, y, width, height) });
+        paint(
+          { draw: (ctx, x, y, width, height) => ctx.drawImage(canvas, x, y, width, height) },
+          layout
+        );
       } catch (error) {
         if (layout.spatial) reset();
         throw error;
@@ -272,6 +298,15 @@ export function createSequenceLayers(
   return {
     plan,
     draw,
+    projectCard(...args: Parameters<ReturnType<typeof createReviewSpatialSession>['draw']>) {
+      spatial ??= createReviewSpatialSession(reset);
+      try {
+        spatial.draw(...args);
+      } catch (error) {
+        reset();
+        throw error;
+      }
+    },
     dispose() {
       reset();
       events.dispose();

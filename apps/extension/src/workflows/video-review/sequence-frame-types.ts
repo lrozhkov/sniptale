@@ -1,4 +1,7 @@
-import type { QuickEditUiState } from '../../features/video/review/advanced/types';
+import type {
+  QuickEditUiState,
+  QuickEditZoomRegion,
+} from '../../features/video/review/advanced/types';
 import type { ReviewAnnotationEffectSnapshot } from '../../features/video/review/annotation-effects/types';
 import type { ReviewSequence } from '../../features/video/review/montage/model';
 import type { createSequenceProjection } from '../../features/video/review/montage/projection';
@@ -23,6 +26,7 @@ export interface SequenceLayerContext {
   snapshots?: readonly ReviewAnnotationEffectSnapshot[] | undefined;
   ui?: QuickEditUiState | undefined;
   eventsOnly?: boolean;
+  focusPreview?: QuickEditZoomRegion;
 }
 
 export type SequenceFrame = ReturnType<ReviewSequenceExecution['projection']['frameAt']>;

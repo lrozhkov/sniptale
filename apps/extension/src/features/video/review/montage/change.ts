@@ -94,6 +94,14 @@ export function differenceOfSequence(before: ReviewSequence, after: ReviewSequen
     if (changed && !equal(track, changed)) updates.push(trackDifference(track, changed));
   }
   return {
+    ...(before.composition !== after.composition
+      ? {
+          composition: difference(
+            before.composition ? [before.composition] : [],
+            after.composition ? [after.composition] : []
+          ),
+        }
+      : {}),
     ...(before.unplaced || after.unplaced
       ? { unplaced: difference(before.unplaced ?? [], after.unplaced ?? []) }
       : {}),
@@ -139,7 +147,14 @@ export function replaySequenceChange(
     return track;
   });
   const unplaced = replace(sequence.unplaced ?? [], change.unplaced ?? null, direction);
+  const composition = replace(
+    sequence.composition ? [sequence.composition] : [],
+    change.composition ?? null,
+    direction
+  );
+  if (composition.length > 1) throw new RangeError('before-mismatch');
   const result = {
+    ...(composition[0] ? { composition: composition[0] } : {}),
     ...(unplaced.length ? { unplaced } : {}),
     tracks,
     sources: replace(sequence.sources, change.sources, direction),

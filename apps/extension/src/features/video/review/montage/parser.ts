@@ -215,6 +215,11 @@ const position = {
   ]),
   placement,
   crop: z.strictObject(crop).refine(isCameraCrop).exactOptional(),
+  gridColumns: z.number().int().nonnegative().exactOptional(),
+  lastRow: z.enum(['start', 'center', 'end']).exactOptional(),
+  columnLimit: z.number().int().positive().exactOptional(),
+  gridFlow: z.enum(['auto', 'rows', 'columns']).exactOptional(),
+  stripSide: z.enum(['left', 'right', 'top', 'bottom']).exactOptional(),
   split: z.enum(['left', 'right', 'top', 'bottom']).nullable().exactOptional(),
   screenBehavior: z.enum(['shrink', 'shift', 'overlay']).exactOptional(),
   splitFraming: z
@@ -371,6 +376,7 @@ const properties = {
   locked: z.boolean(),
   gaps: live.hidden.min(1).exactOptional(),
   visible: z.boolean(),
+  styleHidden: z.literal(true).exactOptional(),
   appearance,
   audio,
   bindings,
@@ -380,7 +386,114 @@ const properties = {
 const tracks = z
   .array(z.strictObject({ ...properties, clips, joins, positions, ...live }))
   .refine(distinct);
+const percent = z.number().min(0).max(100);
+const scene = {
+  carousel: z
+    .strictObject({
+      mode: z.enum(['strip', 'fan', 'orbit']),
+      ids: z.array(id).min(1).refine(unique),
+      visible: z.union([z.literal(3), z.literal(5), z.literal(7)]).exactOptional(),
+      centerId: id,
+      direction: z.enum(['auto', 'forward', 'backward']),
+      vertical: z.boolean(),
+      loop: z.boolean(),
+      size: percent.min(25),
+      spacing: z.number().min(0).max(200),
+      depth: percent,
+      angle: z.number().min(0).max(70),
+      scale: percent.min(30),
+      dim: percent,
+      blur: z.number().min(0).max(24),
+      tilt: z.number().min(-30).max(30),
+    })
+    .refine((c) => c.ids.includes(c.centerId))
+    .exactOptional(),
+  soloId: id.nullable().exactOptional(),
+  items: z
+    .array(
+      z.strictObject({
+        id,
+        fragment: z
+          .strictObject({
+            sourceId: id,
+            start: time,
+            end: time,
+            mode: z.enum(['still', 'hold', 'repeat', 'fit', 'hide']),
+            montage: z
+              .strictObject({
+                clips: z
+                  .array(
+                    z
+                      .strictObject({
+                        ...span,
+                        occurrenceId: id,
+                        syncOffset: z.number().min(-86400).max(86400).exactOptional(),
+                      })
+                      .refine(validSpan)
+                  )
+                  .min(1)
+                  .refine(distinct),
+                joins,
+              })
+              .exactOptional(),
+          })
+          .refine((f) => f.start < f.end)
+          .nullable()
+          .exactOptional(),
+        position: basePosition.exactOptional(),
+        decoration: decoration.nullable().exactOptional(),
+        hidden: z.boolean().exactOptional(),
+        fit: z.enum(['contain', 'cover']).exactOptional(),
+        border: z
+          .strictObject({
+            width: z.number().min(0).max(64),
+            color: z.string().regex(/^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/i),
+          })
+          .exactOptional(),
+      })
+    )
+    .refine(distinct),
+  padding: unit.max(0.45).exactOptional(),
+  edges: z
+    .strictObject({
+      left: unit.max(0.45),
+      right: unit.max(0.45),
+      top: unit.max(0.45),
+      bottom: unit.max(0.45),
+    })
+    .exactOptional(),
+  gap: unit.max(0.25).exactOptional(),
+  rowGap: unit.max(0.25).exactOptional(),
+  order: z.array(id).refine(unique).exactOptional(),
+  background: background.exactOptional(),
+};
+const composition = z.strictObject({
+  slots: z.array(id).refine(unique).exactOptional(),
+  initial: z.strictObject(scene),
+  points: z
+    .array(
+      z.strictObject({
+        ...scene,
+        id,
+        time,
+        transition: positionKey.shape.transition,
+        backgroundTransition: z
+          .strictObject({
+            type: z.enum(['none', 'ease-in-out']),
+            duration: time.max(60),
+          })
+          .exactOptional(),
+      })
+    )
+    .refine(distinct)
+    .refine((items) => items.every((item, i) => !i || items[i - 1]!.time < item.time)),
+});
+export function isSequenceComposition(value: unknown) {
+  return composition.safeParse(value).success;
+}
+
 const sequence = z.strictObject({
+  composition: composition.exactOptional(),
   sources,
   tracks,
   sounds,
@@ -431,6 +544,7 @@ const update = z
 
 const change = z
   .strictObject({
+    composition: replacement(z.array(composition).max(1)).exactOptional(),
     unplaced: replacement(unplaced).exactOptional(),
     sources: replacement(sources),
     sounds: replacement(sounds),
@@ -446,7 +560,13 @@ const change = z
       return (
         !entry.removed.length &&
         !entry.added.length &&
-        !!(entry.sources || entry.sounds || entry.backgrounds || entry.updates.length)
+        !!(
+          entry.composition ||
+          entry.sources ||
+          entry.sounds ||
+          entry.backgrounds ||
+          entry.updates.length
+        )
       );
     const before = new Set(entry.order.before);
     const after = new Set(entry.order.after);

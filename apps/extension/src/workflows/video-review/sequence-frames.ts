@@ -46,7 +46,7 @@ export function prepareSequenceExecution(
   return {
     sequence,
     boundaries,
-    projection: createSequenceProjection(sequence, content),
+    projection: createSequenceProjection(sequence, content, canvas),
     canvas: { width: canvas.width, height: canvas.height },
     media,
     ...(visuals || needsSequenceEventProjection(sequence)
@@ -68,8 +68,14 @@ export async function planSequenceFrame(
   const tick = Math.round(time * 1e6);
   // Fragment starts can be fractional even when the clip boundary is exact.
   const instant = execution.boundaries.get(tick) ?? time;
+  // An endpoint being edited belongs to the outgoing clip. Playback keeps the incoming tick.
+  const endpoint = execution.live ? execution.layerContext?.focusPreview?.end : undefined;
+  const at =
+    endpoint && Math.round(endpoint * 1e6) === tick
+      ? previousInstant(Math.min(endpoint, instant))
+      : instant;
   const frame = projection.frameAt(
-    instant >= projection.duration ? previousInstant(projection.duration) : instant
+    at >= projection.duration ? previousInstant(projection.duration) : at
   );
   const missing = new Set<string>();
   const demands = await Promise.all(
@@ -86,13 +92,24 @@ export async function planSequenceFrame(
           return;
         }
         const { segment, clip, address } = side;
-        const held = segment.kind === 'freeze';
+        // An ordinary timeline freeze has zero source length. A fragment holding its
+        // last frame must sample strictly before its own out point, even inside a file.
+        const fragmentEnd =
+          segment.kind === 'freeze' &&
+          segment.sourceEnd > segment.sourceStart &&
+          address.sourceTime === previousInstant(segment.sourceEnd);
+        const held = segment.kind === 'freeze' && !fragmentEnd;
         const endpoint =
-          !held && layer.join && !layer.join.blend.beforeSeam && side === layer.join.left;
+          side.fragmentWindow?.retained ||
+          fragmentEnd ||
+          (!held && layer.join && !layer.join.blend.beforeSeam && side === layer.join.left);
         const offset = clip.syncOffset ?? 0;
         const rangeEnd = held
           ? side.source.duration
-          : Math.min(side.source.duration, segment.sourceEnd - offset);
+          : Math.min(
+              side.source.duration,
+              (side.fragmentWindow?.end ?? segment.sourceEnd) - offset
+            );
         const rangeStart = held ? 0 : Math.max(0, segment.sourceStart - offset);
         return {
           id: clip.id,

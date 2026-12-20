@@ -450,6 +450,11 @@ export function ReviewInspectorBinding({
   const multiSelection = useContext(ReviewTimelineMultiSelectionContext);
   const batch = (multiSelection?.keys.length ?? 0) > 1;
   const sequenceControls = useContext(SequenceControlsContext);
+  const styleLane =
+    inspectorTrack === 'source' &&
+    model.advanced.ui.mode === 'advanced' &&
+    !!sequenceControls?.track &&
+    !!sequenceControls.focus.styleLane;
   const selectedItem =
     !batch &&
     sequenceControls?.active &&
@@ -495,7 +500,8 @@ export function ReviewInspectorBinding({
   };
   const renderTrackItems = (key: string) => (
     <ReviewTrackItemsInspector
-      key={key}
+      key={styleLane ? 'style:' + sequenceControls?.track?.id : key}
+      styleLane={styleLane}
       track={inspectorTrack}
       document={state.model.document}
       advanced={state.model.advanced}
@@ -553,23 +559,30 @@ export function ReviewInspectorBinding({
     );
   const workspace = (sections: readonly ReviewInspectorSection[]) => (
     <ReviewTrackWorkspace
-      key={inspectorTrack}
+      key={styleLane ? 'style:' + sequenceControls?.track?.id : inspectorTrack}
       id={workspaceId}
       track={inspectorTrack}
       view={trackView}
       list={trackList}
       sections={
-        inspectorTrack === 'source'
-          ? [
-              ...sections,
-              {
-                id: 'information',
-                label: translate('gallery.videoReview.aboutProject'),
-                icon: Info,
-                content: projectInfo,
-              },
-            ]
-          : sections
+        styleLane
+          ? sections.filter((section) => section.id === 'style')
+          : inspectorTrack === 'source'
+            ? [
+                ...sections.filter(
+                  (section) =>
+                    section.id !== 'style' ||
+                    !sequenceControls?.track ||
+                    model.advanced.ui.mode !== 'advanced'
+                ),
+                {
+                  id: 'information',
+                  label: translate('gallery.videoReview.aboutProject'),
+                  icon: Info,
+                  content: projectInfo,
+                },
+              ]
+            : sections
       }
     />
   );
@@ -622,6 +635,7 @@ export function ReviewInspectorBinding({
             <ReviewTrackWorkspaceHeading
               id={workspaceId}
               track={inspectorTrack}
+              styleLane={styleLane}
               onSectionSlot={setTrackHeaderSectionHost}
             />
           }
@@ -653,7 +667,9 @@ export function ReviewInspectorBinding({
               )}
             </ReviewTrackHeaderSectionSlotContext>
           }
-          trackTitle={translate(reviewTrackTitleKeys[inspectorTrack])}
+          trackTitle={translate(
+            styleLane ? 'gallery.videoReview.overlayStyle' : reviewTrackTitleKeys[inspectorTrack]
+          )}
           historyTitle={
             inspectorTrack === 'keyboard' || inspectorTrack === 'mouse'
               ? translate(reviewTrackTitleKeys[inspectorTrack])
@@ -732,7 +748,11 @@ export function ReviewInspectorBinding({
               ? 'annotation-text'
               : state.model.activeSelection.kind)
           }
-          listScope={JSON.stringify([resource.url, inspectorTrack])}
+          listScope={JSON.stringify([
+            resource.url,
+            inspectorTrack,
+            styleLane ? sequenceControls?.track?.id : null,
+          ])}
           selectionScopeKey={JSON.stringify([
             selectedItem?.key,
             resource.url,
@@ -808,7 +828,26 @@ export function ReviewInspectorBinding({
                   range={sequenceControls.range}
                 />
               ) : selectedItem.family === 'sequence-position' ? (
-                <ReviewSequencePositionInspector />
+                <ReviewSequencePositionInspector
+                  background={model.advanced.background}
+                  pending={state.editors.backgroundImport.pending}
+                  onImportImage={(file, origin) => {
+                    const compositionId = sequenceControls?.focus.positionId;
+                    state.commands.beforeAction(
+                      () =>
+                        void state.editors.backgroundImport.importImage(
+                          file,
+                          origin,
+                          compositionId
+                            ? { kind: 'layer', layer: { compositionId } }
+                            : { kind: 'base' }
+                        )
+                    );
+                  }}
+                  failed={state.editors.backgroundImport.failed}
+                  onBackground={(next) => state.commands.setBackground(() => next)}
+                  onPreview={state.commands.previewBackground}
+                />
               ) : (
                 <ReviewSequenceClipInspector />
               )
@@ -1239,14 +1278,9 @@ function ReviewScenePropertiesBinding({
       busy={busy || state.output.phase !== 'idle'}
       pending={state.editors.backgroundImport.pending}
       failed={state.editors.backgroundImport.failed}
-      onImportImage={(file, originMediaId, layer) =>
+      onImportImage={(file, originMediaId) =>
         state.commands.beforeAction(
-          () =>
-            void state.editors.backgroundImport.importImage(
-              file,
-              originMediaId,
-              layer ? { kind: 'layer', layer } : undefined
-            )
+          () => void state.editors.backgroundImport.importImage(file, originMediaId)
         )
       }
       setBackground={state.commands.setBackground}

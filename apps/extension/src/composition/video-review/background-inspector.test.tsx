@@ -64,6 +64,36 @@ afterEach(async () => {
 
 const layout: QuickEditBackgroundLayout = { padding: 24, cornerRadius: 12 };
 
+it('offers animation and paint keys without window geometry in the composition inspector', async () => {
+  const change = vi.fn();
+  await act(async () =>
+    root.render(
+      <ReviewBackgroundInspector
+        composition
+        time={2}
+        background={{ enabled: true, type: 'image', assetId: 'image', imageFit: 'cover', layout }}
+        onChange={change}
+      />
+    )
+  );
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('[title="editor.scene.backgroundMotionGlow"]')!.click()
+  );
+  expect(change).toHaveBeenCalledWith({ motion: { mode: 'glow', speed: 50, intensity: 50 } });
+  expect(host.querySelector('[aria-label="gallery.videoReview.backgroundPadding"]')).toBeNull();
+  await act(async () =>
+    root.render(
+      <ReviewBackgroundInspector
+        composition
+        time={2}
+        background={{ enabled: true, type: 'solid', color: '#000000ff', layout }}
+        onChange={change}
+      />
+    )
+  );
+  expect(host.querySelector('[data-ui="scene.backgroundKeys"]')).not.toBeNull();
+});
+
 it('selects independent background motion and commits its bounded intensity', async () => {
   const change = vi.fn();
   const background: QuickEditBackgroundSettings = {

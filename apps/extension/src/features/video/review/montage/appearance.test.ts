@@ -118,7 +118,7 @@ it('requires explicit replacement and retains both flanks, inheritance, and anim
     expect(resolved.appearance).toEqual({
       windowHeader: header,
       sourceFilters: filters,
-      background: time >= 6 && time < 9 ? patch.appearance.background : fill,
+      background: { enabled: false },
     });
   }
   expect(base.styles).toHaveLength(3);
@@ -160,7 +160,7 @@ it('resolves inherited and disabled families separately across gaps and two exis
   });
   expect(resolveAppearance(changed, current, 4).appearance.windowHeader).toBe(header);
   expect(resolveAppearance(changed, current, 11).appearance).toEqual({
-    background: fill,
+    background: { enabled: false },
     sourceFilters: filters,
   });
 });
@@ -181,7 +181,9 @@ it('retains the original neighbours when a split occurs during an edge animation
     () => 'c'
   );
   const middle = joined.clips[1]!;
-  expect(resolveAppearance(split, middle, 5.1).transition?.from).toEqual(previous.appearance);
+  expect(resolveAppearance(split, middle, 5.1).transition?.from).toEqual({
+    background: { enabled: false },
+  });
   expect(resolveAppearance(split, middle, 9.9).transition?.to).toEqual({
     background: { enabled: false },
     sourceFilters: filters,
@@ -322,4 +324,19 @@ it('refuses a short side, conflicting windows, invalid settings and locked targe
   expect(() => setJoin(joined, 'a1', 'middle', null)).toThrow('missing-join');
   const trimmed = { ...joined.clips[1]!, sourceEnd: 6 };
   expect(retainValidJoins({ ...adjacent, clips: [joined.clips[0]!, trimmed] }).joins).toEqual([]);
+});
+
+it('bypasses track, clip and interval styling together without losing the authored transition', () => {
+  const value = {
+    ...styledTrack(),
+    appearance: { background: { enabled: false as const }, windowHeader: header },
+  };
+  const current = { ...clip, appearance: { sourceFilters: filters } };
+  const hidden = { ...value, styleHidden: true as const };
+  expect(resolveAppearance(hidden, current, 5)).toEqual({
+    style: undefined,
+    appearance: { background: { enabled: false } },
+    transition: null,
+  });
+  expect(resolveAppearance(value, current, 5).transition).toBeTruthy();
 });

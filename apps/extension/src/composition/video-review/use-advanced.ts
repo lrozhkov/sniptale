@@ -1,4 +1,7 @@
-import { projectSequenceVisuals } from '../../features/video/review/montage/materials';
+import {
+  pendingVisualSequence,
+  projectSequenceVisuals,
+} from '../../features/video/review/montage/materials';
 import { sequenceDuration } from '../../features/video/review/montage/clock';
 import { effectiveSequence } from '../../features/video/review/montage/output';
 import {
@@ -201,8 +204,16 @@ export function useReviewAdvanced(
     }
   }, [contentState, controls, session, setOptimistic]);
   const content = useMemo(
-    () => projectSequenceVisuals(snapshot.document.sequence, contentState.content),
-    [snapshot.document.sequence, contentState.content]
+    () =>
+      projectSequenceVisuals(
+        pendingVisualSequence(
+          snapshot.document.sequence,
+          snapshot.document.advancedContent,
+          contentState.content
+        ),
+        contentState.content
+      ),
+    [snapshot.document.sequence, snapshot.document.advancedContent, contentState.content]
   );
   const ui = optimistic?.value.ui ?? persisted.ui;
   const duration = currentDuration(
@@ -267,10 +278,18 @@ export function useReviewAdvanced(
   const readCurrent = useCallback(() => {
     const current = session.getSnapshot();
     const workspace = current.snapshot.workspace;
+    const authored = readCurrentContent();
     return projectTrackControlRequests(
       composeReviewAdvanced(
         workspace.advanced,
-        projectSequenceVisuals(current.document.sequence, readCurrentContent()),
+        projectSequenceVisuals(
+          pendingVisualSequence(
+            current.document.sequence,
+            current.document.advancedContent,
+            authored
+          ),
+          authored
+        ),
         pending.current?.value.ui ?? workspace.advanced.ui,
         current.document.edits,
         currentDuration(
@@ -287,6 +306,15 @@ export function useReviewAdvanced(
     advanced,
     readCurrent,
     readCurrentContent,
+    pendingGraphics:
+      contentState.pending &&
+      contentState.content.annotationEffects !== snapshot.document.advancedContent.annotationEffects
+        ? contentState.content.annotationEffects
+        : undefined,
+    pendingZoom:
+      contentState.pending && contentState.content.zoom !== snapshot.document.advancedContent.zoom
+        ? contentState.content.zoom
+        : undefined,
     backgroundPreview:
       backgroundGesture?.session === session && backgroundGesture.base === content.background
         ? backgroundGesture.value

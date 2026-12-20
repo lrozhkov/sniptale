@@ -1305,9 +1305,12 @@ function ReviewZoomRegionBlock(
         }
         props.drag.current = null;
         props.magnet.highlight(null);
-        onPreview(null);
         onGuide(null);
-        onKeyDraft(null);
+        const clearDrop = () => {
+          if (props.drag.current) return;
+          onPreview(null);
+          onKeyDraft(null);
+        };
         lastDragMoved.current = current.moved;
         if (event.currentTarget.hasPointerCapture(event.pointerId))
           event.currentTarget.releasePointerCapture(event.pointerId);
@@ -1315,17 +1318,25 @@ function ReviewZoomRegionBlock(
           suppressMarkerClickId.current = current.keyId;
           if (current.moved) {
             if (Math.abs(current.draftAt - current.initialAt) > 1e-9) {
+              onKeyDraft({ regionId: current.id, keyId: current.keyId, at: current.draftAt });
               const drop = beginKeyDrop();
               current.admission.commit(
                 () => {
+                  clearDrop();
                   const accepted = props.onMoveKey?.(current.id, current.keyId, current.draftAt);
                   if (typeof accepted === 'number' && Number.isFinite(accepted))
                     drop.accept(accepted);
                   else drop.reject();
                 },
-                () => drop.reject()
+                () => {
+                  clearDrop();
+                  drop.reject();
+                }
               );
-            } else current.admission.cancel();
+            } else {
+              clearDrop();
+              current.admission.cancel();
+            }
           } else {
             current.admission.select();
           }
@@ -1337,7 +1348,9 @@ function ReviewZoomRegionBlock(
               ? current.range.sourceAnchor.start !== region.sourceAnchor.start ||
                 current.range.sourceAnchor.end !== region.sourceAnchor.end
               : current.range.start !== region.start || current.range.end !== region.end;
+          onPreview(current.range);
           current.admission.commit(() => {
+            clearDrop();
             if (current.edge !== 'move' && changed) props.onResizeCommit(current);
             if (current.range.sourceAnchor)
               props.onDragCommit(
@@ -1347,9 +1360,12 @@ function ReviewZoomRegionBlock(
                 current.range.sourceAnchor
               );
             else props.onDragCommit(current.id, current.range, current.edge);
-          });
-        } else if (current.edge === 'move') current.admission.select();
-        else current.admission.cancel();
+          }, clearDrop);
+        } else {
+          clearDrop();
+          if (current.edge === 'move') current.admission.select();
+          else current.admission.cancel();
+        }
       }}
       onPointerCancel={cancel}
       onLostPointerCapture={cancel}

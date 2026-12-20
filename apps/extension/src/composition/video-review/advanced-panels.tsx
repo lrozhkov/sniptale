@@ -1,18 +1,23 @@
+import { videoItemOwner } from '../../features/video/review/montage/links';
+import { hasSourceImageFilters } from '../../features/image-filters/contract';
 import { type ReviewOriginal } from '../../workflows/video-review/original-source';
 import {
   resolveQuickEditActiveFocusRegions,
   resolveQuickEditFocusLink,
 } from '../../features/video/review/advanced/focus-layout';
 import type { CursorFocusPath } from '../../features/video/project/cursor-focus-path/types';
-import { ReviewButton, ReviewDetails } from './controls';
+import { ReviewButton, ReviewDetails, reviewTextButtonClassName } from './controls';
 import { ReviewPresentationBinding } from './presentation-binding';
 import { WatermarkInspector } from '../../ui/watermark/inspector';
-import { useContext, type ComponentProps } from 'react';
-import { SequenceControlsContext } from './sequence-controls';
-import { BaseVideoPosition } from './sequence-position-inspector';
-import { PanelsTopLeft } from 'lucide-react';
+import { useContext, useState, type ComponentProps } from 'react';
+import { formatPreciseTime } from '../library-preview/time-format';
+import { SequenceControlsContext, type Controls } from './sequence-controls';
+import { ReviewBackgroundInspector } from './background-inspector';
 import {
   SlidersHorizontal,
+  Clock3,
+  Eye,
+  EyeOff,
   Crop,
   Palette,
   Stamp,
@@ -37,6 +42,7 @@ import { resolveQuickEditZoomLink } from '../../features/video/review/advanced/z
 import { useReviewZoomPreview, type useReviewZoomEditor } from './zoom-editor';
 import { ReviewRoleProcessing, ReviewCanvasSettings, ReviewSceneAudio } from './scene-inspector';
 import { useSequenceSounds } from './sequence-audio';
+import { DraftNumericRow } from '../../ui/compact-inspector-controls/numeric-preview';
 import { SequenceAppearance } from './sequence-appearance';
 import { ReviewZoomInspector, ReviewZoomLinkInspector } from './zoom-inspector';
 
@@ -72,11 +78,22 @@ function removeZoomRegion(args: ReviewAdvancedPanelsProps, regionId: string): vo
 export function ReviewAdvancedPanels(input: ReviewAdvancedPanelsProps) {
   const zoom = useReviewZoomPreview(input.zoom, 'inspector');
   const args = { ...input, zoom };
+  const sequence = useContext(SequenceControlsContext)?.sequence;
   if (args.advanced.ui.mode !== 'advanced') return null;
   const zoomRegion = args.zoom.selected(args.advanced.zoom);
+  const trackId =
+    sequence && zoomRegion?.effect === '3d'
+      ? videoItemOwner(sequence, 'focus', zoomRegion.id)
+      : undefined;
+  const regions =
+    sequence && trackId
+      ? args.advanced.zoom.regions.filter(
+          (item) => item.effect !== '3d' || videoItemOwner(sequence, 'focus', item.id) === trackId
+        )
+      : args.advanced.zoom.regions;
   const layout =
     zoomRegion || args.zoom.linkSelection
-      ? reviewFocusLinkPositions(args.advanced.zoom.regions, args.zoom.linkTimeMap)
+      ? reviewFocusLinkPositions(regions, args.zoom.linkTimeMap)
       : [];
   const active = zoomRegion ? resolveQuickEditActiveFocusRegions(layout) : [];
   const boundary = (id: string | undefined) => {
@@ -200,17 +217,14 @@ export function ReviewSceneProperties(props: {
   busy: boolean;
   pending: boolean;
   failed: boolean;
-  onImportImage(
-    file: File,
-    originMediaId?: string,
-    layer?: import('./project-images').ReviewLayerTarget
-  ): void;
+  onImportImage(file: File, originMediaId?: string): void;
   setBackground(
     update: (current: QuickEditAdvancedState['background']) => QuickEditAdvancedState['background']
   ): void;
 }) {
   const sounds = useSequenceSounds();
-  const video = useContext(SequenceControlsContext);
+  const sequence = useContext(SequenceControlsContext);
+  const track = sequence?.track;
   const renderSections =
     props.renderSections ??
     ((sections: readonly ReviewInspectorSection[]) => (
@@ -241,58 +255,97 @@ export function ReviewSceneProperties(props: {
               label: translate('gallery.videoReview.canvas'),
               icon: Crop,
               content: (
-                <ReviewCanvasSettings
-                  cropPreview={props.cropPreview}
-                  source={props.source}
-                  canvas={props.canvas}
-                  onChange={props.onCanvas}
-                />
+                <>
+                  <ReviewCanvasSettings
+                    cropPreview={props.cropPreview}
+                    source={props.source}
+                    canvas={props.canvas}
+                    onChange={props.onCanvas}
+                  />
+                  {sequence &&
+                    props.sourceFilters &&
+                    hasSourceImageFilters(props.sourceFilters) &&
+                    props.onSourceFilters && (
+                      <ReviewButton
+                        label={translate('gallery.videoReview.sequenceClearCanvasFilters')}
+                        disabled={props.busy || props.pending || sequence.blocked}
+                        className={reviewTextButtonClassName}
+                        onClick={() => props.onSourceFilters?.(undefined)}
+                      >
+                        {translate('gallery.videoReview.sequenceClearCanvasFilters')}
+                      </ReviewButton>
+                    )}
+                  {!sequence && (
+                    <ReviewBackgroundInspector
+                      time={props.focus?.time}
+                      pending={props.pending}
+                      background={props.background}
+                      onImportImage={props.onImportImage}
+                      onPreview={(patch) =>
+                        props.onPreviewBackground?.(
+                          patch ? updateQuickEditBackground(props.background, patch) : null
+                        )
+                      }
+                      onChange={(patch) =>
+                        props.setBackground((current) => updateQuickEditBackground(current, patch))
+                      }
+                    />
+                  )}
+                </>
               ),
             },
-            ...(video?.track && video.cuts?.mode !== 'basic'
-              ? [
-                  {
-                    id: 'video-position',
-                    label: translate('gallery.videoReview.sequenceArrangement'),
-                    icon: PanelsTopLeft,
-                    content: (
-                      <BaseVideoPosition
-                        key={video.track.id}
-                        controls={video}
-                        track={video.track}
-                      />
-                    ),
-                  },
-                ]
-              : []),
             {
               id: 'style',
               label: translate('videoEditor.sidebar.inspectorGroupStyle'),
               icon: Palette,
               content: (
                 <SequenceAppearance
-                  importLayer={props.onImportImage}
                   time={props.focus?.time}
                   background={props.background}
-                  windowHeader={props.windowHeader}
+                  windowHeader={sequence ? undefined : props.windowHeader}
                   headerIdentity={props.headerIdentity}
                   sourceFilters={props.sourceFilters}
                   disabled={props.busy}
                   pending={props.pending}
-                  onImportBackgroundImage={props.onImportImage}
-                  onBackgroundPreview={(patch) =>
-                    props.onPreviewBackground?.(
-                      patch ? updateQuickEditBackground(props.background, patch) : null
-                    )
-                  }
-                  onBackgroundChange={(patch) =>
-                    props.setBackground((current) => updateQuickEditBackground(current, patch))
-                  }
-                  onWindowHeaderChange={props.onWindowHeader}
+                  onWindowHeaderChange={sequence ? undefined : props.onWindowHeader}
                   onSourceFiltersChange={props.onSourceFilters}
                 />
               ),
             },
+            ...(props.track === 'source' && sequence && track && sequence.cuts?.mode !== 'basic'
+              ? [
+                  {
+                    id: 'track-timing',
+                    label: translate('videoEditor.sidebar.inspectorGroupTiming'),
+                    icon: Clock3,
+                    content: (
+                      <fieldset
+                        disabled={sequence.blocked || track.locked}
+                        className="sniptale-parameter-stack min-w-0"
+                      >
+                        <DraftNumericRow
+                          key={track.id}
+                          label={translate('gallery.videoReview.sequenceShiftTrack')}
+                          value={0}
+                          min={-sequence.duration}
+                          max={86400}
+                          step={0.01}
+                          unit="s"
+                          precision={3}
+                          onChange={(seconds) =>
+                            sequence.apply({ kind: 'shift', trackId: track.id, seconds })
+                          }
+                        />
+                        <TrackVisibility
+                          key={track.id + '-visibility'}
+                          controls={sequence}
+                          track={track}
+                        />
+                      </fieldset>
+                    ),
+                  },
+                ]
+              : []),
             ...(props.presentation
               ? [
                   {
@@ -406,7 +459,7 @@ export function ReviewSceneProperties(props: {
             (section) =>
               !props.track ||
               (props.track === 'source'
-                ? ['canvas', 'video-position', 'style', 'presentation', 'watermark']
+                ? ['canvas', 'style', 'track-timing', 'presentation', 'watermark']
                 : props.track === 'cursorMotion'
                   ? ['cursor-appearance', 'cursor-path']
                   : props.track === 'text'
@@ -421,5 +474,67 @@ export function ReviewSceneProperties(props: {
         )}
       </fieldset>
     </>
+  );
+}
+
+export function TrackVisibility({
+  controls,
+  track,
+}: {
+  controls: Controls;
+  track: NonNullable<Controls['track']>;
+}) {
+  const [failed, setFailed] = useState(false);
+  const trackId = track.id;
+  const range = controls.range;
+  const hide = translate('gallery.videoReview.webcamHideRange');
+  const disable =
+    !range || range.start < 0 || range.end > controls.duration || range.start >= range.end;
+  const blocked =
+    !!range &&
+    track.hidden.some((section) => range.end > section.start && range.start < section.end);
+  return (
+    <div className="sniptale-parameter-stack">
+      <ReviewButton
+        label={hide}
+        className={reviewTextButtonClassName + ' !w-full justify-start'}
+        disabled={disable}
+        onClick={() => {
+          setFailed(blocked);
+          if (!blocked && range)
+            controls.apply({
+              kind: 'hidden',
+              trackId,
+              before: null,
+              after: { start: range.start, end: range.end },
+            });
+        }}
+      >
+        <EyeOff size={16} aria-hidden />
+        {hide}
+      </ReviewButton>
+      {failed && blocked && (
+        <span role="alert" className="text-xs">
+          {translate('gallery.videoReview.sequenceHiddenOverlap')}
+        </span>
+      )}
+      {track.hidden.map((hidden) => (
+        <div key={hidden.start} className="flex items-center justify-between gap-1">
+          <button
+            type="button"
+            className="min-w-0 truncate text-xs tabular-nums"
+            onClick={() => controls.seek(hidden.start)}
+          >
+            {formatPreciseTime(hidden.start)}–{formatPreciseTime(hidden.end)}
+          </button>
+          <ReviewButton
+            label={translate('gallery.videoReview.sequenceShowVideo')}
+            onClick={() => controls.apply({ kind: 'hidden', trackId, before: hidden, after: null })}
+          >
+            <Eye size={16} aria-hidden />
+          </ReviewButton>
+        </div>
+      ))}
+    </div>
   );
 }

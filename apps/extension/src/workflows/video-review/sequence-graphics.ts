@@ -34,10 +34,15 @@ type Size = { width: number; height: number };
 
 function focusRegion(
   { owner, slice, duration, binding }: Focus,
-  shift: number
+  shift: number,
+  preview?: QuickEditZoomRegion
 ): QuickEditZoomRegion {
   // The sequence index resolves each kind only against its admitted authoring lane.
-  const { visualAnchor: _visual, sourceAnchor: _source, ...region } = owner as QuickEditZoomRegion;
+  const {
+    visualAnchor: _visual,
+    sourceAnchor: _source,
+    ...region
+  } = preview?.id === owner.id ? preview : (owner as QuickEditZoomRegion);
   const phaseClock = {
     duration,
     offset: slice.offset,
@@ -121,7 +126,7 @@ export function sequenceFocus(
   const regions = sample.bindings
     .filter((item) => item.binding.kind === 'focus')
     .map((item) => {
-      const region = focusRegion(item, shift);
+      const region = focusRegion(item, shift, context.focusPreview);
       // Shifting a retained endpoint onto the incoming clock can round its exclusive
       // bound back to the requested instant. Membership was settled by the projection.
       if (region.end <= time) region.end = time + Math.max(Number.MIN_VALUE, time * Number.EPSILON);
@@ -137,8 +142,8 @@ export function sequenceFocus(
       sample.clip.occurrenceId !== after.occurrenceId
     )
       continue;
-    const source = focusRegion(before, shift);
-    const target = focusRegion(after, shift);
+    const source = focusRegion(before, shift, context.focusPreview);
+    const target = focusRegion(after, shift, context.focusPreview);
     if (time < source.start || time >= target.end) continue;
     if (!regions.some((r) => r.id === source.id)) regions.push(source);
     if (!regions.some((r) => r.id === target.id)) regions.push(target);

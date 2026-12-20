@@ -1,3 +1,5 @@
+import { pendingVisualContent } from '../../features/video/review/montage/materials';
+import type { QuickEditAdvancedContent } from '../../features/video/review/advanced/types';
 import type { QuickEditUiState } from '../../features/video/review/advanced/types';
 import { previewSequencePaint, type SequencePaintPreview } from './sequence-styles';
 import { layerContent } from '../../features/video/review/montage/layer-content';
@@ -13,6 +15,7 @@ import {
 } from 'react';
 import { effectiveSequence } from '../../features/video/review/montage/output';
 import { sameReviewValue } from '../../features/video/review/history-value';
+import { linkSequenceContent } from '../../features/video/review/montage/links';
 import type { ReviewSequence } from '../../features/video/review/montage/model';
 import {
   prepareSequenceExecution,
@@ -44,6 +47,38 @@ export function useSequenceValue<T>(value: T): T {
     committed.current = stable;
   }, [stable]);
   return stable;
+}
+
+/** Show a committed visual edit on its new interval while the history writer is pending. */
+export function useSequenceVisualPreview(
+  pending: QuickEditAdvancedContent['zoom'] | undefined,
+  graphics?: QuickEditAdvancedContent['annotationEffects']
+) {
+  const execution = useSequenceExecution();
+  const zoom = useSequenceValue(pending);
+  return useMemo(() => {
+    const layer = execution?.layerContext;
+    if (!execution || (!zoom && !graphics) || !layer?.content || layer.eventsOnly || !layer.ui)
+      return execution;
+    const moved = pendingVisualContent(layer.content, {
+      zoom: zoom ?? layer.content.zoom,
+      ...(graphics ? { annotationEffects: graphics } : {}),
+    });
+    const updated = zoom && !sameReviewValue(zoom, moved.zoom) ? { ...moved, zoom } : moved;
+    if (updated === layer.content) return execution;
+    const sequence = linkSequenceContent(execution.sequence, layer.content, moved);
+    return {
+      ...prepareSequenceExecution(
+        sequence,
+        execution.canvas,
+        execution.media,
+        layerContent(updated, layer.ui),
+        layer.snapshots,
+        layer.ui
+      ),
+      live: true,
+    };
+  }, [execution, zoom, graphics]);
 }
 
 /** Keep material leases out of React render. Abandoned renders never acquire media. */

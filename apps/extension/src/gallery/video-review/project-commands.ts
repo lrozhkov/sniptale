@@ -31,6 +31,7 @@ import {
   isSequenceGain,
   isSequenceAudioSettings,
   isSequenceDecoration,
+  isSequenceComposition,
   isSequencePosition,
 } from '../../features/video/review/montage/parser';
 import { audioClipFields } from '../../features/video/review/advanced/types';
@@ -130,6 +131,7 @@ const sequenceSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('visibility'), trackId: id, visible: z.boolean() }),
   z.strictObject({ kind: z.literal('order'), trackId: id, index: z.int().nonnegative() }),
   z.strictObject({ kind: z.literal('shift'), trackId: id, seconds: z.number() }),
+  z.strictObject({ kind: z.literal('composition'), value: z.custom(isSequenceComposition) }),
   z.strictObject({ kind: z.literal('position'), trackId: id, value: z.custom(isSequencePosition) }),
   z.strictObject({ kind: z.literal('remove-position'), trackId: id, keyId: id }),
   z.strictObject({
@@ -297,7 +299,7 @@ const schema = z.discriminatedUnion('kind', [
     target: z.enum(editingImageTargets),
     upload: z.uuid(),
     styleId: id.optional(),
-    layer: z.strictObject({ trackId: id, clipId: id.exactOptional() }).exactOptional(),
+    layer: z.strictObject({ compositionId: id }).exactOptional(),
     originMediaId: id.optional(),
   }),
   z.strictObject({
@@ -443,7 +445,11 @@ export function projectCommands(
           if (!admission.available()) throw new Error('stale');
           return { ...events.capture(), checkpoint: null, preview };
         }
-        if (change.command.kind === 'style' || change.command.kind === 'appearance') {
+        if (
+          change.command.kind === 'style' ||
+          change.command.kind === 'appearance' ||
+          change.command.kind === 'composition'
+        ) {
           const references = (
             background: typeof before.document.advancedContent.background | undefined
           ) => [
@@ -457,11 +463,26 @@ export function projectCommands(
               ...track.styles.flatMap((style) => references(style.appearance.background)),
             ])
           );
-          const appearance =
-            change.command.kind === 'style'
-              ? change.command.style.appearance
-              : change.command.value;
-          if (references(appearance.background).some((id) => id && !known.has(id)))
+          const command = change.command;
+          if (command.kind === 'composition') {
+            const previous = before.document.sequence.composition;
+            for (const id of references(before.document.advancedContent.background))
+              if (id) known.add(id);
+            if (previous) {
+              for (const scene of [previous.initial, ...previous.points])
+                for (const id of references(scene.background)) if (id) known.add(id);
+            }
+            for (const scene of [command.value.initial, ...command.value.points]) {
+              if (references(scene.background).some((id) => id && !known.has(id)))
+                throw new Error('invalid');
+            }
+          } else if (
+            references(
+              command.kind === 'style'
+                ? command.style.appearance.background
+                : command.value.background
+            ).some((id) => id && !known.has(id))
+          )
             throw new Error('invalid');
         }
         accepted = await session.commitSequence(change.command, admission);

@@ -7,6 +7,8 @@ import { resolveVideoMediaShadowParams } from '../canvas/media-shadow';
 import type { VideoMediaShadowMode } from '../../project/types';
 
 interface VideoMediaShadowFrame {
+  /** Projected outline, local to the frame so the shadow buffer can translate it. */
+  contour?: readonly { x: number; y: number }[];
   height: number;
   width: number;
   x: number;
@@ -153,7 +155,7 @@ export function traceCameraShape(
   appearance: CameraAppearance
 ) {
   context.beginPath();
-  if (appearance.shape === 'rounded') {
+  if (!frame.contour && appearance.shape === 'rounded') {
     context.roundRect(
       frame.x,
       frame.y,
@@ -162,10 +164,12 @@ export function traceCameraShape(
       (Math.min(frame.width, frame.height) * appearance.roundness) / 200
     );
   } else {
-    cameraSilhouette(frame.width, frame.height, appearance).forEach((point, index) => {
-      if (index === 0) context.moveTo(frame.x + point.x, frame.y + point.y);
-      else context.lineTo(frame.x + point.x, frame.y + point.y);
-    });
+    (frame.contour ?? cameraSilhouette(frame.width, frame.height, appearance)).forEach(
+      (point, index) => {
+        if (index === 0) context.moveTo(frame.x + point.x, frame.y + point.y);
+        else context.lineTo(frame.x + point.x, frame.y + point.y);
+      }
+    );
     context.closePath();
   }
 }

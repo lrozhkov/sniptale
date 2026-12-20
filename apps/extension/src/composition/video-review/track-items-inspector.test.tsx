@@ -211,6 +211,25 @@ it('navigates source and authored rows, filters, pages and removes through the a
       host.querySelector('[data-ui="gallery.videoReview.sourceGroup"]')?.textContent
     ).toContain('0.0 – 12.0');
     expect(host.textContent).not.toContain('capture.mp4');
+    const styled = {
+      ...sequenceFixture().tracks[0]!,
+      styles: [{ id: 'override', start: 2, end: 4, appearance: { windowHeader: null } }],
+    };
+    await act(async () =>
+      root.render(
+        <SequenceControlsContext.Provider
+          value={{ track: styled, focus: {} } as unknown as Controls}
+        >
+          <ReviewTrackItemsInspector {...props} key="styles" track="source" styleLane />
+        </SequenceControlsContext.Provider>
+      )
+    );
+    expect(host.querySelector('[data-ui="gallery.videoReview.sourceGroup"]')).toBeNull();
+    expect(host.querySelectorAll('[data-track-item]')).toHaveLength(1);
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[data-track-item="override"] button')!.click()
+    );
+    expect(selected).toHaveBeenLastCalledWith({ kind: 'source-style', id: 'override' });
     const effective = {
       focus: {},
       cuts: { mode: 'basic', sequence: sequenceFixture(9) },
