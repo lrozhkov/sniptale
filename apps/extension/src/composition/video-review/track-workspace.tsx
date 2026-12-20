@@ -11,6 +11,8 @@ import type { ReviewInspectorTrackView } from './inspector-navigation';
 import { ReviewInspectorSectionNavigation } from './inspector-section-navigation';
 import { ReviewInspectorActionTray, type ReviewInspectorSection } from './inspector-sections';
 import {
+  Settings,
+  ArrowLeft,
   Palette,
   Film,
   Volume2,
@@ -100,7 +102,11 @@ export function ReviewTrackWorkspaceHeading({
   track,
   onSectionSlot,
   styleLane,
+  project,
+  onSwitch,
 }: {
+  project?: boolean;
+  onSwitch?: (() => void) | undefined;
   styleLane?: boolean;
   id: string;
   track: QuickEditTrack;
@@ -108,33 +114,47 @@ export function ReviewTrackWorkspaceHeading({
 }) {
   const video = useContext(SequenceControlsContext);
   const videoTitle =
-    video?.track && video.sequence.tracks.length > 1 && track === 'source'
+    video?.track && (video.track.name || video.sequence.tracks.length > 1) && track === 'source'
       ? trackName(video, video.track.id)
       : translate(reviewTrackTitleKeys[track]);
-  const title = styleLane
-    ? translate('gallery.videoReview.overlayStyle') + ' · ' + videoTitle
-    : videoTitle;
+  const title = project
+    ? translate('gallery.videoReview.projectSettings')
+    : styleLane
+      ? translate('gallery.videoReview.overlayStyle') + ' · ' + videoTitle
+      : videoTitle;
   const titleOverflow = useOverflowTitle<HTMLSpanElement>(title);
-  const Icon = {
-    source: styleLane ? Palette : Film,
-    originalAudio: Volume2,
-    keyboard: Keyboard,
-    mouse: Mouse,
-    cursorMotion: MousePointer2,
-    zoom: Focus,
-    annotationEffects: Shapes,
-    text: Captions,
-    voiceover: Mic,
-    music: Music,
-    webcam: Webcam,
-    actions: History,
-  }[track];
+  const Icon = project
+    ? Settings
+    : {
+        source: styleLane ? Palette : Film,
+        originalAudio: Volume2,
+        keyboard: Keyboard,
+        mouse: Mouse,
+        cursorMotion: MousePointer2,
+        zoom: Focus,
+        annotationEffects: Shapes,
+        text: Captions,
+        voiceover: Mic,
+        music: Music,
+        webcam: Webcam,
+        actions: History,
+      }[track];
   return (
     <h2
       id={`${id}-title`}
       data-ui="gallery.videoReview.trackHeading"
       className="review-track-heading flex min-w-0 items-center gap-1.5 text-sm font-semibold"
     >
+      {onSwitch && (
+        <ReviewButton
+          className={reviewCompactTrackButtonClassName}
+          data-ui="gallery.videoReview.projectSettings"
+          label={project ? videoTitle : translate('gallery.videoReview.projectSettings')}
+          onClick={onSwitch}
+        >
+          {project ? <ArrowLeft size={16} aria-hidden /> : <Settings size={16} aria-hidden />}
+        </ReviewButton>
+      )}
       <Icon
         size={16}
         className="shrink-0 text-[var(--sniptale-color-text-secondary)]"
@@ -171,12 +191,14 @@ export function ReviewTrackWorkspace({
   track,
   view,
   list,
+  trackActions,
   sections,
 }: {
   id: string;
   track: QuickEditTrack;
   view: ReviewInspectorTrackView;
   list: ReactNode;
+  trackActions?: ReactNode;
   sections: readonly ReviewInspectorSection[];
 }) {
   const headerSectionSlot = useContext(ReviewTrackHeaderSectionSlotContext);
@@ -188,7 +210,9 @@ export function ReviewTrackWorkspace({
   const current = parameters.find((section) => section.id === remembered) ?? parameters[0];
   const selected = tab === 'settings' && current ? current.id : 'list';
   const choices = [
-    { id: 'list', label: translate('gallery.videoReview.trackTab'), icon: List },
+    ...(view.project
+      ? []
+      : [{ id: 'list', label: translate('gallery.videoReview.trackTab'), icon: List }]),
     ...parameters,
   ];
   const activeChoice =
@@ -243,6 +267,7 @@ export function ReviewTrackWorkspace({
           track === 'text' ? 'overflow-clip' : 'overflow-y-auto'
         }`}
       >
+        {trackActions}
         <TrackWorkspaceListVisibleContext value={selected === 'list'}>
           {list}
         </TrackWorkspaceListVisibleContext>
@@ -252,7 +277,8 @@ export function ReviewTrackWorkspace({
           key={current.id}
           role="tabpanel"
           id={`${id}-${current.id}`}
-          aria-labelledby={`${id}-${current.id}-tab`}
+          aria-label={current.label}
+          aria-labelledby={choices.length > 1 ? `${id}-${current.id}-tab` : undefined}
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-3"
         >
           {current.content}

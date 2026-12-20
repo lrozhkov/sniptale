@@ -150,6 +150,8 @@ const sequenceSchema = z.discriminatedUnion('kind', [
     before: range.nullable(),
     after: range.nullable(),
   }),
+  z.strictObject({ kind: z.literal('add-track'), trackId: id }),
+  z.strictObject({ kind: z.literal('rename-track'), trackId: id, name: z.string().max(256) }),
   z.strictObject({ kind: z.literal('delete-track'), trackId: id }),
   z.strictObject({
     kind: z.literal('clip-audio'),

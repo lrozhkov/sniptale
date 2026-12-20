@@ -1,4 +1,6 @@
 import { expect, it } from 'vitest';
+import { differenceOfSequence, replaySequenceChange } from './change';
+import { parseReviewSequence, parseSequenceChange } from './parser';
 import { stretchClip } from './clips';
 import { sequenceDuration, trackClock } from './clock';
 import { editSequence, type SequenceCommand } from './commands';
@@ -521,4 +523,34 @@ it('drops position keys inside removed material and keeps the key on its right e
   );
   const result = apply(divided, { kind: 'remove', trackId, clipId, ripple: true });
   expect(result.tracks[0]!.positions).toEqual([{ ...keys[2], time: 0 }]);
+});
+
+it('manages named empty tracks', () => {
+  let sequence = project;
+  for (let i = 0; i < 40; i++)
+    sequence = apply(sequence, { kind: 'add-track', trackId: 'layer-' + i });
+  expect(sequence.tracks).toHaveLength(41);
+  expect(sequenceDuration(sequence)).toBe(sequenceDuration(project));
+  const trackId = 'layer-39';
+  const rename = { kind: 'rename-track', trackId, name: '  Камера  ' } as const;
+  expect(() => apply(sequence, { kind: 'add-track', trackId })).toThrow();
+  expect(() => apply(apply(sequence, { kind: 'lock', trackId, locked: true }), rename)).toThrow();
+  const named = apply(sequence, rename);
+  expect(parseReviewSequence(named)?.tracks.at(-1)).toMatchObject({ name: 'Камера', clips: [] });
+  const change = parseSequenceChange(differenceOfSequence(sequence, named))!;
+  expect(replaySequenceChange(named, change, 'undo')).toEqual(sequence);
+  expect(replaySequenceChange(sequence, change, 'redo')).toEqual(named);
+  expect(apply(named, { ...rename, name: ' ' })).toEqual(sequence);
+  const moved = apply(named, { kind: 'order', trackId, index: 0 });
+  expect(moved.tracks[0]?.name).toBe('Камера');
+  const filled = apply(moved, {
+    kind: 'insert',
+    trackId,
+    newTrack: false,
+    time: 0,
+    source,
+    ripple: false,
+  });
+  expect(filled.tracks[0]?.clips).toHaveLength(1);
+  expect(apply(filled, { kind: 'delete-track', trackId }).sources).toEqual(project.sources);
 });

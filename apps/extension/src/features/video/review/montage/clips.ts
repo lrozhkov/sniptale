@@ -31,12 +31,13 @@ function material(source: SequenceSource, start: number, ids: InsertionIdentity)
   };
 }
 
-function videoTrack(id: string, clip: SequenceClip): SequenceTrack {
+/** A new lane has no duration until material is placed on it. */
+export function videoTrack(id: string, clip?: SequenceClip): SequenceTrack {
   return {
     id,
     locked: false,
     visible: true,
-    clips: [clip],
+    clips: clip ? [clip] : [],
     joins: [],
     styles: [],
     appearance: { background: { enabled: false } },

@@ -26,7 +26,10 @@ export function trackName(controls: Controls, id: string) {
   if (slot >= 0)
     return translate('gallery.videoReview.fragmentSlot').replace('{number}', String(slot + 1));
   const number = controls.sequence.tracks.findIndex((entry) => entry.id === id) + 1;
-  return translate('gallery.videoReview.sequenceTrack').replace('{number}', String(number));
+  return (
+    controls.sequence.tracks[number - 1]?.name ??
+    translate('gallery.videoReview.sequenceTrack').replace('{number}', String(number))
+  );
 }
 
 type Target = { controls: Controls; track: SequenceTrack };

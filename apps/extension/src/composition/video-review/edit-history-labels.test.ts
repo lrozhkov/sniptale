@@ -650,6 +650,8 @@ it('keeps editing history aligned with the tool names in both locales', () => {
     ['shift', 'gallery.videoReview.sequenceShiftTrack'],
     ['hidden', 'gallery.videoReview.webcamHideRange'],
     ['decoration', 'gallery.videoReview.webcamAppearance'],
+    ['add-track', 'gallery.videoReview.sequenceAddTrack'],
+    ['rename-track', 'gallery.videoReview.sequenceRenameTrack'],
     ['delete-track', 'gallery.videoReview.sequenceDeleteTrack'],
     ['move', 'gallery.videoReview.sequenceMoved'],
     ['duplicate', 'gallery.videoReview.sequenceDuplicate'],

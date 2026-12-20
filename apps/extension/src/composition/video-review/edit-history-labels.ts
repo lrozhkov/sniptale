@@ -812,6 +812,10 @@ export function reviewEditHistoryTitle(operation: ReviewOperation, locale: AppLo
       return translate('gallery.videoReview.webcamHideRange', locale);
     if (operation.action === 'decoration')
       return translate('gallery.videoReview.webcamAppearance', locale);
+    if (operation.action === 'add-track')
+      return translate('gallery.videoReview.sequenceAddTrack', locale);
+    if (operation.action === 'rename-track')
+      return translate('gallery.videoReview.sequenceRenameTrack', locale);
     if (operation.action === 'delete-track')
       return translate('gallery.videoReview.sequenceDeleteTrack', locale);
     if (operation.action === 'move') return translate('gallery.videoReview.sequenceMoved', locale);

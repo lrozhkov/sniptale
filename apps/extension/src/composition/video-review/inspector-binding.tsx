@@ -1,3 +1,4 @@
+import { VideoTrackActions } from './sequence-clip';
 import { SequenceControlsContext } from './sequence-controls';
 import { ReviewSequenceIntervalProperties } from './sequence-editing';
 import { ReviewSequenceClipInspector, sequenceInspectorItem } from './sequence-clip-inspector';
@@ -297,6 +298,7 @@ type ReviewInspectorBindingProps = {
   recording?: ReactNode;
   inspectorTrack?: QuickEditTrack;
   trackView?: ReviewInspectorTrackView;
+  onOpenProjectSettings?: () => void;
   onProject?: (() => void) | undefined;
   backLabel?: string | undefined;
   onJoinPreview?: ((slot: 'intro' | 'outro', target?: 'fade' | 'join') => void) | undefined;
@@ -354,6 +356,7 @@ export function ReviewInspectorBinding({
   onJoinPreview,
   recording,
   onProject,
+  onOpenProjectSettings,
   backLabel,
 }: ReviewInspectorBindingProps) {
   const state = {
@@ -451,6 +454,7 @@ export function ReviewInspectorBinding({
   const batch = (multiSelection?.keys.length ?? 0) > 1;
   const sequenceControls = useContext(SequenceControlsContext);
   const styleLane =
+    !trackView.project &&
     inspectorTrack === 'source' &&
     model.advanced.ui.mode === 'advanced' &&
     !!sequenceControls?.track &&
@@ -564,16 +568,22 @@ export function ReviewInspectorBinding({
       track={inspectorTrack}
       view={trackView}
       list={trackList}
+      trackActions={
+        inspectorTrack === 'source' &&
+        !styleLane &&
+        !trackView.project &&
+        model.advanced.ui.mode === 'advanced' &&
+        sequenceControls ? (
+          <VideoTrackActions controls={sequenceControls} />
+        ) : null
+      }
       sections={
         styleLane
           ? sections.filter((section) => section.id === 'style')
-          : inspectorTrack === 'source'
+          : trackView.project
             ? [
-                ...sections.filter(
-                  (section) =>
-                    section.id !== 'style' ||
-                    !sequenceControls?.track ||
-                    model.advanced.ui.mode !== 'advanced'
+                ...sections.filter((section) =>
+                  ['canvas', 'presentation', 'watermark'].includes(section.id)
                 ),
                 {
                   id: 'information',
@@ -582,7 +592,13 @@ export function ReviewInspectorBinding({
                   content: projectInfo,
                 },
               ]
-            : sections
+            : inspectorTrack === 'source'
+              ? sections.filter(
+                  (section) =>
+                    section.id === 'track-timing' ||
+                    (section.id === 'style' && !sequenceControls?.track)
+                )
+              : sections
       }
     />
   );
@@ -636,6 +652,8 @@ export function ReviewInspectorBinding({
               id={workspaceId}
               track={inspectorTrack}
               styleLane={styleLane}
+              project={trackView.project}
+              onSwitch={trackView.project ? onProject : onOpenProjectSettings}
               onSectionSlot={setTrackHeaderSectionHost}
             />
           }

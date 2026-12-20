@@ -372,6 +372,7 @@ const joins = z.array(
     .refine((value) => value.leftId !== value.rightId)
 );
 const properties = {
+  name: id.refine((value) => !/[\r\n]/.test(value)).exactOptional(),
   id,
   locked: z.boolean(),
   gaps: live.hidden.min(1).exactOptional(),

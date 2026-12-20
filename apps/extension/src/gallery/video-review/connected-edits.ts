@@ -219,6 +219,8 @@ export function connectedEdits(
         case 'sync':
         case 'decoration':
         case 'hidden':
+        case 'add-track':
+        case 'rename-track':
         case 'delete-track':
         case 'clip-audio':
         case 'detach':

@@ -36,7 +36,9 @@ export function useSequenceSpeech() {
   if (!sequence || !clocks) return;
   const options = Array.from(clocks, ([value, { trackId, segments }]) => {
     const index = sequence.tracks.findIndex((item) => item.id === trackId) + 1;
-    const name = translate('gallery.videoReview.sequenceTrack').replace('{number}', String(index));
+    const name =
+      sequence.tracks[index - 1]?.name ??
+      translate('gallery.videoReview.sequenceTrack').replace('{number}', String(index));
     const range =
       reviewTimeLabel(segments[0]!.resultStart) + '–' + reviewTimeLabel(segments.at(-1)!.resultEnd);
     return { value, label: name + ' · ' + range };

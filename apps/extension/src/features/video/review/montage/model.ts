@@ -158,6 +158,7 @@ export interface SequencePositionKey extends SequencePosition {
 }
 
 export interface SequenceTrack {
+  name?: string;
   id: string;
   bindings?: readonly SequenceBinding[];
   locked: boolean;
@@ -286,6 +287,8 @@ export const sequenceActions = [
   'move',
   'duplicate',
   'order',
+  'add-track',
+  'rename-track',
   'delete-track',
   'clip-audio',
   'detach',

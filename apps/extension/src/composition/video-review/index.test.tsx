@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
+import { reviewAdvancedContentBaseline } from '../../features/video/review/document';
 import { ReviewHostContext } from './review-host';
 import { readFileSync } from 'node:fs';
 import { act, useEffect, type ComponentProps, type ReactNode } from 'react';
@@ -142,7 +144,7 @@ let host: HTMLDivElement;
 let loaded: LoadedReview;
 let failRead = false;
 const save = vi.fn();
-function setup(withReview = false) {
+function setup(withReview = false, sequence?: ReturnType<typeof sequenceFixture>) {
   const text = readFileSync(
     'apps/extension/src/features/video/project/effect-bundle/fixtures/retained/callout.sniptale-animation.json',
     'utf8'
@@ -171,7 +173,22 @@ function setup(withReview = false) {
     workspace: {
       aggregateId: 'recording:r',
       sourceAssetId: 'source',
-      formatVersion: 1,
+      ...(sequence
+        ? {
+            formatVersion: 5 as const,
+            project: {
+              name: 'Timeline',
+              lifecycle: { storageClass: 'library' as const, savedAt: 1, updatedAt: 1 },
+            },
+            baseline: {
+              sequence,
+              annotations: [],
+              edits: [],
+              canvasComments: [],
+              advancedContent: reviewAdvancedContentBaseline(advanced),
+            },
+          }
+        : { formatVersion: 1 as const }),
       revision: 1,
       cursor: 0,
       history: [],
@@ -315,6 +332,64 @@ it('distinguishes the original from a published project in the host route', asyn
   expect(route.clear).toHaveBeenLastCalledWith('recording:r');
 });
 
+it('selects a newly created video lane and returns to it from project settings', async () => {
+  setup(false, sequenceFixture(4));
+  observed.actualInspector = true;
+  await act(async () => root.render(<VideoReview aggregateId="recording:r" onBack={vi.fn()} />));
+  const click = (key: string) =>
+    act(async () =>
+      host.querySelector<HTMLButtonElement>(`[data-ui="gallery.videoReview.${key}"]`)!.click()
+    );
+  await act(async () => state().setMode('basic'));
+  await act(async () => state().setMode('advanced'));
+  await click('sequenceAddTrack');
+  const sequence = loaded.session.getSnapshot().document.sequence!;
+  expect(sequence.tracks).toHaveLength(2);
+  const second = sequence.tracks[1]!;
+  expect(state().sequenceSelection.trackId).toBe(second.id);
+  await click('projectSettings');
+  expect(host.querySelector('[data-ui="gallery.videoReview.sequenceAddTrack"]')).toBeNull();
+  await click('projectSettings');
+  await click('sequenceRemoveTrack');
+  await act(async () =>
+    document
+      .querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.sequenceDeleteTrack"]')!
+      .click()
+  );
+  expect(state().sequenceSelection.trackId).toBe('screen');
+  expect(loaded.session.getSnapshot().document.sequence?.tracks).toEqual(
+    sequence.tracks.slice(0, 1)
+  );
+});
+
+it('can add a video lane after removing the last one while detached audio remains', async () => {
+  setup(false, sequenceFixture(4));
+  await loaded.session.commitSequence({
+    kind: 'detach',
+    trackId: 'screen',
+    clipId: 'a1',
+    lane: 'voiceover',
+  });
+  observed.actualInspector = true;
+  await act(async () => root.render(<VideoReview aggregateId="recording:r" onBack={vi.fn()} />));
+  const click = (key: string) =>
+    act(async () =>
+      (key === 'sequenceDeleteTrack' ? document : host)
+        .querySelector<HTMLButtonElement>(`[data-ui="gallery.videoReview.${key}"]`)!
+        .click()
+    );
+  const current = () => loaded.session.getSnapshot().document.sequence!;
+  const sounds = current().sounds;
+  expect(sounds).toHaveLength(1);
+  await click('sequenceRemoveTrack');
+  await click('sequenceDeleteTrack');
+  expect(current().tracks).toHaveLength(0);
+  expect(host.querySelector('[data-ui="gallery.videoReview.sequenceRemoveTrack"]')).toBeNull();
+  await click('sequenceAddTrack');
+  expect(current().tracks).toHaveLength(1);
+  expect(current().sounds).toEqual(sounds);
+});
+
 it('keeps first lane settings and local subsection navigation inside the actual inspector owner', async () => {
   setup();
   observed.actualInspector = true;
@@ -324,7 +399,17 @@ it('keeps first lane settings and local subsection navigation inside the actual 
       `[data-ui="gallery.videoReview.trackWorkspace"] [role="tab"][aria-controls$="-${id}"]`
     )!;
   expect(tab('list').getAttribute('aria-selected')).toBe('true');
-  const before = { ...observed.renders };
+  const switchWorkspace = () =>
+    act(async () =>
+      host
+        .querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.projectSettings"]')!
+        .click()
+    );
+  expect(tab('canvas')).toBeNull();
+  await switchWorkspace();
+  expect(tab('style')).toBeNull();
+  const projectRenders = { ...observed.renders };
+  await act(async () => tab('watermark').click());
   await act(async () => tab('canvas').click());
   expect(tab('canvas').getAttribute('aria-selected')).toBe('true');
   expect(
@@ -334,7 +419,9 @@ it('keeps first lane settings and local subsection navigation inside the actual 
       )
       ?.getAttribute('tabindex')
   ).toBeNull();
-  expect(observed.renders).toEqual(before);
+  expect(observed.renders).toEqual(projectRenders);
+  await switchWorkspace();
+  const before = { ...observed.renders };
   await act(async () => tab('style').click());
   expect(tab('style').getAttribute('aria-selected')).toBe('true');
   expect(observed.renders).toEqual(before);

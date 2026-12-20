@@ -361,10 +361,13 @@ function IntervalSpeed({
           <div key={track.id} className="space-y-1">
             {rows.length > 1 && (
               <ToggleField
-                label={translate('gallery.videoReview.sequenceTrack').replace(
-                  '{number}',
-                  String(index + 1)
-                )}
+                label={
+                  track.name ??
+                  translate('gallery.videoReview.sequenceTrack').replace(
+                    '{number}',
+                    String(index + 1)
+                  )
+                }
                 value={enabled}
                 disabled={editing.blocked || track.locked || owner.id === track.id}
                 onChange={(yes) =>

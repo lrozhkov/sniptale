@@ -4812,18 +4812,24 @@ for (const locale of ['en', 'ru'] as const) {
         exact: true,
       });
       const openProjectInfo = async () => {
-        await page
-          .getByRole('tab', { name: label('gallery.videoReview.aboutProject'), exact: true })
-          .click();
+        const settings = page.getByRole('button', {
+          name: label('gallery.videoReview.projectSettings'),
+          exact: true,
+        });
+        const about = page.getByRole('tab', {
+          name: label('gallery.videoReview.aboutProject'),
+          exact: true,
+        });
+        await expect(settings.or(about).or(projectInfo).first()).toBeVisible();
+        if (await settings.isVisible()) await settings.click();
+        if (await about.isVisible()) await about.click();
         await expect(projectInfo).toBeVisible();
       };
       const review = page.locator('[data-ui="gallery.videoReview.dialog"]');
       const projectId = () => new URL(page.url()).searchParams.get('mediaId');
       const saveCut = async (start: number, end: number) => {
-        await review
-          .getByRole('button', { name: label('gallery.videoReview.cutMode'), exact: true })
-          .click();
         await timelineGesture(page, start, end);
+        await review.locator('[data-ui="gallery.videoReview.sequenceCut"]').click();
         await expect.poll(projectId).toMatch(/^recording:quick-project:/);
         return projectId()!;
       };
@@ -4891,7 +4897,15 @@ for (const locale of ['en', 'ru'] as const) {
       expect(first.sourceMediaId).toBe(sourceId);
       expect(second.sourceMediaId).toBe(sourceId);
       expect(first.sourceAssetId).toBe(second.sourceAssetId);
-      expect(first.history[0]?.after).not.toEqual(second.history[0]?.after);
+      const cutSpans = (project: typeof first) => {
+        const operation = project.history[0];
+        if (operation?.target !== 'sequence' || operation.action !== 'cut')
+          throw new Error('Missing project cut');
+        return operation.change.updates.flatMap(({ clips }) =>
+          (clips?.after ?? []).map(({ sourceStart, sourceEnd }) => [sourceStart, sourceEnd])
+        );
+      };
+      expect(cutSpans(first)).not.toEqual(cutSpans(second));
       await page.goto(
         `${host.origin}${GALLERY_HARNESS_PATH}?mediaId=${encodeURIComponent(newProjectId)}&mode=edit&theme=${theme}`
       );
@@ -5051,3 +5065,64 @@ for (const viewport of [
     }
   });
 }
+
+test('manages video lanes separately from project settings', async ({ page }, info) => {
+  const host = await startHostServer();
+  const label = (key: Parameters<typeof translate>[0]) => translate(key, 'ru');
+  try {
+    await applyHarnessBootstrap(page, {
+      preserveMediaLibrary: true,
+      storage: { 'sniptale-locale-preference': 'ru' },
+    });
+    await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}`);
+    await page.locator('[data-ui="gallery.page.root"]').waitFor();
+    await seedReviewVideo(page, 'review-vp8-opus.webm', { width: 160, height: 90, duration: 12 });
+    await page.reload();
+    await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+    await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+    const ui = (name: string) => page.locator(`[data-ui="gallery.videoReview.${name}"]`);
+    await page
+      .getByRole('button', { name: label('gallery.videoReview.advancedEditing'), exact: true })
+      .click();
+    const name = page.getByRole('textbox', {
+      name: label('gallery.videoReview.sequenceTrackName'),
+    });
+    const headers = page.locator('[data-review-header-owner]:not([data-review-header-detail])');
+    await headers.locator('[data-review-track-select]').click();
+    await expect(headers.locator('[data-review-track-select]')).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    await expect(page.getByRole('tab', { name: label('gallery.videoReview.canvas') })).toHaveCount(
+      0
+    );
+    await ui('sequenceAddTrack').click();
+    await expect(headers).toHaveCount(2);
+    await name.fill('Отмена');
+    await name.press('Escape');
+    await expect(name).toHaveValue('');
+    await name.fill('Камера');
+    await name.press('Enter');
+    await expect(headers.filter({ hasText: 'Камера' })).toHaveCount(1);
+    await page.screenshot({ path: info.outputPath('tracks.png'), fullPage: false });
+    await ui('projectSettings').click();
+    await expect(name).toBeHidden();
+    for (const key of [
+      'gallery.videoReview.canvas',
+      'gallery.videoReview.presentation',
+      'gallery.videoReview.watermark',
+      'gallery.videoReview.aboutProject',
+    ] as const)
+      await page.getByRole('tab', { name: label(key), exact: true }).click();
+    await page.screenshot({ path: info.outputPath('settings.png'), fullPage: false });
+    await ui('projectSettings').click();
+    await expect(name).toHaveValue('Камера');
+    await ui('sequenceRemoveTrack').click();
+    await expect(page.getByRole('alertdialog')).toContainText('Камера');
+    await ui('sequenceDeleteTrack').click();
+    await expect(headers).toHaveCount(1);
+    await expect(name).toHaveValue('');
+  } finally {
+    host.server.close();
+  }
+});

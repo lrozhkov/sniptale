@@ -31,6 +31,7 @@ type ControlInputs = {
   display?: import('./track-projection').ReviewTrackProjection['display'];
   focus?: ReturnType<typeof useSequenceSelection> | undefined;
   inspector?: boolean;
+  prepareTrackEdit?(): Promise<void>;
   cuts?: import('./use-sequence-editing').SequenceEditing | undefined;
   resource: Resource | undefined;
   sequence: ReviewSequence | undefined;
@@ -165,20 +166,28 @@ export function useReviewSequenceControls(input: ControlInputs) {
         if (accepted && pending && 'positionTimes' in pending) return;
         if (pending) setLanding((value) => (value === pending ? null : value));
       };
-      void resource.session
-        .commitSequence(command, {
+      const commit = () =>
+        resource.session.commitSequence(command, {
           available: () => commands.isCurrent(context, 'temporal'),
-        })
-        .then(
-          () => {
-            settle(true);
-            after?.();
-          },
-          () => {
-            settle(false);
-            setFailed(true);
-          }
-        );
+        });
+      // A mode switch can still own the local UI buffer on the first inspector click.
+      const result =
+        input.prepareTrackEdit &&
+        (command.kind === 'add-track' ||
+          command.kind === 'rename-track' ||
+          command.kind === 'delete-track')
+          ? input.prepareTrackEdit().then(commit)
+          : commit();
+      void result.then(
+        () => {
+          settle(true);
+          after?.();
+        },
+        () => {
+          settle(false);
+          setFailed(true);
+        }
+      );
     });
   }
   return {

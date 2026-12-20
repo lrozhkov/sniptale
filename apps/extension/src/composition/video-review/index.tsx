@@ -1293,6 +1293,7 @@ function ReviewEditorContent({
     [editing.exporter.result]
   );
   const inspectorBindingProps: ReviewInspectorBindingProps = {
+    onOpenProjectSettings: trackNavigation.openProject,
     onProject: () => {
       if (voiceover.recording) voiceover.requestClose.current?.();
       else trackNavigation.back();
@@ -1520,8 +1521,7 @@ function ReviewEditorContent({
       open(sound: SequenceSound) {
         const current = latestTimelineHandlers.current;
         current.state.pause();
-        current.trackNavigation.openTrack(sound.lane);
-        current.trackNavigation.view.choose(sound.lane, 'audio');
+        current.trackNavigation.openTrack(sound.lane, 'audio');
         setPickedSound(sound);
       },
     }),
@@ -1931,6 +1931,7 @@ function ReviewEditorContent({
     sequence: state.snapshot.document.sequence,
     focus: state.sequenceSelection,
     inspector: true,
+    prepareTrackEdit: state.advancedState.drainLocal,
     range: state.playbackRange?.result ?? activeTimelineRange,
     previewJoin(start, end) {
       state.pause();

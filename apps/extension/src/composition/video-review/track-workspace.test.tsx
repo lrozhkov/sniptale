@@ -214,7 +214,7 @@ it('restores each lane view and applies Back and Open Project intents without mo
         sections={[
           { id: 'first', label: 'First', icon: Info, content: <input aria-label="first-field" /> },
           {
-            id: 'second',
+            id: owner.track === 'voiceover' ? 'audio' : 'second',
             label: 'Second',
             icon: Scan,
             content: <input aria-label="second-field" />,
@@ -245,15 +245,25 @@ it('restores each lane view and applies Back and Open Project intents without mo
     await act(async () => owner.openProject());
     expect(closeStyleLane).toHaveBeenCalledOnce();
     await act(async () => root.render(<Fixture />));
-    expect(tabs()[2]!.getAttribute('aria-selected')).toBe('true');
+    expect(owner.view.project).toBe(true);
+    expect(tabs()).toHaveLength(2);
+    expect(tabs()[0]!.getAttribute('aria-selected')).toBe('true');
+    await act(async () => tabs()[1]!.click());
     await act(async () => owner.back());
+    expect(owner.view.project).toBe(false);
     expect(tabs()[0]!.getAttribute('aria-selected')).toBe('true');
     expect(section).toHaveBeenLastCalledWith('track');
     await act(async () => owner.openProject());
-    expect(tabs()[2]!.getAttribute('aria-selected')).toBe('true');
+    expect(tabs()[1]!.getAttribute('aria-selected')).toBe('true');
     admitted = false;
-    await act(async () => tabs()[0]!.click());
+    await act(async () => owner.openTrack('source'));
+    expect(owner.view.project).toBe(true);
+    expect(tabs()[1]!.getAttribute('aria-selected')).toBe('true');
+    admitted = true;
+    await act(async () => owner.openTrack('voiceover', 'audio'));
+    expect(owner.view.project).toBe(false);
     expect(tabs()[2]!.getAttribute('aria-selected')).toBe('true');
+    expect(host.querySelector('[aria-label="second-field"]')).toBeTruthy();
   } finally {
     await act(async () => root.unmount());
     host.remove();

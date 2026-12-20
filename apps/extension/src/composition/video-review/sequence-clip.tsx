@@ -13,10 +13,13 @@ import {
   useState,
   type PointerEvent,
 } from 'react';
+import { ProductInput } from '@sniptale/ui/product-form-controls';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { ReviewConfirmation } from './review-dialog';
 import { ProductModalBody, ProductModalFooter } from '@sniptale/ui/product-modal';
 import {
+  Plus,
+  Check,
   ArrowDown,
   ArrowLeft,
   ArrowRight,
@@ -59,6 +62,7 @@ import {
 import { translate } from '../../platform/i18n';
 import {
   ReviewButton,
+  reviewTextButtonClassName,
   reviewCompactTrackButtonClassName,
   reviewTimeLabel,
   reviewTimelineItemTone,
@@ -261,10 +265,6 @@ export function clipCommands({ controls, track, clip }: Target, insert?: () => v
 export function ReviewVideoTrackSettings({ controls, track }: Pick<Target, 'controls' | 'track'>) {
   const trackId = track.id;
   const index = controls.sequence.tracks.findIndex((layer) => layer.id === trackId);
-  const [removing, setRemoving] = useState<Controls['sequence'] | null>(null);
-  const partners = removing ? positionPartners(removing, track) : [];
-  const close = () => setRemoving(null);
-  const remove = translate('gallery.videoReview.sequenceDeleteTrack');
   return (
     <>
       {(controls.sequence.tracks.length > 1 || !track.visible) && !controls.configuring && (
@@ -326,30 +326,115 @@ export function ReviewVideoTrackSettings({ controls, track }: Pick<Target, 'cont
               </ReviewButton>
             </>
           )}
-          <ReviewButton
-            data-ui="gallery.videoReview.sequenceRemoveTrack"
-            className={reviewCompactTrackButtonClassName}
-            label={remove}
-            disabled={controls.blocked || track.locked}
-            onClick={() => setRemoving(controls.sequence)}
-          >
-            <Trash2 size={14} aria-hidden />
-          </ReviewButton>
+          <RemoveVideoTrack controls={controls} track={track} />
         </>
       )}
+    </>
+  );
+}
+
+function VideoTrackName({ controls, track }: Pick<Target, 'controls' | 'track'>) {
+  const [draft, setDraft] = useState(track.name ?? '');
+  const disabled = controls.blocked || track.locked;
+  const label = translate('gallery.videoReview.sequenceTrackName');
+  const changed = draft.trim() !== (track.name ?? '');
+  function save() {
+    if (!disabled && changed)
+      controls.apply({ kind: 'rename-track', trackId: track.id, name: draft });
+  }
+  return (
+    <div className="flex min-w-0 items-center gap-1">
+      <ProductInput
+        aria-label={label}
+        placeholder={label}
+        disabled={disabled}
+        maxLength={256}
+        value={draft}
+        onChange={(event) => setDraft(event.currentTarget.value)}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return;
+          if (event.key === 'Enter' || event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            if (event.key === 'Enter') save();
+            else setDraft(track.name ?? '');
+          }
+        }}
+      />
+      <ReviewButton
+        className={reviewCompactTrackButtonClassName}
+        label={translate('gallery.videoReview.sequenceRenameTrack')}
+        disabled={disabled || !changed}
+        onClick={save}
+      >
+        <Check size={14} aria-hidden />
+      </ReviewButton>
+      <RemoveVideoTrack controls={controls} track={track} />
+    </div>
+  );
+}
+
+export function VideoTrackActions({ controls }: Pick<Target, 'controls'>) {
+  const { track } = controls;
+  const add = translate('gallery.videoReview.sequenceAddTrack');
+  return (
+    <div className="flex shrink-0 flex-col gap-1 py-1">
+      {track && (
+        <VideoTrackName
+          key={JSON.stringify([track.id, track.name])}
+          controls={controls}
+          track={track}
+        />
+      )}
+      <ReviewButton
+        className={reviewTextButtonClassName}
+        label={add}
+        data-ui="gallery.videoReview.sequenceAddTrack"
+        disabled={controls.blocked}
+        onClick={() => {
+          const trackId = crypto.randomUUID();
+          controls.apply({ kind: 'add-track', trackId }, () => {
+            controls.selectTrack();
+            controls.focus.select(trackId);
+          });
+        }}
+      >
+        <Plus size={14} aria-hidden />
+        {add}
+      </ReviewButton>
+      {controls.failed && <p role="alert">{translate('gallery.videoReview.sequenceFailed')}</p>}
+    </div>
+  );
+}
+
+function RemoveVideoTrack({ controls, track }: Pick<Target, 'controls' | 'track'>) {
+  const trackId = track.id;
+  const [removing, setRemoving] = useState<Controls['sequence'] | null>(null);
+  const partners = removing ? positionPartners(removing, track) : [];
+  const close = () => setRemoving(null);
+  const remove = translate('gallery.videoReview.sequenceDeleteTrack');
+  return (
+    <>
+      <ReviewButton
+        data-ui="gallery.videoReview.sequenceRemoveTrack"
+        className={reviewCompactTrackButtonClassName}
+        label={remove}
+        disabled={controls.blocked || track.locked}
+        onClick={() => setRemoving(controls.sequence)}
+      >
+        <Trash2 size={14} aria-hidden />
+      </ReviewButton>
       {removing && (
         <ReviewConfirmation cancel={close} title={remove}>
           <ProductModalBody compact className="space-y-2 text-sm">
             <p>
-              {translate('gallery.videoReview.sequenceDeleteTrackConfirm').replace(
-                '{name}',
+              {translate('gallery.videoReview.sequenceDeleteTrackConfirm').replace('{name}', () =>
                 trackName(controls, trackId)
               )}
             </p>
             {partners.length > 0 && (
               <p>
-                {translate('gallery.videoReview.sequenceRemovePartners').replace(
-                  '{tracks}',
+                {translate('gallery.videoReview.sequenceRemovePartners').replace('{tracks}', () =>
                   partners.map((item) => trackName(controls, item.id)).join(', ')
                 )}
               </p>

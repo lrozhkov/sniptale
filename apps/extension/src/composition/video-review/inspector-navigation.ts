@@ -250,7 +250,8 @@ type TrackViewSnapshot = Readonly<{ tab: 'list' | 'settings'; section?: string }
 
 /** Mounted inspector preferences publish only to their local consumers, never to the editor root. */
 export function createReviewInspectorTrackView(
-  beforeAction: ReviewBeforeAction = (action) => action()
+  beforeAction: ReviewBeforeAction = (action) => action(),
+  project = false
 ) {
   const initial: TrackViewSnapshot = { tab: 'list' };
   const lanes = new Map<QuickEditTrack, TrackViewSnapshot>();
@@ -268,9 +269,10 @@ export function createReviewInspectorTrackView(
     lanes.set(track, next);
     for (const listener of listeners) listener();
   };
-  const show = (track: QuickEditTrack, tab: TrackViewSnapshot['tab']) =>
-    publish(track, { ...read(track), tab });
+  const show = (track: QuickEditTrack, tab: TrackViewSnapshot['tab'], section?: string) =>
+    publish(track, section ? { tab, section } : { ...read(track), tab });
   return {
+    project,
     read,
     subscribe,
     show,
@@ -284,7 +286,7 @@ export function createReviewInspectorTrackView(
       else beforeAction(apply);
     },
     sourceSettings: {
-      read: () => read('source').tab === 'settings',
+      read: () => read('source').tab === 'settings' && read('source').section !== 'track-timing',
       subscribe,
     },
   };
@@ -348,14 +350,22 @@ export function useReviewInspectorTrackNavigation(props: {
   setAudioRange(value: boolean): void;
   select(value: ReviewSelection): void;
 }) {
-  const [inspectorTrack, setTrack] = useState<QuickEditTrack>('source');
+  const [inspectorTrack, changeTrack] = useState<QuickEditTrack>('source');
+  const [projectOpen, setProjectOpen] = useState(false);
+  const setTrack = (track: QuickEditTrack) => {
+    changeTrack(track);
+    setProjectOpen(false);
+  };
   const admission = useRef(props.beforeAction);
   admission.current = props.beforeAction;
   const createView = () => createReviewInspectorTrackView((action) => admission.current(action));
   const [tracks] = useState(createView);
   const [styles] = useState(createView);
+  const [project] = useState(() =>
+    createReviewInspectorTrackView((action) => admission.current(action), true)
+  );
   const styleLane = inspectorTrack === 'source' && props.styleLane;
-  const view = styleLane ? styles : tracks;
+  const view = projectOpen ? project : styleLane ? styles : tracks;
   const navigation = props.navigation;
   const resetSelection = () => {
     props.cancelAnnotation.current?.();
@@ -368,9 +378,10 @@ export function useReviewInspectorTrackNavigation(props: {
   const openProject = () =>
     props.beforeAction(() => {
       resetSelection();
-      setTrack('source');
+      changeTrack('source');
       if (props.styleLane) props.closeStyleLane?.();
-      tracks.show('source', 'settings');
+      setProjectOpen(true);
+      project.show('source', 'settings');
       navigation.setSection('track');
     });
   const trackSection =
@@ -394,13 +405,15 @@ export function useReviewInspectorTrackNavigation(props: {
   const backToTrack = () =>
     props.beforeAction(() => {
       resetSelection();
-      view.show(inspectorTrack, 'list');
+      setProjectOpen(false);
+      (projectOpen ? tracks : view).show(inspectorTrack, 'list');
       navigation.setSection(trackSection);
     });
-  const openTrack = (track: QuickEditTrack) =>
+  const openTrack = (track: QuickEditTrack, section?: string) =>
     props.beforeAction(() => {
       setTrack(track);
       resetSelection();
+      if (section) tracks.show(track, 'settings', section);
       navigation.setSection('track');
     });
   return {

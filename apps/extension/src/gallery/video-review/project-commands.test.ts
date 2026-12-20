@@ -669,3 +669,21 @@ it('admits scene edits and refuses unbound images in default, key and appearance
     await close();
   }
 });
+
+it('refuses invalid track names and retries against the current sequence', async () => {
+  const { session, apply, events, close } = open(undefined, async () => second);
+  const edit = (command: unknown) => apply(events.version(), { kind: 'sequence', command });
+  const trackId = 'extra';
+  try {
+    await edit({ kind: 'add-track', trackId });
+    const snapshot = session.getSnapshot().document.sequence;
+    await expect(edit({ kind: 'rename-track', trackId, name: 'x'.repeat(257) })).rejects.toThrow(
+      'Invalid input'
+    );
+    expect(session.getSnapshot().document.sequence).toEqual(snapshot);
+    await edit({ kind: 'rename-track', trackId, name: 'Side' });
+    expect(session.getSnapshot().document.sequence?.tracks.at(-1)?.name).toBe('Side');
+  } finally {
+    await close();
+  }
+});

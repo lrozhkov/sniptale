@@ -211,10 +211,9 @@ function groupedFragments(sequence: ReviewSequence, locale: AppLocale) {
     parts.push(row);
   }
   sequence.tracks.forEach((track, i) => {
-    const lane = translate('gallery.videoReview.sequenceTrack', locale).replace(
-      '{number}',
-      String(i + 1)
-    );
+    const lane =
+      track.name ??
+      translate('gallery.videoReview.sequenceTrack', locale).replace('{number}', String(i + 1));
     for (const clip of track.clips) {
       if (clip.cut) continue;
       add(clip.sourceId, 'video:' + clip.occurrenceId, {

@@ -241,9 +241,11 @@ function VideoGroup({
     previousCount.current = styleCount;
   }, [activeLane, styleLane, styleCount, nested?.order]);
   const open = advanced && (expanded || !!controls.configuring);
-  const label = single
-    ? translate('gallery.videoReview.sourceVideo')
-    : translate('gallery.videoReview.sequenceTrack').replace('{number}', String(index + 1));
+  const label =
+    track.name ??
+    (single
+      ? translate('gallery.videoReview.sourceVideo')
+      : translate('gallery.videoReview.sequenceTrack').replace('{number}', String(index + 1)));
   const selection = useMemo(
     () => ({
       selected: controls.active && current && !position && !styleLane,
@@ -630,7 +632,9 @@ function InsertionConfirmation(props: {
   const choices = sequence.tracks.map((track, i) => ({
     value: track.id,
     disabled: track.locked,
-    label: translate('gallery.videoReview.sequenceTrack').replace('{number}', String(i + 1)),
+    label:
+      track.name ??
+      translate('gallery.videoReview.sequenceTrack').replace('{number}', String(i + 1)),
   }));
   const newId = target.newTrack ? trackId : fresh.current;
   return (

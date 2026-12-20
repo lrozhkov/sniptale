@@ -30,6 +30,7 @@ import {
   type SoundEdit,
 } from './audio';
 import {
+  videoTrack,
   changeSpeed,
   cutMaterial,
   retainEmptyGaps,
@@ -137,6 +138,8 @@ export type SequenceCommand =
         }
       | MoveClip
       | { kind: 'order'; index: number }
+      | { kind: 'add-track' }
+      | { kind: 'rename-track'; name: string }
       | { kind: 'delete-track' }
       | { kind: 'clip-audio'; clipId: string; patch: Parameters<typeof setSequenceClipAudio>[2] }
       | { kind: 'detach'; clipId: string; lane: SequenceSound['lane'] }
@@ -537,7 +540,17 @@ function reduce(
       ),
     };
   }
+  if (command.kind === 'add-track')
+    return { ...sequence, tracks: [...sequence.tracks, videoTrack(command.trackId)] };
   const track = requireTrack(sequence, command.trackId);
+  if (command.kind === 'rename-track') {
+    const next = { ...editable(track) };
+    const name = command.name.trim();
+    if (name.length > 256 || /[\r\n]/.test(name)) throw new RangeError('track-name');
+    if (name) next.name = name;
+    else delete next.name;
+    return replaceTrack(sequence, next);
+  }
   if (
     (command.kind === 'remove' || command.kind === 'duplicate' || command.kind === 'move') &&
     command.group

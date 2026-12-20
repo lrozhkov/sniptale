@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { sequenceFixture } from '../../features/video/review/montage/test-support';
 import type { ReviewSequence } from '../../features/video/review/montage/model';
-import { ReviewProjectSources } from './project-sources';
+import { ReviewOriginalChoices, ReviewProjectSources } from './project-sources';
 import { ReviewHostContext } from './review-host';
 import { ReviewPresentationContext } from './review-resources';
 import { resolveGroup } from './sequence-group';
@@ -177,5 +177,71 @@ it('marks only grouped fragments across tracks, including during filtering', asy
     expect(view.select).toHaveBeenCalledExactlyOnceWith({ trackId: 'alternate', clipId: 'a2' });
   } finally {
     view.dispose();
+  }
+});
+
+it('filters named lanes by identity and keeps original selection independent of the lane name', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  local.mockResolvedValue({ filename: 'original.webm' });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const project = sequenceFixture();
+  const source = project.sources[0]!;
+  const track = project.tracks[0]!;
+  const sequence = {
+    ...project,
+    tracks: [
+      { ...track, name: 'Camera' },
+      { ...track, id: 'empty', name: 'Camera', clips: [] },
+    ],
+    sources: [source, { ...source, id: 'B', mediaId: 'media-B', assetId: 'asset-B' }],
+  };
+  const open = vi.fn();
+  const select = vi.fn((_target: unknown, _time?: number, after?: () => void) => after?.());
+  const render = (trackId: string) =>
+    act(async () =>
+      root.render(
+        <ReviewProjectSources
+          sequence={sequence}
+          controls={{ track, clip: undefined, blocked: false, select }}
+          trackId={trackId}
+          needle="camera"
+          locale="en"
+          showEmpty
+          onOpen={open}
+        />
+      )
+    );
+  try {
+    await render('empty');
+    expect(host.querySelector('[role="status"]')).toBeTruthy();
+    await render(track.id);
+    const row = host.querySelector('button')!;
+    expect(row.textContent).toContain('Camera');
+    await act(async () => row.click());
+    expect(open).toHaveBeenCalledWith(row, { keyboard: true });
+    const onSelect = vi.fn();
+    const originals = (count: number) =>
+      act(async () =>
+        root.render(
+          <ReviewOriginalChoices
+            sources={sequence.sources.slice(0, count)}
+            selected={source.id}
+            onSelect={onSelect}
+          />
+        )
+      );
+    await originals(2);
+    expect(host.textContent).not.toContain('Camera');
+    expect(host.querySelector('[aria-pressed="true"]')?.textContent).toContain('original.webm');
+    await act(async () => host.querySelectorAll('button')[1]!.click());
+    expect(onSelect).toHaveBeenCalledWith('B');
+    await originals(1);
+    expect(host.querySelector('button')).toBeNull();
+    expect(host.textContent).toContain('original.webm');
+    await originals(0);
+    expect(host.querySelector('[role="alert"]')).toBeTruthy();
+  } finally {
+    await act(async () => root.unmount());
   }
 });
