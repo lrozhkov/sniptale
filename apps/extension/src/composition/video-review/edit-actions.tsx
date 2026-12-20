@@ -7,10 +7,10 @@ import {
   VideoResolutionPreset,
 } from '@sniptale/runtime-contracts/video/types/types';
 import { reviewOutputCodecs } from '../../workflows/video-review/render-settings';
-import { SelectField, SegmentedRow } from '../../ui/compact-inspector-controls';
+import { NumericRow, SelectField, SegmentedRow } from '../../ui/compact-inspector-controls';
 import { reviewSelectFieldClassName } from './controls';
 import { ProductSelect } from '@sniptale/ui/product-form-controls';
-import { useEffect, useMemo, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   createReviewFragment,
   type ReviewFragmentSelection,
@@ -18,6 +18,8 @@ import {
 import type { ReviewEdit } from '../../features/video/review/types';
 import type { ReviewMediaIndex } from '../../workflows/video-review/media-index';
 import {
+  MIN_SEQUENCE_RATE,
+  MAX_SEQUENCE_RATE,
   REVIEW_SPEED_RATES,
   isReviewSpeedRate,
   type ReviewSpeedRate,
@@ -141,6 +143,7 @@ export function ReviewTimelineTools(props: {
             trackTool
             label={translate('gallery.videoReview.cutMode')}
             toolbarLabel={translate('gallery.videoReview.toolbarCut')}
+            toolbarPriority={7}
             title={props.cutHint ?? translate('gallery.videoReview.cutGesture')}
             aria-pressed={props.mode === 'cut'}
             className={plain}
@@ -186,6 +189,39 @@ export function ReviewTimelineTools(props: {
   );
 }
 
+function ClipRateField(props: {
+  rate: number;
+  label: string;
+  busy: boolean;
+  onCommit(value: number): void;
+}) {
+  const [draft, setDraft] = useState<number | null>(null);
+  const steps = [...REVIEW_SPEED_RATES, 1].sort((a, b) => a - b);
+  return (
+    <NumericRow
+      label={props.label}
+      value={draft ?? props.rate}
+      unit="x"
+      disabled={props.busy}
+      min={MIN_SEQUENCE_RATE}
+      max={MAX_SEQUENCE_RATE}
+      step={0.01}
+      precision={4}
+      getStepValue={(value, direction) =>
+        direction < 0
+          ? (steps.findLast((item) => item < value) ?? MIN_SEQUENCE_RATE)
+          : (steps.find((item) => item > value) ?? MAX_SEQUENCE_RATE)
+      }
+      onPreviewValue={setDraft}
+      onCancelValue={() => setDraft(null)}
+      onCommitValue={(value) => {
+        setDraft(null);
+        if (value !== props.rate) props.onCommit(value);
+      }}
+    />
+  );
+}
+
 /** Compact speed choices shared by the timeline tool and selected-edit inspector. */
 export function ReviewSpeedOptions(props: {
   layout?: 'toolbar' | 'inspector';
@@ -194,12 +230,17 @@ export function ReviewSpeedOptions(props: {
   busy: boolean;
   onRate(value: ReviewSpeedRate): void;
   onAudio(value: 'speed' | 'mute'): void;
+  rateLabel?: string;
+  onExactRate?(value: number): void;
+  onNormal?(): void;
+  audioUnavailable?: boolean;
 }) {
-  const rateOptions = REVIEW_SPEED_RATES.filter(
-    (rate) => (rate >= 0.5 && rate <= 8) || rate === props.rate
-  ).map((rate) => ({
+  const rates = props.onNormal
+    ? [...new Set([...REVIEW_SPEED_RATES, 1, props.rate])].sort((a, b) => a - b)
+    : REVIEW_SPEED_RATES.filter((rate) => (rate >= 0.5 && rate <= 8) || rate === props.rate);
+  const rateOptions = rates.map((rate) => ({
     value: String(rate),
-    label: `${rate < 0.25 ? `1/${1 / rate}` : rate}×`,
+    label: `${rate < 0.25 && isReviewSpeedRate(rate) ? `1/${1 / rate}` : Number(rate.toFixed(4))}×`,
   }));
   const audioOptions = [
     { value: 'speed' as const, label: translate('gallery.videoReview.speedSound') },
@@ -207,27 +248,39 @@ export function ReviewSpeedOptions(props: {
   ];
   const changeRate = (value: string) => {
     const rate = Number(value);
+    if (rate === 1) props.onNormal?.();
     if (isReviewSpeedRate(rate)) props.onRate(rate);
   };
   if (props.layout === 'inspector')
     return (
       <div className="sniptale-parameter-stack">
-        <SelectField
-          label={translate('gallery.videoReview.speedRate')}
-          className={reviewSelectFieldClassName}
-          value={String(props.rate)}
-          disabled={props.busy}
-          options={rateOptions}
-          onChange={changeRate}
-        />
-        <SegmentedRow
-          ariaLabel={translate('gallery.videoReview.speedAudio')}
-          label={translate('gallery.videoReview.speedAudio')}
-          value={props.audio}
-          columns={2}
-          options={audioOptions.map((option) => ({ ...option, disabled: props.busy }))}
-          onChange={props.onAudio}
-        />
+        {props.onExactRate ? (
+          <ClipRateField
+            rate={props.rate}
+            label={props.rateLabel ?? translate('gallery.videoReview.speedRate')}
+            busy={props.busy}
+            onCommit={props.onExactRate}
+          />
+        ) : (
+          <SelectField
+            label={props.rateLabel ?? translate('gallery.videoReview.speedRate')}
+            className={reviewSelectFieldClassName}
+            value={String(props.rate)}
+            disabled={props.busy}
+            options={rateOptions}
+            onChange={changeRate}
+          />
+        )}
+        {!props.audioUnavailable && (
+          <SegmentedRow
+            ariaLabel={translate('gallery.videoReview.speedAudio')}
+            label={translate('gallery.videoReview.speedAudio')}
+            value={props.audio}
+            columns={2}
+            options={audioOptions.map((option) => ({ ...option, disabled: props.busy }))}
+            onChange={props.onAudio}
+          />
+        )}
       </div>
     );
   return (
@@ -257,6 +310,33 @@ export function ReviewSpeedOptions(props: {
         options={audioOptions}
       />
     </>
+  );
+}
+
+/** Keep hold duration entry and scrub limits identical across clip and edit inspectors. */
+export function ReviewFreezeDuration(props: {
+  label?: string;
+  duration: number;
+  disabled: boolean;
+  onChange(value: number): void;
+}) {
+  const [value, setValue] = useState(props.duration);
+  useEffect(() => setValue(props.duration), [props.duration]);
+  return (
+    <NumericRow
+      appearance="plain"
+      className="w-full"
+      label={props.label ?? translate('gallery.videoReview.freezeDuration')}
+      unit="s"
+      value={value}
+      min={0.04}
+      max={600}
+      step={0.01}
+      precision={3}
+      disabled={props.disabled}
+      onPreviewValue={setValue}
+      onCommitValue={props.onChange}
+    />
   );
 }
 

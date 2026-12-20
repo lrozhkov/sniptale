@@ -9,8 +9,8 @@ import { useReviewResizeBoundary } from './timeline-resize-guide';
 import { deferReviewGesture, type ReviewBeforeAction } from './note-transitions';
 import { ReviewTimelineLabel } from './timeline-label';
 import { reviewTimelineItemTone, reviewTimelineResizeHandleClassName } from './controls';
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
-import { Film, Scissors, Gauge, Snowflake, Blend } from 'lucide-react';
+import { Fragment, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Scissors, Gauge, Snowflake, Blend } from 'lucide-react';
 import { translate } from '../../platform/i18n';
 import type {
   ReviewAnchor,
@@ -19,7 +19,7 @@ import type {
   ReviewTransitionSettings,
 } from '../../features/video/review/types';
 import { reviewTimeLabel } from './controls';
-import { ReviewTrackRow } from './track-row';
+import { SequenceControlsContext, ReviewVideoRows, ReviewSequenceClips } from './sequence-controls';
 import {
   ReviewCommentMarkers,
   type ReviewHoveredAnnotationSource,
@@ -153,8 +153,42 @@ export function ReviewSourceLane(props: SelectionProps) {
       ),
     [props.annotations]
   );
-  const height =
-    packing.count > 3
+  const separateStyles = !!useContext(SequenceControlsContext) && styleItems.length > 0;
+  const styles = styleItems.map((item) => (
+    <ReviewSourceStyleBlock
+      key={`style:${item.style.id}`}
+      item={item}
+      peerRanges={styleItems
+        .filter((peer) => peer.style.id !== item.style.id)
+        .map((peer) => ({ start: peer.start, end: peer.end }))}
+      styles={props.sourceStyles ?? []}
+      display={sourceDisplay}
+      duration={props.duration}
+      time={props.time}
+      edits={edits}
+      snapTimes={props.snapTimes}
+      snapClock={props.snapClock}
+      separateLane={separateStyles}
+      row={
+        separateStyles
+          ? 0
+          : packing.count > 1
+            ? packing.rows.get(`style:${item.style.id}`)
+            : undefined
+      }
+      selected={props.selectedSourceStyleId === item.style.id}
+      rangeEnabled={props.rangeEnabled}
+      beforeAction={props.beforeAction}
+      {...(props.onSelectSourceStyle ? { onSelect: props.onSelectSourceStyle } : {})}
+      {...(props.onChangeSourceStyle ? { onChange: props.onChangeSourceStyle } : {})}
+      onSnap={setGuide}
+    />
+  ));
+  const height = separateStyles
+    ? props.sourceCompact
+      ? 'h-8'
+      : 'h-12'
+    : packing.count > 3
       ? 'h-[116px]'
       : packing.count === 3
         ? 'h-[88px]'
@@ -164,8 +198,13 @@ export function ReviewSourceLane(props: SelectionProps) {
             ? 'h-8'
             : 'h-12';
   return (
-    <ReviewTrackRow track="source" label={translate('gallery.videoReview.sourceVideo')} icon={Film}>
+    <ReviewVideoRows
+      compact={props.sourceCompact}
+      styles={styles}
+      selectedStyleId={props.selectedSourceStyleId}
+    >
       <div
+        data-review-clip-row=""
         data-ui="gallery.videoReview.sourceLane"
         style={
           packing.count > visibleSourceRowCount
@@ -175,6 +214,7 @@ export function ReviewSourceLane(props: SelectionProps) {
         className={`relative ${height} rounded bg-[var(--sniptale-color-surface-hover)]
           ${hasTimedAnnotations ? 'mt-6' : 'mt-1'}`}
       >
+        <ReviewSequenceClips />
         {guide !== null ? (
           <div
             aria-hidden="true"
@@ -236,29 +276,7 @@ export function ReviewSourceLane(props: SelectionProps) {
             onChange={props.onChangeCutTransition}
           />
         ) : null}
-        {styleItems.map((item) => (
-          <ReviewSourceStyleBlock
-            key={`style:${item.style.id}`}
-            item={item}
-            peerRanges={styleItems
-              .filter((peer) => peer.style.id !== item.style.id)
-              .map((peer) => ({ start: peer.start, end: peer.end }))}
-            styles={props.sourceStyles ?? []}
-            display={sourceDisplay}
-            duration={props.duration}
-            time={props.time}
-            edits={edits}
-            snapTimes={props.snapTimes}
-            snapClock={props.snapClock}
-            row={packing.count > 1 ? packing.rows.get(`style:${item.style.id}`) : undefined}
-            selected={props.selectedSourceStyleId === item.style.id}
-            rangeEnabled={props.rangeEnabled}
-            beforeAction={props.beforeAction}
-            {...(props.onSelectSourceStyle ? { onSelect: props.onSelectSourceStyle } : {})}
-            {...(props.onChangeSourceStyle ? { onChange: props.onChangeSourceStyle } : {})}
-            onSnap={setGuide}
-          />
-        ))}
+        {!separateStyles && styles}
         {hasTimedAnnotations ? (
           <ReviewCommentMarkers
             annotations={props.annotations}
@@ -271,7 +289,7 @@ export function ReviewSourceLane(props: SelectionProps) {
           />
         ) : null}
       </div>
-    </ReviewTrackRow>
+    </ReviewVideoRows>
   );
 }
 

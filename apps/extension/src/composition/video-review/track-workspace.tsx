@@ -25,6 +25,8 @@ import {
   History,
   List,
 } from 'lucide-react';
+import { SequenceControlsContext } from './sequence-controls';
+import { trackName } from './sequence-position';
 import { reviewTrackTitleKeys } from './track-items';
 import { reviewTrackEnabled } from '../../features/video/review/advanced/track-controls';
 import type { QuickEditTrack, QuickEditUiState } from '../../features/video/review/advanced/types';
@@ -101,7 +103,11 @@ export function ReviewTrackWorkspaceHeading({
   track: QuickEditTrack;
   onSectionSlot?: ((node: HTMLSpanElement | null) => void) | undefined;
 }) {
-  const title = translate(reviewTrackTitleKeys[track]);
+  const video = useContext(SequenceControlsContext);
+  const title =
+    video?.track && video.sequence.tracks.length > 1 && track === 'source'
+      ? trackName(video, video.track.id)
+      : translate(reviewTrackTitleKeys[track]);
   const titleOverflow = useOverflowTitle<HTMLSpanElement>(title);
   const Icon = {
     source: Film,

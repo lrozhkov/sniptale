@@ -79,8 +79,10 @@ function mountSource(readyState = 2) {
   const root = createRoot(host);
   let loader: ZoomPreviewFrameLoader | null = null;
   const file = new File(['video'], 'video.webm');
-  function Probe() {
-    loader = useZoomPreviewSource(file);
+  const loaders: (ZoomPreviewFrameLoader | null)[] = [];
+  function Probe({ empty }: { empty?: boolean }) {
+    loader = useZoomPreviewSource(empty ? null : file);
+    loaders.push(loader);
     return null;
   }
   act(() => root.render(<Probe />));
@@ -89,12 +91,25 @@ function mountSource(readyState = 2) {
     dispose = undefined;
   };
   return {
+    loaders,
+    switchFile: (empty: boolean) => act(() => root.render(<Probe empty={empty} />)),
     load: (time: number, signal: AbortSignal) => loader!(time, signal),
     video,
     revoke,
     normalized,
   };
 }
+
+it('does not expose a disposed loader when the same file returns after a gap', () => {
+  const source = mountSource();
+  const old = source.loaders.at(-1);
+  expect(old).toBeTypeOf('function');
+  source.switchFile(true);
+  source.loaders.length = 0;
+  source.switchFile(false);
+  expect(source.loaders).not.toContain(old);
+  expect(source.loaders.at(-1)).toBeTypeOf('function');
+});
 
 it('reuses an already decoded timestamp without waiting for a seek event that never fires', async () => {
   const source = mountSource();

@@ -138,6 +138,13 @@ export function reviewPrimaryModifierAriaKey(key: string): string {
   return `${isMacPlatform() ? 'Meta' : 'Control'}+${key}`;
 }
 
+const arrowLabels = new Map([
+  ['ArrowLeft', '←'],
+  ['ArrowRight', '→'],
+  ['ArrowUp', '↑'],
+  ['ArrowDown', '↓'],
+]);
+
 /** Render W3C aria-keyshortcuts tokens in the platform's concise hotkey notation. */
 export function formatReviewAriaKeyshortcuts(value: string | null | undefined): string {
   if (!value?.trim()) return '';
@@ -146,8 +153,9 @@ export function formatReviewAriaKeyshortcuts(value: string | null | undefined): 
     .split(/\s+/)
     .map((chord) => {
       const parts = chord.split('+').filter(Boolean);
-      const key = parts.at(-1);
-      if (!key) return '';
+      const token = parts.at(-1);
+      if (!token) return '';
+      const key = arrowLabels.get(token) ?? token;
       if (parts.length === 1) return key;
       const modifiers = new Set(parts.slice(0, -1).map((part) => part.toLowerCase()));
       return formatHotkey({

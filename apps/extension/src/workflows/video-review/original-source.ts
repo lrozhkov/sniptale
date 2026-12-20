@@ -26,7 +26,8 @@ export interface ConnectedOriginal {
   readonly name: string;
   readonly type: string;
   readonly size: number;
-  readonly index: ReviewMediaIndex;
+  /** Group microphones have no video packets. */
+  readonly index: ReviewMediaIndex | null;
 }
 
 export type ReviewOriginal<T extends Blob = File> = T | ConnectedOriginal;

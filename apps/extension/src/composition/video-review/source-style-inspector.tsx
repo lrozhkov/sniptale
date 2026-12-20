@@ -300,7 +300,7 @@ export function ReviewSourceStyleInspector(props: ReviewSourceStyleInspectorProp
         {props.failed ? (
           <p role="alert">{translate('gallery.videoReview.backgroundImportFailed')}</p>
         ) : null}
-        <ReviewInspectorSectionNavigationVariantContext value="segmented">
+        <ReviewInspectorSectionNavigationVariantContext value="track">
           <ReviewInspectorSections
             sections={[...sections, reviewInspectorActions(props.actions)]}
           />
@@ -332,7 +332,8 @@ export function ReviewSourceStyleInspector(props: ReviewSourceStyleInspectorProp
         items={sections}
         onChange={selectTab}
         label={translate('videoEditor.sidebar.inspectorGroupStyle')}
-        variant="segmented"
+        variant="track"
+        requireFullTrackLabels
       />
       <div
         key={activeTab}

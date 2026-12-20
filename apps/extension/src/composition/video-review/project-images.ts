@@ -1,3 +1,4 @@
+import { planSequenceEdit } from '../../features/video/review/montage/history';
 import { importReviewBackgroundImage } from '../../workflows/video-review/background-image';
 import { createReviewWatermarkImageAttachment } from '../../workflows/video-review/watermark-image';
 import { prepareStaticLogo } from '../../workflows/background-images/static-logo';
@@ -22,7 +23,10 @@ import {
   type ReviewPresentationSelection,
 } from './presentation-selection';
 
+export type ReviewLayerTarget = { trackId: string; clipId?: string };
+
 type ImageTarget = {
+  layer?: ReviewLayerTarget;
   target: (typeof editingImageTargets)[number];
   styleId?: string | undefined;
   originMediaId?: string | undefined;
@@ -41,6 +45,77 @@ export type PresentationAction = {
   signal: AbortSignal;
   assertCurrent(): void;
 } & ({ file: File } | { libraryId: string });
+
+export function layerImageOperation(
+  sequence: import('../../features/video/review/montage/model').ReviewSequence,
+  target: ReviewLayerTarget,
+  assetId: string
+) {
+  const track = sequence.tracks.find((item) => item.id === target.trackId);
+  const clip = target.clipId && track?.clips.find((item) => item.id === target.clipId);
+  const original = target.clipId ? (clip ? clip.appearance : undefined) : track?.appearance;
+  if (!track || !original?.background) throw new Error('stale');
+  const background = updateQuickEditBackground(original.background, {
+    enabled: true,
+    type: 'image',
+    assetId,
+  });
+  const plan = planSequenceEdit(
+    sequence,
+    {
+      kind: 'appearance',
+      ...target,
+      value: {
+        background,
+        ...(original.windowHeader !== undefined ? { windowHeader: original.windowHeader } : {}),
+        ...(original.sourceFilters !== undefined ? { sourceFilters: original.sourceFilters } : {}),
+      },
+    },
+    () => crypto.randomUUID()
+  );
+  if (!plan) throw new Error('stale');
+  return {
+    target: 'sequence' as const,
+    id: crypto.randomUUID(),
+    at: Date.now(),
+    action: 'appearance' as const,
+    change: plan.change,
+  };
+}
+
+export function sequenceBackgroundOperation(
+  sequence: import('../../features/video/review/montage/model').ReviewSequence,
+  styleId: string,
+  assetId: string
+) {
+  const tracks = sequence.tracks.filter((t) => t.styles.some((style) => style.id === styleId));
+  const track = tracks[0];
+  const style = track?.styles.find((item) => item.id === styleId);
+  if (!track || tracks.length !== 1 || !style?.appearance.background) throw new Error('stale');
+  const background = updateQuickEditBackground(style.appearance.background, {
+    enabled: true,
+    type: 'image',
+    assetId,
+  });
+  const planned = planSequenceEdit(
+    sequence,
+    {
+      kind: 'style',
+      trackId: track.id,
+      replace: false,
+      style: { ...style, appearance: { ...style.appearance, background } },
+    },
+    () => crypto.randomUUID()
+  );
+  if (!planned) throw new Error('stale');
+  return {
+    target: 'sequence' as const,
+    id: crypto.randomUUID(),
+    at: Date.now(),
+    action: 'style' as const,
+    change: planned.change,
+  };
+}
 
 export function withBackgroundImage(
   before: QuickEditAdvancedContent,
@@ -71,6 +146,7 @@ export async function attachProjectImage(
   signal: AbortSignal,
   assertCurrent: () => void
 ) {
+  if (request.layer && (request.target !== 'background' || request.styleId)) throw Error('invalid');
   if (request.target === 'intro' || request.target === 'outro') {
     if (request.styleId || request.originMediaId) throw Error('invalid');
     return attachProjectVisual(
@@ -109,7 +185,7 @@ export async function attachProjectVisual(
       ? { originMediaId: request.originMediaId }
       : {};
   const {
-    document: { advancedContent: before },
+    document: { advancedContent: before, sequence },
     snapshot: { workspace },
   } = session.getSnapshot();
   let attached: string | undefined;
@@ -150,7 +226,26 @@ export async function attachProjectVisual(
         file: request.file,
         ...origin,
         signal,
-        attach: (assetId) => commit(assetId, withBackgroundImage(before, assetId, request.styleId)),
+        attach: async (assetId) => {
+          if (request.layer) {
+            if (!sequence) throw Error('stale');
+            assertCurrent();
+            await session.commitDurable(
+              layerImageOperation(sequence, request.layer, assetId),
+              assertCurrent
+            );
+            attached = assetId;
+            return;
+          }
+          if (!request.styleId || !sequence)
+            return commit(assetId, withBackgroundImage(before, assetId, request.styleId));
+          assertCurrent();
+          await session.commitDurable(
+            sequenceBackgroundOperation(sequence, request.styleId, assetId),
+            assertCurrent
+          );
+          attached = assetId;
+        },
       });
     } else {
       const logo = await prepareStaticLogo(request.file, signal);

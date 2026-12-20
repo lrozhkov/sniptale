@@ -5,6 +5,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import { VideoReviewLoadError } from '../../workflows/video-review/source';
 import { useLoadedReview } from './use-session';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
+import { planSequenceEdit } from '../../features/video/review/montage/history';
+import { reviewAdvancedContentBaseline } from '../../features/video/review/document';
 
 vi.mock('../../workflows/sync-transfer/editing-admission', () => ({
   ensureNativeEditingRootAvailable: mocks.prepare,
@@ -18,6 +21,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../../workflows/video-review/source', async (load) => ({
   ...(await load<typeof import('../../workflows/video-review/source')>()),
   loadVideoReviewSource: mocks.load,
+  loadVideoReviewSequenceOpening: mocks.load,
 }));
 vi.mock('../persistence/assets/resource-sessions', async (load) => ({
   ...(await load<typeof import('../persistence/assets/resource-sessions')>()),
@@ -51,8 +55,16 @@ function source(id: string) {
 
 let root: ReturnType<typeof createRoot>;
 let current: ReturnType<typeof useLoadedReview>;
-function Owner({ id, existing = false }: { id: string; existing?: boolean }) {
-  current = useLoadedReview(id, undefined, undefined, existing);
+function Owner({
+  id,
+  existing = false,
+  mode,
+}: {
+  id: string;
+  existing?: boolean;
+  mode?: 'sequence';
+}) {
+  current = useLoadedReview(id, undefined, undefined, existing, mode);
   return null;
 }
 beforeEach(() => {
@@ -82,6 +94,48 @@ it('keeps an explicit workspace target strict through reader admission and retry
     expect(args).toEqual(['recording:r', expect.any(AbortSignal), undefined, true]);
   }
   expect(current.resource?.snapshot.workspace.aggregateId).toBe('recording:r');
+});
+
+it('exposes an editable empty sequence without inventing media, keeping Undo and insertion available', async () => {
+  const id = 'recording:quick-project:empty';
+  const base = source(id).snapshot.workspace;
+  const sequence = sequenceFixture(4);
+  const removal = planSequenceEdit(
+    sequence,
+    { kind: 'delete-track', trackId: 'screen' },
+    () => 'id'
+  )!;
+  const workspace = {
+    ...base,
+    formatVersion: 5,
+    cursor: 1,
+    project: { name: 'Empty', lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 1 } },
+    baseline: {
+      sequence,
+      edits: [],
+      canvasComments: [],
+      annotations: [],
+      advancedContent: reviewAdvancedContentBaseline(base.advanced),
+    },
+    history: [
+      { target: 'sequence', action: 'delete-track', change: removal.change, at: 1, id: 'remove' },
+    ],
+  };
+  mocks.load.mockResolvedValueOnce({
+    workspaceOnly: true,
+    filename: 'Empty',
+    snapshot: { workspace, draft: null },
+  });
+  await act(async () => root.render(<Owner id={id} existing mode="sequence" />));
+  expect(current.failed).toBeNull();
+  expect(current.resource).toBeNull();
+  expect(current.workspaceOnly?.session.getSnapshot().document.sequence?.sources).toEqual([]);
+  expect(current.workspaceOnly?.session.getSnapshot().snapshot.workspace.cursor).toBe(1);
+  expect(current.workspaceOnly?.sequenceMedia.prepareInsert).toBeTypeOf('function');
+  expect(current.workspaceOnly).not.toHaveProperty('file');
+  expect(URL.createObjectURL).not.toHaveBeenCalled();
+  await act(async () => root.render(null));
+  expect(mocks.release).toHaveBeenCalledOnce();
 });
 
 it('releases the old reader and rejects its late source after another recording opens', async () => {

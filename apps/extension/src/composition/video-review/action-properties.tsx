@@ -273,7 +273,11 @@ export function ReviewActionProperties(props: {
 
 /** Only existing, display-authorized recorded metadata is exposed; no editable field chrome. */
 function RecordedInformation({ marker }: { marker: ReviewTelemetryMarker }) {
-  const point = isReviewClick(marker) || isReviewKey(marker) || marker.end <= marker.start;
+  const recorded = marker.sequenceEvent;
+  const timing = (start: number, end: number) =>
+    isReviewClick(marker) || isReviewKey(marker) || end <= start
+      ? reviewTimeLabel(start)
+      : `${reviewTimeLabel(start)}–${reviewTimeLabel(end)}`;
   const facts = [
     {
       label: translate('gallery.videoReview.actionEventType'),
@@ -305,10 +309,18 @@ function RecordedInformation({ marker }: { marker: ReviewTelemetryMarker }) {
       : []),
     {
       label: translate('gallery.videoReview.clickRecordedAt'),
-      value: point
-        ? reviewTimeLabel(marker.start)
-        : `${reviewTimeLabel(marker.start)}–${reviewTimeLabel(marker.end)}`,
+      value: timing(recorded?.sourceStart ?? marker.start, recorded?.sourceEnd ?? marker.end),
     },
+    ...(recorded
+      ? [
+          {
+            label: translate('gallery.videoReview.actionResultAt'),
+            value: recorded.excluded
+              ? translate('gallery.videoReview.reportExcluded')
+              : timing(marker.start, marker.end),
+          },
+        ]
+      : []),
   ];
   return (
     <dl className="review-action-info">

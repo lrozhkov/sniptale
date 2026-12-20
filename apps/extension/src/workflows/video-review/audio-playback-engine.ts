@@ -410,7 +410,8 @@ export function createReviewAudioEngine(
       requestSignal.throwIfAborted();
       const processing = hasReviewAudioProcessing(entry.audioProcessing)
         ? entry.audioProcessing!
-        : entry.lane === 'original' && mappedSupport.get(blob) === true
+        : entry.source.kind === 'sequence' ||
+            (entry.lane === 'original' && mappedSupport.get(blob) === true)
           ? dryProcessing
           : undefined;
       if (!processing) throw new Error('Processed audio settings are inactive.');
@@ -567,7 +568,11 @@ export function createReviewAudioEngine(
               when + (end - from) / 48000
             );
             schedule.envelope.forEach(([at, value], index) => {
-              if (index === 0 || schedule.envelopeMode === 'step')
+              if (
+                index === 0 ||
+                schedule.envelopeMode === 'step' ||
+                schedule.envelope[index - 1]![0] === at
+              )
                 gain!.gain.setValueAtTime(value, Math.max(context.currentTime, at));
               else gain!.gain.linearRampToValueAtTime(value, at);
             });

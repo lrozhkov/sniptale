@@ -3,17 +3,21 @@ import { createVideoProjectFromRecording } from '../../features/video/project/fa
 import * as recordingAudio from '../../workflows/video-review/recording-action-audio';
 import eventsFixture from '../../features/video/project/recording-events/fixtures.json';
 import { isRecordingEventsDescriptor } from '../../features/video/project/recording-events/records';
-import { act } from 'react';
+import { act, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { useReviewEditorAudioRuntime } from './use-review-audio-runtime';
 import { useReviewTransport } from './use-review-transport';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
+import { prepareSequenceExecution } from '../../workflows/video-review/sequence-frames';
+import { ReviewSequenceContext, ReviewSequenceCursor } from './use-sequence';
 import type { ReviewTransportAudioClock } from './transport';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
 import { workspace } from '../persistence/review-workspaces/backup-restore.test-support';
 
 const bridge = vi.hoisted(() => ({
   video: { current: null as HTMLVideoElement | null },
+  mounted: false,
   options: undefined as Parameters<typeof useReviewEditorAudioRuntime>[0] | undefined,
   play: vi.fn(),
   pause: vi.fn(),
@@ -26,6 +30,12 @@ const bridge = vi.hoisted(() => ({
 vi.mock('./use-review-audio-runtime', () => ({
   useReviewEditorAudioRuntime(options: Parameters<typeof useReviewEditorAudioRuntime>[0]) {
     bridge.options = options;
+    useEffect(() => {
+      bridge.mounted = true;
+      return () => {
+        bridge.mounted = false;
+      };
+    }, [options.sequenceAudio?.sequence]);
     return bridge;
   },
 }));
@@ -44,7 +54,8 @@ function mount(
     project: NonNullable<TransportInput['resource']['historyProject']>;
   },
   edits: TransportInput['edits'] = [],
-  initialMode: 'basic' | 'advanced' = 'advanced'
+  initialMode: 'basic' | 'advanced' = 'advanced',
+  sequence?: ReturnType<typeof sequenceFixture>
 ) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   bridge.preparePlayback.mockResolvedValue(true);
@@ -119,7 +130,19 @@ function mount(
       />
     );
   }
-  act(() => root.render(<Probe />));
+  const montage =
+    sequence && prepareSequenceExecution(sequence, workspace.source, { read: vi.fn() });
+  let instance = 0;
+  let cursor = { current: 0 };
+  const render = () =>
+    root.render(
+      <ReviewSequenceCursor.Provider value={cursor}>
+        <ReviewSequenceContext.Provider value={montage}>
+          <Probe key={instance} />
+        </ReviewSequenceContext.Provider>
+      </ReviewSequenceCursor.Provider>
+    );
+  act(render);
   bridge.video.current = hook.video.current;
   cleanup = async () => {
     act(() => root.unmount());
@@ -131,13 +154,59 @@ function mount(
     session,
     setMode(next: 'basic' | 'advanced') {
       mode = next;
-      act(() => root.render(<Probe />));
+      act(render);
+    },
+    replaceReader(fresh = false) {
+      if (fresh) cursor = { current: 0 };
+      instance++;
+      act(render);
     },
     rerender() {
-      act(() => root.render(<Probe />));
+      act(render);
     },
   };
 }
+
+it('auditions one level with identical padding and restores the authored mix after pause', async () => {
+  const source = sequenceFixture(2);
+  const track = source.tracks[0]!;
+  track.gains = [{ id: 'duck', start: 0.25, end: 0.5, volume: 0.25, fadeIn: 0, fadeOut: 0 }];
+  const sequence = {
+    ...source,
+    tracks: [
+      track,
+      {
+        ...track,
+        id: 'other',
+        gains: [],
+        clips: [{ ...track.clips[0]!, id: 'two', occurrenceId: 'other' }],
+      },
+    ],
+  };
+  const fixture = mount(false, undefined, [], 'advanced', sequence);
+  bridge.preparePlayback.mockImplementation(async () => bridge.mounted);
+  const saved = fixture.session.getSnapshot().snapshot.workspace;
+  const listen = async (mode: 'before' | 'after' | 'track') => {
+    await act(async () =>
+      fixture
+        .get()
+        .sequenceAudition!.toggle({ mode, id: track.id, gainId: 'duck', start: 0.25, end: 0.5 })
+    );
+    expect(fixture.get().playbackRange?.result).toEqual({ start: 0, end: 1.5 });
+    expect(fixture.get().playing).toBe(true);
+    return bridge.options!.sequenceAudio!.sequence;
+  };
+  expect((await listen('before')).tracks[0]!.gains).toEqual([]);
+  expect(track.gains).toHaveLength(1);
+  expect(await listen('after')).toBe(sequence);
+  expect((await listen('track')).tracks).toEqual([track]);
+  expect(bridge.options!.actionPlan).toBeUndefined();
+  await act(async () => fixture.get().pause());
+  expect(fixture.get().playbackRange).toBeNull();
+  expect(bridge.options!.sequenceAudio!.sequence).toBe(sequence);
+  expect(bridge.options!.actionPlan).toBeDefined();
+  expect(fixture.session.getSnapshot().snapshot.workspace).toEqual(saved);
+});
 
 it('wires a graph scheduling projection separately from the output position', async () => {
   let graph = 10;
@@ -463,4 +532,14 @@ it('keeps the Simple time map stable when a stored freeze is hidden', async () =
   expect(mounted.get().timeline.timeMap).not.toBe(afterCutTimeMap);
   expect(bridge.options?.originalSource?.edits?.map((edit) => edit.id)).toEqual(['cut-1', 'hold']);
   expect(mounted.get().timeline.resultDuration).toBeCloseTo(fullDuration + 1.75, 5);
+});
+
+it('resumes at the result cursor after replacing a reader only in the same project', async () => {
+  const mounted = mount(false, undefined, [], 'advanced', sequenceFixture(2));
+  await act(async () => mounted.get().seekResult(1.5));
+  mounted.replaceReader();
+  expect(mounted.get().readPosition().resultTime).toBe(1.5);
+  expect(mounted.get().playing).toBe(false);
+  mounted.replaceReader(true);
+  expect(mounted.get().readPosition().resultTime).toBe(0);
 });

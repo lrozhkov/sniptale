@@ -1,10 +1,16 @@
-import { expect, it } from 'vitest';
+// @vitest-environment jsdom
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import { expect, it, vi } from 'vitest';
+import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import type {
+  ReviewTextDocument,
   ReviewTextFragment,
   ReviewVoiceTextSnapshot,
 } from '../../features/video/review/text-document';
 import { createTrackProjection } from './track-projection';
 import {
+  useReviewText,
   reviewTextRecordingMaximum,
   queryReviewText,
   type ReviewTextFilters,
@@ -130,4 +136,92 @@ it('uses optimistic result and source placement for the display cap across cuts 
   expect(reviewTextRecordingMaximum(editor, 'past')).toBe(0);
   expect(reviewTextRecordingMaximum(editor, 'missing')).toBe(0);
   expect(reviewTextRecordingMaximum(editor, undefined)).toBe(0);
+});
+
+const cuts = [
+  { id: 'cut', kind: 'cut' as const, start: 2, end: 4, requestedStart: 2, requestedEnd: 4 },
+];
+const voice: ReviewTextFragment = {
+  ...fragment(0),
+  text: 'Alpha Beta',
+  timeDomain: 'source',
+  start: 4,
+  end: 10,
+  materialTime: buildReviewTimeMap(10, cuts).slice(1),
+};
+const absent = { ...voice, id: 'missing', materialTime: [] };
+
+it('limits recording to the placed speech and excludes missing material', () => {
+  const editor = {
+    projection: createTrackProjection(10, cuts),
+    document: { version: 1 as const, fragments: [voice, absent] },
+  };
+  expect(reviewTextRecordingMaximum(editor, voice.id)).toBe(6);
+  expect(reviewTextRecordingMaximum(editor, absent.id)).toBe(0);
+});
+
+it('navigates and splits placed speech on its source clock after a cut', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const root = createRoot(document.createElement('div'));
+  const select = vi.fn(),
+    seek = vi.fn(),
+    pause = vi.fn();
+  let doc: ReviewTextDocument | undefined = { version: 1, fragments: [voice, absent] };
+  let editor!: ReturnType<typeof useReviewText>;
+  function Harness() {
+    editor = useReviewText({
+      local: true,
+      document: doc,
+      setText: (update) => {
+        doc = update(doc);
+      },
+      sourceDuration: 6,
+      edits: cuts,
+      sourceTime: 3,
+      select,
+      seek,
+      pause,
+    });
+    return null;
+  }
+  try {
+    await act(async () => root.render(createElement(Harness)));
+    expect(editor.sourceInterval(voice)).toEqual({ start: 2, end: 8 });
+    expect(editor.sourceInterval(absent)).toEqual({ start: 0, end: 0 });
+    await act(async () => editor.jump(voice, true));
+    expect(seek).toHaveBeenLastCalledWith(2, false);
+    expect(select).toHaveBeenCalledWith({ kind: 'text', id: voice.id }, undefined, {
+      kind: 'preserve',
+    });
+    await act(async () => editor.jump(absent));
+    expect(seek).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      expect(editor.change(voice.id, { end: 9 })).toBe(true);
+    });
+    await act(async () => {
+      expect(editor.change(voice.id, { end: 11 })).toBe(false);
+    });
+    expect(editor.error).toBe('invalid');
+    // The editor projects material time onto the saved text at render.
+    doc = { version: 1, fragments: [{ ...voice, end: 9 }] };
+    await act(async () => root.render(createElement(Harness)));
+    await act(async () => editor.splitAtPlayhead(voice.id, 5));
+    expect(doc.fragments[0]!.end).toBe(5);
+    expect(doc.fragments[1]!.start).toBe(5);
+    doc = undefined;
+    await act(async () => editor.remove(['deleted']));
+    expect(doc).toBeUndefined();
+    await act(async () => editor.add(false, { start: 1, end: 3 }, 'result'));
+    await act(async () => editor.add(true, { start: 4, end: 6 }, 'source'));
+    expect(editor.document.fragments).toMatchObject([
+      { start: 1, end: 3 },
+      { start: 2, end: 4 },
+    ]);
+    expect(select).toHaveBeenLastCalledWith({ kind: 'text', id: editor.createdId }, undefined, {
+      kind: 'preserve',
+    });
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
 });

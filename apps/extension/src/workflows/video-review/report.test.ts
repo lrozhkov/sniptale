@@ -4,6 +4,9 @@ import type { VideoWorkspaceSnapshot } from '../../composition/persistence/revie
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import { createVideoProjectCursorTrack } from '../../features/video/project/defaults';
 import { createVideoReviewReport } from './report';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
+import { editSequence } from '../../features/video/review/montage/commands';
+import { sequenceEventId } from '../../features/video/review/montage/events';
 
 it('exports exact times and excluded comments, without leaking draft or undo text through hostile fences', () => {
   const annotation = {
@@ -500,4 +503,111 @@ it('distinguishes unavailable telemetry, absent trajectory and recorded empty tr
   expect(read(createVideoReviewReport({ ...args, telemetry: null }))).toEqual({
     availability: 'unavailable',
   });
+});
+
+it('keeps task links, physical times, repeats and excluded events without exporting the cursor or the ledger', () => {
+  const args = summaryFixture(64688);
+  const { workspace } = args.snapshot;
+  const original = sequenceFixture();
+  const a = original.sources[0]!;
+  const b = { ...a, id: 'B', duration: 4, mediaId: 'media-B', assetId: 'private-b' };
+  let id = 0;
+  const allocate = () => String(++id);
+  const insert = {
+    kind: 'insert',
+    trackId: 'screen',
+    source: b,
+    time: 6,
+    ripple: true,
+    newTrack: false,
+  } as const;
+  const first = editSequence(original, insert, allocate);
+  const next = editSequence(first, { ...insert, source: a, time: 16 }, allocate);
+  const sequence = editSequence(
+    next,
+    { kind: 'cut', trackId: 'screen', mode: 'ripple', range: { start: 10, end: 12 } },
+    allocate
+  );
+  const ref = { kind: 'action' as const, id: sequenceEventId('first', 'cl') };
+  workspace.formatVersion = 5;
+  workspace.source = a;
+  workspace.advanced.ui.mode = 'advanced';
+  workspace.advanced.ui.review = {
+    clock: 4,
+    jobs: [
+      {
+        id: 'note',
+        created: 1,
+        revision: 4,
+        state: 'queued',
+        sent: 2,
+        completed: 0,
+        messages: [{ role: 'answer', text: 'private answer' }],
+        applied: [],
+      },
+    ],
+  };
+  workspace.baseline = {
+    sequence,
+    edits: [],
+    advancedContent: workspace.advanced,
+    canvasComments: [],
+    annotations: [
+      { id: 'note', text: 'Comment', anchor: { kind: 'point', time: 11 }, telemetryRef: ref },
+    ],
+  };
+  const telemetry = {
+    ...args.telemetry,
+    actionEvents: [
+      {
+        id: 'cl',
+        kind: 'CLICK' as const,
+        time: 7.123456,
+        duration: 0.1,
+        label: 'click',
+        preset: 'NONE' as const,
+        point: null,
+        data: {},
+      },
+    ],
+  };
+  const sequenceSources = new Map([
+    ['A', { filename: 'A.webm', telemetry }],
+    ['B', { filename: 'B.webm', telemetry: null }],
+  ]);
+  const report = createVideoReviewReport({ ...args, sequenceSources });
+  const payload = JSON.parse(report.split('```json\n')[1]!.split('\n```')[0]!);
+  expect(payload.montage.durationUs).toBe(26000000);
+  expect(payload.montage.events).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        file: 1,
+        sourceRef: { kind: 'action', id: 'cl' },
+        sourceStartUs: 7123456,
+        excludedFromResult: true,
+        resultStartUs: null,
+      }),
+      expect.objectContaining({
+        file: 1,
+        sourceStartUs: 7123456,
+        excludedFromResult: false,
+        resultStartUs: 21123456,
+      }),
+    ])
+  );
+  expect(payload.annotations[0]).toMatchObject({
+    excludedFromResult: true,
+    task: { state: 'queued', revision: 4 },
+    event: { file: 1, occurrence: 1 },
+  });
+  expect(payload.source.durationUs).toBe(26000000);
+  expect(report).not.toContain('media-A');
+  expect(report).not.toContain('screen');
+  expect(report).toContain('64688 cursor points recorded; trajectory omitted.');
+  expect(report).not.toContain('private-b');
+  expect(report).not.toContain('private answer');
+  expect(report).not.toContain('"samples"');
+  expect(() => createVideoReviewReport({ ...args, sequenceSources: new Map() })).toThrow(
+    'missing-report-source'
+  );
 });

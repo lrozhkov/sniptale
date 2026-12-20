@@ -1,7 +1,8 @@
 import { CommandPressScope } from '@sniptale/ui/control-language/press';
 import './playback-focus.css';
 import { focusReviewRegion, reviewKeyboardTarget, reviewOwnsNavigation } from './keyboard-context';
-import { useEffect, useRef, type ReactNode } from 'react';
+import { ProductModal, ProductModalHeader } from '@sniptale/ui/product-modal';
+import { useEffect, useId, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { translate } from '../../platform/i18n';
 import { NativeHints } from '../../ui/native-hints';
 
@@ -130,5 +131,51 @@ export function ReviewDialog({ children }: { children: ReactNode }) {
         {children}
       </dialog>
     </CommandPressScope.Provider>
+  );
+}
+
+/** Keep confirmations above the timeline's isolated scrolling and toolbar layers. */
+export function ReviewConfirmation({
+  title,
+  cancel,
+  children,
+}: {
+  title: string;
+  cancel(): void;
+  children: ReactNode;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  useLayoutEffect(() => {
+    const node = dialog.current;
+    node?.showModal();
+    return () => node?.close();
+  }, []);
+  return (
+    <dialog
+      ref={dialog}
+      role="alertdialog"
+      aria-labelledby={titleId}
+      className="m-0 h-dvh max-h-none w-screen max-w-none border-0 bg-transparent p-0"
+      onCancel={(event) => {
+        event.preventDefault();
+        cancel();
+      }}
+    >
+      <ProductModal
+        dialogClassName="sniptale-compact-workspace"
+        role="presentation"
+        onClose={cancel}
+        width="min(440px, calc(100vw - 32px))"
+      >
+        <ProductModalHeader
+          compact
+          title={<span id={titleId}>{title}</span>}
+          onClose={cancel}
+          closeTitle={translate('common.actions.close')}
+        />
+        {children}
+      </ProductModal>
+    </dialog>
   );
 }

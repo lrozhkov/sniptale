@@ -1,4 +1,8 @@
-import type { AutosaveCapture, AutosaveKey } from '../../workflows/video-review/session-types';
+import type {
+  AutosaveCapture,
+  AutosaveKey,
+  ReviewSequenceAdmission,
+} from '../../workflows/video-review/session-types';
 import type { EditorAction, EditorReceipt } from './project-commands';
 import type { LoadedReview } from '../../composition/video-review/use-session';
 
@@ -119,10 +123,10 @@ export function connectedEdits(
   function drain(keys?: Iterable<AutosaveKey>) {
     return ordered(() => flushFields(keys));
   }
-  function command(change: EditorAction) {
+  function command(change: EditorAction, available?: () => boolean) {
     const basis = gesture ?? cursor().version;
     return ordered(async () => {
-      if (cursor().version !== basis) throw new Error('stale');
+      if (cursor().version !== basis || (available && !available())) throw new Error('stale');
       await send(basis, change);
       return session.getSnapshot().snapshot;
     });
@@ -169,14 +173,76 @@ export function connectedEdits(
     commit(operation, consumeDraft = false) {
       return command({ kind: 'commit', operation, consumeDraft });
     },
+    previewSequenceInsert(mediaId, admission) {
+      const version = cursor().version;
+      const check = () => {
+        admission.signal?.throwIfAborted();
+        if (version !== cursor().version || (admission.available && !admission.available()))
+          throw new Error('stale');
+      };
+      return ordered(async () => {
+        check();
+        const receipt = await send(version, { kind: 'sequence-preview', mediaId });
+        check();
+        if (!receipt.preview || receipt.version !== version) throw new Error('stale');
+        return { ...receipt.preview, version };
+      });
+    },
+    commitSequence(input, admission?: ReviewSequenceAdmission) {
+      const available = () =>
+        (!admission?.version || cursor().version === admission.version) &&
+        !admission?.signal?.aborted &&
+        (!admission?.available || admission.available());
+      switch (input.kind) {
+        case 'replace-source':
+        case 'insert':
+          if (!('mediaId' in input)) return Promise.reject(new Error('invalid'));
+          return command({ kind: 'sequence', command: structuredClone(input) }, available);
+        case 'appearance':
+        case 'style':
+        case 'target':
+        case 'split-style':
+        case 'remove-style':
+        case 'join':
+        case 'split':
+        case 'trim':
+        case 'remove':
+        case 'move':
+        case 'duplicate':
+        case 'lock':
+        case 'visibility':
+        case 'order':
+        case 'shift':
+        case 'position':
+        case 'remove-position':
+        case 'sync':
+        case 'decoration':
+        case 'hidden':
+        case 'delete-track':
+        case 'clip-audio':
+        case 'detach':
+        case 'track-audio':
+        case 'gain':
+        case 'remove-gain':
+        case 'sound':
+        case 'speed':
+        case 'cut':
+        case 'restore':
+        case 'hold':
+        case 'update-hold':
+          return command({ kind: 'sequence', command: structuredClone(input) }, available);
+        default:
+          return Promise.reject(new Error('invalid'));
+      }
+    },
     history(direction) {
       return command({ kind: 'history', direction });
     },
     rename(name) {
       return command({ kind: 'rename', name });
     },
-    reset() {
-      return command({ kind: 'reset' });
+    reset(sourceId?: string) {
+      return command({ kind: 'reset', ...(sourceId ? { sourceId } : {}) });
     },
     async saveBuffered() {
       await drain();

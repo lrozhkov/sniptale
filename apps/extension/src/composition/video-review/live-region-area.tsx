@@ -166,6 +166,16 @@ export function LiveRegionArea({
   const activeProjection: QuickEditHomography = source
     ? matrix
     : (split?.matrix ?? [1, 0, 0, 0, 1, 0, 0, 0, 1]);
+  // FocusArea normalizes client coordinates relative to the entire stage.
+  const pointer = geometry.layer
+    ? multiplyQuickEditProjections(
+        scale(size, geometry.layer.stage),
+        multiplyQuickEditProjections(
+          geometry.layer.matrix,
+          multiplyQuickEditProjections(scale(geometry.viewport, size), activeProjection)
+        )
+      )
+    : activeProjection;
   const content = (
     <div
       className="pointer-events-none absolute inset-0"
@@ -181,7 +191,7 @@ export function LiveRegionArea({
           key={String(source)}
           area={source ? sample! : box}
           rotation={source ? 0 : frame.rotation}
-          projection={activeProjection}
+          projection={pointer}
           constrainArea={(value) =>
             source ? (constrainSample(value, layout) ?? sample!) : restrict(value)
           }

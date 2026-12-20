@@ -4,6 +4,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { readFile } from 'node:fs/promises';
 import { useReviewAudioRuntime } from './use-review-audio-runtime';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
 import { createReviewAudioEngine } from '../../workflows/video-review/audio-playback-engine';
 import type { QuickEditClipSchedule } from '../../features/video/review/advanced/audio-plan';
 const decoding = vi.hoisted(() => ({
@@ -100,6 +101,121 @@ function captureFakeContext(assign: (made: FakeContext) => void): typeof AudioCo
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+it('gates dry media, cancels a late B read and schedules A → B → A on retry', async () => {
+  let context!: FakeContext;
+  vi.stubGlobal(
+    'AudioContext',
+    captureFakeContext((made) => (context = made))
+  );
+  const root = createRoot(document.createElement('div'));
+  const video = { current: document.createElement('video') };
+  const engine = createReviewAudioEngine(video.current)!;
+  const initial = sequenceFixture(4);
+  const track = initial.tracks[0]!;
+  const clip = track.clips[0]!;
+  const sequence = {
+    ...initial,
+    sources: [...initial.sources, { ...initial.sources[0]!, id: 'B', assetId: 'bytes-B' }],
+    tracks: [
+      {
+        ...track,
+        clips: [
+          { ...clip, sourceEnd: 1 },
+          { ...clip, id: 'b', sourceId: 'B', occurrenceId: 'insert', start: 1, sourceEnd: 1 },
+          { ...clip, id: 'again', occurrenceId: 'again', start: 2, sourceStart: 2 },
+        ],
+      },
+    ],
+  };
+  const a = new File(['A'], 'a.webm');
+  const b = new File(['B'], 'b.webm');
+  let release!: () => void;
+  let started!: () => void;
+  const waiting = new Promise<void>((ready) => {
+    started = ready;
+  });
+  const blocked = new Promise<void>((ready) => {
+    release = ready;
+  });
+  let missing = false;
+  const media = {
+    async read(id: string) {
+      if (id === 'B') {
+        started();
+        await blocked;
+        if (missing)
+          throw Object.assign(new Error('B'), { name: 'ReviewSequenceMediaUnavailable' });
+      }
+      return { file: id === 'A' ? a : b };
+    },
+  };
+  const prepared = vi.fn<NonNullable<typeof engine.prepareProcessedClip>>();
+  const schedule = vi.fn((_props: QuickEditClipSchedule) => ({ stop: vi.fn() }));
+  const dispose = vi.fn();
+  prepared.mockImplementation(async () => ({ schedule, dispose }));
+  engine.prepareProcessedClip = prepared;
+  const onFailure = vi.fn();
+  const resolveAsset = vi.fn(async () => null);
+  let runtime!: ReturnType<typeof useReviewAudioRuntime>;
+  function Harness() {
+    runtime = useReviewAudioRuntime({
+      sequenceAudio: { sequence, media },
+      video,
+      playing: false,
+      outputTime: 0,
+      original: { volume: 2, muted: false },
+      originalSource: { file: new File([], 'unused.webm'), segments: [], edits: [] },
+      voiceover: [],
+      music: [],
+      resolveAsset,
+      createEngine: () => engine,
+      sessionKey: 'sequence',
+      onFailure,
+    });
+    return null;
+  }
+  try {
+    await act(async () => root.render(<Harness />));
+    const first = runtime.preparePlayback();
+    await waiting;
+    runtime.stopPlayback();
+    release();
+    expect(await first).toBe(false);
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(prepared).toHaveBeenCalledOnce();
+    expect(schedule).not.toHaveBeenCalled();
+    missing = true;
+    prepared.mockClear();
+    expect(await runtime.preparePlayback()).toBe(true);
+    expect(prepared.mock.calls.map(([file]) => file)).toEqual([a, a]);
+    runtime.startPlayback();
+    await vi.waitFor(() => expect(schedule).toHaveBeenCalledTimes(2));
+    expect(schedule.mock.calls.map(([entry]) => [entry.when, entry.offset])).toEqual([
+      [50, 0],
+      [52, 2],
+    ]);
+    runtime.stopPlayback();
+    schedule.mockClear();
+    missing = false;
+    prepared.mockClear();
+    expect(await runtime.preparePlayback()).toBe(true);
+    expect(context.gains[2]!.gain.value).toBe(0);
+    expect(prepared.mock.calls.map(([file]) => file)).toEqual([a, b, a]);
+    expect(resolveAsset).not.toHaveBeenCalled();
+    runtime.startPlayback();
+    await vi.waitFor(() => expect(schedule).toHaveBeenCalledTimes(3));
+    expect(schedule.mock.calls.map(([entry]) => [entry.when, entry.offset])).toEqual([
+      [50, 0],
+      [51, 0],
+      [52, 2],
+    ]);
+    expect(onFailure).not.toHaveBeenCalled();
+  } finally {
+    release();
+    act(() => root.unmount());
+  }
+});
 
 it('builds the default Web Audio engine graph', async () => {
   let context!: FakeContext;

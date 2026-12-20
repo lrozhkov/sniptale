@@ -233,6 +233,7 @@ export function mergeReviewTextFragments(
     left.timeDomain !== right.timeDomain ||
     left.origin?.kind !== right.origin?.kind ||
     left.origin?.clipId !== right.origin?.clipId ||
+    left.origin?.occurrenceId !== right.origin?.occurrenceId ||
     JSON.stringify(left.origins) !== JSON.stringify(right.origins) ||
     left.showInVideo !== right.showInVideo ||
     JSON.stringify(left.style) !== JSON.stringify(right.style) ||

@@ -41,6 +41,41 @@ function fixture(edits: ReviewEdit[] = [], duration = 6, tempo = 1) {
 }
 
 describe('authored take source attenuation', () => {
+  it('retains the occurrence when manually adjusting a mute under a recognized take', () => {
+    const state = fixture();
+    state.audio.voiceover[0]!.textSnapshot = {
+      kind: 'microphone',
+      textId: 'part',
+      revision: 1,
+      timingRevision: 1,
+      text: 'line',
+      start: 2,
+      end: 8,
+      timeDomain: 'source',
+      occurrenceId: 'selected',
+    };
+    const next = changeOriginalAudioMute({
+      audio: state.audio,
+      id: 'mute:binding:0',
+      patch: { volume: 0.3 },
+      duration: 12,
+    });
+    const mute = {
+      id: 'mute:binding:0',
+      kind: 'range',
+      start: 2,
+      end: 8,
+      volume: 0.3,
+      occurrenceId: 'selected',
+    };
+    expect(next?.original.mutes).toEqual([mute]);
+    expect(loadQuickEditAdvancedState({ ...state, audio: next })?.audio.original.mutes).toEqual([
+      mute,
+    ]);
+    expect(parseOriginalAudioMutes([{ ...mute, occurrenceId: '' }])).toBeNull();
+    expect(state.audio.original.mutes).toEqual([{ id: 'binding', kind: 'take', clipId: 'take' }]);
+  });
+
   it('visits only nearby segments for many held audio slices and keeps the Cut gap', () => {
     const state = fixture();
     const length = 256;

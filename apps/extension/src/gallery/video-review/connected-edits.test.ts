@@ -5,6 +5,95 @@ import { projectEvents } from './project-events';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
 
+it('queues the library identity and split on the accepted version, dropping stale activations', async () => {
+  const cursor = { sequence: 0, version: 'v' };
+  const submit = vi.fn().mockResolvedValue({ ...cursor, checkpoint: null });
+  const edits = connectedEdits(
+    { subscribe: () => () => {}, getSnapshot: vi.fn().mockReturnValue({ snapshot: {} }) },
+    () => cursor,
+    submit
+  );
+  const insert = {
+    kind: 'insert',
+    trackId: 'screen',
+    mediaId: 'B',
+    time: 2,
+    newTrack: false,
+    ripple: true,
+    mute: false,
+    expected: { id: 'media', duration: 4 },
+  } as const;
+  const split = { kind: 'split', trackId: 'screen', clipId: 'a', time: 1 } as const;
+  try {
+    submit.mockResolvedValueOnce({
+      ...cursor,
+      preview: { id: 'media', duration: 4, hasAudio: true, width: 640, height: 360 },
+    });
+    const preview = await edits.previewSequenceInsert('B', {});
+    await edits.commitSequence(insert, { version: preview.version });
+    const replace = {
+      kind: 'replace-source',
+      sourceId: 'A',
+      mediaId: 'B',
+      expected: insert.expected,
+    } as const;
+    await edits.commitSequence(replace, { version: preview.version });
+    await edits.commitSequence(split);
+    expect(submit.mock.calls).toEqual([
+      ['v', { kind: 'sequence-preview', mediaId: 'B' }],
+      ['v', { kind: 'sequence', command: insert }],
+      ['v', { kind: 'sequence', command: replace }],
+      ['v', { kind: 'sequence', command: split }],
+    ]);
+    const delayed = edits.commitSequence(insert);
+    cursor.version = 'changed';
+    await expect(delayed).rejects.toThrow('stale');
+    await expect(edits.commitSequence(split, { available: () => false })).rejects.toThrow('stale');
+    await expect(
+      edits.commitSequence({ kind: 'background', range: { start: 1, end: 2 } })
+    ).rejects.toThrow('invalid');
+    await expect(edits.commitSequence(insert, { version: preview.version })).rejects.toThrow(
+      'stale'
+    );
+    expect(submit).toHaveBeenCalledTimes(4);
+    const remove = { kind: 'delete-track', trackId: 'screen' } as const;
+    await edits.commitSequence(remove);
+    expect(submit).toHaveBeenLastCalledWith('changed', { kind: 'sequence', command: remove });
+  } finally {
+    await edits.dispose();
+  }
+});
+
+it('sends independent levels and transfer commands without adopting a stale sequence version', async () => {
+  const cursor = { sequence: 0, version: 'v' };
+  const submit = vi.fn().mockResolvedValue({ ...cursor, checkpoint: null });
+  const edits = connectedEdits(
+    { subscribe: () => () => {}, getSnapshot: vi.fn().mockReturnValue({ snapshot: {} }) },
+    () => cursor,
+    submit
+  );
+  const trackId = 'screen';
+  const clipId = 'a1';
+  const gain = { id: 'reduce', start: 0.1, end: 1, volume: 0.25, fadeIn: 0, fadeOut: 0 };
+  const commands = [
+    { kind: 'track-audio', trackId, audio: { volume: 0.8, muted: false } },
+    { kind: 'clip-audio', trackId, clipId, patch: { offset: 1 } },
+    { kind: 'gain', trackId, gain },
+    { kind: 'remove-gain', trackId, gainId: gain.id },
+    { kind: 'detach', trackId, clipId, lane: 'music' },
+    { kind: 'sound', soundId: 'taken', edit: { kind: 'move', time: 0 } },
+  ] as const;
+  try {
+    for (const command of commands) await edits.commitSequence(command);
+    await expect(edits.commitSequence(commands[5], { version: 'old' })).rejects.toThrow('stale');
+    expect(submit.mock.calls).toEqual(
+      commands.map((command) => ['v', { kind: 'sequence', command }])
+    );
+  } finally {
+    await edits.dispose();
+  }
+});
+
 it('preserves typing on a delayed acknowledgement without adopting a foreign branch', async () => {
   const ready = Promise.withResolvers<EditorReceipt>();
   const started = Promise.withResolvers<void>();

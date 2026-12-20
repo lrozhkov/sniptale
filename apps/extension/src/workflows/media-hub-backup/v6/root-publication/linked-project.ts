@@ -14,12 +14,14 @@ import {
   PROJECT_EXPORTS_STORE,
   STORE_NAME,
   VIDEO_WORKSPACES_STORE,
+  VIDEO_WORKSPACE_HISTORY_STORE,
   initDB,
 } from '../../../../composition/persistence/infrastructure/indexed-db/core';
 import { sameMediaSource } from '../../../../composition/persistence/media-library/dependencies';
 import { readImageSourceClaims } from '../../../../composition/persistence/media-library/deletion-index';
 import {
   ROW_REFERENCE_INDEX,
+  UNKNOWN_HISTORY_REFERENCES,
   rowReferenceKey,
 } from '../../../../composition/persistence/infrastructure/indexed-db/row-index-contract';
 import { parseMediaLibraryEntry } from '../../../../composition/persistence/media-library/read-guards';
@@ -99,14 +101,21 @@ export async function hasLinkedEditorClaims(
     const claims = await readImageSourceClaims(tx, media.id);
     return claims.linked || claims.unknown;
   }
-  if (!media.mimeType.startsWith('video/')) return false;
-  const candidates = await tx
-    .objectStore(VIDEO_WORKSPACES_STORE)
-    .index(ROW_REFERENCE_INDEX)
-    .getAll(rowReferenceKey('media', media.id));
+  if (!media.mimeType.startsWith('video/') && media.recordingGroup?.role !== 'microphone')
+    return false;
+  const heads = tx.objectStore(VIDEO_WORKSPACES_STORE).index(ROW_REFERENCE_INDEX);
+  const history = tx.objectStore(VIDEO_WORKSPACE_HISTORY_STORE).index(ROW_REFERENCE_INDEX);
+  const [candidates, unknownHeads, unknownRows] = await Promise.all([
+    heads.getAll(rowReferenceKey('media', media.id)),
+    heads.getAll(UNKNOWN_HISTORY_REFERENCES, 1),
+    history.getAll(UNKNOWN_HISTORY_REFERENCES, 1),
+  ]);
+  if (unknownHeads.length || unknownRows.length) return true;
   return candidates.some(
     (row) =>
-      !isRecord(row) || (row['sourceMediaId'] === media.id && row['aggregateId'] !== media.id)
+      !isRecord(row) ||
+      row['formatVersion'] === 8 ||
+      (row['sourceMediaId'] === media.id && row['aggregateId'] !== media.id)
   );
 }
 
@@ -138,7 +147,12 @@ export async function prepareProtectedArchiveSource(
   args: Omit<Parameters<typeof assertLinkedSourceBytes>[0], 'source'> & { mediaId: string }
 ): Promise<LinkedProjectSource | null> {
   const tx = db.transaction(
-    [...linkedSourceStores, IMAGE_WORKSPACES_STORE, VIDEO_WORKSPACES_STORE],
+    [
+      ...linkedSourceStores,
+      IMAGE_WORKSPACES_STORE,
+      VIDEO_WORKSPACES_STORE,
+      VIDEO_WORKSPACE_HISTORY_STORE,
+    ],
     'readonly'
   );
   const media = parseMediaLibraryEntry(await tx.objectStore(MEDIA_LIBRARY_STORE).get(args.mediaId));

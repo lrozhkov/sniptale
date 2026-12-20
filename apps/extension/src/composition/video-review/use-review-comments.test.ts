@@ -69,3 +69,70 @@ it('retains a pre-captured command context anchor when adding a note', () => {
     null
   );
 });
+
+it('routes M to the connected task composer without a competing blank draft', () => {
+  const change = vi.fn();
+  const target = vi.fn();
+  let attached = true;
+  const args = {
+    commands: createReviewCommandFixture(() => ({ duration: 10, time: 6.7 }), { pause: vi.fn() }),
+    composer: { change },
+    review: { target, getSnapshot: () => (attached ? { id: 'lease' } : null) },
+    seek: vi.fn(),
+    setCutting: vi.fn(),
+    setSelection: vi.fn(),
+    canStart: () => true,
+    busy: false,
+    exporterPhase: 'idle',
+  } as unknown as Parameters<typeof useReviewCommentActions>[0];
+  const actions = useReviewCommentActions(args);
+  actions.add();
+  expect(change).not.toHaveBeenCalled();
+  expect(target).toHaveBeenCalledWith({ kind: 'compose', anchor: { kind: 'point', time: 6.7 } });
+  attached = false;
+  actions.add();
+  expect(target).toHaveBeenCalledOnce();
+  expect(change).toHaveBeenCalledWith(
+    expect.objectContaining({ text: '', anchor: { kind: 'point', time: 6.7 } }),
+    null
+  );
+});
+
+it('targets just the visible composer and seeks to the telemetry event', () => {
+  const change = vi.fn(),
+    target = vi.fn(),
+    seek = vi.fn(),
+    setSelection = vi.fn();
+  let attached = true;
+  const actions = useReviewCommentActions({
+    commands: createReviewCommandFixture(() => ({ duration: 10, time: 6 })),
+    composer: { change },
+    review: { target, getSnapshot: () => (attached ? { id: 'task' } : null) },
+    seek,
+    setSelection,
+    setCutting: vi.fn(),
+    canStart: () => true,
+    busy: false,
+    exporterPhase: 'idle',
+  } as unknown as Parameters<typeof useReviewCommentActions>[0]);
+  const marker = {
+    ref: { kind: 'signal', id: 'typing' },
+    eventType: 'typing',
+    start: 2,
+    end: 6,
+    focusPoint: { x: 0.2, y: 0.7 },
+  } as const;
+  const anchor = { kind: 'point', time: 2 };
+  actions.add(marker);
+  expect(target).toHaveBeenCalledWith({ kind: 'compose', anchor, telemetryRef: marker.ref });
+  expect(change).not.toHaveBeenCalled();
+  expect(seek).toHaveBeenLastCalledWith(2, false);
+  expect(setSelection).toHaveBeenCalledWith(anchor);
+  attached = false;
+  actions.add(marker);
+  expect(change).toHaveBeenCalledWith(
+    expect.objectContaining({ text: '', anchor, telemetryRef: marker.ref }),
+    null
+  );
+  expect(target).toHaveBeenCalledTimes(1);
+});

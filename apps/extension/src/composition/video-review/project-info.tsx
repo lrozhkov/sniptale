@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { translate } from '../../platform/i18n';
 import { formatBytes } from '../../platform/i18n/format-bytes';
 import type { ReviewSource } from '../../features/video/review/types';
+import type { ReviewSequence } from '../../features/video/review/montage/model';
+import { ReviewSourceHeading, useSourceNames } from './project-sources';
 import type { QuickEditWebcam } from '../../features/video/review/advanced/webcam';
 import type { ReviewMediaIndex } from '../../workflows/video-review/media-index';
 import { readReviewWebcamInformation } from '../../workflows/video-review/webcam-source';
@@ -11,7 +13,8 @@ import type { LoadedReview } from './use-session';
 
 /** Project information reuses the session rename command and reads camera metadata on demand. */
 export function ReviewProjectInfo(props: {
-  resource: Pick<LoadedReview, 'file' | 'source'>;
+  resource: Pick<LoadedReview, 'file' | 'source' | 'sequenceSource'>;
+  sequence?: ReviewSequence | undefined;
   name: string;
   busy: boolean;
   onRename: ((name: string) => Promise<void>) | undefined;
@@ -55,25 +58,22 @@ export function ReviewProjectInfo(props: {
       </div>
       <div className="space-y-1">
         <h3>{translate('gallery.preview.source')}</h3>
-        <dl className="sniptale-parameter-stack text-[13px] leading-[18px]">
-          <ProjectProperty
-            label={translate('gallery.preview.filename')}
-            value={props.resource.file.name}
+        {props.sequence ? (
+          <SequenceProperties
+            sequence={props.sequence}
+            resource={props.resource}
+            index={props.index}
           />
-          <SourceProperties source={props.resource.source} />
-          {props.index ? (
-            <>
-              <ProjectProperty
-                label={translate('gallery.videoReview.sourceVideoCodec')}
-                value={props.index.videoCodec.toUpperCase()}
-              />
-              <ProjectProperty
-                label={translate('gallery.videoReview.sourceAudioCodec')}
-                value={props.index.audioCodec?.toUpperCase() ?? '—'}
-              />
-            </>
-          ) : null}
-        </dl>
+        ) : (
+          <dl className="sniptale-parameter-stack text-[13px] leading-[18px]">
+            <ProjectProperty
+              label={translate('gallery.preview.filename')}
+              value={props.resource.file.name}
+            />
+            <SourceProperties source={props.resource.source} />
+            {props.index && <CodecProperties index={props.index} />}
+          </dl>
+        )}
       </div>
       {assetId ? (
         <div className="space-y-1" data-ui="gallery.videoReview.projectCameraInfo">
@@ -99,15 +99,59 @@ export function ReviewProjectInfo(props: {
   );
 }
 
+function SequenceProperties({
+  sequence,
+  resource,
+  index,
+}: {
+  sequence: ReviewSequence;
+  resource: Pick<LoadedReview, 'file' | 'sequenceSource'>;
+  index: ReviewMediaIndex | null;
+}) {
+  const name = useSourceNames(sequence.sources);
+  return sequence.sources.map((source, i) => {
+    const loaded = source.assetId === resource.sequenceSource?.assetId;
+    return (
+      <div key={source.id} className="min-w-0 space-y-1">
+        <ReviewSourceHeading
+          source={source}
+          name={name(source, i, loaded ? resource.file.name : undefined)}
+        />
+        <dl className="sniptale-parameter-stack text-[13px] leading-[18px]">
+          <SourceProperties source={source} />
+          {loaded && index && <CodecProperties index={index} />}
+        </dl>
+      </div>
+    );
+  });
+}
+
+function CodecProperties({ index }: { index: ReviewMediaIndex }) {
+  return (
+    <>
+      <ProjectProperty
+        label={translate('gallery.videoReview.sourceVideoCodec')}
+        value={index.videoCodec.toUpperCase()}
+      />
+      <ProjectProperty
+        label={translate('gallery.videoReview.sourceAudioCodec')}
+        value={index.audioCodec?.toUpperCase() ?? '—'}
+      />
+    </>
+  );
+}
+
 function SourceProperties({ source }: { source: ReviewSource }) {
   return (
     <>
       <ProjectProperty label={translate('gallery.preview.type')} value={source.mimeType} />
       <ProjectProperty label={translate('gallery.preview.size')} value={formatBytes(source.size)} />
-      <ProjectProperty
-        label={translate('gallery.preview.resolution')}
-        value={`${source.width} × ${source.height}`}
-      />
+      {source.width > 0 && (
+        <ProjectProperty
+          label={translate('gallery.preview.resolution')}
+          value={`${source.width} × ${source.height}`}
+        />
+      )}
       <ProjectProperty
         label={translate('gallery.preview.duration')}
         value={reviewTimeLabel(source.duration)}

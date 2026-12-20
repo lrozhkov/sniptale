@@ -1,3 +1,4 @@
+import { sequenceOutput } from '../../features/video/review/montage/output';
 import { classifyReviewExportMagnification } from './export-source-plan';
 import { createNeutralPresentationSettings } from '../../features/video/review/advanced/presentation';
 import {
@@ -47,6 +48,8 @@ export function configuredReviewExportPlan(
       ? (index.outputAudioCodecs?.[output.format] ??
         (output.format === index.container ? index.processedAudioCodec : null))
       : null;
+  const sequence = args.document.sequence;
+  const sequenceHasAudio = sequence?.sources.some((item) => item.hasAudio);
   const presentationAudioPresent =
     args.presentationAudioPresent ?? composedAudioPresence({ ...args, advanced });
   const plan = resolveQuickEditExportPlan({
@@ -54,6 +57,7 @@ export function configuredReviewExportPlan(
     advanced,
     ...(index ? { originalAudioPresent: !!index.audioCodec } : {}),
     ...(index?.audioCodec ||
+    sequenceHasAudio ||
     presentationAudioPresent === true ||
     (resolveQuickEditEffectiveState(advanced).actionsApplied && args.actionAudioPresent)
       ? { audioProcessingAvailable: !!audioCodec }
@@ -92,7 +96,9 @@ export function configuredReviewExportPlan(
     );
   if (!profileRequiresRender) return plan;
   if (!videoAvailable) return { kind: 'unavailable', reasons: ['video-encoder'] };
-  const transcodeAudio = output?.format === 'webm' && index?.audioCodec === 'aac';
+  const transcodeAudio =
+    (output?.format === 'webm' && index?.audioCodec === 'aac') ||
+    !!(sequence && sequenceHasAudio && !sequenceOutput(sequence).native);
   if (transcodeAudio && !audioCodec) return { kind: 'unavailable', reasons: ['audio-encoder'] };
   return { ...plan, video: 'render', audio: transcodeAudio ? 'process' : plan.audio };
 }

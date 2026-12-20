@@ -1,3 +1,5 @@
+import { useSequenceSpeech, originalAudition, previewRecognition } from './sequence-speech';
+import { sequenceDuration } from '../../features/video/review/montage/clock';
 import { useAudioPresets } from '../audio-preset-resources/use-audio-presets';
 import { ReviewAudioPresetControls, renderReviewAudioEffectAdd } from './audio-preset-drawer';
 import { AudioProcessingFields } from '../../ui/audio/processing-fields';
@@ -30,6 +32,7 @@ import { translate } from '../../platform/i18n';
 import { ReviewButton, reviewTextButtonClassName } from './controls';
 
 type Props = ReviewRecognitionAccess & {
+  speechSource?: ReturnType<typeof useSequenceSpeech>;
   sound?: (applying: boolean) => ReactNode;
   soundSections?: (applying: boolean) => readonly ReviewInspectorSection[];
   renderInspectorSections?:
@@ -67,12 +70,12 @@ export function ReviewOriginalSpeechPanel(
   } = props;
   const ownerKey = JSON.stringify(['gallery-original', props.original?.sourceAssetId]);
   const presets = useAudioPresets(ownerKey, masterAudio.audioProcessing);
-  const audition = props.original && {
-    asset: props.original.file,
-    start: () =>
-      props.selection?.start ?? readAuditionPosition?.() ?? props.mainVideo?.currentTime ?? 0,
-    ...(props.selection ? { end: props.selection.end } : {}),
-  };
+  const window = originalAudition(
+    props.speechSource,
+    props.selection,
+    () => readAuditionPosition?.() ?? props.mainVideo?.currentTime ?? 0
+  );
+  const audition = props.original && window ? { asset: props.original.file, ...window } : undefined;
   const volume = (applying: boolean) => (
     <NumericRow
       appearance="plain"
@@ -160,7 +163,9 @@ export function ReviewSpeechPanel(props: Props) {
           reviewTextOrigins(fragment).every(
             (origin) =>
               origin.kind === props.target.kind &&
-              (props.target.kind === 'original' || origin.clipId === props.target.clipId)
+              (props.target.kind === 'original'
+                ? origin.occurrenceId === props.occurrenceId
+                : origin.clipId === props.target.clipId)
           ))
     ) ?? [];
   const section: ReviewInspectorSection = {
@@ -259,7 +264,7 @@ function RecognitionRelatedText(props: {
 /** Source disclosure stays independent of model/provider consent and never widens a lost selection. */
 function recognitionSourceDisclosure(
   recognition: Pick<Recognition, 'selectionOnly' | 'selectionUnavailable'>,
-  access: Pick<Props, 'target' | 'selection'>
+  access: Pick<Props, 'target' | 'selection' | 'occurrenceId'>
 ) {
   return {
     selectable:
@@ -267,9 +272,13 @@ function recognitionSourceDisclosure(
     label: recognition.selectionUnavailable
       ? 'gallery.videoReview.recognitionSelectionMissing'
       : recognition.selectionOnly
-        ? 'gallery.videoReview.recognitionOriginalScopeSelection'
+        ? access.occurrenceId
+          ? 'gallery.videoReview.recognitionClipSelection'
+          : 'gallery.videoReview.recognitionOriginalScopeSelection'
         : access.target.kind === 'original'
-          ? 'gallery.videoReview.recognitionOriginalScopeAll'
+          ? access.occurrenceId
+            ? 'gallery.videoReview.recognitionClipAll'
+            : 'gallery.videoReview.recognitionOriginalScopeAll'
           : 'gallery.videoReview.recognitionScopeAll',
   } as const;
 }
@@ -308,6 +317,7 @@ function RecognitionSettings({ recognition, access }: { recognition: Recognition
   return (
     <div className="space-y-2">
       <fieldset disabled={disabled} className="min-w-0 sniptale-parameter-stack">
+        {access.speechSource?.selector}
         <SpeechTranscriptionModelField
           speech={recognition}
           onOpenModels={recognition.reloadModels}
@@ -502,9 +512,14 @@ function RecognitionResult({ recognition, access }: { recognition: Recognition; 
   const [limit, setLimit] = useState(50);
   const editor = useReviewText({
     local: true,
-    document: recognition.proposal?.document,
+    document: previewRecognition(recognition.proposal?.document, access.speechSource),
     setText: recognition.setText,
-    sourceDuration: recognition.snapshot.snapshot.workspace.source.duration,
+    sourceDuration: recognition.snapshot.document.sequence
+      ? sequenceDuration(
+          recognition.snapshot.document.sequence,
+          recognition.snapshot.document.advancedContent.audio
+        )
+      : recognition.snapshot.snapshot.workspace.source.duration,
     edits: recognition.snapshot.document.edits,
     sourceTime: access.mainVideo?.currentTime ?? 0,
     select: () => undefined,
@@ -704,8 +719,12 @@ export function ReviewSourceSpeechBinding({
   flush(): Promise<void>;
   renderInspectorSections?: Props['renderInspectorSections'];
 }) {
+  const source = useSequenceSpeech();
   return (
     <ReviewOriginalSpeechPanel
+      key={source?.active}
+      occurrenceId={source?.active}
+      speechSource={source}
       renderInspectorSections={renderInspectorSections}
       recognitionEnabled={recognitionEnabled}
       readAuditionPosition={() =>
@@ -725,12 +744,18 @@ export function ReviewSourceSpeechBinding({
         media.seek(time, false);
       }}
       session={resource.session}
-      original={'url' in resource.file ? undefined : { file: resource.file, sourceAssetId }}
+      original={
+        source
+          ? source.original
+          : 'url' in resource.file
+            ? undefined
+            : { file: resource.file, sourceAssetId }
+      }
       selection={selection}
       beforeAction={beforeAction}
       flushAdvanced={flush}
       registerSpeechFlush={registerSpeechFlush}
-      sourceAudioAvailable={sourceAudioAvailable}
+      sourceAudioAvailable={source ? !!source.choice : sourceAudioAvailable}
       {...(onEnableAdvanced ? { onEnableAdvanced } : {})}
     />
   );

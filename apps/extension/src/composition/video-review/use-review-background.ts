@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import type { QuickEditBackgroundSettings } from '../../features/video/review/advanced/types';
-import { withBackgroundImage } from './project-images';
+import {
+  type ReviewLayerTarget,
+  layerImageOperation,
+  sequenceBackgroundOperation,
+  withBackgroundImage,
+} from './project-images';
 import type { LoadedReview } from './use-session';
 import { isQuickEditSourceStyleFamilyInherited } from '../../features/video/review/advanced/source-style';
 import { importReviewBackgroundImage } from '../../workflows/video-review/background-image';
@@ -8,7 +13,10 @@ import { resolveReviewAssetBytes } from '../../workflows/video-review/asset-byte
 import { probeStoredBackgroundRaster } from '../../workflows/background-images/intake';
 import type { useReviewAdvanced } from './use-advanced';
 
-type ReviewBackgroundImportTarget = { kind: 'base' } | { kind: 'source-style'; id: string };
+type ReviewBackgroundImportTarget =
+  | { kind: 'layer'; layer: ReviewLayerTarget }
+  | { kind: 'base' }
+  | { kind: 'source-style'; id: string };
 
 /** Import owns admission, pending state and cancellation; the session owns the durable edit. */
 export function useReviewBackgroundImport(args: {
@@ -47,6 +55,8 @@ export function useReviewBackgroundImport(args: {
       )
         return;
     }
+    const sequence =
+      target.kind !== 'base' ? args.session.getSnapshot().document.sequence : undefined;
     const controller = new AbortController();
     running.current = controller;
     setPending(true);
@@ -60,6 +70,7 @@ export function useReviewBackgroundImport(args: {
           file,
           originMediaId,
           signal: controller.signal,
+          ...(target.kind === 'layer' ? { layer: target.layer } : {}),
           styleId: target.kind === 'source-style' ? target.id : undefined,
           assertCurrent() {
             controller.signal.throwIfAborted();
@@ -84,6 +95,15 @@ export function useReviewBackgroundImport(args: {
             );
             if (!draft?.background || isQuickEditSourceStyleFamilyInherited(draft, 'background'))
               throw Error('stale');
+          }
+          if (target.kind === 'layer') {
+            if (!sequence) throw new Error('stale');
+            await args.session.commit(layerImageOperation(sequence, target.layer, assetId));
+            return;
+          }
+          if (target.kind === 'source-style' && sequence) {
+            await args.session.commit(sequenceBackgroundOperation(sequence, target.id, assetId));
+            return;
           }
           await args.session.commit({
             id: crypto.randomUUID(),

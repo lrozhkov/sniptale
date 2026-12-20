@@ -1,3 +1,4 @@
+import { durationOf } from '../../features/video/review/document';
 import { TextJobProviderError } from '../../workflows/ai-session/text-request-port';
 import type { AIConnectionReason } from '../../contracts/settings/ai-catalog';
 import {
@@ -118,9 +119,10 @@ export function useReviewTextRewrite(props: {
     disclosureError,
     reloadModels: selection.retryConfiguration,
     resultDuration:
-      buildReviewTimeMap(snapshot.snapshot.workspace.source.duration, snapshot.document.edits).at(
-        -1
-      )?.resultEnd ?? 0,
+      buildReviewTimeMap(
+        durationOf(snapshot.document, snapshot.snapshot.workspace.source),
+        snapshot.document.edits
+      ).at(-1)?.resultEnd ?? 0,
     ...createRewriteActions({
       owner: lifetime.current,
       access,

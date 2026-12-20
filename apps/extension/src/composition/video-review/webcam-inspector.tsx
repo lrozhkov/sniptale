@@ -39,6 +39,7 @@ import {
 } from './controls';
 import type { useReviewWebcamEditor } from './webcam-editor';
 import type { QuickEditWebcamPlacement } from '../../features/video/review/advanced/webcam';
+import type { SequenceTrack } from '../../features/video/review/montage/model';
 
 type Editor = ReturnType<typeof useReviewWebcamEditor>;
 
@@ -355,7 +356,15 @@ function WebcamTiming({ editor }: { editor: Editor }) {
   );
 }
 
-function WebcamPlacement({ editor }: { editor: Editor }) {
+export function WebcamPlacement({
+  editor,
+}: {
+  editor: {
+    camera: Pick<NonNullable<Editor['camera']>, 'appearance'> | null | undefined;
+    placement: Editor['placement'];
+    place(value: QuickEditWebcamPlacement): void;
+  };
+}) {
   const camera = editor.camera!;
   const placement = editor.placement!;
   return (
@@ -428,7 +437,16 @@ function WebcamPlacement({ editor }: { editor: Editor }) {
   );
 }
 
-function WebcamAppearance({ editor }: { editor: Editor }) {
+type Decoration = NonNullable<SequenceTrack['decoration']>;
+export function WebcamAppearance({
+  editor,
+}: {
+  editor: {
+    camera: Decoration | null | undefined;
+    patch(change: Partial<Decoration>): void;
+    preview?: boolean;
+  };
+}) {
   const camera = editor.camera!;
   const appearance = camera.appearance;
   const changeShadowColor = (color: string) =>
@@ -495,51 +513,57 @@ function WebcamAppearance({ editor }: { editor: Editor }) {
             })
           }
         />
-        <SegmentedRow
-          columns={4}
-          ariaLabel={translate('gallery.videoReview.webcamShadowDirection')}
-          label={translate('gallery.videoReview.webcamShadowDirection')}
-          value={camera.shadowDirection?.mode ?? 'classic'}
-          options={(['classic', 'angle', 'center', 'nearest-edge'] as const).map((mode) => ({
-            value: mode,
-            label: translate(`gallery.videoReview.webcamShadowDirection_${mode}`),
-            icon:
-              mode === 'classic' ? (
-                <Layers2 size={16} aria-hidden="true" />
-              ) : mode === 'angle' ? (
-                <Compass size={16} aria-hidden="true" />
-              ) : mode === 'center' ? (
-                <Focus size={16} aria-hidden="true" />
-              ) : (
-                <ArrowRightToLine size={16} aria-hidden="true" />
-              ),
-          }))}
-          onChange={(mode) => {
-            const direction = { mode, angle: camera.shadowDirection?.angle ?? 0 };
-            if (isCameraShadowDirection(direction)) editor.patch({ shadowDirection: direction });
-          }}
-        />
-        {camera.shadowDirection?.mode === 'angle' ? (
-          <ReviewNumberRow
-            label={translate('gallery.videoReview.webcamShadowAngle')}
-            value={camera.shadowDirection.angle}
-            min={0}
-            max={360}
-            step={1}
-            unit="deg"
-            onChange={(angle) =>
-              editor.patch({ shadowDirection: { mode: 'angle', angle: angle % 360 } })
-            }
-          />
-        ) : null}
-        <ColorField
-          label={translate('gallery.videoReview.webcamShadowColor')}
-          title={translate('gallery.videoReview.webcamShadowColor')}
-          value={camera.shadow?.color ?? '#000000ff'}
-          onChange={changeShadowColor}
-          onPreviewChange={changeShadowColor}
-          onPreviewReset={changeShadowColor}
-        />
+        {(camera.shadow?.intensity ?? 0) > 0 && (
+          <>
+            <SegmentedRow
+              columns={4}
+              ariaLabel={translate('gallery.videoReview.webcamShadowDirection')}
+              label={translate('gallery.videoReview.webcamShadowDirection')}
+              value={camera.shadowDirection?.mode ?? 'classic'}
+              options={(['classic', 'angle', 'center', 'nearest-edge'] as const).map((mode) => ({
+                value: mode,
+                label: translate(`gallery.videoReview.webcamShadowDirection_${mode}`),
+                icon:
+                  mode === 'classic' ? (
+                    <Layers2 size={16} aria-hidden="true" />
+                  ) : mode === 'angle' ? (
+                    <Compass size={16} aria-hidden="true" />
+                  ) : mode === 'center' ? (
+                    <Focus size={16} aria-hidden="true" />
+                  ) : (
+                    <ArrowRightToLine size={16} aria-hidden="true" />
+                  ),
+              }))}
+              onChange={(mode) => {
+                const direction = { mode, angle: camera.shadowDirection?.angle ?? 0 };
+                if (isCameraShadowDirection(direction))
+                  editor.patch({ shadowDirection: direction });
+              }}
+            />
+            {camera.shadowDirection?.mode === 'angle' ? (
+              <ReviewNumberRow
+                label={translate('gallery.videoReview.webcamShadowAngle')}
+                value={camera.shadowDirection.angle}
+                min={0}
+                max={360}
+                step={1}
+                unit="deg"
+                onChange={(angle) =>
+                  editor.patch({ shadowDirection: { mode: 'angle', angle: angle % 360 } })
+                }
+              />
+            ) : null}
+            <ColorField
+              label={translate('gallery.videoReview.webcamShadowColor')}
+              title={translate('gallery.videoReview.webcamShadowColor')}
+              value={camera.shadow?.color ?? '#000000ff'}
+              onChange={changeShadowColor}
+              {...(editor.preview === false
+                ? {}
+                : { onPreviewChange: changeShadowColor, onPreviewReset: changeShadowColor })}
+            />
+          </>
+        )}
       </div>
     </div>
   );
@@ -586,6 +610,20 @@ function WebcamCrop({ editor }: { editor: Editor }) {
       ) : (
         cropPreview(editor.selectedPosition?.time ?? Math.max(0, camera.offsetSeconds))
       )}
+      <WebcamCropFields crop={crop} setCrop={editor.setCrop} />
+    </div>
+  );
+}
+
+export function WebcamCropFields({
+  crop,
+  setCrop,
+}: {
+  crop: NonNullable<Editor['crop']>;
+  setCrop(value: NonNullable<Editor['crop']>): void;
+}) {
+  return (
+    <div className="sniptale-parameter-stack">
       <ReviewNumberRow
         label={translate('videoEditor.sidebar.cameraCropZoom')}
         rangePresentation="field"
@@ -595,7 +633,7 @@ function WebcamCrop({ editor }: { editor: Editor }) {
         max={4}
         step={0.05}
         precision={2}
-        onChange={(zoom) => editor.setCrop({ ...crop, zoom })}
+        onChange={(zoom) => setCrop({ ...crop, zoom })}
       />
       {(['panX', 'panY'] as const).map((key) => (
         <ReviewNumberRow
@@ -608,7 +646,7 @@ function WebcamCrop({ editor }: { editor: Editor }) {
           max={100}
           step={1}
           unit="%"
-          onChange={(value) => editor.setCrop({ ...crop, [key]: value / 100 })}
+          onChange={(value) => setCrop({ ...crop, [key]: value / 100 })}
         />
       ))}
     </div>

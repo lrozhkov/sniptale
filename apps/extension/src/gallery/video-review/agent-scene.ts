@@ -14,6 +14,9 @@ import { sampleQuickEditWindow } from '../../features/video/review/advanced/scen
 import { backgroundValues } from '../../features/video/project/scene/background-keys';
 import { reviewShapeAt } from '../../features/video/review/annotation-effects/shape';
 import { reviewExportTimeline } from '../../workflows/video-review/export-lifecycle';
+import { addressableTrack } from './agent-sequence-edit';
+import { effectiveSequence } from '../../features/video/review/montage/output';
+import { spanSegments } from '../../features/video/review/montage/clock';
 import {
   reviewSegmentAtResult,
   reviewSegmentSourceTime,
@@ -251,15 +254,26 @@ function sceneReader(state: State, version: string, context?: OutputContext) {
   const { source } = workspace;
   const timeline = reviewExportTimeline(state.document, workspace.advanced.ui, source.duration);
   const { fullMap, advanced } = timeline;
+  const sequence =
+    state.document.sequence &&
+    effectiveSequence(state.document.sequence, workspace.advanced.ui.mode);
+  const physical =
+    sequence &&
+    addressableTrack(sequence)?.clips.flatMap((clip) => (clip.cut ? [] : spanSegments(clip)));
 
-  const effective = resolveQuickEditEffectiveState(advanced, {
-    source,
-    facts: context?.resource.telemetry ?? null,
-  });
+  const effective = resolveQuickEditEffectiveState(
+    advanced,
+    {
+      source,
+      facts: context?.resource.telemetry ?? null,
+    },
+    state.document.sequence
+  );
   const styles = projectQuickEditSourceStyles(effective.sourceStyles, fullMap, effective);
   const read = (at: number, warnings?: SceneWarning[]) => {
     const segment = reviewSegmentAtResult(fullMap, at);
     if (!segment) throw new Error('invalid-time');
+    const sample = (physical && reviewSegmentAtResult(physical, at)) || segment;
     const style = resolveQuickEditSourceStyleSliceAtTime(styles, at);
     const { background: authored, windowHeader } = style?.appearance ?? effective;
     const background = sampleQuickEditWindow(authored, at);
@@ -291,8 +305,8 @@ function sceneReader(state: State, version: string, context?: OutputContext) {
       resultDuration: fullMap.at(-1)!.resultEnd,
       scene: {
         at,
-        sourceTime: reviewSegmentSourceTime(segment, at),
-        segment: segment.kind,
+        sourceTime: reviewSegmentSourceTime(sample, at),
+        segment: sample.kind,
         ...(sampled ? { background: sampled } : {}),
         width: output.width,
         height: output.height,

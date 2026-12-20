@@ -1,3 +1,4 @@
+import { VideoOwnerContext, useVideoHeaderDrag } from './sequence-rows';
 import { ReviewTimelineMultiSelectionContext } from './selection-actions';
 import { createPortal } from 'react-dom';
 import { useReviewTrackHeader } from './timeline-panes';
@@ -8,6 +9,7 @@ import {
   useCallback,
   useContext,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -275,7 +277,9 @@ function trackStatusHint(track: QuickEditTrack, unavailable: boolean, enabled: b
 }
 
 type TrackRowProps = {
+  leading?: ReactNode;
   label: string;
+  videoTrack?: { selected: boolean; select(): void } | undefined;
   track?: QuickEditTrack;
   placeholder?: boolean;
   ruler?: boolean;
@@ -291,7 +295,33 @@ type TrackRowProps = {
 /** Shared row geometry keeps track controls outside the time-coordinate surface. */
 export function ReviewTrackRow(props: TrackRowProps) {
   const track = props.track;
-  const controls = useTrackControls(track);
+  const scope = useContext(VideoOwnerContext);
+  const shared = useTrackControls(track);
+  const controls = useMemo(
+    () =>
+      shared && props.videoTrack
+        ? {
+            ...shared,
+            configuring: scope ? false : shared.configuring,
+            selectedTrack: props.videoTrack.selected ? shared.selectedTrack : null,
+            selectTrack: props.videoTrack.select,
+          }
+        : shared && scope?.detail
+          ? {
+              ...shared,
+              selectedTrack: scope.current ? shared.selectedTrack : null,
+              selectTrack: (lane: QuickEditTrack) => {
+                scope.activate();
+                shared.selectTrack?.(lane);
+              },
+              focusItemTrack: (lane: QuickEditTrack) => {
+                scope.activate();
+                shared.focusItemTrack?.(lane);
+              },
+            }
+          : shared,
+    [shared, props.videoTrack, scope]
+  );
   const unavailable = !!(track && controls?.unavailable);
   const enabled = !!(track && controls?.enabled) && !unavailable && !props.placeholder;
   const multiSelection = useContext(ReviewTimelineMultiSelectionContext);
@@ -305,6 +335,7 @@ export function ReviewTrackRow(props: TrackRowProps) {
     <ReviewTrackHeader
       row={{
         track: props.track,
+        leading: props.leading,
         label: props.label,
         icon: props.icon,
         controls: props.controls,
@@ -320,8 +351,12 @@ export function ReviewTrackRow(props: TrackRowProps) {
   return (
     <div
       ref={placement.body}
+      data-review-owner={scope?.id}
+      data-review-detail={scope?.detail}
       data-review-track={track}
-      data-review-track-pinned={controls?.pinned ? '' : undefined}
+      data-review-track-pinned={
+        controls?.pinned && (!scope || (scope.single && !scope.detail)) ? '' : undefined
+      }
       data-review-track-selected={!!track && controls?.selectedTrack === track ? 'true' : 'false'}
       data-review-track-muted={muted ? 'true' : 'false'}
       className={[
@@ -381,6 +416,7 @@ function ReviewTrackHeader({
   unavailable,
 }: {
   row: {
+    leading?: ReactNode;
     track: TrackRowProps['track'];
     muted: TrackRowProps['muted'];
     label: TrackRowProps['label'];
@@ -394,8 +430,11 @@ function ReviewTrackHeader({
   unavailable: boolean;
 }) {
   const track = props.track;
+  const owner = useContext(VideoOwnerContext);
   return (
     <div
+      data-review-header-owner={owner?.id}
+      data-review-header-detail={owner?.detail}
       data-review-header-track={track}
       data-review-header-hidden={controls?.hidden ? '' : undefined}
       data-review-header-selected={!!track && controls?.selectedTrack === track ? 'true' : 'false'}
@@ -409,6 +448,7 @@ function ReviewTrackHeader({
         props.rulerContent
       ) : (
         <>
+          {props.leading}
           <ReviewTrackHeaderIdentity
             track={track}
             label={props.label}
@@ -466,6 +506,7 @@ const ReviewTrackHeaderIdentity = memo(function ReviewTrackHeaderIdentity({
 }) {
   useAppLocale();
   const track = props.track;
+  const sort = useVideoHeaderDrag();
   const Icon = props.icon;
   const icon = Icon ? <Icon className="shrink-0" size={14} aria-hidden="true" /> : null;
   const VisibilityIcon = controls?.hidden ? ListPlus : ListMinus;
@@ -560,6 +601,7 @@ const ReviewTrackHeaderIdentity = memo(function ReviewTrackHeaderIdentity({
         <button
           type="button"
           data-review-track-select
+          {...sort}
           aria-pressed={controls.selectedTrack === track}
           disabled={(!enabled && !controls.selectable) || controls.busy}
           className="review-track-select flex min-w-0 flex-1 items-center gap-1 text-left"

@@ -136,6 +136,10 @@ it('shows formatted shortcut hints on hover and keyboard focus without altering 
     act(() => vi.advanceTimersByTime(500));
     expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Duplicate (Ctrl+D)');
     expect(duplicate!.getAttribute('aria-label')).toBe('Duplicate');
+    await act(async () => {
+      duplicate!.setAttribute('aria-keyshortcuts', 'Alt+ArrowUp Alt+ArrowDown');
+    });
+    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Duplicate (Alt+↑ / Alt+↓)');
   } finally {
     act(() => root.unmount());
     host.remove();
@@ -196,6 +200,9 @@ it('suppresses non-text lane item hints while keeping headers, toolbar, and text
               </div>
               <div data-review-track="source">
                 <div data-review-track-content>
+                  <div data-review-clip-target>
+                    <button data-test="grip" data-edge="end" title="Shift to stretch" />
+                  </div>
                   <div data-test="source-group" title="Source group">
                     <div
                       data-test="source-native"
@@ -240,6 +247,12 @@ it('suppresses non-text lane item hints while keeping headers, toolbar, and text
     const sourceChildB = byTest('source-child-b');
     const textItem = byTest('text-item');
     const textChild = byTest('text-child');
+
+    const grip = byTest('grip');
+    act(() => grip.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+    act(() => vi.advanceTimersByTime(500));
+    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Shift to stretch');
+    act(() => grip.dispatchEvent(new MouseEvent('pointerout', { bubbles: true })));
 
     // Toolbar tooltip opens, then moving onto a suppressed lane item clears it immediately.
     act(() => toolbarBtn.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));

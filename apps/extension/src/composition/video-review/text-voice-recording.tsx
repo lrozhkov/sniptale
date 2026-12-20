@@ -1,3 +1,4 @@
+import { durationOf } from '../../features/video/review/document';
 import { useEffect, useRef, useState } from 'react';
 import { useAudioRecordingDialogSession } from '../audio-recording/dialog/controller';
 import { RecordingDiscardConfirmation } from '../audio-recording/dialog/dismissal';
@@ -96,7 +97,7 @@ function useTextRecordingTake(
       const state = current.props.access.session.getSnapshot();
       return (
         createReviewTimeMap(
-          state.snapshot.workspace.source.duration,
+          durationOf(state.document, state.snapshot.workspace.source),
           state.document.edits
         ).timelineToSource(resultStart) ?? 0
       );

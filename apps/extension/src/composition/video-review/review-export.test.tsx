@@ -39,6 +39,7 @@ vi.mock('../../workflows/video-review/media-index', () => ({
 vi.mock('../../workflows/video-review/source', async (original) => ({
   ...(await original<typeof import('../../workflows/video-review/source')>()),
   loadVideoReviewSource: integration.load,
+  loadVideoReviewSequenceOpening: integration.load,
 }));
 vi.mock('../persistence/review-workspaces/store', async (original) => ({
   ...(await original<typeof import('../persistence/review-workspaces/store')>()),

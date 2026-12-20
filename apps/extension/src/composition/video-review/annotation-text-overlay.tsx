@@ -24,6 +24,7 @@ import type { CameraScreenPanel } from '../../features/video/project/camera/spli
 import {
   isPointInReviewAnnotationSplitClip,
   reviewAnnotationCanonicalPointer,
+  reviewAnnotationLayerStep,
   reviewAnnotationClipPolygons,
   reviewAnnotationPlanePoint,
   reviewAnnotationSplitScreenTransform,
@@ -48,6 +49,7 @@ type Drag = {
   splitScreen?: CameraScreenPanel | null | undefined;
   content?: {
     geometry: ReviewAnnotationGeometry;
+    plane: 'content' | 'viewport';
     startPlane: Point;
     point: Point;
     valid: boolean;
@@ -178,12 +180,13 @@ export function ReviewAnnotationTextOverlay({
     if (current.content) {
       if (!current.content.valid) return;
       editorRef.current.previewGesture({
+        ...(current.content.plane === 'viewport' ? placement : {}),
         transform: move(
           current.transform,
           (current.content.point.x - current.content.startPlane.x) /
-            current.content.geometry.content.width,
+            current.content.geometry[current.content.plane].width,
           (current.content.point.y - current.content.startPlane.y) /
-            current.content.geometry.content.height
+            current.content.geometry[current.content.plane].height
         ),
       });
       return;
@@ -212,7 +215,8 @@ export function ReviewAnnotationTextOverlay({
           raw
         );
       const projected =
-        canonical && reviewAnnotationPlanePoint(current.content.geometry, 'content', canonical);
+        canonical &&
+        reviewAnnotationPlanePoint(current.content.geometry, current.content.plane, canonical);
       if (!projected) {
         current.content.valid = false;
         return;
@@ -268,10 +272,10 @@ export function ReviewAnnotationTextOverlay({
       const canonical = unprojectReviewAnnotationSplitPoint(geometry.viewport, splitScreen, raw);
       if (!canonical) return;
       let content: Drag['content'];
-      if (attachment === 'content') {
-        const startPlane = reviewAnnotationPlanePoint(geometry, 'content', canonical);
+      if (attachment === 'content' || geometry.layer) {
+        const startPlane = reviewAnnotationPlanePoint(geometry, attachment, canonical);
         if (!startPlane) return;
-        content = { geometry, startPlane, point: startPlane, valid: true };
+        content = { geometry, plane: attachment, startPlane, point: startPlane, valid: true };
       }
       event.stopPropagation();
       const current: Drag = {
@@ -324,23 +328,28 @@ export function ReviewAnnotationTextOverlay({
       const step = event.shiftKey ? 10 : 1;
       const [x, y] = delta[key];
       let nextTransform: ReviewAnnotationEffectTransform;
-      if (attachment === 'content') {
-        const center = projectQuickEditPoint(geometry.contentToViewport, {
-          x: centerX,
-          y: centerY,
-        });
-        const startPlane = center && reviewAnnotationPlanePoint(geometry, 'content', center);
-        const endPlane =
-          center &&
-          reviewAnnotationPlanePoint(geometry, 'content', {
-            x: center.x + (x! * step * geometry.viewport.width) / size.width,
-            y: center.y + (y! * step * geometry.viewport.height) / size.height,
-          });
+      if (attachment === 'content' || geometry.layer) {
+        const center =
+          attachment === 'content'
+            ? projectQuickEditPoint(geometry.contentToViewport, {
+                x: centerX,
+                y: centerY,
+              })
+            : { x: centerX, y: centerY };
+        if (!center) return;
+        const startPlane = reviewAnnotationPlanePoint(geometry, attachment, center);
+        const end = geometry.layer
+          ? reviewAnnotationLayerStep(geometry.layer, center, { x: x! * step, y: y! * step })
+          : {
+              x: center.x + (x! * step * geometry.viewport.width) / size.width,
+              y: center.y + (y! * step * geometry.viewport.height) / size.height,
+            };
+        const endPlane = end && reviewAnnotationPlanePoint(geometry, attachment, end);
         if (!startPlane || !endPlane) return;
         nextTransform = move(
           transform,
-          (endPlane.x - startPlane.x) / geometry.content.width,
-          (endPlane.y - startPlane.y) / geometry.content.height
+          (endPlane.x - startPlane.x) / textPlane.width,
+          (endPlane.y - startPlane.y) / textPlane.height
         );
       } else {
         nextTransform = move(transform, (x! * step) / size.width, (y! * step) / size.height);

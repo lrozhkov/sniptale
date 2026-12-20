@@ -11,11 +11,12 @@ import {
   editRectangleKeys,
 } from '../../features/video/review/annotation-effects/shape';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
-const { open, close, dispose, draw } = vi.hoisted(() => ({
+const { open, close, dispose, draw, reads } = vi.hoisted(() => ({
   open: vi.fn(),
   draw: vi.fn(),
   close: vi.fn(),
   dispose: vi.fn(),
+  reads: vi.fn(),
 }));
 let lost = Infinity;
 let index = 0;
@@ -38,6 +39,7 @@ vi.mock('mediabunny', () => ({
   },
   VideoSampleSink: class {
     async *samplesAtTimestamps(times: number[]) {
+      reads(times);
       index = 0;
       for (const timestamp of times) {
         yield { timestamp, duration: 0.04, draw, displayWidth: 80, displayHeight: 60, close };
@@ -99,6 +101,72 @@ it('bounds a long recording and publishes only moving axes as sparse keys', asyn
   expect(result.clip.keys?.sourceX).toBeUndefined();
   expect(close).toHaveBeenCalledTimes(100);
   expect(dispose).toHaveBeenCalledOnce();
+});
+
+it('ends at the physical B boundary and keeps the original phase of a projected rectangle', async () => {
+  const { request, clip } = setup();
+  const authored = {
+    ...request.content,
+    annotationEffects: {
+      ...request.content.annotationEffects,
+      shapeClips: [{ ...clip, start: 1, end: 8 }],
+    },
+  };
+  const shown = {
+    ...authored.annotationEffects.shapeClips[0]!,
+    visualAnchor: [{ start: 4, end: 7, offset: 2, rate: 1 }],
+  };
+  const content = {
+    ...authored,
+    annotationEffects: { ...authored.annotationEffects, shapeClips: [shown] },
+  };
+  const segment = {
+    kind: 'speed' as const,
+    resultStart: 4,
+    resultEnd: 6,
+    sourceStart: 1,
+    sourceEnd: 5,
+    rate: 2,
+  };
+  const result = await trackRegion({
+    ...request,
+    at: 5,
+    content,
+    physical: { segment, uses: [segment], authored },
+  });
+  const samples = reads.mock.calls[0]![0] as number[];
+  expect(samples).toHaveLength(20);
+  expect(samples[0]).toBe(3);
+  expect(samples.at(-1)).toBeCloseTo(4.9);
+  expect(result.report.through).toBeCloseTo(5.95);
+  expect(result.clip.keys?.sourceY?.[0]?.at).toBe(3);
+  expect(result.clip.visualAnchor).toBeUndefined();
+  expect(result.content.annotationEffects?.shapeClips?.[0]?.visualAnchor).toBeUndefined();
+});
+
+it('blocks a repeated physical frame when a separate placement is protected', async () => {
+  const { request, clip } = setup();
+  const content = {
+    ...request.content,
+    annotationEffects: {
+      ...request.content.annotationEffects,
+      shapeClips: [clip, createReviewRectangle(6, 7, 1)],
+    },
+  };
+  const segment = {
+    kind: 'keep' as const,
+    resultStart: 0,
+    resultEnd: 2,
+    sourceStart: 1,
+    sourceEnd: 3,
+    rate: 1,
+  };
+  const repeated = { ...segment, resultStart: 6, resultEnd: 8 };
+  const physical = { segment, uses: [segment, repeated], authored: content };
+  await expect(trackRegion({ ...request, physical, content })).rejects.toThrow(
+    'protected-source:overlay'
+  );
+  expect(draw).not.toHaveBeenCalled();
 });
 it('stops at a manual key, preserves its value and limits source steps at double speed', async () => {
   const { request, clip } = setup();

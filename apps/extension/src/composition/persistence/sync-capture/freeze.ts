@@ -21,7 +21,7 @@ import { RECORDING_CURSOR_SNAPSHOT_ROLE } from '../recordings/cursor-trajectory/
 import { parseAssetOwner } from '../assets/guards';
 import { sameReviewVideoContainer } from '../../../features/video/review/validation';
 import { readWorkspaceStorage } from '../review-workspaces/storage';
-import { parseVideoWorkspace, parseVideoWorkspaceDraft } from '../review-workspaces/parser';
+import { parseVideoWorkspace, parseRetainedVideoWorkspaceDraft } from '../review-workspaces/parser';
 import { collectReviewAssetReferences } from '../review-workspaces/asset-refs';
 import type { VideoWorkspaceSnapshot } from '../review-workspaces/contracts';
 import { parseAggregatePresentationEntry } from '../aggregate-presentations/parser';
@@ -267,9 +267,7 @@ export async function freezeMediaInTransaction(
     if (stored.logical !== undefined || rawDraft !== undefined) {
       const workspace = parseVideoWorkspace(stored.logical);
       const draft =
-        rawDraft === undefined
-          ? null
-          : parseVideoWorkspaceDraft(rawDraft, workspace?.source.duration ?? 0);
+        rawDraft === undefined ? null : parseRetainedVideoWorkspaceDraft(rawDraft, workspace);
       requireSupported(
         Boolean(
           workspace &&
@@ -470,7 +468,7 @@ class NativeProjectSnapshot {
     );
     if (!workspace) throw new UnsupportedSyncCaptureGraphError();
     const draft =
-      rawDraft === undefined ? null : parseVideoWorkspaceDraft(rawDraft, workspace.source.duration);
+      rawDraft === undefined ? null : parseRetainedVideoWorkspaceDraft(rawDraft, workspace);
     requireSupported(rawDraft === undefined || Boolean(draft && draft.aggregateId === aggregateId));
     requireSupported(this.reviews.size < MAX_CAPTURE_ROWS);
     this.reviews.set(aggregateId, structuredClone({ workspace, draft }));

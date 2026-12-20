@@ -2,6 +2,7 @@ import { createSceneGradientBackground } from '../../../features/video/project/s
 import { isExportReadyVideoProject } from '../../../features/video/project/validation/root';
 import {
   readReviewWorkspaceFixture,
+  installCascadeSource,
   createCascadeReviewWorkspace,
   readCascadeVideoProject,
   forbidGlobalDeletionReads,
@@ -16,6 +17,7 @@ import { createVideoProjectEntryWithMediaClip } from '../projects/index.test-sup
 import { createQuickEditAdvancedState } from '../../../features/video/review/advanced/defaults';
 import { createQuickEditAdvancedContent } from '../../../features/video/review/advanced/defaults';
 import { createQuickEditWebcam } from '../../../features/video/review/advanced/webcam';
+import { sequenceWithSources } from '../review-workspaces/backup-restore.test-support';
 import { parseVideoWorkspace } from '../review-workspaces/parser';
 import { buildReviewTimeMap } from '../../../features/video/review/timeline';
 import { withReviewWorkspaceUsage, withVideoProjectUsage } from './usage-index-keys';
@@ -1348,3 +1350,85 @@ it('reports logical commit only after IndexedDB commit, including when physical 
   expect(rows.get('media_library')?.has(mediaId)).toBe(false);
   expect(rows.get('asset_operations')?.size).toBe(1);
 });
+
+it.each([1, 2] as const)('protects a sequence original on delete at cursor %i', async (cursor) => {
+  rows.get('video_projects')!.clear();
+  const first = {
+    id: 'A',
+    mediaId,
+    assetId: physicalId,
+    hasAudio: true,
+    duration: 2,
+    width: 100,
+    height: 100,
+    size: 5,
+    mimeType: 'video/webm',
+  };
+  const review = sequenceWithSources(cursor, first, {
+    ...first,
+    id: 'B',
+    mediaId: 'project-asset:other',
+    assetId: 'other',
+  });
+  const db = await harness.db();
+  const publication = db.transaction(['video_workspaces', 'video_workspace_history'], 'readwrite');
+  await publication.objectStore('video_workspaces').put(workspaceStorageHead(review, []));
+  for (const row of workspaceStorageRows(review))
+    await publication.objectStore('video_workspace_history').put(row);
+  await publication.done;
+  const before = structuredClone(rows);
+  await expect(deleteMediaAssetWithProjectCascade(mediaId, [])).rejects.toMatchObject(
+    cursor === 1
+      ? { name: 'PrimaryMediaAssetDeleteError' }
+      : { name: 'MediaAssetDeletionBlockedError', reason: 'retained-history' }
+  );
+  expect(rows).toEqual(before);
+  expect(harness.complete).not.toHaveBeenCalled();
+});
+
+it.each(['unknown', 'incomplete', 'orphan'] as const)(
+  'protects recording B with an %s review owner',
+  async (mode) => {
+    const source = { kind: 'recording' as const, recordingId: 'recording-1' };
+    installCascadeSource(source);
+    rows.get('video_projects')!.clear();
+    const target = 'recording:recording-1';
+    rows.get('media_library')!.delete(mediaId);
+    rows.get('media_library')!.set(target, { ...mediaEntry(), id: target, source });
+    const first = {
+      id: 'A',
+      mediaId: 'recording:other',
+      assetId: 'other',
+      hasAudio: true,
+      duration: 2,
+      width: 100,
+      height: 100,
+      size: 5,
+      mimeType: 'video/webm',
+    };
+    const review = sequenceWithSources(1, first, {
+      ...first,
+      id: 'B',
+      mediaId: target,
+      assetId: physicalId,
+    });
+    const db = await harness.db();
+    const tx = db.transaction(['video_workspaces', 'video_workspace_history'], 'readwrite');
+    const head = workspaceStorageHead(review, []);
+    await tx
+      .objectStore('video_workspaces')
+      .put(mode === 'unknown' ? { ...head, formatVersion: 9 } : head);
+    for (const row of workspaceStorageRows(review)) {
+      if (mode === 'incomplete' && row.ordinal === -1) continue;
+      await tx.objectStore('video_workspace_history').put(row);
+    }
+    if (mode === 'orphan') await tx.objectStore('video_workspaces').delete(review.aggregateId);
+    await tx.done;
+    const before = structuredClone(rows);
+    await expect(deleteMediaAssetWithProjectCascade(target, [])).rejects.toMatchObject({
+      reason: 'invalid-graph',
+    });
+    expect(rows).toEqual(before);
+    expect(harness.complete).not.toHaveBeenCalled();
+  }
+);

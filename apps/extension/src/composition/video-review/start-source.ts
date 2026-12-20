@@ -1,14 +1,32 @@
 import type { RecordingGroupMember } from '../../features/media-hub/recording-groups';
+import { translate } from '../../platform/i18n';
 import type { VideoWorkspaceSummary } from '../persistence/review-workspaces/summaries';
 
 export type StartProject = Pick<
   VideoWorkspaceSummary,
-  'aggregateId' | 'sourceMediaId' | 'name' | 'updatedAt' | 'source' | 'unavailableReason'
+  | 'aggregateId'
+  | 'sourceMediaId'
+  | 'name'
+  | 'updatedAt'
+  | 'source'
+  | 'unavailableReason'
+  | 'placements'
 > & { thumbnailId: string };
+
+export function reviewPlacementLabel(item: { clips?: number; sounds?: number }) {
+  return [
+    item.clips && translate('gallery.preview.reviewClips').replace('{count}', String(item.clips)),
+    item.sounds &&
+      translate('gallery.preview.reviewSounds').replace('{count}', String(item.sounds)),
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
 
 export interface StartVideo {
   id: string;
   filename: string;
+  duration?: number | null;
   width: number | null;
   height: number | null;
   recordingGroup?: RecordingGroupMember;

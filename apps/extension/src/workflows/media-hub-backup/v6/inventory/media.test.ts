@@ -11,6 +11,10 @@ import { createArchiveMemorySink } from '../../../../composition/archive-transfe
 import { putRecordingBackupRestore } from '../../../../composition/persistence/recordings/backup-restore';
 import { assertPortableJson, parseRootEnvelope } from '../codec';
 import { parsePortableMediaMetadata } from '../root-codecs/media';
+import {
+  planRecordingGroup,
+  planSequenceEdit,
+} from '../../../../features/video/review/montage/history';
 import { expect, it, vi } from 'vitest';
 import { PAGE_PACKAGE_ARCHIVE_MIME_TYPE } from '@sniptale/runtime-contracts/page-package';
 
@@ -37,7 +41,16 @@ import { createPagePackageManifestFixture as createWebSnapshotManifest } from '.
 import { buildMediaRootInventory } from './media';
 import { createMediaHubBackupExportOptions } from '../options';
 import { createArchivePathAllocator } from '../../../../composition/archive-transfer';
-import { workspace as reviewWorkspace } from '../../../../composition/persistence/review-workspaces/backup-restore.test-support';
+import {
+  sequenceBackupWorkspace,
+  workspace as reviewWorkspace,
+} from '../../../../composition/persistence/review-workspaces/backup-restore.test-support';
+import {
+  workspaceStorageHead,
+  workspaceStorageRows,
+} from '../../../../composition/persistence/review-workspaces/storage-format';
+import { replayReviewHistory } from '../../../../features/video/review/document';
+import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { parseVideoWorkspace } from '../../../../composition/persistence/review-workspaces/parser';
 import type { VideoWorkspaceSnapshot } from '../../../../composition/persistence/review-workspaces/contracts';
 
@@ -620,6 +633,179 @@ function emptyReviewTransaction() {
   };
 }
 
+it.each([0, 1, 2, 'compacted', 'microphone', 'audio-only'] as const)(
+  'archives every retained sequence original at cursor %s, including through a carrier change',
+  async (cursor) => {
+    const workspace = sequenceBackupWorkspace(typeof cursor === 'number' ? cursor : 2);
+    const withSound = cursor === 'microphone' || cursor === 'audio-only';
+    const single = cursor === 'compacted' || cursor === 'audio-only';
+    if (withSound) {
+      const source = {
+        ...workspace.source,
+        id: 'M',
+        mediaId: 'recording:mic',
+        assetId: 'local-mic',
+        width: 0,
+        height: 0,
+        mimeType: 'audio/webm',
+        size: 7,
+        hasAudio: true,
+        recording: {
+          id: 'mic',
+          groupId: 'capture-one',
+          role: 'microphone' as const,
+          startedAt: 1.75,
+        },
+      };
+      const group = planRecordingGroup(
+        workspace.baseline!.sequence!,
+        [{ source, offset: 1.75 }],
+        () => 'voice'
+      );
+      workspace.baseline!.sequence = single
+        ? planSequenceEdit(
+            group.after,
+            { kind: 'delete-track', trackId: 'screen' },
+            () => 'delete'
+          )!.after
+        : group.after;
+      workspace.history = [];
+      workspace.cursor = 0;
+    }
+    if (cursor === 'compacted') {
+      workspace.baseline = replayReviewHistory(
+        workspace.history,
+        workspace.cursor,
+        workspace.source,
+        workspace.baseline
+      );
+      workspace.history = [];
+      workspace.cursor = 0;
+    }
+    const head = workspaceStorageHead(workspace, []);
+    const rows = workspaceStorageRows(workspace);
+    const recordingGroup = {
+      groupId: 'capture-one',
+      role: 'display' as const,
+      order: 0,
+      sourceLabel: null,
+    };
+    const video = {
+      mimeType: 'video/webm',
+      createdAt: 1,
+      size: 6,
+      filename: 'video.webm',
+      originalFilename: 'video.webm',
+      lifecycle: createLibraryLifecycle('library', 1),
+    };
+    const a = mediaEntry({
+      ...video,
+      recordingGroup,
+      id: 'recording:one',
+      kind: 'recording',
+      source: { kind: 'recording', recordingId: 'one' },
+    });
+    const microphone = {
+      ...video,
+      mimeType: 'audio/webm',
+      size: 7,
+      recordingGroup: { ...recordingGroup, role: 'microphone' as const, order: 1, startedAt: 1.75 },
+    };
+    const b = withSound
+      ? mediaEntry({
+          ...microphone,
+          id: 'recording:mic',
+          kind: 'audio',
+          source: { kind: 'recording', recordingId: 'mic' },
+        })
+      : mediaEntry({
+          ...video,
+          size: 7,
+          id: 'project-asset:two',
+          kind: 'video',
+          source: { kind: 'project-asset', projectAssetId: 'two' },
+        });
+    const entries = single ? [b] : [a, b];
+    const db = {
+      transaction: () => ({
+        done: Promise.resolve(),
+        objectStore: (store: string) => ({
+          get: async (id: string) =>
+            store === 'video_workspaces' && id === workspace.aggregateId ? head : undefined,
+          index: () => ({
+            getAll: async (id: string) => (id === workspace.aggregateId ? rows : []),
+          }),
+        }),
+      }),
+      get: async (store: string, key: unknown) => {
+        if (store === 'media_library') return entries.find((entry) => entry.id === key);
+        if (store === 'recordings' && key === 'one' && !single)
+          return { ...video, recordingGroup, id: 'one', assetId: 'original-local' };
+        if (store === 'recordings' && key === 'mic' && withSound)
+          return { ...microphone, id: 'mic', assetId: 'local-mic' };
+        if (store === 'asset_refs' && key === 'local-mic')
+          return { ...ref(key), mimeType: microphone.mimeType, size: 7 };
+        if (store === 'project_assets' && key === 'two')
+          return { ...video, id: 'two', size: 7, assetId: 'local-second' };
+        if (store === 'asset_refs' && typeof key === 'string')
+          return { ...ref(key), mimeType: video.mimeType, size: key === 'local-second' ? 7 : 6 };
+        return undefined;
+      },
+    };
+    mocks.readFile.mockImplementation(
+      async (source: AssetRef, filename: string) =>
+        new File([source.size === 7 ? 'second!' : 'first!'], filename, { type: source.mimeType })
+    );
+    const roots = await buildMediaRootInventory({
+      db,
+      items: entries.map(item),
+      options: createMediaHubBackupExportOptions({ scope: 'all', includeSourceMetadata: false }),
+      paths: createArchivePathAllocator(),
+      includeLibraryRelationships: true,
+      reviewWorkspaceHeads: [head],
+    });
+    expect(roots).toHaveLength(entries.length + 1);
+    const raw = (await roots.at(-1)!.load()).metadata;
+    const metadata = parsePortableMediaMetadata(raw, { allowLibraryRelationships: true });
+    const first = cursor === 0 || cursor === 1 || cursor === 'microphone';
+    expect(metadata.linkedSourceMediaId).toBe(first ? a.id : b.id);
+    expect(metadata.reviewSources?.map((row) => row.libraryMediaId) ?? []).toEqual(
+      single ? [] : [first ? b.id : a.id]
+    );
+    expect(JSON.stringify(raw)).not.toMatch(/local-second|original-local|local-mic|Private title/);
+    if (withSound) {
+      const entry = single
+        ? metadata.recording?.entry
+        : metadata.reviewSources?.[0]?.recording?.entry;
+      expect(entry?.recordingGroup?.startedAt).toBe(1.75);
+    }
+    if (!single) {
+      if (!isRecord(raw)) throw new Error('Expected review metadata.');
+      const missing = { ...raw, reviewSources: [] };
+      expect(() =>
+        parsePortableMediaMetadata(missing, { allowLibraryRelationships: true })
+      ).toThrow('source inventory');
+    }
+    const memory = createArchiveMemorySink();
+    await exportMediaHubBackupV6({
+      plan: buildMediaHubBackupExportPlanV6({
+        layout: 'library-folders-v3',
+        privacy: {
+          includeSourceMetadata: false,
+          includeTelemetry: true,
+          includeWebSnapshots: true,
+        },
+        roots,
+      }),
+      sink: memory.sink,
+    });
+    const checked = await inspectMediaHubBackupV6(memory.blob());
+    expect(checked.linkedProjectKinds?.get(workspace.aggregateId)).toBe('video-review');
+    expect(checked.unsupportedReviews).toBeUndefined();
+    expect(checked.manifest.layout).toBe('library-folders-v7');
+  }
+);
+
 function archivedReviewInventoryFixture() {
   const { blob: _blob, ...source } = mediaEntry({
     id: 'project-asset:actual-source',
@@ -713,6 +899,17 @@ it('keeps an archived Quick Edit project and its original as separate portable r
     linkedSourceMediaId: fixture.source.id,
     videoReview: { workspace: { project: { name: 'Independent saved review' } } },
   });
+  const memory = createArchiveMemorySink();
+  await exportMediaHubBackupV6({
+    plan: buildMediaHubBackupExportPlanV6({
+      layout: 'library-folders-v3',
+      privacy: { includeSourceMetadata: false, includeTelemetry: true, includeWebSnapshots: true },
+      roots,
+    }),
+    sink: memory.sink,
+  });
+  const inspection = await inspectMediaHubBackupV6(memory.blob());
+  expect(inspection.unsupportedReviews).toEqual(new Set([fixture.aggregateId]));
 });
 
 it('reads archived review and recovery from the supplied database without a native alias row', async () => {

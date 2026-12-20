@@ -140,3 +140,98 @@ it.each([
     expect(preview).not.toHaveBeenCalled();
   }
 );
+
+import { ReviewSequenceContext } from './use-sequence';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
+import { editSequence } from '../../features/video/review/montage/commands';
+import { linkSequenceContent } from '../../features/video/review/montage/links';
+import { prepareSequenceExecution } from '../../workflows/video-review/sequence-frames';
+
+it('uses the portrait insertion at local time in the selected camera, including live transport', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const initial = sequenceFixture();
+  const original = initial.sources[0]!;
+  const source = {
+    ...original,
+    id: 'B',
+    assetId: 'other',
+    mediaId: 'media-B',
+    width: 540,
+    height: 960,
+    duration: 4,
+  };
+  let n = 0;
+  const sequence = editSequence(
+    initial,
+    { kind: 'insert', time: 6, trackId: 'screen', ripple: true, newTrack: false, source },
+    () => String(++n)
+  );
+  const before = createQuickEditAdvancedState();
+  const region = {
+    ...createQuickEditZoomRegion({ id: 'B-only', at: 7, duration: 2, endMax: 16 }),
+    timeDomain: 'result' as const,
+  };
+  const advanced = { ...before, zoom: { enabled: true, regions: [region] } };
+  advanced.ui.mode = 'advanced';
+  const file = new File([], 'B.webm');
+  const read = vi.fn(async () => ({
+    file,
+    source,
+    url: 'blob:B',
+    history: async () => ({ telemetry: null, historyProject: null }),
+    index: async (): Promise<never> => {
+      throw Error('unnecessary index');
+    },
+  }));
+  const mapped = linkSequenceContent(sequence, before, advanced);
+  const execution = prepareSequenceExecution(mapped, original, { read }, advanced);
+  const props = {
+    advanced,
+    selection: { kind: 'zoom', id: region.id },
+    resource: {
+      file: new File([], 'A.webm'),
+      source: { ...original, duration: 16 },
+      telemetry: null,
+      session: { getSnapshot: () => ({ document: { edits: [], sequence: mapped } }) },
+    },
+    editing: { exporter: { phase: 'idle', index: null } },
+    zoom: {
+      selection: region.id,
+      previewRegion: (item: typeof region) => item,
+      revision: () => 'rev',
+    },
+    toSourceTime: (time: number) => time,
+  } as unknown as ComponentProps<typeof ReviewSelectedProperties>;
+  const root = createRoot(document.createElement('div'));
+  dispose = () => act(() => root.unmount());
+  const render = async (time?: number) => {
+    const playback =
+      time === undefined
+        ? undefined
+        : {
+            video: document.createElement('video'),
+            camera: region.transform,
+            source: { url: 'blob:A', time, seekRevision: 3 },
+          };
+    await act(async () =>
+      root.render(
+        <ReviewSequenceContext.Provider value={execution}>
+          <ReviewSelectedProperties
+            {...props}
+            {...(time === undefined ? {} : { playback, focusTime: time })}
+          />
+        </ReviewSequenceContext.Provider>
+      )
+    );
+    return preview.mock.lastCall![0] as ComponentProps<typeof ReviewZoomPreview>;
+  };
+  expect(await render()).toMatchObject({ source: { width: 540, height: 960 }, sourceTime: 2 });
+  expect(await render(7.5)).toMatchObject({
+    playback: { source: { url: 'blob:B', time: 1.5, seekRevision: 3 } },
+  });
+  expect(await render(7.8)).toMatchObject({
+    playback: { source: { url: 'blob:B', time: expect.closeTo(1.8) } },
+  });
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(read.mock.calls[0]).toEqual(['B', expect.any(AbortSignal)]);
+});

@@ -89,7 +89,10 @@ function reviewTimelineSelectionKey(selection: ReviewSelection): string | null {
       return `webcam-position:${selection.id}`;
     case 'webcam-hidden':
       return `webcam-hidden:${selection.id}`;
-    default:
+    case 'annotation':
+    case 'canvas-comment':
+    case 'none':
+    case 'webcam':
       return null;
   }
 }
@@ -306,9 +309,11 @@ const ReviewSelectionActionsHostContext = createContext<{
 function ReviewSelectionActionSlot({
   action,
   setSlot,
+  video,
 }: {
   action: ReviewSelectionCommand;
   setSlot(action: ReviewSelectionCommand, host: HTMLSpanElement | null): void;
+  video?: VideoSelection | undefined;
 }) {
   const ref = useCallback(
     (host: HTMLSpanElement | null) => setSlot(action, host),
@@ -322,58 +327,111 @@ function ReviewSelectionActionSlot({
         ? 'gallery.videoReview.selectionReset'
         : 'gallery.videoReview.deleteSelected'
   );
+  const command =
+    action === 'duplicate' ? video?.duplicate : action === 'delete' ? video?.remove : undefined;
   return (
     <span ref={ref} className="review-selection-action-slot" data-selection-slot={action}>
-      <ReviewButton label={label} disabled className="review-selection-action-fallback">
-        <Glyph size={16} aria-hidden="true" />
-      </ReviewButton>
+      {command ? (
+        <ReviewButton
+          label={action === 'delete' && video ? video.removeLabel : label}
+          selectionAction={action}
+          onClick={command}
+        >
+          {video?.cut ? <RotateCcw size={16} aria-hidden /> : <Glyph size={16} aria-hidden />}
+        </ReviewButton>
+      ) : (
+        <ReviewButton label={label} disabled className="review-selection-action-fallback">
+          <Glyph size={16} aria-hidden="true" />
+        </ReviewButton>
+      )}
     </span>
   );
 }
 
+type VideoSelection = {
+  cut: boolean;
+  clipActions?: ReactNode;
+  ripple?: ReactNode;
+  removeLabel: string;
+  interval?: (() => void) | undefined;
+  duplicate?: (() => void) | undefined;
+  remove?: (() => void) | undefined;
+  clear(): void;
+};
+
 /** The main toolbar hosts the selected object's existing commands. */
-export function ReviewSelectionActionsToolbar() {
+export function ReviewSelectionActionsToolbar({
+  video,
+  rangeActions,
+  videoLane,
+}: {
+  video?: VideoSelection | undefined;
+  rangeActions?: ReactNode;
+  videoLane?: boolean;
+}) {
   const target = useContext(ReviewSelectionActionsContext);
   const host = useContext(ReviewSelectionActionsHostContext);
   if (!host) return null;
-  const intervalDisabled = !host.selectInterval || (target?.disabled ?? true);
+  const contextual = !target && (videoLane || !!video);
+  const interval = target ? host.selectInterval : video?.interval;
+  const intervalDisabled = !interval || !!target?.disabled;
   return (
     <fieldset
       role="toolbar"
       aria-label={translate('gallery.videoReview.actionActions')}
       data-ui="gallery.videoReview.selectionActions"
       className="review-timeline-selection-actions"
+      data-video-context={contextual ? '' : undefined}
       disabled={host.disabled}
       onPointerDown={(event) => event.stopPropagation()}
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
           event.preventDefault();
           event.stopPropagation();
-          target?.dismiss();
+          if (target) target.dismiss();
+          else video?.clear();
         }
       }}
     >
-      <fieldset ref={host.setHost} className="review-selection-specific-actions" />
-      <span className="review-selection-action-slot" data-selection-slot="interval">
-        <ReviewButton
-          label={translate('gallery.videoReview.selectionInterval')}
-          aria-keyshortcuts={intervalDisabled ? undefined : reviewPrimaryModifierAriaKey('I')}
-          disabled={intervalDisabled}
-          onClick={host.selectInterval}
-        >
-          <Icon icon={containerIcon} width={16} height={16} aria-hidden="true" />
-        </ReviewButton>
-      </span>
-      <span className="review-selection-action-slot" data-selection-slot="fragment">
-        {host.fragment ?? (
-          <ReviewButton label={translate('gallery.videoReview.quickPreviewSelection')} disabled>
-            <MonitorPlay size={16} aria-hidden="true" />
+      {!contextual && <fieldset ref={host.setHost} className="review-selection-specific-actions" />}
+      {contextual && (rangeActions ?? video?.clipActions)}
+      {(!contextual || !!interval) && (
+        <span className="review-selection-action-slot" data-selection-slot="interval">
+          <ReviewButton
+            label={translate('gallery.videoReview.selectionInterval')}
+            aria-keyshortcuts={intervalDisabled ? undefined : reviewPrimaryModifierAriaKey('I')}
+            disabled={intervalDisabled}
+            onClick={interval}
+          >
+            <Icon icon={containerIcon} width={16} height={16} aria-hidden="true" />
           </ReviewButton>
-        )}
-      </span>
-      {(['duplicate', 'reset', 'delete'] as const).map((action) => (
-        <ReviewSelectionActionSlot key={action} action={action} setSlot={host.setSlot} />
-      ))}
+        </span>
+      )}
+      {(!contextual || (!!rangeActions && host.fragment)) && (
+        <span className="review-selection-action-slot" data-selection-slot="fragment">
+          {host.fragment ?? (
+            <ReviewButton label={translate('gallery.videoReview.quickPreviewSelection')} disabled>
+              <MonitorPlay size={16} aria-hidden="true" />
+            </ReviewButton>
+          )}
+        </span>
+      )}
+      {(['duplicate', 'reset', 'delete'] as const).map((action) =>
+        contextual &&
+        !(action === 'duplicate'
+          ? video?.duplicate
+          : action === 'delete'
+            ? video?.remove
+            : false) ? null : (
+          <ReviewSelectionActionSlot
+            key={action}
+            action={action}
+            setSlot={host.setSlot}
+            video={target ? undefined : video}
+          />
+        )
+      )}
+      {contextual && video?.ripple}
     </fieldset>
   );
 }

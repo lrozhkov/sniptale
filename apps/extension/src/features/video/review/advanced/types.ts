@@ -308,7 +308,7 @@ export type QuickEditOriginalAudioRange = SourceAudioGainRange;
 /** Source attenuation follows an ordinary take until its first manual range edit. */
 export type QuickEditOriginalAudioMute =
   | { id: string; kind: 'take'; clipId: string }
-  | (QuickEditOriginalAudioRange & { kind: 'range' });
+  | (QuickEditOriginalAudioRange & { kind: 'range'; occurrenceId?: string });
 
 export interface QuickEditOriginalAudio {
   audioProcessing?: import('@sniptale/runtime-contracts/audio-effects').AudioProcessing;

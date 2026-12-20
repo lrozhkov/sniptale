@@ -1,3 +1,9 @@
+import {
+  speechPieces,
+  speechRange,
+  speechSampleAt,
+} from '../../features/video/review/montage/material-time';
+import { sequenceRanges } from './graphic-lane-layout';
 import { reviewTimelineHint } from './timeline-hints';
 import { useReviewTimelineMagnet, useReviewTimelineMagnetModifier } from './timeline-magnets';
 import { SNAP_THRESHOLD_PX } from '../../features/video/review/snap';
@@ -104,11 +110,12 @@ const ReviewTextLane = memo(function ReviewTextLane(props: TextLaneProps) {
   });
   const fragments = useMemo(
     () =>
-      preview
+      (preview
         ? props.document.fragments.map((fragment) =>
             preview.id === fragment.id ? preview : fragment
           )
-        : props.document.fragments,
+        : props.document.fragments
+      ).filter((fragment) => !fragment.materialTime || speechRange(fragment)),
     [props.document.fragments, preview]
   );
   const ranges = useMemo(
@@ -127,6 +134,9 @@ const ReviewTextLane = memo(function ReviewTextLane(props: TextLaneProps) {
     () =>
       fragments.map((fragment) => {
         const range = sourceInterval(fragment);
+        const pieces =
+          fragment.materialTime &&
+          sequenceRanges(speechPieces(fragment, fragment.materialTime).ranges);
         const resultClock = fragment.timeDomain === 'result' && !fragment.sourceAnchor;
         const left = resultClock
           ? projection.display.resultToDisplay(fragment.start)
@@ -159,6 +169,7 @@ const ReviewTextLane = memo(function ReviewTextLane(props: TextLaneProps) {
               reviewTimelineItemTone(props.selectedId === fragment.id),
             ].join(' ')}
             style={{
+              clipPath: pieces?.clipPath,
               top: (rows.get(fragment.id) ?? 0) * step + metrics.inset,
               height: metrics.body,
               left: `${(left / projection.display.duration) * 100}%`,
@@ -176,7 +187,12 @@ const ReviewTextLane = memo(function ReviewTextLane(props: TextLaneProps) {
             onPointerCancel={(event) => latest.current.gesture.cancel(event.pointerId)}
             onLostPointerCapture={(event) => latest.current.gesture.cancel(event.pointerId)}
           >
-            <span className="flex h-full items-center">
+            <span
+              style={pieces?.label}
+              className={
+                pieces ? 'absolute inset-y-0 flex items-center' : 'flex h-full items-center'
+              }
+            >
               <span
                 className="block min-w-0 truncate
                   text-[color:var(--review-item-foreground,var(--sniptale-color-text-secondary))]
@@ -247,6 +263,7 @@ function useReviewTextTrackGesture(props: TextLaneProps) {
   const magnet = useReviewTimelineMagnet({ domain: 'display' });
   const drag = useRef<{
     base: ReviewTextFragment;
+    attached?: ReviewTextFragment;
     moved: boolean;
     dragIntent: ReviewTimelineDragIntent;
     x: number;
@@ -298,17 +315,20 @@ function useReviewTextTrackGesture(props: TextLaneProps) {
       event.target instanceof Element
         ? event.target.closest('[data-text-edge]')?.getAttribute('data-text-edge')
         : null;
-    const { sourceAnchor: _sourceAnchor, ...fields } = fragment;
+    const extent = speechRange(fragment);
+    const { sourceAnchor: _sourceAnchor, materialTime: _materialTime, ...fields } = fragment;
     const base = {
       ...fields,
       timeDomain: 'result' as const,
       start:
         fragment.timeDomain === 'source' ? props.projection.output(fragment.start) : fragment.start,
       end: fragment.timeDomain === 'source' ? props.projection.output(fragment.end) : fragment.end,
+      ...extent,
     };
     const mode = edge === 'start' || edge === 'end' ? edge : 'move';
     drag.current = {
       base,
+      ...(extent ? { attached: fragment } : {}),
       moved: false,
       dragIntent: createReviewTimelineDragIntent(
         event.clientX,
@@ -405,7 +425,17 @@ function useReviewTextTrackGesture(props: TextLaneProps) {
       matchedEdge
     );
     const accepted = match.candidate !== null && Math.abs(acceptedDisplay - match.time) <= 1e-4;
-    const next = { ...base, start, end };
+    let next = { ...base, start, end };
+    if (current.attached) {
+      const attached = current.attached;
+      const left = current.edge === 'end' ? attached.start : speechSampleAt(attached, start);
+      const right = current.edge === 'start' ? attached.end : speechSampleAt(attached, end, 'end');
+      if (left === undefined || right === undefined || left >= right) {
+        clearPreview();
+        return;
+      }
+      next = { ...attached, start: left, end: right };
+    }
     delete next.sourceAnchor;
     previewRef.current = next;
     if (commitUi) {
@@ -441,13 +471,14 @@ function useReviewTextTrackGesture(props: TextLaneProps) {
     if (
       current.moved &&
       next &&
-      (next.start !== current.base.start || next.end !== current.base.end)
+      (next.start !== (current.attached ?? current.base).start ||
+        next.end !== (current.attached ?? current.base).end)
     )
       current.admission.commit(() => {
         if (current.edge !== 'move') commitResize(current);
         props.change(
           current.base.id,
-          { start: next.start, end: next.end, timeDomain: 'result' },
+          { start: next.start, end: next.end, timeDomain: next.timeDomain },
           current.base.timingRevision
         );
       });

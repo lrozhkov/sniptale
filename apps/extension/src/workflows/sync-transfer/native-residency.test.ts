@@ -80,6 +80,7 @@ import {
 import {
   createSyncDownloadAllowance,
   hasUnloadedNativeEditingRoot,
+  hasOnlyMissingReviewOriginals,
   needsNativeEditingPreparation,
   restoreStagedNativeOriginal,
   isNativeEditingRootReady,
@@ -403,6 +404,18 @@ async function materializeNativeRoot(root: {
     }
   });
 }
+
+it('distinguishes confirmed physical loss from unrelated owners, malformed rows and healthy files', async () => {
+  const f = await fixture();
+  const retained = new Set([f.ref.assetId]);
+  expect(await hasOnlyMissingReviewOriginals(f.args.root, new Set(['other']))).toBe(false);
+  expect(await hasOnlyMissingReviewOriginals(f.args.root, retained)).toBe(true);
+  expect(f.remote.read).not.toHaveBeenCalled();
+  await prepareNativeEditingRoot(f.args);
+  expect(await hasOnlyMissingReviewOriginals(f.args.root, retained)).toBe(false);
+  f.table('asset_refs').delete(f.ref.assetId);
+  await expect(hasOnlyMissingReviewOriginals(f.args.root, retained)).rejects.toThrow();
+});
 
 it('downloads missing OPFS bytes through real checked staging and restores the original native identity', async () => {
   const f = await fixture();

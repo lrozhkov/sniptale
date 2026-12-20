@@ -54,7 +54,7 @@ export function ReviewSceneVideo(props: {
       />
       <video
         ref={props.video}
-        src={props.url}
+        src={props.url || undefined}
         controls={false}
         playsInline
         preload="metadata"

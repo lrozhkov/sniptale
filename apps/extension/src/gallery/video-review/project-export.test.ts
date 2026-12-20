@@ -4,7 +4,7 @@ import { createQuickEditAdvancedState } from '../../features/video/review/advanc
 import { createVideoReviewSession } from '../../workflows/video-review/session';
 
 const input = { destination: 'gallery', settings: { frameRate: 30 } };
-function setup() {
+function setup(sequence = false) {
   const source = { duration: 6, width: 160, height: 90, mimeType: 'video/webm', size: 5 };
   const snapshot = {
     workspace: {
@@ -51,6 +51,18 @@ function setup() {
       },
       exporter: {
         index: {
+          ...(sequence
+            ? {
+                physical: {
+                  duration: 9,
+                  boundaries: [0, 9],
+                  videoCodec: 'vp8' as const,
+                  audioCodec: null,
+                  container: 'webm' as const,
+                  rotation: 0 as const,
+                },
+              }
+            : {}),
           duration: 6,
           boundaries: [0, 6],
           videoCodec: 'vp8',
@@ -77,6 +89,18 @@ it('pins one export and rejects concurrent starts', async () => {
   gate.resolve();
   await vi.waitFor(() => expect(service.status()?.phase).toBe('ready'));
   expect(render).toHaveBeenCalledOnce();
+});
+it('passes physical packet boundaries to the exporter without remapping twice', async () => {
+  const { service, gate, render } = setup(true);
+  service.start('current', input);
+  gate.resolve();
+  await vi.waitFor(() => expect(service.status()?.phase).toBe('ready'));
+  expect(render).toHaveBeenCalledWith(
+    expect.objectContaining({
+      index: expect.objectContaining({ duration: 9, boundaries: [0, 9] }),
+    })
+  );
+  service.close();
 });
 it('keeps a completed file until replacement', async () => {
   const { service, gate, file } = setup();

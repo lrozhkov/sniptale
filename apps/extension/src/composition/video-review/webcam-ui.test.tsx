@@ -685,6 +685,9 @@ it('retains shadow angle across inspector modes and normalizes a full turn', asy
   render = () =>
     root.render(<ReviewWebcamInspector editor={editor} range={{ start: 4, end: 6 }} />);
   act(render);
+  reveal(`[aria-label="${label('webcamShadow')}"]`);
+  expect(host.querySelector(`[title="${label('webcamShadowDirection_angle')}"]`)).toBeNull();
+  await enter(label('webcamShadow'), '60');
   await choose(label('webcamShadowDirection'), label('webcamShadowDirection_angle'));
   await enter(label('webcamShadowAngle'), '225');
   for (const mode of ['center', 'nearest-edge', 'classic']) {

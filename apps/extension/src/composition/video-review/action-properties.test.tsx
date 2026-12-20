@@ -82,6 +82,53 @@ it('offers press feedback rather than a fabricated click ripple for an incomplet
   }
 });
 
+it('keeps recording time separate from result time and labels excluded actions', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div'),
+    root = createRoot(host);
+  const sequenceEvent = {
+    trackId: 'video',
+    clipId: 'piece',
+    sourceId: 'A',
+    occurrenceId: 'first',
+    start: 10,
+    end: 16,
+    sourceStart: 7,
+    sourceEnd: 7,
+    ref: marker.ref,
+  };
+  try {
+    const render = (excluded?: true) =>
+      act(() =>
+        root.render(
+          <ReviewActionProperties
+            plan={plan}
+            busy={false}
+            onEdit={vi.fn()}
+            onFocus={vi.fn()}
+            marker={{
+              ...marker,
+              start: 11,
+              end: 11,
+              sequenceEvent: { ...sequenceEvent, ...(excluded ? { excluded } : {}) },
+            }}
+          />
+        )
+      );
+    render();
+    const values = () =>
+      [...host.querySelectorAll('.review-action-info-row dd')]
+        .map((item) => item.textContent)
+        .slice(-2);
+    expect(values()).toEqual(['7.0', '11.0']);
+    render(true);
+    expect(values()).toEqual(['7.0', translate('gallery.videoReview.reportExcluded')]);
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
 it('shows recorded target metadata as text and tolerates a disappearing selection', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');
@@ -655,130 +702,143 @@ it('shows the removed notice and omits interval shortcuts when an action is cut 
   }
 });
 
-it('gates pending key edits and hands focus to the committed chord combobox on Enter', () => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  const prevScrollIntoView = HTMLElement.prototype.scrollIntoView;
-  HTMLElement.prototype.scrollIntoView = vi.fn();
-  const host = document.createElement('div');
-  document.body.append(host);
-  const root = createRoot(host);
-  const advanced = createQuickEditAdvancedState();
-  const commands = createReviewCommandFixture(() => ({ duration: 6, time: 1, advanced }));
-  const onActionAudio = vi.fn();
-  const onAudition = vi.fn();
-  const onKeyAnimation = vi.fn();
-  let pending: ReturnType<typeof createReviewInteractionEditor>['pendingKeyPress'] = null;
-  let commitRender: (() => void) | null = null;
-  const makeEditor = () =>
-    createReviewInteractionEditor({
-      advanced,
-      commands,
-      duration: 6,
-      time: 1,
-      pendingKeyPress: pending,
-      readPendingKeyPress: () => pending,
-      setPendingKeyPress: (next) => {
-        pending = next;
-        commitRender?.();
-      },
-      setMode: vi.fn(),
-      setActiveSelection: vi.fn(),
-      seek: vi.fn(),
-      beforeAction: (action) => action(),
-      canStart: () => true,
-      setInteractionTimeline: (update) => {
-        advanced.interactionTimeline = update(
-          advanced.interactionTimeline ?? { presses: [], overrides: [] }
-        );
-      },
-      setKeyAnimations: (update) => {
-        advanced.keyAnimations = update(advanced.keyAnimations ?? []);
-      },
-      setClickAnimations: (update) => {
-        advanced.clickAnimations = update(advanced.clickAnimations ?? []);
-      },
-    });
-  makeEditor().startKeyboardDraft();
-  const draftId = pending!.id;
-  function Harness() {
-    const [, setTick] = useState(0);
-    commitRender = () => setTick((n) => n + 1);
-    const editor = makeEditor();
-    const press = advanced.interactionTimeline?.presses.find((item) => item.id === draftId);
-    const activeMarker: ReviewTelemetryMarker = {
-      ref: { kind: 'action', id: draftId },
-      eventType: 'KEY',
-      start: press?.start ?? pending!.start,
-      end: press?.end ?? pending!.end,
-      target: press?.label ?? '',
-    };
-    return (
-      <ReviewActionProperties
-        marker={activeMarker}
-        plan={plan}
-        busy={false}
-        interactionEditor={editor}
-        keyAnimations={advanced.keyAnimations}
-        onKeyAnimation={onKeyAnimation}
-        onActionAudio={onActionAudio}
-        onAudition={onAudition}
-        onEdit={vi.fn()}
-        onFocus={vi.fn()}
-      />
-    );
+it.each(['visible', 'inert'] as const)(
+  'respects %s inspector focus after a keyboard edit',
+  (mode) => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const prevScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = vi.fn();
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const advanced = createQuickEditAdvancedState();
+    const commands = createReviewCommandFixture(() => ({ duration: 6, time: 1, advanced }));
+    const onActionAudio = vi.fn();
+    const onAudition = vi.fn();
+    const onKeyAnimation = vi.fn();
+    let pending: ReturnType<typeof createReviewInteractionEditor>['pendingKeyPress'] = null;
+    let commitRender: (() => void) | null = null;
+    const makeEditor = () =>
+      createReviewInteractionEditor({
+        advanced,
+        commands,
+        duration: 6,
+        time: 1,
+        pendingKeyPress: pending,
+        readPendingKeyPress: () => pending,
+        setPendingKeyPress: (next) => {
+          pending = next;
+          commitRender?.();
+        },
+        setMode: vi.fn(),
+        setActiveSelection: vi.fn(),
+        seek: vi.fn(),
+        beforeAction: (action) => action(),
+        canStart: () => true,
+        setInteractionTimeline: (update) => {
+          advanced.interactionTimeline = update(
+            advanced.interactionTimeline ?? { presses: [], overrides: [] }
+          );
+        },
+        setKeyAnimations: (update) => {
+          advanced.keyAnimations = update(advanced.keyAnimations ?? []);
+        },
+        setClickAnimations: (update) => {
+          advanced.clickAnimations = update(advanced.clickAnimations ?? []);
+        },
+      });
+    makeEditor().startKeyboardDraft();
+    const draftId = pending!.id;
+    function Harness() {
+      const [, setTick] = useState(0);
+      commitRender = () => setTick((n) => n + 1);
+      const editor = makeEditor();
+      const press = advanced.interactionTimeline?.presses.find((item) => item.id === draftId);
+      const activeMarker: ReviewTelemetryMarker = {
+        ref: { kind: 'action', id: draftId },
+        eventType: 'KEY',
+        start: press?.start ?? pending!.start,
+        end: press?.end ?? pending!.end,
+        target: press?.label ?? '',
+      };
+      return (
+        <ReviewActionProperties
+          marker={activeMarker}
+          plan={plan}
+          busy={false}
+          interactionEditor={editor}
+          keyAnimations={advanced.keyAnimations}
+          onKeyAnimation={onKeyAnimation}
+          onActionAudio={onActionAudio}
+          onAudition={onAudition}
+          onEdit={vi.fn()}
+          onFocus={vi.fn()}
+        />
+      );
+    }
+    try {
+      act(() => root.render(<Harness />));
+      const draftCombobox = host.querySelector<HTMLInputElement>(
+        '[data-ui="gallery.videoReview.keyboardChord"] [role="combobox"]'
+      )!;
+      expect(document.activeElement).toBe(draftCombobox);
+
+      act(() =>
+        host
+          .querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-action-audio"]')!
+          .click()
+      );
+      expect(
+        host.querySelector<HTMLFieldSetElement>(
+          '[data-ui="gallery.videoReview.actionAudioFields"]'
+        )!.disabled
+      ).toBe(true);
+      expect(
+        host.querySelector<HTMLButtonElement>(
+          `[aria-label="${translate('gallery.videoReview.actionAudioListen')}"]`
+        )!.disabled
+      ).toBe(true);
+
+      act(() =>
+        host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-display"]')!.click()
+      );
+      const combobox = host.querySelector<HTMLInputElement>(
+        '[data-ui="gallery.videoReview.keyboardChord"] [role="combobox"]'
+      )!;
+      act(() => {
+        combobox.focus();
+        combobox.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+      });
+      act(() => {
+        if (mode === 'inert') host.setAttribute('inert', '');
+        combobox.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      });
+
+      expect(pending).toBeNull();
+      expect(advanced.interactionTimeline?.presses).toHaveLength(1);
+      const committedCombobox = host.querySelector<HTMLInputElement>(
+        '[data-ui="gallery.videoReview.keyboardChord"] [role="combobox"]'
+      )!;
+      if (mode === 'inert') {
+        expect(document.activeElement).not.toBe(committedCombobox);
+        host.removeAttribute('inert');
+      } else expect(document.activeElement).toBe(committedCombobox);
+
+      act(() =>
+        host
+          .querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-action-audio"]')!
+          .click()
+      );
+      expect(
+        host.querySelector<HTMLFieldSetElement>(
+          '[data-ui="gallery.videoReview.actionAudioFields"]'
+        )!.disabled
+      ).toBe(false);
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+      HTMLElement.prototype.scrollIntoView = prevScrollIntoView;
+      vi.unstubAllGlobals();
+    }
   }
-  try {
-    act(() => root.render(<Harness />));
-    const draftCombobox = host.querySelector<HTMLInputElement>(
-      '[data-ui="gallery.videoReview.keyboardChord"] [role="combobox"]'
-    )!;
-    expect(document.activeElement).toBe(draftCombobox);
-
-    act(() =>
-      host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-action-audio"]')!.click()
-    );
-    expect(
-      host.querySelector<HTMLFieldSetElement>('[data-ui="gallery.videoReview.actionAudioFields"]')!
-        .disabled
-    ).toBe(true);
-    expect(
-      host.querySelector<HTMLButtonElement>(
-        `[aria-label="${translate('gallery.videoReview.actionAudioListen')}"]`
-      )!.disabled
-    ).toBe(true);
-
-    act(() =>
-      host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-display"]')!.click()
-    );
-    const combobox = host.querySelector<HTMLInputElement>(
-      '[data-ui="gallery.videoReview.keyboardChord"] [role="combobox"]'
-    )!;
-    act(() => {
-      combobox.focus();
-      combobox.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
-    });
-    act(() => {
-      combobox.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-    });
-
-    expect(pending).toBeNull();
-    expect(advanced.interactionTimeline?.presses).toHaveLength(1);
-    const committedCombobox = host.querySelector<HTMLInputElement>(
-      '[data-ui="gallery.videoReview.keyboardChord"] [role="combobox"]'
-    )!;
-    expect(document.activeElement).toBe(committedCombobox);
-
-    act(() =>
-      host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-action-audio"]')!.click()
-    );
-    expect(
-      host.querySelector<HTMLFieldSetElement>('[data-ui="gallery.videoReview.actionAudioFields"]')!
-        .disabled
-    ).toBe(false);
-  } finally {
-    act(() => root.unmount());
-    host.remove();
-    HTMLElement.prototype.scrollIntoView = prevScrollIntoView;
-    vi.unstubAllGlobals();
-  }
-});
+);

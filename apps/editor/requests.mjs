@@ -528,8 +528,10 @@ const topics = new Map([
       aliases: ['trim', 'retime', 'timeline'],
       use: 'Change cuts and speed in one batch.',
       tools: { 'edit.batch': ['cut', 'speed', 'update', 'delete', 'duplicate'] },
-      fields: { special: ['edits'] },
+      fields: { special: ['edits', 'clips'] },
       steps: [
+        'Use tracks clips to read clip IDs. ' +
+          'With more than one insertion, set clipId on each timeline item and use one clip per batch.',
         'Inspect the current IDs. Use one timeline array. Check result timing before you place titles.',
       ],
     },

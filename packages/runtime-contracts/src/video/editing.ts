@@ -298,14 +298,22 @@ const timelineId = z
   .min(1)
   .max(8192)
   .describe('Raw edit ID or edits/@ID from tracks.read.');
+const clipId = id
+  .refine((value) => value === value.trim())
+  .optional()
+  .describe(
+    'Use the id from tracks.read path ["clips"] to select one video clip. ' +
+      'Use source seconds inside that clip. Repeat the same clipId on each timeline item in a batch.'
+  );
 const revisions = [
-  z.strictObject({ kind: z.literal('update'), id: timelineId, changes: trackChanges }),
-  z.strictObject({ kind: z.literal('delete'), id: timelineId }),
-  z.strictObject({ kind: z.literal('duplicate'), id: timelineId, changes: trackChanges }),
+  z.strictObject({ kind: z.literal('update'), clipId, id: timelineId, changes: trackChanges }),
+  z.strictObject({ kind: z.literal('delete'), clipId, id: timelineId }),
+  z.strictObject({ kind: z.literal('duplicate'), clipId, id: timelineId, changes: trackChanges }),
 ] as const;
 const insertions = [
   z.strictObject({
     kind: z.literal('transition'),
+    clipId,
     ...bounds,
     split: z.number().optional(),
     effect: trackValues,
@@ -314,6 +322,7 @@ const insertions = [
   }),
   z.strictObject({
     kind: z.literal('cut'),
+    clipId,
     ...bounds,
     transition: trackValues.optional(),
     dissolve: z
@@ -322,12 +331,14 @@ const insertions = [
   }),
   z.strictObject({
     kind: z.literal('speed'),
+    clipId,
     ...bounds,
     rate: z.number().positive(),
     audio: z.enum(['speed', 'mute']),
   }),
   z.strictObject({
     kind: z.literal('freeze'),
+    clipId,
     shiftAudio: z.boolean().optional(),
     shiftCamera: z.boolean().optional(),
     at: z.number().nonnegative(),
@@ -962,8 +973,16 @@ const taskFields = {
   text: z.string(),
   context: z.discriminatedUnion('kind', [
     z.strictObject({ kind: z.literal('project') }),
-    z.strictObject({ kind: z.literal('point'), time: z.number(), timeDomain: z.literal('source') }),
-    z.strictObject({ kind: z.literal('range'), ...bounds, timeDomain: z.literal('source') }),
+    z.strictObject({
+      kind: z.literal('point'),
+      time: z.number(),
+      timeDomain: z.enum(['source', 'result']),
+    }),
+    z.strictObject({
+      kind: z.literal('range'),
+      ...bounds,
+      timeDomain: z.enum(['source', 'result']),
+    }),
     z.strictObject({
       kind: z.literal('element'),
       type: z.string(),
@@ -1153,6 +1172,7 @@ export const editingTools = [
   tool(
     'tracks.read',
     'Read track data and switches. Omit path for all fields or select a path like ["zoom","regions"].' +
+      ' Read ["clips"] for exact video clip IDs, source bounds and timeline edits.' +
       ' Page objects without id or at, or captured event references. Use no path with pages.',
     {
       ...pageFields,

@@ -168,14 +168,21 @@ function measureHeaderWidth(header: HTMLElement, compactWidth: boolean) {
   if (!compactWidth && header.querySelector('[data-ui="gallery.videoReview.trackListWidth"]'))
     return 129;
   const settings = header.querySelectorAll<HTMLElement>(
-    '[role=switch], .review-track-reorder, .review-track-pin, [data-review-row-visibility], [data-review-track-locked]'
+    '[data-review-disclosure],[role=switch], .review-track-reorder, ' +
+      '.review-track-pin, [data-review-row-visibility], [data-review-track-locked]'
   );
   const controlsWidth = [...settings].reduce(
     (width, control) => width + control.offsetWidth + 4,
     0
   );
   const label = compactWidth ? null : header.querySelector<HTMLElement>('[data-track-label]');
-  return (label?.scrollWidth ?? 0) + (actions?.scrollWidth ?? 0) + controlsWidth + 44;
+  return (
+    (header.hasAttribute('data-review-header-detail') ? 24 : 0) +
+    (label?.scrollWidth ?? 0) +
+    (actions?.scrollWidth ?? 0) +
+    controlsWidth +
+    44
+  );
 }
 
 function syncObservedTargets(

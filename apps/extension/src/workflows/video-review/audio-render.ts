@@ -1,4 +1,6 @@
 import type { AudioProcessing } from '@sniptale/runtime-contracts/audio-effects';
+import type { ReviewSequence } from '../../features/video/review/montage/model';
+import type { ReviewOriginal } from './original-source';
 import { createReviewProcessedClip, hasReviewAudioProcessing } from './audio-clip-processing';
 import type { AudioProcessingRenderer } from '../../features/video/audio/effects/prepare';
 import { CANONICAL_AUDIO_RATE } from '../../features/video/audio/effects/source';
@@ -29,7 +31,17 @@ import {
 import type { QuickEditAudioPlanEntry } from '../../features/video/review/advanced/audio-plan';
 import { createReviewAudioClipRenderer, type ReviewAudioClipRenderer } from './audio-clip-render';
 
+/** Borrowed revision and file reads. The transport or export owns the media view. */
+export interface ReviewSequenceAudio {
+  sequence: ReviewSequence;
+  media: {
+    read(sourceId: string, signal: AbortSignal): Promise<{ file: ReviewOriginal }>;
+  };
+}
+
 export interface ReviewExportClipPlan {
+  /** Sequence clips own the entire source mix, independent of the opening file's layout. */
+  sequenceMix?: true;
   /** Fragment-local entries: output time is already shifted into the fragment. */
   entries: readonly QuickEditAudioPlanEntry[];
   /** Compact globally admitted action cues; never expands a whole typing interval. */
@@ -134,7 +146,14 @@ export async function* renderReviewAudio(
   const renderer = clipRenderer ?? createReviewAudioClipRenderer();
   try {
     for (const part of reviewExportAudioParts(segment, muted, exportAudio)) {
-      yield* renderReviewAudioPart(track, part.segment, part.muted, signal, renderer, exportAudio);
+      yield* renderReviewAudioPart(
+        exportAudio?.sequenceMix ? null : track,
+        part.segment,
+        part.muted,
+        signal,
+        renderer,
+        exportAudio
+      );
     }
   } finally {
     if (!clipRenderer) renderer.dispose?.();
@@ -437,13 +456,15 @@ async function scheduleClipWindows(
       }),
     ].sort(([left], [right]) => left - right);
     let first = true;
+    let previous = -Infinity;
     for (const [local, value] of points) {
       const at = leadSeconds + (entry.timelineStart + local - outStart);
       if (at < 0 || at > windowEndAt) continue;
-      if (first) {
+      if (first || local === previous) {
         gain.gain.setValueAtTime(value, Math.max(0, at));
         first = false;
       } else gain.gain.linearRampToValueAtTime(value, at);
+      previous = local;
     }
     const tailGain = buildQuickEditClipEnvelope({
       entry,
@@ -452,7 +473,7 @@ async function scheduleClipWindows(
       until: localTo,
     })[0]![1];
     if (first) gain.gain.setValueAtTime(tailGain, windowEndAt);
-    else gain.gain.linearRampToValueAtTime(tailGain, windowEndAt);
+    else if (!entry.sequenceGain) gain.gain.linearRampToValueAtTime(tailGain, windowEndAt);
     source.start(
       (direct ? leadSeconds : 0) + (audibleFrom - outStart),
       direct ? offset : 0,

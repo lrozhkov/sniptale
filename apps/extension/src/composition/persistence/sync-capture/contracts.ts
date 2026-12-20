@@ -145,6 +145,8 @@ export type CapturedMediaRows = { savedIndependently?: boolean } & (
 export interface CapturedVideoReviewRows {
   review: VideoWorkspaceSnapshot;
   source: CapturedMediaRows;
+  /** Other distinct originals in the baseline, active project and both sides of the cursor. */
+  reviewSources?: CapturedMediaRows[];
   recordings?: StoredRecordingEntry[];
   projectExports?: StoredProjectExportEntry[];
   assets: StoredProjectAssetEntry[];

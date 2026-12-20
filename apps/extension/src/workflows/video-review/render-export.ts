@@ -343,6 +343,7 @@ interface ReviewRenderSource {
 /** Opens the render media: verified source tracks, audio codec probe, canvas, background. */
 async function openReviewRenderSource(
   args: {
+    montage?: ReviewFrameExportInput['montage'];
     file: Blob;
     index: ReviewMediaIndex;
     signal: AbortSignal;
@@ -370,10 +371,13 @@ async function openReviewRenderSource(
     !!args.exportAudio ||
     (preparation.container === 'webm' && audio?.codec === 'aac');
   const processedAudio = processing
-    ? await chooseReviewAudioCodec(audio ?? null, preparation.container)
+    ? await chooseReviewAudioCodec(
+        args.exportAudio?.sequenceMix ? null : (audio ?? null),
+        preparation.container
+      )
     : null;
   if (processing && !processedAudio) throw new Error('Audio processing is unavailable.');
-  const sourceSize = {
+  const sourceSize = args.montage?.canvas ?? {
     width: Math.round(await video.getDisplayWidth()),
     height: Math.round(await video.getDisplayHeight()),
   };

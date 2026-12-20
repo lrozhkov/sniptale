@@ -424,6 +424,43 @@ function rectanglePiece(clip: ReviewShapeClip, start: number, end: number) {
   return part;
 }
 
+function splitLinkedTitle(
+  title: ReviewAnnotationTextClip,
+  rightId: string,
+  time: number,
+  segments: readonly ReviewTimeSegment[]
+): ReviewAnnotationTextClip[] {
+  if (!title.parent) return [title];
+  const { slices } = projectReviewAnnotationTextClip(title, segments);
+  const next = slices.find((slice) => slice.end > time);
+  if (!next) return [title];
+  const parent = { ...title.parent, id: rightId };
+  if (slices[0]!.start >= time) return [{ ...title, parent }];
+  // A cut in a gap belongs to the first visible frame on the right.
+  const spans =
+    title.visualAnchor &&
+    splitReviewVisualAnchor(title.visualAnchor, segments, Math.max(time, next.start));
+  const cut = spans ? title.start + spans.elapsed : time;
+  if (cut <= title.start || cut >= title.end || (spans && !spans.left.length))
+    throw new Error('invalid-split');
+  return [
+    {
+      ...title,
+      end: cut,
+      phaseOut: (title.phaseOut ?? 0) + (title.end - cut),
+      ...(spans ? { visualAnchor: spans.left } : {}),
+    },
+    {
+      ...title,
+      id: crypto.randomUUID(),
+      parent,
+      start: cut,
+      phaseIn: (title.phaseIn ?? 0) + (cut - title.start),
+      ...(spans ? { visualAnchor: spans.right } : {}),
+    },
+  ];
+}
+
 /** Split on the visible result clock, keeping both pieces between the same neighbouring layers. */
 export function splitReviewRectangle(
   lane: ReviewAnnotationEffects | undefined,
@@ -463,25 +500,26 @@ export function splitReviewRectangle(
       for (const key of curve)
         if (owner.get(key.id) !== (part === left)) key.id = crypto.randomUUID();
   }
-  const layers = [...lane.instances, ...(lane.textClips ?? []), ...(lane.shapeClips ?? [])].sort(
+  const textClips = lane.textClips?.flatMap((title) =>
+    title.parent?.id === id ? splitLinkedTitle(title, right.id, time, segments) : [title]
+  );
+  const shapeClips = lane.shapeClips!.flatMap((item) => (item.id === id ? [left, right] : [item]));
+  // Each pair starts in the same slot. Stable order puts its right piece immediately after it.
+  const layers = [...lane.instances, ...(textClips ?? []), ...shapeClips].sort(
     (a, b) => a.order - b.order
   );
-  const orders = new Map(
-    layers.map((item, index) => [item.id, index + Number(item.order > clip.order)])
-  );
+  const orders = new Map(layers.map((item, index) => [item.id, index]));
   const reorder = <T extends { id: string; order: number }>(c: T): T => ({
     ...c,
     order: orders.get(c.id)!,
   });
-  left.order = orders.get(id)!;
-  right.order = left.order + 1;
   return {
     rightId: right.id,
     lane: {
       ...lane,
       instances: lane.instances.map(reorder),
-      ...(lane.textClips ? { textClips: lane.textClips.map(reorder) } : {}),
-      shapeClips: lane.shapeClips!.flatMap((c) => (c.id === id ? [left, right] : [reorder(c)])),
+      ...(textClips ? { textClips: textClips.map(reorder) } : {}),
+      shapeClips: shapeClips.map(reorder),
     },
   };
 }
@@ -530,6 +568,38 @@ function groupPlacement(
     }
   }
   return { start, end: start + (clip.end - clip.start), visualAnchor };
+}
+
+/** A body drag translates every linked title. Resizing either edge keeps its authored timing. */
+export function moveReviewGroup(
+  lane: ReviewAnnotationEffects,
+  before: ReviewShapeClip,
+  after: ReviewShapeClip,
+  segments: readonly ReviewTimeSegment[]
+): ReviewAnnotationEffects {
+  const startDelta = after.start - before.start;
+  const endDelta = after.end - before.end;
+  if (
+    !startDelta ||
+    Math.abs(startDelta - endDelta) > VISUAL_EDGE_TOLERANCE ||
+    !lane.textClips?.some((title) => title.parent?.id === before.id)
+  )
+    return lane;
+  const origin = projectReviewAnnotationTextClip(before, segments).slices[0]?.start;
+  const at = projectReviewAnnotationTextClip(after, segments).slices[0]?.start;
+  if (origin === undefined || at === undefined) throw new Error('inactive-group-member');
+  let budget = MAX_TOTAL_TEXT_ANCHOR_SPANS;
+  for (const clip of [...(lane.shapeClips ?? []), ...lane.textClips]) {
+    if (!('parent' in clip && clip.parent?.id === before.id))
+      budget -= clip.visualAnchor?.length ?? 0;
+  }
+  const textClips = lane.textClips.map((title) => {
+    if (title.parent?.id !== before.id) return title;
+    const placed = groupPlacement(title, origin, at, segments, budget, Infinity);
+    budget -= placed.visualAnchor?.length ?? 0;
+    return { ...title, ...placed };
+  });
+  return { ...lane, textClips };
 }
 
 export function copyReviewGroup(

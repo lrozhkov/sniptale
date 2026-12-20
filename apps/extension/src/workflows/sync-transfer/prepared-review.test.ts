@@ -1,9 +1,21 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import type { AssetRef } from '../../composition/persistence/assets';
-import { buildProjectAssetMediaEntry } from '../../composition/persistence/media-library/entry-mapping';
+import {
+  buildProjectAssetMediaEntry,
+  buildRecordingMediaEntry,
+} from '../../composition/persistence/media-library/entry-mapping';
 import { createProjectAssetEntry } from '../../composition/persistence/projects/index.test-support';
-import { workspace as reviewWorkspace } from '../../composition/persistence/review-workspaces/backup-restore.test-support';
+import {
+  sequenceBackupWorkspace,
+  snapshotDatabase,
+  workspace as reviewWorkspace,
+} from '../../composition/persistence/review-workspaces/backup-restore.test-support';
+import { readVideoReviewForBackup } from '../../composition/persistence/review-workspaces/backup-restore';
+import { parseCapturedVideoReviewRows } from '../../composition/persistence/sync-capture/review-snapshot';
+import { parseApplyPreparedVideoReviewReplicaInput } from '../../composition/persistence/sync-capture/apply-review';
+import { planRecordingGroup, planSequenceEdit } from '../../features/video/review/montage/history';
+import { replayReviewHistory } from '../../features/video/review/document';
 import { encodePortableReviewAssetRefs } from '../../composition/persistence/review-workspaces/asset-refs';
 import type { VideoWorkspace } from '../../composition/persistence/review-workspaces/contracts';
 import { materializeVideoWorkspaceProject } from '../../composition/persistence/review-workspaces/project-metadata';
@@ -202,6 +214,140 @@ it.each([false, true])(
     expect(root.assets.some((asset) => asset.ref.assetId === 'local-original')).toBe(false);
   }
 );
+
+it('preserves a remaining group microphone through capture, portable transport and admission', async () => {
+  const workspace = sequenceBackupWorkspace(0);
+  const file = {
+    id: 'mic',
+    filename: 'mic.webm',
+    mimeType: 'audio/webm',
+    size: 7,
+    createdAt: 1,
+    recordingGroup: {
+      groupId: 'capture-one',
+      role: 'microphone' as const,
+      order: 1,
+      sourceLabel: null,
+      startedAt: 1.75,
+    },
+  };
+  const recording = { ...file, assetId: 'original-mic' };
+  const media = buildRecordingMediaEntry(recording);
+  const source = {
+    ...workspace.source,
+    id: 'M',
+    mediaId: media.id,
+    assetId: recording.assetId,
+    width: 0,
+    height: 0,
+    mimeType: file.mimeType,
+    size: file.size,
+    hasAudio: true,
+    recording: { id: 'mic', groupId: 'capture-one', role: 'microphone' as const, startedAt: 1.75 },
+  };
+  const group = planRecordingGroup(
+    workspace.baseline!.sequence!,
+    [{ source, offset: 1.75 }],
+    () => 'voice'
+  );
+  workspace.baseline!.sequence = planSequenceEdit(
+    group.after,
+    { kind: 'delete-track', trackId: 'screen' },
+    () => 'remove'
+  )!.after;
+  const next = planSequenceEdit(
+    workspace.baseline!.sequence,
+    { kind: 'background', range: { start: 0, end: 1 } },
+    () => 'background'
+  )!;
+  const before = workspace.baseline!.advancedContent;
+  const after = {
+    ...before,
+    audio: {
+      ...before.audio,
+      original: {
+        ...before.audio.original,
+        volume: 0.22,
+      },
+    },
+  };
+  workspace.history = [
+    {
+      id: 'batch',
+      at: 2,
+      target: 'sequence',
+      action: 'background',
+      change: next.change,
+      content: { before, after },
+    },
+  ];
+  const rows = {
+    review: { workspace, draft: null },
+    source: {
+      media,
+      recording,
+      ref: ref(recording.assetId, file.mimeType, file.size),
+      telemetry: null,
+    },
+    assets: [],
+    refs: [],
+    media: [],
+    privateReviews: [],
+  };
+  expect(parseCapturedVideoReviewRows(rows)).not.toBeNull();
+  const portable = await readVideoReviewForBackup({
+    aggregateId: workspace.aggregateId,
+    sourceAssetId: recording.assetId,
+    db: { ...snapshotDatabase(undefined, undefined), frozenReview: rows.review },
+  });
+  const metadata = parsePortableMediaMetadata({
+    entry: { ...media, id: workspace.aggregateId },
+    originalObjectId: 'original',
+    recording: { entry: file },
+    videoReview: encodePortableReviewAssetRefs(portable),
+  });
+  const dependency = {
+    entry: media,
+    ref: ref('new-mic', file.mimeType, file.size),
+    expectedGeneration: 1,
+    expectedBasis: ['source'],
+  };
+  const root = await preparePortableVideoReviewRoot({
+    metadata,
+    sourceMediaId: media.id,
+    dependencies: [dependency],
+    expectedLocalGeneration: 0,
+    refFor: () => dependency.ref,
+  });
+  expect(root.review.workspace.baseline?.sequence?.sources).toEqual([
+    { ...source, assetId: 'new-mic' },
+  ]);
+  const synced = root.review.workspace;
+  expect(synced.cursor).toBe(0);
+  expect(replayReviewHistory(synced.history, 1, synced.source, synced.baseline)).toMatchObject({
+    sequence: { backgrounds: [{ start: 0, end: 1 }] },
+    advancedContent: after,
+  });
+  const command = {
+    root,
+    operationId: 'apply-mic',
+    sourceDigest: 'a'.repeat(64),
+    spaceId: 'space',
+    profileCreatedAt: 1,
+    connectionGeneration: 1,
+    expectedLocalGeneration: 0,
+    expectedBasis: [],
+    expectedWorkspaceRevision: null,
+    dependencies: [dependency],
+  };
+  expect(parseApplyPreparedVideoReviewReplicaInput(command)).not.toBeNull();
+  expect(
+    parseApplyPreparedVideoReviewReplicaInput({
+      ...command,
+      dependencies: [{ ...dependency, entry: { ...media, recordingGroup: undefined } }],
+    })
+  ).toBeNull();
+});
 
 it('preserves a Source deletion batch in the synced review redo tail', async () => {
   const first = {
@@ -480,7 +626,6 @@ it('prepares portable sync review containing timelineDeleteBatch in redo suffix 
     applyReviewOperation,
     CANONICAL_REVIEW_EDIT_FLAGS,
     createReviewTimelineDeleteOperation,
-    replayReviewHistory,
     reviewAdvancedContentBaseline,
   } = await import('../../features/video/review/document');
   const cut = {

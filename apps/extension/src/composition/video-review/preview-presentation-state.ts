@@ -1,3 +1,4 @@
+import { excludeLayerVisuals } from '../../features/video/review/montage/layer-content';
 import type { ReviewAnnotationMovement } from './annotation-effects-editor';
 import type { ReviewAnnotationEffect } from '../../features/video/review/annotation-effects/types';
 import { areQuickEditSpotlightAreasEqual } from '../../features/video/project/scene/focus-appearance';
@@ -44,6 +45,7 @@ type FocusAreaGesture = {
 
 /** Stage geometry and transport remain caller-owned; scene regions already include editor drafts. */
 export interface PresentationInput {
+  montage?: import('../../workflows/video-review/sequence-frames').ReviewSequenceExecution;
   video: RefObject<HTMLVideoElement | null>;
   host: RefObject<HTMLDivElement | null>;
   sourceIdentity: string;
@@ -145,6 +147,8 @@ export function createPresentationFrameStatistics() {
 }
 
 export type Description = {
+  montage?: PresentationInput['montage'];
+  montageRevision?: number;
   annotationMove?: { instance: ReviewAnnotationEffect; baseline: Scene } | undefined;
   interactionKey?: PreviewSceneKey | undefined;
   sceneKey?: PreviewSceneKey | undefined;
@@ -179,7 +183,7 @@ export function resolvePresentationDescription(
 ): StableDescription {
   const hasClickOverrides = Object.keys(clicks).length > 0;
   const scene: Scene = {
-    ...input.scene,
+    ...excludeLayerVisuals(input.scene, input.montage?.sequence),
     // Live overlays retain burn-in authority so caption admission ignores editor-only comments.
     showEditorComments: true,
     comments: input.scene.comments.map((comment) => ({
@@ -198,8 +202,13 @@ export function resolvePresentationDescription(
   };
   const playingIntent = input.playing || (!!input.registerVisualStart && !!input.preparingPlayback);
   const position = input.readPosition?.();
+  // Snapshot the execution for a frame, including work queued behind a previous decode.
+  const montageRevision =
+    (previous?.description.montageRevision ?? 0) +
+    Number(previous?.description.montage !== input.montage);
   const context = [
     input.sourceIdentity,
+    montageRevision,
     input.annotationGesture,
     input.focusAreaGesture,
     input.canonical,
@@ -238,6 +247,8 @@ export function resolvePresentationDescription(
       key,
       generation: (previous?.generation ?? 0) + 1,
       description: {
+        montage: input.montage,
+        montageRevision,
         interactionKey:
           interacting && !playingIntent
             ? (annotationInteractionKey(scene, input.annotationGesture, context) ??

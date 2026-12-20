@@ -186,7 +186,7 @@ export function ReviewAudioWaveform(props: {
   }, [gainPoints, buckets, levelAt, localAt, viewport.start, viewport.end]);
   const path = useMemo(() => {
     const wave = props.waveform;
-    if (!wave || !wave.peaks.length) return '';
+    if (!wave || (!wave.peaks.length && detail?.wave !== wave)) return '';
     const count = Math.min(buckets, Math.max(wave.peaks.length, detail?.value.peaks.length ?? 0));
     let result = '';
     for (let i = 0; i < count; i++) {

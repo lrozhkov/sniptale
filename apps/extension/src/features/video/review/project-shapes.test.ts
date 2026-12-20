@@ -22,7 +22,10 @@ import {
   reviewShapeAt,
 } from './annotation-effects/shape';
 import { parseReviewAnnotationEffects } from './annotation-effects/validation';
-import { createReviewAnnotationTextClip } from './annotation-effects/text-animation';
+import {
+  createReviewAnnotationTextClip,
+  sampleReviewAnnotationText,
+} from './annotation-effects/text-animation';
 import { prepareReviewAnnotationAppend } from './annotation-effects/types';
 import { loadQuickEditAdvancedContentState } from './advanced/validation';
 import { resolveQuickEditEffectiveState } from './advanced/effective';
@@ -875,3 +878,42 @@ it.each(['inspector', 'track'] as const)(
     expect(shape.keys.x![0]!.at).toBe(1.6);
   }
 );
+
+it('splits the linked titles of a copied group with their shape and preserves animation phase', () => {
+  const shape = createReviewRectangle(0, 3, 0);
+  const title = createReviewAnnotationTextClip('linked', 'Row', 0, 3, 1);
+  title.binding = 'timeline';
+  title.parent = shapeParent(shape.id, reviewShapeAt(shape, 0)!);
+  title.entrance = { ...title.entrance, preset: 'fade', duration: 0.5 };
+  title.loop = { preset: 'sway', amount: 1, period: 2 };
+  title.exit = { ...title.exit, preset: 'fade', duration: 0.5 };
+  const later = { ...title, id: 'later', text: 'Later', order: 2, start: 2 };
+  const segments = buildReviewTimeMap(12, []);
+  const copy = copyReviewGroup(
+    { enabled: true, instances: [], shapeClips: [shape], textClips: [title, later] },
+    shape.id,
+    6,
+    segments
+  );
+  const { lane, rightId } = splitReviewRectangle(copy.lane, copy.copyId, 7, segments);
+  const checked = parseReviewAnnotationEffects(JSON.parse(JSON.stringify(lane)), segments);
+  const children = checked?.textClips;
+  expect(children?.slice(0, 2)).toEqual([title, later]);
+  expect(children?.slice(2)).toMatchObject([
+    { id: copy.lane.textClips[2]!.id, start: 6, end: 7, parent: { id: copy.copyId } },
+    { start: 7, end: 9, parent: { id: rightId } },
+    { id: copy.lane.textClips[3]!.id, start: 8, end: 9, parent: { id: rightId } },
+  ]);
+  const next = splitReviewRectangle(lane, rightId, 8, segments);
+  for (const at of [6.25, 6.99, 7, 7.25, 8, 8.75]) {
+    const visible = next.lane.textClips!.filter(
+      (child) => child.text === title.text && sampleReviewAnnotationText(child, at, segments)
+    );
+    expect(visible).toHaveLength(1);
+    expect(sampleReviewAnnotationText(visible[0]!, at, segments)).toEqual(
+      sampleReviewAnnotationText(copy.lane.textClips[2]!, at, segments)
+    );
+  }
+  expect(copy.lane.textClips).toHaveLength(4);
+  expect(copy.lane.shapeClips).toHaveLength(2);
+});

@@ -29,6 +29,22 @@ it('publishes unique strict object tools and versioned writes', () => {
       expect(tool.inputSchema.required).toEqual(expect.arrayContaining(['version']));
   }
 });
+it('accepts a bounded video clip id on timeline edits and rejects foreign selectors', () => {
+  const write = { version: crypto.randomUUID(), requestId: crypto.randomUUID() };
+  const edit = { kind: 'cut', start: 1, end: 2, clipId: 'part-a' };
+  const single = { ...write, type: 'timeline.edit', edit };
+  expect(parseEditingRequest(single)).toEqual(single);
+  const batch = {
+    ...write,
+    type: 'edit.batch',
+    timeline: [edit, { kind: 'delete', clipId: edit.clipId, id: 'existing' }],
+    operations: [],
+  };
+  expect(parseEditingRequest(batch)).toEqual(batch);
+  for (const clipId of [1, null, '', ' A', 'A ', 'x'.repeat(257)])
+    expect(() => parseEditingRequest({ ...single, edit: { ...edit, clipId } })).toThrow();
+  expect(() => parseEditingRequest({ ...single, edit: { ...edit, mediaId: 'other' } })).toThrow();
+});
 it('refuses arbitrary snapshots and unrecognized operations', () => {
   expect(() => parseEditingRequest({ type: 'project.inspect', history: [] })).toThrow(
     'invalid-request'
@@ -594,4 +610,28 @@ it('refuses oversized layouts and degenerate coordinates before applying a batch
     { area: { ...area, y: 1, height: Number.MIN_VALUE }, rows: [{ text: 'X', ref: 'x' }] },
   ])
     expect(() => layout([{ ...groups[0], ...patch }])).toThrow();
+});
+
+it('accepts source and result times for review task intervals while rejecting unknown clocks', () => {
+  const schema = editorTools.find((tool) => tool.name === 'review.list')!.output;
+  const validate = (timeDomain: string) =>
+    schema.safeParse({
+      version: crypto.randomUUID(),
+      total: 2,
+      tasks: [
+        { kind: 'point', time: 10, timeDomain },
+        { kind: 'range', start: 10, end: 12, timeDomain },
+      ].map((context, i) => ({
+        noteId: 'n' + i,
+        state: 'draft',
+        text: 'Task',
+        context,
+        missing: false,
+        resultSlices: [],
+        messages: [],
+      })),
+    }).success;
+  expect(validate('source')).toBe(true);
+  expect(validate('result')).toBe(true);
+  expect(validate('unknown')).toBe(false);
 });

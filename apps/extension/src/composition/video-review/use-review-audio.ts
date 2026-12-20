@@ -1,3 +1,4 @@
+import type { SequenceAudioControls } from './use-sequence-audio';
 import { ReviewAudioContext, type ReviewAudioAsset } from './review-resources';
 import { heldVoiceoverDisplay } from '../../features/video/review/held-audio-edit';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
@@ -37,6 +38,7 @@ import type { ReviewSelectionSeekIntent } from './use-review-selection';
 export type ReviewAudioLane = 'voiceover' | 'music';
 
 type ReviewAudioArgs = {
+  sequenceAudio?: SequenceAudioControls | undefined;
   audio: QuickEditAudioState;
   audioTimeline?: readonly ReviewTimeSegment[] | undefined;
   setAudio(update: (audio: QuickEditAudioState) => QuickEditAudioState, discrete?: boolean): void;
@@ -101,6 +103,7 @@ export function useReviewAudio(args: ReviewAudioArgs) {
   });
   return {
     ...original,
+    ...(args.sequenceAudio ? { sequenceAudio: args.sequenceAudio } : {}),
     assets,
     selectedId,
     setSelectedId: setSelected,
@@ -151,11 +154,14 @@ export function useReviewAudio(args: ReviewAudioArgs) {
       setSelected(clip.id, lane, context, { kind: 'preserve' });
     },
     ...clipActions,
-    setOriginal: (patch: Partial<QuickEditOriginalAudio>) =>
+    setOriginal: (patch: Partial<QuickEditOriginalAudio>) => {
+      if (args.sequenceAudio)
+        return args.sequenceAudio.set(updateOriginalAudio(args.audio, patch).original);
       args.setAudio(
         (audio) => updateOriginalAudio(audio, patch),
         Object.hasOwn(patch, 'audioProcessing')
-      ),
+      );
+    },
   };
 }
 
@@ -502,14 +508,17 @@ function useOriginalAudioRanges(args: Parameters<typeof useReviewAudio>[0]) {
       }
       const id = crypto.randomUUID();
       setOriginalRangeSelected(true);
-      updateOriginalRanges(
-        [...ranges, { id, start: range.start, end: range.end, volume: defaultOriginalVolume }].sort(
-          (a, b) => a.start - b.start
-        )
-      );
+      const entry = { id, start: range.start, end: range.end, volume: defaultOriginalVolume };
+      if (args.sequenceAudio) {
+        args.sequenceAudio.gain(entry, () =>
+          args.onOriginalSelection?.(id, undefined, { kind: 'preserve' })
+        );
+      } else {
+        updateOriginalRanges([...ranges, entry].sort((a, b) => a.start - b.start));
+        args.onOriginalSelection?.(id, context, { kind: 'preserve' });
+      }
       setOriginalTool(false);
       setOriginalFeedback(null);
-      args.onOriginalSelection?.(id, context, { kind: 'preserve' });
       return true;
     },
     patchOriginal: (id: string, patch: Partial<{ start: number; end: number; volume: number }>) => {
@@ -533,6 +542,7 @@ function useOriginalAudioRanges(args: Parameters<typeof useReviewAudio>[0]) {
         )
       )
         return;
+      if (args.sequenceAudio) return args.sequenceAudio.gain(next);
       updateOriginalRanges(
         originalRanges
           .map((range) => (range.id === id ? next : range))
@@ -544,6 +554,8 @@ function useOriginalAudioRanges(args: Parameters<typeof useReviewAudio>[0]) {
         if (changeMute(id, null)) args.onOriginalSelection?.(null);
         return;
       }
+      if (args.sequenceAudio)
+        return args.sequenceAudio.remove(id, () => args.onOriginalSelection?.(null));
       updateOriginalRanges(originalRanges.filter((range) => range.id !== id));
       args.onOriginalSelection?.(null);
     },

@@ -41,16 +41,18 @@ beforeEach(() => {
     },
   });
 });
-it('lists one saved project from metadata without reading history or mutating storage', async () => {
+it('keeps an old project and its separate original without reading history or mutating storage', async () => {
   const before = structuredClone(fixture.rows);
   expect(await listVideoWorkspaceSummaries()).toEqual([
     expect.objectContaining({
       aggregateId: id,
       name: 'Saved edit',
-      unavailableReason: null,
+      unavailableReason: 'unsupported-version',
+      legacyOriginalId: id,
       revision: 2,
     }),
   ]);
+  expect(await listVideoProjectsForEditing(id)).toEqual([]);
   expect(fixture.rows).toEqual(before);
 });
 
@@ -98,7 +100,7 @@ it('accepts valid physical format 7 summary head with ui and hasEffectSnapshotsR
     hasEffectSnapshotsRow: true,
   });
   expect(await listVideoWorkspaceSummaries()).toEqual([
-    expect.objectContaining({ aggregateId: id, unavailableReason: null }),
+    expect.objectContaining({ aggregateId: id, unavailableReason: 'unsupported-version' }),
   ]);
 });
 it.each(['missing', 'changed', 'invalid'] as const)(
@@ -153,15 +155,38 @@ it('rejects physical history offsets in a logical envelope', async () => {
   ]);
 });
 
-it('finds active projects by their primary original and includes its legacy project once', async () => {
+it('finds active placements once per project, excluding old formats and mismatched sources', async () => {
   const heads = fixture.rows.get('video_workspaces')!;
-  const indexed = { ...head, usageReferenceKeys: [usageReferenceKey('library-asset', id)] };
+  const entry = { mediaId: id, assetId: head.sourceAssetId, clips: 2, sounds: 1 };
+  const indexed = {
+    ...head,
+    formatVersion: 8,
+    historyStart: 0,
+    ui: createQuickEditAdvancedState().ui,
+    hasEffectSnapshotsRow: false,
+    sequenceSummary: { duration: 12, media: [entry] },
+    usageReferenceKeys: [usageReferenceKey('library-asset', id)],
+  };
   heads.set(id, indexed);
+  heads.set('old', {
+    ...head,
+    aggregateId: 'old',
+    sourceMediaId: id,
+    usageReferenceKeys: indexed.usageReferenceKeys,
+  });
   const linked = { ...indexed, sourceMediaId: id };
   heads.set('older', { ...linked, aggregateId: 'older', updatedAt: 1 });
   heads.set('newer', { ...linked, aggregateId: 'newer', updatedAt: 5 });
-  heads.set('auxiliary', { ...linked, aggregateId: 'auxiliary', sourceMediaId: 'other' });
-  heads.set('unavailable', { ...linked, aggregateId: 'unavailable', sourceAssetId: 'changed' });
+  heads.set('auxiliary', {
+    ...linked,
+    aggregateId: 'auxiliary',
+    sequenceSummary: { duration: 0, media: [] },
+  });
+  heads.set('unavailable', {
+    ...linked,
+    aggregateId: 'unavailable',
+    sequenceSummary: { duration: 12, media: [{ ...entry, assetId: 'changed' }] },
+  });
   heads.set('trashed', {
     ...linked,
     aggregateId: 'trashed',
@@ -176,6 +201,9 @@ it('finds active projects by their primary original and includes its legacy proj
   const projects = await listVideoProjectsForEditing(id);
   expect(projects.map(({ aggregateId }) => aggregateId)).toEqual(['newer', id, 'older']);
   expect(projects[0]?.sourceMediaId).toBe(id);
+  expect(projects[0]?.placements).toEqual([
+    { mediaId: id, clips: 2, sounds: 1, filename: expect.any(String) },
+  ]);
   expect(await listVideoProjectsForEditing('unrelated')).toEqual([]);
   expect(fixture.rows).toEqual(before);
 });
@@ -191,6 +219,6 @@ it('checks only named Review targets, independent of the material used to find t
   });
   const result = await listVideoWorkspaceSummaries(['linked', 'missing', 'trashed']);
   expect(result.map((entry) => entry.aggregateId)).toEqual(['linked', 'trashed']);
-  expect(result[0]?.unavailableReason).toBeNull();
+  expect(result[0]?.unavailableReason).toBe('unsupported-version');
   expect(result[1]?.lifecycle.trashedAt).toBe(2);
 });

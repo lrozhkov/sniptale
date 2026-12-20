@@ -30,10 +30,12 @@ vi.mock('../ui', async (importOriginal) => ({
 vi.mock('../../../composition/video-review', () => ({
   VideoReview({
     aggregateId,
+    sourceMediaId,
     route,
     onBack,
   }: {
     aggregateId: string;
+    sourceMediaId?: string;
     onBack(): void;
     route?: { publish(id: string): void; clear(id: string): void };
   }) {
@@ -43,7 +45,12 @@ vi.mock('../../../composition/video-review', () => ({
       return () => route.clear(aggregateId);
     }, [route, aggregateId]);
     return (
-      <button type="button" onClick={onBack} data-ui="preview.videoReview">
+      <button
+        type="button"
+        onClick={onBack}
+        data-ui="preview.videoReview"
+        data-original={sourceMediaId}
+      >
         {aggregateId}
       </button>
     );
@@ -632,6 +639,36 @@ it('allows editing the selected HTML export filename', () => {
   const name = document.getElementById(input!.getAttribute('aria-labelledby')!);
   expect(name?.textContent).toBe('gallery.preview.filename');
   expect(input?.labels).toHaveLength(0);
+});
+
+it('keeps an incompatible edit intact until an explicit new project from its original', async () => {
+  const { createQuickEditProjectGalleryItem } = await import('../items/adapters');
+  const item = createQuickEditProjectGalleryItem({
+    aggregateId: 'recording:quick-project:old',
+    legacyOriginalId: 'recording:original',
+    name: 'Old edit',
+    createdAt: 1,
+    updatedAt: 1,
+    revision: 1,
+    lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 1 },
+    source: null,
+    unavailableReason: 'unsupported-version',
+  });
+  const props = createProps({ item, initialMode: 'edit' });
+  render({ ...props, trashMode: true });
+  expect(container?.querySelector('[data-ui="gallery.videoReview.newFromOriginal"]')).toBeNull();
+  render(props);
+  expect(container?.textContent).toContain('gallery.preview.unavailableUnsupportedProject');
+  expect(container?.querySelector('[data-ui="preview.videoReview"]')).toBeNull();
+  await act(async () =>
+    container
+      ?.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.newFromOriginal"]')!
+      .click()
+  );
+  const editor = container?.querySelector('[data-ui="preview.videoReview"]');
+  expect(editor?.textContent).toMatch(/^recording:quick-project:/);
+  expect(editor?.textContent).not.toBe(item.entityId);
+  expect(editor?.getAttribute('data-original')).toBe('recording:original');
 });
 
 it('edits the active quick-edit project name and makes it read-only in Trash', async () => {

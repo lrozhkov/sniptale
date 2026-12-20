@@ -3,7 +3,7 @@ import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { createQuickEditWebcam } from '../../../features/video/review/advanced/webcam';
 import { reviewAdvancedContentBaseline } from '../../../features/video/review/document';
 import type { ReviewOperation } from '../../../features/video/review/types';
-import { workspace } from './backup-restore.test-support';
+import { sequenceBackupWorkspace, workspace } from './backup-restore.test-support';
 import type { VideoWorkspace } from './contracts';
 import {
   getAdmittedVideoWorkspaceSnapshot,
@@ -36,6 +36,26 @@ import {
   UNKNOWN_HISTORY_REFERENCES,
   stripRowReferenceMetadata,
 } from '../infrastructure/indexed-db/row-index-contract';
+
+it('projects an image retained only by the content half of a sequence command in redo', () => {
+  const input = sequenceBackupWorkspace(1);
+  const op = input.history[1]!;
+  if (op.target !== 'sequence') throw Error('Expected sequence');
+  const before = input.baseline!.advancedContent;
+  const after = {
+    ...before,
+    background: {
+      ...before.background,
+      rememberedImage: { assetId: 'project-asset:pending', imageFit: 'cover' as const },
+    },
+  };
+  op.content = { before, after };
+  const rows = workspaceStorageRows(input);
+  const redo = rows.find((row) => row.ordinal === 2)!;
+  expect(projectWorkspaceHistoryRowReferenceKeys(redo)).toEqual(['project-asset:pending']);
+  const head = workspaceStorageHead(input, []);
+  expect(projectWorkspaceReferenceKeys(head, rows)).toContain('project-asset:pending');
+});
 
 it('includes both archived aggregate and source identities in scoped workspace admission', () => {
   const value = { ...workspace, aggregateId: 'archived-copy', sourceMediaId: 'original' };

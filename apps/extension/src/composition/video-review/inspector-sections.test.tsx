@@ -205,3 +205,44 @@ it('limits selected header breadcrumbs to one top-level group when nested or sib
     vi.unstubAllGlobals();
   }
 });
+
+it('renders one shared control after tabs or before the full settings list', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const sections = ['first', 'second'].map((id) => ({
+    id,
+    label: id,
+    icon: Info,
+    content: <span>{id}</span>,
+  }));
+  try {
+    for (const value of ['sections', 'all'] as const) {
+      await act(async () =>
+        root.render(
+          <ReviewInspectorPresentation value={value}>
+            <ReviewInspectorSections
+              sections={sections}
+              beforeContent={<input aria-label="shared" />}
+            />
+          </ReviewInspectorPresentation>
+        )
+      );
+      const controls = host.querySelectorAll('input[aria-label="shared"]');
+      expect(controls).toHaveLength(1);
+      const next = host.querySelector('[data-section="first"]')!;
+      expect(
+        controls[0]!.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy();
+      if (value === 'sections') {
+        const tabs = host.querySelector('[role=tablist]')!;
+        expect(
+          tabs.compareDocumentPosition(controls[0]!) & Node.DOCUMENT_POSITION_FOLLOWING
+        ).toBeTruthy();
+      }
+    }
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

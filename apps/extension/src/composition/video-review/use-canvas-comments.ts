@@ -107,6 +107,14 @@ export function useCanvasComments(args: {
     if (!guard()) return;
     await args.run(async () => {
       if (context && !args.commands.isCurrent(context, 'source')) return;
+      if (comment.annotationId) {
+        const { annotations, canvasComments } = args.session.getSnapshot().document;
+        if (
+          !annotations.some((note) => note.id === comment.annotationId) ||
+          canvasComments.some((item) => item.annotationId === comment.annotationId)
+        )
+          return;
+      }
       return args.session.commit({
         id: crypto.randomUUID(),
         at: Date.now(),
@@ -115,7 +123,11 @@ export function useCanvasComments(args: {
         after: comment,
       });
     });
-    if (!context || args.commands.isCurrent(context, 'source')) setSelectedId(comment.id, context);
+    if (
+      (!context || args.commands.isCurrent(context, 'source')) &&
+      args.session.getSnapshot().document.canvasComments.some((item) => item.id === comment.id)
+    )
+      setSelectedId(comment.id, context);
   };
   const add = async () => {
     const context = args.commands.capture();
@@ -137,15 +149,35 @@ export function useCanvasComments(args: {
    * Shows an existing annotation on the video: one linked overlay whose text the
    * annotation owns, no retyping. The overlay window covers the annotation anchor.
    */
+  const linking = useRef(false);
   const showOnVideo = async (annotation: ReviewAnnotation) => {
-    if (!guard()) return;
-    const comment = createCanvasComment({
-      id: crypto.randomUUID(),
-      annotationId: annotation.id,
-      ...showOnVideoWindow(annotation.anchor),
-      position: staggeredCommentPosition(args.session.getSnapshot().document.canvasComments.length),
+    if (!guard() || linking.current) return;
+    const context = args.commands.capture();
+    if (!context) return;
+    let pending: Promise<void> | undefined;
+    args.commands.admit(context, (accepted) => {
+      if (linking.current || !guard()) return;
+      const { annotations, canvasComments } = args.session.getSnapshot().document;
+      const note = annotations.find((item) => item.id === annotation.id);
+      if (!note) return;
+      const linked = canvasComments.find((item) => item.annotationId === note.id);
+      if (linked) {
+        setSelectedId(linked.id, accepted);
+        return;
+      }
+      const comment = createCanvasComment({
+        id: crypto.randomUUID(),
+        annotationId: note.id,
+        ...showOnVideoWindow(note.anchor),
+        position: staggeredCommentPosition(canvasComments.length),
+      });
+      // A local note stays out of exports until its owner opts in.
+      linking.current = true;
+      pending = insert({ ...comment, renderToVideo: false }, accepted).finally(() => {
+        linking.current = false;
+      });
     });
-    await insert(comment);
+    await pending;
   };
   const onPatch = async (comment: CanvasComment, change: Partial<Omit<CanvasComment, 'id'>>) => {
     if (!guard()) return;

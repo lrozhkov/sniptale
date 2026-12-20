@@ -1,66 +1,22 @@
-import { type ReviewOriginal } from '../../workflows/video-review/original-source';
 import { createReviewFreeze } from '../../features/video/review/editing-commands';
 import { readReviewFreezeFrame } from '../../workflows/video-review/freeze-frame';
-import { useEffect, useRef, useState, type SetStateAction } from 'react';
-import type {
-  ReviewAnchor,
-  ReviewEdit,
-  ReviewSelection,
-  ReviewTransitionSettings,
-} from '../../features/video/review/types';
-import type { useReviewAdvanced } from './use-advanced';
+import { useEffect, useRef, useState } from 'react';
+import type { ReviewEdit, ReviewTransitionSettings } from '../../features/video/review/types';
 import { commitReviewEdit, useReviewEdits } from './use-edits';
-import type { useReviewExport } from './use-export';
 import { useReviewZoomEditor } from './zoom-editor';
 import {
   resolveQuickEditEffectiveEdits,
   resolveQuickEditSimpleEditConflict,
-  type QuickEditSimpleEditConflict,
 } from '../../features/video/review/advanced/effective';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
-import {
-  reviewCommandSourceTime,
-  type ReviewCommandContext,
-  type ReviewCommandPort,
-} from './command-context';
-import type { ReviewSelectionSeekIntent } from './use-review-selection';
+import { reviewCommandSourceTime, type ReviewCommandContext } from './command-context';
+import { useSequenceEditing } from './use-sequence-editing';
 
-type Session = ReturnType<
-  typeof import('../../workflows/video-review/session').createVideoReviewSession
->;
+import type { ReviewEditingInput } from './review-editing-input';
+export type { ReviewEditingInput } from './review-editing-input';
 
 /** Owns edit and zoom tool selection while persistence remains in their domain hooks. */
-export function useReviewEditingTools(args: {
-  commands: ReviewCommandPort;
-  advancedState: ReturnType<typeof useReviewAdvanced>;
-  zoom: ReturnType<typeof useReviewAdvanced>['advanced']['zoom'];
-  timelineDuration: number;
-  timelineSelection: ReviewAnchor;
-  activeSelection: ReviewSelection;
-  setActiveSelection(
-    next: SetStateAction<ReviewSelection>,
-    context?: ReviewCommandContext,
-    intent?: ReviewSelectionSeekIntent
-  ): void;
-  sourceDuration: number;
-  sourceTime: number;
-  file: ReviewOriginal<Blob>;
-  exporter: ReturnType<typeof useReviewExport>;
-  edits: readonly ReviewEdit[];
-  pause(): void;
-  seek(value: number): void;
-  seekResult(value: number): void;
-  setTimelineSelection(value: ReviewAnchor): void;
-  onInvalid(): void;
-  onConflict?(conflict: QuickEditSimpleEditConflict): void;
-  session: Session;
-  run(
-    action: () => Promise<unknown>,
-    options?: { deferBusy?: true; resizeGesture?: true }
-  ): Promise<unknown>;
-  busy: boolean;
-  canStart(): boolean;
-}) {
+export function useReviewEditingTools(args: ReviewEditingInput) {
   const mode = args.advancedState.advanced.ui.mode;
   const effectiveEdits = resolveQuickEditEffectiveEdits(args.edits, mode);
   const zoom = useReviewZoomEditor({
@@ -158,6 +114,7 @@ export function useReviewEditingTools(args: {
       });
     },
   });
+  const sequence = useSequenceEditing(args, cuts.rate, cuts.audio);
   const activate = <T>(
     action: (context: ReviewCommandContext) => Promise<T>,
     supplied?: ReviewCommandContext
@@ -236,22 +193,29 @@ export function useReviewEditingTools(args: {
     zoom,
     cuts: {
       ...cuts,
+      sequence,
+      canApply: sequence ? sequence.canApply : cuts.canApply,
+      apply: sequence ? sequence.apply : cuts.apply,
       toggle: (kind: Parameters<typeof cuts.toggle>[0] = 'cut', context?: ReviewCommandContext) =>
-        activate((captured) => cuts.toggle(kind, captured), context),
+        sequence
+          ? sequence.toggle(kind, context)
+          : activate((captured) => cuts.toggle(kind, captured), context),
       commitRange: (...values: Parameters<typeof cuts.commitRange>) =>
-        activate(
-          (captured) =>
-            cuts.commitRange(
-              values[0],
-              values[1],
-              values[2],
-              captured,
-              values[4],
-              values[5],
-              values[6]
-            ),
-          values[3]
-        ).then((result) => result ?? false),
+        sequence
+          ? sequence.apply(values[2] ?? cuts.mode, values[0], values[3])
+          : activate(
+              (captured) =>
+                cuts.commitRange(
+                  values[0],
+                  values[1],
+                  values[2],
+                  captured,
+                  values[4],
+                  values[5],
+                  values[6]
+                ),
+              values[3]
+            ).then((result) => result ?? false),
       changeCutTransition: (
         edit: ReviewEdit,
         transition: ReviewTransitionSettings,
@@ -265,13 +229,15 @@ export function useReviewEditingTools(args: {
           context
         ).then((result) => result ?? false),
       addFreeze: () =>
-        latest.current.advancedState.advanced.ui.mode !== 'advanced' ||
-        request.current ||
-        args.busy ||
-        !args.canStart()
-          ? Promise.resolve(undefined)
-          : activate(performFreeze),
-      freezing,
+        sequence
+          ? sequence.addFreeze().then(() => undefined)
+          : latest.current.advancedState.advanced.ui.mode !== 'advanced' ||
+              request.current ||
+              args.busy ||
+              !args.canStart()
+            ? Promise.resolve(undefined)
+            : activate(performFreeze),
+      freezing: sequence?.pending ?? freezing,
     },
   };
 }

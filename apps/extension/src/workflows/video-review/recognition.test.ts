@@ -1,3 +1,5 @@
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
+import { planSequenceEdit } from '../../features/video/review/montage/history';
 import { createRecognitionFixture as fixture } from './recognition.test-support';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AUDIO_INPUT_MAX_SECONDS, type AudioTranscriptResult } from '../../contracts/ai/audio';
@@ -16,6 +18,7 @@ import {
 import { reviewRecognitionPhrases } from './recognition-text';
 
 const remote = vi.hoisted(() => ({
+  material: vi.fn(),
   job: vi.fn(),
   extract: vi.fn(async () => new Blob(['pcm'])),
   plan: vi.fn(async (_source: string | Blob, ranges: readonly { start: number; end: number }[]) =>
@@ -27,6 +30,7 @@ const remote = vi.hoisted(() => ({
     })
   ),
 }));
+vi.mock('./source', () => ({ readReviewSequenceMaterial: remote.material }));
 vi.mock('../audio-jobs/client', () => ({ runReviewSpeechJob: remote.job }));
 vi.mock('./speech-audio', () => ({
   extractReviewSpeechWav: remote.extract,
@@ -765,4 +769,55 @@ it('admits a maximum audio-chat native selection at a late offset and refuses an
       recognition,
     })
   ).rejects.toThrow('too-large');
+});
+
+it('recognizes the selected B samples once and refuses a stale occurrence before publication', async () => {
+  const { session } = fixture(12);
+  const state = session.getSnapshot();
+  const base = sequenceFixture();
+  const source = {
+    ...base.sources[0]!,
+    id: 'B',
+    mediaId: 'media-B',
+    assetId: 'bytes-B',
+    duration: 4,
+  };
+  let id = 0;
+  const sequence = planSequenceEdit(
+    base,
+    { kind: 'insert', time: 6, ripple: true, trackId: 'screen', source, newTrack: false },
+    () => 'id-' + ++id
+  )!.after;
+  const occurrenceId = sequence.tracks[0]!.clips[1]!.occurrenceId;
+  const file = new Blob(['second']);
+  remote.material.mockResolvedValue({ source, file });
+  const current = { ...state, document: { ...state.document, sequence } };
+  vi.spyOn(session, 'getSnapshot').mockReturnValue(current);
+  await expect(prepare(session)).rejects.toThrow('stale');
+  await expect(
+    prepare(session, { occurrenceId: 'first', selection: { start: 6, end: 10 } })
+  ).rejects.toThrow('invalid-request');
+  expect(remote.material).not.toHaveBeenCalled();
+  const job = await prepare(session, { occurrenceId, selection: { start: 7, end: 9 } });
+  expect(job.ranges).toEqual([{ start: 1, end: 3 }]);
+  expect(job.source).toBe(file);
+  expect(remote.material).toHaveBeenCalledWith('media-B', expect.anything(), source);
+  const result = await runReviewRecognition(session, job, signal());
+  expect(remote.job.mock.calls[0]?.[0].scope).toMatchObject({
+    assetId: 'bytes-B',
+    nativeStart: 1,
+    nativeEnd: 3,
+  });
+  expect(result.document.fragments[0]?.origin).toMatchObject({ occurrenceId, kind: 'original' });
+  const retry = await prepare(session, {
+    occurrenceId,
+    selection: { start: 7, end: 9 },
+    previous: job,
+  });
+  await runReviewRecognition(session, retry, signal());
+  expect(remote.material).toHaveBeenCalledTimes(1);
+  expect(remote.job).toHaveBeenCalledTimes(1);
+  sequence.tracks[0]!.clips[1]!.start += 0.25;
+  await expect(runReviewRecognition(session, job, signal())).rejects.toThrow('stale');
+  expect(remote.job).toHaveBeenCalledTimes(1);
 });

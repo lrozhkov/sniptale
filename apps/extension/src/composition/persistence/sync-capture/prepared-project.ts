@@ -15,7 +15,7 @@ import {
   parseVideoProjectMetadataEntry,
 } from '../projects/read-guards';
 import type { PreparedVideoProjectRevision } from '../projects/revision-publication';
-import { parseVideoWorkspace, parseVideoWorkspaceDraft } from '../review-workspaces/parser';
+import { parseVideoWorkspace, parseRetainedVideoWorkspaceDraft } from '../review-workspaces/parser';
 import { isBoundedImageMetadata } from './image-snapshot';
 import { MAX_CAPTURE_ROWS } from './contracts';
 import {
@@ -122,9 +122,7 @@ function parseReview(value: unknown, childId: string, ref: AssetRef, kind = 'pro
   assertKeys(value, ['workspace', 'draft']);
   const workspace = parseVideoWorkspace(value['workspace']);
   const draft =
-    value['draft'] === null
-      ? null
-      : parseVideoWorkspaceDraft(value['draft'], workspace?.source.duration ?? 0);
+    value['draft'] === null ? null : parseRetainedVideoWorkspaceDraft(value['draft'], workspace);
   const aggregateId = `${kind}:${childId}`;
   if (
     !workspace ||

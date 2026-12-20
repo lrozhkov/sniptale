@@ -1,3 +1,7 @@
+import { layerContent } from '../../features/video/review/montage/layer-content';
+import { effectiveSequence } from '../../features/video/review/montage/output';
+import { prepareSequenceExecution } from '../../workflows/video-review/sequence-frames';
+import { sequenceHistory } from '../../workflows/video-review/sequence-events';
 import { useVideoExportSizeEstimate } from '../../ui/video-export/use-size-estimate';
 import { estimateReviewExportSize } from '../../workflows/video-review/estimate-size';
 import { resolveReviewAssetBytes } from '../../workflows/video-review/asset-bytes';
@@ -90,26 +94,55 @@ export async function withReviewProbe<T>(
     estimateAdvanced.ui,
     index.duration
   );
-  const recordingHistory =
-    resource.historyProject && resource.telemetry
-      ? createReviewRecordingRenderSource({
-          project: resource.historyProject,
-          telemetry: resource.telemetry,
-          source: resource.source,
-          advanced,
-          edits: effectiveEdits,
-        })
-      : undefined;
+  const sequence =
+    state.document.sequence && effectiveSequence(state.document.sequence, estimateAdvanced.ui.mode);
+  const view = sequence && resource.sequenceMedia?.bind(sequence, signal);
+  let recordingHistory: ReturnType<typeof createReviewRecordingRenderSource> | undefined;
   try {
+    if (sequence && !view) throw new Error('Missing sequence media.');
+    const montage =
+      view &&
+      sequence &&
+      prepareSequenceExecution(
+        sequence,
+        state.snapshot.workspace.source,
+        view,
+        layerContent(state.document.advancedContent, advanced.ui),
+        state.snapshot.workspace.effectSnapshots,
+        advanced.ui
+      );
+    const context = montage?.layerContext;
+    recordingHistory =
+      !context && resource.historyProject && resource.telemetry
+        ? createReviewRecordingRenderSource({
+            project: resource.historyProject,
+            telemetry: resource.telemetry,
+            source: resource.source,
+            advanced,
+            edits: effectiveEdits,
+          })
+        : undefined;
+    const telemetry = context
+      ? advanced.keyAnimations?.some((style) => style.enabled)
+        ? await sequenceHistory(context, { start: 0, end: index.duration }, signal)
+        : null
+      : resource.telemetry;
     return await render({
+      ...(montage ? { montage } : {}),
       file: resource.file,
       index,
       edits: effectiveEdits,
       advanced,
       captionTimeMap: fullMap,
-      cursorFacts: { facts: resource.telemetry, source: resource.source },
+      cursorFacts: { facts: context ? null : resource.telemetry, source: resource.source },
       ...(recordingHistory ? { recordingHistory } : {}),
-      ...reviewExportPresentations(resource.telemetry, advanced, index.duration, effectiveEdits),
+      ...reviewExportPresentations(
+        telemetry,
+        advanced,
+        index.duration,
+        effectiveEdits,
+        context?.sequence
+      ),
       ...(state.snapshot.workspace.effectSnapshots
         ? { effectSnapshots: state.snapshot.workspace.effectSnapshots }
         : {}),
@@ -129,6 +162,7 @@ export async function withReviewProbe<T>(
       },
     });
   } finally {
+    view?.release();
     recordingHistory?.dispose();
   }
 }

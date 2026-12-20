@@ -116,6 +116,45 @@ it('shows loading until resolved and exposes all linked project navigation route
   expect(mocks.gallery).not.toHaveBeenCalled();
 });
 
+it('separates retained history from editable project links and original removal', async () => {
+  const open = vi.fn();
+  const retained = { id: 'undo', name: 'First', kind: 'review', historyOnly: true };
+  mocks.usage.mockResolvedValueOnce([retained, { id: 'active', name: 'Second', kind: 'review' }]);
+  mocks.summaries.mockResolvedValueOnce(
+    ['undo', 'active'].map((aggregateId) => ({
+      aggregateId,
+      lifecycle: {},
+      unavailableReason: null,
+      placements: aggregateId === 'active' ? [{ mediaId: 'B', clips: 1, sounds: 1 }] : [],
+    }))
+  );
+  await act(async () =>
+    root.render(<PreviewProjectUsage item={createMediaItem({ entityId: 'B' })} onReview={open} />)
+  );
+  await openUsage();
+  expect(container.textContent).toContain('gallery.preview.reviewRetained');
+  const links = container.querySelectorAll<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.related"]'
+  );
+  expect(links).toHaveLength(1);
+  expect(links[0]?.textContent).toContain('gallery.preview.reviewSounds');
+  await act(async () => links[0]!.click());
+  expect(open).toHaveBeenCalledExactlyOnceWith('active');
+  mocks.usage.mockResolvedValue([retained]);
+  await act(async () =>
+    root.render(
+      <PreviewProjectUsage
+        item={createMediaItem({ entityId: 'A' })}
+        onReview={open}
+        onRemoveFromOriginals={vi.fn()}
+      />
+    )
+  );
+  await openUsage();
+  expect(container.textContent).toContain('gallery.preview.reviewRetained');
+  expect(container.querySelectorAll('button')).toHaveLength(0);
+});
+
 it('shows linked project names without navigation in Trash', async () => {
   mocks.usage.mockResolvedValue([
     { id: 'video-1', name: 'Video project', kind: 'video', primary: true },

@@ -9,7 +9,6 @@ import {
   anchorReviewVoiceover,
   projectReviewVoiceover,
 } from '../../features/video/review/voiceover-edits';
-import type { ReviewAudioLane, useReviewAudio } from './use-review-audio';
 import { useContext, useCallback, useEffect, useRef, useState } from 'react';
 import { readLibraryAudioBindingSource } from '../persistence/projects/library-asset-binding';
 import { readVideoWorkspace } from '../persistence/review-workspaces/store';
@@ -47,6 +46,7 @@ type AudioSession = ReturnType<
   uploadAudio?: (input: AudioAction) => Promise<number>;
 };
 
+type ReviewAudioLane = Placement['lane'];
 type MusicImportState = {
   session: AudioSession;
   commands: ReviewCommandPort;
@@ -54,7 +54,7 @@ type MusicImportState = {
   busy: boolean;
   canStart(): boolean;
   flushAdvanced(): Promise<void>;
-  audio: Pick<ReturnType<typeof useReviewAudio>, 'setSelectedId'>;
+  audio: { setSelectedId(id: string, lane: ReviewAudioLane, context: ReviewCommandContext): void };
 };
 type Intent = {
   context: ReviewCommandContext;

@@ -22,12 +22,22 @@ import { parseVideoWorkspace } from '../../composition/persistence/review-worksp
 import { materializeVideoWorkspaceProject } from '../../composition/persistence/review-workspaces/project-metadata';
 import type { CapturedVideoReviewRows } from '../../composition/persistence/sync-capture/review-snapshot';
 import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
+import { createQuickEditAdvancedContent } from '../../features/video/review/advanced/defaults';
+import { createSequence } from '../../features/video/review/montage/clips';
+import { planSequenceEdit } from '../../features/video/review/montage/history';
+import { replayReviewHistory } from '../../features/video/review/document';
+import type { ReviewOperation } from '../../features/video/review/types';
+import type { SequenceCommand } from '../../features/video/review/montage/commands';
 import { buildMediaRootInventory } from '../media-hub-backup/v6/inventory/media';
 import { createMediaHubBackupExportOptions } from '../media-hub-backup/v6/options';
 import { parsePortableMediaMetadata } from '../media-hub-backup/v6/root-codecs/media';
 import { encodeCapturedVideoReviewRoot, frozenReviewDatabase } from './captured-review';
 import { parseCapturedMediaRows } from '../../composition/persistence/sync-capture/media-snapshot';
-import { preparePortableReplica, parsePortableSyncRoot } from './prepared-root';
+import {
+  preparePortableReplica,
+  parsePortableSyncRoot,
+  portableSyncDependencyIds,
+} from './prepared-root';
 import { nestedMediaReviewFixture } from '../media-hub-backup/v6/root-publication/media.review-assets.test-support';
 import { createCleanupWebSnapshotRecord } from '../media-hub/cleanup.test-support';
 import { PAGE_PACKAGE_ARCHIVE_MIME_TYPE } from '@sniptale/runtime-contracts/page-package';
@@ -144,6 +154,140 @@ function reviewRows(archived = false): CapturedVideoReviewRows & {
     },
   };
 }
+
+function montageRows(cursor: number): CapturedVideoReviewRows {
+  const { source: first, media, assets, refs, review } = reviewRows(true);
+  const second = { media: media[0]!, projectAsset: assets[0]!, ref: refs[0]! };
+  const a = {
+    ...review.workspace.source,
+    duration: 12,
+    hasAudio: true,
+    id: 'A',
+    mediaId: first.media.id,
+    assetId: first.ref.assetId,
+  };
+  const b = { ...a, id: 'B', mediaId: second.media.id, assetId: second.ref.assetId, duration: 4 };
+  const trackId = 'screen';
+  const sequence = createSequence(a, { trackId, clipId: 'original', occurrenceId: 'first' });
+  let current = sequence;
+  const history: ReviewOperation[] = [];
+  let serial = 0;
+  const ids = () => 'item-' + ++serial;
+  function commit(command: SequenceCommand) {
+    const plan = planSequenceEdit(current, command, ids)!;
+    history.push({
+      id: ids(),
+      at: history.length,
+      target: 'sequence',
+      action: command.kind,
+      change: plan.change,
+    });
+    current = plan.after;
+  }
+  const insert = { kind: 'insert', trackId, ripple: true, newTrack: false } as const;
+  commit({ ...insert, source: b, time: 12 });
+  commit({ ...insert, source: a, time: 16 });
+  commit({ kind: 'remove', trackId, clipId: current.tracks[0]!.clips[2]!.id, ripple: true });
+  commit({ kind: 'remove', trackId, clipId: 'original', ripple: true });
+  const workspace = parseVideoWorkspace({
+    ...review.workspace,
+    formatVersion: 5,
+    history,
+    cursor,
+    advanced: reviewWorkspace.advanced,
+    source: { ...review.workspace.source, duration: 12 },
+    baseline: {
+      annotations: [],
+      edits: [],
+      canvasComments: [],
+      advancedContent: createQuickEditAdvancedContent(),
+      sequence,
+    },
+  });
+  if (!workspace) throw new Error('Invalid montage review fixture.');
+  return {
+    review: { workspace, draft: null },
+    source: cursor === 4 ? second : first,
+    reviewSources: [cursor === 4 ? first : second],
+    assets: [],
+    refs: [],
+    media: [],
+    privateReviews: [],
+  };
+}
+
+it.each([0, 2, 4])(
+  'delivers both retained originals once and remaps every history position at cursor %s',
+  async (cursor) => {
+    const rows = montageRows(cursor);
+    const sources = [rows.source, ...rows.reviewSources!];
+    const encoded = await encodeCapturedVideoReviewRoot(rows);
+    const parsed = await parsePortableSyncRoot(encoded.envelope, encoded.reviewSourceMediaId);
+    if (parsed.kind !== 'video-review') throw new Error('Missing review root.');
+    expect(portableSyncDependencyIds(parsed)).toEqual(sources.map((item) => item.media.id).sort());
+    expect(parsed.sourceMediaId).toBe(rows.source.media.id);
+    expect(encoded.bindings).toHaveLength(2);
+    const verified = new Map(
+      encoded.bindings.map(({ objectId, ref }) => {
+        const assetId = 'destination-' + ref.assetId;
+        return [
+          objectId,
+          { ...ref, assetId, location: { kind: 'opfs' as const, objectKey: 'objects/' + assetId } },
+        ];
+      })
+    );
+    const dependencies = sources.map(({ media, ref }) => ({
+      entry: media,
+      expectedGeneration: 1,
+      expectedBasis: ['op-' + media.id],
+      ref: verified.get(
+        encoded.bindings.find((binding) => binding.ref.assetId === ref.assetId)!.objectId
+      )!,
+    }));
+    const request = {
+      envelope: encoded.envelope,
+      reviewSourceMediaId: parsed.sourceMediaId,
+      verifiedObjects: verified,
+      senderDependencies: dependencies.map((item) => ({
+        mediaId: item.entry.id,
+        basis: item.expectedBasis,
+      })),
+      admission: {
+        spaceId: 'space',
+        profileCreatedAt: 1,
+        connectionGeneration: 1,
+        operationId: 'incoming-montage',
+        sourceDigest: 'a'.repeat(64),
+        expectedLocalGeneration: 0,
+        expectedBasis: [],
+        expectedWorkspaceRevision: null,
+        dependencies,
+      },
+    };
+    const prepared = await preparePortableReplica(request);
+    if (prepared.kind !== 'video-review') throw new Error('Missing prepared review.');
+    const { workspace } = prepared.input.root.review;
+    expect(workspace.cursor).toBe(cursor);
+    const at = (index: number) =>
+      replayReviewHistory(workspace.history, index, workspace.source, workspace.baseline).sequence!;
+    expect(at(0).sources[0]?.assetId).toBe('destination-source-original');
+    expect(at(2).tracks[0]?.clips.map((clip) => clip.sourceId)).toEqual(['A', 'B', 'A']);
+    expect(at(3).sources).toHaveLength(2);
+    expect(at(4).sources.map((item) => item.assetId)).toEqual(['destination-camera-original']);
+    await expect(
+      preparePortableReplica({
+        ...request,
+        admission: { ...request.admission, dependencies: dependencies.slice(0, 1) },
+      })
+    ).rejects.toThrow();
+    const replaced = new Map(verified);
+    replaced.set(parsed.metadata.reviewSources![0]!.originalObjectId, dependencies[0]!.ref);
+    await expect(
+      preparePortableReplica({ ...request, verifiedObjects: replaced })
+    ).rejects.toThrow();
+    expect(io.liveRead).not.toHaveBeenCalled();
+  }
+);
 
 function backupDatabase(rows: CapturedVideoReviewRows) {
   const values = new Map<string, Map<string, unknown>>([
@@ -664,6 +808,21 @@ it('retains every recursively owned Review resource without reading originals or
   expect(encoded.retainedObjects).toHaveLength(refs.length);
   expect(encoded.bindings.map(({ ref }) => ref.assetId)).toEqual(refs.map((ref) => ref.assetId));
   expect(encoded.envelope.descriptor.objectCount).toBe(refs.length);
+  expect(io.read).not.toHaveBeenCalled();
+  expect(io.liveRead).not.toHaveBeenCalled();
+});
+
+it('retains verified copies of active and Undo originals without reopening the Library', async () => {
+  const rows = montageRows(4);
+  const refs = [rows.source.ref, rows.reviewSources![0]!.ref];
+  const copies = new Map(refs.map((ref, index) => [ref.assetId, verifiedDeferredCopy(ref, index)]));
+  io.read.mockRejectedValue(new Error('Unloaded source must remain remote.'));
+  const encoded = await encodeCapturedVideoReviewRoot(rows, copies);
+  expect(encoded.objects).toEqual([]);
+  expect(encoded.retainedObjects).toHaveLength(2);
+  expect(encoded.bindings.map(({ ref }) => ref.assetId)).toEqual(refs.map((ref) => ref.assetId));
+  const metadata = parsePortableMediaMetadata(encoded.envelope.metadata);
+  expect(metadata.reviewSources![0]!.entry.id).toBe(rows.reviewSources![0]!.media.id);
   expect(io.read).not.toHaveBeenCalled();
   expect(io.liveRead).not.toHaveBeenCalled();
 });

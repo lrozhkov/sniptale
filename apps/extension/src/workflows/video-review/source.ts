@@ -1,5 +1,6 @@
 import { legacyQuickEditProjectId } from '../../composition/persistence/media-library/legacy-projects';
 import { ensureNativeEditingRootAvailable } from '../sync-transfer/editing-admission';
+import { hasOnlyMissingReviewOriginals } from '../sync-transfer/native-residency';
 import { createReviewRecordingHistoryProject } from './recording-review';
 import { projectRecordingObservationClock } from '../../features/video/project/observation-clock';
 import { ALL_FORMATS, BlobSource, Input } from 'mediabunny';
@@ -8,14 +9,32 @@ import { getRecording } from '../../composition/persistence/recordings';
 import { getRecordingTelemetry } from '../../composition/persistence/recordings/telemetry';
 import { getProjectAsset } from '../../composition/persistence/projects';
 import { getProjectExport } from '../../composition/persistence/projects/index.exports';
-import type { VideoWorkspaceDiagnostic } from '../../composition/persistence/review-workspaces/parser';
+import {
+  getAdmittedVideoWorkspaceDocument,
+  type VideoWorkspaceDiagnostic,
+} from '../../composition/persistence/review-workspaces/parser';
+import type { VideoWorkspaceSnapshot } from '../../composition/persistence/review-workspaces/contracts';
+import {
+  matchesSequenceMedia,
+  retainedSequenceSources,
+} from '../../composition/persistence/review-workspaces/sequence-sources';
 import {
   readVideoWorkspace,
   readVideoWorkspaceOpening,
   VideoWorkspaceError,
 } from '../../composition/persistence/review-workspaces/store';
 import { parseReviewSource } from '../../features/video/review/validation';
-import type { MediaAssetSource } from '../../composition/persistence/media-library/contracts';
+import {
+  isSequenceVideo,
+  parseSequenceSourceFacts,
+} from '../../features/video/review/source-identity';
+import { replayReviewHistory } from '../../features/video/review/document';
+import { sameReviewValue } from '../../features/video/review/history-value';
+import type { ReviewSequence, SequenceSource } from '../../features/video/review/montage/model';
+import type {
+  MediaAssetSource,
+  MediaLibraryEntry,
+} from '../../composition/persistence/media-library/contracts';
 import { parseReviewProvenance } from '../../features/video/review/provenance';
 import type { ReviewSource } from '../../features/video/review/types';
 
@@ -129,13 +148,14 @@ export async function inspectReviewVideo(file: File, signal: AbortSignal) {
     if (!track) throw new VideoReviewLoadError('metadata', 'missing-track');
     const declaredDuration = await input.getDurationFromMetadata();
     signal.throwIfAborted();
-    const [duration, width, height, mimeType] = await Promise.all([
+    const [duration, width, height, mimeType, audio] = await Promise.all([
       declaredDuration !== null && Number.isFinite(declaredDuration) && declaredDuration > 0
         ? Promise.resolve(declaredDuration)
         : input.computeDuration(),
       track.getDisplayWidth(),
       track.getDisplayHeight(),
       input.getMimeType(),
+      input.getPrimaryAudioTrack(),
     ]);
     signal.throwIfAborted();
     const source = parseReviewSource({
@@ -148,11 +168,166 @@ export async function inspectReviewVideo(file: File, signal: AbortSignal) {
     if (!source) throw new VideoReviewLoadError('metadata', 'invalid-metadata');
     const metadata = await input.getMetadataTags();
     signal.throwIfAborted();
-    return { source, provenance: parseReviewProvenance(metadata.comment) };
+    return {
+      source,
+      hasAudio: audio !== null,
+      provenance: parseReviewProvenance(metadata.comment),
+    };
   } finally {
     signal.removeEventListener('abort', dispose);
     input.dispose();
   }
+}
+
+function sequenceDescriptor(
+  media: MediaLibraryEntry,
+  source: ReviewSource,
+  identity: Pick<SequenceSource, 'id' | 'assetId' | 'mediaId' | 'hasAudio'>
+): SequenceSource {
+  const group = media.recordingGroup;
+  return {
+    ...source,
+    ...identity,
+    ...(media.source.kind === 'recording' && group
+      ? {
+          recording: {
+            id: media.source.recordingId,
+            groupId: group.groupId,
+            ...(group.startedAt !== undefined && { startedAt: group.startedAt }),
+            role: group.role === 'webcam' ? 'camera' : group.role,
+          },
+        }
+      : {}),
+  };
+}
+
+async function inspectMicrophone(file: File, signal: AbortSignal) {
+  signal.throwIfAborted();
+  const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
+  const dispose = () => input.dispose();
+  signal.addEventListener('abort', dispose, { once: true });
+  try {
+    const [audio, video, mimeType, declared] = await Promise.all([
+      input.getPrimaryAudioTrack(),
+      input.getPrimaryVideoTrack(),
+      input.getMimeType(),
+      input.getDurationFromMetadata(),
+    ]);
+    signal.throwIfAborted();
+    if (!audio || video) throw new VideoReviewLoadError('metadata', 'missing-track');
+    const duration =
+      declared !== null && Number.isFinite(declared) && declared > 0
+        ? declared
+        : await input.computeDuration();
+    signal.throwIfAborted();
+    const source = parseSequenceSourceFacts({
+      duration,
+      width: 0,
+      height: 0,
+      mimeType,
+      size: file.size,
+      hasAudio: true,
+      recording: { role: 'microphone' },
+    });
+    if (!source) throw new VideoReviewLoadError('metadata', 'invalid-metadata');
+    return { source, hasAudio: true };
+  } finally {
+    signal.removeEventListener('abort', dispose);
+    input.dispose();
+  }
+}
+
+/** Try normal recovery first. Only the absence of a retained file can allow a partial opening. */
+async function prepareReviewOriginals(
+  root: { rootKind: 'video-review' | 'media'; rootId: string },
+  signal: AbortSignal,
+  retained?: () => ReadonlySet<string>
+) {
+  try {
+    await ensureNativeEditingRootAvailable(root);
+    signal.throwIfAborted();
+    return true;
+  } catch (error) {
+    signal.throwIfAborted();
+    if (!retained || !(await hasOnlyMissingReviewOriginals(root, retained()))) throw error;
+    signal.throwIfAborted();
+    return false;
+  }
+}
+
+/** Recheck the Gallery owner for insertion, including when a retained clip already uses its file. */
+export async function readReviewSequenceMaterial(
+  mediaId: string,
+  signal: AbortSignal,
+  retained?: SequenceSource
+) {
+  const { source, file } = await readSequenceFile(mediaId, signal, retained);
+  return { source, file };
+}
+
+async function readSequenceFile(mediaId: string, signal: AbortSignal, retained?: SequenceSource) {
+  signal.throwIfAborted();
+  const media = await getMediaLibraryEntry(mediaId);
+  signal.throwIfAborted();
+  const microphone =
+    media?.source.kind === 'recording' && media.recordingGroup?.role === 'microphone';
+  if (
+    !media ||
+    media.id !== mediaId ||
+    (!microphone && !media.mimeType.startsWith('video/')) ||
+    (!retained && media.lifecycle?.trashedAt !== undefined)
+  )
+    throw new VideoReviewLoadError('library', 'unavailable');
+  const ready = await prepareReviewOriginals(
+    { rootKind: 'media', rootId: mediaId },
+    signal,
+    retained?.mediaId === mediaId ? () => new Set([retained.assetId]) : undefined
+  );
+  if (!ready) throw new VideoReviewLoadError('source', 'missing-media');
+  const original = await readReviewMediaOriginal(media.source);
+  signal.throwIfAborted();
+  if (!original) throw new VideoReviewLoadError('source', 'unavailable');
+  const { source, hasAudio } = microphone
+    ? await inspectMicrophone(original.file, signal)
+    : await inspectReviewVideo(original.file, signal);
+  signal.throwIfAborted();
+  const item =
+    retained ??
+    sequenceDescriptor(media, source, {
+      id: crypto.randomUUID(),
+      assetId: original.assetId,
+      mediaId,
+      hasAudio,
+    });
+  if (
+    !matchesSequenceMedia(item, media, { ...source, assetId: original.assetId }) ||
+    item.hasAudio !== hasAudio ||
+    !sameReviewValue(parseSequenceSourceFacts(item), source)
+  )
+    throw new VideoReviewLoadError('source', 'changed-source');
+  return { source: item, file: original.file, media, facts: source };
+}
+
+/** The opening file belongs to this cursor, even after the initial recording has been removed. */
+function sequenceOpeningSource({ workspace }: VideoWorkspaceSnapshot): SequenceSource | undefined {
+  if (!workspace.baseline?.sequence) throw new VideoReviewLoadError('workspace', 'invalid');
+  const { sequence } =
+    getAdmittedVideoWorkspaceDocument(workspace) ??
+    replayReviewHistory(workspace.history, workspace.cursor, workspace.source, workspace.baseline);
+  if (!sequence) throw new VideoReviewLoadError('workspace', 'invalid');
+  return sequenceVideoSource(sequence);
+}
+
+/** Use the same first active clip for opening and for a local export that can precede Save. */
+export function sequenceVideoSource(sequence: ReviewSequence): SequenceSource | undefined {
+  const videos = sequence.sources.filter(isSequenceVideo);
+  if (!videos.length) return undefined;
+  const active = sequence.tracks
+    .map((track) => track.clips.find((clip) => !clip.cut))
+    .find((clip) => clip !== undefined);
+  const selected = active ? videos.find((source) => source.id === active.sourceId) : videos[0];
+  if (!selected?.mediaId) throw new VideoReviewLoadError('workspace', 'missing-media');
+  return selected;
 }
 
 /** Loads the exact original bytes and prepares an editor without publishing a new project. */
@@ -160,7 +335,89 @@ export async function loadVideoReviewSource(
   aggregateId: string,
   signal: AbortSignal,
   newProjectSource?: string,
+  requireExisting = false,
+  mode?: 'sequence' | { exportSource: SequenceSource }
+): Promise<Exclude<Awaited<ReturnType<typeof loadReviewOpening>>, { workspaceOnly: true }>> {
+  if (typeof mode === 'object' && !newProjectSource) {
+    const before = await readExportWorkspace(aggregateId, signal);
+    const material = await readExportMaterial(mode.exportSource, signal);
+    const { snapshot, filename } = await readExportWorkspace(aggregateId, signal);
+    if (
+      before.snapshot.workspace.generation !== snapshot.workspace.generation ||
+      before.snapshot.workspace.revision !== snapshot.workspace.revision
+    )
+      throw new VideoReviewLoadError('workspace', 'conflict');
+    return { ...material, snapshot, filename };
+  }
+  const loaded = await loadReviewOpening(
+    aggregateId,
+    signal,
+    newProjectSource,
+    requireExisting,
+    typeof mode === 'object' ? 'sequence' : mode
+  );
+  if ('workspaceOnly' in loaded) throw new VideoReviewLoadError('workspace', 'missing-media');
+  if (typeof mode === 'object' && !sameReviewValue(mode.exportSource, loaded.sequenceSource)) {
+    const { snapshot, filename, original, sequenceSource } = loaded;
+    if (!original || !sequenceSource) throw new VideoReviewLoadError('workspace', 'conflict');
+    const material = await readExportMaterial(mode.exportSource, signal);
+    // Preparing B can outlive a restore of A. Compare A's identity, not the ephemeral draft.
+    try {
+      const current = await readVideoWorkspaceOpening({
+        aggregateId,
+        sourceMediaId: original.mediaId,
+        source: loaded.source,
+        expectedSourceAssetId: sequenceSource.assetId,
+        sequenceSource,
+      });
+      signal.throwIfAborted();
+      if (!sameReviewValue(original, current.original))
+        throw new VideoReviewLoadError('workspace', 'conflict');
+    } catch (error) {
+      signal.throwIfAborted();
+      throw toVideoReviewLoadError(error, 'workspace', loadFailureReason(error));
+    }
+    return { ...material, snapshot, filename, original };
+  }
+  return loaded;
+}
+
+function workspaceOpening(snapshot: VideoWorkspaceSnapshot, aggregateId: string) {
+  const { project } = snapshot.workspace;
+  if (
+    !project ||
+    project.lifecycle.trashedAt !== undefined ||
+    snapshot.workspace.aggregateId !== aggregateId
+  )
+    throw new VideoReviewLoadError('workspace', 'unavailable');
+  return { workspaceOnly: true as const, snapshot, filename: project.name };
+}
+
+/** A saved empty sequence still owns Undo and can accept new material without a placeholder file. */
+export function loadVideoReviewSequenceOpening(
+  aggregateId: string,
+  signal: AbortSignal,
+  newProjectSource?: string,
   requireExisting = false
+) {
+  return loadReviewOpening(aggregateId, signal, newProjectSource, requireExisting, 'sequence');
+}
+
+async function reopenAfterMissingFile(existing: VideoWorkspaceSnapshot, signal: AbortSignal) {
+  const { aggregateId, generation } = existing.workspace;
+  const saved = await readVideoWorkspace(aggregateId);
+  signal.throwIfAborted();
+  if (!saved || saved.workspace.generation !== generation)
+    throw new VideoReviewLoadError('workspace', 'conflict');
+  return workspaceOpening(saved, aggregateId);
+}
+
+async function loadReviewOpening(
+  aggregateId: string,
+  signal: AbortSignal,
+  newProjectSource: string | undefined,
+  requireExisting: boolean,
+  mode?: 'sequence'
 ) {
   let stage: ReviewLoadStage = 'library';
   try {
@@ -175,24 +432,39 @@ export async function loadVideoReviewSource(
         existing.workspace.project?.lifecycle.trashedAt !== undefined)
     )
       throw new VideoReviewLoadError('library', 'unavailable');
+    if (mode === 'sequence' && existing && existing.workspace.formatVersion !== 5)
+      throw new VideoReviewLoadError('workspace', 'invalid');
+    const selected =
+      existing?.workspace.formatVersion === 5 ? sequenceOpeningSource(existing) : undefined;
+    if (existing?.workspace.formatVersion === 5 && !selected) {
+      if (mode !== 'sequence') throw new VideoReviewLoadError('workspace', 'missing-media');
+      return workspaceOpening(existing, aggregateId);
+    }
     const sourceMediaId = existing
-      ? (existing.workspace.sourceMediaId ?? aggregateId)
+      ? (selected?.mediaId ?? existing.workspace.sourceMediaId ?? aggregateId)
       : (newProjectSource ?? aggregateId);
     const media = await getMediaLibraryEntry(sourceMediaId);
     signal.throwIfAborted();
     if (!media?.mimeType.startsWith('video/'))
       throw new VideoReviewLoadError('library', 'unavailable');
     if (requireExisting) {
-      await ensureNativeEditingRootAvailable({ rootKind: 'video-review', rootId: targetId });
-      signal.throwIfAborted();
+      const workspace = existing?.workspace;
+      await prepareReviewOriginals(
+        { rootKind: 'video-review', rootId: targetId },
+        signal,
+        mode === 'sequence' && workspace?.formatVersion === 5
+          ? () => new Set(retainedSequenceSources(workspace).map((source) => source.assetId))
+          : undefined
+      );
     }
-    if (!existing && !newProjectSource) {
+    if (!existing && !newProjectSource && !mode) {
       const migratedId = legacyQuickEditProjectId({ id: sourceMediaId, source: media.source });
       const migrated = await readVideoWorkspace(migratedId);
       signal.throwIfAborted();
       if (
         migrated?.workspace.aggregateId === migratedId &&
-        migrated.workspace.sourceMediaId === sourceMediaId
+        migrated.workspace.sourceMediaId === sourceMediaId &&
+        migrated.workspace.formatVersion !== 5
       ) {
         existing = migrated;
         targetId = migratedId;
@@ -203,59 +475,123 @@ export async function loadVideoReviewSource(
     stage = 'source';
     const original = await readReviewMediaOriginal(media.source);
     signal.throwIfAborted();
+    // Keep an admitted project alive. The same session will try the other members on its view.
+    if (!original && selected && existing && mode === 'sequence')
+      return await reopenAfterMissingFile(existing, signal);
     if (!original) throw new VideoReviewLoadError('source', 'unavailable');
     stage = 'metadata';
-    const { source, provenance } = await inspectReviewVideo(original.file, signal);
+    const { source, hasAudio, provenance } = await inspectReviewVideo(original.file, signal);
     signal.throwIfAborted();
+    if (selected && (selected.assetId !== original.assetId || selected.hasAudio !== hasAudio))
+      throw new VideoReviewLoadError('source', 'changed-source');
     stage = 'telemetry';
-    const rawTelemetry =
-      media.source.kind === 'recording' && !media.recordingMetadata
-        ? await getRecordingTelemetry(media.source.recordingId)
-        : undefined;
-    signal.throwIfAborted();
-    const telemetry =
-      rawTelemetry &&
-      (!media.recordingMetadata || rawTelemetry.cursorTrajectory || rawTelemetry.recordingEvents)
-        ? projectRecordingObservationClock(rawTelemetry)
-        : null;
-    const historyProject = telemetry
-      ? createReviewRecordingHistoryProject(telemetry, source, media.filename)
-      : null;
+    const recording = await readRecordingContext(media, source, original.assetId, signal);
     stage = 'workspace';
     const sourceKind = media.source.kind === 'project-export' ? 'export' : media.source.kind;
     const id =
       existing || newProjectSource
         ? targetId
         : `${sourceKind}:quick-project:${crypto.randomUUID()}`;
+    const sequenceSource =
+      selected ??
+      (mode === 'sequence'
+        ? sequenceDescriptor(media, source, {
+            id: 'initial-source',
+            mediaId: sourceMediaId,
+            assetId: original.assetId,
+            hasAudio,
+          })
+        : undefined);
     const opening = await readVideoWorkspaceOpening({
       aggregateId: id,
       ...(existing ? { requireExisting: true } : { sourceMediaId }),
-      ...(newProjectSource ? { sourceMediaId: newProjectSource } : {}),
+      ...(selected
+        ? { sourceMediaId }
+        : newProjectSource
+          ? { sourceMediaId: newProjectSource }
+          : {}),
+      ...(!existing && sequenceSource ? { sequenceSource } : {}),
       source,
       expectedSourceAssetId: original.assetId,
     });
     signal.throwIfAborted();
+    if (
+      (opening.snapshot.workspace.formatVersion === 5) !== !!sequenceSource ||
+      (sequenceSource && !existing && !opening.original) ||
+      (selected &&
+        (opening.snapshot.workspace.generation !== existing?.workspace.generation ||
+          !sameReviewValue(selected, sequenceOpeningSource(opening.snapshot))))
+    )
+      throw new VideoReviewLoadError('workspace', 'conflict');
     return {
       file: original.file,
       filename: opening.snapshot.workspace.project?.name ?? media.filename,
       source,
+      ...(sequenceSource ? { sequenceSource } : {}),
       ...(provenance ? { provenance } : {}),
       ...opening,
-      telemetry,
-      ...(media.source.kind === 'recording' && !media.recordingMetadata
-        ? {
-            recordingHistorySource: {
-              recordingId: media.source.recordingId,
-              assetId: original.assetId,
-              filename: media.filename,
-            },
-          }
-        : {}),
-      ...(historyProject ? { historyProject } : {}),
-      ...(media.recordingMetadata ? { recordingMetadata: media.recordingMetadata } : {}),
+      ...recording,
     };
   } catch (error) {
     signal.throwIfAborted();
     throw toVideoReviewLoadError(error, stage, loadFailureReason(error));
   }
+}
+
+/** Check the saved project before remote preparation and recheck it after reading media. */
+async function readExportWorkspace(aggregateId: string, signal: AbortSignal) {
+  signal.throwIfAborted();
+  const snapshot = await readVideoWorkspace(aggregateId);
+  signal.throwIfAborted();
+  if (snapshot?.workspace.formatVersion !== 5)
+    throw new VideoReviewLoadError('workspace', 'unavailable');
+  return workspaceOpening(snapshot, aggregateId);
+}
+
+/** Resolve both bytes and recording events from the local cursor, including unsaved Undo. */
+async function readExportMaterial(sequenceSource: SequenceSource, signal: AbortSignal) {
+  if (!sequenceSource.mediaId || !isSequenceVideo(sequenceSource))
+    throw new VideoReviewLoadError('workspace', 'missing-media');
+  const {
+    file,
+    media,
+    facts: source,
+  } = await readSequenceFile(sequenceSource.mediaId, signal, sequenceSource);
+  const recording = await readRecordingContext(media, source, sequenceSource.assetId, signal);
+  return { file, source, sequenceSource, ...recording };
+}
+
+async function readRecordingContext(
+  media: MediaLibraryEntry,
+  source: ReviewSource,
+  assetId: string,
+  signal: AbortSignal
+) {
+  const rawTelemetry =
+    media.source.kind === 'recording' && !media.recordingMetadata
+      ? await getRecordingTelemetry(media.source.recordingId)
+      : undefined;
+  signal.throwIfAborted();
+  const telemetry =
+    rawTelemetry &&
+    (!media.recordingMetadata || rawTelemetry.cursorTrajectory || rawTelemetry.recordingEvents)
+      ? projectRecordingObservationClock(rawTelemetry)
+      : null;
+  const historyProject = telemetry
+    ? createReviewRecordingHistoryProject(telemetry, source, media.filename)
+    : null;
+  return {
+    telemetry,
+    ...(media.source.kind === 'recording' && !media.recordingMetadata
+      ? {
+          recordingHistorySource: {
+            recordingId: media.source.recordingId,
+            assetId,
+            filename: media.filename,
+          },
+        }
+      : {}),
+    ...(historyProject ? { historyProject } : {}),
+    ...(media.recordingMetadata ? { recordingMetadata: media.recordingMetadata } : {}),
+  };
 }

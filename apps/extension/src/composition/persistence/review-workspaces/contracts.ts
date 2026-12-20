@@ -71,17 +71,17 @@ export interface VideoWorkspaceProject {
   lifecycle: LibraryLifecycle & { storageClass: 'library'; savedAt: number };
 }
 
-/** Durable review history for one library media identity; the document is derived by replay. */
+/** Durable review history. Format 5 identifies sources per clip in the replayed document. */
 export interface VideoWorkspace {
   aggregateId: string;
   /** Identifies this local lifetime. Older workspaces can omit it. */
   generation?: string;
   /** Independent projects retain their source separately from their workspace identity. */
   sourceMediaId?: string;
-  formatVersion: 1 | 2 | 3 | 4;
-  /** Formats 3 and 4 require permanent project metadata. Formats 1 and 2 are legacy. */
+  formatVersion: 1 | 2 | 3 | 4 | 5;
+  /** Formats 3 through 5 require permanent project metadata. */
   project?: VideoWorkspaceProject;
-  /** Formats 2 and 4 retain the complete document immediately before the first remaining operation. */
+  /** Formats 2, 4 and 5 retain the complete document immediately before the first remaining operation. */
   baseline?: ReviewDocument;
   typing?: VideoWorkspaceTyping;
   source: ReviewSource;
@@ -106,7 +106,7 @@ export interface VideoWorkspaceDraft {
 }
 
 /** Physical IndexedDB storage format version observed from admitted reads or writer ACKs. */
-export type VideoWorkspaceStorageFormatVersion = 2 | 3 | 4 | 5 | 6 | 7;
+export type VideoWorkspaceStorageFormatVersion = 2 | 3 | 4 | 5 | 6 | 7 | 8;
 
 export interface VideoWorkspaceSnapshot {
   /** Transient acknowledgement metadata; never part of durable review content. */
@@ -139,6 +139,8 @@ export interface VideoReviewOriginalIdentity {
   mediaId: string;
   createdAt: number;
   generation: string | null;
+  /** Initial sequence source observed at open, for first-write admission only. */
+  sequenceSource?: import('../../../features/video/review/montage/model').SequenceSource;
 }
 
 /** Source identity observed before the first accepted editor write. */

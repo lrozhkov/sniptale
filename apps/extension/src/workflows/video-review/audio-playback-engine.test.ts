@@ -191,6 +191,39 @@ function processedFixture(original = false) {
   };
   return { engine, decoder, worklet, createWorklet, openSource, entry };
 }
+it('schedules a dry sequence clip through the worklet with ramps and exact mute steps', async () => {
+  const { engine, decoder, createWorklet, entry } = processedFixture(true);
+  engine.setOriginalProcessing!(true);
+  delete entry.audioProcessing;
+  entry.source = { kind: 'sequence', sourceId: 'B' };
+  entry.lane = 'original';
+  const prepared = await engine.prepareProcessedClip!(
+    new Blob(),
+    entry,
+    0,
+    new AbortController().signal,
+    vi.fn()
+  );
+  expect(createWorklet.mock.calls[0]![0].processing).toMatchObject({ bypassed: true });
+  prepared.schedule({
+    when: 1,
+    offset: 0.5,
+    duration: 3,
+    envelope: [
+      [1, 0.8],
+      [2, 0.2],
+      [2, 0],
+      [3, 0],
+    ],
+  });
+  const gain = contexts[0]!.gains[3]!.gain;
+  expect(gain.linearRampToValueAtTime).toHaveBeenCalledWith(0.2, 2);
+  expect(gain.setValueAtTime).toHaveBeenCalledWith(0, 2);
+  expect(engine.readActiveClock!()?.nativeDryMuted).toBe(true);
+  engine.dispose();
+  expect(decoder.dispose).toHaveBeenCalledOnce();
+});
+
 it('prepares bounded source PCM and schedules gain once on the owning graph', async () => {
   const { engine, decoder, worklet, createWorklet, entry } = processedFixture();
   const onError = vi.fn();

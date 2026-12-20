@@ -1,3 +1,5 @@
+import { createSequence } from '../../../features/video/review/montage/clips';
+import { replayReviewHistory } from '../../../features/video/review/document';
 import { createMemoryAudioStaging } from './audio-staging.test-support';
 import { createMediaLibraryEntry } from '../projects/index.storage.test-support';
 const stagingSource = vi.hoisted(() => ({ database: vi.fn(), scenario: vi.fn() }));
@@ -592,5 +594,24 @@ it('rechecks Scenario saved source after asynchronous staged reads', async () =>
   await expect(readAudioStaging(handle, scenarioScope)).rejects.toThrow('scope');
   expect(memory.files.size).toBe(2);
   await discardAudioStaging(handle, scenarioScope);
+  expect(memory.files.size).toBe(0);
+});
+
+it('rejects staging against the initial original after removing its last clip', async () => {
+  const memory = memoryStaging();
+  const snapshot = await readVideoWorkspace('w');
+  if (!snapshot) throw new Error('Missing fixture');
+  const workspace = snapshot.workspace;
+  workspace.formatVersion = 5;
+  const sequence = createSequence(
+    { ...workspace.source, id: 'B', assetId: 'new-source', mediaId: 'new-media', hasAudio: true },
+    { trackId: 'video', clipId: 'part', occurrenceId: 'inserted' }
+  );
+  workspace.baseline = { ...replayReviewHistory([], 0, workspace.source), sequence };
+  const original = { ...scope, target: { kind: 'original' as const }, assetId: 'source' };
+  await expect(
+    writeAudioStaging({ id: stagingId, scope: original, blob: audioBlob() })
+  ).rejects.toThrow('Missing audio staging scope');
+  expect(stagingSource.database).not.toHaveBeenCalled();
   expect(memory.files.size).toBe(0);
 });

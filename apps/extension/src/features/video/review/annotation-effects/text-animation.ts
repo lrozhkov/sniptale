@@ -167,7 +167,8 @@ export function sampleReviewAnnotationText(
   if (!clip.enabled) return null;
   const resolved = resolveReviewAnnotationTextTime(clip, time, segments);
   if (!resolved) return null;
-  const { elapsed, duration } = resolved;
+  const elapsed = resolved.elapsed + (clip.phaseIn ?? 0);
+  const duration = resolved.duration + (clip.phaseIn ?? 0) + (clip.phaseOut ?? 0);
   const desiredEntrance = clip.entrance.preset === 'none' ? 0 : clip.entrance.duration;
   const desiredExit = clip.exit.preset === 'none' ? 0 : clip.exit.duration;
   const needsReadTime = desiredEntrance > 0 && reviewTextRevealUnit(clip.entrance) !== null;

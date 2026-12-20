@@ -1,7 +1,10 @@
-import { sameReviewSourceIdentity } from '../../../features/video/review/source-identity';
+import {
+  sameReviewSourceIdentity,
+  reviewAudioOriginal,
+} from '../../../features/video/review/source-identity';
 import { readLibrarySceneSource } from '../../../composition/persistence/projects/library-scene-source';
 import { readAssetFile } from '../../../composition/persistence/assets/opfs-store';
-import type { VideoWorkspace } from '../../../composition/persistence/review-workspaces/contracts';
+import { sequenceDuration } from '../../../features/video/review/montage/clock';
 import {
   isAudioSourceJobScope,
   isScenarioSpeechScope,
@@ -73,15 +76,13 @@ export function isAudioJobAllowedForConsumer(
   );
 }
 
-async function authorizeOriginalSource(workspace: VideoWorkspace, scope: AudioSourceJobScope) {
-  if (workspace.aggregateId !== scope.workspaceId || workspace.sourceAssetId !== scope.assetId)
-    throw new Error('unauthorized');
+async function authorizeOriginalSource(
+  original: NonNullable<ReturnType<typeof reviewAudioOriginal>>,
+  scope: AudioSourceJobScope
+) {
   try {
-    const source = await readLibrarySceneSource(
-      workspace.sourceMediaId ?? workspace.aggregateId,
-      'video'
-    );
-    if (!sameReviewSourceIdentity(source.ref, workspace.sourceAssetId, workspace.source))
+    const source = await readLibrarySceneSource(original.mediaId, 'video');
+    if (!sameReviewSourceIdentity(source.ref, scope.assetId, original.source))
       throw new Error('unauthorized');
     await readAssetFile(source.ref, source.filename);
   } catch {
@@ -130,13 +131,15 @@ export async function authorizeAudioJob(request: AudioJobStart): Promise<void> {
     reviewDocumentBaseline(workspace)
   );
   const scope = request.scope;
+  const duration = document.sequence
+    ? sequenceDuration(document.sequence)
+    : workspace.source.duration;
+  const timeMap = duration > 0 ? buildReviewTimeMap(duration, document.edits) : [];
   if (!isAudioSourceJobScope(scope)) {
     const fragment = document.advancedContent.text?.fragments.find(
       (entry) => entry.id === scope.target.fragmentId
     );
-    const segments = buildReviewTimeMap(workspace.source.duration, document.edits);
-    const limit =
-      scope.timeDomain === 'source' ? workspace.source.duration : (segments.at(-1)?.resultEnd ?? 0);
+    const limit = scope.timeDomain === 'source' ? duration : (timeMap.at(-1)?.resultEnd ?? 0);
     if (
       request.operation !== 'speech' ||
       !('phraseId' in request) ||
@@ -150,7 +153,9 @@ export async function authorizeAudioJob(request: AudioJobStart): Promise<void> {
     return;
   }
   const target = scope.target;
-  const timeMap = buildReviewTimeMap(workspace.source.duration, document.edits);
+  const original =
+    target.kind === 'original' ? reviewAudioOriginal(workspace, document, scope) : null;
+  if (target.kind === 'original' && !original) throw new Error('unauthorized');
   const clip =
     target.kind === 'voiceover'
       ? document.advancedContent.audio.voiceover.find((entry) => entry.id === target.clipId)
@@ -160,10 +165,11 @@ export async function authorizeAudioJob(request: AudioJobStart): Promise<void> {
   const ranges =
     target.kind === 'original'
       ? request.operation === 'transcription'
-        ? [{ start: 0, end: workspace.source.duration }]
-        : timeMap
+        ? [{ start: 0, end: original!.source.duration }]
+        : (original!.ranges ??
+          timeMap
             .filter((segment) => segment.kind !== 'cut')
-            .map((segment) => ({ start: segment.sourceStart, end: segment.sourceEnd }))
+            .map((segment) => ({ start: segment.sourceStart, end: segment.sourceEnd })))
       : projectReviewVoiceover([clip!], timeMap)
           .map((slice) => ({
             start: slice.sourceOffset,
@@ -177,7 +183,7 @@ export async function authorizeAudioJob(request: AudioJobStart): Promise<void> {
     if (range.end > covered) covered = range.end;
   }
   if (covered < scope.nativeEnd - tolerance) throw new Error('unauthorized');
-  if (target.kind === 'original') await authorizeOriginalSource(workspace, scope);
+  if (original) await authorizeOriginalSource(original, scope);
   else if (
     !clip!.assetId.startsWith('project-asset:') ||
     (await getProjectAsset(clip!.assetId.slice('project-asset:'.length))).status !== 'ready'
@@ -185,6 +191,7 @@ export async function authorizeAudioJob(request: AudioJobStart): Promise<void> {
     throw new Error('unauthorized');
   if (request.operation === 'speech') {
     if (!('phraseId' in request)) throw new Error('stale');
+    if (original && scope.assetId !== workspace.sourceAssetId) throw new Error('stale');
     const transcript =
       target.kind === 'original'
         ? document.advancedContent.audio.originalSpeech?.transcript

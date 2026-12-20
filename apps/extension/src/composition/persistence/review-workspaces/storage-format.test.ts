@@ -7,6 +7,8 @@ import { readReviewAnnotationEffectDocument } from '../../../features/video/revi
 import type { ReviewAnnotationEffectSnapshot } from '../../../features/video/review/annotation-effects/types';
 import { expect, it } from 'vitest';
 import { createQuickEditAdvancedState } from '../../../features/video/review/advanced/defaults';
+import { planSequenceEdit } from '../../../features/video/review/montage/history';
+import { sequenceFixture } from '../../../features/video/review/montage/test-support';
 import type { VideoWorkspace } from './contracts';
 import type { ReviewOperation } from '../../../features/video/review/types';
 import {
@@ -21,6 +23,7 @@ import {
   computeWorkspaceReferenceCounts,
   materializeAndInspectWorkspaceStorage,
   materializeWorkspaceStorage,
+  projectAssetRowKeys,
   workspaceStorageCurrentDocumentRow,
   workspaceStorageEffectSnapshotsRow,
   workspaceStorageHead,
@@ -175,6 +178,120 @@ it.each([2, 4] as const)(
     expect(mixed).toEqual(before);
   }
 );
+
+function sequenceWorkspace() {
+  const { sourceMediaId: _opening, ...original } = format6Workspace();
+  const sequence = sequenceFixture();
+  let serial = 0;
+  const allocate = () => 'asset-' + ++serial;
+  const insert = planSequenceEdit(
+    sequence,
+    {
+      kind: 'insert',
+      trackId: 'screen',
+      newTrack: false,
+      ripple: true,
+      time: 12,
+      source: {
+        ...sequence.sources[0]!,
+        id: 'B',
+        assetId: 'bytes-B',
+        mediaId: 'media-B',
+        duration: 4,
+      },
+    },
+    allocate
+  )!;
+  const style = planSequenceEdit(
+    insert.after,
+    {
+      kind: 'style',
+      trackId: 'screen',
+      replace: false,
+      style: {
+        id: 'poster',
+        start: 11,
+        end: 14,
+        appearance: {
+          background: {
+            enabled: true,
+            type: 'image',
+            assetId: 'project-asset:poster',
+            imageFit: 'cover',
+            layout: { padding: 8, cornerRadius: 2 },
+          },
+        },
+      },
+    },
+    allocate
+  )!;
+  const input: VideoWorkspace = {
+    ...original,
+    formatVersion: 5,
+    sourceAssetId: 'bytes-A',
+    source: { duration: 12, width: 1920, height: 1080, mimeType: 'video/webm', size: 100 },
+    baseline: { ...original.baseline!, sequence },
+    history: [
+      { id: 'insert-B', at: 1, target: 'sequence', action: 'insert', change: insert.change },
+      { id: 's1', at: 2, target: 'sequence', action: 'style', change: style.change },
+    ],
+  };
+  return { input, insert, style };
+}
+
+it('roundtrips format 8 with a sequence cursor, effect registry, retained redo and no opening media ID', () => {
+  const { input, insert, style } = sequenceWorkspace();
+  const head = workspaceStorageHead(input, [], 4);
+  const rows = workspaceStorageRows(input, 4);
+  expect(head).toMatchObject({
+    formatVersion: 8,
+    historyStart: 4,
+    historyLength: 2,
+    cursor: 1,
+    historyOperationIds: ['insert-B', 's1'],
+    hasEffectSnapshotsRow: true,
+  });
+  expect(head.referenceCounts).toEqual({
+    [projectAssetRowKeys(new Set(['project-asset:poster']))[0]!]: 1,
+  });
+  expect(rows.map((row) => row.ordinal)).toEqual([-2, -1, 0, 5, 6]);
+  const evidence = structuredClone({ head, rows });
+  const { inspected } = materializeAndInspectWorkspaceStorage(head, [...rows].reverse());
+  expect(inspected?.workspace).toEqual(input);
+  expect(inspected?.document?.sequence).toEqual(insert.after);
+  expect(
+    replayReviewHistory(
+      inspected!.workspace!.history,
+      2,
+      input.source,
+      inspected!.workspace!.baseline!
+    ).sequence
+  ).toEqual(style.after);
+  expect({ head, rows }).toEqual(evidence);
+});
+
+it('rejects missing, mixed and stale sequence rows without falling back to an inline logical 5', () => {
+  const { input } = sequenceWorkspace();
+  const head = workspaceStorageHead(input, []);
+  const rows = workspaceStorageRows(input);
+  const evidence = structuredClone({ head, rows });
+  const staleCurrent = workspaceStorageCurrentDocumentRow({ ...input, cursor: 2 });
+  const stale = { ...input.history[0]!, id: 's1' };
+  for (const [candidate, fragments] of [
+    [input, []],
+    [input, rows],
+    [{ ...head, formatVersion: 7 }, rows],
+    [{ ...head, formatVersion: 9 }, rows],
+    [{ ...head, project: undefined }, rows],
+    [{ ...head, referenceCounts: {} }, rows],
+    [head, rows.slice(1)],
+    [head, rows.map((row) => (row.ordinal === -1 ? staleCurrent : row))],
+    [head, rows.map((row) => (row.ordinal === 2 ? { ...row, operation: stale } : row))],
+  ] as const) {
+    expect(parseVideoWorkspace(materializeWorkspaceStorage(candidate, fragments))).toBeNull();
+  }
+  expect({ head, rows }).toEqual(evidence);
+});
 
 function format6Snapshot(): ReviewAnnotationEffectSnapshot {
   const source = readFileSync(

@@ -4,6 +4,7 @@ import type { ReviewHistoryMove, ReviewOperation } from '../../features/video/re
 import { formatNumber, translate, useAppLocale } from '../../platform/i18n';
 import { ReviewResetControl } from './reset-control';
 import { reviewEditHistoryTitle } from './edit-history-labels';
+import type { ReviewSequence } from '../../features/video/review/montage/model';
 
 /** Shows the retained session history, including the steps available to Redo. */
 export function ReviewEditHistory(props: {
@@ -13,7 +14,8 @@ export function ReviewEditHistory(props: {
   autosaveEnabled: boolean;
   onSeek(move: ReviewHistoryMove): Promise<unknown>;
   onStart(): Promise<unknown>;
-  onReset(): Promise<unknown>;
+  sequence?: ReviewSequence | undefined;
+  onReset(sourceId?: string): Promise<unknown>;
 }) {
   const locale = useAppLocale();
   const entries = useMemo(
@@ -42,6 +44,7 @@ export function ReviewEditHistory(props: {
           autosaveEnabled={props.autosaveEnabled}
           onStart={props.onStart}
           onReset={props.onReset}
+          sequence={props.sequence}
         />
       </div>
       <ol reversed aria-label={translate('gallery.videoReview.editHistoryTitle')}>

@@ -5,6 +5,11 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { translate } from '../../platform/i18n';
 import { ReviewProjectInfo } from './project-info';
 import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
+vi.mock('../persistence/media-library', () => ({
+  getMediaLibraryEntry: async (id: string) =>
+    id === 'media-B' ? { filename: 'added.mp4' } : undefined,
+}));
 const read = vi.hoisted(() => vi.fn());
 vi.mock('../../workflows/video-review/webcam-source', () => ({
   readReviewWebcamInformation: read,
@@ -28,6 +33,51 @@ afterEach(() => {
   read.mockReset();
   vi.unstubAllGlobals();
 });
+it('lists active file facts and drops the opening file after deletion while keeping its session', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const sequence = sequenceFixture();
+  const original = sequence.sources[0]!;
+  const second = {
+    ...original,
+    id: 'B',
+    mediaId: 'media-B',
+    assetId: 'new',
+    width: 1024,
+    height: 768,
+  };
+  const resource = { ...base.resource, sequenceSource: original };
+  try {
+    await act(async () =>
+      root.render(
+        <ReviewProjectInfo
+          {...base}
+          resource={resource}
+          sequence={{ ...sequence, sources: [original, second] }}
+        />
+      )
+    );
+    expect(host.textContent).toContain('screen.webm');
+    expect(host.textContent).toContain('added.mp4');
+    expect(host.textContent).toContain('1920 × 1080');
+    await act(async () =>
+      root.render(
+        <ReviewProjectInfo
+          {...base}
+          resource={resource}
+          sequence={{ ...sequence, sources: [second] }}
+        />
+      )
+    );
+    expect(host.textContent).not.toContain('screen.webm');
+    expect(host.textContent).not.toContain('1920 × 1080');
+    expect(host.textContent).toContain('1024 × 768');
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
 it('waits for camera publication, then displays the retained source facts and original name', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');

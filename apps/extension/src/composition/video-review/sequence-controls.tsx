@@ -1,0 +1,916 @@
+import {
+  useContext,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import {
+  VideoDocumentContext,
+  VideoOwnerContext,
+  VideoRowsContext,
+  videoDetail,
+  videoDetails as lanesForVideo,
+  type VideoDetail,
+} from './sequence-rows';
+import { sequenceTrackHasAudio } from '../../features/video/review/montage/audio';
+import { useSequenceWaveforms } from './sequence-waveform';
+import { reviewCompactTrackButtonClassName } from './controls';
+import {
+  ChevronDown,
+  ChevronRight,
+  Film,
+  Move,
+  Palette,
+  SplitSquareHorizontal,
+  Video,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { sameReviewValue } from '../../features/video/review/history-value';
+import { insideSavedCut } from '../../features/video/review/montage/clips';
+import { clipEnd, endsAt, sequenceDuration } from '../../features/video/review/montage/clock';
+import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
+import {
+  ProductModalHeader,
+  ProductModalBody,
+  ProductModalFooter,
+} from '@sniptale/ui/product-modal';
+import { SelectField, ToggleField } from '../../ui/compact-inspector-controls';
+import { formatPreciseTime } from '../library-preview/time-format';
+import type { ReviewSequencePreview } from '../../workflows/video-review/session-types';
+import type {
+  ReviewSequence,
+  SequenceClip,
+  SequenceTrack,
+} from '../../features/video/review/montage/model';
+import { translate } from '../../platform/i18n';
+import { ReviewPresentationLibrary } from './presentation-library';
+import { ReviewButton, reviewIconButtonClassName, reviewTextButtonClassName } from './controls';
+import { reviewTrackMetrics, ReviewTrackRow } from './track-row';
+import { SequenceJoinMarkers } from './sequence-join';
+import { gestureTime, ReviewSequenceClip, ReviewVideoTrackSettings } from './sequence-clip';
+import { useSourceNames } from './project-sources';
+import { pointAt, ReviewSequencePositionLane } from './sequence-position';
+import { ReviewTimelineLabel } from './timeline-label';
+import { reviewTimelineHint } from './timeline-hints';
+import { reviewTimelineItemTone } from './controls';
+import { ReviewSequenceEditMarkers } from './sequence-editing';
+import { ReviewAudioWaveform } from './audio-waveform';
+import type { SequenceWaveform } from './sequence-waveform';
+
+import {
+  SequenceControlsContext,
+  useReviewSequenceControls,
+  type Controls,
+} from './use-sequence-controls';
+export { SequenceControlsContext, useReviewSequenceControls, type Controls };
+
+type RowProps = {
+  compact?: boolean | undefined;
+  children: ReactNode;
+  styles?: ReactNode;
+  selectedStyleId?: string | null | undefined;
+};
+
+export function ReviewVideoRows(props: RowProps) {
+  const controls = useContext(SequenceControlsContext);
+  const tracks = (controls?.cuts?.sequence ?? controls?.sequence)?.tracks;
+  if (!controls || !tracks?.length) {
+    return (
+      <ReviewTrackRow
+        track="source"
+        label={translate('gallery.videoReview.sourceVideo')}
+        icon={Film}
+      >
+        {props.children}
+      </ReviewTrackRow>
+    );
+  }
+  return (
+    <VideoDocumentContext.Provider value={controls.sequence}>
+      {[...tracks].reverse().map((track, row) => (
+        <VideoGroup
+          key={track.id}
+          {...props}
+          controls={controls}
+          track={track}
+          index={tracks.length - row - 1}
+          single={tracks.length === 1}
+        />
+      ))}
+    </VideoDocumentContext.Provider>
+  );
+}
+
+const emptyWaves: ReadonlyMap<string, SequenceWaveform> = new Map();
+function useVideoWave(controls: Controls | null, track?: SequenceTrack) {
+  const supplied = controls?.waveform?.trackId === track?.id ? controls?.waveform?.wave : undefined;
+  const single = controls?.sequence.tracks.length === 1;
+  const local = useSequenceWaveforms(
+    emptyWaves,
+    single && supplied ? undefined : track,
+    controls?.duration ?? 0,
+    false
+  );
+  const wave: SequenceWaveform | undefined = local.get('original') ?? supplied;
+  return wave;
+}
+function VideoWave({
+  controls,
+  track,
+  detail = false,
+}: {
+  controls: Controls;
+  track: SequenceTrack;
+  detail?: boolean;
+}) {
+  const waveform = useVideoWave(controls, track);
+  if (!waveform) return null;
+  return (
+    <div
+      data-review-video-waveform=""
+      aria-hidden="true"
+      className={
+        'pointer-events-none absolute inset-x-0 bottom-0 overflow-hidden ' +
+        (detail ? 'h-full' : 'h-2')
+      }
+    >
+      <ReviewAudioWaveform
+        waveform={waveform}
+        duration={controls.duration}
+        volume={waveform.levelAt ? 1 : track.audio.volume}
+        gainAt={waveform.levelAt}
+        muted={track.audio.muted || track.audio.volume === 0}
+      />
+    </div>
+  );
+}
+
+function VideoGroup({
+  controls,
+  track,
+  single,
+  index,
+  compact,
+  children,
+  styles,
+  selectedStyleId,
+}: RowProps & { controls: Controls; track: SequenceTrack; single: boolean; index: number }) {
+  const nested = useContext(VideoRowsContext);
+  const current = controls.track?.id === track.id;
+  const currentControls = useRef(controls);
+  useLayoutEffect(() => {
+    currentControls.current = controls;
+  });
+  const sortable = !track.locked && !controls.blocked && controls.cuts?.mode !== 'basic';
+  const identity = useMemo(
+    () => ({
+      id: track.id,
+      single,
+      readSequence: () => currentControls.current.sequence,
+      activate() {
+        if (currentControls.current.track?.id !== track.id)
+          currentControls.current.focus.select(track.id);
+      },
+    }),
+    [track.id, single]
+  );
+  const owner = useMemo(
+    () => ({
+      ...identity,
+      current,
+      ...(sortable
+        ? {
+            reorder: (index: number) =>
+              currentControls.current.apply({ kind: 'order', trackId: track.id, index }),
+          }
+        : {}),
+    }),
+    [identity, current, sortable, track.id]
+  );
+  const advanced = controls.cuts?.mode !== 'basic';
+  const sound = sequenceTrackHasAudio(controls.sequence, track);
+  const position = current && controls.active && controls.focus.positionId !== undefined;
+  const activeLane = current ? controls.selectedLane : undefined;
+  const [expanded, setExpanded] = useState(!!nested && single && advanced);
+  const styleCount = track.styles.length;
+  const previousCount = useRef(styleCount);
+  useEffect(() => {
+    if (
+      styleCount > previousCount.current ||
+      (current && selectedStyleId) ||
+      (position && controls.focus.positionId != null) ||
+      (activeLane && nested?.order.some((row) => row === activeLane && videoDetail(row)))
+    )
+      setExpanded(true);
+    previousCount.current = styleCount;
+  }, [
+    activeLane,
+    current,
+    position,
+    controls.focus.positionId,
+    selectedStyleId,
+    styleCount,
+    nested?.order,
+  ]);
+  const open = advanced && (expanded || !!controls.configuring);
+  const label = single
+    ? translate('gallery.videoReview.sourceVideo')
+    : translate('gallery.videoReview.sequenceTrack').replace('{number}', String(index + 1));
+  const selection = useMemo(
+    () => ({
+      selected: controls.active && current && !position && !selectedStyleId,
+      select: () => currentControls.current.select({ trackId: track.id }),
+    }),
+    [controls.active, current, position, selectedStyleId, track.id]
+  );
+  const muted = track.audio.muted;
+  const details = useMemo(() => {
+    const common = identity;
+    return new Map(
+      [...lanesForVideo, 'style' as const, 'position' as const].map((detail) => [
+        detail,
+        {
+          active: { ...common, detail, current: true },
+          inactive: { ...common, detail, current: false },
+        },
+      ])
+    );
+  }, [identity]);
+  function detail(key: VideoDetail | 'style' | 'position', row: ReactNode) {
+    if (!row) return null;
+    const values = details.get(key)!;
+    return (
+      <VideoOwnerContext.Provider
+        key={key}
+        value={activeLane === key ? values.active : values.inactive}
+      >
+        {row}
+      </VideoOwnerContext.Provider>
+    );
+  }
+  const lanes = nested?.order.filter(videoDetail) ?? [];
+  const linked = controls.soundRow ?? nested?.rows.originalAudio;
+  const selectedPosition = () =>
+    controls.select({ trackId: track.id, positionId: pointAt(track, controls.time)?.id ?? null });
+  return (
+    <>
+      <VideoOwnerContext.Provider value={owner}>
+        <ReviewTrackRow
+          track="source"
+          videoTrack={selection}
+          leading={
+            advanced &&
+            !controls.configuring && (
+              <ReviewButton
+                data-review-disclosure=""
+                data-ui="gallery.videoReview.sequenceExpand"
+                aria-expanded={open}
+                label={
+                  translate(
+                    open
+                      ? 'gallery.videoReview.sequenceCollapse'
+                      : 'gallery.videoReview.sequenceExpand'
+                  ) +
+                  ' · ' +
+                  label
+                }
+                className={reviewCompactTrackButtonClassName}
+                onClick={() => setExpanded(!open)}
+              >
+                {open ? (
+                  <ChevronDown size={14} aria-hidden />
+                ) : (
+                  <ChevronRight size={14} aria-hidden />
+                )}
+              </ReviewButton>
+            )
+          }
+          controls={
+            <>
+              {sound && !controls.configuring && (
+                <ReviewButton
+                  data-ui="gallery.videoReview.sequenceMute"
+                  label={
+                    translate(
+                      muted
+                        ? 'gallery.videoReview.sequenceUnmute'
+                        : 'gallery.videoReview.sequenceMute'
+                    ) +
+                    ' · ' +
+                    label
+                  }
+                  className={reviewCompactTrackButtonClassName}
+                  disabled={controls.blocked || track.locked}
+                  aria-pressed={muted}
+                  onClick={() =>
+                    controls.apply({
+                      kind: 'track-audio',
+                      trackId: track.id,
+                      audio: { ...track.audio, muted: !muted },
+                    })
+                  }
+                >
+                  {muted ? <VolumeX size={14} aria-hidden /> : <Volume2 size={14} aria-hidden />}
+                </ReviewButton>
+              )}
+              {advanced && <ReviewVideoTrackSettings track={track} controls={controls} />}
+            </>
+          }
+          muted={!track.visible}
+          label={label}
+          icon={Film}
+        >
+          {current ? (
+            children
+          ) : (
+            <div
+              data-review-clip-row=""
+              data-ui="gallery.videoReview.sourceLane"
+              className={
+                'relative mt-1 rounded bg-[var(--sniptale-color-surface-hover)] ' +
+                (compact ? 'h-8' : 'h-12')
+              }
+            >
+              <ReviewSequenceClips track={track} />
+            </div>
+          )}
+        </ReviewTrackRow>
+      </VideoOwnerContext.Provider>
+      {open && (
+        <>
+          {styleCount > 0 &&
+            detail(
+              'style',
+              <ReviewTrackRow
+                track="source"
+                label={translate('gallery.videoReview.overlayStyle')}
+                icon={Palette}
+                videoTrack={{ selected: current && !!selectedStyleId, select: selection.select }}
+              >
+                <div
+                  data-review-style-lane=""
+                  className="relative mt-1 rounded bg-[var(--sniptale-color-surface-hover)]"
+                  style={{ height: reviewTrackMetrics(compact).step }}
+                >
+                  {current
+                    ? styles
+                    : track.styles.map((style) => (
+                        <button
+                          key={style.id}
+                          type="button"
+                          className={
+                            'absolute inset-y-0.5 flex items-center justify-center ' +
+                            'rounded border text-xs overflow-hidden ' +
+                            reviewTimelineItemTone(false, 'style')
+                          }
+                          data-review-hint={reviewTimelineHint(
+                            translate('gallery.videoReview.overlayStyle'),
+                            style.start,
+                            style.end
+                          )}
+                          style={{
+                            left: (100 * style.start) / controls.duration + '%',
+                            width: (100 * (style.end - style.start)) / controls.duration + '%',
+                          }}
+                          onClick={() => controls.select({ trackId: track.id }, style.start)}
+                        >
+                          <ReviewTimelineLabel
+                            icon={<Palette size={12} />}
+                            name={translate('gallery.videoReview.overlayStyle')}
+                          />
+                        </button>
+                      ))}
+                </div>
+              </ReviewTrackRow>
+            )}
+          {(!!track.positions.length || !!track.hidden.length) &&
+            detail(
+              'position',
+              <ReviewTrackRow
+                track="source"
+                label={translate('gallery.videoReview.webcamPosition')}
+                icon={Move}
+                videoTrack={{ selected: position, select: selectedPosition }}
+              >
+                <ReviewSequencePositionLane controls={controls} track={track} compact={compact} />
+              </ReviewTrackRow>
+            )}
+          {lanes.map((lane) =>
+            lane === 'originalAudio' ? null : detail(lane, nested?.rows[lane])
+          )}
+          {sound &&
+            (controls.soundRow || lanes.includes('originalAudio')) &&
+            detail(
+              'originalAudio',
+              current ? (
+                linked
+              ) : (
+                <ReviewTrackRow
+                  track="originalAudio"
+                  label={translate('gallery.videoReview.audioOriginal')}
+                  icon={Volume2}
+                >
+                  <div
+                    className="relative rounded bg-[var(--sniptale-color-surface-hover)]"
+                    style={{ height: reviewTrackMetrics(compact).step }}
+                  >
+                    <VideoWave track={track} controls={controls} detail />
+                  </div>
+                </ReviewTrackRow>
+              )
+            )}
+        </>
+      )}
+    </>
+  );
+}
+
+const noSources: ReviewSequence['sources'] = [];
+
+/** Clip coordinates live on the result plane. The drawing tool retains the entire hit surface. */
+export function ReviewSequenceClips(props: { track?: SequenceTrack }) {
+  const controls = useContext(SequenceControlsContext);
+  const tracks = (controls?.cuts?.sequence ?? controls?.sequence)?.tracks;
+  const track =
+    props.track ?? tracks?.find((item) => item.id === controls?.track?.id) ?? tracks?.[0];
+  const name = useSourceNames(controls?.sequence.sources ?? noSources);
+  const wave = useVideoWave(controls, track);
+  if (!controls || !track) return null;
+  const duration = controls.duration;
+  if (!(duration > 0)) return null;
+  return (
+    <>
+      {track.clips.map((clip) =>
+        clip.cut ? null : (
+          <ReviewSequenceClip
+            key={clip.id}
+            controls={controls}
+            track={track}
+            clip={clip}
+            name={name}
+            waveform={wave}
+          />
+        )
+      )}
+
+      {controls.cuts?.mode === 'advanced' && !controls.editing ? (
+        <SequenceJoinMarkers controls={controls} track={track} />
+      ) : null}
+      <ReviewSequenceEditMarkers
+        track={track}
+        editing={controls.cuts}
+        select={(clip, time) => controls.select({ trackId: track.id, clipId: clip.id }, time)}
+      />
+    </>
+  );
+}
+
+function splitAt(controls: Controls, time: number): SequenceClip | undefined {
+  const track = controls.track;
+  if (!track || track.locked || controls.blocked || controls.selectedObject) return;
+  return track.clips.find(
+    (clip) =>
+      !clip.cut &&
+      controls.clip?.id === clip.id &&
+      clip.start < time &&
+      time < clipEnd(clip) &&
+      !endsAt(clip, time)
+  );
+}
+
+function Failure() {
+  const label = translate('gallery.videoReview.sequenceFailed');
+  return (
+    <span role="alert" title={label} className="max-w-40 truncate px-1 text-xs">
+      {label}
+    </span>
+  );
+}
+
+/** Only the selected clip may be split at the current playhead. */
+export function ReviewSequenceSplitButton({ controls }: { controls: Controls }) {
+  const [failed, setFailed] = useState(false);
+  const { commands, resource } = controls;
+  const label = translate('gallery.videoReview.sequenceSplit');
+  const available = !!splitAt(controls, gestureTime(controls.track, controls.time));
+  function split() {
+    const context = commands.capture();
+    if (!context || !sameReviewValue(context.document.sequence, controls.sequence)) return;
+    const trackId = controls.track?.id;
+    if (!trackId || context.position.resultTime === null) return;
+    const time = gestureTime(controls.track, context.position.resultTime);
+    const clip = splitAt(controls, time);
+    if (!clip) return;
+    commands.admit(context, () => {
+      setFailed(false);
+      void resource.session
+        .commitSequence(
+          { kind: 'split', trackId, clipId: clip.id, time },
+          { available: () => commands.isCurrent(context, 'temporal') }
+        )
+        .then(
+          () => controls.accepted(trackId, time),
+          () => setFailed(true)
+        );
+    });
+  }
+  return (
+    <>
+      <ReviewButton
+        data-ui="gallery.videoReview.sequenceSplit"
+        label={label}
+        title={available ? label : translate('gallery.videoReview.sequenceSplitHint')}
+        disabled={!available}
+        className={reviewIconButtonClassName}
+        onClick={split}
+      >
+        <SplitSquareHorizontal size={16} aria-hidden />
+      </ReviewButton>
+      {failed || controls.failed ? <Failure /> : null}
+    </>
+  );
+}
+
+type Insertion = {
+  anchor: HTMLElement;
+  sequence: ReviewSequence;
+  trackId: string;
+  time: number;
+  newTrack: boolean;
+  camera?: boolean;
+  current(): boolean;
+};
+
+function insertPlacement({ sequence, trackId, time, newTrack }: Insertion, duration: number) {
+  const track = sequence.tracks.find((item) => item.id === trackId);
+  const neighbors =
+    track?.clips.filter((clip) => clipEnd(clip) > time && !endsAt(clip, time)) ?? [];
+  const ripple = neighbors.some((clip) => clip.start < time + duration);
+  const conflict = !newTrack && (!track || track.locked || insideSavedCut(track, time));
+  const mute = newTrack && sequence.tracks.some((item) => item.clips.some((clip) => !clip.cut));
+  const style = track?.styles.some((item) => item.start < time && item.end > time);
+  const previous = sequenceDuration(sequence);
+  const end = neighbors.reduce(
+    (latest, clip) => Math.max(latest, clipEnd(clip) + (ripple ? duration : 0)),
+    time + duration
+  );
+  return { track, mute, conflict, ripple, style, extension: end > previous ? end : null };
+}
+
+function InsertionConfirmation(props: {
+  inline: boolean;
+  filename: string;
+  target: Insertion;
+  preview: ReviewSequencePreview;
+  busy: boolean;
+  failed: boolean;
+  onChange(next: Insertion): void;
+  onBack(): void;
+  onClose(): void;
+  onConfirm(): void;
+}) {
+  const { preview, target, busy } = props;
+  const { sequence, time, trackId } = target;
+  const placement = insertPlacement(target, preview.duration);
+  const fresh = useRef(crypto.randomUUID());
+  const label = translate('gallery.videoReview.sequenceInsert');
+  const duration = formatPreciseTime(preview.duration);
+  const choices = sequence.tracks.map((track, i) => ({
+    value: track.id,
+    disabled: track.locked,
+    label: translate('gallery.videoReview.sequenceTrack').replace('{number}', String(i + 1)),
+  }));
+  const newId = target.newTrack ? trackId : fresh.current;
+  return (
+    <>
+      {!props.inline && (
+        <ProductModalHeader
+          compact
+          title={label}
+          actions={
+            <ProductActionButton
+              autoFocus
+              tone="secondary"
+              compact
+              disabled={busy}
+              onClick={props.onBack}
+            >
+              {translate('gallery.videoReview.startBack')}
+            </ProductActionButton>
+          }
+        />
+      )}
+      <ProductModalBody compact className="min-h-0 gap-2 overflow-y-auto text-sm">
+        <h3 className="break-all font-medium">{props.filename}</h3>
+        {sequence.sources.some((source) => source.id === preview.id) ? (
+          <p>{translate('gallery.videoReview.sequenceInUse')}</p>
+        ) : null}
+        {preview.role ? (
+          <p>
+            {translate(
+              preview.role === 'display'
+                ? 'gallery.videoReview.sequenceGroupScreen'
+                : preview.role === 'camera'
+                  ? 'gallery.videoReview.sequenceGroupCamera'
+                  : 'gallery.videoReview.sequenceGroupOther'
+            )}
+          </p>
+        ) : null}
+        <SelectField
+          label={translate('gallery.videoReview.sequenceDestination')}
+          value={trackId}
+          disabled={busy}
+          options={[
+            ...choices,
+            { value: newId, label: translate('gallery.videoReview.sequenceNewTrack') },
+          ]}
+          onChange={(id) =>
+            props.onChange({
+              ...target,
+              trackId: id,
+              newTrack: id === newId,
+              camera: id === newId && (target.camera ?? preview.role === 'camera'),
+            })
+          }
+        />
+        {target.newTrack ? (
+          <ToggleField
+            presentation="segments"
+            label={translate('gallery.videoReview.sequenceCameraWindow')}
+            value={target.camera ?? preview.role === 'camera'}
+            disabled={busy}
+            onChange={(camera) => props.onChange({ ...target, camera })}
+          />
+        ) : null}
+        <p>
+          {translate('gallery.videoReview.sequenceInsertAt')
+            .replace('{time}', formatPreciseTime(time))
+            .replace('{duration}', duration)}
+        </p>
+        <p>
+          {translate(
+            !preview.hasAudio
+              ? 'gallery.videoReview.sequenceNoAudio'
+              : placement.mute || placement.track?.audio.muted
+                ? 'gallery.videoReview.muteSound'
+                : 'gallery.videoReview.sequenceAudioIncluded'
+          )}
+        </p>
+        {placement.conflict ? (
+          <p role="alert">{translate('gallery.videoReview.sequenceInsertConflict')}</p>
+        ) : (
+          <>
+            <p>
+              {placement.ripple
+                ? translate('gallery.videoReview.sequenceMoves').replace('{duration}', duration)
+                : translate('gallery.videoReview.sequenceKeeps')}
+            </p>
+            {placement.style && placement.ripple ? (
+              <p>{translate('gallery.videoReview.sequenceStyleContinues')}</p>
+            ) : null}
+            {placement.extension ? (
+              <p>
+                {translate('gallery.videoReview.sequenceEnd').replace(
+                  '{time}',
+                  formatPreciseTime(placement.extension)
+                )}
+              </p>
+            ) : null}
+          </>
+        )}
+        {props.failed ? (
+          <p role="alert">{translate('gallery.videoReview.sequenceFailed')}</p>
+        ) : null}
+      </ProductModalBody>
+      <ProductModalFooter compact>
+        <ProductActionButton tone="secondary" disabled={busy} onClick={props.onClose}>
+          {translate('common.actions.cancel')}
+        </ProductActionButton>
+        <ProductActionButton
+          data-ui="gallery.videoReview.sequenceConfirm"
+          disabled={busy || placement.conflict}
+          onClick={props.onConfirm}
+        >
+          {label}
+        </ProductActionButton>
+      </ProductModalFooter>
+    </>
+  );
+}
+
+/** The same video picker supplies the empty workspace and the mounted timeline. */
+export function ReviewSequenceInsertButton({
+  show = true,
+  resource,
+  controls,
+  disabled,
+}: {
+  resource: Controls['resource'];
+  show?: boolean;
+  controls?: Controls;
+  disabled?: boolean;
+}) {
+  const [picker, setPicker] = useState<Insertion | null>(null);
+  const [chosen, setChosen] = useState<{ mediaId: string; preview?: ReviewSequencePreview } | null>(
+    null
+  );
+  const [failed, setFailed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => request.current?.abort(), [resource.session]);
+  useImperativeHandle(
+    controls?.openInsert,
+    () => (anchor: HTMLElement, trackId: string, camera?: boolean) => {
+      if (
+        !disabled &&
+        !busy &&
+        !picker &&
+        controls?.track?.id === trackId &&
+        (camera || !controls.track.locked)
+      )
+        open(anchor, !!camera, camera);
+    }
+  );
+  function open(anchor: HTMLElement, newTrack: boolean, camera?: boolean) {
+    setFailed(false);
+    setChosen(null);
+    const read = () => resource.session.getSnapshot().document.sequence;
+    const sequence = read();
+    if (!sequence) return;
+    const existing = controls?.track ?? sequence.tracks.find((track) => !track.locked);
+    const create = newTrack || !existing;
+    const trackId = create ? crypto.randomUUID() : existing.id;
+    if (!controls) {
+      setPicker({
+        anchor,
+        trackId,
+        time: 0,
+        newTrack: create,
+        sequence,
+        current: () => sameReviewValue(sequence, read()),
+      });
+      return;
+    }
+    const { commands } = controls;
+    const context = commands.capture();
+    if (!context || !sameReviewValue(context.document.sequence, controls.sequence)) return;
+    if (context.position.resultTime === null) return;
+    const time = gestureTime(existing, context.position.resultTime);
+    commands.admit(context, () =>
+      setPicker({
+        anchor,
+        trackId,
+        time,
+        newTrack: create,
+        sequence,
+        ...(camera ? { camera } : {}),
+        current: () => commands.isCurrent(context, 'temporal'),
+      })
+    );
+  }
+  function back() {
+    if (busy && chosen?.preview) return;
+    request.current?.abort();
+    request.current = null;
+    setBusy(false);
+    setChosen(null);
+    setFailed(false);
+  }
+  function close() {
+    if (busy && chosen?.preview) return;
+    back();
+    setPicker(null);
+  }
+  async function insert(target: Insertion, mediaId: string, preview?: ReviewSequencePreview) {
+    if (request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setBusy(true);
+    setFailed(false);
+    if (!preview) setChosen({ mediaId });
+    try {
+      if (!target.current()) throw new Error('stale');
+      const { trackId, time, newTrack } = target;
+      const media = resource.sequenceMedia;
+      const admission = {
+        signal: controller.signal,
+        available: target.current,
+        ...(media ? { prepareInsert: media.prepareInsert } : {}),
+      };
+      if (!preview) {
+        const approved = await resource.session.previewSequenceInsert(mediaId, admission);
+        if (!controller.signal.aborted) setChosen({ mediaId, preview: approved });
+        return;
+      }
+      const { ripple, mute, conflict } = insertPlacement(target, preview.duration);
+      if (conflict) throw new RangeError('occupied-clip');
+      const expected = { id: preview.id, duration: preview.duration };
+      await resource.session.commitSequence(
+        {
+          kind: 'insert',
+          trackId,
+          mediaId,
+          time,
+          newTrack,
+          ripple,
+          mute,
+          expected,
+          ...(newTrack && (target.camera ?? preview.role === 'camera') ? { camera: true } : {}),
+        },
+        { ...admission, version: preview.version }
+      );
+      if (!controller.signal.aborted) {
+        setPicker(null);
+        setChosen(null);
+        controls?.accepted(trackId, time);
+      }
+    } catch {
+      if (!controller.signal.aborted) setFailed(true);
+    } finally {
+      if (request.current === controller) {
+        request.current = null;
+        setBusy(false);
+      }
+    }
+  }
+  const label = translate('gallery.videoReview.sequenceInsert');
+  return (
+    <>
+      {show && (
+        <ReviewButton
+          trackTool={!!controls}
+          data-ui="gallery.videoReview.sequenceInsert"
+          label={label}
+          toolbarLabel={controls ? label : undefined}
+          toolbarPriority={9}
+          title={controls ? translate('gallery.videoReview.sequenceInsertHint') : label}
+          className={controls ? reviewIconButtonClassName : reviewTextButtonClassName}
+          disabled={disabled || busy || controls?.track?.locked}
+          onClick={(event) => (picker ? close() : open(event.currentTarget, false))}
+        >
+          <Video size={16} aria-hidden />
+          {!controls ? <span>{label}</span> : null}
+        </ReviewButton>
+      )}
+      {picker ? (
+        <ReviewPresentationLibrary
+          anchor={picker.anchor}
+          kind="sequence"
+          inspectorTitle={controls ? label : undefined}
+          busy={busy}
+          onSelect={(id) => void insert(picker, id)}
+          onClose={close}
+          selection={
+            chosen
+              ? {
+                  id: chosen.mediaId,
+                  back,
+                  confirming: busy && !!chosen.preview,
+                  render: (item, inline = false) =>
+                    chosen.preview ? (
+                      <InsertionConfirmation
+                        inline={inline}
+                        filename={item.filename}
+                        target={picker}
+                        preview={chosen.preview}
+                        busy={busy}
+                        failed={failed}
+                        onChange={setPicker}
+                        onBack={back}
+                        onClose={close}
+                        onConfirm={() => void insert(picker, chosen.mediaId, chosen.preview)}
+                      />
+                    ) : (
+                      <div className="space-y-4 p-5 text-sm">
+                        <h3>{item.filename}</h3>
+                        {failed ? (
+                          <>
+                            <p role="alert">{translate('gallery.videoReview.sequenceFailed')}</p>
+                            <ProductActionButton
+                              onClick={() => void insert(picker, chosen.mediaId)}
+                            >
+                              {translate('settings.editor.backgrounds.retry')}
+                            </ProductActionButton>
+                          </>
+                        ) : (
+                          <p role="status">{translate('common.states.loading')}</p>
+                        )}
+                        <ProductActionButton tone="secondary" onClick={close}>
+                          {translate('common.actions.cancel')}
+                        </ProductActionButton>
+                      </div>
+                    ),
+                }
+              : undefined
+          }
+        />
+      ) : null}
+      {failed && !picker ? <Failure /> : null}
+    </>
+  );
+}

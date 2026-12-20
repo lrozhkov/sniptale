@@ -1,3 +1,4 @@
+import { useSequenceExecution } from './use-sequence';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   createReviewPresentationMain,
@@ -408,6 +409,7 @@ export function useReviewLiveSeek(
   preference?: { enabled: boolean; onChange(enabled: boolean): void },
   resizeBusy = false
 ) {
+  const montage = useSequenceExecution();
   const [localEnabled, setLocalEnabled] = useState(true);
   const enabled = preference?.enabled ?? localEnabled;
   const setEnabled = preference?.onChange ?? setLocalEnabled;
@@ -568,7 +570,7 @@ export function useReviewLiveSeek(
     if (!enabled || blocked || !exporter.index || !raster) return null;
     try {
       const effective = resolveQuickEditEffectiveState(advanced, {
-        facts: resource.telemetry,
+        facts: montage?.layerContext ? null : resource.telemetry,
         source,
       });
       const size = computeQuickEditSceneSize({
@@ -589,6 +591,7 @@ export function useReviewLiveSeek(
       });
       return {
         file: resource.file,
+        ...(montage ? { montage } : {}),
         ...(resolveGalleryPreviewRollout().preparedScene
           ? { advisorySourceUrl: resource.url, preparedScene: true, prepareTransitions: true }
           : {}),
@@ -612,6 +615,7 @@ export function useReviewLiveSeek(
     enabled,
     blocked,
     resource,
+    montage,
     advanced,
     source,
     exporter.index,
@@ -665,7 +669,7 @@ export function useReviewLiveSeek(
     const owner = createReviewLiveSeekQueue(
       async (signal) => {
         const history =
-          resource.historyProject && resource.telemetry
+          !input.montage?.layerContext && resource.historyProject && resource.telemetry
             ? createReviewRecordingRenderSource({
                 project: resource.historyProject,
                 telemetry: resource.telemetry,

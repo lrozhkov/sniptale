@@ -225,6 +225,68 @@ function decodedSample(timestamp: number, duration: number, channels = 1) {
   });
 }
 
+it('uses only the stereo sequence mix across window boundaries with stepped and ramped gain', async () => {
+  const fixture = await audioFixture();
+  try {
+    const source = { kind: 'sequence' as const, sourceId: 'B' };
+    const buffer = new AudioBuffer({ numberOfChannels: 2, length: 96000, sampleRate: 48000 });
+    const plan: ReviewExportClipPlan = {
+      sequenceMix: true,
+      originalVolume: 0,
+      originalMuted: true,
+      entries: [
+        {
+          source,
+          lane: 'original',
+          clipId: 'b1',
+          sourceOffset: 0,
+          timelineStart: 0,
+          duration: 2,
+          volume: 1,
+          fadeIn: 0,
+          fadeOut: 0,
+          sequenceGain: [
+            [0, 0.8],
+            [0.5, 0.2],
+            [0.5, 0],
+            [1, 0],
+            [1, 0.8],
+            [2, 0.8],
+          ],
+        },
+      ],
+      buffers: new Map([[quickEditAudioSourceKey(source), buffer]]),
+    };
+    const channels = [];
+    for await (const sample of renderReviewAudio(
+      fixture.track,
+      { sourceStart: 0, sourceEnd: 2, resultStart: 0, resultEnd: 2, rate: 1, kind: 'keep' },
+      false,
+      new AbortController().signal,
+      plan
+    ))
+      channels.push(sample.numberOfChannels);
+    expect(new Set(channels)).toEqual(new Set([2]));
+    expect(audioMock.samples).not.toHaveBeenCalled();
+    expect(fixture.windows.map((w) => w.sources?.map((node) => node.buffer))).toEqual([
+      [buffer],
+      [buffer],
+    ]);
+    expect(fixture.windows[0]!.gains![0]!.gain.readonlyPoints).toEqual([
+      ['set', 0.8, 0.02],
+      ['ramp', 0.2, 0.52],
+      ['set', 0, 0.52],
+      ['ramp', 0, 1.02],
+    ]);
+    expect(fixture.windows[1]!.gains![0]!.gain.readonlyPoints).toEqual([
+      ['set', 0.8, 0.02],
+      ['ramp', 0.8, 1.02],
+    ]);
+  } finally {
+    fixture.cleanup();
+  }
+});
+
 it('decodes discontinuous packet runs separately and leaves the missing source interval silent', async () => {
   const fixture = await audioFixture();
   const closed: ReturnType<typeof vi.spyOn>[] = [];

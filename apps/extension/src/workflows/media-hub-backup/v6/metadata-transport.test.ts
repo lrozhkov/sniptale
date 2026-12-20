@@ -41,6 +41,7 @@ import {
   type MediaHubBackupRootInventoryItem,
 } from './export';
 import { decodeBackupMetadata, encodeBackupMetadata } from './metadata-transport';
+import { decodeBackupHeader, encodeBackupHeader, mapBackupHeaders } from './header-transport';
 import { inspectMediaHubBackupV6 } from './inspect';
 import { MAX_ROOT_METADATA_BYTES, MAX_EXPANDED_ROOT_METADATA_BYTES } from './contracts';
 
@@ -52,6 +53,46 @@ const header = {
   faviconSource: 'file' as const,
   faviconDataUrl: favicon,
 };
+
+it('transports only sequence header slots including both history sides and saved cut styles', () => {
+  const decorated = () => ({ appearance: { windowHeader: header } });
+  const style = () => ({ ...decorated(), id: 'style' });
+  const clip = () => ({ ...decorated(), cut: { saved: { styles: [style()] } } });
+  const track = () => ({ ...decorated(), clips: [clip()], styles: [style()] });
+  const change = {
+    removed: [track()],
+    added: [track()],
+    updates: [
+      {
+        properties: { before: [decorated()], after: [decorated()] },
+        clips: { before: [clip()], after: [clip()] },
+        styles: { before: [style()], after: [{ appearance: { windowHeader: null } }] },
+      },
+    ],
+  };
+  const metadata = {
+    videoReview: {
+      workspace: {
+        baseline: { sequence: { tracks: [track()] } },
+        history: [{ target: 'sequence', change }],
+      },
+    },
+  };
+  assertMetadataJson(metadata);
+  const descriptor = inventory(recordingMetadata()).descriptor;
+  const encoded = mapBackupHeaders(metadata, descriptor, (value) =>
+    encodeBackupHeader(value, () => 'icon')
+  );
+  expect(JSON.stringify(encoded)).not.toContain('faviconDataUrl');
+  expect(JSON.stringify(encoded).match(/faviconObjectId/g)).toHaveLength(19);
+  expect(() =>
+    mapBackupHeaders(encoded, descriptor, (value) => decodeBackupHeader(value, new Map()), 'read')
+  ).toThrow();
+  const images = new Map([['icon', favicon]]);
+  expect(
+    mapBackupHeaders(encoded, descriptor, (value) => decodeBackupHeader(value, images), 'read')
+  ).toEqual(metadata);
+});
 
 function recordingMetadata(text = 'data: ordinary text', count = 1) {
   return {

@@ -19,10 +19,15 @@ import {
 import { createLogger } from '@sniptale/platform/observability/logger';
 import {
   loadVideoReviewSource,
+  loadVideoReviewSequenceOpening,
   refreshVideoReviewRecordingHistory,
   toVideoReviewLoadError,
   type VideoReviewLoadError,
 } from '../../workflows/video-review/source';
+import {
+  createReviewSequenceMedia,
+  type ReviewSequenceMedia,
+} from '../../workflows/video-review/sequence-media';
 import { subscribeToMediaHubEvents } from '../../features/media-hub/events';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
 import type { ReviewAnnotation } from '../../features/video/review/types';
@@ -32,6 +37,7 @@ import {
 } from '../persistence/assets/resource-sessions';
 
 import { ensureNativeEditingRootAvailable } from '../../workflows/sync-transfer/editing-admission';
+import { retainedSequenceSources } from '../persistence/review-workspaces/sequence-sources';
 
 const logger = createLogger({ namespace: 'gallery:video-review' });
 
@@ -47,7 +53,7 @@ export type RemoteTake = Pick<
 
 export type RecognitionView = {
   remote: true;
-  job: Pick<ReviewRecognitionJob, 'id' | 'relatedIds' | 'target'>;
+  job: Pick<ReviewRecognitionJob, 'id' | 'relatedIds' | 'target' | 'occurrenceId'>;
   document: ReviewRecognitionProposal['document'];
   receipt: boolean;
   accepted: boolean;
@@ -75,6 +81,7 @@ type Session = ReturnType<typeof createVideoReviewSession> & {
 };
 export type LoadedReview = Omit<Awaited<ReturnType<typeof loadVideoReviewSource>>, 'file'> & {
   file: ReviewOriginal;
+  sequenceMedia?: ReviewSequenceMedia;
   video?: import('./export-contract').VideoClient;
   review?: import('./review-agent').ReviewControls;
   upload?: (
@@ -86,14 +93,31 @@ export type LoadedReview = Omit<Awaited<ReturnType<typeof loadVideoReviewSource>
   session: Session;
 };
 
+export type WorkspaceOnlyReview = Pick<
+  LoadedReview,
+  | 'original'
+  | 'snapshot'
+  | 'filename'
+  | 'session'
+  | 'video'
+  | 'editing'
+  | 'review'
+  | 'acquireAnnotation'
+  | 'upload'
+> & {
+  sequenceMedia: ReviewSequenceMedia;
+};
+
 /** Owns the source URL and rejects late loads from a previously opened video. */
 export function useLoadedReview(
   aggregateId: string,
   sourceMediaId?: string,
-  connected?: LoadedReview,
-  requireExisting = false
+  connected?: LoadedReview | WorkspaceOnlyReview,
+  requireExisting = false,
+  mode?: 'sequence'
 ) {
   const [resource, setResource] = useState<LoadedReview | null>(null);
+  const [workspaceOnly, setWorkspaceOnly] = useState<WorkspaceOnlyReview | null>(null);
   const [failed, setFailed] = useState<VideoReviewLoadError | null>(null);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
@@ -101,6 +125,7 @@ export function useLoadedReview(
     const controller = new AbortController();
     let url: string | null = null;
     let ownedSession: Session | null = null;
+    let sequenceMedia: ReviewSequenceMedia | undefined;
     let reader: AssetResourceSession | null = null;
     let releasing: Promise<void> | null = null;
     let loadedReview: Awaited<ReturnType<typeof loadVideoReviewSource>> | null = null;
@@ -150,6 +175,7 @@ export function useLoadedReview(
       refreshHistory();
     });
     setResource(null);
+    setWorkspaceOnly(null);
     setFailed(null);
     let loadedSource = false;
     const loading = (async () => {
@@ -157,13 +183,17 @@ export function useLoadedReview(
       if (controller.signal.aborted) return null;
       // An explicit workspace must be verified before sync can fall back to a same-ID original.
       if (requireExisting && !sourceMediaId)
-        return loadVideoReviewSource(aggregateId, controller.signal, undefined, true);
+        return mode === 'sequence'
+          ? loadVideoReviewSequenceOpening(aggregateId, controller.signal, undefined, true)
+          : loadVideoReviewSource(aggregateId, controller.signal, undefined, true);
       await ensureNativeEditingRootAvailable(
         sourceMediaId
           ? { rootKind: 'media', rootId: sourceMediaId }
           : { rootKind: 'video-review', rootId: aggregateId }
       );
       if (controller.signal.aborted) return null;
+      if (mode === 'sequence')
+        return loadVideoReviewSequenceOpening(aggregateId, controller.signal, sourceMediaId);
       if (sourceMediaId)
         return loadVideoReviewSource(aggregateId, controller.signal, sourceMediaId);
       return loadVideoReviewSource(aggregateId, controller.signal);
@@ -176,8 +206,13 @@ export function useLoadedReview(
         try {
           await ownedSession?.dispose();
         } finally {
-          await reader?.release();
-          reader = null;
+          try {
+            await sequenceMedia?.dispose();
+          } finally {
+            if (url) URL.revokeObjectURL(url);
+            await reader?.release();
+            reader = null;
+          }
         }
       })();
       return releasing;
@@ -186,10 +221,30 @@ export function useLoadedReview(
       .then((loaded) => {
         if (!loaded || controller.signal.aborted) return;
         loadedSource = true;
+        if ('workspaceOnly' in loaded) {
+          ownedSession = createVideoReviewSession(loaded.snapshot);
+          sequenceMedia = createReviewSequenceMedia({
+            signal: controller.signal,
+            retained: retainedSequenceSources(loaded.snapshot.workspace),
+          });
+          setWorkspaceOnly({
+            snapshot: loaded.snapshot,
+            filename: loaded.filename,
+            session: ownedSession,
+            sequenceMedia,
+          });
+          return;
+        }
         const session = createVideoReviewSession(loaded.snapshot, undefined, loaded.original);
         ownedSession = session;
         url = URL.createObjectURL(loaded.file);
-        setResource({ ...loaded, url, session });
+        if (loaded.sequenceSource)
+          sequenceMedia = createReviewSequenceMedia({
+            initial: { source: loaded.sequenceSource, file: loaded.file, url },
+            signal: controller.signal,
+            retained: retainedSequenceSources(loaded.snapshot.workspace),
+          });
+        setResource({ ...loaded, url, session, ...(sequenceMedia ? { sequenceMedia } : {}) });
         loadedReview = loaded;
         refreshHistory();
       })
@@ -208,10 +263,14 @@ export function useLoadedReview(
       controller.abort();
       unsubscribe();
       void release().catch(() => logger.warn('video-review-resource-cleanup-deferred'));
-      if (url) URL.revokeObjectURL(url);
     };
-  }, [aggregateId, attempt, sourceMediaId, connected, requireExisting]);
-  return { resource: connected ?? resource, failed, retry: () => setAttempt((value) => value + 1) };
+  }, [aggregateId, attempt, sourceMediaId, connected, requireExisting, mode]);
+  return {
+    resource: connected ? ('file' in connected ? connected : null) : resource,
+    workspaceOnly: connected ? ('file' in connected ? null : connected) : workspaceOnly,
+    failed,
+    retry: () => setAttempt((value) => value + 1),
+  };
 }
 
 type ReviewSessionSnapshot = ReturnType<Session['getSnapshot']>;

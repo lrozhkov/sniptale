@@ -341,7 +341,7 @@
     padding-inline: 2px;
     border-radius: 3px;
     background: var(--sniptale-color-surface-hover);
-    color: var(--sniptale-color-text-primary);
+    color: var(--sniptale-color-text-secondary);
     font: 500 10px / 13px var(--sniptale-font-interface);
     font-variant-numeric: tabular-nums;
     text-align: center;

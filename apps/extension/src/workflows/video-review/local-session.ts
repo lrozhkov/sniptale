@@ -1,4 +1,8 @@
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
+import { createSequence } from '../../features/video/review/montage/clips';
+import { isSequenceVideo } from '../../features/video/review/source-identity';
+import { sequenceDuration } from '../../features/video/review/montage/clock';
+import type { ReviewSequence } from '../../features/video/review/montage/model';
 import {
   moveReviewWorkspaceCursor,
   resolveReviewWorkspaceHistoryCursor,
@@ -22,17 +26,20 @@ import {
   CANONICAL_REVIEW_EDIT_FLAGS,
   createReviewAdvancedContentOperation,
   replayReviewHistory,
+  reviewAdvancedContentBaseline,
   reviewDocumentBaseline,
   isReviewPlacementFailure,
 } from '../../features/video/review/document';
 import { parseReviewOperation } from '../../features/video/review/validation';
 import {
   inspectVideoWorkspace,
+  getAdmittedVideoWorkspaceDocument,
   parseVideoWorkspace,
   parseVideoWorkspaceDraft,
   tryAdmitLocalAdvancedContentAppend,
   tryAdmitLocalTypingChange,
   tryAdmitLocalSourceEditAppend,
+  workspaceOperationDuration,
 } from '../../composition/persistence/review-workspaces/parser';
 import type {
   ReviewAnnotation,
@@ -42,7 +49,7 @@ import type {
 
 /** Page-local operations use the same canonical snapshot validation as durable recovery. */
 export type LocalReviewChange =
-  | { kind: 'reset' }
+  | { kind: 'reset'; sourceId?: string }
   | { kind: 'typing'; change: VideoWorkspaceTypingChange }
   | { kind: 'advanced'; advanced: unknown }
   | { kind: 'draft'; annotation: ReviewAnnotation | null; before: ReviewAnnotation | null }
@@ -100,6 +107,38 @@ export function prepareReviewSpeechTranscriptChange(
   return { target: 'advancedContent', before, after: { ...before, audio } };
 }
 
+/** A missing choice is recoverable without suspending autosave or discarding a draft. */
+export class ReviewResetRefusal extends RangeError {}
+
+/** Reset and New project must use the same explicit choice on a multi-source cursor. */
+export function selectReviewOriginal(sequence: ReviewSequence, sourceId?: string) {
+  const sources = sequence.sources.filter(isSequenceVideo);
+  if (sources.length > 1 && sourceId === undefined) throw new ReviewResetRefusal('choose-source');
+  const source =
+    sourceId === undefined ? sources[0] : sources.find((entry) => entry.id === sourceId);
+  if (!source) throw new ReviewResetRefusal('missing-source');
+  return source;
+}
+
+function currentSequence({ workspace }: VideoWorkspaceSnapshot) {
+  const document =
+    getAdmittedVideoWorkspaceDocument(workspace) ??
+    replayReviewHistory(
+      workspace.history,
+      workspace.cursor,
+      workspace.source,
+      reviewDocumentBaseline(workspace)
+    );
+  if (!document.sequence) throw new Error('Invalid sequence workspace');
+  return { sequence: document.sequence, audio: document.advancedContent.audio };
+}
+
+function draftDuration(snapshot: VideoWorkspaceSnapshot) {
+  if (snapshot.workspace.formatVersion !== 5) return snapshot.workspace.source.duration;
+  const { sequence, audio } = currentSequence(snapshot);
+  return sequenceDuration(sequence, audio);
+}
+
 /** Derives an editable buffer without advancing either durable revision. */
 export function applyLocalReviewChange(
   snapshot: VideoWorkspaceSnapshot,
@@ -110,13 +149,34 @@ export function applyLocalReviewChange(
     const { baseline: _baseline, ...withoutBaseline } = withoutVideoWorkspaceTyping(workspace);
     const { review, ...preferences } = workspace.advanced.ui;
     const ui = review ? { ...preferences, review: { clock: review.clock, jobs: [] } } : preferences;
-    workspace = {
+    const advanced = { ...createQuickEditAdvancedState(), ui };
+    const reset = {
       ...withoutBaseline,
-      formatVersion: workspace.project ? 3 : 1,
       history: [],
       cursor: 0,
-      advanced: { ...createQuickEditAdvancedState(), ui },
+      advanced,
     };
+    if (workspace.formatVersion === 5) {
+      const source = selectReviewOriginal(currentSequence(snapshot).sequence, change.sourceId);
+      workspace = {
+        ...reset,
+        formatVersion: 5,
+        baseline: {
+          annotations: [],
+          edits: [],
+          canvasComments: [],
+          advancedContent: reviewAdvancedContentBaseline(advanced),
+          sequence: createSequence(source, {
+            trackId: crypto.randomUUID(),
+            clipId: crypto.randomUUID(),
+            occurrenceId: crypto.randomUUID(),
+          }),
+        },
+      };
+    } else {
+      if (change.sourceId !== undefined) throw new ReviewResetRefusal('missing-source');
+      workspace = { ...reset, formatVersion: workspace.project ? 3 : 1 };
+    }
     draft = null;
   } else if (change.kind === 'typing') {
     const parsedTyping = parseVideoWorkspaceTypingChange(change.change);
@@ -147,7 +207,7 @@ export function applyLocalReviewChange(
               before: change.before,
               updatedAt: Date.now(),
             },
-            workspace.source.duration
+            draftDuration(snapshot)
           );
     if (change.annotation !== null && !draft) throw new Error('Invalid review draft');
   } else if (change.kind === 'history') {
@@ -175,7 +235,14 @@ export function applyLocalReviewChange(
     ) {
       throw new Error('Review draft is unavailable');
     }
-    const parsedOp = parseReviewOperation(change.operation, workspace.source.duration);
+    const parsedOp = parseReviewOperation(
+      change.operation,
+      workspaceOperationDuration(
+        workspace.formatVersion,
+        workspace.source.duration,
+        change.operation
+      )
+    );
     if (!parsedOp) throw new Error('Invalid review workspace');
     const canonicalOp =
       parsedOp.target === 'edit' ||

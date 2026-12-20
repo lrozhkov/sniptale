@@ -16,6 +16,66 @@ import {
 } from '../../features/video/review/annotation-effects/shape';
 import { translate } from '../../platform/i18n';
 import { InspectorLayout } from '../../ui/compact-inspector-controls/layout';
+import { FollowRegion } from './live-region-follow';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
+import { buildReviewTimeMap } from '../../features/video/review/timeline';
+
+it('discards a delayed placement proposal after another edit and accepts a fresh retry', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const clip = createReviewRectangle(1, 4, 0, true);
+  const content = {
+    ...createQuickEditAdvancedContent(),
+    annotationEffects: { enabled: true, instances: [], shapeClips: [clip] },
+  };
+  const sequence = sequenceFixture();
+  let snapshot = {
+    document: { advancedContent: content, sequence },
+    snapshot: { workspace: { source: sequence.sources[0], advanced: { ui: { tracks: {} } } } },
+  };
+  const resolved = new File(['real'], 'A.webm');
+  const release = vi.fn();
+  const resource = {
+    session: { getSnapshot: () => snapshot },
+    file: new File(['ignored'], 'first.webm'),
+    sequenceMedia: { bind: () => ({ read: async () => ({ file: resolved }), release }) },
+  } as unknown as ComponentProps<typeof FollowRegion>['resource'];
+  const changeShape = vi.fn();
+  const updated = editRectangleKeys(clip, [{ at: 0, property: 'sourceX', value: 0.2 }]);
+  const spy = vi.spyOn(tracking, 'trackRegion').mockImplementation(async (plan) => {
+    expect(plan.file).toBe(resolved);
+    if (spy.mock.calls.length === 1) snapshot = { ...snapshot, document: { ...snapshot.document } };
+    return { clip: updated, content, report: { keys: 1, through: 1.5 } };
+  });
+  try {
+    await act(async () =>
+      root.render(
+        <FollowRegion
+          editor={{ changeShape }}
+          resource={resource}
+          clip={clip}
+          busy={false}
+          time={1}
+          segments={buildReviewTimeMap(12, [])}
+          seek={vi.fn()}
+        />
+      )
+    );
+    const follow = () => act(async () => host.querySelector('button')!.click());
+    await follow();
+    expect(changeShape).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledOnce();
+    await follow();
+    expect(changeShape).toHaveBeenCalledOnce();
+    expect(changeShape.mock.calls[0]![1](clip)).toEqual(updated);
+    expect(release).toHaveBeenCalledTimes(2);
+  } finally {
+    act(() => root.unmount());
+    spy.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
 
 it('edits the selected curve, distinguishes a sampled point and removes keys independently', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);

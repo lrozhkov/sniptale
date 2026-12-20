@@ -7,7 +7,7 @@ import {
 } from '../../features/video/project/scene/focus-appearance';
 import { planReviewPresentationSequence } from '../../features/video/review/presentation-sequence';
 import { createNewWorkspacePresentationSettings } from '../../features/video/review/advanced/presentation';
-import { act } from 'react';
+import { act, StrictMode, Fragment } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { createGraphicSelection } from './annotation-effects-editor';
@@ -192,100 +192,116 @@ it.each(['spotlight', 'border', 'zoom'] as const)(
   }
 );
 
-it('retains applied camera regions while the transport advances without a selected focus', async () => {
-  vi.useFakeTimers();
-  const ticks = new Map<number, FrameRequestCallback>();
-  let tickId = 0;
-  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
-    ticks.set(++tickId, callback);
-    return tickId;
-  });
-  vi.stubGlobal('cancelAnimationFrame', (id: number) => ticks.delete(id));
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  const root = createRoot(document.createElement('div'));
-  const camera = createQuickEditZoomRegion({ id: 'camera', at: 5, duration: 3 });
-  const segments = [
-    {
-      id: 'path',
-      binding: { kind: 'project' as const },
-      start: 0,
-      end: 10,
-      keys: [
-        {
-          id: 'point',
-          time: 0,
-          x: 0.5,
-          y: 0.5,
-          anchor: 'manual' as const,
-          interpolation: 'hold' as const,
-        },
-      ],
-    },
-  ];
-  const readPath = vi.fn(() => segments);
-  camera.cursorFocus = {
-    path: {
-      version: 1,
-      mode: 'follow',
-      smoothing: 0.5,
-      sensitivity: 0.5,
-      gapPolicy: 'hold',
-      get segments() {
-        return readPath();
-      },
-    },
-  };
-  const regions = [camera];
-  const props: Parameters<typeof ReviewStageBinding>[0] = {
-    url: 'blob:source',
-    source: { duration: 10, width: 1904, height: 984, mimeType: 'video/mp4', size: 1000 },
-    video: { current: null },
-    drawing: false,
-    region: undefined,
-    zoomRegions: regions,
-    background: { enabled: false },
-    outputTime: 0,
-    zoomOverlay: undefined,
-    comments: [],
-    annotations: [],
-    canvasComments: {
-      selectedId: null,
-      onSelect: vi.fn(),
-      onPatch: vi.fn(async () => {}),
-      setGeometry: vi.fn(),
-    },
-    overlaysVisible: true,
-    time: 0,
-    busy: false,
-    onRegion: vi.fn(),
-    onReady: vi.fn(),
-    onTime: vi.fn(),
-    onPlaying: vi.fn(),
-    onError: vi.fn(),
-  };
-  try {
-    act(() => root.render(<ReviewStageBinding {...props} />));
-    expect(scene?.focus?.regions).toBe(regions);
-    expect(readPath).not.toHaveBeenCalled();
-    act(() => {
-      const current = [...ticks.values()];
-      ticks.clear();
-      current.forEach((callback) => callback(0));
+it.each([false, true])(
+  'retains applied camera regions while the transport advances without a selected focus (strict %s)',
+  async (strict) => {
+    const Wrapper = strict ? StrictMode : Fragment;
+    vi.useFakeTimers();
+    const ticks = new Map<number, FrameRequestCallback>();
+    let tickId = 0;
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      ticks.set(++tickId, callback);
+      return tickId;
     });
-    expect(readPath).not.toHaveBeenCalled();
-    await act(async () => vi.runOnlyPendingTimersAsync());
-    expect(readPath).toHaveBeenCalled();
-    const reads = readPath.mock.calls.length;
-    act(() => root.render(<ReviewStageBinding {...props} outputTime={1} time={1} />));
-    expect(scene?.focus?.regions).toBe(regions);
-    expect(scene?.focus?.time).toBe(1);
-    expect(readPath).toHaveBeenCalledTimes(reads);
-  } finally {
-    act(() => root.unmount());
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => ticks.delete(id));
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const root = createRoot(document.createElement('div'));
+    const camera = createQuickEditZoomRegion({ id: 'camera', at: 5, duration: 3 });
+    const segments = [
+      {
+        id: 'path',
+        binding: { kind: 'project' as const },
+        start: 0,
+        end: 10,
+        keys: [
+          {
+            id: 'point',
+            time: 0,
+            x: 0.5,
+            y: 0.5,
+            anchor: 'manual' as const,
+            interpolation: 'hold' as const,
+          },
+        ],
+      },
+    ];
+    const readPath = vi.fn(() => segments);
+    camera.cursorFocus = {
+      path: {
+        version: 1,
+        mode: 'follow',
+        smoothing: 0.5,
+        sensitivity: 0.5,
+        gapPolicy: 'hold',
+        get segments() {
+          return readPath();
+        },
+      },
+    };
+    const regions = [camera];
+    const props: Parameters<typeof ReviewStageBinding>[0] = {
+      url: 'blob:source',
+      source: { duration: 10, width: 1904, height: 984, mimeType: 'video/mp4', size: 1000 },
+      video: { current: null },
+      drawing: false,
+      region: undefined,
+      zoomRegions: regions,
+      background: { enabled: false },
+      outputTime: 0,
+      zoomOverlay: undefined,
+      comments: [],
+      annotations: [],
+      canvasComments: {
+        selectedId: null,
+        onSelect: vi.fn(),
+        onPatch: vi.fn(async () => {}),
+        setGeometry: vi.fn(),
+      },
+      overlaysVisible: true,
+      time: 0,
+      busy: false,
+      onRegion: vi.fn(),
+      onReady: vi.fn(),
+      onTime: vi.fn(),
+      onPlaying: vi.fn(),
+      onError: vi.fn(),
+    };
+    try {
+      act(() =>
+        root.render(
+          <Wrapper>
+            <ReviewStageBinding {...props} />
+          </Wrapper>
+        )
+      );
+      expect(scene?.focus?.regions).toBe(regions);
+      expect(readPath).not.toHaveBeenCalled();
+      act(() => {
+        const current = [...ticks.values()];
+        ticks.clear();
+        current.forEach((callback) => callback(0));
+      });
+      expect(readPath).not.toHaveBeenCalled();
+      await act(async () => vi.runOnlyPendingTimersAsync());
+      expect(readPath).toHaveBeenCalled();
+      const reads = readPath.mock.calls.length;
+      act(() =>
+        root.render(
+          <Wrapper>
+            <ReviewStageBinding {...props} outputTime={1} time={1} />
+          </Wrapper>
+        )
+      );
+      expect(scene?.focus?.regions).toBe(regions);
+      expect(scene?.focus?.time).toBe(1);
+      expect(readPath).toHaveBeenCalledTimes(reads);
+    } finally {
+      act(() => root.unmount());
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
   }
-});
+);
 
 it.each(['plain', 'crop', 'spatial', 'spatial-neighbor'] as const)(
   'keeps playback topology unchanged while a paused manual camera is positioned (%s)',

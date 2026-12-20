@@ -7,7 +7,11 @@ import {
 } from './checkpoints';
 import { readCaptureRootState } from './guards';
 import { freezeScenarioInTransaction, digestCapturedScenarioRows } from './scenario-snapshot';
-import { freezeVideoReviewInTransaction, digestCapturedVideoReviewRows } from './review-snapshot';
+import {
+  capturedReviewMediaIds,
+  freezeVideoReviewInTransaction,
+  digestCapturedVideoReviewRows,
+} from './review-snapshot';
 import {
   collectCapturedProjectEditingMediaIds,
   collectCapturedProjectScenarioDependencies,
@@ -315,7 +319,7 @@ export async function captureVideoReviewInTransaction(
     return null;
   }
   const mediaDependencies: CapturedMediaDependency[] = [];
-  for (const id of new Set([rows.source.media.id, ...rows.media.map((entry) => entry.id)]))
+  for (const id of capturedReviewMediaIds(rows))
     mediaDependencies.push(
       await captureReviewMediaDependency(tx, profile, id, options.origin, options.checkpoint)
     );

@@ -1,3 +1,4 @@
+import { editSequenceVisuals } from '../../features/video/review/montage/materials';
 import { lockedReviewChange } from '../../features/video/review/advanced/track-controls';
 import { mergeReviewContent } from '../../workflows/video-review/content-merge';
 import { parseSourceImageFilterStack } from '../../features/image-filters/contract';
@@ -272,6 +273,7 @@ function createPendingCapture(id: number): MutableContentCapture {
 }
 
 type PendingContent = {
+  videoTrackId?: string;
   revision: number;
   value: QuickEditAdvancedContent;
   mutations: ContentMutation[];
@@ -298,7 +300,8 @@ export function useReviewAdvancedContent(
   session: Session,
   documentContent: QuickEditAdvancedContent,
   beforeEdit?: () => void,
-  onLocked?: () => void
+  onLocked?: () => void,
+  videoTrackId?: string
 ) {
   const [, setVersion] = useState(0);
   const [saveFailed, setSaveFailed] = useState(false);
@@ -417,6 +420,7 @@ export function useReviewAdvancedContent(
             change: {
               kind: 'content' as const,
               content: sent.value,
+              ...(sent.videoTrackId ? { videoTrackId: sent.videoTrackId } : {}),
               ...(sent.action
                 ? {
                     typing: {
@@ -526,7 +530,7 @@ export function useReviewAdvancedContent(
       beforeEdit?.();
       const previous = pending.current.at(-1);
       const base = previous?.value ?? session.getSnapshot().document.advancedContent;
-      const value = mutate(base);
+      const value = editSequenceVisuals(session.getSnapshot().document.sequence, base, mutate);
       if (lockedReviewChange(session.getSnapshot().snapshot.workspace.advanced.ui, base, value)) {
         onLocked?.();
         return readCurrentCapture();
@@ -545,11 +549,13 @@ export function useReviewAdvancedContent(
         }
       }
       const active = action.current;
+      if (previous && previous.videoTrackId !== videoTrackId) commandGroup.current = null;
       const group = active?.id ?? (commandGroup.current ??= crypto.randomUUID());
       const sameGroup = previous?.group === group;
       const revision = ++nextRevision.current;
       const capture = createPendingCapture(++nextCaptureId.current);
       const entry: PendingContent = {
+        ...(videoTrackId ? { videoTrackId } : {}),
         revision,
         value,
         mutations: [...(sameGroup && previous ? previous.mutations : []), mutate],
@@ -566,7 +572,7 @@ export function useReviewAdvancedContent(
       schedule();
       return capture;
     },
-    [session, schedule, beforeEdit, onLocked, readCurrentCapture]
+    [session, schedule, beforeEdit, onLocked, readCurrentCapture, videoTrackId]
   );
   useRecoveryLifecycle(flushLifecycle, mounted);
   useEffect(

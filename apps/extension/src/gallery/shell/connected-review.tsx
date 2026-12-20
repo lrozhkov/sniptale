@@ -35,14 +35,18 @@ export interface GalleryConnection extends Pick<
   editorOnly?: boolean;
   idleGeneration(): string | null;
   libraryFile(file: File, action: 'inspect' | 'import', signal: AbortSignal): Promise<unknown>;
-  read(query: { kind: 'presentation-library' }): ReturnType<ReviewPresentationSource['list']>;
+  read(query: {
+    kind: 'presentation-library';
+    sequence?: true;
+  }): ReturnType<ReviewPresentationSource['list']>;
   read(query: {
     kind: 'presentation-thumbnail';
+    sequence?: true;
     id: string;
   }): ReturnType<ReviewPresentationSource['thumbnail']>;
   read(query: { kind: 'audio-assets' }): ReturnType<ReviewAudioSource['assets']>;
   read(query: { kind: 'audio-preview'; id: string }): ReturnType<ReviewAudioSource['preview']>;
-  newProject(generation: string, version: string): Promise<void>;
+  newProject(generation: string, version: string, sourceId?: string): Promise<void>;
   create(id: string): Promise<unknown>;
   navigate(id: string | null): Promise<unknown>;
   settingsMessage(message: unknown, frame: Window): Promise<unknown>;
@@ -61,8 +65,10 @@ export function ConnectedReview({ connection }: { connection: GalleryConnection 
   const start = useMemo(() => connectedStart(connection), [connection]);
   const presentation = useMemo<ReviewPresentationSource>(
     () => ({
-      list: () => connection.read({ kind: 'presentation-library' }),
-      thumbnail: (id) => connection.read({ kind: 'presentation-thumbnail', id }),
+      list: (sequence) =>
+        connection.read({ kind: 'presentation-library', ...(sequence ? { sequence } : {}) }),
+      thumbnail: (id, sequence) =>
+        connection.read({ kind: 'presentation-thumbnail', id, ...(sequence ? { sequence } : {}) }),
     }),
     [connection]
   );
@@ -210,7 +216,9 @@ export function ConnectedReview({ connection }: { connection: GalleryConnection 
                   key={current.generation}
                   aggregateId={current.projectId}
                   connected={current.resource}
-                  onNewProject={() => connection.newProject(current.generation, current.version())}
+                  onNewProject={(sourceId) =>
+                    connection.newProject(current.generation, current.version(), sourceId)
+                  }
                   onBack={close}
                 />
               </ReviewCatalogContext>

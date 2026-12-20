@@ -18,8 +18,28 @@ import {
   parseReviewAnnotation,
   parseReviewOperation,
 } from '../../features/video/review/validation';
-import type { ReviewEditorChange } from '../../workflows/video-review/session-types';
+import type {
+  ReviewEditorChange,
+  ReviewSequencePreview,
+} from '../../workflows/video-review/session-types';
 import type { LoadedReview } from '../../composition/video-review/use-session';
+import { sequenceDuration } from '../../features/video/review/montage/clock';
+import { isReviewSpeedRate } from '../../features/video/review/speed';
+import {
+  isSequenceAppearance,
+  isSequenceStyle,
+  isSequenceGain,
+  isSequenceAudioSettings,
+  isSequenceDecoration,
+  isSequencePosition,
+} from '../../features/video/review/montage/parser';
+import { audioClipFields } from '../../features/video/review/advanced/types';
+import { parseReviewTransitionSettings } from '../../features/video/review/transition-edit';
+import type { SequenceCommand } from '../../features/video/review/montage/commands';
+import type {
+  ReviewLibraryInsert,
+  ReviewLibraryReplacement,
+} from '../../workflows/video-review/session-types';
 import type { projectEvents } from './project-events';
 
 type Session = LoadedReview['session'];
@@ -41,6 +61,182 @@ const tracks = {
 } satisfies Record<Track, true>;
 
 const id = z.string().min(1).max(512);
+const instant = z.number().nonnegative();
+const range = z.strictObject({ start: instant, end: z.number().positive() });
+const selection = { trackId: id, clipId: id };
+const clipSelection = { ...selection, group: z.array(id).min(2).exactOptional() };
+const sequenceSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('replace-source'),
+    sourceId: id,
+    mediaId: id,
+    expected: z.strictObject({ id, duration: z.number().positive() }),
+  }),
+  z.strictObject({
+    kind: z.literal('appearance'),
+    trackId: id,
+    clipId: id.exactOptional(),
+    value: z.custom(isSequenceAppearance),
+  }),
+  z.strictObject({
+    kind: z.literal('style'),
+    trackId: id,
+    style: z.custom(isSequenceStyle),
+    replace: z.boolean(),
+  }),
+  z.strictObject({ kind: z.literal('remove-style'), trackId: id, styleId: id }),
+  z.strictObject({
+    kind: z.literal('target'),
+    family: z.enum(['focus', 'shape', 'label', 'effect']),
+    itemId: id,
+    toTrackId: id.nullable(),
+  }),
+  z.strictObject({ kind: z.literal('split-style'), trackId: id, styleId: id, time: instant }),
+  z.strictObject({
+    kind: z.literal('join'),
+    trackId: id,
+    leftId: id,
+    rightId: id,
+    settings: z.custom((value) => !!parseReviewTransitionSettings(value)).nullable(),
+  }),
+  z.strictObject({ kind: z.literal('split'), ...selection, time: instant }),
+  z.strictObject({
+    kind: z.literal('insert'),
+    trackId: id,
+    mediaId: id,
+    mute: z.boolean(),
+    camera: z.boolean().exactOptional(),
+    expected: z.strictObject({ id, duration: z.number().positive() }),
+    time: instant,
+    newTrack: z.boolean(),
+    ripple: z.boolean(),
+  }),
+  z.strictObject({
+    kind: z.literal('trim'),
+    ...selection,
+    edge: z.enum(['start', 'end']),
+    sourceTime: instant,
+  }),
+  z.strictObject({ kind: z.literal('remove'), ...clipSelection, ripple: z.boolean() }),
+  z.strictObject({
+    kind: z.enum(['move', 'duplicate']),
+    ...clipSelection,
+    toTrackId: id,
+    time: instant,
+    ripple: z.boolean(),
+    closeGap: z.boolean().optional(),
+  }),
+  z.strictObject({ kind: z.literal('lock'), trackId: id, locked: z.boolean() }),
+  z.strictObject({ kind: z.literal('visibility'), trackId: id, visible: z.boolean() }),
+  z.strictObject({ kind: z.literal('order'), trackId: id, index: z.int().nonnegative() }),
+  z.strictObject({ kind: z.literal('shift'), trackId: id, seconds: z.number() }),
+  z.strictObject({ kind: z.literal('position'), trackId: id, value: z.custom(isSequencePosition) }),
+  z.strictObject({ kind: z.literal('remove-position'), trackId: id, keyId: id }),
+  z.strictObject({
+    kind: z.literal('sync'),
+    ...selection,
+    seconds: z.number().min(-86400).max(86400),
+  }),
+  z.strictObject({
+    kind: z.literal('decoration'),
+    trackId: id,
+    value: z.custom(isSequenceDecoration).nullable(),
+  }),
+  z.strictObject({
+    kind: z.literal('hidden'),
+    trackId: id,
+    before: range.nullable(),
+    after: range.nullable(),
+  }),
+  z.strictObject({ kind: z.literal('delete-track'), trackId: id }),
+  z.strictObject({
+    kind: z.literal('clip-audio'),
+    ...selection,
+    patch: z
+      .strictObject({
+        muted: z.boolean().exactOptional(),
+        offset: z
+          .number()
+          .min(-audioClipFields.sourceOffset.max)
+          .max(audioClipFields.sourceOffset.max)
+          .exactOptional(),
+        volume: z
+          .number()
+          .min(audioClipFields.volume.min)
+          .max(audioClipFields.volume.max)
+          .nullable()
+          .exactOptional(),
+        speedMode: z.enum(['speed', 'mute']).exactOptional(),
+      })
+      .refine((value) => Object.keys(value).length > 0),
+  }),
+  z.strictObject({
+    kind: z.literal('track-audio'),
+    trackId: id,
+    audio: z.custom(isSequenceAudioSettings),
+  }),
+  z.strictObject({ kind: z.literal('gain'), trackId: id, gain: z.custom(isSequenceGain) }),
+  z.strictObject({ kind: z.literal('remove-gain'), trackId: id, gainId: id }),
+  z.strictObject({ kind: z.literal('detach'), ...selection, lane: z.enum(['voiceover', 'music']) }),
+  z.strictObject({
+    kind: z.literal('sound'),
+    soundId: id,
+    edit: z.discriminatedUnion('kind', [
+      z.strictObject({ kind: z.literal('remove') }),
+      z.strictObject({ kind: z.enum(['move', 'split', 'trim-start', 'trim-end']), time: instant }),
+      z.strictObject({ kind: z.literal('settings'), audio: z.custom(isSequenceAudioSettings) }),
+    ]),
+  }),
+  z.strictObject({
+    kind: z.literal('cut'),
+    trackId: id,
+    range,
+    mode: z.enum(['ripple', 'background']),
+    requested: range.optional(),
+    cutId: id.optional(),
+  }),
+  z.strictObject({ kind: z.literal('restore'), trackId: id, cutId: id }),
+  z.strictObject({
+    kind: z.literal('speed'),
+    trackIds: z.array(id).nonempty(),
+    range,
+    rate: z.number().refine((value) => value === 1 || isReviewSpeedRate(value)),
+    audio: z.enum(['speed', 'mute']).optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('hold'),
+    ...selection,
+    hold: z.strictObject({
+      id,
+      at: instant,
+      frameTime: instant,
+      frameDuration: z.number().positive(),
+      duration: z.number().positive(),
+      shiftCamera: z.boolean(),
+      shiftAudio: z.boolean(),
+    }),
+  }),
+  z.strictObject({
+    kind: z.literal('update-hold'),
+    ...selection,
+    holdId: id,
+    patch: z
+      .strictObject({
+        at: instant.optional(),
+        duration: z.number().positive().optional(),
+        shiftCamera: z.boolean().optional(),
+        shiftAudio: z.boolean().optional(),
+      })
+      .nullable(),
+  }),
+]);
+type ApprovedSequenceCommand =
+  | Extract<
+      SequenceCommand,
+      { kind: Exclude<z.infer<typeof sequenceSchema>['kind'], 'insert' | 'replace-source'> }
+    >
+  | ReviewLibraryReplacement
+  | ReviewLibraryInsert;
 const target = z.strictObject({
   kind: z.literal('text'),
   fragmentId: id,
@@ -48,6 +244,11 @@ const target = z.strictObject({
 });
 const schema = z.discriminatedUnion('kind', [
   reviewCommand,
+  z.strictObject({ kind: z.literal('sequence-preview'), mediaId: id }),
+  z.strictObject({
+    kind: z.literal('sequence'),
+    command: z.custom<ApprovedSequenceCommand>((input) => sequenceSchema.safeParse(input).success),
+  }),
   z.strictObject({
     kind: z.literal('content'),
     content: z.unknown(),
@@ -96,6 +297,7 @@ const schema = z.discriminatedUnion('kind', [
     target: z.enum(editingImageTargets),
     upload: z.uuid(),
     styleId: id.optional(),
+    layer: z.strictObject({ trackId: id, clipId: id.exactOptional() }).exactOptional(),
     originMediaId: id.optional(),
   }),
   z.strictObject({
@@ -114,7 +316,7 @@ const schema = z.discriminatedUnion('kind', [
     plane: z.strictObject({ width: z.number().positive(), height: z.number().positive() }),
   }),
   z.strictObject({ kind: z.literal('rename'), name: z.string().trim().min(1).max(256) }),
-  z.strictObject({ kind: z.literal('reset') }),
+  z.strictObject({ kind: z.literal('reset'), sourceId: id.optional() }),
   z.strictObject({ kind: z.literal('save') }),
   z.strictObject({ kind: z.literal('flush') }),
   z.strictObject({ kind: z.literal('autosave'), enabled: z.boolean() }),
@@ -125,12 +327,11 @@ export type EditorAction =
   | AudioAction
   | ImageAction
   | PresentationAction
-  | Extract<Command, { kind: 'annotation' }>
+  | Extract<Command, { kind: 'annotation' | 'sequence' | 'reset' | 'sequence-preview' }>
   | ReviewEditorChange
   | { kind: 'advanced'; advanced: unknown }
   | { kind: 'tracks'; changes: Parameters<Session['setTrackControls']>[0] }
   | { kind: 'rename'; name: string }
-  | { kind: 'reset' }
   | { kind: 'autosave'; enabled: boolean }
   | { kind: 'save' | 'flush' };
 export type EditorReceipt = {
@@ -139,6 +340,7 @@ export type EditorReceipt = {
   checkpoint: string | null;
   rebased?: boolean;
   audioDuration?: number;
+  preview?: ReviewSequencePreview;
 };
 
 function parseField(
@@ -167,7 +369,7 @@ function parseField(
     }
     case 'commit': {
       const operation = parseReviewOperation(change.operation, duration);
-      if (!operation) throw new Error('invalid');
+      if (!operation || operation.target === 'sequence') throw new Error('invalid');
       return { kind: 'commit', operation, consumeDraft: change.consumeDraft };
     }
   }
@@ -192,7 +394,8 @@ export function projectCommands(
   session: Session,
   events: ReturnType<typeof projectEvents>,
   active: (owner?: string, content?: boolean) => boolean,
-  tasks?: ReturnType<typeof projectReview>
+  tasks?: ReturnType<typeof projectReview>,
+  media?: () => Pick<NonNullable<LoadedReview['sequenceMedia']>, 'prepareInsert'> | undefined
 ) {
   async function apply(
     version: string,
@@ -227,6 +430,43 @@ export function projectCommands(
     const { workspace } = before.snapshot;
     let accepted;
     switch (change.kind) {
+      case 'sequence-preview':
+      case 'sequence': {
+        if (file || !before.document.sequence) throw new Error('invalid');
+        const ownerMedia = media?.();
+        const admission = {
+          available: () => available() && ownerMedia === media?.(),
+          ...(ownerMedia ? { prepareInsert: ownerMedia.prepareInsert } : {}),
+        };
+        if (change.kind === 'sequence-preview') {
+          const preview = await session.previewSequenceInsert(change.mediaId, admission);
+          if (!admission.available()) throw new Error('stale');
+          return { ...events.capture(), checkpoint: null, preview };
+        }
+        if (change.command.kind === 'style' || change.command.kind === 'appearance') {
+          const references = (
+            background: typeof before.document.advancedContent.background | undefined
+          ) => [
+            background?.enabled && background.type === 'image' ? background.assetId : undefined,
+            background?.rememberedImage?.assetId,
+          ];
+          const known = new Set(
+            before.document.sequence.tracks.flatMap((track) => [
+              ...references(track.appearance.background),
+              ...track.clips.flatMap((clip) => references(clip.appearance?.background)),
+              ...track.styles.flatMap((style) => references(style.appearance.background)),
+            ])
+          );
+          const appearance =
+            change.command.kind === 'style'
+              ? change.command.style.appearance
+              : change.command.value;
+          if (references(appearance.background).some((id) => id && !known.has(id)))
+            throw new Error('invalid');
+        }
+        accepted = await session.commitSequence(change.command, admission);
+        break;
+      }
       case 'audio': {
         if (!file && (!change.libraryId || change.upload)) throw Error('invalid');
         const audioDuration = await attachProjectAudio(session, change, file, () => {
@@ -266,7 +506,12 @@ export function projectCommands(
         break;
       }
       case 'image': {
-        if (!file || (change.styleId && change.target !== 'background')) throw Error('invalid');
+        if (
+          !file ||
+          (change.styleId && change.layer) ||
+          ((change.styleId || change.layer) && change.target !== 'background')
+        )
+          throw Error('invalid');
         await attachProjectImage(session, change, file, new AbortController().signal, () => {
           if (!available()) throw Error('stale');
         });
@@ -311,7 +556,7 @@ export function projectCommands(
         accepted = await session.rename(change.name);
         break;
       case 'reset':
-        accepted = await session.reset();
+        accepted = await session.reset(change.sourceId);
         break;
       case 'autosave':
         session.setAutosaveEnabled(change.enabled);
@@ -327,7 +572,12 @@ export function projectCommands(
         break;
       default:
         accepted = await session.applyEditorChange(
-          parseField(change, workspace.source.duration),
+          parseField(
+            change,
+            before.document.sequence
+              ? sequenceDuration(before.document.sequence, before.document.advancedContent.audio)
+              : workspace.source.duration
+          ),
           available,
           basis
         );

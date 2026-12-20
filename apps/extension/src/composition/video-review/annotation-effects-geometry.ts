@@ -89,6 +89,12 @@ const identity: QuickEditHomography = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 export interface ReviewAnnotationGeometry {
   content: Size;
   viewport: Size;
+  /** Map the represented local viewport into the full CSS stage and back. */
+  layer?: {
+    stage: Size;
+    matrix: QuickEditHomography;
+    inverse: QuickEditHomography;
+  };
   contentToViewport: QuickEditHomography;
   viewportToContent: QuickEditHomography;
   clip: {
@@ -215,12 +221,29 @@ export function reviewAnnotationCanonicalPointer(
   geometry: ReviewAnnotationGeometry,
   event: Pick<PointerEvent, 'clientX' | 'clientY'>
 ): Point | null {
-  const bounds = svg.getBoundingClientRect();
+  const layer = geometry.layer;
+  const surface = layer ? svg.closest('[data-ui="gallery.videoReview.stage"]') : svg;
+  if (!surface) return null;
+  const bounds = surface.getBoundingClientRect();
   if (!(bounds.width > 0 && bounds.height > 0)) return null;
-  return {
-    x: ((event.clientX - bounds.left) * geometry.viewport.width) / bounds.width,
-    y: ((event.clientY - bounds.top) * geometry.viewport.height) / bounds.height,
+  const size = layer?.stage ?? geometry.viewport;
+  const point = {
+    x: ((event.clientX - bounds.left) * size.width) / bounds.width,
+    y: ((event.clientY - bounds.top) * size.height) / bounds.height,
   };
+  return layer ? projectQuickEditPoint(layer.inverse, point) : point;
+}
+
+/** Apply screen-space keyboard movement before undoing a layer's mirror or perspective. */
+export function reviewAnnotationLayerStep(
+  layer: NonNullable<ReviewAnnotationGeometry['layer']>,
+  start: Point,
+  delta: Point
+) {
+  const point = projectQuickEditPoint(layer.matrix, start);
+  return (
+    point && projectQuickEditPoint(layer.inverse, { x: point.x + delta.x, y: point.y + delta.y })
+  );
 }
 
 function mapBodyCorners<T>(bounds: BodyBounds, corner: (x: number, y: number) => T): T[] {

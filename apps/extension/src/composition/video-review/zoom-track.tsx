@@ -1,3 +1,5 @@
+import { sequenceRanges } from './graphic-lane-layout';
+import { useSequenceExecution } from './use-sequence';
 import { GraphicLaneLayoutContext, projectGraphicFocusRegion } from './graphic-lane-layout';
 import {
   anchorReviewVisualDisplay,
@@ -917,6 +919,10 @@ function ReviewZoomRegionBlock(
   const { region, authoredRegion, displayMap, segments, duration, onPreview, onGuide, onKeyDraft } =
     props;
   const { cutOverlap, kindLabel, label, style } = reviewZoomBlockPresentation(props);
+  const pieces =
+    useSequenceExecution() && !props.dragging
+      ? sequenceRanges(authoredRegion.visualAnchor)
+      : undefined;
   const locale = useAppLocale();
   const isKeyedZoom =
     quickEditFocusType(authoredRegion) === 'zoom' && (authoredRegion.keys?.length ?? 0) > 0;
@@ -1234,6 +1240,7 @@ function ReviewZoomRegionBlock(
           active:cursor-grabbing ${tone}`}
       style={{
         ...style,
+        clipPath: pieces?.clipPath,
         top:
           props.row * reviewTrackMetrics(props.compact).step +
           reviewTrackMetrics(props.compact).inset,
@@ -1352,7 +1359,10 @@ function ReviewZoomRegionBlock(
         (props.beforeAction ?? ((action) => action()))(() => props.onSelect(region.id));
       }}
     >
-      <span className="pointer-events-none absolute inset-y-0 inset-x-3 text-[10px]">
+      <span
+        style={pieces?.label}
+        className="pointer-events-none absolute inset-y-0 inset-x-3 text-[10px]"
+      >
         <ReviewTimelineLabel
           icon={
             region.effect === '3d' ? (

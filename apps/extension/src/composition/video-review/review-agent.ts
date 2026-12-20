@@ -8,12 +8,23 @@ import {
   reviewTargets,
   type ReviewLedger,
 } from '../../features/video/review/jobs';
-import type { ReviewDocument, ReviewOperation } from '../../features/video/review/types';
+import type {
+  ReviewAnchor,
+  ReviewAnnotation,
+  ReviewDocument,
+  ReviewOperation,
+} from '../../features/video/review/types';
 
-function taskContext(anchor: import('../../features/video/review/types').ReviewNoteContext) {
+function taskContext(
+  anchor: import('../../features/video/review/types').ReviewNoteContext,
+  document: ReviewDocument
+) {
   return anchor.kind === 'project'
     ? anchor
-    : { ...anchor, timeDomain: anchor.kind === 'element' ? 'result' : 'source' };
+    : {
+        ...anchor,
+        timeDomain: anchor.kind === 'element' || document.sequence ? 'result' : 'source',
+      };
 }
 type Request = Extract<EditingRequest, { type: `review.${string}` }>;
 type Attach = Extract<Request, { type: 'review.attach' }>;
@@ -52,7 +63,10 @@ export function createReviewAgent(session: Session) {
   const claiming = new Set<string>();
   let draining: { id: string; retry: number; until: number } | undefined;
   const retired = new Set<string>();
-  type Intent = import('../../features/video/review/types').ReviewNoteContext | 'active';
+  type Intent =
+    | import('../../features/video/review/types').ReviewNoteContext
+    | 'active'
+    | { kind: 'compose'; anchor: ReviewAnchor; telemetryRef?: ReviewAnnotation['telemetryRef'] };
   const intentions = new Set<(intent: Intent) => void>();
   const listeners = new Set<() => void>();
   const notify = () => {
@@ -171,7 +185,7 @@ export function createReviewAgent(session: Session) {
               text: note.text,
               messages: job.messages,
               applied: job.applied,
-              context: taskContext(note.anchor),
+              context: taskContext(note.anchor, document),
               resultSlices: reviewTargets(document, snapshot.workspace.source.duration)(note.anchor)
                 .slices,
             }
@@ -261,7 +275,7 @@ export function createReviewAgent(session: Session) {
             noteId: note.id,
             text: note.text,
             state: job?.state ?? 'draft',
-            context: taskContext(note.anchor),
+            context: taskContext(note.anchor, document),
             missing,
             resultSlices: missing ? [] : target.slices,
             messages: job?.messages ?? [],

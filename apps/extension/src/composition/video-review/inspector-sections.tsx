@@ -189,10 +189,13 @@ function TransientReviewDetails(props: { label: string; children: ReactNode }) {
 /** The same row navigates all item parameters; a single group needs no grouping chrome. */
 export function ReviewInspectorSections({
   sections: suppliedSections,
+  beforeContent,
   rememberSection = true,
   rememberDisclosures = true,
 }: {
   sections: readonly ReviewInspectorSection[];
+  /** Shared editing controls below the tabs, or above the complete list in all-settings mode. */
+  beforeContent?: ReactNode;
   rememberSection?: boolean;
   rememberDisclosures?: boolean;
 }) {
@@ -294,6 +297,7 @@ export function ReviewInspectorSections({
       >
         {context.value === 'all' && sections.length > 1 ? (
           <NestedInspectorSectionsContext value={true}>
+            {beforeContent}
             {sections.map((section) =>
               section.allContent !== undefined ? (
                 <Fragment key={section.id}>{section.allContent}</Fragment>
@@ -325,6 +329,7 @@ export function ReviewInspectorSections({
               label={translate('scenario.editor.inspectorShowSections')}
               onActiveLabelClippedChange={isTrack ? setActiveLabelClipped : undefined}
             />
+            {beforeContent}
             <div
               key={current.id}
               className="review-inspector-section-body"

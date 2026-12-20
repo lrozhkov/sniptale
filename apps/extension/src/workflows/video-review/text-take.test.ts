@@ -1,6 +1,8 @@
 import { projectReviewVoiceover } from '../../features/video/review/voiceover-edits';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
+import { parseReviewVoiceTextSnapshot } from '../../features/video/review/text-validation';
 import { createVideoReviewSession } from './session';
 import {
   assertReviewTextTakeBasis,
@@ -171,4 +173,72 @@ it.each([1.5, 0.5])('plays the entire take across a hold at %s before a cut', as
     next += slice.duration;
   }
   expect(next).toBeCloseTo(preview.resultStart + duration, 3);
+});
+
+it('starts a new take at the recorded samples of B and refuses a late take after a move', () => {
+  const session = fixture('source');
+  const state = session.getSnapshot();
+  const sequence = sequenceFixture(5);
+  const clip = sequence.tracks[0]!.clips[0]!;
+  clip.start = 11;
+  const fragment = state.document.advancedContent.text!.fragments[0]!;
+  const text = {
+    version: 1 as const,
+    fragments: [
+      {
+        ...fragment,
+        origin: { kind: 'original' as const, occurrenceId: 'first', start: 1, end: 4 },
+      },
+    ],
+  };
+  const placed = {
+    ...state.document,
+    sequence,
+    advancedContent: { ...state.document.advancedContent, text },
+  };
+  vi.spyOn(session, 'getSnapshot').mockReturnValue({ ...state, document: placed });
+  const basis = captureReviewTextTakeBasis(session, 'text');
+  expect(basis).toMatchObject({
+    resultStart: 12,
+    resultDuration: 16,
+    fragment: { start: 1, end: 4 },
+  });
+  const preview = {
+    geometry: basis.geometry,
+    expiresAt: Date.now() + 60_000,
+    textSnapshot: {
+      kind: 'microphone' as const,
+      textId: 'text',
+      revision: fragment.revision,
+      timingRevision: fragment.timingRevision,
+      text: fragment.text,
+      start: 1,
+      end: 4,
+      timeDomain: 'source' as const,
+    },
+  };
+  expect(() => assertReviewTextTakeBasis(session, preview)).not.toThrow();
+  const entry = {
+    preview: {
+      ...preview,
+      clipId: 'take',
+      duration: 2,
+      resultStart: basis.resultStart,
+      blob: new Blob(),
+      url: '',
+      textSnapshot: { ...preview.textSnapshot, occurrenceId: 'injected' },
+    },
+    assetId: 'voice',
+    duration: 2,
+  };
+  const take = prepareReviewTextTakeContent(session, [entry], {
+    muteSource: true,
+    sourceAudioAvailable: () => true,
+  });
+  const snapshot = take.after.audio.voiceover[0]!.textSnapshot!;
+  expect(parseReviewVoiceTextSnapshot(snapshot)?.occurrenceId).toBe('first');
+  expect(parseReviewVoiceTextSnapshot({ ...snapshot, occurrenceId: '' })).toBeNull();
+  expect(take.after.audio.original.mutes).toMatchObject([{ kind: 'take', clipId: 'take' }]);
+  clip.start = 9;
+  expect(() => assertReviewTextTakeBasis(session, preview)).toThrow('stale');
 });

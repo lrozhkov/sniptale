@@ -1,3 +1,4 @@
+import type { SequenceAudioControls } from './use-sequence-audio';
 import { timelineAudioFits } from '../../features/video/review/voiceover-edits';
 import {
   resolveQuickEditEffectiveFeatures,
@@ -77,6 +78,12 @@ function projectHistory(
 
 /** Wires advanced lanes to the shared selection, flush, and export boundaries. */
 export function useReviewEditorWiring(args: {
+  review?: LoadedReview['review'];
+  sequenceSelection?: Pick<
+    ReturnType<typeof import('./use-sequence-selection').useSequenceSelection>,
+    'clipId' | 'positionId' | 'clear'
+  >;
+  sequenceAudio?: SequenceAudioControls | undefined;
   commands: ReviewCommandPort;
   session: Session;
   document: ReviewDocument;
@@ -126,14 +133,11 @@ export function useReviewEditorWiring(args: {
     [args.telemetry, args.sourceDuration, args.advanced.interactionTimeline]
   );
   const comments = useReviewCommentActions({
+    review: args.review,
     commands: args.commands,
     composer: args.composer,
     time: args.time,
-    playbackRange:
-      args.playbackRange ??
-      (args.activeSelection.kind === 'none' && args.timelineSelection.kind === 'range'
-        ? args.timelineSelection
-        : null),
+    playbackRange: selectedReviewRange(args),
     video: args.video,
     pause: args.pause,
     seek: args.seek,
@@ -157,6 +161,7 @@ export function useReviewEditorWiring(args: {
       args.setActiveSelection(id ? { kind: 'canvas-comment', id } : { kind: 'none' }, context),
   });
   const audio = useReviewAudio({
+    sequenceAudio: args.sequenceAudio,
     audio: args.advanced.audio,
     audioTimeline: args.advanced.audioTimeline,
     setAudio(update, discrete) {
@@ -301,6 +306,17 @@ export function useReviewEditorWiring(args: {
     },
     clearAnnotation: () => args.clearAnnotation(null),
   });
+  const flushStaged = async () => {
+    await args.advancedState.flush();
+    await canvasComments.flushTexts();
+  };
+  const manualSave = () =>
+    args.run(async () => {
+      await args.composer.flush();
+      await flushStaged();
+      await args.session.drainAutosave();
+      await args.session.saveBuffered();
+    });
   const history = createReviewHistoryActions({
     session: args.session,
     run: args.run,
@@ -310,14 +326,21 @@ export function useReviewEditorWiring(args: {
         : args.advancedState.flush());
       await canvasComments.flushTexts();
     },
-    flushStaged: async () => {
-      await args.advancedState.flush();
-      await canvasComments.flushTexts();
-    },
-    reset: () => resetReviewEditor(args, audio, canvasComments, cancelAnnotationTool),
+    flushStaged,
+    reset: (sourceId) =>
+      resetReviewEditor(args, audio, canvasComments, cancelAnnotationTool, sourceId),
   });
-  useWiredReviewShortcuts(args, audio, comments, history, removeSelection, cancelAnnotationTool);
+  useWiredReviewShortcuts(
+    args,
+    audio,
+    comments,
+    history,
+    removeSelection,
+    cancelAnnotationTool,
+    manualSave
+  );
   return {
+    manualSave,
     annotationToolCancellation,
     text,
     audio,
@@ -328,9 +351,9 @@ export function useReviewEditorWiring(args: {
     cursorFocusPath,
     cursorFocusKeys,
     flushPendingContent: history.flush,
-    moveHistory: (direction: Parameters<typeof history.run>[0]) => {
+    moveHistory: (direction: Parameters<typeof history.run>[0], sourceId?: string) => {
       args.discardPendingKeyPress?.();
-      return history.run(direction);
+      return history.run(direction, sourceId);
     },
     removeSelection,
     exporter: prepareReviewExporter(args.exporter, args.run, history.flush, () =>
@@ -346,9 +369,14 @@ function useWiredReviewShortcuts(
   comments: ReturnType<typeof useReviewCommentActions>,
   history: ReturnType<typeof createReviewHistoryActions>,
   removeSelection: () => void,
-  cancelAnnotationTool: () => boolean
+  cancelAnnotationTool: () => boolean,
+  save: () => void
 ) {
   useReviewEditorShortcuts({
+    save,
+    sequenceSelected:
+      args.activeSelection.kind === 'none' &&
+      (!!args.sequenceSelection?.clipId || args.sequenceSelection?.positionId !== undefined),
     commands: args.commands,
     time: args.time,
     navigation: reviewTimelineNavigationBounds(args.sourceDuration, args.document.edits),
@@ -359,7 +387,7 @@ function useWiredReviewShortcuts(
     beforeAction: args.beforeAction,
     busy: args.busy,
     exporterPhase: args.exporter.phase,
-    exporterAvailable: !!args.exporter.index,
+    exporterAvailable: !!args.document.sequence || !!args.exporter.index,
     boundaries:
       args.cuts.cutting && args.exporter.index ? args.exporter.index.boundaries : undefined,
     run: args.run,
@@ -373,6 +401,7 @@ function useWiredReviewShortcuts(
     },
     cancelDrawing: () => {
       if (cancelAnnotationTool()) return;
+      args.sequenceSelection?.clear();
       selectReviewPointer(args, audio);
       args.setTimelineSelection({ kind: 'point', time: args.time });
     },
@@ -384,13 +413,24 @@ function useWiredReviewShortcuts(
     addComment: () => comments.add(),
     toggleCut: () => {
       if (audio.originalRangeSelected && args.activeSelection.kind === 'none') return;
-      cancelAnnotationTool();
-      args.zoom.setDrawing(false);
-      audio.setOriginalTool(false);
-      audio.setOriginalRangeSelected(false);
+      if (!args.document.sequence || selectedReviewRange(args)) {
+        cancelAnnotationTool();
+        args.zoom.setDrawing(false);
+        audio.setOriginalTool(false);
+        audio.setOriginalRangeSelected(false);
+      }
       void args.cuts.toggle('cut');
     },
   });
+}
+
+function selectedReviewRange(args: Parameters<typeof useReviewEditorWiring>[0]) {
+  return (
+    args.playbackRange ??
+    (args.activeSelection.kind === 'none' && args.timelineSelection.kind === 'range'
+      ? args.timelineSelection
+      : null)
+  );
 }
 
 /** Return the timeline's remaining drawing tools to pointer interaction. */
@@ -420,12 +460,14 @@ async function resetReviewEditor(
   args: Parameters<typeof useReviewEditorWiring>[0],
   audio: ReturnType<typeof useReviewAudio>,
   canvasComments: ReturnType<typeof useCanvasComments>,
-  cancelAnnotationTool: () => void
+  cancelAnnotationTool: () => void,
+  sourceId?: string
 ) {
   (args.pause ?? (() => args.video.current?.pause()))();
   await args.advancedState.flush();
   await canvasComments.flushTexts();
-  await args.session.reset();
+  if (sourceId === undefined) await args.session.reset();
+  else await args.session.reset(sourceId);
   args.advancedState.reset();
   args.discardPendingKeyPress?.();
   cancelAnnotationTool();

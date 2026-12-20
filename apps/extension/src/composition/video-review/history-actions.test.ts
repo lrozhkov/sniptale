@@ -4,6 +4,21 @@ import { createQuickEditAdvancedState } from '../../features/video/review/advanc
 import type { ReviewHistoryMove } from '../../features/video/review/types';
 import { createReviewHistoryActions } from './history-actions';
 
+it('preserves the chosen original across a reset and leaves normal Undo independent', async () => {
+  const reset = vi.fn(async () => {});
+  const history = vi.fn();
+  const actions = createReviewHistoryActions({
+    session: { flush: vi.fn(), flushAutosave: vi.fn(), history },
+    flushStaged: vi.fn(),
+    reset,
+    run: (command) => command(),
+  });
+  await actions.run('reset', 'B');
+  await actions.run('undo');
+  expect(reset).toHaveBeenCalledExactlyOnceWith('B');
+  expect(history).toHaveBeenCalledExactlyOnceWith('undo');
+});
+
 it('admits Undo after local captures without waiting for native persistence', async () => {
   const order: string[] = [];
   const native = vi.fn(async () => {

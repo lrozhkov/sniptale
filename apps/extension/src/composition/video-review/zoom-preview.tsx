@@ -153,7 +153,12 @@ export function ReviewZoomPreview(props: ZoomPreviewProps) {
       retrySurface.current = () => {};
     }
   }, [prepared.value]);
-  const previewStatus = prepared.failed ? 'failed' : prepared.value ? surface.status : 'loading';
+  const previewStatus =
+    props.media?.failed || prepared.failed
+      ? 'failed'
+      : prepared.value && !props.media?.pending
+        ? surface.status
+        : 'loading';
   const imageFailed = prepared.value ? surface.imageFailed : false;
   const positionInteractive = prepared.value ? surface.positionInteractive : false;
   const spatialToolsInteractive = prepared.value ? surface.spatialToolsInteractive : false;
@@ -215,6 +220,10 @@ export function ReviewZoomPreview(props: ZoomPreviewProps) {
         status={previewStatus}
         imageFailed={imageFailed}
         onRetry={() => {
+          if (props.media?.failed) {
+            props.media.retry();
+            return;
+          }
           retrySurface.current();
           prepared.retry();
         }}
@@ -254,31 +263,38 @@ function PreparedZoomPreview(
         playback.source.segmentStart,
       ])
     : (playback?.video ?? frame?.image ?? null);
+  const [paintAttempt, setPaintAttempt] = useState(0);
   const paintIdentity = useMemo(
     () => ({
       regionId: region.id,
       source: paintSource,
+      paintAttempt,
       view,
       width: output.width,
       height: output.height,
     }),
-    [region.id, paintSource, view, output.width, output.height]
+    [region.id, paintSource, paintAttempt, view, output.width, output.height]
   );
-  const [painted, setPainted] = useState<{ identity: typeof paintIdentity; ready: boolean } | null>(
-    null
-  );
+  const [painted, setPainted] = useState<{
+    identity: typeof paintIdentity;
+    ready: boolean;
+    failed: boolean;
+  } | null>(null);
   const onPaintReady = useCallback(
-    (ready: boolean) =>
+    (ready: boolean, failed = false) =>
       setPainted((previous) =>
-        previous?.identity === paintIdentity && previous.ready === ready
+        previous?.identity === paintIdentity &&
+        previous.ready === ready &&
+        previous.failed === failed
           ? previous
-          : { identity: paintIdentity, ready }
+          : { identity: paintIdentity, ready, failed }
       ),
     [paintIdentity]
   );
   const ready = painted?.identity === paintIdentity && painted.ready;
+  const paintFailed = painted?.identity === paintIdentity && painted.failed;
   const previewStatus =
-    props.preparationFailed || (!playback && status === 'failed')
+    paintFailed || props.preparationFailed || (!playback && status === 'failed')
       ? 'failed'
       : !playback && status === 'unavailable'
         ? 'unavailable'
@@ -293,11 +309,15 @@ function PreparedZoomPreview(
   const imageFailed = image.failed || header.failed;
   useLayoutEffect(() => {
     retryRef.current = () => {
+      if (paintFailed) {
+        setPaintAttempt((attempt) => attempt + 1);
+        return;
+      }
       image.retry();
       header.retry();
       retry();
     };
-  }, [retryRef, image, header, retry]);
+  }, [retryRef, image, header, retry, paintFailed]);
   useLayoutEffect(() => {
     onSurfaceState((previous) =>
       previous.status === previewStatus &&
@@ -401,7 +421,7 @@ function PreparedZoomPreview(
         <ReviewSpotlightPreview
           {...surface}
           presented={presented}
-          key={`${region.id}:${props.selectedKeyId ?? ''}`}
+          key={`${region.id}:${props.selectedKeyId ?? ''}:${paintAttempt}`}
           region={region}
           focus={props.focus}
           view="area"
@@ -411,7 +431,7 @@ function PreparedZoomPreview(
       ) : (
         <ZoomPreviewCanvas
           {...surface}
-          key={`${region.id}:${props.selectedKeyId ?? ''}`}
+          key={`${region.id}:${props.selectedKeyId ?? ''}:${paintAttempt}`}
           previewScale={previewScale}
           view={view}
           onCenter={(patch) => props.onChange(authoredCenter(patch))}

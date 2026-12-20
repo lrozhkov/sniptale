@@ -33,6 +33,12 @@ interface Request {
   file: ReviewOriginal<Blob>;
   source: { width: number; height: number };
   segments: readonly ReviewTimeSegment[];
+  /** Result-time visuals and masks are projected separately from physical decoder timestamps. */
+  physical?: {
+    segment: ReviewTimeSegment;
+    uses: readonly ReviewTimeSegment[];
+    authored: QuickEditAdvancedContent;
+  };
   content: QuickEditAdvancedContent;
   original?: QuickEditAdvancedContent;
   id: string;
@@ -43,10 +49,10 @@ interface Request {
 }
 
 type Plan = Omit<Request, 'file' | 'signal' | 'progress'>;
-function schedule({ segments, content, id, at, end }: Plan) {
+function schedule({ segments, physical, content, id, at, end }: Plan) {
   const lane = content.annotationEffects;
   const clip = lane?.shapeClips?.find((c) => c.id === id);
-  const segment = reviewSegmentAtResult(segments, at);
+  const segment = physical?.segment ?? reviewSegmentAtResult(segments, at);
   if (!lane?.enabled || !clip?.enabled || clip.sourceX === undefined)
     throw Error('invalid-live-region');
   if (segment?.kind === 'freeze') throw Error('tracking-boundary', { cause: 'tracking-freeze' });
@@ -173,7 +179,7 @@ export function trackingRestriction(request: Plan) {
 export async function trackRegion(request: Request) {
   const { file, content, segments, signal, source } = request;
   signal.throwIfAborted();
-  const { lane, clip, frame, times, check, window } = prepare(request);
+  const { clip, frame, times, check, window } = prepare(request);
   const input = new Input({ source: originalSource(file), formats: ALL_FORMATS });
   const dispose = () => input.dispose();
   signal.addEventListener('abort', dispose, { once: true });
@@ -211,7 +217,11 @@ export async function trackRegion(request: Request) {
           sample.timestamp + sample.duration < t.source - 1e-6
         )
           throw Error('tracking-unavailable');
-        const slices = sourceFrameSlices(segments, sample.timestamp, sample.duration);
+        const slices = sourceFrameSlices(
+          request.physical?.uses ?? segments,
+          sample.timestamp,
+          sample.duration
+        );
         if (!slices.length) throw Error('tracking-boundary');
         if (slices.some((s) => s.start < request.at || s.end > times.at(-1)!.time))
           check(slices, t.time);
@@ -281,15 +291,20 @@ export async function trackRegion(request: Request) {
         });
       }
     }
-    const updated = edits.length ? editRectangleKeys(clip, edits) : clip;
+    // Apply just the sampled keys. Derived anchors for other occurrences must never be saved.
+    const authored = request.physical?.authored ?? content;
+    const lane = authored.annotationEffects;
+    const target = lane?.shapeClips?.find((item) => item.id === clip.id);
+    if (!lane || !target) throw Error('invalid-live-region');
+    const updated = edits.length ? editRectangleKeys(target, edits) : target;
     const annotationEffects = parseReviewAnnotationEffects({
       ...lane,
-      shapeClips: lane.shapeClips!.map((c) => (c === clip ? updated : c)),
+      shapeClips: lane.shapeClips!.map((c) => (c === target ? updated : c)),
     });
     if (!annotationEffects) throw Error('invalid-shape-key');
     return {
       clip: updated,
-      content: { ...content, annotationEffects },
+      content: { ...authored, annotationEffects },
       report: {
         keys: edits.length,
         through,

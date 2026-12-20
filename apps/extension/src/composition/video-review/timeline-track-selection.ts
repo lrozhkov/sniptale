@@ -26,10 +26,12 @@ export function useReviewTrackSelection(input: {
   const track = reset || input.editing ? 'source' : selection.track;
   const latest = useRef(input);
   latest.current = input;
-  const notified = useRef<QuickEditTrack | null>(null);
+  // Opening a sound can change the inspector independently. Re-sync it on a mode switch.
+  const notified = useRef<{ track: QuickEditTrack; mode: typeof input.mode } | null>(null);
   const notify = (next: QuickEditTrack) => {
-    if (notified.current === next) return;
-    notified.current = next;
+    const { mode } = latest.current;
+    if (notified.current?.track === next && notified.current.mode === mode) return;
+    notified.current = { track: next, mode };
     latest.current.onChange?.(next);
   };
   useEffect(() => {
@@ -44,7 +46,7 @@ export function useReviewTrackSelection(input: {
   }, [track, selection, input.sourceId, input.mode, reset]);
   useEffect(() => {
     notify(track);
-  }, [track]);
+  }, [track, input.mode]);
   // Item handlers own edit admission. This capture only changes the transient lane and tools.
   const focusItem = (next: QuickEditTrack) => {
     const current = latest.current;

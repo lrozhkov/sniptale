@@ -137,7 +137,12 @@ it('loads both screen thumbnails from the complete group even under a filtered g
 it('preserves the tab destination through selection of a filtered-out display and its second project', async () => {
   mocks.projects.mockResolvedValue([
     { aggregateId: 'one', name: 'Project A', updatedAt: 2 },
-    { aggregateId: 'two', name: 'Project B', updatedAt: 1 },
+    {
+      aggregateId: 'two',
+      name: 'Project B',
+      updatedAt: 1,
+      placements: [{ mediaId: second.id, clips: 3, sounds: 0 }],
+    },
   ]);
   render(first, true);
   act(() => trigger().click());
@@ -148,6 +153,9 @@ it('preserves the tab destination through selection of a filtered-out display an
   expect(menu.querySelectorAll('button')).toHaveLength(3);
   await click('2 · Display');
   expect(mocks.projects).toHaveBeenCalledExactlyOnceWith(second.id);
+  expect(document.querySelector('[role=menu]')?.textContent).toContain(
+    'gallery.preview.reviewClips'
+  );
   await click('Project B');
   expect(mocks.tab).toHaveBeenCalledExactlyOnceWith({ kind: 'workspace', id: 'two' });
   expect(mocks.open).not.toHaveBeenCalled();

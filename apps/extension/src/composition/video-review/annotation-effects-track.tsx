@@ -1,3 +1,5 @@
+import { sequenceRanges } from './graphic-lane-layout';
+import { useSequenceExecution } from './use-sequence';
 import { GraphicsPicker, type GraphicsPoint } from './graphics-picker';
 import {
   GraphicLaneLayoutContext,
@@ -483,6 +485,7 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
   props: AnnotationTrackVisual & AnnotationTrackCommands
 ) {
   const display = props.projection?.display;
+  const sequence = useSequenceExecution();
   const magnet = useReviewTimelineMagnet({
     domain: display ? 'display' : 'source',
   });
@@ -937,11 +940,12 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
         {props.instances.map((instance) => {
           const dragging = preview?.id === instance.id;
           const range = dragging ? preview : instance;
+          const pieces = sequence && !dragging ? sequenceRanges(instance.visualAnchor) : undefined;
           const name = instance.snapshotId
             ? (labels.get(instance.snapshotId) ??
               translate('gallery.videoReview.annotationEffects'))
             : instance.text?.trim() || translate('gallery.videoReview.annotationText');
-          const value = reviewTimeLabel(range.end - range.start);
+          const value = reviewTimeLabel(pieces?.duration ?? range.end - range.start);
           const interval = `${reviewTimeLabel(range.start)} – ${reviewTimeLabel(range.end)}`;
           // Keep tooltip attributes stable during drag to avoid per-pointermove hint observer churn.
           const hintRange = dragging ? instance : range;
@@ -980,6 +984,7 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
                 instance.enabled ? '' : 'opacity-60',
               ].join(' ')}
               style={{
+                clipPath: pieces?.clipPath,
                 left: `${(range.start / props.duration) * 100}%`,
                 width: `${((range.end - range.start) / props.duration) * 100}%`,
                 top: (rows.get(instance.id) ?? 0) * height + metrics.inset,
@@ -1171,21 +1176,26 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
                 if (drag.current?.id === instance.id && !drag.current.ended) finish(true);
               }}
             >
-              <ReviewTimelineLabel
-                icon={
-                  instance.graphic === 'text' ? (
-                    <Type size={12} aria-hidden />
-                  ) : instance.graphic === 'shape' ? (
-                    <Shapes size={12} aria-hidden />
-                  ) : instance.graphic === 'live' ? (
-                    <Scan size={13} aria-hidden />
-                  ) : (
-                    <Sticker size={12} aria-hidden />
-                  )
-                }
-                name={name}
-                value={value}
-              />
+              <span
+                className={pieces ? 'pointer-events-none absolute inset-y-0' : 'contents'}
+                style={pieces?.label}
+              >
+                <ReviewTimelineLabel
+                  icon={
+                    instance.graphic === 'text' ? (
+                      <Type size={12} aria-hidden />
+                    ) : instance.graphic === 'shape' ? (
+                      <Shapes size={12} aria-hidden />
+                    ) : instance.graphic === 'live' ? (
+                      <Scan size={13} aria-hidden />
+                    ) : (
+                      <Sticker size={12} aria-hidden />
+                    )
+                  }
+                  name={name}
+                  value={value}
+                />
+              </span>
               {!preview &&
                 range.end > range.start &&
                 (curve?.id === instance.id ? (

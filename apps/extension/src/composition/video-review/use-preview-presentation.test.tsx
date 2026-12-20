@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { prepareSequenceExecution } from '../../workflows/video-review/sequence-frames';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
 import { createGlTransitionSelection } from '../../features/video/project/transition/gl-catalog';
 import {
   resolvePresentationDescription,
@@ -208,6 +210,41 @@ const step = async (value: number) => {
     await Promise.resolve();
   });
 };
+
+it('keeps the mounted presentation while moving a video window and retires it on media replacement', async () => {
+  const unregister = vi.fn();
+  const register = vi.fn(() => unregister);
+  const media = { read: vi.fn() };
+  const draft = sequenceFixture();
+  const window = draft.tracks[0]!.position;
+  window.layout = { kind: 'window' };
+  window.placement = { x: 0.6, y: 0.6, width: 0.24, height: 0.24 };
+  props = {
+    ...props,
+    registerVisualStart: register,
+    montage: prepareSequenceExecution(draft, props.canonical, media),
+  };
+  await render();
+  const initial = resolvePresentationDescription(props, {}, null, false, null);
+  const moved = structuredClone(draft);
+  moved.tracks[0]!.position.placement.x = 0.35;
+  props = { ...props, montage: prepareSequenceExecution(moved, props.canonical, media) };
+  await render();
+  expect(unregister).not.toHaveBeenCalled();
+  expect(register).toHaveBeenCalledOnce();
+  const updated = resolvePresentationDescription(props, {}, null, false, initial);
+  expect(updated.generation).toBe(initial.generation + 1);
+  expect(initial.description.montage?.sequence.tracks[0]?.position.placement.x).toBe(0.6);
+  expect(updated.description.montage?.sequence.tracks[0]?.position.placement.x).toBe(0.35);
+  expect(resolvePresentationDescription(props, {}, null, false, updated)).toBe(updated);
+  props = {
+    ...props,
+    montage: prepareSequenceExecution(moved, props.canonical, { read: vi.fn() }),
+  };
+  await render();
+  expect(unregister).toHaveBeenCalledOnce();
+  expect(register).toHaveBeenCalledTimes(2);
+});
 
 it('registers one visual start owner and releases it when the mounted presentation changes source', async () => {
   const unregister = vi.fn();

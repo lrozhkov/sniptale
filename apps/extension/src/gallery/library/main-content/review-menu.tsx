@@ -34,6 +34,7 @@ import {
   type ReviewChoice,
 } from '../review-target';
 import { formatDate, MediaThumb } from '../ui';
+import { reviewPlacementLabel } from '../../../composition/video-review/start-source';
 import { confirmScreen, groupScreens, screenName, type ScreenChoice } from './review-menu-targets';
 
 interface Opening {
@@ -329,8 +330,9 @@ function ReviewMenu({
         {step.projects.map((project) => (
           <MenuItem key={project.id} onClick={() => destination(project.id)}>
             {step.tab ? <ArrowUpRight size={16} /> : <Clapperboard size={16} />}
-            <span className="min-w-0 flex-1 truncate" title={project.name}>
-              {project.name}
+            <span className="min-w-0 flex-1" title={project.name}>
+              <span className="block truncate">{project.name}</span>
+              <span className="block text-xs">{reviewPlacementLabel(project)}</span>
             </span>
             <span className="shrink-0 text-xs">{formatDate(project.updatedAt)}</span>
           </MenuItem>

@@ -3,18 +3,38 @@ import { createQuickEditAdvancedState } from '../../features/video/review/advanc
 import { createVideoReviewSession } from '../../workflows/video-review/session';
 import { editingLease, projectCommands } from './project-commands';
 import { projectEvents } from './project-events';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
+import { reviewAdvancedContentBaseline } from '../../features/video/review/document';
+import type { SequenceSource } from '../../features/video/review/montage/model';
 
-function open(allow?: (owner?: string) => boolean) {
+function open(allow?: (owner?: string) => boolean, prepareInsert?: () => Promise<SequenceSource>) {
+  const media = prepareInsert ? { prepareInsert } : undefined;
+  const advanced = createQuickEditAdvancedState();
   const session = createVideoReviewSession({
     workspace: {
       aggregateId: 'recording:r',
       sourceAssetId: 'source',
-      formatVersion: 1,
+      formatVersion: media ? 5 : 1,
+      ...(media
+        ? {
+            project: {
+              name: 'Editing',
+              lifecycle: { storageClass: 'library' as const, savedAt: 1, updatedAt: 1 },
+            },
+            baseline: {
+              annotations: [],
+              edits: [],
+              canvasComments: [],
+              sequence: sequenceFixture(2),
+              advancedContent: reviewAdvancedContentBaseline(advanced),
+            },
+          }
+        : {}),
       source: { duration: 2, width: 640, height: 360, mimeType: 'video/webm', size: 5 },
       revision: 1,
       cursor: 0,
       history: [],
-      advanced: createQuickEditAdvancedState(),
+      advanced,
       createdAt: 1,
       updatedAt: 1,
     },
@@ -26,7 +46,9 @@ function open(allow?: (owner?: string) => boolean) {
   const apply = projectCommands(
     session,
     events,
-    (owner) => active && (allow ? allow(owner) : true)
+    (owner) => active && (allow ? allow(owner) : true),
+    undefined,
+    () => media
   );
   const close = async () => {
     active = false;
@@ -57,6 +79,119 @@ function comment(text: string) {
   };
 }
 
+const second = {
+  ...sequenceFixture(5).sources[0]!,
+  id: 'B',
+  mediaId: 'media-B',
+  assetId: 'bytes-B',
+};
+const insertion = {
+  kind: 'sequence',
+  command: {
+    kind: 'insert',
+    trackId: 'screen',
+    mediaId: second.mediaId,
+    time: 1,
+    newTrack: false,
+    ripple: true,
+    mute: false,
+    expected: { id: second.id, duration: second.duration },
+  },
+};
+
+it('rejects a video insert if its owner changes during preparation', async () => {
+  const ready = Promise.withResolvers<SequenceSource>();
+  const old = open(undefined, () => ready.promise);
+  const next = open(undefined, async () => second);
+  try {
+    const version = old.events.version();
+    const write = old.apply(version, insertion);
+    old.detach();
+    ready.resolve(second);
+    await expect(write).rejects.toThrow('stale');
+    await expect(next.apply(version, insertion)).rejects.toThrow('stale');
+    expect(old.session.getSnapshot().snapshot.workspace.history).toHaveLength(0);
+    expect(next.session.getSnapshot().snapshot.workspace.history).toHaveLength(0);
+  } finally {
+    await old.close();
+    await next.close();
+  }
+});
+
+it('applies only the host facts and result duration, never client-supplied media or differences', async () => {
+  const resolve = vi.fn(async () => second);
+  const { session, apply, events, close } = open((owner) => owner === 'editor', resolve);
+  try {
+    const version = events.version();
+    await expect(apply(version, insertion, 'other')).rejects.toThrow('stale');
+    await expect(
+      apply(
+        version,
+        {
+          ...insertion,
+          command: { ...insertion.command, source: second },
+        },
+        'editor'
+      )
+    ).rejects.toThrow();
+    expect(resolve).not.toHaveBeenCalled();
+    const preview = await apply(
+      version,
+      { kind: 'sequence-preview', mediaId: second.mediaId },
+      'editor'
+    );
+    expect(preview.preview).toEqual({
+      id: second.id,
+      duration: second.duration,
+      hasAudio: true,
+      width: second.width,
+      height: second.height,
+    });
+    const replace = {
+      kind: 'replace-source',
+      sourceId: 'A',
+      mediaId: second.mediaId,
+      expected: insertion.command.expected,
+    };
+    await expect(
+      apply(version, { kind: 'sequence', command: { ...replace, source: second } }, 'editor')
+    ).rejects.toThrow();
+    expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(0);
+    const receipt = await apply(version, insertion, 'editor');
+    expect(
+      session.getSnapshot().document.sequence?.tracks[0]?.clips.map((clip) => clip.start)
+    ).toEqual([0, 1, 6]);
+    const operation = session.getSnapshot().snapshot.workspace.history[0];
+    expect(operation).toMatchObject({ target: 'sequence', action: 'insert' });
+    await expect(
+      apply(
+        receipt.version,
+        {
+          kind: 'commit',
+          consumeDraft: false,
+          operation,
+        },
+        'editor'
+      )
+    ).rejects.toThrow('invalid');
+    const note = comment('later');
+    note.operation.after.anchor.time = 6;
+    await apply(receipt.version, note, 'editor');
+    expect(session.getSnapshot().document.annotations).toMatchObject([{ anchor: { time: 6 } }]);
+    await apply(
+      events.version(),
+      {
+        kind: 'sequence',
+        command: { kind: 'split', trackId: 'screen', clipId: 'a1', time: 0.5 },
+      },
+      'editor'
+    );
+    expect(session.getSnapshot().document.sequence?.tracks[0]?.clips).toHaveLength(4);
+  } finally {
+    await close();
+  }
+});
+
 it('accepts only one writer on a shared base', async () => {
   const { session, events, apply, close } = open();
   try {
@@ -71,6 +206,122 @@ it('accepts only one writer on a shared base', async () => {
     expect(session.getSnapshot().snapshot.workspace.cursor).toBe(0);
     await apply(events.version(), { kind: 'history', direction: 'redo' });
     expect(session.getSnapshot().snapshot.workspace.cursor).toBe(1);
+  } finally {
+    await close();
+  }
+});
+
+it('refuses stale clip commands and preserves locked material', async () => {
+  const { session, apply, events, close } = open(undefined, async () => second);
+  const edit = (command: unknown, version = events.version()) =>
+    apply(version, { kind: 'sequence', command });
+  const selected = { trackId: 'screen', clipId: 'a1' };
+  const trim = { kind: 'trim', ...selected, edge: 'start', sourceTime: 0.1 };
+  try {
+    const initial = events.version();
+    await edit({ kind: 'lock', trackId: 'screen', locked: true });
+    await expect(edit(trim, initial)).rejects.toThrow('stale');
+    await expect(edit(trim)).rejects.toThrow('track-locked');
+    expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(1);
+    await edit({ kind: 'lock', trackId: 'screen', locked: false });
+    await edit(trim);
+    await edit({ kind: 'duplicate', ...selected, toTrackId: 'screen', time: 2, ripple: true });
+    await edit({ kind: 'remove', ...selected, ripple: false });
+    expect(session.getSnapshot().document.sequence?.tracks[0]?.clips).toMatchObject([
+      { start: 2, sourceStart: 0.1 },
+    ]);
+  } finally {
+    await close();
+  }
+});
+
+it('admits a whole group against one revision and refuses stale or forged members', async () => {
+  const { session, apply, events, close } = open(undefined, async () => second);
+  const edit = (command: unknown, version = events.version()) =>
+    apply(version, { kind: 'sequence', command });
+  const target = { trackId: 'screen', clipId: 'a1' };
+  try {
+    await edit({ kind: 'split', ...target, time: 1 });
+    const clips = () => session.getSnapshot().document.sequence!.tracks[0]!.clips;
+    const group = clips().map((item) => item.id);
+    const remove = { kind: 'remove', ...target, group, ripple: false };
+    await expect(edit({ ...remove, group: [target.clipId, 'missing'] })).rejects.toThrow();
+    await expect(edit({ ...remove, group: [target.clipId, { id: group[1] }] })).rejects.toThrow();
+    const before = events.version();
+    await edit({
+      kind: 'duplicate',
+      ...target,
+      group,
+      ripple: true,
+      time: 2,
+      toTrackId: target.trackId,
+    });
+    expect(clips()).toHaveLength(4);
+    await expect(edit(remove, before)).rejects.toThrow('stale');
+    await edit(remove);
+    expect(clips().map((item) => item.start)).toEqual([2, 3]);
+    expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(3);
+  } finally {
+    await close();
+  }
+});
+
+it('allows typed sequence audio commands only, including detached edits', async () => {
+  const { session, apply, events, close } = open(undefined, async () => second);
+  const edit = (command: unknown) => apply(events.version(), { kind: 'sequence', command });
+  const trackId = 'screen';
+  const clipId = 'a1';
+  const gain = { id: 'reduce', start: 0.1, end: 1, volume: 0.25, fadeIn: 0, fadeOut: 0 };
+  const audio = { muted: false, volume: 0.8 };
+  try {
+    await expect(
+      edit({ kind: 'track-audio', trackId, audio: { ...audio, ranges: [] } })
+    ).rejects.toThrow();
+    await expect(edit({ kind: 'gain', trackId, gain: { ...gain, extra: true } })).rejects.toThrow();
+    await expect(
+      edit({ kind: 'clip-audio', trackId, clipId, patch: { detached: true } })
+    ).rejects.toThrow();
+    await edit({ kind: 'clip-audio', trackId, clipId, patch: { offset: -0.5, volume: 0.3 } });
+    await edit({ kind: 'track-audio', trackId, audio });
+    await edit({ kind: 'gain', trackId, gain });
+    await edit({ kind: 'remove-gain', trackId, gainId: gain.id });
+    await edit({ kind: 'detach', trackId, clipId, lane: 'music' });
+    const soundId = session.getSnapshot().document.sequence!.sounds[0]!.id;
+    await edit({ kind: 'sound', soundId, edit: { kind: 'split', time: 1 } });
+    expect(session.getSnapshot().document.sequence!.sounds).toHaveLength(2);
+    expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(6);
+  } finally {
+    await close();
+  }
+});
+
+it('validates cut, speed and local hold commands through the same controlled session', async () => {
+  const { session, apply, events, close } = open(undefined, async () => second);
+  const edit = (command: unknown) => apply(events.version(), { kind: 'sequence', command });
+  const selected = { trackId: 'screen', clipId: 'a1' };
+  const range = { start: 0.2, end: 0.5 };
+  try {
+    await edit({
+      kind: 'hold',
+      ...selected,
+      hold: {
+        id: 'local',
+        at: 1,
+        duration: 1,
+        frameTime: 1,
+        frameDuration: 0.1,
+        shiftCamera: false,
+        shiftAudio: false,
+      },
+    });
+    await edit({ kind: 'update-hold', ...selected, holdId: 'local', patch: { duration: 2 } });
+    await edit({ kind: 'update-hold', ...selected, holdId: 'local', patch: null });
+    await edit({ kind: 'speed', trackIds: ['screen'], range, rate: 2, audio: 'speed' });
+    await edit({ kind: 'cut', trackId: 'screen', range, mode: 'background', requested: range });
+    const clip = session.getSnapshot().document.sequence?.tracks[0]?.clips.find((item) => item.cut);
+    await edit({ kind: 'restore', trackId: 'screen', cutId: clip?.cut?.id });
+    await expect(edit({ kind: 'speed', trackIds: ['screen'], range, rate: 100 })).rejects.toThrow();
+    expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(6);
   } finally {
     await close();
   }
@@ -325,6 +576,65 @@ it('admits track outputVisible, inclusion, and lock with validation and ownershi
       apply(latest, { kind: 'tracks', changes: [['mouse', { outputVisible: false }]] }, 'editor')
     ).rejects.toThrow('stale');
     expect(session.getSnapshot().snapshot.workspace.advanced.ui.outputVisibility).toBeUndefined();
+  } finally {
+    await close();
+  }
+});
+
+it('refuses stale position updates and locked partners', async () => {
+  const { session, apply, events, close } = open(undefined, async () => second);
+  const edit = (command: unknown, version = events.version()) =>
+    apply(version, { kind: 'sequence', command });
+  const trackId = 'camera';
+  const position = {
+    kind: 'position',
+    trackId,
+    value: {
+      placement: { x: 0.5, y: 0, width: 0.5, height: 1 },
+      layout: { kind: 'pair', partnerId: 'screen' },
+      split: 'right',
+    },
+  };
+  const tracks = () => session.getSnapshot().document.sequence!.tracks;
+  try {
+    await edit({
+      ...insertion.command,
+      camera: true,
+      newTrack: true,
+      trackId,
+      time: 0,
+      mute: true,
+      ripple: false,
+    });
+    expect(tracks()[1]).toMatchObject({
+      decoration: { mirrored: false },
+      position: { layout: { kind: 'window' } },
+    });
+    const first = events.version();
+    await edit({ kind: 'lock', trackId: 'screen', locked: true });
+    await expect(edit(position, first)).rejects.toThrow('stale');
+    await expect(edit(position)).rejects.toThrow('track-locked');
+    expect(tracks()[1]?.position.layout.kind).toBe('window');
+    await edit({ kind: 'lock', trackId: 'screen', locked: false });
+    await expect(
+      edit({ ...position, value: { ...position.value, extra: true } })
+    ).rejects.toThrow();
+    await edit(position);
+    expect(tracks()[1]?.position.layout).toEqual(position.value.layout);
+    await edit({ kind: 'sync', trackId, clipId: tracks()[1]!.clips[0]!.id, seconds: 0.125 });
+    expect(tracks()[1]?.clips[0]?.syncOffset).toBe(0.125);
+    await edit({ kind: 'hidden', trackId, before: null, after: { start: 1, end: 2 } });
+    await edit({
+      kind: 'decoration',
+      trackId,
+      value: { ...tracks()[1]!.decoration, mirrored: true },
+    });
+    expect(tracks()[1]).toMatchObject({
+      hidden: [{ start: 1, end: 2 }],
+      decoration: { mirrored: true },
+    });
+    await edit({ kind: 'delete-track', trackId: 'screen' });
+    expect(tracks()[0]?.position.layout).toEqual({ kind: 'window' });
   } finally {
     await close();
   }

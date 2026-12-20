@@ -1,3 +1,9 @@
+import { useSequenceExecution } from './use-sequence';
+import {
+  sequenceBoundaries,
+  sequenceOutput,
+  effectiveSequence,
+} from '../../features/video/review/montage/output';
 import { useConnectedExport } from './use-connected-export';
 import { type ReviewOriginal } from '../../workflows/video-review/original-source';
 import { translate } from '../../platform/i18n';
@@ -196,7 +202,10 @@ export function enhancementFailureDetail(code: ExportEnhancementErrorCode): stri
       return translate('videoEditor.exportDialog.detailEnhancementInitFailed');
     case 'device-lost':
       return translate('videoEditor.exportDialog.detailEnhancementDeviceLost');
-    default:
+    case 'busy':
+    case 'disposed':
+    case 'invalid-input':
+    case 'invalid-output':
       return translate('videoEditor.exportDialog.detailEnhancementFailed');
   }
 }
@@ -311,10 +320,31 @@ export function useReviewExport(resource: LoadedReview) {
     () => ({ ui: snapshot.workspace.advanced.ui, ...document.advancedContent }),
     [snapshot.workspace.advanced.ui, document.advancedContent]
   );
-  const { index, renderSettings, setRenderSettings, checkingCodecs } = useReviewExportSettings(
-    sourceIndex,
-    advanced,
-    resource.video
+  const {
+    index: physicalIndex,
+    renderSettings,
+    setRenderSettings,
+    checkingCodecs,
+  } = useReviewExportSettings(sourceIndex, advanced, resource.video);
+  const montage = useSequenceExecution();
+  const firstId = resource.sequenceSource?.id;
+  const index = useMemo<ExportIndex | null>(
+    () =>
+      !physicalIndex || !montage
+        ? physicalIndex
+        : {
+            ...physicalIndex,
+            ...montage.canvas,
+            duration: montage.projection.duration,
+            physical: physicalIndex,
+            originalId: firstId,
+            boundaries: sequenceBoundaries(
+              montage.sequence,
+              firstId ?? '',
+              physicalIndex.boundaries
+            ),
+          },
+    [physicalIndex, montage, firstId]
   );
   const connected = useConnectedExport(resource.video);
   const { hasBookends, duration: presentationDuration } = useMemo(
@@ -357,11 +387,11 @@ export function useReviewExport(resource: LoadedReview) {
   ) => {
     const { snapshot } = resource.session.getSnapshot();
     const pendingOriginal =
-      resource.original && snapshot.workspace.revision === resource.snapshot.workspace.revision
-        ? resource.original
-        : undefined;
+      resource.original && resource.session.hasPendingOriginal() ? resource.original : undefined;
     return exportReviewedVideo({
       ...options,
+      index: physicalIndex ?? options.index,
+      indexAssetId: resource.sequenceSource?.assetId,
       renderSettings,
       snapshot,
       ...(pendingOriginal ? { pendingOriginal } : {}),
@@ -565,6 +595,10 @@ export function useReviewExport(resource: LoadedReview) {
   };
 }
 
+type ExportIndex = ReviewMediaIndex & {
+  physical?: ReviewMediaIndex;
+  originalId?: string | undefined;
+};
 type ExportDocument = ReturnType<LoadedReview['session']['getSnapshot']>['document'];
 type ExportUi = ReturnType<
   LoadedReview['session']['getSnapshot']
@@ -625,18 +659,20 @@ function reviewExportInputPlan(
   ui: ExportUi,
   telemetry: LoadedReview['telemetry'],
   duration: number,
-  index: ReviewMediaIndex | null,
+  index: ExportIndex | null,
   renderSettings: ReviewRenderSettings,
   selection?: ReviewFragmentSelection
 ): QuickEditExportPlan {
   const effectiveEdits = resolveQuickEditEffectiveEdits(document.edits, ui.mode);
+  const sequence = document.sequence && effectiveSequence(document.sequence, ui.mode);
+  const source = sequence?.sources.find((item) => item.id === index?.originalId);
   const fragment =
     selection && index
       ? createReviewFragment({
           selection,
           duration: index.duration,
           boundaries: index.boundaries,
-          snapToKeyframes: ui.mode !== 'advanced',
+          snapToKeyframes: ui.mode !== 'advanced' && (!sequence || sequenceOutput(sequence).native),
           edits: effectiveEdits,
         })
       : null;
@@ -674,7 +710,9 @@ function reviewExportInputPlan(
     document: { ...document, edits: [...(fragment ? fragment.edits : effectiveEdits)] },
     advanced,
     actionAudioPresent,
-    ...(index ? { videoCopyBoundaries: index.boundaries } : {}),
+    sequenceCanvasChanged:
+      !!sequence && (!source || source.width !== index?.width || source.height !== index.height),
+    ...(index ? { videoCopyBoundaries: index.physical?.boundaries ?? index.boundaries } : {}),
   });
 }
 
@@ -715,8 +753,17 @@ async function downloadReviewExport(args: {
       state.document.edits,
       state.snapshot.workspace.advanced.ui.mode
     );
+    const sequence = state.document.sequence;
+    const unchanged =
+      !sequence ||
+      (sequence.sources[0]?.assetId === resource.sequenceSource?.assetId &&
+        sequenceOutput(effectiveSequence(sequence, state.snapshot.workspace.advanced.ui.mode))
+          .native);
     const applied =
-      plan.video === 'render' || plan.audio === 'process' || effectiveEdits.length > 0;
+      !unchanged ||
+      plan.video === 'render' ||
+      plan.audio === 'process' ||
+      effectiveEdits.length > 0;
     if (!applied) {
       if ('url' in resource.file) {
         const link = document.createElement('a');

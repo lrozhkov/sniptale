@@ -277,7 +277,8 @@ export function reviewPlaneLane(
   if (target.closest('button,[data-ui="gallery.videoReview.trackHeader"]')) return 'control';
   if (target.closest('[data-ui="gallery.videoReview.editBlock"],[data-audio-id],[role="button"]'))
     return 'item';
-  if (target.closest('[data-dragging="true"]')) return 'item';
+  if (target.closest('[data-dragging="true"],[data-ui="gallery.videoReview.sourceStyleBlock"]'))
+    return 'item';
   const audio = target.closest('[data-ui="gallery.videoReview.audioLane"]');
   if (audio)
     return audio.hasAttribute('data-original-audio-lane')
@@ -288,6 +289,8 @@ export function reviewPlaneLane(
   if (
     target.closest(
       [
+        '[data-review-detail="position"]',
+        '[data-review-detail="style"]',
         '[data-review-track="keyboard"]',
         '[data-review-track="mouse"]',
         '[data-review-track="cursorMotion"]',

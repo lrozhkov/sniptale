@@ -78,6 +78,7 @@ export function useReviewPreviewPresentation(input: ReviewPreviewPresentationInp
     Object.keys(clicks).length > 0;
   // A raw-source dissolve cannot represent two independently decorated camera poses.
   const manual =
+    !!input.montage ||
     !!(input.scene.sourceFilters && hasSourceImageFilters(input.scene.sourceFilters)) ||
     !!input.scene.sourceStyles?.length ||
     (typeof navigator !== 'undefined' && !!navigator.gpu) ||
@@ -112,7 +113,13 @@ export function useReviewPreviewPresentation(input: ReviewPreviewPresentationInp
     (manual || input.preferences.pausedQuality === 'detailed') &&
     input.visible !== false &&
     pageVisible;
+  // Editing changes the scene. Only a new media binding retires the decoder and front frame.
+  const media = input.montage?.media;
+  const binding = useRef({ revision: 0, media });
+  if (binding.current.media !== media)
+    binding.current = { revision: binding.current.revision + 1, media };
   const lifetimeKey = JSON.stringify([
+    binding.current.revision,
     retained,
     input.sourceIdentity,
     input.webcam?.settings.assetId,

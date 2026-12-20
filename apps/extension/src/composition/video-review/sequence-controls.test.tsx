@@ -1,0 +1,1083 @@
+// @vitest-environment jsdom
+import { ReviewTimelinePointerCaptureContext } from './use-review-selection';
+import { act, forwardRef, useSyncExternalStore } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
+import { reviewAdvancedContentBaseline } from '../../features/video/review/document';
+import { sequenceDuration } from '../../features/video/review/montage/clock';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
+import { createVideoReviewSession } from '../../workflows/video-review/session';
+import { createReviewCommandFixture } from './editor-fixture.test-support';
+import { ReviewPresentationContext, type ReviewPresentationSource } from './review-resources';
+import { ReviewSelectionActionsSurface } from './selection-actions';
+import { ReviewToolbar } from './timeline-chrome';
+import { ReviewTimelineToolbar } from './review-toolbar';
+import { styleItems } from './sequence-styles';
+import { ReviewSourceLane } from './timeline-selection';
+import type { LucideProps } from 'lucide-react';
+import { VideoRowsContext } from './sequence-rows';
+import { ReviewTrackControlsProvider, ReviewTrackRow } from './track-row';
+import { ReviewPresetDrawerHost, ReviewPresetDrawerProvider } from './preset-drawer';
+import { ReviewButton } from './controls';
+import { translate } from '../../platform/i18n';
+import {
+  ReviewSequenceInsertButton,
+  SequenceControlsContext,
+  useReviewSequenceControls,
+} from './sequence-controls';
+
+vi.mock('../../platform/i18n', async (original) => ({
+  ...(await original<typeof import('../../platform/i18n')>()),
+  translate: (await import('../../platform/i18n/catalog-fixture.test-support'))
+    .translateCatalogFixture,
+}));
+
+const material = {
+  ...sequenceFixture(4).sources[0]!,
+  id: 'B',
+  mediaId: 'media-B',
+  assetId: 'bytes-B',
+};
+
+function fixture(
+  duration = 12,
+  strip?: { trackId: string; compact: boolean },
+  mode: 'advanced' | 'basic' = 'advanced',
+  sequence = sequenceFixture(duration)
+) {
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = mode;
+  if (strip?.trackId === 'nested') advanced.ui.tracks.zoom = true;
+  const session = createVideoReviewSession({
+    workspace: {
+      aggregateId: 'recording:quick-project:demo',
+      sourceAssetId: sequence.sources[0]!.assetId,
+      source: sequence.sources[0]!,
+      formatVersion: 5,
+      revision: 1,
+      cursor: 0,
+      history: [],
+      project: {
+        name: 'Timeline',
+        lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 1 },
+      },
+      baseline: {
+        sequence,
+        annotations: [],
+        edits: [],
+        canvasComments: [],
+        advancedContent: reviewAdvancedContentBaseline(advanced),
+      },
+      advanced,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+    draft: null,
+  });
+  session.setAutosaveEnabled(false);
+  const prepareInsert = vi.fn(async () => material);
+  const resource = { session, sequenceMedia: { bind: vi.fn(), dispose: vi.fn(), prepareInsert } };
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const current = () => session.getSnapshot().document.sequence!;
+  let time = 3;
+  let configuring = false;
+  const detailRenders = vi.fn();
+  const Icon = forwardRef<SVGSVGElement, LucideProps>((props, ref) => {
+    detailRenders();
+    return <svg ref={ref} {...props} />;
+  });
+  const details = {
+    order: ['zoom' as const],
+    rows: {
+      zoom: (
+        <ReviewTrackRow track="zoom" icon={Icon} label="Focus">
+          <span />
+        </ReviewTrackRow>
+      ),
+    },
+  };
+  const consume = vi.fn<() => number | undefined>();
+  const seek = vi.fn((value: number) => {
+    time = value;
+  });
+  const commands = createReviewCommandFixture(() => ({
+    time,
+    session,
+    duration: sequenceDuration(current()),
+    document: session.getSnapshot().document,
+  }));
+  function Timeline() {
+    const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
+    const duration = sequenceDuration(current());
+    const controls = useReviewSequenceControls({
+      waveform: strip && { trackId: strip.trackId, wave: { duration, peaks: [0, 1] } },
+      resource,
+      commands,
+      duration,
+      time,
+      sequence: state.document.sequence,
+      configuring,
+      soundRow: <span data-ui="gallery.videoReview.testSoundLane" />,
+      active: true,
+      editing: false,
+      blocked: !!state.pending,
+      selectedObject: false,
+      selectTrack: vi.fn(),
+      seek,
+    });
+    return (
+      <SequenceControlsContext.Provider value={controls}>
+        <ReviewSelectionActionsSurface selection={{ kind: 'none' }} visible disabled={false}>
+          <ReviewToolbar
+            duration={duration}
+            time={time}
+            playing={false}
+            onPlay={vi.fn()}
+            zoom={1}
+            onZoom={vi.fn()}
+            onNavigate={vi.fn()}
+            navigation={{ start: 0, end: duration }}
+          />
+        </ReviewSelectionActionsSurface>
+        <ReviewTimelineToolbar
+          selectedTrack="source"
+          advanced={advanced}
+          busy={!!state.pending}
+          composerBusy={false}
+          selection={{ kind: 'point', time }}
+          edits={[]}
+          sourceStyleTool={{ available: true, onAdd: vi.fn() }}
+          trackTools={<ReviewButton trackTool label="Hold" />}
+          setMode={vi.fn()}
+          setTrackVisibility={vi.fn()}
+          telemetryAvailable={false}
+          editing={{
+            mode: null,
+            rate: 2,
+            audio: 'speed',
+            exporter: { index: null, phase: 'idle' },
+            setCutting: vi.fn(),
+            toggle: vi.fn(),
+            canApply: vi.fn(() => true),
+            changeRate: vi.fn(),
+            changeAudio: vi.fn(),
+          }}
+        />
+        <ReviewTrackControlsProvider
+          value={{
+            ui: advanced.ui,
+            configuring: false,
+            selectedTrack: 'source',
+            selectTrack: vi.fn(),
+            busy: false,
+            unavailable: {},
+            setEnabled: vi.fn(),
+          }}
+        >
+          <ReviewTimelinePointerCaptureContext.Provider
+            value={{ consume, capture: vi.fn(), move: vi.fn(), release: vi.fn(), clear: vi.fn() }}
+          >
+            <VideoRowsContext.Provider value={strip?.trackId === 'nested' ? details : null}>
+              <ReviewSourceLane
+                sourceCompact={!!strip?.compact}
+                sourceStyles={controls?.track ? styleItems(controls.track) : []}
+                time={time}
+                duration={duration}
+                annotations={[]}
+                onSeek={seek}
+                onSelect={vi.fn()}
+                onComment={vi.fn()}
+              />
+            </VideoRowsContext.Provider>
+          </ReviewTimelinePointerCaptureContext.Provider>
+        </ReviewTrackControlsProvider>
+      </SequenceControlsContext.Provider>
+    );
+  }
+  const library: ReviewPresentationSource = {
+    list: async () => [
+      [
+        {
+          id: material.mediaId,
+          kind: 'video',
+          filename: 'B.webm',
+          mimeType: 'video/webm',
+          size: 100,
+          duration: material.duration,
+          createdAt: 0,
+          updatedAt: 0,
+          tags: [],
+        },
+      ],
+      [],
+    ],
+    thumbnail: async () => null,
+  };
+  async function render(at = time, empty = false) {
+    time = at;
+    await act(async () =>
+      root.render(
+        <ReviewPresentationContext.Provider value={library}>
+          {empty ? (
+            <ReviewSequenceInsertButton resource={resource} />
+          ) : (
+            <ReviewPresetDrawerProvider>
+              <Timeline />
+              <aside>
+                <ReviewPresetDrawerHost scope="test">
+                  <span>Inspector</span>
+                </ReviewPresetDrawerHost>
+              </aside>
+            </ReviewPresetDrawerProvider>
+          )}
+        </ReviewPresentationContext.Provider>
+      )
+    );
+  }
+  const button = (name: string) =>
+    host.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.' + name + '"]')!;
+  const clips = () => [...host.querySelectorAll<HTMLButtonElement>('[data-review-video-clip]')];
+  const headers = () => [...host.querySelectorAll<HTMLButtonElement>('[data-review-track-select]')];
+  const select = () =>
+    act(async () => document.querySelector<HTMLButtonElement>('button[title="B.webm"]')!.click());
+  const confirm = () =>
+    act(async () =>
+      document
+        .querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.sequenceConfirm"]')!
+        .click()
+    );
+  async function dispose() {
+    await act(async () => root.unmount());
+    host.remove();
+    await session.dispose();
+  }
+  return {
+    host,
+    render,
+    consume,
+    detailRenders,
+    configure() {
+      configuring = true;
+      return render();
+    },
+    button,
+    select,
+    confirm,
+    clips,
+    headers,
+    current,
+    session,
+    dispose,
+    prepareInsert,
+    seek,
+  };
+}
+
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  );
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  );
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {
+    configurable: true,
+    value: function (this: HTMLDialogElement) {
+      this.open = true;
+    },
+  });
+  Object.defineProperty(HTMLDialogElement.prototype, 'close', {
+    configurable: true,
+    value: function (this: HTMLDialogElement) {
+      this.open = false;
+    },
+  });
+});
+afterEach(() => vi.unstubAllGlobals());
+
+it.each([false, true])(
+  'draws a passive strip only for the selected audio owner, compact %s',
+  async (compact) => {
+    const strip = { trackId: 'other', compact };
+    const test = fixture(12, strip);
+    try {
+      await test.render();
+      const wave = () => test.host.querySelector('[data-review-video-waveform]');
+      expect(wave()).toBeNull();
+      strip.trackId = test.current().tracks[0]!.id;
+      await test.render();
+      const node = wave()!;
+      expect(node.getAttribute('aria-hidden')).toBe('true');
+      expect(node.classList.contains('pointer-events-none')).toBe(true);
+      expect(node.querySelector('path')?.getAttribute('d')).toContain('6.00V94.00');
+      expect(
+        node
+          .closest('[data-ui="gallery.videoReview.sourceLane"]')
+          ?.classList.contains(compact ? 'h-8' : 'h-12')
+      ).toBe(true);
+      await act(async () => test.clips()[0]!.click());
+      expect(test.clips()[0]!.getAttribute('aria-pressed')).toBe('true');
+      strip.trackId = 'other';
+      await test.render();
+      expect(wave()).toBeNull();
+    } finally {
+      await test.dispose();
+    }
+  }
+);
+
+it('reserves numeric shortcuts for creation, splitting only the selected clip', async () => {
+  const test = fixture();
+  try {
+    await test.render(0);
+    expect(test.button('sequenceSplit')).toBeNull();
+    expect(test.button('sequenceMoreTools')).toBeNull();
+    expect(test.button('sequenceInsert').getAttribute('aria-keyshortcuts')).toBe('1');
+    expect(test.button('sourceStyleAdd').getAttribute('aria-keyshortcuts')).toBe('3');
+    expect(test.button('sequencePosition').getAttribute('aria-keyshortcuts')).toBe('4');
+    expect(test.button('sequenceSpeedButton')).toBeNull();
+    await act(async () => test.clips()[0]!.click());
+    expect(test.button('sequenceInsert').getAttribute('aria-keyshortcuts')).toBe('1');
+    expect(test.button('sequenceClipAudio')).toBeTruthy();
+    expect(test.button('sequencePosition')).toBeNull();
+    const split = test.button('sequenceSplit');
+    expect(split.disabled).toBe(true);
+    expect(split.hasAttribute('aria-keyshortcuts')).toBe(false);
+    expect(split.textContent).toBe('');
+    expect(split.getAttribute('aria-label')).toBe(translate('gallery.videoReview.sequenceSplit'));
+    expect(split.title).toBeTruthy();
+    await test.render(4.0000002357);
+    expect(split.disabled).toBe(false);
+    await act(async () => split.click());
+    expect(test.current().tracks[0]?.clips.map((clip) => clip.start)).toEqual([0, 4]);
+    expect(test.clips()[1]?.getAttribute('aria-pressed')).toBe('true');
+    expect(test.button('sequenceSplit').disabled).toBe(true);
+    await act(async () => {
+      await test.session.history('undo');
+    });
+    expect(test.clips()).toHaveLength(1);
+    expect(test.button('sequenceSplit')).toBeNull();
+    await act(async () => {
+      await test.session.history('redo');
+    });
+    expect(test.clips()).toHaveLength(2);
+    expect(test.clips()[1]?.getAttribute('aria-pressed')).toBe('true');
+  } finally {
+    await test.dispose();
+  }
+});
+
+it('retains the inspector query on Back and returns keyboard focus without modifying the project', async () => {
+  const test = fixture();
+  try {
+    await test.render();
+    const insert = test.button('sequenceInsert');
+    await act(async () => {
+      insert.focus();
+      insert.click();
+    });
+    const search = test.host.querySelector<HTMLInputElement>('aside input[type="search"]')!;
+    expect(document.activeElement).toBe(search);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'B.');
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+      search.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowDown' }));
+    });
+    expect(document.activeElement?.getAttribute('title')).toBe('B.webm');
+    await test.select();
+    const escape = () =>
+      act(async () => {
+        document.activeElement?.dispatchEvent(
+          new KeyboardEvent('keydown', { bubbles: true, key: 'Escape', cancelable: true })
+        );
+      });
+    await escape();
+    expect(document.activeElement).toBe(search);
+    expect(search.value).toBe('B.');
+    await escape();
+    expect(document.activeElement).toBe(insert);
+    expect(test.host.querySelector('aside input[type=search]')).toBeNull();
+    expect(test.session.getSnapshot().snapshot.workspace.history).toHaveLength(0);
+  } finally {
+    await test.dispose();
+  }
+});
+
+it('inserts B into A through the video drawer and addresses the selected track independently', async () => {
+  const test = fixture();
+  try {
+    await test.render(2.99999975496835);
+    await act(async () => test.clips()[0]!.click());
+    expect(test.clips()[0]?.getAttribute('aria-pressed')).toBe('true');
+    await act(async () => test.button('sequenceInsert').click());
+    expect(test.host.querySelector('aside button[title="B.webm"]')).not.toBeNull();
+    expect(document.querySelector('dialog')).toBeNull();
+    await test.select();
+    expect(test.host.querySelector('aside .sniptale-modal')).toBeNull();
+    expect(test.session.getSnapshot().snapshot.workspace.history).toHaveLength(0);
+    expect(document.body.textContent).toContain('0:03.000');
+    expect(document.body.textContent).toContain('0:04.000');
+    expect(document.body.textContent).toContain('0:16.000');
+    await test.confirm();
+    const first = test.current().tracks[0]!.clips;
+    expect(first.map((clip) => [clip.sourceId, clip.start])).toEqual([
+      ['A', 0],
+      ['B', 3],
+      ['A', 7],
+    ]);
+    expect(test.seek).toHaveBeenLastCalledWith(3);
+    expect(test.clips()[1]?.getAttribute('aria-pressed')).toBe('true');
+    await test.render(2);
+    expect(test.button('sequenceInsertTrack')).toBeNull();
+    await act(async () => test.headers()[0]!.click());
+    await act(async () => test.button('sequenceInsert').click());
+    await test.select();
+    const label = translate('gallery.videoReview.sequenceDestination');
+    await act(async () =>
+      test.host.querySelector<HTMLButtonElement>(`aside [aria-label="${label}"]`)!.click()
+    );
+    const add = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(
+      (button) => button.textContent?.includes(translate('gallery.videoReview.sequenceNewTrack'))
+    );
+    expect(add).toBeDefined();
+    await act(async () => add!.click());
+    await test.confirm();
+    expect(test.current().tracks[1]?.audio.muted).toBe(true);
+    expect(test.current().tracks[0]?.clips).toEqual(first);
+    expect(test.current().tracks[1]?.clips).toMatchObject([{ sourceId: 'B', start: 2 }]);
+    expect(test.headers().map((button) => button.getAttribute('aria-pressed'))).toEqual([
+      'true',
+      'false',
+    ]);
+    await test.render(3);
+    await act(async () => test.button('sequenceSplit').click());
+    expect(test.current().tracks[1]?.clips.map((clip) => clip.start)).toEqual([2, 3]);
+    await act(async () => test.headers()[1]!.click());
+    expect(test.headers().map((button) => button.getAttribute('aria-pressed'))).toEqual([
+      'false',
+      'true',
+    ]);
+    await act(async () => test.clips()[4]!.click());
+    expect(test.seek).toHaveBeenLastCalledWith(7);
+    expect(test.clips()[4]?.getAttribute('aria-pressed')).toBe('true');
+  } finally {
+    await test.dispose();
+  }
+});
+
+it('refuses a stale picker after a concurrent split with the same project duration', async () => {
+  const test = fixture();
+  try {
+    await test.render();
+    await act(async () => test.button('sequenceInsert').click());
+    await act(async () => {
+      await test.session.commitSequence({
+        kind: 'split',
+        trackId: 'screen',
+        clipId: 'a1',
+        time: 6,
+      });
+    });
+    await test.select();
+    expect(test.prepareInsert).not.toHaveBeenCalled();
+    expect(document.querySelector('[role="alert"]')).not.toBeNull();
+    expect(test.current().tracks[0]?.clips).toHaveLength(2);
+  } finally {
+    await test.dispose();
+  }
+});
+
+it('opens insertion from the clip with the current target', async () => {
+  const test = fixture();
+  try {
+    await test.render(3);
+    await act(async () => {
+      test.clips()[0]!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));
+    });
+    const insert = [...document.querySelectorAll<HTMLButtonElement>('[role=menuitem]')].find(
+      (item) => item.textContent?.includes(translate('gallery.videoReview.sequenceInsert'))
+    );
+    expect(insert).toBeDefined();
+    await act(async () => insert!.click());
+    await test.select();
+    expect(test.session.getSnapshot().snapshot.workspace.history).toHaveLength(0);
+    await test.confirm();
+    expect(test.current().tracks[0]!.clips.map((clip) => [clip.sourceId, clip.start])).toEqual([
+      ['A', 0],
+      ['B', 3],
+      ['A', 7],
+    ]);
+    expect(test.clips()[1]?.getAttribute('aria-pressed')).toBe('true');
+  } finally {
+    await test.dispose();
+  }
+});
+
+it('inserts at zero without the editor transport in a workspace with no file', async () => {
+  const test = fixture();
+  try {
+    await test.session.commitSequence({
+      kind: 'remove',
+      trackId: 'screen',
+      clipId: 'a1',
+      ripple: true,
+    });
+    await test.render(0, true);
+    await act(async () => test.button('sequenceInsert').click());
+    await test.select();
+    await test.confirm();
+    expect(test.current().tracks[0]?.clips).toMatchObject([{ start: 0, sourceId: 'B' }]);
+  } finally {
+    await test.dispose();
+  }
+});
+
+it('preserves locked empty rows by inserting on a new track', async () => {
+  const test = fixture();
+  try {
+    await test.session.commitSequence({
+      kind: 'remove',
+      trackId: 'screen',
+      clipId: 'a1',
+      ripple: true,
+    });
+    await test.session.commitSequence({ kind: 'lock', trackId: 'screen', locked: true });
+    await test.render(0, true);
+    await act(async () => test.button('sequenceInsert').click());
+    await test.select();
+    await test.confirm();
+    expect(test.current().tracks).toMatchObject([
+      { id: 'screen', locked: true, clips: [] },
+      { locked: false, clips: [{ start: 0, sourceId: 'B' }] },
+    ]);
+  } finally {
+    await test.dispose();
+  }
+});
+
+it('rechecks the chosen duration on confirm and preserves the selection for retry', async () => {
+  const test = fixture();
+  try {
+    await test.render(1);
+    await act(async () => test.button('sequenceInsert').click());
+    await test.select();
+    test.prepareInsert.mockResolvedValueOnce({ ...material, duration: 7 });
+    await test.confirm();
+    expect(test.current().tracks[0]?.clips).toHaveLength(1);
+    expect(document.querySelector('[role="alert"]')).not.toBeNull();
+    await test.confirm();
+    expect(test.current().tracks[0]?.clips.map((item) => item.start)).toEqual([0, 1, 5]);
+  } finally {
+    await test.dispose();
+  }
+});
+
+it('retains the exact fractional clip endpoint when inserting within half a video PTS tick', async () => {
+  const end = 12.0000002357;
+  const test = fixture(end);
+  try {
+    await test.render(12);
+    await act(async () => test.clips()[0]!.click());
+    expect(test.button('sequenceSplit').disabled).toBe(true);
+    await act(async () => test.headers()[0]!.click());
+    await act(async () => test.button('sequenceInsert').click());
+    await test.select();
+    await test.confirm();
+    expect(test.current().tracks[0]?.clips.map((item) => item.start)).toEqual([0, end]);
+  } finally {
+    await test.dispose();
+  }
+});
+
+it('seeks at the click point only for unmodified pointer selection', async () => {
+  const test = fixture();
+  try {
+    await test.render(1);
+    const item = test.clips()[0]!;
+    for (const time of [2.4, 6.1]) {
+      test.consume.mockReturnValueOnce(time);
+      await act(async () => {
+        item.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+      });
+      expect(test.seek).toHaveBeenLastCalledWith(time);
+    }
+    await act(async () => item.click());
+    await act(async () => {
+      item.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1, ctrlKey: true }));
+    });
+    expect(test.seek).toHaveBeenCalledTimes(2);
+    expect(test.consume).toHaveBeenCalledTimes(2);
+    expect(test.session.getSnapshot().snapshot.workspace.history).toHaveLength(0);
+  } finally {
+    await test.dispose();
+  }
+});
+
+it('moves one clip between video rows at its original time, rejects overlap and restores it on undo', async () => {
+  const test = fixture();
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+  try {
+    test.host.dataset['ui'] = 'gallery.videoReview.timePlane';
+    await test.render();
+    await act(async () => {
+      await test.session.commitSequence({
+        kind: 'insert',
+        time: 12,
+        newTrack: true,
+        trackId: 'other',
+        source: material,
+        ripple: false,
+      });
+    });
+    const before = test.current();
+    const moved = before.tracks[1]!.clips[0]!;
+    const node = test.host.querySelector<HTMLButtonElement>(
+      '[data-review-video-clip="' + moved.id + '"]'
+    )!;
+    const lanes = test.host.querySelectorAll<HTMLElement>('[data-review-clip-row]');
+    expect(lanes).toHaveLength(2);
+    for (const [index, lane] of Array.from(lanes).entries()) {
+      vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, index * 84, 1600, 48));
+    }
+    node.setPointerCapture = vi.fn();
+    const point = (type: string, clientX: number, clientY: number, shiftKey = false, from = node) =>
+      act(async () => {
+        const event = new MouseEvent(type, {
+          bubbles: true,
+          clientX,
+          clientY,
+          shiftKey,
+          button: 0,
+        });
+        Object.defineProperty(event, 'pointerId', { value: 1 });
+        from.dispatchEvent(event);
+      });
+    await point('pointerdown', 1300, 24);
+    clock.mockReturnValue(200);
+    await point('pointermove', 900, 108);
+    await point('pointerup', 900, 108);
+    expect(test.current()).toEqual(before);
+    await point('pointerdown', 1300, 24);
+    clock.mockReturnValue(400);
+    await point('pointermove', 1300, 108);
+    expect(node.parentElement?.style.transform).toBe('translateY(84px)');
+    await point('pointerup', 1300, 108);
+    expect(test.current().tracks[1]?.clips).toHaveLength(0);
+    expect(test.current().tracks[0]?.clips).toEqual([...before.tracks[0]!.clips, moved]);
+    const accepted = test.clips().find((item) => item.dataset['reviewVideoClip'] === moved.id)!;
+    expect(accepted.getAttribute('aria-pressed')).toBe('true');
+    await act(async () => {
+      await test.session.history('undo');
+    });
+    expect(test.current()).toEqual(before);
+    const original = test.clips().find((item) => item.dataset['reviewVideoClip'] === moved.id)!;
+    await act(async () => {
+      original.dispatchEvent(
+        new KeyboardEvent('keydown', { bubbles: true, altKey: true, key: 'ArrowDown' })
+      );
+    });
+    expect(test.current().tracks[0]?.clips.at(-1)).toEqual(moved);
+    await act(async () => {
+      await test.session.history('undo');
+    });
+    const restored = test.clips().find((item) => item.dataset['reviewVideoClip'] === moved.id)!;
+    restored.setPointerCapture = vi.fn();
+    await point('pointerdown', 1300, 24, true, restored);
+    clock.mockReturnValue(600);
+    await point('pointermove', 900, 108, true, restored);
+    await point('pointerup', 900, 108, true, restored);
+    expect(test.current().tracks[0]?.clips).toMatchObject([
+      { start: 0, sourceStart: 0, sourceEnd: 8 },
+      { ...moved, start: 8 },
+      { start: 12, sourceStart: 8, sourceEnd: 12 },
+    ]);
+    expect(test.current().tracks[1]?.clips).toHaveLength(0);
+    await act(async () => {
+      await test.session.history('undo');
+    });
+    expect(test.current()).toEqual(before);
+
+    // A restorable cut still occupies a span in the destination, unlike an open gap.
+    await act(async () => {
+      await test.session.commitSequence({
+        kind: 'cut',
+        trackId: before.tracks[0]!.id,
+        range: { start: 6, end: 10 },
+        mode: 'background',
+      });
+    });
+    const withCut = test.current();
+    expect(withCut.tracks[0]!.clips[1]?.cut?.mode).toBe('background');
+    const blocked = test.host.querySelector<HTMLButtonElement>(
+      '[data-review-video-clip="' + moved.id + '"]'
+    )!;
+    blocked.setPointerCapture = vi.fn();
+    await point('pointerdown', 1300, 24, true, blocked);
+    clock.mockReturnValue(800);
+    await point('pointermove', 900, 108, true, blocked);
+    expect(blocked.parentElement!.querySelector('output')).not.toBeNull();
+    expect(blocked.parentElement!.hasAttribute('data-review-inserting')).toBe(false);
+    await point('pointerup', 900, 108, true, blocked);
+    expect(test.current()).toEqual(withCut);
+  } finally {
+    clock.mockRestore();
+    await test.dispose();
+  }
+});
+
+it('preserves both clip nodes, thumbnails and grip positions across a change of video focus', async () => {
+  const test = fixture();
+  try {
+    await test.render();
+    await act(async () => {
+      await test.session.commitSequence({
+        kind: 'insert',
+        time: 0,
+        newTrack: true,
+        trackId: 'other',
+        source: material,
+        ripple: false,
+      });
+    });
+    const originals = test.clips();
+    expect(originals).toHaveLength(2);
+    const classBefore = originals[0]!.className;
+    const canvases = originals.map((b) => b.querySelector('canvas'));
+    await act(async () => originals[0]!.click());
+    expect(test.clips()[0] === originals[0]).toBe(true);
+    expect(test.clips()[1] === originals[1]).toBe(true);
+    expect(test.clips()[0]!.className).toEqual(classBefore);
+    expect(originals[0]!.getAttribute('aria-pressed')).toBe('true');
+    expect(originals[1]!.parentElement!.querySelectorAll('[data-edge]')).toHaveLength(2);
+    await act(async () => originals[1]!.click());
+    for (const [index, button] of test.clips().entries()) {
+      expect(button === originals[index]).toBe(true);
+      expect(button.querySelector('canvas') === canvases[index]).toBe(true);
+    }
+  } finally {
+    await test.dispose();
+  }
+});
+
+it('keeps linked sound under the video owner and folds its controls without editing', async () => {
+  const test = fixture();
+  try {
+    await test.render();
+    const snapshot = test.current();
+    const fold = test.button('sequenceExpand');
+    expect(fold).toBeTruthy();
+    expect(fold.getAttribute('aria-expanded')).toBe('false');
+    expect(test.button('testSoundLane')).toBeNull();
+    await act(async () => fold.click());
+    expect(fold.getAttribute('aria-expanded')).toBe('true');
+    expect(test.button('testSoundLane')).toBeTruthy();
+    await act(async () => fold.click());
+    expect(test.button('testSoundLane')).toBeNull();
+    expect(test.current()).toBe(snapshot);
+    await act(async () => test.button('sequenceMute').click());
+    expect(test.current().tracks[0]!.audio.muted).toBe(true);
+    expect(fold.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => test.button('sequenceMute').click());
+    expect(test.current().tracks[0]!.audio.muted).toBe(false);
+  } finally {
+    await test.dispose();
+  }
+});
+
+it('separates style hit targets from joins on the active video track', async () => {
+  const test = fixture();
+  try {
+    await test.render();
+    await act(async () => {
+      await test.session.commitSequence({
+        kind: 'split',
+        trackId: 'screen',
+        clipId: 'a1',
+        time: 4,
+      });
+      await test.session.commitSequence({
+        kind: 'style',
+        trackId: 'screen',
+        replace: false,
+        style: { id: 's', start: 3, end: 5, appearance: {} },
+      });
+    });
+    const style = test.button('sourceStyleBlock');
+    const clip = test.clips()[0]!;
+    expect(style).toBeTruthy();
+    expect(style.closest('[data-review-detail="style"]')).toBeTruthy();
+    const lane = style.closest<HTMLElement>('[data-review-style-lane]')!;
+    expect(lane?.style.height).toBe('36px');
+    expect(lane.className).toContain('sniptale-color-surface-hover');
+    expect(style.className).toContain('inset-y-0.5');
+    expect(clip.closest('[data-review-clip-row]')).toBeTruthy();
+    expect(clip.closest('[data-review-clip-row]')!.contains(style)).toBe(false);
+    const snapshot = test.current();
+    await act(async () => test.button('sequenceExpand').click());
+    expect(test.button('sourceStyleBlock')).toBeNull();
+    expect(test.current()).toBe(snapshot);
+    await act(async () => test.button('sequenceExpand').click());
+    expect(test.button('sourceStyleBlock')).toBeTruthy();
+  } finally {
+    await test.dispose();
+  }
+});
+
+it('confirms shared layouts and removes the separate camera track in one operation', async () => {
+  const test = fixture();
+  try {
+    await test.render(0);
+    expect(test.button('sequenceTrackActions')).toBeNull();
+    await act(async () => test.button('sequenceInsert').click());
+    await test.select();
+    const label = translate('gallery.videoReview.sequenceDestination');
+    await act(async () =>
+      test.host.querySelector<HTMLButtonElement>('aside [aria-label="' + label + '"]')!.click()
+    );
+    const option = [...document.querySelectorAll<HTMLButtonElement>('[role=option]')].find((item) =>
+      item.textContent?.includes(translate('gallery.videoReview.sequenceNewTrack'))
+    );
+    await act(async () => option!.click());
+    const cameraLabel = translate('gallery.videoReview.sequenceCameraWindow');
+    const toggle = [...test.host.querySelectorAll('aside *')].find(
+      (el) => el.textContent === cameraLabel
+    );
+    const buttons = toggle!.parentElement!.querySelectorAll<HTMLButtonElement>('button');
+    await act(async () => buttons[buttons.length - 1]!.click());
+    expect(document.body.textContent).toContain(
+      translate('gallery.videoReview.sequenceCameraWindow')
+    );
+    await test.confirm();
+    const [main, camera] = test.current().tracks;
+    expect(camera).toMatchObject({
+      decoration: { mirrored: false },
+      position: { layout: { kind: 'window' } },
+      audio: { muted: true },
+    });
+    await act(async () => {
+      await test.session.commitSequence({
+        kind: 'position',
+        trackId: camera!.id,
+        value: { ...camera!.position, layout: { kind: 'pair', partnerId: main!.id } },
+      });
+    });
+    await test.configure();
+    const remove = test.host.querySelectorAll<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.sequenceRemoveTrack"]'
+    );
+    expect(remove).toHaveLength(2);
+    await act(async () => remove[1]!.click());
+    const modal = document.querySelector('dialog[open][role=alertdialog]');
+    expect(
+      modal?.querySelector('[data-ui="gallery.videoReview.sequenceDeleteTrack"]')
+    ).toBeTruthy();
+    await act(async () => {
+      modal!.dispatchEvent(new Event('cancel', { cancelable: true }));
+    });
+    expect(document.querySelector('dialog[open][role=alertdialog]')).toBeNull();
+    expect(test.current().tracks).toHaveLength(2);
+    await act(async () => remove[1]!.click());
+    expect(document.body.textContent).toContain(
+      translate('gallery.videoReview.sequenceRemovePartners').replace(
+        '{tracks}',
+        translate('gallery.videoReview.sequenceTrack').replace('{number}', '2')
+      )
+    );
+    expect(test.current().tracks).toHaveLength(2);
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.sequenceDeleteTrack"]')!
+        .click()
+    );
+    expect(test.current().tracks).toHaveLength(1);
+    expect(test.current().tracks[0]?.position.layout.kind).toBe('window');
+    await act(async () => {
+      await test.session.history('undo');
+    });
+    expect(test.current().tracks[1]?.position.layout).toEqual({
+      kind: 'pair',
+      partnerId: main!.id,
+    });
+  } finally {
+    await test.dispose();
+  }
+});
+
+it('does not render nested focus labels on mute, base position or clip selection', async () => {
+  const test = fixture(12, { trackId: 'nested', compact: false });
+  try {
+    await test.render();
+    await act(async () => {
+      await test.session.commitSequence({
+        kind: 'insert',
+        time: 0,
+        newTrack: true,
+        trackId: 'other',
+        source: material,
+        ripple: false,
+      });
+    });
+    for (const toggle of test.host.querySelectorAll<HTMLButtonElement>(
+      '[data-review-disclosure][aria-expanded=false]'
+    )) {
+      await act(async () => toggle.click());
+    }
+    expect(test.host.querySelectorAll('[data-review-header-detail=zoom]')).toHaveLength(2);
+    expect(test.detailRenders).toHaveBeenCalled();
+    test.detailRenders.mockClear();
+    await act(async () => test.button('sequenceMute').click());
+    expect.soft(test.detailRenders).not.toHaveBeenCalled();
+    test.detailRenders.mockClear();
+    const track = test.current().tracks[1]!;
+    await act(async () => {
+      await test.session.commitSequence({
+        kind: 'position',
+        trackId: track.id,
+        value: {
+          ...track.position,
+          layout: { kind: 'pair', partnerId: test.current().tracks[0]!.id },
+        },
+      });
+    });
+    expect.soft(test.detailRenders).not.toHaveBeenCalled();
+    test.detailRenders.mockClear();
+    await act(async () => test.clips()[0]!.click());
+    expect(test.detailRenders).not.toHaveBeenCalled();
+  } finally {
+    await test.dispose();
+  }
+});
+
+it('restores a hidden video after the other track is removed', async () => {
+  const test = fixture();
+  try {
+    await test.render();
+    expect(test.button('sequenceVisibility')).toBeNull();
+    await act(async () => {
+      await test.session.commitSequence({
+        kind: 'insert',
+        time: 0,
+        newTrack: true,
+        trackId: 'other',
+        source: material,
+        ripple: false,
+      });
+    });
+    await act(async () => test.button('sequenceVisibility').click());
+    const hidden = test.current().tracks.find((track) => !track.visible)!;
+    const visible = test.current().tracks.find((track) => track.visible)!;
+    await act(async () => {
+      await test.session.commitSequence({ kind: 'delete-track', trackId: visible.id });
+    });
+    expect(test.current().tracks).toMatchObject([{ id: hidden.id, visible: false }]);
+    expect(test.button('sequenceVisibility')?.getAttribute('aria-pressed')).toBe('true');
+    await act(async () => test.button('sequenceVisibility').click());
+    expect(test.current().tracks).toMatchObject([{ id: hidden.id, visible: true }]);
+    expect(test.button('sequenceVisibility')).toBeNull();
+  } finally {
+    await test.dispose();
+  }
+});
+
+it('offers insertion on the remaining empty video row in basic mode', async () => {
+  const sequence = sequenceFixture();
+  const mic = {
+    ...sequence.sources[0]!,
+    id: 'mic',
+    assetId: 'bytes-mic',
+    mediaId: 'recording:mic',
+    width: 0,
+    height: 0,
+    mimeType: 'audio/webm',
+    recording: { id: 'mic', groupId: 'capture', role: 'microphone' as const },
+  };
+  const test = fixture(12, undefined, 'basic', {
+    ...sequence,
+    sources: [...sequence.sources, mic],
+    sounds: [
+      {
+        id: 'speech',
+        lane: 'voiceover',
+        sourceId: 'mic',
+        start: 0,
+        sourceStart: 0,
+        sourceEnd: 4,
+        rate: 1,
+        offset: 0,
+        holds: [],
+        audio: { muted: false, volume: 1 },
+        gains: [],
+      },
+    ],
+  });
+  try {
+    await test.render(0);
+    expect(test.button('sequenceInsert')).toBeNull();
+    await act(async () => {
+      await test.session.commitSequence({
+        kind: 'remove',
+        trackId: 'screen',
+        clipId: 'a1',
+        ripple: true,
+      });
+    });
+    expect(test.current().tracks).toMatchObject([{ id: 'screen', clips: [] }]);
+    expect(test.button('sequenceInsert')).toBeTruthy();
+    await act(async () => test.button('sequenceInsert').click());
+    await test.select();
+    await test.confirm();
+    expect(test.current().tracks).toHaveLength(1);
+    expect(test.current().tracks[0]?.clips).toHaveLength(1);
+    expect(test.button('sequenceInsert')).toBeNull();
+  } finally {
+    await test.dispose();
+  }
+});
+
+it.each(['music', 'voiceover'] as const)(
+  'keeps Basic insertion after only detached %s remains',
+  async (lane) => {
+    const test = fixture(12, undefined, 'basic');
+    try {
+      await test.render(0);
+      await act(async () => {
+        await test.session.commitSequence({
+          kind: 'detach',
+          trackId: 'screen',
+          clipId: 'a1',
+          lane,
+        });
+        await test.session.commitSequence(
+          lane === 'music'
+            ? { kind: 'remove', trackId: 'screen', clipId: 'a1', ripple: true }
+            : { kind: 'delete-track', trackId: 'screen' }
+        );
+      });
+      const detached = test.current().sounds;
+      expect(detached).toMatchObject([{ lane, sourceId: 'A' }]);
+      expect(test.current().tracks.flatMap((track) => track.clips)).toEqual([]);
+      expect(test.button('sequenceInsert')).toBeTruthy();
+      await act(async () => test.button('sequenceInsert').click());
+      await test.select();
+      await test.confirm();
+      expect(test.current().tracks).toHaveLength(1);
+      expect(test.current().tracks[0]?.clips).toHaveLength(1);
+      expect(test.current().sounds).toEqual(detached);
+      expect(test.button('sequenceInsert')).toBeNull();
+    } finally {
+      await test.dispose();
+    }
+  }
+);

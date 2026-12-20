@@ -23,6 +23,8 @@ import {
 } from './note-transitions';
 import { reviewTimelineItemTone, reviewTimelineResizeHandleClassName } from './controls';
 import { ReviewOriginalAudioTrack } from './original-audio-track';
+import { SequenceSoundBlock, useSequenceSounds } from './sequence-audio';
+import { clipEnd } from '../../features/video/review/montage/clock';
 import type { ReviewAnchor, ReviewEdit } from '../../features/video/review/types';
 import type { useReviewAudio } from './use-review-audio';
 import {
@@ -479,17 +481,24 @@ function ReviewAudioClipLane(props: ReviewAudioClipLaneProps) {
     });
   };
   const split = useReviewMusicSplit(props.lane);
+  const sounds = useSequenceSounds(props.lane);
   const rows = useMemo(
     () =>
-      reviewAudioClipRows(
-        baseClips.map(({ clip, bounds }) => ({
+      reviewAudioClipRows([
+        ...baseClips.map(({ clip, bounds }) => ({
           id: clip.id,
           start: bounds.start,
           end: bounds.end,
           group: split ? reviewMusicRoles.indexOf(clip.role ?? 'music') : 0,
-        }))
-      ),
-    [baseClips, split]
+        })),
+        ...sounds.map((sound) => ({
+          id: 'sequence:' + sound.id,
+          start: sound.start / props.duration,
+          end: clipEnd(sound) / props.duration,
+          group: 0,
+        })),
+      ]),
+    [baseClips, split, sounds, props.duration]
   );
   const rowCount = Math.max(1, ...[...rows.values()].map((row) => row + 1));
   const guidePosition = preview?.guide ?? null;
@@ -541,6 +550,15 @@ function ReviewAudioClipLane(props: ReviewAudioClipLaneProps) {
             onPreview={setPreview}
             onCommit={commit}
             onCancel={cancelDrag}
+          />
+        ))}
+        {sounds.map((sound) => (
+          <SequenceSoundBlock
+            key={sound.id}
+            sound={sound}
+            compact={props.compact}
+            muted={!!props.muted}
+            row={rows.get('sequence:' + sound.id) ?? 0}
           />
         ))}
         <ReviewTrackCuts projection={props.projection} />

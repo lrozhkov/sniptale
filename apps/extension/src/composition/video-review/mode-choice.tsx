@@ -4,15 +4,20 @@ import { useEffect, useRef } from 'react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { useCommandPress } from '@sniptale/ui/control-language/press';
 import { translate } from '../../platform/i18n';
+import { useRecordingGroup, type RecordingResource } from './recording-group';
 
 type EditingMode = 'basic' | 'advanced';
 
 function ModeChoiceButton({
   mode,
   onSelect,
+  disabled,
+  multiple,
 }: {
   mode: EditingMode;
   onSelect(mode: EditingMode): void;
+  disabled: boolean;
+  multiple?: boolean;
 }) {
   const button = useRef<HTMLButtonElement>(null);
   const press = useCommandPress({
@@ -30,6 +35,7 @@ function ModeChoiceButton({
       ref={button}
       type="button"
       {...press.props}
+      disabled={disabled}
       data-command-press=""
       data-pressing={press.pressed ? 'true' : undefined}
       data-ui={`gallery.videoReview.modeChoice.${mode}`}
@@ -67,7 +73,9 @@ function ModeChoiceButton({
       >
         {translate(
           mode === 'basic'
-            ? 'gallery.videoReview.modeChoiceBasicDescription'
+            ? multiple
+              ? 'gallery.videoReview.groupExport'
+              : 'gallery.videoReview.modeChoiceBasicDescription'
             : 'gallery.videoReview.modeChoiceAdvancedDescription'
         )}
       </span>
@@ -77,13 +85,16 @@ function ModeChoiceButton({
 
 export function ReviewModeChoice({
   filename,
+  resource,
   onSelect,
   onBack,
 }: {
   filename: string;
+  resource?: RecordingResource;
   onSelect(mode: EditingMode): void;
   onBack(): void;
 }) {
+  const group = useRecordingGroup(resource, onSelect);
   return (
     <section
       data-ui="gallery.videoReview.modeChoice"
@@ -97,6 +108,7 @@ export function ReviewModeChoice({
           size="compact"
           title={translate('gallery.videoReview.back')}
           aria-label={translate('gallery.videoReview.back')}
+          disabled={group.busy}
           onClick={onBack}
         >
           <ArrowLeft size={16} aria-hidden="true" />
@@ -113,9 +125,15 @@ export function ReviewModeChoice({
           <h1 id="review-mode-choice-title" className="mb-6 text-2xl font-medium">
             {translate('gallery.videoReview.modeChoiceTitle')}
           </h1>
+          {group.content}
           <div className="grid grid-cols-1 gap-4 min-[640px]:grid-cols-2">
-            <ModeChoiceButton mode="basic" onSelect={onSelect} />
-            <ModeChoiceButton mode="advanced" onSelect={onSelect} />
+            <ModeChoiceButton
+              mode="basic"
+              onSelect={group.select}
+              disabled={group.disabled}
+              multiple={group.multiple}
+            />
+            <ModeChoiceButton mode="advanced" onSelect={group.select} disabled={group.disabled} />
           </div>
           <p className="mt-5 text-sm leading-relaxed text-[var(--sniptale-color-text-secondary)]">
             {translate('gallery.videoReview.modeChoiceSwitchHint')}

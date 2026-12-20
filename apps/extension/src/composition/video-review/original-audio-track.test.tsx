@@ -134,7 +134,8 @@ function setup(
     target: Element = lane,
     button = 0,
     altKey = false,
-    elapsedMs?: number
+    elapsedMs?: number,
+    y = 0
   ) =>
     act(() => {
       if (elapsedMs !== undefined) now += elapsedMs;
@@ -143,6 +144,7 @@ function setup(
         bubbles: true,
         cancelable: true,
         clientX: x,
+        clientY: y,
         button,
         altKey,
       });
@@ -174,6 +176,48 @@ function setup(
     },
   };
 }
+
+it('drags the percentage vertically, preserving the interval and a cancelled manual level', () => {
+  const f = setup(1, undefined, true);
+  try {
+    const level = f.lane.querySelector<HTMLElement>(
+      '[data-audio-id="gain"] [data-label-part="value"]'
+    )!;
+    const current = () => f.editor.originalRanges.find((item) => item.id === 'gain');
+    f.send('pointerdown', 400, level);
+    f.send('pointermove', 500, f.lane, 0, false, 0, -25);
+    expect(level.textContent).toBe('75%');
+    expect(current()).toMatchObject({ start: 1, end: 8, volume: 0.5 });
+    f.send('pointercancel', 500);
+    expect(level.textContent).toBe('50%');
+    f.send('pointerdown', 400, level);
+    f.send('pointermove', 200, f.lane, 0, false, 0, -70);
+    f.send('pointerup', 100, f.lane, 0, false, 0, -75);
+    expect(current()).toMatchObject({ start: 1, end: 8, volume: 1.25 });
+    for (const [delta, volume] of [
+      [250, 0],
+      [-250, 2],
+    ] as const) {
+      f.send(
+        'pointerdown',
+        400,
+        f.lane.querySelector('[data-audio-id="gain"] [data-audio-muted-level]') ?? level
+      );
+      f.send('pointermove', 400, f.lane, 0, false, 0, delta);
+      f.send('pointerup', 400, f.lane, 0, false, 0, delta);
+      expect(current()).toMatchObject({ start: 1, end: 8, volume });
+    }
+    const automatic = f.lane.querySelector<HTMLElement>(
+      '[data-audio-id="mute:binding:0"] [data-audio-muted-level]'
+    )!;
+    f.send('pointerdown', 400, automatic);
+    f.send('pointermove', 400, f.lane, 0, false, 0, -180);
+    f.send('pointerup', 400, f.lane, 0, false, 0, -180);
+    expect(f.editor.originalRanges.find((item) => item.id === 'mute:binding:0')?.volume).toBe(1);
+  } finally {
+    f.close();
+  }
+});
 
 it('draws and moves a source gain range on the independent Freeze clock', () => {
   const hold = {

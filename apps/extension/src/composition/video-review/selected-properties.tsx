@@ -48,7 +48,10 @@ import {
   projectQuickEditSourceStyles,
   resolveQuickEditSourceAppearanceAtTime,
 } from '../../features/video/review/advanced/source-style';
-import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
+import { SequenceControlsContext } from './sequence-controls';
+import { ReviewSequencePaint } from './use-sequence';
+import { inheritedAppearance } from './sequence-styles';
+import { useContext, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import { NumericRow, ToggleField } from '../../ui/compact-inspector-controls';
 import type {
   ReviewEdit,
@@ -67,7 +70,7 @@ import type { LoadedReview } from './use-session';
 import type { useReviewAudio } from './use-review-audio';
 import type { useReviewEdits } from './use-edits';
 import type { ReviewMediaIndex } from '../../workflows/video-review/media-index';
-import { ReviewSpeedOptions } from './edit-actions';
+import { ReviewFreezeDuration, ReviewSpeedOptions } from './edit-actions';
 import type { useReviewZoomEditor } from './zoom-editor';
 import {
   Trash2,
@@ -97,7 +100,11 @@ import {
   Palette,
   Type,
 } from 'lucide-react';
-import { sampleQuickEditWindow } from '../../features/video/review/advanced/scene';
+import {
+  evaluateQuickEditCameraAtTime,
+  sampleQuickEditWindow,
+} from '../../features/video/review/advanced/scene';
+import { SequenceStyleActions } from './sequence-style-actions';
 import { ReviewSourceStyleInspector } from './source-style-inspector';
 import type { ReviewSourceStyleEditor } from './use-source-styles';
 import {
@@ -115,6 +122,7 @@ import { ReviewZoomPreview } from './zoom-preview';
 import { resolveReviewFocusSampleTime } from './keyframe-markers';
 import { resolveEditableFocusTarget } from './focus-keyframe-panel';
 import { useZoomPreviewSource } from './use-zoom-preview-source';
+import { useSequenceFocusPreview } from './sequence-focus-preview';
 import { ReviewCanvasCommentsSection } from './comment-editor';
 import type { useCanvasComments } from './use-canvas-comments';
 import { ReviewWebcamInspector } from './webcam-inspector';
@@ -239,10 +247,10 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
         snapToKeyframes: advanced.ui.mode !== 'advanced',
       })
     : null;
-  const previewLoader = useZoomPreviewSource(resource.file);
+  // Material anchors are projected onto the whole result before key selection.
   const segments = useMemo(
-    () => buildReviewTimeMap(resource.source.duration, edits),
-    [resource.source.duration, edits]
+    () => advanced.focusTimeline ?? buildReviewTimeMap(resource.source.duration, edits),
+    [advanced.focusTimeline, resource.source.duration, edits]
   );
   const cameraSelected = selection.kind === 'zoom' || selection.kind === 'zoom-link';
   const selectedKeyId = selection.kind === 'zoom' ? selection.keyId : undefined;
@@ -253,7 +261,23 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
     ? resolveReviewFocusSampleTime(selectedRegion, selectedKeyId, segments)
     : 0;
   const miniTime = props.playback ? (props.focusTime ?? middle) : middle;
-  const miniSourceTime = selectedRegion ? props.toSourceTime(miniTime) : 0;
+  const montage = useSequenceFocusPreview(selectedRegion, miniTime, !!props.playback);
+  const frame = montage?.frame;
+  const sample = frame?.sample;
+  const miniSource = sample?.source ?? resource.source;
+  const miniSourceTime = montage
+    ? (sample?.address.sourceTime ?? null)
+    : selectedRegion
+      ? props.toSourceTime(miniTime)
+      : 0;
+  const miniHistory = montage
+    ? (montage.history?.historyProject ?? undefined)
+    : resource.historyProject;
+  const miniTelemetry = montage ? (montage.history?.telemetry ?? null) : resource.telemetry;
+  const miniSegments = frame?.run?.segments ?? segments;
+  const previewLoader = useZoomPreviewSource(
+    montage ? (montage.material?.file ?? null) : resource.file
+  );
   const miniNeedsCursor =
     selectedRegion?.effect === '3d'
       ? (zoom.previewRegion(selectedRegion).cursorComposition?.mode ?? 'off') !== 'off'
@@ -261,11 +285,9 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
         (selectedRegion.followCursor ?? advanced.cursorFocusPath?.mode === 'follow');
   const selectedHistory = useReviewRecordingHistory(
     {
-      source: resource.source,
-      telemetry: resource.telemetry,
-      ...(miniNeedsCursor && resource.historyProject
-        ? { historyProject: resource.historyProject }
-        : {}),
+      source: miniSource,
+      telemetry: miniTelemetry,
+      ...(miniNeedsCursor && miniHistory ? { historyProject: miniHistory } : {}),
     },
     miniSourceTime ?? 0,
     selection
@@ -276,7 +298,7 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
         ? withCursorMotionPath(
             resolveReviewCursorFocusPath(
               selectedHistory.telemetry ?? null,
-              resource.source,
+              miniSource,
               advanced.cursorFocusPath
             ),
             advanced.cursorMotionEnabled !== false && advanced.ui.tracks.cursorMotion !== false
@@ -287,7 +309,7 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
     [
       cameraSelected,
       selectedHistory.telemetry,
-      resource.source,
+      miniSource,
       advanced.cursorFocusPath,
       advanced.cursorMotions,
       advanced.ui.tracks.cursorMotion,
@@ -324,19 +346,19 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
     const range =
       anchorStart !== undefined && anchorEnd !== undefined
         ? { start: anchorStart, end: anchorEnd }
-        : reviewFocusSourceRange({ start, end }, segments);
+        : reviewFocusSourceRange({ start, end }, miniSegments);
     return range ? { startTime: range.start, duration: range.end - range.start } : null;
-  }, [regionId, start, end, anchorStart, anchorEnd, segments]);
+  }, [regionId, start, end, anchorStart, anchorEnd, miniSegments]);
   const inlineCursorPath = useMemo(
     () =>
       cameraSelected
         ? resolveReviewCursorFocusPath(
-            resource.telemetry?.cursorTrajectory ? null : resource.telemetry,
-            resource.source,
+            miniTelemetry?.cursorTrajectory ? null : miniTelemetry,
+            miniSource,
             advanced.cursorFocusPath
           )
         : undefined,
-    [cameraSelected, resource.telemetry, resource.source, advanced.cursorFocusPath]
+    [cameraSelected, miniTelemetry, miniSource, advanced.cursorFocusPath]
   );
   const enabledCursorMotions =
     advanced.cursorMotionEnabled !== false && advanced.ui.tracks.cursorMotion !== false
@@ -347,15 +369,15 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
       selectedRegion?.effect === '3d'
         ? spatialCursorAvailability(
             selectedRegion,
-            segments,
+            miniSegments,
             inlineCursorPath,
             enabledCursorMotions
           )
         : null,
-    [selectedRegion, segments, inlineCursorPath, enabledCursorMotions]
+    [selectedRegion, miniSegments, inlineCursorPath, enabledCursorMotions]
   );
   const cursor = useSelectedCursorAvailability(
-    resource.historyProject,
+    miniHistory,
     spatialCursor?.intervals ?? (sourceInterval ? [sourceInterval] : []),
     spatialCursor?.inline ??
       cursorPathIntersects(
@@ -483,11 +505,9 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
               );
               const targetTime = resolveReviewFocusSampleTime(region, selectedKeyId, segments);
               const sampleTime = props.playback ? (props.focusTime ?? targetTime) : targetTime;
-              const appearance = resolveQuickEditSourceAppearanceAtTime(
-                advanced,
-                sourceStyleSlices,
-                sampleTime
-              );
+              const appearance =
+                sample?.appearance ??
+                resolveQuickEditSourceAppearanceAtTime(advanced, sourceStyleSlices, sampleTime);
               const baseRevision = zoom.revision(region);
               const spatialRevision = selectedKeyId
                 ? `${baseRevision}::key:${selectedKeyId}`
@@ -496,12 +516,41 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
               const poseBlocked =
                 target.unreachable || target.requiresKeySelection || staleSelectedKey;
               const hasCursor = cursor.available;
+              const background = sampleQuickEditWindow(appearance.background, sampleTime);
+              const canvas = frame?.canvas ?? advanced.canvas;
+              const regions = selectedReviewCameraRegions(
+                props,
+                selectedHistory.telemetry,
+                previewing,
+                frame
+              );
+              const playback = !montage
+                ? props.playback
+                : props.playback && montage.material && sample
+                  ? {
+                      ...props.playback,
+                      camera: evaluateQuickEditCameraAtTime(regions, sampleTime, {
+                        source: miniSource,
+                        canvas,
+                        background,
+                        windowHeader: appearance.windowHeader,
+                      }),
+                      source: {
+                        url: montage.material.url,
+                        time: sample.address.sourceTime,
+                        segmentStart: sample.segment.sourceStart - (sample.clip.syncOffset ?? 0),
+                        seekRevision: props.playback.source?.seekRevision ?? 0,
+                      },
+                    }
+                  : undefined;
               return (
                 <ReviewZoomPreview
+                  media={montage}
                   disabled={
                     busy ||
                     editing.exporter.phase !== 'idle' ||
                     selectedHistory.pending ||
+                    (!!montage && !montage.material) ||
                     poseBlocked
                   }
                   region={selectedPreviewComposition(previewTarget.editableRegion, hasCursor)}
@@ -525,30 +574,31 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
                       if (adapted) zoom.changeAtRevision(region.id, baseRevision, adapted);
                     },
                   }}
-                  focus={{
-                    regions: selectedReviewCameraRegions(
-                      props,
-                      selectedHistory.telemetry,
-                      previewing
-                    ),
-                    time: sampleTime,
-                  }}
-                  background={sampleQuickEditWindow(appearance.background, sampleTime)}
+                  focus={{ regions, time: sampleTime }}
+                  background={background}
                   sourceFilters={appearance.sourceFilters}
-                  source={resource.source}
-                  canvas={advanced.canvas}
+                  source={miniSource}
+                  canvas={canvas}
                   windowHeader={appearance.windowHeader}
-                  sourceTime={target.unreachable ? null : props.toSourceTime(targetTime)}
+                  sourceTime={
+                    target.unreachable
+                      ? null
+                      : montage
+                        ? playback
+                          ? null
+                          : miniSourceTime
+                        : props.toSourceTime(targetTime)
+                  }
                   onInteract={
                     poseBlocked || (!props.onPreviewResultFrame && !props.onPreviewFrame)
                       ? undefined
                       : (sourceTime) => {
                           if (props.onPreviewResultFrame) props.onPreviewResultFrame(targetTime);
-                          else props.onPreviewFrame?.(sourceTime);
+                          else props.onPreviewFrame?.(montage ? targetTime : sourceTime);
                         }
                   }
                   loadFrame={previewLoader}
-                  playback={props.playback}
+                  playback={playback}
                   onChange={(patch) => {
                     const adapted = target.toRegionPatch(patch);
                     if (adapted) zoom.change(region.id, adapted);
@@ -580,13 +630,15 @@ function selectedPreviewComposition(region: QuickEditZoomRegion, hasCursor: bool
 function selectedReviewCameraRegions(
   props: SelectedPropertiesProps,
   facts: LoadedReview['telemetry'],
-  previewing: boolean
+  previewing: boolean,
+  frame: NonNullable<ReturnType<typeof useSequenceFocusPreview>>['frame']
 ) {
   const { advanced, resource, zoom } = props;
   const regions = previewing
     ? advanced.zoom.regions.map((region) => zoom.previewRegion(region))
     : advanced.zoom.regions;
   const focusTimeline =
+    frame?.run?.segments ??
     advanced.focusTimeline ??
     buildReviewTimeMap(resource.source.duration, resource.session.getSnapshot().document.edits);
   return resolveQuickEditEffectiveState(
@@ -595,7 +647,7 @@ function selectedReviewCameraRegions(
       zoom: { ...advanced.zoom, regions },
       focusTimeline,
     },
-    { facts, source: resource.source }
+    { facts, source: frame?.sample.source ?? resource.source }
   ).zoomRegions;
 }
 
@@ -641,17 +693,31 @@ function SelectedSourceStyle(props: {
 }) {
   const { style, advanced, sourceStyles, resource, busy } = props;
   const styleId = style.id;
-  const disabled = busy || !!advanced.ui.lockedTracks?.source;
+  const controls = useContext(SequenceControlsContext);
+  const track = controls?.track;
+  const publish = useContext(ReviewSequencePaint);
+  const paint =
+    sourceStyles.backgroundPreview?.styleId === styleId
+      ? sourceStyles.backgroundPreview.value
+      : undefined;
+  useEffect(() => {
+    if (!track || !paint || !publish) return;
+    publish({ track, styleId, background: paint });
+    return () => publish(undefined);
+  }, [track, paint, styleId, publish]);
+  const time = controls?.time ?? style.start;
+  const base = track
+    ? inheritedAppearance(track, time >= style.start && time < style.end ? time : style.start)
+    : advanced;
+  const disabled = busy || !!track?.locked || !!advanced.ui.lockedTracks?.source;
   const inheritBackground = isQuickEditSourceStyleFamilyInherited(style, 'background');
   const inheritHeader = isQuickEditSourceStyleFamilyInherited(style, 'windowHeader');
   const inheritFilters = isQuickEditSourceStyleFamilyInherited(style, 'sourceFilters');
   const background = inheritBackground
-    ? advanced.background
-    : sourceStyles.backgroundPreview?.styleId === styleId
-      ? sourceStyles.backgroundPreview.value
-      : (style.background ?? advanced.background);
-  const windowHeader = inheritHeader ? advanced.windowHeader : style.windowHeader;
-  const sourceFilters = inheritFilters ? advanced.sourceFilters : style.sourceFilters;
+    ? base.background
+    : (paint ?? style.background ?? base.background);
+  const windowHeader = inheritHeader ? base.windowHeader : style.windowHeader;
+  const sourceFilters = inheritFilters ? base.sourceFilters : style.sourceFilters;
   const headerIdentity = `${resource.snapshot?.workspace.aggregateId ?? 'source'}:source-style:${styleId}`;
   return (
     <div className="space-y-3" data-ui="gallery.videoReview.selectedSourceStyle">
@@ -667,7 +733,10 @@ function SelectedSourceStyle(props: {
           windowHeader: inheritHeader,
           sourceFilters: inheritFilters,
           onChange: (family, inherit) => {
-            if (!disabled) sourceStyles.setFamilyInherited(styleId, family, inherit);
+            if (!disabled) {
+              if (track) sourceStyles.setFamilyInherited(styleId, family, inherit, base);
+              else sourceStyles.setFamilyInherited(styleId, family, inherit);
+            }
           },
         }}
         transitions={{
@@ -678,18 +747,25 @@ function SelectedSourceStyle(props: {
           },
         }}
         actions={
-          <ReviewButton
-            selectionAction="delete"
-            label={translate('gallery.videoReview.deleteSelected')}
-            className={`${reviewDeleteButtonClassName} !w-full justify-start`}
-            disabled={disabled}
-            onClick={() => {
-              if (!disabled) sourceStyles.remove(styleId);
-            }}
-          >
-            <Trash2 size={15} aria-hidden="true" />
-            <span>{translate('gallery.videoReview.deleteSelected')}</span>
-          </ReviewButton>
+          <>
+            <SequenceStyleActions
+              id={styleId}
+              disabled={disabled}
+              select={(id) => sourceStyles.select(id)}
+            />
+            <ReviewButton
+              selectionAction="delete"
+              label={translate('gallery.videoReview.deleteSelected')}
+              className={`${reviewDeleteButtonClassName} !w-full justify-start`}
+              disabled={disabled}
+              onClick={() => {
+                if (!disabled) sourceStyles.remove(styleId);
+              }}
+            >
+              <Trash2 size={15} aria-hidden="true" />
+              <span>{translate('gallery.videoReview.deleteSelected')}</span>
+            </ReviewButton>
+          </>
         }
         disabled={disabled}
         pending={sourceStyles.backgroundImportPending}
@@ -842,20 +918,42 @@ function CutTransitionFields(props: {
   disabled: boolean;
   onChange(value: ReviewTransitionSettings | null): Promise<boolean> | undefined;
 }) {
-  const standalone = props.edit.kind === 'transition';
-  const [draft, setDraft] = useState(() => authoredTransition(props.edit));
+  const settings = useMemo(() => authoredTransition(props.edit), [props.edit]);
+  return (
+    <ReviewJoinFields
+      value={settings}
+      standalone={props.edit.kind === 'transition'}
+      disabled={props.disabled}
+      onChange={props.onChange}
+    />
+  );
+}
+
+export function ReviewJoinFields(props: {
+  value: ReviewTransitionSettings | null;
+  disabled: boolean;
+  standalone?: boolean;
+  onChange(value: ReviewTransitionSettings | null): Promise<boolean> | undefined;
+}) {
+  const standalone = props.standalone;
+  const [draft, setDraft] = useState(props.value);
   const [saving, setSaving] = useState(false);
   const pending = useRef(false);
-  useEffect(() => setDraft(authoredTransition(props.edit)), [props.edit]);
+  const accepted = useRef(props.value);
+  useEffect(() => {
+    accepted.current = props.value;
+    setDraft(props.value);
+  }, [props.value]);
   const commit = async (value: ReviewTransitionSettings | null) => {
     if (pending.current) return;
     const next = value && value.before + value.after > 0 ? value : null;
-    if (JSON.stringify(next) === JSON.stringify(authoredTransition(props.edit))) return;
+    if (JSON.stringify(next) === JSON.stringify(accepted.current)) return;
     pending.current = true;
     setSaving(true);
     setDraft(next);
     try {
-      if (!(await props.onChange(next))) setDraft(authoredTransition(props.edit));
+      if (await props.onChange(next)) accepted.current = next;
+      else setDraft(accepted.current);
     } finally {
       pending.current = false;
       setSaving(false);
@@ -1043,7 +1141,8 @@ export function reviewSelectionIcon(
           : state.editing.selected?.kind === 'transition'
             ? Blend
             : Gauge;
-    default:
+    case 'annotation':
+    case 'none':
       return undefined;
   }
 }
@@ -1324,29 +1423,4 @@ function useSelectedCursorAvailability(
     available: inline || (ready && completed.available),
     pending: !inline && !!project && intervals.length > 0 && !ready,
   };
-}
-
-function ReviewFreezeDuration(props: {
-  duration: number;
-  disabled: boolean;
-  onChange(value: number): void;
-}) {
-  const [value, setValue] = useState(props.duration);
-  useEffect(() => setValue(props.duration), [props.duration]);
-  return (
-    <NumericRow
-      appearance="plain"
-      className="w-full"
-      label={translate('gallery.videoReview.freezeDuration')}
-      unit="s"
-      value={value}
-      min={0.04}
-      max={600}
-      step={0.01}
-      precision={3}
-      disabled={props.disabled}
-      onPreviewValue={setValue}
-      onCommitValue={props.onChange}
-    />
-  );
 }

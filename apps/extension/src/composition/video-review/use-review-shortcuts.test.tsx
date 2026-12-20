@@ -60,6 +60,7 @@ it('uses physical shortcut keys across layouts and leaves text editing alone', (
   const root = createRoot(host);
   const undo = vi.fn(async () => {});
   const redo = vi.fn(async () => {});
+  const save = vi.fn();
   const toggleCut = vi.fn();
   const play = vi.fn();
   const openSelector = vi.fn();
@@ -79,6 +80,7 @@ it('uses physical shortcut keys across layouts and leaves text editing alone', (
       run: async (action) => action(),
       undo,
       redo,
+      save,
       cancelDrawing: vi.fn(),
       pointTool: vi.fn(),
       remove: vi.fn(),
@@ -139,6 +141,23 @@ it('uses physical shortcut keys across layouts and leaves text editing alone', (
     const controls = Array.from(host.querySelectorAll('summary, button')).filter(
       (node) => !node.closest('[hidden]')
     );
+    const triggerSave = (target: Element, modifiers: KeyboardEventInit) => {
+      const event = new KeyboardEvent('keydown', {
+        key: 'ы',
+        code: 'KeyS',
+        bubbles: true,
+        cancelable: true,
+        ...modifiers,
+      });
+      target.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(triggerSave(host, { ctrlKey: true })).toBe(true);
+    expect(triggerSave(host, { metaKey: true })).toBe(true);
+    expect(triggerSave(host, { ctrlKey: true, repeat: true })).toBe(true);
+    expect(triggerSave(host.querySelector('textarea')!, { ctrlKey: true })).toBe(false);
+    expect(triggerSave(host, { ctrlKey: true, shiftKey: true })).toBe(false);
+    expect(save).toHaveBeenCalledTimes(2);
     for (const control of controls) {
       const event = new KeyboardEvent('keydown', {
         key: ' ',
@@ -363,6 +382,7 @@ it('dispatches focused timeline tools and guards Ctrl/Cmd selection commands', (
   const toolOne = vi.fn();
   const toolTwo = vi.fn();
   const toolThree = vi.fn();
+  const removeLegacy = vi.fn();
   const duplicate = vi.fn();
   const interval = vi.fn();
   const remove = vi.fn();
@@ -373,6 +393,7 @@ it('dispatches focused timeline tools and guards Ctrl/Cmd selection commands', (
     intervalDisabled = false,
     removeAvailable = true,
     drawerOpen = false,
+    sequenceSelected = false,
   }: {
     pendingKeyPress?: boolean;
     duplicateAvailable?: boolean;
@@ -380,6 +401,7 @@ it('dispatches focused timeline tools and guards Ctrl/Cmd selection commands', (
     intervalDisabled?: boolean;
     removeAvailable?: boolean;
     drawerOpen?: boolean;
+    sequenceSelected?: boolean;
   }) {
     useReviewEditorShortcuts({
       commands: createReviewCommandFixture(() => ({ duration: 10, time: 2 })),
@@ -389,6 +411,7 @@ it('dispatches focused timeline tools and guards Ctrl/Cmd selection commands', (
       play: vi.fn(),
       composerAnnotation: null,
       pendingKeyPress,
+      sequenceSelected,
       busy: false,
       exporterPhase: 'idle',
       exporterAvailable: true,
@@ -398,7 +421,7 @@ it('dispatches focused timeline tools and guards Ctrl/Cmd selection commands', (
       redo: async () => {},
       cancelDrawing: vi.fn(),
       pointTool: vi.fn(),
-      remove,
+      remove: removeLegacy,
       addComment: vi.fn(),
       toggleCut: vi.fn(),
     });
@@ -534,6 +557,16 @@ it('dispatches focused timeline tools and guards Ctrl/Cmd selection commands', (
     expect(send(plane, 'i', { code: 'KeyI', ctrlKey: true }).defaultPrevented).toBe(false);
     expect(send(plane, 'Backspace', { ctrlKey: true }).defaultPrevented).toBe(false);
     expect(toolOne).toHaveBeenCalledTimes(3);
+    act(() => root.render(<Harness sequenceSelected />));
+    expect(send(plane, 'Delete', {}).defaultPrevented).toBe(true);
+    expect(remove).toHaveBeenCalledTimes(2);
+    act(() => root.render(<Harness sequenceSelected removeAvailable={false} />));
+    send(plane, 'Delete', {});
+    expect(remove).toHaveBeenCalledTimes(2);
+    expect(removeLegacy).not.toHaveBeenCalled();
+    act(() => root.render(<Harness />));
+    send(plane, 'Delete', {});
+    expect(removeLegacy).toHaveBeenCalledOnce();
   } finally {
     act(() => root.unmount());
     host.remove();

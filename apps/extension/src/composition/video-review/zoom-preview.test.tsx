@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
-import { act, useEffect, type ComponentProps } from 'react';
+import { act, StrictMode, useEffect, type ComponentProps } from 'react';
+import { createQuickEditSpotlight } from '../../features/video/project/scene/focus-appearance';
 import * as canvasModule from './zoom-preview-canvas';
+import * as raster from './zoom-preview-paint';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as scenePlans from '../../features/video/review/advanced/scene';
@@ -64,6 +66,7 @@ let host: HTMLDivElement;
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('Path2D', class {});
   defaultLoadFrame.mockClear();
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -144,6 +147,58 @@ const pointer = (canvas: HTMLCanvasElement, kind: string, x: number, y = 0) =>
       new MouseEvent(kind, { bubbles: true, clientX: x, clientY: y, button: 0 })
     );
   });
+
+it.each(['lens', 'zoom', '3d'] as const)(
+  'presents the first %s inspector frame after StrictMode remount',
+  async (effect) => {
+    const selected = region(
+      effect === 'lens'
+        ? { spotlight: { ...createQuickEditSpotlight(), effect: 'magnify', magnification: 2 } }
+        : effect === '3d'
+          ? { effect }
+          : {}
+    );
+    await act(async () =>
+      root.render(
+        <StrictMode>
+          <ReviewZoomPreview
+            region={selected}
+            background={background}
+            source={{ width: 640, height: 360 }}
+            sourceTime={3}
+            loadFrame={defaultLoadFrame}
+            onChange={vi.fn()}
+          />
+        </StrictMode>
+      )
+    );
+    expect(
+      host.querySelector('[data-ui="gallery.videoReview.zoomPreview"]')?.getAttribute('data-status')
+    ).toBe('ready');
+    expect(defaultLoadFrame).toHaveBeenCalled();
+    expect(host.querySelector('canvas')).not.toBeNull();
+  }
+);
+
+it('replaces a failed lens paint with retry and presents the recovered frame', async () => {
+  const paint = vi.spyOn(raster, 'paintZoomPreview').mockImplementation(() => {
+    throw new Error('device lost');
+  });
+  const view = renderPreview({
+    region: region({
+      spotlight: { ...createQuickEditSpotlight(), effect: 'magnify', magnification: 2 },
+    }),
+  });
+  await act(async () => Promise.resolve());
+  expect(paint).toHaveBeenCalled();
+  expect(view.section().dataset['status']).toBe('failed');
+  expect(host.querySelector('[data-ui="gallery.videoReview.previewLoadingOverlay"]')).toBeNull();
+  paint.mockRestore();
+  const retry = host.querySelector<HTMLButtonElement>('[role="alert"] button')!;
+  await act(async () => retry.click());
+  expect(view.section().dataset['status']).toBe('ready');
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+});
 
 it('shows slow frame loading inside the preview without rendering a loading caption', async () => {
   vi.useFakeTimers();

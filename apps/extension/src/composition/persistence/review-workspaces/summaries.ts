@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { parseReviewSource } from '../../../features/video/review/validation';
 import type { ReviewSource } from '../../../features/video/review/types';
@@ -18,16 +19,41 @@ import { parseWorkspaceUiState } from './storage-format';
 import type { VideoWorkspaceProject } from './contracts';
 import { USAGE_REFERENCE_INDEX, usageReferenceKey } from '../media-library/usage-index-keys';
 
+const identity = z.string().min(1).max(256);
+const sequenceSummary = z.strictObject({
+  duration: z.number().nonnegative(),
+  media: z
+    .array(
+      z
+        .strictObject({
+          mediaId: identity,
+          assetId: identity,
+          clips: z.int().nonnegative(),
+          sounds: z.int().nonnegative(),
+        })
+        .refine((item) => item.clips + item.sounds > 0)
+    )
+    .refine((items) => new Set(items.map((item) => item.mediaId)).size === items.length),
+});
+
 export interface VideoWorkspaceSummary {
   aggregateId: string;
   sourceMediaId?: string;
+  placements?: readonly { mediaId: string; clips: number; sounds: number; filename?: string }[];
+  /** An independently saved original can start a separate project after a version refusal. */
+  legacyOriginalId?: string;
   name: string;
   lifecycle: VideoWorkspaceProject['lifecycle'];
   createdAt: number;
   updatedAt: number;
   revision: number;
   source: ReviewSource | null;
-  unavailableReason: 'invalid-workspace' | 'missing-source' | 'changed-source' | null;
+  unavailableReason:
+    | 'invalid-workspace'
+    | 'missing-source'
+    | 'changed-source'
+    | 'unsupported-version'
+    | null;
 }
 
 type Transaction = ReturnType<Awaited<ReturnType<typeof initDB>>['transaction']>;
@@ -40,10 +66,10 @@ function summaryHistoryCount(raw: Record<string, unknown>): number | null {
   }
   if (
     ['history', 'advanced', 'effectSnapshots', 'baseline', 'document'].some((key) => key in raw) ||
-    (raw['formatVersion'] === 6 || raw['formatVersion'] === 7
+    (raw['formatVersion'] === 6 || raw['formatVersion'] === 7 || raw['formatVersion'] === 8
       ? !parseWorkspaceUiState(raw['ui'])
       : 'ui' in raw) ||
-    (raw['formatVersion'] === 7
+    (raw['formatVersion'] === 7 || raw['formatVersion'] === 8
       ? typeof raw['hasEffectSnapshotsRow'] !== 'boolean'
       : 'hasEffectSnapshotsRow' in raw)
   )
@@ -53,7 +79,8 @@ function summaryHistoryCount(raw: Record<string, unknown>): number | null {
     raw['formatVersion'] === 3 ||
     raw['formatVersion'] === 5 ||
     raw['formatVersion'] === 6 ||
-    raw['formatVersion'] === 7;
+    raw['formatVersion'] === 7 ||
+    raw['formatVersion'] === 8;
   const start = complete ? raw['historyStart'] : 0;
   return typeof count === 'number' &&
     Number.isSafeInteger(count) &&
@@ -72,7 +99,7 @@ function isSummaryEnvelope(
 ): boolean {
   const version = raw['formatVersion'];
   const physical = 'historyLength' in raw;
-  const versions = physical ? [2, 3, 4, 5, 6, 7] : [1, 2, 3, 4];
+  const versions = physical ? [2, 3, 4, 5, 6, 7, 8] : [1, 2, 3, 4];
   if (typeof version !== 'number' || !versions.includes(version)) return false;
   const requiresProject = physical ? version >= 4 : version >= 3;
   if (requiresProject ? !project : 'project' in raw) return false;
@@ -134,12 +161,39 @@ async function summarizeHead(tx: Transaction, raw: unknown): Promise<VideoWorksp
   )
     return null;
   const aggregateId = raw['aggregateId'];
-  const media = parseMediaLibraryEntry(
-    await tx
-      .objectStore(MEDIA_LIBRARY_STORE)
-      .get(typeof raw['sourceMediaId'] === 'string' ? raw['sourceMediaId'] : aggregateId)
+  const montage = raw['formatVersion'] === 8;
+  const summary = montage ? sequenceSummary.safeParse(raw['sequenceSummary']).data : undefined;
+  const origin = typeof raw['sourceMediaId'] === 'string' ? raw['sourceMediaId'] : undefined;
+  const entries = summary?.media ?? [
+    { mediaId: origin ?? aggregateId, assetId: raw['sourceAssetId'] },
+  ];
+  const checked = await Promise.all(
+    entries.map(async (entry) => {
+      const media = parseMediaLibraryEntry(
+        await tx.objectStore(MEDIA_LIBRARY_STORE).get(entry.mediaId)
+      );
+      const owner = media ? await readSummarySource(tx, media.source) : null;
+      const microphone =
+        montage &&
+        media?.source.kind === 'recording' &&
+        media.recordingGroup?.role === 'microphone' &&
+        media.mimeType.startsWith('audio/webm');
+      const reason =
+        (!microphone && !media?.mimeType.startsWith('video/')) || !owner
+          ? ('missing-source' as const)
+          : owner.assetId !== entry.assetId
+            ? ('changed-source' as const)
+            : null;
+      return { media, reason };
+    })
   );
   const project = parseWorkspaceProject(raw['project']);
+  const mediaId = montage
+    ? (summary?.media.find((entry) => entry.clips > 0)?.mediaId ??
+      checked.find((item) => item.media && item.media.recordingGroup?.role !== 'microphone')?.media
+        ?.id ??
+      summary?.media[0]?.mediaId)
+    : origin;
   const source = parseReviewSource(raw['source']);
   const createdAt = timestamp(raw['createdAt']) ? raw['createdAt'] : 0;
   const updatedAt = timestamp(raw['updatedAt']) ? raw['updatedAt'] : createdAt;
@@ -149,25 +203,42 @@ async function summarizeHead(tx: Transaction, raw: unknown): Promise<VideoWorksp
     raw['revision'] > 0
       ? raw['revision']
       : 0;
-  const validEnvelope = isSummaryEnvelope(raw, project);
-  const sourceRow = media ? await readSummarySource(tx, media.source) : null;
+  const validEnvelope = isSummaryEnvelope(raw, project) && (!montage || !!summary);
+  const reason =
+    !validEnvelope || !source
+      ? 'invalid-workspace'
+      : (checked.find((item) => item.reason)?.reason ?? (montage ? null : 'unsupported-version'));
+  const original = checked[0]?.media;
   return {
     aggregateId,
-    ...(typeof raw['sourceMediaId'] === 'string' ? { sourceMediaId: raw['sourceMediaId'] } : {}),
-    name: project?.name ?? media?.filename ?? aggregateId,
+    ...(mediaId ? { sourceMediaId: mediaId } : {}),
+    ...(summary
+      ? {
+          placements: summary.media.map(({ mediaId, clips, sounds }, index) => {
+            const { media, reason } = checked[index]!;
+            return {
+              mediaId,
+              clips,
+              sounds,
+              ...(media && !reason ? { filename: media.filename } : {}),
+            };
+          }),
+        }
+      : {}),
+    ...(reason === 'unsupported-version' &&
+    original &&
+    original.savedIndependently !== false &&
+    original.lifecycle?.trashedAt === undefined &&
+    (!original.recordingGroup || original.recordingGroup.role === 'display')
+      ? { legacyOriginalId: original.id }
+      : {}),
+    name: project?.name ?? checked[0]?.media?.filename ?? aggregateId,
     lifecycle: project?.lifecycle ?? { storageClass: 'library', savedAt: createdAt, updatedAt },
     createdAt,
     updatedAt,
     revision,
-    source,
-    unavailableReason:
-      !validEnvelope || !source
-        ? 'invalid-workspace'
-        : !media || !media.mimeType.startsWith('video/') || !sourceRow
-          ? 'missing-source'
-          : sourceRow.assetId !== raw['sourceAssetId']
-            ? 'changed-source'
-            : null,
+    source: source && summary ? { ...source, duration: summary.duration } : source,
+    unavailableReason: reason,
   };
 }
 
@@ -236,7 +307,7 @@ export async function listTrashedVideoWorkspaceSummaries(
   return summaries;
 }
 
-/** Finds saved, active projects whose main source is the original selected in Gallery. */
+/** Finds saved, active projects with an active placement of the selected original. */
 export async function listVideoProjectsForEditing(
   mediaId: string
 ): Promise<VideoWorkspaceSummary[]> {
@@ -262,7 +333,11 @@ export async function listVideoProjectsForEditing(
     if (
       isRecord(row) &&
       typeof row['aggregateId'] === 'string' &&
-      (row['sourceMediaId'] ?? row['aggregateId']) === mediaId
+      (row['formatVersion'] === 8
+        ? sequenceSummary
+            .safeParse(row['sequenceSummary'])
+            .data?.media.some((item) => item.mediaId === mediaId)
+        : (row['sourceMediaId'] ?? row['aggregateId']) === mediaId)
     )
       primary.set(row['aggregateId'], row);
   }

@@ -31,6 +31,8 @@ function useStartCatalog(source: ReviewStartSource) {
       detail: [
         formatDateTime(project.updatedAt, { dateStyle: 'medium', timeStyle: 'short' }, locale),
         project.source && formatTime(project.source.duration),
+        project.unavailableReason === 'unsupported-version' &&
+          translate('gallery.preview.unavailableUnsupportedProject'),
       ]
         .filter(Boolean)
         .join(' · '),
@@ -38,8 +40,10 @@ function useStartCatalog(source: ReviewStartSource) {
       updatedAt: project.updatedAt,
       loadThumbnail: async (signal: AbortSignal) => {
         const cover = await source.thumbnail(project.thumbnailId, signal);
-        const original = project.sourceMediaId ?? project.aggregateId;
-        if (cover || signal.aborted || original === project.thumbnailId) return cover;
+        const original = project.placements
+          ? project.placements[0]?.mediaId
+          : (project.sourceMediaId ?? project.aggregateId);
+        if (cover || signal.aborted || !original || original === project.thumbnailId) return cover;
         return source.thumbnail(original, signal);
       },
     }));

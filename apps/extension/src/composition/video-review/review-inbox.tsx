@@ -177,6 +177,18 @@ export function reviewSelectionTarget(
     case 'text':
     case 'canvas-comment':
       return { kind: 'element', type: selection.kind, id: selection.id };
+    case 'annotation':
+    case 'cursor-focus':
+    case 'cursor-motion':
+    case 'none':
+    case 'original-audio':
+    case 'source-style':
+    case 'telemetry':
+    case 'webcam':
+    case 'webcam-hidden':
+    case 'webcam-position':
+    case 'zoom-link':
+      return undefined;
   }
 }
 function clock(value: number) {
@@ -217,7 +229,9 @@ function rank(row: Row) {
       return 1;
     case 'draft':
       return 3;
-    default:
+    case 'check':
+    case 'done':
+    case 'question':
       return 2;
   }
 }
@@ -359,7 +373,7 @@ type Response = {
   text: string;
   anchor: ReviewNoteContext;
 };
-type Draft = { text: string; anchor: ReviewNoteContext };
+type Draft = Pick<ReviewAnnotation, 'text' | 'anchor' | 'telemetryRef'>;
 type InboxProps = {
   exit: () => void;
   value: Context;
@@ -424,6 +438,7 @@ export function ReviewInbox({ exit, value, selectedId, onHover, onSelect, onSeek
   const [notice, setNotice] = useState<Row>();
   const [newer, setNewer] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
+  const focusComposer = useRef(false);
   const list = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   const lastConnection = useRef<string | null>(null);
@@ -527,11 +542,31 @@ export function ReviewInbox({ exit, value, selectedId, onHover, onSelect, onSeek
       }));
     }
   }, [connection, doc, value]);
+  useLayoutEffect(() => {
+    if (focusComposer.current && visible && !done && input.current) {
+      focusComposer.current = false;
+      input.current.focus();
+    }
+  });
   useLayoutEffect(
     () =>
       agent.onIntent((intent) => {
         if (intent === 'active') {
           setDone(false);
+          return;
+        }
+        if (intent.kind === 'compose') {
+          if (!connection) return;
+          navigation.setSection('comments');
+          setDone(false);
+          if (!response)
+            setDraft((old) => ({
+              text: old.text,
+              anchor: intent.anchor,
+              ...(intent.telemetryRef ? { telemetryRef: intent.telemetryRef } : {}),
+            }));
+          if (visible && !done) input.current?.focus();
+          else focusComposer.current = true;
           return;
         }
         if (
@@ -542,9 +577,9 @@ export function ReviewInbox({ exit, value, selectedId, onHover, onSelect, onSeek
         )
           return;
         if (response) respond({ ...response, anchor: intent });
-        else setDraft((prev) => ({ ...prev, anchor: intent }));
+        else setDraft((prev) => ({ text: prev.text, anchor: intent }));
       }),
-    [agent, visible, connection, response]
+    [agent, visible, connection, response, navigation, done]
   );
   const syncSelection = useEffectEvent(() => {
     if (!visible || !connection) return;
@@ -620,7 +655,9 @@ export function ReviewInbox({ exit, value, selectedId, onHover, onSelect, onSeek
       return;
     }
     const before = response?.row.note ?? null;
-    const after: ReviewAnnotation = before ? { ...before, text, anchor } : { id, text, anchor };
+    const after: ReviewAnnotation = before
+      ? { ...before, text, anchor }
+      : { ...draft, id, text, anchor };
     const auto = connection.auto && !before;
     const write = async () => {
       if (session.getSnapshot().snapshot.workspace.history.some((op) => op.id === id))
@@ -640,6 +677,7 @@ export function ReviewInbox({ exit, value, selectedId, onHover, onSelect, onSeek
   }
   function update(change: Partial<Draft>) {
     if (response) respond({ ...response, ...change });
+    else if (change.anchor) setDraft({ text: draft.text, anchor: change.anchor });
     else setDraft({ ...draft, ...change });
   }
   function seek(row: Row) {

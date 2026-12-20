@@ -24,6 +24,16 @@ Restore retains root-local OPFS staging and existing per-root claims. Thus, fail
 
 Keep one database because recording publication commits recording metadata, media, assets, and the completion outbox atomically.
 
+## Review projects with multiple video tracks
+
+Database version 101 sets the `mediaLibrary` contract to version 73. The upgrade preserves all existing records and files. Earlier database writers cannot open version 101.
+
+Review workspace format 5 requires project metadata and a complete baseline with a video sequence. The sequence owns clip times. The source edit list stays empty. Each sequence operation records the changes for one action. Replay applies the recorded changes without generating new identities.
+
+Physical format 8 keeps the current document at ordinal −1 and the baseline at ordinal 0. Positive ordinals contain history operations. Ordinal −2 contains the optional effect snapshots. The reader checks the current document against the result at the history cursor.
+
+Gallery lists active placements from the current document. Resource retention includes the baseline and both sides of each history operation. This includes operations after the cursor. An undo can restore a video that has no active placement.
+
 ## Retained raster documents
 
 Logical editor version 3 and stored version 4 admit retained raster metadata. Legacy logical version 2 and stored version 3 remain readable without these fields. Readers refuse retained raster metadata under a legacy version. Reading does not rewrite legacy documents.

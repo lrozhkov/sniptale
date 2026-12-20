@@ -646,6 +646,45 @@
 }
 
 /* Task markers sit on a dedicated rail above the source lane, distinct from editable effect clips. */
+@layer utilities {
+  [data-ui='gallery.videoReview.trackHeader'][data-review-header-detail] {
+    padding-inline-start: 34px !important;
+  }
+  [data-review-header-owner]:not([data-review-header-detail])
+    .review-track-select[data-video-sortable] {
+    cursor: grab;
+    touch-action: none;
+  }
+  [data-review-header-owner][data-video-drop] {
+    box-shadow: inset 0 2px var(--sniptale-color-accent);
+  }
+  [data-review-header-owner][data-video-drop='below'] {
+    box-shadow: inset 0 -2px var(--sniptale-color-accent);
+  }
+  [data-review-header-owner]:not([data-review-header-detail]) [data-track-label] {
+    font-weight: 600;
+  }
+  [data-review-owner]:not([data-review-detail]) [data-review-track-content] {
+    border-block-start: 1px solid var(--sniptale-color-border-soft);
+  }
+  [data-review-header-owner]:not([data-review-header-detail]) {
+    border-block-start: 1px solid var(--sniptale-color-border-soft);
+  }
+}
+
+[data-review-video-waveform] {
+  --review-waveform-opacity: 0.85;
+  --review-item-foreground: color-mix(
+    in srgb,
+    var(--sniptale-color-info) 42%,
+    var(--sniptale-color-text-secondary)
+  );
+  background: color-mix(in srgb, var(--sniptale-color-surface-canvas) 28%, transparent);
+}
+[data-review-clip-target]:hover:not(.review-timeline-item-selected) {
+  border-color: var(--sniptale-color-border-strong);
+}
+
 .review-task-marker {
   --review-task-marker-bg: color-mix(
     in srgb,

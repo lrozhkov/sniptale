@@ -11,6 +11,10 @@ import { createAgentPreview, type PreviewContext } from './agent-preview';
 import { QuickEditExportUnavailable } from '../../workflows/video-review/export-unavailable';
 import { readReviewFreezeFrame, probeReviewVideo } from '../../workflows/video-review/freeze-frame';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
+import { durationOf } from '../../features/video/review/document';
+import { sameReviewValue } from '../../features/video/review/history-value';
+import { spanSegments } from '../../features/video/review/montage/clock';
+import { addressableTrack } from './agent-sequence-edit';
 import { fetchEditorResource } from '../../platform/runtime-messaging/standalone';
 import {
   createMediaHubBackupExportOptions,
@@ -191,11 +195,22 @@ async function sourceFrames(
   signal: AbortSignal,
   sheet: boolean
 ) {
-  const { index } = exporter;
+  const index = exporter.index?.physical ?? exporter.index;
   if (!index) throw new Error('indexing');
   const state = resource.session.getSnapshot();
-  const { source, sourceAssetId } = state.snapshot.workspace;
-  const segments = buildReviewTimeMap(source.duration, state.document.edits);
+  const { workspace } = state.snapshot;
+  const sequence = state.document.sequence;
+  const track = sequence && addressableTrack(sequence);
+  const material = sequence?.sources.find((item) => item.id === track?.clips[0]?.sourceId);
+  if (sequence && (!track || !material || !sameReviewValue(material, resource.sequenceSource)))
+    throw Error('choose-source');
+  const source = material ?? workspace.source;
+  const sourceAssetId = material?.assetId ?? workspace.sourceAssetId;
+  const segments = buildReviewTimeMap(
+    durationOf(state.document, workspace.source),
+    state.document.edits
+  );
+  const physical = track?.clips.flatMap((clip) => (clip.cut ? [] : spanSegments(clip))) ?? segments;
   const masks = sourceMasks(state.document.advancedContent, segments);
   const width = index.width ?? source.width;
   const height = index.height ?? source.height;
@@ -232,8 +247,29 @@ async function sourceFrames(
       signal,
       (sample) => sample.draw(ctx, x, y, w, h)
     );
-    const resultSlices = sourceFrameSlices(segments, frameTime, frameDuration);
+    const resultSlices = sourceFrameSlices(physical, frameTime, frameDuration);
     checkSourceAccess(state.document.advancedContent, segments, masks, resultSlices, requested);
+    if (track) {
+      if (track.position.crop || track.positions.some((point) => point.crop))
+        throw Error('protected-source:crop:ms:' + Math.round(requested * 1000));
+      for (const appearance of [
+        track.appearance,
+        ...track.clips.map((clip) => clip.appearance),
+        ...track.styles.map((style) => style.appearance),
+        ...track.clips.flatMap(
+          (clip) => clip.cut?.saved?.styles.map((style) => style.appearance) ?? []
+        ),
+      ]) {
+        if (appearance?.sourceFilters)
+          checkSourceAccess(
+            { ...state.document.advancedContent, sourceFilters: appearance.sourceFilters },
+            segments,
+            masks,
+            resultSlices,
+            requested
+          );
+      }
+    }
     const sample = { requested, sourceTime: frameTime, resultSlices };
     mapping.push(sample);
     if (sheet) ctx.fillText(frameTime.toFixed(2) + ' s', x + 8, y + h + 19);
@@ -350,7 +386,8 @@ async function transfer(
       const output = await exportReviewedVideo({
         diagnostics,
         snapshot,
-        index,
+        index: index.physical ?? index,
+        indexAssetId: resource.sequenceSource?.assetId,
         renderSettings: container || overrides ? settings : renderSettings,
         signal,
         destination: 'download',

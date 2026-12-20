@@ -239,7 +239,10 @@ function mountSourceStyles(initial: HarnessConfig) {
       session: config.session,
       allowed: config.canEdit ?? (() => true),
       isTargetActive: (target) =>
-        target.kind === 'base' || (selection.kind === 'source-style' && target.id === selection.id),
+        target.kind === 'base' ||
+        (target.kind === 'source-style' &&
+          selection.kind === 'source-style' &&
+          target.id === selection.id),
     });
     editor = useReviewSourceStyles({
       commands,
@@ -554,7 +557,7 @@ it('maps moveOrResize against latest session edits and freezes, rejecting invali
 
   let moved = false;
   await act(async () => {
-    moved = mounted.editor.moveOrResize('style-a', { start: 4.2, end: 5.5 });
+    moved = await mounted.editor.moveOrResize('style-a', { start: 4.2, end: 5.5 });
   });
   expect(moved).toBe(true);
   const updatedA = mounted.editor.items.find((item) => item.id === 'style-a')!;
@@ -878,7 +881,7 @@ it('preserves inherited freeze continuity and holes on edge resize across previe
 
   let committed = false;
   await act(async () => {
-    committed = mounted.editor.moveOrResize('outer', { start: 2, end: 9 }, 'end');
+    committed = await mounted.editor.moveOrResize('outer', { start: 2, end: 9 }, 'end');
   });
   expect(committed).toBe(true);
   const extendedOuter = mounted.editor.items.find((item) => item.id === 'outer')!;
@@ -889,11 +892,11 @@ it('preserves inherited freeze continuity and holes on edge resize across previe
 
   // Shrinking outer right edge and extending outer left edge also preserve the freeze hole.
   await act(async () => {
-    committed = mounted.editor.moveOrResize('outer', { start: 2, end: 7 }, 'end');
+    committed = await mounted.editor.moveOrResize('outer', { start: 2, end: 7 }, 'end');
   });
   expect(committed).toBe(true);
   await act(async () => {
-    committed = mounted.editor.moveOrResize('outer', { start: 1, end: 7 }, 'start');
+    committed = await mounted.editor.moveOrResize('outer', { start: 1, end: 7 }, 'start');
   });
   expect(committed).toBe(true);
   const trimmedOuter = mounted.editor.items.find((item) => item.id === 'outer')!;
@@ -908,7 +911,7 @@ it('preserves inherited freeze continuity and holes on edge resize across previe
     mounted.editor.remove('inner');
   });
   await act(async () => {
-    committed = mounted.editor.moveOrResize('outer', { start: 1, end: 8 }, 'end');
+    committed = await mounted.editor.moveOrResize('outer', { start: 1, end: 8 }, 'end');
   });
   expect(committed).toBe(true);
   const outerWithoutInner = mounted.editor.items.find((item) => item.id === 'outer')!;
@@ -985,7 +988,7 @@ it('respects speed, cut, and newly contacted freeze overlap during edge resize',
 
   let committed = false;
   await act(async () => {
-    committed = mounted.editor.moveOrResize('outer', { start: 2, end: 9 }, 'end');
+    committed = await mounted.editor.moveOrResize('outer', { start: 2, end: 9 }, 'end');
   });
   expect(committed).toBe(true);
   const updatedOuter = mounted.editor.items.find((item) => item.id === 'outer')!;
@@ -1042,7 +1045,7 @@ it('trims either edge inside an inherited freeze in preview, commit, and replay'
 
   let committed = false;
   await act(async () => {
-    committed = mounted.editor.moveOrResize('outer', { start: 2, end: 4.25 }, 'end');
+    committed = await mounted.editor.moveOrResize('outer', { start: 2, end: 4.25 }, 'end');
   });
   expect(committed).toBe(true);
   const trimmedEnd = mounted.editor.items.find((item) => item.id === 'outer')!;
@@ -1087,7 +1090,7 @@ it('trims either edge inside an inherited freeze in preview, commit, and replay'
   ]);
 
   await act(async () => {
-    committed = mounted.editor.moveOrResize('outer', { start: 5.25, end: 8 }, 'start');
+    committed = await mounted.editor.moveOrResize('outer', { start: 5.25, end: 8 }, 'start');
   });
   expect(committed).toBe(true);
   const trimmedStart = mounted.editor.items.find((item) => item.id === 'outer')!;
@@ -1135,7 +1138,7 @@ it('preserves unchanged inherited freezes elsewhere when trimming one edge into 
 
   let committed = false;
   await act(async () => {
-    committed = mounted.editor.moveOrResize('outer', { start: 1, end: 6.25 }, 'end');
+    committed = await mounted.editor.moveOrResize('outer', { start: 1, end: 6.25 }, 'end');
   });
   expect(committed).toBe(true);
   const afterEnd = mounted.editor.items[0]!;
@@ -1280,7 +1283,7 @@ it('keeps explicit inner freeze peers visible without reclaiming occupied offset
 
   let committed = false;
   await act(async () => {
-    committed = mounted.editor.moveOrResize('outer', { start: 2, end: 5.75 }, 'end');
+    committed = await mounted.editor.moveOrResize('outer', { start: 2, end: 5.75 }, 'end');
   });
   expect(committed).toBe(true);
   const committedOuter = mounted.editor.items.find((item) => item.id === 'outer')!;
@@ -1393,7 +1396,7 @@ it('uses deterministic freeze start/end boundary mapping without resurrecting ex
 
   let committed = false;
   await act(async () => {
-    committed = mounted.editor.moveOrResize('outer', { start: 6, end: 8 }, 'start');
+    committed = await mounted.editor.moveOrResize('outer', { start: 6, end: 8 }, 'start');
   });
   expect(committed).toBe(true);
   const committedStartAtEnd = mounted.editor.items[0]!;
@@ -1481,7 +1484,7 @@ it('uses deterministic freeze start/end boundary mapping without resurrecting ex
   const rateMounted = mountSourceStyles({ session: rateSession, edits: rateEdits });
   await rateMounted.render();
   await act(async () => {
-    committed = rateMounted.editor.moveOrResize('split-outer', { start: 6, end: 8 }, 'start');
+    committed = await rateMounted.editor.moveOrResize('split-outer', { start: 6, end: 8 }, 'start');
   });
   expect(committed).toBe(true);
   const rateTrimmed = rateMounted.editor.items[0]!;

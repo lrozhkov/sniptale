@@ -17,6 +17,12 @@
   border: 0;
   pointer-events: none;
 }
+.review-timeline-selection-actions[data-video-context] {
+  width: max-content;
+  min-width: 0;
+  justify-content: flex-end;
+  align-items: center;
+}
 .review-timeline-selection-actions[hidden] {
   display: none;
 }
@@ -78,7 +84,7 @@
   width: auto;
   gap: 2px;
 }
-.review-timeline-selection-actions button.review-command {
+.review-timeline-selection-actions button.review-command:not([data-review-toolbar-button]) {
   pointer-events: auto;
   display: inline-flex !important;
   flex: 0 0 32px !important;
@@ -90,7 +96,14 @@
   margin: 0 !important;
   padding: 0 !important;
 }
-.review-timeline-selection-actions .review-command-content {
+.review-timeline-selection-actions button[data-review-toolbar-button] {
+  pointer-events: auto;
+  flex: none;
+  white-space: nowrap;
+}
+.review-timeline-selection-actions
+  button:not([data-review-toolbar-button])
+  > .review-command-content {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -99,7 +112,7 @@
   font-size: 0;
   gap: 0;
 }
-.review-timeline-selection-actions .review-command-content > span {
+.review-timeline-selection-actions .review-command-content > span:not([data-review-toolbar-label]) {
   display: none;
 }
 .review-timeline-selection-actions .review-command-content > svg {

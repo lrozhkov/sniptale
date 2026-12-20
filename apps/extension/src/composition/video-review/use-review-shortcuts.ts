@@ -40,10 +40,12 @@ function useReviewKeys({
   navigation,
   undo,
   redo,
+  save,
   remove,
   add,
   tool,
   trackTool,
+  sequenceSelected,
   selectionCommand,
 }: {
   step(direction: -1 | 1, large: boolean): void;
@@ -53,10 +55,12 @@ function useReviewKeys({
   cancelDrawing(): void;
   undo(): void;
   redo(): void;
+  save(): void;
   remove(): void;
   add(): void;
   tool(key: 'c' | 'v'): void;
   trackTool(target: HTMLElement, digit: number, repeat: boolean): boolean;
+  sequenceSelected: boolean;
   selectionCommand(
     target: HTMLElement,
     slot: 'duplicate' | 'interval' | 'delete',
@@ -107,6 +111,11 @@ function useReviewKeys({
       }
       const primaryModifier =
         !event.altKey && !(event.ctrlKey && event.metaKey) && (event.ctrlKey || event.metaKey);
+      if (primaryModifier && !event.shiftKey && key === 's') {
+        event.preventDefault();
+        if (!event.repeat) save();
+        return;
+      }
       if (primaryModifier && ['z', 'y'].includes(key)) {
         event.preventDefault();
         if (event.repeat) return;
@@ -120,7 +129,7 @@ function useReviewKeys({
         return;
       }
       if (isReviewDeleteShortcut(event)) {
-        if (event.ctrlKey || event.metaKey) {
+        if (event.ctrlKey || event.metaKey || sequenceSelected) {
           if (selectionCommand(target, 'delete', event.repeat)) event.preventDefault();
           return;
         }
@@ -173,6 +182,7 @@ export function useReviewEditorShortcuts(args: {
   seek(value: number, snap?: boolean): void;
   play(): void;
   composerAnnotation: ReviewAnnotation | null;
+  sequenceSelected?: boolean;
   pendingKeyPress?: boolean | undefined;
   beforeAction?: ReviewBeforeAction | undefined;
   busy: boolean;
@@ -182,6 +192,7 @@ export function useReviewEditorShortcuts(args: {
   run(action: () => Promise<unknown>): Promise<unknown>;
   undo(): Promise<unknown>;
   redo(): Promise<unknown>;
+  save?(): void;
   cancelDrawing(): void;
   pointTool(): void;
   remove(): void;
@@ -193,6 +204,7 @@ export function useReviewEditorShortcuts(args: {
   const pendingDraftBlocked = !!args.pendingKeyPress;
   const admit = args.beforeAction ?? ((action: () => void) => action());
   useReviewKeys({
+    sequenceSelected: !!args.sequenceSelected,
     step: (direction, large) => {
       if (args.busy || exportBlocked) return;
       const context = args.commands.capture();
@@ -216,6 +228,9 @@ export function useReviewEditorShortcuts(args: {
       if (!args.busy && !exportBlocked) admit(args.play);
     },
     cancelDrawing: args.cancelDrawing,
+    save: () => {
+      if (!args.busy && !exportBlocked && !pendingDraftBlocked) args.save?.();
+    },
     undo: () => {
       if (!editingBlocked && !args.busy && !exportBlocked) void args.run(args.undo);
     },

@@ -1,5 +1,9 @@
 import { createPortal } from 'react-dom';
 import { ReviewSelectionActionsToolbar } from './selection-actions';
+import { SequenceControlsContext, ReviewSequenceSplitButton } from './sequence-controls';
+import { ReviewSequenceIntervalActions } from './sequence-editing';
+import { clipCommands } from './sequence-clip';
+import { clipEnd } from '../../features/video/review/montage/clock';
 import {
   REVIEW_PLAYBACK_UI_INTERVAL_MS,
   ReviewPlaybackPresentationClockContext,
@@ -32,6 +36,7 @@ import {
   SkipBack,
   SkipForward,
   BetweenHorizontalStart,
+  BetweenHorizontalEnd,
   Undo2,
   Redo2,
   FileVideo,
@@ -375,6 +380,30 @@ export function ReviewToolbar(props: {
     onInlineClockHiddenChange: setInlineClockHidden,
   });
   const menuOpen = viewportFolded && viewportMenuOpen;
+  const sequence = useContext(SequenceControlsContext);
+  const clip = sequence?.clip;
+  const track = sequence?.track;
+  const leftId = sequence?.focus.leftId;
+  const point = track?.positions.find((item) => item.id === sequence?.focus.positionId);
+  const join =
+    leftId && track?.joins.find((item) => item.leftId === leftId && item.rightId === clip?.id);
+  const videoLane = !!sequence?.active && !sequence.selectedObject && !sequence.editing;
+  const interval =
+    videoLane &&
+    !clip &&
+    sequence.focus.positionId === undefined &&
+    sequence.range &&
+    sequence.cuts;
+  const actions =
+    !interval &&
+    sequence &&
+    clip &&
+    track &&
+    !leftId &&
+    !sequence.blocked &&
+    (sequence.cuts?.mode !== 'basic' || clip.cut)
+      ? clipCommands({ controls: sequence, track, clip })
+      : null;
   const playLabel = translate(
     props.playing ? 'gallery.videoReview.pause' : 'gallery.videoReview.play'
   );
@@ -457,7 +486,94 @@ export function ReviewToolbar(props: {
         ) : null}
       </div>
       <div data-toolbar-side="trailing" className="flex min-w-0 items-center justify-end gap-0.5">
-        <ReviewSelectionActionsToolbar />
+        <ReviewSelectionActionsToolbar
+          videoLane={videoLane}
+          rangeActions={
+            interval && sequence.range ? (
+              <ReviewSequenceIntervalActions editing={interval} range={sequence.range} />
+            ) : null
+          }
+          video={
+            !interval &&
+            (join || point) &&
+            sequence &&
+            track &&
+            !track.locked &&
+            sequence.active &&
+            !sequence.selectedObject &&
+            !sequence.editing &&
+            !sequence.blocked &&
+            sequence.cuts?.mode !== 'basic'
+              ? {
+                  cut: false,
+                  removeLabel: translate(
+                    join
+                      ? 'gallery.videoReview.sequenceRemoveJoin'
+                      : 'gallery.videoReview.sequenceRemovePosition'
+                  ),
+                  remove: () =>
+                    sequence.apply(
+                      join
+                        ? {
+                            kind: 'join',
+                            trackId: track.id,
+                            leftId: join.leftId,
+                            rightId: join.rightId,
+                            settings: null,
+                          }
+                        : { kind: 'remove-position', trackId: track.id, keyId: point!.id }
+                    ),
+                  clear: sequence.clear,
+                }
+              : actions && sequence
+                ? {
+                    clipActions: !actions.group && !clip?.cut && (
+                      <>
+                        <ReviewSequenceSplitButton controls={sequence} />
+                        {actions.reorder.map(({ label, icon: Glyph, disabled, run }) =>
+                          disabled ? null : (
+                            <ReviewButton key={label} label={label} onClick={() => run()}>
+                              <Glyph size={16} aria-hidden />
+                            </ReviewButton>
+                          )
+                        )}
+                      </>
+                    ),
+                    ripple: !clip?.cut && !actions.blocked && (
+                      <ReviewButton
+                        label={translate('gallery.videoReview.sequenceRipple')}
+                        data-ui="gallery.videoReview.sequenceRipple"
+                        onClick={() => actions.remove(true)}
+                      >
+                        <BetweenHorizontalEnd size={16} aria-hidden />
+                      </ReviewButton>
+                    ),
+                    interval:
+                      clip && !clip.cut && sequence.selectInterval
+                        ? () =>
+                            sequence.selectInterval?.(
+                              actions.group?.start ?? clip.start,
+                              actions.group?.end ?? clipEnd(clip)
+                            )
+                        : undefined,
+                    duplicate: clip?.cut || actions.blocked ? undefined : actions.duplicate,
+                    removeLabel: translate(
+                      actions.group
+                        ? 'gallery.videoReview.deleteSelected'
+                        : clip?.cut
+                          ? 'gallery.videoReview.sequenceRestoreCut'
+                          : 'gallery.videoReview.sequenceGap'
+                    ),
+                    remove:
+                      track?.locked || actions.group?.locked
+                        ? undefined
+                        : () => actions.remove(false),
+                    clear: sequence.clear,
+                    cut: !!clip?.cut,
+                  }
+                : undefined
+          }
+        />
         <div
           data-ui="gallery.videoReview.noteHistoryTools"
           className="flex shrink-0 items-center gap-0.5"

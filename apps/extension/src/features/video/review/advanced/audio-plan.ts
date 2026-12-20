@@ -6,16 +6,21 @@ import type { QuickEditOriginalAudio, QuickEditAudioClip } from './types';
 import type { ActionSoundSampleId } from '../action-audio-catalog';
 import { iterateReviewActionAudioCues, type ReviewActionAudioPlan } from '../action-audio';
 
-/** Project bytes and immutable bundled samples have separate resolution authorities. */
+/** Project assets, mounted media and bundled samples have separate resolution authorities. */
 type QuickEditAudioSource =
   | { kind: 'project'; assetId: string }
+  | { kind: 'sequence'; sourceId: string }
   | { kind: 'bundled'; sampleId: ActionSoundSampleId };
 
 /** Namespaces decoder/cache identities without manufacturing project asset IDs. */
 export function quickEditAudioSourceKey(source: QuickEditAudioSource): string {
   return JSON.stringify([
     source.kind,
-    source.kind === 'project' ? source.assetId : source.sampleId,
+    source.kind === 'project'
+      ? source.assetId
+      : source.kind === 'sequence'
+        ? source.sourceId
+        : source.sampleId,
   ]);
 }
 
@@ -29,6 +34,8 @@ export interface QuickEditActionAudioSchedule {
 
 /** One scheduled external-audio entry in output time; consumed by preview and export. */
 export interface QuickEditAudioPlanEntry {
+  /** Absolute levels in clip-local result seconds. Repeated times encode a step. */
+  sequenceGain?: QuickEditAudioEnvelope;
   gainPoints?: QuickEditAudioClip['gainPoints'];
   audioProcessing?: import('@sniptale/runtime-contracts/audio-effects').AudioProcessing;
   lane: 'voiceover' | 'music' | 'action' | 'original';
@@ -166,16 +173,36 @@ export function hasQuickEditActionAudio(
 /** Gain automation [second, value] pairs over the clip interval, clipped to [0, duration]. */
 type QuickEditAudioEnvelope = readonly (readonly [number, number])[];
 
+/** A seek at a step starts on the right. The preceding window ends at the left limit. */
+function sequenceEnvelope(points: QuickEditAudioEnvelope, start: number, end: number) {
+  const result: [number, number][] = [];
+  for (let i = 1; i < points.length; i++) {
+    const [left, from] = points[i - 1]!;
+    const [right, to] = points[i]!;
+    if (left >= end && result.length) break;
+    if (right <= start || right <= left) continue;
+    const level = (time: number) => from + ((time - left) / (right - left)) * (to - from);
+    const a = Math.max(start, left);
+    const b = Math.min(end, right);
+    const first = a === left ? from : level(a);
+    if (!result.length || result.at(-1)![1] !== first) result.push([a, first]);
+    if (b > a) result.push([b, b === right ? to : level(b)]);
+  }
+  return result.length ? result : [points.at(-1)!];
+}
+
 /** Clip-local gain envelope; a mid-clip start resumes at the matching gain. */
 export function buildQuickEditClipEnvelope(args: {
   entry: Pick<
     QuickEditAudioPlanEntry,
-    'volume' | 'fadeIn' | 'fadeOut' | 'playbackRate' | 'fadePhase' | 'gainPoints'
+    'volume' | 'fadeIn' | 'fadeOut' | 'playbackRate' | 'fadePhase' | 'gainPoints' | 'sequenceGain'
   > & { sourceOffset?: number };
   until?: number;
   duration: number;
   elapsed: number;
 }): QuickEditAudioEnvelope {
+  if (args.entry.sequenceGain)
+    return sequenceEnvelope(args.entry.sequenceGain, args.elapsed, args.until ?? args.duration);
   return buildAudioLevelEnvelope({
     gainPoints: args.entry.gainPoints,
     sourceStart: args.entry.sourceOffset ?? 0,
@@ -224,7 +251,8 @@ export function planQuickEditClipPlayback(args: {
     duration: args.entry.duration,
     elapsed: Math.max(0, elapsed),
   }).map(([local, value]) => [when + (local - Math.max(0, elapsed)), value] as const);
-  if (args.entry.lane === 'original') {
+  const step = args.entry.lane === 'original' && !args.entry.sequenceGain;
+  if (step) {
     const first = args.entry.sourceOffset + Math.max(0, elapsed) * (args.entry.playbackRate ?? 1);
     const last = first + remaining * (args.entry.playbackRate ?? 1);
     const ranges = args.entry.sourceGainRanges ?? [];
@@ -241,7 +269,7 @@ export function planQuickEditClipPlayback(args: {
   }
   return {
     when,
-    ...(args.entry.lane === 'original' ? { envelopeMode: 'step' as const } : {}),
+    ...(step ? { envelopeMode: 'step' as const } : {}),
     offset: args.entry.sourceOffset + Math.max(0, elapsed) * (args.entry.playbackRate ?? 1),
     duration: remaining * (args.entry.playbackRate ?? 1),
     ...(args.entry.playbackRate ? { playbackRate: args.entry.playbackRate } : {}),

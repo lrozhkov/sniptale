@@ -25,9 +25,11 @@ function useSources() {
   };
 }
 let sources: ReturnType<typeof useSources>;
+let newProject: (sourceId: string) => Promise<void>;
 vi.mock('../../composition/video-review', () => ({
-  VideoReview({ onBack }: { onBack: () => void }) {
+  VideoReview({ onBack, onNewProject }: { onBack: () => void; onNewProject: typeof newProject }) {
     sources = useSources();
+    newProject = onNewProject;
     return <button onClick={onBack}>back</button>;
   },
 }));
@@ -78,10 +80,13 @@ it('recovers the archive, reports blocked navigation and releases a captured poi
       view: { audioAssets },
       pointer,
       generation: 'g',
+      version: () => 'current',
       projectId: 'p',
     });
     await render();
     expect(sources.audio.initial).toEqual(audioAssets);
+    await newProject('B');
+    expect(connection.newProject).toHaveBeenCalledExactlyOnceWith('g', 'current', 'B');
     await sources.audio.assets();
     await sources.audio.preview('sound');
     await sources.audio.waveform();
@@ -95,6 +100,12 @@ it('recovers the archive, reports blocked navigation and releases a captured poi
       [{ kind: 'presentation-thumbnail', id: 'image' }],
     ]);
     expect(connection.catalog).toHaveBeenCalledOnce();
+    await sources.presentation.list(true);
+    await sources.presentation.thumbnail('recording', true);
+    expect(connection.read.mock.calls.slice(-2)).toEqual([
+      [{ kind: 'presentation-library', sequence: true }],
+      [{ kind: 'presentation-thumbnail', id: 'recording', sequence: true }],
+    ]);
     expect(connection.waveform).toHaveBeenCalledOnce();
     const options = {
       scope: 'selected' as const,

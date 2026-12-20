@@ -1,3 +1,4 @@
+import { projectSequenceVisuals } from './montage/materials';
 import { projectReviewAnnotationTextClip } from './annotation-effects/timing';
 import { reviewMessageSchema, type ReviewLedger, type ReviewJob } from './ledger';
 export type { ReviewLedger, ReviewJob } from './ledger';
@@ -12,6 +13,7 @@ import { projectReviewVisualAnchor } from './visual-anchor';
 import { projectReviewTextFragment } from './text-projection';
 import { projectReviewFocus } from './focus-edits';
 import { projectReviewVoiceover } from './voiceover-edits';
+import { sequenceDuration } from './montage/clock';
 
 export type ReviewElement = Extract<ReviewNoteContext, { kind: 'element' }>;
 type Span = { start: number; end: number };
@@ -22,7 +24,7 @@ function elementSlices(
   segments: ReturnType<typeof buildReviewTimeMap>,
   duration: number
 ) {
-  const content = document.advancedContent;
+  const content = projectSequenceVisuals(document.sequence, document.advancedContent);
   const id = target.id;
   const source = (range: Span) =>
     mapReviewAnchor({ kind: 'range', start: range.start, end: range.end }, segments).ranges;
@@ -36,10 +38,13 @@ function elementSlices(
       const item =
         target.type === 'title'
           ? content.annotationEffects?.textClips?.find((value) => value.id === id)
-          : content.annotationEffects?.instances.find((value) => value.id === id);
+          : (content.annotationEffects?.instances.find((value) => value.id === id) ??
+            content.annotationEffects?.shapeClips?.find((value) => value.id === id));
       if (!item) return;
       if ('text' in item)
         return { name: item.text, slices: projectReviewAnnotationTextClip(item, segments).slices };
+      if ('kind' in item)
+        return { name: '', slices: projectReviewAnnotationTextClip(item, segments).slices };
       const slices = item.visualAnchor
         ? projectReviewVisualAnchor(item.visualAnchor, segments)
         : item.timeDomain === 'result'
@@ -76,16 +81,17 @@ function elementSlices(
       return (
         item && {
           name: '',
-          slices: item.dormant
-            ? []
-            : projectReviewVoiceover(
-                [item],
-                buildReviewAudioTimeMap(duration, document.edits, segments) ?? segments,
-                target.type === 'music' ? 'fill' : 'continue'
-              ).map((clip) => ({
-                start: clip.timelineStart,
-                end: clip.timelineStart + clip.duration,
-              })),
+          slices:
+            item.dormant || !segments.length
+              ? []
+              : projectReviewVoiceover(
+                  [item],
+                  buildReviewAudioTimeMap(duration, document.edits, segments) ?? segments,
+                  target.type === 'music' ? 'fill' : 'continue'
+                ).map((clip) => ({
+                  start: clip.timelineStart,
+                  end: clip.timelineStart + clip.duration,
+                })),
         }
       );
     }
@@ -93,8 +99,12 @@ function elementSlices(
 }
 
 /** Resolve IDs against the current document. Removed slices never snap to a neighbouring frame. */
-export function reviewTargets(document: ReviewDocument, duration: number) {
-  const segments = buildReviewTimeMap(duration, document.edits);
+export function reviewTargets(document: ReviewDocument, sourceDuration: number) {
+  const duration = document.sequence
+    ? sequenceDuration(document.sequence, document.advancedContent.audio)
+    : sourceDuration;
+  const segments =
+    document.sequence && duration === 0 ? [] : buildReviewTimeMap(duration, document.edits);
   function sourceAnchor(first: Span, last: Span): ReviewAnchor | undefined {
     const startSegment = segments.find(
       (part) => part.resultStart <= first.start && first.start < part.resultEnd
@@ -111,16 +121,22 @@ export function reviewTargets(document: ReviewDocument, duration: number) {
     context: ReviewNoteContext
   ): { name: string; anchor?: ReviewAnchor | undefined; missing: boolean; slices: Span[] } => {
     if (context.kind === 'project') return { name: '', missing: false, slices: [] };
-    if (context.kind !== 'element')
-      return {
-        name: '',
-        missing: false,
-        anchor: context,
-        slices: mapReviewAnchor(context, segments).ranges,
-      };
+    if (context.kind !== 'element') {
+      const slices = mapReviewAnchor(context, segments).ranges;
+      if (document.sequence && !slices.length) return { name: '', missing: false, slices };
+      const anchor =
+        document.sequence && context.kind === 'range'
+          ? { ...context, end: slices.at(-1)!.end }
+          : context;
+      return { name: '', missing: false, anchor, slices };
+    }
     const item = elementSlices(document, context, segments, duration);
     if (!item) return { name: '', missing: true, slices: [] };
-    const slices = item.slices.map(({ start, end }) => ({ start, end }));
+    const slices = document.sequence
+      ? item.slices.flatMap(({ start, end }) =>
+          start < duration && end > start ? [{ start, end: Math.min(duration, end) }] : []
+        )
+      : item.slices.map(({ start, end }) => ({ start, end }));
     const anchor =
       item.anchor ?? (slices.length ? sourceAnchor(slices[0]!, slices.at(-1)!) : undefined);
     return { name: item.name, missing: false, anchor, slices };

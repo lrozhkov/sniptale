@@ -11,6 +11,10 @@ vi.mock('../../platform/runtime-messaging/sync-product-client', () => ({
   createSyncProductClient: () => ({ requestCheckpointExit: requestExit }),
 }));
 import { ReviewProjectTitle, useReviewProjectCommands } from './project-controls';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
+vi.mock('../persistence/media-library', () => ({
+  getMediaLibraryEntry: async (id: string) => ({ filename: id + '.webm' }),
+}));
 
 it('renames on a single title click, retains a failed draft for retry, and cancels with Escape', async () => {
   vi.stubEnv('MODE', 'standalone');
@@ -224,7 +228,7 @@ function projectCommandFixture(retained = false) {
   let commands!: ReturnType<typeof useReviewProjectCommands>;
   function Harness({ selected = state }: { selected?: typeof state }) {
     commands = useReviewProjectCommands(selected, flush, created);
-    return null;
+    return commands.sourcePicker;
   }
   const root = createRoot(document.createElement('div'));
   act(() => root.render(<Harness />));
@@ -246,6 +250,42 @@ function projectCommandFixture(retained = false) {
     cleanup: () => act(() => root.unmount()),
   };
 }
+
+it.each([1, 2])(
+  'creates a project from B with %i current sources even if A opened the session',
+  async (count) => {
+    const f = projectCommandFixture(true);
+    HTMLDialogElement.prototype.showModal = function () {
+      this.open = true;
+    };
+    HTMLDialogElement.prototype.close = function () {
+      this.open = false;
+    };
+    const sequence = sequenceFixture();
+    const second = { ...sequence.sources[0]!, id: 'B', mediaId: 'recording:B', assetId: 'B' };
+    const sources = [...sequence.sources, second].slice(-count);
+    f.setCurrent({
+      document: { ...projectReviewWorkspace(f.snapshot), sequence: { ...sequence, sources } },
+    });
+    try {
+      await act(async () => f.commands().newProject!());
+      if (count === 2) {
+        expect(f.save).not.toHaveBeenCalled();
+        await act(async () =>
+          document.querySelector<HTMLButtonElement>('button[title^="recording:B.webm"]')!.click()
+        );
+      }
+      expect(f.created).toHaveBeenCalledExactlyOnceWith(
+        expect.stringMatching(/^recording:quick-project:/),
+        'recording:B',
+        'B'
+      );
+      expect(f.save).toHaveBeenCalledOnce();
+    } finally {
+      f.cleanup();
+    }
+  }
+);
 
 it.each([false, true])(
   'requests only the retained project receipt before opening a new session; independent=%s',

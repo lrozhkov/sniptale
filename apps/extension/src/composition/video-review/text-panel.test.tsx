@@ -91,6 +91,7 @@ function Fixture({
   voice,
   selectedId,
   sourceClock = false,
+  materialTime,
   sourceTime = 0,
   scope = 'track',
   trackView,
@@ -99,6 +100,7 @@ function Fixture({
   voice?: ReviewTextVoiceAccess;
   selectedId?: string;
   sourceClock?: boolean;
+  materialTime?: ReviewTextFragment['materialTime'];
   sourceTime?: number;
   scope?: string;
   trackView?: ReviewInspectorTrackView;
@@ -108,6 +110,7 @@ function Fixture({
     fragments: Array.from({ length: count }, (_, index) => ({
       ...phrase(index),
       ...(sourceClock ? { timeDomain: 'source' as const } : {}),
+      ...(materialTime ? { materialTime } : {}),
     })),
   });
   const [, refresh] = useState(0);
@@ -260,6 +263,31 @@ it('keeps jump metadata independent from opening the detail drawer', () => {
   act(() => jump.click());
   expect(seek).toHaveBeenCalledWith(4, false);
   expect(host.querySelectorAll('textarea')).toHaveLength(0);
+});
+
+it('labels a recorded phrase by its visible intervals and jumps to its first visible frame', () => {
+  const materialTime: ReviewTextFragment['materialTime'] = [
+    { kind: 'keep', sourceStart: 4, sourceEnd: 5, resultStart: 8.508, resultEnd: 9.508, rate: 1 },
+    { kind: 'speed', sourceStart: 5, sourceEnd: 7, resultStart: 11, resultEnd: 12, rate: 2 },
+  ];
+  act(() => root.render(<Fixture count={2} sourceClock materialTime={materialTime} />));
+  list();
+  const jumps = host.querySelectorAll<HTMLButtonElement>(
+    '[aria-label="gallery.videoReview.speechJump"]'
+  );
+  const interval = '00:08.51–00:09.51 · 00:11.00–00:12.00';
+  expect(jumps[1]!.textContent).toContain(interval);
+  expect(jumps[1]!.title).toContain(interval);
+  expect(jumps[0]!.disabled).toBe(true);
+  act(() => jumps[1]!.click());
+  expect(seek).toHaveBeenLastCalledWith(8.508, false);
+  act(() => rowOpen('text-1').click());
+  const jump = detail()!.querySelector<HTMLButtonElement>(
+    '[aria-label="gallery.videoReview.speechJump"]'
+  )!;
+  expect(jump.getAttribute('aria-description')).toBe(interval);
+  act(() => jump.click());
+  expect(seek).toHaveBeenLastCalledWith(8.508, false);
 });
 
 it('opens exclusive local subtitles without configured voice access and returns focus to scope trigger', () => {

@@ -401,7 +401,7 @@ export function ReviewTimelineMagnets({
       display && display.duration > 0 && planeWidth > 0 ? planeWidth / display.duration : null;
 
     const own = event.target.closest(
-      '[data-review-removal-key],[data-review-action-key],[data-cursor-focus-key]'
+      '[data-review-removal-key],[data-review-action-key],[data-cursor-focus-key],[data-review-clip-target]'
     );
     const ownRect = own instanceof HTMLElement ? own.getBoundingClientRect() : null;
     const lane =
@@ -417,8 +417,10 @@ export function ReviewTimelineMagnets({
           : event.clientY;
 
     const targets: ReviewMagnetTarget[] = [];
+    const movingGroup = own?.hasAttribute('data-review-clip-group');
     for (const node of plane.querySelectorAll<HTMLElement>('[data-review-snap-start]')) {
       if (own && (node === own || own.contains(node))) continue;
+      if (movingGroup && node.hasAttribute('data-review-clip-group')) continue;
       const priority = reviewTimelineMagnetPriority(node);
       if (priority === null) continue;
       const rect = node.getBoundingClientRect();

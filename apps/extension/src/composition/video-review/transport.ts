@@ -67,6 +67,7 @@ interface ReviewTransportStatus {
 }
 
 export interface ReviewTransportConfiguration {
+  sequence?: object | undefined;
   sourceId: string;
   duration: number;
   edits: readonly ReviewEdit[];
@@ -510,7 +511,8 @@ class ReviewTransportController {
     const before = this.segments;
     const next = buildReviewTimeMap(configuration.duration, configuration.edits);
     const sourceChanged = configuration.sourceId !== this.configuration.sourceId;
-    const mapChanged = !sameSegments(before, next);
+    const mapChanged =
+      configuration.sequence !== this.configuration.sequence || !sameSegments(before, next);
     const audioClockChanged =
       !mapChanged &&
       configuration.edits !== this.configuration.edits &&

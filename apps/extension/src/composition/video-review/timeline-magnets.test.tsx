@@ -207,6 +207,25 @@ it('snaps the real gesture to authored bounds, excludes history, and clears Alt/
   expect(view.snap(8.96, [9], 0.1)).toEqual({ time: 9, candidate: 9 });
 });
 
+it('omits all moving clips only when the gesture starts in that clip group', () => {
+  const view = mountMagnetGesture();
+  const origin = view.node('source');
+  origin.removeAttribute('data-review-action-key');
+  origin.setAttribute('data-review-clip-target', '');
+  origin.setAttribute('data-review-clip-group', '');
+  const sibling = view.node('authored');
+  sibling.setAttribute('data-review-clip-target', '');
+  sibling.setAttribute('data-review-clip-group', '');
+  view.pointer('pointerdown');
+  expect(view.snap(4.98, [], 0.1).candidate).toBeNull();
+  expect(view.snap(7.98, [], 0.1).time).toBe(8);
+  view.pointer('pointerdown', view.node('point'));
+  expect(view.snap(6.02, [], 0.1).time).toBe(6);
+  origin.removeAttribute('data-review-clip-group');
+  view.pointer('pointerdown');
+  expect(view.snap(4.98, [], 0.1).time).toBe(5);
+});
+
 it('applies display/result clocks and bounds, then clears cancelled or blurred gestures', () => {
   const view = mountMagnetGesture({
     sourceTime: (display) => display / 2,

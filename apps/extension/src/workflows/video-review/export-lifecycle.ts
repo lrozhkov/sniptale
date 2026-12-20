@@ -1,3 +1,18 @@
+import { layerContent } from '../../features/video/review/montage/layer-content';
+import {
+  canvasClicks,
+  needsSequenceEventProjection,
+} from '../../features/video/review/montage/events';
+import { requiresLayerComposition } from '../../features/video/review/montage/materials';
+import { createSequenceActionAudioSource } from './sequence-action-audio';
+import { sequenceHistory } from './sequence-events';
+import { projectSequenceVisuals } from '../../features/video/review/montage/materials';
+import { sequenceDuration } from '../../features/video/review/montage/clock';
+import { sequenceOutput, sequenceBoundaries } from '../../features/video/review/montage/output';
+import { prepareSequenceExecution, type ReviewSequenceExecution } from './sequence-frames';
+import { effectiveSequence } from '../../features/video/review/montage/output';
+import { createReviewSequenceMedia, type ReviewSequenceMediaView } from './sequence-media';
+import { inspectReviewMedia } from './media-index';
 import { hasReviewAudioProcessing } from './audio-clip-processing';
 import {
   createReviewRecordingRenderSource,
@@ -69,7 +84,8 @@ import {
   hasQuickEditActionAudio,
   type QuickEditActionAudioSchedule,
 } from '../../features/video/review/advanced/audio-plan';
-import type { ReviewExportClipPlan } from './audio-render';
+import type { ReviewExportClipPlan, ReviewSequenceAudio } from './audio-render';
+import { createSequenceAudioPlan } from '../../features/video/review/montage/audio';
 import { resolveOverlayComments } from '../../features/video/review/comments';
 import {
   resolveQuickEditEffectiveEdits,
@@ -80,7 +96,8 @@ import { reviewEffectiveActionVisibility } from '../../features/video/review/adv
 import { hasUsableRecordedCursorTrack } from '../../features/video/review/advanced/cursor-appearance';
 import { saveRecordingsBatchSafely } from '../media-hub/store';
 import { resolveReviewAssetBytes } from './asset-bytes';
-import { loadVideoReviewSource } from './source';
+import { loadVideoReviewSource, sequenceVideoSource } from './source';
+import { sameReviewValue } from '../../features/video/review/history-value';
 import { writeReviewPackets, type ReviewPacketReceipt } from './packet-export';
 import { writeReviewFrames } from './render-export';
 import { planReviewExportTime } from './time-estimate-plan';
@@ -146,6 +163,7 @@ type ReviewExportDependencies = typeof persistence & {
 export async function buildReviewExportClipPlan(
   args: {
     advanced: QuickEditAdvancedState;
+    sequenceAudio?: ReviewSequenceAudio;
     fragmentOffset: number;
     sourceMap?: ReturnType<typeof buildReviewTimeMap>;
     originalTimeline?: Omit<NonNullable<ReviewExportClipPlan['originalTimeline']>, 'offset'>;
@@ -164,11 +182,21 @@ export async function buildReviewExportClipPlan(
     createActionSource: persistence.createActionSource,
   }
 ): Promise<ReviewExportClipPlan> {
-  const effective = resolveQuickEditEffectiveState(args.advanced);
-  const originalSegments = args.originalTimeline?.segments ?? args.sourceMap;
-  if (hasReviewAudioProcessing(effective.originalAudio.audioProcessing) && !originalSegments)
+  const sequence = args.sequenceAudio?.sequence;
+  const effective = resolveQuickEditEffectiveState(args.advanced, undefined, sequence);
+  const originalSegments = sequence
+    ? undefined
+    : (args.originalTimeline?.segments ?? args.sourceMap);
+  if (
+    !sequence &&
+    hasReviewAudioProcessing(effective.originalAudio.audioProcessing) &&
+    !originalSegments
+  )
     throw new Error('Processed original audio requires its full source map.');
-  const entries = buildQuickEditAudioPlan(effective)
+  const entries = [
+    ...(sequence ? createSequenceAudioPlan(sequence, effective.sequenceMix).entries() : []),
+    ...buildQuickEditAudioPlan(effective),
+  ]
     .map((entry) => ({
       ...entry,
       timelineStart: entry.timelineStart - args.fragmentOffset,
@@ -214,14 +242,16 @@ export async function buildReviewExportClipPlan(
       entries.map((entry) => [quickEditAudioSourceKey(entry.source), entry.source])
     ).values()) {
       args.signal.throwIfAborted();
-      if (source.kind !== 'project')
+      if (source.kind === 'bundled')
         throw new Error('Bundled source requires action audio admission.');
-      const assetId = source.assetId;
-      const blob = await args.readProjectAsset(assetId);
-      args.signal.throwIfAborted();
-      if (!blob) throw new QuickEditExportUnavailable(['asset-missing']);
       let opened: ReviewAudioClipInput;
       try {
+        const blob =
+          source.kind === 'sequence'
+            ? (await args.sequenceAudio?.media.read(source.sourceId, args.signal))?.file
+            : await args.readProjectAsset(source.assetId);
+        args.signal.throwIfAborted();
+        if (!blob) throw new QuickEditExportUnavailable(['asset-missing']);
         opened = await deps.openAudioSource(blob, args.signal);
       } catch {
         args.signal.throwIfAborted();
@@ -247,12 +277,15 @@ export async function buildReviewExportClipPlan(
             },
           }
         : {}),
-      ...(args.originalTimeline
+      ...(!sequence && args.originalTimeline
         ? { originalTimeline: { ...args.originalTimeline, offset: args.fragmentOffset } }
         : {}),
-      originalVolume: effective.originalAudio.volume,
-      ...(effective.originalAudio.ranges ? { originalRanges: effective.originalAudio.ranges } : {}),
-      originalMuted: effective.originalAudio.muted,
+      ...(sequence ? { sequenceMix: true } : {}),
+      originalVolume: sequence ? 0 : effective.originalAudio.volume,
+      ...(!sequence && effective.originalAudio.ranges
+        ? { originalRanges: effective.originalAudio.ranges }
+        : {}),
+      originalMuted: !!sequence || effective.originalAudio.muted,
     };
   } catch (error) {
     const primary =
@@ -322,6 +355,8 @@ function createReviewExportTiming(
 }
 
 type ReviewExportInput = {
+  /** The physical file inspected by the caller can differ from the workspace's first source. */
+  indexAssetId?: string | undefined;
   snapshot: VideoWorkspaceSnapshot;
   pendingOriginal?: NonNullable<VideoWorkspaceOpening['original']>;
   renderSettings?: ReviewRenderSettings;
@@ -341,12 +376,17 @@ export function reviewExportTimeline(
   ui: QuickEditAdvancedState['ui'],
   duration: number
 ) {
+  if (document.sequence)
+    duration = sequenceDuration(
+      effectiveSequence(document.sequence, ui.mode),
+      document.advancedContent.audio
+    );
   const effectiveEdits = resolveQuickEditEffectiveEdits(document.edits, ui.mode);
   const fullMap = buildReviewTimeMap(duration, effectiveEdits);
   const audioMap = buildReviewAudioTimeMap(duration, effectiveEdits, fullMap);
   const advanced = {
     ui,
-    ...document.advancedContent,
+    ...projectSequenceVisuals(document.sequence, document.advancedContent),
     focusTimeline: fullMap,
     ...(document.advancedContent.webcam
       ? { cameraTimeline: buildReviewCameraTimeMap(duration, document.edits) }
@@ -357,31 +397,71 @@ export function reviewExportTimeline(
 }
 
 async function prepareReviewExport(args: ReviewExportInput, deps: typeof persistence) {
-  const { signal, index } = args;
+  const { signal } = args;
   const snapshot = structuredClone(args.snapshot);
   const workspace = snapshot.workspace;
   signal.throwIfAborted();
-  const original = args.pendingOriginal
-    ? await deps.loadVideoReviewSource(workspace.aggregateId, signal, args.pendingOriginal.mediaId)
-    : await deps.loadVideoReviewSource(workspace.aggregateId, signal);
-  signal.throwIfAborted();
-  if (
-    original.snapshot.workspace.sourceAssetId !== workspace.sourceAssetId ||
-    original.snapshot.workspace.revision !== workspace.revision ||
-    original.original?.mediaId !== args.pendingOriginal?.mediaId ||
-    original.original?.createdAt !== args.pendingOriginal?.createdAt ||
-    original.original?.generation !== args.pendingOriginal?.generation ||
-    (!args.pendingOriginal && original.snapshot.workspace.generation !== workspace.generation) ||
-    original.source.duration !== index.duration
-  )
-    throw new Error('Review source or committed revision changed.');
-  const document = replayReviewHistory(
+  const authored = replayReviewHistory(
     workspace.history,
     workspace.cursor,
     workspace.source,
     reviewDocumentBaseline(workspace)
   );
   // Content flows through history ops; ui chrome stays with the whole-state record.
+  const sequence =
+    authored.sequence && effectiveSequence(authored.sequence, workspace.advanced.ui.mode);
+  const document =
+    sequence && sequence !== authored.sequence ? { ...authored, sequence } : authored;
+  const exportSource = sequence && sequenceVideoSource(sequence);
+  if (sequence && (!exportSource || !sequenceDuration(sequence, document.advancedContent.audio)))
+    throw new Error('Empty sequence.');
+  const original = exportSource
+    ? await deps.loadVideoReviewSource(
+        workspace.aggregateId,
+        signal,
+        args.pendingOriginal?.mediaId,
+        !args.pendingOriginal,
+        { exportSource }
+      )
+    : args.pendingOriginal
+      ? await deps.loadVideoReviewSource(
+          workspace.aggregateId,
+          signal,
+          args.pendingOriginal.mediaId
+        )
+      : await deps.loadVideoReviewSource(workspace.aggregateId, signal);
+  signal.throwIfAborted();
+  if (
+    (exportSource && !sameReviewValue(original.sequenceSource, exportSource)) ||
+    original.snapshot.workspace.sourceAssetId !== workspace.sourceAssetId ||
+    original.snapshot.workspace.revision !== workspace.revision ||
+    original.original?.mediaId !== args.pendingOriginal?.mediaId ||
+    original.original?.createdAt !== args.pendingOriginal?.createdAt ||
+    original.original?.generation !== args.pendingOriginal?.generation ||
+    (!args.pendingOriginal && original.snapshot.workspace.generation !== workspace.generation) ||
+    (!original.sequenceSource && original.source.duration !== args.index.duration)
+  )
+    throw new Error('Review source or committed revision changed.');
+  const physical =
+    original.sequenceSource && original.sequenceSource.assetId !== args.indexAssetId
+      ? await inspectReviewMedia(original.file, signal)
+      : args.index;
+  const output =
+    sequence && sequenceOutput(sequence, physical.boundaries, document.advancedContent.audio);
+  const index =
+    sequence && output && original.sequenceSource
+      ? {
+          ...physical,
+          duration: output.duration,
+          width: workspace.source.width,
+          height: workspace.source.height,
+          boundaries: sequenceBoundaries(sequence, original.sequenceSource.id, physical.boundaries),
+        }
+      : physical;
+  const canvasChanged =
+    !!sequence &&
+    (original.source.width !== workspace.source.width ||
+      original.source.height !== workspace.source.height);
   const { effectiveEdits, fullMap, audioMap, advanced } = reviewExportTimeline(
     document,
     workspace.advanced.ui,
@@ -392,7 +472,7 @@ async function prepareReviewExport(args: ReviewExportInput, deps: typeof persist
         selection: args.selection,
         duration: index.duration,
         boundaries: index.boundaries,
-        snapToKeyframes: advanced.ui.mode !== 'advanced',
+        snapToKeyframes: advanced.ui.mode !== 'advanced' && (!sequence || !!output?.native),
         edits: effectiveEdits,
       })
     : null;
@@ -407,18 +487,28 @@ async function prepareReviewExport(args: ReviewExportInput, deps: typeof persist
   const originalTimeline =
     audioMap && index.audioCodec ? { segments: audioMap, edits: effectiveEdits } : undefined;
   const effectiveActions = reviewEffectiveActionVisibility(advanced);
-  const actionPlan = buildReviewActionAudioPlan({
-    markers: projectReviewTelemetry(
-      original.telemetry ?? { actionEvents: [], signals: [], cursorTrack: null },
-      index.duration,
-      false,
-      advanced.interactionTimeline,
-      effectiveActions
-    ).markers,
-    settings: advanced.actionAudio ?? [],
-    segments: fullMap,
-    applied: resolveQuickEditEffectiveFeatures(advanced).actionAudioApplied,
-  });
+  const projectEvents =
+    !!sequence && (requiresLayerComposition(sequence) || needsSequenceEventProjection(sequence));
+  const sequenceActions =
+    projectEvents &&
+    resolveQuickEditEffectiveFeatures(advanced).actionAudioApplied &&
+    !!advanced.actionAudio?.some(
+      (setting) => setting.enabled && setting.presetId !== null && setting.volume > 0
+    );
+  const actionPlan = projectEvents
+    ? { duration: index.duration, descriptors: [] }
+    : buildReviewActionAudioPlan({
+        markers: projectReviewTelemetry(
+          original.telemetry ?? { actionEvents: [], signals: [], cursorTrack: null },
+          index.duration,
+          false,
+          advanced.interactionTimeline,
+          effectiveActions
+        ).markers,
+        settings: advanced.actionAudio ?? [],
+        segments: fullMap,
+        applied: resolveQuickEditEffectiveFeatures(advanced).actionAudioApplied,
+      });
   const fragmentOffset = fragment?.result.start ?? 0;
   const action = {
     plan: actionPlan,
@@ -429,6 +519,7 @@ async function prepareReviewExport(args: ReviewExportInput, deps: typeof persist
     },
   };
   const recordingAudioRequest =
+    !projectEvents &&
     original.historyProject &&
     original.historyProject.actionFeedback?.some(
       (group) => group.events && group.events.totalBlocks > 0
@@ -448,6 +539,7 @@ async function prepareReviewExport(args: ReviewExportInput, deps: typeof persist
         }
       : null;
   const actionAudioPresent =
+    sequenceActions ||
     !!recordingAudioRequest ||
     hasQuickEditActionAudio(
       { ...action, busGain: 1 },
@@ -459,13 +551,14 @@ async function prepareReviewExport(args: ReviewExportInput, deps: typeof persist
   const plan = configuredReviewExportPlan({
     includeBookends,
     recordingHistory: !!original.historyProject,
-    recordedCursorAvailable: hasUsableRecordedCursorTrack(original.telemetry),
+    recordedCursorAvailable: projectEvents || hasUsableRecordedCursorTrack(original.telemetry),
     index,
     renderSettings,
     document: { ...document, edits },
     advanced,
     originalAudioTimelineIndependent: originalTimeline !== undefined,
-    videoCopyBoundaries: index.boundaries,
+    videoCopyBoundaries: physical.boundaries,
+    sequenceCanvasChanged: canvasChanged,
     actionAudioPresent,
   });
   if (plan.kind === 'unavailable') throw new QuickEditExportUnavailable(plan.reasons);
@@ -502,6 +595,10 @@ async function prepareReviewExport(args: ReviewExportInput, deps: typeof persist
   return {
     workspace,
     original,
+    index,
+    physical,
+    output,
+    montage: undefined as ReviewSequenceExecution | undefined,
     document,
     advanced,
     fragment,
@@ -514,7 +611,8 @@ async function prepareReviewExport(args: ReviewExportInput, deps: typeof persist
     fragmentOffset,
     fullMap,
     originalTimeline,
-    action: actionAudioPresent && !recordingAudioRequest ? action : undefined,
+    action: actionAudioPresent && !recordingAudioRequest && !sequenceActions ? action : undefined,
+    sequenceActions,
     recordingAudioRequest,
     actionBounds: action.bounds,
   };
@@ -591,8 +689,34 @@ async function exportWithRetainedResources(
     }
   };
   let result: Awaited<ReturnType<typeof writePreparedReviewExport>>;
+  const { sequence } = prepared.document;
+  const source = prepared.original.sequenceSource;
+  const owner =
+    sequence && source
+      ? createReviewSequenceMedia({
+          signal,
+          initial: { source, file: prepared.original.file, index: prepared.physical },
+        })
+      : null;
+  let view: ReviewSequenceMediaView | undefined;
   try {
-    if (plan.video === 'render' && prepared.original.historyProject && prepared.original.telemetry)
+    if (sequence && owner) {
+      view = owner.bind(sequence, signal);
+      prepared.montage = prepareSequenceExecution(
+        sequence,
+        prepared.workspace.source,
+        view,
+        layerContent(prepared.document.advancedContent, prepared.advanced.ui),
+        prepared.workspace.effectSnapshots,
+        prepared.advanced.ui
+      );
+    }
+    if (
+      plan.video === 'render' &&
+      !prepared.montage?.layerContext &&
+      prepared.original.historyProject &&
+      prepared.original.telemetry
+    )
       recordingHistory = createReviewRecordingRenderSource({
         project: prepared.original.historyProject,
         telemetry: prepared.original.telemetry,
@@ -600,7 +724,16 @@ async function exportWithRetainedResources(
         advanced,
         edits: prepared.effectiveEdits,
       });
-    if (prepared.recordingAudioRequest)
+    if (prepared.sequenceActions && prepared.montage?.layerContext)
+      recordingActionSource = createSequenceActionAudioSource({
+        context: prepared.montage.layerContext,
+        duration: prepared.index.duration,
+        settings: advanced.actionAudio ?? [],
+        applied: true,
+        interactionTimeline: advanced.interactionTimeline,
+        interactionEnabled: reviewEffectiveActionVisibility(advanced),
+      });
+    else if (prepared.recordingAudioRequest)
       recordingActionSource = createReviewRecordingActionAudioSource(
         prepared.recordingAudioRequest
       );
@@ -609,6 +742,7 @@ async function exportWithRetainedResources(
         buildReviewExportClipPlan(
           {
             advanced,
+            ...(prepared.montage ? { sequenceAudio: prepared.montage } : {}),
             fragmentOffset,
             sourceMap: prepared.fullMap,
             ...(prepared.originalTimeline ? { originalTimeline: prepared.originalTimeline } : {}),
@@ -640,6 +774,9 @@ async function exportWithRetainedResources(
     );
   } catch (error) {
     return await cleanupReviewExportFailure(error, disposeAudio);
+  } finally {
+    view?.release();
+    await owner?.dispose();
   }
   await diagnostics.phase('cleanup', disposeAudio);
   return result;
@@ -653,7 +790,11 @@ async function createReviewCheckpointIdentity(
   try {
     const mediaDependencies = [
       ...new Set([
-        workspace.sourceMediaId ?? workspace.aggregateId,
+        ...(prepared.document.sequence
+          ? prepared.document.sequence.sources.flatMap((item) =>
+              item.mediaId ? [item.mediaId] : []
+            )
+          : [workspace.sourceMediaId ?? workspace.aggregateId]),
         ...collectReviewAssetReferences(workspace),
       ]),
     ].sort();
@@ -690,7 +831,8 @@ async function writePreparedReviewExport(
   recordingHistory: ReviewRecordingRenderSource | null,
   checkpoint: ReviewExportCheckpointIdentity | undefined
 ) {
-  const { signal, index } = args;
+  const { signal } = args;
+  const { index } = prepared;
   const { workspace, original, advanced, fragment, edits, renderSettings, outputProfile, plan } =
     prepared;
   const speedAudio =
@@ -703,10 +845,15 @@ async function writePreparedReviewExport(
   const provenance = encodeReviewProvenance({
     format: 'sniptale.video-edit.v1',
     timeUnit: 'seconds',
-    source: { ...workspace.source, filename: original.filename },
+    source: {
+      ...(prepared.output && plan.video === 'render'
+        ? { ...workspace.source, duration: index.duration }
+        : original.source),
+      filename: original.filename,
+    },
     revision: workspace.revision,
     exportedAt: createdAt,
-    edits,
+    edits: plan.video === 'copy' ? (prepared.output?.cuts ?? edits) : edits,
     audioReencoded,
   });
   const id = crypto.randomUUID();
@@ -958,7 +1105,8 @@ async function renderPreparedReviewExport(
   deps: typeof persistence,
   checkpoint: ReviewExportCheckpointIdentity | undefined
 ) {
-  const { signal, index } = args;
+  const { signal } = args;
+  const { index } = prepared;
   const {
     original,
     document,
@@ -970,16 +1118,23 @@ async function renderPreparedReviewExport(
     fragmentOffset,
   } = prepared;
   const { writer, timing, provenance, exportAudio } = output;
+  const context = prepared.montage?.layerContext;
+  const telemetry = context
+    ? plan.video === 'render' && advanced.keyAnimations?.some((style) => style.enabled)
+      ? await sequenceHistory(context, { start: 0, end: index.duration }, signal)
+      : null
+    : original.telemetry;
   return plan.video === 'render'
     ? await deps.writeReviewFrames({
         includeBookends,
         renderSettings,
         ...(checkpoint ? { checkpoint } : {}),
         file: original.file,
+        ...(prepared.montage ? { montage: prepared.montage } : {}),
         index,
         edits,
         advanced,
-        cursorFacts: { facts: original.telemetry, source: original.source },
+        cursorFacts: { facts: context ? null : original.telemetry, source: original.source },
         ...(output.recordingHistory ? { recordingHistory: output.recordingHistory } : {}),
         ...(prepared.fragment && edits.some((edit) => edit.kind === 'transition')
           ? { transitionFragment: { edits: prepared.effectiveEdits, offset: fragmentOffset } }
@@ -989,10 +1144,11 @@ async function renderPreparedReviewExport(
           ? { effectSnapshots: prepared.workspace.effectSnapshots }
           : {}),
         ...reviewExportPresentations(
-          original.telemetry,
+          telemetry,
           advanced,
           index.duration,
-          prepared.effectiveEdits
+          prepared.effectiveEdits,
+          context?.sequence
         ),
         comments: resolveQuickEditEffectiveFeatures(advanced).overlaysVisible
           ? resolveOverlayComments(document)
@@ -1009,8 +1165,8 @@ async function renderPreparedReviewExport(
       })
     : await deps.writeReviewPackets({
         file: original.file,
-        index,
-        edits,
+        index: prepared.physical,
+        edits: prepared.output?.cuts ?? edits,
         writer,
         signal,
         provenance,
@@ -1025,7 +1181,8 @@ export function reviewExportPresentations(
   telemetry: Awaited<ReturnType<typeof loadVideoReviewSource>>['telemetry'],
   advanced: QuickEditAdvancedState,
   duration: number,
-  edits: Parameters<typeof buildReviewTimeMap>[1]
+  edits: Parameters<typeof buildReviewTimeMap>[1],
+  eventSequence?: ReviewSequenceExecution['sequence']
 ) {
   const markers = resolveQuickEditEffectiveFeatures(advanced).actionsApplied
     ? projectReviewTelemetry(
@@ -1039,7 +1196,11 @@ export function reviewExportPresentations(
   const segments = buildReviewTimeMap(duration, edits);
   return {
     keyCues: scheduleReviewKeys(markers, advanced.keyAnimations ?? [], segments),
-    clickCues: scheduleReviewClicks(markers, advanced.clickAnimations ?? [], segments),
+    clickCues: scheduleReviewClicks(
+      canvasClicks(eventSequence, markers),
+      advanced.clickAnimations ?? [],
+      segments
+    ),
   };
 }
 

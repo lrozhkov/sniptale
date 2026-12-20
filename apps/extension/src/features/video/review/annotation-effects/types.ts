@@ -123,6 +123,9 @@ export interface ReviewTextLoop {
 /** Native text on the result clock, optionally anchored to source frames across edits. */
 export interface ReviewAnnotationTextClip extends ReviewVisualPlacement {
   binding?: 'timeline' | 'recording';
+  /** Seconds outside this piece retained for the original entrance, loop and exit. */
+  phaseIn?: number;
+  phaseOut?: number;
   id: string;
   enabled: boolean;
   text: string;

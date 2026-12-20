@@ -14,8 +14,9 @@ import {
   FilePlus2,
   History,
   Keyboard,
-  MoreHorizontal,
+  Menu,
   PanelsTopLeft,
+  Save,
   X,
 } from 'lucide-react';
 import { ProductModalBody, ProductModalHeader } from '@sniptale/ui/product-modal';
@@ -50,6 +51,7 @@ function KeyboardHelpDialog({ anchor, onClose }: { anchor: HTMLButtonElement; on
     [translate('gallery.videoReview.keyboardEdges'), 'Home / End'],
     [translate('gallery.videoReview.undo'), historyKey('Z')],
     [translate('gallery.videoReview.redo'), historyKey('Z', true)],
+    [translate('gallery.videoReview.save'), historyKey('S')],
     [translate('gallery.videoReview.keyboardTrackTools'), '1–9'],
     [translate('gallery.videoReview.keyboardDuplicate'), historyKey('D')],
     [translate('gallery.videoReview.keyboardInterval'), historyKey('I')],
@@ -113,6 +115,7 @@ function KeyboardHelpDialog({ anchor, onClose }: { anchor: HTMLButtonElement; on
 export function ReviewKeyboardHelp(props: {
   busy?: boolean | undefined;
   onNewProject?: (() => void) | undefined;
+  onSave?: (() => void) | undefined;
   onOpenEditHistory?: (() => void) | undefined;
   onBackup?: (() => void) | undefined;
   onBasicMode?: (() => void) | undefined;
@@ -188,7 +191,7 @@ export function ReviewKeyboardHelp(props: {
           setOpen(true);
         }}
       >
-        <MoreHorizontal size={16} aria-hidden="true" />
+        <Menu size={16} aria-hidden="true" />
       </ContentToolbarButton>
       {open
         ? createPortal(
@@ -213,6 +216,19 @@ export function ReviewKeyboardHelp(props: {
                     <span data-ui="gallery.videoReview.newProject">
                       {translate('videoEditor.app.newProjectAction')}
                     </span>
+                  </ProductDropdownItem>
+                ) : null}
+                {props.onSave ? (
+                  <ProductDropdownItem
+                    role="menuitem"
+                    disabled={Boolean(props.busy)}
+                    onClick={() => {
+                      close();
+                      props.onSave?.();
+                    }}
+                  >
+                    <Save size={16} aria-hidden="true" />
+                    {translate('gallery.videoReview.save')}
                   </ProductDropdownItem>
                 ) : null}
                 {props.onOpenEditHistory ? (

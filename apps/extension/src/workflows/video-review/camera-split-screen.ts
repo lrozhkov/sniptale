@@ -36,10 +36,20 @@ export function reviewSplitRasterAt(
   return hasCameraSplitScreenTransform(screen) ? backing : null;
 }
 
+type CameraStyle = Pick<QuickEditWebcam, 'appearance' | 'mirrored' | 'shadow' | 'shadowDirection'>;
+
 export function reviewSplitCameraStyle(
   webcam: QuickEditWebcam,
   screen: CameraScreenPanel | null
-): QuickEditWebcam {
+): QuickEditWebcam;
+export function reviewSplitCameraStyle(
+  webcam: CameraStyle,
+  screen: CameraScreenPanel | null
+): CameraStyle;
+export function reviewSplitCameraStyle(
+  webcam: CameraStyle,
+  screen: CameraScreenPanel | null
+): CameraStyle {
   if (!isCameraSplitActive(screen)) return webcam;
   return {
     ...webcam,

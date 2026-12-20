@@ -47,6 +47,8 @@ import {
   type ReviewLocalTextVoicePreview,
 } from '../../workflows/video-review/text-voice-local';
 import type { OutputContext } from './agent-output';
+import { planSequenceSteps, sequenceEdits, sequenceEditTarget } from './agent-sequence-edit';
+import { sameReviewValue } from '../../features/video/review/history-value';
 
 type TimelineBatch = NonNullable<Extract<EditingRequest, { type: 'edit.batch' }>['timeline']>;
 type Revision = Extract<TimelineBatch[number], { kind: 'update' | 'delete' | 'duplicate' }>;
@@ -55,12 +57,26 @@ function revision(input: TimelineBatch[number]): input is Revision {
   return input.kind === 'update' || input.kind === 'delete' || input.kind === 'duplicate';
 }
 
+async function freezeAt(
+  resource: OutputContext['resource'],
+  time: number,
+  duration: number,
+  signal: AbortSignal,
+  offset: number
+) {
+  const physical = time - offset;
+  if (physical < 0 || physical > duration) throw Error('invalid-range');
+  const frame = await readReviewFreezeFrame(resource.file, physical, duration, signal);
+  return { ...frame, frameTime: frame.frameTime + offset };
+}
+
 export async function planTimelineRevision(
   context: OutputContext,
   document: ReviewDocument,
   source: ReviewSource,
   input: Parameters<typeof planExistingEdit>[2],
-  signal: AbortSignal
+  signal: AbortSignal,
+  offset = 0
 ) {
   const { operation, id, previous } = planExistingEdit(document, source.duration, input);
   if (
@@ -69,12 +85,7 @@ export async function planTimelineRevision(
     previous?.start !== operation.after.start
   ) {
     const after = operation.after;
-    const frame = await readReviewFreezeFrame(
-      context.resource.file,
-      after.start,
-      source.duration,
-      signal
-    );
+    const frame = await freezeAt(context.resource, after.start, source.duration, signal, offset);
     return {
       id,
       operation: {
@@ -153,13 +164,83 @@ export async function planTimelineBatch(
   check: () => void,
   issues?: EditingBatchIssue[]
 ) {
+  const clipId = timeline[0]?.clipId;
+  if (timeline.some((item) => item.clipId !== clipId)) throw Error('choose-source');
+  const { sequence } = document;
+  if (!sequence) {
+    if (clipId !== undefined) throw Error('missing-item');
+    return planResolvedTimeline(context, document, source, timeline, signal, check, issues);
+  }
+  const target = sequenceEditTarget(sequence, clipId);
+  const selected = sequence.sources.find((item) => item.id === target.track.clips[0]?.sourceId);
+  if (!selected) throw Error('missing-item');
+  const plan = (selectedContext: OutputContext) =>
+    planResolvedTimeline(
+      selectedContext,
+      document,
+      selected,
+      timeline,
+      signal,
+      check,
+      issues,
+      target
+    );
+  if (sameReviewValue(context.resource.sequenceSource, selected)) return plan(context);
+
+  const view = context.resource.sequenceMedia?.bind(sequence, signal);
+  if (!view) throw Error('missing-item');
+  try {
+    const material = await view.read(selected.id, signal);
+    check();
+    if (!sameReviewValue(selected, material.source)) throw Error('stale');
+    const index = await material.index(signal);
+    signal.throwIfAborted();
+    check();
+    return await plan({
+      ...context,
+      resource: {
+        ...context.resource,
+        file: material.file,
+        url: material.url,
+        source: selected,
+        sequenceSource: selected,
+      },
+      exporter: { ...context.exporter, index },
+    });
+  } finally {
+    view.release();
+  }
+}
+
+async function planResolvedTimeline(
+  context: OutputContext,
+  document: ReviewDocument,
+  source: ReviewSource,
+  timeline: TimelineBatch,
+  signal: AbortSignal,
+  check: () => void,
+  issues?: EditingBatchIssue[],
+  target?: ReturnType<typeof sequenceEditTarget>
+) {
   const ordered = new Map<number, ReviewTimelineStep>();
   const revised = new Set<string>();
-  let basis = document;
+  const sequence = document.sequence;
+  const inputDocument = sequence
+    ? { ...document, edits: sequenceEdits(document, target?.track) }
+    : document;
+  const clip = target?.clip;
+  let basis = inputDocument;
   for (const [index, input] of timeline.entries()) {
     if (!revision(input)) continue;
     try {
-      const { operation } = await planTimelineRevision(context, document, source, input, signal);
+      const { operation } = await planTimelineRevision(
+        context,
+        inputDocument,
+        source,
+        input,
+        signal,
+        clip?.syncOffset
+      );
       check();
       if (operation.target !== 'edit') throw Error('invalid-kind');
       const { before, after } = operation;
@@ -179,7 +260,14 @@ export async function planTimelineBatch(
   for (const [index, input] of timeline.entries()) {
     if (revision(input)) continue;
     try {
-      const edit = await planTimelineEdit(context, input, signal, basis);
+      if (
+        clip &&
+        (input.kind === 'freeze'
+          ? input.at < clip.sourceStart || input.at >= clip.sourceEnd
+          : input.start < clip.sourceStart || input.end > clip.sourceEnd)
+      )
+        throw Error('invalid-range');
+      const edit = await planTimelineEdit(context, input, signal, basis, clip?.syncOffset);
       check();
       if (!edit) throw Error('invalid-range');
       ordered.set(index, edit);
@@ -204,6 +292,15 @@ export async function planTimelineBatch(
   const entries = [...ordered].sort(([a], [b]) => a - b);
   const steps = entries.map(([, step]) => step);
   try {
+    if (sequence && steps.length) {
+      const result = planSequenceSteps(sequence, steps, target);
+      return {
+        steps: result.steps,
+        operation: result.operation,
+        projected: { ...document, sequence: result.sequence },
+      };
+    }
+    if (sequence) return { steps, projected: document };
     return { steps, projected: projectReviewTimeline(document, steps, source) };
   } catch (error) {
     const index =
@@ -220,12 +317,13 @@ export async function planTimelineEdit(
     { kind: 'object' | 'update' | 'duplicate' | 'delete' | 'overlay' | 'animation' | 'lottie' }
   >,
   signal: AbortSignal,
-  document = resource.session.getSnapshot().document
+  document = resource.session.getSnapshot().document,
+  offset = 0
 ) {
   const {
     snapshot: { workspace },
   } = resource.session.getSnapshot();
-  const duration = workspace.source.duration;
+  const duration = document.sequence ? resource.source.duration : workspace.source.duration;
   const edits = document.edits;
   if (edit.kind === 'transition') {
     const effect = parseReviewTransitionEffect(edit.effect);
@@ -246,7 +344,7 @@ export async function planTimelineEdit(
   if (edit.kind === 'freeze') {
     if (edits.some((item) => item.kind === 'cut' && edit.at >= item.start && edit.at < item.end))
       throw new Error('removed-range');
-    const frame = await readReviewFreezeFrame(resource.file, edit.at, duration, signal);
+    const frame = await freezeAt(resource, edit.at, duration, signal, offset);
     return {
       ...createReviewFreeze(edit.at, edit.duration, frame),
       ...(edit.shiftAudio !== undefined ? { shiftAudio: edit.shiftAudio } : {}),
@@ -257,7 +355,7 @@ export async function planTimelineEdit(
   const range = {
     id: crypto.randomUUID(),
     selection: { kind: 'range' as const, start: edit.start, end: edit.end },
-    boundaries: exporter.index.boundaries,
+    boundaries: (exporter.index.physical ?? exporter.index).boundaries,
     snapToKeyframes: false,
     duration,
     edits,

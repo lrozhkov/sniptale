@@ -1,4 +1,5 @@
 import { listVideoProjectsForEditing } from '../../composition/persistence/review-workspaces/summaries';
+import { reviewChoice } from '../library/review-target';
 import { getRecordingTelemetry } from '../../composition/persistence/recordings/telemetry';
 import { summarizeRecordingMetadata } from '../../features/media-hub/recording-metadata';
 import { loadPreviewBlob } from '../library/preview/useGalleryPreviewState';
@@ -17,11 +18,7 @@ export async function libraryDetails(
       item.mimeType.startsWith('video/')
     ) {
       const projects = await listVideoProjectsForEditing(id);
-      return projects.map(({ aggregateId, name, updatedAt }) => ({
-        id: aggregateId,
-        name,
-        updatedAt,
-      }));
+      return projects.map((project) => reviewChoice(project, id));
     }
     if (kind === 'metadata' && item.source.kind === 'recording' && item.source.recordingId === id) {
       const entry = await getRecordingTelemetry(id);

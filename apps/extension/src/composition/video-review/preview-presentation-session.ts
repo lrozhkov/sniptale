@@ -1,3 +1,9 @@
+import { isSequenceVideo } from '../../features/video/review/source-identity';
+import {
+  acquireSequenceFrame,
+  planSequenceFrame,
+} from '../../workflows/video-review/sequence-frames';
+import { createSequenceDrawing } from '../../workflows/video-review/sequence-draw';
 import { type ReviewOriginal } from '../../workflows/video-review/original-source';
 import type { ReviewTransportPlayStartReporter, ReviewTransportVisualStart } from './transport';
 import {
@@ -359,6 +365,7 @@ class ManualPresentationSession {
   private readonly publications: number[] = [];
   private readonly video: HTMLVideoElement | null;
   private readonly sourceIdentity: string;
+  private readonly drawing;
   private readonly surfaceOwner = {};
   private decodedSurface: {
     epoch: number;
@@ -485,6 +492,8 @@ class ManualPresentationSession {
       this.rollout.preparedScene ? reviewPreviewReadyFrameCapacity : undefined,
       this.rollout.readyImages && !this.directWebGpuPresentation ? 'image' : 'surface'
     );
+    const readAsset = latest().input.readAsset;
+    this.drawing = latest().input.montage ? createSequenceDrawing({ readAsset }) : undefined;
     this.rendererPreference = this.latest().input.preferences.renderer ?? 'gpu';
     this.renderer = this.createRenderer();
     this.scheduler = createReviewPreviewPresentation({
@@ -625,7 +634,7 @@ class ManualPresentationSession {
       !this.canDecodeSource() ||
       this.sourceUnsupported ||
       !this.video ||
-      this.video.readyState < 1 ||
+      (this.video.readyState < 1 && this.needsSourceMetadata(description)) ||
       input.deferFrames ||
       this.contextLost ||
       this.diagnosed ||
@@ -2138,12 +2147,15 @@ class ManualPresentationSession {
     if (
       !this.video ||
       (this.video.seeking && !this.canDecodeSource()) ||
-      this.video.readyState < (this.canDecodeSource() ? 1 : 2)
+      (this.video.readyState < (this.canDecodeSource() ? 1 : 2) &&
+        this.needsSourceMetadata(request.scene))
     )
       throw new PendingPresentation();
     const visualStart = this.priming ? this.visualStart : undefined;
     const reportPlayStart =
       visualStart && !visualStart.signal.aborted ? visualStart.reportPlayStartStage : undefined;
+    if (request.scene.montage && !this.canDecodeSource())
+      throw new Error('Sequence decoder unavailable.');
     if (this.canDecodeSource() && !this.sourceReady) {
       const sourceStartedAt = reportPlayStart ? performance.now() : 0;
       reportPlayStart?.('visual-source-start');
@@ -2151,6 +2163,7 @@ class ManualPresentationSession {
         this.latest().input.playing || this.priming
           ? (position?.source?.mediaTime ?? this.video.currentTime)
           : request.scene.sourceTime,
+        request.scene.montage,
         signal
       );
       if (
@@ -2335,7 +2348,7 @@ class ManualPresentationSession {
       !description ||
       !video ||
       (video.seeking && !this.canDecodeSource()) ||
-      video.readyState < (this.canDecodeSource() ? 1 : 2)
+      (video.readyState < (this.canDecodeSource() ? 1 : 2) && this.needsSourceMetadata(description))
     )
       throw new PendingPresentation();
     this.resultTime = time;
@@ -3283,6 +3296,11 @@ class ManualPresentationSession {
     if (previous) this.retireSourceProvider(previous);
   }
 
+  private needsSourceMetadata(scene: Description) {
+    // No loadedmetadata event can arrive when the timeline contains only audio or backgrounds.
+    return !scene.montage || scene.montage.sequence.sources.some(isSequenceVideo);
+  }
+
   private canDecodeSource() {
     return typeof VideoDecoder !== 'undefined' && typeof VideoFrame !== 'undefined';
   }
@@ -3334,18 +3352,24 @@ class ManualPresentationSession {
     };
   }
 
-  private async prepareSource(time: number, signal: AbortSignal) {
+  private async prepareSource(time: number, montage: Description['montage'], signal: AbortSignal) {
     const provider = (this.sourceProvider ??= createPreviewSourceProvider({
       preparedPlayback: this.rollout.preparedScene,
     }));
     let lease: PreparedPreviewSourceLease | null = null;
     const demand = this.sourceDemand(time);
     try {
-      if (!this.sourceUnsupported)
+      if (montage && this.drawing) {
+        const { demands } = await planSequenceFrame(montage, time, signal);
+        if (demands.length) {
+          lease = await provider.acquire(demands, signal, { discontinuity: true });
+          if (!lease) throw new Error('Missing sequence frame.');
+        }
+      } else if (!this.sourceUnsupported)
         lease = await provider.acquire([demand], signal, { discontinuity: true });
       signal.throwIfAborted();
       if (this.disposed || this.sourceProvider !== provider) throw new PendingPresentation();
-      if (!lease) {
+      if (!lease && !montage) {
         this.sourceUnsupported = true;
         const html = (this.htmlSourceProvider ??= createPreviewHtmlSourceProvider());
         lease = await html.acquire([demand], signal);
@@ -3447,6 +3471,16 @@ class ManualPresentationSession {
         'sourceAcquire',
         signal,
         () => {
+          if (args.description.montage && this.drawing)
+            return acquireSequenceFrame(
+              args.description.montage,
+              this.drawing,
+              provider,
+              args.time,
+              signal,
+              { discontinuity },
+              this.effectivePreparationFps()
+            );
           if (usingCompatibilitySource) {
             if (!html) throw new PendingPresentation();
             return html.acquire([this.sourceDemand(sourceTime)], signal);
@@ -5080,6 +5114,7 @@ class ManualPresentationSession {
     this.cameraSource?.dispose();
     this.clearFront();
     this.renderer.dispose();
+    this.drawing?.dispose();
     this.admission.resources.dispose();
   }
 }

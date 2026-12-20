@@ -7,7 +7,10 @@ import type { VideoWorkspaceSnapshot } from '../persistence/review-workspaces/co
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import { parseVideoWorkspace } from '../persistence/review-workspaces/parser';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
-import { useReviewAdvanced } from './use-advanced';
+import { useReviewAdvanced, useReviewUiBuffer, ReviewUiBufferContext } from './use-advanced';
+import { useSequenceResource } from './use-sequence';
+import type { LoadedReview } from './use-session';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
 
 let root: Root;
 let writer: ReturnType<typeof useReviewAdvanced>;
@@ -236,4 +239,53 @@ it('publishes locally drained edits durably on pagehide before the idle timer ex
   const published = parseVideoWorkspace(save.mock.lastCall?.[0].workspace);
   expect(published?.history).toHaveLength(1);
   expect(session.getSnapshot().document.advancedContent.audio.original.volume).toBe(1.25);
+});
+
+it('collapses a hidden hold for the transport before the mode autosave and restores it on reversal', async () => {
+  const { session } = setup();
+  act(() => root.render(null));
+  const snapshot = session.getSnapshot();
+  const sequence = sequenceFixture(4);
+  sequence.tracks[0]!.clips[0]!.holds = [
+    {
+      id: 'pause',
+      at: 2,
+      frameTime: 2,
+      frameDuration: 1 / 30,
+      duration: 2,
+      shiftAudio: true,
+      shiftCamera: false,
+    },
+  ];
+  const mounted = { ...snapshot, document: { ...snapshot.document, sequence } };
+  vi.spyOn(session, 'getSnapshot').mockReturnValue(mounted);
+  const loaded = {
+    session,
+    snapshot: mounted.snapshot,
+    source: mounted.snapshot.workspace.source,
+    sequenceMedia: {},
+  } as unknown as LoadedReview;
+  let duration = 0;
+  function Inspector() {
+    writer = useReviewAdvanced(session);
+    return null;
+  }
+  function Harness() {
+    const buffer = useReviewUiBuffer();
+    duration = useSequenceResource(loaded, buffer[0]?.value.ui).resource.source.duration;
+    return (
+      <ReviewUiBufferContext.Provider value={buffer}>
+        <Inspector />
+      </ReviewUiBufferContext.Provider>
+    );
+  }
+  act(() => root.render(<Harness />));
+  act(() => writer.setMode('advanced'));
+  expect(duration).toBe(6);
+  act(() => writer.setMode('basic'));
+  expect(writer.pending).toBe(true);
+  expect(duration).toBe(4);
+  act(() => writer.setMode('advanced'));
+  expect(duration).toBe(6);
+  act(() => writer.reset());
 });

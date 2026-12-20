@@ -6,6 +6,112 @@ import { expect, it, vi } from 'vitest';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
 import { createGalleryAgentSession, bindGalleryAgentSession } from './agent-session';
+import { sequenceBackupWorkspace } from '../../composition/persistence/review-workspaces/backup-restore.test-support';
+import * as tracking from '../../workflows/video-review/track-region';
+
+it('follows a new shape against B only on an unambiguous part of the output and releases the read', async () => {
+  const workspace = sequenceBackupWorkspace(1);
+  workspace.advanced.ui.mode = 'advanced';
+  const session = createVideoReviewSession({ workspace, draft: null });
+  session.setAutosaveEnabled(false);
+  const file = new File(['second'], 'B.webm');
+  const release = vi.fn();
+  const read = vi.fn(async () => ({ file }));
+  const bind = vi.fn(() => ({ read, release }));
+  const context = {
+    resource: {
+      session,
+      file: new File(['first'], 'A.webm'),
+      sequenceMedia: { bind },
+      source: workspace.source,
+    },
+    exporter: { index: { boundaries: [0, 2], audioCodec: 'opus' } },
+  } as unknown as import('./agent-output').OutputContext;
+  const agent = createGalleryAgentSession(
+    session,
+    () => true,
+    () => context
+  );
+  const spy = vi.spyOn(tracking, 'trackRegion').mockImplementation(async (plan) => {
+    expect(plan.file).toBe(file);
+    expect(plan.physical?.segment).toMatchObject({ sourceStart: 0, sourceEnd: 4 });
+    const annotationEffects = plan.content.annotationEffects!;
+    return {
+      clip: annotationEffects.shapeClips![0]!,
+      content: { ...plan.content, annotationEffects },
+      report: { keys: 0, through: plan.at, manualAt: plan.at },
+    };
+  });
+  try {
+    const { version } = await agent.execute({ type: 'project.inspect' });
+    const preview = (at: number) =>
+      agent.execute({
+        type: 'edit.batch',
+        dryRun: true,
+        version,
+        requestId: crypto.randomUUID(),
+        operations: [
+          {
+            type: 'shape.create',
+            timeDomain: 'result',
+            ref: 'row',
+            start: at,
+            end: 3.9,
+            source: { x: 0.1, y: 0.3, width: 0.5, height: 0.2 },
+          },
+        ],
+        follow: { id: '$row', at },
+      });
+    await expect(preview(1)).rejects.toThrow('choose-source');
+    expect(bind).not.toHaveBeenCalled();
+    await expect(preview(2.2)).resolves.toMatchObject({
+      applied: false,
+      follow: { manualAt: 2.2 },
+    });
+    expect(read).toHaveBeenCalledWith('B', expect.any(AbortSignal));
+    expect(release).toHaveBeenCalledOnce();
+    expect(session.getSnapshot().dirty).toBe(false);
+  } finally {
+    spy.mockRestore();
+    agent.close();
+    await session.dispose();
+  }
+});
+
+it.each([1, 2] as const)(
+  'checks a chosen original against the active cursor %i before navigation',
+  async (cursor) => {
+    const session = createVideoReviewSession({
+      workspace: sequenceBackupWorkspace(cursor),
+      draft: null,
+    });
+    const target = new EventTarget();
+    vi.stubGlobal('window', target);
+    const unbind = bindGalleryAgentSession(
+      session,
+      () => true,
+      () => {
+        throw new Error('unexpected-media');
+      }
+    );
+    try {
+      const command = Reflect.get(target, 'sniptaleGalleryCommand');
+      const original = Reflect.get(command, 'originalId');
+      expect(original('B')).toBe('project-asset:two');
+      expect(() => original('project-asset:two')).toThrow('missing-source');
+      if (cursor === 1) expect(() => original()).toThrow('choose-source');
+      else {
+        expect(original()).toBe('project-asset:two');
+        expect(() => original('A')).toThrow('missing-source');
+      }
+      expect(session.getSnapshot().dirty).toBe(false);
+    } finally {
+      unbind();
+      await session.dispose();
+      vi.unstubAllGlobals();
+    }
+  }
+);
 
 function open(
   context?: Parameters<typeof createGalleryAgentSession>[2],

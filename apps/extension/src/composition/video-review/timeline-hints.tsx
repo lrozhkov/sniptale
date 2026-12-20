@@ -76,7 +76,7 @@ function supportsAriaLabel(node: Element): boolean {
 function getSuppressedTrackContent(target: Element): Element | null {
   const trackContent = target.closest('[data-review-track-content]');
   if (!trackContent || trackContent.closest('[data-review-track="text"]')) return null;
-  if (target.closest('[data-review-markers]')) return null;
+  if (target.closest('[data-review-markers],[data-review-clip-target]')) return null;
   return trackContent;
 }
 

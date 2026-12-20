@@ -16,6 +16,8 @@ import { PreviewLoadingOverlay } from './preview-loading-overlay';
 /** Inspector framing changes image crop only; the scene placement is edited on the main canvas. */
 export function ReviewWebcamCropPreview(props: {
   camera: QuickEditWebcam;
+  /** A borrowed URL belongs to the mounted sequence owner until this signal aborts. */
+  sourceUrl?: (signal: AbortSignal) => Promise<string>;
   crop: QuickEditWebcamCrop;
   time: number;
   width: number;
@@ -291,8 +293,10 @@ function useWebcamCropFrame(
           time >= displayedEnd))
     : htmlReady && (!inPane || publishedCurrentTime);
   const paintReady = managed ? !!currentSource && !failed : htmlReady;
+  const { sourceUrl } = props;
   useEffect(() => {
     const media = video.current!;
+    const lease = new AbortController();
     let disposed = false,
       url: string | undefined;
     paint.current?.cancel();
@@ -337,14 +341,17 @@ function useWebcamCropFrame(
     media.addEventListener('loadeddata', loaded);
     media.addEventListener('seeked', loaded);
     media.addEventListener('error', mediaError);
-    void resolveReviewAssetBytes(props.camera.assetId)
-      .then((blob) => {
+    const source = sourceUrl
+      ? sourceUrl(lease.signal)
+      : resolveReviewAssetBytes(props.camera.assetId);
+    void source
+      .then((resource) => {
         if (disposed) return;
-        if (!blob) {
+        if (!resource) {
           error();
           return;
         }
-        url = URL.createObjectURL(blob);
+        url = typeof resource === 'string' ? resource : URL.createObjectURL(resource);
         setAsset({ assetId: props.camera.assetId, attempt, url });
         media.src = url;
         media.load();
@@ -360,9 +367,10 @@ function useWebcamCropFrame(
       media.pause();
       media.removeAttribute('src');
       media.load();
-      if (url) URL.revokeObjectURL(url);
+      if (url && !sourceUrl) URL.revokeObjectURL(url);
+      lease.abort();
     };
-  }, [props.camera.assetId, attempt, managed]);
+  }, [props.camera.assetId, sourceUrl, attempt, managed]);
   useEffect(() => {
     const media = video.current;
     paint.current?.cancel();

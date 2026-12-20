@@ -38,6 +38,9 @@ vi.mock('mediabunny', () => ({
   BlobSource: class {},
   Input: class {
     dispose() {}
+    async getPrimaryAudioTrack() {
+      return null;
+    }
     async getPrimaryVideoTrack() {
       return { getDisplayWidth: async () => 160, getDisplayHeight: async () => 90 };
     }

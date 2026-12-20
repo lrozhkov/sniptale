@@ -1,3 +1,7 @@
+import { projectSequenceVisuals } from '../../features/video/review/montage/materials';
+import { canvasClicks, canvasCursorMotions } from '../../features/video/review/montage/events';
+import { useSequenceExecution } from './use-sequence';
+import { useSequenceEvents } from './use-sequence-events';
 import { useReviewRemovalSource } from './review-removal';
 import {
   advanceReviewTimelineDragIntent,
@@ -73,12 +77,19 @@ import {
   type ReviewTimelinePointerCapture,
 } from './use-review-selection';
 import { useReviewEditorWiring } from './use-review-wiring';
+import { useSequenceStyles } from './use-sequence-styles';
+import { useSequenceAudio } from './use-sequence-audio';
+import { useSequenceSelection } from './use-sequence-selection';
 import { useReviewEditingTools } from './use-review-editing';
 import { useReviewWebcamEditor } from './webcam-editor';
 import { computeQuickEditSceneSize } from '../../features/video/review/advanced/scene';
 import { buildReviewTimeMap, type ReviewTimeSegment } from '../../features/video/review/timeline';
 
-export function useReviewEditorState(resource: LoadedReview, mappedOriginal = false) {
+export function useReviewEditorState(
+  resource: LoadedReview,
+  mappedOriginal = false,
+  review?: LoadedReview['review']
+) {
   const core = useReviewEditorCore(resource, mappedOriginal);
   useReviewRemovalSource(core.advancedState.readCurrentContent);
   const {
@@ -128,7 +139,10 @@ export function useReviewEditorState(resource: LoadedReview, mappedOriginal = fa
     });
   };
   const wiring = useReviewEditorWiring({
+    review,
     commands: core.commands,
+    sequenceAudio: core.sequenceAudio,
+    sequenceSelection: core.sequenceSelection,
     session,
     document: snapshot.document,
     advanced,
@@ -168,6 +182,12 @@ export function useReviewEditorState(resource: LoadedReview, mappedOriginal = fa
     cuts,
   });
   core.selectionNavigation.current = (selection, context, intent) => {
+    if (selection.kind === 'telemetry') {
+      const owner = wiring.projected.markers.find(
+        (marker) => marker.ref.kind === selection.ref.kind && marker.ref.id === selection.ref.id
+      )?.sequenceEvent;
+      if (owner) core.sequenceSelection.select(owner.trackId);
+    }
     const currentDocument = core.session.getSnapshot().document;
     const currentAdvanced = core.advancedState.readCurrent();
     const target = reviewSelectionSeekTarget(
@@ -206,11 +226,17 @@ export function useReviewEditorState(resource: LoadedReview, mappedOriginal = fa
   const clickCues = useMemo(
     () =>
       scheduleReviewClicks(
-        wiring.projected.markers,
+        canvasClicks(core.eventSequence, wiring.projected.markers),
         mouseApplied ? (advanced.clickAnimations ?? []) : [],
         core.timeline.timeMap.getSegments()
       ),
-    [wiring.projected.markers, mouseApplied, advanced.clickAnimations, core.timeline.timeMap]
+    [
+      core.eventSequence,
+      wiring.projected.markers,
+      mouseApplied,
+      advanced.clickAnimations,
+      core.timeline.timeMap,
+    ]
   );
   const keyCues = useMemo(
     () =>
@@ -289,7 +315,7 @@ export function useReviewEditorState(resource: LoadedReview, mappedOriginal = fa
     commands: core.commands,
     session,
     advanced: state.advanced,
-    advancedState,
+    advancedState: core.styleState,
     sourceDuration: source.duration,
     edits: effectiveEdits,
     time: state.time,
@@ -303,6 +329,7 @@ export function useReviewEditorState(resource: LoadedReview, mappedOriginal = fa
     select: state.setActiveSelection,
     backgroundImport: core.backgroundImport,
     canEdit: () =>
+      !core.styleTrack?.locked &&
       !state.busy &&
       state.exporter.phase === 'idle' &&
       (!composer.getCurrent().annotation || !composer.getCurrent().before) &&
@@ -351,11 +378,19 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
       1,
       ...styles.map((style) => Math.max(style.before, style.after) + Math.abs(style.offset))
     ) * Math.max(1, ...timeline.timeline.timeMap.getSegments().map((segment) => segment.rate));
-  const previewHistory = useReviewRecordingHistory(resource, timeline.time, base.activeSelection, {
-    reach,
-    clock: timeline.playheadClock,
-    interactionTimeline: base.advanced.interactionTimeline,
-  });
+  const layerContext = useSequenceExecution()?.layerContext;
+  const eventSequence = layerContext?.sequence;
+  const historyResource = eventSequence ? { source: resource.source, telemetry: null } : resource;
+  const previewHistory = useReviewRecordingHistory(
+    historyResource,
+    timeline.time,
+    base.activeSelection,
+    {
+      reach,
+      clock: timeline.playheadClock,
+      interactionTimeline: base.advanced.interactionTimeline,
+    }
+  );
   const [visibleHistory, setVisibleHistory] = useState<{
     project: LoadedReview['historyProject'];
     start: number;
@@ -378,7 +413,7 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
     [resource.historyProject]
   );
   const timelineHistory = useReviewRecordingHistory(
-    resource,
+    historyResource,
     (historyRange.start + historyRange.end) / 2,
     base.activeSelection,
     {
@@ -387,7 +422,14 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
       interactionTimeline: base.advanced.interactionTimeline,
     }
   );
-  const history = {
+  const sequenceHistory = useSequenceEvents(
+    layerContext,
+    historyRange,
+    resource.source.duration,
+    timeline.time,
+    !!base.advanced.keyAnimations?.some((style) => style.enabled)
+  );
+  const history = sequenceHistory ?? {
     telemetry: previewHistory.telemetry,
     incomplete: previewHistory.incomplete,
     failed: previewHistory.failed || timelineHistory.failed,
@@ -399,6 +441,7 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
     },
   };
   const historyTelemetry = useMemo(() => {
+    if (eventSequence) return sequenceHistory?.telemetry ?? null;
     if (!resource.historyProject || !previewHistory.telemetry) return resource.telemetry;
     const markers = new Map(
       [
@@ -416,6 +459,8 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
     resource.source.duration,
     previewHistory.telemetry,
     timelineHistory.telemetry,
+    eventSequence,
+    sequenceHistory?.telemetry,
   ]);
   const presentationPending = useRef(false);
   const webcamResultClock =
@@ -512,21 +557,27 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
       !base.composer.getCurrent().annotation &&
       base.advanced.ui.mode === 'advanced',
   });
-  const features = useMemo(
-    () =>
-      resolveQuickEditEffectiveState(base.advanced, {
-        facts: previewHistory.cameraTelemetry,
-        source: resource.source,
-      }),
-    [base.advanced, previewHistory.cameraTelemetry, resource.source]
-  );
+  const features = useMemo(() => {
+    const effective = resolveQuickEditEffectiveState(base.advanced, {
+      facts: previewHistory.cameraTelemetry,
+      source: resource.source,
+    });
+    if (eventSequence)
+      effective.cursorMotions = canvasCursorMotions(eventSequence, effective.cursorMotions);
+    return effective;
+  }, [base.advanced, previewHistory.cameraTelemetry, resource.source, eventSequence]);
   presentationPending.current = presentation.pending;
   const annotationEffects = useReviewAnnotationEffects(
     {
       commands,
       session: base.session,
       lane: base.advanced.annotationEffects,
-      readLane: () => base.advancedState.readCurrentContent().annotationEffects,
+      readLane: () =>
+        projectSequenceVisuals(
+          base.session.getSnapshot().document.sequence,
+          base.advancedState.readCurrentContent(),
+          true
+        ).annotationEffects,
       setLane: base.advancedState.setAnnotationEffects,
       setOutputVisible: (visible) =>
         base.advancedState.setTrackOutputVisibility('annotationEffects', visible),
@@ -571,28 +622,23 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
   base.commandAdmission.current = beforeAction;
   const cursorHistoryCapability = useMemo(
     () =>
-      resolveReviewCursorHistoryCapability(historyTelemetry ?? resource.telemetry, {
+      resolveReviewCursorHistoryCapability(historyTelemetry, {
         initialLoading: history.initialLoading,
         incomplete: history.incomplete,
         failed: history.failed,
       }),
-    [
-      historyTelemetry,
-      resource.telemetry,
-      history.initialLoading,
-      history.incomplete,
-      history.failed,
-    ]
+    [historyTelemetry, history.initialLoading, history.incomplete, history.failed]
   );
   return {
     ...base,
     ...timeline,
     commands,
     history,
+    eventSequence,
     historyTelemetry,
     cursorHistoryCapability,
     setHistoryRange,
-    cursorArchiveAvailable: !!resource.telemetry?.cursorTrajectory?.totalSamples,
+    cursorArchiveAvailable: !!historyTelemetry?.cursorTrajectory?.totalSamples,
     features,
     performAction: async (action: () => Promise<boolean>) => {
       await annotationEffects.flush();
@@ -655,16 +701,25 @@ function useReviewEditorBase(resource: LoadedReview) {
       return next;
     }
     const edits = retainReviewJsonField(previous.edits, next.edits);
+    const sequence = retainReviewJsonField(previous.sequence, next.sequence);
     const annotations = retainReviewJsonField(previous.annotations, next.annotations);
     const canvasComments = retainReviewJsonField(previous.canvasComments, next.canvasComments);
     const advancedContent = retainReviewJsonField(previous.advancedContent, next.advancedContent);
     const value =
+      sequence === previous.sequence &&
       edits === previous.edits &&
       annotations === previous.annotations &&
       canvasComments === previous.canvasComments &&
       advancedContent === previous.advancedContent
         ? previous
-        : { ...next, edits, annotations, canvasComments, advancedContent };
+        : {
+            ...next,
+            ...(sequence ? { sequence } : {}),
+            edits,
+            annotations,
+            canvasComments,
+            advancedContent,
+          };
     previousDocument.current = { session, value };
     return value;
   }, [session, rawSnapshot.document]);
@@ -703,6 +758,11 @@ function useReviewEditorBase(resource: LoadedReview) {
   const scopedTimelinePointer = useRef<PendingTimelinePointer | null>(null);
   const timelinePointer = useMemo<ReviewTimelinePointerCapture>(
     () => ({
+      consume: () => {
+        const entry = pendingTimelinePointer.current;
+        pendingTimelinePointer.current = null;
+        return entry && !entry.cancelled ? entry.displayTime : undefined;
+      },
       capture: (pointerId, startX, displayTime) => {
         if (pendingTimelinePointer.current) pendingTimelinePointer.current.cancelled = true;
         if (activeTimelinePointer.current) activeTimelinePointer.current.cancelled = true;
@@ -806,11 +866,39 @@ function useReviewEditorBase(resource: LoadedReview) {
     () => setMessage(translate('gallery.videoReview.trackEditBlocked')),
     [setMessage]
   );
-  const advancedState = useReviewAdvanced(session, beforeEdit, reportLocked);
+  const sequenceSelection = useSequenceSelection(snapshot.document.sequence);
+  const sharedAdvanced = useReviewAdvanced(
+    session,
+    beforeEdit,
+    reportLocked,
+    sequenceSelection.trackId
+  );
+  const styleTrack = snapshot.document.sequence?.tracks.find(
+    (track) => track.id === sequenceSelection.trackId
+  );
+  const { advancedState: styledState, styleState } = useSequenceStyles(
+    session,
+    sharedAdvanced,
+    styleTrack,
+    () => setMessage(translate('gallery.videoReview.sequenceFailed'))
+  );
+  const { advancedState, sequenceAudio } = useSequenceAudio(
+    session,
+    styledState,
+    snapshot.document.sequence,
+    sequenceSelection.trackId,
+    beforeEdit,
+    () => setMessage(translate('gallery.videoReview.sequenceFailed'))
+  );
   const advanced = advancedState.advanced;
   const features = useMemo(
-    () => resolveQuickEditEffectiveState(advanced, { facts: resource.telemetry, source }),
-    [advanced, resource.telemetry, source]
+    () =>
+      resolveQuickEditEffectiveState(
+        sharedAdvanced.advanced,
+        { facts: resource.telemetry, source },
+        snapshot.document.sequence
+      ),
+    [sharedAdvanced.advanced, resource.telemetry, source, snapshot.document.sequence]
   );
   const [selection, publishSelection] = useState<ReviewAnchor>(
     composer.annotation?.anchor.kind === 'point' || composer.annotation?.anchor.kind === 'range'
@@ -1010,19 +1098,31 @@ function useReviewEditorBase(resource: LoadedReview) {
         return transitions.perform(() => raw(action, success, rawOptions));
       })
     );
+  const activeVideo = useRef(sequenceSelection);
+  activeVideo.current = sequenceSelection;
   const backgroundImport = useReviewBackgroundImport({
     upload: resource.upload,
-    advanced: advancedState,
+    advanced: styleState,
     session,
     allowed: () =>
       !actionBusy &&
       exporter.phase === 'idle' &&
       !composer.getCurrent().annotation &&
       advanced.ui.mode === 'advanced',
-    isTargetActive: (target) =>
-      target.kind === 'base' ||
-      (activeSelectionRef.current.kind === 'source-style' &&
-        activeSelectionRef.current.id === target.id),
+    isTargetActive(target) {
+      if (target.kind === 'base') return true;
+      if (target.kind === 'layer')
+        return (
+          activeVideo.current.trackId === target.layer.trackId &&
+          (!target.layer.clipId ||
+            !activeVideo.current.clipId ||
+            activeVideo.current.clipId === target.layer.clipId)
+        );
+      return (
+        activeSelectionRef.current.kind === 'source-style' &&
+        activeSelectionRef.current.id === target.id
+      );
+    },
   });
   const nonTransitionBusy = actionBusy || backgroundImport.pending;
   const nonResizeBusy =
@@ -1030,6 +1130,10 @@ function useReviewEditorBase(resource: LoadedReview) {
   const busy = nonTransitionBusy || transitions.pending;
   return {
     session,
+    sequenceSelection,
+    styleState,
+    styleTrack,
+    sequenceAudio,
     stopForEdit,
     commandPort,
     commandRuntime,
@@ -1151,11 +1255,13 @@ function useReviewEditorTimeline(
     seekRevision,
     navigationRevision,
     actionSoundPreview,
+    sequenceAudition,
   } = useReviewTransport({
     resource,
     mode: advanced.ui.mode,
     edits: effectiveEdits,
     originalAudio: features.originalAudio,
+    sequenceMix: features.sequenceMix,
     voiceover: features.voiceover,
     music: features.music,
     ...(advanced.actionAudio ? { actionAudio: advanced.actionAudio } : {}),
@@ -1217,7 +1323,23 @@ function useReviewEditorTimeline(
       return { position: status.position, playing: status.playing };
     },
   };
+  const sequenceSelection = base.sequenceSelection;
+  const selectedRange =
+    playbackRange ??
+    (activeSelection.kind === 'none' && selection.kind === 'range' ? selection : null);
+  const [selectionHint, setSelectionHint] = useState(false);
+  useEffect(() => {
+    if (!selectionHint) return;
+    if (selectedRange) {
+      setSelectionHint(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setSelectionHint(false), 3000);
+    return () => window.clearTimeout(timer);
+  }, [selectionHint, selectedRange]);
   const { zoom, cuts } = useReviewEditingTools({
+    sequence: snapshot.document.sequence,
+    sequenceSelection,
     commands: base.commands,
     advancedState,
     zoom: advanced.zoom,
@@ -1229,13 +1351,11 @@ function useReviewEditorTimeline(
     file: resource.file,
     timelineSelection: (() => {
       const currentTime = time;
-      const target = reviewInsertionTarget(
-        currentTime,
-        playbackRange ??
-          (activeSelection.kind === 'none' && selection.kind === 'range' ? selection : null)
-      );
+      const target = snapshot.document.sequence
+        ? selectedRange
+        : reviewInsertionTarget(currentTime, selectedRange);
       return target
-        ? { kind: 'range' as const, ...target }
+        ? { kind: 'range' as const, start: target.start, end: target.end }
         : { kind: 'point' as const, time: currentTime };
     })(),
     exporter,
@@ -1243,8 +1363,15 @@ function useReviewEditorTimeline(
     pause,
     seek,
     seekResult,
-    setTimelineSelection: setSelection,
-    onInvalid: () => setMessage(translate('gallery.videoReview.invalidEditRange')),
+    setTimelineSelection: (next) => {
+      if (snapshot.document.sequence && playbackRange && next.kind === 'point')
+        setPlaybackRange(null);
+      setSelection(next);
+    },
+    onInvalid: (reason) => {
+      if (reason === 'selection-required') setSelectionHint(true);
+      else setMessage(translate('gallery.videoReview.invalidEditRange'));
+    },
     onConflict: (conflict) => setMessage(translate(simpleEditConflictMessageKey(conflict))),
     session,
     run: (action, options) => run(action, undefined, options),
@@ -1253,6 +1380,7 @@ function useReviewEditorTimeline(
   });
   return {
     actionSoundPreview,
+    sequenceAudition,
     video,
     pause,
     seekResult,
@@ -1278,6 +1406,8 @@ function useReviewEditorTimeline(
     timeline,
     zoom,
     cuts,
+    sequenceSelection,
+    selectionHint: selectionHint && !selectedRange,
   };
 }
 
@@ -1311,10 +1441,13 @@ function assembleReviewEditorState(
             core.advanced,
             core.source.duration,
             projected.markers,
-            wiring.exporter.index === null || !!wiring.exporter.index.audioCodec
+            snapshot.document.sequence
+              ? !!core.sequenceAudio
+              : wiring.exporter.index === null || !!wiring.exporter.index.audioCodec
           ),
     editing: { ...cuts, exporter: wiring.exporter },
     moveHistory: wiring.moveHistory,
+    manualSave: wiring.manualSave,
     annotationToolCancellation: wiring.annotationToolCancellation,
     audio,
     text,

@@ -1,3 +1,4 @@
+import { durationOf } from '../../features/video/review/document';
 import { z } from 'zod';
 import { advanceReviewJob, reviewDraft } from '../../features/video/review/jobs';
 import { parseReviewAnnotation } from '../../features/video/review/validation';
@@ -64,7 +65,8 @@ export function writeReviewTask(
         };
       return undefined;
     }
-    const duration = session.getSnapshot().snapshot.workspace.source.duration;
+    const state = session.getSnapshot();
+    const duration = durationOf(state.document, state.snapshot.workspace.source);
     const before = parseReviewAnnotation(input.before, duration);
     const after = parseReviewAnnotation(input.after, duration);
     if (!after || (!before && input.before !== null) || after.id !== (before?.id ?? input.id))

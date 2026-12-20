@@ -819,3 +819,53 @@ it.each([
     }
   }
 );
+
+it('borrows sequence media without reading it as a legacy camera or revoking the owner URL', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  );
+  const revoke = vi.fn();
+  vi.stubGlobal('URL', { createObjectURL: vi.fn(), revokeObjectURL: revoke });
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const camera = createQuickEditWebcam(
+    'video',
+    { width: 100, height: 100 },
+    { width: 100, height: 100 }
+  );
+  const release = vi.fn();
+  const sourceUrl = vi.fn(async (signal: AbortSignal) => {
+    signal.addEventListener('abort', release, { once: true });
+    return 'blob:borrowed';
+  });
+  try {
+    await act(async () =>
+      root.render(
+        <ReviewWebcamCropPreview
+          sourceUrl={sourceUrl}
+          camera={camera}
+          time={2}
+          crop={camera.appearance}
+          width={100}
+          height={100}
+          onChange={vi.fn()}
+        />
+      )
+    );
+    expect(host.querySelector('video')?.getAttribute('src')).toBe('blob:borrowed');
+    expect(sourceUrl).toHaveBeenCalledOnce();
+    expect(resolveReviewAssetBytes).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+  }
+  expect(release).toHaveBeenCalledOnce();
+  expect(revoke).not.toHaveBeenCalled();
+});

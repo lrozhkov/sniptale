@@ -1,4 +1,6 @@
-import { ReviewAnnotationTextOverlay } from './annotation-text-overlay';
+import { SequenceWindowPlane } from './sequence-window';
+import { ReviewSequenceOverlay, selectedSequenceGeometry } from './sequence-overlay';
+import { useSequenceExecution } from './use-sequence';
 import { ReviewCursorMotionOverlay } from './cursor-motion-overlay';
 import type {
   ReviewPreviewPresentationStatus,
@@ -10,10 +12,7 @@ import {
 } from '../../workflows/video-review/gpu-preview-geometry';
 import { ReviewSceneVideo, ReviewRegionOverlay } from './stage-video';
 import { ReviewCursorPathOverlay } from './cursor-path-overlay';
-import {
-  ReviewAnnotationOverlay,
-  type ReviewAnnotationEditing,
-} from './annotation-effects-overlay';
+import type { ReviewAnnotationEditing } from './annotation-effects-overlay';
 import {
   presentationMainColorOpacity,
   presentationMainColor,
@@ -463,7 +462,8 @@ export function ReviewStage(inputProps: ReviewStageProps) {
   );
   const viewport = useReviewStageViewport(host);
   const drawingHandlers = useRef<StageDrawingHandlers | null>(null);
-  const reportInputs = useRef({ props, viewport });
+  const montage = useSequenceExecution();
+  const reportInputs = useRef({ props, viewport, montage });
   const reportGeometry = useCallback(() => {
     const current = reportInputs.current;
     const accepted = geometrySource.read()?.geometry ?? null;
@@ -472,11 +472,17 @@ export function ReviewStage(inputProps: ReviewStageProps) {
     const comments = reviewStageCommentGeometry(represented, geometry, accepted);
     if (comments) current.props.comments?.onGeometry?.(comments);
     (current.props.onAnnotationGeometry ?? current.props.annotationEditing?.editor.setGeometry)?.(
-      geometry.annotationGeometry
+      selectedSequenceGeometry(
+        current.montage,
+        current.props.annotationEditing,
+        geometry.annotationGeometry,
+        geometry.size,
+        accepted?.resultTime ?? current.props.annotationEditing?.time ?? 0
+      )
     );
   }, [geometrySource]);
   useLayoutEffect(() => {
-    reportInputs.current = { props, viewport };
+    reportInputs.current = { props, viewport, montage };
     reportGeometry();
   });
   useLayoutEffect(() => geometrySource.subscribe(reportGeometry), [geometrySource, reportGeometry]);
@@ -761,6 +767,9 @@ export function ReviewStage(inputProps: ReviewStageProps) {
           }
           afterAnnotation={props.previewOverlay}
         />
+        {manual && !props.drawing && !props.preview?.playing && (
+          <SequenceWindowPlane width={size.width} height={size.height} />
+        )}
       </div>
       <ReviewStagePresentationFeedback
         presentation={presentation}
@@ -961,20 +970,13 @@ function ReviewStageGeometryLayers({
       ) : null}
       {beforeAnnotation}
       {props.annotationEditing && annotationGeometry && (
-        <>
-          <ReviewAnnotationOverlay
-            binding={props.annotationEditing}
-            geometry={annotationGeometry}
-            size={size}
-            splitScreen={splitScreen}
-          />
-          <ReviewAnnotationTextOverlay
-            binding={props.annotationEditing}
-            geometry={annotationGeometry}
-            size={size}
-            splitScreen={splitScreen}
-          />
-        </>
+        <ReviewSequenceOverlay
+          binding={props.annotationEditing}
+          geometry={annotationGeometry}
+          size={size}
+          splitScreen={splitScreen}
+          time={splitResultTime}
+        />
       )}
       {afterAnnotation}
     </>

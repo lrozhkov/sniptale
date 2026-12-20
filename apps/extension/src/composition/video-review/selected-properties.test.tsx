@@ -515,6 +515,7 @@ async function desktopArchive() {
 async function mountDesktop(
   options: {
     retired?: boolean;
+    appendedFocus?: boolean;
     playback?: boolean;
     spatial?: boolean;
     edits?: ReviewEdit[];
@@ -547,6 +548,25 @@ async function mountDesktop(
     zoom: { enabled: true, regions: [initial] },
     ...(options.inlinePath ? { cursorFocusPath: options.inlinePath } : {}),
   };
+  if (options.appendedFocus) {
+    const start = 28;
+    const end = 32;
+    advanced.focusTimeline = buildReviewTimeMap(end, []);
+    advanced.zoom.regions = [
+      {
+        ...initial,
+        start,
+        end,
+        visualAnchor: [{ start, end, offset: 0, rate: 1 }],
+        keys: [0, 0.25, 1].map((at, index) => ({
+          id: 'key-' + index,
+          at,
+          family: 'zoom' as const,
+          transform: initial.transform,
+        })),
+      },
+    ];
+  }
   const setZoom = vi.fn(
     (update: Parameters<Parameters<typeof useReviewZoomEditor>[0]['setZoom']>[0]) => {
       advanced = {
@@ -575,13 +595,18 @@ async function mountDesktop(
     const zoom = useReviewZoomEditor({
       zoom: advanced.zoom,
       setZoom,
-      timelineDuration: data.source.duration,
+      timelineDuration: options.appendedFocus ? 32 : data.source.duration,
       selection: selectedId,
+      ...(options.appendedFocus ? { selectedKeyId: 'key-1' } : {}),
     });
     return (
       <ReviewSelectedProperties
         {...({
-          selection: { kind: 'zoom', id: selectedId },
+          selection: {
+            kind: 'zoom',
+            id: selectedId,
+            keyId: options.appendedFocus ? 'key-1' : undefined,
+          },
           advanced,
           zoom,
           resource,
@@ -652,6 +677,12 @@ async function mountDesktop(
     },
   };
 }
+
+it('samples a material key past the first recording on the result timeline', async () => {
+  const view = await mountDesktop({ appendedFocus: true });
+  expect(view.host.querySelector('[data-preview-id]')).toBeTruthy();
+  expect(archive.mini.mock.lastCall?.[0].focus?.time).toBe(29);
+});
 
 it('enables Cursor for a Desktop archive with null cursorTrack and prepares mini facts', async () => {
   const view = await mountDesktop();

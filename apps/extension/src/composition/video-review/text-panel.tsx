@@ -43,9 +43,8 @@ import {
   type FragmentVoiceStatus,
 } from './text-fragment-drawer';
 import { ReviewInspectorDetailDrawer } from './preset-drawer';
-import type { ReviewTextSelection } from './speech-phrase';
+import { reviewTextJumpInterval, type ReviewTextSelection } from './speech-phrase';
 import { useReviewTrackListVisible } from './track-workspace';
-import { formatSpeechTime } from './speech-audition';
 import {
   ReviewButton,
   reviewDeleteButtonClassName,
@@ -802,7 +801,7 @@ function ReviewTextListRow({
   const descriptionId = useId();
   const editDescriptionId = `${descriptionId}-edit`;
   const jumpDescriptionId = `${descriptionId}-jump`;
-  const interval = `${formatSpeechTime(fragment.start)}–${formatSpeechTime(fragment.end)}`;
+  const { interval, available } = reviewTextJumpInterval(fragment);
   const jumpDescription = `${index + 1} · ${interval}`;
   const exactText = fragment.text || translate('gallery.videoReview.speechText');
   const displayTitle =
@@ -866,10 +865,11 @@ function ReviewTextListRow({
             aria-describedby={jumpDescriptionId}
             title={`${translate('gallery.videoReview.speechJump')} · ${jumpDescription}`}
             onClick={onJump}
+            disabled={!available}
           >
             <span className="tabular-nums">{index + 1}</span>
             <span aria-hidden="true">·</span>
-            <span className="tabular-nums">{interval}</span>
+            <span className="truncate tabular-nums">{interval}</span>
             <LocateFixed size={12} aria-hidden="true" />
           </button>
           <span id={jumpDescriptionId} className="sr-only">
@@ -1255,7 +1255,7 @@ function TextDocumentContext({
   };
   const summary =
     ids.length === 1 && active && activeIndex >= 0
-      ? `#${activeIndex + 1} · ${formatSpeechTime(active.start)}–${formatSpeechTime(active.end)}`
+      ? `#${activeIndex + 1} · ${reviewTextJumpInterval(active).interval}`
       : translate('gallery.videoReview.speechBatchSelected').replace(
           '{count}',
           String(ids.length)

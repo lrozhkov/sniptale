@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { prepareSequenceExecution } from '../../workflows/video-review/sequence-frames';
 import type { useReviewCutTransitionProvider } from './cut-transition-preview';
 import { createSourceImageFilter } from '../../features/image-filters/contract';
 import {
@@ -151,7 +152,8 @@ afterEach(() => {
 function sourceSession(
   createProvider?: () => PreviewSourceProvider,
   webcam?: PresentationInput['webcam'],
-  performanceDiagnostics?: ReviewPreviewPerformance
+  performanceDiagnostics?: ReviewPreviewPerformance,
+  montage?: PresentationInput['montage']
 ) {
   vi.stubGlobal('VideoDecoder', class {});
   vi.stubGlobal('VideoFrame', class {});
@@ -206,10 +208,11 @@ function sourceSession(
   Object.defineProperty(video, 'readyState', { configurable: true, value: 2 });
   video.currentTime = 1.25;
   const input: PresentationInput = {
+    ...(montage && { montage }),
     ...(webcam ? { webcam } : {}),
     video: { current: video },
     host: { current: document.createElement('div') },
-    sourceIdentity: 'blob:fixed-source',
+    sourceIdentity: montage ? '' : 'blob:fixed-source',
     scene: {
       source: { width: 2, height: 2 },
       background: { enabled: false },
@@ -227,6 +230,7 @@ function sourceSession(
     sourceToResult: (source) => source - 0.25,
   };
   const description: Description = {
+    ...(montage && { montage }),
     scene: input.scene,
     dimensions: { canonical: input.canonical, backing: input.canonical },
     cameraTransform: undefined,
@@ -7828,4 +7832,27 @@ it('reports visual playStart subphases and closes the attempt on first advancing
     outcome: 'ok',
     resultTime: request.time,
   });
+});
+
+it('paints the project canvas without waiting for metadata when the last video is removed', async () => {
+  const media = { read: vi.fn() };
+  const montage = prepareSequenceExecution(
+    { tracks: [], sources: [], sounds: [], backgrounds: [{ id: 'canvas', start: 0, end: 4 }] },
+    { width: 200, height: 100 },
+    media
+  );
+  const f = sourceSession(undefined, undefined, undefined, montage);
+  Object.defineProperty(f.video, 'readyState', { configurable: true, value: 0 });
+  const context = vi
+    .spyOn(HTMLCanvasElement.prototype, 'getContext')
+    .mockReturnValue({ clearRect: vi.fn() } as unknown as CanvasRenderingContext2D);
+  try {
+    const prepared = await f.prepare();
+    await f.hooks.capture(prepared.value, 1, f.signal);
+    expect(io.decoded).toHaveBeenCalledOnce();
+    expect(f.acquire).not.toHaveBeenCalled();
+    expect(media.read).not.toHaveBeenCalled();
+  } finally {
+    context.mockRestore();
+  }
 });

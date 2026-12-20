@@ -215,6 +215,7 @@ export type ReviewSelectionSeekIntent =
   | { kind: 'timeline-pointer'; displayTime: number };
 
 export type ReviewTimelinePointerCapture = {
+  consume?(): number | undefined;
   capture(pointerId: number, startX: number, displayTime: number): void;
   move(pointerId: number, clientX: number): void;
   release(pointerId: number): void;
@@ -1079,7 +1080,11 @@ function selectionTrackVisible(
       return features.overlaysVisible;
     case 'original-audio':
       return originalAudioVisible;
-    default:
+    case 'annotation':
+    case 'cursor-focus':
+    case 'edit':
+    case 'none':
+    case 'text':
       return true;
   }
 }

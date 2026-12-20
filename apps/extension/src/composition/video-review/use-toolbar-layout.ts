@@ -350,6 +350,14 @@ export function useReviewToolbarLayout(options?: ReviewToolbarLayoutOptions) {
         changes.some((change) => {
           const target =
             change.target instanceof Element ? change.target : change.target.parentElement;
+          // Switching in either direction changes the width of the selection area.
+          if (change.type === 'attributes') return true;
+          // Only contextual video actions have intrinsic width. Other selections have fixed slots.
+          if (
+            target?.closest('.review-timeline-selection-actions[data-video-context]') &&
+            !target.closest('svg')
+          )
+            return change.type === 'childList' || !!target.closest('[data-review-toolbar-label]');
           if (
             !target ||
             target.closest(
@@ -384,7 +392,13 @@ export function useReviewToolbarLayout(options?: ReviewToolbarLayoutOptions) {
       )
         schedule();
     });
-    content.observe(toolbar, { subtree: true, childList: true, characterData: true });
+    content.observe(toolbar, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ['data-video-context'],
+    });
 
     const menuState = new MutationObserver(() => {
       if (toolbar.dataset['viewportMenuOpen'] !== 'true') schedule();

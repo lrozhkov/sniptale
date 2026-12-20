@@ -1,3 +1,4 @@
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
 import { expect, it, vi } from 'vitest';
 import { createReviewAgent } from './review-agent';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
@@ -219,3 +220,34 @@ it('delivers saved work once across an offline wait, manual reconnect and renewe
     await session.dispose();
   }
 });
+
+it.each([true, false])(
+  'identifies the clock in listed task contexts (sequence %s)',
+  async (sequence) => {
+    const session = createVideoReviewSession(initial());
+    const state = session.getSnapshot();
+    const anchors = [
+      { kind: 'point', time: 12 },
+      { kind: 'range', start: 8, end: 12 },
+    ] as const;
+    vi.spyOn(session, 'getSnapshot').mockReturnValue({
+      ...state,
+      document: {
+        ...state.document,
+        ...(sequence ? { sequence: sequenceFixture(16) } : {}),
+        annotations: anchors.map((anchor, i) => ({ id: 'task-' + i, text: 'Task', anchor })),
+      },
+    });
+    const agent = createReviewAgent(session);
+    try {
+      await expect(agent.execute({ type: 'review.list' }, () => 'version')).resolves.toMatchObject({
+        tasks: anchors.map((anchor) => ({
+          context: { ...anchor, timeDomain: sequence ? 'result' : 'source' },
+        })),
+      });
+    } finally {
+      agent.detach();
+      await session.dispose();
+    }
+  }
+);

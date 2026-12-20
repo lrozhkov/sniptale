@@ -78,7 +78,9 @@ export function projectClients(read, media) {
             view,
             ...(member.key ? { key: member.key } : {}),
           };
-          if (!original) media.library(socket, generation, member.tab);
+          if (!original) media.library(socket, generation, member.tab, !!projectId);
+          for (const attachment of state.originals ?? [])
+            media.attach(socket, { generation, ...attachment });
           socket.send(JSON.stringify(packet));
           member.key = undefined;
           member.cursor = { generation, sequence: state.sequence };
@@ -162,6 +164,7 @@ export async function connectProjects(page, media, uploads, downloads, settings)
           resume,
           sequence: resuming ? (resume?.sequence ?? previous.sequence) : (view?.sequence ?? 0),
           projectId: command?.projectId ?? null,
+          originals: command?.resources?.originals?.(),
           original: source ? { generation, type: source.type, size: source.file.size } : null,
         };
       }, cursor),
@@ -459,6 +462,11 @@ export async function connectProjects(page, media, uploads, downloads, settings)
         },
         { generation, query }
       );
+      if (result?.material && query.kind === 'sequence-original') {
+        const grant = media.attach(socket, { generation, ...result.attachment });
+        if (!grant) throw Error('unavailable');
+        return { generation, requestId, accepted: { media: grant, material: result.material } };
+      }
       if (result)
         return {
           generation,
@@ -489,7 +497,15 @@ export async function connectProjects(page, media, uploads, downloads, settings)
     );
   }
   const navigation = z.union([
-    z.strictObject({ kind: z.literal('new-project') }),
+    z.strictObject({
+      kind: z.literal('new-project'),
+      sourceId: z
+        .string()
+        .min(1)
+        .max(256)
+        .refine((value) => value === value.trim())
+        .optional(),
+    }),
     z.strictObject({
       kind: z.literal('navigate'),
       projectId: z.string().min(1).max(512).nullable(),
@@ -685,7 +701,8 @@ export async function connectProjects(page, media, uploads, downloads, settings)
                   generation,
                   version,
                   null,
-                  true
+                  true,
+                  change.sourceId
                 ),
               };
             if (change.kind === 'create')

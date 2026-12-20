@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { sequenceRanges } from './graphic-lane-layout';
 import { createQuickEditSpotlight } from '../../features/video/project/scene/focus-appearance';
 import { ReviewTimelineResizeGuide } from './timeline-resize-guide';
 import { ReviewTimelineMagnets } from './timeline-magnets';
@@ -2237,3 +2238,22 @@ it(
     );
   }
 );
+
+it('leaves the inserted clip out of the hit area and label while keeping a shared pair of edges', () => {
+  const path = sequenceRanges([
+    { start: 4, end: 5 },
+    { start: 5, end: 6 },
+    { start: 10, end: 12 },
+  ]);
+  expect(path?.clipPath).toBe(
+    'polygon(0% 0,0% 100%,25% 100%,25% 0,75% 0,75% 100%,100% 100%,100% 0)'
+  );
+  expect(path?.duration).toBe(4);
+  expect(path?.label.right).toBe('calc(75% + 12px)');
+  expect(
+    sequenceRanges([
+      { start: 4, end: 6 },
+      { start: 6.00000000001, end: 8 },
+    ])
+  ).toBeUndefined();
+});

@@ -149,15 +149,16 @@ it('does not apply an admitted old track request to a different source', async (
   }
 });
 
-it('notifies the inspector within the admitted selection handler before activation', async () => {
+it('notifies the inspector before activation and once when changing modes on the same lane', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const root = createRoot(document.createElement('div'));
   const events: string[] = [];
+  let mode: 'advanced' | 'basic' = 'advanced';
   let selection!: ReturnType<typeof useReviewTrackSelection>;
   function Fixture() {
     selection = useReviewTrackSelection({
       sourceId: 'same',
-      mode: 'advanced',
+      mode,
       editing: false,
       selectable: {
         source: true,
@@ -186,6 +187,13 @@ it('notifies the inspector within the admitted selection handler before activati
     events.length = 0;
     await act(async () => selection.select('zoom'));
     expect(events).toEqual(['notify:zoom', 'activate:zoom']);
+    await act(async () => selection.select('source'));
+    events.length = 0;
+    // The inspector can open a detached sound without changing the timeline selection.
+    mode = 'basic';
+    await act(async () => root.render(<Fixture />));
+    await act(async () => root.render(<Fixture />));
+    expect(events).toEqual(['notify:source']);
   } finally {
     await act(async () => root.unmount());
     vi.unstubAllGlobals();

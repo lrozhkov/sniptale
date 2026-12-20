@@ -33,10 +33,12 @@ it('marks only the incomplete group and never offers its camera or microphone as
 
 it('rejects a changed or missing display but accepts a thumbnail cache update', () => {
   const [picked] = startVideos([display]);
+  expect(picked?.duration).toBe(5);
   const cached = { ...display, hasThumbnail: true };
   expect(requireStartVideo(startVideos([cached]), display.id, picked)).toEqual(picked);
   for (const replacement of [
     { ...display, originalSaveId: 'new' },
+    { ...display, recordingGroup: { ...display.recordingGroup, startedAt: 0 } },
     { ...display, recordingGroup: { ...display.recordingGroup, groupId: 'new' } },
     { ...display, mimeType: 'audio/webm' },
     { ...display, savedIndependently: false },

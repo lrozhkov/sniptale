@@ -5,6 +5,7 @@ import { reviewAgentHint, useReviewInbox } from './review-inbox';
 import type { ReviewInspectorNavigation } from './inspector-navigation';
 import {
   memo,
+  useContext,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -63,6 +64,9 @@ import {
   type TrackMenuCommand,
 } from './track-controls-menu';
 import { ReviewTimelineTools } from './edit-actions';
+import { clipCommands } from './sequence-clip';
+import { ReviewSequencePositionButton } from './sequence-position';
+import { ReviewSequenceInsertButton, SequenceControlsContext } from './sequence-controls';
 import type { ReviewMediaIndex } from '../../workflows/video-review/media-index';
 import {
   ChevronsDown,
@@ -185,6 +189,19 @@ function syncReviewTrackToolShortcuts(container: HTMLDivElement | null) {
 
 /** Tools, comment entry, fragment export, and the advanced shell share one quiet toolbar. */
 export function ReviewTimelineToolbar(props: ToolbarProps) {
+  const sequence = useContext(SequenceControlsContext);
+  const clip = sequence?.clip;
+  const position = sequence?.focus.positionId !== undefined;
+  const selectingTime = !!sequence?.range && !clip && !position;
+  const clipTools =
+    sequence && clip && sequence.track && !clip.cut && !sequence.focus.leftId
+      ? clipCommands({ controls: sequence, clip, track: sequence.track })
+      : undefined;
+  const sound = clipTools?.audioAction;
+  const SoundIcon = sound?.icon;
+  const hasVideoTrack = !sequence || !!sequence.track;
+  const trackTools = !sequence || (!clip && !position && !selectingTime);
+
   const busy = props.busy || props.composerBusy || props.editing.exporter.phase !== 'idle';
   const admit = props.beforeAction ?? ((action: () => void) => action());
   const advanced = props.advanced;
@@ -214,10 +231,20 @@ export function ReviewTimelineToolbar(props: ToolbarProps) {
           </span>
         ) : (
           <>
-            {track === 'source' ||
-            track === 'zoom' ||
-            track === 'originalAudio' ||
-            track === 'annotationEffects' ? (
+            {sequence && track === 'source' ? (
+              advanced.ui.mode === 'advanced' ||
+              !sequence.sequence.tracks.some((layer) => layer.clips.some((item) => !item.cut)) ? (
+                <ReviewSequenceInsertButton
+                  resource={sequence.resource}
+                  controls={sequence}
+                  show={trackTools || (!!clipTools && !clipTools.group)}
+                  disabled={busy}
+                />
+              ) : null
+            ) : track === 'source' ||
+              track === 'zoom' ||
+              track === 'originalAudio' ||
+              track === 'annotationEffects' ? (
               <ReviewTimelineTools
                 showPointer={false}
                 sourceTools={track === 'source'}
@@ -231,7 +258,7 @@ export function ReviewTimelineToolbar(props: ToolbarProps) {
                         ? 'audio'
                         : props.editing.mode
                 }
-                available={!!props.editing.exporter.index}
+                available={sequence?.cuts ? !sequence.cuts.blocked : !!props.editing.exporter.index}
                 cutHint={props.placementHints?.cut}
                 speedHint={props.placementHints?.speed}
                 transitionHint={props.placementHints?.transition}
@@ -256,13 +283,33 @@ export function ReviewTimelineToolbar(props: ToolbarProps) {
             ) : (
               (props.trackTools ?? reviewTrackToolHint(track, props.trackHasActions))
             )}
-            {track === 'source' ? props.trackTools : null}
-            {track === 'source' && advanced.ui.mode === 'advanced' && props.sourceStyleTool ? (
+            {hasVideoTrack && track === 'source' && (trackTools || (clipTools && !clipTools.group))
+              ? props.trackTools
+              : null}
+            {track === 'source' && sound && SoundIcon && advanced.ui.mode === 'advanced' && (
+              <ReviewButton
+                trackTool
+                data-ui="gallery.videoReview.sequenceClipAudio"
+                label={sound.label}
+                toolbarLabel={sound.label}
+                className={plain}
+                disabled={busy || sound.disabled}
+                onClick={() => sound.run()}
+              >
+                <SoundIcon size={16} aria-hidden />
+              </ReviewButton>
+            )}
+            {hasVideoTrack &&
+            (trackTools || selectingTime) &&
+            track === 'source' &&
+            advanced.ui.mode === 'advanced' &&
+            props.sourceStyleTool ? (
               <ReviewButton
                 trackTool
                 data-ui="gallery.videoReview.sourceStyleAdd"
                 label={translate('gallery.videoReview.overlayStyle')}
                 toolbarLabel={translate('gallery.videoReview.overlayStyle')}
+                toolbarPriority={5}
                 title={props.sourceStyleTool.hint ?? translate('gallery.videoReview.overlayStyle')}
                 className={plain}
                 disabled={busy || !props.sourceStyleTool.available}
@@ -270,6 +317,12 @@ export function ReviewTimelineToolbar(props: ToolbarProps) {
               >
                 <Palette size={16} aria-hidden="true" />
               </ReviewButton>
+            ) : null}
+            {sequence &&
+            (trackTools || position) &&
+            track === 'source' &&
+            advanced.ui.mode === 'advanced' ? (
+              <ReviewSequencePositionButton controls={sequence} blocked={busy} />
             ) : null}
             {track === 'annotationEffects' &&
             features.annotationEffectsTrackVisible &&
@@ -979,7 +1032,10 @@ function ReviewOriginalAudioTool({
   busy: boolean;
   admit: ReviewBeforeAction;
 }) {
-  const sourceAudioReady = !!props.editing.exporter.index?.audioCodec;
+  const controls = useContext(SequenceControlsContext);
+  const sourceAudioReady = controls
+    ? !!editor.sequenceAudio && !editor.sequenceAudio.track.locked
+    : !!props.editing.exporter.index?.audioCodec;
   const volumeIssue =
     props.originalInsertionRange && editor
       ? reviewOriginalAudioPlacementIssue({

@@ -1,11 +1,13 @@
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
+import { sameReviewValue } from '../../../features/video/review/history-value';
 import type { QuickEditAudioClip } from '../../../features/video/review/advanced/types';
 import type {
   QuickEditAdvancedContent,
   QuickEditAdvancedState,
 } from '../../../features/video/review/advanced/types';
 import type { VideoWorkspace } from './contracts';
-import { collectReviewAssetReferences } from './asset-refs';
+import { collectReviewAssetReferences, collectSequenceProjectAssetReferences } from './asset-refs';
+import { retainedSequenceSources } from './sequence-sources';
 import { parseVideoWorkspace } from './parser';
 
 function stripBackground<T>(background: T, assetId: string): T | { enabled: false } {
@@ -235,6 +237,13 @@ export function stripReviewAssetReference(
   assetId: string,
   updatedAt: number
 ): VideoWorkspace {
+  if (
+    collectSequenceProjectAssetReferences(workspace).has(assetId) ||
+    retainedSequenceSources(workspace).some(
+      (source) => source.assetId === assetId || source.mediaId === assetId
+    )
+  )
+    throw new Error('The required sequence source cannot be removed.');
   if (!collectReviewAssetReferences(workspace).has(assetId)) return workspace;
   if (workspace.sourceAssetId === assetId)
     throw new Error('The required quick-edit source cannot be removed.');
@@ -248,6 +257,14 @@ export function stripReviewAssetReference(
   let cursor = workspace.cursor;
   const history = workspace.history.flatMap<VideoWorkspace['history'][number]>(
     (operation, index) => {
+      if (operation.target === 'sequence' && operation.content) {
+        const { content, ...timeline } = operation;
+        const before = stripContent(content.before, assetId, removedSnapshots);
+        const after = stripContent(content.after, assetId, removedSnapshots);
+        return [
+          sameReviewValue(before, after) ? timeline : { ...timeline, content: { before, after } },
+        ];
+      }
       if (operation.target === 'timelineInsertBatch') {
         return [
           {

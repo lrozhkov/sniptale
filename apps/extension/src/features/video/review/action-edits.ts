@@ -26,8 +26,10 @@ export function planReviewActionEdits(args: {
     marker.eventType === 'CLICK' ||
     marker.eventType === 'DOUBLE_CLICK' ||
     marker.end - marker.start < 0.25;
-  const start = short ? Math.max(0, Math.min(marker.start - 0.25, duration - 2)) : marker.start;
-  const end = short ? Math.min(duration, start + 2) : marker.end;
+  const first = marker.sequenceEvent?.start ?? 0;
+  const last = Math.min(duration, marker.sequenceEvent?.end ?? duration);
+  const start = short ? Math.max(first, Math.min(marker.start - 0.25, last - 2)) : marker.start;
+  const end = Math.min(last, short ? start + 2 : marker.end);
   const range = { kind: 'range' as const, start, end };
   const mapped = mapReviewAnchor(range, segments);
   const overlapping = edits.some((edit) => edit.start < end && edit.end > start);
@@ -39,13 +41,11 @@ export function planReviewActionEdits(args: {
     boundaries: args.boundaries ?? [],
     snapToKeyframes: args.snapToKeyframes,
   };
-  const cut = original.excludedFromResult ? null : createReviewCut(editArgs);
-  const speed = original.excludedFromResult
-    ? null
-    : createReviewSpeed({ ...editArgs, rate: 2, audio: 'speed' });
+  const removed = original.excludedFromResult || !!marker.sequenceEvent?.excluded;
+  const cut = removed ? null : createReviewCut(editArgs);
+  const speed = removed ? null : createReviewSpeed({ ...editArgs, rate: 2, audio: 'speed' });
   const focusStart = mapped.ranges[0]?.start;
   const focusEnd = mapped.ranges.at(-1)?.end;
-  const removed = original.excludedFromResult;
   const cutOverlap = mapped.partiallyExcluded || mapped.excludedFromResult;
   const occupied =
     focusStart !== undefined &&

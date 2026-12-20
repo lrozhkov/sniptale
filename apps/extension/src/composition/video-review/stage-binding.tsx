@@ -259,7 +259,10 @@ function useReviewStageCamera(
     () => ({ url: props.url, width: props.source.width, height: props.source.height }),
     [props.url, props.source.width, props.source.height]
   );
-  const owner = useMemo(() => {
+  const schedulerRef = useRef<ReturnType<
+    typeof createReviewPreviewPresentation<typeof request, typeof request, null, typeof request>
+  > | null>(null);
+  useEffect(() => {
     const identity = lifetime;
     const lease = <T,>(value: T) => ({ value, release() {} });
     const scheduler = createReviewPreviewPresentation<
@@ -282,11 +285,14 @@ function useReviewStageCamera(
       publish: (value) => setCompleted({ owner: identity, request: value }),
       onError: () => reportError.current(),
     });
-    return { identity, scheduler };
+    schedulerRef.current = scheduler;
+    return () => {
+      schedulerRef.current = null;
+      scheduler.dispose();
+    };
   }, [lifetime]);
-  useEffect(() => () => owner.scheduler.dispose(), [owner]);
   useEffect(() => {
-    owner.scheduler.update({
+    schedulerRef.current?.update({
       scene: request,
       generation: 'stage-camera',
       visible: needsPlan,
@@ -296,9 +302,8 @@ function useReviewStageCamera(
       detailedPaused: false,
       pausedTime: 0,
     });
-  }, [owner, request, needsPlan]);
-  const ready =
-    !needsPlan || (completed?.owner === owner.identity && completed.request === request);
+  }, [lifetime, request, needsPlan]);
+  const ready = !needsPlan || (completed?.owner === lifetime && completed.request === request);
   const lastCamera = useRef<{ owner: object; camera: QuickEditCameraTransform } | null>(null);
   // Evaluate the complete composition with the draft pose, without preparing new playback plans.
   const displayedRegions = manualCamera
@@ -309,14 +314,14 @@ function useReviewStageCamera(
       )
     : regions;
   const camera: QuickEditCameraTransform = !ready
-    ? lastCamera.current?.owner === owner.identity
+    ? lastCamera.current?.owner === lifetime
       ? lastCamera.current.camera
       : { scale: 1, centerX: 0.5, centerY: 0.5 }
     : displayedRegions.length
       ? evaluateQuickEditCameraAtTime(displayedRegions, props.outputTime, cameraScene)
       : { scale: 1, centerX: 0.5, centerY: 0.5 };
-  if (ready) lastCamera.current = { owner: owner.identity, camera };
-  const retained = !ready && completed?.owner === owner.identity ? completed.request : request;
+  if (ready) lastCamera.current = { owner: lifetime, camera };
+  const retained = !ready && completed?.owner === lifetime ? completed.request : request;
   return {
     camera,
     regions: retained.regions,

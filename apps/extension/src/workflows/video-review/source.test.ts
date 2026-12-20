@@ -12,13 +12,20 @@ const mocks = vi.hoisted(() => ({
   read: vi.fn(),
   publish: vi.fn(),
   prepare: vi.fn(),
+  missing: vi.fn(),
   dispose: vi.fn(),
   duration: vi.fn(),
+  audio: vi.fn(),
+  video: vi.fn(),
+  mime: vi.fn(),
   metadataDuration: vi.fn(),
   metadata: vi.fn(),
 }));
 vi.mock('../sync-transfer/editing-admission', () => ({
   ensureNativeEditingRootAvailable: mocks.prepare,
+}));
+vi.mock('../sync-transfer/native-residency', () => ({
+  hasOnlyMissingReviewOriginals: mocks.missing,
 }));
 vi.mock('../../composition/persistence/media-library', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../composition/persistence/media-library')>()),
@@ -60,16 +67,22 @@ vi.mock('mediabunny', () => ({
     computeDuration = mocks.duration;
     getDurationFromMetadata = mocks.metadataDuration;
     getMetadataTags = mocks.metadata;
-    async getPrimaryVideoTrack() {
-      return { getDisplayWidth: async () => 360, getDisplayHeight: async () => 640 };
-    }
-    async getMimeType() {
-      return 'video/webm';
-    }
+    getPrimaryAudioTrack = mocks.audio;
+    getPrimaryVideoTrack = mocks.video;
+    getMimeType = mocks.mime;
   },
 }));
-import { loadVideoReviewSource, refreshVideoReviewRecordingHistory } from './source';
+import {
+  loadVideoReviewSequenceOpening,
+  loadVideoReviewSource,
+  readReviewSequenceMaterial,
+  refreshVideoReviewRecordingHistory,
+} from './source';
 import { projectReviewTelemetry } from '../../features/video/review/telemetry';
+import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
+import { reviewAdvancedContentBaseline } from '../../features/video/review/document';
+import { planSequenceEdit } from '../../features/video/review/montage/history';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -85,6 +98,12 @@ beforeEach(() => {
     file: new File(['video'], 'clip.webm', { type: 'video/webm' }),
   });
   mocks.duration.mockResolvedValue(12);
+  mocks.audio.mockResolvedValue(null);
+  mocks.video.mockResolvedValue({
+    getDisplayWidth: async () => 360,
+    getDisplayHeight: async () => 640,
+  });
+  mocks.mime.mockResolvedValue('video/webm');
   mocks.metadataDuration.mockResolvedValue(null);
   mocks.telemetry.mockResolvedValue(undefined);
   mocks.open.mockResolvedValue({ snapshot: { workspace: {}, draft: null } });
@@ -101,6 +120,370 @@ it('binds the decoded oriented source to the immutable file identity before open
   });
   expect(mocks.publish).not.toHaveBeenCalled();
   expect(mocks.dispose).toHaveBeenCalledOnce();
+});
+
+it.each([true, false])(
+  'opens a grouped sequence without writing and records hasAudio=%s',
+  async (hasAudio) => {
+    mocks.audio.mockResolvedValueOnce(hasAudio ? {} : null);
+    mocks.media.mockResolvedValueOnce({
+      id: 'recording:r',
+      filename: 'clip.webm',
+      mimeType: 'video/webm',
+      source: { kind: 'recording', recordingId: 'r' },
+      recordingGroup: { groupId: 'set-1', role: 'webcam' },
+    });
+    mocks.open.mockResolvedValueOnce({
+      snapshot: { workspace: { formatVersion: 5 }, draft: null },
+      original: { mediaId: 'recording:r', createdAt: 1, generation: null },
+    });
+    const result = await loadVideoReviewSource(
+      'recording:r',
+      new AbortController().signal,
+      undefined,
+      false,
+      'sequence'
+    );
+    expect(result.sequenceSource).toEqual({
+      ...result.source,
+      id: 'initial-source',
+      hasAudio,
+      mediaId: 'recording:r',
+      assetId: 'immutable-file',
+      recording: { id: 'r', groupId: 'set-1', role: 'camera' },
+    });
+    expect(mocks.open).toHaveBeenCalledWith({
+      aggregateId: expect.stringMatching(/^recording:quick-project:/),
+      sourceMediaId: 'recording:r',
+      source: result.source,
+      expectedSourceAssetId: 'immutable-file',
+      sequenceSource: result.sequenceSource,
+    });
+    expect(mocks.read).toHaveBeenCalledExactlyOnceWith('recording:r');
+    expect(mocks.publish).not.toHaveBeenCalled();
+    expect(mocks.dispose).toHaveBeenCalledOnce();
+  }
+);
+
+it.each(['audio/webm', 'video/webm'])(
+  'checks the actual group microphone stream in %s without opening a video workspace',
+  async (mimeType) => {
+    const media = {
+      id: 'recording:r',
+      kind: 'recording',
+      size: 5,
+      filename: 'microphone.webm',
+      mimeType,
+      source: { kind: 'recording', recordingId: 'r' },
+      recordingGroup: { role: 'microphone', groupId: 'g', startedAt: 1.75 },
+    };
+    mocks.media.mockResolvedValue(media);
+    mocks.video.mockResolvedValue(null);
+    mocks.audio.mockResolvedValue({});
+    mocks.mime.mockResolvedValue('audio/webm;codecs=opus');
+    const signal = new AbortController().signal;
+    const { source } = await readReviewSequenceMaterial(media.id, signal);
+    expect(source).toMatchObject({
+      width: 0,
+      height: 0,
+      hasAudio: true,
+      duration: 12,
+      recording: { id: 'r', groupId: 'g', role: 'microphone', startedAt: 1.75 },
+    });
+    mocks.video.mockResolvedValueOnce({});
+    await expect(readReviewSequenceMaterial(media.id, signal)).rejects.toMatchObject({
+      reason: 'missing-track',
+    });
+    mocks.audio.mockResolvedValueOnce(null);
+    await expect(readReviewSequenceMaterial(media.id, signal)).rejects.toMatchObject({
+      reason: 'missing-track',
+    });
+    expect(mocks.open).not.toHaveBeenCalled();
+    expect(mocks.dispose).toHaveBeenCalledTimes(3);
+  }
+);
+
+it('opens an empty saved sequence as workspace only and never follows a stale original ID', async () => {
+  const advanced = createQuickEditAdvancedState();
+  const baseline = sequenceFixture();
+  const removal = planSequenceEdit(
+    baseline,
+    { kind: 'delete-track', trackId: 'screen' },
+    () => 'id'
+  )!;
+  const snapshot = {
+    workspace: {
+      formatVersion: 5,
+      aggregateId: 'recording:quick-project:empty',
+      project: { name: 'Empty', lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 2 } },
+      sourceMediaId: 'media-A',
+      sourceAssetId: 'bytes-A',
+      source: baseline.sources[0],
+      advanced,
+      cursor: 1,
+      baseline: {
+        annotations: [],
+        edits: [],
+        canvasComments: [],
+        sequence: baseline,
+        advancedContent: reviewAdvancedContentBaseline(advanced),
+      },
+      history: [
+        { id: 'remove', at: 1, target: 'sequence', action: 'delete-track', change: removal.change },
+      ],
+    },
+    draft: null,
+  };
+  mocks.read.mockResolvedValueOnce(snapshot);
+  const opening = await loadVideoReviewSequenceOpening(
+    snapshot.workspace.aggregateId,
+    new AbortController().signal,
+    undefined,
+    true
+  );
+  expect(opening).toEqual({ workspaceOnly: true, filename: 'Empty', snapshot });
+  expect(mocks.media).not.toHaveBeenCalled();
+  expect(mocks.recording).not.toHaveBeenCalled();
+  expect(mocks.open).not.toHaveBeenCalled();
+  expect(mocks.prepare).not.toHaveBeenCalled();
+});
+
+it('keeps an admitted project open on missing bytes and refuses recreation during lookup', async () => {
+  const advanced = createQuickEditAdvancedState();
+  const snapshot = {
+    workspace: {
+      formatVersion: 5,
+      generation: 'first',
+      aggregateId: 'recording:quick-project:1',
+      project: {
+        name: 'Project',
+        lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 2 },
+      },
+      advanced,
+      cursor: 0,
+      history: [],
+      baseline: {
+        annotations: [],
+        edits: [],
+        canvasComments: [],
+        sequence: sequenceFixture(),
+        advancedContent: reviewAdvancedContentBaseline(advanced),
+      },
+    },
+    draft: null,
+  };
+  const open = () =>
+    loadVideoReviewSequenceOpening(
+      snapshot.workspace.aggregateId,
+      new AbortController().signal,
+      undefined,
+      true
+    );
+  mocks.read.mockResolvedValue(snapshot);
+  mocks.recording.mockResolvedValue(undefined);
+  const failure = new Error('Remote preparation refused');
+  mocks.prepare.mockRejectedValueOnce(failure);
+  mocks.missing.mockResolvedValueOnce(false);
+  await expect(open()).rejects.toMatchObject({ stage: 'library', reason: 'unknown' });
+  mocks.prepare.mockRejectedValueOnce(failure);
+  mocks.missing.mockResolvedValueOnce(true);
+  await expect(open()).resolves.toEqual({ workspaceOnly: true, filename: 'Project', snapshot });
+  expect(mocks.missing).toHaveBeenLastCalledWith(
+    {
+      rootKind: 'video-review',
+      rootId: snapshot.workspace.aggregateId,
+    },
+    new Set(['bytes-A'])
+  );
+  mocks.read.mockResolvedValueOnce(snapshot).mockResolvedValueOnce({
+    ...snapshot,
+    workspace: { ...snapshot.workspace, generation: 'other' },
+  });
+  await expect(open()).rejects.toMatchObject({ stage: 'workspace', reason: 'conflict' });
+  expect(mocks.publish).not.toHaveBeenCalled();
+});
+
+it('inspects Gallery material before insertion, refuses Trash and checks retained originals', async () => {
+  const { signal } = new AbortController();
+  const media = {
+    id: 'recording:r',
+    filename: 'clip.webm',
+    mimeType: 'video/webm',
+    size: 5,
+    kind: 'recording',
+    source: { kind: 'recording', recordingId: 'r' },
+    recordingGroup: { groupId: 'g', role: 'webcam' },
+  };
+  mocks.media.mockResolvedValue(media);
+  const { source } = await readReviewSequenceMaterial(media.id, signal);
+  expect(source).toMatchObject({
+    assetId: 'immutable-file',
+    mediaId: media.id,
+    width: 360,
+    height: 640,
+    hasAudio: false,
+    recording: { id: 'r', role: 'camera', groupId: 'g' },
+  });
+  mocks.media.mockResolvedValue({ ...media, lifecycle: { trashedAt: 2 } });
+  await expect(readReviewSequenceMaterial(media.id, signal)).rejects.toMatchObject({
+    reason: 'unavailable',
+  });
+  expect(mocks.recording).toHaveBeenCalledOnce();
+  await expect(readReviewSequenceMaterial(media.id, signal, source)).resolves.toMatchObject({
+    source,
+  });
+  const failure = new Error('Remote preparation refused');
+  mocks.prepare.mockRejectedValueOnce(failure);
+  mocks.missing.mockResolvedValueOnce(true);
+  await expect(readReviewSequenceMaterial(media.id, signal, source)).rejects.toMatchObject({
+    stage: 'source',
+    reason: 'missing-media',
+  });
+  expect(mocks.missing).toHaveBeenCalledExactlyOnceWith(
+    { rootKind: 'media', rootId: media.id },
+    new Set(['immutable-file'])
+  );
+  mocks.prepare.mockRejectedValueOnce(failure);
+  mocks.missing.mockResolvedValueOnce(false);
+  await expect(readReviewSequenceMaterial(media.id, signal, source)).rejects.toBe(failure);
+  mocks.media.mockResolvedValue(media);
+  mocks.prepare.mockRejectedValueOnce(failure);
+  await expect(readReviewSequenceMaterial(media.id, signal)).rejects.toBe(failure);
+  expect(mocks.missing).toHaveBeenCalledTimes(2);
+  await expect(
+    readReviewSequenceMaterial(media.id, signal, { ...source, width: 999 })
+  ).rejects.toMatchObject({
+    reason: 'changed-source',
+  });
+  expect(mocks.open).not.toHaveBeenCalled();
+  expect(mocks.publish).not.toHaveBeenCalled();
+});
+
+it('opens B at the saved cursor after removal of A without consulting its opening media ID', async () => {
+  const advanced = createQuickEditAdvancedState();
+  const a = sequenceFixture();
+  const b = {
+    id: 'B',
+    mediaId: 'recording:r',
+    assetId: 'immutable-file',
+    hasAudio: false,
+    duration: 12,
+    width: 360,
+    height: 640,
+    size: 5,
+    mimeType: 'video/webm',
+  };
+  let serial = 0;
+  const allocate = () => 'open-' + ++serial;
+  const add = planSequenceEdit(
+    a,
+    { kind: 'insert', trackId: 'screen', newTrack: false, ripple: true, source: b, time: 12 },
+    allocate
+  )!;
+  const remove = planSequenceEdit(
+    add.after,
+    { kind: 'remove', trackId: 'screen', clipId: 'a1', ripple: true },
+    allocate
+  )!;
+  const snapshot = {
+    workspace: {
+      formatVersion: 5,
+      aggregateId: 'recording:quick-project:1',
+      sourceMediaId: 'media-A',
+      sourceAssetId: 'bytes-A',
+      source: a.sources[0],
+      advanced,
+      cursor: 2,
+      baseline: {
+        annotations: [],
+        edits: [],
+        canvasComments: [],
+        sequence: a,
+        advancedContent: reviewAdvancedContentBaseline(advanced),
+      },
+      history: [
+        { id: 'insert-B', at: 1, target: 'sequence', action: 'insert', change: add.change },
+        { id: 'remove-A', at: 2, target: 'sequence', action: 'remove', change: remove.change },
+      ],
+    },
+    draft: null,
+  };
+  mocks.read.mockResolvedValueOnce(snapshot);
+  mocks.open.mockResolvedValueOnce({ snapshot });
+  const result = await loadVideoReviewSource(
+    snapshot.workspace.aggregateId,
+    new AbortController().signal,
+    undefined,
+    true
+  );
+  expect(result.snapshot).toEqual(snapshot);
+  expect(result.sequenceSource).toEqual(b);
+  expect(mocks.media).toHaveBeenCalledExactlyOnceWith('recording:r');
+  expect(mocks.open).toHaveBeenCalledWith({
+    aggregateId: snapshot.workspace.aggregateId,
+    requireExisting: true,
+    sourceMediaId: 'recording:r',
+    expectedSourceAssetId: 'immutable-file',
+    source: result.source,
+  });
+  expect(mocks.publish).not.toHaveBeenCalled();
+  mocks.read.mockResolvedValueOnce(snapshot);
+  mocks.open.mockResolvedValueOnce({
+    snapshot: { ...snapshot, workspace: { ...snapshot.workspace, generation: 'recreated' } },
+  });
+  await expect(
+    loadVideoReviewSource(
+      snapshot.workspace.aggregateId,
+      new AbortController().signal,
+      undefined,
+      true
+    )
+  ).rejects.toMatchObject({ stage: 'workspace', reason: 'conflict' });
+});
+
+it('does not use a deleted initial file as fallback for an empty sequence', async () => {
+  const sequence = sequenceFixture();
+  const empty = planSequenceEdit(
+    sequence,
+    { kind: 'remove', trackId: 'screen', clipId: 'a1', ripple: true },
+    () => 'unused'
+  )!;
+  const advanced = createQuickEditAdvancedState();
+  mocks.read.mockResolvedValueOnce({
+    workspace: {
+      formatVersion: 5,
+      aggregateId: 'empty',
+      sourceMediaId: 'media-A',
+      source: sequence.sources[0],
+      advanced,
+      baseline: {
+        annotations: [],
+        edits: [],
+        canvasComments: [],
+        sequence,
+        advancedContent: reviewAdvancedContentBaseline(advanced),
+      },
+      history: [{ id: 'empty', at: 1, target: 'sequence', action: 'remove', change: empty.change }],
+      cursor: 1,
+    },
+    draft: null,
+  });
+  await expect(
+    loadVideoReviewSource('empty', new AbortController().signal, undefined, true)
+  ).rejects.toMatchObject({ stage: 'workspace', reason: 'missing-media' });
+  expect(mocks.media).not.toHaveBeenCalled();
+  expect(mocks.open).not.toHaveBeenCalled();
+});
+
+it('opening an unsupported project never falls back to a new project over its data', async () => {
+  const saved = { workspace: { aggregateId: 'saved', formatVersion: 4 }, draft: null };
+  mocks.read.mockResolvedValueOnce(saved);
+  await expect(
+    loadVideoReviewSource('saved', new AbortController().signal, 'recording:r', true, 'sequence')
+  ).rejects.toMatchObject({ stage: 'workspace', reason: 'invalid' });
+  expect(mocks.media).not.toHaveBeenCalled();
+  expect(mocks.open).not.toHaveBeenCalled();
+  expect(mocks.publish).not.toHaveBeenCalled();
 });
 
 it('loads saved action history using the recording identity and exposes its source-time markers', async () => {
@@ -545,4 +928,143 @@ it('checks an explicit workspace before preparing remote resources with the same
     rootKind: 'video-review',
     rootId: 'recording:r',
   });
+});
+
+it('reads export bytes and telemetry at the local cursor while checking the saved project', async () => {
+  const source = { duration: 12, width: 360, height: 640, size: 5, mimeType: 'video/webm' };
+  const a = {
+    ...source,
+    id: 'A',
+    assetId: 'immutable-file',
+    mediaId: 'recording:r',
+    hasAudio: false,
+  };
+  const b = { ...a, id: 'B', assetId: 'other', mediaId: 'recording:b' };
+  const sequence = sequenceFixture();
+  const saved = {
+    workspace: {
+      formatVersion: 5,
+      aggregateId: 'review',
+      project: { name: 'Project', lifecycle: {} },
+      cursor: 0,
+      history: [],
+      source,
+      baseline: {
+        sequence: {
+          ...sequence,
+          sources: [b],
+          tracks: sequence.tracks.map((track) => ({
+            ...track,
+            clips: track.clips.map((clip) => ({ ...clip, sourceId: 'B' })),
+          })),
+        },
+        annotations: [],
+        edits: [],
+        canvasComments: [],
+        advancedContent: reviewAdvancedContentBaseline(createQuickEditAdvancedState()),
+      },
+    },
+    draft: null,
+  };
+  mocks.read.mockResolvedValue(saved);
+  mocks.media.mockResolvedValue({
+    id: a.mediaId,
+    kind: 'recording',
+    filename: 'clip.webm',
+    mimeType: 'video/webm',
+    size: 5,
+    source: { kind: 'recording', recordingId: 'r' },
+  });
+  const { signal } = new AbortController();
+  const read = () => loadVideoReviewSource('review', signal, undefined, true, { exportSource: a });
+  mocks.read.mockResolvedValueOnce(null).mockResolvedValueOnce({
+    workspace: { ...saved.workspace, project: { name: 'Project', lifecycle: { trashedAt: 0 } } },
+  });
+  await expect(read()).rejects.toMatchObject({ reason: 'unavailable' });
+  await expect(read()).rejects.toMatchObject({ reason: 'unavailable' });
+  expect(mocks.prepare).not.toHaveBeenCalled();
+  expect(mocks.media).not.toHaveBeenCalled();
+  const result = await read();
+  expect(result.snapshot).toEqual(saved);
+  expect(result.sequenceSource).toEqual(a);
+  expect(result.file.name).toBe('clip.webm');
+  expect(mocks.media).toHaveBeenCalledExactlyOnceWith(a.mediaId);
+  expect(mocks.telemetry).toHaveBeenCalledExactlyOnceWith('r');
+  mocks.read.mockResolvedValueOnce(saved).mockResolvedValueOnce({
+    ...saved,
+    workspace: { ...saved.workspace, generation: 'replacement' },
+  });
+  await expect(read()).rejects.toMatchObject({ reason: 'conflict' });
+  mocks.read.mockResolvedValueOnce(saved).mockResolvedValueOnce(null);
+  await expect(read()).rejects.toMatchObject({ reason: 'unavailable' });
+  mocks.recording.mockResolvedValueOnce({ file: result.file, assetId: b.assetId });
+  await expect(read()).rejects.toMatchObject({ reason: 'changed-source' });
+  mocks.read.mockResolvedValue(null);
+  await expect(read()).rejects.toMatchObject({ reason: 'unavailable' });
+  expect(mocks.publish).not.toHaveBeenCalled();
+});
+
+it('keeps the pending opening identity while exporting a newly inserted file', async () => {
+  const b = {
+    id: 'B',
+    mediaId: 'recording:b',
+    assetId: 'bytes-B',
+    hasAudio: false,
+    duration: 12,
+    width: 360,
+    height: 640,
+    size: 5,
+    mimeType: 'video/webm',
+  };
+  const entry = (id: string) => ({
+    id: 'recording:' + id,
+    kind: 'recording',
+    size: 5,
+    filename: id + '.webm',
+    mimeType: 'video/webm',
+    source: { kind: 'recording', recordingId: id },
+  });
+  const original = { mediaId: 'recording:r', createdAt: 1, generation: null };
+  const file = new File(['other'], 'b.webm', { type: 'video/webm' });
+  const snapshot = {
+    workspace: { formatVersion: 5, sourceAssetId: 'immutable-file', generation: 'first' },
+    draft: null,
+  };
+  const read = (change: 'restore' | 'delete' | 'save' | 'retry') => {
+    mocks.open.mockResolvedValue({ snapshot, original });
+    mocks.media.mockResolvedValueOnce(entry('r')).mockResolvedValueOnce(entry('b'));
+    mocks.recording
+      .mockResolvedValueOnce({ file: new File(['video'], 'r.webm'), assetId: 'immutable-file' })
+      .mockImplementationOnce(async () => {
+        // Another tab changes the opening while the replacement file is being read.
+        const fresh = { ...snapshot, workspace: { ...snapshot.workspace, generation: 'fresh' } };
+        if (change === 'delete')
+          mocks.open.mockRejectedValue(new VideoWorkspaceError('missing-media'));
+        else if (change === 'save') mocks.open.mockResolvedValue({ snapshot: fresh });
+        else
+          mocks.open.mockResolvedValue({
+            snapshot: fresh,
+            original: change === 'restore' ? { ...original, generation: 'restored' } : original,
+          });
+        return { file, assetId: b.assetId };
+      });
+    return loadVideoReviewSource('review', new AbortController().signal, original.mediaId, false, {
+      exportSource: b,
+    });
+  };
+  await expect(read('restore')).rejects.toMatchObject({ stage: 'workspace', reason: 'conflict' });
+  await expect(read('delete')).rejects.toMatchObject({
+    stage: 'workspace',
+    reason: 'missing-media',
+  });
+  await expect(read('save')).rejects.toMatchObject({ stage: 'workspace', reason: 'conflict' });
+  const result = await read('retry');
+  expect(mocks.open).toHaveBeenLastCalledWith(mocks.open.mock.calls.at(-2)![0]);
+  expect(result.snapshot).toBe(snapshot);
+  expect(result.file).toBe(file);
+  expect(result.original).toEqual(original);
+  expect(result.sequenceSource).toEqual(b);
+  expect(result.recordingHistorySource?.recordingId).toBe('b');
+  expect(mocks.telemetry).toHaveBeenLastCalledWith('b');
+  expect(mocks.publish).not.toHaveBeenCalled();
 });

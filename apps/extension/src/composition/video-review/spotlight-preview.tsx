@@ -47,7 +47,7 @@ export function ReviewSpotlightPreview(props: {
   camera: QuickEditZoomRegion['transform'];
   view: 'area' | 'result';
   disabled: boolean;
-  onPaintReady?: ((ready: boolean) => void) | undefined;
+  onPaintReady?: ((ready: boolean, failed?: boolean) => void) | undefined;
   onChange(value: QuickEditZoomRegionPatch): void;
   onPreview?: ((value: QuickEditZoomRegionPatch | null) => void) | undefined;
 }) {

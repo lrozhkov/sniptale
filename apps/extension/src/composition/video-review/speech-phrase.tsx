@@ -4,6 +4,7 @@ import { ChevronDown, LocateFixed, Merge, Palette, Scissors, Trash2, Type } from
 import { TextareaField } from '../../ui/compact-inspector-controls';
 import { TextWithOverflowHint } from '../../ui/compact-inspector-controls/overflow-hint';
 import type { ReviewSpeechPhrase } from '../../features/video/review/speech-transcript';
+import { speechPieces } from '../../features/video/review/montage/material-time';
 import {
   ReviewButton,
   ReviewDetails,
@@ -20,10 +21,26 @@ import { formatSpeechTime } from './speech-audition';
 import { translate } from '../../platform/i18n';
 import { ReviewFragmentCaptionControls } from './caption-controls';
 import { ReviewInspectorSections } from './inspector-sections';
+
+/** Navigation uses result intervals. The timing fields still edit the original word clock. */
+export function reviewTextJumpInterval(fragment: ReviewTextFragment) {
+  const ranges = fragment.materialTime
+    ? speechPieces(fragment, fragment.materialTime).ranges
+    : [fragment];
+  return {
+    available: ranges.length > 0,
+    interval: ranges.length
+      ? ranges
+          .map(({ start, end }) => `${formatSpeechTime(start)}–${formatSpeechTime(end)}`)
+          .join(' · ')
+      : translate('gallery.videoReview.reportExcluded'),
+  };
+}
+
 /** List navigation remains independent of the expanded phrase editor. */
 function PhraseSummary({
   phrase,
-  resultInterval,
+  jump,
   selected,
   onSelect,
   expanded,
@@ -35,7 +52,7 @@ function PhraseSummary({
   disabled,
 }: {
   phrase: Pick<ReviewSpeechPhrase, 'start' | 'end' | 'text'>;
-  resultInterval?: { start: number; end: number } | null | undefined;
+  jump: ReturnType<typeof reviewTextJumpInterval>;
   selected: boolean;
   onSelect(): void;
   expanded: boolean;
@@ -46,7 +63,7 @@ function PhraseSummary({
   playing: boolean;
   disabled: boolean;
 }) {
-  const interval = `${formatSpeechTime(phrase.start)}–${formatSpeechTime(phrase.end)}`;
+  const { interval } = jump;
   const jumpDescription = `${index === undefined ? '' : `${index + 1} · `}${interval}`;
   const content = (
     <>
@@ -110,16 +127,17 @@ function PhraseSummary({
         <ReviewButton
           label={translate('gallery.videoReview.speechJump')}
           aria-description={jumpDescription}
-          className={`${reviewTextButtonClassName} shrink-0 gap-1 !px-1`}
+          title={`${translate('gallery.videoReview.speechJump')} · ${jumpDescription}`}
+          className={`${reviewTextButtonClassName} min-w-0 max-w-full gap-1 !px-1`}
           onClick={onJump}
-          disabled={resultInterval === null}
+          disabled={!jump.available}
         >
           {index !== undefined ? (
             <span className="shrink-0 tabular-nums text-[var(--sniptale-color-text-muted)]">
               {index + 1}
             </span>
           ) : null}
-          <span className="shrink-0 tabular-nums text-[var(--sniptale-color-text-muted)]">
+          <span className="truncate tabular-nums text-[var(--sniptale-color-text-muted)]">
             {interval}
           </span>
           <LocateFixed size={14} aria-hidden="true" />
@@ -242,7 +260,8 @@ export function ReviewTextPhrase(props: {
     };
   }, [props.expanded, props.documentView, fragment.id]);
   if (props.visible === false && !props.expanded) return null;
-  const interval = `${formatSpeechTime(fragment.start)}–${formatSpeechTime(fragment.end)}`;
+  const jump = reviewTextJumpInterval(fragment);
+  const { interval } = jump;
   const text = (
     <>
       <TextareaField
@@ -302,12 +321,12 @@ export function ReviewTextPhrase(props: {
             label={translate('gallery.videoReview.speechJump')}
             aria-description={interval}
             title={`${translate('gallery.videoReview.speechJump')} · ${interval}`}
-            className={`${reviewTextButtonClassName} !px-1.5 gap-1 tabular-nums`}
-            disabled={props.busy}
+            className={`${reviewTextButtonClassName} min-w-0 max-w-full !px-1.5 gap-1 tabular-nums`}
+            disabled={props.busy || !jump.available}
             onClick={props.onJump}
           >
             <LocateFixed size={13} aria-hidden="true" />
-            <span>{interval}</span>
+            <span className="truncate">{interval}</span>
           </ReviewButton>
         )}
         {props.actions}
@@ -344,6 +363,7 @@ export function ReviewTextPhrase(props: {
       {!props.documentView && !props.inspector && (
         <PhraseSummary
           phrase={fragment}
+          jump={jump}
           selected={props.selected ?? false}
           onSelect={props.onSelect ?? (() => undefined)}
           expanded={props.expanded}

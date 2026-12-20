@@ -40,7 +40,11 @@ export async function encodeCapturedVideoReviewRoot(
 ) {
   const rows = parseCapturedVideoReviewRows(value);
   if (!rows) throw new Error('Invalid frozen video review.');
-  const deferred = createCapturedAssetInventory([rows.source.ref, ...rows.refs], copies);
+  const originals = new Map((rows.reviewSources ?? []).map((item) => [item.media.id, item.ref]));
+  const deferred = createCapturedAssetInventory(
+    [rows.source.ref, ...originals.values(), ...rows.refs],
+    copies
+  );
   const aggregateId = rows.review.workspace.aggregateId;
   const sourceMediaId = rows.source.media.id;
   const item: MediaLibraryItem = { ...rows.source.media, hasThumbnail: false };
@@ -78,6 +82,8 @@ export async function encodeCapturedVideoReviewRoot(
     bindings.push({ objectId, ref });
   };
   bind(portable.originalObjectId, rows.source.ref);
+  for (const item of portable.reviewSources ?? [])
+    bind(item.originalObjectId, originals.get(item.entry.id));
   for (const asset of portable.reviewAssets ?? [])
     bind(asset.objectId, refs.get(assets.get(asset.entry.id)?.assetId ?? ''));
   const envelope = createCapturedRootEnvelope(
@@ -113,24 +119,26 @@ export function frozenReviewDatabase(source: FrozenMediaRows): FrozenReviewDatab
     sourceMedia.imageContentState !== 'edited' &&
     parseCapturedMediaRows(snapshot.source) !== null;
   const aggregateId = snapshot.review?.workspace.aggregateId ?? snapshot.source.media.id;
+  const originals = [snapshot.source, ...(snapshot.reviewSources ?? [])];
   const assets = [
-    ...('projectAsset' in snapshot.source ? [snapshot.source.projectAsset] : []),
+    ...originals.flatMap((item) => ('projectAsset' in item ? [item.projectAsset] : [])),
     ...snapshot.assets,
   ];
   const recordings = [
-    ...('recording' in snapshot.source ? [snapshot.source.recording] : []),
+    ...originals.flatMap((item) => ('recording' in item ? [item.recording] : [])),
     ...(snapshot.recordings ?? []),
   ];
   const exports = [
-    ...('projectExport' in snapshot.source ? [snapshot.source.projectExport] : []),
+    ...originals.flatMap((item) => ('projectExport' in item ? [item.projectExport] : [])),
     ...(snapshot.projectExports ?? []),
   ];
   const webSnapshots = 'webSnapshot' in snapshot.source ? [snapshot.source.webSnapshot] : [];
-  const telemetry =
-    'recording' in snapshot.source && snapshot.source.telemetry ? [snapshot.source.telemetry] : [];
-  const media = [snapshot.source.media, ...snapshot.media];
+  const telemetry = originals.flatMap((item) =>
+    'recording' in item && item.telemetry ? [item.telemetry] : []
+  );
+  const media = [...originals.map((item) => item.media), ...snapshot.media];
   const refs = [
-    snapshot.source.ref,
+    ...originals.map((item) => item.ref),
     ...('screenshotRef' in snapshot.source ? [snapshot.source.screenshotRef] : []),
     ...snapshot.refs,
   ];
@@ -212,6 +220,7 @@ export function frozenReviewDatabase(source: FrozenMediaRows): FrozenReviewDatab
   ]);
   return {
     get,
+    ...(snapshot.review?.workspace.formatVersion === 5 ? { frozenReview: snapshot.review } : {}),
     transaction(stores, mode) {
       if (mode !== 'readonly' || !stores.length || stores.some((store) => !sidecars.has(store)))
         throw new Error('Frozen video review transaction is unsupported.');

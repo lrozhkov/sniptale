@@ -30,6 +30,12 @@ import {
   type PortableVideoReview,
 } from '../../../../composition/persistence/review-workspaces/backup-restore';
 import { collectReviewAssetReferences } from '../../../../composition/persistence/review-workspaces/asset-refs';
+import {
+  matchesSequenceMedia,
+  retainedSequenceSources,
+  sequenceCarrier,
+} from '../../../../composition/persistence/review-workspaces/sequence-sources';
+import { parseMediaLibraryEntry } from '../../../../composition/persistence/media-library/read-guards';
 import { parseRecordingEntry } from '../../../../composition/persistence/recordings/index.guards';
 import { parseRecordingTelemetryEntry } from '../../../../composition/persistence/recordings/telemetry.guards';
 import { createRecordingMediaId } from '../../../../features/media-hub/media-id';
@@ -46,6 +52,11 @@ interface PortableMediaReviewAsset {
   publishToLibrary?: boolean;
   videoReview?: PortableVideoReview;
 }
+
+export type PortableReviewSource = Pick<
+  PortableMediaMetadata,
+  'entry' | 'originalObjectId' | 'recording' | 'projectAsset' | 'projectExport'
+> & { libraryMediaId?: string };
 
 export interface PortableMediaThumbnail {
   objectId: string;
@@ -74,6 +85,7 @@ export interface PortableMediaMetadata {
   projectExport?: Omit<StoredProjectExportEntry, 'assetId'>;
   videoReview?: PortableVideoReview;
   reviewAssets?: PortableMediaReviewAsset[];
+  reviewSources?: PortableReviewSource[];
   thumbnail?: PortableMediaThumbnail;
   recording?: {
     entry: Omit<StoredRecordingEntry, 'assetId'>;
@@ -222,15 +234,19 @@ export function parsePortableMediaMetadata(
   ) {
     throw new Error('Portable web snapshot role association is invalid.');
   }
-  validateRecordingMedia(metadata);
-  validateProjectMedia(metadata);
   if (metadata.videoReview !== undefined) {
-    if (!metadata.entry || !metadata.entry.mimeType.startsWith('video/'))
-      throw new Error('Video review requires video media.');
+    if (!metadata.entry) throw new Error('Video review requires video media.');
     metadata.videoReview = parsePortableVideoReview(metadata.videoReview, metadata.entry.id);
-    if (metadata.videoReview.workspace.source.size !== metadata.entry.size)
+    const carrier = sequenceCarrier(metadata.videoReview.workspace);
+    if (!metadata.entry.mimeType.startsWith('video/') && carrier?.recording?.role !== 'microphone')
+      throw new Error('Video review requires video media.');
+    if ((carrier ?? metadata.videoReview.workspace.source).size !== metadata.entry.size)
       throw new Error('Video review source size is inconsistent.');
   }
+  const primary = metadata.videoReview?.primaryMediaId;
+  validateRecordingMedia(metadata, primary);
+  validateProjectMedia(metadata, primary);
+  validateSequenceSources(metadata);
   const reviewAssets = parseReviewAssets(metadata.reviewAssets, metadata.videoReview);
   if (reviewAssets) metadata.reviewAssets = reviewAssets;
   else delete metadata.reviewAssets;
@@ -274,8 +290,9 @@ export function parsePortableMediaMetadata(
         : !metadata.videoReview?.workspace.project ||
           metadata.presentation !== undefined ||
           !reviewPrefix ||
-          !entry.id.startsWith(reviewPrefix) ||
-          entry.id.length === reviewPrefix.length)
+          !(primary
+            ? /^(recording|export|project-asset):quick-project:.+$/.test(entry.id)
+            : entry.id.startsWith(reviewPrefix) && entry.id.length > reviewPrefix.length))
     ) {
       throw new Error('Portable Library project link is invalid.');
     }
@@ -360,7 +377,82 @@ function parseReviewAssets(
   return assets.length ? assets : undefined;
 }
 
-function validateRecordingMedia(metadata: Partial<PortableMediaMetadata>): void {
+/** A multitrack root inventories each retained media owner once, irrespective of placement count. */
+function validateSequenceSources(metadata: Partial<PortableMediaMetadata>): void {
+  const review = metadata.videoReview;
+  const primary = review?.primaryMediaId;
+  if (!review || !primary) {
+    if (metadata.reviewSources !== undefined)
+      throw new Error('Unexpected portable review source inventory.');
+    return;
+  }
+  const invalid = 'Portable review source inventory is inconsistent.';
+  const linked = metadata.linkedSourceMediaId !== undefined;
+  if (
+    !metadata.entry ||
+    !metadata.originalObjectId ||
+    (linked && metadata.linkedSourceMediaId !== primary) ||
+    (metadata.reviewSources !== undefined && !Array.isArray(metadata.reviewSources))
+  )
+    throw new Error(invalid);
+  const entries = new Map<string, Partial<PortableMediaMetadata>>([[primary, metadata]]);
+  const extras: PortableReviewSource[] = [];
+  for (const raw of metadata.reviewSources ?? []) {
+    if (
+      !isRecord(raw) ||
+      Object.keys(raw).some(
+        (key) =>
+          ![
+            'entry',
+            'originalObjectId',
+            'recording',
+            'projectAsset',
+            'projectExport',
+            'libraryMediaId',
+          ].includes(key)
+      )
+    )
+      throw new Error(invalid);
+    const { libraryMediaId, ...body } = raw;
+    const source = parsePortableMediaMetadata(body);
+    if (
+      entries.has(source.entry.id) ||
+      (linked ? libraryMediaId !== source.entry.id : libraryMediaId !== undefined) ||
+      source.recording?.telemetry ||
+      source.recording?.eventsAttachment ||
+      source.recording?.cursorAttachment
+    )
+      throw new Error(invalid);
+    entries.set(source.entry.id, source);
+    extras.push({ ...source, ...(libraryMediaId ? { libraryMediaId } : {}) });
+  }
+  const retained = retainedSequenceSources(review.workspace);
+  if (new Set(retained.map((item) => item.mediaId)).size !== entries.size) throw new Error(invalid);
+  for (const item of retained) {
+    const source = item.mediaId ? entries.get(item.mediaId) : undefined;
+    const media = source?.entry && parseMediaLibraryEntry({ ...source.entry, id: item.mediaId });
+    const row = source?.recording?.entry ?? source?.projectAsset ?? source?.projectExport;
+    const group = source?.recording?.entry.recordingGroup;
+    if (
+      !media ||
+      !row ||
+      media.lifecycle?.storageClass !== 'library' ||
+      media.recordingGroup?.groupId !== group?.groupId ||
+      media.recordingGroup?.startedAt !== group?.startedAt ||
+      media.recordingGroup?.role !== group?.role ||
+      !matchesSequenceMedia(item, media, {
+        assetId: media.id,
+        size: row.size,
+        mimeType: row.mimeType ?? 'video/webm',
+      })
+    )
+      throw new Error(invalid);
+  }
+  if (extras.length) metadata.reviewSources = extras;
+  else delete metadata.reviewSources;
+}
+
+function validateRecordingMedia(metadata: Partial<PortableMediaMetadata>, primary?: string): void {
   const entry = metadata.entry;
   const source = entry?.source;
   if (metadata.recording === undefined && source?.kind !== 'recording') return;
@@ -369,7 +461,7 @@ function validateRecordingMedia(metadata: Partial<PortableMediaMetadata>): void 
     !recording ||
     !entry ||
     !hasMatchingRecordingIdentity(
-      { ...entry, id: metadata.linkedSourceMediaId ?? entry.id },
+      { ...entry, id: primary ?? metadata.linkedSourceMediaId ?? entry.id },
       recording.entry
     )
   ) {
@@ -448,9 +540,9 @@ function hasMatchingRecordingIdentity(
   );
 }
 
-function validateProjectMedia(metadata: Partial<PortableMediaMetadata>): void {
+function validateProjectMedia(metadata: Partial<PortableMediaMetadata>, primary?: string): void {
   const source = metadata.entry?.source;
-  const sourceMediaId = metadata.linkedSourceMediaId ?? metadata.entry?.id;
+  const sourceMediaId = primary ?? metadata.linkedSourceMediaId ?? metadata.entry?.id;
   if (metadata.projectAsset !== undefined || source?.kind === 'project-asset') {
     const raw: unknown = metadata.projectAsset;
     const parsed =

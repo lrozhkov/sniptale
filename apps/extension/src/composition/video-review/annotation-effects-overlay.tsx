@@ -34,6 +34,7 @@ import {
   applyReviewShapeMove,
   isPointInReviewAnnotationSplitClip,
   reviewAnnotationCanonicalPointer,
+  reviewAnnotationLayerStep,
   reviewAnnotationBodyGeometry,
   reviewAnnotationClipPolygons,
   reviewAnnotationSplitScreenTransform,
@@ -295,7 +296,7 @@ export function ReviewAnnotationOverlay({
     setDraggingId(null);
     setGuides([]);
     current?.admission?.cancel();
-    latest.current.editor.cancelGesture();
+    if (current?.ready) latest.current.editor.cancelGesture();
     if (current?.node.hasPointerCapture(current.pointerId))
       current.node.releasePointerCapture(current.pointerId);
   };
@@ -549,10 +550,17 @@ export function ReviewAnnotationOverlay({
     event.preventDefault();
     event.stopPropagation();
     const step = event.shiftKey ? 10 : 1;
-    let next = {
-      x: start.x + (event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0),
-      y: start.y + (event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0),
+    const delta = {
+      x: event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0,
+      y: event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0,
     };
+    let next = { x: start.x + delta.x, y: start.y + delta.y };
+    if (geometry.layer && kind !== 'rotate') {
+      const end = reviewAnnotationLayerStep(geometry.layer, point, delta);
+      const plane = end && reviewAnnotationPlanePoint(geometry, instance.attachment, end);
+      if (!plane) return;
+      next = plane;
+    }
     if (kind === 'rotate') {
       const center = reviewAnnotationBodyGeometry(instance, document, geometry)?.center;
       if (!center) return;
@@ -597,7 +605,8 @@ export function ReviewAnnotationOverlay({
   const keyboardShape = (
     event: ReactKeyboardEvent<SVGElement>,
     clip: ReviewShapeClip,
-    at: number
+    at: number,
+    center: Point
   ) => {
     if (binding.busy || binding.editor.pending) return;
     if (event.key === 'Enter' || event.key === ' ') {
@@ -611,12 +620,16 @@ export function ReviewAnnotationOverlay({
     event.preventDefault();
     event.stopPropagation();
     const step = event.shiftKey ? 10 : 1;
-    const dx =
-      (event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0) /
-      geometry.viewport.width;
-    const dy =
-      (event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0) /
-      geometry.viewport.height;
+    const delta = {
+      x: event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0,
+      y: event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0,
+    };
+    const end = geometry.layer
+      ? reviewAnnotationLayerStep(geometry.layer, center, delta)
+      : undefined;
+    if (geometry.layer && !end) return;
+    const dx = (end ? end.x - center.x : delta.x) / geometry.viewport.width;
+    const dy = (end ? end.y - center.y : delta.y) / geometry.viewport.height;
     const nextClip = applyReviewShapeMove(clip, at, dx, dy);
     const edit = () => {
       if (!latest.current.editor.beginGesture(clip.id)) return;
@@ -724,7 +737,7 @@ export function ReviewAnnotationOverlay({
               style: { cursor },
               onPointerDown: (event: PointerEvent<SVGElement>) => beginShape(event, shapeClip, at),
               onKeyDown: (event: ReactKeyboardEvent<SVGElement>) =>
-                keyboardShape(event, shapeClip, at),
+                keyboardShape(event, shapeClip, at, center),
             };
             const halfW = box.width / 2;
             const halfH = box.height / 2;

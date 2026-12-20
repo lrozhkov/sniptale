@@ -7,6 +7,8 @@ import { createQuickEditAdvancedState } from '../../features/video/review/advanc
 import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
 import { createReviewRectangle } from '../../features/video/review/annotation-effects/shape';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
+import { SequenceControlsContext, type Controls } from './sequence-controls';
 import type { QuickEditTrack } from '../../features/video/review/advanced/types';
 type FixtureState = ReturnType<typeof import('./use-editor-state').useReviewEditorState>;
 function ReviewTrackItemsInspector(
@@ -200,6 +202,30 @@ it('navigates source and authored rows, filters, pages and removes through the a
     toggle(0);
     await click('trackItemsDeleteSelected');
     expect(documentState.edits).toEqual([]);
+    Object.assign(documentState, { sequence: sequenceFixture() });
+    await act(async () =>
+      root.render(<ReviewTrackItemsInspector {...props} key="sequence" track="source" />)
+    );
+    expect(host.querySelector('[data-track-item="source"]')).toBeNull();
+    expect(
+      host.querySelector('[data-ui="gallery.videoReview.sourceGroup"]')?.textContent
+    ).toContain('0.0 – 12.0');
+    expect(host.textContent).not.toContain('capture.mp4');
+    const effective = {
+      focus: {},
+      cuts: { mode: 'basic', sequence: sequenceFixture(9) },
+    } as unknown as Controls;
+    await act(async () =>
+      root.render(
+        <SequenceControlsContext.Provider value={effective}>
+          <ReviewTrackItemsInspector {...props} key="basic-sequence" track="source" />
+        </SequenceControlsContext.Provider>
+      )
+    );
+    expect(
+      host.querySelector('[data-ui="gallery.videoReview.sourceGroup"]')?.textContent
+    ).toContain('0.0 – 9.0');
+    expect(host.textContent).not.toContain('12.0');
     render('music');
     expect(host.textContent).toContain('gallery.videoReview.trackItemsEmpty');
   } finally {

@@ -34,10 +34,18 @@ type Drag = {
 
 /** One captured gesture previews locally and writes one bounded source-time anchor on release. */
 export function ReviewWebcamPositionMarker(props: {
-  camera: NonNullable<ReturnType<typeof useReviewWebcamEditor>['camera']>;
+  camera: Pick<
+    NonNullable<ReturnType<typeof useReviewWebcamEditor>['camera']>,
+    'positions' | 'timeDomain'
+  >;
+  trackId?: string;
   cameraDuration: number;
   selected: boolean;
-  commands: Pick<ReturnType<typeof useReviewWebcamEditor>, 'select' | 'navigate' | 'movePosition'>;
+  commands: {
+    select(target: { kind: 'webcam-position'; id: string }): void;
+    navigate(id: string): void;
+    movePosition(id: string, time: number): number | null;
+  };
   index: number;
   display: ReviewTrackProjection['display'];
   admit: ReviewBeforeAction;
@@ -121,7 +129,7 @@ export function ReviewWebcamPositionMarker(props: {
   const draftPatch = useMemo<
     ((advanced: QuickEditAdvancedState) => QuickEditAdvancedState) | undefined
   >(() => {
-    if (!gesture || preview === null) return undefined;
+    if (!gesture || preview === null || props.trackId) return undefined;
     const segments = display.parts.map((part) => part.segment);
     return (advanced) => {
       if (!advanced.webcam) return advanced;
@@ -136,7 +144,7 @@ export function ReviewWebcamPositionMarker(props: {
         webcam: moved.camera,
       };
     };
-  }, [gesture, preview, positionId, cameraDuration, display]);
+  }, [gesture, preview, positionId, cameraDuration, display, props.trackId]);
   const beginKeyDrop = useReviewGestureGuide(
     gesture,
     gesture && preview !== null ? shownTime : null,
@@ -148,7 +156,7 @@ export function ReviewWebcamPositionMarker(props: {
     <button
       type="button"
       data-ui="gallery.videoReview.webcamPosition"
-      data-review-action-key={`webcam-position:${position.id}`}
+      data-review-action-key={props.trackId ? undefined : `webcam-position:${position.id}`}
       data-review-draggable="true"
       data-review-dragging={preview !== null ? 'true' : undefined}
       data-review-snap-start={displayTime}

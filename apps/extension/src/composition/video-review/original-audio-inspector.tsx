@@ -1,4 +1,5 @@
 import { reviewInspectorActions, ReviewInspectorSections } from './inspector-sections';
+import { SequenceGainFields } from './sequence-audio';
 import { Trash2, VolumeX, AudioLines } from 'lucide-react';
 import { translate } from '../../platform/i18n';
 import type { useReviewAudio } from './use-review-audio';
@@ -14,7 +15,7 @@ import {
 export function ReviewOriginalAudioInspector(props: {
   audio: Pick<
     ReturnType<typeof useReviewAudio>,
-    'selectedOriginal' | 'patchOriginal' | 'removeOriginal'
+    'selectedOriginal' | 'patchOriginal' | 'removeOriginal' | 'sequenceAudio'
   >;
   duration: number;
   speedMuted: boolean;
@@ -33,6 +34,25 @@ export function ReviewOriginalAudioInspector(props: {
             icon: AudioLines,
             content: (
               <>
+                {props.audio.sequenceAudio &&
+                  range.origin === 'manual' &&
+                  (['start', 'end'] as const).map((edge) => (
+                    <ReviewNumberRow
+                      key={edge}
+                      value={range[edge]}
+                      label={translate(
+                        edge === 'start'
+                          ? 'gallery.videoReview.rangeStart'
+                          : 'gallery.videoReview.rangeEnd'
+                      )}
+                      unit="s"
+                      precision={3}
+                      step={0.01}
+                      min={edge === 'start' ? 0 : range.start + 0.001}
+                      max={edge === 'start' ? range.end - 0.001 : props.duration}
+                      onChange={(value) => props.audio.patchOriginal(range.id, { [edge]: value })}
+                    />
+                  ))}
                 <ReviewNumberRow
                   label={translate('gallery.videoReview.volume')}
                   rangePresentation="field"
@@ -44,6 +64,7 @@ export function ReviewOriginalAudioInspector(props: {
                   value={range.volume * 100}
                   onChange={(value) => props.audio.patchOriginal(range.id, { volume: value / 100 })}
                 />
+                {range.origin === 'manual' && <SequenceGainFields id={range.id} />}
                 {range.origin === 'take' && (
                   <p className="px-2 text-xs text-[var(--sniptale-color-text-muted)]">
                     {translate('gallery.videoReview.textVoiceMuteLinked')}
@@ -65,6 +86,16 @@ export function ReviewOriginalAudioInspector(props: {
           },
           reviewInspectorActions(
             <>
+              {props.audio.sequenceAudio && range.origin === 'manual' && (
+                <ReviewButton
+                  label={translate('gallery.videoReview.sequenceGainReset')}
+                  className={reviewTextButtonClassName}
+                  disabled={range.volume === 1}
+                  onClick={() => props.audio.patchOriginal(range.id, { volume: 1 })}
+                >
+                  {translate('gallery.videoReview.sequenceGainReset')}
+                </ReviewButton>
+              )}
               <ReviewButton
                 label={translate('gallery.videoReview.muteAudioRange')}
                 className={`${reviewTextButtonClassName} !w-full justify-start`}

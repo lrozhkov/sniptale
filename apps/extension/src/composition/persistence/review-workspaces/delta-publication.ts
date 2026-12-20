@@ -660,6 +660,7 @@ function invertSimpleOperation(operation: ReviewOperation): ReviewOperation | nu
         before: operation.after,
         after: operation.before,
       } as ReviewOperation;
+    case 'sequence':
     case 'edit':
     case 'editBatch':
     case 'timelineInsertBatch':

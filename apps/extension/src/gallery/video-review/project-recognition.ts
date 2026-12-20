@@ -16,6 +16,7 @@ const request = z.discriminatedUnion('type', [
     type: z.literal('start'),
     approved: z.unknown(),
     target: z.unknown(),
+    occurrenceId: z.string().min(1).max(256).optional(),
     recognition: z.unknown().optional(),
     grouping: z.enum(['sentences', 'sentences-pauses']),
     selection: z
@@ -44,13 +45,13 @@ export function projectRecognition(
   function view(): import('../../composition/video-review/use-session').RecognitionView {
     if (!proposal) return null;
     const {
-      job: { id, relatedIds, target },
+      job: { id, relatedIds, target, occurrenceId },
       document,
       receipt,
     } = proposal;
     return {
       remote: true as const,
-      job: { id, relatedIds, target },
+      job: { id, relatedIds, target, ...(occurrenceId ? { occurrenceId } : {}) },
       document,
       receipt: !!receipt,
       accepted,
@@ -72,8 +73,11 @@ export function projectRecognition(
       const target = parseReviewSpeechTarget(input.target);
       const recognition = parseAudioRecognitionOptions(input.recognition);
       if (!target || !approved || (input.recognition && !recognition)) throw Error('invalid');
-      const file = source();
-      if ('url' in file) throw Error('invalid');
+      const file =
+        !session.getSnapshot().document.sequence && target.kind === 'original'
+          ? source()
+          : undefined;
+      if (file && 'url' in file) throw Error('invalid');
       const job = await prepareReviewRecognition(
         session,
         target,
@@ -83,7 +87,8 @@ export function projectRecognition(
         {
           grouping: input.grouping,
           approvedSelection: approved,
-          ...(target.kind === 'original'
+          ...(input.occurrenceId ? { occurrenceId: input.occurrenceId } : {}),
+          ...(file
             ? {
                 original: {
                   file,

@@ -79,7 +79,8 @@ vi.mock('./use-presentation-preview', async (original) => {
     },
   };
 });
-vi.mock('./review-dialog', () => ({
+vi.mock('./review-dialog', async (original) => ({
+  ...(await original<typeof import('./review-dialog')>()),
   ReviewDialog: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock('./preview-binding', () => ({
@@ -141,13 +142,14 @@ let host: HTMLDivElement;
 let loaded: LoadedReview;
 let failRead = false;
 const save = vi.fn();
-function setup() {
+function setup(withReview = false) {
   const text = readFileSync(
     'apps/extension/src/features/video/project/effect-bundle/fixtures/retained/callout.sniptale-animation.json',
     'utf8'
   );
   const advanced = createQuickEditAdvancedState();
   advanced.ui.mode = 'advanced';
+  if (withReview) advanced.ui.review = { jobs: [], clock: 0 };
   advanced.annotationEffects = {
     enabled: true,
     instances: [
@@ -244,6 +246,12 @@ async function failedSaveAndNewField() {
 }
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  HTMLDialogElement.prototype.showModal ??= function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close ??= function () {
+    this.open = false;
+  };
   failRead = false;
   observed.actualInspector = false;
   observed.renders = { root: 0, preview: 0, timeline: 0 };
@@ -529,6 +537,7 @@ it('routes rare commands into one More menu in Basic and Advanced without perman
     expect([...menu.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)).toEqual(
       [
         translate('videoEditor.app.newProjectAction'),
+        translate('gallery.videoReview.save'),
         translate('gallery.videoReview.editHistoryTitle'),
         translate('gallery.keyboard.title'),
         translate('gallery.app.selectionBackup'),
@@ -599,6 +608,18 @@ it('keeps the advanced editor open when its exit checkpoint cannot be saved', as
   )!;
   await act(async () => close.click());
   expect(flush).toHaveBeenCalledOnce();
+  const dialog = host.querySelector<HTMLDialogElement>('dialog[role="alertdialog"]');
+  expect(dialog?.open).toBe(true);
+  expect(save).not.toHaveBeenCalled();
+  expect(onBack).not.toHaveBeenCalled();
+  expect(onClose).not.toHaveBeenCalled();
+  const confirm = [...dialog!.querySelectorAll('button')].find(
+    (node) => node.textContent === translate('gallery.videoReview.saveAndClose')
+  )!;
+  await act(async () => confirm.click());
+  expect(save).toHaveBeenCalledOnce();
+  expect(loaded.session.getSnapshot().dirty).toBe(true);
+  expect(observed.history?.autosave?.error).toBe('storage');
   expect(onBack).not.toHaveBeenCalled();
   expect(onClose).not.toHaveBeenCalled();
 });
@@ -685,8 +706,10 @@ it.each(['exit', 'join-preview'])(
     )!;
     await act(async () => close.click());
     const wasPlaying = state().transport.getStatusSnapshot().playing;
+    expect(host.querySelector('dialog[open]')).toBeNull();
     await act(async () => finish());
     expect(wasPlaying).toBe(false);
+    expect(host.querySelector('dialog[role="alertdialog"][open]')).not.toBeNull();
   }
 );
 
@@ -825,4 +848,32 @@ it('projects live track appearance onto inherited styles and discards stale loca
   expect(inheritSlice?.appearance.background).toEqual(baseBg);
   expect(inheritSlice?.style.background).toBeUndefined();
   await act(async () => probeRoot.unmount());
+});
+
+it('waits for the inspector edit to finish before opening an attached review', async () => {
+  setup(true);
+  observed.actualInspector = true;
+  const { createReviewAgent } = await import('./review-agent');
+  const review = createReviewAgent(loaded.session);
+  observed.loaded = { ...loaded, review };
+  await act(async () => root.render(<VideoReview aggregateId="recording:r" onBack={vi.fn()} />));
+  const inspector = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.inspector"]')!;
+  const field = document.createElement('input');
+  inspector.append(field);
+  try {
+    act(() => field.focus());
+    await act(async () => {
+      await review.execute(
+        { type: 'review.attach', client: 'codex', version: 'v', requestId: crypto.randomUUID() },
+        () => 'v'
+      );
+    });
+    expect(document.activeElement).toBe(field);
+    expect(host.querySelector<HTMLElement>('.review-inbox')?.hidden).toBe(true);
+    await act(async () => field.blur());
+    expect(host.querySelector<HTMLElement>('.review-inbox')?.hidden).toBe(false);
+  } finally {
+    field.remove();
+    act(() => review.detach());
+  }
 });

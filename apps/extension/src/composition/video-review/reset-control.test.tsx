@@ -3,10 +3,63 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ReviewResetControl } from './reset-control';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
+vi.mock('../persistence/media-library', () => ({
+  getMediaLibraryEntry: async (id: string) => ({ filename: id + '.webm' }),
+}));
 vi.mock('../../platform/i18n', () => ({ translate: (key: string) => key }));
 afterEach(() => {
   vi.unstubAllGlobals();
 });
+
+it.each([1, 2])(
+  'names the remaining original and requires an explicit choice among %i sources',
+  async (count) => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const host = document.createElement('dialog');
+    host.open = true;
+    document.body.append(host);
+    const root = createRoot(host);
+    const reset = vi.fn(async () => true);
+    const sequence = sequenceFixture();
+    const second = { ...sequence.sources[0]!, id: 'B', mediaId: 'media-B', assetId: 'B' };
+    const sources = [...sequence.sources, second].slice(-count);
+    try {
+      await act(async () =>
+        root.render(
+          <ReviewResetControl
+            busy={false}
+            cursor={2}
+            sequence={{ ...sequence, sources }}
+            autosaveEnabled
+            onStart={async () => true}
+            onReset={reset}
+          />
+        )
+      );
+      await act(async () => host.querySelector('button')!.click());
+      await act(async () =>
+        host.querySelector<HTMLButtonElement>('[data-history-original]')!.click()
+      );
+      const submit = host.querySelector<HTMLButtonElement>(
+        '.sniptale-confirm-actions button:last-child'
+      )!;
+      expect(host.textContent).toContain('media-B.webm');
+      if (count === 2) {
+        expect(submit.disabled).toBe(true);
+        await act(async () =>
+          host.querySelector<HTMLButtonElement>('button[title^="media-B.webm"]')!.click()
+        );
+      }
+      expect(submit.disabled).toBe(false);
+      await act(async () => submit.click());
+      expect(reset).toHaveBeenCalledExactlyOnceWith('B');
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  }
+);
 
 it('requires confirmation, isolates shortcuts, cancels with Escape and restores trigger focus', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);

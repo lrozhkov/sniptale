@@ -218,7 +218,11 @@ beforeEach(() => {
               getAllKeys: async (key: IDBValidKey) =>
                 [...store.values()]
                   .filter(isRecord)
-                  .filter((value) => value[indexName] === key)
+                  .filter((value) =>
+                    indexName === ROW_REFERENCE_INDEX
+                      ? referenceKeys(value).includes(typeof key === 'string' ? key : '')
+                      : value[indexName] === key
+                  )
                   .map((value) => {
                     if (name === 'recording_recovery_blocks') return [value['id'], value['index']];
                     if (

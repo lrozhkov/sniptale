@@ -1,6 +1,17 @@
+import { ReviewSequenceCursor, useSequenceExecution } from './use-sequence';
+import { useSequenceAudition, useSequenceAuditionPlayback } from './use-sequence-audio';
+import { createSequenceActionAudioSource } from '../../workflows/video-review/sequence-action-audio';
 import type { ReviewTransportFailure } from './transport';
 import type { ReviewEdit } from '../../features/video/review/types';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   createReviewRecordingActionAudioSource,
   type RecordingProjectActionAudioSource,
@@ -27,6 +38,7 @@ export function useReviewTransport(args: {
   mode?: 'basic' | 'advanced';
   edits: readonly ReviewEdit[];
   originalAudio: QuickEditOriginalAudio;
+  sequenceMix?: import('../../features/video/review/montage/audio').SequenceAudioMix | undefined;
   voiceover: readonly QuickEditAudioClip[];
   music: readonly QuickEditAudioClip[];
   actionAudio?: readonly ReviewActionAudioSetting[];
@@ -45,6 +57,7 @@ export function useReviewTransport(args: {
   mappedOriginal?: boolean;
 }) {
   const { session, source } = args.resource;
+  const montage = useSequenceExecution();
   const mode = args.mode ?? 'advanced';
   const playbackAudio = useRef<ReturnType<typeof useReviewEditorAudioRuntime> | null>(null);
   const effectiveEditsCache = useRef<{
@@ -70,6 +83,7 @@ export function useReviewTransport(args: {
   );
   const playback = useReviewPlayback({
     sourceId: args.resource.url,
+    ...(montage ? { sequence: montage.sequence } : {}),
     duration: source.duration,
     edits: effectivePropEdits,
     readEdits,
@@ -97,6 +111,16 @@ export function useReviewTransport(args: {
     syncConfiguration,
     pause,
   } = playback;
+  const position = useContext(ReviewSequenceCursor);
+  const resume = montage ? position : null;
+  const { seekResult } = playback;
+  useLayoutEffect(() => {
+    if (!resume) return;
+    if (resume.current > 0) seekResult(resume.current);
+    return () => {
+      resume.current = readPosition().resultTime ?? 0;
+    };
+  }, [resume, readPosition, seekResult, args.resource.url]);
   useLayoutEffect(() => {
     let current = acceptedEdits;
     const synchronize = () => {
@@ -119,21 +143,25 @@ export function useReviewTransport(args: {
   const discrete = playback.statusPosition;
   const heldTime = discrete.source?.kind === 'freeze' ? discrete.resultTime : null;
   const timeline = useReviewTimeMap(source, acceptedEdits, time, heldTime, readHeldTime);
+  const context = montage?.layerContext;
   const actionPlan = useMemo(
     () =>
-      buildReviewActionAudioPlan({
-        markers: projectReviewTelemetry(
-          args.resource.telemetry ?? { actionEvents: [], signals: [], cursorTrack: null },
-          source.duration,
-          false,
-          args.interactionTimeline,
-          args.interactionEnabled
-        ).markers,
-        settings: args.actionAudio ?? [],
-        segments: timeline.timeMap.getSegments(),
-        applied: args.actionsApplied === true,
-      }),
+      context
+        ? { duration: source.duration, descriptors: [] }
+        : buildReviewActionAudioPlan({
+            markers: projectReviewTelemetry(
+              args.resource.telemetry ?? { actionEvents: [], signals: [], cursorTrack: null },
+              source.duration,
+              false,
+              args.interactionTimeline,
+              args.interactionEnabled
+            ).markers,
+            settings: args.actionAudio ?? [],
+            segments: timeline.timeMap.getSegments(),
+            applied: args.actionsApplied === true,
+          }),
     [
+      context,
       args.resource.telemetry,
       source.duration,
       args.interactionTimeline,
@@ -145,18 +173,28 @@ export function useReviewTransport(args: {
   );
   const recordingAudioRequest = useMemo(
     () =>
-      args.resource.historyProject
+      context
         ? {
-            project: args.resource.historyProject,
-            source,
-            edits: acceptedEdits,
+            context,
+            duration: source.duration,
             settings: args.actionAudio ?? [],
             applied: args.actionsApplied === true,
             interactionTimeline: args.interactionTimeline,
             interactionEnabled: args.interactionEnabled,
           }
-        : null,
+        : args.resource.historyProject
+          ? {
+              project: args.resource.historyProject,
+              source,
+              edits: acceptedEdits,
+              settings: args.actionAudio ?? [],
+              applied: args.actionsApplied === true,
+              interactionTimeline: args.interactionTimeline,
+              interactionEnabled: args.interactionEnabled,
+            }
+          : null,
     [
+      context,
       args.resource.historyProject,
       source,
       acceptedEdits,
@@ -179,7 +217,9 @@ export function useReviewTransport(args: {
     }
     let source: RecordingProjectActionAudioSource | null = null;
     try {
-      source = createReviewRecordingActionAudioSource(recordingAudioRequest);
+      source = recordingAudioRequest.context
+        ? createSequenceActionAudioSource({ ...recordingAudioRequest, live: true })
+        : createReviewRecordingActionAudioSource(recordingAudioRequest);
     } catch {
       onFailure.current();
     }
@@ -188,8 +228,19 @@ export function useReviewTransport(args: {
   }, [recordingAudioRequest]);
   const recordingActionSource =
     recordingAudio?.request === recordingAudioRequest ? recordingAudio?.source : null;
+  const comparison = useSequenceAudition(
+    args.silent ? undefined : montage?.sequence,
+    playback.transport
+  );
+  const sequenceAudio = useMemo(
+    () =>
+      comparison.mix && montage ? { sequence: comparison.mix, media: montage.media } : montage,
+    [comparison.mix, montage]
+  );
   const actionSoundPreview = useReviewEditorAudioRuntime({
-    mappedOriginal: args.mappedOriginal === true,
+    mappedOriginal: !!montage || args.mappedOriginal === true,
+    ...(sequenceAudio ? { sequenceAudio } : {}),
+    sequenceMix: args.sequenceMix,
     transportControl: {
       readPosition,
       readSchedulingPosition: playback.transport.readSchedulingPosition,
@@ -209,15 +260,16 @@ export function useReviewTransport(args: {
       segments: timeline.timeMap.getSegments(),
       edits: acceptedEdits,
     },
-    voiceover: args.voiceover,
-    music: args.music,
-    actionPlan,
-    ...(recordingActionSource ? { recordingActionSource } : {}),
+    voiceover: comparison.solo ? [] : args.voiceover,
+    music: comparison.solo ? [] : args.music,
+    ...(!comparison.solo ? { actionPlan } : {}),
+    ...(!comparison.solo && recordingActionSource ? { recordingActionSource } : {}),
     sessionKey: session.getSnapshot().snapshot.workspace.aggregateId,
     onFailure: failTransport,
     onActionAudioRecovered: args.onActionAudioRecovered,
   });
   playbackAudio.current = actionSoundPreview;
+  useSequenceAuditionPlayback(comparison, source.duration, playback.transport);
   const auditionAction = actionSoundPreview.audition;
   const audition = useCallback(
     (...parameters: Parameters<typeof auditionAction>) => {
@@ -226,5 +278,10 @@ export function useReviewTransport(args: {
     },
     [pause, auditionAction]
   );
-  return { ...playback, actionSoundPreview: { ...actionSoundPreview, audition }, timeline };
+  return {
+    ...playback,
+    sequenceAudition: comparison.controls,
+    actionSoundPreview: { ...actionSoundPreview, audition },
+    timeline,
+  };
 }

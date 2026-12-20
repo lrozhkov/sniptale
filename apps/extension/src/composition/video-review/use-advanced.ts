@@ -1,3 +1,6 @@
+import { projectSequenceVisuals } from '../../features/video/review/montage/materials';
+import { sequenceDuration } from '../../features/video/review/montage/clock';
+import { effectiveSequence } from '../../features/video/review/montage/output';
 import {
   ReviewTrackLocked,
   lockedReviewChange,
@@ -11,7 +14,15 @@ import {
 import type { ReviewDocument } from '../../features/video/review/types';
 import { useTrackControlRequests, type TrackControlRequest } from './use-track-control-requests';
 import { useRecoveryLifecycle } from './use-recovery-lifecycle';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  createContext,
+  useContext,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type {
   QuickEditAdvancedState,
   QuickEditAdvancedContent,
@@ -27,11 +38,21 @@ type Session = ReturnType<
 import { EDITOR_AUTOSAVE_POLICY } from '../../features/autosave/policy';
 type PendingSave = { revision: number; value: QuickEditAdvancedState };
 
+/** The mounted transport and the inspector read the same UI buffer before autosave. */
+export function useReviewUiBuffer() {
+  return useState<PendingSave | null>(null);
+}
+
+export const ReviewUiBufferContext = createContext<ReturnType<typeof useReviewUiBuffer> | null>(
+  null
+);
+
 /** UI chrome autosave remains outside user history; rendered content uses the history owner. */
 export function useReviewAdvanced(
   session: Session,
   beforeEdit?: () => void,
-  onLocked?: () => void
+  onLocked?: () => void,
+  videoTrackId?: string
 ) {
   const snapshot = useReviewEditorSnapshot(session);
   const persisted = snapshot.snapshot.workspace.advanced;
@@ -48,12 +69,23 @@ export function useReviewAdvanced(
     previousEdits.current = { session, value };
     return value;
   }, [session, rawEdits]);
-  const duration = snapshot.snapshot.workspace.source.duration;
+  const currentDuration = (
+    document: ReviewDocument,
+    mode: 'basic' | 'advanced',
+    fallback: number
+  ) =>
+    document.sequence
+      ? sequenceDuration(
+          effectiveSequence(document.sequence, mode),
+          document.advancedContent.audio
+        ) || fallback
+      : fallback;
   const contentState = useReviewAdvancedContent(
     session,
     snapshot.document.advancedContent,
     beforeEdit,
-    onLocked
+    onLocked,
+    videoTrackId
   );
   const { hasPending: hasPendingContent } = contentState;
   const [backgroundGesture, setBackgroundGesture] = useState<{
@@ -61,7 +93,8 @@ export function useReviewAdvanced(
     base: QuickEditAdvancedState['background'];
     value: QuickEditAdvancedState['background'];
   } | null>(null);
-  const [optimistic, setOptimistic] = useState<PendingSave | null>(null);
+  const local = useReviewUiBuffer();
+  const [optimistic, setOptimistic] = useContext(ReviewUiBufferContext) ?? local;
   const [saveFailed, setSaveFailed] = useState(false);
   const currentRef = useRef(persisted);
   const pending = useRef<PendingSave | null>(null);
@@ -134,7 +167,7 @@ export function useReviewAdvanced(
         EDITOR_AUTOSAVE_POLICY
       );
     },
-    [session, beforeEdit, onLocked]
+    [session, beforeEdit, onLocked, setOptimistic]
   );
   const controls = useTrackControlRequests({
     prepare: async () => {
@@ -166,9 +199,17 @@ export function useReviewAdvanced(
       setOptimistic(null);
       setSaveFailed(false);
     }
-  }, [contentState, controls, session]);
-  const content = contentState.content;
+  }, [contentState, controls, session, setOptimistic]);
+  const content = useMemo(
+    () => projectSequenceVisuals(snapshot.document.sequence, contentState.content),
+    [snapshot.document.sequence, contentState.content]
+  );
   const ui = optimistic?.value.ui ?? persisted.ui;
+  const duration = currentDuration(
+    snapshot.document,
+    ui.mode,
+    snapshot.snapshot.workspace.source.duration
+  );
   const focusTimeline = useMemo(() => buildReviewTimeMap(duration, edits), [duration, edits]);
   const audioTimeline = useMemo(
     () => (ui.mode === 'advanced' ? buildReviewAudioTimeMap(duration, edits) : undefined),
@@ -229,10 +270,14 @@ export function useReviewAdvanced(
     return projectTrackControlRequests(
       composeReviewAdvanced(
         workspace.advanced,
-        readCurrentContent(),
+        projectSequenceVisuals(current.document.sequence, readCurrentContent()),
         pending.current?.value.ui ?? workspace.advanced.ui,
         current.document.edits,
-        workspace.source.duration
+        currentDuration(
+          current.document,
+          pending.current?.value.ui.mode ?? workspace.advanced.ui.mode,
+          workspace.source.duration
+        )
       ),
       readQueued()
     );

@@ -1,3 +1,4 @@
+import { speechRange, speechSampleAt } from '../../features/video/review/montage/material-time';
 import { reviewTextSourceInterval } from '../../features/video/review/text-timing';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import { useCallback, useMemo, useState } from 'react';
@@ -44,6 +45,10 @@ export function reviewTextRecordingMaximum(
 ) {
   const fragment = editor.document.fragments.find((entry) => entry.id === id);
   if (!fragment) return 0;
+  if (fragment.materialTime) {
+    const range = speechRange(fragment);
+    return range ? Math.max(0, editor.projection.resultDuration - range.start) : 0;
+  }
   const start =
     fragment.timeDomain === 'source' ? editor.projection.output(fragment.start) : fragment.start;
   return Math.max(0, editor.projection.resultDuration - start);
@@ -163,9 +168,12 @@ export function useReviewText(
         const fragment = current.fragments.find((entry) => entry.id === id);
         if (timingRevision !== undefined && fragment?.timingRevision !== timingRevision)
           return { ok: false, reason: 'stale' };
+        const material = document.fragments.find((entry) => entry.id === id)?.materialTime;
         const limit =
           (patch.timeDomain ?? fragment?.timeDomain) === 'source'
-            ? args.sourceDuration
+            ? material
+              ? material.reduce((max, slice) => Math.max(max, slice.sourceEnd), fragment?.end ?? 0)
+              : args.sourceDuration
             : projection.resultDuration;
         if (
           (patch.start !== undefined && patch.start < 0) ||
@@ -227,14 +235,16 @@ export function useReviewText(
     });
   const sourceInterval = useCallback(
     (fragment: ReviewTextFragment) =>
-      fragment.sourceAnchor
-        ? reviewTextSourceInterval(fragment, segments)
-        : fragment.timeDomain === 'source'
-          ? { start: fragment.start, end: fragment.end }
-          : {
-              start: projection.source(fragment.start),
-              end: projection.source(fragment.end, 'end'),
-            },
+      fragment.materialTime
+        ? (speechRange(fragment) ?? { start: 0, end: 0 })
+        : fragment.sourceAnchor
+          ? reviewTextSourceInterval(fragment, segments)
+          : fragment.timeDomain === 'source'
+            ? { start: fragment.start, end: fragment.end }
+            : {
+                start: projection.source(fragment.start),
+                end: projection.source(fragment.end, 'end'),
+              },
     [segments, projection]
   );
   return {
@@ -250,9 +260,11 @@ export function useReviewText(
     projection,
     sourceInterval,
     playhead: (fragment: ReviewTextFragment) =>
-      fragment.timeDomain === 'source'
-        ? args.sourceTime
-        : (args.resultTime ?? projection.output(args.sourceTime)),
+      fragment.materialTime
+        ? (speechSampleAt(fragment, args.resultTime ?? args.sourceTime) ?? Number.NaN)
+        : fragment.timeDomain === 'source'
+          ? args.sourceTime
+          : (args.resultTime ?? projection.output(args.sourceTime)),
     split: (id: string, position: number, time?: number) =>
       guard(() => {
         const nextId = crypto.randomUUID();
@@ -273,13 +285,19 @@ export function useReviewText(
           (entry) => entry.id === id
         );
         if (!fragment) return;
-        const time = context
-          ? fragment.timeDomain === 'source'
-            ? reviewCommandSourceTime(context)
-            : context.position.resultTime
-          : fragment.timeDomain === 'source'
-            ? args.sourceTime
-            : (args.resultTime ?? projection.output(args.sourceTime));
+        const attached = document.fragments.find((item) => item.id === id && item.materialTime);
+        const time = attached
+          ? speechSampleAt(
+              attached,
+              context?.position.resultTime ?? args.resultTime ?? args.sourceTime
+            )
+          : context
+            ? fragment.timeDomain === 'source'
+              ? reviewCommandSourceTime(context)
+              : context.position.resultTime
+            : fragment.timeDomain === 'source'
+              ? args.sourceTime
+              : (args.resultTime ?? projection.output(args.sourceTime));
         if (time === null || time === undefined) return;
         const nextId = crypto.randomUUID();
         if (
@@ -299,6 +317,15 @@ export function useReviewText(
     jump: (fragment: ReviewTextFragment, select = false) =>
       activate((context) => {
         if (!context) args.pause();
+        if (fragment.materialTime) {
+          const range = speechRange(fragment);
+          if (select)
+            args.select({ kind: 'text', id: fragment.id }, context ?? undefined, {
+              kind: 'preserve',
+            });
+          if (range) args.seek(range.start, false);
+          return;
+        }
         if (select) args.select({ kind: 'text', id: fragment.id }, context ?? undefined);
         else {
           const currentMap = context

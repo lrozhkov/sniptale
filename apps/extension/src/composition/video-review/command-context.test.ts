@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import type { ReviewDocument } from '../../features/video/review/types';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
 import type { ReviewTransportPosition } from './transport';
 import {
   createReviewCommandPort,
@@ -71,6 +72,37 @@ it('captures source anchor, result and raster atomically before delayed admissio
     time: 7,
     range: { start: 6, end: 9 },
   });
+});
+
+it('rejects a delayed command when a split changes only the sequence', () => {
+  const { state, port, admit } = fixture();
+  const sequence = sequenceFixture();
+  state.document = { ...state.document, sequence };
+  const context = port.capture()!;
+  const apply = vi.fn();
+  port.admit(context, apply);
+  state.document = structuredClone(state.document);
+  expect(port.isCurrent(context, 'temporal')).toBe(true);
+  const track = sequence.tracks[0]!;
+  const clip = track.clips[0]!;
+  state.document = {
+    ...state.document,
+    sequence: {
+      ...sequence,
+      tracks: [
+        {
+          ...track,
+          clips: [
+            { ...clip, sourceEnd: 8 },
+            { ...clip, id: 'later', start: 8, sourceStart: 8 },
+          ],
+        },
+      ],
+    },
+  };
+  admit();
+  expect(apply).not.toHaveBeenCalled();
+  expect(port.isCurrent(context, 'source')).toBe(true);
 });
 
 it('detects a local temporal mutation without a durable revision and permits unrelated changes', () => {

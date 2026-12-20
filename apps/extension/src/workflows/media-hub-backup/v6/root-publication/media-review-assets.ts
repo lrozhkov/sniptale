@@ -14,7 +14,7 @@ import { parseCapturedMediaRows } from '../../../../composition/persistence/sync
 import { readWorkspaceStorage } from '../../../../composition/persistence/review-workspaces/storage';
 import {
   parseVideoWorkspace,
-  parseVideoWorkspaceDraft,
+  parseRetainedVideoWorkspaceDraft,
 } from '../../../../composition/persistence/review-workspaces/parser';
 import { materializeVideoWorkspaceProject } from '../../../../composition/persistence/review-workspaces/project-metadata';
 import { VIDEO_WORKSPACE_DRAFTS_STORE } from '../../../../composition/persistence/infrastructure/indexed-db/core.stores';
@@ -36,7 +36,9 @@ import { parseProjectAssetEntry } from '../../../../composition/persistence/proj
 import {
   prepareVideoReviewRestore,
   putVideoReviewRestore,
+  type RestoredSequenceSource,
 } from '../../../../composition/persistence/review-workspaces/backup-restore';
+import { sequenceCarrier } from '../../../../composition/persistence/review-workspaces/sequence-sources';
 import type { AssetRef } from '../../../../composition/persistence/assets';
 import { buildProjectAssetMediaEntry } from '../../../../composition/persistence/media-library/entry-mapping';
 import type { PortableMediaMetadata } from '../root-codecs/media';
@@ -159,9 +161,11 @@ export function prepareStandaloneMediaVideoReview(args: {
   original: StagedArchiveObject;
   reviewAssets: readonly PreparedMediaReviewAsset[];
   linkedSource?: { mediaId: string; assetId: string; recordingId?: string };
+  sequenceSources?: ReadonlyMap<string, RestoredSequenceSource>;
 }): ReturnType<typeof prepareVideoReviewRestore> | null {
   if (!args.metadata.videoReview) return null;
-  if (args.metadata.videoReview.workspace.source.size !== args.original.ref.size) {
+  const workspace = args.metadata.videoReview.workspace;
+  if ((sequenceCarrier(workspace) ?? workspace.source).size !== args.original.ref.size) {
     throw new Error('Restored video review bytes are inconsistent.');
   }
   const targetRecordingId =
@@ -173,6 +177,7 @@ export function prepareStandaloneMediaVideoReview(args: {
     targetAggregateId: args.projectId ?? args.mediaId,
     sourceAssetId: args.linkedSource?.assetId ?? args.original.ref.assetId,
     assetIdMap: new Map(args.reviewAssets.map((asset) => [asset.sourceId, asset.entry.id])),
+    ...(args.sequenceSources ? { sequenceSources: args.sequenceSources } : {}),
     ...(args.metadata.entry.source.kind === 'recording' && targetRecordingId
       ? {
           recordingIdMap: new Map([[args.metadata.entry.source.recordingId, targetRecordingId]]),
@@ -275,6 +280,10 @@ export function isCaptureReview(prepared: PreparedMediaReviewRoot): boolean {
   return (
     prepared.videoReview !== null &&
     (prepared.media.kind === 'video' ||
+      (prepared.videoReview.workspace.formatVersion === 5 &&
+        prepared.media.kind === 'audio' &&
+        prepared.media.source.kind === 'recording' &&
+        prepared.media.recordingGroup?.role === 'microphone') ||
       (prepared.media.kind === 'export' && prepared.media.source.kind === 'project-export') ||
       (prepared.media.kind === 'recording' && prepared.media.source.kind === 'recording')) &&
     (prepared.media.source.kind === 'project-asset' ||
@@ -313,9 +322,7 @@ export async function rebaseRestoredVideoReview(
   const current = stored.logical === undefined ? null : parseVideoWorkspace(stored.logical);
   const rawDraft: unknown = await tx.objectStore(VIDEO_WORKSPACE_DRAFTS_STORE).get(id);
   const currentDraft =
-    rawDraft === undefined
-      ? null
-      : parseVideoWorkspaceDraft(rawDraft, current?.source.duration ?? 0);
+    rawDraft === undefined ? null : parseRetainedVideoWorkspaceDraft(rawDraft, current);
   if (
     (stored.logical !== undefined && !current) ||
     (rawDraft !== undefined && (!current || !currentDraft || currentDraft.aggregateId !== id))

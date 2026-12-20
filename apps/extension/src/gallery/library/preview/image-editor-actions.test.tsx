@@ -129,7 +129,12 @@ it('opens the chosen project or original in either destination once per request'
   const open = vi.fn();
   const projects = [
     { aggregateId: 'first', name: 'First', updatedAt: 123 },
-    { aggregateId: 'second', name: 'Second', updatedAt: 234 },
+    {
+      aggregateId: 'second',
+      name: 'Second',
+      updatedAt: 234,
+      placements: [{ mediaId: 'recording:source', clips: 0, sounds: 2 }],
+    },
   ];
   mocks.projects.mockResolvedValue(projects);
   await act(async () =>
@@ -138,6 +143,7 @@ it('opens the chosen project or original in either destination once per request'
   await act(async () => tabActions()[0]!.click());
   expect(mocks.openTab).not.toHaveBeenCalled();
   expect(tabActions()).toHaveLength(3);
+  expect(host.textContent).toContain('gallery.preview.reviewSounds');
   await click('Second');
   expect(open).toHaveBeenCalledExactlyOnceWith('second');
   mocks.openTab.mockRejectedValueOnce(Error('tabs'));

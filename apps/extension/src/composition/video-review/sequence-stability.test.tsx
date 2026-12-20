@@ -1,0 +1,169 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { expect, it, vi } from 'vitest';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
+import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
+import type { LoadedReview } from './use-session';
+import type { useReviewAdvanced } from './use-advanced';
+import { useSequenceResource, ReviewSequenceContext } from './use-sequence';
+import { SequencePoster } from './sequence-posters';
+import { useSequenceWaveforms } from './sequence-waveform';
+import { useSequenceStyles } from './use-sequence-styles';
+import { useReviewSourceStyles } from './use-source-styles';
+
+const decode = vi.hoisted(() => vi.fn());
+vi.mock('../../workflows/video-review/freeze-frame', () => ({ readReviewFreezeFrame: decode }));
+
+function model() {
+  const initial = sequenceFixture();
+  const ui = createQuickEditAdvancedState().ui;
+  ui.mode = 'advanced';
+  const state = {
+    document: { sequence: initial, edits: [] },
+    snapshot: { workspace: { source: initial.sources[0], advanced: { ui } } },
+  };
+  const release = vi.fn();
+  const bind = vi.fn(() => ({ read: vi.fn(async () => ({ file: 'A' })), release }));
+  const commitSequence = vi.fn();
+  const loaded = {
+    session: { getSnapshot: () => state, subscribe: () => () => {}, commitSequence },
+    sequenceMedia: { bind },
+    snapshot: state.snapshot,
+    source: initial.sources[0],
+  } as unknown as LoadedReview;
+  return { loaded, bind, release, state, commitSequence };
+}
+
+it('retains thumbnails and peak windows across mute and layout until file bytes change', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      constructor(private callback: IntersectionObserverCallback) {}
+      observe() {
+        this.callback(
+          [{ isIntersecting: true, intersectionRect: { width: 50 } } as IntersectionObserverEntry],
+          this as unknown as IntersectionObserver
+        );
+      }
+      disconnect() {}
+    }
+  );
+  const canvas = vi
+    .spyOn(HTMLCanvasElement.prototype, 'getContext')
+    .mockReturnValue({ fillRect: vi.fn() } as unknown as CanvasRenderingContext2D);
+  decode
+    .mockReset()
+    .mockImplementation((_file, _at, _duration, _signal, paint) =>
+      paint({ displayWidth: 16, displayHeight: 9, draw: vi.fn() })
+    );
+  const { loaded, bind, release, state } = model();
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const empty = new Map();
+  let waveform: unknown;
+  function Row() {
+    const track = state.document.sequence.tracks[0]!;
+    waveform = useSequenceWaveforms(empty, track, 12, false).get('original');
+    return <SequencePoster clip={track.clips[0]!} />;
+  }
+  function Screen() {
+    const { montage } = useSequenceResource(loaded);
+    return (
+      <ReviewSequenceContext.Provider value={montage}>
+        <Row />
+      </ReviewSequenceContext.Provider>
+    );
+  }
+  const render = async () => act(async () => root.render(<Screen />));
+  try {
+    await render();
+    const first = waveform;
+    expect(first).toBeTruthy();
+    expect(host.querySelector('canvas')?.hidden).toBe(false);
+    const sequence = structuredClone(state.document.sequence);
+    const track = sequence.tracks[0]!;
+    state.document.sequence = {
+      ...sequence,
+      tracks: [{ ...track, audio: { ...track.audio, muted: true } }],
+    };
+    await render();
+    expect.soft(waveform === first).toBe(true);
+    state.document.sequence = {
+      ...sequence,
+      tracks: [{ ...track, position: { ...track.position, layout: { kind: 'window' } } }],
+    };
+    await render();
+    expect.soft(waveform === first).toBe(true);
+    expect.soft(decode).toHaveBeenCalledOnce();
+    expect.soft(bind).toHaveBeenCalledOnce();
+    expect.soft(release).not.toHaveBeenCalled();
+    state.document.sequence = {
+      ...sequence,
+      sources: [{ ...sequence.sources[0]!, assetId: 'replacement' }],
+    };
+    await render();
+    expect(waveform === first).toBe(false);
+    expect(decode).toHaveBeenCalledTimes(2);
+    expect(release).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => root.unmount());
+    canvas.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([true, false])(
+  'keeps a style gesture pending until local admission settles (accepted=%s)',
+  async (accepted) => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const root = createRoot(document.createElement('div'));
+    const { loaded, state, commitSequence } = model();
+    const pending = Promise.withResolvers<void>();
+    commitSequence.mockReturnValue(pending.promise);
+    const fail = vi.fn();
+    const track = {
+      ...state.document.sequence.tracks[0]!,
+      styles: [{ id: 'one', start: 2, end: 4, appearance: {} }],
+    };
+    state.document.sequence = { ...state.document.sequence, tracks: [track] };
+    let move!: ReturnType<typeof useReviewSourceStyles>['moveOrResize'];
+    function Screen() {
+      const advanced = createQuickEditAdvancedState();
+      advanced.ui.mode = 'advanced';
+      const base = { advanced, readCurrentContent: () => advanced } as unknown as ReturnType<
+        typeof useReviewAdvanced
+      >;
+      const { styleState } = useSequenceStyles(loaded.session, base, track, fail);
+      move = useReviewSourceStyles({
+        advancedState: styleState,
+        advanced: styleState.advanced,
+        session: loaded.session,
+        backgroundImport: { pending: false, failed: false },
+        sourceDuration: 12,
+        edits: [],
+        time: 1,
+        selection: { kind: 'none' },
+        canEdit: () => true,
+      } as unknown as Parameters<typeof useReviewSourceStyles>[0]).moveOrResize;
+      return null;
+    }
+    try {
+      await act(async () => root.render(<Screen />));
+      const done = vi.fn();
+      const result = Promise.resolve(move('one', { start: 3, end: 5 }, 'move')).then(done);
+      await Promise.resolve();
+      expect(commitSequence).toHaveBeenCalledOnce();
+      expect.soft(done).not.toHaveBeenCalled();
+      if (accepted) pending.resolve();
+      else pending.reject(new Error('stale'));
+      await result;
+      expect(done).toHaveBeenCalledWith(accepted);
+      expect(fail).toHaveBeenCalledTimes(accepted ? 0 : 1);
+    } finally {
+      await act(async () => root.unmount());
+      vi.unstubAllGlobals();
+    }
+  }
+);

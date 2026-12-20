@@ -6,16 +6,11 @@ import { createSecureRandomUuid } from '@sniptale/platform/security/secure-rando
 import { buildEditorUrl } from '../../../platform/navigation/extension-pages/editor';
 import { listImageProjectsForEditing } from '../../../composition/persistence/image-workspaces/read';
 import { openVideoEditorPage } from '../../../platform/navigation/extension-pages';
-import { videoProjects } from '../review-target';
+import { videoProjects, type ReviewChoice as ProjectChoice } from '../review-target';
+import { reviewPlacementLabel } from '../../../composition/video-review/start-source';
 import { ReviewActionPair } from './review-actions';
 import { translate, type TranslationKey } from '../../../platform/i18n';
 import { formatDate } from '../ui';
-
-interface ProjectChoice {
-  id: string;
-  name: string;
-  updatedAt: number;
-}
 
 function ProjectActions(props: {
   label: TranslationKey;
@@ -114,7 +109,10 @@ function ProjectActions(props: {
             onClick={() => void run(() => props.onOpenExisting(project.id))}
           >
             {props.icon}
-            <span className="min-w-0 truncate">{project.name}</span>
+            <span className="min-w-0">
+              <span className="block truncate">{project.name}</span>
+              <span className="block text-xs">{reviewPlacementLabel(project)}</span>
+            </span>
             <span className="shrink-0 text-xs">{formatDate(project.updatedAt)}</span>
           </ProductActionButton>
         </ReviewActionPair>

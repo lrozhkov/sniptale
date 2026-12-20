@@ -458,7 +458,11 @@ export function collectNativeOutgoingAssetRefs(capture: CapturedChange): AssetRe
         : change.kind === 'image'
           ? [...(change.rows.originalRef ? [change.rows.originalRef] : []), ...change.rows.refs]
           : change.kind === 'video-review'
-            ? [change.rows.source.ref, ...change.rows.refs]
+            ? [
+                change.rows.source.ref,
+                ...(change.rows.reviewSources ?? []).map((item) => item.ref),
+                ...change.rows.refs,
+              ]
             : change.rows.refs;
   const unique = new Map<string, AssetRef>();
   for (const raw of refs) {

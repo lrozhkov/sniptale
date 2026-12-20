@@ -486,7 +486,7 @@ it('detects centered leading spill and keeps compaction independent of selection
   let scheduled = 0;
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
     scheduled += 1;
-    callback(0);
+    queueMicrotask(() => callback(0));
     return scheduled;
   });
   vi.stubGlobal('cancelAnimationFrame', vi.fn());
@@ -561,6 +561,17 @@ it('detects centered leading spill and keeps compaction independent of selection
     const beforeSelectionMutation = scheduled;
     await act(async () => root.render(<Toolbar specificAction />));
     expect(scheduled).toBe(beforeSelectionMutation);
+    // Moving from a clip to a different inspector item replaces intrinsic sizing with fixed slots.
+    const actions = toolbar.querySelector('.review-timeline-selection-actions')!;
+    await act(async () => {
+      actions.setAttribute('data-video-context', '');
+    });
+    const clipMeasurements = scheduled;
+    await act(async () => {
+      actions.removeAttribute('data-video-context');
+    });
+    expect(scheduled).toBeGreaterThan(clipMeasurements);
+    expect(clipMeasurements).toBeGreaterThan(beforeSelectionMutation);
     expect(toolbar.dataset['layout']).toBe('balanced');
     expect(toolbar.dataset['compactTools']).toBe('');
     expect(toolbar.dataset['labels']).toBe('shown');

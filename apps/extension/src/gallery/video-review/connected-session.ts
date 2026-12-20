@@ -3,20 +3,42 @@ import { projectReviewWorkspace } from '../../workflows/video-review/session-dur
 import { connectedReviewControls, type ReviewPresence } from './project-review';
 import { connectedEdits, type Submit } from './connected-edits';
 import { applyProjectUpdate, type ProjectUpdate } from './project-events';
-import type { LoadedReview } from '../../composition/video-review/use-session';
+import type { LoadedReview, WorkspaceOnlyReview } from '../../composition/video-review/use-session';
+import { connectedSequenceMedia } from './project-sequence';
 import type { OutputContext } from './agent-output';
 import type { ConnectedOriginal } from '../../workflows/video-review/original-source';
 
 type Session = LoadedReview['session'];
 
 export function projectView(
-  { resource, exporter, audioAssets }: OutputContext,
+  {
+    resource,
+    exporter,
+    audioAssets,
+  }:
+    | OutputContext
+    | {
+        resource: WorkspaceOnlyReview;
+        audioAssets?: OutputContext['audioAssets'];
+        exporter?: undefined;
+      },
   cursor: { sequence: number; version: string; presence: ReviewPresence | null }
 ) {
+  const { session, filename } = resource;
+  const { document, ...state } = session.getSnapshot();
+  const audio = document.advancedContent.audio;
+  const ids = new Set([...audio.voiceover, ...audio.music].map((clip) => clip.assetId));
+  const opening = {
+    ...cursor,
+    audioAssets: [...(audioAssets ?? [])].filter(([id]) => ids.has(id)),
+    state,
+    pendingOriginal: session.hasPendingOriginal(),
+  };
+  if (document.sequence)
+    return { ...opening, workspaceOnly: true as const, resource: { filename } };
+  if (!('file' in resource) || !exporter?.index || 'url' in resource.file) return null;
   const {
     file,
-    session,
-    filename,
     source,
     telemetry,
     provenance,
@@ -24,13 +46,9 @@ export function projectView(
     recordingMetadata,
     recordingHistorySource,
   } = resource;
-  if (!exporter.index || 'url' in file) return null;
-  const { document, ...state } = session.getSnapshot();
-  const audio = document.advancedContent.audio;
-  const ids = new Set([...audio.voiceover, ...audio.music].map((clip) => clip.assetId));
   return {
-    ...cursor,
-    audioAssets: [...(audioAssets ?? [])].filter(([id]) => ids.has(id)),
+    ...opening,
+    workspaceOnly: false as const,
     resource: {
       filename,
       source,
@@ -42,8 +60,6 @@ export function projectView(
     },
     name: file.name,
     index: exporter.index,
-    state,
-    pendingOriginal: session.hasPendingOriginal(),
   };
 }
 
@@ -51,7 +67,7 @@ type ProjectView = NonNullable<ReturnType<typeof projectView>>;
 export type ConnectedProject = {
   generation: string;
   projectId: string;
-  media: Pick<ConnectedOriginal, 'url' | 'type' | 'size'>;
+  media: Pick<ConnectedOriginal, 'url' | 'type' | 'size'> | null;
   view: ProjectView;
 };
 
@@ -99,7 +115,7 @@ export function connectedReview(
     review.replace(update.presence);
     notify();
   }
-  const url = new URL(media.url, location.origin).href;
+  const lifetime = new AbortController();
   const observer: Pick<Session, 'getSnapshot' | 'subscribe'> = {
     getSnapshot: () => conflict ?? state,
     subscribe(listener) {
@@ -143,6 +159,10 @@ export function connectedReview(
         }
       : {}),
     ...edits,
+    async dispose() {
+      lifetime.abort();
+      await Promise.all([edits.dispose(), resource.sequenceMedia?.dispose()]);
+    },
     hasPendingOriginal: () => pendingOriginal,
     getCheckpointExitReceipt: () => null,
     beginCheckpointEdit: () => () => {},
@@ -172,8 +192,7 @@ export function connectedReview(
       return state.snapshot;
     },
   };
-  const resource: LoadedReview = {
-    ...view.resource,
+  const controls = {
     ...(video
       ? {
           video: {
@@ -191,9 +210,30 @@ export function connectedReview(
     editing: interaction,
     snapshot: view.state.snapshot,
     session,
-    file: { ...media, name: view.name, index: view.index, url },
-    url,
   };
+  function opening(): LoadedReview | WorkspaceOnlyReview {
+    if (view.workspaceOnly) {
+      if (!state.document.sequence || !video || media) return unavailable();
+      const sequenceMedia = connectedSequenceMedia(
+        session,
+        (query) => {
+          if (conflict || lifetime.signal.aborted) return unavailable();
+          return video(generation, version, query);
+        },
+        lifetime.signal
+      );
+      return { ...view.resource, ...controls, sequenceMedia };
+    }
+    if (!media || state.document.sequence) return unavailable();
+    const url = new URL(media.url, location.origin).href;
+    return {
+      ...view.resource,
+      ...controls,
+      file: { ...media, name: view.name, index: view.index, url },
+      url,
+    };
+  }
+  const resource = opening();
   return {
     resource,
     navigation,

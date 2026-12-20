@@ -784,6 +784,46 @@ function advancedHistoryTitle(
 
 /** Describes the retained operation without exposing internal snapshot or field names. */
 export function reviewEditHistoryTitle(operation: ReviewOperation, locale: AppLocale): string {
+  if (operation.target === 'sequence') {
+    if (
+      operation.action === 'appearance' ||
+      operation.action === 'style' ||
+      operation.action === 'split-style' ||
+      operation.action === 'remove-style'
+    )
+      return translate('videoEditor.sidebar.inspectorGroupStyle', locale);
+    if (operation.action === 'target')
+      return translate('gallery.videoReview.sequenceTarget', locale);
+    if (operation.action === 'insert')
+      return translate('gallery.videoReview.sequenceInsert', locale);
+    if (operation.action === 'replace-source')
+      return translate('gallery.videoReview.sequenceReplaceSource', locale);
+    if (operation.action === 'split') return translate('gallery.videoReview.sequenceSplit', locale);
+    if (operation.action === 'trim') return translate('gallery.videoReview.sequenceTrim', locale);
+    if (operation.action === 'position' || operation.action === 'remove-position')
+      return translate('gallery.videoReview.webcamPosition', locale);
+    if (operation.action === 'sync') return translate('gallery.videoReview.sequenceSync', locale);
+    if (operation.action === 'shift')
+      return translate('gallery.videoReview.sequenceShiftTrack', locale);
+    if (operation.action === 'hidden')
+      return translate('gallery.videoReview.webcamHideRange', locale);
+    if (operation.action === 'decoration')
+      return translate('gallery.videoReview.webcamAppearance', locale);
+    if (operation.action === 'delete-track')
+      return translate('gallery.videoReview.sequenceDeleteTrack', locale);
+    if (operation.action === 'move') return translate('gallery.videoReview.sequenceMoved', locale);
+    if (operation.action === 'duplicate')
+      return translate('gallery.videoReview.sequenceDuplicate', locale);
+    if (operation.action === 'remove')
+      return translate('gallery.videoReview.deleteSelected', locale);
+    if (operation.action === 'cut') return translate('gallery.videoReview.cutMode', locale);
+    if (operation.action === 'speed') return translate('gallery.videoReview.speedMode', locale);
+    if (operation.action === 'restore')
+      return translate('gallery.videoReview.sequenceRestoreCut', locale);
+    if (operation.action === 'hold' || operation.action === 'update-hold')
+      return translate('gallery.videoReview.freezeFrame', locale);
+    return translate('gallery.videoReview.sequenceEdit', locale);
+  }
   if (operation.target === 'advancedContent')
     return (
       advancedHistoryTitle(operation.before, operation.after, locale) ||

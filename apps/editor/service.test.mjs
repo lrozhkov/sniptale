@@ -745,6 +745,8 @@ test('check keeps the document version and forces fresh previews without admitti
   assert.throws(() => previewRequest({ ...raw, edit: { kind: 'cut' } }), /edit.start.*edit.end/);
   const first = previewRequest(raw);
   assert.equal(first.dryRun, true);
+  const addressed = { ...raw.edit, clipId: 'repeat-2' };
+  assert.deepEqual(previewRequest({ ...raw, edit: addressed }).edit, addressed);
   assert.equal(first.version, raw.version);
   assert.notEqual(first.requestId, raw.requestId);
   assert.notEqual(first.requestId, previewRequest(raw).requestId);

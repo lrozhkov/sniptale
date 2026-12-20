@@ -109,6 +109,7 @@ export async function renderPresentationPreview(
     );
     exportAudio = await deps.audio({
       advanced: input.advanced,
+      ...(input.montage ? { sequenceAudio: input.montage } : {}),
       fragmentOffset: input.fragmentOffset,
       signal,
       readProjectAsset: input.readProjectAsset,

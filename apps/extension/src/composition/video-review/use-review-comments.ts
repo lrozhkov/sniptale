@@ -2,7 +2,7 @@ import { reviewInsertionTarget } from './range-placement';
 import type { RefObject } from 'react';
 import type { ReviewAnchor, ReviewAnnotation } from '../../features/video/review/types';
 import type { ReviewTelemetryMarker } from '../../features/video/review/telemetry';
-import type { useReviewComposer } from './use-session';
+import type { LoadedReview, useReviewComposer } from './use-session';
 import type { ReviewPlaybackRange } from './playback-range';
 import {
   reviewCommandInsertion,
@@ -12,6 +12,7 @@ import {
 
 /** Text-comment selection and draft creation remain one editor-local workflow. */
 export function useReviewCommentActions(args: {
+  review?: LoadedReview['review'];
   commands: ReviewCommandPort;
   composer: ReturnType<typeof useReviewComposer>;
   time: number;
@@ -53,15 +54,23 @@ export function useReviewCommentActions(args: {
           ? { kind: 'range', ...reviewInsertionTarget(insertion.time, insertion.range)! }
           : { kind: 'point', time: insertion.time };
       args.seek(anchor.kind === 'point' ? anchor.time : anchor.start, false);
-      args.composer.change(
-        {
-          id: crypto.randomUUID(),
-          text: '',
+      if (args.review?.getSnapshot()) {
+        // Only the visible task composer may write. A blank draft would race its first submission.
+        args.review.target({
+          kind: 'compose',
           anchor,
           ...(marker ? { telemetryRef: marker.ref } : {}),
-        },
-        null
-      );
+        });
+      } else
+        args.composer.change(
+          {
+            id: crypto.randomUUID(),
+            text: '',
+            anchor,
+            ...(marker ? { telemetryRef: marker.ref } : {}),
+          },
+          null
+        );
       if (marker) {
         args.setCutting(false);
         args.seek(marker.start, false);

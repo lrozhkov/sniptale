@@ -35,6 +35,7 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   Pencil,
+  MessageSquareText,
   Trash2,
   Copy,
   Plus,
@@ -119,6 +120,7 @@ export function ReviewInspector(props: {
   onPickNote?: (value: ReviewAnnotation) => void;
   onSeek?: ((value: ReviewAnnotation) => void) | undefined;
   onHover(value: ReviewAnnotation | null): void;
+  onShowOnVideo?: ((value: ReviewAnnotation) => void) | undefined;
   onEdit(value: ReviewAnnotation): void;
   onDelete(value: ReviewAnnotation): void;
   onReport(action: 'copy' | 'download'): void;
@@ -821,6 +823,7 @@ function ReviewAnnotationList(props: {
   onSelect(value: ReviewAnnotation): void;
   onSeek?: ((value: ReviewAnnotation) => void) | undefined;
   onHover(value: ReviewAnnotation | null): void;
+  onShowOnVideo?: ((value: ReviewAnnotation) => void) | undefined;
   onEdit(value: ReviewAnnotation): void;
   onDelete(value: ReviewAnnotation): void;
 }) {
@@ -873,6 +876,16 @@ function ReviewAnnotationList(props: {
                   )}
                 </div>
                 <div className="review-inspector-row-actions flex shrink-0 items-center justify-end gap-1">
+                  {props.selectedId === annotation.id && props.onShowOnVideo && !props.composer ? (
+                    <ReviewButton
+                      label={translate('gallery.videoReview.showOnVideo')}
+                      disabled={props.busy}
+                      className={reviewIconButtonClassName}
+                      onClick={() => props.onShowOnVideo?.(annotation)}
+                    >
+                      <MessageSquareText size={16} aria-hidden />
+                    </ReviewButton>
+                  ) : null}
                   <ReviewButton
                     label={translate('gallery.videoReview.editComment')}
                     disabled={props.busy}
@@ -970,6 +983,7 @@ function ReviewNotes(props: Parameters<typeof ReviewInspector>[0]) {
         onSelect={props.onSelect}
         onSeek={props.onSeek}
         onHover={props.onHover}
+        onShowOnVideo={props.onShowOnVideo}
         onEdit={props.onEdit}
         onDelete={props.onDelete}
       />

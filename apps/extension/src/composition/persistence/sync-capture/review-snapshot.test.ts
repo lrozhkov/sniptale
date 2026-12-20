@@ -20,11 +20,18 @@ import type { StoredProjectAssetEntry } from '../projects/contracts';
 import type { AssetRef } from '../assets/contracts';
 import { updateQuickEditBackground } from '../../../features/video/review/advanced/background';
 import { createQuickEditWebcam } from '../../../features/video/review/advanced/webcam';
+import { createQuickEditAdvancedContent } from '../../../features/video/review/advanced/defaults';
+import { createSequence } from '../../../features/video/review/montage/clips';
+import { planSequenceEdit } from '../../../features/video/review/montage/history';
+import { captureVideoReviewInTransaction } from './capture';
+import { collectSyncCaptureClaims } from './claims';
+import { collectNativeOutgoingAssetRefs } from './outgoing';
 import {
   createReviewAdvancedContentOperation,
   reviewAdvancedContentBaseline,
 } from '../../../features/video/review/document';
 import {
+  capturedReviewMediaIds,
   digestCapturedVideoReviewRows,
   freezeVideoReviewInTransaction,
   parseCapturedVideoReviewRows,
@@ -328,6 +335,157 @@ it('refuses unsupported recording identity and foreign resource ownership', asyn
     assetId: f.original.assetId,
   });
   await expect(freezeVideoReviewInTransaction(f.tx(), f.mediaId)).rejects.toThrow('ownership');
+});
+
+it('freezes each retained original once through redo, B-only and compaction without the former A', async () => {
+  const f = fixture();
+  const original = f.workspace('project-asset:quick-project:montage');
+  const second = f.asset('second', 'video/webm', 9);
+  const mediaId = 'project-asset:second';
+  f.seed(
+    'media_library',
+    mediaId,
+    createMediaLibraryEntry({
+      id: mediaId,
+      kind: 'video',
+      mimeType: second.mimeType,
+      size: second.size,
+      source: { kind: 'project-asset', projectAssetId: second.id },
+      lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 1 },
+    })
+  );
+  const first = {
+    ...original.source,
+    id: 'A',
+    mediaId: f.mediaId,
+    assetId: f.original.assetId,
+    hasAudio: true,
+  };
+  const source = {
+    ...first,
+    id: 'B',
+    mediaId,
+    assetId: second.assetId,
+    size: second.size,
+    duration: 4,
+  };
+  const initial = createSequence(first, { clipId: 'a', occurrenceId: 'one', trackId: 'screen' });
+  let serial = 0;
+  const ids = () => 'item-' + ++serial;
+  const insert = planSequenceEdit(
+    initial,
+    {
+      kind: 'insert',
+      trackId: 'screen',
+      source,
+      time: 2,
+      newTrack: false,
+      ripple: true,
+    },
+    ids
+  )!;
+  const remove = planSequenceEdit(
+    insert.after,
+    {
+      kind: 'remove',
+      trackId: 'screen',
+      clipId: 'a',
+      ripple: true,
+    },
+    ids
+  )!;
+  const workspace: VideoWorkspace = {
+    ...original,
+    formatVersion: 5,
+    baseline: {
+      annotations: [],
+      edits: [],
+      canvasComments: [],
+      advancedContent: createQuickEditAdvancedContent(),
+      sequence: initial,
+    },
+    history: [
+      { id: 'append', at: 1, target: 'sequence', action: 'insert', change: insert.change },
+      { id: 'remove', at: 2, target: 'sequence', action: 'remove', change: remove.change },
+    ],
+  };
+  async function save(next: VideoWorkspace) {
+    const tx = f.database.transaction([...f.rows.keys()], 'readwrite');
+    await replaceWorkspaceStorage(tx, next, []);
+    await tx.done;
+    return freezeVideoReviewInTransaction(f.tx(), next.aggregateId);
+  }
+  const draft = {
+    aggregateId: workspace.aggregateId,
+    revision: 1,
+    annotation: { id: 'tail', text: 'on B', anchor: { kind: 'point' as const, time: 3 } },
+    before: null,
+    updatedAt: 3,
+  };
+  f.seed('video_workspace_drafts', workspace.aggregateId, draft);
+  const redo = await save(workspace);
+  expect(redo.review.draft).toEqual(draft);
+  expect(parseCapturedVideoReviewRows(redo)?.review.draft).toEqual(draft);
+  expect(capturedReviewMediaIds(redo)).toEqual([f.mediaId, mediaId]);
+  const retained = await save({ ...workspace, cursor: 2 });
+  expect(capturedReviewMediaIds(retained)).toEqual([mediaId, f.mediaId]);
+  expect(retained.source.ref.assetId).toBe(second.assetId);
+  expect(retained.reviewSources?.[0]?.ref.assetId).toBe(first.assetId);
+  f.seed('sync_capture', 'profile', {
+    version: 1,
+    kind: 'profile',
+    key: 'profile',
+    createdAt: 1,
+    enabled: true,
+    spaceId: 'montage-space',
+    connectionGeneration: 1,
+  });
+  const tx = f.database.transaction([...f.rows.keys()], 'readwrite');
+  const captured = await captureVideoReviewInTransaction(
+    tx as unknown as Parameters<typeof captureVideoReviewInTransaction>[0],
+    workspace.aggregateId,
+    { checkpoint: 'freeze' }
+  );
+  await tx.done;
+  if (captured?.phase !== 'native' || captured.change.kind !== 'video-review')
+    throw new Error('Missing native review operation.');
+  expect(captured.change.mediaDependencies.map((item) => item.mediaId)).toEqual([
+    mediaId,
+    f.mediaId,
+  ]);
+  expect(collectSyncCaptureClaims([captured])).toEqual({
+    valid: true,
+    assetIds: new Set([second.assetId, first.assetId]),
+  });
+  expect(collectNativeOutgoingAssetRefs(captured).map((ref) => ref.assetId)).toEqual([
+    second.assetId,
+    first.assetId,
+  ]);
+  const renamed = structuredClone(retained);
+  renamed.reviewSources![0]!.media.filename = 'Independent change.webm';
+  expect(digestCapturedVideoReviewRows(renamed)).toBe(digestCapturedVideoReviewRows(retained));
+  const missing = { ...retained };
+  delete missing.reviewSources;
+  expect(parseCapturedVideoReviewRows(missing)).toBeNull();
+  expect(
+    parseCapturedVideoReviewRows({ ...retained, reviewSources: [retained.source] })
+  ).toBeNull();
+  expect(
+    parseCapturedVideoReviewRows({
+      ...retained,
+      reviewSources: [retained.reviewSources![0], retained.source],
+    })
+  ).toBeNull();
+  f.rows.get('media_library')!.delete(f.mediaId);
+  await expect(freezeVideoReviewInTransaction(f.tx(), workspace.aggregateId)).rejects.toThrow();
+  const compact = await save({
+    ...workspace,
+    baseline: { ...workspace.baseline!, sequence: remove.after },
+    history: [],
+  });
+  expect(capturedReviewMediaIds(compact)).toEqual([mediaId]);
+  expect(compact.reviewSources).toBeUndefined();
+  expect(parseCapturedVideoReviewRows(retained)).toEqual(retained);
 });
 
 it('reads split physical history through the existing transaction', async () => {

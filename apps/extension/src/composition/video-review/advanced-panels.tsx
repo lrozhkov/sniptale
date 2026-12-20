@@ -7,7 +7,10 @@ import type { CursorFocusPath } from '../../features/video/project/cursor-focus-
 import { ReviewButton, ReviewDetails } from './controls';
 import { ReviewPresentationBinding } from './presentation-binding';
 import { WatermarkInspector } from '../../ui/watermark/inspector';
-import type { ComponentProps } from 'react';
+import { useContext, type ComponentProps } from 'react';
+import { SequenceControlsContext } from './sequence-controls';
+import { BaseVideoPosition } from './sequence-position-inspector';
+import { PanelsTopLeft } from 'lucide-react';
 import {
   SlidersHorizontal,
   Crop,
@@ -33,7 +36,8 @@ import { reviewFocusLinkPositions } from '../../features/video/review/focus-edit
 import { resolveQuickEditZoomLink } from '../../features/video/review/advanced/zoom';
 import { useReviewZoomPreview, type useReviewZoomEditor } from './zoom-editor';
 import { ReviewRoleProcessing, ReviewCanvasSettings, ReviewSceneAudio } from './scene-inspector';
-import { ReviewSourceStyleInspector } from './source-style-inspector';
+import { useSequenceSounds } from './sequence-audio';
+import { SequenceAppearance } from './sequence-appearance';
 import { ReviewZoomInspector, ReviewZoomLinkInspector } from './zoom-inspector';
 
 type ReviewAdvancedPanelsProps = {
@@ -196,11 +200,17 @@ export function ReviewSceneProperties(props: {
   busy: boolean;
   pending: boolean;
   failed: boolean;
-  onImportImage(file: File, originMediaId?: string): void;
+  onImportImage(
+    file: File,
+    originMediaId?: string,
+    layer?: import('./project-images').ReviewLayerTarget
+  ): void;
   setBackground(
     update: (current: QuickEditAdvancedState['background']) => QuickEditAdvancedState['background']
   ): void;
 }) {
+  const sounds = useSequenceSounds();
+  const video = useContext(SequenceControlsContext);
   const renderSections =
     props.renderSections ??
     ((sections: readonly ReviewInspectorSection[]) => (
@@ -239,12 +249,29 @@ export function ReviewSceneProperties(props: {
                 />
               ),
             },
+            ...(video?.track && video.cuts?.mode !== 'basic'
+              ? [
+                  {
+                    id: 'video-position',
+                    label: translate('gallery.videoReview.sequenceArrangement'),
+                    icon: PanelsTopLeft,
+                    content: (
+                      <BaseVideoPosition
+                        key={video.track.id}
+                        controls={video}
+                        track={video.track}
+                      />
+                    ),
+                  },
+                ]
+              : []),
             {
               id: 'style',
               label: translate('videoEditor.sidebar.inspectorGroupStyle'),
               icon: Palette,
               content: (
-                <ReviewSourceStyleInspector
+                <SequenceAppearance
+                  importLayer={props.onImportImage}
                   time={props.focus?.time}
                   background={props.background}
                   windowHeader={props.windowHeader}
@@ -308,7 +335,10 @@ export function ReviewSceneProperties(props: {
                   },
                 ]
               : []),
-            ...(props.hasOriginalAudio || props.audio.voiceover.length || props.audio.music.length
+            ...(props.hasOriginalAudio ||
+            props.audio.voiceover.length ||
+            props.audio.music.length ||
+            sounds.length
               ? [
                   {
                     id: 'audio',
@@ -376,7 +406,7 @@ export function ReviewSceneProperties(props: {
             (section) =>
               !props.track ||
               (props.track === 'source'
-                ? ['canvas', 'style', 'presentation', 'watermark']
+                ? ['canvas', 'video-position', 'style', 'presentation', 'watermark']
                 : props.track === 'cursorMotion'
                   ? ['cursor-appearance', 'cursor-path']
                   : props.track === 'text'

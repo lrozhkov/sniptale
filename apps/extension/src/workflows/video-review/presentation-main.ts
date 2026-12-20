@@ -1,3 +1,7 @@
+import { excludeLayerVisuals } from '../../features/video/review/montage/layer-content';
+import { canvasCursorMotions } from '../../features/video/review/montage/events';
+import { createSequenceDrawing } from './sequence-draw';
+import { acquireSequenceFrame, type ReviewSequenceExecution } from './sequence-frames';
 import { originalSource, type ReviewOriginal } from './original-source';
 import type { ReviewRecordingRenderSource } from './recording-render';
 import { createPresentationDecoder } from './presentation-decoder';
@@ -69,6 +73,7 @@ interface ActiveRenderJob {
 import type { ExportEnhancer } from '../../features/video/composition/export-enhancement/enhancer';
 
 export interface ReviewPresentationMainInput {
+  montage?: ReviewSequenceExecution;
   /** Advisory preview shares the existing global presentation envelope. */
   outerFadePlan?: Scene['outerFadePlan'] | undefined;
   /** Frame consumers release endpoints after completion; sequential export can retain one pair. */
@@ -159,6 +164,7 @@ class PresentationMain {
   private transitionSink: SampleSink | null = null;
   private decoder: ReturnType<typeof createPresentationDecoder> | null = null;
   private readonly advisoryProvider;
+  private readonly drawing;
   private advisorySourceTime: number | undefined;
   private advisoryUnsupported = false;
   private camera: Camera | null = null;
@@ -207,9 +213,11 @@ class PresentationMain {
       args.transitionFragment
     );
     this.input = new Input({ source: originalSource(args.file), formats: ALL_FORMATS });
-    this.advisoryProvider = args.advisorySourceUrl
-      ? createPreviewSourceProvider({ preparedPlayback: true, bidirectional: true })
-      : undefined;
+    this.drawing = args.montage ? createSequenceDrawing({ readAsset: args.readAsset }) : undefined;
+    this.advisoryProvider =
+      args.advisorySourceUrl || args.montage
+        ? createPreviewSourceProvider({ preparedPlayback: true, bidirectional: true })
+        : undefined;
     this.renderer = createReviewPreviewRenderer({
       resources: this.resources,
       renderer: args.renderer ?? 'legacy',
@@ -305,20 +313,25 @@ class PresentationMain {
     signal.throwIfAborted();
     if (!video || video.codec !== this.args.index.videoCodec || !(await video.canDecode()))
       throw new QuickEditExportUnavailable(['video-encoder']);
-    const source = { width: await video.getDisplayWidth(), height: await video.getDisplayHeight() };
-    this.resolution = await video.getTimeResolution();
+    const source = this.args.montage?.canvas ?? {
+      width: await video.getDisplayWidth(),
+      height: await video.getDisplayHeight(),
+    };
+    this.resolution = this.args.montage ? 1000000 : await video.getTimeResolution();
     if (
       ![source.width, source.height, this.resolution].every(
         (value) => Number.isFinite(value) && value > 0
       )
     )
       throw new Error('Invalid main source dimensions or time resolution');
-    this.leadingSampleTime = await readPreviewSourceLeadingSampleTime(
-      video,
-      this.args.index.duration,
-      signal,
-      this.resolution
-    );
+    this.leadingSampleTime = this.args.montage
+      ? 0
+      : await readPreviewSourceLeadingSampleTime(
+          video,
+          this.args.index.duration,
+          signal,
+          this.resolution
+        );
     signal.throwIfAborted();
     const audio = await this.input.getPrimaryAudioTrack();
     signal.throwIfAborted();
@@ -350,8 +363,11 @@ class PresentationMain {
       watermark: effective.watermark,
       webcam: effective.webcam,
       cursorAppearance: effective.cursorAppearance,
-      cursorMotions: effective.cursorMotions,
-      recordedCursor: effective.recordedCursor,
+      cursorMotions: canvasCursorMotions(
+        this.args.montage?.layerContext?.sequence,
+        effective.cursorMotions
+      ),
+      recordedCursor: this.args.montage?.layerContext ? undefined : effective.recordedCursor,
       zoomRegions: effective.zoomRegions,
       comments: (this.args.comments ?? []).filter((comment) => comment.renderToVideo),
       keys: this.args.keyCues ?? [],
@@ -375,6 +391,7 @@ class PresentationMain {
           }
         : {}),
     };
+    this.scene = excludeLayerVisuals(this.scene, this.args.montage?.sequence);
     this.sink = createReviewDecodedSampleSink(
       new VideoSampleSink(video),
       signal,
@@ -387,7 +404,7 @@ class PresentationMain {
     );
     if (this.args.validateTransitionEndpoints && this.transitions.length)
       await this.validateTransitionEndpoints(signal);
-    if (this.args.plannedCandidates || this.args.plannedMainTimes) {
+    if (!this.args.montage && (this.args.plannedCandidates || this.args.plannedMainTimes)) {
       this.decoder = createPresentationDecoder(this.sink, () => this.plannedSourceTimes(), signal);
     }
     if (effective.webcam) {
@@ -453,7 +470,10 @@ class PresentationMain {
   }
 
   private applyHistory(history: Awaited<ReturnType<ReviewRecordingRenderSource['read']>>) {
-    this.scene = this.resolveHistoryScene(history);
+    this.scene = excludeLayerVisuals(
+      this.resolveHistoryScene(history),
+      this.args.montage?.sequence
+    );
   }
 
   private applyAdvisorySceneOverride(scene: Scene, override?: ReviewAdvisorySceneOverride): Scene {
@@ -557,6 +577,16 @@ class PresentationMain {
       (part) => localTime >= part.resultStart && localTime < part.resultEnd
     );
     if (!Number.isFinite(localTime) || !segment) throw new Error('Invalid main source clock');
+    if (this.args.montage) {
+      const resultTime = this.args.fragmentOffset + localTime;
+      return {
+        sampleTime: resultTime,
+        sourceTime: resultTime,
+        sourceTimeGrid: undefined,
+        resultTime,
+        localTime,
+      };
+    }
     if (segment.kind === 'freeze') {
       const sourceTime = reviewSegmentSourceTime(segment, localTime);
       return {
@@ -972,7 +1002,10 @@ class PresentationMain {
         sceneChanged = nextScene !== this.scene!;
         historyPrepared = true;
       }
-      const jobScene = this.applyAdvisorySceneOverride(nextScene, sceneOverride);
+      const jobScene = excludeLayerVisuals(
+        this.applyAdvisorySceneOverride(nextScene, sceneOverride),
+        this.args.montage?.sequence
+      );
       const styleTransition = Boolean(
         resolveReviewPreviewStyleTransitionAtTime(jobScene, resultTime)
       );
@@ -1017,9 +1050,19 @@ class PresentationMain {
         signal.throwIfAborted();
       }
       const readPrimary = async (): Promise<PrimaryCapture> => {
-        const lease = this.args.advisorySourceUrl
-          ? await this.readAdvisorySource(mapped, signal)
-          : null;
+        const lease = this.args.montage
+          ? await acquireSequenceFrame(
+              this.args.montage,
+              this.drawing!,
+              this.advisoryProvider!,
+              resultTime,
+              signal,
+              { discontinuity: !!this.args.advisorySourceUrl },
+              fps
+            )
+          : this.args.advisorySourceUrl
+            ? await this.readAdvisorySource(mapped, signal)
+            : null;
         if (lease) {
           const binding = lease.bindings.get('source');
           if (!binding) {
@@ -1332,6 +1375,7 @@ class PresentationMain {
     for (const front of this.fronts) front.release();
     this.fronts.clear();
     this.renderer.dispose();
+    this.drawing?.dispose();
     this.advisoryProvider?.dispose();
     this.resources.dispose();
     this.input.dispose();

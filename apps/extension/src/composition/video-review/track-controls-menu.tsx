@@ -1,5 +1,15 @@
 import { MoreHorizontal, Plus, type LucideIcon } from 'lucide-react';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  useCallback,
+  useImperativeHandle,
+  type RefObject,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { isComposedEventWithinElement } from '@sniptale/ui/dom-events';
 import { useGlassSelectLayout } from '@sniptale/ui/glass-select/layout';
@@ -60,20 +70,26 @@ function followMenuKey(event: KeyboardEvent<HTMLDivElement>, buttons: HTMLButton
 }
 
 /** Shared portaled dropdown primitive for compact track gutter menus. */
-function ReviewTrackControlsDropdown(props: {
+export function ReviewTrackControlsDropdown(props: {
   busy: boolean;
   disabled?: boolean | undefined;
   label: string;
-  triggerDataUi: string;
+  triggerDataUi?: string;
+  contextTrigger?: {
+    anchor: RefObject<HTMLDivElement | null>;
+    open: RefObject<(() => void) | null>;
+  };
   menuDataUi: string;
   icon: LucideIcon;
   items: readonly (TrackMenuCommand | undefined)[];
   onItemActivate?: TrackMenuActivate | undefined;
   onFocusOwner?: ((trigger: HTMLButtonElement | null) => void) | undefined;
+  onOpenMenu?: ((trigger: HTMLButtonElement | null) => void) | undefined;
   onDismiss?: ((reason: TrackMenuDismissReason) => void) | undefined;
 }) {
   const id = useId();
-  const anchor = useRef<HTMLDivElement>(null);
+  const ownAnchor = useRef<HTMLDivElement>(null);
+  const anchor = props.contextTrigger?.anchor ?? ownAnchor;
   const menu = useRef<HTMLDivElement>(null);
   const enterLast = useRef(false);
   const wasOpen = useRef(false);
@@ -94,11 +110,15 @@ function ReviewTrackControlsDropdown(props: {
     menuRef: menu,
     menuWidth: 268,
   });
-  const close = (restoreFocus = true) => {
-    menuOwnedFocus.current = false;
-    setRequested(false);
-    if (restoreFocus) anchor.current?.querySelector('button')?.focus({ preventScroll: true });
-  };
+  const { onOpenMenu } = props;
+  const close = useCallback(
+    (restoreFocus = true) => {
+      menuOwnedFocus.current = false;
+      setRequested(false);
+      if (restoreFocus) anchor.current?.querySelector('button')?.focus({ preventScroll: true });
+    },
+    [anchor]
+  );
   useEffect(() => {
     if (blocked) setRequested(false);
   }, [blocked]);
@@ -119,6 +139,7 @@ function ReviewTrackControlsDropdown(props: {
       }
       const index = enterLast.current ? buttons.length - 1 : 0;
       const target = buttons[index];
+      onOpenMenu?.(anchor.current?.querySelector('button') ?? null);
       menuOwnedFocus.current = true;
       focusedIndex.current = index;
       target?.focus({ preventScroll: true });
@@ -147,7 +168,7 @@ function ReviewTrackControlsDropdown(props: {
     const nextIndex = Math.min(focusedIndex.current, buttons.length - 1);
     focusedIndex.current = nextIndex;
     buttons[nextIndex]?.focus({ preventScroll: true });
-  }, [open, props.items]);
+  }, [open, props.items, onOpenMenu, anchor, close]);
   useEffect(() => {
     if (!open) return;
     const outside = (event: PointerEvent) => {
@@ -162,57 +183,66 @@ function ReviewTrackControlsDropdown(props: {
     };
     document.addEventListener('pointerdown', outside, true);
     return () => document.removeEventListener('pointerdown', outside, true);
-  }, [open]);
+  }, [open, anchor]);
+  useImperativeHandle(
+    props.contextTrigger?.open,
+    () => () => {
+      if (!blocked) setRequested(true);
+    },
+    [blocked]
+  );
   const Icon = props.icon;
   return (
-    <div ref={anchor} className="shrink-0">
-      <ReviewButton
-        data-ui={props.triggerDataUi}
-        data-local-space-activation="true"
-        label={props.label}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-controls={open ? id : undefined}
-        disabled={props.disabled}
-        className={`${reviewCompactTrackButtonClassName} !h-6 !min-h-6 !w-6 !px-1`}
-        onClick={() => {
-          enterLast.current = false;
-          setRequested((value) => !value);
-        }}
-        onFocus={(event) => {
-          if (!open) props.onFocusOwner?.(event.currentTarget);
-        }}
-        onKeyDown={(event) => {
-          if (blocked) return;
-          if (open && (event.key === 'Escape' || event.key === 'Tab')) {
-            if (event.key === 'Escape') event.preventDefault();
-            event.stopPropagation();
-            close(event.key === 'Escape');
-            props.onDismiss?.(event.key === 'Escape' ? 'escape' : 'tab');
-            return;
-          }
-          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-          event.preventDefault();
-          event.stopPropagation();
-          enterLast.current = event.key === 'ArrowUp';
-          if (open) {
-            const buttons = menuButtons(menu.current);
-            if (!buttons.length) {
-              close();
-              props.onDismiss?.('empty');
+    <div ref={ownAnchor} className="shrink-0">
+      {!props.contextTrigger && (
+        <ReviewButton
+          data-ui={props.triggerDataUi}
+          data-local-space-activation="true"
+          label={props.label}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          aria-controls={open ? id : undefined}
+          disabled={props.disabled}
+          className={`${reviewCompactTrackButtonClassName} !h-6 !min-h-6 !w-6 !px-1`}
+          onClick={() => {
+            enterLast.current = false;
+            setRequested((value) => !value);
+          }}
+          onFocus={(event) => {
+            if (!open) props.onFocusOwner?.(event.currentTarget);
+          }}
+          onKeyDown={(event) => {
+            if (blocked) return;
+            if (open && (event.key === 'Escape' || event.key === 'Tab')) {
+              if (event.key === 'Escape') event.preventDefault();
+              event.stopPropagation();
+              close(event.key === 'Escape');
+              props.onDismiss?.(event.key === 'Escape' ? 'escape' : 'tab');
               return;
             }
-            const index = enterLast.current ? buttons.length - 1 : 0;
-            menuOwnedFocus.current = true;
-            focusedIndex.current = index;
-            buttons[index]?.focus({ preventScroll: true });
-            return;
-          }
-          setRequested(true);
-        }}
-      >
-        <Icon size={14} aria-hidden />
-      </ReviewButton>
+            if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+            event.preventDefault();
+            event.stopPropagation();
+            enterLast.current = event.key === 'ArrowUp';
+            if (open) {
+              const buttons = menuButtons(menu.current);
+              if (!buttons.length) {
+                close();
+                props.onDismiss?.('empty');
+                return;
+              }
+              const index = enterLast.current ? buttons.length - 1 : 0;
+              menuOwnedFocus.current = true;
+              focusedIndex.current = index;
+              buttons[index]?.focus({ preventScroll: true });
+              return;
+            }
+            setRequested(true);
+          }}
+        >
+          <Icon size={14} aria-hidden />
+        </ReviewButton>
+      )}
       {open
         ? createPortal(
             <div

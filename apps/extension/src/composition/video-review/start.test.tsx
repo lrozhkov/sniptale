@@ -100,6 +100,35 @@ it('opens an empty profile without creating work and restores the picker after c
   expect(source.open).not.toHaveBeenCalled();
 });
 
+it('offers a project by its inserted screen, excluding removed and incompatible sources', async () => {
+  const placements = [
+    { mediaId: 'first', clips: 1, sounds: 0 },
+    { mediaId: 'second', clips: 2, sounds: 1 },
+  ];
+  const source = await render(
+    [
+      { ...project(3), sourceMediaId: 'first', placements },
+      { ...project(4), placements: placements.slice(0, 1) },
+      { ...project(5), placements: [] },
+      { ...project(6), unavailableReason: 'unsupported-version' },
+    ],
+    [screen('second', 1)]
+  );
+  await click('startChooseVideo');
+  await click('second.webm');
+  const dialog = document.querySelector('dialog')!;
+  expect(dialog.textContent).toContain('Project 3');
+  expect(dialog.textContent).toContain('gallery.preview.reviewClips');
+  expect(dialog.textContent).toContain('gallery.preview.reviewSounds');
+  expect(dialog.textContent).not.toMatch(/Project [456]/);
+  const button = [...dialog.querySelectorAll('button')].find((item) =>
+    item.textContent?.includes('Project 3')
+  );
+  await act(async () => button!.click());
+  expect(source.open).toHaveBeenCalledExactlyOnceWith('3');
+  expect(source.create).not.toHaveBeenCalled();
+});
+
 it('searches beyond six recent projects and opens the exact namesake by ID', async () => {
   const source = await render(Array.from({ length: 7 }, (_, id) => project(id)));
   expect(cards()).toHaveLength(6);

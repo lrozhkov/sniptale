@@ -31,6 +31,7 @@ import { tryAssetResourceCleanup } from '../assets/resource-sessions';
 import { parseMediaLibraryEntry } from '../media-library/read-guards';
 import { withReviewWorkspaceUsage } from '../media-library/usage-index-keys';
 import { collectReviewAssetReferences } from './asset-refs';
+import { sequenceCarrier } from './sequence-sources';
 import { parseVideoWorkspace } from './parser';
 import { materializeVideoWorkspaceProject, parseWorkspaceProject } from './project-metadata';
 import { createVideoWorkspaceStore, readWorkspaceStorage, writeWorkspaceStorage } from './storage';
@@ -67,6 +68,8 @@ export async function readStoredVideoWorkspaceProject(
   const storage = await readWorkspaceStorage(tx, id);
   const workspace = parseVideoWorkspace(storage.logical);
   if (!workspace || workspace.aggregateId !== id) throw new VideoWorkspaceError('invalid');
+  if (workspace.project)
+    return { storage, workspace: { ...workspace, project: workspace.project } };
   const media = parseMediaLibraryEntry(
     await tx.objectStore(MEDIA_LIBRARY_STORE).get(workspace.sourceMediaId ?? id)
   );
@@ -189,7 +192,9 @@ export async function deleteVideoWorkspaceProject(
           if (operation.privateSources?.length)
             await tx.objectStore(ASSET_OPERATIONS_STORE).put(operation);
           await tx.done;
-          return workspace.sourceMediaId ?? workspace.aggregateId;
+          return workspace.formatVersion === 5
+            ? (sequenceCarrier(workspace)?.mediaId ?? workspace.aggregateId)
+            : (workspace.sourceMediaId ?? workspace.aggregateId);
         } catch (error) {
           try {
             tx.abort();

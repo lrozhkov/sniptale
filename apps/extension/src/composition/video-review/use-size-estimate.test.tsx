@@ -5,7 +5,8 @@ import { expect, it, vi } from 'vitest';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
 import type { LoadedReview } from './use-session';
-import { useReviewSizeEstimate } from './use-size-estimate';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
+import { useReviewSizeEstimate, withReviewProbe } from './use-size-estimate';
 const mocks = vi.hoisted(() => ({ estimate: vi.fn() }));
 vi.mock('../../workflows/video-review/estimate-size', () => ({
   estimateReviewExportSize: mocks.estimate,
@@ -135,3 +136,75 @@ it.each(['overlays', 'zoom', 'audio', 'annotationEffects'] as const)(
     }
   }
 );
+
+it('requires montage media and releases the view even when sampling fails', async () => {
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  const source = { duration: 6, width: 160, height: 90, mimeType: 'video/webm', size: 5 };
+  const snapshot = {
+    workspace: {
+      aggregateId: 'recording:m',
+      sourceAssetId: 'original',
+      formatVersion: 1 as const,
+      source,
+      revision: 1,
+      cursor: 0,
+      history: [],
+      advanced,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+    draft: null,
+  };
+  const index: Parameters<typeof withReviewProbe>[1] = {
+    duration: 6,
+    boundaries: [0, 6],
+    container: 'webm' as const,
+    videoCodec: 'vp9',
+    audioCodec: null,
+    rotation: 0,
+    width: 160,
+    height: 90,
+    frameRate: 30,
+  };
+  const renderSettings: Parameters<typeof withReviewProbe>[2] = {
+    codec: 'vp9' as const,
+    frameRate: 30,
+    quality: 'HIGH' as const,
+    frameRateMode: 'constant' as const,
+  };
+  const session = createVideoReviewSession(snapshot);
+  const signal = new AbortController().signal;
+
+  const resource: LoadedReview = {
+    source,
+    snapshot,
+    file: new File(['video'], 'clip.webm'),
+    filename: 'clip.webm',
+    telemetry: null,
+    url: 'blob:original',
+    session,
+  };
+  const base = session.getSnapshot();
+  const state = { ...base, document: { ...base.document, sequence: sequenceFixture(6) } };
+  const render = vi.fn(async () => {
+    throw new Error('sample failed');
+  });
+  try {
+    await expect(
+      withReviewProbe(resource, index, renderSettings, signal, render, state)
+    ).rejects.toThrow('Missing sequence media');
+    expect(render).not.toHaveBeenCalled();
+    const release = vi.fn();
+    const bind = vi.fn().mockReturnValue({ release });
+    const sequenceMedia = { bind, prepareInsert: vi.fn(), dispose: vi.fn() };
+    await expect(
+      withReviewProbe({ ...resource, sequenceMedia }, index, renderSettings, signal, render, state)
+    ).rejects.toThrow('sample failed');
+    expect(bind).toHaveBeenCalledWith(state.document.sequence, signal);
+    expect(render).toHaveBeenCalledWith(expect.objectContaining({ montage: expect.any(Object) }));
+    expect(release).toHaveBeenCalledTimes(1);
+  } finally {
+    await session.dispose();
+  }
+});

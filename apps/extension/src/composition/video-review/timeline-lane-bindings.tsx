@@ -1,3 +1,4 @@
+import { useVideoItems } from './sequence-rows';
 import { ReviewAnnotationEffectsTrack } from './annotation-effects-track';
 import { addReviewShapeKeyAtResultTime } from './annotation-shape-inspector';
 import type { useReviewAnnotationEffects } from './annotation-effects-editor';
@@ -55,7 +56,7 @@ export function ReviewZoomLane(props: {
       }
       duration={props.resultDuration}
       time={props.advanced.zoom.regions.length > 0 ? props.outputTime : null}
-      regions={props.advanced.zoom.regions}
+      regions={useVideoItems(props.advanced.zoom.regions, 'focus')}
       edits={props.edits}
       snapTimes={props.snapTimes}
       toOutputTime={props.toOutputTime}
@@ -211,20 +212,27 @@ export function ReviewAnnotationLane({
   advanced: QuickEditAdvancedState;
   onSelect: ((id: string) => void) | undefined;
 }) {
+  const focus = useVideoItems(advanced.zoom.regions, 'focus');
+  const shapes = useVideoItems(advanced.annotationEffects?.shapeClips ?? [], 'shape');
+  const texts = useVideoItems(advanced.annotationEffects?.textClips ?? [], 'label');
+  const instances = useVideoItems(
+    advanced.annotationEffects?.instances ?? EMPTY_ANNOTATION_INSTANCES,
+    'effect'
+  );
   return (
     <ReviewAnnotationEffectsTrack
       {...lane}
-      focusRegions={lane.focusRegions ?? (lane.motion ? advanced.zoom.regions : undefined)}
+      focusRegions={lane.focusRegions ?? (lane.motion ? focus : undefined)}
       snapshots={lane.snapshots.length ? lane.snapshots : EMPTY_ANNOTATION_SNAPSHOTS}
       key={JSON.stringify([sourceId, tool])}
-      instances={advanced.annotationEffects?.instances ?? EMPTY_ANNOTATION_INSTANCES}
+      instances={instances}
       curveSelection={editor.curveSelection}
       onAddKeyAtResultTime={(id, resultTime) =>
         addReviewShapeKeyAtResultTime(editor.curveSelection, id, resultTime)
       }
       onSolo={(id) => editor.solo.show({ id })}
-      shapeClips={advanced.annotationEffects?.shapeClips}
-      textClips={advanced.annotationEffects?.textClips}
+      shapeClips={advanced.annotationEffects?.shapeClips ? shapes : undefined}
+      textClips={advanced.annotationEffects?.textClips ? texts : undefined}
       enabled={advanced.annotationEffects?.enabled !== false}
       onEnabled={editor.enabled}
       onSelect={(id) => onSelect?.(id)}

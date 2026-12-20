@@ -37,10 +37,14 @@ export function ReviewActionPair(props: {
 export function ReviewProjectActions({
   id,
   name,
+  detail,
+  create = false,
   onOpen,
 }: {
   id: string;
   name?: string;
+  detail?: string | undefined;
+  create?: boolean;
   onOpen: (projectId: string) => void;
 }) {
   const opening = useRef(false);
@@ -50,7 +54,7 @@ export function ReviewProjectActions({
     opening.current = true;
     setStatus('pending');
     try {
-      await openVideoEditorPage({ kind: 'workspace', id });
+      await openVideoEditorPage(create ? { kind: 'media', id } : { kind: 'workspace', id });
       setStatus('idle');
     } catch {
       setStatus('failed');
@@ -66,14 +70,26 @@ export function ReviewProjectActions({
           tone="secondary"
           type="button"
           className={name ? 'gallery-preview-related' : 'gallery-preview-action'}
-          data-ui={name ? 'gallery.videoReview.related' : 'gallery.videoReview.enter'}
+          data-ui={
+            create
+              ? 'gallery.videoReview.newFromOriginal'
+              : name
+                ? 'gallery.videoReview.related'
+                : 'gallery.videoReview.enter'
+          }
           disabled={status === 'pending'}
           title={name}
           onClick={() => onOpen(id)}
         >
           <Clapperboard className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span className="min-w-0 truncate">
-            {name ?? translate('gallery.preview.openReview')}
+          <span className="min-w-0">
+            <span className="block truncate">
+              {name ??
+                translate(
+                  create ? 'videoEditor.app.newProjectAction' : 'gallery.preview.openReview'
+                )}
+            </span>
+            {detail && <span className="block text-xs">{detail}</span>}
           </span>
         </ProductActionButton>
       </ReviewActionPair>

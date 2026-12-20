@@ -3,7 +3,7 @@ import {
   evaluateQuickEditZoomKeyAtPhase,
   type QuickEditZoomFocusKey,
 } from '../../features/video/review/advanced/focus-keyframes';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { resolveQuickEditFocusLink } from '../../features/video/review/advanced/focus-layout';
 
 import { evaluateReviewFollowCursor } from '../../features/video/review/advanced/cursor-focus-path';
@@ -28,6 +28,7 @@ import {
 
 /** Selected framing data and commands; the caller retains authoring ownership. */
 export type ZoomPreviewProps = {
+  media?: { pending: boolean; failed: boolean; retry(): void } | undefined;
   region: QuickEditZoomRegion;
   selectedKeyId?: string | undefined;
   cursorFollowing?: boolean;
@@ -211,7 +212,15 @@ export function usePreparedZoomCamera(props: ZoomPreviewProps) {
     value: PreparedZoomCamera;
   } | null>(null);
   const [failed, setFailed] = useState<object | null>(null);
-  const owner = useMemo(() => {
+  const schedulerRef = useRef<ReturnType<
+    typeof createReviewPreviewPresentation<
+      ZoomCameraScene,
+      PreparedZoomCamera,
+      null,
+      PreparedZoomCamera
+    >
+  > | null>(null);
+  useEffect(() => {
     const identity = lifetime;
     const lease = <T>(value: T) => ({ value, release() {} });
     const scheduler = createReviewPreviewPresentation<
@@ -240,15 +249,18 @@ export function usePreparedZoomCamera(props: ZoomPreviewProps) {
       },
       onError: () => setFailed(identity),
     });
-    return { identity, scheduler };
+    schedulerRef.current = scheduler;
+    return () => {
+      schedulerRef.current = null;
+      scheduler.dispose();
+    };
   }, [lifetime]);
-  useEffect(() => () => owner.scheduler.dispose(), [owner]);
   const holdFollowDraft = props.previewing === true && props.cursorFollowing === true;
-  const current = completed?.owner === owner.identity ? completed.value : null;
+  const current = completed?.owner === lifetime ? completed.value : null;
   // A warm selection can remain visible only within the same decoded source lifetime.
   const retained = completed?.owner.source === sourceLifetime ? completed.value : null;
   useEffect(() => {
-    owner.scheduler.update({
+    schedulerRef.current?.update({
       scene: snapshot,
       generation: 'selected-preview',
       visible: needsPlan ? !holdFollowDraft : !current,
@@ -258,7 +270,7 @@ export function usePreparedZoomCamera(props: ZoomPreviewProps) {
       detailedPaused: false,
       pausedTime: 0,
     });
-  }, [owner, snapshot, needsPlan, holdFollowDraft, current]);
+  }, [lifetime, snapshot, needsPlan, holdFollowDraft, current]);
   return {
     value: !current
       ? retained
@@ -270,8 +282,8 @@ export function usePreparedZoomCamera(props: ZoomPreviewProps) {
             admission: { followPlan: null, cameraConflicts: [] },
           },
     pending: !current || (needsPlan && (holdFollowDraft || current.snapshot !== snapshot)),
-    failed: failed === owner.identity,
-    retry: () => owner.scheduler.invalidate(),
+    failed: failed === lifetime,
+    retry: () => schedulerRef.current?.invalidate(),
   };
 }
 

@@ -1,3 +1,4 @@
+import { createReviewRectangle } from './annotation-effects/shape';
 import { it, expect } from 'vitest';
 import {
   canvasCommentBubble,
@@ -19,6 +20,81 @@ import {
 import { createQuickEditAdvancedContent, createQuickEditAdvancedState } from './advanced/defaults';
 import { loadQuickEditAdvancedState } from './advanced/validation';
 import type { ReviewDocument } from './types';
+import { sequenceFixture } from './montage/test-support';
+import { planSequenceEdit } from './montage/history';
+
+it('retains the ledger but hides timed markers while a sequence has no result frames', () => {
+  const sequence = sequenceFixture();
+  const removed = planSequenceEdit(
+    sequence,
+    { kind: 'remove', trackId: 'screen', clipId: 'a1', ripple: true },
+    () => 'unused'
+  )!;
+  const document: ReviewDocument = {
+    sequence,
+    edits: [],
+    advancedContent: createQuickEditAdvancedContent(),
+    annotations: [
+      { id: 'zero', text: 'Start', anchor: { kind: 'point', time: 0 } },
+      { id: 'range', text: 'Middle', anchor: { kind: 'range', start: 5, end: 8 } },
+      { id: 'p', text: 'General', anchor: { kind: 'project' } },
+      { id: 'box', text: 'Marker', anchor: { kind: 'element', type: 'canvas-comment', id: 'c' } },
+      { id: 'audio', text: 'Voice', anchor: { kind: 'element', type: 'voiceover', id: 'take' } },
+    ],
+    canvasComments: [createCanvasComment({ id: 'c', at: 2 })],
+  };
+  document.advancedContent.audio.voiceover = [
+    {
+      id: 'take',
+      assetId: 'asset',
+      timelineStart: 2,
+      duration: 1,
+      sourceOffset: 0,
+      volume: 1,
+      muted: false,
+      fadeIn: 0,
+      fadeOut: 0,
+    },
+  ];
+  const ledger: ReviewLedger = { clock: 0, jobs: [] };
+  reconcileReviewJobs(ledger, document, document, 12);
+  advanceReviewJob(ledger, 'range', ledger.jobs[1]!.revision, { kind: 'submit' });
+  const tasks = structuredClone(ledger);
+  const visible = visibleReviewNotes(document, 12, ledger);
+  expect(visible.map((note) => note.id)).toEqual(['zero', 'range', 'box', 'audio']);
+  const empty = { ...document, sequence: removed.after };
+  reconcileReviewJobs(ledger, document, empty, 0);
+  expect(visibleReviewNotes(empty, 12, ledger)).toEqual([]);
+  expect(ledger).toEqual(tasks);
+  for (const note of document.annotations) {
+    const target = reviewTargets(empty, 0)(note.anchor);
+    expect(target).toMatchObject({ missing: false, slices: [] });
+    expect(target.anchor).toBeUndefined();
+  }
+  reconcileReviewJobs(ledger, empty, document, 12);
+  expect(visibleReviewNotes(document, 12, ledger)).toEqual(visible);
+  expect(ledger).toEqual(tasks);
+});
+
+it('addresses free notes on the sequence clock independently of the opening file duration', () => {
+  const document: ReviewDocument = {
+    sequence: sequenceFixture(16),
+    edits: [],
+    advancedContent: createQuickEditAdvancedContent(),
+    annotations: [
+      { id: 'b', text: 'On B', anchor: { kind: 'point', time: 14 } },
+      { id: 'r', text: 'Across', anchor: { kind: 'range', start: 11, end: 15 } },
+    ],
+    canvasComments: [],
+  };
+  const resolve = reviewTargets(document, 12);
+  expect(resolve(document.annotations[0]!.anchor).slices).toEqual([{ start: 14, end: 14 }]);
+  const reduced = { ...document, sequence: sequenceFixture(12) };
+  expect(visibleReviewNotes(reduced, 16)).toEqual([
+    { id: 'r', text: 'Across', anchor: { kind: 'range', start: 11, end: 12 } },
+  ]);
+  expect(document.annotations[1]!.anchor).toMatchObject({ end: 15 });
+});
 
 it('orders by submission, revokes stale claims, preserves questions and receipts', () => {
   const ledger: ReviewLedger = { clock: 0, jobs: [] };
@@ -239,4 +315,22 @@ it('blocks direct retry when the result is uncertain, preserving a confirmed ref
     if (kind === 'uncertain') expect(retry).toThrow('review-required');
     else expect(retry().state).toBe('queued');
   }
+});
+
+it('resolves a shape selected as a graphics task on its actual result interval', () => {
+  const shape = createReviewRectangle(12, 14, 0);
+  const document: ReviewDocument = {
+    sequence: sequenceFixture(16),
+    edits: [],
+    annotations: [],
+    canvasComments: [],
+    advancedContent: {
+      ...createQuickEditAdvancedContent(),
+      annotationEffects: { enabled: true, instances: [], shapeClips: [shape] },
+    },
+  };
+  const resolve = reviewTargets(document, 10);
+  const target = { kind: 'element', type: 'effect', id: shape.id } as const;
+  expect(resolve(target)).toMatchObject({ missing: false, slices: [{ start: 12, end: 14 }] });
+  expect(resolve({ ...target, id: 'removed' })).toMatchObject({ missing: true, slices: [] });
 });

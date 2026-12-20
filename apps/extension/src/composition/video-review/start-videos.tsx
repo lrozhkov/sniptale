@@ -10,6 +10,8 @@ import { EditorStartThumbnail } from '../../ui/editor-start/thumbnail';
 import { DebouncedMediaLibraryHeader } from '../../ui/media-library-header';
 import { MediaLibraryList } from '../../ui/media-library-list';
 import type { ReviewStartSource, StartCatalog, StartVideo } from './start-source';
+import { reviewPlacementLabel } from './start-source';
+import { formatTime } from '../library-preview/time-format';
 
 interface VideoPickerProps {
   anchor: HTMLElement | null;
@@ -145,7 +147,12 @@ function screenLabel(video: StartVideo) {
   if (!group) return video.filename;
   const { width, height } = group.dimensions ?? video;
   const label = group.sourceLabel || video.filename;
-  return [String(group.order + 1), label, width && height && `${width} × ${height}`]
+  return [
+    String(group.order + 1),
+    label,
+    width && height && `${width} × ${height}`,
+    video.duration && formatTime(video.duration),
+  ]
     .filter(Boolean)
     .join(' · ');
 }
@@ -175,12 +182,20 @@ function visibleVideos(videos: StartVideo[], groupId: string | null, query: stri
 }
 
 function linkedProjects(props: VideoPickerProps, video: StartVideo) {
-  const linked = new Set(
-    props.catalog.projects
-      .filter((p) => (p.sourceMediaId ?? p.aggregateId) === video.id && !p.unavailableReason)
-      .map((p) => p.aggregateId)
-  );
-  return props.projects.filter((project) => linked.has(project.id));
+  const linked = new Map<string, string>();
+  for (const project of props.catalog.projects) {
+    if (project.unavailableReason) continue;
+    const placement = project.placements?.find((item) => item.mediaId === video.id);
+    if (placement) linked.set(project.aggregateId, reviewPlacementLabel(placement));
+    else if (!project.placements && (project.sourceMediaId ?? project.aggregateId) === video.id)
+      linked.set(project.aggregateId, '');
+  }
+  return props.projects.flatMap((project) => {
+    const detail = linked.get(project.id);
+    return detail === undefined
+      ? []
+      : [detail ? { ...project, detail: [detail, project.detail].join(' · ') } : project];
+  });
 }
 
 export function ReviewStartVideos(props: VideoPickerProps) {

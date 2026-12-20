@@ -71,8 +71,11 @@ export function rebaseReviewContent(
   const after = current.snapshot.workspace;
   if (
     before.aggregateId !== after.aggregateId ||
+    (before.formatVersion === 5) !== (after.formatVersion === 5) ||
     before.generation !== after.generation ||
     before.sourceAssetId !== after.sourceAssetId ||
+    before.sourceMediaId !== after.sourceMediaId ||
+    !same(base.document.sequence, current.document.sequence) ||
     !same(before.source, after.source) ||
     !same(before.baseline, after.baseline) ||
     !same(before.advanced.ui.tracks, after.advanced.ui.tracks) ||

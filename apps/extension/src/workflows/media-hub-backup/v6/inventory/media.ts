@@ -16,10 +16,15 @@ import type { MediaHubBackupRootPreparation } from '../contracts';
 import { readWorkspaceStorage } from '../../../../composition/persistence/review-workspaces/storage';
 import {
   parseVideoWorkspace,
-  parseVideoWorkspaceDraft,
+  parseRetainedVideoWorkspaceDraft,
 } from '../../../../composition/persistence/review-workspaces/parser';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import type { VideoWorkspaceSnapshot } from '../../../../composition/persistence/review-workspaces/contracts';
+import {
+  matchesSequenceMedia,
+  retainedSequenceSources,
+  sequenceCarrier,
+} from '../../../../composition/persistence/review-workspaces/sequence-sources';
 import { projectRecordingMetadataPrivacy } from '../privacy';
 import {
   readVideoReviewForBackup,
@@ -77,6 +82,7 @@ import {
   encodePortableMediaOriginal,
   encodePortableThumbnail,
   type PortableMediaMetadata,
+  type PortableReviewSource,
 } from '../root-codecs/media';
 import {
   projectImageWorkspacePrivacy,
@@ -357,6 +363,7 @@ async function buildWebSnapshotSource(args: {
 
 async function buildMediaSource(args: {
   expectedReview?: VideoWorkspaceSnapshot | undefined;
+  originalOnlyAssetId?: string;
   collector: MediaObjectCollector;
   db: MediaInventoryDatabase;
   cursorStore?: CursorTrajectoryArchiveStore;
@@ -392,12 +399,16 @@ async function buildMediaSource(args: {
   if (entry.source.kind === 'recording') {
     const recording = parseRecordingEntry(await args.db.get(STORE_NAME, entry.source.recordingId));
     if (!recording) throw new Error('Recording source is missing.');
-    const storedReview = await readVideoReviewForBackup({
-      db: args.db,
-      aggregateId: entry.id,
-      sourceAssetId: recording.assetId,
-      expectedSnapshot: args.expectedReview,
-    });
+    if (args.originalOnlyAssetId && recording.assetId !== args.originalOnlyAssetId)
+      throw new Error('Review recording changed before backup.');
+    const storedReview = args.originalOnlyAssetId
+      ? undefined
+      : await readVideoReviewForBackup({
+          db: args.db,
+          aggregateId: entry.id,
+          sourceAssetId: recording.assetId,
+          expectedSnapshot: args.expectedReview,
+        });
     const videoReview = encodePortableReviewAssetRefs(storedReview);
     return {
       ...(await buildRecordingSource({ ...args, entry, recording })),
@@ -426,8 +437,10 @@ async function buildMediaSource(args: {
       ? parseProjectAssetEntry(await args.db.get(PROJECT_ASSETS_STORE, entry.source.projectAssetId))
       : parseProjectExportEntry(await args.db.get(PROJECT_EXPORTS_STORE, entry.source.exportId));
   if (!child) throw new Error('Project source is missing.');
+  if (args.originalOnlyAssetId && child.assetId !== args.originalOnlyAssetId)
+    throw new Error('Review project source changed before backup.');
   const storedReview =
-    entry.kind === 'image' || entry.kind === 'screenshot'
+    args.originalOnlyAssetId || entry.kind === 'image' || entry.kind === 'screenshot'
       ? undefined
       : await readVideoReviewForBackup({
           db: args.db,
@@ -651,6 +664,41 @@ function buildRootSummary(args: {
   };
 }
 
+/** Source originals carry telemetry in their own roots. Never follow unrelated editor sidecars. */
+async function buildSequenceSources(
+  args: { db: MediaInventoryDatabase; options: MediaHubBackupExportOptions },
+  collector: MediaObjectCollector,
+  review: VideoWorkspaceSnapshot,
+  carrier: string,
+  linked: boolean
+): Promise<PortableReviewSource[]> {
+  const sources: PortableReviewSource[] = [];
+  const seen = new Set<string>();
+  for (const item of retainedSequenceSources(review.workspace)) {
+    const media =
+      item.mediaId && parseMediaLibraryEntry(await args.db.get(MEDIA_LIBRARY_STORE, item.mediaId));
+    const ref = parseAssetRef(await args.db.get(ASSET_REFS_STORE, item.assetId));
+    if (!media || !ref || !matchesSequenceMedia(item, media, ref))
+      throw new Error('Review media original is unavailable.');
+    if (media.id === carrier || seen.has(media.id)) continue;
+    seen.add(media.id);
+    const { blob: _blob, ...entry } = withoutLocalOriginalClaim(media);
+    const owner = await buildMediaSource({
+      collector,
+      db: args.db,
+      entry,
+      options: { ...args.options, includeTelemetry: false },
+      originalOnlyAssetId: item.assetId,
+    });
+    sources.push({
+      entry: projectMediaEntryPrivacy(entry, args.options),
+      ...owner,
+      ...(linked ? { libraryMediaId: media.id } : {}),
+    });
+  }
+  return sources;
+}
+
 async function buildMediaRoot(args: {
   expectedReview?: VideoWorkspaceSnapshot | undefined;
   sourceMediaId?: string;
@@ -753,7 +801,18 @@ async function buildMediaRoot(args: {
     ...(source.webSnapshot ? { webSnapshot: source.webSnapshot } : {}),
     ...(workspace ? { workspace } : {}),
   };
-  if (args.sourceMediaId && !linkedSourceMediaId) {
+  if (metadata.videoReview?.primaryMediaId) {
+    if (!args.expectedReview || metadata.videoReview.primaryMediaId !== args.sourceMediaId)
+      throw new Error('Review media selection changed before backup.');
+    const sources = await buildSequenceSources(
+      args,
+      collector,
+      args.expectedReview,
+      metadata.videoReview.primaryMediaId,
+      !!linkedSourceMediaId
+    );
+    if (sources.length) metadata.reviewSources = sources;
+  } else if (args.sourceMediaId && !linkedSourceMediaId) {
     const localId = entry.id.slice(entry.id.indexOf(':') + 1);
     if (metadata.entry.source.kind === 'recording' && metadata.recording) {
       if (metadata.videoReview)
@@ -798,10 +857,11 @@ async function buildMediaRoot(args: {
   };
 }
 
-async function readArchivedReview(
+export async function readArchivedReview(
   db: MediaInventoryDatabase,
   aggregateId: string
 ): Promise<VideoWorkspaceSnapshot> {
+  if (db.frozenReview?.workspace.aggregateId === aggregateId) return db.frozenReview;
   const tx = db.transaction(
     [VIDEO_WORKSPACES_STORE, VIDEO_WORKSPACE_HISTORY_STORE, VIDEO_WORKSPACE_DRAFTS_STORE],
     'readonly'
@@ -813,9 +873,7 @@ async function readArchivedReview(
   await tx.done;
   const workspace = parseVideoWorkspace(stored.logical);
   const draft =
-    rawDraft === undefined
-      ? null
-      : parseVideoWorkspaceDraft(rawDraft, workspace?.source.duration ?? 0);
+    rawDraft === undefined ? null : parseRetainedVideoWorkspaceDraft(rawDraft, workspace);
   if (
     !workspace ||
     workspace.aggregateId !== aggregateId ||
@@ -884,7 +942,9 @@ export async function buildMediaRootInventory(args: {
   for (const head of args.reviewWorkspaceHeads ?? []) {
     if (
       !isRecord(head) ||
-      typeof head['sourceMediaId'] !== 'string' ||
+      (typeof head['sourceMediaId'] !== 'string' &&
+        head['formatVersion'] !== 8 &&
+        !(head['formatVersion'] === 5 && 'history' in head)) ||
       typeof head['aggregateId'] !== 'string'
     )
       continue;
@@ -894,8 +954,12 @@ export async function buildMediaRootInventory(args: {
     )
       continue;
     const archived = await readArchivedReview(args.db, head['aggregateId']);
-    const sourceMediaId = archived.workspace.sourceMediaId;
+    const sequence = archived.workspace.formatVersion === 5;
+    const sourceMediaId = sequence
+      ? sequenceCarrier(archived.workspace)?.mediaId
+      : archived.workspace.sourceMediaId;
     const source = sourceMediaId ? byId.get(sourceMediaId) : undefined;
+    if (sequence && !source) throw new Error('Review carrier is unavailable for backup.');
     if (
       !source ||
       (!args.includeLibraryRelationships &&

@@ -7,6 +7,8 @@ export interface RecordingGroupMember {
   groupId: string;
   order: number;
   role: RecordingGroupMemberRole;
+  /** Seconds on the common capture clock. Omitted when no reliable first sample time exists. */
+  startedAt?: number;
   sourceFavicon?: string | null;
   sourceLabel: string | null;
   sourceUrl?: string | null;
@@ -25,6 +27,7 @@ export function parseRecordingGroupMember(value: unknown): RecordingGroupMember 
   const groupId = value['groupId'];
   const order = value['order'];
   const role = value['role'];
+  const startedAt = value['startedAt'];
   const sourceLabel = value['sourceLabel'];
   const sourceFavicon = value['sourceFavicon'];
   const sourceUrl = value['sourceUrl'];
@@ -36,6 +39,8 @@ export function parseRecordingGroupMember(value: unknown): RecordingGroupMember 
     !Number.isSafeInteger(order) ||
     order < 0 ||
     !isRecordingGroupMemberRole(role) ||
+    (startedAt !== undefined &&
+      (typeof startedAt !== 'number' || !Number.isFinite(startedAt) || startedAt < 0)) ||
     (sourceFavicon !== undefined && sourceFavicon !== null && typeof sourceFavicon !== 'string') ||
     (sourceLabel !== null && typeof sourceLabel !== 'string') ||
     (sourceUrl !== undefined && sourceUrl !== null && typeof sourceUrl !== 'string') ||
@@ -62,6 +67,7 @@ export function parseRecordingGroupMember(value: unknown): RecordingGroupMember 
     groupId,
     order,
     role,
+    ...(startedAt === undefined ? {} : { startedAt }),
     ...(sourceFavicon === undefined ? {} : { sourceFavicon }),
     sourceLabel,
     ...(sourceUrl === undefined ? {} : { sourceUrl }),

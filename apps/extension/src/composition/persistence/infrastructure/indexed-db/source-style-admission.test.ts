@@ -65,6 +65,7 @@ import { betaV96Fixture } from './fixtures/beta-v96';
 import { betaV97Fixture } from './fixtures/beta-v97';
 import { betaV98Fixture } from './fixtures/beta-v98';
 import { betaV100Fixture } from './fixtures/beta-v100';
+import { betaV101Fixture } from './fixtures/beta-v101';
 import { betaV99Fixture } from './fixtures/beta-v99';
 import {
   CURRENT_SCHEMA_CONTRACTS,
@@ -80,11 +81,12 @@ import {
   createVideoProjectEntryWithMediaClip,
 } from '../../projects/index.test-support';
 
-const CURRENT_MEDIA_LIBRARY_VERSION = 72;
+const CURRENT_MEDIA_LIBRARY_VERSION = 73;
 const FREEZE_AUDIO_PLACEMENT_ADMISSION_BYTES = 64 * 1024;
 const FREEZE_LANE_SETTINGS_ADMISSION_BYTES = 64 * 1024;
 const REVIEW_WORKSPACE_FORMAT_6_ADMISSION_BYTES = 64 * 1024;
 const INSERT_BATCH_ADMISSION_BYTES = 64 * 1024;
+const REVIEW_SEQUENCE_ADMISSION_BYTES = 64 * 1024;
 const REVIEW_WORKSPACE_FORMAT_7_ADMISSION_BYTES = 64 * 1024;
 const SOURCE_INDEX_BYTES_WITH_ONE_MEDIA_ROW = 66 * 1024;
 const DRAFT_INDEX_BYTES_WITH_ONE_MEDIA_ROW = 66 * 1024;
@@ -265,7 +267,8 @@ async function seedDatabaseVersion(
     | 96
     | 97
     | 98
-    | 99,
+    | 99
+    | 100,
   domainVersions: Readonly<Record<string, number>>,
   advancedSchemaVersion: 36 | 37 | 38 | 39 | 40 | 41 | 42 | 43 | 44 | 45 | 46 | 47 | 48 | 49
 ): Promise<void> {
@@ -367,7 +370,8 @@ interface AdmissionFenceCase {
     | 96
     | 97
     | 98
-    | 99;
+    | 99
+    | 100;
   sourceDomainVersions: Readonly<Record<string, number>>;
   sourceMediaLibraryVersion: number;
   abortedTargetVersion: number;
@@ -404,7 +408,8 @@ async function runAdmissionFenceLifecycle(config: AdmissionFenceCase): Promise<v
       (config.sourceVersion < 97 ? FREEZE_LANE_SETTINGS_ADMISSION_BYTES : 0) +
       (config.sourceVersion < 98 ? REVIEW_WORKSPACE_FORMAT_6_ADMISSION_BYTES : 0) +
       (config.sourceVersion < 99 ? REVIEW_WORKSPACE_FORMAT_7_ADMISSION_BYTES : 0) +
-      INSERT_BATCH_ADMISSION_BYTES,
+      (config.sourceVersion < 100 ? INSERT_BATCH_ADMISSION_BYTES : 0) +
+      REVIEW_SEQUENCE_ADMISSION_BYTES,
     status: 'insufficient-space',
     targetDatabaseVersion: DB_VERSION,
   });
@@ -504,7 +509,8 @@ async function expectOlderReaderRefusesDatabase(
     | 96
     | 97
     | 98
-    | 99,
+    | 99
+    | 100,
   actualVersion: number,
   expectedMediaLibraryVersion: number,
   beforeSerialized: string
@@ -2260,7 +2266,8 @@ describe('Image catalogue summary store DB 93 to 94 admission', () => {
         FREEZE_LANE_SETTINGS_ADMISSION_BYTES +
         REVIEW_WORKSPACE_FORMAT_6_ADMISSION_BYTES +
         REVIEW_WORKSPACE_FORMAT_7_ADMISSION_BYTES +
-        INSERT_BATCH_ADMISSION_BYTES,
+        INSERT_BATCH_ADMISSION_BYTES +
+        REVIEW_SEQUENCE_ADMISSION_BYTES,
       usage: 0,
     });
     const upgraded = await core.initDB();
@@ -2411,7 +2418,8 @@ describe('Image catalogue summary store DB 93 to 94 admission', () => {
         FREEZE_LANE_SETTINGS_ADMISSION_BYTES +
         REVIEW_WORKSPACE_FORMAT_6_ADMISSION_BYTES +
         REVIEW_WORKSPACE_FORMAT_7_ADMISSION_BYTES +
-        INSERT_BATCH_ADMISSION_BYTES,
+        INSERT_BATCH_ADMISSION_BYTES +
+        REVIEW_SEQUENCE_ADMISSION_BYTES,
       status: 'insufficient-space',
       targetDatabaseVersion: DB_VERSION,
     });
@@ -2702,6 +2710,26 @@ it('retains DB99 through refused mixed insertion admission, abort, and retry and
   const upgraded = await readDatabaseSnapshot();
   await expectOlderReaderRefusesDatabase(
     99,
+    DB_VERSION,
+    CURRENT_MEDIA_LIBRARY_VERSION,
+    upgraded.serialized
+  );
+});
+
+it('preserves DB100 on refused sequence admission or abort, retries and fences DB100 writers', async () => {
+  expectContractOnlyFixtureMetadata(betaV100Fixture, betaV101Fixture, 72, 73);
+  await runAdmissionFenceLifecycle({
+    sourceVersion: 100,
+    sourceDomainVersions: betaV100Fixture.domainVersions,
+    sourceMediaLibraryVersion: 72,
+    abortedTargetVersion: 101,
+    abortedMediaLibraryVersion: 73,
+    requiredBytesToCurrent: 0,
+    advancedSchemaVersion: 49,
+  });
+  const upgraded = await readDatabaseSnapshot();
+  await expectOlderReaderRefusesDatabase(
+    100,
     DB_VERSION,
     CURRENT_MEDIA_LIBRARY_VERSION,
     upgraded.serialized

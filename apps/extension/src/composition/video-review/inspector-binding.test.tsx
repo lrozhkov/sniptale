@@ -138,7 +138,9 @@ vi.mock('./selected-properties', () => ({
   createReviewInspectorEditCommands: (read: () => FixtureState['editing']) => ({
     canApply: (...args: Parameters<FixtureState['editing']['canApply']>) =>
       read().canApply(...args),
-    apply: (...args: Parameters<FixtureState['editing']['apply']>) => read().apply(...args),
+    apply: (
+      ...args: Parameters<ReturnType<typeof import('./use-edits').useReviewEdits>['apply']>
+    ) => read().apply(...args),
   }),
   reviewSelectionLabel: () => 'Voiceover',
   reviewSelectionIcon: () => undefined,

@@ -27,6 +27,38 @@ test('subscribes before the first read and sends only the delta for a change dur
   assert.deepEqual(messages[1], { generation: 'a', update: { from: 1, sequence: 2 } });
 });
 
+test('renews only the live sequence grants without a primary video or Library access', async () => {
+  const sent = [];
+  const active = [];
+  const client = { readyState: 1, send: (text) => sent.push(JSON.parse(text)) };
+  const media = {
+    grant: () => assert.fail(),
+    library: (owner, generation, tab, project) =>
+      assert.deepEqual([owner, generation, tab, project], [client, 'a', 'tab', true]),
+    attach: (owner, item) => {
+      assert.equal(owner, client);
+      active.push(item);
+    },
+  };
+  const clients = projectClients(
+    async () => ({
+      generation: 'a',
+      projectId: 'timeline',
+      original: null,
+      sequence: 1,
+      originals: [{ reference: 'sequence:b', size: 4, type: 'video/webm' }],
+      view: { workspaceOnly: true, sequence: 1 },
+    }),
+    media
+  );
+  await clients.join(client, 'launch', 'tab');
+  assert.equal(sent[0].view.workspaceOnly, true);
+  assert.equal(sent[0].media, null);
+  assert.deepEqual(active, [
+    { generation: 'a', reference: 'sequence:b', size: 4, type: 'video/webm' },
+  ]);
+});
+
 test('a late read cannot grant bytes to a disconnected client', async () => {
   const ready = Promise.withResolvers();
   const socket = { readyState: 1, send: () => assert.fail() };

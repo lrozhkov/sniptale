@@ -103,6 +103,7 @@ it('keeps entered text and manual attachment independent of selection, reply, vi
       },
     }),
   };
+  const setSection = vi.fn();
   const render = (selection: ReviewSelection, shown: 'comments' | 'project' = 'comments') =>
     act(() =>
       root.render(
@@ -113,7 +114,7 @@ it('keeps entered text and manual attachment independent of selection, reply, vi
             document: doc,
             selection,
             current: () => ({ kind: 'point', time: 43 }),
-            navigation: { shown, setSection: vi.fn() },
+            navigation: { shown, setSection },
             session: model,
           }}
           selectedId={null}
@@ -161,6 +162,13 @@ it('keeps entered text and manual attachment independent of selection, reply, vi
     click('cancel');
     expect(field.value).toBe('keep this');
     expect(host.querySelector('.review-compose')?.textContent).toContain('bind');
+    render(selected, 'project');
+    act(() => agent.target({ kind: 'compose', anchor: { kind: 'point', time: 6.7 } }));
+    expect(setSection).toHaveBeenCalledWith('comments');
+    render(selected);
+    expect(host.querySelector('.review-compose')?.textContent).toContain('00:06.7');
+    expect(field.value).toBe('keep this');
+    expect(document.activeElement).toBe(field);
   } finally {
     act(() => root.unmount());
     agent.detach();
@@ -240,7 +248,9 @@ it('keeps task numbers independent of sorting, editing and replies in the mounte
   const root = createRoot(host);
   const seek = vi.fn();
   const hover = vi.fn();
-  const render = () =>
+  const select = vi.fn();
+  host.dataset['ui'] = 'gallery.videoReview.workspace';
+  const render = (selectedId: string | null = null) =>
     act(() => {
       const value = {
         agent,
@@ -257,10 +267,10 @@ it('keeps task numbers independent of sorting, editing and replies in the mounte
           <InboxMenu history={vi.fn()} />
           <ReviewInbox
             value={value}
-            selectedId={null}
+            selectedId={selectedId}
             exit={vi.fn()}
             onHover={hover}
-            onSelect={vi.fn()}
+            onSelect={select}
             onSeek={seek}
           />
         </ReviewInboxContext.Provider>
@@ -296,6 +306,17 @@ it('keeps task numbers independent of sorting, editing and replies in the mounte
       version
     );
     const connectionId = agent.getSnapshot()!.id;
+    const doc = session.getSnapshot().document;
+    expect(reviewSelectionTarget({ kind: 'annotation-effect', id: 'box' }, doc)).toEqual({
+      kind: 'element',
+      type: 'effect',
+      id: 'box',
+    });
+    expect(reviewSelectionTarget({ kind: 'audio', id: 'score', lane: 'music' }, doc)).toEqual({
+      kind: 'element',
+      type: 'music',
+      id: 'score',
+    });
     render();
     await button('unbind');
     await send('General');
@@ -312,6 +333,35 @@ it('keeps task numbers independent of sorting, editing and replies in the mounte
     await click('.review-entry .review-link button');
     expect(seek).toHaveBeenCalledOnce();
     await button('withdraw');
+    const row = host.querySelector<HTMLButtonElement>('[data-note-row]')!;
+    const id = row.dataset['noteRow']!;
+    const highlight = document.createElement('span');
+    highlight.dataset['reviewMarkers'] = JSON.stringify([id]);
+    host.append(highlight);
+    act(() => row.focus());
+    expect(highlight.dataset['reviewHighlight']).toBe('true');
+    expect(hover).toHaveBeenLastCalledWith(expect.objectContaining({ id }));
+    act(() => row.blur());
+    expect(highlight.hasAttribute('data-review-highlight')).toBe(false);
+    highlight.remove();
+    act(() => row.click());
+    expect(select).toHaveBeenCalledWith(expect.objectContaining({ id }));
+    const scroll = vi.fn();
+    row.scrollIntoView = scroll;
+    render(id);
+    await act(async () => {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    });
+    expect(scroll).toHaveBeenCalledWith({ block: 'nearest' });
+    act(() => {
+      row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    });
+    const editor = host.querySelector('textarea')!;
+    expect(editor.value).toBe('Second');
+    act(() => {
+      editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(editor.value).toBe('');
     await button('edit');
     await send('Edited');
     await button('submit');

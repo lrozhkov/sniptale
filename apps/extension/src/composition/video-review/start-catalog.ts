@@ -43,6 +43,7 @@ export function startVideos(items: readonly VideoCandidate[]): StartVideo[] {
     filename: item.filename,
     width: item.width,
     height: item.height,
+    duration: item.duration,
     // The transport revision includes the disposable thumbnail cache.
     revision: JSON.stringify([
       item.originalSaveId,
@@ -56,6 +57,7 @@ export function startVideos(items: readonly VideoCandidate[]): StartVideo[] {
       item.duration,
       item.recordingGroup?.groupId,
       item.recordingGroup?.order,
+      item.recordingGroup?.startedAt,
     ]),
     ...(item.recordingGroup && {
       recordingGroup: item.recordingGroup,

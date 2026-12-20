@@ -1,5 +1,6 @@
 import { canEditVideo, canOpenReview } from '../review-target';
 import { originalTarget } from './original';
+import { ReviewProjectActions } from './review-actions';
 import { useStandaloneNavigationBlock } from '../../../composition/video-review/standalone-navigation';
 import { ProductInput } from '@sniptale/ui/product-form-controls';
 import { RemoteProjectActions } from './remote-project-actions';
@@ -49,7 +50,13 @@ function isMetadataEditable(item: PreviewPanelProps['item']) {
   );
 }
 
-function UnavailableProjectNotice({ item }: Pick<PreviewPanelProps, 'item'>) {
+function UnavailableProjectNotice({
+  item,
+  trashMode,
+  onCreate,
+}: Pick<PreviewPanelProps, 'item' | 'trashMode'> & {
+  onCreate?: (() => void) | undefined;
+}) {
   if (isGalleryVideoProjectItem(item) && !item.unavailableReason)
     return <p className="text-xs">{translate('gallery.preview.legacyMontage')}</p>;
   if (
@@ -58,7 +65,8 @@ function UnavailableProjectNotice({ item }: Pick<PreviewPanelProps, 'item'>) {
   )
     return null;
   const reasonKey =
-    item.unavailableReason === 'unsupported-engine1'
+    item.unavailableReason === 'unsupported-engine1' ||
+    item.unavailableReason === 'unsupported-version'
       ? 'gallery.preview.unavailableUnsupportedProject'
       : 'gallery.preview.unavailableInvalidProject';
   return (
@@ -70,6 +78,14 @@ function UnavailableProjectNotice({ item }: Pick<PreviewPanelProps, 'item'>) {
       <p className="mt-1 text-[var(--sniptale-color-text-muted)]">
         {translate('gallery.preview.unavailableProjectRecovery')}
       </p>
+      {item.type === 'quick-edit-project' &&
+        item.unavailableReason === 'unsupported-version' &&
+        !trashMode &&
+        item.lifecycle?.trashedAt === undefined &&
+        item.project.legacyOriginalId &&
+        onCreate && (
+          <ReviewProjectActions create id={item.project.legacyOriginalId} onOpen={onCreate} />
+        )}
     </div>
   );
 }
@@ -256,7 +272,11 @@ function PreviewPanelSidebar(
             onFilenameChange={props.onFilenameChange}
             trashMode={Boolean(props.trashMode)}
           />
-          <UnavailableProjectNotice item={props.item} />
+          <UnavailableProjectNotice
+            item={props.item}
+            trashMode={Boolean(props.trashMode)}
+            onCreate={props.onReview ? () => props.onReview?.() : undefined}
+          />
           <details key={`metadata:${props.item.id}`} className="gallery-preview-disclosure" open>
             <summary>
               <Info size={14} aria-hidden="true" />
@@ -338,10 +358,10 @@ export function PreviewPanel(props: PreviewPanelProps) {
   const { item, navigation, onClose } = props;
   const connected = !!Reflect.get(globalThis, 'sniptaleConnectedGallery');
   const openConnected = useCallback(
-    (projectId?: string) => {
+    (projectId?: string, originalId?: string) => {
       window.dispatchEvent(
         new CustomEvent(projectId ? 'sniptale-open-project' : 'sniptale-create-project', {
-          detail: projectId ?? item.id,
+          detail: projectId ?? originalId ?? item.id,
           cancelable: true,
         })
       );
@@ -399,16 +419,27 @@ export function PreviewPanel(props: PreviewPanelProps) {
 
   const enterReview = useCallback(
     (project?: string, source: PreviewPanelProps['item'] = item) => {
+      const originalId =
+        !project &&
+        source.type === 'quick-edit-project' &&
+        source.unavailableReason === 'unsupported-version'
+          ? source.project.legacyOriginalId
+          : undefined;
       if (
         props.trashMode ||
         item.lifecycle?.trashedAt !== undefined ||
-        (!project && !canEditVideo(source))
+        (!project && !originalId && !canEditVideo(source))
       )
         return;
-      if (connected) return openConnected(project);
+      if (connected) return openConnected(project, originalId);
       const target = project
         ? { aggregateId: project, requireExisting: true }
-        : originalTarget(source);
+        : originalId
+          ? {
+              aggregateId: originalId.split(':', 1)[0] + ':quick-project:' + crypto.randomUUID(),
+              sourceMediaId: originalId,
+            }
+          : originalTarget(source);
       setReviewState({ itemId: item.id, target });
     },
     [connected, item, openConnected, props.trashMode]

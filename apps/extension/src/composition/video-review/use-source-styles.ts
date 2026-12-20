@@ -575,7 +575,11 @@ export function useReviewSourceStyles(args: {
   commands: ReviewCommandPort;
   session: Session;
   advanced: QuickEditAdvancedState;
-  advancedState: ReturnType<typeof useReviewAdvanced>;
+  advancedState: Omit<ReturnType<typeof useReviewAdvanced>, 'setSourceStyles'> & {
+    setSourceStyles(
+      ...args: Parameters<ReturnType<typeof useReviewAdvanced>['setSourceStyles']>
+    ): void | Promise<boolean>;
+  };
   sourceDuration: number;
   edits: readonly ReviewEdit[];
   time: number;
@@ -671,7 +675,7 @@ export function useReviewSourceStyles(args: {
       if (!created) return;
       const admitted = admitQuickEditSourceStyle(currentStyles, created);
       if (!admitted) return;
-      args.advancedState.setSourceStyles(() => admitted, true);
+      void args.advancedState.setSourceStyles(() => admitted, true);
       args.select({ kind: 'source-style', id: created.id }, accepted, { kind: 'preserve' });
       added = true;
     });
@@ -709,7 +713,7 @@ export function useReviewSourceStyles(args: {
     id: string,
     nextDisplayRange: { start: number; end: number },
     edge?: SourceStyleDisplayEditEdge
-  ): boolean => {
+  ): boolean | Promise<boolean> => {
     const input = editableStyle(id);
     if (!input) return false;
     const { currentStyles, existing } = input;
@@ -755,15 +759,19 @@ export function useReviewSourceStyles(args: {
     if (!updated) return false;
     const admitted = admitQuickEditSourceStyle(currentStyles, updated);
     if (!admitted) return false;
-    args.advancedState.setSourceStyles(() => admitted, true);
-    return true;
+    // A buffered edit is synchronous. A sequence edit owns the pending
+    // geometry until its document is accepted or the operation is refused.
+    return args.advancedState.setSourceStyles(() => admitted, true) ?? true;
   };
 
   const remove = (id: string): boolean => {
     if (!args.canEdit()) return false;
     const currentStyles = args.advancedState.readCurrentContent().sourceStyles ?? [];
     if (!currentStyles.some((style) => style.id === id)) return false;
-    args.advancedState.setSourceStyles((styles) => styles.filter((style) => style.id !== id), true);
+    void args.advancedState.setSourceStyles(
+      (styles) => styles.filter((style) => style.id !== id),
+      true
+    );
     if (selectedId === id) args.select({ kind: 'none' });
     return true;
   };
@@ -771,11 +779,13 @@ export function useReviewSourceStyles(args: {
   const setFamilyInherited = (
     id: string,
     family: QuickEditSourceStyleFamily,
-    inherit: boolean
+    inherit: boolean,
+    base?: import('../../features/video/review/advanced/types').QuickEditSourceAppearance
   ): boolean => {
     const input = editableStyle(id);
     if (!input) return false;
-    const { currentContent, currentStyles, existing } = input;
+    const { currentStyles, existing } = input;
+    const currentContent = base ?? input.currentContent;
     if (inherit && family === 'background') setBackgroundGesture(null);
     if (isQuickEditSourceStyleFamilyInherited(existing, family) === inherit) return false;
 
@@ -827,7 +837,7 @@ export function useReviewSourceStyles(args: {
     };
     const admitted = admitQuickEditSourceStyle(currentStyles, candidate);
     if (!admitted) return false;
-    args.advancedState.setSourceStyles(() => admitted, true);
+    void args.advancedState.setSourceStyles(() => admitted, true);
     return true;
   };
 
@@ -853,7 +863,7 @@ export function useReviewSourceStyles(args: {
     }
     const admitted = admitQuickEditSourceStyle(currentStyles, candidate);
     if (!admitted) return false;
-    args.advancedState.setSourceStyles(() => admitted, true);
+    void args.advancedState.setSourceStyles(() => admitted, true);
     return true;
   };
 
@@ -869,7 +879,7 @@ export function useReviewSourceStyles(args: {
       !target.background
     )
       return;
-    args.advancedState.setSourceStyles((styles) =>
+    void args.advancedState.setSourceStyles((styles) =>
       styles.map((style) =>
         style.id === id &&
         !isQuickEditSourceStyleFamilyInherited(style, 'background') &&
@@ -911,7 +921,7 @@ export function useReviewSourceStyles(args: {
       (style) => style.id === id
     );
     if (!target || isQuickEditSourceStyleFamilyInherited(target, 'windowHeader')) return;
-    args.advancedState.setSourceStyles((styles) =>
+    void args.advancedState.setSourceStyles((styles) =>
       styles.map((style) => {
         if (style.id !== id || isQuickEditSourceStyleFamilyInherited(style, 'windowHeader'))
           return style;
@@ -929,7 +939,7 @@ export function useReviewSourceStyles(args: {
     if (!target || isQuickEditSourceStyleFamilyInherited(target, 'sourceFilters')) return;
     const sourceFilters = value === undefined ? undefined : parseSourceImageFilterStack(value);
     if (sourceFilters === null) return;
-    args.advancedState.setSourceStyles((styles) =>
+    void args.advancedState.setSourceStyles((styles) =>
       styles.map((style) => {
         if (style.id !== id || isQuickEditSourceStyleFamilyInherited(style, 'sourceFilters'))
           return style;

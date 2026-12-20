@@ -1,4 +1,7 @@
-import { listVideoProjectsForEditing } from '../../composition/persistence/review-workspaces/summaries';
+import {
+  listVideoProjectsForEditing,
+  type VideoWorkspaceSummary,
+} from '../../composition/persistence/review-workspaces/summaries';
 import {
   canOpenGalleryProject,
   isGalleryMediaItem,
@@ -18,6 +21,18 @@ export interface ReviewChoice {
   id: string;
   name: string;
   updatedAt: number;
+  clips?: number;
+  sounds?: number;
+}
+
+export function reviewChoice(project: VideoWorkspaceSummary, mediaId: string): ReviewChoice {
+  const placement = project.placements?.find((item) => item.mediaId === mediaId);
+  return {
+    id: project.aggregateId,
+    name: project.name,
+    updatedAt: project.updatedAt,
+    ...(placement && { clips: placement.clips, sounds: placement.sounds }),
+  };
 }
 
 export function canEditVideo(
@@ -48,11 +63,9 @@ export async function videoProjects(mediaId: string): Promise<ReviewChoice[]> {
     | { read(query: { kind: 'projects'; id: string }): Promise<ReviewChoice[]> }
     | undefined;
   if (connection) return connection.read({ kind: 'projects', id: mediaId });
-  return (await listVideoProjectsForEditing(mediaId)).map((project) => ({
-    id: project.aggregateId,
-    name: project.name,
-    updatedAt: project.updatedAt,
-  }));
+  return (await listVideoProjectsForEditing(mediaId)).map((project) =>
+    reviewChoice(project, mediaId)
+  );
 }
 
 export function canOpenRemoteVideo(item: GalleryItem) {

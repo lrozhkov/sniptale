@@ -1,4 +1,6 @@
 import { expandAudioProcessing } from '../../audio/effects/catalog';
+import { sequenceFixture } from '../montage/test-support';
+import { createSequenceAudioPlan, detachSequenceSound } from '../montage/audio';
 import { createSourceImageFilter } from '../../../image-filters/contract';
 import { createQuickEditWatermark } from '../../project/scene/watermark';
 import { loadQuickEditAdvancedState, loadQuickEditAdvancedContentState } from './validation';
@@ -34,6 +36,28 @@ import {
   anchorReviewVisualSource,
   type ReviewVisualPlacement,
 } from '../visual-anchor';
+
+it('mixes an independent voice using its own master and applies a linked take only on the result clock', () => {
+  const state = createQuickEditAdvancedState();
+  state.ui.mode = 'advanced';
+  state.ui.tracks.audio = true;
+  const base = sequenceFixture(4);
+  const voice = detachSequenceSound(base, 'screen', 'a1', 'voiceover', () => 'voice');
+  const sequence = { ...base, sounds: voice.sounds };
+  state.audio.laneVolumes = { voiceover: 0.3, music: 1 };
+  state.audio.original.mutes = [{ id: 'm', kind: 'range', start: 2, end: 3, volume: 0 }];
+  const mix = () =>
+    createSequenceAudioPlan(
+      sequence,
+      resolveQuickEditEffectiveState(state, undefined, sequence).sequenceMix
+    );
+  expect(mix()(1).map((part) => part.volume)).toEqual([1, 0.3]);
+  expect(mix()(2).map((part) => part.volume)).toEqual([0.3]);
+  state.audio.roleModes = { voiceover: 'solo' };
+  expect(mix()(1).map((part) => part.volume)).toEqual([0.3]);
+  state.audio.roleModes = { voiceover: 'mute' };
+  expect(mix()(1).map((part) => part.volume)).toEqual([1]);
+});
 
 it.each([false, true])(
   'projects keyed focus across the current cut with a saved audio map %s',

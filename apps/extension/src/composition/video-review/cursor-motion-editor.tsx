@@ -1,3 +1,4 @@
+import { useVideoItems } from './sequence-rows';
 import {
   anchorReviewVisualDisplay,
   displayReviewVisualAnchor,
@@ -780,11 +781,16 @@ export function ReviewCursorMotionTrack({
     }),
     []
   );
+  const visibleMotions = useVideoItems(editor.motions, 'cursor');
+  const motions = useMemo(
+    () => (visibleMotions === editor.motions ? editor.motions : [...visibleMotions]),
+    [visibleMotions, editor.motions]
+  );
   return (
     <CursorMotionTrackBody
       {...props}
       compact={props.compact ?? false}
-      motions={editor.motions}
+      motions={motions}
       enabled={editor.enabled}
       pointId={editor.pointId}
       duration={editor.duration}

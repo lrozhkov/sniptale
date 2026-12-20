@@ -227,3 +227,41 @@ it('offers only live presentation entries and refuses hidden or changed thumbnai
   resources.dispose();
   await session.dispose();
 });
+
+it('lists live sequence originals and identifies grouped microphone recordings without their metadata', async () => {
+  const session = open();
+  const resources = projectResources(session);
+  const live = {
+    id: 'r',
+    kind: 'recording',
+    filename: 'recording.webm',
+    mimeType: 'video/webm',
+    updatedAt: 1,
+  };
+  library.items.mockResolvedValue([
+    live,
+    { ...live, id: 'x', kind: 'export' },
+    { ...live, id: 'hidden', savedIndependently: false },
+    { ...live, id: 'trash', lifecycle: { trashedAt: 1 } },
+    { ...live, id: 'sound', mimeType: 'audio/webm' },
+    {
+      ...live,
+      id: 'microphone',
+      mimeType: 'audio/webm',
+      recordingGroup: { role: 'microphone', groupId: 'private' },
+    },
+  ]);
+  expect(await resources.read({ kind: 'presentation-library' })).toEqual({ value: [[], []] });
+  expect(await resources.read({ kind: 'presentation-library', sequence: true })).toMatchObject({
+    value: [[{ id: 'r' }, { id: 'x' }, { id: 'microphone', microphone: true }], []],
+  });
+  library.metadata
+    .mockResolvedValueOnce(live)
+    .mockResolvedValueOnce({ ...live, savedIndependently: false });
+  library.thumbnail.mockResolvedValue({ blob: new Blob(['ok'], { type: 'image/png' }) });
+  expect(await resources.read({ kind: 'presentation-thumbnail', id: 'r', sequence: true })).toEqual(
+    { value: null }
+  );
+  resources.dispose();
+  await session.dispose();
+});

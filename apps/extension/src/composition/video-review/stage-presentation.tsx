@@ -1,3 +1,4 @@
+import { useSequenceExecution } from './use-sequence';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { LoaderCircle, X } from 'lucide-react';
 import { tryRunWithPersistenceMutationPermit } from '../persistence/infrastructure/mutation-barrier';
@@ -218,7 +219,9 @@ export function useStagePresentation(
           sequence: interaction,
         }
       : undefined;
+  const montage = useSequenceExecution();
   const presentation = useReviewPreviewPresentation({
+    ...(montage ? { montage } : {}),
     video: props.video,
     ...(onGeometry ? { onGeometry } : {}),
     host: publication,

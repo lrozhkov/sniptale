@@ -127,6 +127,7 @@ it('hover highlights without seeking; comment selection and edit are distinct ex
   const onHover = vi.fn();
   const onDelete = vi.fn();
   const onToggleHeight = vi.fn();
+  const showOnVideo = vi.fn();
   const annotation = { id: 'a', text: 'Comment', anchor: { kind: 'point' as const, time: 2 } };
   try {
     act(() =>
@@ -134,6 +135,7 @@ it('hover highlights without seeking; comment selection and edit are distinct ex
         <ReviewInspector
           filename="clip.webm"
           annotations={[annotation]}
+          onShowOnVideo={showOnVideo}
           selectedId={null}
           busy={false}
 
@@ -179,6 +181,7 @@ it('hover highlights without seeking; comment selection and edit are distinct ex
         <ReviewInspector
           filename="clip.webm"
           annotations={[annotation]}
+          onShowOnVideo={showOnVideo}
           selectedId={annotation.id}
           fullHeight
           onToggleHeight={onToggleHeight}
@@ -196,6 +199,12 @@ it('hover highlights without seeking; comment selection and edit are distinct ex
         </ReviewInspector>
       )
     );
+    const show = host.querySelector<HTMLButtonElement>(
+      '[aria-label="gallery.videoReview.showOnVideo"]'
+    )!;
+    act(() => show.click());
+    expect(showOnVideo).toHaveBeenCalledExactlyOnceWith(annotation);
+    expect(onEdit).toHaveBeenCalledOnce();
     const headerActions = host.querySelectorAll<HTMLButtonElement>('header button');
     const height = host.querySelector<HTMLButtonElement>(
       '[aria-label="videoEditor.app.panelRestoreHeight"]'

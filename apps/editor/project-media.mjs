@@ -49,12 +49,12 @@ export function projectMedia(read) {
     grants.set(url, entry);
     return { url, type, size };
   }
-  function library(client, generation, tab) {
+  function library(client, generation, tab, project = false) {
     disconnect(client);
     clients.set(client, {
       url: generation + '/' + tab,
       generation,
-      library: true,
+      library: !project,
       active: new Set(),
       attachments: new Map(),
     });
@@ -81,10 +81,12 @@ export function projectMedia(read) {
         grants.delete(oldest);
       }
       const preview =
-        parent.library &&
-        /^(?:video\/(?:mp4|webm|quicktime)|audio\/(?:mpeg|mp4|webm|wav|ogg)|image\/(?:png|jpeg|webp|gif))$/.test(
-          type
-        );
+        !parent.library && reference.startsWith('sequence:')
+          ? /^(?:video\/(?:mp4|webm|quicktime)|audio\/webm)$/.test(type)
+          : parent.library &&
+            /^(?:video\/(?:mp4|webm|quicktime)|audio\/(?:mpeg|mp4|webm|wav|ogg)|image\/(?:png|jpeg|webp|gif))$/.test(
+              type
+            );
       const entry = {
         url,
         reference,
@@ -165,7 +167,7 @@ export function originalMedia(page) {
           return library.previewBytes(slice.generation, slice.reference, slice.start, slice.end);
         const file = slice.reference
           ? await command.resources.asset(slice.reference)
-          : command.source().file;
+          : command.source()?.file;
         if (!file || file.size < slice.end) return null;
         const bytes = await file.slice(slice.start, slice.end).arrayBuffer();
         return (!slice.reference || command.resources.owns(slice.reference)) &&

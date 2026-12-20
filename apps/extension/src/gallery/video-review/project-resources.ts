@@ -2,6 +2,10 @@ import { readGlTransitionCatalog } from '../../composition/gl-transition-presets
 import { readBackgroundCatalog } from '../../composition/background-resources/catalog';
 import { z } from 'zod';
 import { presentationLibraryEntry } from '../../composition/video-review/presentation-selection';
+import {
+  sequenceLibraryEntry,
+  sequenceMicrophoneEntry,
+} from '../../composition/video-review/review-resources';
 import { getLibraryFacetValue } from '../../features/media-hub/library-filters';
 import { blobToDataUrl } from '../../platform/media-utils/data-url';
 import { getEffectBundle, listEffectBundles } from '../../composition/persistence/effect-bundles';
@@ -13,11 +17,17 @@ import type {
 import { resolveCatalogDocument } from '../../features/video/project/effect-bundle/catalog/resolution';
 import { resolveReviewAssetBytes } from '../../workflows/video-review/asset-bytes';
 import type { LoadedReview } from '../../composition/video-review/use-session';
+import { projectSequenceResources } from './project-sequence';
 
 const id = z.string().min(1).max(512);
 const query = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('presentation-library') }),
-  z.strictObject({ kind: z.literal('presentation-thumbnail'), id }),
+  z.strictObject({ kind: z.literal('sequence-original'), id }),
+  z.strictObject({ kind: z.literal('presentation-library'), sequence: z.literal(true).optional() }),
+  z.strictObject({
+    kind: z.literal('presentation-thumbnail'),
+    id,
+    sequence: z.literal(true).optional(),
+  }),
   z.strictObject({ kind: z.literal('audio-library') }),
   z.strictObject({ kind: z.literal('audio-preview'), id }),
   z.strictObject({ kind: z.literal('audio-assets') }),
@@ -29,7 +39,10 @@ const query = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('asset'), reference: id }),
 ]);
 type Query = z.infer<typeof query>;
-type Session = Pick<LoadedReview['session'], 'getSnapshot' | 'readAnnotationResource'>;
+type Session = Pick<
+  LoadedReview['session'],
+  'getSnapshot' | 'readAnnotationResource' | 'subscribe'
+>;
 
 function summary(item: EffectBundleCatalogListItem): EffectBundleCatalogListItem {
   if (item.status !== 'ready') return item;
@@ -75,13 +88,17 @@ export function projectResources(
   session: Session,
   resolve = resolveReviewAssetBytes,
   analyze?: (signal: AbortSignal) => Promise<number[] | null>,
-  take?: (id: string) => Blob | undefined
+  take?: (id: string) => Blob | undefined,
+  sequenceMedia?: LoadedReview['sequenceMedia']
 ) {
   let waveform: Promise<number[] | null> | undefined;
   const controller = new AbortController();
+  const sequence =
+    sequenceMedia && projectSequenceResources(session, sequenceMedia, controller.signal);
   const previews = new Map<string, File>();
   const references = new WeakMap<object, ReadonlySet<string>>();
   function owns(reference: string) {
+    if (reference.startsWith('sequence:')) return !!sequence?.file(reference);
     if (previews.has(reference) || take?.(reference)) return true;
 
     const { workspace } = session.getSnapshot().snapshot;
@@ -93,6 +110,7 @@ export function projectResources(
     return retained.has(reference);
   }
   async function asset(reference: string) {
+    if (reference.startsWith('sequence:')) return sequence?.file(reference) ?? null;
     const preview = previews.get(reference) ?? take?.(reference);
     if (preview) return preview;
     if (!owns(reference)) return null;
@@ -104,6 +122,7 @@ export function projectResources(
   return {
     asset,
     owns,
+    originals: () => sequence?.active() ?? [],
     dispose() {
       previews.clear();
       controller.abort();
@@ -112,11 +131,14 @@ export function projectResources(
       controller.signal.throwIfAborted();
       const request = query.parse(input);
       switch (request.kind) {
+        case 'sequence-original':
+          return sequence?.read(request.id) ?? null;
         case 'presentation-thumbnail': {
           const { getMediaLibraryEntry } =
             await import('../../composition/persistence/media-library');
           const entry = await getMediaLibraryEntry(request.id);
-          if (!entry || !presentationLibraryEntry(entry)) return { value: null };
+          const eligible = request.sequence ? sequenceLibraryEntry : presentationLibraryEntry;
+          if (!entry || !eligible(entry)) return { value: null };
           const { ensureGalleryItemThumbnail } = await import('../library/items/thumbnails');
           const { createGalleryMediaItem } = await import('../library/items/types');
           const item = createGalleryMediaItem({ ...entry, hasThumbnail: false });
@@ -130,7 +152,7 @@ export function projectResources(
           return {
             value:
               current &&
-              presentationLibraryEntry(current) &&
+              eligible(current) &&
               current.updatedAt === entry.updatedAt &&
               current.originalSaveId === entry.originalSaveId
                 ? url
@@ -145,38 +167,47 @@ export function projectResources(
           const [items, views] = await Promise.all([listMediaLibrary(), listGallerySavedViews()]);
           controller.signal.throwIfAborted();
           if (request.kind === 'presentation-library') {
-            const cards = items.filter(presentationLibraryEntry).map((item) => {
-              const {
-                id,
-                kind,
-                filename,
-                mimeType,
-                size,
-                width,
-                height,
-                duration,
-                createdAt,
-                updatedAt,
-                tags,
-                lifecycle,
-              } = item;
-              const host = getLibraryFacetValue(item, 'source', 0);
-              return {
-                id,
-                kind,
-                filename,
-                mimeType,
-                size,
-                width,
-                height,
-                duration,
-                createdAt,
-                updatedAt,
-                tags,
-                sourceUrl: host ? 'https://' + host : null,
-                ...(lifecycle ? { lifecycle: { storageClass: lifecycle.storageClass } } : {}),
-              };
-            });
+            const cards = items
+              .filter((item) =>
+                request.sequence
+                  ? sequenceLibraryEntry(item) || sequenceMicrophoneEntry(item)
+                  : presentationLibraryEntry(item)
+              )
+              .map((item) => {
+                const {
+                  id,
+                  kind,
+                  filename,
+                  mimeType,
+                  size,
+                  width,
+                  height,
+                  duration,
+                  createdAt,
+                  updatedAt,
+                  tags,
+                  lifecycle,
+                } = item;
+                const host = getLibraryFacetValue(item, 'source', 0);
+                return {
+                  id,
+                  kind,
+                  filename,
+                  mimeType,
+                  size,
+                  width,
+                  height,
+                  duration,
+                  createdAt,
+                  updatedAt,
+                  tags,
+                  sourceUrl: host ? 'https://' + host : null,
+                  ...(request.sequence && sequenceMicrophoneEntry(item)
+                    ? { microphone: true }
+                    : {}),
+                  ...(lifecycle ? { lifecycle: { storageClass: lifecycle.storageClass } } : {}),
+                };
+              });
             return {
               value: [
                 cards,
@@ -245,6 +276,7 @@ export function projectResources(
         case 'transitions':
           return readCatalogResource(request);
         case 'asset': {
+          if (request.reference.startsWith('sequence:')) return null;
           const file = await asset(request.reference);
           return file
             ? { attachment: { reference: request.reference, size: file.size, type: file.type } }

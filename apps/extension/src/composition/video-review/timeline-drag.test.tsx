@@ -8,9 +8,25 @@ import {
   createReviewTimelineDragIntent,
   hasReviewTimelineDragIntent,
   updateReviewRangeDrag,
+  reviewPlaneLane,
   useReviewTimelinePlaneDrag,
 } from './timeline-drag';
 import { useReviewNoteTransitions } from './note-transitions';
+
+it.each(['position', 'style'])(
+  'seeks empty %s rows without stealing marker and grip gestures',
+  (detail) => {
+    const lane = document.createElement('div');
+    lane.dataset['reviewDetail'] = detail;
+    const blank = lane.appendChild(document.createElement('div'));
+    const button = blank.appendChild(document.createElement('button'));
+    expect(reviewPlaneLane(blank, false, false, true)).toBe('seek');
+    expect(reviewPlaneLane(blank, true, true)).toBe('seek');
+    expect(reviewPlaneLane(button, false, false, true)).toBe('control');
+    const gap = document.createElement('div');
+    expect(reviewPlaneLane(gap, false, false, true)).toBe('gap');
+  }
+);
 
 it('retains source drawing across pending note completion and pointerup', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);

@@ -1,3 +1,6 @@
+import { sequenceFixture } from './montage/test-support';
+import { editSequence } from './montage/commands';
+import { planSequenceEdit } from './montage/history';
 import { projectReviewFocus } from './focus-edits';
 import {
   projectReviewAnnotationEffect,
@@ -4109,4 +4112,62 @@ it('keeps timeline graphics through cuts, speed, holds and undo and refuses over
     }),
   ])
     for (const cursor of [1, 0, 1]) expect(apply(change, cursor)).toEqual(before);
+});
+
+it('admits timeline focus to the end of B after A and retains it across a shortened baseline', () => {
+  const a = sequenceFixture();
+  const sequence = editSequence(
+    a,
+    {
+      kind: 'insert',
+      newTrack: false,
+      trackId: 'screen',
+      time: 12,
+      ripple: true,
+      source: { ...a.sources[0]!, duration: 4, id: 'B', assetId: 'other', mediaId: 'media-B' },
+    },
+    () => crypto.randomUUID()
+  );
+  const before = createQuickEditAdvancedContent();
+  const base = {
+    advancedContent: before,
+    canvasComments: [],
+    annotations: [],
+    edits: [],
+    sequence,
+  };
+  const add = (start: number): ReviewOperation => ({
+    target: 'advancedContent',
+    id: 'focus',
+    at: 1,
+    before,
+    after: {
+      ...before,
+      zoom: {
+        ...before.zoom,
+        regions: [
+          {
+            ...createQuickEditZoomRegion({ id: 'in-B', at: start, duration: 1 }),
+            binding: 'timeline',
+          },
+        ],
+      },
+    },
+  });
+  expect(() => applyReviewOperation(base, add(16), source)).toThrow('focus-outside-timeline');
+  const longer = applyReviewOperation(base, add(14), source);
+  const clip = sequence.tracks[0]!.clips[1]!;
+  const removed = planSequenceEdit(
+    sequence,
+    { kind: 'remove', trackId: 'screen', clipId: clip.id, ripple: false },
+    () => crypto.randomUUID()
+  )!;
+  const shorter = applyReviewOperation(
+    longer,
+    { target: 'sequence', action: 'remove', id: 'shorten', at: 2, change: removed.change },
+    source
+  );
+  expect(replayReviewHistory([], 0, source, shorter)).toEqual(shorter);
+  expect(shorter.advancedContent.zoom.regions[0]!.start).toBe(14);
+  expect(source.duration).toBe(12);
 });

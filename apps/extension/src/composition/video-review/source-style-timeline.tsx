@@ -149,6 +149,7 @@ export function ReviewSourceStyleBlock(props: {
   snapTimes?: readonly number[] | undefined;
   snapClock?: { output(time: number): number; fromDisplay?(time: number): number } | undefined;
   row?: number | undefined;
+  separateLane?: boolean;
   selected: boolean;
   rangeEnabled?: boolean | undefined;
   beforeAction?: ReviewBeforeAction | undefined;
@@ -206,7 +207,9 @@ export function ReviewSourceStyleBlock(props: {
   const name = translate('gallery.videoReview.overlayStyle');
   const hint = covered.length ? ` · ${translate('gallery.videoReview.cutOverlapHint')}` : '';
   const caption = `${name} · ${reviewTimeLabel(range.start)} – ${reviewTimeLabel(range.end)}${hint}`;
-  const position = reviewSourceRowClass(props.row, 'inset-y-1 z-[5]');
+  const position = props.separateLane
+    ? 'inset-y-0.5 z-[5]'
+    : reviewSourceRowClass(props.row, 'inset-y-1 z-[5]');
 
   const snapCandidates = () =>
     getSnapCandidates({
@@ -348,6 +351,7 @@ export function ReviewSourceStyleBlock(props: {
         }
         current.admission.commit(async () => {
           committing.current = true;
+          setPreview(current.range);
           try {
             const result = props.onChange?.(item.style.id, current.range, current.edge);
             if (result !== false && (current.edge === 'start' || current.edge === 'end'))

@@ -79,11 +79,18 @@ function retainedSlotRefs(
       add(sourceRefs.find((ref) => ref.assetId === source.assetId));
     }
   };
-  const mediaSource = (source: import('./contracts').CapturedMediaRows, archived = false) => {
-    if (metadata['originalObjectId'] === objectId) {
+  const mediaSource = (
+    source: import('./contracts').CapturedMediaRows,
+    archived = false,
+    encoded = metadata
+  ) => {
+    if (encoded['originalObjectId'] === objectId) {
       if ('webSnapshot' in source) return refused();
       const localId = archived ? capture.rootId.slice(capture.rootId.indexOf(':') + 1) : undefined;
-      const portableSource = encodedEntry['source'];
+      const entry = encoded['entry'];
+      if (!isRecord(entry) || (encoded !== metadata && entry['id'] !== source.media.id))
+        return refused();
+      const portableSource = entry['source'];
       const nativeSource = source.media.source;
       if (!isRecord(portableSource) || portableSource['kind'] !== nativeSource.kind)
         return refused();
@@ -114,11 +121,11 @@ function retainedSlotRefs(
         )
           return refused();
       };
-      if ('projectAsset' in source) verifyChild(metadata['projectAsset'], source.projectAsset);
-      if ('projectExport' in source) verifyChild(metadata['projectExport'], source.projectExport);
+      if ('projectAsset' in source) verifyChild(encoded['projectAsset'], source.projectAsset);
+      if ('projectExport' in source) verifyChild(encoded['projectExport'], source.projectExport);
       if ('recording' in source)
         verifyChild(
-          isRecord(metadata['recording']) ? metadata['recording']['entry'] : null,
+          isRecord(encoded['recording']) ? encoded['recording']['entry'] : null,
           source.recording
         );
       add(source.ref);
@@ -145,8 +152,16 @@ function retainedSlotRefs(
   } else if (change.kind === 'video-review') {
     mediaSource(
       change.rows.source,
-      change.rows.review.workspace.aggregateId !== change.rows.source.media.id
+      change.rows.review.workspace.formatVersion !== 5 &&
+        change.rows.review.workspace.aggregateId !== change.rows.source.media.id
     );
+    for (const row of records(metadata['reviewSources'])) {
+      const entry = row['entry'];
+      if (!isRecord(entry)) return refused();
+      const source = change.rows.reviewSources?.find((item) => item.media.id === entry['id']);
+      if (!source) return refused();
+      mediaSource(source, false, row);
+    }
     assets(metadata['reviewAssets'], change.rows.assets, change.rows.refs);
   } else if (change.kind === 'video-project') {
     assets(metadata['projectAssets'], change.rows.assets, change.rows.refs);

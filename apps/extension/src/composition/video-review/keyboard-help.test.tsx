@@ -121,15 +121,22 @@ it('navigates available utility commands with arrows and returns focus on Escape
 
 it('calls each project command once and leaves only help available while busy', () => {
   const onNewProject = vi.fn(),
+    onSave = vi.fn(),
     onOpenEditHistory = vi.fn(),
     onBackup = vi.fn();
   const render = (busy = false) =>
-    root.render(<ReviewKeyboardHelp {...{ busy, onNewProject, onOpenEditHistory, onBackup }} />);
+    root.render(
+      <ReviewKeyboardHelp {...{ busy, onNewProject, onOpenEditHistory, onBackup, onSave }} />
+    );
   act(() => render());
   expect(host.querySelector('[data-ui="gallery.videoReview.newProject"]')).toBeNull();
   open();
   act(() => item('videoEditor.app.newProjectAction').click());
   expect(onNewProject).toHaveBeenCalledOnce();
+  expect(document.activeElement).toBe(trigger());
+  open();
+  act(() => item('gallery.videoReview.save').click());
+  expect(onSave).toHaveBeenCalledOnce();
   expect(document.activeElement).toBe(trigger());
   open();
   act(() => item('gallery.videoReview.editHistoryTitle').click());
@@ -146,6 +153,7 @@ it('calls each project command once and leaves only help available while busy', 
     history = item('gallery.videoReview.editHistoryTitle'),
     backup = item('gallery.app.selectionBackup');
   expect(create.disabled).toBe(true);
+  expect(item('gallery.videoReview.save').disabled).toBe(true);
   expect(history.disabled).toBe(true);
   expect(backup.disabled).toBe(true);
   act(() => {

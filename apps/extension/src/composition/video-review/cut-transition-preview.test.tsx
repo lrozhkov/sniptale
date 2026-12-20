@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createRef } from 'react';
+import { act, createRef, StrictMode, Fragment } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
@@ -328,8 +328,10 @@ it('uses the complete output plane for black fade and removes it for dissolve or
 
 function mountProvider(
   managed = false,
-  admit?: (bytes: readonly [number, number]) => { release(): void }
+  admit?: (bytes: readonly [number, number]) => { release(): void },
+  strict = false
 ) {
+  const Wrapper = strict ? StrictMode : Fragment;
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   state.open.mockClear();
   state.sink.mockClear();
@@ -368,11 +370,13 @@ function mountProvider(
   ) => {
     await act(async () =>
       root.render(
-        <Harness
-          binding={value}
-          {...(duringRender ? { duringRender } : {})}
-          {...(seekRevision === undefined ? {} : { seekRevision })}
-        />
+        <Wrapper>
+          <Harness
+            binding={value}
+            {...(duringRender ? { duringRender } : {})}
+            {...(seekRevision === undefined ? {} : { seekRevision })}
+          />
+        </Wrapper>
       )
     );
   };
@@ -385,6 +389,14 @@ function mountProvider(
     },
   };
 }
+
+it('delivers both transition endpoints after StrictMode remount', async () => {
+  state.sample.mockResolvedValue(sample(1.9));
+  state.right.mockReturnValue(sample(4.1));
+  const view = mountProvider(false, undefined, true);
+  await view.render(view.binding);
+  expect(view.provider.read(1.75)?.lease?.active).toBe(true);
+});
 
 it('provides result-clock endpoints without creating hybrid canvases or requesting native frames', async () => {
   state.sample.mockResolvedValue(sample(1.9));

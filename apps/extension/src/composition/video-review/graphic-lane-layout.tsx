@@ -1,3 +1,5 @@
+import type { SequenceRange } from '../../features/video/review/montage/model';
+
 import { createContext } from 'react';
 import {
   resolveQuickEditFocusLink,
@@ -227,4 +229,34 @@ export function graphicRowsEqual(
     if (b.get(key) !== value) return false;
   }
   return true;
+}
+
+/** One keyboard stop and one pair of handles, with empty space between surviving pieces. */
+export function sequenceRanges(parts: readonly SequenceRange[] | undefined) {
+  if (!parts || parts.length < 2) return;
+  const runs: SequenceRange[] = [];
+  for (const part of parts) {
+    const tail = runs.at(-1);
+    if (tail && part.start <= tail.end + 1e-7) tail.end = Math.max(tail.end, part.end);
+    else runs.push({ start: part.start, end: part.end });
+  }
+  if (runs.length < 2) return;
+  const start = runs[0]!.start;
+  const length = runs.at(-1)!.end - start;
+  if (!(length > 0)) return;
+  const percent = (time: number) => (100 * (time - start)) / length;
+  const label = runs.reduce((a, b) => (a.end - a.start >= b.end - b.start ? a : b));
+  const path = runs.map((part) => {
+    const left = percent(part.start);
+    const right = percent(part.end);
+    return left + '% 0,' + left + '% 100%,' + right + '% 100%,' + right + '% 0';
+  });
+  return {
+    clipPath: 'polygon(' + path.join(',') + ')',
+    label: {
+      left: 'min(calc(' + percent(label.start) + '% + 12px),' + percent(label.end) + '%)',
+      right: 'calc(' + (100 - percent(label.end)) + '% + 12px)',
+    },
+    duration: runs.reduce((sum, run) => sum + run.end - run.start, 0),
+  };
 }

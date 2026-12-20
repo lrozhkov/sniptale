@@ -16,6 +16,7 @@ import {
 } from '../../features/video/review/advanced/canvas';
 import { ReviewSourceCropEditor } from './source-crop-editor';
 import { ReviewButton } from './controls';
+import { SequenceSoundInspector, useSequenceSounds } from './sequence-audio';
 import type {
   QuickEditAudioState,
   ReviewAudioRole,
@@ -175,6 +176,7 @@ export function ReviewSceneAudio(props: {
     | undefined;
   onLaneVolume(lane: ReviewAudioRole, volume: number): void;
 }) {
+  const sounds = useSequenceSounds();
   const lanes = [
     ...(props.hasOriginalAudio
       ? [
@@ -187,6 +189,7 @@ export function ReviewSceneAudio(props: {
       : []),
     ...(['voiceover', 'music', 'sfx', 'ambience'] as const)
       .filter((role) => {
+        if (sounds.some((sound) => sound.lane === role)) return true;
         if (role === 'voiceover') return props.lane === role || props.audio.voiceover.length > 0;
         return (
           props.audio.music.some((clip) => (clip.role ?? 'music') === role) ||
@@ -202,6 +205,9 @@ export function ReviewSceneAudio(props: {
   if (!lanes.length) return null;
   return (
     <section className="review-inspector-columns" data-ui="gallery.videoReview.sceneAudio">
+      {props.lane === 'voiceover' || props.lane === 'music' ? (
+        <SequenceSoundInspector lane={props.lane} />
+      ) : null}
       {lanes
         .filter((lane) => !props.lane || (props.lane === 'original') === (lane.key === 'original'))
         .map((lane) => {

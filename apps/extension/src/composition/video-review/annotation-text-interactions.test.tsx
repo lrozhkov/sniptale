@@ -931,6 +931,50 @@ it('commits one viewport move per drag and cancels click, escape or lost capture
   expect(editor.commitGesture).toHaveBeenCalledOnce();
 });
 
+it('moves a mirrored layer title consistently with the screen pointer and arrow keys', () => {
+  const { binding, editor } = fixture();
+  const geometry: ReviewAnnotationGeometry = {
+    ...createReviewAnnotationGeometry({
+      source: size,
+      output: size,
+      background: { enabled: false },
+      camera: { scale: 1, centerX: 0.5, centerY: 0.5 },
+    })!,
+    layer: {
+      stage: size,
+      matrix: [-0.5, 0, 640, 0, 0.5, 0, 0, 0, 1],
+      inverse: [-2, 0, 1280, 0, 2, 0, 0, 0, 1],
+    },
+  };
+  host.setAttribute('data-ui', 'gallery.videoReview.stage');
+  vi.spyOn(host, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 640, 360));
+  act(() =>
+    root.render(
+      <ReviewAnnotationTextOverlay
+        binding={binding}
+        size={{ width: 320, height: 180 }}
+        geometry={geometry}
+      />
+    )
+  );
+  const rect = host.querySelector('rect')!;
+  vi.spyOn(rect.ownerSVGElement!, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(330, 20, 320, 180)
+  );
+  Object.assign(rect, {
+    setPointerCapture: vi.fn(),
+    hasPointerCapture: () => true,
+    releasePointerCapture: vi.fn(),
+  });
+  pointer(rect, 'pointerdown', 490, 110);
+  pointer(rect, 'pointerup', 500, 110);
+  const expected = { transform: { ...title.transform, x: title.transform.x - 10 / 320 } };
+  expect(editor.previewGesture).toHaveBeenLastCalledWith(expected);
+  act(() => key(rect, 'ArrowRight', true));
+  expect(editor.previewGesture).toHaveBeenLastCalledWith(expected);
+  expect(editor.commitGesture).toHaveBeenCalledTimes(2);
+});
+
 it('moves with the keyboard after admission and hides the handle outside its half-open range', () => {
   const { binding, editor } = fixture();
   const admit = vi.fn<(action: () => void) => void>();

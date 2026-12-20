@@ -497,7 +497,7 @@ function parseBackgroundLayout(value: unknown): QuickEditBackgroundLayout | null
   return { padding: value['padding'], cornerRadius: value['cornerRadius'], ...blurSetting };
 }
 
-function parseBackgroundSettings(value: unknown): QuickEditBackgroundSettings | null {
+export function parseBackgroundSettings(value: unknown): QuickEditBackgroundSettings | null {
   if (!isRecord(value)) return null;
   const animation =
     value['motion'] === undefined ? undefined : parseSceneBackgroundMotion(value['motion']);
@@ -696,7 +696,7 @@ function parseAudioClips(
   return clips;
 }
 
-function parseOriginalAudio(value: unknown): QuickEditOriginalAudio | null {
+export function parseOriginalAudio(value: unknown): QuickEditOriginalAudio | null {
   if (
     !isRecord(value) ||
     typeof value['muted'] !== 'boolean' ||

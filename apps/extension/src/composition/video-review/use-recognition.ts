@@ -1,3 +1,4 @@
+import { sequenceDuration } from '../../features/video/review/montage/clock';
 import type { RecognitionView } from './use-session';
 import { useStandaloneNavigationBlock } from './standalone-navigation';
 import type { AIConnectionReason } from '../../contracts/settings/ai-catalog';
@@ -24,6 +25,7 @@ import { useAIScenarioModelSelection } from '../../workflows/ai-settings/use-sce
 export interface ReviewRecognitionAccess {
   session: ReviewSpeechSession & Pick<import('./use-session').LoadedReview['session'], 'voice'>;
   target: ReviewSpeechTarget;
+  occurrenceId?: string | undefined;
   original?: { file: Blob; sourceAssetId: string } | undefined;
   selection?: { start: number; end: number } | undefined;
   sourceAudioAvailable?: boolean | undefined;
@@ -46,6 +48,10 @@ type RecognitionState = {
 
 function validSelectedScope(access: ReviewRecognitionAccess): boolean {
   const selection = access.selection;
+  const state = access.session.getSnapshot();
+  const duration = state.document.sequence
+    ? sequenceDuration(state.document.sequence, state.document.advancedContent.audio)
+    : state.snapshot.workspace.source.duration;
   return (
     access.target.kind === 'original' &&
     !!selection &&
@@ -53,7 +59,7 @@ function validSelectedScope(access: ReviewRecognitionAccess): boolean {
     Number.isFinite(selection.end) &&
     selection.start >= 0 &&
     selection.end > selection.start &&
-    selection.end <= access.session.getSnapshot().snapshot.workspace.source.duration
+    selection.end <= duration
   );
 }
 
@@ -224,13 +230,18 @@ export function useReviewRecognition(args: ReviewRecognitionAccess) {
   const attempt = useRecognitionAttempt(args);
   const { state, setState, lifetime, command, acknowledge } = attempt;
   const remote = args.session.voice;
-  const targetKey = JSON.stringify(args.target);
+  const targetKey = JSON.stringify([args.target, args.occurrenceId]);
   const observe = useCallback(
     async (input: unknown, signal: AbortSignal) => {
       const result = await remote?.recognition(input, signal, (completed, total) => {
         if (!signal.aborted) setState((current) => ({ ...current, completed, total }));
       });
-      if (!result || signal.aborted || JSON.stringify(result.job.target) !== targetKey) return;
+      if (
+        !result ||
+        signal.aborted ||
+        JSON.stringify([result.job.target, result.job.occurrenceId]) !== targetKey
+      )
+        return;
       lifetime.current.proposal = result;
       setState((current) => ({ ...current, proposal: result, accepted: result.accepted }));
     },
@@ -276,6 +287,7 @@ export function useReviewRecognition(args: ReviewRecognitionAccess) {
           }
         : undefined;
     const source = args.original;
+    const occurrenceId = args.occurrenceId;
     const selected = parameters.selectionOnly ? args.selection : undefined;
     const selectedOnly = parameters.selectionOnly;
     const chosenGrouping = parameters.grouping;
@@ -284,6 +296,7 @@ export function useReviewRecognition(args: ReviewRecognitionAccess) {
     args.beforeAction(() =>
       command(async (signal) => {
         const owner = lifetime.current;
+        if (occurrenceId !== owner.args.occurrenceId) throw new Error('stale');
         if (
           selectedOnly &&
           (!validSelectedScope(owner.args) ||
@@ -335,6 +348,7 @@ export function useReviewRecognition(args: ReviewRecognitionAccess) {
             {
               type: 'start',
               target,
+              ...(occurrenceId ? { occurrenceId } : {}),
               approved: approvedSelection,
               grouping: chosenGrouping,
               recognition,
@@ -352,6 +366,7 @@ export function useReviewRecognition(args: ReviewRecognitionAccess) {
           approvedProviderId,
           signal,
           {
+            ...(occurrenceId ? { occurrenceId } : {}),
             ...(source ? { original: source } : {}),
             ...(selected ? { selection: selected } : {}),
             grouping: chosenGrouping,

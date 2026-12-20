@@ -1,3 +1,4 @@
+import type { ReviewSequenceExecution } from './sequence-frames';
 import type { ReviewExportCheckpointIdentity } from './export-checkpoints';
 import type { ReviewRecordingRenderSource } from './recording-render';
 import type { VideoSample } from 'mediabunny';
@@ -33,6 +34,7 @@ export interface ReviewFrameExportInput {
     windows?: readonly VideoExportSampleWindow[];
     add(sample: VideoSample): Promise<void>;
   };
+  montage?: ReviewSequenceExecution;
   file: Blob;
   index: ReviewMediaIndex;
   /** Fragment-local edits; `fragmentOffset` maps local time back to global output time. */
@@ -62,6 +64,7 @@ export interface ReviewFrameExportInput {
 /** Adapts the shared export source and decorations to the main composition owner. */
 export function reviewPresentationMainInput(args: ReviewFrameExportInput) {
   return {
+    ...(args.montage ? { montage: args.montage } : {}),
     file: args.file,
     index: args.index,
     edits: args.edits,

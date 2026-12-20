@@ -48,7 +48,7 @@ export function projectExport(
     const { destination, selection } = job.request;
     const diagnostics = createReviewExportDiagnostics({ destination, signal });
     try {
-      const { snapshot, index, advanced } = inputs();
+      const { resource, snapshot, index, advanced } = inputs();
       const renderSettings = job.request.settings as ReviewRenderSettings;
       const outputCodecs = await exportCodecs(
         resolveReviewOutputProfile(index, advanced, renderSettings)
@@ -57,7 +57,8 @@ export function projectExport(
       const value = await render({
         snapshot,
         renderSettings,
-        index: { ...index, outputCodecs },
+        index: { ...(index.physical ?? index), outputCodecs },
+        indexAssetId: resource.sequenceSource?.assetId,
         signal,
         destination,
         diagnostics,

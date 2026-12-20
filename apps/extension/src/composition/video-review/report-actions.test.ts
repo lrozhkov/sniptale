@@ -13,6 +13,9 @@ vi.mock('../../platform/i18n/catalog-transport', () => ({
 
 beforeAll(() => prepareCompositionTranslations('gallery', 'ru'));
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
+import { reviewAdvancedContentBaseline } from '../../features/video/review/document';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
+import { editSequence } from '../../features/video/review/montage/commands';
 import { createVideoProjectCursorTrack } from '../../features/video/project/defaults';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
 import { exportReviewReport } from './report-actions';
@@ -100,6 +103,32 @@ for (const locale of ['ru', 'en'] as const)
     expect(report).not.toContain('"samples"');
     expect(JSON.stringify(loaded.telemetry)).toBe(before);
   });
+it('waits for the pending autosave revision and refuses a partial report on publication failure', async () => {
+  const loaded = resource();
+  const gate = Promise.withResolvers<void>();
+  const clipboard = vi.fn(async (_text: string) => {});
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText: clipboard },
+  });
+  const state = loaded.session.getSnapshot();
+  const snapshot = structuredClone(state.snapshot);
+  const read = vi.spyOn(loaded.session, 'getSnapshot').mockReturnValue({ ...state, snapshot });
+  const flush = vi.spyOn(loaded.session, 'flush').mockImplementation(async () => {
+    await gate.promise;
+    snapshot.workspace.revision = 7;
+  });
+  flush.mockRejectedValueOnce(new Error('save-failed'));
+  await expect(exportReviewReport(loaded, 'copy')).rejects.toThrow('save-failed');
+  expect(clipboard).not.toHaveBeenCalled();
+  const copy = exportReviewReport(loaded, 'copy');
+  expect(read).not.toHaveBeenCalled();
+  gate.resolve();
+  await copy;
+  expect(clipboard.mock.calls[0]![0]).toContain('"revision": 7');
+  await loaded.session.dispose();
+});
+
 it('propagates clipboard refusal without a full-data or download fallback', async () => {
   mocks.locale = 'en';
   const refusal = new Error('clipboard refused');
@@ -113,4 +142,85 @@ it('propagates clipboard refusal without a full-data or download fallback', asyn
   });
   await expect(exportReviewReport(resource(), 'copy')).rejects.toBe(refusal);
   expect(mocks.download).not.toHaveBeenCalled();
+});
+
+it('copies and saves original identities together and refuses partial reports', async () => {
+  vi.stubGlobal('Blob', NodeBlob);
+  const clipboard = vi.fn(async (_text: string) => {});
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText: clipboard },
+  });
+  const loaded = resource();
+  const initial = sequenceFixture();
+  const a = initial.sources[0]!;
+  const b = { ...a, id: 'B', duration: 4, mediaId: 'media-B', assetId: 'private-b' };
+  const sequence = editSequence(
+    initial,
+    { kind: 'insert', newTrack: false, trackId: 'screen', source: b, time: 6, ripple: true },
+    () => crypto.randomUUID()
+  );
+  const advanced = createQuickEditAdvancedState();
+  const session = createVideoReviewSession({
+    workspace: {
+      aggregateId: 'recording:quick-project:demo',
+      sourceAssetId: a.assetId,
+      source: a,
+      formatVersion: 5,
+      revision: 1,
+      cursor: 0,
+      history: [],
+      project: {
+        name: 'Timeline',
+        lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 1 },
+      },
+      baseline: {
+        sequence,
+        annotations: [],
+        edits: [],
+        canvasComments: [],
+        advancedContent: reviewAdvancedContentBaseline(advanced),
+      },
+      advanced,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+    draft: null,
+  });
+  const release = vi.fn();
+  let unavailable = false;
+  const read = vi.fn(async (key: string) => {
+    if (unavailable && key === 'B') throw new Error('material-unavailable');
+    return {
+      source: key === 'A' ? a : b,
+      url: 'blob:' + key,
+      file: new File([], key + '.webm'),
+      index: async () => {
+        throw new Error('unexpected index read');
+      },
+      history: async () => ({
+        historyProject: null,
+        telemetry: key === 'A' ? loaded.telemetry : null,
+      }),
+    };
+  });
+  const sequenceMedia = {
+    bind: () => ({ generation: 1, release, read }),
+    prepareInsert: async () => a,
+    dispose: async () => {},
+  };
+  const owner = { ...loaded, session, sequenceMedia };
+  await exportReviewReport(owner, 'copy');
+  await exportReviewReport(owner, 'download');
+  const report = clipboard.mock.calls[0]![0];
+  expect(await mocks.download.mock.calls[0]![0].text()).toBe(report);
+  expect(report).toContain('"filename": "B.webm"');
+  expect(report).not.toContain('media-B');
+  expect(report).not.toContain('private-b');
+  expect(read.mock.calls.map(([id]) => id)).toEqual(['A', 'B', 'A', 'B']);
+  unavailable = true;
+  await expect(exportReviewReport(owner, 'download')).rejects.toThrow('material-unavailable');
+  expect(mocks.download).toHaveBeenCalledOnce();
+  expect(release).toHaveBeenCalledTimes(3);
+  await session.dispose();
 });

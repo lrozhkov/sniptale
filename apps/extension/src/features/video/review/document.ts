@@ -30,7 +30,10 @@ import {
   hasReviewWebcamAnchors,
   reviewWebcamWorkFitsSegments,
 } from './webcam-anchors';
-import { sameHistoryArray, sameHistoryRecord } from '@sniptale/foundation/history/equal';
+import { sameReviewValue } from './history-value';
+import { applySequenceChange } from './montage/history';
+import { linkSequenceContent } from './montage/links';
+import { sequenceBindingsFit } from './montage/anchors';
 import { loadQuickEditAdvancedContentState } from './advanced/validation';
 import {
   timelineAudioFits,
@@ -62,8 +65,12 @@ import type {
 } from './types';
 import { createQuickEditAdvancedContent } from './advanced/defaults';
 import type { QuickEditAdvancedContent, QuickEditCursorMotion } from './advanced/types';
-import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
-import { isAdmittedImmutableReviewValue } from './validation';
+import {
+  isAdmittedImmutableReviewValue,
+  parseReviewAnnotation,
+  parseCanvasComment,
+} from './validation';
+import { sequenceDuration } from './montage/clock';
 
 const historyMessages = {
   'identity-invalid': 'Review operation identity is invalid.',
@@ -199,11 +206,11 @@ const immutableContentComparisons = new WeakMap<object, WeakMap<object, boolean>
 export function equalAdvancedContentValue(left: unknown, right: unknown): boolean {
   if (left === right) return true;
   if (left === null || right === null || typeof left !== 'object' || typeof right !== 'object')
-    return sameAdvancedContentValue(left, right);
+    return sameReviewValue(left, right);
   const immutable = isAdmittedImmutableReviewValue(left) && isAdmittedImmutableReviewValue(right);
   const previous = immutable ? immutableContentComparisons.get(left)?.get(right) : undefined;
   if (previous !== undefined) return previous;
-  const equal = sameAdvancedContentValue(left, right);
+  const equal = sameReviewValue(left, right);
   if (immutable) {
     let comparisons = immutableContentComparisons.get(left);
     if (!comparisons) {
@@ -213,15 +220,6 @@ export function equalAdvancedContentValue(left: unknown, right: unknown): boolea
     comparisons.set(right, equal);
   }
   return equal;
-}
-
-function sameAdvancedContentValue(left: unknown, right: unknown): boolean {
-  if (left === right) return true;
-  if (Array.isArray(left) && Array.isArray(right))
-    return sameHistoryArray(left, right, sameAdvancedContentValue);
-  if (!isRecord(left) || !isRecord(right) || Array.isArray(left) || Array.isArray(right))
-    return false;
-  return sameHistoryRecord(left, right, sameAdvancedContentValue);
 }
 
 /** Encodes admitted source gain edits without unchanged content; compound edits retain a full snapshot. */
@@ -248,7 +246,7 @@ export function createReviewAdvancedContentOperation(args: {
       original: { ...beforeOriginal, muted, volume },
     },
   };
-  if (sameAdvancedContentValue(gainOnly, args.after)) {
+  if (sameReviewValue(gainOnly, args.after)) {
     return {
       id: args.id,
       at: args.at,
@@ -407,43 +405,107 @@ export function applyReviewOperation(
   operation: ReviewOperation,
   source: ReviewSource
 ): ReviewDocument {
-  const next = applyOperation(document, operation, source);
+  let next = applyOperation(document, operation, source);
+  if (next.sequence && next.advancedContent !== document.advancedContent) {
+    try {
+      const sequence = linkSequenceContent(
+        next.sequence,
+        document.advancedContent,
+        next.advancedContent
+      );
+      if (sequence !== next.sequence) next = { ...next, sequence };
+    } catch (error) {
+      if (error instanceof RangeError) throw new ReviewHistoryError('identity-invalid');
+      throw error;
+    }
+  }
+  if (
+    next.sequence &&
+    (next.sequence !== document.sequence || next.advancedContent !== document.advancedContent) &&
+    !sequenceBindingsFit(next.sequence, next.advancedContent)
+  )
+    throw new ReviewHistoryError('identity-invalid');
   if (
     next.edits !== document.edits ||
     next.advancedContent.annotationEffects !== document.advancedContent.annotationEffects ||
     next.advancedContent.zoom !== document.advancedContent.zoom ||
     next.advancedContent.audio !== document.advancedContent.audio
   )
-    checkTimelinePlacement(next, source);
+    checkTimelinePlacement(next, source, document);
   return next;
 }
 
-export function checkTimelinePlacement(document: ReviewDocument, source: ReviewSource) {
+export function durationOf(document: ReviewDocument, source: Pick<ReviewSource, 'duration'>) {
+  return document.sequence
+    ? sequenceDuration(document.sequence, document.advancedContent.audio)
+    : source.duration;
+}
+
+function projectionSource(document: ReviewDocument, source: ReviewSource) {
+  if (!document.sequence) return source;
+  const duration = durationOf(document, source);
+  // A retained baseline may have no remaining video while its undoable objects survive.
+  return duration ? { ...source, duration } : source;
+}
+
+export function checkTimelinePlacement(
+  document: ReviewDocument,
+  source: ReviewSource,
+  previous?: ReviewDocument
+) {
+  const duration = durationOf(document, source);
+  const old = document.sequence ? previous?.advancedContent : undefined;
+  const retained = !!document.sequence && !previous;
+  function stays(
+    item: { id: string; start: number; end: number },
+    items: readonly { id: string; start: number; end: number }[] | undefined
+  ) {
+    return (
+      retained ||
+      items?.some(
+        (before) => before.id === item.id && before.start === item.start && before.end === item.end
+      )
+    );
+  }
   const regions = document.advancedContent.zoom.regions;
   const graphics = document.advancedContent.annotationEffects;
   if (
     graphics?.shapeClips?.some((c) => c.binding === 'timeline') ||
     graphics?.textClips?.some((c) => c.binding === 'timeline')
   ) {
-    const end = buildReviewTimeMap(source.duration, document.edits).at(-1)?.resultEnd ?? 0;
+    const end = document.sequence
+      ? duration
+      : (buildReviewTimeMap(duration, document.edits).at(-1)?.resultEnd ?? 0);
     const outside = (c: { binding?: string; end: number }) =>
       c.binding === 'timeline' && c.end > end + 1e-7;
-    if (graphics.shapeClips?.some(outside) || graphics.textClips?.some(outside))
+    if (
+      graphics.shapeClips?.some(
+        (item) => outside(item) && !stays(item, old?.annotationEffects?.shapeClips)
+      ) ||
+      graphics.textClips?.some(
+        (item) => outside(item) && !stays(item, old?.annotationEffects?.textClips)
+      )
+    )
       throw new ReviewHistoryError('text-invalid');
   }
   if (regions.some((r) => r.binding === 'timeline')) {
-    const map = buildReviewTimeMap(source.duration, document.edits);
+    const map = duration ? buildReviewTimeMap(duration, document.edits) : [];
     const limit = map.at(-1)?.resultEnd ?? 0;
     // Use the same rounding tolerance as persisted visual spans.
-    if (regions.some((r) => r.binding === 'timeline' && r.end > limit + 1e-7))
+    if (
+      regions.some(
+        (r) => r.binding === 'timeline' && r.end > limit + 1e-7 && !stays(r, old?.zoom.regions)
+      )
+    )
       throw new ReviewHistoryError('focus-outside-timeline');
-    if (hasReviewBindingConflict(regions, map))
+    if (map.length && hasReviewBindingConflict(regions, map))
       throw new ReviewHistoryError('focus-binding-conflict');
   }
   if (
+    !document.sequence &&
     !timelineAudioFits(
       document.advancedContent.audio,
-      () => buildReviewTimeMap(source.duration, document.edits).at(-1)?.resultEnd ?? 0
+      () => buildReviewTimeMap(duration, document.edits).at(-1)?.resultEnd ?? 0
     )
   )
     throw new ReviewHistoryError('audio-outside-timeline');
@@ -454,13 +516,59 @@ function applyOperation(
   operation: ReviewOperation,
   source: ReviewSource
 ): ReviewDocument {
+  if (operation.target === 'sequence') {
+    if (!document.sequence || document.edits.length)
+      throw new ReviewHistoryError('before-mismatch');
+    try {
+      const sequence = applySequenceChange(document.sequence, operation.change, 'redo');
+      if (sameReviewValue(document.sequence, sequence)) throw new ReviewHistoryError('no-change');
+      if (!operation.content) return { ...document, sequence };
+      const advancedContent = replaceAdvancedContent(
+        document.advancedContent,
+        operation.content.before,
+        operation.content.after
+      );
+      const next = { ...document, sequence, advancedContent };
+      admitAdvancedContentProjection(
+        advancedContent,
+        projectionSource(next, source),
+        document.edits
+      );
+      return next;
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      throw new ReviewHistoryError(
+        error.message === 'before-mismatch' ? 'before-mismatch' : 'identity-invalid'
+      );
+    }
+  }
+  if (
+    document.sequence &&
+    (operation.target === 'edit' ||
+      operation.target === 'editBatch' ||
+      operation.target === 'timelineInsertBatch' ||
+      operation.target === 'timelineDeleteBatch')
+  )
+    throw new ReviewHistoryError('before-mismatch');
   if (operation.target === 'annotation') {
+    if (
+      document.sequence &&
+      operation.after &&
+      !parseReviewAnnotation(operation.after, durationOf(document, source))
+    )
+      throw new ReviewHistoryError('identity-invalid');
     return {
       ...document,
       annotations: replaceItem(document.annotations, operation.before, operation.after),
     };
   }
   if (operation.target === 'canvasComment') {
+    if (
+      document.sequence &&
+      operation.after &&
+      !parseCanvasComment(operation.after, durationOf(document, source))
+    )
+      throw new ReviewHistoryError('identity-invalid');
     return {
       ...document,
       canvasComments: replaceItem(document.canvasComments, operation.before, operation.after),
@@ -493,7 +601,11 @@ function applyOperation(
       operation.before,
       operation.after
     );
-    admitAdvancedContentProjection(advancedContent, source, document.edits);
+    admitAdvancedContentProjection(
+      advancedContent,
+      projectionSource({ ...document, advancedContent }, source),
+      document.edits
+    );
     return {
       ...document,
       advancedContent,
@@ -899,7 +1011,7 @@ function projectEditChanges(
   const nextAudio = buildReviewAudioTimeMap(source.duration, edits, next) ?? next;
   const independentAudio = previousAudio !== previous || nextAudio !== next;
   const independentAudioClockChanged =
-    independentAudio && !sameAdvancedContentValue(previousAudio, nextAudio);
+    independentAudio && !sameReviewValue(previousAudio, nextAudio);
   const previousAudioEnd = previousAudio.at(-1)?.resultEnd ?? 0;
   const audioBudget = audioBindingBudget();
   {
@@ -1086,7 +1198,11 @@ export function replayReviewHistory(
           advancedContent: advancedBaseline ?? createQuickEditAdvancedContent(),
         };
   checkTimelinePlacement(document, source);
-  admitAdvancedContentProjection(document.advancedContent, source, document.edits);
+  admitAdvancedContentProjection(
+    document.advancedContent,
+    projectionSource(document, source),
+    document.edits
+  );
   for (const [index, operation] of history.slice(0, cursor).entries()) {
     try {
       document = applyReviewOperation(document, operation, source);

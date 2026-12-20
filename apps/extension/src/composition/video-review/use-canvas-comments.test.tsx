@@ -532,22 +532,88 @@ it.each(['busy', 'export', 'canStart'] as const)(
   }
 );
 
+it('refuses to link a deleted note and ignores a stale source before committing', async () => {
+  const fixture = await mountCommentCommands();
+  try {
+    const note = { id: 'ref', text: 'local', anchor: { kind: 'point' as const, time: 2 } };
+    await act(async () => fixture.controller().onShowOnVideo(note));
+    expect(fixture.history()).toHaveLength(0);
+    await fixture.session.commit({
+      id: 'save-note',
+      at: 1,
+      target: 'annotation',
+      before: null,
+      after: note,
+    });
+    let resume!: () => void;
+    fixture.deferAdmission((action) => {
+      resume = action;
+    });
+    await act(async () => fixture.controller().onShowOnVideo(note));
+    fixture.live.sourceAssetId = 'other';
+    act(() => resume());
+    expect(fixture.history()).toHaveLength(1);
+    expect(fixture.selection).not.toHaveBeenCalled();
+  } finally {
+    await fixture.close();
+  }
+});
+
+it('opens one private overlay per saved note, even on repeated requests', async () => {
+  const fixture = await mountCommentCommands();
+  try {
+    const note = {
+      id: 'saved',
+      text: 'My note',
+      anchor: { kind: 'range' as const, start: 2, end: 4 },
+    };
+    await fixture.session.commit({
+      id: 'save-note',
+      at: 1,
+      target: 'annotation',
+      before: null,
+      after: note,
+    });
+    const show = () => fixture.controller().onShowOnVideo(note);
+    await act(async () => {
+      await Promise.all([show(), show()]);
+    });
+    await act(async () => {
+      await show();
+    });
+    const linked = fixture.session.getSnapshot().document.canvasComments;
+    expect(linked).toMatchObject([
+      { annotationId: note.id, start: 2, end: 4, renderToVideo: false },
+    ]);
+    expect(fixture.selection.mock.lastCall?.[0]).toBe(linked[0]!.id);
+    expect(fixture.history()).toHaveLength(2);
+  } finally {
+    await fixture.close();
+  }
+});
+
 it('persists linked overlays and drafts, maps attachments, and clears deleted selection', async () => {
   const fixture = await mountCommentCommands();
   try {
-    await act(async () =>
-      fixture.controller().onShowOnVideo({
-        id: 'annotation',
-        text: 'linked',
-        anchor: { kind: 'range', start: 1, end: 3 },
-      })
-    );
+    const note = {
+      id: 'annotation',
+      text: 'linked',
+      anchor: { kind: 'range' as const, start: 1, end: 3 },
+    };
+    await fixture.session.commit({
+      id: 'save-note',
+      at: 1,
+      target: 'annotation',
+      before: null,
+      after: note,
+    });
+    await act(async () => fixture.controller().onShowOnVideo(note));
     const linked = fixture.session.getSnapshot().document.canvasComments[0]!;
     expect(linked.annotationId).toBe('annotation');
     fixture.controller().onDraft(linked.id, 'annotation owns this');
     fixture.controller().onDraft('deleted', 'gone');
     await fixture.controller().flushTexts();
-    expect(fixture.history()).toHaveLength(1);
+    expect(fixture.history()).toHaveLength(2);
     await act(async () => fixture.controller().onAdd());
     const comment = fixture.session
       .getSnapshot()

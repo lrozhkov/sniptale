@@ -1,3 +1,4 @@
+import { createSequencePlayhead } from './use-sequence';
 import {
   useCallback,
   useEffect,
@@ -20,6 +21,7 @@ import type { QuickEditOriginalAudio } from '../../features/video/review/advance
 
 interface ReviewPlaybackProps {
   sourceId?: string;
+  sequence?: object;
   duration: number;
   edits: readonly ReviewEdit[];
   readEdits?(): readonly ReviewEdit[];
@@ -48,6 +50,7 @@ export function useReviewPlayback(props: ReviewPlaybackProps) {
     () => ({
       sourceId: latest.current.sourceId ?? 'gallery-source',
       duration: latest.current.duration,
+      sequence: latest.current.sequence,
       edits: latest.current.readEdits?.() ?? latest.current.edits,
       original: latest.current.original,
       silent: latest.current.silent ?? false,
@@ -58,6 +61,7 @@ export function useReviewPlayback(props: ReviewPlaybackProps) {
   );
   const [transport] = useState(() => {
     let recovery: { node: HTMLVideoElement; preload: HTMLVideoElement['preload'] } | null = null;
+    const result = createSequencePlayhead(() => performance.now());
     return createReviewTransportController(configuration(), {
       now: () => performance.now(),
       schedule(delay, callback) {
@@ -66,6 +70,11 @@ export function useReviewPlayback(props: ReviewPlaybackProps) {
       },
       media: {
         read() {
+          if (latest.current.sequence)
+            return result.read(
+              latest.current.sourceId ?? 'gallery-source',
+              latest.current.duration
+            );
           const node = video.current;
           return node
             ? {
@@ -81,18 +90,25 @@ export function useReviewPlayback(props: ReviewPlaybackProps) {
             : null;
         },
         seek(time) {
+          if (latest.current.sequence) return result.seek(time);
           const node = video.current;
           if (node && node.currentTime !== time) node.currentTime = time;
         },
         async play() {
+          if (latest.current.sequence) return result.play();
           await video.current?.play();
         },
         pause() {
+          if (latest.current.sequence) return result.pause();
           video.current?.pause();
         },
         configure({ rate, muted, volume }) {
           const node = video.current;
           if (!node) return;
+          if (latest.current.sequence) {
+            node.muted = true;
+            return;
+          }
           if (node.playbackRate !== rate) node.playbackRate = rate;
           if (!node.preservesPitch) node.preservesPitch = true;
           if (node.muted !== muted) node.muted = muted;
@@ -148,6 +164,7 @@ export function useReviewPlayback(props: ReviewPlaybackProps) {
     configuration,
     props.sourceId,
     props.duration,
+    props.sequence,
     props.edits,
     props.readEdits,
     props.original,
@@ -217,11 +234,15 @@ export function useReviewPlayback(props: ReviewPlaybackProps) {
     return position.source?.sourceTime ?? position.media?.time ?? 0;
   }, [transport]);
   const onMediaPlayback = useCallback(
-    (playing: boolean) => transport.observeMedia(playing ? 'play' : 'pause'),
+    (playing: boolean) => {
+      if (!latest.current.sequence) transport.observeMedia(playing ? 'play' : 'pause');
+    },
     [transport]
   );
   const onMediaReady = useCallback(
-    (event: 'metadata' | 'seeked' | 'ready') => transport.observeMedia(event),
+    (event: 'metadata' | 'seeked' | 'ready') => {
+      if (!latest.current.sequence) transport.observeMedia(event);
+    },
     [transport]
   );
   return {
@@ -247,7 +268,11 @@ export function useReviewPlayback(props: ReviewPlaybackProps) {
     onTime,
     onMediaPlayback,
     onMediaReady,
-    onEnded: () => transport.observeMedia('ended'),
-    onMediaError: () => transport.observeMedia('error'),
+    onEnded: () => {
+      if (!latest.current.sequence) transport.observeMedia('ended');
+    },
+    onMediaError: () => {
+      if (!latest.current.sequence) transport.observeMedia('error');
+    },
   };
 }

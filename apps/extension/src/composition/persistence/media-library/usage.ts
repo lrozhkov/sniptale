@@ -1,3 +1,4 @@
+import { activeReviewMedia } from './usage-index-keys';
 import { createDeletionDependencyReader } from './deletion-index';
 import { readScenarioStorage } from '../scenario/storage';
 import type { IDBPTransaction } from 'idb';
@@ -91,6 +92,7 @@ async function loadUsageSnapshot(
     .filter((entry) => entry !== null);
   const mediaById = new Map([[root.id, root]]);
   for (const workspace of reviewWorkspaces) {
+    if (workspace.formatVersion === 5) continue;
     const id = workspace.sourceMediaId ?? workspace.aggregateId;
     if (mediaById.has(id)) continue;
     const owner = parseMediaLibraryEntry(await tx.objectStore(MEDIA_LIBRARY_STORE).get(id));
@@ -145,8 +147,8 @@ function projectUsageFromSnapshot(
   }
 
   for (const workspace of reviewWorkspaces) {
-    const primary = (workspace.sourceMediaId ?? workspace.aggregateId) === mediaId;
-    const attached = reviewWorkspaceUsesMedia(workspace, media);
+    const primary = activeReviewMedia(workspace).has(mediaId);
+    const attached = reviewWorkspaceUsesMedia(workspace, media, includeHistory);
     if (primary || attached) {
       usage.push({
         id: workspace.aggregateId,
@@ -263,6 +265,6 @@ export function subscribeToPreviewProjectUsageInvalidation(listener: () => void)
 /** Inspector lookup retains its existing advisory invalidation policy. */
 export function listPreviewMediaAssetProjectUsage(
   mediaId: string
-): Promise<MediaAssetProjectUsage[]> {
-  return readIndexedProjectUsage(mediaId);
+): Promise<(MediaAssetProjectUsage & { historyOnly?: true })[]> {
+  return readIndexedProjectUsage(mediaId, true);
 }

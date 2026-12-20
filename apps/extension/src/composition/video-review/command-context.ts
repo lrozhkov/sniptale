@@ -8,6 +8,7 @@ import type { ReviewPlaybackRange } from './playback-range';
 import type { ReviewTransportPosition } from './transport';
 import { createTrackProjection } from './track-projection';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
+import { sameReviewValue } from '../../features/video/review/history-value';
 
 /** A mounted source owner. Durable workspace revisions do not identify local document changes. */
 interface ReviewCommandScope {
@@ -95,6 +96,7 @@ function sameReviewCommandSource(left: ReviewCommandScope, right: ReviewCommandS
 
 /** Compare the temporal input, not a durable revision or a cloned persistence projection. */
 function sameReviewCommandEdits(left: ReviewDocument, right: ReviewDocument, duration: number) {
+  if (left.sequence || right.sequence) return sameReviewValue(left.sequence, right.sequence);
   return (
     left.edits === right.edits ||
     JSON.stringify(buildReviewTimeMap(duration, left.edits)) ===

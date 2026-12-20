@@ -1,5 +1,8 @@
 import { assertScenarioSpeechScope } from '../scenario/speech-scope';
-import { sameReviewSourceIdentity } from '../../../features/video/review/source-identity';
+import {
+  sameReviewSourceIdentity,
+  reviewAudioOriginal,
+} from '../../../features/video/review/source-identity';
 import { readLibrarySceneSource } from '../projects/library-scene-source';
 import { readVideoWorkspace } from '../review-workspaces/store';
 import {
@@ -90,7 +93,11 @@ async function assertScopeExists(scope: AudioJobScope): Promise<void> {
   }
   const snapshot = await readVideoWorkspace(scope.workspaceId);
   const workspace = snapshot?.workspace;
-  if (!workspace || workspace.revision !== scope.workspaceRevision)
+  if (
+    !workspace ||
+    workspace.project?.lifecycle.trashedAt !== undefined ||
+    workspace.revision !== scope.workspaceRevision
+  )
     throw new Error('Stale audio staging scope.');
   const document = replayReviewHistory(
     workspace.history,
@@ -107,13 +114,11 @@ async function assertScopeExists(scope: AudioJobScope): Promise<void> {
   }
   const target = scope.target;
   if (target.kind === 'original') {
-    if (workspace.aggregateId !== scope.workspaceId || workspace.sourceAssetId !== scope.assetId)
+    const original = reviewAudioOriginal(workspace, document, scope);
+    if (!original || scope.nativeEnd > original.source.duration)
       throw new Error('Missing audio staging scope.');
-    const source = await readLibrarySceneSource(
-      workspace.sourceMediaId ?? workspace.aggregateId,
-      'video'
-    );
-    if (!sameReviewSourceIdentity(source.ref, workspace.sourceAssetId, workspace.source))
+    const source = await readLibrarySceneSource(original.mediaId, 'video');
+    if (!sameReviewSourceIdentity(source.ref, scope.assetId, original.source))
       throw new Error('Missing audio staging scope.');
     return;
   }

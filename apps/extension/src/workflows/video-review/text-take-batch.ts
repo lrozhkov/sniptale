@@ -1,3 +1,4 @@
+import { durationOf } from '../../features/video/review/document';
 import { ReviewTrackLocked } from '../../features/video/review/advanced/track-controls';
 import { withVoiceoverAttachmentLock } from '../../composition/persistence/projects/voiceover-publication-lock';
 import type { ReviewOperation } from '../../features/video/review/types';
@@ -210,6 +211,7 @@ async function prepareAndCommit(attempt: Attempt, signal: AbortSignal) {
     signal.throwIfAborted();
     assertBases(attempt);
     if (!attempt.operation) {
+      const state = attempt.session.getSnapshot();
       const operation = parseReviewOperation(
         {
           id: attempt.id,
@@ -225,7 +227,7 @@ async function prepareAndCommit(attempt: Attempt, signal: AbortSignal) {
             attempt.options
           ),
         },
-        attempt.session.getSnapshot().snapshot.workspace.source.duration
+        durationOf(state.document, state.snapshot.workspace.source)
       );
       if (!operation || operation.target !== 'advancedContent') throw new Error('invalid-request');
       attempt.operation = operation;

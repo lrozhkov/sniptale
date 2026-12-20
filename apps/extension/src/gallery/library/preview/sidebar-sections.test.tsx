@@ -863,6 +863,26 @@ it('opens the original from image, linked Quick Edit, and legacy Quick Edit proj
     [{ mediaId: 'linked' }],
     [{ mediaId: summary.aggregateId }],
   ]);
+  const montage = createQuickEditProjectGalleryItem({
+    ...summary,
+    placements: [
+      { mediaId: 'first', clips: 2, sounds: 0, filename: 'one.webm' },
+      { mediaId: 'second', clips: 0, sounds: 1, filename: 'two.webm' },
+    ],
+  });
+  await act(async () => root.render(<PreviewActions {...createProps()} item={montage} />));
+  const originals = container.querySelectorAll<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.showSource"]'
+  );
+  expect(originals).toHaveLength(2);
+  expect(originals[0]?.textContent).toContain('one.webm');
+  expect(originals[1]?.textContent).toContain('gallery.preview.reviewSounds');
+  await act(async () => originals[1]!.click());
+  expect(openGalleryPage).toHaveBeenLastCalledWith({ mediaId: 'second' });
+  const empty = createQuickEditProjectGalleryItem({ ...summary, placements: [] });
+  await act(async () => root.render(<PreviewActions {...createProps()} item={empty} />));
+  expect(container.textContent).not.toContain('gallery.preview.openImageOriginal');
+  expect(container.querySelector('[data-ui="gallery.videoReview.showSource"]')).toBeNull();
   await act(async () => root.unmount());
 });
 

@@ -660,6 +660,7 @@ it.each(['source-hash', 'resource-hash', 'mime', 'signature', 'unsafe-svg', 'val
       reviewAssets: [],
     };
     const tables = installDatabase(metadata, mocks.runMutation, mocks.write);
+    tables.set('video_workspace_history', new Map());
     const previous = structuredClone(tables);
     vi.mocked(readAssetFile).mockRejectedValue(new Error('Unexpected detached resource read'));
     const pending = mediaLibraryRootPublisher.publish({

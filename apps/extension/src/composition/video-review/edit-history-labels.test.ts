@@ -1,4 +1,6 @@
 import { expect, it, vi } from 'vitest';
+import { translate, type TranslationKey } from '../../platform/i18n';
+import type { SequenceAction } from '../../features/video/review/montage/model';
 import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header';
 import { createDefaultQuickEditCursorAppearance } from '../../features/video/review/advanced/cursor-appearance';
 import { createQuickEditAdvancedContent } from '../../features/video/review/advanced/defaults';
@@ -10,12 +12,29 @@ import { deriveRecordedCursorFocusPath } from '../../features/video/project/curs
 import { createVideoProjectCursorTrack } from '../../features/video/project/defaults';
 import { createGlTransitionSelection } from '../../features/video/project/transition/gl-catalog';
 import { reviewEditHistoryTitle } from './edit-history-labels';
+import { planSequenceEdit } from '../../features/video/review/montage/history';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
 
 vi.mock('../../platform/i18n', async (original) => ({
   ...(await original<typeof import('../../platform/i18n')>()),
   translate: (await import('../../platform/i18n/catalog-fixture.test-support'))
     .translateCatalogFixture,
 }));
+
+it('labels clip operations separately from notes', () => {
+  const sequence = sequenceFixture();
+  const { change } = planSequenceEdit(
+    sequence,
+    { kind: 'split', trackId: 'screen', clipId: 'a1', time: 4 },
+    () => crypto.randomUUID()
+  )!;
+  const entry = { id: 's', at: 1, target: 'sequence', action: 'split', change } as const;
+  expect(reviewEditHistoryTitle(entry, 'ru')).toBe('Разрезать');
+  expect(reviewEditHistoryTitle({ ...entry, action: 'insert' }, 'en')).toBe('Insert video');
+  expect(reviewEditHistoryTitle({ ...entry, action: 'replace-source' }, 'ru')).toBe(
+    'Заменить исходник'
+  );
+});
 
 it('describes actual advanced changes and ignores identical snapshots of other fields', () => {
   const before = createQuickEditAdvancedContent();
@@ -610,4 +629,44 @@ it('formats timelineDeleteBatch mixed removal titles in EN and RU', () => {
     'Cut removed · Focus region (0:04.000) removed'
   );
   expect(reviewEditHistoryTitle(mixed, 'ru').split(' · ')).toHaveLength(2);
+});
+it('keeps editing history aligned with the tool names in both locales', () => {
+  const sequence = sequenceFixture();
+  const { change } = planSequenceEdit(
+    sequence,
+    { kind: 'split', trackId: 'screen', clipId: 'a1', time: 4 },
+    () => crypto.randomUUID()
+  )!;
+  const cases: readonly (readonly [SequenceAction, TranslationKey])[] = [
+    ['appearance', 'videoEditor.sidebar.inspectorGroupStyle'],
+    ['style', 'videoEditor.sidebar.inspectorGroupStyle'],
+    ['split-style', 'videoEditor.sidebar.inspectorGroupStyle'],
+    ['remove-style', 'videoEditor.sidebar.inspectorGroupStyle'],
+    ['target', 'gallery.videoReview.sequenceTarget'],
+    ['trim', 'gallery.videoReview.sequenceTrim'],
+    ['position', 'gallery.videoReview.webcamPosition'],
+    ['remove-position', 'gallery.videoReview.webcamPosition'],
+    ['sync', 'gallery.videoReview.sequenceSync'],
+    ['shift', 'gallery.videoReview.sequenceShiftTrack'],
+    ['hidden', 'gallery.videoReview.webcamHideRange'],
+    ['decoration', 'gallery.videoReview.webcamAppearance'],
+    ['delete-track', 'gallery.videoReview.sequenceDeleteTrack'],
+    ['move', 'gallery.videoReview.sequenceMoved'],
+    ['duplicate', 'gallery.videoReview.sequenceDuplicate'],
+    ['remove', 'gallery.videoReview.deleteSelected'],
+    ['cut', 'gallery.videoReview.cutMode'],
+    ['speed', 'gallery.videoReview.speedMode'],
+    ['restore', 'gallery.videoReview.sequenceRestoreCut'],
+    ['hold', 'gallery.videoReview.freezeFrame'],
+    ['update-hold', 'gallery.videoReview.freezeFrame'],
+    ['join', 'gallery.videoReview.sequenceEdit'],
+  ];
+  for (const [action, key] of cases) {
+    const entry: ReviewOperation = { id: action, at: 1, target: 'sequence', action, change };
+    const en = reviewEditHistoryTitle(entry, 'en');
+    const ru = reviewEditHistoryTitle(entry, 'ru');
+    expect(en).toBe(translate(key, 'en'));
+    expect(ru).toBe(translate(key, 'ru'));
+    expect(ru).not.toBe(en);
+  }
 });

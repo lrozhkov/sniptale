@@ -1,3 +1,13 @@
+import { SequenceWindowProvider } from './sequence-window';
+import { ReviewSequenceWorkspace } from './empty-sequence';
+import { ReviewUiBufferContext, useReviewUiBuffer } from './use-advanced';
+import type { SequencePaintPreview } from './sequence-styles';
+import {
+  ReviewSequencePaint,
+  ReviewSequenceContext,
+  useSequenceResource,
+  useSequenceExecution,
+} from './use-sequence';
 import { ReviewRemovalProvider } from './review-removal';
 import { ReviewTrackRevealProvider } from './track-workspace';
 import {
@@ -24,10 +34,15 @@ import { ReviewButton, reviewIconButtonClassName } from './controls';
 import { resolveReviewTimelineSelection } from './timeline-batch-selection';
 import { ReviewInspectorToolbarNavigation } from './review-toolbar';
 import { ReviewSelectionActionsSurface } from './selection-actions';
+import { SequenceControlsContext, useReviewSequenceControls } from './sequence-controls';
+import { SequenceSoundSelection } from './sequence-audio';
+import { hasDirectWaveform, useSequenceWaveforms } from './sequence-waveform';
+import type { SequenceSound } from '../../features/video/review/montage/model';
 import {
   reviewTimelineSelectionInterval,
   ReviewTimelinePointerCaptureContext,
 } from './use-review-selection';
+import { sequenceInspectorItem } from './sequence-clip-inspector';
 import { ReviewTimelineFragment } from './selection-fragment';
 import { useReviewWorkspaceColor } from './workspace-color';
 import {
@@ -98,7 +113,12 @@ import {
 import { translate, useAppLocale, usePageLocaleMetadata } from '../../platform/i18n';
 import { useReviewWaveforms } from './audio-waveform';
 import { ReviewTimelineBinding } from './timeline-binding';
-import { useLoadedReview, useReviewSessionSaveStatus, type LoadedReview } from './use-session';
+import {
+  useLoadedReview,
+  useReviewSessionSaveStatus,
+  type LoadedReview,
+  type WorkspaceOnlyReview,
+} from './use-session';
 import { ReviewVoiceoverLayer } from './voiceover-panel';
 import { useReviewEditorState } from './use-editor-state';
 import { ReviewModeChoice } from './mode-choice';
@@ -198,7 +218,7 @@ type ReviewEditorProps = {
   resource: LoadedReview;
   onBack(): void;
   onClose(): void;
-  onProjectCreated(aggregateId: string, sourceMediaId: string): void;
+  onProjectCreated(aggregateId: string, sourceMediaId: string, sourceId?: string): void;
 };
 
 /** One immutable editor projection drives the disposable seam preview workflow. */
@@ -208,11 +228,13 @@ function useEditorPresentationPreview(
   preferences: ReturnType<typeof useReviewPreviewPreferences>['preferences']
 ) {
   const { editing, snapshot, advanced, features } = state;
+  const montage = useSequenceExecution();
   const previewInput = useMemo(
     () =>
       editing.exporter.index && !('url' in resource.file)
         ? {
             file: resource.file,
+            ...(montage ? { montage } : {}),
             index: editing.exporter.index,
             edits: resolveQuickEditEffectiveEdits(snapshot.document.edits, advanced.ui.mode),
             advanced,
@@ -227,6 +249,7 @@ function useEditorPresentationPreview(
         : null,
     [
       resource.file,
+      montage,
       editing.exporter.index,
       snapshot.document,
       snapshot.snapshot.workspace.effectSnapshots,
@@ -626,6 +649,8 @@ const ReviewPreviewHost = memo(function ReviewPreviewHost(props: ReviewPreviewHo
 type ReviewTimelineBindingProps = ComponentProps<typeof ReviewTimelineBinding>;
 type ReviewTimelineHostProps = {
   latest: RefObject<ReviewTimelineBindingProps>;
+  sequenceSelection: ReviewTimelineBindingProps['sequenceSelection'];
+  sequence: ReviewTimelineBindingProps['sequence'];
   locale: ReturnType<typeof useAppLocale>;
   commands: ReviewTimelineBindingProps['commands'];
   cursorArchiveAvailable: ReviewTimelineBindingProps['cursorArchiveAvailable'];
@@ -662,6 +687,7 @@ type ReviewTimelineHostProps = {
   commentsActive: boolean;
   canBackup: boolean;
   canNewProject: boolean;
+  manualSaveEnabled: boolean;
   liveSeekEnabled: boolean;
   liveSeekAvailable: boolean;
   editingMode: ReturnType<typeof useReviewEditorState>['editing']['mode'];
@@ -754,7 +780,24 @@ const ReviewLiveSeekOverlay = memo(function ReviewLiveSeekOverlay({
 });
 
 /** Localize prepared window choices without adding scene/export policy to the workspace shell. */
-function ReviewEditor({
+function ReviewEditor(props: ReviewEditorProps) {
+  const buffer = useReviewUiBuffer();
+  const [preview, setPreview] = useState<SequencePaintPreview>();
+  const { resource, montage } = useSequenceResource(props.resource, buffer[0]?.value.ui, preview);
+  return (
+    <ReviewSequenceContext.Provider value={montage}>
+      <ReviewUiBufferContext.Provider value={buffer}>
+        <ReviewSequencePaint.Provider value={setPreview}>
+          <SequenceWindowProvider>
+            <ReviewEditorContent {...props} resource={resource} />
+          </SequenceWindowProvider>
+        </ReviewSequencePaint.Provider>
+      </ReviewUiBufferContext.Provider>
+    </ReviewSequenceContext.Provider>
+  );
+}
+
+function ReviewEditorContent({
   resource,
   onBack,
   onClose,
@@ -766,10 +809,16 @@ function ReviewEditor({
   const [previewRendererStatus, setPreviewRendererStatus] =
     useState<ReviewPreviewRendererStatus | null>(null);
   const [cutTransitionPreview] = useState(createCutTransitionPreviewStore);
+  const hostAgent = useMemo(
+    () => (resource.review ? null : createReviewAgent(resource.session)),
+    [resource.review, resource.session]
+  );
+  const reviewAgent = resource.review ?? hostAgent!;
   const state = useReviewEditorState(
     resource,
     previewPreferences.preferences.renderer === 'gpu' &&
-      previewRendererStatus?.decodedSourceIdentity === resource.url
+      previewRendererStatus?.decodedSourceIdentity === resource.url,
+    reviewAgent
   );
   const { openResult, managed, bindAgent } = useContext(ReviewHostContext);
   const downloadBackup = useContext(ReviewBackupContext);
@@ -780,11 +829,6 @@ function ReviewEditor({
     if (state.advanced.ui.modeSelectionPending || state.advanced.ui.mode !== 'advanced')
       state.setMode('advanced');
   });
-  const hostAgent = useMemo(
-    () => (resource.review ? null : createReviewAgent(resource.session)),
-    [resource.review, resource.session]
-  );
-  const reviewAgent = resource.review ?? hostAgent!;
   const connection = useSyncExternalStore(reviewAgent.subscribe, reviewAgent.getSnapshot);
   const agentAvailable = useRef<() => boolean>(() => false);
   const agentContext = useRef({
@@ -845,9 +889,10 @@ function ReviewEditor({
     if (context) state.commands.admit(context, () => {});
   };
   const previewInputs = useReviewPreviewInputs(resource, state);
+  const layerHistory = !!useSequenceExecution()?.layerContext;
   const recordingHistorySource = useMemo(
     () =>
-      resource.historyProject && resource.telemetry
+      !layerHistory && resource.historyProject && resource.telemetry
         ? {
             sourceIdentity: resource.url,
             project: resource.historyProject,
@@ -855,7 +900,13 @@ function ReviewEditor({
             sourceDuration: resource.source.duration,
           }
         : null,
-    [resource.url, resource.historyProject, resource.telemetry, resource.source.duration]
+    [
+      layerHistory,
+      resource.url,
+      resource.historyProject,
+      resource.telemetry,
+      resource.source.duration,
+    ]
   );
   usePageLocaleMetadata(
     'videoEditor.app.documentTitle',
@@ -1114,7 +1165,8 @@ function ReviewEditor({
       () =>
         exitOwner.current.active &&
         exitOwner.current.resource === resource &&
-        exitOwner.current.session === state.session
+        exitOwner.current.session === state.session,
+      projectCommands.confirmExit
     );
   };
   const exporterBusy = editing.exporter.phase !== 'idle' || editing.exporter.previewActive;
@@ -1129,12 +1181,23 @@ function ReviewEditor({
     onProjectCreated
   );
 
-  const waveforms = useReviewWaveforms(
+  const soundTrack = audio.sequenceAudio?.track;
+  const directWaveform =
+    !snapshot.document.sequence ||
+    hasDirectWaveform(soundTrack, resource.sequenceSource?.id, state.source.duration);
+  const fileWaveforms = useReviewWaveforms(
     resource.file,
     state.source.duration,
     { voiceover: features.voiceover, music: features.music },
-    features.mode === 'advanced' || !!editing.exporter.index?.audioCodec,
-    editing.exporter.index === null || !!editing.exporter.index.audioCodec
+    features.mode === 'advanced' || !!soundTrack || !!editing.exporter.index?.audioCodec,
+    directWaveform &&
+      (!!soundTrack || editing.exporter.index === null || !!editing.exporter.index.audioCodec)
+  );
+  const waveforms = useSequenceWaveforms(
+    fileWaveforms,
+    soundTrack,
+    state.source.duration,
+    directWaveform
   );
   const applyInterval = (
     range: NonNullable<ReturnType<typeof reviewTimelineSelectionInterval>>
@@ -1216,7 +1279,8 @@ function ReviewEditor({
         autosaveEnabled={snapshot.autosaveEnabled}
         onSeek={state.moveHistory}
         onStart={() => state.moveHistory('start')}
-        onReset={() => state.moveHistory('reset')}
+        sequence={snapshot.document.sequence}
+        onReset={(sourceId) => state.moveHistory('reset', sourceId)}
       />
     ) : null;
   const inspectorExporterResult = useMemo(
@@ -1232,6 +1296,7 @@ function ReviewEditor({
     inspectorTrack: trackNavigation.track,
     trackView: trackNavigation.view,
     onRenameProject: projectCommands.rename,
+    onConfirmExit: projectCommands.confirmExit,
     recording: inspectorRecordingLayer,
     onJoinPreview: onJoinPreview ?? joinPreview.open,
     preview: inspectorPreview,
@@ -1438,6 +1503,25 @@ function ReviewEditor({
     onImportAudioFile,
     onPrepareImportAudioFile,
   };
+  const [pickedSound, setPickedSound] = useState<SequenceSound>();
+  const pickedId =
+    pickedSound?.lane === trackNavigation.track && state.activeSelection.kind === 'none'
+      ? pickedSound.id
+      : undefined;
+  const soundSelection = useMemo(
+    () => ({
+      id: pickedId,
+      audition: state.sequenceAudition,
+      open(sound: SequenceSound) {
+        const current = latestTimelineHandlers.current;
+        current.state.pause();
+        current.trackNavigation.openTrack(sound.lane);
+        current.trackNavigation.view.choose(sound.lane, 'audio');
+        setPickedSound(sound);
+      },
+    }),
+    [pickedId, state.sequenceAudition]
+  );
   const timelineCommands = useMemo(
     () => ({
       readState: () => latestTimelineHandlers.current.state,
@@ -1477,8 +1561,17 @@ function ReviewEditor({
       },
       onInteractionAdded: () => latestTimelineHandlers.current.navigation.setSection('selected'),
       onOpenProject: () => latestTimelineHandlers.current.trackNavigation.openProject(),
-      onOpenTrack: (track: QuickEditTrack) =>
-        latestTimelineHandlers.current.trackNavigation.openTrack(track),
+      onOpenTrack: (track: QuickEditTrack) => {
+        const { trackNavigation, state } = latestTimelineHandlers.current;
+        trackNavigation.openTrack(track);
+        if (
+          track === 'source' &&
+          state.advanced.ui.mode === 'advanced' &&
+          (state.snapshot.document.sequence?.tracks.length ?? 0) > 1 &&
+          !trackNavigation.view.read(track).section
+        )
+          trackNavigation.view.choose(track, 'video-position');
+      },
       onTrackChange: (track: QuickEditTrack) =>
         latestTimelineHandlers.current.trackNavigation.setTrack(track),
       onHistoryRange: (range: { start: number; end: number }) => {
@@ -1489,7 +1582,24 @@ function ReviewEditor({
       onPlaybackRange: (range: Parameters<typeof state.setPlaybackRange>[0]) => {
         if (range && typeof range !== 'function')
           reviewAgent.target({ kind: 'range', start: range.start, end: range.end });
-        latestTimelineHandlers.current.state.setPlaybackRange(range);
+        const {
+          state: current,
+          trackNavigation,
+          navigation: inspector,
+        } = latestTimelineHandlers.current;
+        current.setPlaybackRange(range);
+        if (
+          current.snapshot.document.sequence &&
+          trackNavigation.track === 'source' &&
+          !current.editing.mode
+        ) {
+          if (range && typeof range !== 'function' && current.activeSelection.kind === 'none') {
+            current.sequenceSelection.clear();
+            inspector.setSection('selected');
+          } else if (!range && current.selection.kind === 'range') {
+            current.setSelection({ kind: 'point', time: current.time });
+          }
+        }
       },
       beforeAction: (action: Parameters<typeof state.beforeAction>[0]) =>
         latestTimelineHandlers.current.state.beforeAction(action),
@@ -1595,6 +1705,7 @@ function ReviewEditor({
         current.setEnabled(!current.enabled);
       },
       onOpenEditHistory: () => latestTimelineHandlers.current.navigation.setSection('editHistory'),
+      onSave: () => void latestTimelineHandlers.current.state.manualSave(),
       onBasicMode: () => latestTimelineHandlers.current.state.setMode('basic'),
       onBackToPreview: () => latestTimelineHandlers.current.leaveEditor('back'),
       onCloseEditor: () => latestTimelineHandlers.current.leaveEditor('close'),
@@ -1673,6 +1784,9 @@ function ReviewEditor({
     Math.abs(activeTimelineRange.start - activeAnnotation.anchor.start) <= 1e-3 &&
     Math.abs(activeTimelineRange.end - activeAnnotation.anchor.end) <= 1e-3;
   const timelineBindingProps: ReviewTimelineBindingProps = {
+    sequenceSelection: state.sequenceSelection,
+    sequence: state.snapshot.document.sequence,
+    sequenceResource: resource,
     commands: state.commands,
     onHoverTime: timelineCommands.onHoverTime,
     onResizePreviewTime: timelineCommands.onResizePreviewTime,
@@ -1755,6 +1869,7 @@ function ReviewEditor({
     utilityControls: (
       <ReviewKeyboardHelp
         onOpenEditHistory={timelineCommands.onOpenEditHistory}
+        onSave={snapshot.autosaveEnabled ? undefined : timelineCommands.onSave}
         onBasicMode={features.mode === 'advanced' ? timelineCommands.onBasicMode : undefined}
         busy={busy || editing.exporter.phase !== 'idle'}
         onBackToPreview={onBack !== onClose ? timelineCommands.onBackToPreview : undefined}
@@ -1814,9 +1929,41 @@ function ReviewEditor({
   };
   const latestTimelineProps = useRef(timelineBindingProps);
   latestTimelineProps.current = timelineBindingProps;
+  const inspectorSequence = useReviewSequenceControls({
+    resource,
+    sequence: state.snapshot.document.sequence,
+    focus: state.sequenceSelection,
+    inspector: true,
+    range: state.playbackRange?.result ?? activeTimelineRange,
+    previewJoin(start, end) {
+      state.pause();
+      state.setPlaybackRange({ start, end, result: { start, end } });
+      void state.play();
+    },
+    cuts: state.editing.sequence,
+    active: trackNavigation.track === 'source',
+    editing: !!state.editing.mode,
+    blocked: busy || editing.exporter.phase !== 'idle',
+    commands: state.commands,
+    time: state.timeline.outputTime ?? state.time,
+    duration: state.source.duration,
+    selectedObject: state.activeSelection.kind !== 'none',
+    openItem: timelineCommands.onInteractionAdded,
+    selectTrack() {
+      timelineCommands.onPlaybackRange(null);
+      timelineCommands.onClearSelection();
+      timelineCommands.onOpenTrack('source');
+    },
+    seek: timelineCommands.onSeekResult,
+  });
   if (!editorReady) {
     return (
-      <ReviewModeChoice filename={resource.filename} onSelect={state.setMode} onBack={onBack} />
+      <ReviewModeChoice
+        resource={resource}
+        filename={resource.filename}
+        onSelect={state.setMode}
+        onBack={onBack}
+      />
     );
   }
   return (
@@ -1847,407 +1994,430 @@ function ReviewEditor({
           : null
       }
     >
-      <ReviewSelectionActionsSurface
-        selection={activeSelection}
-        canSelectInterval={canSelectInterval}
-        onSelectInterval={
-          pendingKeyPressSelected
-            ? undefined
-            : (keys) =>
-                state.beforeAction(() => {
-                  const range = resolveSelectionInterval(keys);
-                  if (!range) return;
-                  applyInterval(range);
-                })
-        }
-        fragmentAction={
-          pendingKeyPressSelected
-            ? undefined
-            : (keys) => (
-                <ReviewTimelineFragment
-                  state={state}
-                  keys={keys}
-                  onSelectInterval={applyInterval}
-                  onPreview={quickPreview.open}
-                />
-              )
-        }
-        onSelectKey={(key) => {
-          if (!key) {
-            state.setActiveSelection({ kind: 'none' });
-            return;
+      <SequenceSoundSelection value={soundSelection}>
+        <ReviewSelectionActionsSurface
+          selection={activeSelection}
+          canSelectInterval={canSelectInterval}
+          onSelectInterval={
+            pendingKeyPressSelected
+              ? undefined
+              : (keys) =>
+                  state.beforeAction(() => {
+                    const range = resolveSelectionInterval(keys);
+                    if (!range) return;
+                    applyInterval(range);
+                  })
           }
-          const selection = resolveReviewTimelineSelection(key, state.advanced);
-          if (!selection) return;
-          if (selection.kind === 'cursor-focus') {
-            const point = state.cursorFocusKeys.find((point) => point.id === selection.id);
-            if (point) state.selectCursorFocusKey(point.id, point.sourceTime, { kind: 'preserve' });
-          } else state.setActiveSelection(selection, undefined, { kind: 'preserve' });
-          navigation.setSection('selected');
-        }}
-        visible={selectionActionsVisible}
-        disabled={selectionActionsDisabled}
-      >
-        <ReviewPlaybackPresentationClockContext.Provider value={state.playheadClock}>
-          <ReviewPreviewRendererContext.Provider value={previewPreferences.preferences.renderer}>
-            <ReviewEditorPresentationDialog preview={joinPreview} />
-            <ReviewFragmentQuickPreviewDialog preview={quickPreview} />
-            <div
-              ref={panels.container}
-              data-ui="gallery.videoReview.workspace"
-              onPointerDownCapture={(event) => {
-                if (
-                  !(
-                    event.target instanceof Element &&
-                    event.target.closest('[data-ui="gallery.videoReview.timePlane"]')
-                  )
-                ) {
+          fragmentAction={
+            pendingKeyPressSelected
+              ? undefined
+              : (keys) => (
+                  <ReviewTimelineFragment
+                    state={state}
+                    keys={keys}
+                    onSelectInterval={applyInterval}
+                    onPreview={quickPreview.open}
+                  />
+                )
+          }
+          onSelectKey={(key) => {
+            if (!key) {
+              state.setActiveSelection({ kind: 'none' });
+              return;
+            }
+            const selection = resolveReviewTimelineSelection(key, state.advanced);
+            if (!selection) return;
+            if (selection.kind === 'cursor-focus') {
+              const point = state.cursorFocusKeys.find((point) => point.id === selection.id);
+              if (point)
+                state.selectCursorFocusKey(point.id, point.sourceTime, { kind: 'preserve' });
+            } else state.setActiveSelection(selection, undefined, { kind: 'preserve' });
+            navigation.setSection('selected');
+          }}
+          visible={selectionActionsVisible}
+          disabled={selectionActionsDisabled}
+        >
+          <ReviewPlaybackPresentationClockContext.Provider value={state.playheadClock}>
+            <ReviewPreviewRendererContext.Provider value={previewPreferences.preferences.renderer}>
+              {projectCommands.sourcePicker}
+              {projectCommands.exitPrompt}
+              <ReviewEditorPresentationDialog preview={joinPreview} />
+              <ReviewFragmentQuickPreviewDialog preview={quickPreview} />
+              <div
+                ref={panels.container}
+                data-ui="gallery.videoReview.workspace"
+                onPointerDownCapture={(event) => {
+                  if (
+                    !(
+                      event.target instanceof Element &&
+                      event.target.closest('[data-ui="gallery.videoReview.timePlane"]')
+                    )
+                  ) {
+                    state.timelinePointer.clear();
+                  }
+                  const field =
+                    event.target instanceof Element
+                      ? event.target.closest(
+                          [
+                            'textarea,input:not([type])',
+                            'input:is([type="text"],[type="number"],[type="search"])',
+                            '[contenteditable]:not([contenteditable="false"])',
+                          ].join(',')
+                        )
+                      : null;
+                  const continuingFieldEdit =
+                    field !== null && field === event.currentTarget.ownerDocument.activeElement;
+                  if (event.button === 0 && !continuingFieldEdit) state.advancedState.endTyping();
+                  interruptParameterPlayback(event.target);
+                }}
+                onPointerUpCapture={(event) => {
+                  if (
+                    !(
+                      event.target instanceof Element &&
+                      event.target.closest('[data-ui="gallery.videoReview.timePlane"]')
+                    )
+                  ) {
+                    state.abandonTimelinePointer(event.pointerId);
+                  }
+                }}
+                onPointerCancelCapture={(event) => {
+                  if (
+                    !(
+                      event.target instanceof Element &&
+                      event.target.closest('[data-ui="gallery.videoReview.timePlane"]')
+                    )
+                  ) {
+                    state.timelinePointer.clear(event.pointerId);
+                  }
+                }}
+                onKeyDownCapture={() => {
                   state.timelinePointer.clear();
-                }
-                const field =
-                  event.target instanceof Element
-                    ? event.target.closest(
-                        [
-                          'textarea,input:not([type])',
-                          'input:is([type="text"],[type="number"],[type="search"])',
-                          '[contenteditable]:not([contenteditable="false"])',
-                        ].join(',')
-                      )
-                    : null;
-                const continuingFieldEdit =
-                  field !== null && field === event.currentTarget.ownerDocument.activeElement;
-                if (event.button === 0 && !continuingFieldEdit) state.advancedState.endTyping();
-                interruptParameterPlayback(event.target);
-              }}
-              onPointerUpCapture={(event) => {
-                if (
-                  !(
-                    event.target instanceof Element &&
-                    event.target.closest('[data-ui="gallery.videoReview.timePlane"]')
-                  )
-                ) {
-                  state.abandonTimelinePointer(event.pointerId);
-                }
-              }}
-              onPointerCancelCapture={(event) => {
-                if (
-                  !(
-                    event.target instanceof Element &&
-                    event.target.closest('[data-ui="gallery.videoReview.timePlane"]')
-                  )
-                ) {
-                  state.timelinePointer.clear(event.pointerId);
-                }
-              }}
-              onKeyDownCapture={() => {
-                state.timelinePointer.clear();
-              }}
-              onFocusCapture={(event) => interruptParameterPlayback(event.target)}
-              style={{
-                ...workspaceColor.style,
-                gridTemplateColumns: `minmax(0,1fr) ${panels.inspectorWidth}px`,
-                gridTemplateRows: `minmax(0,1fr) ${timelineRow}`,
-              }}
-              className="grid h-full min-h-0 min-w-[1254px]"
-            >
-              <div className="contents" data-review-preview-branch inert={voiceover.recording}>
-                <ReviewRecordingHistoryContext.Provider value={recordingHistorySource}>
-                  <ReviewPreviewHost
-                    latest={latestPreviewProps}
-                    locale={locale}
-                    scene={previewInputs.scene}
-                    request={previewInputs.request}
-                    commands={previewInputs.commands}
-                    annotationMagnetEnabled={annotationMagnetEnabled}
-                    liveSeekHost={liveSeek.host}
-                    liveSeekSubscribeVisible={liveSeek.subscribeVisible}
-                    liveSeekReadVisible={liveSeek.readVisible}
-                    cutTransitionPreview={cutTransitionPreview}
-                    previewPreferences={previewPreferences.preferences}
-                    sceneActive={previewSceneActive}
-                    watermarkEditingAvailability={trackNavigation.view.sourceSettings}
-                    time={state.time}
-                    sceneOutputTime={state.timeline.sceneOutputTime}
-                    overlaysAdvanced={previewInputs.overlays.advanced}
-                    selection={state.activeSelection}
-                    displayRegion={state.displayRegion}
-                    hoveredAnnotation={state.hoveredAnnotation}
-                    selectedAnnotation={state.selected}
-                    composerAnnotation={state.composer.annotation ?? undefined}
-                    zoomSelection={state.zoom.selection}
-                    zoomSelectedKeyId={state.zoom.selectedKeyId}
-                    zoomSpatialTool={state.zoom.spatialTool}
-                    zoomSpatialAxis={state.zoom.spatialAxis}
-                    authoredZoom={state.advanced.zoom}
-                    cursorPath={previewInputs.overlays.cursorPath}
+                }}
+                onFocusCapture={(event) => interruptParameterPlayback(event.target)}
+                style={{
+                  ...workspaceColor.style,
+                  gridTemplateColumns: `minmax(0,1fr) ${panels.inspectorWidth}px`,
+                  gridTemplateRows: `minmax(0,1fr) ${timelineRow}`,
+                }}
+                className="grid h-full min-h-0 min-w-[1254px]"
+              >
+                <div className="contents" data-review-preview-branch inert={voiceover.recording}>
+                  <ReviewRecordingHistoryContext.Provider value={recordingHistorySource}>
+                    <ReviewPreviewHost
+                      latest={latestPreviewProps}
+                      locale={locale}
+                      scene={previewInputs.scene}
+                      request={previewInputs.request}
+                      commands={previewInputs.commands}
+                      annotationMagnetEnabled={annotationMagnetEnabled}
+                      liveSeekHost={liveSeek.host}
+                      liveSeekSubscribeVisible={liveSeek.subscribeVisible}
+                      liveSeekReadVisible={liveSeek.readVisible}
+                      cutTransitionPreview={cutTransitionPreview}
+                      previewPreferences={previewPreferences.preferences}
+                      sceneActive={previewSceneActive}
+                      watermarkEditingAvailability={trackNavigation.view.sourceSettings}
+                      time={state.time}
+                      sceneOutputTime={state.timeline.sceneOutputTime}
+                      overlaysAdvanced={previewInputs.overlays.advanced}
+                      selection={state.activeSelection}
+                      displayRegion={state.displayRegion}
+                      hoveredAnnotation={state.hoveredAnnotation}
+                      selectedAnnotation={state.selected}
+                      composerAnnotation={state.composer.annotation ?? undefined}
+                      zoomSelection={state.zoom.selection}
+                      zoomSelectedKeyId={state.zoom.selectedKeyId}
+                      zoomSpatialTool={state.zoom.spatialTool}
+                      zoomSpatialAxis={state.zoom.spatialAxis}
+                      authoredZoom={state.advanced.zoom}
+                      cursorPath={previewInputs.overlays.cursorPath}
+                      cursorFocusKeys={state.cursorFocusKeys}
+                      cursorMotionSelected={state.cursorMotion.selected}
+                      cursorMotionPointId={state.cursorMotion.pointId}
+                      hasCursorMotionOverlay={!!state.cursorMotion.overlay}
+                      cursorFollow={previewInputs.overlays.cursorFollow}
+                      cursorMotionEnabled={previewInputs.overlays.cursorMotionEnabled}
+                      annotationEditingEnabled={previewInputs.overlays.annotationEditingEnabled}
+                      mouseTrackLocked={Boolean(state.advanced.ui.lockedTracks?.mouse)}
+                      annotationEffectsLane={state.annotationEffects.lane}
+                      annotationEffectsPreviewLane={state.annotationEffects.previewLane}
+                      annotationEffectsGestureId={state.annotationEffects.gestureId}
+                      annotationEffectsPlacementGestureActive={
+                        state.annotationEffects.placementGestureActive
+                      }
+                      annotationSnapshots={state.snapshot.snapshot.workspace.effectSnapshots}
+                      canvasCommentsSelectedId={state.canvasComments.selectedId}
+                      webcamPlacement={state.webcam.placement}
+                      webcamResourceAttempt={state.webcam.resourceAttempt}
+                      webcamSelection={state.webcam.selection}
+                      webcamTime={state.webcam.time}
+                      webcamSourceTime={state.webcam.sourceTime}
+                      watermarkPending={state.watermark.pending}
+                      watermarkRetryGeneration={state.watermark.resourceRetryGeneration}
+                      busy={state.busy}
+                      playing={state.playing}
+                      recovering={state.recovering}
+                      preparingPlayback={!!state.preparingPlayback}
+                      exporting={editing.exporter.phase !== 'idle'}
+                      message={
+                        state.message ??
+                        (state.advanced.ui.mode === 'advanced' &&
+                        usesPreviousGraphicsSwitch(state.advanced)
+                          ? translate('gallery.videoReview.previousGraphicsSwitch')
+                          : null)
+                      }
+                      originalFeedback={state.audio.originalFeedback}
+                      historyFailed={state.history.failed}
+                      historyInitialLoading={state.history.initialLoading}
+                      historyIncomplete={state.history.incomplete}
+                      webcamFailed={state.webcam.failed}
+                      webcamPending={state.webcam.pending}
+                      backgroundPending={state.backgroundImport.pending}
+                    />
+                  </ReviewRecordingHistoryContext.Provider>
+                  {state.selectionHint && !state.message && (
+                    <p
+                      role="status"
+                      className="pointer-events-none fixed left-1/2 top-3 z-10 -translate-x-1/2 rounded
+                      bg-[var(--sniptale-color-surface-panel-glass)] px-3 py-1.5 text-xs
+                      text-[var(--sniptale-color-text-primary)] shadow-[var(--sniptale-shadow-sm)]
+                      backdrop-blur-[var(--sniptale-glass-blur)]"
+                    >
+                      {translate('gallery.videoReview.sequenceSelectInterval')}
+                    </p>
+                  )}
+                </div>
+                <SequenceControlsContext.Provider value={inspectorSequence}>
+                  <ReviewInspectorHost
+                    latest={latestInspectorProps}
+                    backLabel={trackNavigation.backLabel}
+                    inspectorTrack={trackNavigation.track}
+                    trackView={trackNavigation.view}
+                    recording={voiceover.recording}
+                    recordingLayer={inspectorRecordingLayer}
+                    preview={inspectorPreview}
+                    editHistory={inspectorEditHistory}
+                    navigationShown={navigation.shown}
+                    navigationContext={navigation.context}
+                    navigationRecordingShown={navigation.recordingShown}
+                    panelsEnabled={panelsEnabled}
+                    inspectorResizeSize={panels.inspector.size}
+                    inspectorResizeMin={panels.inspector.min}
+                    inspectorResizeMax={panels.inspector.max}
+                    fullHeight={fullHeight || voiceover.recording}
+                    resource={resource}
+                    document={snapshot.document}
+                    workspaceProject={snapshot.snapshot.workspace.project}
+                    aggregateId={snapshot.snapshot.workspace.aggregateId}
+                    sourceAssetId={snapshot.snapshot.workspace.sourceAssetId}
+                    effectSnapshots={snapshot.snapshot.workspace.effectSnapshots}
+                    saveError={snapshot.error}
+                    saveFailed={state.advancedFailed}
+                    advanced={inspectorAdvanced}
+                    scene={inspectorScene}
+                    activeSelection={state.activeSelection}
+                    pendingKeyPress={state.pendingKeyPress}
+                    selection={state.selection}
+                    playbackRange={state.playbackRange}
+                    selected={state.selected}
+                    busy={state.busy}
+                    playing={state.playing}
+                    cursorFocusPath={state.cursorFocusPath}
                     cursorFocusKeys={state.cursorFocusKeys}
-                    cursorMotionSelected={state.cursorMotion.selected}
-                    cursorMotionPointId={state.cursorMotion.pointId}
-                    hasCursorMotionOverlay={!!state.cursorMotion.overlay}
-                    cursorFollow={previewInputs.overlays.cursorFollow}
-                    cursorMotionEnabled={previewInputs.overlays.cursorMotionEnabled}
-                    annotationEditingEnabled={previewInputs.overlays.annotationEditingEnabled}
-                    mouseTrackLocked={Boolean(state.advanced.ui.lockedTracks?.mouse)}
+                    cursorHistoryCapability={state.cursorHistoryCapability}
+                    projectedMarkers={state.projected.markers}
+                    captureCapabilities={state.projected.captureCapabilities}
+                    segments={segments}
+                    resultDuration={state.timeline.resultDuration}
                     annotationEffectsLane={state.annotationEffects.lane}
                     annotationEffectsPreviewLane={state.annotationEffects.previewLane}
+                    annotationEffectsPending={state.annotationEffects.pending}
+                    annotationEffectsFailure={state.annotationEffects.failure}
                     annotationEffectsGestureId={state.annotationEffects.gestureId}
                     annotationEffectsPlacementGestureActive={
                       state.annotationEffects.placementGestureActive
                     }
-                    annotationSnapshots={state.snapshot.snapshot.workspace.effectSnapshots}
-                    canvasCommentsSelectedId={state.canvasComments.selectedId}
-                    webcamPlacement={state.webcam.placement}
+                    cursorMotionEnabled={state.cursorMotion.enabled}
+                    cursorMotionPointId={state.cursorMotion.pointId}
+                    textSelectedId={state.text.selectedId}
+                    zoomSelection={state.zoom.selection}
+                    zoomSelectedKeyId={state.zoom.selectedKeyId}
+                    zoomLinkSelection={state.zoom.linkSelection}
+                    zoomDrawing={state.zoom.drawing}
+                    zoomInsertionType={state.zoom.insertionType}
+                    zoomSpatialTool={state.zoom.spatialTool}
+                    zoomSpatialAxis={state.zoom.spatialAxis}
+                    webcamCamera={state.webcam.camera}
+                    webcamPending={state.webcam.pending}
+                    webcamFailed={state.webcam.failed}
                     webcamResourceAttempt={state.webcam.resourceAttempt}
                     webcamSelection={state.webcam.selection}
-                    webcamTime={state.webcam.time}
-                    webcamSourceTime={state.webcam.sourceTime}
+                    webcamPlacement={state.webcam.placement}
+                    watermarkSettings={state.watermark.settings}
                     watermarkPending={state.watermark.pending}
+                    watermarkError={state.watermark.error}
+                    watermarkImagePreviewUrl={state.watermark.imagePreviewUrl}
                     watermarkRetryGeneration={state.watermark.resourceRetryGeneration}
-                    busy={state.busy}
-                    playing={state.playing}
-                    recovering={state.recovering}
-                    preparingPlayback={!!state.preparingPlayback}
-                    exporting={editing.exporter.phase !== 'idle'}
-                    message={
-                      state.message ??
-                      (state.advanced.ui.mode === 'advanced' &&
-                      usesPreviousGraphicsSwitch(state.advanced)
-                        ? translate('gallery.videoReview.previousGraphicsSwitch')
-                        : null)
-                    }
-                    originalFeedback={state.audio.originalFeedback}
-                    historyFailed={state.history.failed}
-                    historyInitialLoading={state.history.initialLoading}
-                    historyIncomplete={state.history.incomplete}
-                    webcamFailed={state.webcam.failed}
-                    webcamPending={state.webcam.pending}
-                    backgroundPending={state.backgroundImport.pending}
-                  />
-                </ReviewRecordingHistoryContext.Provider>
-              </div>
-              <ReviewInspectorHost
-                latest={latestInspectorProps}
-                backLabel={trackNavigation.backLabel}
-                inspectorTrack={trackNavigation.track}
-                trackView={trackNavigation.view}
-                recording={voiceover.recording}
-                recordingLayer={inspectorRecordingLayer}
-                preview={inspectorPreview}
-                editHistory={inspectorEditHistory}
-                navigationShown={navigation.shown}
-                navigationContext={navigation.context}
-                navigationRecordingShown={navigation.recordingShown}
-                panelsEnabled={panelsEnabled}
-                inspectorResizeSize={panels.inspector.size}
-                inspectorResizeMin={panels.inspector.min}
-                inspectorResizeMax={panels.inspector.max}
-                fullHeight={fullHeight || voiceover.recording}
-                resource={resource}
-                document={snapshot.document}
-                workspaceProject={snapshot.snapshot.workspace.project}
-                aggregateId={snapshot.snapshot.workspace.aggregateId}
-                sourceAssetId={snapshot.snapshot.workspace.sourceAssetId}
-                effectSnapshots={snapshot.snapshot.workspace.effectSnapshots}
-                saveError={snapshot.error}
-                saveFailed={state.advancedFailed}
-                advanced={inspectorAdvanced}
-                scene={inspectorScene}
-                activeSelection={state.activeSelection}
-                pendingKeyPress={state.pendingKeyPress}
-                selection={state.selection}
-                playbackRange={state.playbackRange}
-                selected={state.selected}
-                busy={state.busy}
-                playing={state.playing}
-                cursorFocusPath={state.cursorFocusPath}
-                cursorFocusKeys={state.cursorFocusKeys}
-                cursorHistoryCapability={state.cursorHistoryCapability}
-                projectedMarkers={state.projected.markers}
-                captureCapabilities={state.projected.captureCapabilities}
-                segments={segments}
-                resultDuration={state.timeline.resultDuration}
-                annotationEffectsLane={state.annotationEffects.lane}
-                annotationEffectsPreviewLane={state.annotationEffects.previewLane}
-                annotationEffectsPending={state.annotationEffects.pending}
-                annotationEffectsFailure={state.annotationEffects.failure}
-                annotationEffectsGestureId={state.annotationEffects.gestureId}
-                annotationEffectsPlacementGestureActive={
-                  state.annotationEffects.placementGestureActive
-                }
-                cursorMotionEnabled={state.cursorMotion.enabled}
-                cursorMotionPointId={state.cursorMotion.pointId}
-                textSelectedId={state.text.selectedId}
-                zoomSelection={state.zoom.selection}
-                zoomSelectedKeyId={state.zoom.selectedKeyId}
-                zoomLinkSelection={state.zoom.linkSelection}
-                zoomDrawing={state.zoom.drawing}
-                zoomInsertionType={state.zoom.insertionType}
-                zoomSpatialTool={state.zoom.spatialTool}
-                zoomSpatialAxis={state.zoom.spatialAxis}
-                webcamCamera={state.webcam.camera}
-                webcamPending={state.webcam.pending}
-                webcamFailed={state.webcam.failed}
-                webcamResourceAttempt={state.webcam.resourceAttempt}
-                webcamSelection={state.webcam.selection}
-                webcamPlacement={state.webcam.placement}
-                watermarkSettings={state.watermark.settings}
-                watermarkPending={state.watermark.pending}
-                watermarkError={state.watermark.error}
-                watermarkImagePreviewUrl={state.watermark.imagePreviewUrl}
-                watermarkRetryGeneration={state.watermark.resourceRetryGeneration}
-                presentationSettings={state.presentation.settings}
-                presentationPending={state.presentation.pending}
-                presentationPicker={state.presentation.picker}
-                presentationError={state.presentation.error}
-                backgroundImportPending={state.backgroundImport.pending}
-                backgroundImportFailed={state.backgroundImport.failed}
-                sourceStylesSelectedId={state.sourceStyles.selectedId}
-                sourceStylesBackgroundPreview={state.sourceStyles.backgroundPreview}
-                composerAnnotation={composer.annotation}
-                composerBefore={composer.before}
-                composerFinishing={composer.finishing}
-                composerFocusVersion={composer.focusVersion}
-                composerSwitchRefusal={composer.switchRefusal}
-                editingSelected={editing.selected}
-                editingMode={editing.mode}
-                exporterIndex={editing.exporter.index}
-                exporterPhase={editing.exporter.phase}
-                exporterResult={inspectorExporterResult}
-                exporterProgress={editing.exporter.progress}
-                exporterFailed={editing.exporter.failed}
-                exporterFailureDetail={editing.exporter.failureDetail}
-                exporterCompletion={editing.exporter.completion}
-                exporterBlocked={editing.exporter.blocked}
-                exporterCheckingCodecs={editing.exporter.checkingCodecs}
-                exporterSizeEstimate={editing.exporter.sizeEstimate}
-                exporterRenderSettings={editing.exporter.renderSettings}
-                exporterPresentationDuration={editing.exporter.presentationDuration}
-                exporterHasBookends={editing.exporter.hasBookends}
-                audioAssets={audio.assets}
-                audioSelected={audio.selected}
-                audioSelectedOriginal={audio.selectedOriginal}
-                audioOriginalTool={audio.originalTool}
-                canvasCommentsSelectedId={canvasComments.selectedId}
-                effectiveEdits={effectiveEdits}
-              />
-              <div
-                inert={voiceover.recording}
-                ref={panels.timeline}
-                style={
-                  panelsEnabled && panels.timelineResize.min > 120
-                    ? ({ '--timeline-min': `${panels.timelineResize.min}px` } as CSSProperties)
-                    : undefined
-                }
-                className={
-                  `relative ${voiceover.recording ? 'opacity-50' : ''} ` +
-                  (fullHeight || voiceover.recording
-                    ? 'col-start-1 row-start-2 min-h-0 min-w-0'
-                    : 'col-span-full min-h-0 min-w-0')
-                }
-              >
-                {panelsEnabled ? <ReviewPanelResizeHandle resize={panels.timelineResize} /> : null}
-                <ReviewTimelinePointerCaptureContext.Provider value={state.timelinePointer}>
-                  <ReviewTimelineHost
-                    latest={latestTimelineProps}
-                    locale={locale}
-                    commands={state.commands}
-                    cursorArchiveAvailable={state.cursorArchiveAvailable}
-                    navigationRevision={state.navigationRevision}
-                    annotationSourceId={state.snapshot.snapshot.workspace.sourceAssetId}
-                    annotationToolCancellation={state.annotationToolCancellation}
-                    effectSnapshots={timelineEffectSnapshots}
-                    fillHeight={panels.timelineHeight !== null}
-                    playbackRange={state.playbackRange}
-                    noteRangeSelection={noteRangeSelection}
-                    zoomAnchor={state.zoomAnchor}
-                    authoredSelectionDisplay={state.authoredSelectionDisplay}
-                    edits={snapshot.document.edits}
-                    annotations={markers}
-                    selectedAnnotationId={selectedAnnotationId}
-                    hoveredAnnotation={state.hoveredAnnotation}
-                    sourceDuration={state.source.duration}
-                    sourceWidth={state.source.width}
-                    sourceHeight={state.source.height}
-                    busy={busy}
-                    composerBusy={!!composer.before}
-                    selection={state.selection}
-                    activeSelection={state.activeSelection}
-                    advanced={timelineAdvanced}
-                    resultDuration={state.timeline.resultDuration}
-                    outputTime={state.timeline.outputTime}
-                    time={state.time}
-                    playing={state.playing}
-                    markers={state.projected.markers}
-                    captureCapabilities={state.projected.captureCapabilities}
-                    cursorFocusKeys={state.cursorFocusKeys}
-                    waveforms={waveforms}
-                    exportActive={navigation.shown === 'export'}
-                    commentsActive={navigation.shown === 'comments'}
-                    canBackup={timelineCanBackup}
-                    canNewProject={timelineCanNewProject}
-                    liveSeekEnabled={liveSeek.enabled}
-                    liveSeekAvailable={liveSeek.available}
-                    editingMode={editing.mode}
-                    editingCutting={editing.cutting}
-                    editingRate={editing.rate}
-                    editingAudio={editing.audio}
-                    editingFreezing={!!editing.freezing}
+                    presentationSettings={state.presentation.settings}
+                    presentationPending={state.presentation.pending}
+                    presentationPicker={state.presentation.picker}
+                    presentationError={state.presentation.error}
+                    backgroundImportPending={state.backgroundImport.pending}
+                    backgroundImportFailed={state.backgroundImport.failed}
+                    sourceStylesSelectedId={state.sourceStyles.selectedId}
+                    sourceStylesBackgroundPreview={state.sourceStyles.backgroundPreview}
+                    composerAnnotation={composer.annotation}
+                    composerBefore={composer.before}
+                    composerFinishing={composer.finishing}
+                    composerFocusVersion={composer.focusVersion}
+                    composerSwitchRefusal={composer.switchRefusal}
                     editingSelected={editing.selected}
+                    editingMode={editing.mode}
                     exporterIndex={editing.exporter.index}
                     exporterPhase={editing.exporter.phase}
+                    exporterResult={inspectorExporterResult}
+                    exporterProgress={editing.exporter.progress}
+                    exporterFailed={editing.exporter.failed}
+                    exporterFailureDetail={editing.exporter.failureDetail}
+                    exporterCompletion={editing.exporter.completion}
+                    exporterBlocked={editing.exporter.blocked}
+                    exporterCheckingCodecs={editing.exporter.checkingCodecs}
+                    exporterSizeEstimate={editing.exporter.sizeEstimate}
+                    exporterRenderSettings={editing.exporter.renderSettings}
+                    exporterPresentationDuration={editing.exporter.presentationDuration}
+                    exporterHasBookends={editing.exporter.hasBookends}
                     audioAssets={audio.assets}
+                    audioSelected={audio.selected}
+                    audioSelectedOriginal={audio.selectedOriginal}
                     audioOriginalTool={audio.originalTool}
-                    audioOriginalRangeSelected={audio.originalRangeSelected}
-                    zoomDrawing={zoom.drawing}
-                    zoomInsertionType={zoom.insertionType}
-                    sourceStylesCanAdd={state.sourceStyles.canAdd}
-                    sourceStylesAddHint={state.sourceStyles.addHint}
-                    annotationEffectsLane={timelineAnnotationLane}
-                    annotationEffectsPending={state.annotationEffects.pending}
-                    annotationEffectsFailure={state.annotationEffects.failure}
-                    interactionPendingKeyPress={state.interactionEditor.pendingKeyPress}
-                    interactionHasInsertionRange={!!state.interactionEditor.insertionRange}
-                    cursorMotionEnabled={state.cursorMotion.enabled}
-                    cursorMotionCanAdd={state.cursorMotion.canAdd}
-                    cursorMotionCanAddPoint={state.cursorMotion.canAddPoint}
-                    webcamAvailable={state.webcam.available}
-                    webcamHasCamera={!!state.webcam.camera}
-                    webcamPending={state.webcam.pending}
-                    webcamFailed={state.webcam.failed}
-                    webcamAuthoredPositions={state.webcam.authoredPositions}
-                    webcamAuthoredHiddenRanges={state.webcam.authoredHiddenRanges}
-                    webcamHasHideRange={!!state.webcam.hideRange}
+                    canvasCommentsSelectedId={canvasComments.selectedId}
+                    effectiveEdits={effectiveEdits}
                   />
-                </ReviewTimelinePointerCaptureContext.Provider>
+                </SequenceControlsContext.Provider>
+                <div
+                  inert={voiceover.recording}
+                  ref={panels.timeline}
+                  style={
+                    panelsEnabled && panels.timelineResize.min > 120
+                      ? ({ '--timeline-min': `${panels.timelineResize.min}px` } as CSSProperties)
+                      : undefined
+                  }
+                  className={
+                    `relative ${voiceover.recording ? 'opacity-50' : ''} ` +
+                    (fullHeight || voiceover.recording
+                      ? 'col-start-1 row-start-2 min-h-0 min-w-0'
+                      : 'col-span-full min-h-0 min-w-0')
+                  }
+                >
+                  {panelsEnabled ? (
+                    <ReviewPanelResizeHandle resize={panels.timelineResize} />
+                  ) : null}
+                  <ReviewTimelinePointerCaptureContext.Provider value={state.timelinePointer}>
+                    <ReviewTimelineHost
+                      latest={latestTimelineProps}
+                      sequenceSelection={state.sequenceSelection}
+                      sequence={state.snapshot.document.sequence}
+                      locale={locale}
+                      commands={state.commands}
+                      cursorArchiveAvailable={state.cursorArchiveAvailable}
+                      navigationRevision={state.navigationRevision}
+                      annotationSourceId={state.snapshot.snapshot.workspace.sourceAssetId}
+                      annotationToolCancellation={state.annotationToolCancellation}
+                      effectSnapshots={timelineEffectSnapshots}
+                      fillHeight={panels.timelineHeight !== null}
+                      playbackRange={state.playbackRange}
+                      noteRangeSelection={noteRangeSelection}
+                      zoomAnchor={state.zoomAnchor}
+                      authoredSelectionDisplay={state.authoredSelectionDisplay}
+                      edits={snapshot.document.edits}
+                      annotations={markers}
+                      selectedAnnotationId={selectedAnnotationId}
+                      hoveredAnnotation={state.hoveredAnnotation}
+                      sourceDuration={state.source.duration}
+                      sourceWidth={state.source.width}
+                      sourceHeight={state.source.height}
+                      busy={busy}
+                      composerBusy={!!composer.before}
+                      selection={state.selection}
+                      activeSelection={state.activeSelection}
+                      advanced={timelineAdvanced}
+                      resultDuration={state.timeline.resultDuration}
+                      outputTime={state.timeline.outputTime}
+                      time={state.time}
+                      playing={state.playing}
+                      markers={state.projected.markers}
+                      captureCapabilities={state.projected.captureCapabilities}
+                      cursorFocusKeys={state.cursorFocusKeys}
+                      waveforms={waveforms}
+                      exportActive={navigation.shown === 'export'}
+                      commentsActive={navigation.shown === 'comments'}
+                      canBackup={timelineCanBackup}
+                      canNewProject={timelineCanNewProject}
+                      manualSaveEnabled={!snapshot.autosaveEnabled}
+                      liveSeekEnabled={liveSeek.enabled}
+                      liveSeekAvailable={liveSeek.available}
+                      editingMode={editing.mode}
+                      editingCutting={editing.cutting}
+                      editingRate={editing.rate}
+                      editingAudio={editing.audio}
+                      editingFreezing={!!editing.freezing}
+                      editingSelected={editing.selected}
+                      exporterIndex={editing.exporter.index}
+                      exporterPhase={editing.exporter.phase}
+                      audioAssets={audio.assets}
+                      audioOriginalTool={audio.originalTool}
+                      audioOriginalRangeSelected={audio.originalRangeSelected}
+                      zoomDrawing={zoom.drawing}
+                      zoomInsertionType={zoom.insertionType}
+                      sourceStylesCanAdd={state.sourceStyles.canAdd}
+                      sourceStylesAddHint={state.sourceStyles.addHint}
+                      annotationEffectsLane={timelineAnnotationLane}
+                      annotationEffectsPending={state.annotationEffects.pending}
+                      annotationEffectsFailure={state.annotationEffects.failure}
+                      interactionPendingKeyPress={state.interactionEditor.pendingKeyPress}
+                      interactionHasInsertionRange={!!state.interactionEditor.insertionRange}
+                      cursorMotionEnabled={state.cursorMotion.enabled}
+                      cursorMotionCanAdd={state.cursorMotion.canAdd}
+                      cursorMotionCanAddPoint={state.cursorMotion.canAddPoint}
+                      webcamAvailable={state.webcam.available}
+                      webcamHasCamera={!!state.webcam.camera}
+                      webcamPending={state.webcam.pending}
+                      webcamFailed={state.webcam.failed}
+                      webcamAuthoredPositions={state.webcam.authoredPositions}
+                      webcamAuthoredHiddenRanges={state.webcam.authoredHiddenRanges}
+                      webcamHasHideRange={!!state.webcam.hideRange}
+                    />
+                  </ReviewTimelinePointerCaptureContext.Provider>
+                </div>
               </div>
-            </div>
-            {music.drawer && (
-              <ReviewAudioLibraryDrawer
-                {...music.drawer}
-                restoreOnRemoval
-                restoreFocus={() => {
-                  if (music.drawer?.anchor?.isConnected) return music.drawer.anchor;
-                  const openerLabel = translate(
-                    music.drawer?.lane === 'voiceover'
+              {music.drawer && (
+                <ReviewAudioLibraryDrawer
+                  {...music.drawer}
+                  restoreOnRemoval
+                  restoreFocus={() => {
+                    if (music.drawer?.anchor?.isConnected) return music.drawer.anchor;
+                    const openerLabel = translate(
+                      music.drawer?.lane === 'voiceover'
+                        ? 'gallery.videoReview.audioImport'
+                        : 'gallery.videoReview.musicLibrary'
+                    );
+                    return (
+                      Array.from(
+                        panels.timeline.current?.querySelectorAll<HTMLButtonElement>('button') ?? []
+                      ).find((button) => button.getAttribute('aria-label') === openerLabel) ?? null
+                    );
+                  }}
+                  label={translate(
+                    music.drawer.lane === 'voiceover'
                       ? 'gallery.videoReview.audioImport'
                       : 'gallery.videoReview.musicLibrary'
-                  );
-                  return (
-                    Array.from(
-                      panels.timeline.current?.querySelectorAll<HTMLButtonElement>('button') ?? []
-                    ).find((button) => button.getAttribute('aria-label') === openerLabel) ?? null
-                  );
-                }}
-                label={translate(
-                  music.drawer.lane === 'voiceover'
-                    ? 'gallery.videoReview.audioImport'
-                    : 'gallery.videoReview.musicLibrary'
-                )}
-              />
-            )}
-          </ReviewPreviewRendererContext.Provider>
-        </ReviewPlaybackPresentationClockContext.Provider>
-      </ReviewSelectionActionsSurface>
+                  )}
+                />
+              )}
+            </ReviewPreviewRendererContext.Provider>
+          </ReviewPlaybackPresentationClockContext.Provider>
+        </ReviewSelectionActionsSurface>
+      </SequenceSoundSelection>
     </ReviewInboxContext.Provider>
   );
 }
@@ -2265,9 +2435,9 @@ export function VideoReview({
   onJoinPreview,
 }: {
   route?: { publish(id: string, kind: 'workspace' | 'media'): void; clear(id: string): void };
-  connected?: LoadedReview;
+  connected?: LoadedReview | WorkspaceOnlyReview;
   requireExisting?: boolean;
-  onNewProject?: () => Promise<void>;
+  onNewProject?: (sourceId?: string) => Promise<void>;
   onJoinPreview?: ((slot: 'intro' | 'outro', target?: 'fade' | 'join') => void) | undefined;
   aggregateId: string;
   sourceMediaId?: string;
@@ -2277,12 +2447,14 @@ export function VideoReview({
   useAppLocale();
   const [active, setActive] = useState({ aggregateId, sourceMediaId });
   useEffect(() => setActive({ aggregateId, sourceMediaId }), [aggregateId, sourceMediaId]);
-  const { resource, failed, retry } = useLoadedReview(
+  const { resource, workspaceOnly, failed, retry } = useLoadedReview(
     active.aggregateId,
     active.sourceMediaId,
     connected,
-    requireExisting
+    requireExisting,
+    'sequence'
   );
+  const opened = resource ?? workspaceOnly;
   useEffect(() => {
     if (!route) return;
     let routeId: string | undefined;
@@ -2311,22 +2483,26 @@ export function VideoReview({
   }, [active, resource, route]);
   return (
     <ReviewDialog>
-      {resource ? (
+      {opened ? (
         <ReviewPresetDrawerProvider
-          key={`${resource.snapshot.workspace.aggregateId}:${resource.snapshot.workspace.createdAt}`}
+          key={`${opened.snapshot.workspace.aggregateId}:${opened.snapshot.workspace.createdAt}`}
         >
           <ReviewTrackRevealProvider>
-            <ReviewRemovalProvider session={resource.session}>
-              <ReviewEditor
-                resource={resource}
-                onProjectCreated={(id, originalId) => {
-                  if (onNewProject) return onNewProject();
-                  setActive({ aggregateId: id, sourceMediaId: originalId });
-                }}
-                onBack={onBack}
-                onClose={onClose}
-                onJoinPreview={onJoinPreview}
-              />
+            <ReviewRemovalProvider session={opened.session}>
+              <ReviewSequenceWorkspace resource={opened} onBack={onBack} onClose={onClose}>
+                {(loaded) => (
+                  <ReviewEditor
+                    resource={loaded}
+                    onProjectCreated={(id, originalId, sourceId) => {
+                      if (onNewProject) return onNewProject(sourceId);
+                      setActive({ aggregateId: id, sourceMediaId: originalId });
+                    }}
+                    onBack={onBack}
+                    onClose={onClose}
+                    onJoinPreview={onJoinPreview}
+                  />
+                )}
+              </ReviewSequenceWorkspace>
             </ReviewRemovalProvider>
           </ReviewTrackRevealProvider>
         </ReviewPresetDrawerProvider>
@@ -2357,19 +2533,32 @@ function useReviewEditorNavigation(
           end: state.pendingKeyPress.end,
         }
       : undefined;
+  const currentItem =
+    state.activeSelection.kind === 'none' && !state.editing.mode
+      ? sequenceInspectorItem(
+          state.snapshot.document.sequence,
+          state.sequenceSelection,
+          state.advanced.ui.mode,
+          state.playbackRange?.result ??
+            state.playbackRange ??
+            (state.selection.kind === 'range' ? state.selection : null)
+        )
+      : undefined;
   const navigation = useReviewInspectorNavigation({
     beforeAction: state.beforeAction,
     keepNotes,
-    contextKey: reviewInspectorContext(state),
+    contextKey: currentItem?.key ?? reviewInspectorContext(state),
     contextSelection: state.activeSelection,
-    selectionLabel: reviewSelectionLabel({
-      selection: state.activeSelection,
-      markers: pendingMarker
-        ? [...state.projected.markers, pendingMarker]
-        : state.projected.markers,
-      advanced: state.advanced,
-      editing: state.editing,
-    }),
+    selectionLabel:
+      currentItem?.label ??
+      reviewSelectionLabel({
+        selection: state.activeSelection,
+        markers: pendingMarker
+          ? [...state.projected.markers, pendingMarker]
+          : state.projected.markers,
+        advanced: state.advanced,
+        editing: state.editing,
+      }),
     settingsAvailable: state.advanced.ui.mode === 'advanced',
     exportAvailable: true,
     recordingAvailable,

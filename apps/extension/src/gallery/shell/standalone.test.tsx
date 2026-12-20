@@ -70,6 +70,23 @@ it('opens an existing workspace without reimporting its media', async () => {
   await close();
 });
 
+it('refuses an older editor archive before restoring its standalone project or sources', async () => {
+  const editor = await mount();
+  io.inspect.mockResolvedValue({ conflicts: [] });
+  io.inventory.mockResolvedValue({
+    linkedProjectKinds: new Map([['old', 'video-review']]),
+    unsupportedReviews: new Set(['old']),
+  });
+  try {
+    await expect(editor.open({ file: new File(['zip'], 'old.zip') })).rejects.toThrow(
+      'unsupported-version'
+    );
+    expect(io.restore).not.toHaveBeenCalled();
+  } finally {
+    await editor.close();
+  }
+});
+
 it('refuses conflicts before restore and opens only a single restored review', async () => {
   const file = new File(['zip'], 'project.zip');
   const first = await mount();

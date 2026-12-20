@@ -24,6 +24,8 @@ interface ReviewTelemetryInput {
 
 interface PreparedReviewRecordingWindow {
   readonly markers: readonly ReviewTelemetryMarker[];
+  /** The window already contains cursor runs mapped from each contributing source. */
+  readonly projectedCursor?: boolean;
   readonly cursorEndSeconds?: number;
 }
 const recordingWindowKey = Symbol('review-recording-history-window');
@@ -80,8 +82,10 @@ function projectCapturedReviewTelemetry(
 ) {
   const prepared = reviewRecordingWindow(input);
   if (prepared) {
-    const markers = [...structuredClone(prepared.markers)];
-    if (includeCursor) {
+    const markers = [...structuredClone(prepared.markers)].filter(
+      (marker) => includeCursor || marker.ref.kind !== 'cursor'
+    );
+    if (includeCursor && !prepared.projectedCursor) {
       const cursorOnly = projectReviewTelemetry(
         {
           actionEvents: [],

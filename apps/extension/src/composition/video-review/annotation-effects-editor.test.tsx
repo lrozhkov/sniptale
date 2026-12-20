@@ -2151,3 +2151,39 @@ it.each(['line', 'arrow'] as const)(
     });
   }
 );
+
+it('moves linked labels atomically with a dragged shape and rejects a partial move', async () => {
+  const { commands } = setup(false, true);
+  await act(async () => {
+    await editor.addText({ start: 0, end: 1 }, null, commands!.capture()!);
+  });
+  await act(async () => {
+    await editor.addText({ start: 0.25, end: 1.5 }, 'Label', commands!.capture()!);
+  });
+  const shape = editor.lane!.shapeClips![0]!;
+  const title = editor.lane!.textClips![0]!;
+  await settle(() =>
+    editor.changeText(title.id, (clip) => ({
+      ...clip,
+      parent: { id: shape.id, pose: { x: 0.5, y: 0.5, width: 0.5, height: 0.5, rotation: 0 } },
+    }))
+  );
+  const cursor = session.getSnapshot().snapshot.workspace.cursor;
+  const move = async (start: number, expected: boolean) => {
+    act(() => {
+      expect(editor.beginGesture(shape.id)).toBe(true);
+      editor.previewGesture({ start, end: start + 1 });
+    });
+    await act(async () => {
+      expect(await editor.commitGesture()).toBe(expected);
+    });
+    await act(async () => editor.flush());
+  };
+  await move(3, false);
+  expect(session.getSnapshot().snapshot.workspace.cursor).toBe(cursor);
+  expect(editor.lane!.textClips![0]!.start).toBe(0.25);
+  await move(2, true);
+  expect(session.getSnapshot().snapshot.workspace.cursor).toBe(cursor + 1);
+  expect(editor.lane!.shapeClips![0]).toMatchObject({ start: 2, end: 3 });
+  expect(editor.lane!.textClips![0]).toMatchObject({ start: 2.25, end: 3.5 });
+});

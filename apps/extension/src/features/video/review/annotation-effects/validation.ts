@@ -232,6 +232,8 @@ export function parseTextClip(raw: unknown): ReviewAnnotationTextClip | null {
     typeof raw['enabled'] !== 'boolean' ||
     typeof raw['text'] !== 'string' ||
     raw['text'].length > 4096 ||
+    (raw['phaseIn'] !== undefined && !finite(raw['phaseIn'], 0, MAX_TIME)) ||
+    (raw['phaseOut'] !== undefined && !finite(raw['phaseOut'], 0, MAX_TIME)) ||
     !finite(raw['start'], 0, MAX_TIME) ||
     !finite(raw['end'], 0, MAX_TIME) ||
     raw['end'] <= raw['start'] ||
@@ -270,6 +272,8 @@ export function parseTextClip(raw: unknown): ReviewAnnotationTextClip | null {
     id: raw['id'],
     enabled: raw['enabled'],
     text: raw['text'],
+    ...(raw['phaseIn'] !== undefined ? { phaseIn: raw['phaseIn'] } : {}),
+    ...(raw['phaseOut'] !== undefined ? { phaseOut: raw['phaseOut'] } : {}),
     start: raw['start'],
     end: raw['end'],
     ...(binding ? { binding } : {}),

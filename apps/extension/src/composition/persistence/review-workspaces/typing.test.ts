@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { createQuickEditAdvancedState } from '../../../features/video/review/advanced/defaults';
 import { editReviewTextFragment } from '../../../features/video/review/text-document';
+import { sequenceFixture } from '../../../features/video/review/montage/test-support';
 import { EDITOR_HISTORY_LIMITS } from '../../../features/editor-history/policy';
 import {
   replayReviewHistory,
@@ -136,6 +137,48 @@ it('retains an oversized group as current baseline without resurrecting its suff
   expect(second.candidate.history).toEqual([]);
   expect(second.candidate.baseline?.advancedContent.text?.fragments[0]?.text).toBe('Short');
   expect(parseVideoWorkspace(second.candidate)).not.toBeNull();
+});
+
+it('retains the sequence on typed edits and after continuing a compacted typing group', () => {
+  const original = initial();
+  const sequence = sequenceFixture(original.source.duration);
+  const input: VideoWorkspace = {
+    ...original,
+    formatVersion: 5,
+    baseline: {
+      ...replayReviewHistory([], 0, original.source, reviewDocumentBaseline(original)),
+      sequence,
+    },
+    project: {
+      name: 'Named project',
+      lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 2 },
+    },
+  };
+  const first = edit(input, 'First', false).candidate;
+  expect(parseVideoWorkspace(first)).toMatchObject({
+    formatVersion: 5,
+    project: input.project,
+    baseline: { sequence },
+  });
+  const baseline = replayReviewHistory(first.history, first.cursor, first.source, first.baseline);
+  const compacted = parseVideoWorkspace({
+    ...first,
+    history: [],
+    cursor: 0,
+    baseline,
+    advanced: { ...baseline.advancedContent, ui: first.advanced.ui },
+    typing: { ...first.typing, operationId: null },
+  });
+  expect(compacted).not.toBeNull();
+  const second = edit(compacted!, 'Final', true).candidate;
+  expect(parseVideoWorkspace(second)).toMatchObject({
+    formatVersion: 5,
+    project: input.project,
+    history: [],
+    cursor: 0,
+    baseline: { sequence, advancedContent: { text: { fragments: [{ text: 'Final' }] } } },
+    typing: { actionId: firstAction, operationId: null },
+  });
 });
 
 it('rejects field captures that also alter gain, geometry or another fragment', () => {

@@ -1,3 +1,7 @@
+import { planSequenceEdit } from '../../features/video/review/montage/history';
+import { createSequence } from '../../features/video/review/montage/clips';
+import { editSequence } from '../../features/video/review/montage/commands';
+import { reviewAdvancedContentBaseline } from '../../features/video/review/document';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { parseAnimationTemplateSource } from '@sniptale/runtime-contracts/animation-template';
@@ -11,6 +15,7 @@ import { REVIEW_KEY_DEFAULT } from '../../features/video/project/action-feedback
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import eventsFixture from '../../features/video/project/recording-events/fixtures.json';
 import { isRecordingEventsDescriptor } from '../../features/video/project/recording-events/records';
+import * as mediaIndex from './media-index';
 import * as sceneCamera from '../../features/video/review/advanced/scene';
 import { quickEditAudioSourceKey } from '../../features/video/review/advanced/audio-plan';
 import { createReviewExportFixture as fixture } from './export-lifecycle.test-support';
@@ -1579,4 +1584,222 @@ it('routes export to packet copy when the only action audio family is hidden by 
   expect(deps.writeReviewPackets).toHaveBeenCalledWith(
     expect.not.objectContaining({ exportAudio: expect.anything() })
   );
+});
+
+it.each(['split', 'ripple', 'precise', 'repeat'] as const)(
+  'exports the committed sequence for %s without using an empty edits array as proof of direct copy',
+  async (kind) => {
+    const { args, deps, original } = fixture();
+    const workspace = args.snapshot.workspace;
+    const item = {
+      ...workspace.source,
+      id: 'A',
+      mediaId: 'recording:original',
+      assetId: workspace.sourceAssetId,
+      hasAudio: false,
+    };
+    const initial = createSequence(item, {
+      trackId: 'screen',
+      clipId: 'first',
+      occurrenceId: 'initial',
+    });
+    const sequence = editSequence(
+      initial,
+      kind === 'repeat'
+        ? {
+            kind: 'insert',
+            trackId: 'screen',
+            source: item,
+            time: 3,
+            newTrack: false,
+            ripple: true,
+          }
+        : kind === 'split'
+          ? { kind: 'split', trackId: 'screen', clipId: 'first', time: 3 }
+          : {
+              kind: 'cut',
+              trackId: 'screen',
+              mode: 'ripple',
+              range: { start: kind === 'precise' ? 2.1 : 2, end: 4 },
+            },
+      () => crypto.randomUUID()
+    );
+    Object.assign(workspace, {
+      formatVersion: 5,
+      baseline: {
+        sequence,
+        edits: [],
+        annotations: [],
+        canvasComments: [],
+        advancedContent: reviewAdvancedContentBaseline(workspace.advanced),
+      },
+      history: [],
+      cursor: 0,
+    });
+    deps.loadVideoReviewSource.mockResolvedValue({
+      source: workspace.source,
+      snapshot: args.snapshot,
+      filename: 'clip.webm',
+      file: original,
+      telemetry: null,
+      sequenceSource: item,
+    });
+    args.index.processedVideoCodec = 'vp9';
+    const duration = kind === 'repeat' ? 12 : kind === 'split' ? 6 : kind === 'ripple' ? 4 : 4.1;
+    deps.writeReviewFrames.mockResolvedValue({
+      videoPackets: 120,
+      audioPackets: 0,
+      resultDuration: duration,
+      audioRanges: [],
+    });
+    const inspect = vi.spyOn(mediaIndex, 'inspectReviewMedia').mockResolvedValue(args.index);
+    const stale = kind === 'ripple';
+    const input = {
+      ...args,
+      indexAssetId: stale ? 'asset-B' : item.assetId,
+      index: stale ? { ...args.index, boundaries: [0, 6] } : args.index,
+    };
+    try {
+      await exportReviewedVideo(input, deps);
+      expect(inspect).toHaveBeenCalledTimes(stale ? 1 : 0);
+    } finally {
+      inspect.mockRestore();
+    }
+    if (kind === 'split' || kind === 'ripple') {
+      expect(deps.writeReviewPackets).toHaveBeenCalledWith(
+        expect.objectContaining({
+          edits:
+            kind === 'split' ? [] : [expect.objectContaining({ kind: 'cut', start: 2, end: 4 })],
+        })
+      );
+      expect(deps.writeReviewFrames).not.toHaveBeenCalled();
+    } else {
+      expect(deps.writeReviewFrames).toHaveBeenCalledWith(
+        expect.objectContaining({
+          montage: expect.objectContaining({ sequence }),
+          index: expect.objectContaining({ duration }),
+        })
+      );
+      const [target] = deps.writeReviewFrames.mock.calls.at(-1) as unknown as [
+        { provenance: string },
+      ];
+      expect(JSON.parse(target.provenance)).toMatchObject({ source: { duration } });
+      expect(deps.writeReviewPackets).not.toHaveBeenCalled();
+    }
+  }
+);
+
+it('refuses another file at the saved cursor and retries with the local Undo source', async () => {
+  const { args, deps, original } = fixture();
+  const { workspace } = args.snapshot;
+  const a = {
+    ...workspace.source,
+    id: 'A',
+    mediaId: 'recording:original',
+    assetId: workspace.sourceAssetId,
+    hasAudio: false,
+  };
+  const b = { ...a, id: 'B', mediaId: 'recording:other', assetId: 'other' };
+  const sequence = createSequence(a, {
+    trackId: 'screen',
+    clipId: 'first',
+    occurrenceId: 'initial',
+  });
+  const ids = () => crypto.randomUUID();
+  const join = planSequenceEdit(
+    sequence,
+    { kind: 'insert', time: 6, newTrack: false, trackId: 'screen', source: b, ripple: true },
+    ids
+  )!;
+  const remove = planSequenceEdit(
+    join.after,
+    { kind: 'remove', trackId: 'screen', clipId: 'first', ripple: true },
+    ids
+  )!;
+  Object.assign(workspace, {
+    formatVersion: 5,
+    generation: 'same',
+    cursor: 0,
+    baseline: {
+      sequence,
+      edits: [],
+      annotations: [],
+      canvasComments: [],
+      advancedContent: reviewAdvancedContentBaseline(workspace.advanced),
+    },
+    history: [
+      { id: 'join', at: 1, target: 'sequence', action: 'insert', change: join.change },
+      { id: 'remove', at: 2, target: 'sequence', action: 'remove', change: remove.change },
+    ],
+  });
+  const saved = structuredClone(args.snapshot);
+  saved.workspace.cursor = 2;
+  const before = structuredClone(args.snapshot);
+  const loaded = {
+    source: workspace.source,
+    snapshot: saved,
+    filename: 'clip.webm',
+    telemetry: null,
+  };
+  deps.loadVideoReviewSource
+    .mockResolvedValueOnce({
+      ...loaded,
+      file: new File(['other'], 'other.webm'),
+      sequenceSource: b,
+    })
+    .mockResolvedValue({ ...loaded, file: original, sequenceSource: a });
+  const input = { ...args, indexAssetId: a.assetId };
+  const inspect = vi.spyOn(mediaIndex, 'inspectReviewMedia').mockResolvedValue(args.index);
+  try {
+    await expect(exportReviewedVideo(input, deps)).rejects.toThrow('Review source');
+    const pendingOriginal = {
+      mediaId: a.mediaId,
+      createdAt: 1,
+      generation: 'opened',
+      sequenceSource: a,
+    };
+    deps.loadVideoReviewSource.mockResolvedValueOnce({
+      ...loaded,
+      file: new File(['other'], 'other.webm'),
+      sequenceSource: b,
+      original: { ...pendingOriginal, generation: 'recreated' },
+    });
+    await expect(
+      exportReviewedVideo(
+        {
+          ...args,
+          snapshot: saved,
+          indexAssetId: b.assetId,
+          pendingOriginal,
+        },
+        deps
+      )
+    ).rejects.toThrow('Review source');
+    expect(deps.loadVideoReviewSource).toHaveBeenLastCalledWith(
+      workspace.aggregateId,
+      args.signal,
+      a.mediaId,
+      false,
+      { exportSource: b }
+    );
+    expect(inspect).not.toHaveBeenCalled();
+    expect(deps.createSeekableAssetObjectWriter).not.toHaveBeenCalled();
+    expect(deps.saveRecordingsBatchSafely).not.toHaveBeenCalled();
+    expect(args.snapshot).toEqual(before);
+    await exportReviewedVideo(input, deps);
+    expect(deps.loadVideoReviewSource).toHaveBeenLastCalledWith(
+      workspace.aggregateId,
+      args.signal,
+      undefined,
+      true,
+      { exportSource: a }
+    );
+    expect(deps.writeReviewPackets).toHaveBeenCalledWith(
+      expect.objectContaining({ file: original })
+    );
+    expect(deps.saveRecordingsBatchSafely).toHaveBeenCalledOnce();
+    expect(args.snapshot).toEqual(before);
+  } finally {
+    inspect.mockRestore();
+  }
 });

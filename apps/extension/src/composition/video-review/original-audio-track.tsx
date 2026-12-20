@@ -36,7 +36,7 @@ import type {
   QuickEditOriginalAudioRange,
 } from '../../features/video/review/advanced/types';
 import { originalAudioGainAt } from '../../features/video/review/advanced/original-audio';
-import type { ReviewWaveform } from '../../workflows/video-review/waveform';
+import type { SequenceWaveform } from './sequence-waveform';
 import {
   reviewAudioClipRows,
   reviewOriginalAudioDisplayRange,
@@ -67,6 +67,7 @@ type Drag = {
   max: number;
   id?: string;
   edge?: 'start' | 'end' | 'move';
+  level?: { initial: number; volume: number; limit: number };
 };
 
 /** Source-time automation shares video coordinates and never affects added audio clips. */
@@ -74,7 +75,7 @@ type ReviewOriginalAudioTrackProps = {
   compact?: boolean | undefined;
   beforeAction?: ReviewBeforeAction | undefined;
   original: QuickEditOriginalAudio;
-  waveform?: ReviewWaveform | undefined;
+  waveform?: SequenceWaveform | undefined;
   projection?: ReviewTrackProjection | undefined;
   duration: number;
   busy: boolean;
@@ -183,8 +184,9 @@ const ReviewOriginalAudioPresentation = memo(function ReviewOriginalAudioPresent
   const rowCount = Math.max(1, ...[...rows.values()].map((row) => row + 1));
   const playback = props.editor?.originalPlayback ?? props.original;
   const gainAt = useCallback(
-    (time: number) => originalAudioGainAt(playback, time, props.edits),
-    [playback, props.edits]
+    (time: number) =>
+      props.waveform?.levelAt?.(time) ?? originalAudioGainAt(playback, time, props.edits),
+    [playback, props.edits, props.waveform]
   );
   const projection = props.projection;
   const hasFreeze = projection?.display.parts.some(({ segment }) => segment.kind === 'freeze');
@@ -349,6 +351,8 @@ function ReviewOriginalGainBlock(props: {
   const dragging = preview?.id === range.id && preview.moved;
   const start = preview?.id === range.id ? preview.from : range.start;
   const end = preview?.id === range.id ? preview.to : range.end;
+  const volume = preview?.id === range.id && preview.level ? preview.level.volume : range.volume;
+  const percent = Math.round(volume * 100) + '%';
   const displayRange = reviewOriginalAudioDisplayRange(props.projection, { start, end });
   const duration = props.projection?.display.duration ?? props.duration;
   const independent = !!props.projection?.audioTimeline;
@@ -358,12 +362,12 @@ function ReviewOriginalGainBlock(props: {
       disabled={props.busy}
       aria-pressed={props.selected}
       aria-label={translate('gallery.videoReview.originalAudioRange')}
-      title={`${translate('gallery.videoReview.originalAudioRange')}: ${Math.round(range.volume * 100)}%`}
+      title={`${translate('gallery.videoReview.originalAudioRange')}: ${percent}`}
       data-review-hint={reviewTimelineHint(
         translate('gallery.videoReview.originalAudioRange'),
         start,
         end,
-        `${Math.round(range.volume * 100)}%`
+        percent
       )}
       data-ui="gallery.videoReview.originalAudioRange"
       data-audio-id={range.id}
@@ -374,7 +378,7 @@ function ReviewOriginalGainBlock(props: {
       data-review-snap-start={independent ? displayRange.start : start}
       data-review-snap-end={independent ? displayRange.end : end}
       className={`absolute z-10 flex cursor-grab items-center justify-center disabled:cursor-not-allowed
-        rounded border ${reviewTimelineItemTone(props.selected, range.volume === 0 ? 'cut' : 'neutral')}`}
+        rounded border ${reviewTimelineItemTone(props.selected, volume === 0 ? 'cut' : 'neutral')}`}
       style={{
         top:
           props.row * reviewTrackMetrics(props.compact).step +
@@ -388,10 +392,23 @@ function ReviewOriginalGainBlock(props: {
         props.onSelect();
       }}
     >
-      <span className="pointer-events-none mx-3 min-w-0 flex-1 text-[10px]">
+      <span
+        className="pointer-events-none mx-3 min-w-0 flex-1 text-[10px]
+        [&_[data-label-part=value]]:pointer-events-auto [&_[data-label-part=value]]:cursor-ns-resize"
+      >
         <ReviewTimelineLabel
-          icon={range.volume === 0 ? <VolumeX size={14} /> : <Volume2 size={14} />}
-          value={range.volume > 0 ? `${Math.round(range.volume * 100)}%` : undefined}
+          icon={
+            volume === 0 ? (
+              <VolumeX
+                data-audio-muted-level=""
+                className="pointer-events-auto cursor-ns-resize"
+                size={14}
+              />
+            ) : (
+              <Volume2 size={14} />
+            )
+          }
+          value={volume > 0 ? percent : undefined}
         />
       </span>
       {(['start', 'end'] as const).map((edge) => (
@@ -509,6 +526,16 @@ function useOriginalAudioGesture(props: OriginalAudioPresentationProps, duration
     resetPreview,
   });
   const applyDragMove = (current: Drag, clientX: number, bypass: boolean, commitUi = true) => {
+    if (current.level) {
+      const { initial, limit } = current.level;
+      const volume = Math.max(
+        0,
+        Math.min(limit, Math.round(initial * 100 + current.dragIntent.anchorX - clientX) / 100)
+      );
+      drag.current = { ...current, latestX: clientX, level: { ...current.level, volume } };
+      if (commitUi) setPreview(drag.current);
+      return;
+    }
     const pointer = originalAudioPointerCoord(current.node, clientX, duration, projection);
     const length = current.end - current.start;
     const base = { ...current, latestX: clientX, bypass };
@@ -696,6 +723,12 @@ function useOriginalAudioGesture(props: OriginalAudioPresentationProps, duration
           magnet.highlight(accepted ? match.target : null);
         }
         const overlay = range && 'origin' in range && range.origin !== 'manual';
+        const level =
+          range &&
+          target instanceof Element &&
+          target.closest('[data-label-part="value"],[data-audio-muted-level]')
+            ? { initial: range.volume, volume: range.volume, limit: overlay ? 1 : 2 }
+            : undefined;
         const neighbors = overlay
           ? []
           : (props.original.ranges?.filter((other) => other.id !== id) ?? []);
@@ -711,12 +744,13 @@ function useOriginalAudioGesture(props: OriginalAudioPresentationProps, duration
           admission,
           node: event.currentTarget,
           x: event.clientX,
-          latestX: event.clientX,
+          latestX: level ? event.clientY : event.clientX,
+          ...(level ? { level } : {}),
           bypass: event.altKey,
           moved: false,
           dragIntent: createReviewTimelineDragIntent(
-            event.clientX,
-            gestureEdge === 'move' ? 'move' : 'resize'
+            level ? event.clientY : event.clientX,
+            !level && gestureEdge === 'move' ? 'move' : 'resize'
           ),
           at,
           authoredOnly,
@@ -745,8 +779,9 @@ function useOriginalAudioGesture(props: OriginalAudioPresentationProps, duration
       onPointerMove: (event: PointerEvent<HTMLDivElement>) => {
         if (!drag.current || event.pointerId !== drag.current.pointerId) return;
         const current = drag.current;
+        const axis = current.level ? event.clientY : event.clientX;
         if (!current.moved) {
-          if (!advanceReviewTimelineDragIntent(current.dragIntent, event.clientX)) {
+          if (!advanceReviewTimelineDragIntent(current.dragIntent, axis)) {
             if (!current.dragIntent.armed) {
               const pointer = originalAudioPointerCoord(
                 current.node,
@@ -766,14 +801,15 @@ function useOriginalAudioGesture(props: OriginalAudioPresentationProps, duration
           }
           current.moved = true;
         }
-        applyDragMove(current, event.clientX, event.altKey);
+        applyDragMove(current, axis, event.altKey);
       },
       onPointerUp: (event: PointerEvent<HTMLDivElement>) => {
         const pending = drag.current;
         if (!pending || event.pointerId !== pending.pointerId) return;
         if (pending.moved) {
-          if (event.clientX !== pending.latestX || event.altKey !== pending.bypass) {
-            applyDragMove(pending, event.clientX, event.altKey, false);
+          const axis = pending.level ? event.clientY : event.clientX;
+          if (axis !== pending.latestX || event.altKey !== pending.bypass) {
+            applyDragMove(pending, axis, event.altKey, false);
           }
         }
         const current = drag.current!;
@@ -790,6 +826,11 @@ function useOriginalAudioGesture(props: OriginalAudioPresentationProps, duration
         current.admission.commit(() => {
           if (!lifetime.canCommit(current.id ? 'item' : 'range')) return;
           if (current.id) {
+            if (current.level) {
+              if (current.level.volume !== current.level.initial)
+                props.editor?.patchOriginal(current.id, { volume: current.level.volume });
+              return;
+            }
             if (
               (current.edge === 'start' || current.edge === 'end') &&
               (current.from !== current.start || current.to !== current.end)

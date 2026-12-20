@@ -1,3 +1,5 @@
+import { projectSequenceVisuals } from '../../features/video/review/montage/materials';
+import { durationOf } from '../../features/video/review/document';
 import { useReviewRemoval } from './review-removal';
 import type { SpeedInterval } from '../../ui/key-speed';
 import { removeReviewGraphics } from '../../features/video/review/annotation-effects/types';
@@ -5,6 +7,7 @@ import { createLiveTool, startLiveArea, type LiveLayout } from './live-region-ed
 import {
   createReviewRectangle,
   movedRectangle,
+  moveReviewGroup,
   splitReviewRectangle,
   copyReviewGroup,
   editRectangleKeys,
@@ -456,7 +459,11 @@ export function useReviewAnnotationEffects(
   }, [geometryOwner.session, setGeometry, notifyMovement, bodyMeasurements]);
   const active = (owner: typeof args, controller: AbortController) =>
     mounted.current && latest.current.session === owner.session && !controller.signal.aborted;
-  const currentLane = () => args.session.getSnapshot().document.advancedContent.annotationEffects;
+  const currentLane = () => {
+    const { document } = args.session.getSnapshot();
+    return projectSequenceVisuals(document.sequence, document.advancedContent, true)
+      .annotationEffects;
+  };
   const parsedDocuments = useRef(
     new Map<
       string,
@@ -483,6 +490,7 @@ export function useReviewAnnotationEffects(
   const valid = (lane: ReviewAnnotationEffects, previousLane?: ReviewAnnotationEffects) => {
     const snapshot = args.session.getSnapshot();
     const workspace = snapshot.snapshot.workspace;
+    const duration = durationOf(snapshot.document, workspace.source);
     const single = singleChangedInstance(previousLane, lane);
     if (single) {
       // Unchanged instances keep exact references, IDs, and orders from the admitted lane;
@@ -498,9 +506,8 @@ export function useReviewAnnotationEffects(
       if (!document) return false;
       const maxEnd =
         parsed.visualAnchor || parsed.timeDomain !== 'result'
-          ? workspace.source.duration
-          : buildReviewTimeMap(workspace.source.duration, snapshot.document.edits).at(-1)
-              ?.resultEnd;
+          ? duration
+          : buildReviewTimeMap(duration, snapshot.document.edits).at(-1)?.resultEnd;
       return (
         (parsed.visualAnchor || (maxEnd !== undefined && parsed.end <= maxEnd)) &&
         reviewAnnotationEffectMatchesDocument(parsed, document, entry.sha256)
@@ -514,7 +521,7 @@ export function useReviewAnnotationEffects(
       hasAnchoredText ||
       lane.instances.some((item) => !item.visualAnchor && item.timeDomain === 'result');
     const segments = needsSegments
-      ? buildReviewTimeMap(workspace.source.duration, snapshot.document.edits)
+      ? buildReviewTimeMap(duration, snapshot.document.edits)
       : undefined;
     const parsed = parseReviewAnnotationEffects(lane, hasAnchoredText ? segments : undefined);
     const needed = new Set(parsed?.instances.map((item) => item.snapshotId));
@@ -536,7 +543,7 @@ export function useReviewAnnotationEffects(
         const entry = snapshots.get(item.snapshotId);
         return (
           (item.visualAnchor ||
-            item.end <= (item.timeDomain === 'result' ? resultEnd! : workspace.source.duration)) &&
+            item.end <= (item.timeDomain === 'result' ? resultEnd! : duration)) &&
           entry?.document &&
           reviewAnnotationEffectMatchesDocument(item, entry.document, entry.sha256)
         );
@@ -813,10 +820,29 @@ export function useReviewAnnotationEffects(
         setFailure('stale');
         return false as const;
       }
-      return replaceClip(
-        lane,
-        'kind' in value.after ? movedRectangle(value.before, value.after) : value.after
+      if (!('kind' in item && 'kind' in value.after)) return replaceClip(lane, value.after);
+      const after = movedRectangle(item, value.after);
+      const updated = replaceClip(lane, after);
+      if (
+        item.start === after.start ||
+        !lane.textClips?.some((clip) => clip.parent?.id === item.id)
+      )
+        return updated;
+      const { document, snapshot } = args.session.getSnapshot();
+      const segments = buildReviewTimeMap(
+        durationOf(document, snapshot.workspace.source),
+        document.edits
       );
+      try {
+        return moveReviewGroup(updated, item, after, segments);
+      } catch (error) {
+        setFailure(
+          error instanceof Error && error.message === 'group-out-of-range'
+            ? 'groupRange'
+            : 'invalid'
+        );
+        return false as const;
+      }
     };
     const finish = () => {
       if (draft.current === value) cancelGesture();
@@ -930,12 +956,16 @@ export function useReviewAnnotationEffects(
     if (!before || (args.commands && !context)) return;
     void execute(async (owner, controller) => {
       const state = owner.session.getSnapshot();
-      const source = state.document.advancedContent.annotationEffects;
+      const source = projectSequenceVisuals(
+        state.document.sequence,
+        state.document.advancedContent,
+        true
+      ).annotationEffects;
       const current = findClip(source, id);
       if (
         !source ||
         !current ||
-        (action === 'group' && !sameLane(initial, source)) ||
+        !sameLane(initial, source) ||
         !sameClip(before, current) ||
         (context && !owner.commands?.isCurrent(context, 'temporal'))
       ) {
@@ -943,7 +973,7 @@ export function useReviewAnnotationEffects(
         return false;
       }
       const segments = buildReviewTimeMap(
-        state.snapshot.workspace.source.duration,
+        durationOf(state.document, state.snapshot.workspace.source),
         state.document.edits
       );
       const result =

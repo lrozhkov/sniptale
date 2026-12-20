@@ -34,14 +34,14 @@ function publish(message) {
     }
     return;
   }
-  const refreshLibrary = !current && opening && !message.media;
+  const refreshLibrary = !current && opening && !message.projectId;
   opening = message.generation;
   if (refreshLibrary) {
     globalThis.dispatchEvent(new Event('sniptale-library-changed'));
     globalThis.dispatchEvent(new Event('sniptale-views-changed'));
   }
   if ('resume' in message) {
-    if (!current || current.generation !== opening || current.media.url !== message.media?.url)
+    if (!current || current.generation !== opening || current.media?.url !== message.media?.url)
       throw Error('stale');
     if (message.resume) current.receive(message.resume);
     status.style.display = 'none';
@@ -50,7 +50,7 @@ function publish(message) {
   if (
     current &&
     current.generation === message.generation &&
-    current.media.url === message.media?.url &&
+    current.media?.url === message.media?.url &&
     message.view
   ) {
     current.replace(message.view);
@@ -59,7 +59,7 @@ function publish(message) {
   }
   if (current) void current.resource.session.dispose();
   current =
-    message.media && message.view
+    (message.media || message.view?.workspaceOnly) && message.view
       ? {
           generation: message.generation,
           projectId: message.projectId,
@@ -238,8 +238,8 @@ function connect(token) {
       version: current?.version() ?? opening,
       change: { kind: 'navigate', projectId },
     });
-  connection.newProject = (generation, version) =>
-    call({ type: 'edit', generation, version, change: { kind: 'new-project' } });
+  connection.newProject = (generation, version, sourceId) =>
+    call({ type: 'edit', generation, version, change: { kind: 'new-project', sourceId } });
   connection.create = (id) =>
     call({ type: 'edit', generation: opening, version: opening, change: { kind: 'create', id } });
   connection.archive = (change) =>

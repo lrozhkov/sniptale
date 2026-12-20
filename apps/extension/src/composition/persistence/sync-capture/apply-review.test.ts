@@ -1,3 +1,4 @@
+import '../infrastructure/indexed-db/fake-indexed-db.test-support';
 import { deferCheckpointInTransaction, consumeCheckpointInTransaction } from './checkpoints';
 import {
   buildRecordingMediaEntry,
@@ -23,6 +24,10 @@ import { parseVideoWorkspace } from '../review-workspaces/parser';
 import { saveVideoWorkspaceDraft, commitVideoWorkspace } from '../review-workspaces/store';
 import { deleteVideoWorkspaceProject } from '../review-workspaces/project-commands';
 import { updateQuickEditBackground } from '../../../features/video/review/advanced/background';
+import { createQuickEditAdvancedContent } from '../../../features/video/review/advanced/defaults';
+import { createSequence } from '../../../features/video/review/montage/clips';
+import { planSequenceEdit } from '../../../features/video/review/montage/history';
+import { replayReviewHistory } from '../../../features/video/review/document';
 import type { AssetRef } from '../assets/contracts';
 import { digestCapturedMediaRows } from './freeze';
 import { captureRootKey } from './contracts';
@@ -75,12 +80,13 @@ function current(id = mediaId) {
   if (!value) throw new Error('Missing native review');
   return value;
 }
-function input(id = mediaId): ApplyPreparedVideoReviewReplicaInput {
+function registerOriginal(name: string, size: number) {
+  const mediaId = 'project-asset:' + name;
   const source = createProjectAssetEntry({
-    id: 'original',
-    assetId: 'original-bytes',
+    id: name,
+    assetId: name + '-bytes',
     mimeType: 'video/webm',
-    size: 6,
+    size,
   });
   const ref: AssetRef = {
     assetId: source.assetId,
@@ -121,6 +127,10 @@ function input(id = mediaId): ApplyPreparedVideoReviewReplicaInput {
     basis: ['source-operation'],
     nativeDigest: digestCapturedMediaRows({ media, projectAsset: source, ref }),
   });
+  return { entry: media, ref, expectedGeneration: 1, expectedBasis: ['source-operation'] };
+}
+function input(id = mediaId): ApplyPreparedVideoReviewReplicaInput {
+  const dependency = registerOriginal('original', 6);
   return {
     root: {
       review: {
@@ -129,7 +139,7 @@ function input(id = mediaId): ApplyPreparedVideoReviewReplicaInput {
             ...structuredClone(template),
             aggregateId: id,
             ...(id === mediaId ? {} : { sourceMediaId: mediaId }),
-            sourceAssetId: ref.assetId,
+            sourceAssetId: dependency.ref.assetId,
             history: [],
             cursor: 0,
           },
@@ -148,9 +158,7 @@ function input(id = mediaId): ApplyPreparedVideoReviewReplicaInput {
     expectedLocalGeneration: 0,
     expectedBasis: [],
     expectedWorkspaceRevision: null,
-    dependencies: [
-      { entry: media, ref, expectedGeneration: 1, expectedBasis: ['source-operation'] },
-    ],
+    dependencies: [dependency],
   };
 }
 function replacement(
@@ -180,6 +188,120 @@ beforeEach(() => {
     createdAt: 1,
     connectionGeneration: 1,
   });
+});
+
+it('admits independently saved incoming originals without publishing a duplicate review', async () => {
+  const incoming = input();
+  const dependency = incoming.dependencies[0]!;
+  const entry = {
+    ...dependency.entry,
+    savedIndependently: true,
+    originalSaveId: crypto.randomUUID(),
+  };
+  table('media_library').set(entry.id, entry);
+  dependency.entry = entry;
+  await applyPreparedVideoReviewReplica(incoming);
+  const previous = structuredClone(fixture.rows);
+  await applyPreparedVideoReviewReplica(incoming);
+  expect(fixture.rows).toEqual(previous);
+  expect(table('media_library').get(entry.id)).toEqual(entry);
+});
+
+it('changes the active video to B, refuses missing Undo material, and commits a retry only once', async () => {
+  const id = 'project-asset:quick-project:montage';
+  const initial = input(id);
+  const a = initial.dependencies[0]!;
+  const b = registerOriginal('replacement', 9);
+  const first = {
+    ...template.source,
+    hasAudio: true,
+    id: 'A',
+    assetId: a.ref.assetId,
+    mediaId: a.entry.id,
+  };
+  const second = {
+    ...first,
+    id: 'B',
+    assetId: b.ref.assetId,
+    mediaId: b.entry.id,
+    size: b.ref.size,
+    duration: 4,
+  };
+  const trackId = 'video';
+  const sequence = createSequence(first, { clipId: 'original', occurrenceId: 'first', trackId });
+  const insert = planSequenceEdit(
+    sequence,
+    {
+      kind: 'insert',
+      trackId,
+      source: second,
+      time: 2,
+      newTrack: false,
+      ripple: true,
+    },
+    () => crypto.randomUUID()
+  )!;
+  const remove = planSequenceEdit(
+    insert.after,
+    {
+      kind: 'remove',
+      trackId,
+      clipId: 'original',
+      ripple: true,
+    },
+    () => crypto.randomUUID()
+  )!;
+  initial.root.review.workspace = {
+    ...initial.root.review.workspace,
+    formatVersion: 5,
+    cursor: 1,
+    baseline: {
+      sequence,
+      annotations: [],
+      edits: [],
+      canvasComments: [],
+      advancedContent: createQuickEditAdvancedContent(),
+    },
+    history: [
+      { id: 'insert', at: 1, target: 'sequence', action: 'insert', change: insert.change },
+      { id: 'remove', at: 2, target: 'sequence', action: 'remove', change: remove.change },
+    ],
+  };
+  initial.dependencies = [a, b];
+  await applyPreparedVideoReviewReplica(initial);
+  const update = replacement(initial);
+  update.root.sourceMediaId = second.mediaId;
+  update.root.review.workspace = {
+    ...update.root.review.workspace,
+    cursor: 2,
+    sourceMediaId: second.mediaId,
+    sourceAssetId: second.assetId,
+  };
+  const before = structuredClone(fixture.rows);
+  await expect(applyPreparedVideoReviewReplica({ ...update, dependencies: [b] })).rejects.toThrow();
+  await expect(
+    applyPreparedVideoReviewReplica({
+      ...update,
+      dependencies: [b, { ...a, expectedGeneration: a.expectedGeneration + 1 }],
+    })
+  ).rejects.toThrow();
+  expect(fixture.rows).toEqual(before);
+  fail = 'sync_capture';
+  await expect(applyPreparedVideoReviewReplica(update)).rejects.toThrow();
+  expect(fixture.rows).toEqual(before);
+  fail = undefined;
+  await applyPreparedVideoReviewReplica(update);
+  const accepted = current(id);
+  expect(accepted.cursor).toBe(2);
+  expect(
+    replayReviewHistory(accepted.history, 1, accepted.source, accepted.baseline).sequence
+  ).toEqual(insert.after);
+  expect(
+    replayReviewHistory(accepted.history, 2, accepted.source, accepted.baseline).sequence
+  ).toEqual(remove.after);
+  await applyPreparedVideoReviewReplica(update);
+  expect(current(id)).toEqual(accepted);
+  expect(table('media_library')).toEqual(before.get('media_library'));
 });
 
 it('applies default and archived reviews through native consumers without fake Library rows', async () => {

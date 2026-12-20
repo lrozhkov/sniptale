@@ -109,7 +109,10 @@ export function useZoomPreviewSource(file: ReviewOriginal | null): ZoomPreviewFr
     load: ZoomPreviewFrameLoader;
   } | null>(null);
   useEffect(() => {
-    if (!file) return;
+    if (!file) {
+      setSource(null);
+      return;
+    }
     const owner = new AbortController();
     const url = 'url' in file ? file.url : URL.createObjectURL(file);
     const video = document.createElement('video');

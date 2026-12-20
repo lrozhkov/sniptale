@@ -1,0 +1,167 @@
+import type { QuickEditUiState } from '../../features/video/review/advanced/types';
+import { previewSequencePaint, type SequencePaintPreview } from './sequence-styles';
+import { layerContent } from '../../features/video/review/montage/layer-content';
+import {
+  type Dispatch,
+  type SetStateAction,
+  createContext,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+} from 'react';
+import { effectiveSequence } from '../../features/video/review/montage/output';
+import { sameReviewValue } from '../../features/video/review/history-value';
+import type { ReviewSequence } from '../../features/video/review/montage/model';
+import {
+  prepareSequenceExecution,
+  type ReviewSequenceExecution,
+} from '../../workflows/video-review/sequence-frames';
+import type { ReviewSequenceMediaView } from '../../workflows/video-review/sequence-media';
+import type { LoadedReview } from './use-session';
+
+export const ReviewSequencePaint = createContext<
+  Dispatch<SetStateAction<SequencePaintPreview | undefined>> | undefined
+>(undefined);
+// Local to the open project. Hand off the result cursor only when replacing the media reader.
+export const ReviewSequenceCursor = createContext<{ current: number } | null>(null);
+export const ReviewSequenceContext = createContext<ReviewSequenceExecution | undefined>(undefined);
+
+export function useSequenceExecution() {
+  return useContext(ReviewSequenceContext);
+}
+
+/** Session replay can reconstruct equal immutable inputs. Compare only the
+ * fragment this consumer actually reads. Never publish an abandoned render. */
+export function useSequenceValue<T>(value: T): T {
+  const committed = useRef(value);
+  const stable =
+    committed.current === value || sameReviewValue(committed.current, value)
+      ? committed.current
+      : value;
+  useLayoutEffect(() => {
+    committed.current = stable;
+  }, [stable]);
+  return stable;
+}
+
+/** Keep material leases out of React render. Abandoned renders never acquire media. */
+export function useSequenceResource(
+  loaded: LoadedReview,
+  buffer?: QuickEditUiState,
+  preview?: SequencePaintPreview
+) {
+  const { session, sequenceMedia } = loaded;
+  const last = useRef<ReviewSequence | undefined>(undefined);
+  const authored = useSyncExternalStore(session.subscribe, () => {
+    const next = session.getSnapshot().document.sequence;
+    if (last.current !== next && !sameReviewValue(last.current, next)) last.current = next;
+    return last.current;
+  });
+  const savedUi = useSyncExternalStore(
+    session.subscribe,
+    () => session.getSnapshot().snapshot.workspace.advanced.ui
+  );
+  const ui = buffer ?? savedUi;
+  const snapshots = useSyncExternalStore(
+    session.subscribe,
+    () => session.getSnapshot().snapshot.workspace.effectSnapshots
+  );
+  const mode = ui.mode;
+  const sequence = useMemo(() => authored && effectiveSequence(authored, mode), [authored, mode]);
+  const previousContent = useRef<
+    import('../../features/video/review/types').ReviewDocument['advancedContent'] | undefined
+  >(undefined);
+  const content = useSyncExternalStore(session.subscribe, () => {
+    const next = session.getSnapshot().document.advancedContent;
+    if (next !== previousContent.current && !sameReviewValue(next, previousContent.current))
+      previousContent.current = next;
+    return previousContent.current;
+  });
+  const canvas = loaded.snapshot.workspace.source;
+  const sources = useSequenceValue(sequence?.sources);
+  const bound = useMemo(() => {
+    if (!sources || !sequenceMedia) return;
+    let view: ReviewSequenceMediaView | undefined;
+    let closed = false;
+    const media: ReviewSequenceExecution['media'] = {
+      read(sourceId, signal) {
+        signal.throwIfAborted();
+        if (closed) return Promise.reject(new DOMException('Closed sequence', 'AbortError'));
+        view ??= sequenceMedia.bind({ sources }, new AbortController().signal);
+        return view.read(sourceId, signal);
+      },
+    };
+    return {
+      media,
+      activate() {
+        closed = false;
+        return () => {
+          closed = true;
+          view?.release();
+          view = undefined;
+        };
+      },
+    };
+  }, [sources, sequenceMedia]);
+  useLayoutEffect(() => bound?.activate(), [bound]);
+  const paint = useMemo(
+    () => (sequence && mode === 'advanced' ? previewSequencePaint(sequence, preview) : sequence),
+    [sequence, preview, mode]
+  );
+  const montage = useMemo(
+    () =>
+      paint &&
+      bound && {
+        ...prepareSequenceExecution(
+          paint,
+          canvas,
+          bound.media,
+          content && layerContent(content, ui),
+          snapshots,
+          ui
+        ),
+        live: true,
+      },
+    [paint, canvas, bound, content, ui, snapshots]
+  );
+  const duration = montage?.projection.duration;
+  const resource = useMemo(
+    () => (duration ? { ...loaded, source: { ...canvas, duration } } : loaded),
+    [loaded, duration, canvas]
+  );
+  return { resource, montage };
+}
+
+/** Transport's media port for a decoded result. Web Audio remains the playback reference. */
+export function createSequencePlayhead(now: () => number) {
+  let anchor = 0;
+  let started: number | null = null;
+  const time = () => anchor + (started === null ? 0 : Math.max(0, now() - started) / 1000);
+  return {
+    read(sourceId: string, duration: number) {
+      const current = Math.min(duration, time());
+      return {
+        sourceId,
+        time: current,
+        paused: started === null,
+        ended: current >= duration,
+        seeking: false,
+        readyState: 4,
+        errorCode: null,
+      };
+    },
+    seek(value: number) {
+      anchor = value;
+      if (started !== null) started = now();
+    },
+    play() {
+      started ??= now();
+    },
+    pause() {
+      anchor = time();
+      started = null;
+    },
+  };
+}

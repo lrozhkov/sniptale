@@ -40,6 +40,45 @@ async function setup(t, beforeRead) {
   };
 }
 
+test('confines sequence video and microphone ranges to the attached tab and generation', async (t) => {
+  const { get, media } = await setup(t);
+  const first = {},
+    other = {};
+  const request = {
+    generation: 'first',
+    reference: 'sequence:clip',
+    type: 'video/webm',
+    size: 100,
+  };
+  media.library(first, 'first', 'tab-1', true);
+  media.library(other, 'first', 'tab-2', true);
+  const one = media.attach(first, request);
+  const two = media.attach(other, request);
+  assert.notEqual(one.url, two.url);
+  const response = await get(one.url, 'bytes=1-3');
+  assert.equal(response.status, 206);
+  assert.equal(response.headers.get('content-type'), 'video/webm');
+  assert.deepEqual([...new Uint8Array(await response.arrayBuffer())], [1, 2, 3]);
+  const mic = media.attach(first, { ...request, reference: 'sequence:mic', type: 'audio/webm' });
+  assert.equal(
+    (await get(mic.url, undefined, {}, 'HEAD')).headers.get('content-type'),
+    'audio/webm'
+  );
+  const extra = media.attach(first, { ...request, reference: 'project-asset:a' });
+  assert.equal(
+    (await get(extra.url, undefined, {}, 'HEAD')).headers.get('content-type'),
+    'application/octet-stream'
+  );
+  media.disconnect(first);
+  assert.equal((await get(one.url)).status, 403);
+  assert.equal((await get(two.url, 'bytes=2-3')).status, 206);
+  media.library(first, 'first', 'tab-1', true);
+  assert.equal(media.attach(first, request).url, one.url);
+  media.library(first, 'second', 'tab-1', true);
+  assert.equal(media.attach(first, request), null);
+  assert.equal((await get(one.url)).status, 403);
+});
+
 test('serves bounded original bytes and rejects foreign and invalid requests before reading', async (t) => {
   const { get, grant, reads } = await setup(t);
   const { url } = grant({});

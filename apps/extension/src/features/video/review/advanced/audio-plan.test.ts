@@ -83,6 +83,44 @@ const entry = (patch: Partial<QuickEditAudioPlanEntry>): QuickEditAudioPlanEntry
 });
 
 describe('buildQuickEditAudioPlan', () => {
+  it('schedules absolute sequence automation with a right-continuous seek at a step', () => {
+    const placement = entry({
+      lane: 'original',
+      source: { kind: 'sequence', sourceId: 'A' },
+      sourceOffset: 2,
+      playbackRate: 2,
+      sequenceGain: [
+        [0, 0.8],
+        [2, 0.2],
+        [2, 0],
+        [3, 0],
+        [3, 1],
+        [4, 1],
+      ],
+    });
+    expect(quickEditAudioSourceKey(placement.source)).not.toBe(
+      quickEditAudioSourceKey({ kind: 'project', assetId: 'A' })
+    );
+    const schedule = (time: number) =>
+      planQuickEditClipPlayback({ entry: placement, outputTime: time, audioNow: 10 })!;
+    expect(schedule(3).envelope).toEqual([
+      [10, 0.5],
+      [11, 0.2],
+      [11, 0],
+      [12, 0],
+      [12, 1],
+      [13, 1],
+    ]);
+    expect(schedule(4).offset).toBe(6);
+    expect(schedule(4).envelope[0]).toEqual([10, 0]);
+    expect(schedule(5).envelope[0]).toEqual([10, 1]);
+    expect(
+      buildQuickEditClipEnvelope({ entry: placement, elapsed: 1, until: 2, duration: 4 })
+    ).toEqual([
+      [1, 0.5],
+      [2, 0.2],
+    ]);
+  });
   it('projects both lanes and mutes into the entry volume', () => {
     expect(
       buildQuickEditAudioPlan({

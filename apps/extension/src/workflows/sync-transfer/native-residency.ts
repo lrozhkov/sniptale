@@ -219,6 +219,24 @@ export async function isNativeEditingRootReady(
   });
 }
 
+/** Recheck the admitted closure after an unsuccessful download. This does not grant
+ * native readiness for export, backup or any resource outside the retained originals. */
+export async function hasOnlyMissingReviewOriginals(
+  root: { rootKind: 'video-review' | 'media'; rootId: string },
+  retained: ReadonlySet<string>
+): Promise<boolean> {
+  const db = await initDB();
+  return runWithAssetResourceRead(async () => {
+    let missing = false;
+    for (const resource of await loadResources(db, root)) {
+      if (await localBytes(resource)) continue;
+      if (resource.kind !== 'opfs' || !retained.has(resource.ref.assetId)) return false;
+      missing = true;
+    }
+    return missing;
+  });
+}
+
 interface NativePreparationArgs {
   binding: SyncConnectionBinding;
   authorization: SyncConnectionIdentity;

@@ -437,6 +437,7 @@ it('exposes family modes and both transitions for selected Style intervals', asy
 
   await act(async () => root.render(renderSelected({})));
   const tabs = styleTabs(host);
+  expect(tabs[0]!.closest('[data-variant]')?.getAttribute('data-variant')).toBe('track');
   expect(tabs.map((tab) => tab.getAttribute('aria-label'))).toEqual([
     'gallery.videoReview.background',
     'gallery.videoReview.styleHeader',

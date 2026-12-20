@@ -9,6 +9,9 @@ import { isReviewSpeedRate } from './speed';
 import { CANVAS_COMMENT_LIMITS } from './comments';
 import { loadQuickEditAdvancedContentState } from './advanced/validation';
 import { buildReviewTimeMap } from './timeline';
+import { parseReviewSequence, parseSequenceOperation } from './montage/parser';
+import { reviewHistoryContent } from './history-value';
+import { sequenceBindingsFit } from './montage/anchors';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import type {
   CanvasComment,
@@ -20,7 +23,6 @@ import type {
   ReviewEditPolicyFlags,
   ReviewOperation,
   ReviewRegion,
-  ReviewSource,
   ReviewDocument,
 } from './types';
 
@@ -39,7 +41,8 @@ export function parseReviewDocumentBaseline(
   if (
     !isRecord(value) ||
     Object.keys(value).some(
-      (key) => !['annotations', 'edits', 'canvasComments', 'advancedContent'].includes(key)
+      (key) =>
+        !['annotations', 'edits', 'canvasComments', 'advancedContent', 'sequence'].includes(key)
     )
   )
     return null;
@@ -48,13 +51,18 @@ export function parseReviewDocumentBaseline(
   const canvasComments = value['canvasComments'];
   if (!Array.isArray(annotations) || !Array.isArray(edits) || !Array.isArray(canvasComments))
     return null;
+  const sequence = 'sequence' in value ? parseReviewSequence(value['sequence']) : undefined;
+  if (sequence === null || (sequence && edits.length > 0)) return null;
   const advancedContent = loadQuickEditAdvancedContentState(value['advancedContent']);
-  if (!advancedContent) return null;
+  if (!advancedContent || (sequence && !sequenceBindingsFit(sequence, advancedContent)))
+    return null;
+  // A free note can outlive a shortened track. New anchors are bounded at their own revision.
+  const retainedTime = sequence ? Number.MAX_SAFE_INTEGER : duration;
   const annotationValues: ReviewAnnotation[] = [];
   const editValues: ReviewEdit[] = [];
   const commentValues: CanvasComment[] = [];
   for (const raw of annotations) {
-    const parsed = parseReviewAnnotation(raw, duration);
+    const parsed = parseReviewAnnotation(raw, retainedTime);
     if (!parsed) return null;
     annotationValues.push(parsed);
   }
@@ -64,7 +72,7 @@ export function parseReviewDocumentBaseline(
     editValues.push(parsed);
   }
   for (const raw of canvasComments) {
-    const parsed = parseCanvasComment(raw, duration);
+    const parsed = parseCanvasComment(raw, retainedTime);
     if (!parsed) return null;
     commentValues.push(parsed);
   }
@@ -84,6 +92,7 @@ export function parseReviewDocumentBaseline(
     items.sort((left, right) => left.id.localeCompare(right.id));
   }
   return {
+    ...(sequence ? { sequence } : {}),
     annotations: annotationValues,
     edits: editValues,
     canvasComments: commentValues,
@@ -91,43 +100,7 @@ export function parseReviewDocumentBaseline(
   };
 }
 
-function isVideoMimeType(value: unknown): value is string {
-  if (typeof value !== 'string' || value.includes('\r') || value.includes('\n')) return false;
-  const separator = value.indexOf(';');
-  const essence = separator < 0 ? value : value.slice(0, separator);
-  return /^video\/[a-z0-9.+-]+$/i.test(essence);
-}
-
-/** Associates decoder MIME facts with original bytes without discarding stored codec parameters. */
-export function sameReviewVideoContainer(inspected: string, original: string): boolean {
-  return (
-    isVideoMimeType(inspected) &&
-    isVideoMimeType(original) &&
-    inspected.split(';', 1)[0]!.toLowerCase() === original.split(';', 1)[0]!.toLowerCase()
-  );
-}
-
-/** Parses immutable media facts at the review boundary. */
-export function parseReviewSource(value: unknown): ReviewSource | null {
-  if (!isRecord(value)) return null;
-  const { duration, width, height, mimeType, size } = value;
-  if (
-    !finite(duration) ||
-    duration <= 0 ||
-    !finite(width) ||
-    !Number.isSafeInteger(width) ||
-    width <= 0 ||
-    !finite(height) ||
-    !Number.isSafeInteger(height) ||
-    height <= 0 ||
-    !isVideoMimeType(mimeType) ||
-    !finite(size) ||
-    !Number.isSafeInteger(size) ||
-    size <= 0
-  )
-    return null;
-  return { duration, width, height, mimeType, size };
-}
+export { parseReviewSource, sameReviewVideoContainer } from './source-identity';
 
 function parseAnchor(value: unknown, duration: number): ReviewNoteContext | null {
   if (!isRecord(value)) return null;
@@ -418,13 +391,10 @@ export function parseReviewOperation(
   freezeOperationValue(detached);
   // Register only deeply frozen before/after roots (O(1) WeakSet entries per operation);
   // marking every nested node bloats V8 ephemeron tables and regresses freeze/GC latency.
-  if (
-    detached.target === 'advancedContent' ||
-    detached.target === 'timelineDeleteBatch' ||
-    detached.target === 'timelineInsertBatch'
-  ) {
-    admittedImmutableValues.add(detached.before);
-    admittedImmutableValues.add(detached.after);
+  const content = reviewHistoryContent(detached);
+  if (content) {
+    admittedImmutableValues.add(content.before);
+    admittedImmutableValues.add(content.after);
   }
   admittedOperations.set(detached, { operation: detached, duration });
   return detached;
@@ -546,6 +516,7 @@ function parseReviewEditBatchDeleteSteps(
 function parseReviewOperationValue(value: unknown, duration: number): ReviewOperation | null {
   if (!isRecord(value) || !identity(value['id']) || !finite(value['at']) || value['at'] < 0)
     return null;
+  if (value['target'] === 'sequence') return parseSequenceOperation(value);
   const metadata = { id: value['id'], at: value['at'] };
   if (value['target'] === 'annotation') {
     const before =

@@ -5,6 +5,9 @@ import { ProductConfirmDialog } from '@sniptale/ui/product-feedback/confirm-dial
 import { translate } from '../../platform/i18n';
 import { ReviewButton } from './controls';
 import { ReviewHistoryResetChoices } from './history-reset-choices';
+import type { ReviewSequence } from '../../features/video/review/montage/model';
+import { ReviewOriginalChoices } from './project-sources';
+import { isSequenceVideo } from '../../features/video/review/source-identity';
 
 /** Choice, confirmation and submission share one disposable UI owner. */
 export function ReviewResetControl(props: {
@@ -12,11 +15,15 @@ export function ReviewResetControl(props: {
   cursor: number;
   autosaveEnabled: boolean;
   onStart(): Promise<unknown>;
-  onReset(): Promise<unknown>;
+  sequence?: ReviewSequence | undefined;
+  onReset(sourceId?: string): Promise<unknown>;
 }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [pending, setPending] = useState(false);
+  const [picked, setPicked] = useState<string>();
+  const sources = props.sequence?.sources.filter(isSequenceVideo);
+  const selected = sources?.length === 1 ? sources[0] : sources?.find((item) => item.id === picked);
   const submitting = useRef(false);
   const target = anchor?.closest('dialog') ?? anchor?.parentElement;
   const close = () => {
@@ -60,7 +67,10 @@ export function ReviewResetControl(props: {
           pending={pending || props.busy}
           onClose={close}
           onStart={() => void submit(props.onStart)}
-          onOriginal={() => setConfirming(true)}
+          onOriginal={() => {
+            setPicked(undefined);
+            setConfirming(true);
+          }}
         />
       ) : null}
       {anchor && target && confirming
@@ -72,10 +82,17 @@ export function ReviewResetControl(props: {
                 message={
                   <>
                     {translate('gallery.videoReview.resetOriginalWarning')}
+                    {sources && (
+                      <ReviewOriginalChoices
+                        sources={sources}
+                        selected={selected?.id}
+                        onSelect={setPicked}
+                      />
+                    )}
                     {!props.autosaveEnabled ? (
-                      <p className="mt-2">
+                      <span className="mt-2 block">
                         {translate('gallery.videoReview.resetOriginalLocalWarning')}
-                      </p>
+                      </span>
                     ) : null}
                   </>
                 }
@@ -84,7 +101,10 @@ export function ReviewResetControl(props: {
                 onCancel={() => {
                   if (!submitting.current) setConfirming(false);
                 }}
-                onConfirm={() => submit(props.onReset)}
+                confirmDisabled={!!sources && !selected}
+                onConfirm={() =>
+                  submit(() => (selected ? props.onReset(selected.id) : props.onReset()))
+                }
               />
             </div>,
             target

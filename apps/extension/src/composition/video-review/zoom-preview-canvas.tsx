@@ -27,7 +27,7 @@ import { drawSceneSpotlights } from '../../features/video/composition/draw/spotl
 type ZoomCanvasProps = ZoomPreviewGpuInput & {
   disabled?: boolean | undefined;
   onBackend?: ((gpu: boolean) => void) | undefined;
-  onPaintReady?: ((ready: boolean) => void) | undefined;
+  onPaintReady?: ((ready: boolean, failed?: boolean) => void) | undefined;
   onPresented?: ((input: ZoomPreviewGpuInput) => void) | undefined;
   onPreview?:
     | ((center: { centerX: number; centerY: number; scale?: number } | null) => void)
@@ -67,7 +67,7 @@ export function ZoomPreviewCanvas(props: ZoomCanvasProps) {
           output={props.output}
         />
       ) : null}
-      {spatialFailure ? (
+      {spatialFailure && !props.onPaintReady ? (
         <div role="alert" className="relative z-20 p-2 text-xs">
           {translate('gallery.videoReview.spatialUnavailable')}
           <ReviewButton label={translate('gallery.videoReview.retry')} onClick={retrySpatial} />
@@ -437,7 +437,7 @@ export function useZoomPreviewCanvasPaint(
   canvasRef: RefObject<HTMLCanvasElement | null>,
   props: ZoomPreviewGpuInput & {
     onBackend?: ((gpu: boolean) => void) | undefined;
-    onPaintReady?: ((ready: boolean) => void) | undefined;
+    onPaintReady?: ((ready: boolean, failed?: boolean) => void) | undefined;
     onPresented?: ((input: ZoomPreviewGpuInput) => void) | undefined;
   }
 ) {
@@ -459,130 +459,130 @@ export function useZoomPreviewCanvasPaint(
     painted.output.width === props.output.width &&
     painted.output.height === props.output.height;
   const [retry, setRetry] = useState(0);
-  const owner = useMemo(
-    () =>
-      createZoomPreviewPaintOwner({
-        backend,
-        publish(bitmap) {
-          const canvas = canvasRef.current;
-          const context = canvas?.getContext('2d');
-          if (!canvas || !context) throw new Error('Inspector canvas is unavailable.');
-          context.clearRect(0, 0, canvas.width, canvas.height);
-          context.drawImage(bitmap, 0, 0);
-        },
-        async fallback(input, signal) {
-          const canvas = canvasRef.current;
-          const context = canvas?.getContext('2d');
-          if (!canvas || !context) throw new Error('Inspector canvas is unavailable.');
-          const spatial = input.view === 'result' && !!input.camera.spatial;
-          if (spatial && !renderer.current)
-            renderer.current = createReviewSpatialSession(() => setFailure(true));
-          if (!spatial) {
-            renderer.current?.dispose();
-            renderer.current = null;
-          }
-          const paint = (frame = input.frame) => {
-            const cacheLensBase =
-              input.view === 'result' && !input.live && !!input.lensFrames?.length;
-            if (!cacheLensBase) releaseZoomLensBase(cache.current);
-            const key = zoomPaintKey(input, canvas, retry);
-            if (restoreZoomPaint(context, canvas, cache.current, key, input)) return;
-            cache.current.painted = null;
-            paintZoomPreview(context, {
-              currentTime: input.currentTime,
-              sourceFilters: input.sourceFilters,
-              sourceSize: input.sourceSize,
-              spatialRenderer: renderer.current ?? undefined,
-              background: input.background,
-              accent: '#4f7cff',
-              camera: input.camera,
-              cornerRadius: input.cornerRadius,
-              previewScale: input.previewScale ?? 1,
-              frame,
-              headerImage: input.headerImage,
-              height: canvas.height,
-              layout: input.layout,
-              view: input.view,
-              showControls: false,
-              width: canvas.width,
-            });
-            if (cacheLensBase) captureZoomLensBase(canvas, cache.current);
-            if (input.lensFrames?.length)
-              drawSceneSpotlights(context, canvas, null, input.lensFrames);
-            if (key !== null)
-              cache.current.painted = {
-                key,
-                lens: !!input.lensFrames?.length,
-                frame: input.frame,
-                header: input.headerImage,
-              };
-          };
-          if (input.frame?.image instanceof HTMLVideoElement) {
-            if (typeof VideoFrame === 'undefined') {
-              signal.throwIfAborted();
-              const rgb = canvas.ownerDocument.createElement('canvas');
-              rgb.width = input.frame.width;
-              rgb.height = input.frame.height;
-              try {
-                const sourceContext = rgb.getContext('2d');
-                if (!sourceContext) throw new Error('Inspector source canvas is unavailable.');
-                sourceContext.drawImage(input.frame.image, 0, 0, rgb.width, rgb.height);
-                signal.throwIfAborted();
-                paint({ ...input.frame, image: rgb });
-              } finally {
-                rgb.width = rgb.height = 0;
-              }
-              return;
-            }
-            const captured = await prepareDecodedVideoFrame(
-              new VideoFrame(input.frame.image),
-              signal
-            );
-            try {
-              signal.throwIfAborted();
-              paint({ ...input.frame, image: captured });
-            } finally {
-              captured.close();
-            }
-          } else {
+  const ownerRef = useRef<ReturnType<typeof createZoomPreviewPaintOwner> | null>(null);
+  useEffect(() => {
+    const mountedCache = cache.current;
+    const owner = createZoomPreviewPaintOwner({
+      backend,
+      publish(bitmap) {
+        const canvas = canvasRef.current;
+        const context = canvas?.getContext('2d');
+        if (!canvas || !context) throw new Error('Inspector canvas is unavailable.');
+        context.clearRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(bitmap, 0, 0);
+      },
+      async fallback(input, signal) {
+        const canvas = canvasRef.current;
+        const context = canvas?.getContext('2d');
+        if (!canvas || !context) throw new Error('Inspector canvas is unavailable.');
+        const spatial = input.view === 'result' && !!input.camera.spatial;
+        if (spatial && !renderer.current)
+          renderer.current = createReviewSpatialSession(() => setFailure(true));
+        if (!spatial) {
+          renderer.current?.dispose();
+          renderer.current = null;
+        }
+        const paint = (frame = input.frame) => {
+          const cacheLensBase =
+            input.view === 'result' && !input.live && !!input.lensFrames?.length;
+          if (!cacheLensBase) releaseZoomLensBase(cache.current);
+          const key = zoomPaintKey(input, canvas, retry);
+          if (restoreZoomPaint(context, canvas, cache.current, key, input)) return;
+          cache.current.painted = null;
+          paintZoomPreview(context, {
+            currentTime: input.currentTime,
+            sourceFilters: input.sourceFilters,
+            sourceSize: input.sourceSize,
+            spatialRenderer: renderer.current ?? undefined,
+            background: input.background,
+            accent: '#4f7cff',
+            camera: input.camera,
+            cornerRadius: input.cornerRadius,
+            previewScale: input.previewScale ?? 1,
+            frame,
+            headerImage: input.headerImage,
+            height: canvas.height,
+            layout: input.layout,
+            view: input.view,
+            showControls: false,
+            width: canvas.width,
+          });
+          if (cacheLensBase) captureZoomLensBase(canvas, cache.current);
+          if (input.lensFrames?.length)
+            drawSceneSpotlights(context, canvas, null, input.lensFrames);
+          if (key !== null)
+            cache.current.painted = {
+              key,
+              lens: !!input.lensFrames?.length,
+              frame: input.frame,
+              header: input.headerImage,
+            };
+        };
+        if (input.frame?.image instanceof HTMLVideoElement) {
+          if (typeof VideoFrame === 'undefined') {
             signal.throwIfAborted();
-            paint();
+            const rgb = canvas.ownerDocument.createElement('canvas');
+            rgb.width = input.frame.width;
+            rgb.height = input.frame.height;
+            try {
+              const sourceContext = rgb.getContext('2d');
+              if (!sourceContext) throw new Error('Inspector source canvas is unavailable.');
+              sourceContext.drawImage(input.frame.image, 0, 0, rgb.width, rgb.height);
+              signal.throwIfAborted();
+              paint({ ...input.frame, image: rgb });
+            } finally {
+              rgb.width = rgb.height = 0;
+            }
+            return;
           }
-        },
-        onBackend(gpu) {
-          setGpuActive(gpu);
-          setFailure(false);
-        },
-        onPresented(input) {
-          setPainted(input);
-          latest.current.onPresented?.(input);
-        },
-        onError() {
-          setFailure(true);
-        },
-      }),
-    [canvasRef, retry, backend]
-  );
-  useEffect(
-    () => () => {
+          const captured = await prepareDecodedVideoFrame(
+            new VideoFrame(input.frame.image),
+            signal
+          );
+          try {
+            signal.throwIfAborted();
+            paint({ ...input.frame, image: captured });
+          } finally {
+            captured.close();
+          }
+        } else {
+          signal.throwIfAborted();
+          paint();
+        }
+      },
+      onBackend(gpu) {
+        setGpuActive(gpu);
+        setFailure(false);
+      },
+      onPresented(input) {
+        setPainted(input);
+        latest.current.onPresented?.(input);
+      },
+      onError() {
+        setFailure(true);
+      },
+    });
+    ownerRef.current = owner;
+    return () => {
+      ownerRef.current = null;
       owner.dispose();
       renderer.current?.dispose();
       renderer.current = null;
-      releaseZoomLensBase(cache.current);
-      cache.current.painted = null;
-    },
-    [owner]
-  );
+      releaseZoomLensBase(mountedCache);
+      mountedCache.painted = null;
+    };
+  }, [canvasRef, retry, backend]);
   useEffect(() => {
-    owner.update(props);
-  }, [owner, props]);
+    ownerRef.current?.update(props);
+  }, [props, canvasRef, retry, backend]);
   const onBackend = props.onBackend;
   const onPaintReady = props.onPaintReady;
   useEffect(() => {
     onBackend?.(gpuActive);
   }, [onBackend, gpuActive]);
   useEffect(() => {
-    onPaintReady?.(paintReady);
-  }, [onPaintReady, paintReady]);
+    if (spatialFailure) onPaintReady?.(false, true);
+    else onPaintReady?.(paintReady);
+  }, [onPaintReady, paintReady, spatialFailure]);
   return { spatialFailure, gpuActive, retrySpatial: () => setRetry((value) => value + 1) };
 }

@@ -166,6 +166,27 @@ function item(id: string, kind: MediaLibraryItem['kind']): MediaLibraryItem {
     hasThumbnail: false,
   };
 }
+it('does not present a microphone WebM as video when choosing and replacing footage', async () => {
+  const audio = {
+    ...item('mic.webm', 'recording'),
+    mimeType: 'video/webm',
+    microphone: true as const,
+  };
+  library.list.mockResolvedValue([
+    item('video.webm', 'video'),
+    audio,
+    { ...audio, id: 'hidden', savedIndependently: false },
+  ]);
+  function Listing({ microphone }: { microphone: boolean }) {
+    const state = usePresentationLibrary('sequence', '', '', microphone);
+    return <span>{state.visibleItems.map((row) => row.id).join(',')}</span>;
+  }
+  await act(async () => root.render(<Listing microphone={false} />));
+  expect(host.textContent).toBe('video.webm');
+  await act(async () => root.render(<Listing microphone />));
+  expect(host.textContent).toBe('mic.webm');
+});
+
 it('offers only live matching media and passes identity without reading source bytes', async () => {
   const video = item('video.webm', 'video');
   library.list.mockResolvedValue([
@@ -262,6 +283,40 @@ function savedView(folderFilter: GallerySavedView['folderFilter']): GallerySaved
     },
   };
 }
+
+it('includes live video recordings and exports only for montage, including saved video filters', async () => {
+  const entry = (kind: MediaLibraryItem['kind']): MediaLibraryItem => ({
+    ...item(kind, kind),
+    mimeType: 'video/webm',
+    tags: ['work'],
+  });
+  library.list.mockResolvedValue([
+    entry('video'),
+    entry('recording'),
+    entry('export'),
+    { ...entry('recording'), id: 'hidden', savedIndependently: false },
+    { ...entry('export'), id: 'audio', mimeType: 'audio/mp4' },
+    {
+      ...entry('recording'),
+      id: 'trash',
+      lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 1, trashedAt: 2 },
+    },
+    { ...entry('recording'), id: 'other', tags: [] },
+  ]);
+  library.views.mockResolvedValue([savedView('recording'), savedView('screenshot')]);
+  function Listing({ kind }: { kind: 'sequence' | 'video' }) {
+    const { visibleItems, views } = usePresentationLibrary(kind, '', 'view:recording-filter');
+    return (
+      <span>
+        {views.length}:{visibleItems.map((row) => row.id).join(',')}
+      </span>
+    );
+  }
+  await act(async () => root.render(<Listing kind="sequence" />));
+  expect(host.textContent).toBe('1:video,recording,export');
+  await act(async () => root.render(<Listing kind="video" />));
+  expect(host.textContent).toBe('1:video');
+});
 
 it('intersects a saved image filter with its parent section instead of admitting tagged videos', async () => {
   library.list.mockResolvedValue(

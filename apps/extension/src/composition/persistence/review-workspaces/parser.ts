@@ -1,4 +1,5 @@
 import { EDITOR_HISTORY_LIMITS } from '../../../features/editor-history/policy';
+import { reviewHistoryContent } from '../../../features/video/review/history-value';
 import { parseWorkspaceProject } from './project-metadata';
 import { isDiscardedHeaderChange, replayStoredReviewHistory } from './legacy-header-history';
 import {
@@ -138,6 +139,7 @@ function usesIndependentFreezeSettings(operation: ReviewOperation): boolean {
       );
     case 'timelineDeleteBatch':
       return operation.edits.some(({ before }) => hasIndependentFreezeSettings(before));
+    case 'sequence':
     case 'advancedContent':
     case 'annotation':
     case 'canvasComment':
@@ -259,8 +261,22 @@ function matchesAdmittedOperationValue(raw: unknown, admitted: unknown): boolean
   return true;
 }
 
+/** A sequence can grow past the opening file. Replay checks each note on its actual revision. */
+export function workspaceOperationDuration(
+  format: VideoWorkspace['formatVersion'],
+  sourceDuration: number,
+  operation: unknown
+): number {
+  return format === 5 &&
+    isRecord(operation) &&
+    (operation['target'] === 'annotation' || operation['target'] === 'canvasComment')
+    ? Number.MAX_SAFE_INTEGER
+    : sourceDuration;
+}
+
 function parseWorkspaceHistory(
   raw: unknown[],
+  format: VideoWorkspace['formatVersion'],
   source: ReviewSource,
   report: Report,
   operationLifetime: ReviewOperationLifetime,
@@ -281,7 +297,11 @@ function parseWorkspaceHistory(
     const matched = candidate !== undefined && matchesAdmittedOperationValue(value, candidate);
     const operation = matched
       ? candidate
-      : parseReviewOperation(value, source.duration, operationLifetime);
+      : parseReviewOperation(
+          value,
+          workspaceOperationDuration(format, source.duration, value),
+          operationLifetime
+        );
     if (!operation || ids.has(operation.id)) {
       report({
         check: 'history-operation',
@@ -291,7 +311,12 @@ function parseWorkspaceHistory(
       return null;
     }
     ids.add(operation.id);
-    if (!matched && operation !== value && isDiscardedHeaderChange(value, operation))
+    if (
+      format !== 5 &&
+      !matched &&
+      operation !== value &&
+      isDiscardedHeaderChange(value, operation)
+    )
       discardedHeaderChanges.add(index);
     history.push(operation);
   }
@@ -333,6 +358,8 @@ function parseWorkspaceDocument(args: {
     args.report(replayFailure(error));
     return null;
   }
+  if (args.completeBaseline?.sequence && currentAdvanced)
+    return { ...replayed, advanced: currentAdvanced };
   let segments;
   try {
     segments = buildReviewTimeMap(args.source.duration, replayed.document.edits);
@@ -373,13 +400,10 @@ function validEffectSnapshotClosure(
   );
   const content = [
     advanced,
-    ...history.flatMap((operation) =>
-      operation.target === 'advancedContent' ||
-      operation.target === 'timelineDeleteBatch' ||
-      operation.target === 'timelineInsertBatch'
-        ? [operation.before, operation.after]
-        : []
-    ),
+    ...history.flatMap((operation) => {
+      const pair = reviewHistoryContent(operation);
+      return pair ? [pair.before, pair.after] : [];
+    }),
   ];
   return content.every((state) =>
     (state.annotationEffects?.instances ?? []).every((instance) => {
@@ -413,7 +437,8 @@ function parseWorkspace(
     (value['formatVersion'] !== 1 &&
       value['formatVersion'] !== 2 &&
       value['formatVersion'] !== 3 &&
-      value['formatVersion'] !== 4) ||
+      value['formatVersion'] !== 4 &&
+      value['formatVersion'] !== 5) ||
     !aggregateId(value['aggregateId']) ||
     (value['generation'] !== undefined && !aggregateId(value['generation'])) ||
     !aggregateId(value['sourceAssetId']) ||
@@ -429,13 +454,14 @@ function parseWorkspace(
     value['cursor'] > value['history'].length
   )
     return null;
-  const hasProject = value['formatVersion'] === 3 || value['formatVersion'] === 4;
+  const format = value['formatVersion'];
+  const hasProject = format === 3 || format === 4 || format === 5;
   const project = hasProject ? parseWorkspaceProject(value['project']) : undefined;
   if (project === null || (!hasProject && 'project' in value)) {
     report({ check: 'project-metadata', reason: 'invalid' });
     return null;
   }
-  const complete = value['formatVersion'] === 2 || value['formatVersion'] === 4;
+  const complete = format === 2 || format === 4 || format === 5;
   const source = parseReviewSource(value['source']);
   if (!source) {
     report({ check: 'source-metadata', reason: 'invalid' });
@@ -444,22 +470,28 @@ function parseWorkspace(
   const completeBaseline = complete
     ? parseReviewDocumentBaseline(value['baseline'], source.duration)
     : undefined;
-  if (completeBaseline === null || (!complete && 'baseline' in value)) return null;
+  if (
+    completeBaseline === null ||
+    (!complete && 'baseline' in value) ||
+    (format === 5) !== (completeBaseline?.sequence !== undefined)
+  )
+    return null;
   const alignedReference =
     operationLifetime === 'transient' &&
-    value['formatVersion'] === 4 &&
+    (format === 4 || format === 5) &&
     completeBaseline !== undefined
       ? getAdmittedVideoWorkspaceSnapshot(alignWith)
       : null;
   const alignedHistory =
     alignedReference &&
-    alignedReference.formatVersion === 4 &&
+    alignedReference.formatVersion === format &&
     alignedReference.baseline !== undefined &&
     alignedReference.source.duration === source.duration
       ? alignedReference.history
       : undefined;
   const admitted = parseWorkspaceHistory(
     value['history'],
+    format,
     source,
     report,
     operationLifetime,
@@ -710,20 +742,23 @@ export function prepareCanonicalVideoWorkspaceAppend(
     history.some((retained) => retained.id === operation.id)
   )
     return null;
-  let segments;
-  try {
-    segments = buildReviewTimeMap(previous.source.duration, document.edits);
-  } catch {
-    return null;
-  }
-  if (
-    document.advancedContent.annotationEffects?.textClips?.some((clip) => clip.visualAnchor) &&
-    !reviewAnnotationTextWorkFitsSegments(
-      document.advancedContent.annotationEffects.textClips,
-      segments
+  if ((previous.formatVersion === 5) !== (document.sequence !== undefined)) return null;
+  if (!document.sequence) {
+    let segments;
+    try {
+      segments = buildReviewTimeMap(previous.source.duration, document.edits);
+    } catch {
+      return null;
+    }
+    if (
+      document.advancedContent.annotationEffects?.textClips?.some((clip) => clip.visualAnchor) &&
+      !reviewAnnotationTextWorkFitsSegments(
+        document.advancedContent.annotationEffects.textClips,
+        segments
+      )
     )
-  )
-    return null;
+      return null;
+  }
   const candidate = pruneReviewAnnotationEffectSnapshots(
     withoutVideoWorkspaceTyping({
       ...previous,
@@ -738,11 +773,7 @@ export function prepareCanonicalVideoWorkspaceAppend(
     !validEffectSnapshotClosure(
       candidate.effectSnapshots ?? [],
       candidate.advanced,
-      operation.target === 'advancedContent' ||
-        operation.target === 'timelineDeleteBatch' ||
-        operation.target === 'timelineInsertBatch'
-        ? [operation]
-        : [],
+      reviewHistoryContent(operation) ? [operation] : [],
       previous.source.duration
     )
   )
@@ -781,9 +812,9 @@ export function alignWorkspaceHistoryOperations(
   const admitted = getAdmittedVideoWorkspaceSnapshot(reference);
   if (
     !admitted ||
-    admitted.formatVersion !== 4 ||
+    (admitted.formatVersion !== 4 && admitted.formatVersion !== 5) ||
     admitted.baseline === undefined ||
-    workspace.formatVersion !== 4 ||
+    workspace.formatVersion !== admitted.formatVersion ||
     workspace.baseline === undefined ||
     workspace.source.duration !== admitted.source.duration
   )
@@ -812,14 +843,14 @@ export function prepareCanonicalWarmVideoWorkspaceSave(args: {
   const base = admittedWorkspaces.get(args.captured);
   if (
     !base ||
-    base.formatVersion !== 4 ||
+    (base.formatVersion !== 4 && base.formatVersion !== 5) ||
     base.baseline === undefined ||
     args.previous.aggregateId !== base.aggregateId ||
     args.previous.generation !== base.generation ||
     args.previous.sourceAssetId !== base.sourceAssetId ||
     args.previous.sourceMediaId !== base.sourceMediaId ||
     !sameReviewWorkspaceValue(args.previous.source, base.source) ||
-    args.previous.formatVersion !== 4 ||
+    args.previous.formatVersion !== base.formatVersion ||
     args.previous.baseline === undefined ||
     !timestamp(args.previous.createdAt) ||
     !timestamp(args.updatedAt) ||
@@ -906,7 +937,8 @@ function matchesAdmittedWorkspace(workspace: VideoWorkspace, admitted: VideoWork
   ) {
     return false;
   }
-  const hasProject = admitted.formatVersion === 3 || admitted.formatVersion === 4;
+  const hasProject =
+    admitted.formatVersion === 3 || admitted.formatVersion === 4 || admitted.formatVersion === 5;
   if (
     hasProject
       ? !sameReviewWorkspaceValue(workspace.project, admitted.project)
@@ -914,7 +946,8 @@ function matchesAdmittedWorkspace(workspace: VideoWorkspace, admitted: VideoWork
   ) {
     return false;
   }
-  const complete = admitted.formatVersion === 2 || admitted.formatVersion === 4;
+  const complete =
+    admitted.formatVersion === 2 || admitted.formatVersion === 4 || admitted.formatVersion === 5;
   if (
     complete
       ? !sameReviewWorkspaceValue(workspace.baseline, admitted.baseline)
@@ -1166,7 +1199,7 @@ export function tryAdmitLocalTypingChange(
   if (
     !admitted ||
     !currentDocument ||
-    admitted.formatVersion !== 4 ||
+    (admitted.formatVersion !== 4 && admitted.formatVersion !== 5) ||
     admitted.baseline === undefined ||
     admittedEffectSnapshotsReferenced.get(admitted) !== true ||
     !matchesAdmittedWorkspace(workspace, admitted) ||
@@ -1258,7 +1291,10 @@ function admitLocalHistoryTail(
     admittedHistoryBytes.set(nextSnapshot, nextBytes);
     return { status: 'admitted', workspace: nextWorkspace };
   }
-  if (admitted.formatVersion !== 4 || admitted.baseline === undefined) {
+  if (
+    (admitted.formatVersion !== 4 && admitted.formatVersion !== 5) ||
+    admitted.baseline === undefined
+  ) {
     return { status: 'fallback' };
   }
   let foldedBaseline: ReviewDocument = admitted.baseline;
@@ -1326,4 +1362,20 @@ function admitLocalHistoryTail(
   admittedEffectSnapshotsReferenced.set(nextSnapshot, allEffectSnapshotsReferenced);
   admittedHistoryBytes.set(nextSnapshot, remainingBytes);
   return { status: 'admitted', workspace: nextWorkspace };
+}
+
+/**
+ * Sequence drafts survive Undo and can point past the original or the restored timeline.
+ * Validate new writes separately against the current editable duration.
+ */
+export function parseRetainedVideoWorkspaceDraft(
+  value: unknown,
+  workspace: Pick<VideoWorkspace, 'formatVersion' | 'source'> | null | undefined
+) {
+  return workspace
+    ? parseVideoWorkspaceDraft(
+        value,
+        workspace.formatVersion === 5 ? Number.MAX_SAFE_INTEGER : workspace.source.duration
+      )
+    : null;
 }

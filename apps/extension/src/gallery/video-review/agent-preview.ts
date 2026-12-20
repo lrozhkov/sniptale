@@ -8,6 +8,9 @@ import { exportReviewedVideo } from '../../workflows/video-review/export-lifecyc
 import { probeReviewVideo } from '../../workflows/video-review/freeze-frame';
 import { extractReviewSpeechWav } from '../../workflows/video-review/speech-audio';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
+import { effectiveSequence } from '../../features/video/review/montage/output';
+import { sequenceDuration } from '../../features/video/review/montage/clock';
+import { isSequenceVideo } from '../../features/video/review/source-identity';
 import type { LoadedReview } from '../../composition/video-review/use-session';
 import type { useReviewExport } from '../../composition/video-review/use-export';
 
@@ -128,7 +131,8 @@ async function render(
   const diagnostics = createReviewExportDiagnostics({ destination: 'preview', signal });
   const result = await exportReviewedVideo({
     snapshot: resource.session.getSnapshot().snapshot,
-    index: exporter.index,
+    index: exporter.index.physical ?? exporter.index,
+    indexAssetId: resource.sequenceSource?.assetId,
     diagnostics,
     signal,
     destination: 'preview',
@@ -211,9 +215,20 @@ export function createAgentPreview(context: () => PreviewContext, sheet: RenderS
       } = current.resource.session.getSnapshot();
       const source = request.timeDomain === 'source';
       if (source && request.mode !== 'audio') throw Error('invalid-request');
+      const sequence =
+        document.sequence && effectiveSequence(document.sequence, workspace.advanced.ui.mode);
+      const originals = sequence?.sources.filter(isSequenceVideo);
+      if (
+        source &&
+        originals &&
+        (originals.length !== 1 || originals[0]?.id !== current.resource.sequenceSource?.id)
+      )
+        throw Error('source-unavailable');
       const duration = source
-        ? workspace.source.duration
-        : (buildReviewTimeMap(workspace.source.duration, document.edits).at(-1)?.resultEnd ?? 0);
+        ? (originals?.[0]?.duration ?? workspace.source.duration)
+        : sequence
+          ? sequenceDuration(sequence, document.advancedContent.audio)
+          : (buildReviewTimeMap(workspace.source.duration, document.edits).at(-1)?.resultEnd ?? 0);
       const { start, end, version, requestId: jobId } = request;
       if (end > duration || end <= start || end - start > 10) throw Error('invalid-range');
       clear();

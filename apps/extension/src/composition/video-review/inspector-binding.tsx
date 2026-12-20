@@ -1,4 +1,9 @@
+import { SequenceControlsContext } from './sequence-controls';
+import { ReviewSequenceIntervalProperties } from './sequence-editing';
+import { ReviewSequenceClipInspector, sequenceInspectorItem } from './sequence-clip-inspector';
+import { ReviewSequencePositionInspector } from './sequence-position-inspector';
 import { liveLayout } from './live-region-edit';
+import { sequenceAudioTrack } from './use-sequence-audio';
 import { ReviewShapeInspector } from './annotation-shape-inspector';
 import type { DownloadReviewBackup } from './review-resources';
 import { type ReviewOriginal } from '../../workflows/video-review/original-source';
@@ -313,6 +318,7 @@ type ReviewInspectorBindingProps = {
   onBack(): void;
   onClose(): void;
   onRenameProject?: ((name: string) => Promise<void>) | undefined;
+  onConfirmExit?: (save: () => void) => void;
 };
 
 /** Keep Focus and Cursor point switches in the same drawer scope while releasing on any other change. */
@@ -325,6 +331,7 @@ function normalizePresetDrawerSelection(selection: ReviewSelection) {
 
 export function ReviewInspectorBinding({
   onRenameProject,
+  onConfirmExit,
   inspectorTrack = 'source',
   trackView: suppliedTrackView,
   resource,
@@ -428,6 +435,7 @@ export function ReviewInspectorBinding({
   const projectInfo = (
     <ReviewProjectInfo
       resource={resource}
+      sequence={model.document.sequence}
       name={model.workspace.project?.name ?? resource.filename}
       busy={busy}
       onRename={onRenameProject}
@@ -441,6 +449,19 @@ export function ReviewInspectorBinding({
 
   const multiSelection = useContext(ReviewTimelineMultiSelectionContext);
   const batch = (multiSelection?.keys.length ?? 0) > 1;
+  const sequenceControls = useContext(SequenceControlsContext);
+  const selectedItem =
+    !batch &&
+    sequenceControls?.active &&
+    !sequenceControls.editing &&
+    !sequenceControls.selectedObject
+      ? sequenceInspectorItem(
+          sequenceControls.sequence,
+          sequenceControls.focus,
+          state.model.advanced.ui.mode,
+          sequenceControls.range
+        )
+      : undefined;
   const pendingMarker: ReviewTelemetryMarker | undefined =
     model.pendingKeyPress &&
     model.activeSelection.kind === 'telemetry' &&
@@ -470,7 +491,7 @@ export function ReviewInspectorBinding({
     active.current && live.current.session === state.session && live.current.resource === resource;
   const leave = (done: () => void) => {
     state.media.pause();
-    leaveReviewInspector(inspectorExit(state), canvasComments, done, isCurrent);
+    leaveReviewInspector(inspectorExit(state), canvasComments, done, isCurrent, onConfirmExit);
   };
   const renderTrackItems = (key: string) => (
     <ReviewTrackItemsInspector
@@ -690,7 +711,8 @@ export function ReviewInspectorBinding({
             ) : null
           }
           selectionLabel={
-            batch
+            selectedItem?.label ??
+            (batch
               ? translate('gallery.videoReview.timelineSelectionCount').replace(
                   '{count}',
                   String(multiSelection!.keys.length)
@@ -701,16 +723,18 @@ export function ReviewInspectorBinding({
                   advanced: state.model.advanced,
                   editing: state.editors.editing,
                   annotation: selectedAnnotationMeta,
-                })
+                }))
           }
           selectionPreferenceScope={
-            state.model.activeSelection.kind === 'annotation-effect' &&
+            selectedItem?.family ??
+            (state.model.activeSelection.kind === 'annotation-effect' &&
             selectedAnnotationMeta?.isTextClip
               ? 'annotation-text'
-              : state.model.activeSelection.kind
+              : state.model.activeSelection.kind)
           }
           listScope={JSON.stringify([resource.url, inspectorTrack])}
           selectionScopeKey={JSON.stringify([
+            selectedItem?.key,
             resource.url,
             inspectorTrack,
             batch,
@@ -725,7 +749,8 @@ export function ReviewInspectorBinding({
             state.editors.sourceStyles?.selected?.id ?? null,
           ])}
           selectionIcon={
-            batch
+            selectedItem?.icon ??
+            (batch
               ? Layers2
               : reviewSelectionIcon({
                   selection: state.model.activeSelection,
@@ -733,7 +758,7 @@ export function ReviewInspectorBinding({
                   advanced: state.model.advanced,
                   editing: state.editors.editing,
                   annotation: selectedAnnotationMeta,
-                })
+                }))
           }
           scene={
             <ReviewScenePropertiesBinding
@@ -755,6 +780,11 @@ export function ReviewInspectorBinding({
           onSelect={(annotation) =>
             state.commands.selectComment(annotation, { intent: { kind: 'inspector-list' } })
           }
+          onShowOnVideo={
+            model.document.sequence && model.advanced.ui.mode === 'advanced'
+              ? canvasComments.onShowOnVideo
+              : undefined
+          }
           onPickNote={(annotation) =>
             state.commands.selectComment(annotation, { intent: { kind: 'preserve' } })
           }
@@ -765,11 +795,24 @@ export function ReviewInspectorBinding({
           <ReviewDeferredSelection
             selectionKey={JSON.stringify([
               resource.url,
-              batch ? 'batch' : 'single',
+              selectedItem?.family ?? (batch ? 'batch' : 'single'),
               state.model.activeSelection.kind,
             ])}
           >
-            {batch ? (
+            {selectedItem ? (
+              selectedItem.family === 'sequence-interval' &&
+              sequenceControls?.range &&
+              sequenceControls.cuts ? (
+                <ReviewSequenceIntervalProperties
+                  editing={sequenceControls.cuts}
+                  range={sequenceControls.range}
+                />
+              ) : selectedItem.family === 'sequence-position' ? (
+                <ReviewSequencePositionInspector />
+              ) : (
+                <ReviewSequenceClipInspector />
+              )
+            ) : batch ? (
               <ReviewTimelineBatchInspector
                 document={state.model.document}
                 advanced={state.model.advanced}
@@ -1184,7 +1227,11 @@ function ReviewScenePropertiesBinding({
       windowHeader={state.model.advanced.windowHeader}
       onWindowHeader={state.commands.setWindowHeader}
       audio={state.model.advanced.audio}
-      hasOriginalAudio={state.output.index === null || !!state.output.index.audioCodec}
+      hasOriginalAudio={
+        state.model.document.sequence
+          ? !!sequenceAudioTrack(state.model.document.sequence)
+          : state.output.index === null || !!state.output.index.audioCodec
+      }
       onOriginalVolume={(volume) => audio.setOriginal({ volume })}
       onLaneVolume={audio.setLaneVolume}
       onRoleMode={audio.setRoleMode}
@@ -1192,9 +1239,14 @@ function ReviewScenePropertiesBinding({
       busy={busy || state.output.phase !== 'idle'}
       pending={state.editors.backgroundImport.pending}
       failed={state.editors.backgroundImport.failed}
-      onImportImage={(file, originMediaId) =>
+      onImportImage={(file, originMediaId, layer) =>
         state.commands.beforeAction(
-          () => void state.editors.backgroundImport.importImage(file, originMediaId)
+          () =>
+            void state.editors.backgroundImport.importImage(
+              file,
+              originMediaId,
+              layer ? { kind: 'layer', layer } : undefined
+            )
         )
       }
       setBackground={state.commands.setBackground}
@@ -1472,24 +1524,37 @@ export function leaveReviewInspector(
   state: ReviewInspectorExit,
   canvasComments: Pick<ReturnType<typeof useCanvasComments>, 'flushTexts'>,
   done: () => void,
-  isCurrent: () => boolean
+  isCurrent: () => boolean,
+  onConfirmExit?: (save: () => void) => void
 ) {
   state.video.current?.pause();
-  void state.run(
-    async () => {
-      await flushReviewTextVoiceBuffers(state, canvasComments);
-      await state.session.flush();
-      if (!isCurrent() || !state.composer.endCheckpointEditAfterFlush()) return;
-      const canLeave = await prepareReviewCheckpointExit(state.session, isCurrent);
-      if (canLeave()) done();
-    },
-    undefined,
-    { durableNote: true }
-  );
+  const leave = (save: boolean) =>
+    void state.run(
+      async () => {
+        await flushReviewTextVoiceBuffers(state, canvasComments);
+        if (!isCurrent()) return;
+        if (save) await state.session.saveBuffered();
+        await state.session.flush();
+        const current = state.session.getSnapshot();
+        if (isCurrent() && !save && !current.autosaveEnabled && current.dirty) {
+          onConfirmExit?.(() => {
+            if (isCurrent() && state.session.getSnapshot().snapshot === current.snapshot)
+              leave(true);
+          });
+          return;
+        }
+        if (!isCurrent() || !state.composer.endCheckpointEditAfterFlush()) return;
+        const canLeave = await prepareReviewCheckpointExit(state.session, isCurrent);
+        if (canLeave()) done();
+      },
+      undefined,
+      { durableNote: true }
+    );
+  leave(false);
 }
 
 /** The continuation rechecks local ownership after advisory IPC, including a rejected request. */
-async function prepareReviewCheckpointExit(
+export async function prepareReviewCheckpointExit(
   session: ReviewInspectorAccess['session'],
   isCurrent: () => boolean
 ): Promise<() => boolean> {
@@ -1529,7 +1594,10 @@ function reviewTextVoiceAccess(
 ) {
   return {
     session: state.session,
-    sourceAudioAvailable: () => !!state.output.index?.audioCodec,
+    sourceAudioAvailable: () =>
+      state.model.document.sequence
+        ? !!sequenceAudioTrack(state.model.document.sequence)
+        : !!state.output.index?.audioCodec,
     beforeRequest: () => flushReviewTextVoiceBuffers(inspectorBuffers(state), canvasComments),
     context: {
       transport: { seek: state.media.seekResult, play: state.media.play, pause: state.media.pause },

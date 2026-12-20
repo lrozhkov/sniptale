@@ -1,3 +1,5 @@
+import { createSequence } from '../../../features/video/review/montage/clips';
+import { replayReviewHistory } from '../../../features/video/review/document';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   createMediaLibraryEntry,
@@ -474,3 +476,36 @@ it.each(['missing', 'other-bytes', 'other-workspace'] as const)(
     await connection.disconnect();
   }
 );
+
+it('checks the active clip and its own file after the initial original leaves the sequence', async () => {
+  workspace.formatVersion = 5;
+  workspace.sourceAssetId = 'previous';
+  workspace.sourceMediaId = 'old-media';
+  const sequence = createSequence(
+    {
+      ...workspace.source,
+      id: 'B',
+      assetId: 'source',
+      mediaId: 'media',
+      hasAudio: true,
+      duration: 5,
+    },
+    { trackId: 'video', clipId: 'part', occurrenceId: 'inserted' }
+  );
+  workspace.baseline = { ...replayReviewHistory([], 0, workspace.source), sequence };
+  await expect(
+    authorizeAudioJob({ ...request, scope: { ...request.scope, nativeEnd: 5 } })
+  ).resolves.toBeUndefined();
+  await expect(
+    authorizeAudioJob({ ...request, scope: { ...request.scope, nativeEnd: 5.1 } })
+  ).rejects.toThrow('unauthorized');
+  await expect(
+    authorizeAudioJob({ ...request, scope: { ...request.scope, assetId: 'previous' } })
+  ).rejects.toThrow('unauthorized');
+  sequence.tracks[0]!.clips[0]!.audio = { detached: true };
+  await expect(authorizeAudioJob(request)).rejects.toThrow('unauthorized');
+  workspace.sourceAssetId = 'source';
+  workspace.sourceMediaId = 'media';
+  sequence.tracks[0]!.clips = [];
+  await expect(authorizeAudioJob(request)).rejects.toThrow('unauthorized');
+});

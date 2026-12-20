@@ -24,7 +24,233 @@ const spatialResourceMappings = [
   ],
 }));
 
+const sequenceOwnerMappings = [
+  ...[
+    'apps/extension/src/composition/video-review/graphic-lane-layout.tsx',
+    'apps/extension/src/composition/video-review/track-controls-menu.tsx',
+    'apps/extension/src/composition/video-review/sequence-rows.tsx',
+  ].map((productionFile) => ({
+    owner: 'review-sequence-rows',
+    productionFile,
+    reason:
+      'Track disclosure and row actions share timeline selection and the layout of dependent lanes.',
+    testFiles: [
+      'apps/extension/src/composition/video-review/zoom-track.test.tsx',
+      'apps/extension/src/composition/video-review/track-row.test.tsx',
+      'apps/extension/src/composition/video-review/sequence-controls.test.tsx',
+      'apps/extension/src/composition/video-review/sequence-stability.test.tsx',
+      'apps/extension/src/composition/video-review/review-selection.integration.test.tsx',
+    ],
+  })),
+  ...[
+    'apps/extension/src/composition/video-review/start-source.ts',
+    'apps/extension/src/composition/video-review/replace-source.tsx',
+    'apps/extension/src/composition/video-review/review-resources.ts',
+    'apps/extension/src/composition/video-review/sequence-library.tsx',
+    'apps/extension/src/composition/video-review/use-presentation-library.ts',
+  ].map((productionFile) => ({
+    owner: 'review-sequence-library',
+    productionFile,
+    reason: 'Opening, replacement and insertion consume the editor source and library contexts.',
+    testFiles: [
+      'apps/extension/src/composition/video-review/start.test.tsx',
+      'apps/extension/src/composition/video-review/start-catalog.test.ts',
+      'apps/extension/src/composition/video-review/project-sources.test.tsx',
+      'apps/extension/src/composition/video-review/presentation-library.test.tsx',
+      'apps/extension/src/composition/video-review/sequence-controls.test.tsx',
+      'apps/extension/src/composition/video-review/use-annotation-effects-catalog.test.tsx',
+    ],
+  })),
+  ...[
+    'apps/extension/src/composition/video-review/review-editing-input.ts',
+    'apps/extension/src/composition/video-review/use-sequence-controls.ts',
+    'apps/extension/src/composition/video-review/use-sequence-editing.ts',
+    'apps/extension/src/composition/video-review/sequence-clip-inspector.tsx',
+  ].map((productionFile) => ({
+    owner: 'review-sequence-commands',
+    productionFile,
+    reason:
+      'Clip selection, interval actions and undo share one command context and one active time.',
+    testFiles: [
+      'apps/extension/src/composition/video-review/sequence-clip.test.tsx',
+      'apps/extension/src/composition/video-review/sequence-group.test.tsx',
+      'apps/extension/src/composition/video-review/sequence-controls.test.tsx',
+      'apps/extension/src/composition/video-review/sequence-editing.test.tsx',
+      'apps/extension/src/composition/video-review/sequence-join.test.tsx',
+      'apps/extension/src/composition/video-review/review-selection.integration.test.tsx',
+    ],
+  })),
+  ...[
+    'apps/extension/src/composition/video-review/sequence-position-inspector.tsx',
+    'apps/extension/src/composition/video-review/sequence-arrangement.tsx',
+    'apps/extension/src/composition/video-review/sequence-window.tsx',
+  ].map((productionFile) => ({
+    owner: 'review-sequence-position',
+    productionFile,
+    reason:
+      'The position inspector edits the same placement and paired layouts as the track controls.',
+    testFiles: [
+      'apps/extension/src/composition/video-review/sequence-position.test.tsx',
+      'apps/extension/src/composition/video-review/sequence-controls.test.tsx',
+      'apps/extension/src/composition/video-review/sequence-overlay.test.tsx',
+    ],
+  })),
+  ...[
+    'apps/extension/src/composition/video-review/sequence-appearance.tsx',
+    'apps/extension/src/composition/video-review/sequence-style-actions.tsx',
+    'apps/extension/src/composition/video-review/use-sequence-styles.ts',
+  ].map((productionFile) => ({
+    owner: 'review-sequence-appearance',
+    productionFile,
+    reason:
+      'Style intervals and their inspector share the resolved appearance and selection state.',
+    testFiles: [
+      'apps/extension/src/composition/video-review/sequence-styles.test.ts',
+      'apps/extension/src/composition/video-review/source-style-inspector.test.tsx',
+      'apps/extension/src/composition/video-review/sequence-stability.test.tsx',
+      'apps/extension/src/composition/video-review/sequence-controls.test.tsx',
+    ],
+  })),
+  ...['apps/extension/src/composition/video-review/use-sequence-audio.ts'].map(
+    (productionFile) => ({
+      owner: 'review-sequence-audio',
+      productionFile,
+      reason: 'Video sound controls feed the timeline and the playback mixer.',
+      testFiles: [
+        'apps/extension/src/composition/video-review/sequence-audio.test.tsx',
+        'apps/extension/src/composition/video-review/sequence-waveform.test.ts',
+        'apps/extension/src/composition/video-review/review-audio-engine.test.tsx',
+        'apps/extension/src/composition/video-review/original-audio-track.test.tsx',
+      ],
+    })
+  ),
+  ...[
+    'apps/extension/src/features/video/review/history-equality.ts',
+    'apps/extension/src/features/video/review/history-value.ts',
+    'apps/extension/src/features/video/review/source-types.ts',
+  ].map((productionFile) => ({
+    owner: 'review-sequence-document',
+    productionFile,
+    reason: 'Source and change types feed document parsing, history and source checks.',
+    testFiles: [
+      'apps/extension/src/features/video/review/document.test.ts',
+      'apps/extension/src/features/video/review/validation.test.ts',
+      'apps/extension/src/features/video/review/source-identity.test.ts',
+      'apps/extension/src/features/video/review/montage/history.test.ts',
+      'apps/extension/src/features/video/review/montage/parser.test.ts',
+    ],
+  })),
+  ...['apps/extension/src/features/video/review/telemetry-types.ts'].map((productionFile) => ({
+    owner: 'review-sequence-telemetry',
+    productionFile,
+    reason: 'Cursor and input events bind to the recording that owns each clip.',
+    testFiles: [
+      'apps/extension/src/features/video/review/telemetry.test.ts',
+      'apps/extension/src/features/video/review/interaction-timeline.test.ts',
+      'apps/extension/src/features/video/review/cursor-history.test.ts',
+    ],
+  })),
+  ...['apps/extension/src/features/video/review/text-types.ts'].map((productionFile) => ({
+    owner: 'review-sequence-text',
+    productionFile,
+    reason: 'Speech and caption consumers use the material clock and text identifiers.',
+    testFiles: [
+      'apps/extension/src/features/video/review/text-document.test.ts',
+      'apps/extension/src/features/video/review/text-projection.test.ts',
+      'apps/extension/src/features/video/review/text-validation.test.ts',
+      'apps/extension/src/features/video/review/text-timing.test.ts',
+    ],
+  })),
+  ...['apps/extension/src/workflows/video-review/sequence-frame-types.ts'].map(
+    (productionFile) => ({
+      owner: 'review-sequence-frames',
+      productionFile,
+      reason: 'Frame planning and drawing share layer samples with cursor and graphics placement.',
+      testFiles: [
+        'apps/extension/src/workflows/video-review/sequence-frames.test.ts',
+        'apps/extension/src/workflows/video-review/sequence-draw.test.ts',
+        'apps/extension/src/workflows/video-review/sequence-cursor.test.ts',
+        'apps/extension/src/workflows/video-review/sequence-graphics.test.ts',
+        'apps/extension/src/workflows/video-review/sequence-layer.test.ts',
+      ],
+    })
+  ),
+];
+
+const sequenceStorageMappings = [
+  ...[
+    'apps/extension/src/composition/persistence/sync-capture/capture.ts',
+    'apps/extension/src/composition/persistence/sync-capture/contracts.ts',
+    'apps/extension/src/composition/persistence/sync-capture/outgoing-retained-admission.ts',
+    'apps/extension/src/composition/persistence/sync-capture/prepared-review-parser.ts',
+  ].map((productionFile) => ({
+    owner: 'review-sequence-publication',
+    productionFile,
+    reason:
+      'Capture, admission, transfer, retry and deletion consume the same project and retained asset references.',
+    testFiles: [
+      'apps/extension/src/composition/persistence/sync-capture/apply-review.test.ts',
+      'apps/extension/src/composition/persistence/sync-capture/review-snapshot.test.ts',
+      'apps/extension/src/composition/persistence/sync-capture/claims.test.ts',
+      'apps/extension/src/composition/persistence/sync-capture/capture.integration.test.ts',
+      'apps/extension/src/composition/persistence/sync-capture/outgoing.test.ts',
+      'apps/extension/src/composition/persistence/sync-capture/outgoing-attempts.test.ts',
+      'apps/extension/src/composition/persistence/sync-capture/outgoing-results.test.ts',
+      'apps/extension/src/composition/persistence/sync-capture/checkpoint-commands.test.ts',
+      'apps/extension/src/composition/persistence/sync-capture/checkpoint-publication.test.ts',
+      'apps/extension/src/composition/persistence/sync-capture/checkpoints.test.ts',
+      'apps/extension/src/composition/persistence/sync-capture/prepared-review.test.ts',
+      'apps/extension/src/composition/persistence/sync-capture/prepared-project.test.ts',
+      'apps/extension/src/composition/persistence/sync-capture/freeze.test.ts',
+      'apps/extension/src/composition/persistence/sync-capture/freeze.recording.test.ts',
+      'apps/extension/src/composition/persistence/sync-capture/apply-deletion.test.ts',
+      'apps/extension/src/composition/persistence/sync-capture/apply-video-project.binary.test.ts',
+      'apps/extension/src/composition/persistence/sync-capture/project-snapshot.test.ts',
+      'apps/extension/src/composition/persistence/sync-capture/replica-publication.test.ts',
+      'apps/extension/src/composition/persistence/sync-capture/queue-reconciliation.test.ts',
+      'apps/extension/src/composition/persistence/sync-capture/conflict-resolution.test.ts',
+    ],
+  })),
+  ...[
+    'apps/extension/src/composition/persistence/library-lifecycle/quick-edit-retention-repair.ts',
+  ].map((productionFile) => ({
+    owner: 'review-sequence-retention',
+    productionFile,
+    reason:
+      'Project cleanup reconciles source ownership across retention, trash and concurrent publication.',
+    testFiles: [
+      'apps/extension/src/composition/persistence/library-lifecycle/cleanup-batching.test.ts',
+      'apps/extension/src/composition/persistence/library-lifecycle/cleanup-linked-recording.test.ts',
+      'apps/extension/src/composition/persistence/library-lifecycle/cleanup-orphans.test.ts',
+      'apps/extension/src/composition/persistence/library-lifecycle/cleanup-races.test.ts',
+      'apps/extension/src/composition/persistence/library-lifecycle/cleanup-transaction.test.ts',
+      'apps/extension/src/composition/persistence/library-lifecycle/contracts.test.ts',
+      'apps/extension/src/composition/persistence/library-lifecycle/index.test.ts',
+      'apps/extension/src/composition/persistence/library-lifecycle/project-retention.test.ts',
+      'apps/extension/src/composition/persistence/library-lifecycle/trash.test.ts',
+      'apps/extension/src/composition/persistence/library-lifecycle/trash.sync.test.ts',
+      'apps/extension/src/composition/persistence/library-lifecycle/usage.test.ts',
+    ],
+  })),
+  ...['apps/extension/src/gallery/library/preview/review-actions.tsx'].map((productionFile) => ({
+    owner: 'review-sequence-entry',
+    productionFile,
+    reason: 'Gallery starts the editor or opens the project attached to the selected source.',
+    testFiles: [
+      'apps/extension/src/gallery/library/preview/index.test.tsx',
+      'apps/extension/src/gallery/library/preview/index.remote.test.tsx',
+      'apps/extension/src/gallery/library/preview/image-editor-actions.test.tsx',
+      'apps/extension/src/gallery/library/preview/sidebar-sections.test.tsx',
+      'apps/extension/src/gallery/library/preview/sidebar-project-usage.test.tsx',
+      'apps/extension/src/gallery/library/preview/views.test.tsx',
+      'apps/extension/src/gallery/library/preview/useGalleryPreviewState.test.tsx',
+    ],
+  })),
+];
+
 export const VIDEO_EDITOR_ARCHITECTURE_OWNER_MAPPINGS = [
+  ...sequenceStorageMappings,
+  ...sequenceOwnerMappings,
   {
     owner: 'review-preset-grid-navigation',
     productionFile: 'apps/extension/src/ui/preset-drawer/grid.ts',

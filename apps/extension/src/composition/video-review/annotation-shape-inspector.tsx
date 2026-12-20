@@ -97,7 +97,7 @@ const ALL_PROPERTIES_SCOPE = 'all' as const;
 type KeyframeScope = typeof ALL_PROPERTIES_SCOPE | Field;
 type Props = {
   layout?: LiveLayout;
-  resource?: Pick<LoadedReview, 'file' | 'session'>;
+  resource?: Pick<LoadedReview, 'file' | 'session' | 'sequenceMedia'>;
   clip: ReviewShapeClip;
   editor: ReturnType<typeof useReviewAnnotationEffects>;
   busy: boolean;

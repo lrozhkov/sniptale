@@ -1,7 +1,10 @@
 import { createOutputFilename } from '../../workflows/file-naming/index';
 import type { ReviewExportReceipt } from '../../workflows/video-review/export-lifecycle';
 import { translate } from '../../platform/i18n';
-import { createVideoReviewReport } from '../../workflows/video-review/report';
+import {
+  collectReviewReportSources,
+  createVideoReviewReport,
+} from '../../workflows/video-review/report';
 import { downloadGalleryBlob } from '../../platform/media-utils/blob-download';
 import type { LoadedReview } from './use-session';
 
@@ -11,8 +14,16 @@ export async function exportReviewReport(
   action: 'copy' | 'download',
   exportReceipt?: ReviewExportReceipt
 ) {
+  await resource.session.flush();
+  const { snapshot, document } = resource.session.getSnapshot();
+  if (document.sequence && !resource.sequenceMedia) throw new Error('missing-sequence-media');
+  const sequenceSources =
+    document.sequence && resource.sequenceMedia
+      ? await collectReviewReportSources(document.sequence, resource.sequenceMedia)
+      : undefined;
   const report = createVideoReviewReport({
-    snapshot: resource.session.getSnapshot().snapshot,
+    snapshot,
+    ...(sequenceSources ? { sequenceSources } : {}),
     filename: resource.filename,
     telemetry: resource.telemetry,
     ...(resource.provenance ? { provenance: resource.provenance } : {}),

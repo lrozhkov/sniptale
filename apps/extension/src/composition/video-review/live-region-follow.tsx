@@ -5,6 +5,11 @@ import {
   reviewSegmentSourceTime,
 } from '../../features/video/review/timeline';
 import { trackRegion, trackingRestriction } from '../../workflows/video-review/track-region';
+import {
+  sequenceTrackingRestriction,
+  trackSequenceRegion,
+} from '../../workflows/video-review/sequence-tracking';
+import { sameReviewValue } from '../../features/video/review/history-value';
 import { translate } from '../../platform/i18n';
 import type { LoadedReview } from './use-session';
 import type { ReviewShapeClip } from '../../features/video/review/annotation-effects/types';
@@ -24,7 +29,8 @@ function reason(message: string) {
   if (message === 'tracking-freeze') return translate('gallery.videoReview.followFreeze');
   if (message === 'tracking-key') return translate('gallery.videoReview.followKey');
   if (message === 'tracking-end') return translate('gallery.videoReview.followEnd');
-  if (message === 'tracking-boundary') return translate('gallery.videoReview.followBoundary');
+  if (message === 'tracking-boundary' || message === 'choose-source')
+    return translate('gallery.videoReview.followBoundary');
   return translate('gallery.videoReview.followFailed');
 }
 
@@ -37,7 +43,7 @@ export function FollowRegion({
   seek,
   resource,
 }: {
-  resource: Pick<LoadedReview, 'file' | 'session'>;
+  resource: Pick<LoadedReview, 'file' | 'session' | 'sequenceMedia'>;
   editor: Pick<ReturnType<typeof useReviewAnnotationEffects>, 'changeShape'>;
   clip: ReviewShapeClip;
   time: number;
@@ -51,13 +57,16 @@ export function FollowRegion({
   const { session, file } = resource;
   const view = session.getSnapshot();
   const content = view.document.advancedContent;
+  const sequence = view.document.sequence;
   const source = view.snapshot.workspace.source;
   const restriction = useMemo(
     () =>
       busy || !clip.enabled
         ? null
-        : trackingRestriction({ source, content, segments, id: clip.id, at: time }),
-    [busy, clip.enabled, source, content, segments, clip.id, time]
+        : sequence
+          ? sequenceTrackingRestriction({ sequence, content, id: clip.id, at: time })
+          : trackingRestriction({ source, content, segments, id: clip.id, at: time }),
+    [busy, clip.enabled, source, content, sequence, segments, clip.id, time]
   );
   useEffect(() => {
     setProgress(null);
@@ -66,7 +75,7 @@ export function FollowRegion({
       active.current?.abort();
       active.current = null;
     };
-  }, [file, session, time, busy, clip.id]);
+  }, [file, session, time, busy, clip.id, resource.sequenceMedia]);
   function sourceClock(at: number) {
     const segment = reviewSegmentAtResult(segments, at);
     const value = segment ? reviewSegmentSourceTime(segment, at) : at;
@@ -95,23 +104,34 @@ export function FollowRegion({
     setStatus({ label: '' });
     setProgress(0);
     try {
-      const proposal = await trackRegion({
-        file,
-        source: before.snapshot.workspace.source,
-        segments,
+      const request = {
         content: before.document.advancedContent,
         id: clip.id,
         at: time,
         signal,
-        progress: (value) => {
+        progress: (value: number) => {
           if (!signal.aborted) setProgress(Math.round(value * 100));
         },
-      });
+      };
+      const proposal = before.document.sequence
+        ? await trackSequenceRegion({
+            ...request,
+            media: resource.sequenceMedia,
+            sequence: before.document.sequence,
+          })
+        : await trackRegion({
+            ...request,
+            file,
+            source: before.snapshot.workspace.source,
+            segments,
+          });
       if (!current()) throw Error('stale');
       const { keys, manualAt, through } = proposal.report;
       if (keys)
-        editor.changeShape(clip.id, (item) =>
-          current() && JSON.stringify(item) === JSON.stringify(clip) ? proposal.clip : item
+        await editor.changeShape(clip.id, (item) =>
+          current() && sameReviewValue(item, clip) && proposal.clip.keys
+            ? { ...item, keys: proposal.clip.keys }
+            : item
         );
       setStatus(
         manualAt !== undefined

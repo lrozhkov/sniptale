@@ -9,6 +9,7 @@ import {
   createQuickEditAdvancedState,
 } from '../../features/video/review/advanced/defaults';
 import { createCanvasComment } from '../../features/video/review/comments';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
 import type { ReviewDocument, ReviewSelection } from '../../features/video/review/types';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
 import type { VideoWorkspaceSnapshot } from '../persistence/review-workspaces/contracts';
@@ -82,11 +83,13 @@ it('wires selection, flush, history, and shortcut boundaries through one owner',
   const setTimelineSelection = vi.fn();
   const setCutting = vi.fn();
   const setDrawing = vi.fn();
+  const clearSequence = vi.fn();
   const cuts = { cutting: true, setCutting, remove: vi.fn(), toggle: vi.fn() };
   const root = createRoot(document.createElement('div'));
   let result!: ReturnType<typeof useReviewEditorWiring>;
   const args = {
     session,
+    sequenceSelection: { clipId: undefined, positionId: null, clear: clearSequence },
     document: reviewDocument,
     advanced,
     advancedState,
@@ -253,7 +256,9 @@ it('wires selection, flush, history, and shortcut boundaries through one owner',
     shortcuts.cancelDrawing();
     expect(setTimelineSelection).toHaveBeenCalledTimes(selectionCalls);
     expect(setDrawing).toHaveBeenCalledTimes(pointerCalls);
+    expect(clearSequence).not.toHaveBeenCalled();
     shortcuts.cancelDrawing();
+    expect(clearSequence).toHaveBeenCalledOnce();
     shortcuts.pointTool();
     shortcuts.addComment();
     shortcuts.toggleCut();
@@ -267,6 +272,14 @@ it('wires selection, flush, history, and shortcut boundaries through one owner',
     expect(cuts.toggle).toHaveBeenCalledWith('cut');
     expect(setDrawing).toHaveBeenCalledTimes(3);
     expect(setDrawing).toHaveBeenLastCalledWith(false);
+    args.document = { ...reviewDocument, sequence: sequenceFixture() };
+    await act(async () => root.render(<Harness />));
+    const pointShortcuts = mocks.shortcuts.mock.lastCall?.[0] as ShortcutBinding;
+    pointShortcuts.toggleCut();
+    expect(cuts.toggle).toHaveBeenCalledTimes(2);
+    expect(setDrawing).toHaveBeenCalledTimes(3);
+    expect(cancelAnnotationTool).toHaveBeenCalledTimes(4);
+    args.document = reviewDocument;
     const initial: VideoWorkspaceSnapshot = {
       workspace: {
         aggregateId: 'recording:r',

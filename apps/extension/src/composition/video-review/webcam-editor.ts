@@ -766,8 +766,12 @@ function useReviewWebcamAcquisition(
   if (automatic.current.session !== args.session)
     automatic.current = { session: args.session, attempted: false };
   // The project owner discovers and attaches paired recordings exactly once.
-  const discover = !args.previewSource || !('url' in args.previewSource.file);
-  const { aggregateId, sourceMediaId } = args.session.getSnapshot().snapshot.workspace;
+  const { aggregateId, sourceMediaId, formatVersion } =
+    args.session.getSnapshot().snapshot.workspace;
+  // A grouped camera belongs to a sequence track. Reopening or removing it must not
+  // also create a private webcam attachment through the earlier single-video path.
+  const discover =
+    formatVersion !== 5 && (!args.previewSource || !('url' in args.previewSource.file));
   useEffect(() => {
     const abort = new AbortController();
     setFailed(false);

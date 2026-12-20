@@ -10,6 +10,22 @@ import {
   reviewSplitCameraStyle,
 } from './camera-split-screen';
 
+it('retains the detached camera decoration outside the split panel', () => {
+  const { appearance } = createQuickEditWebcam(
+    'camera',
+    { width: 640, height: 480 },
+    { width: 960, height: 540 }
+  );
+  const decoration = { appearance, mirrored: true };
+  const split = reviewSplitCameraStyle(decoration, { x: 0, y: 0, width: 0.5, height: 1 });
+  expect(split).toMatchObject({
+    mirrored: true,
+    appearance: { shape: 'rounded', roundness: 0 },
+    shadow: { intensity: 0 },
+  });
+  expect(reviewSplitCameraStyle(decoration, null)).toBe(decoration);
+});
+
 it('composes a split pane over the stationary background callback with one scratch raster and releases it', () => {
   const order: string[] = [];
   const source = { clearRect: vi.fn(), drawImage: vi.fn(() => order.push('copy-foreground')) };

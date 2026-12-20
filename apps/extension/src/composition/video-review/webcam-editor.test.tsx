@@ -8,6 +8,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { VideoWorkspaceSnapshot } from '../persistence/review-workspaces/contracts';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
+import { reviewAdvancedContentBaseline } from '../../features/video/review/document';
 import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
 import {
   createQuickEditWebcam,
@@ -85,7 +87,8 @@ function setup(
   priorCamera = false,
   aggregateId = 'recording:main',
   sourceMediaId?: string,
-  initialOperations: ReviewOperation[] = []
+  initialOperations: ReviewOperation[] = [],
+  sequence = false
 ) {
   const advanced = createQuickEditAdvancedState();
   advanced.ui.mode = automatic ? 'advanced' : 'basic';
@@ -113,7 +116,20 @@ function setup(
       aggregateId,
       ...(sourceMediaId ? { sourceMediaId, generation: 'first-camera-project' } : {}),
       sourceAssetId: 'main',
-      formatVersion: 1,
+      formatVersion: sequence ? 5 : 1,
+      ...(sequence && {
+        project: {
+          name: 'Group',
+          lifecycle: { storageClass: 'library', updatedAt: 1, savedAt: 1 },
+        },
+        baseline: {
+          sequence: sequenceFixture(),
+          annotations: [],
+          edits: [],
+          canvasComments: [],
+          advancedContent: reviewAdvancedContentBaseline(advanced),
+        },
+      }),
       source,
       revision,
       cursor,
@@ -356,6 +372,25 @@ it('aborts an in-flight acquisition when the editor unmounts', async () => {
   });
   expect(signal?.aborted).toBe(true);
   expect(io.published).not.toHaveBeenCalled();
+});
+
+it('does not reattach a discarded group camera through the legacy discovery path in v5', async () => {
+  const fixture = setup(
+    undefined,
+    undefined,
+    true,
+    false,
+    true,
+    false,
+    'recording:main',
+    undefined,
+    [],
+    true
+  );
+  await act(async () => {});
+  expect(io.find).not.toHaveBeenCalled();
+  expect(io.attach).not.toHaveBeenCalled();
+  expect(fixture.commit).not.toHaveBeenCalled();
 });
 
 it('durably attaches automatic camera bytes before user edits with autosave disabled', async () => {

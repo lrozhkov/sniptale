@@ -1,4 +1,6 @@
 import { reviewLockableTracks } from '../../features/video/review/advanced/types';
+import { durationOf } from '../../features/video/review/document';
+import { sequenceClipTargets, sequenceEdits } from './agent-sequence-edit';
 import {
   audioEffectKinds,
   getAudioEffectDefinition,
@@ -162,7 +164,8 @@ export async function inspectTracks(
     const value = await capturedReferences(
       capture,
       request.catalog.start ?? 0,
-      workspace.source.duration
+      document.sequence?.sources.find((item) => item.width > 0)?.duration ??
+        workspace.source.duration
     );
     return { projectId: workspace.aggregateId, enabled, locked, value };
   }
@@ -196,7 +199,7 @@ export async function inspectTracks(
       document,
       request.catalog.id,
       request.catalog.at,
-      workspace.source.duration,
+      durationOf(document, workspace.source),
       workspace.source
     );
     return { projectId: workspace.aggregateId, enabled, locked, value };
@@ -207,7 +210,8 @@ export async function inspectTracks(
         ...document.advancedContent,
         annotations: document.annotations,
         canvasComments: document.canvasComments,
-        edits: document.edits,
+        edits: sequenceEdits(document),
+        ...(document.sequence && { clips: sequenceClipTargets(document.sequence) }),
       };
   const value =
     !request.catalog && request.path?.length === 1 && request.path[0] === 'canvas'

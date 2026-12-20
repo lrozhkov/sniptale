@@ -55,6 +55,7 @@ vi.mock('../../workflows/video-review/session', async (original) => {
 vi.mock('../../workflows/video-review/source', async (original) => ({
   ...(await original<typeof import('../../workflows/video-review/source')>()),
   loadVideoReviewSource: integration.load,
+  loadVideoReviewSequenceOpening: integration.load,
 }));
 vi.mock('../../workflows/video-review/media-index', () => ({
   inspectReviewMedia: integration.index,
@@ -488,6 +489,57 @@ it.each([false, true])(
     }
   }
 );
+
+it('offers explicit save with autosave off and recovers after cancelling exit or a refused write', async () => {
+  const f = await mount();
+  const session = sync.sessions[0]!;
+  const save = vi.spyOn(session, 'saveBuffered');
+  const choose = (key: string) => {
+    const control = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+      (button) => button.textContent === 'gallery.videoReview.' + key
+    );
+    if (!control) throw Error('Missing button ' + key);
+    return act(async () => control.click());
+  };
+  const edit = async (text: string) => {
+    await f.click('addComment');
+    await f.fill(text);
+    await f.click('save');
+    expect(session.getSnapshot().dirty).toBe(true);
+  };
+  try {
+    await act(async () => {
+      await session.setAutosaveEnabled(false);
+    });
+    await f.click('comments');
+    await edit('Unsaved text');
+    await act(async () => close(f).click());
+    await choose('resetCancel');
+    expect(f.back).not.toHaveBeenCalled();
+    expect(session.getSnapshot().dirty).toBe(true);
+    save.mockRejectedValueOnce(Error('quota'));
+    await f.click('moreActions');
+    await choose('save');
+    expect(session.getSnapshot().dirty).toBe(true);
+    expect(f.back).not.toHaveBeenCalled();
+    await f.click('moreActions');
+    await choose('save');
+    expect(session.getSnapshot()).toMatchObject({ dirty: false, autosaveEnabled: false });
+    await edit('Save on exit');
+    await act(async () => close(f).click());
+    expect(
+      document.querySelector('[role="alertdialog"] button[data-command-tone="primary"]')
+        ?.textContent
+    ).toBe('gallery.videoReview.saveAndClose');
+    await choose('saveAndClose');
+    expect(f.back).toHaveBeenCalledOnce();
+    expect(save).toHaveBeenCalledTimes(3);
+    expect(session.getSnapshot().dirty).toBe(false);
+  } finally {
+    save.mockRestore();
+    await f.cleanup();
+  }
+});
 
 it('keeps the current project on a failed save and opens after an advisory RPC refusal', async () => {
   const f = await mount();

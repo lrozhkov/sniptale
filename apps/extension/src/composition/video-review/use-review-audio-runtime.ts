@@ -1,4 +1,6 @@
 import { type ReviewOriginal } from '../../workflows/video-review/original-source';
+import type { ReviewSequenceAudio } from '../../workflows/video-review/audio-render';
+import { createSequenceAudioPlan } from '../../features/video/review/montage/audio';
 import { resolveGalleryPreviewRollout } from './preview-rollout';
 import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
 import type { ReviewEdit } from '../../features/video/review/types';
@@ -28,6 +30,7 @@ import {
   type ReviewAudioProcessedStage,
 } from '../../workflows/video-review/audio-playback-engine';
 import { decodeReviewAudioClipBuffer } from '../../workflows/video-review/audio-clip-source';
+import { isUnavailableSequenceMedia } from '../../workflows/video-review/sequence-media';
 import {
   createReviewActionAudioSource,
   admitReviewActionAudioPlan,
@@ -96,6 +99,8 @@ interface ReviewAudioTransportControl {
   ) => boolean | ReviewTransportNativeAlignmentResult;
 }
 interface ReviewAudioRuntimeProps {
+  sequenceAudio?: ReviewSequenceAudio;
+  sequenceMix?: import('../../features/video/review/montage/audio').SequenceAudioMix | undefined;
   /** Gallery commands own playback; React updates only supply the accepted audio plan. */
   transportControl?: ReviewAudioTransportControl;
   originalSource?: OriginalAudioSource;
@@ -216,6 +221,8 @@ type ReviewEditorAudioRuntimeProps = Omit<
  */
 export function useReviewEditorAudioRuntime(args: ReviewEditorAudioRuntimeProps) {
   return useReviewAudioRuntime({
+    ...(args.sequenceAudio ? { sequenceAudio: args.sequenceAudio } : {}),
+    sequenceMix: args.sequenceMix,
     ...(args.transportControl ? { transportControl: args.transportControl } : {}),
     video: args.video,
     playing: args.playing,
@@ -251,13 +258,20 @@ const processedAudioPlayStartStage: Record<ReviewAudioProcessedStage, PreviewPla
 
 /** One session authority for decoded assets, processed variants, clock and cancellable playback jobs. */
 class ReviewAudioPlaybackSession {
+  private sequenceEntries:
+    | {
+        sequence: ReviewSequenceAudio['sequence'];
+        mix: ReviewAudioRuntimeProps['sequenceMix'];
+        entries: QuickEditAudioPlanEntry[];
+      }
+    | undefined;
   private buffers = new Map<string, Promise<ReviewAudioClipBuffer | null>>();
   private prepared = new Map<string, ReviewAudioClipBuffer>();
   private processed = new Map<
     string,
     {
       entry: QuickEditAudioPlanEntry;
-      pending: Promise<ReviewAudioPreparedClip>;
+      pending: Promise<ReviewAudioPreparedClip | null>;
       scheduled: boolean;
     }
   >();
@@ -268,6 +282,7 @@ class ReviewAudioPlaybackSession {
   private requestedProcessingKey = '';
   private stagedProcessingTime = 0;
   private stagedSourceFile: ReviewOriginal<Blob> | undefined;
+  private stagedSequence: ReviewSequenceAudio | undefined;
   private mappedOriginalFile: ReviewOriginal<Blob> | undefined;
   private mappedOriginalReady = false;
   private mappedOriginalIndependent = false;
@@ -313,6 +328,7 @@ class ReviewAudioPlaybackSession {
     this.auditionActive = false;
     this.preparation?.abort();
     this.stagedProcessingKey = '';
+    this.stagedSequence = undefined;
     this.mappedOriginalFile = undefined;
     this.mappedOriginalReady = false;
     this.mappedOriginalIndependent = false;
@@ -323,7 +339,7 @@ class ReviewAudioPlaybackSession {
     this.plainTimer = null;
     for (const value of this.processed.values())
       void value.pending.then(
-        (clip) => clip.dispose(),
+        (clip) => clip?.dispose(),
         () => {}
       );
     this.processed.clear();
@@ -446,6 +462,7 @@ class ReviewAudioPlaybackSession {
       this.accepts(request) &&
       generation === this.generation &&
       this.latest.current.sessionKey === current.sessionKey &&
+      this.sameSequence(current.sequenceAudio) &&
       samePlan() &&
       this.latest.current.recordingActionSource === current.recordingActionSource &&
       (this.latest.current.transportControl !== undefined ||
@@ -508,6 +525,7 @@ class ReviewAudioPlaybackSession {
         this.stagedProcessingKey = this.processingKey(current);
         this.stagedProcessingTime = current.outputTime;
         this.stagedSourceFile = current.originalSource?.file;
+        this.stagedSequence = current.sequenceAudio;
       }
       return valid();
     } catch (error) {
@@ -640,7 +658,8 @@ class ReviewAudioPlaybackSession {
       this.preparation !== null &&
       !this.preparation.signal.aborted &&
       Math.abs(current.outputTime - this.stagedProcessingTime) < SEEK_RESCHEDULE_SECONDS &&
-      this.stagedSourceFile === current.originalSource?.file;
+      this.stagedSourceFile === current.originalSource?.file &&
+      this.sameSequence(this.stagedSequence);
     this.stagedProcessingKey = '';
     if (!staged) {
       // The transport can rebase a running command as its audio clock resumes.
@@ -705,6 +724,7 @@ class ReviewAudioPlaybackSession {
       !!job.audition === this.auditionActive &&
       (job.audition || this.latest.current.playing || this.requestedPlayback) &&
       this.latest.current.sessionKey === job.current.sessionKey &&
+      this.sameSequence(job.current.sequenceAudio) &&
       (job.audition ||
         this.latest.current.recordingActionSource === job.current.recordingActionSource)
     );
@@ -830,6 +850,7 @@ class ReviewAudioPlaybackSession {
     request: ReviewTransportAudioRequest | undefined,
     signal: AbortSignal | undefined
   ) {
+    if (current.sequenceAudio) return true;
     const source = current.originalSource;
     const independent = originalNeedsIndependentClock(source);
     if (
@@ -896,7 +917,12 @@ class ReviewAudioPlaybackSession {
           onProcessedStage
         );
       } catch (error) {
-        if (!dryOriginal || !valid() || originalNeedsIndependentClock(current.originalSource))
+        if (
+          current.sequenceAudio ||
+          !dryOriginal ||
+          !valid() ||
+          originalNeedsIndependentClock(current.originalSource)
+        )
           throw error;
         this.discardMappedOriginal();
       }
@@ -904,6 +930,7 @@ class ReviewAudioPlaybackSession {
   }
 
   private recoverNativeOriginal(current: ReviewAudioRuntimeProps, engine: ReviewAudioEngine) {
+    if (current.sequenceAudio) return false;
     const source = current.originalSource?.file;
     if (!source || originalNeedsIndependentClock(current.originalSource)) return false;
     if (this.unavailableMappedOriginals.has(source)) return true;
@@ -955,13 +982,18 @@ class ReviewAudioPlaybackSession {
       if (owned.entry.lane !== 'original') continue;
       this.processed.delete(id);
       void owned.pending.then(
-        (clip) => clip.dispose(),
+        (clip) => clip?.dispose(),
         () => {}
       );
     }
   }
 
+  private sameSequence(audio: ReviewSequenceAudio | undefined) {
+    const active = this.latest.current.sequenceAudio;
+    return active?.sequence === audio?.sequence && active?.media === audio?.media;
+  }
   private mapsOriginal(current: ReviewAudioRuntimeProps) {
+    if (current.sequenceAudio) return true;
     return (
       this.mappedOriginalFile !== undefined &&
       this.mappedOriginalFile === current.originalSource?.file
@@ -970,9 +1002,10 @@ class ReviewAudioPlaybackSession {
   ownsMappedOriginal(current: ReviewAudioRuntimeProps) {
     return (
       !current.silent &&
-      (!!current.mappedOriginal || this.mappedOriginalIndependent) &&
-      !current.original.muted &&
-      current.original.volume > 0 &&
+      (!!current.sequenceAudio ||
+        ((!!current.mappedOriginal || this.mappedOriginalIndependent) &&
+          !current.original.muted &&
+          current.original.volume > 0)) &&
       this.mappedOriginalReady &&
       this.mapsOriginal(current) &&
       this.anchor !== null &&
@@ -982,6 +1015,7 @@ class ReviewAudioPlaybackSession {
     );
   }
   usesOriginalProcessing(current: ReviewAudioRuntimeProps) {
+    if (current.sequenceAudio) return true;
     if (current.originalSource && this.originalsWithoutAudio.has(current.originalSource.file))
       return false;
     return (
@@ -1002,7 +1036,17 @@ class ReviewAudioPlaybackSession {
     if (current.silent) return [];
     let original: QuickEditAudioPlanEntry[] = [];
     const mapped = this.mapsOriginal(current);
-    if (mapped || this.usesOriginalProcessing(current)) {
+    if (current.sequenceAudio) {
+      const { sequence } = current.sequenceAudio;
+      const mix = current.sequenceMix;
+      if (this.sequenceEntries?.sequence !== sequence || this.sequenceEntries.mix !== mix)
+        this.sequenceEntries = {
+          sequence,
+          mix,
+          entries: createSequenceAudioPlan(sequence, mix).entries(),
+        };
+      original = this.sequenceEntries.entries;
+    } else if (mapped || this.usesOriginalProcessing(current)) {
       if (!current.originalSource)
         throw new Error('Processed original audio source is unavailable.');
       original = buildQuickEditOriginalAudioPlan({
@@ -1017,7 +1061,9 @@ class ReviewAudioPlaybackSession {
       (entry) =>
         entry.volume > 0 &&
         entry.timelineStart + entry.duration > current.outputTime &&
-        ((entry.lane === 'original' && mapped) || hasReviewAudioProcessing(entry.audioProcessing))
+        (entry.source.kind === 'sequence' ||
+          (entry.lane === 'original' && mapped) ||
+          hasReviewAudioProcessing(entry.audioProcessing))
     );
   }
   private processingKey(current: ReviewAudioRuntimeProps) {
@@ -1028,6 +1074,7 @@ class ReviewAudioPlaybackSession {
       current.voiceover,
       current.music,
       current.original,
+      current.sequenceMix,
       current.originalSource?.segments,
       current.originalSource?.edits,
     ]);
@@ -1044,12 +1091,23 @@ class ReviewAudioPlaybackSession {
     if (cached) return cached.pending;
     const dryOriginal = entry.lane === 'original' && this.mapsOriginal(current);
     const pending = (async () => {
-      if (entry.source.kind !== 'project' || !engine.prepareProcessedClip)
+      if (entry.source.kind === 'bundled' || !engine.prepareProcessedClip)
         throw new Error('Processed audio preview is unavailable.');
-      const blob =
-        entry.lane === 'original'
-          ? current.originalSource?.file
-          : await current.resolveAsset(entry.source.assetId);
+      let blob;
+      if (entry.source.kind === 'sequence') {
+        try {
+          blob = (await current.sequenceAudio?.media.read(entry.source.sourceId, signal))?.file;
+        } catch (error) {
+          signal.throwIfAborted();
+          if (isUnavailableSequenceMedia(error)) return null;
+          throw error;
+        }
+      } else {
+        blob =
+          entry.lane === 'original'
+            ? current.originalSource?.file
+            : await current.resolveAsset(entry.source.assetId);
+      }
       signal.throwIfAborted();
       if (!blob) throw new Error('Processed audio material is unavailable.');
       const clip = await engine.prepareProcessedClip(
@@ -1092,7 +1150,7 @@ class ReviewAudioPlaybackSession {
         if (owned.entry.timelineStart + owned.entry.duration <= outputTime) {
           this.processed.delete(id);
           void owned.pending.then(
-            (clip) => clip.dispose(),
+            (clip) => clip?.dispose(),
             () => {}
           );
         }
@@ -1116,6 +1174,12 @@ class ReviewAudioPlaybackSession {
           );
           if (!this.active(job) || !this.anchor) return;
           if (!remainsMapped(entry)) continue;
+          if (!clip) {
+            // Retry unavailable media on the next preparation, not at every scheduler tick.
+            const owned = this.processed.get(entry.clipId);
+            if (owned) owned.scheduled = true;
+            continue;
+          }
           const now = job.engine.now();
           const schedule = planQuickEditClipPlayback({
             entry,
@@ -1311,6 +1375,7 @@ export function useReviewAudioRuntime(props: ReviewAudioRuntimeProps) {
         props.music,
         props.actionPlan,
         props.original,
+        props.sequenceMix,
         props.originalSource?.segments,
         props.originalSource?.edits,
       ]),
@@ -1319,6 +1384,7 @@ export function useReviewAudioRuntime(props: ReviewAudioRuntimeProps) {
       props.music,
       props.actionPlan,
       props.original,
+      props.sequenceMix,
       props.originalSource?.segments,
       props.originalSource?.edits,
     ]
@@ -1334,8 +1400,9 @@ export function useReviewAudioRuntime(props: ReviewAudioRuntimeProps) {
       current.dispose();
       session.current = null;
     };
-  }, [get, peek, props.sessionKey]);
+  }, [get, peek, props.sessionKey, props.sequenceAudio?.media, props.sequenceAudio?.sequence]);
   const preloadOriginal =
+    !props.sequenceAudio &&
     props.mappedOriginal === 'continuous' &&
     !props.silent &&
     !props.original.muted &&
@@ -1366,6 +1433,8 @@ export function useReviewAudioRuntime(props: ReviewAudioRuntimeProps) {
     props.seekRevision,
     props.recordingActionSource,
     props.originalSource?.file,
+    props.sequenceAudio?.sequence,
+    props.sequenceAudio?.media,
     props.silent,
     props.transportControl,
   ]);

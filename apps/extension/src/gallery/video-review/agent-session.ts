@@ -1,4 +1,5 @@
 import { reviewLockableTracks } from '../../features/video/review/advanced/types';
+import { selectReviewOriginal } from '../../workflows/video-review/local-session';
 import {
   positionForPose,
   defaultVirtualCamera,
@@ -21,10 +22,12 @@ import {
   ReviewHistoryError,
   isReviewPlacementFailure,
   checkTimelinePlacement,
+  durationOf,
   equalAdvancedContentValue,
   CANONICAL_REVIEW_EDIT_FLAGS,
 } from '../../features/video/review/document';
 import { trackRegion } from '../../workflows/video-review/track-region';
+import { trackSequenceRegion } from '../../workflows/video-review/sequence-tracking';
 import { address, planObjectEdit } from '../../features/video/review/agent-objects';
 import { createReviewAgent } from '../../composition/video-review/review-agent';
 import { projectReviewTextFragment } from '../../features/video/review/text-projection';
@@ -53,7 +56,11 @@ import {
   type EditingRequest,
 } from '@sniptale/runtime-contracts/video/editing';
 import { planReviewInsertion, planReviewBatch } from '../../features/video/review/editing-commands';
-import type { LoadedReview } from '../../composition/video-review/use-session';
+import type { LoadedReview, WorkspaceOnlyReview } from '../../composition/video-review/use-session';
+import { sequenceDuration, spanSegments } from '../../features/video/review/montage/clock';
+import { sequenceContentOperations, sequenceEdits, sequenceInterval } from './agent-sequence-edit';
+import { effectiveSequence } from '../../features/video/review/montage/output';
+import { isSequenceVideo } from '../../features/video/review/source-identity';
 
 type ReviewSession = LoadedReview['session'];
 
@@ -101,9 +108,11 @@ function inspectProject(
     autosaveEnabled,
   } = state;
   const before = document.advancedContent;
-  const segments = buildReviewTimeMap(workspace.source.duration, document.edits);
-  const audioMap =
-    buildReviewAudioTimeMap(workspace.source.duration, document.edits, segments) ?? segments;
+  const sequence =
+    document.sequence && effectiveSequence(document.sequence, workspace.advanced.ui.mode);
+  const duration = sequence ? sequenceDuration(sequence, before.audio) : workspace.source.duration;
+  const segments = buildReviewTimeMap(duration, document.edits);
+  const audioMap = buildReviewAudioTimeMap(duration, document.edits, segments) ?? segments;
   const bounds = ({ start, end }: { start: number; end: number }) => ({ start, end });
   const project = {
     version,
@@ -133,7 +142,7 @@ function inspectProject(
         before.audio.original.mutes?.some((m) => m.kind === 'take' && m.clipId === clip.id) ??
         false,
     })),
-    duration: workspace.source.duration,
+    duration,
     mode: workspace.advanced.ui.mode,
     autosave: autosaveEnabled,
     locked: Object.fromEntries(
@@ -141,7 +150,7 @@ function inspectProject(
         .filter((track) => workspace.advanced.ui.lockedTracks?.[track])
         .map((track) => [track, true])
     ),
-    edits: structuredClone(page.take(document.edits)),
+    edits: structuredClone(page.take(sequenceEdits(document))),
     text: page.take(before.text?.fragments ?? []).map((fragment) => ({
       id: fragment.id,
       ...bounds(fragment),
@@ -197,7 +206,19 @@ function inspectProject(
   return {
     ...project,
     ...page.finish(),
-    ...(rhythm || scenes ? { rhythm: measureRhythm(project, segments, scenes) } : {}),
+    ...(rhythm || scenes
+      ? {
+          rhythm: measureRhythm(
+            project,
+            sequence
+              ? sequence.tracks.flatMap((track) =>
+                  track.clips.flatMap((clip) => (clip.cut ? [] : spanSegments(clip)))
+                )
+              : segments,
+            scenes
+          ),
+        }
+      : {}),
   };
 }
 
@@ -325,7 +346,7 @@ function planContent(
     const { after, results } = planReviewBatch(
       document,
       duration,
-      request.operations,
+      sequenceContentOperations(document, request.operations),
       request.dryRun ? issues : undefined,
       ui,
       sceneSizeAt,
@@ -335,7 +356,12 @@ function planContent(
     return { after, dryRun: request.dryRun, result: { applied: !request.dryRun, results } };
   }
   const id = crypto.randomUUID();
-  const { after, interval } = planReviewInsertion(document, duration, request, id);
+  const { after, interval } = planReviewInsertion(
+    document,
+    duration,
+    { ...request, ...sequenceInterval(document, request) },
+    id
+  );
   return { after, dryRun: false, result: { id, ...interval } };
 }
 
@@ -418,6 +444,12 @@ export function createGalleryAgentSession(
     if (request.type === 'tracks.read') {
       const version = currentVersion;
       const captured = request.catalog?.kind === 'captured' ? request.catalog : undefined;
+      if (
+        captured &&
+        document.sequence &&
+        document.sequence.sources.filter(isSequenceVideo).length !== 1
+      )
+        throw Error('history-unavailable');
       const source = captured ? context?.().resource : undefined;
       if (captured && !source) throw Error('history-unavailable');
       if (source && captureSource !== source.telemetry) {
@@ -495,7 +527,9 @@ export function createGalleryAgentSession(
       }
       const project = inspectProject(state, currentVersion, request.rhythm, request.scenes, page);
       const content = state.document.advancedContent;
-      const exporter = request.media || content.presentation ? context?.().exporter : undefined;
+      const empty = document.sequence?.sources.some(isSequenceVideo) === false;
+      const exporter =
+        !empty && (request.media || content.presentation) ? context?.().exporter : undefined;
       const codec = exporter?.index?.audioCodec;
       const frameTimeline = content.presentation
         ? inspectFrameTimeline(
@@ -743,6 +777,8 @@ export function createGalleryAgentSession(
           return { version: currentVersion, dirty: after.dirty, ...receipt };
         }
         const input = request.edit;
+        if (!document.sequence && 'clipId' in input && input.clipId !== undefined)
+          throw Error('missing-item');
         if (input.kind === 'animation' || input.kind === 'lottie') {
           if (request.dryRun) throw new Error('animation-preview-unsupported');
           const id = await insertAnimation(session, input, lifetime.signal, () => {
@@ -756,13 +792,34 @@ export function createGalleryAgentSession(
         if (input.kind === 'object') {
           const { operation, id } = planObjectEdit(
             document,
-            workspace.source.duration,
+            durationOf(document, workspace.source),
             input,
             undefined,
             ui,
             workspace.source
           );
           await apply(operation, request.dryRun);
+          const after = current();
+          return { version: currentVersion, dirty: after.dirty, id };
+        }
+        if (document.sequence && input.kind !== 'overlay') {
+          const check = () => {
+            if (current().document !== document || currentVersion !== request.version)
+              throw Error('stale');
+          };
+          const plan = await planTimelineBatch(
+            context(),
+            document,
+            workspace.source,
+            [input],
+            lifetime.signal,
+            check
+          );
+          check();
+          const step = plan.steps[0];
+          if (!plan.operation || !step) throw Error('invalid-range');
+          await apply(plan.operation, request.dryRun);
+          const { id } = step.kind === 'replace' ? (step.after ?? step.before) : step;
           const after = current();
           return { version: currentVersion, dirty: after.dirty, id };
         }
@@ -823,7 +880,11 @@ export function createGalleryAgentSession(
       preparing = true;
       try {
         const issues: EditingBatchIssue[] = [];
-        const { steps: edits, projected } = await planTimelineBatch(
+        const {
+          steps: edits,
+          projected,
+          operation,
+        } = await planTimelineBatch(
           context(),
           document,
           workspace.source,
@@ -839,8 +900,8 @@ export function createGalleryAgentSession(
           throw Error('stale');
         const { after, results } = planReviewBatch(
           projected,
-          workspace.source.duration,
-          request.operations,
+          durationOf(projected, workspace.source),
+          sequenceContentOperations(projected, request.operations),
           request.dryRun ? issues : undefined,
           ui,
           batchScene,
@@ -850,7 +911,7 @@ export function createGalleryAgentSession(
           return { version: currentVersion, dirty, applied: false, results: [], issues };
         const candidate = { ...current(), document: { ...projected, advancedContent: after } };
         try {
-          checkTimelinePlacement(candidate.document, workspace.source);
+          checkTimelinePlacement(candidate.document, workspace.source, document);
         } catch (error) {
           if (!(error instanceof ReviewHistoryError) || !isReviewPlacementFailure(error.reason))
             throw error;
@@ -878,15 +939,22 @@ export function createGalleryAgentSession(
           ? recutAddresses(document, candidate.document, workspace.source.duration)
           : undefined;
         await apply(
-          {
-            id: crypto.randomUUID(),
-            at: Date.now(),
-            ...CANONICAL_REVIEW_EDIT_FLAGS,
-            target: 'timelineInsertBatch',
-            edits,
-            before: projected.advancedContent,
-            after,
-          },
+          operation
+            ? {
+                ...operation,
+                ...(equalAdvancedContentValue(document.advancedContent, after)
+                  ? {}
+                  : { content: { before: document.advancedContent, after } }),
+              }
+            : {
+                id: crypto.randomUUID(),
+                at: Date.now(),
+                ...CANONICAL_REVIEW_EDIT_FLAGS,
+                target: 'timelineInsertBatch',
+                edits,
+                before: projected.advancedContent,
+                after,
+              },
           request.dryRun
         );
         const state = current();
@@ -896,8 +964,10 @@ export function createGalleryAgentSession(
           applied: !request.dryRun,
           results,
           ...preview,
-          resultDuration:
-            buildReviewTimeMap(workspace.source.duration, projected.edits).at(-1)?.resultEnd ?? 0,
+          resultDuration: projected.sequence
+            ? durationOf(candidate.document, workspace.source)
+            : (buildReviewTimeMap(workspace.source.duration, projected.edits).at(-1)?.resultEnd ??
+              0),
           ...(affected ? { affected } : {}),
           timeline: edits.map((step) => {
             const { id, start, end, kind } =
@@ -918,7 +988,7 @@ export function createGalleryAgentSession(
     const plan = planContent(
       request,
       contentBase?.document ?? document,
-      workspace.source.duration,
+      durationOf(contentBase?.document ?? document, workspace.source),
       ui,
       batchScene,
       workspace.source
@@ -945,17 +1015,27 @@ export function createGalleryAgentSession(
       if (!clip) throw Error('invalid-live-region');
       preparing = true;
       try {
-        const proposal = await trackRegion({
-          source: workspace.source,
-          file: context().resource.file,
-          segments: buildReviewTimeMap(workspace.source.duration, document.edits),
+        const material = context().resource;
+        const tracking = {
           content: plan.after,
           original: document.advancedContent,
           id: clip.id,
           at,
           end,
           signal: lifetime.signal,
-        });
+        };
+        const proposal = document.sequence
+          ? await trackSequenceRegion({
+              ...tracking,
+              media: material.sequenceMedia,
+              sequence: document.sequence,
+            })
+          : await trackRegion({
+              ...tracking,
+              source: workspace.source,
+              file: material.file,
+              segments: buildReviewTimeMap(workspace.source.duration, document.edits),
+            });
         if (current().document !== document || currentVersion !== request.version)
           throw Error('stale');
         guard();
@@ -1031,7 +1111,8 @@ export function bindGalleryAgentSession(
   session: ReviewSession,
   available: () => boolean,
   context: () => OutputContext,
-  review = createReviewAgent(session)
+  review = createReviewAgent(session),
+  workspace?: WorkspaceOnlyReview
 ) {
   const pointerIds = new Set<number>();
   const press = (event: PointerEvent) => pointerIds.add(event.pointerId);
@@ -1051,7 +1132,10 @@ export function bindGalleryAgentSession(
       !video.busy() &&
       available() &&
       !session.getSnapshot().pending,
-    () => !!context().exporter.index?.audioCodec,
+    () =>
+      session.getSnapshot().document.sequence?.sources.some(isSequenceVideo) === false
+        ? false
+        : !!context().exporter.index?.audioCodec,
     () => context().resource.file
   );
   const video = projectExport(context, (version) => {
@@ -1085,7 +1169,8 @@ export function bindGalleryAgentSession(
         await import('../../composition/library-preview/audio-peaks-stream');
       return loadStreamingAudioPeaks(resource.file, resource.source.duration, signal);
     },
-    voice.asset
+    voice.asset,
+    workspace?.sequenceMedia
   );
   const tasks = projectReview(review);
   const events = projectEvents(
@@ -1104,7 +1189,16 @@ export function bindGalleryAgentSession(
     value: Object.assign(agent.execute, {
       projectId: session.getSnapshot().snapshot.workspace.aggregateId,
       preview: agent.preview,
-      view: () => projectView(context(), events.capture()),
+      view: () => {
+        if (!workspace) return projectView(context(), events.capture());
+        let current: OutputContext | undefined;
+        try {
+          current = context();
+        } catch {
+          /* The document can open without a video. */
+        }
+        return projectView(current ?? { resource: workspace }, events.capture());
+      },
       video,
       voice,
       viewVersion: events.version,
@@ -1114,8 +1208,18 @@ export function bindGalleryAgentSession(
           throw Error('save-required');
         return state.snapshot;
       },
-      originalId() {
-        const { workspace } = session.getSnapshot().snapshot;
+      originalId(sourceId?: string) {
+        const {
+          snapshot: { workspace },
+          document: { sequence },
+        } = session.getSnapshot();
+        if (sequence) {
+          const { mediaId } = selectReviewOriginal(sequence, sourceId);
+          if (!mediaId) throw new Error('missing-source');
+          return mediaId;
+        }
+        if (sourceId !== undefined || workspace.formatVersion === 5)
+          throw new Error('missing-source');
         return workspace.sourceMediaId ?? workspace.aggregateId;
       },
       update: events.update,
@@ -1134,9 +1238,11 @@ export function bindGalleryAgentSession(
           !video.busy() &&
           !voice.busy() &&
           (!!content || !editing.blocked(owner)),
-        tasks
+        tasks,
+        () => workspace?.sequenceMedia ?? context().resource.sequenceMedia
       ),
       source() {
+        if (workspace) return undefined;
         const { file, source } = context().resource;
         return { file, type: source.mimeType };
       },

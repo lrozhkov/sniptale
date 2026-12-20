@@ -96,6 +96,20 @@ it('limits project details and downloads to live catalog targets', async () => {
   expect(await libraryDetails(catalog, 'projects', a.entityId ?? a.id)).toEqual([
     { id: 'x', name: 'one', updatedAt: 2 },
   ]);
+  io.projects.mockResolvedValue([
+    {
+      aggregateId: 'x',
+      name: 'one',
+      updatedAt: 3,
+      placements: [
+        { mediaId: 'unrelated', clips: 2, sounds: 0 },
+        { mediaId: a.entityId ?? a.id, clips: 5, sounds: 1, filename: 'private.webm' },
+      ],
+    },
+  ]);
+  expect(await libraryDetails(catalog, 'projects', a.entityId ?? a.id)).toEqual([
+    { id: 'x', name: 'one', updatedAt: 3, clips: 5, sounds: 1 },
+  ]);
   await expect(libraryDetails(catalog, 'metadata', 'bad')).rejects.toThrow('unavailable');
   const fetchFile = () =>
     libraryDownload(versions, catalog, {

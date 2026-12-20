@@ -51,6 +51,7 @@ async function restoreProject(file: File): Promise<Target> {
   );
   const aggregateId = projects[0]?.[0];
   if (projects.length !== 1 || !aggregateId) throw new Error('single-project-required');
+  if (inspection.unsupportedReviews?.has(aggregateId)) throw new Error('unsupported-version');
   const result = await importMediaHubBackup(file, 'skip');
   if (result.skipped || !result.imported) throw new Error('archive-incomplete');
   return { aggregateId };
@@ -464,14 +465,15 @@ export function StandaloneReview() {
       generation: string,
       version: string,
       id: string | null,
-      newProject = false
+      newProject = false,
+      sourceId?: string
     ) {
       const editor = Reflect.get(window, 'sniptaleGalleryCommand') as
         | undefined
         | {
             (input: { type: 'project.inspect' }): Promise<{ version: string }>;
             viewVersion(): string;
-            originalId(): string;
+            originalId(sourceId?: string): string;
             depart(version: string): void;
           };
       function check() {
@@ -498,8 +500,8 @@ export function StandaloneReview() {
           assertNavigation(true, true);
           editor.depart(commandVersion);
         };
+        const sourceMediaId = editor.originalId(sourceId);
         depart();
-        const sourceMediaId = editor.originalId();
         const kind = sourceMediaId.split(':', 1)[0];
         importing = true;
         try {
@@ -663,7 +665,12 @@ export function StandaloneReview() {
     <>
       <StandaloneSettings />
       {target ? (
-        <VideoReview key={generation} {...target} onBack={() => setTarget(null)} />
+        <VideoReview
+          key={generation}
+          {...target}
+          requireExisting={!target.sourceMediaId}
+          onBack={() => setTarget(null)}
+        />
       ) : (
         <GalleryApp key={generation} />
       )}

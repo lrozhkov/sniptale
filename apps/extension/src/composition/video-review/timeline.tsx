@@ -1,3 +1,11 @@
+import { SequenceControlsContext } from './sequence-controls';
+import {
+  videoDetail,
+  videoItemOwner,
+  VideoDocumentContext,
+  VideoOwnerContext,
+  VideoRowsContext,
+} from './sequence-rows';
 import { ReviewTimelineHints } from './timeline-hints';
 import { ReviewPlaybackPresentationClockContext } from './playback-presentation-clock';
 import { reviewTransitionDisplayRange } from '../../features/video/review/transition-edit';
@@ -414,6 +422,8 @@ function ReviewTimelineSurface(
     props.onHoverIntent?.(false);
     return true;
   };
+  const sequence = useContext(SequenceControlsContext);
+  const order = props.trackOrder ?? REVIEW_TRACK_ORDER;
   const rows: Partial<Record<QuickEditTrack, ReactNode>> = {
     keyboard: <ReviewTimelineEvents {...props} family="keyboard" width={width} zoom={zoom} />,
     mouse: <ReviewTimelineEvents {...props} family="mouse" width={width} zoom={zoom} />,
@@ -480,13 +490,17 @@ function ReviewTimelineSurface(
     !isRulerDraft &&
     displayedRange !== null &&
     (matchesSelectedAnnotationRange || !!props.noteRangeSelection);
+  const timelineHeight =
+    sequence && !props.fillHeight
+      ? 'max-h-[max(var(--timeline-min,0px),var(--review-stacked-timeline-floor,0px),min(44dvh,calc(100dvh-296px)))]'
+      : reviewTimelineHeightClass(props);
   return (
     <section
       ref={wheelTarget}
       data-ui="gallery.videoReview.timeline"
       data-active-tool-lane={activeLane ?? undefined}
       data-review-note-range={noteRangeSelection ? 'true' : undefined}
-      className={`@container flex min-h-0 ${reviewTimelineHeightClass(props)} min-w-0 max-w-full shrink-0 flex-col
+      className={`@container flex min-h-0 ${timelineHeight} min-w-0 max-w-full shrink-0 flex-col
         overflow-hidden border-t border-[var(--sniptale-color-border-soft)]`}
     >
       <ReviewTimelineHints />
@@ -710,9 +724,16 @@ function ReviewTimelineSurface(
                 width={Math.max(1, width * zoom)}
               />
               <div inert={props.busy}>
-                {(props.trackOrder ?? REVIEW_TRACK_ORDER).map((track) => (
-                  <Fragment key={track}>{rows[track]}</Fragment>
-                ))}
+                {order.map((track) => {
+                  if (sequence && videoDetail(track)) return null;
+                  if (sequence && track === 'source')
+                    return (
+                      <VideoRowsContext.Provider key={track} value={{ rows, order }}>
+                        {rows[track]}
+                      </VideoRowsContext.Provider>
+                    );
+                  return <Fragment key={track}>{rows[track]}</Fragment>;
+                })}
               </div>
             </ReviewTimelineResizeGuide>
           </div>
@@ -925,9 +946,19 @@ function ReviewTimelineEvents(
       ]),
     [props.clickAnimations, props.keyAnimations]
   );
+  const owner = useContext(VideoOwnerContext);
+  const id = owner?.id;
+  const sequence = useContext(VideoDocumentContext);
   const markers = useMemo(
-    () => props.markers.filter((m) => reviewInteractionFamily(m) === props.family),
-    [props.markers, props.family]
+    () =>
+      props.markers.filter(
+        (m) =>
+          reviewInteractionFamily(m) === props.family &&
+          (!id ||
+            !sequence ||
+            (m.sequenceEvent?.trackId ?? videoItemOwner(sequence, 'press', m.ref.id)) === id)
+      ),
+    [props.markers, props.family, id, sequence]
   );
   const selectedKind = props.selectedTelemetryRef?.kind;
   const selectedId = props.selectedTelemetryRef?.id;

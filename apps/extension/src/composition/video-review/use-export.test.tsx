@@ -1,3 +1,7 @@
+import { createSequence } from '../../features/video/review/montage/clips';
+import { editSequence } from '../../features/video/review/montage/commands';
+import { prepareSequenceExecution } from '../../workflows/video-review/sequence-frames';
+import { ReviewSequenceContext } from './use-sequence';
 // @vitest-environment jsdom
 import * as telemetryProjection from '../../features/video/review/telemetry';
 import { translate } from '../../platform/i18n';
@@ -1076,3 +1080,64 @@ it(
     });
   }
 );
+
+it('downloads a remuxed keyframe cut instead of exposing frames removed from a sequence', async () => {
+  const fixture = setup();
+  const { resource } = fixture;
+  const source = { ...resource.source, id: 'A', assetId: 'original', hasAudio: false };
+  const initial = createSequence(source, {
+    clipId: 'clip',
+    trackId: 'video',
+    occurrenceId: 'first',
+  });
+  const sequence = editSequence(
+    initial,
+    { kind: 'cut', trackId: 'video', mode: 'ripple', range: { start: 0, end: 2 } },
+    () => crypto.randomUUID()
+  );
+  const state = resource.session.getSnapshot();
+  const snapshot = { ...state, document: { ...state.document, sequence } };
+  vi.spyOn(resource.session, 'getSnapshot').mockReturnValue(snapshot);
+  const input = prepareSequenceExecution(sequence, source, { read: vi.fn() });
+  Object.assign(resource, { sequenceSource: source, source: { ...resource.source, duration: 4 } });
+  const file = new File(['cut'], 'cut.webm');
+  mocks.export.mockResolvedValue({ file, receipt: { filename: 'cut.webm' } });
+  try {
+    await act(async () =>
+      fixture.root.render(
+        <ReviewSequenceContext.Provider value={input}>
+          <fixture.Harness />
+        </ReviewSequenceContext.Provider>
+      )
+    );
+    expect(fixture.hook.plan()).toMatchObject({ kind: 'ready', video: 'copy' });
+    await act(async () => fixture.hook.download());
+    expect(mocks.export).toHaveBeenCalledOnce();
+    expect(mocks.download.mock.calls[0]?.[0]).toBe(file);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+it('consults the session for the first save even when the mounted revision matches', async () => {
+  const fixture = setup();
+  const opening = { mediaId: 'recording:r', createdAt: 1, generation: null };
+  fixture.resource.original = opening;
+  const pending = vi.spyOn(fixture.resource.session, 'hasPendingOriginal').mockReturnValue(true);
+  const output = {
+    file: new File(['copy'], 'clip.webm'),
+    receipt: { filename: 'clip.webm', mediaId: 'recording:copy' },
+  };
+  mocks.export.mockResolvedValueOnce(output).mockResolvedValueOnce(output);
+  try {
+    await act(async () => fixture.root.render(<fixture.Harness />));
+    await act(async () => fixture.hook.start());
+    expect(mocks.export.mock.calls.at(-1)?.[0].pendingOriginal).toEqual(opening);
+    pending.mockReturnValue(false);
+    await act(async () => fixture.hook.start());
+    expect(mocks.export.mock.calls.at(-1)?.[0].pendingOriginal).toBeUndefined();
+  } finally {
+    pending.mockRestore();
+    await fixture.cleanup();
+  }
+});
