@@ -59,6 +59,13 @@ import {
 import { resolveEditableFocusTarget, ReviewFocusPointsSection } from './focus-keyframe-panel';
 import { ReviewInspectorPresentation } from './inspector-sections';
 import { ReviewZoomInspector } from './zoom-inspector';
+import * as panels from './advanced-panels';
+import { ReviewPlaybackPresentationClockContext } from './playback-presentation-clock';
+import { ReviewSequenceContext } from './use-sequence';
+import { editSequence } from '../../features/video/review/montage/commands';
+import { sequenceFixture } from '../../features/video/review/montage/test-support';
+import { prepareSequenceExecution } from '../../workflows/video-review/sequence-frames';
+import type { ReviewSequenceMaterial } from '../../workflows/video-review/sequence-media';
 
 vi.mock('../../platform/i18n', async (original) => ({
   ...(await original<typeof import('../../platform/i18n')>()),
@@ -419,7 +426,7 @@ it('resolves an action title by its full reference and tolerates a missing selec
 
 const databases: { name: string; db: IDBPDatabase }[] = [];
 let sequence = 0;
-async function desktopArchive() {
+async function desktopArchive(distant = false) {
   // The fake IndexedDB structured clone uses Node typed arrays in this mounted DOM test.
   vi.stubGlobal('Uint8Array', new NodeTextEncoder().encode('').constructor);
   installPersistenceLockManagerForTests({
@@ -443,12 +450,12 @@ async function desktopArchive() {
   const store = createRecordingCursorTrajectoryStore(archive.dependencies),
     writer = await store.begin(identity, { width: source.width, height: source.height });
   const packer = createCursorTrajectoryBlockPacker(identity.recordingId, identity.trajectoryId);
-  const blocks = [
-    ...packer.append({
+  const start = (segmentId: number, activeTimeUs: number) =>
+    packer.append({
       kind: 'segment',
-      segmentId: 0,
-      activeTimeUs: 0,
-      reason: 'start',
+      segmentId,
+      activeTimeUs,
+      reason: segmentId ? 'resume' : 'start',
       width: source.width,
       height: source.height,
       clock: {
@@ -457,21 +464,19 @@ async function desktopArchive() {
         resolutionBoundUs: null,
         mappingUncertaintyUs: null,
       },
-    }),
-  ];
-  for (const [observationSeq, time, x, y] of [
-    [0, 2.5, 688, 202],
-    [1, 4.2, 1230, 698],
-    [2, 6.7, 900, 300],
-  ])
+    });
+  const blocks = start(0, 0);
+  let segmentId = 0;
+  let observationSeq = 0;
+  const observe = (time: number, x: number, y: number) =>
     blocks.push(
       ...packer.append({
         kind: 'sample',
-        segmentId: 0,
-        observationSeq: observationSeq!,
-        activeTimeUs: Math.round(time! * 1e6),
-        xQ8: x! * 256,
-        yQ8: y! * 256,
+        segmentId,
+        observationSeq: observationSeq++,
+        activeTimeUs: Math.round(time * 1e6),
+        xQ8: x * 256,
+        yQ8: y * 256,
         observed: true,
         visible: true,
         event: 'move',
@@ -480,8 +485,21 @@ async function desktopArchive() {
         anchors: [],
       })
     );
+  observe(2.5, 688, 202);
+  observe(4.2, 1230, 698);
+  observe(6.7, 900, 300);
+  if (distant) {
+    // Each pause seals a block. Reading a window also admits its two adjacent blocks.
+    for (const time of [7, 10, 12, 14, 16, 18, 21, 24]) {
+      const activeTimeUs = time * 1e6;
+      blocks.push(...packer.append({ kind: 'boundary', segmentId, activeTimeUs, reason: 'pause' }));
+      blocks.push(...start(++segmentId, activeTimeUs));
+      observe(time, time >= 18 ? 2220 : 650, 694);
+      observe(time + 1, time >= 18 ? 2310 : 710, 698);
+    }
+  }
   blocks.push(
-    ...packer.append({ kind: 'boundary', segmentId: 0, activeTimeUs: 26303162, reason: 'stop' }),
+    ...packer.append({ kind: 'boundary', segmentId, activeTimeUs: 26303162, reason: 'stop' }),
     ...packer.finish()
   );
   for (const block of blocks) await store.append(writer, block);
@@ -516,6 +534,9 @@ async function mountDesktop(
   options: {
     retired?: boolean;
     appendedFocus?: boolean;
+    execution?: ReturnType<typeof prepareSequenceExecution>;
+    singleFileClock?: boolean;
+    distant?: boolean;
     playback?: boolean;
     spatial?: boolean;
     edits?: ReviewEdit[];
@@ -523,7 +544,7 @@ async function mountDesktop(
   } = {}
 ) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  const data = await desktopArchive();
+  const data = await desktopArchive(options.distant);
   if (options.retired) await data.store.retire(data.identity);
   const initial = options.spatial
     ? {
@@ -548,6 +569,9 @@ async function mountDesktop(
     zoom: { enabled: true, regions: [initial] },
     ...(options.inlinePath ? { cursorFocusPath: options.inlinePath } : {}),
   };
+  if (options.distant) {
+    advanced.zoom.regions = [{ ...initial, start: 0, end: 26, followCursor: true }];
+  }
   if (options.appendedFocus) {
     const start = 28;
     const end = 32;
@@ -588,8 +612,12 @@ async function mountDesktop(
   const root = createRoot(host);
   let clock = 3;
   let selectedId = initial.id;
-  const playback = options.playback
-    ? { video: document.createElement('video'), camera: initial.transform }
+  let playback = options.playback
+    ? {
+        video: document.createElement('video'),
+        camera: initial.transform,
+        ...(options.singleFileClock && { source: { url: 'blob:file', time: 2, seekRevision: 7 } }),
+      }
     : undefined;
   function Harness() {
     const zoom = useReviewZoomEditor({
@@ -621,7 +649,30 @@ async function mountDesktop(
       />
     );
   }
-  const render = () => act(async () => root.render(<Harness />));
+  const listeners = new Set<() => void>();
+  const presentation = {
+    read: () => (options.singleFileClock ? clock - 1 : clock),
+    readResult: () => clock,
+    isPlaying: () => !!playback,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+  const render = () =>
+    act(async () =>
+      root.render(
+        options.execution || options.singleFileClock ? (
+          <ReviewPlaybackPresentationClockContext value={presentation}>
+            <ReviewSequenceContext value={options.execution}>
+              <Harness />
+            </ReviewSequenceContext>
+          </ReviewPlaybackPresentationClockContext>
+        ) : (
+          <Harness />
+        )
+      )
+    );
   await render();
   cleanup = () => {
     act(() => root.unmount());
@@ -648,6 +699,11 @@ async function mountDesktop(
     },
     tick: (time: number) => {
       clock = time;
+      for (const listener of listeners) listener();
+    },
+    pause: () => {
+      playback = undefined;
+      return render();
     },
     refreshEquivalentEdits: () => {
       snapshot.document.edits = [...snapshot.document.edits];
@@ -920,6 +976,111 @@ it('ignores late availability from the source that the inspector replaced', asyn
   expect(view.cursor().disabled).toBe(true);
   await act(async () => finishes[1]!(false));
   expect(view.cursor().disabled).toBe(true);
+  expect(view.setZoom).not.toHaveBeenCalled();
+});
+
+it('follows a distant archive window during live focus and restores the editing window on pause', async () => {
+  const view = await mountDesktop({ playback: true, singleFileClock: true, distant: true });
+  const current = () => archive.mini.mock.calls.at(-1)![0];
+  const keys = () =>
+    current().focus?.regions[0]?.cursorFocus?.path.segments.flatMap((segment) =>
+      segment.keys.map((key) => key.time)
+    ) ?? [];
+  const expectWindow = async (sampleTime: number) => {
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(keys()).toContain(sampleTime);
+    });
+  };
+  await act(async () => view.tick(5.2));
+  await expectWindow(4.2);
+  expect(keys().some((t) => t >= 22)).toBe(false);
+  await act(async () => view.tick(23.2));
+  await expectWindow(22);
+  expect(current().playback?.source?.time).toBeCloseTo(22.2);
+  expect(current().playback!.camera.centerX).toBeGreaterThan(0.5);
+  await view.pause();
+  await expectWindow(13);
+  expect(current().sourceTime).toBeCloseTo(13);
+  expect(keys().some((t) => t >= 22)).toBe(false);
+});
+
+it('samples a single file at source time and keeps preview gestures separate from accepted edits', async () => {
+  const view = await mountDesktop({ playback: true, singleFileClock: true });
+  const current = () => archive.mini.mock.calls.at(-1)![0];
+  await act(async () => view.tick(4.5));
+  expect(current().focus?.time).toBe(4.5);
+  expect(current().playback?.source).toEqual({ url: 'blob:file', time: 3.5, seekRevision: 7 });
+  await view.pause();
+  const before = current().region.transform.centerX;
+  act(() => current().onPreview!({ centerX: 0.4 }));
+  expect(current().region.transform.centerX).toBeCloseTo(0.4);
+  act(() => current().onPreview!(null));
+  expect(current().region.transform.centerX).toBe(before);
+  const edit = current().spatialEdit!;
+  act(() => edit.onCommit('old', { centerX: 0.4 }));
+  expect(view.setZoom).not.toHaveBeenCalled();
+  act(() => edit.onCommit(edit.revision, { centerX: 0.4 }));
+  expect(view.setZoom).toHaveBeenCalledOnce();
+  expect(view.advanced.zoom.regions[0]!.transform.centerX).toBeCloseTo(0.4);
+});
+
+it('advances only the focus preview on transport ticks across an insert and restores the paused target', async () => {
+  const first = sequenceFixture();
+  const a = first.sources[0]!;
+  const b = { ...a, id: 'B', mediaId: 'media-B', assetId: 'bytes-B', duration: 4 };
+  let serial = 0;
+  const sequence = editSequence(
+    first,
+    {
+      kind: 'insert',
+      trackId: 'screen',
+      time: 6,
+      source: b,
+      ripple: true,
+      newTrack: false,
+    },
+    () => 'insert-' + ++serial
+  );
+  const read = vi.fn(
+    async (id: string) =>
+      ({
+        source: id === 'A' ? a : b,
+        file: new File([], id),
+        url: 'blob:' + id,
+      }) as ReviewSequenceMaterial
+  );
+  const execution = prepareSequenceExecution(sequence, a, { read });
+  const view = await mountDesktop({ playback: true, execution });
+  const current = () => archive.mini.mock.calls.at(-1)![0];
+  const control = view.cursor();
+  const panel = vi.spyOn(panels, 'ReviewAdvancedPanels');
+  for (const [at, id, expected] of [
+    [3.5, 'A', 3.5],
+    [4, 'A', 4],
+    [6.5, 'B', 0.5],
+    [7, 'B', 1],
+    [10.5, 'A', 6.5],
+  ] as const) {
+    await act(async () => view.tick(at));
+    expect(current().focus?.time).toBe(at);
+    expect(current().playback?.source).toMatchObject({ url: 'blob:' + id, time: expected });
+  }
+  await act(async () => view.tick(16));
+  expect(current().playback).toBeUndefined();
+  expect(current().sourceTime).toBeNull();
+  expect(panel).not.toHaveBeenCalled();
+  panel.mockRestore();
+  expect(view.cursor()).toBe(control);
+  expect(read.mock.calls.map(([id]) => id)).toEqual(['A', 'B']);
+  await view.pause();
+  expect(current().playback).toBeUndefined();
+  const paused = current().sourceTime;
+  expect(paused).toBeCloseTo((current().region.start + current().region.end) / 2);
+  const calls = archive.mini.mock.calls.length;
+  await act(async () => view.tick(4));
+  expect(archive.mini).toHaveBeenCalledTimes(calls);
+  expect(current().sourceTime).toBe(paused);
   expect(view.setZoom).not.toHaveBeenCalled();
 });
 

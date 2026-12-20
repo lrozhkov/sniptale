@@ -52,12 +52,22 @@ export function sequenceFocusSample(
   return { sample, canvas, run };
 }
 
+type FocusPreview = {
+  frame: ReturnType<typeof sequenceFocusSample>;
+  material: ReviewSequenceMaterial | undefined;
+  history: History | undefined;
+  failed: boolean;
+  pending: boolean;
+  retry(): void;
+};
+
 /** The shared execution owns the URL. A newer selection never waits on or borrows a stale read. */
 export function useSequenceFocusPreview(
   region: Selection | undefined,
   time: number,
-  playing: boolean
-) {
+  playing: boolean,
+  selected?: FocusPreview
+): FocusPreview | undefined {
   const execution = useSequenceExecution();
   const enabled = !!region && !!execution?.layerContext;
   const frame = useMemo(
@@ -65,7 +75,10 @@ export function useSequenceFocusPreview(
     [enabled, execution, region, time, playing]
   );
   const media = execution?.media;
-  const id = frame?.sample.source.id;
+  // The selected key already owns this read. Only a different playing clip needs a second one.
+  const shared =
+    frame && selected?.frame?.sample.source.id === frame.sample.source.id ? selected : undefined;
+  const id = shared ? undefined : frame?.sample.source.id;
   const [attempt, retry] = useReducer((version: number) => version + 1, 0);
   const [ready, setReady] = useState<{
     media: Media;
@@ -95,6 +108,7 @@ export function useSequenceFocusPreview(
     return () => controller.abort();
   }, [media, id, attempt]);
   if (!enabled) return;
+  if (shared) return { ...shared, frame };
   const current = ready?.media === media && ready?.id === id ? ready : null;
   return {
     frame,

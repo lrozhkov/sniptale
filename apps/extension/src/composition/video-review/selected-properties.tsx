@@ -51,7 +51,16 @@ import {
 import { SequenceControlsContext } from './sequence-controls';
 import { ReviewSequencePaint } from './use-sequence';
 import { inheritedAppearance } from './sequence-styles';
-import { useContext, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
+import {
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ComponentProps,
+} from 'react';
+import { ReviewPlaybackPresentationClockContext } from './playback-presentation-clock';
 import { NumericRow, ToggleField } from '../../ui/compact-inspector-controls';
 import type {
   ReviewEdit,
@@ -260,15 +269,14 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
   const middle = selectedRegion
     ? resolveReviewFocusSampleTime(selectedRegion, selectedKeyId, segments)
     : 0;
-  const miniTime = props.playback ? (props.focusTime ?? middle) : middle;
-  const montage = useSequenceFocusPreview(selectedRegion, miniTime, !!props.playback);
+  const montage = useSequenceFocusPreview(selectedRegion, middle, false);
   const frame = montage?.frame;
   const sample = frame?.sample;
   const miniSource = sample?.source ?? resource.source;
   const miniSourceTime = montage
     ? (sample?.address.sourceTime ?? null)
     : selectedRegion
-      ? props.toSourceTime(miniTime)
+      ? props.toSourceTime(middle)
       : 0;
   const miniHistory = montage
     ? (montage.history?.historyProject ?? undefined)
@@ -496,128 +504,212 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
             focusTime={props.focusTime ?? middle}
             busy={busy || editing.exporter.phase !== 'idle'}
             zoom={zoom}
-            zoomPreview={(region, previewing = false) => {
-              const target = resolveEditableFocusTarget(region, selectedKeyId, segments);
-              const previewTarget = resolveEditableFocusTarget(
-                previewing ? zoom.previewRegion(region) : region,
-                selectedKeyId,
-                segments
-              );
-              const targetTime = resolveReviewFocusSampleTime(region, selectedKeyId, segments);
-              const sampleTime = props.playback ? (props.focusTime ?? targetTime) : targetTime;
-              const appearance =
-                sample?.appearance ??
-                resolveQuickEditSourceAppearanceAtTime(advanced, sourceStyleSlices, sampleTime);
-              const baseRevision = zoom.revision(region);
-              const spatialRevision = selectedKeyId
-                ? `${baseRevision}::key:${selectedKeyId}`
-                : baseRevision;
-              const staleSelectedKey = Boolean(selectedKeyId) && !target.selectedKey;
-              const poseBlocked =
-                target.unreachable || target.requiresKeySelection || staleSelectedKey;
-              const hasCursor = cursor.available;
-              const background = sampleQuickEditWindow(appearance.background, sampleTime);
-              const canvas = frame?.canvas ?? advanced.canvas;
-              const regions = selectedReviewCameraRegions(
-                props,
-                selectedHistory.telemetry,
-                previewing,
-                frame
-              );
-              const playback = !montage
-                ? props.playback
-                : props.playback && montage.material && sample
-                  ? {
-                      ...props.playback,
-                      camera: evaluateQuickEditCameraAtTime(regions, sampleTime, {
-                        source: miniSource,
-                        canvas,
-                        background,
-                        windowHeader: appearance.windowHeader,
-                      }),
-                      source: {
-                        url: montage.material.url,
-                        time: sample.address.sourceTime,
-                        segmentStart: sample.segment.sourceStart - (sample.clip.syncOffset ?? 0),
-                        seekRevision: props.playback.source?.seekRevision ?? 0,
-                      },
-                    }
-                  : undefined;
-              return (
-                <ReviewZoomPreview
-                  media={montage}
-                  disabled={
-                    busy ||
-                    editing.exporter.phase !== 'idle' ||
-                    selectedHistory.pending ||
-                    (!!montage && !montage.material) ||
-                    poseBlocked
-                  }
-                  region={selectedPreviewComposition(previewTarget.editableRegion, hasCursor)}
-                  selectedKeyId={selectedKeyId}
-                  previewing={previewing}
-                  cursorFollowing={
-                    !region.spotlight &&
-                    !region.border &&
-                    region.effect !== '3d' &&
-                    (region.followCursor ?? advanced.cursorFocusPath?.mode === 'follow')
-                  }
-                  spatialEdit={{
-                    region: selectedPreviewComposition(target.editableRegion, hasCursor),
-                    revision: spatialRevision,
-                    enabled: advanced.zoom.enabled && !poseBlocked,
-                    axis: zoom.spatialAxis,
-                    onAxis: zoom.setSpatialAxis,
-                    onCommit: (revision, patch) => {
-                      if (revision !== spatialRevision) return;
-                      const adapted = target.toRegionPatch(patch);
-                      if (adapted) zoom.changeAtRevision(region.id, baseRevision, adapted);
-                    },
-                  }}
-                  focus={{ regions, time: sampleTime }}
-                  background={background}
-                  sourceFilters={appearance.sourceFilters}
-                  source={miniSource}
-                  canvas={canvas}
-                  windowHeader={appearance.windowHeader}
-                  sourceTime={
-                    target.unreachable
-                      ? null
-                      : montage
-                        ? playback
-                          ? null
-                          : miniSourceTime
-                        : props.toSourceTime(targetTime)
-                  }
-                  onInteract={
-                    poseBlocked || (!props.onPreviewResultFrame && !props.onPreviewFrame)
-                      ? undefined
-                      : (sourceTime) => {
-                          if (props.onPreviewResultFrame) props.onPreviewResultFrame(targetTime);
-                          else props.onPreviewFrame?.(montage ? targetTime : sourceTime);
-                        }
-                  }
-                  loadFrame={previewLoader}
-                  playback={playback}
-                  onChange={(patch) => {
-                    const adapted = target.toRegionPatch(patch);
-                    if (adapted) zoom.change(region.id, adapted);
-                  }}
-                  onPreview={(patch) => {
-                    if (patch === null) {
-                      zoom.preview(region.id, null);
-                      return;
-                    }
-                    const adapted = target.toRegionPatch(patch);
-                    if (adapted) zoom.preview(region.id, adapted);
-                  }}
-                />
-              );
-            }}
+            zoomPreview={(region, previewing = false) => (
+              <SelectedFocusPreview
+                model={props}
+                region={region}
+                previewing={previewing}
+                selectedKeyId={selectedKeyId}
+                selected={montage}
+                selectedHistory={selectedHistory}
+                needsCursor={miniNeedsCursor}
+                miniSourceTime={miniSourceTime}
+                previewLoader={previewLoader}
+                segments={segments}
+                sourceStyleSlices={sourceStyleSlices}
+                cursorAvailable={cursor.available}
+              />
+            )}
           />
         ) : null}
       </fieldset>
     </>
+  );
+}
+
+const noPreviewTicks = () => () => {};
+const noResultTime = () => null;
+
+/** Only the visible miniature follows playback. Controls stay attached to the selected key. */
+function SelectedFocusPreview({
+  model: props,
+  region,
+  previewing,
+  selectedKeyId,
+  selected,
+  selectedHistory,
+  needsCursor,
+  miniSourceTime,
+  previewLoader,
+  segments,
+  sourceStyleSlices,
+  cursorAvailable,
+}: {
+  model: SelectedPropertiesProps;
+  region: QuickEditZoomRegion;
+  previewing: boolean;
+  selectedKeyId: string | undefined;
+  selected: ReturnType<typeof useSequenceFocusPreview>;
+  selectedHistory: ReturnType<typeof useReviewRecordingHistory>;
+  needsCursor: boolean;
+  miniSourceTime: number | null;
+  previewLoader: ReturnType<typeof useZoomPreviewSource>;
+  segments: readonly ReviewTimeSegment[];
+  sourceStyleSlices: ReturnType<typeof projectQuickEditSourceStyles>;
+  cursorAvailable: boolean;
+}) {
+  const { zoom, advanced, resource, editing, busy } = props;
+  const target = resolveEditableFocusTarget(region, selectedKeyId, segments);
+  const previewTarget = resolveEditableFocusTarget(
+    previewing ? zoom.previewRegion(region) : region,
+    selectedKeyId,
+    segments
+  );
+  const targetTime = resolveReviewFocusSampleTime(region, selectedKeyId, segments);
+  const clock = useContext(ReviewPlaybackPresentationClockContext);
+  const live = props.playback && clock?.readResult ? clock : null;
+  const resultTime = useSyncExternalStore(
+    live?.subscribe ?? noPreviewTicks,
+    live?.readResult ?? noResultTime
+  );
+  const sampleTime = props.playback ? (resultTime ?? props.focusTime ?? targetTime) : targetTime;
+  const active = useSequenceFocusPreview(
+    props.playback && selected ? region : undefined,
+    sampleTime,
+    true,
+    selected
+  );
+  const montage = active ?? selected;
+  const frame = montage?.frame;
+  const sample = frame?.sample;
+  const miniSource = sample?.source ?? resource.source;
+  // The key stays pinned for editing. A playing camera can be many archive blocks away.
+  const sourceTime = montage ? sample?.address.sourceTime : live?.read();
+  const followLive = !!props.playback && needsCursor && sourceTime !== undefined;
+  const recording = montage ? montage.history : resource;
+  const history = useReviewRecordingHistory(
+    {
+      source: miniSource,
+      telemetry: followLive ? (recording?.telemetry ?? null) : null,
+      ...(followLive && recording?.historyProject
+        ? { historyProject: recording.historyProject }
+        : {}),
+    },
+    sourceTime ?? 0,
+    props.selection
+  );
+  const facts = followLive
+    ? history.cameraTelemetry
+    : montage && montage.material !== selected?.material
+      ? (montage.history?.telemetry ?? null)
+      : selectedHistory.telemetry;
+  const appearance =
+    sample?.appearance ??
+    resolveQuickEditSourceAppearanceAtTime(advanced, sourceStyleSlices, sampleTime);
+  const baseRevision = zoom.revision(region);
+  const spatialRevision = selectedKeyId ? `${baseRevision}::key:${selectedKeyId}` : baseRevision;
+  const staleSelectedKey = Boolean(selectedKeyId) && !target.selectedKey;
+  const poseBlocked = target.unreachable || target.requiresKeySelection || staleSelectedKey;
+  const hasCursor = cursorAvailable;
+  const background = sampleQuickEditWindow(appearance.background, sampleTime);
+  const canvas = frame?.canvas ?? advanced.canvas;
+  const timeline = frame?.run?.segments ?? segments;
+  const regions = useMemo(
+    () => selectedReviewCameraRegions(props, facts, previewing, miniSource, timeline),
+    [props, facts, previewing, miniSource, timeline]
+  );
+  let playback = props.playback;
+  if (playback && (montage || live)) {
+    const camera = evaluateQuickEditCameraAtTime(regions, sampleTime, {
+      source: miniSource,
+      canvas,
+      background,
+      windowHeader: appearance.windowHeader,
+    });
+    if (!montage) {
+      playback = {
+        ...playback,
+        camera,
+        ...(playback.source &&
+          sourceTime !== undefined && { source: { ...playback.source, time: sourceTime } }),
+      };
+    } else if (montage.material && sample) {
+      const source = {
+        url: montage.material.url,
+        time: sample.address.sourceTime,
+        segmentStart: sample.segment.sourceStart - (sample.clip.syncOffset ?? 0),
+        seekRevision: playback.source?.seekRevision ?? 0,
+      };
+      playback = { video: playback.video, camera, source };
+    } else playback = undefined;
+  }
+  return (
+    <ReviewZoomPreview
+      media={montage}
+      disabled={
+        busy ||
+        editing.exporter.phase !== 'idle' ||
+        selectedHistory.pending ||
+        (!!montage && !montage.material) ||
+        poseBlocked
+      }
+      region={selectedPreviewComposition(previewTarget.editableRegion, hasCursor)}
+      selectedKeyId={selectedKeyId}
+      previewing={previewing}
+      cursorFollowing={
+        !region.spotlight &&
+        !region.border &&
+        region.effect !== '3d' &&
+        (region.followCursor ?? advanced.cursorFocusPath?.mode === 'follow')
+      }
+      spatialEdit={{
+        region: selectedPreviewComposition(target.editableRegion, hasCursor),
+        revision: spatialRevision,
+        enabled: advanced.zoom.enabled && !poseBlocked,
+        axis: zoom.spatialAxis,
+        onAxis: zoom.setSpatialAxis,
+        onCommit: (revision, patch) => {
+          if (revision !== spatialRevision) return;
+          const adapted = target.toRegionPatch(patch);
+          if (adapted) zoom.changeAtRevision(region.id, baseRevision, adapted);
+        },
+      }}
+      focus={{ regions, time: sampleTime }}
+      background={background}
+      sourceFilters={appearance.sourceFilters}
+      source={miniSource}
+      canvas={canvas}
+      windowHeader={appearance.windowHeader}
+      sourceTime={
+        target.unreachable || (montage && props.playback)
+          ? null
+          : montage
+            ? miniSourceTime
+            : props.toSourceTime(targetTime)
+      }
+      onInteract={
+        poseBlocked || (!props.onPreviewResultFrame && !props.onPreviewFrame)
+          ? undefined
+          : (sourceTime) => {
+              if (props.onPreviewResultFrame) props.onPreviewResultFrame(targetTime);
+              else props.onPreviewFrame?.(montage ? targetTime : sourceTime);
+            }
+      }
+      loadFrame={previewLoader}
+      playback={playback}
+      onChange={(patch) => {
+        const adapted = target.toRegionPatch(patch);
+        if (adapted) zoom.change(region.id, adapted);
+      }}
+      onPreview={(patch) => {
+        if (patch === null) {
+          zoom.preview(region.id, null);
+          return;
+        }
+        const adapted = target.toRegionPatch(patch);
+        if (adapted) zoom.preview(region.id, adapted);
+      }}
+    />
   );
 }
 
@@ -631,23 +723,20 @@ function selectedReviewCameraRegions(
   props: SelectedPropertiesProps,
   facts: LoadedReview['telemetry'],
   previewing: boolean,
-  frame: NonNullable<ReturnType<typeof useSequenceFocusPreview>>['frame']
+  source: LoadedReview['source'],
+  focusTimeline: readonly ReviewTimeSegment[]
 ) {
-  const { advanced, resource, zoom } = props;
+  const { advanced, zoom } = props;
   const regions = previewing
     ? advanced.zoom.regions.map((region) => zoom.previewRegion(region))
     : advanced.zoom.regions;
-  const focusTimeline =
-    frame?.run?.segments ??
-    advanced.focusTimeline ??
-    buildReviewTimeMap(resource.source.duration, resource.session.getSnapshot().document.edits);
   return resolveQuickEditEffectiveState(
     {
       ...advanced,
       zoom: { ...advanced.zoom, regions },
       focusTimeline,
     },
-    { facts, source: frame?.sample.source ?? resource.source }
+    { facts, source }
   ).zoomRegions;
 }
 
